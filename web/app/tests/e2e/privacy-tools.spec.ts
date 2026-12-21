@@ -35,6 +35,12 @@ const file = (extension: string, text: string) => ({
   buffer: Buffer.from(text, 'latin1'),
 });
 
+/** Opens a FASTA file in WindowMasker or Masking, and waits until it is read: Run LOSAT refuses a file still being read. */
+async function openFasta(page: Page, prefix: 'wm' | 'ms', fasta: ReturnType<typeof file>): Promise<void> {
+  await page.getByTestId(`${prefix}-fasta-files`).setInputFiles(fasta);
+  await expect(page.getByTestId(`${prefix}-fasta-list`).getByRole('listitem')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+}
+
 /** Runs the form of a tool tab as run `run` of the session, and shows its results. */
 async function runTool(page: Page, panel: CheckedPanel, run: number, status: 'completed' | 'failed' = 'completed'): Promise<void> {
   await checked(page, panel, 'ok');
@@ -70,18 +76,18 @@ test('the masking tools, makeblastdb, and a search of its database', async ({ pa
     await described(page, 'ms-panel', 'ready');
   };
   await tool('dustmasker');
-  await page.getByTestId('ms-fasta-files').setInputFiles(file('fna', NUCLEOTIDES));
+  await openFasta(page, 'ms', file('fna', NUCLEOTIDES));
   await page.getByTestId('ms-out').fill(`${MARKER.word}.interval`);
   await runTool(page, 'ms-panel', 1);
   await saveAll(page);
   await tool('segmasker');
   await page.getByTestId('ms-fasta-remove-0').click();
-  await page.getByTestId('ms-fasta-files').setInputFiles(file('faa', PROTEINS));
+  await openFasta(page, 'ms', file('faa', PROTEINS));
   await runTool(page, 'ms-panel', 2);
   await saveAll(page);
   await tool('convert2blastmask');
   await page.getByTestId('ms-fasta-remove-0').click();
-  await page.getByTestId('ms-fasta-files').setInputFiles(file('fna', NUCLEOTIDES));
+  await openFasta(page, 'ms', file('fna', NUCLEOTIDES));
   await page.getByTestId('ms-param-masking_algorithm').fill(MARKER.word);
   await page.getByTestId('ms-param-masking_options').fill(MARKER.number);
   await page.getByTestId('ms-options-toggle').click();
@@ -125,7 +131,7 @@ test('WindowMasker: counts made, converted, saved for a taxonomy ID and used', a
     await page.getByTestId(`wm-stage-${name}`).check();
   };
   await stage('mk_counts');
-  await page.getByTestId('wm-fasta-files').setInputFiles(file('fna', NUCLEOTIDES));
+  await openFasta(page, 'wm', file('fna', NUCLEOTIDES));
   await page.getByTestId('wm-out').fill(`${MARKER.word}.counts`);
   await runTool(page, 'wm-panel', 1);
   await saveAll(page);

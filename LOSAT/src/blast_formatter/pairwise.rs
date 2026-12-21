@@ -3309,7 +3309,13 @@ fn validate_object_hits<'r>(
                     .hsp_queries
                     .iter()
                     .any(|query| matches!(query, SeqKey::Subject(_)));
-            let check_frees = ungapped && !nucleotide && zero_len_queries[q] && merges_reached;
+            // The section's check of the merge's free of an HSP of length 0
+            // (`refuse_anchored_aborts`): the BLASTX writer's rows' at every such HSP, as that
+            // writer asks it (`blastx_anchored_stop` reads the HSPs alone); the other rows' by
+            // BLASTP's model, of an ungapped protein search.
+            let check_frees = merges_reached
+                && zero_len_queries[q]
+                && (translated == Some(Translated::Blastx) || (ungapped && !nucleotide));
             // The block's query (`QueryLookups::block_query`: the query's own record, an earlier
             // query Bioseq that holds its best id, or the sequence that a query location's Seq-id
             // finds), whose record the report shows (`Query=`, `Length=`) and whose length the
@@ -4532,9 +4538,10 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// writer's refusal (`query_anchored::merge_stop`).
 /// `found` tells whether the Bioseq that NCBI's scope finds for each subject is a protein
 /// (`section_found_proteins`), which the section's merge reads as the report does
-/// (`Hsps::set_subject_proteins`). `check_frees`: the section holds an HSP of length 0 of an
-/// ungapped protein search; `true` where NCBI's report of such a BLASTX query ends with its
-/// exception before the section's merge, so that no later query's merge is reached.
+/// (`Hsps::set_subject_proteins`). `check_frees`: the section holds an HSP of length 0 whose free
+/// by the merge is checked (`validate_object_hits`: BLASTX's rows, an ungapped protein search's);
+/// `true` where NCBI's report of such a BLASTX query ends with its exception before the section's
+/// merge, so that no later query's merge is reached.
 #[allow(clippy::too_many_arguments)]
 fn refuse_anchored_aborts(
     view: PairwiseView,

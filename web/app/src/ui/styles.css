@@ -2704,9 +2704,12 @@ pre.range-text > .output-chunk {
 
   /* The key values first (S13 screen review M2): the header's cells and the rows' cells take
      the same order. Subjects: the mark, #, Subject, Score (bits), E value, HSPs, Length, Description. The
-     Subject column keeps 12ch, so that IDs with a common prefix stay apart (second screen review). */
+     Subject column keeps 12ch, so that IDs with a common prefix stay apart (second screen review). The columns are
+     closer, so that the E value is whole beside the mark on a phone 390 px wide. */
   .subject-grid {
+    gap: 4px;
     grid-template-columns: 24px 4ch minmax(12ch, 1fr) 9ch 9.5ch 6ch 8.25ch minmax(16ch, 2fr);
+    padding-left: 4px;
   }
 
   .subject-grid > [data-col='sseqid'],

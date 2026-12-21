@@ -673,9 +673,10 @@ for (const c of PROGRAM_CASES) {
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('results-download-menu')).toHaveCount(0);
 
-    // The Descriptions: NCBI's heading and order of columns, the Subject ID last.
+    // The Descriptions: NCBI's heading and order of columns, the check box first and the Subject ID last.
     await expect(page.getByTestId('subject-table').locator('.tool-band h3')).toContainText('Sequences producing significant alignments');
     expect(await page.getByTestId('subject-table').locator('.table-head > *').evaluateAll((cells) => cells.map((cell) => (cell as HTMLElement).dataset['col']))).toEqual([
+      'mark',
       'order',
       'description',
       'bitscore',
@@ -2375,7 +2376,7 @@ async function expectFocusLeft(page: Page, prefix: string): Promise<void> {
   expect(id).not.toBe('BODY');
 }
 
-test('the Descriptions and HSP tables are grids: one Tab stop each, arrow keys between rows, Enter or Space selects; axe finds nothing in them', async ({
+test('the Descriptions and HSP tables are grids: one row is a Tab stop, with its check box, arrow keys between rows, Enter or Space selects; axe finds nothing in them', async ({
   page,
 }) => {
   // WA2-AX-01 (a Tab stop per row), WA2-AX-02 (rows without a table), WA2-SC-04 (the HSP count).
@@ -2387,20 +2388,35 @@ test('the Descriptions and HSP tables are grids: one Tab stop each, arrow keys b
   expect(count).toBeGreaterThanOrEqual(2);
   await expect(grid).toHaveAttribute('aria-rowcount', String(count + 1));
   const columns = await grid.getByRole('columnheader').count();
-  expect(columns).toBe(7);
+  expect(columns).toBe(8);
   for (const [i, row] of (await rows.all()).entries()) {
     await expect(row).toHaveAttribute('aria-rowindex', String(i + 2));
     await expect(row.getByRole('gridcell')).toHaveCount(columns);
   }
 
-  // One Tab stop: from the last sort button to the selected row, and on out of the table.
+  // One row takes the Tab key: from the last sort button to the selected row, its check box, and on out of the table.
   const selected = rows.and(page.locator('[aria-selected="true"]'));
   const first = await subjectIndex(selected);
   await page.getByTestId('subject-sort-length').focus();
   await page.keyboard.press('Tab');
   await expect(selected).toBeFocused();
   await page.keyboard.press('Tab');
-  await expectFocusLeft(page, 'subject-row-');
+  await expect(page.getByTestId(`subject-mark-${first}`)).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expectFocusLeft(page, 'subject-(row|mark)-');
+  await page.keyboard.press('Shift+Tab');
+  await expect(page.getByTestId(`subject-mark-${first}`)).toBeFocused();
+  // The arrow keys go from check box to check box; Space marks the row's sequence and does not select the row.
+  await page.keyboard.press('ArrowDown');
+  const second = rows.nth(1).getByRole('checkbox');
+  await expect(second).toBeFocused();
+  await page.keyboard.press(' ');
+  await expect(second).toBeChecked();
+  await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press(' ');
+  await expect(second).not.toBeChecked();
+  await page.keyboard.press('ArrowUp');
+  await expect(page.getByTestId(`subject-mark-${first}`)).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(selected).toBeFocused();
   // Down moves the focus, not the selection; Enter selects; Home and Space select the first again.
@@ -2614,8 +2630,8 @@ test('narrow screens: the results are no wider than the screen; "Run LOSAT" open
   await expect(page.getByTestId('subject-table')).toBeVisible();
   await expectNoSideScroll(page, 'descriptions');
 
-  // The key values first; the tables say that they scroll sideways.
-  expect((await columnsInView(page, 'subject-table')).slice(0, 4)).toEqual(['order', 'sseqid', 'bitscore', 'evalue']);
+  // The key values first, after the check box; the tables say that they scroll sideways.
+  expect((await columnsInView(page, 'subject-table')).slice(0, 5)).toEqual(['mark', 'order', 'sseqid', 'bitscore', 'evalue']);
   // The Subject column is at least 12ch wide, so that IDs with a common prefix stay apart.
   const subjectWidth = await page
     .getByTestId('subject-table')

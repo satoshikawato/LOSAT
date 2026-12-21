@@ -4,6 +4,7 @@
 // the taxonomy ID box, application/counts.ts), the browser keeps it, and the search reads it under
 // the name that the engine looks for (docs/web/abi_v2.md §4).
 import { dateOf } from './download-sentences';
+import { Sha256 } from './sha256';
 
 /** The site that the counts come from, as the line names it. */
 export const COUNTS_HOST = 'ftp.ncbi.nlm.nih.gov';
@@ -116,6 +117,16 @@ export function countsEntryOf(copy: CountsCopy): SavedCountsEntry {
       ? isoDate(copy.made.madeAt)
       : (dateOf(copy.lastModified) ?? isoDate(copy.savedAt));
   return { taxid: copy.taxid, name: COUNTS_FILE, size: copy.size, origin, date, copy };
+}
+
+/**
+ * The SHA-256 of the first `from` bytes of a saved part, taken up from its state (`CountsCopy.hashState`), with which a store
+ * that continues the part goes on; undefined where it has none for them: a part saved before LOSAT took it, or a Continue that
+ * asks for the last byte again (all came, but the copy was not finished).
+ */
+export function hashOfSavedPart(copy: CountsCopy, from: number): Sha256 | undefined {
+  const hash = Sha256.from(copy.hashState ?? '');
+  return hash?.length === from ? hash : undefined;
 }
 
 function isoDate(ms: number): string {

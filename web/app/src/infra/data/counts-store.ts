@@ -5,15 +5,18 @@
 // (windowmasker/<taxid>/wmasker.obinary, docs/web/abi_v2.md §4). A directory holds the file
 // `wmasker.obinary` and `meta.json`; the body is appended to the file part by part (the file of a
 // human is 724 MB: it is never held in memory), and the meta file is rewritten after each part
-// with the bytes that are saved, which is where "Continue" starts, and the state of their SHA-256
-// that the downloader gives (`hashState`); a whole file keeps its SHA-256 (`sha256`). Both files stay open from
+// with the bytes that are saved, which is where "Continue" starts. The store takes the SHA-256 of the
+// bytes as it writes them (here, in the Data worker, not on the page's main thread): the meta file
+// keeps its state with a part (`hashState`), from which a Continue goes on, and a whole file keeps
+// its SHA-256 (`sha256`). Both files stay open from
 // `beginCounts` to the writing's end: each is opened once per writing, not once per part (in a
 // loaded Firefox an open and a close took up to 2.6 s and 1.8 s). A writing holds the Web Lock
 // `losat-web:windowmasker:<taxid>` from `beginCounts` to its end (or the tab's), so two tabs never
 // write one file. It writes with synchronous access handles, which exist only in dedicated
 // workers: it runs in the Data worker.
 import { failureName } from 'losat/domain';
-import { COUNTS_FILE, COUNTS_LOCK_PREFIX, countsEntryOf, countsLockName, parseTaxid, type CountsMadeMeta } from '../../domain/counts';
+import { COUNTS_FILE, COUNTS_LOCK_PREFIX, countsEntryOf, countsLockName, hashOfSavedPart, parseTaxid, type CountsMadeMeta } from '../../domain/counts';
+import { Sha256 } from '../../domain/sha256';
 import {
   COUNTS_BUSY,
   COUNTS_CHANGED,
@@ -41,7 +44,7 @@ type IterableDirectoryHandle = FileSystemDirectoryHandle & {
   entries?: () => AsyncIterableIterator<[string, FileSystemHandle]>;
 };
 
-/** A file being written: its handle and the meta file's, the next byte, and the lock to let go. */
+/** A file being written: its handle and the meta file's, the next byte, the SHA-256 of the bytes before it, and the lock to let go. */
 interface Writing {
   readonly taxid: number;
   readonly handle: SyncAccessHandle;
@@ -49,6 +52,8 @@ interface Writing {
   readonly start: CountsStart;
   readonly release: () => void;
   offset: number;
+  /** Undefined where the saved part has no state for its bytes (`hashOfSavedPart`). */
+  readonly hash: Sha256 | undefined;
 }
 
 export class OpfsCountsStore implements CountsStore {
@@ -148,6 +153,7 @@ export class OpfsCountsStore implements CountsStore {
     let meta: SyncAccessHandle | undefined;
     try {
       let directory: FileSystemDirectoryHandle;
+      let hash: Sha256 | undefined = new Sha256();
       if (start.made !== undefined) {
         if (start.from !== 0) throw named(COUNTS_CHANGED, 'a made copy cannot be continued');
         let existingDir: FileSystemDirectoryHandle | undefined;
@@ -179,6 +185,7 @@ export class OpfsCountsStore implements CountsStore {
           ) {
             throw named(COUNTS_CHANGED, 'the saved part is not the one to continue');
           }
+          hash = hashOfSavedPart(copy, start.from);
         }
       }
       meta = await openSyncHandle(directory, META_NAME);
@@ -189,7 +196,7 @@ export class OpfsCountsStore implements CountsStore {
       handle = await openSyncHandle(directory, DATA_NAME);
       handle.truncate(start.from);
       const token = this.newToken();
-      this.writings.set(token, { taxid, handle, meta, start, release, offset: start.from });
+      this.writings.set(token, { taxid, handle, meta, start, release, offset: start.from, hash });
       return token;
     } catch (error) {
       closeAndRelease([handle, meta], release);
@@ -197,24 +204,24 @@ export class OpfsCountsStore implements CountsStore {
     }
   }
 
-  async appendCounts(token: string, bytes: Uint8Array<ArrayBuffer>, hashState?: string): Promise<void> {
+  async appendCounts(token: string, bytes: Uint8Array<ArrayBuffer>): Promise<void> {
     const writing = this.writing(token);
     try {
       writeAt(writing.handle, bytes, writing.offset);
       writing.handle.flush();
       writing.offset += bytes.length;
-      const hash = hashState === undefined ? {} : { hashState };
+      const hash = writing.hash === undefined ? {} : { hashState: writing.hash.update(bytes).state() };
       writeMeta(writing.meta, { ...metaOf(writing.taxid, writing.start, writing.offset, false, this.now()), ...hash });
     } catch (error) {
       throw refusal(error);
     }
   }
 
-  async finishCounts(token: string, sha256?: string): Promise<SavedCounts> {
+  async finishCounts(token: string): Promise<SavedCounts> {
     const writing = this.writing(token);
     try {
       if (writing.offset !== writing.start.size) throw new Error('the file is not whole');
-      const hash = sha256 === undefined ? {} : { sha256 };
+      const hash = writing.hash === undefined ? {} : { sha256: writing.hash.digest() };
       writeMeta(writing.meta, { ...metaOf(writing.taxid, writing.start, writing.offset, true, this.now()), ...hash });
     } catch (error) {
       throw refusal(error);

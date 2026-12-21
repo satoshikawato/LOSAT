@@ -528,7 +528,7 @@ describe('BrowserCountsDownloader', () => {
     if (result.ok) expect(new Uint8Array(await result.file.arrayBuffer())).toEqual(COUNTS.bytes);
   });
 
-  it('takes the SHA-256 of the file as its bytes arrive, keeps its state with a saved part, and goes on with it at Continue', async () => {
+  it('gets the SHA-256 of the file from the store, which keeps its state with a saved part and goes on with it at Continue', async () => {
     const s = site({ cutAt: 2500 });
     const { downloader, store } = make(s.fetchImpl);
     await run(downloader);
@@ -552,12 +552,16 @@ describe('BrowserCountsDownloader', () => {
   it('gives no SHA-256 when a Continue has no state for the saved bytes: a part saved before LOSAT took it, or a state of other bytes', async () => {
     for (const hashState of [undefined, 'not a state', new Sha256().update(COUNTS.bytes.subarray(0, 2000)).state()]) {
       const s = site({ cutAt: 2500 });
-      const { downloader, store } = make(s.fetchImpl);
+      const store = new MemoryCountsStore();
+      const { downloader } = make(s.fetchImpl, store);
       await run(downloader);
-      const partial: Record<string, unknown> = { ...(await store.readCounts(HUMAN))!.copy };
+      // The saved part's own meta (the store reads it, not the page's copy of it).
+      const entry = store.entries.get(HUMAN)!;
+      const partial: Record<string, unknown> = { ...entry.copy };
       if (hashState === undefined) delete partial['hashState'];
       else partial['hashState'] = hashState;
-      const { result } = await run(downloader, request(partial as unknown as CountsCopy));
+      store.entries.set(HUMAN, { ...entry, copy: partial as unknown as CountsCopy });
+      const { result } = await run(downloader, request(entry.copy));
       expect(s.calls[1]!.headers, String(hashState)).toEqual({ Range: 'bytes=2500-' });
       expect(result, String(hashState)).toMatchObject({ ok: true, copy: { complete: true, size: 5000 } });
       if (result.ok) expect(result.copy.sha256, String(hashState)).toBeUndefined();
@@ -567,11 +571,13 @@ describe('BrowserCountsDownloader', () => {
 
   it('takes the SHA-256 from the first byte when the file is asked again from its start', async () => {
     const s = site({ cutAt: 2500, ignoreRange: true });
-    const { downloader, store } = make(s.fetchImpl);
+    const store = new MemoryCountsStore();
+    const { downloader } = make(s.fetchImpl, store);
     await run(downloader);
-    const partial = (await store.readCounts(HUMAN))!.copy;
-    // A state that does not belong to the bytes: the answer from the first byte does not take it up.
-    const { result } = await run(downloader, request({ ...partial, hashState: new Sha256().update(bytesOf(2500, 3)).state() }));
+    const entry = store.entries.get(HUMAN)!;
+    // A state of the saved part's length that does not belong to its bytes: the answer from the first byte does not take it up.
+    store.entries.set(HUMAN, { ...entry, copy: { ...entry.copy, hashState: new Sha256().update(bytesOf(2500, 3)).state() } });
+    const { result } = await run(downloader, request(entry.copy));
     expect(result).toMatchObject({ ok: true, copy: { sha256: await sha256Hex(COUNTS.bytes) } });
   });
 
@@ -735,13 +741,13 @@ describe('CountsLoader', () => {
     await store.closeCounts(lock);
   });
 
-  it('takes the SHA-256 of a made copy as it saves its parts, and the run records it; also in a tab that keeps nothing', async () => {
+  it('saves a made copy in parts whose SHA-256 the store takes, and the run records it; also in a tab that keeps nothing', async () => {
     const { loader, draftState, store } = setup();
     const states: Array<string | undefined> = [];
     const origAppend = store.appendCounts.bind(store);
-    store.appendCounts = (token, bytes, hashState) => {
-      states.push(hashState);
-      return origAppend(token, bytes, hashState);
+    store.appendCounts = async (token, bytes) => {
+      await origAppend(token, bytes);
+      states.push(store.entries.get(562)!.copy.hashState);
     };
     const madeBytes = bytesOf(9 * 1024 * 1024 + 7, 4);
     const whole = await sha256Hex(madeBytes);
@@ -1712,30 +1718,60 @@ describe('OpfsCountsStore', () => {
     expect(meta().complete).toBe(true);
   });
 
-  it('keeps the state of the SHA-256 with a saved part and the SHA-256 of a whole file in meta.json, and reads them back', async () => {
+  it('takes the SHA-256 as it writes: its state with a saved part and the SHA-256 of a whole file in meta.json, read back', async () => {
     const { opfs, store } = await make();
     const meta = () => JSON.parse(new TextDecoder().decode(opfs.read(['9606', 'meta.json'])));
-    const state = new Sha256().update(COUNTS.bytes.subarray(0, 3000)).state();
-    const token = (await store.beginCounts(HUMAN, start()))!;
-    await store.appendCounts(token, COUNTS.bytes.slice(0, 3000), state);
-    expect(meta()).toMatchObject({ savedBytes: 3000, complete: false, hashState: state });
-    expect((await store.readCounts(HUMAN))!.copy).toMatchObject({ savedBytes: 3000, hashState: state });
-    await store.closeCounts(token);
-    const rest = (await store.beginCounts(HUMAN, start(3000)))!;
-    await store.appendCounts(rest, COUNTS.bytes.slice(3000));
-    // A part without a state leaves none for Continue.
-    expect(meta().hashState).toBeUndefined();
+    const stateAt = (bytes: number) => new Sha256().update(COUNTS.bytes.subarray(0, bytes)).state();
     const whole = await sha256Hex(COUNTS.bytes);
-    expect((await store.finishCounts(rest, whole)).copy).toMatchObject({ complete: true, sha256: whole });
+    const token = (await store.beginCounts(HUMAN, start()))!;
+    await store.appendCounts(token, COUNTS.bytes.slice(0, 1000));
+    expect(meta()).toMatchObject({ savedBytes: 1000, complete: false, hashState: stateAt(1000) });
+    await store.appendCounts(token, COUNTS.bytes.slice(1000, 3000));
+    expect(meta()).toMatchObject({ savedBytes: 3000, complete: false, hashState: stateAt(3000) });
+    expect((await store.readCounts(HUMAN))!.copy).toMatchObject({ savedBytes: 3000, hashState: stateAt(3000) });
+    await store.closeCounts(token);
+    // Continue goes on with the saved state.
+    const rest = (await store.beginCounts(HUMAN, start(3000)))!;
+    await store.appendCounts(rest, COUNTS.bytes.slice(3000, 4000));
+    expect(meta()).toMatchObject({ savedBytes: 4000, hashState: stateAt(4000) });
+    await store.appendCounts(rest, COUNTS.bytes.slice(4000));
+    expect((await store.finishCounts(rest)).copy).toMatchObject({ complete: true, sha256: whole });
     expect(meta()).toMatchObject({ complete: true, sha256: whole });
     expect(meta().hashState).toBeUndefined();
     expect((await store.readCounts(HUMAN))!.copy.sha256).toBe(whole);
-    // A whole file without a SHA-256 keeps none.
-    const again = (await store.beginCounts(HUMAN, start()))!;
-    await store.appendCounts(again, COUNTS.bytes.slice(), state);
-    await store.finishCounts(again);
-    expect(meta().sha256).toBeUndefined();
-    expect((await store.readCounts(HUMAN))!.copy.sha256).toBeUndefined();
+    // A made copy, in one writing.
+    const made = (await store.beginCounts(HUMAN, { made: madeMeta(5), size: 5000, from: 0, replace: true }))!;
+    await store.appendCounts(made, COUNTS.bytes.slice(0, 2500));
+    expect(meta()).toMatchObject({ savedBytes: 2500, hashState: stateAt(2500) });
+    await store.appendCounts(made, COUNTS.bytes.slice(2500));
+    expect((await store.finishCounts(made)).copy).toMatchObject({ complete: true, made: madeMeta(5), sha256: whole });
+  });
+
+  it('gives no SHA-256 when a Continue has no state for the saved bytes: a part saved before LOSAT took it, of other bytes, or its last byte again', async () => {
+    const { opfs, store } = await make();
+    const meta = () => JSON.parse(new TextDecoder().decode(opfs.read(['9606', 'meta.json'])));
+    const stateAt = (bytes: number) => new Sha256().update(COUNTS.bytes.subarray(0, bytes)).state();
+    const cases: Array<[string, Record<string, unknown>, number]> = [
+      ['no state', {}, 3000],
+      ['a state that is not one', { hashState: 'not a state' }, 3000],
+      ['a state of fewer bytes', { hashState: stateAt(2000) }, 3000],
+      ['all bytes saved, its last byte asked again', { hashState: stateAt(5000) }, 4999],
+    ];
+    for (const [what, fields, from] of cases) {
+      const token = (await store.beginCounts(HUMAN, start()))!;
+      await store.appendCounts(token, COUNTS.bytes.slice(0, from === 4999 ? 5000 : 3000));
+      await store.closeCounts(token);
+      const saved: Record<string, unknown> = { ...meta() };
+      delete saved['hashState'];
+      opfs.write(['9606', 'meta.json'], new TextEncoder().encode(JSON.stringify({ ...saved, ...fields })));
+      const rest = (await store.beginCounts(HUMAN, start(from)))!;
+      await store.appendCounts(rest, COUNTS.bytes.slice(from));
+      // A part without a state leaves none for a later Continue.
+      expect(meta().hashState, what).toBeUndefined();
+      expect((await store.finishCounts(rest)).copy, what).toMatchObject({ complete: true, savedBytes: 5000 });
+      expect(meta().sha256, what).toBeUndefined();
+      expect((await store.readCounts(HUMAN))!.copy.sha256, what).toBeUndefined();
+    }
   });
 
   it('reads a digest that is not one in meta.json as not known, and the copy as it is', async () => {

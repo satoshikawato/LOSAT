@@ -2,7 +2,7 @@
 // memory (or keeps nothing, as a browser without OPFS does) with the real store's rules (one
 // writing at a time, a continued part must be the saved one), a downloader that answers from a
 // table by taxonomy ID and keeps the requests, and the deletions between tabs.
-import { COUNTS_FILE, countsEntryOf } from '../../domain/counts';
+import { COUNTS_FILE, countsEntryOf, hashOfSavedPart } from '../../domain/counts';
 import { Sha256 } from '../../domain/sha256';
 import type {
   CountsChanges,
@@ -32,7 +32,8 @@ function named(name: string, message: string): Error {
 
 export class MemoryCountsStore implements CountsStore {
   readonly entries = new Map<number, Entry>();
-  private readonly writings = new Map<string, { readonly taxid: number; readonly start: CountsStart }>();
+  /** The SHA-256 of a writing, as the browser's store takes it: undefined where the saved part has no state for its bytes. */
+  private readonly writings = new Map<string, { readonly taxid: number; readonly start: CountsStart; readonly hash: Sha256 | undefined }>();
   private tokens = 0;
   /** The error that the next appends reject with (a full storage). */
   appendError: Error | undefined;
@@ -70,6 +71,7 @@ export class MemoryCountsStore implements CountsStore {
     if (this.inUse.has(taxid)) throw named(COUNTS_IN_USE, 'in use');
     if (this.isLocked(taxid)) throw named(COUNTS_BUSY, 'busy');
     const entry = this.entries.get(taxid);
+    let hash: Sha256 | undefined = new Sha256();
     if (start.made !== undefined) {
       if (start.from !== 0) throw named(COUNTS_CHANGED, 'changed');
       if (start.replace === false) {
@@ -93,16 +95,17 @@ export class MemoryCountsStore implements CountsStore {
         throw named(COUNTS_CHANGED, 'changed');
       }
       // A copy is continued at its byte or before it (its last byte again, when all came but it was not finished).
+      hash = hashOfSavedPart(copy, start.from);
       this.entries.set(taxid, { copy: { ...copy, savedBytes: start.from }, bytes: entry!.bytes.slice(0, start.from) });
     } else {
       this.entries.set(taxid, { copy: this.copyOf(taxid, start, 0, false), bytes: new Uint8Array(0) });
     }
     const token = `w${++this.tokens}`;
-    this.writings.set(token, { taxid, start });
+    this.writings.set(token, { taxid, start, hash });
     return token;
   }
 
-  async appendCounts(token: string, bytes: Uint8Array<ArrayBuffer>, hashState?: string): Promise<void> {
+  async appendCounts(token: string, bytes: Uint8Array<ArrayBuffer>): Promise<void> {
     if (this.appendError !== undefined) throw this.appendError;
     const writing = this.writings.get(token)!;
     const entry = this.entries.get(writing.taxid)!;
@@ -110,16 +113,18 @@ export class MemoryCountsStore implements CountsStore {
     next.set(entry.bytes);
     next.set(bytes, entry.bytes.length);
     const copy = this.copyOf(writing.taxid, writing.start, next.length, false);
-    this.entries.set(writing.taxid, { copy: hashState === undefined ? copy : { ...copy, hashState }, bytes: next });
+    const hash = writing.hash === undefined ? {} : { hashState: writing.hash.update(bytes).state() };
+    this.entries.set(writing.taxid, { copy: { ...copy, ...hash }, bytes: next });
   }
 
-  async finishCounts(token: string, sha256?: string): Promise<SavedCounts> {
+  async finishCounts(token: string): Promise<SavedCounts> {
     const writing = this.writings.get(token)!;
     this.writings.delete(token);
     const entry = this.entries.get(writing.taxid)!;
     if (entry.bytes.length !== writing.start.size) throw new Error('the file is not whole');
     const copy = this.copyOf(writing.taxid, writing.start, entry.bytes.length, true);
-    this.entries.set(writing.taxid, { copy: sha256 === undefined ? copy : { ...copy, sha256 }, bytes: entry.bytes });
+    const hash = writing.hash === undefined ? {} : { sha256: writing.hash.digest() };
+    this.entries.set(writing.taxid, { copy: { ...copy, ...hash }, bytes: entry.bytes });
     return (await this.readCounts(writing.taxid))!;
   }
 
@@ -187,9 +192,6 @@ export class FakeCountsDownloader implements CountsDownloader {
     const cut: CountsResult = { ok: false, reason: 'unreachable', detail: 'the connection ended early' };
     const token = await this.store.beginCounts(request.taxid, start);
     onProgress({ bytes: from, total: file.bytes.length });
-    // The SHA-256 as the browser's downloader takes it: continued from the saved part's state, where it has one.
-    const resumedHash = from === 0 ? new Sha256() : Sha256.from(request.resume?.hashState ?? '');
-    const hash = resumedHash?.length === from ? resumedHash.update(file.bytes.subarray(from, end)) : undefined;
     if (token === undefined) {
       // Nothing is kept: a cut leaves nothing to continue.
       if (end < file.bytes.length) return cut;
@@ -202,17 +204,18 @@ export class FakeCountsDownloader implements CountsDownloader {
         savedBytes: file.bytes.length,
         complete: true,
         savedAt: 0,
-        ...(hash === undefined ? {} : { sha256: hash.digest() }),
+        // A copy held in this tab: its SHA-256 is taken in the tab, as the browser's downloader does.
+        sha256: new Sha256().update(file.bytes).digest(),
       };
       return { ok: true, copy, file: new File([file.bytes], 'wmasker.obinary'), kept: false };
     }
-    await this.store.appendCounts(token, file.bytes.slice(from, end), hash?.state());
+    await this.store.appendCounts(token, file.bytes.slice(from, end));
     onProgress({ bytes: end, total: file.bytes.length });
     if (end < file.bytes.length) {
       await this.store.closeCounts(token);
       return cut;
     }
-    const saved = await this.store.finishCounts(token, hash?.digest());
+    const saved = await this.store.finishCounts(token);
     return { ok: true, copy: saved.copy, file: saved.file!, kept: true };
   }
 }

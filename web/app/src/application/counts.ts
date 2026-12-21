@@ -74,15 +74,17 @@ export interface CountsDeps {
   readonly changes?: CountsChanges;
 }
 
-/** Gives the bytes of a made copy to `part` in parts, with the state of their SHA-256, and returns the SHA-256 of the whole file. */
-async function partsOf(file: File, part: (bytes: Uint8Array<ArrayBuffer>, hashState: string) => Promise<void>): Promise<string> {
-  const hash = new Sha256();
+/** Gives the bytes of a made copy to `part` in parts of SAVE_PART_BYTES. */
+async function partsOf(file: File, part: (bytes: Uint8Array<ArrayBuffer>) => Promise<void>): Promise<void> {
   for (let offset = 0; offset < file.size; offset += SAVE_PART_BYTES) {
-    const slice = new Uint8Array(await file.slice(offset, Math.min(file.size, offset + SAVE_PART_BYTES)).arrayBuffer());
-    // Before the store takes the bytes: its client moves their buffer to the Data worker.
-    hash.update(slice);
-    await part(slice, hash.state());
+    await part(new Uint8Array(await file.slice(offset, Math.min(file.size, offset + SAVE_PART_BYTES)).arrayBuffer()));
   }
+}
+
+/** The SHA-256 of a made copy that this tab holds (the store takes that of a copy it keeps, as it writes it). */
+async function sha256Of(file: File): Promise<string> {
+  const hash = new Sha256();
+  await partsOf(file, async (bytes) => void hash.update(bytes));
   return hash.digest();
 }
 
@@ -391,7 +393,7 @@ export class CountsLoader {
         complete: true,
         savedAt: plainMade.madeAt,
         made: plainMade,
-        sha256: await partsOf(file, async () => undefined),
+        sha256: await sha256Of(file),
       };
       this.local.set(taxid, { copy, file });
       this.holdInTab(taxid, true);
@@ -421,8 +423,8 @@ export class CountsLoader {
         this.deps.changes?.announce(taxid);
         await this.reloadList();
       }
-      const sha256 = await partsOf(file, (part, hashState) => this.deps.store.appendCounts(token, part, hashState));
-      const saved = await this.deps.store.finishCounts(token, sha256);
+      await partsOf(file, (part) => this.deps.store.appendCounts(token, part));
+      const saved = await this.deps.store.finishCounts(token);
       if (saved.file === undefined) throw new Error('the saved file cannot be read');
       this.holdInTab(taxid, false);
       this.deps.draft.setCounts(taxid, { file: saved.file, origin: originOf(saved.copy) });

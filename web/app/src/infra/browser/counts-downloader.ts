@@ -4,8 +4,8 @@
 // handed to the store in parts of about 8 MiB as it arrives, so the 724 MB of a human is never held.
 // Continue asks for `Range: bytes=<saved>-`; the saved part is dropped, and the file asked from its
 // start, when the answer is not a 206, its Content-Range starts elsewhere, or its Last-Modified is
-// not the first answer's (the file changed on the site). There is no automatic retry. The SHA-256 of the file is taken as its
-// bytes arrive, and its state is saved with each part, so that Continue goes on with it (domain/sha256.ts).
+// not the first answer's (the file changed on the site). There is no automatic retry. The SHA-256 of the file is taken by the
+// store as it writes the parts (in the Data worker, counts-store.ts); a copy that this tab holds is hashed here as it arrives.
 import { failureName, failureText } from 'losat/domain';
 import { Sha256 } from '../../domain/sha256';
 import { COUNTS_BUSY, COUNTS_CHANGED, COUNTS_IN_USE, type CountsCopy, type CountsDownloader, type CountsRequest, type CountsResult, type CountsStore } from '../../ports/counts';
@@ -127,16 +127,15 @@ export class BrowserCountsDownloader implements CountsDownloader {
     let chunkBytes = 0;
     let received = 0;
     let failure: Extract<CountsResult, { ok: false }> | undefined;
-    // The SHA-256 of the bytes before the body: none where the saved part has no state for them.
-    const resumed = body.from === 0 ? new Sha256() : Sha256.from(request.resume?.hashState ?? '');
-    const hash = resumed?.length === body.from ? resumed : undefined;
+    // The SHA-256 of a copy that this tab holds (the store takes that of a copy it keeps).
+    const hash = token === undefined && body.from === 0 ? new Sha256() : undefined;
     const flush = async () => {
       if (chunkBytes === 0) return;
       const part = joined(chunks, chunkBytes);
       chunks = [];
       chunkBytes = 0;
       if (token === undefined) kept.push(new Blob([part]));
-      else await store.appendCounts(token, part, hash?.state());
+      else await store.appendCounts(token, part);
     };
     const total = body.size;
     try {
@@ -179,8 +178,8 @@ export class BrowserCountsDownloader implements CountsDownloader {
       if (token !== undefined) await store.closeCounts(token).catch(() => undefined);
       return failure;
     }
-    const sha256 = hash?.digest();
     if (token === undefined) {
+      const sha256 = hash?.digest();
       const copy: CountsCopy = {
         taxid: request.taxid,
         url: request.url,
@@ -194,7 +193,7 @@ export class BrowserCountsDownloader implements CountsDownloader {
       return { ok: true, copy, file: new File(kept, 'wmasker.obinary', { type: 'application/octet-stream' }), kept: false };
     }
     try {
-      const saved = await store.finishCounts(token, sha256);
+      const saved = await store.finishCounts(token);
       if (saved.file === undefined) throw new Error('the saved file cannot be read');
       return { ok: true, copy: saved.copy, file: saved.file, kept: true };
     } catch (error) {

@@ -323,11 +323,6 @@ export class NetworkLog {
     this.extra.set(path, code);
   }
 
-  /** The paths that the browser has asked of the site through the proxy, in their order: what no cache of the browser answered. */
-  askedOfSite(): string[] {
-    return this.sent.filter(({ seenBy, url }) => seenBy === 'proxy' && isSite(url)).map(({ url }) => new URL(url).pathname);
-  }
-
   /** What is wrong with the requests and places since the last call; nothing is what V-PRIV asks for. */
   take(): Problem[] {
     const sent = this.sent.slice(this.checked);

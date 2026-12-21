@@ -410,12 +410,12 @@ export function formParameters(
 
 /**
  * The fields of the form whose values differ from the defaults ("♦"), at one place of the
- * screen ("(n changed)"): the parameters of the argv, without the `together` options written
+ * screen ("(n changed)") or, without `placement`, at all of them: the parameters of the argv, without the `together` options written
  * at their defaults.
  */
-export function changedFields(program: ProgramDescriptor, values: FormValues, options: readonly EngineOption[] | undefined, placement: SectionPlacement): number {
+export function changedFields(program: ProgramDescriptor, values: FormValues, options: readonly EngineOption[] | undefined, placement?: SectionPlacement): number {
   return describedSections(program, options)
-    .filter((section) => section.placement === placement)
+    .filter((section) => placement === undefined || section.placement === placement)
     .flatMap((section) => section.fields)
     .filter((field) => writtenValue(field, values[field.flag], knownDefault(program, field.flag, values, options)) !== undefined).length;
 }

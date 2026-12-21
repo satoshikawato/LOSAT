@@ -37,9 +37,9 @@ describe('the words of an update', () => {
   it('says what a reload ends and loses, only when this tab holds something', () => {
     const ready = (work: { busy: boolean; workOpen: boolean }) => updateText({ kind: 'downloaded', release: offered.release }, work);
     expect(ready(idle)).toBe('The new version is ready.');
-    expect(ready({ busy: false, workOpen: true })).toBe('The new version is ready. Reloading clears the inputs and results of this tab.');
+    expect(ready({ busy: false, workOpen: true })).toBe('The new version is ready. Reloading clears the inputs, options and results of this tab.');
     expect(ready({ busy: true, workOpen: true })).toBe(
-      'The new version is ready. Reloading ends the running search and clears the inputs and results of this tab.',
+      'The new version is ready. Reloading ends the running search and clears the inputs, options and results of this tab.',
     );
   });
 });

@@ -1,7 +1,7 @@
 // In-memory stand-ins of what a browser gives the release store (src/infra/browser/release-store.ts): Cache Storage and
 // Web Locks, shared by the tabs of one browser, the service worker's container, and the site with its releases.
 import { createHash } from 'node:crypto';
-import { RELEASE_FORMAT, type Release } from '../../../src/domain/release';
+import { headersOf, RELEASE_FORMAT, type HeaderRule, type Release } from '../../../src/domain/release';
 import { ReleaseStore, type ReleaseLocks, type WorkerContainer } from '../../../src/infra/browser/release-store';
 
 export const ORIGIN = 'https://losat.example';
@@ -160,6 +160,8 @@ export class FakeLocks {
 /** `navigator.serviceWorker`: how a registration goes. */
 export class FakeWorkers implements WorkerContainer {
   registered = 0;
+  /** The arguments of each `register`. */
+  readonly asked: (readonly [url: string, options: RegistrationOptions])[] = [];
   private started: () => void = () => undefined;
   readonly ready = new Promise<void>((resolve) => (this.started = resolve));
 
@@ -170,7 +172,8 @@ export class FakeWorkers implements WorkerContainer {
     return Promise.resolve(this.registered > 0 ? { active: {} } : undefined);
   }
 
-  register(): Promise<{ active: object | null } | undefined> {
+  register(url: string, options: RegistrationOptions): Promise<{ active: object | null } | undefined> {
+    this.asked.push([url, options]);
     if (this.behaviour === 'blocked') return Promise.reject(new DOMException('denied', 'NotSupportedError'));
     if (this.behaviour === 'no script') return Promise.reject(new TypeError('Failed to register'));
     if (this.behaviour === 'replaced') return Promise.resolve(undefined);
@@ -182,13 +185,17 @@ export class FakeWorkers implements WorkerContainer {
   }
 }
 
+/** The rules of the site's headers, where a test does not give others. */
+export const HEADERS: readonly HeaderRule[] = [['/*', { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' }]];
+
 /** A release with the files given (path: content); `id` is one hex digit, repeated. */
-export function release(id: string, files: Readonly<Record<string, string>>): Release {
+export function release(id: string, files: Readonly<Record<string, string>>, headers: readonly HeaderRule[] = HEADERS): Release {
   return {
     format: RELEASE_FORMAT,
     id: id.repeat(16),
     version: '0.2.0',
     files: Object.entries(files).map(([path, content]) => ({ path, sha256: createHash('sha256').update(content).digest('hex'), size: Buffer.byteLength(content) })),
+    headers,
   };
 }
 
@@ -202,10 +209,12 @@ export class FakeSite {
   onBody: (path: string, change: 1 | -1) => void = () => undefined;
   private files: Readonly<Record<string, string>> = {};
   private list = '';
+  private headers: readonly HeaderRule[] = HEADERS;
 
   /** Publishes `files` as a release. */
-  publish(id: string, files: Readonly<Record<string, string>>): Release {
-    const published = release(id, files);
+  publish(id: string, files: Readonly<Record<string, string>>, headers: readonly HeaderRule[] = HEADERS): Release {
+    const published = release(id, files, headers);
+    this.headers = headers;
     this.files = files;
     this.list = JSON.stringify(published);
     return published;
@@ -231,8 +240,7 @@ export class FakeSite {
         'Content-Encoding': 'br',
         'Content-Length': '3',
         Vary: 'Accept-Encoding',
-        'Cross-Origin-Opener-Policy': 'same-origin',
-        'Cross-Origin-Embedder-Policy': 'require-corp',
+        ...headersOf(this.headers, path),
       },
     });
   };

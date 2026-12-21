@@ -4,7 +4,7 @@ import type { AttentionState } from '../application/attention';
 import type { OfflineState, UpdateState } from '../application/release';
 import { formatBytes } from './format';
 
-/** Nothing until the page knows more than that its engine loads. */
+/** Nothing until the page knows more than that it is waiting. */
 export function offlineText(offline: OfflineState): string {
   switch (offline.kind) {
     case 'waiting':
@@ -21,7 +21,7 @@ export function offlineText(offline: OfflineState): string {
 /** What a reload ends or loses of this tab, if anything. */
 function reloadText({ busy, workOpen }: Pick<AttentionState, 'busy' | 'workOpen'>): string {
   if (!workOpen) return '';
-  return ` Reloading ${busy ? 'ends the running search and ' : ''}clears the inputs and results of this tab.`;
+  return ` Reloading ${busy ? 'ends the running search and ' : ''}clears the inputs, options and results of this tab.`;
 }
 
 function downloadingText(bytes: number, total: number): string {

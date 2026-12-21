@@ -1,9 +1,9 @@
 // The version of LOSAT that this browser opens (requirement REQ-17): use without a network, and the update that only the
-// user makes. Once LOSAT's engine has loaded, the page keeps its own release (ports/release.ts), so that the next visit
-// opens it without a network. From then on this browser stays on that release: at its start, and when it is shown again
-// at least an hour after it last asked, the page asks the site for the newest release and offers another one. The user's
-// Update downloads it, checks it and makes it the one that a visit opens; this tab then reloads, after a question if that
-// ends or loses its work. A failure leaves everything as it was, and LOSAT works without all of this.
+// user makes. On a first visit, once LOSAT's engine has loaded, the page keeps its own release (ports/release.ts), so that
+// the next visit opens it without a network. From then on this browser stays on that release: at its start, and when it is
+// shown again at least an hour after it last asked, the page asks the site for the newest release and offers another one.
+// The user's Update downloads it, checks it and makes it the one that a visit opens; this tab then reloads, after a
+// question if that ends or loses its work. A failure leaves everything as it was, and LOSAT works without all of this.
 import type { Release } from '../domain/release';
 import type { DownloadProgress, ReleaseFailure, ReleasePort } from '../ports/release';
 import type { PagePort } from '../ports/page';
@@ -24,7 +24,7 @@ export const RELEASE_FAILURES: Readonly<Record<Exclude<ReleaseFailure, 'cancelle
 };
 
 export type OfflineState =
-  /** Nothing is known yet: the engine still loads. */
+  /** Nothing is known yet: on a first visit, the engine still loads. */
   | { readonly kind: 'waiting' }
   /** This page's release is being kept; `share` of its download is done (0 to 1). */
   | { readonly kind: 'preparing'; readonly share: number }
@@ -58,7 +58,7 @@ export interface ReleaseState {
 
 export interface ReleaseUpdatesDeps {
   readonly releases: ReleasePort;
-  /** Settles once the engine's files have loaded, or could not: what this downloads must not delay them. */
+  /** Settles once the engine's files have loaded, or could not: what a first visit downloads must not delay them. */
   readonly engineLoaded: () => Promise<unknown>;
   /** The runs: one that is being prepared may still load a part of the engine. */
   readonly runs: Store<AppState>;
@@ -165,12 +165,17 @@ export class ReleaseUpdates {
   }
 
   private async begin(): Promise<void> {
-    // At once: until this page holds its release, another tab may delete it.
-    const held = this.deps.releases.hold();
-    await this.deps.engineLoaded().catch(() => undefined);
-    await this.noRunIsPreparing();
-    const hold = await held;
+    const { releases } = this.deps;
+    // First: until this page holds its release, another tab may delete it.
+    const hold = await releases.hold();
     if (!hold.ok) return this.notReady(hold.why);
+    // What a first visit downloads must not delay the engine. A browser that keeps a release asks for a newer one at once:
+    // that may be the repair of an engine that never loads, or of a run that never starts.
+    const pinned = await releases.pinned();
+    if (pinned.ok && pinned.value === undefined) {
+      await this.deps.engineLoaded().catch(() => undefined);
+      await this.noRunIsPreparing();
+    }
     this.deps.page.onVisibilityChange((visible) => {
       if (visible && this.deps.now() - this.askedAt >= (this.deps.askEveryMs ?? HOUR_MS)) void this.check();
     });

@@ -357,7 +357,7 @@ test('each step of an update is told once and keeps the focus; Cancel and a fail
   site.cut.clear();
   await paste(page, 'query', `>q1\n${NUCLEOTIDES}\n`);
   await pressEnter(page, 'update');
-  const ready = 'The new version is ready. Reloading clears the inputs and results of this tab.';
+  const ready = 'The new version is ready. Reloading clears the inputs, options and results of this tab.';
   await expect(notice(page)).toContainText(ready, { timeout: KEEP_MS });
   await expect.poll(() => focused(page)).toBe('update-reload');
   steps.push(starts, status(ready));
@@ -466,7 +466,7 @@ test('two tabs of two releases both work, and the old release goes only when its
   // With inputs in the form the page asks before it reloads.
   await paste(tab, 'query', `>q1\n${NUCLEOTIDES}\n`);
   await update(tab);
-  await expect(notice(tab)).toContainText('The new version is ready. Reloading clears the inputs and results of this tab.', { timeout: KEEP_MS });
+  await expect(notice(tab)).toContainText('The new version is ready. Reloading clears the inputs, options and results of this tab.', { timeout: KEEP_MS });
   expect(await releaseOf(tab)).toBe(first.id);
   await notice(tab).getByRole('button', { name: 'Later' }).click();
   await expect(notice(tab)).toHaveCount(0);
@@ -529,7 +529,7 @@ test('Reload after an update during a search says that it ends the search', asyn
   const run = page.getByTestId('run-1-option');
   await expect(run).toHaveAttribute('data-status', 'running', { timeout: KEEP_MS });
   await update(page);
-  const ends = 'The new version is ready. Reloading ends the running search and clears the inputs and results of this tab.';
+  const ends = 'The new version is ready. Reloading ends the running search and clears the inputs, options and results of this tab.';
   await expect(notice(page)).toContainText(ends, { timeout: KEEP_MS });
   await expect(run).toHaveAttribute('data-status', 'running');
   const asked: string[] = [];

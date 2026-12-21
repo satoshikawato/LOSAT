@@ -417,6 +417,7 @@ test('checkWebDist wants /assets/* and /engine/* kept for good, and no file whos
     // a browser that was told such a file is immutable would keep the old one.
     for (const rel of ['favicon.svg', 'release.json', 'sw.js']) {
       writeFileSync(join(distDir, '_headers'), `${source}/${rel}\n${immutable}\n`);
+      listRelease(distDir);
       assert.deepEqual(checkWebDist(distDir).errors, [
         `dist/_headers marks ${rel} immutable, but its name carries no digest of its content`,
       ]);
@@ -495,14 +496,14 @@ test('checkWebDist wants release.json to list exactly the files of dist, under t
     const list = join(distDir, 'release.json');
     const index = join(distDir, 'index.html');
     const page = readFileSync(index, 'utf8');
-    const { id, files } = listRelease(distDir);
+    const { id, files, headers } = listRelease(distDir);
     assert.match(id, /^[0-9a-f]{16}$/);
-    const relist = (change) => writeFileSync(list, JSON.stringify({ format: 1, id, version: ENGINE_VERSION, files, ...change }));
+    const relist = (change) => writeFileSync(list, JSON.stringify({ format: 1, id, version: ENGINE_VERSION, files, headers, ...change }));
     const listed = (path) => files.find((file) => file.path === path);
     // Of a file whose bytes are now `text`, and of the id that follows from the changed files.
     const differs = (path, text) =>
       `release.json lists ${path} as ${listed(path).size} bytes with SHA-256 ${listed(path).sha256}, but the file has ${Buffer.byteLength(text)} with ${sha256Hex(text)}`;
-    const otherId = /^release\.json has the id "[0-9a-f]{16}", but the site's files give [0-9a-f]{16}$/;
+    const otherId = /^release\.json has the id "[0-9a-f]{16}", but the site's files and headers give [0-9a-f]{16}$/;
     const otherPage = page.replace(id, OLDER_RELEASE);
     const noMeta = page.replace(/<meta name="losat-release"[^>]*>/, '');
 
@@ -518,13 +519,14 @@ test('checkWebDist wants release.json to list exactly the files of dist, under t
         ['release.json lists /zz.js, which the site does not have'],
       ],
       [() => relist({ files: files.filter((file) => file.path !== '/LICENSE.txt') }), ['/LICENSE.txt is missing from release.json']],
+      [() => relist({ headers: headers.slice(1) }), ['release.json has other headers than _headers']],
       // A file that came, and one that changed, after the list was written.
       [() => writeFileSync(join(distDir, 'extra.txt'), 'extra'), ['/extra.txt is missing from release.json', otherId]],
       [() => writeFileSync(join(distDir, 'LICENSE.txt'), 'MIT'), [differs('/LICENSE.txt', 'MIT'), otherId]],
       [
         () => relist({ id: OLDER_RELEASE }),
         [
-          `release.json has the id "${OLDER_RELEASE}", but the site's files give ${id}`,
+          `release.json has the id "${OLDER_RELEASE}", but the site's files and headers give ${id}`,
           `index.html names the release "${id}", and release.json "${OLDER_RELEASE}"`,
         ],
       ],

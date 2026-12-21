@@ -29,15 +29,29 @@ export interface ReleaseFile {
   readonly size: number;
 }
 
-/** What /release.json holds: every file that a page of the release loads or links. */
+/** A rule of the site's response headers (public/_headers): a path, or how it starts before a final "*", and the headers that such paths get. */
+export type HeaderRule = readonly [pattern: string, headers: Readonly<Record<string, string>>];
+
+/** The headers that `rules` give `path`: those of every rule that matches it, in order. */
+export function headersOf(rules: Iterable<HeaderRule>, path: string): Record<string, string> {
+  const headers: Record<string, string> = {};
+  for (const [pattern, values] of rules) {
+    if (pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern) Object.assign(headers, values);
+  }
+  return headers;
+}
+
+/** What /release.json holds: every file that a page of the release loads or links, and the headers that the site sends with them. */
 export interface Release {
   readonly format: typeof RELEASE_FORMAT;
-  /** 16 hex digits, which follow from `files` (web/app/build/release-list.ts, releaseId). */
+  /** 16 hex digits, which follow from `files` and `headers` (web/app/build/release-list.ts, releaseId). */
   readonly id: string;
   /** The version of the engine (LOSAT/Cargo.toml). */
   readonly version: string;
   /** Sorted by path, by code unit. */
   readonly files: readonly ReleaseFile[];
+  /** The rules of the site's `_headers`: a kept file is answered with them, wherever its bytes came from. */
+  readonly headers: readonly HeaderRule[];
 }
 
 /** Whether the file at `path` is named by its content; "/", the icons and the notices have one name in every release. */
@@ -58,12 +72,19 @@ function isFile(value: unknown): value is ReleaseFile {
   );
 }
 
+function isHeaderRule(value: unknown): value is HeaderRule {
+  if (!Array.isArray(value) || value.length !== 2) return false;
+  const [pattern, headers] = value as readonly unknown[];
+  return typeof pattern === 'string' && typeof headers === 'object' && headers !== null && Object.values(headers).every((each) => typeof each === 'string');
+}
+
 /** The release that `value`, the JSON of a release.json, lists; undefined when it is not one, as a login page of a network is not. */
 export function parseRelease(value: unknown): Release | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
-  const { format, id, version, files } = value as Partial<Record<keyof Release, unknown>>;
+  const { format, id, version, files, headers } = value as Partial<Record<keyof Release, unknown>>;
   if (format !== RELEASE_FORMAT || typeof version !== 'string') return undefined;
   if (typeof id !== 'string' || !/^[0-9a-f]{16}$/.test(id)) return undefined;
   if (!Array.isArray(files) || !files.every(isFile) || !files.some((file) => file.path === '/')) return undefined;
-  return { format, id, version, files };
+  if (!Array.isArray(headers) || !headers.every(isHeaderRule)) return undefined;
+  return { format, id, version, files, headers };
 }

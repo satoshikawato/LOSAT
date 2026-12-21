@@ -639,7 +639,17 @@ onUnmounted(() => {
       <StorageStatus :storage="state.storage" />
     </div>
   </main>
-  <SelfTestPanel v-if="selfTestOpened" v-show="selfTestOpen" :id="selfTestId" ref="selfTestPanel" :self-test="selfTest" @close="toggleSelfTest" />
+  <SelfTestPanel
+    v-if="selfTestOpened"
+    v-show="selfTestOpen"
+    :id="selfTestId"
+    ref="selfTestPanel"
+    :self-test="selfTest"
+    :version="version"
+    :release="releaseState.own"
+    :results-held="resultsHeld"
+    @close="toggleSelfTest"
+  />
   <PageFooter :version="version" :release="releaseState.own" :offline="releaseState.offline" @try-again="releases.tryAgain()">
     <button ref="selfTestButton" type="button" class="link" :aria-expanded="selfTestOpen" :aria-controls="selfTestOpened ? selfTestId : undefined" data-testid="self-test" @click="toggleSelfTest">
       Test this browser

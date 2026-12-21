@@ -2,10 +2,11 @@
 // header, the shortest tutorial (ui/GettingStarted.vue). What the self-test runs and compares: tests/unit/self-test.test.ts
 // and self-test-engine.test.ts; here a whole one runs in each browser, on the engine that the site serves.
 import { expect, type Locator, type Page } from '@playwright/test';
-import { SELF_TEST_PROBLEMS } from '../../src/application/self-test-words';
+import { adviceSentence, problemSentence } from '../../src/application/self-test-words';
 import { FAKE_ENGINE } from '../../src/application/self-test-run';
 import { TUTORIAL_STEPS, TUTORIAL_TITLE, stepParts } from '../../src/application/tutorial-words';
 import { programById, PROGRAMS } from '../../src/domain/programs';
+import type { Release } from '../../src/domain/release';
 import { NCBI_BLAST_VERSION, SMALL_EXAMPLE_DIGESTS } from '../../src/domain/small-example-digests';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
@@ -16,6 +17,7 @@ import { test } from './support/test';
 
 const NCBI = `NCBI BLAST+ ${NCBI_BLAST_VERSION.replace('+', '')}`;
 const ALL_SAME = `All 12 searches gave the outputs of ${NCBI}.`;
+const IN_USE = problemSentence('in-use', false);
 /** A whole self-test, on a CI machine whose other browser searches too. */
 const WHOLE = 120_000;
 
@@ -47,6 +49,20 @@ async function holdAfter(page: Page, cases: number): Promise<void> {
   }, 3 * cases);
 }
 const letGo = (page: Page): Promise<void> => page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+
+/** A search of the page's own, whose results a reload loses. */
+async function searchOnce(page: Page): Promise<void> {
+  for (const role of ['query', 'subject'] as const) await paste(page, role, '>s\nATGCGTACCTGATTCGAACGGTCATTGCCAAGTTCGGATCACGTTAGCTA\n');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+}
+
+/** The first lines of the text for a report: the version and the release that the footer shows, and the browser. */
+async function reportHead(page: Page): Promise<string> {
+  const { version, id } = (await (await page.request.get('/release.json')).json()) as Release;
+  await expect(page.getByTestId('release')).toContainText(`LOSAT ${version} (${id.slice(0, 8)})`);
+  return `LOSAT ${version}, release ${id}\n${await page.evaluate(() => navigator.userAgent)}\n`;
+}
 
 /** axe's violations on the page and what is wider than it. */
 async function expectClean(page: Page): Promise<void> {
@@ -170,12 +186,12 @@ test.describe('the self-test on the engine', () => {
     await expect(page.getByTestId('run-1-option')).toHaveAttribute('data-status', 'running', { timeout: 60_000 });
     await forget(page);
     await page.getByTestId('self-test-start').click();
-    await expect(page.getByTestId('self-test-problem')).toHaveText(SELF_TEST_PROBLEMS['in-use']);
-    await expect.poll(() => told(page, 'alert')).toEqual([SELF_TEST_PROBLEMS['in-use']]);
+    await expect(page.getByTestId('self-test-problem')).toHaveText(IN_USE);
+    await expect.poll(() => told(page, 'alert')).toEqual([IN_USE]);
     await expect(sameRows(page)).toHaveCount(1);
     // Pressed again, it says it again.
     await page.getByTestId('self-test-start').click();
-    await expect.poll(() => told(page, 'alert')).toEqual([SELF_TEST_PROBLEMS['in-use'], SELF_TEST_PROBLEMS['in-use']]);
+    await expect.poll(() => told(page, 'alert')).toEqual([IN_USE, IN_USE]);
     await page.getByTestId('run-status-cancel').click();
     await waitStatus(page, 1, 'cancelled');
     await page.getByTestId('self-test-start').click();
@@ -197,6 +213,7 @@ test.describe('the self-test on the engine', () => {
       });
       await page.setViewportSize({ width, height: 900 });
       await openSearch(page);
+      await searchOnce(page);
       await openSelfTest(page);
       await page.getByTestId('self-test-start').click();
       await ended(page);
@@ -205,14 +222,29 @@ test.describe('the self-test on the engine', () => {
       await expect(different.getByRole('rowheader')).toHaveText(['TBLASTN', 'TBLASTN']);
       await expect(different.getByRole('cell').last()).toHaveText('Differs from NCBI BLAST+ in outfmt 6');
       const advice = page.getByTestId('self-test-advice');
-      await expect(advice).toContainText('the results of your own searches can differ');
+      await expect(advice).toContainText(`${adviceSentence(true, true)} If it ends the same way, use another browser`);
       await expect(advice.getByRole('link')).toHaveAttribute('href', 'https://github.com/satoshikawato/LOSAT/issues');
       const report = page.getByTestId('self-test-report');
+      expect((await report.textContent())?.startsWith(await reportHead(page))).toBe(true);
       await expect(report).toContainText('TBLASTN, threads: 1, ');
       await expect(report).toContainText(`outfmt 6: SHA-256 ${expected} expected: ${other}`);
       await expectClean(page);
     });
   }
+
+  test('searches that fail are counted, and the text of a report names the release', async ({ page }) => {
+    await page.context().route('**/assets/engine-worker-*.js', (route) => route.abort());
+    await openSearch(page);
+    await openSelfTest(page);
+    await page.getByTestId('self-test-start').click();
+    await ended(page);
+    await expect(page.getByTestId('self-test-summary')).toHaveText(`0 of 12 searches gave the outputs of ${NCBI}; 12 failed.`);
+    await expect(page.getByTestId('self-test-advice')).toContainText(`${adviceSentence(false, false)} If it ends the same way, use another browser`);
+    const report = (await page.getByTestId('self-test-report').textContent()) ?? '';
+    const head = await reportHead(page);
+    expect(report.slice(0, head.length)).toBe(head);
+    expect(report.slice(head.length).split('\n')).toHaveLength(12);
+  });
 });
 
 test('a build without the engine says that the self-test cannot run', async ({ page }) => {
@@ -235,9 +267,53 @@ test('a self-test that could not start says why in the window of a phone', async
   await openSearch(page);
   await openSelfTest(page);
   await page.getByTestId('self-test-start').click();
-  await expect(page.getByTestId('self-test-problem')).toHaveText(SELF_TEST_PROBLEMS['not-loaded']);
+  const words = 'The self-test could not be loaded. Press Start again. If that does not help, reload the page.';
+  await expect(page.getByTestId('self-test-problem')).toHaveText(words);
   await expect(page.getByTestId('self-test-problem')).toBeInViewport({ ratio: 1 });
-  await expect.poll(() => told(page, 'alert')).toEqual([SELF_TEST_PROBLEMS['not-loaded']]);
+  await expect.poll(() => told(page, 'alert')).toEqual([words]);
+});
+
+test('after a break in the network Start again is enough, and the words say what a reload would lose', async ({ page }) => {
+  let network = false;
+  await page.route('**/assets/self-test-parts-*.js', (route) => (network ? route.continue() : route.abort()));
+  await openSearch(page);
+  await searchOnce(page);
+  await openSelfTest(page);
+  await page.getByTestId('self-test-start').click();
+  await expect(page.getByTestId('self-test-problem')).toHaveText(
+    'The self-test could not be loaded. Press Start again. If that does not help, reload the page; the results of this session are then lost.',
+  );
+  network = true;
+  await page.getByTestId('self-test-start').click();
+  if (BUILD_HAS_ENGINE) await expect(rows(page)).toHaveCount(12);
+  else await expect(page.getByTestId('self-test-summary')).toHaveText(FAKE_ENGINE);
+  await expect(page.getByTestId('self-test-problem')).toHaveCount(0);
+});
+
+test('Cancel ends a self-test whose code does not come, and Start runs it when it has come', async ({ page }) => {
+  let come!: () => void;
+  const network = new Promise<void>((resolve) => (come = resolve));
+  await page.route('**/assets/self-test-parts-*.js', async (route) => {
+    await network;
+    await route.continue();
+  });
+  await listen(page);
+  await openSearch(page);
+  await openSelfTest(page);
+  await forget(page);
+  await page.getByTestId('self-test-start').click();
+  await expect(panel(page)).toHaveAttribute('data-status', 'loading');
+  await page.getByTestId('self-test-cancel').focus();
+  await page.keyboard.press('Enter');
+  await expect(panel(page)).toHaveAttribute('data-status', 'finished');
+  const summary = 'The self-test was cancelled before its first search.';
+  await expect(page.getByTestId('self-test-summary')).toHaveText(summary);
+  await expect(page.getByTestId('self-test-start')).toBeFocused();
+  await expect.poll(() => told(page)).toEqual([summary]);
+  come();
+  await page.getByTestId('self-test-start').click();
+  if (BUILD_HAS_ENGINE) await expect(rows(page)).toHaveCount(12);
+  else await expect(page.getByTestId('self-test-summary')).toHaveText(FAKE_ENGINE);
 });
 
 test('a self-test whose code could not be loaded says so in its place', async ({ page }) => {

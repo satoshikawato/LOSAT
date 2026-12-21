@@ -8,7 +8,7 @@ import { sha256Hex } from 'losat';
 import { Coordinator, type SearchRequest, type ToolRequest } from '../../src/application/coordinator';
 import { SelfTest, type SelfTestCase, type SelfTestRun } from '../../src/application/self-test';
 import { FAKE_ENGINE, selfTestRun, withNcbiVersion, type SelfTestParts } from '../../src/application/self-test-run';
-import { SELF_TEST_PROBLEMS } from '../../src/application/self-test-words';
+import { adviceSentence, problemSentence } from '../../src/application/self-test-words';
 import type { RunStatus } from '../../src/domain/run';
 import { SMALL_EXAMPLE_DIGESTS } from '../../src/domain/small-example-digests';
 import { smallExampleSearches } from '../../src/domain/small-examples';
@@ -299,7 +299,7 @@ describe('the self-test', () => {
     await selfTest.start();
     expect(selfTest.state.get().problem).toBeUndefined();
     expect(selfTest.state.get().summary).toBe(before.summary);
-    expect(SELF_TEST_PROBLEMS['in-use']).toContain('a search or a tool is running or waiting');
+    expect(problemSentence('in-use', true)).toContain('a search or a tool is running or waiting');
   });
 
   it('holds what is asked meanwhile in the queue until it ends, and ignores a second start', async () => {
@@ -373,20 +373,29 @@ describe('the self-test', () => {
     await expect.poll(() => sources).toEqual({ added: ['token-1'], dropped: ['token-1'] });
   });
 
-  it('a Cancel while its part loads ends it as it starts', async () => {
-    let loaded!: (run: SelfTestRun) => void;
-    const { selfTest, coordinator } = setup({ load: () => new Promise((resolve) => (loaded = resolve)) });
+  it('a Cancel while its part loads ends it at once, and what loads later runs only when it is started again', async () => {
+    const loads: Array<(run: SelfTestRun) => void> = [];
+    const { selfTest, coordinator } = setup({ load: () => new Promise((resolve) => loads.push(resolve)) });
     const inner = setup();
+    const run = selfTestRun({ coordinator: inner.coordinator, engine: inner.engine, data: inner.data, threads: [1], digest, newRunId: () => 'self-test-x', now: () => 0 });
     const running = selfTest.start();
     expect(selfTest.state.get().status).toBe('loading');
     // It has not taken the engine: a search runs meanwhile.
     expect(coordinator.isBusy()).toBe(false);
     selfTest.cancel();
-    loaded(selfTestRun({ coordinator: inner.coordinator, engine: inner.engine, data: inner.data, threads: [1], digest, newRunId: () => 'x', now: () => 0 }));
+    // Its part has not come, and may never come.
     await running;
-    expect(selfTest.state.get()).toMatchObject({ status: 'finished', summary: 'The self-test was cancelled after 0 of 6 searches.' });
+    const cancelled = { status: 'finished', cases: [], summary: 'The self-test was cancelled before its first search.' };
+    expect(selfTest.state.get()).toEqual(cancelled);
+    loads[0]!(run);
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(selfTest.state.get()).toEqual(cancelled);
     expect(inner.engine.requests).toEqual([]);
     expect(inner.sources.added).toEqual([]);
+    const again = selfTest.start();
+    loads[1]!(run);
+    await again;
+    expect(selfTest.state.get().summary).toBe('All 6 searches gave the outputs of NCBI BLAST+ 2.17.0.');
   });
 
   it('ends with the words of the Data worker when that ends', async () => {
@@ -406,20 +415,34 @@ describe('the self-test', () => {
     expect(coordinator.isBusy()).toBe(false);
   });
 
-  it('says that its part could not be loaded, and can be started again', async () => {
-    let loads = 0;
+  it('says that its part could not be loaded, and runs when Start is pressed again after a break in the network', async () => {
+    let network = false;
+    const inner = setup();
     const { selfTest, coordinator } = setup({
       load: async () => {
-        loads++;
-        throw new TypeError('Failed to fetch dynamically imported module');
+        if (!network) throw new TypeError('Failed to fetch dynamically imported module');
+        return selfTestRun({ coordinator: inner.coordinator, engine: inner.engine, data: inner.data, threads: [1], digest, newRunId: () => 'self-test-x', now: () => 0 });
       },
     });
     await selfTest.start();
-    await selfTest.start();
-    expect(loads).toBe(2);
     expect(selfTest.state.get()).toEqual({ status: 'idle', cases: [], problem: 'not-loaded' });
-    expect(SELF_TEST_PROBLEMS['not-loaded']).toBe('The self-test could not be loaded. Reload the page.');
     expect(coordinator.isBusy()).toBe(false);
+    network = true;
+    await selfTest.start();
+    expect(selfTest.state.get()).toMatchObject({ status: 'finished', summary: 'All 6 searches gave the outputs of NCBI BLAST+ 2.17.0.' });
+    expect(selfTest.state.get().problem).toBeUndefined();
+  });
+
+  it('names Start before a reload, and what a reload loses while runs hold results', () => {
+    expect(problemSentence('not-loaded', false)).toBe('The self-test could not be loaded. Press Start again. If that does not help, reload the page.');
+    expect(problemSentence('not-loaded', true)).toBe(
+      'The self-test could not be loaded. Press Start again. If that does not help, reload the page; the results of this session are then lost.',
+    );
+    expect(problemSentence('in-use', true)).not.toMatch(/reload/i);
+    expect(adviceSentence(false, false)).toBe('In this browser, your own searches can fail too. Reload the page. After that, start the self-test again.');
+    expect(adviceSentence(true, true)).toBe(
+      'In this browser, the results of your own searches can differ from those of NCBI BLAST+ too. Reload the page; the results of this session are then lost. After that, start the self-test again.',
+    );
   });
 
   it('says that a build without the engine cannot run it', async () => {
@@ -438,6 +461,13 @@ describe('withNcbiVersion', () => {
     expect(changed('psiblast', 7, '# PSIBLAST (LOSAT 0.2.0)\n# Query: q\n')).toBe('# PSIBLAST 2.17.0+\n# Query: q\n');
     const bytes = new Uint8Array([...encode('BLASTN (LOSAT 1)\n'), 0xff, 0x00, 0x0d]);
     expect([...withNcbiVersion('blastn', 0, bytes)]).toEqual([...encode('BLASTN 2.17.0+\n'), 0xff, 0x00, 0x0d]);
+  });
+
+  it('leaves an output with a byte order mark before the version as it is', () => {
+    for (const [format, line] of [[0, 'BLASTN (LOSAT 0.2.0)\n'], [7, '# BLASTN (LOSAT 0.2.0)\n']] as const) {
+      const bytes = new Uint8Array([0xef, 0xbb, 0xbf, ...encode(line)]);
+      expect([...withNcbiVersion('blastn', format, bytes)]).toEqual([...bytes]);
+    }
   });
 
   it.each<[ProgramId, OutputFormat, string]>([

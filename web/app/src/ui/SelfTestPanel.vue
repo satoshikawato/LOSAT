@@ -4,14 +4,22 @@
 // that it started, how it ended, and why it did not start, once each; the table's changes are not told.
 import { computed, nextTick, ref, useId, watch } from 'vue';
 import type { SelfTest, SelfTestCase } from '../application/self-test';
-import { SELF_TEST_PROBLEMS } from '../application/self-test-words';
+import { adviceSentence, problemSentence } from '../application/self-test-words';
 import { programById } from '../domain/programs';
 import { NCBI_BLAST_VERSION } from '../domain/small-example-digests';
 import { announce } from './announcer';
 import LosatLoader from './LosatLoader.vue';
 import { useStore } from './useStore';
 
-const props = defineProps<{ selfTest: SelfTest }>();
+const props = defineProps<{
+  selfTest: SelfTest;
+  /** The version of LOSAT and the id of the release that this tab runs, as the footer shows them. */
+  version: string;
+  /** Undefined in a page of no release (`vite dev`). */
+  release: string | undefined;
+  /** Whether runs hold results, which a reload loses. */
+  resultsHeld: boolean;
+}>();
 defineEmits<{ close: [] }>();
 const NCBI_BLAST = `NCBI BLAST+ ${NCBI_BLAST_VERSION.replace('+', '')}`;
 const ISSUES = 'https://github.com/satoshikawato/LOSAT/issues';
@@ -32,7 +40,7 @@ defineExpose({
 
 const state = useStore(props.selfTest.state);
 const active = computed(() => state.value.status === 'loading' || state.value.status === 'running');
-const problem = computed(() => (active.value || state.value.problem === undefined ? undefined : SELF_TEST_PROBLEMS[state.value.problem]));
+const problem = computed(() => (active.value || state.value.problem === undefined ? undefined : problemSentence(state.value.problem, props.resultsHeld)));
 /** How far it is, then how it ended. */
 const summary = computed(() => {
   const { cases, summary: ended } = state.value;
@@ -78,6 +86,7 @@ function outcome({ state: phase, outcome: ended }: SelfTestCase): string {
 /** What a report of a difference or a failure needs. It is shown to be copied; nothing sends it. */
 const report = computed(() =>
   [
+    `LOSAT ${props.version}${props.release === undefined ? '' : `, release ${props.release}`}`,
     navigator.userAgent,
     ...[...different.value, ...failed.value].flatMap((entry) => {
       const { outcome: ended, runtime } = entry;
@@ -96,8 +105,8 @@ const report = computed(() =>
       <button type="button" class="link" data-testid="self-test-close" @click="$emit('close')">Close</button>
     </div>
     <p>
-      Runs the small example of each mode in this browser, once on the threads that a large search uses and once on one
-      thread, and compares outfmt 0, 6 and 7 with the outputs of {{ NCBI_BLAST }}. It takes some seconds and sends nothing.
+      Runs the small example of each mode in this browser, on the threads that a large search uses and on one thread, and
+      compares outfmt 0, 6 and 7 with the outputs of {{ NCBI_BLAST }}. It takes some seconds and sends nothing.
     </p>
     <p>LOSAT states its own version in the first line of outfmt 0 and 7. Everything else must be the same.</p>
     <div ref="controls" class="self-test-controls">
@@ -112,10 +121,8 @@ const report = computed(() =>
     </div>
     <div v-if="different.length + failed.length > 0" class="warning" data-testid="self-test-advice">
       <p>
-        <template v-if="different.length > 0">In this browser, the results of your own searches can differ from those of NCBI BLAST+ too.</template>
-        <template v-else>In this browser, your own searches can fail too.</template>
-        Reload the page and start the self-test again. If it ends the same way, use another browser, and please report it with the
-        text below at <a :href="ISSUES" target="_blank" rel="noopener">{{ ISSUES.replace('https://', '') }}</a>.
+        {{ adviceSentence(different.length > 0, resultsHeld) }} If it ends the same way, use another browser, and please report it
+        with the text below at <a :href="ISSUES" target="_blank" rel="noopener">{{ ISSUES.replace('https://', '') }}</a>.
       </p>
       <pre role="group" aria-label="Text for the report" data-testid="self-test-report">{{ report }}</pre>
     </div>

@@ -27,7 +27,7 @@ export interface SelfTestCase {
 }
 
 export interface SelfTestState {
-  /** `loading`: its own part of LOSAT loads, and it has not taken the engine; Cancel then ends it as it starts. */
+  /** `loading`: its own part of LOSAT loads, and it has not taken the engine; Cancel then ends it at once. */
   readonly status: 'idle' | 'loading' | 'running' | 'finished';
   /** In the order they run; none before the first time. */
   readonly cases: readonly SelfTestCase[];
@@ -59,9 +59,13 @@ export class SelfTest {
     const before = state.get();
     const stop = (this.stop = new AbortController());
     state.set({ ...before, status: 'loading' });
-    const problem = await this.load().then((run) => run(state, stop), () => 'not-loaded' as const);
+    // Cancel does not wait for a part that does not come; one that comes later runs nothing.
+    const cancelled = new Promise<undefined>((resolve) => stop.signal.addEventListener('abort', () => resolve(undefined)));
+    const run = await Promise.race([cancelled, this.load().catch(() => 'not-loaded' as const)]);
+    const problem = typeof run === 'function' ? await run(state, stop) : run;
     this.stop = undefined;
-    if (problem !== undefined) state.set({ ...before, problem });
+    if (run === undefined) state.set({ status: 'finished', cases: [], summary: 'The self-test was cancelled before its first search.' });
+    else if (problem !== undefined) state.set({ ...before, problem });
   }
 
   /** Ends the self-test; the searches done keep their outcomes. */

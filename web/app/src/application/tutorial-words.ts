@@ -7,7 +7,7 @@ export const TUTORIAL_STEPS: readonly string[] = [
   'Choose a mode for what you want to search. [BLASTN] searches nucleotide subjects with a nucleotide query; the other modes are named on the page.',
   'Press [Small example] to fill in a query and subject sequences that come with the page. You can paste or open your own FASTA sequences instead.',
   'Press [Run LOSAT] to start the search. It runs in your browser, and your sequences are not sent anywhere.',
-  'Use [Graphic Summary] and [Descriptions] to see all subjects found. [Alignments] and [Dot Plot] show one subject at a time: the one selected.',
+  'Use [Graphic Summary] and [Descriptions] to see the subjects found. [Alignments] and [Dot Plot] show one subject at a time: the one selected.',
   'Press [Download All] to open a list of formats, and then choose one to save the results as a file in that format. Save a copy of what you want to keep.',
 ];
 

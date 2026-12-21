@@ -460,7 +460,7 @@ Combined は、複数ファイルのレコードをつないだ 1 回の実行�
 - 固定：ブラウザが開く release は 1 つに固定され、変わるのは利用者が「Update」を押したときだけ。固定の ID は Cache Storage の `losat-pin` に置く。
 - 最初の訪問：engine の読み込みが終わってから、ページが自分の release の全ファイル（2 つの wasm、Worker、文字、小さい Example、ライセンスを含む。約 20 MB）を取得し、SHA-256 を確かめて Cache Storage の `losat-release-<ID>` に置き、最後に固定する。保存するファイルには、その release の規則が決めるヘッダーを付ける（前の release から写すファイルにも）。利用者の配列や結果はここに入らない。
 - Service Worker（`/sw.js`）：固定した release の `index.html` と、保存した release のファイルを Cache Storage から答えるだけ。`/release.json` と `/sw.js`、ほかの origin には手を出さない。保存した release が読めなければネットワークに任せる。`skipWaiting` は使わず、どの worker が動いても開く release は固定が決める。
-- 更新：ページを開いたときと、最後に尋ねてから 1 時間以上たって表示されたときに `/release.json` を読む。engine の読み込みを待つのは最初の訪問だけで、release を保存したブラウザはすぐに読む。別の release なら System notices に知らせる。利用者が「Update」を押す → 新しいファイルだけを取得して確かめ、固定を切り替える → 開いている作業がなければ読み込み直す。入力・結果・実行中の検索か、既定から変えた設定（Job Title を含む）があれば、失うものを言って「Reload」と「Later」を選んでもらう。取得が途中で終わる、サイトがその間に変わる、保存する場所が足りないときは、理由を言って今の release のままにする。
+- 更新：ページを開いたときと、最後に尋ねてから 1 時間以上たって表示されたときに `/release.json` を読む。engine の読み込みを待つのは最初の訪問だけで、release を保存したブラウザはすぐに読む。別の release なら System notices に知らせる。利用者が「Update」を押す → 新しいファイルだけを取得して確かめ、固定を切り替える → 開いている作業がなければ読み込み直す。入力・結果・実行中の検索・実行中の self-test か、既定から変えた設定（Job Title を含む）があれば、失うものを言って「Reload」と「Later」を選んでもらう。取得が途中で終わる、サイトがその間に変わる、保存する場所が足りないときは、理由を言って今の release のままにする。
 - 古い release：開いているタブが使っている間は消さない（Web Lock）。使うタブがなくなり、固定が外れて 10 分たった後、ページが次に `/release.json` を読む前に消す（10 分は、その release から開いている途中のページのため）。次の更新で保存する場所が足りないときは、10 分を待たずに消してからもう一度保存する。
 - サイトを `release.json` のある古い build に戻したときも、別の release として同じ文（「A new version of LOSAT is available.」。ページは順序を知らない）で知らせ、利用者が選ぶまで変えない。
 
@@ -470,7 +470,7 @@ Combined は、複数ファイルのレコードをつないだ 1 回の実行�
 - サイトのデータの保存を止めているブラウザや window では、今までどおりネットワークから最新の release を開き、ページの下に理由を出す。
 - WebKit の private window（Playwright の WebKit で確かめた）では、LOSAT のタブを全部閉じて数秒たつと保存したファイルが消える。オフラインで使えるのはタブが開いている間だけになる。
 - 最初の訪問で保存が終わる前は、ネットワークが要る。その間にサイトが別の build に変わると、開いているページの release は保存できず、「Update」で新しい release を保存する。
-- accession の取得と、ダウンロードする Example の取得は、ネットワークが要る。各 mode の小さい Example はサイトの一部なので要らない。
+- accession の取得と、ダウンロードする Example の取得は、ネットワークが要る。各 mode の小さい Example、「Test this browser」、「Getting started」はサイトの一部なので要らない。
 - 強制再読み込み（Ctrl+Shift+R など）は Service Worker を通らず、その 1 回だけサイトの最新の release を開く（Chromium で確かめた）。固定は変わらず、次に開くと保存した release に戻る。
 - サイトを `release.json` の無い build（この形より前のもの）に戻しても、release を保存したブラウザには知らせが出ず、保存した release を開き続ける。保存した release に、更新を知らせられなくなる欠陥があるときも同じ。どちらも `web/deploy/README.md` の手順で、保存したものを消す `/sw.js` を公開して直す。公開している間に訪問しなかったブラウザには効かない。
 

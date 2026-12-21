@@ -12,6 +12,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { RELEASE_FAILURES } from '../../src/application/release';
+import { FAKE_ENGINE } from '../../src/application/self-test-run';
+import { TUTORIAL_STEPS } from '../../src/application/tutorial-words';
 import { headersOf, isNamedByContent, SERVICE_WORKER_PATH, type Release, type ReleaseFile } from '../../src/domain/release';
 import { OPENING_MS } from '../../src/infra/browser/release-store';
 import { formatBytes } from '../../src/ui/format';
@@ -405,16 +407,29 @@ test('the footer shows the whole release id and opens the licenses, also without
   }
 });
 
-test('the scripts that only a press loads are kept with the others: the small example and the reader of -html results', async ({ page, site }) => {
+test('the scripts that only a press loads are kept with the others: "Getting started", the self-test, the small example and the reader of -html results', async ({ page, site }) => {
   const release = releaseIn(DIST);
   // Not in the browser's HTTP cache either.
   site.noStore = true;
   await open(site, page);
   await offlineReady(page);
   // The results of a run made with -html read them with a script of its own (application/results.ts).
-  const htmlScript = paths(release).filter((path) => path.startsWith('/assets/outfmt0-html-') && isScript(path));
-  expect(htmlScript).toHaveLength(1);
+  const byPress = ['GettingStarted', 'SelfTestPanel', 'self-test-parts', 'small-example-digests', 'small-examples', 'outfmt0-html'].map((name) => {
+    const [path, ...others] = paths(release).filter((path) => path.startsWith(`/assets/${name}-`) && isScript(path));
+    expect([path, others], name).toEqual([expect.any(String), []]);
+    return path!;
+  });
+  const loaded = async () => (await scripts(page)).filter((path) => byPress.includes(path));
   await site.stop();
+  // A page of its own: the first one asked for every file, to keep it.
+  await openAgain(page);
+  expect(await loaded()).toEqual([]);
+  await page.getByTestId('getting-started').click();
+  await expect(page.getByTestId('getting-started-step')).toHaveCount(TUTORIAL_STEPS.length);
+  await page.getByTestId('self-test').click();
+  await page.getByTestId('self-test-start').click();
+  await expect(page.getByTestId('self-test-panel')).toHaveAttribute('data-status', 'finished', { timeout: KEEP_MS });
+  await expect(page.getByTestId('self-test-summary')).toHaveText(BUILD_HAS_ENGINE ? /^All 12 searches gave the outputs of NCBI BLAST\+ / : FAKE_ENGINE);
   await page.getByTestId('example-small-16s').click();
   await expect(page.getByTestId('subject-source-0')).toContainText('16S_rRNA.fasta');
   await settled(page, 'subject');
@@ -425,7 +440,7 @@ test('the scripts that only a press loads are kept with the others: the small ex
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '1');
-  await expect.poll(() => scripts(page)).toContain(htmlScript[0]);
+  await expect.poll(async () => new Set(await loaded())).toEqual(new Set(byPress));
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
 });
 
@@ -634,6 +649,37 @@ test('Update asks before it clears an option, though the form holds no input', a
   await notice(page).getByRole('button', { name: 'Later' }).click();
   expect(await releaseOf(page)).toBe(releaseIn(DIST).id);
   await expect(extra).toHaveValue('-html');
+});
+
+test('Update during the self-test asks, as a reload ends it, and Later lets it end', async ({ page, site, next }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'The FakeEngine has no self-test.');
+  await open(site, page);
+  await offlineReady(page);
+  site.dist = next;
+  await openAgain(page);
+  await offered(page);
+  // The self-test waits for the SHA-256 of its first outfmt 0, whose first line names the program; no file of the site begins so.
+  await page.evaluate(() => {
+    const digest = SubtleCrypto.prototype.digest;
+    const held = new Promise<void>((resolve) => Object.assign(window, { letGo: resolve }));
+    SubtleCrypto.prototype.digest = async function (algorithm, data) {
+      const start = ArrayBuffer.isView(data) ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength) : new Uint8Array(data);
+      if (String.fromCharCode(...start.subarray(0, 7)) === 'BLASTN ') await held;
+      return digest.call(this, algorithm, data);
+    };
+  });
+  await page.getByTestId('self-test').click();
+  await page.getByTestId('self-test-start').click();
+  const selfTest = page.getByTestId('self-test-panel');
+  await expect(selfTest).toHaveAttribute('data-status', 'running');
+  await update(page);
+  const ends = 'The new version is ready. Reloading ends the self-test and clears the inputs, options and results of this tab.';
+  await expect(notice(page)).toContainText(ends, { timeout: KEEP_MS });
+  await notice(page).getByRole('button', { name: 'Later' }).click();
+  await page.evaluate(() => (window as unknown as { letGo: () => void }).letGo());
+  await expect(selfTest).toHaveAttribute('data-status', 'finished', { timeout: KEEP_MS });
+  await expect(page.getByTestId('self-test-summary')).toHaveText(/^All 12 searches gave the outputs of NCBI BLAST\+ /);
+  expect(await releaseOf(page)).toBe(releaseIn(DIST).id);
 });
 
 test('Reload after an update during a search says that it ends the search', async ({ page, site, next }) => {

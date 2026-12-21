@@ -6,7 +6,7 @@ import { LICENSE_LINKS } from '../../src/ui/licenses';
 import { offlineText, updateText } from '../../src/ui/release-text';
 
 const offered = { release: '0123456789abcdef', bytes: 1_200_000 };
-const idle = { busy: false, workOpen: false };
+const idle = { busy: false, selfTest: false, workOpen: false };
 
 describe('the words of use without a network', () => {
   it('says nothing until something is known', () => {
@@ -35,11 +35,14 @@ describe('the words of an update', () => {
   });
 
   it('says what a reload ends and loses, only when this tab holds something', () => {
-    const ready = (work: { busy: boolean; workOpen: boolean }) => updateText({ kind: 'downloaded', release: offered.release }, work);
-    expect(ready(idle)).toBe('The new version is ready.');
-    expect(ready({ busy: false, workOpen: true })).toBe('The new version is ready. Reloading clears the inputs, options and results of this tab.');
+    const ready = (work: Partial<typeof idle>) => updateText({ kind: 'downloaded', release: offered.release }, { ...idle, ...work });
+    expect(ready({})).toBe('The new version is ready.');
+    expect(ready({ workOpen: true })).toBe('The new version is ready. Reloading clears the inputs, options and results of this tab.');
     expect(ready({ busy: true, workOpen: true })).toBe(
       'The new version is ready. Reloading ends the running search and clears the inputs, options and results of this tab.',
+    );
+    expect(ready({ selfTest: true, workOpen: true })).toBe(
+      'The new version is ready. Reloading ends the self-test and clears the inputs, options and results of this tab.',
     );
   });
 });

@@ -52,8 +52,10 @@ export interface AttentionState {
   readonly active: boolean;
   /** A run is active or queued; leaving the page would end it. */
   readonly busy: boolean;
+  /** The self-test has the engine (`AppState.selfTest`): a reload ends it. It holds neither the screen nor the leave guard: it takes seconds. */
+  readonly selfTest: boolean;
   /**
-   * Reloading the page would end a search or lose results, inputs, options or a Job Title: the page asks before it
+   * Reloading the page would end a search or the self-test, or lose results, inputs, options or a Job Title: the page asks before it
    * reloads for a new version (application/release.ts). The leave guard, the browser's question to a user who leaves or
    * reloads the page, is not for options alone: there the user acts, and here the page.
    */
@@ -107,6 +109,7 @@ export class Attention {
       handheld: deps.page.handheld,
       active: false,
       busy: false,
+      selfTest: false,
       workOpen: false,
     });
     deps.runs.subscribe(() => this.update());
@@ -134,12 +137,12 @@ export class Attention {
   }
 
   private update(): void {
-    const runs = this.deps.runs.get().runs;
+    const { runs, selfTest = false } = this.deps.runs.get();
     const active = runs.some((run) => ACTIVE.has(run.status));
     const busy = active || runs.some((run) => run.status === 'queued');
     const state = this.state.get();
     if (busy && !state.busy) this.occasion++;
-    if (state.active !== active || state.busy !== busy) this.set({ active, busy });
+    if (state.active !== active || state.busy !== busy || state.selfTest !== selfTest) this.set({ active, busy, selfTest });
     this.updateLeaveGuard();
     this.updateWakeLock();
     // A report whose runs have all finished keeps its numbers: they describe the past.
@@ -159,7 +162,7 @@ export class Attention {
       this.leaveGuard = on;
       this.deps.page.setLeaveGuard(on);
     }
-    const workOpen = on || (draft !== undefined && holdsOptions(draft)) || tools.some((tool) => tool.holdsOptions());
+    const workOpen = on || this.state.get().selfTest || (draft !== undefined && holdsOptions(draft)) || tools.some((tool) => tool.holdsOptions());
     if (workOpen !== this.state.get().workOpen) this.set({ workOpen });
   }
 

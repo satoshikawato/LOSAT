@@ -262,6 +262,26 @@ describe('Edit Search of a run with FASTA', () => {
     }
   });
 
+  it('leaves a file that the user opens in the place of the input it gives back, without the subrange of the run', async () => {
+    const { form } = await searched();
+    form.draft.setRegion('query', { start: '3', stop: '12' });
+    form.draft.setRegion('subject', { start: '1', stop: '20' });
+    await form.draft.idle();
+    const [run] = await form.search();
+    replace(form, 'query');
+    await form.draft.idle();
+    // The form has the run's query, which is being read.
+    const stop = form.draft.state.subscribe(() => {
+      if (names(form, 'query')[0] !== 'q.fasta') return;
+      stop();
+      queueMicrotask(() => replace(form, 'query', fasta('mine.fa', '>m\nGGGGCCCCGGGGCCCCGGGG\n')));
+    });
+    expect(await form.files.edit(run!)).toBe(true);
+    expect(message(form)).toMatchObject({ text: 'Loaded Run 2.', notApplied: ['-query_loc 3-12 (the query was changed meanwhile)'] });
+    expect(names(form, 'query')).toEqual(['mine.fa']);
+    expect([form.draft.region('query'), form.draft.region('subject')]).toEqual([undefined, { start: '1', stop: '20' }]);
+  });
+
   it('keeps the words of Additional options as they were typed, also those that print the help', async () => {
     const { form } = await searched({
       validate: (argv) => (argv.includes('-help') ? { ok: true, dataLoaders: true, parseDeflines: false } : undefined),
@@ -729,7 +749,6 @@ describe('the question of Edit Search', () => {
     ['blank lines', (form) => (replace(form, 'query'), form.draft.setPaste('query', ' \n\n'))],
     ['the inputs of the run under a program that reads them with another reader', (form) => form.draft.setProgram('blastp')],
     ['the same text in another place', (form) => (replace(form, 'query'), replace(form, 'subject', fasta('again.fa', Q)), form.draft.setPaste('query', S))],
-    ['a file opened again that is still being read', (form) => setTimeout(() => replace(form, 'query', fasta('q.fasta', Q)))],
   ])('is not asked for %s', async (_, change) => {
     const { form, run } = await searched();
     // The run is not the one whose inputs the form has.
@@ -742,6 +761,29 @@ describe('the question of Edit Search', () => {
     await form.draft.idle();
     expect(await form.files.edit(second!)).toBe(true);
     expect(await form.sources('query')[0]!.file.text()).toBe(TWO);
+  });
+
+  it.each<[string, (form: SettingsForm) => void]>([
+    ['that is still being read', (form) => replace(form, 'query', fasta('q.fasta', Q))],
+    [
+      'while the inputs are compared',
+      (form) => {
+        const { buildRunInput } = form.data;
+        form.data.buildRunInput = (of) => {
+          form.data.buildRunInput = buildRunInput;
+          replace(form, 'query', fasta('q.fasta', Q));
+          return buildRunInput.call(form.data, of);
+        };
+      },
+    ],
+  ])('is not asked for a file opened again %s', async (_, open) => {
+    const { form } = await searched();
+    replace(form, 'query', fasta('two.fa', TWO));
+    await form.draft.idle();
+    const [second] = await form.search();
+    open(form);
+    expect(await form.files.edit(second!)).toBe(true);
+    expect(names(form, 'query')).toEqual(['two.fa']);
   });
 
   it('is not asked for inputs that were searched together, one by one, or with records left out', async () => {

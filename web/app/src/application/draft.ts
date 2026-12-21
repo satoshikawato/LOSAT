@@ -1790,6 +1790,7 @@ export class SearchDraft {
       this.addFiles(role, [file]);
     }
     this.scheduleValidation();
+    const loaded = this.state.get();
 
     // A subrange belongs to a record as the program's reader gives it: the program or an option (`-parse_deflines`, which the
     // validation tells) may read the inputs again.
@@ -1798,10 +1799,14 @@ export class SearchDraft {
     for (const role of ROLES) {
       const region = plan.regions[role];
       const fasta = (role === 'query' ? this.state.get().querySource : this.state.get().subjectSource) === 'fasta';
+      // What the user put in the place of the run's input while it was read is not what the run's subrange is of.
+      const replaced = run !== undefined && !isSame(fastaOf(loaded[role]), fastaOf(this.role(role)));
       const record = fasta ? this.regionRecord(role) : undefined;
-      const problem = record === undefined ? `the ${role} is not one sequence` : region && regionProblem(region, record.length)?.replace(/\.$/, '');
+      let problem = region && record && regionProblem(region, record.length)?.replace(/\.$/, '');
+      if (record === undefined) problem = `the ${role} is not one sequence`;
+      if (replaced) problem = `the ${role} was changed meanwhile`;
       if (region !== undefined && problem !== undefined) notApplied.push({ text: `${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${problem})` });
-      if (fasta) this.setRegion(role, problem === undefined ? region : undefined);
+      if (fasta && !replaced) this.setRegion(role, problem === undefined ? region : undefined);
     }
     return { notApplied, missing: plan.missing };
   }
@@ -3262,8 +3267,12 @@ export function holdsInputs(state: DraftState): boolean {
 
 /** What of the form "Edit Search" may replace, each part by its identity: another text, file, selection or database is another part. */
 function inputsOf({ query, subject, queryFile, database }: DraftState): readonly unknown[] {
-  const roles = [query, subject].flatMap(({ paste, sources }) => [paste, sources.length, ...sources.flatMap((source) => [source.file, source.excludedKeys])]);
-  return [...roles, queryFile.file, database.discovery, database.selected];
+  return [...fastaOf(query), ...fastaOf(subject), queryFile.file, database.discovery, database.selected];
+}
+
+/** The same for the FASTA of one role. */
+function fastaOf({ paste, sources }: RoleDraft): readonly unknown[] {
+  return [paste, sources.length, ...sources.flatMap((source) => [source.file, source.excludedKeys])];
 }
 
 const isSame = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((part, i) => part === b[i]);

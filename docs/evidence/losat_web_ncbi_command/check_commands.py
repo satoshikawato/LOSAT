@@ -3,14 +3,16 @@
 
 The commands are those of the fixed searches of web/app/tests/unit/ncbi-command.test.ts, which writes them as the page does
 (`commandWords` and `ncbiCommandWords`, web/app/src/domain/argv.ts). Each command runs with `bash -c` in a folder of its own
-that holds the small files named in FILES as the user has them (a `.gz` one compressed); in BLAST+'s folder, each file that its
-command reads under a name of its own (`named`, `ncbiInputs` of argv.ts) is then made under that name as the page says it:
-decompressed, or copied.
+that holds the small files named in FILES as the user has them (a `.gz` one compressed); in each folder, each file that its
+command reads under a name of its own (`named`, `renamedInputs` of argv.ts) is then made under that name as the page says it:
+decompressed (BLAST+'s command only), or copied. The subject of two files of one name is copied from its own file (SUBJECTS):
+the folder's file of that name is the query.
 
 1. Options: every option that the engine describes to the page (web/app/src/infra/fake/describe.json, the engine's answer) is
    in `<program> -xmlhelp` of NCBI BLAST+ 2.17.0, so that no option of the page has to be left out of its command.
 2. Commands: for each search, NCBI BLAST+ accepts the command of the run's own output (exit status 0) and writes the same
-   files, and its -outfmt 6 lines equal LOSAT's byte for byte (those of an own -outfmt 6 too).
+   files, the first file of an -outfmt 13 or 14 (`<-out>_1.json` or `.xml`) included, and its -outfmt 6 lines equal LOSAT's
+   byte for byte (those of an own -outfmt 6 too).
 
 Statuses: `same`; `accepted` (an own output that is not tabular: LOSAT writes its own name and version there); `approved
 exception` (a local subject with a genetic code other than 1, AGENTS.md: the lines may differ); `refused` (the page shows no
@@ -27,6 +29,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import shlex
 import shutil
 import subprocess
 import xml.etree.ElementTree as ElementTree
@@ -56,6 +59,10 @@ FILES: dict[str, dict[str, str]] = {
     'blastn.options': {f'{MADE}.query.fa': MULTI[0], f'{MADE}.subject.fa': MULTI[1]},
     'blastn.compressed': {'q.fa.gz': MULTI[0], 's.fa': MULTI[1]},
     'blastn.clash': {'x.fa.gz': MULTI[0], 'x.fa': MULTI[1]},
+    'blastn.flag_value': {'x.fa.gz': MULTI[0], 'x.fa': MULTI[1]},
+    'blastn.samename': {'x.fa': MULTI[0]},
+    'blastn.results': {'results': MULTI[0], 's.fa': MULTI[1]},
+    'blastn.results_gz': {'results.gz': MULTI[0], 's.fa': MULTI[1]},
     'blastn.sam': {'q.fa': MULTI[0], 's.fa': MULTI[1]},
     'blastn.window_masker_db': {**MASKED, 'my counts.obinary': 'winmask/counts/mg1655_u9.obinary'},
     'blastn.window_masker_taxid': {**MASKED, '562/wmasker.obinary': 'winmask/counts/mg1655_u9.obinary'},
@@ -77,6 +84,8 @@ FILES: dict[str, dict[str, str]] = {
     'tblastx.db_gencode5': BOTH_TRANSLATED,
     'psiblast.in_msa': {'q.aln': 'fixtures/msa/ps6_b_db_0.aln', 'my dbs/paja.*': 'db_search/paja.*'},
 }
+# The subject of a case of two files of one name: the user's other file of the query's name, under LOSAT/tests.
+SUBJECTS = {'blastn.samename': MULTI[1]}
 APPROVED = {'tblastn.db_gencode4', 'tblastx.db_gencode5'}
 COLUMNS = ['case', 'output', 'status', 'detail', 'losat_exit', 'ncbi_exit', 'lines', 'losat_sha256', 'ncbi_sha256', 'losat_command', 'ncbi_command']
 TIMEOUT_S = 300
@@ -100,7 +109,8 @@ def stage(case: str, folder: Path, named: list[dict]) -> None:
             else:
                 shutil.copyfile(source, target)
     for file in named:
-        given = (folder / file['name']).read_bytes()
+        other = SUBJECTS.get(case) if file['role'] == 'subject' else None
+        given = (TESTS / other if other is not None else folder / file['name']).read_bytes()
         (folder / file['to']).write_bytes(gzip.decompress(given) if file['decompress'] else given)
 
 
@@ -118,15 +128,24 @@ def last_line(text: bytes) -> str:
     return lines[-1].strip() if lines else ''
 
 
+def first_file(command: str) -> str | None:
+    """The start of the name of the first file that an -outfmt 13 or 14 command writes (`<-out>_1.`); None for other outputs."""
+    words = shlex.split(command)
+    values = {word: words[i + 1] for i, word in enumerate(words[:-1]) if word in ('-outfmt', '-out')}
+    return f"{values['-out']}_1." if values.get('-outfmt') in ('13', '14') and '-out' in values else None
+
+
 def check(case: dict, output: str, work: Path, path: str) -> dict:
     commands = case[output]
     folders = {program: work / case['id'] / output / program for program in ('losat', 'ncbi', 'ncbi_as_given')}
-    stage(case['id'], folders['losat'], [])
-    stage(case['id'], folders['ncbi'], case['named'])
+    stage(case['id'], folders['losat'], commands['named']['losat'])
+    stage(case['id'], folders['ncbi'], commands['named']['ncbi'])
     losat = run(commands['losat'], folders['losat'], path)
     ncbi = run(commands['ncbi'], folders['ncbi'], path)
     tabular = output == 'tabular' or '-outfmt \'6 ' in commands['ncbi']
-    accepted = losat[0] == 0 and ncbi[0] == 0 and losat[3] == ncbi[3]
+    first = first_file(commands['ncbi'])
+    wrote = first is None or any(name.startswith(first) for name in ncbi[3])
+    accepted = losat[0] == 0 and ncbi[0] == 0 and losat[3] == ncbi[3] and wrote
     same = losat[1] == ncbi[1]
     detail = f"files: {', '.join(ncbi[3])}" if ncbi[3] else ''
     if case['refused']:

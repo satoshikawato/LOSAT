@@ -152,12 +152,12 @@ test("a compressed query whose decompressed name is the subject's gets a name of
   expect(run.stdout.equals(stored[0]), `${words.join(' ')}: the native CLI's standard output`).toBe(true);
 });
 
-// Two files of one name as query and subject (x.fa from two folders): NCBI BLAST+'s command was `-query x.fa -subject x.fa`, which
-// reads one file for both. What the two hold tells them apart: the subject gets a name of its own and the line says to copy it there;
-// one file given twice keeps its name and has no line. Run in a folder with the query and the subject copied as the line says, the
-// command reads what the run read: the native CLI, in place of BLAST+, writes the stored outfmt 0 but for the name of the subject
-// set's file, which outfmt 0 prints.
-test("two files of one name as query and subject get two names in NCBI BLAST+'s command, one file given twice one name", async ({ page }) => {
+// Two files of one name as query and subject (x.fa from two folders): both commands were `-query x.fa -subject x.fa`, which reads
+// one file for both. What the two hold tells them apart: the subject gets a name of its own in both commands, in Run details and in
+// Outputs, and one line says to copy it there; one file given twice keeps its name and has no line. Run in a folder with the query
+// and the subject copied as the line says, the command reads what the run read: the native CLI, in place of BLAST+, writes the
+// stored outfmt 0 but for the name of the subject set's file, which outfmt 0 prints.
+test('two files of one name as query and subject get two names in both commands, one file given twice one name', async ({ page }) => {
   const query: UserFile = { name: 'x.fa', bytes: fasta('outfmt0/multi_query.fasta') };
   const subject: UserFile = { name: 'x.fa', bytes: fasta('outfmt0/multi_subject.fasta') };
   await program(page, 'blastn');
@@ -167,10 +167,13 @@ test("two files of one name as query and subject get two names in NCBI BLAST+'s 
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);
   await page.getByTestId('results-view-details').click();
+  const losat = page.getByTestId('run-command-0');
+  await expect(losat).toHaveText('losat blastn -query x.fa -subject x_1.fa -outfmt 0');
   const command = page.getByTestId('run-command-ncbi');
   await expect(command).toHaveText('blastn -query x.fa -subject x_1.fa -outfmt 0');
+  const copyFirst = 'The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.';
   const line = page.getByTestId('run-command-inputs');
-  await expect(line).toHaveText('The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.');
+  await expect(line).toHaveText(copyFirst);
   if (NATIVE === undefined) test.info().annotations.push({ type: 'skip', description: `The command's bytes: ${NO_NATIVE_REASON}` });
   else {
     mkdirSync(test.info().outputPath(), { recursive: true });
@@ -195,6 +198,9 @@ test("two files of one name as query and subject get two names in NCBI BLAST+'s 
     const asRead = native.map((text) => (text.trimStart() === input(to!) ? text.replace(input(to!), input(subject.name)) : text));
     expect(asRead, `${words.join(' ')}: the native CLI's standard output`).toEqual(stored[0].toString('utf8').split('\n'));
   }
+  // Outputs: the command of the stored outfmt 0 reads the copy too, and says so.
+  expect(await shownCommand(page, 1, 0)).toBe('losat blastn -query x.fa -subject x_1.fa -outfmt 0');
+  await expect(page.getByTestId('result-command-inputs')).toHaveText(copyFirst);
   // One file as query and subject: one name, as the user has it, and no line.
   await page.getByTestId('tab-search').click();
   await page.getByTestId('subject-source-0-remove').click();
@@ -203,6 +209,9 @@ test("two files of one name as query and subject get two names in NCBI BLAST+'s 
   await waitStatus(page, 2, 'completed');
   await chooseRun(page, 2);
   await page.getByTestId('results-view-details').click();
+  await expect(losat).toHaveText('losat blastn -query x.fa -subject x.fa -outfmt 0');
   await expect(command).toHaveText('blastn -query x.fa -subject x.fa -outfmt 0');
   await expect(line).toHaveCount(0);
+  expect(await shownCommand(page, 2, 0)).toBe('losat blastn -query x.fa -subject x.fa -outfmt 0');
+  await expect(page.getByTestId('result-command-inputs')).toHaveCount(0);
 });

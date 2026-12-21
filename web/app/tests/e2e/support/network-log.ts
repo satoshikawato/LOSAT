@@ -19,6 +19,7 @@ import type { AddressInfo } from 'node:net';
 import { join, relative, sep } from 'node:path';
 import type { BrowserContext, Request } from '@playwright/test';
 import { siteHeaders } from '../../../build/headers';
+import { SERVICE_WORKER_PATH } from '../../../src/domain/release';
 import { REPOSITORY } from './harness-server';
 import { E2E_ORIGIN } from './origin';
 
@@ -69,6 +70,9 @@ const BROWSER_HEADERS = new Set([
   'upgrade-insecure-requests',
   'user-agent',
 ]);
+
+/** Those that they put on the request of the service worker's script only; the last two ask whether it has changed. */
+const SERVICE_WORKER_HEADERS = new Set(['service-worker', 'if-modified-since', 'if-none-match']);
 
 /** Where a request was read (the head of this file). */
 export type Source = 'proxy' | 'events' | 'policy';
@@ -296,7 +300,9 @@ export class NetworkLog {
     if (request.method !== 'GET' && request.method !== 'HEAD') reasons.push(`its method is ${request.method}`);
     if (request.body.length > 0) reasons.push('it has a body');
     const asks = site ? undefined : this.standIns.get(request.url)?.asks;
-    const names = request.headers.filter(([name, value]) => !BROWSER_HEADERS.has(name.toLowerCase()) && asks?.[name.toLowerCase()] !== value).map(([name]) => name.toLowerCase());
+    const own = (name: string): boolean =>
+      BROWSER_HEADERS.has(name) || (site && new URL(request.url).pathname === SERVICE_WORKER_PATH && SERVICE_WORKER_HEADERS.has(name));
+    const names = request.headers.map(([name, value]) => [name.toLowerCase(), value] as const).filter(([name, value]) => !own(name) && asks?.[name] !== value).map(([name]) => name);
     if (names.length > 0) reasons.push(`it has the header ${[...new Set(names)].join(', ')}`);
     return reasons.length === 0 ? [] : [{ check: 'allow-list', seenBy: request.seenBy, what: `${describe(request)}: ${reasons.join(', ')}` }];
   }

@@ -7,7 +7,8 @@
 // 1. allow-list: a request to the site is a GET or HEAD of `/` or of a file of the served build, with no query, no body and
 //    no header but the browsers' own; a request to another site is exactly a URL that the test expects, and any header
 //    that the app adds to it is one that the test names with its value (the Range of the rest of a WindowMasker file, no
-//    other). It does not depend on how a leak would be written.
+//    other). The headers that browsers put on the request of a service worker's script are allowed on that file alone. It
+//    does not depend on how a leak would be written.
 // 2. marker: the unusual strings that the tests give the app (support/privacy.ts, MARKER) are in no request's URL, headers
 //    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in document.title, the address or history.
 // `control` sends each kind of request with a marker, and each check must report it; the test after it proves that a
@@ -31,9 +32,12 @@
 // - every text box and file picker of each tab and mode, and a file dropped on it; a database's files, a list of its filters,
 //   the repeats, the file of -conffile, the files of a tool's run directory: privacy-inputs.spec.ts.
 // - the fetches (accession, Example, WindowMasker counts of a taxonomy ID): privacy-fetch.spec.ts.
-// - update (offline) and analytics: the app has neither. The step that adds one adds its route in privacy-update.spec.ts.
+// - use without a network, and an update: not here yet. Of the site's service worker, this file reads what opening the page
+//   makes it and the page ask for. The step that adds these routes adds them in privacy-update.spec.ts.
+// - analytics: the app has none. The step that adds it adds its route there too.
 // - notes: the app has none.
 import { expect } from '@playwright/test';
+import { SERVICE_WORKER_PATH } from '../../src/domain/release';
 import { ORIGIN } from './support/browser';
 import { navigate, reload } from './support/navigate';
 import { unseenApis, type Problem } from './support/network-log';
@@ -41,6 +45,9 @@ import { MARKER, test } from './support/privacy';
 import { described, openSearch, type DescribedPanel } from './support/search';
 
 test.setTimeout(120_000);
+// As a user's browser: the page registers the site's service worker and downloads the release to keep. The other files of
+// V-PRIV run without it, as all specs do (playwright.config.ts).
+test.use({ serviceWorkers: 'allow' });
 
 test('opening the page', async ({ page, net }) => {
   /** Chooses each mode of the panel shown (its stage or tool in WindowMasker and Masking), and says how many it has. */
@@ -182,6 +189,8 @@ const LEAKS: Readonly<Record<string, Leak>> = {
 const NAVIGATION: Leak = { reports: PROXY, send: ({ address, marker }) => location.assign(`${address}?${marker}`) };
 
 test('control: each check reports each kind of leak', async ({ page, net, browserName }) => {
+  // The site's own service worker does nothing here: it would answer a leak to `/` from the release that it keeps.
+  net.serveScript(SERVICE_WORKER_PATH, '// nothing');
   await navigate(page, '/');
   await expect(page.getByTestId('search-panel')).toBeVisible();
   expect(net.take()).toEqual([]);

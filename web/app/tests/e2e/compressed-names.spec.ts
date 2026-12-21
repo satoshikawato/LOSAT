@@ -84,7 +84,7 @@ test('a compressed query or subject is named as the user gave it: the command, t
     const plain = files.map(({ name }) => name.replace(/\.(gz|bz2|zst)$/i, ''));
     await expect(page.getByTestId('run-command-ncbi')).toHaveText(`blastn -query ${plain[0]} -subject ${plain[1]} -outfmt 0`);
     const decompressed = files.flatMap(({ name }, i) => (name === plain[i] ? [] : [`${name} to ${plain[i]!}`]));
-    await expect(page.getByTestId('run-command-ncbi-decompress')).toHaveText(`NCBI BLAST+ does not read compressed files: decompress ${decompressed.join(' and ')} first.`);
+    await expect(page.getByTestId('run-command-inputs')).toHaveText(`NCBI BLAST+ does not read compressed files: decompress ${decompressed.join(' and ')} first.`);
     if (NATIVE === undefined) test.info().annotations.push({ type: 'skip', description: `The CLI's bytes: ${NO_NATIVE_REASON}` });
     else {
       const stored = (await storedOutputs(page, run)).outputs;
@@ -131,7 +131,7 @@ test("a compressed query whose decompressed name is the subject's gets a name of
   await page.getByTestId('results-view-details').click();
   const command = page.getByTestId('run-command-ncbi');
   await expect(command).toHaveText('blastn -query x_1.fa -subject x.fa -outfmt 0');
-  const line = page.getByTestId('run-command-ncbi-decompress');
+  const line = page.getByTestId('run-command-inputs');
   await expect(line).toHaveText('NCBI BLAST+ does not read compressed files: decompress x.fa.gz to x_1.fa first.');
   if (NATIVE === undefined) {
     test.info().annotations.push({ type: 'skip', description: `The command's bytes: ${NO_NATIVE_REASON}` });
@@ -169,7 +169,7 @@ test("two files of one name as query and subject get two names in NCBI BLAST+'s 
   await page.getByTestId('results-view-details').click();
   const command = page.getByTestId('run-command-ncbi');
   await expect(command).toHaveText('blastn -query x.fa -subject x_1.fa -outfmt 0');
-  const line = page.getByTestId('run-command-ncbi-decompress');
+  const line = page.getByTestId('run-command-inputs');
   await expect(line).toHaveText('The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.');
   if (NATIVE === undefined) test.info().annotations.push({ type: 'skip', description: `The command's bytes: ${NO_NATIVE_REASON}` });
   else {

@@ -2,13 +2,14 @@
 // sorting and filtering with engine values, the limits and the orientation, the
 // approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it } from 'vitest';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace, type StoredOutput } from 'losat/domain';
 import type { HspRecord, ProgramDescription } from 'losat/ports';
 import type { AppState, Coordinator, RunView, ToolRunView } from '../../src/application/coordinator';
 import { developmentBuildNote, noHspReason, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
+import { commandWords, ncbiCommandWords, type CommandInputs } from '../../src/domain/argv';
 import { recordName, subjectLength } from '../../src/domain/dataset';
 import { headingTitle } from '../../src/domain/outfmt0';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
@@ -23,7 +24,7 @@ import {
   windowAround,
   type SubjectGroup,
 } from '../../src/domain/result-index';
-import { approvedDifference, ncbiInputsNote, refusedByNcbi } from '../../src/domain/ncbi-difference';
+import { approvedDifference, commandInputsNote, refusedByNcbi } from '../../src/domain/ncbi-difference';
 import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
@@ -346,8 +347,11 @@ describe('approvedDifference', () => {
   });
 });
 
-describe('ncbiInputsNote', () => {
+describe('commandInputsNote', () => {
   const argv = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-evalue', '1'];
+  // Run details: both commands of the run's own output, as they are shown.
+  const ncbiInputsNote = (words: readonly string[], inputs: CommandInputs, output: StoredOutput = 0) =>
+    commandInputsNote(words, inputs, commandWords(words, output, undefined, inputs), ncbiCommandWords(words, output, undefined, inputs));
   it('says which compressed file to decompress to which name, each file once, and nothing of a search without one', () => {
     expect(ncbiInputsNote(argv('q.fa', 's.fa'), {})).toBeUndefined();
     expect(ncbiInputsNote(argv('q.fa.gz', 's.fa'), { query: { plainName: 'q.fa' } })).toBe('NCBI BLAST+ does not read compressed files: decompress q.fa.gz to q.fa first.');
@@ -368,8 +372,32 @@ describe('ncbiInputsNote', () => {
     expect(ncbiInputsNote(argv('x.fa', 'x.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.');
     expect(ncbiInputsNote(argv('x.fa', 'x.fa'), { query: { sha256: 'a1' }, subject: { sha256: 'a1' } })).toBeUndefined();
     // Two compressed files of one name: the role says which goes to which name.
-    expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.gz'), { query: { plainName: 'x.fa', sha256: 'a1' }, subject: { plainName: 'x.fa', sha256: 'b2' } })).toMatch(
-      /: decompress the query x\.fa\.gz to x\.fa and the subject x\.fa\.gz to x_1\.fa first\.$/,
+    // Two compressed files of one name: LOSAT reads them as they are and needs the copy alone.
+    expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.gz'), { query: { plainName: 'x.fa', sha256: 'a1' }, subject: { plainName: 'x.fa', sha256: 'b2' } })).toBe(
+      'NCBI BLAST+ does not read compressed files: decompress the query x.fa.gz to x.fa and the subject x.fa.gz to x_1.fa first. ' +
+        'The query and the subject are two files of one name: copy the subject x.fa.gz to x.fa_1.gz for the losat command.',
+    );
+  });
+
+  // REV-NCBICMD2 O2 and S1 (a): BLAST+ and LOSAT open -out first, which empties a file of that name.
+  it('says which file to copy where the commands write a file of its name', () => {
+    const files = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-outfmt', '13'];
+    expect(ncbiInputsNote(files('results', 's.fa'), {}, CUSTOM_OUTPUT)).toBe('Both commands write results: copy the query results to results_1 first.');
+    expect(ncbiInputsNote(files('results', 'results'), {}, CUSTOM_OUTPUT)).toBe('Both commands write results: copy results to results_1 first.');
+    expect(ncbiInputsNote(files('results.gz', 's.fa'), { query: { plainName: 'results' } }, CUSTOM_OUTPUT)).toBe(
+      'NCBI BLAST+ does not read compressed files: decompress results.gz to results_1 first.',
+    );
+    expect(ncbiInputsNote(files('results', 's.fa'), {}, 6)).toBeUndefined();
+    // Without BLAST+'s command (it refuses the search), and in the Outputs: LOSAT's command alone.
+    const pssm = ['tblastn', '-in_pssm', 'results', '-subject', 's.fa', '-outfmt', '14'];
+    expect(commandInputsNote(pssm, {}, commandWords(pssm, CUSTOM_OUTPUT))).toBe('The command writes results: copy the -in_pssm file results to results_1 first.');
+  });
+
+  it('says what a kept command was made with, from its words', () => {
+    const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+    expect(commandInputsNote(argv('x.fa', 'x.fa'), two, ['losat', ...argv('x.fa', 'x.fa'), '-outfmt', '11'])).toBeUndefined();
+    expect(commandInputsNote(argv('x.fa', 'x.fa'), two, ['BLASTDB=d', 'losat', ...argv('x.fa', 'x_1.fa')])).toBe(
+      'The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.',
     );
   });
 });

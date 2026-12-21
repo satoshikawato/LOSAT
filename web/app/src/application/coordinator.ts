@@ -44,7 +44,7 @@ import {
   type ToolValidation,
   type ValidationResult,
 } from 'losat/ports';
-import { buildArgv, commandWords, madeCommandWords, optionValue, runTask, type CommandEnv } from '../domain/argv';
+import { buildArgv, commandWords, madeCommandWords, optionValue, runTask, type CommandEnv, type CommandInputs } from '../domain/argv';
 import { countsName, parseTaxid, type CountsOrigin } from '../domain/counts';
 import {
   archiveFileName,
@@ -267,6 +267,11 @@ export function runCommandEnv(snapshot: RunSnapshot): CommandEnv | undefined {
   return snapshot.database?.blastdbEnv ? { blastdb: snapshot.database.blastdbEnv } : undefined;
 }
 
+/** A run's inputs as its commands know them (`CommandInputs`): what each holds, and a compressed one's name decompressed. */
+export function runCommandInputs(snapshot: RunSnapshot): CommandInputs {
+  return { query: snapshot.query, subject: snapshot.subject };
+}
+
 /**
  * The steps of the `Command:` line of an output of a run (WUX-3 design §5.4), each the words of one command; the shell
  * runs each after the one before has succeeded (` && `): the one command of a stored output (`commandWords`, with the
@@ -274,7 +279,7 @@ export function runCommandEnv(snapshot: RunSnapshot): CommandEnv | undefined {
  * blast_formatter's). Run details shows the run's own command alone (`ownRunOutput`).
  */
 export function formatCommand(snapshot: RunSnapshot, served: FormatServed): readonly (readonly string[])[] {
-  return served.kind === 'made' ? served.command : [commandWords(snapshot.argv, served.output, runCommandEnv(snapshot))];
+  return served.kind === 'made' ? served.command : [commandWords(snapshot.argv, served.output, runCommandEnv(snapshot), runCommandInputs(snapshot))];
 }
 
 /**
@@ -289,7 +294,7 @@ export function madeFormat(
 ): { readonly argv: readonly string[]; readonly command: readonly (readonly string[])[] } {
   const archiveName = archiveFileName(snapshot);
   const argv = madeFormatterArgv(snapshot.argv, archiveName, value, description, snapshot.conffile?.name);
-  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot)) };
+  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot), runCommandInputs(snapshot)) };
 }
 
 /**

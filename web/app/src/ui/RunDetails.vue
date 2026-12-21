@@ -5,13 +5,13 @@
 // when -logfile took them).
 import { computed } from 'vue';
 import { CUSTOM_OUTPUT, WINDOW_MASKER_TAXID_FLAG } from 'losat/domain';
-import { runCommandEnv, type RunView } from '../application/coordinator';
+import { runCommandEnv, runCommandInputs, type RunView } from '../application/coordinator';
 import { developmentBuildNote, searchTakesValue, type LoadedRun } from '../application/results';
 import { commandWords, ncbiCommandWords, optionValue, shellWords, userArgv } from '../domain/argv';
 import { COUNTS_FILE, countsPath, parseTaxid } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
 import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts';
-import { approvedDifference, ncbiInputsNote, refusedByNcbi } from '../domain/ncbi-difference';
+import { approvedDifference, commandInputsNote, refusedByNcbi } from '../domain/ncbi-difference';
 import { ownRunOutput } from '../domain/output-format';
 import { programById } from '../domain/programs';
 import { runInputRecords } from '../domain/run';
@@ -45,7 +45,9 @@ const commandEnv = computed(() => runCommandEnv(snapshot.value));
 const ownOutput = computed(() => ownRunOutput(snapshot.value.argv));
 const ownOutputTestId = computed(() => (ownOutput.value === CUSTOM_OUTPUT ? 'run-command-custom' : `run-command-${ownOutput.value}`));
 /** The run's inputs as its commands know them: the names of compressed ones once decompressed, and what each holds. */
-const commandInputs = computed(() => ({ query: snapshot.value.query, subject: snapshot.value.subject }));
+const commandInputs = computed(() => runCommandInputs(snapshot.value));
+/** LOSAT's command for that output. */
+const losatCommand = computed(() => commandWords(snapshot.value.argv, ownOutput.value, commandEnv.value, commandInputs.value));
 /** NCBI BLAST+'s command for that output; none for a search that BLAST+ refuses. */
 const ncbiCommand = computed(() => {
   const { program, argv } = snapshot.value;
@@ -57,7 +59,8 @@ const commandCounts = computed(() => {
   const taxid = parseTaxid(optionValue(snapshot.value.argv, WINDOW_MASKER_TAXID_FLAG) ?? '');
   return taxid === undefined ? undefined : countsPath(taxid);
 });
-const ncbiNames = computed(() => ncbiInputsNote(snapshot.value.argv, commandInputs.value));
+/** What to do before either command where it reads an input under a name of its own. */
+const inputsNote = computed(() => commandInputsNote(snapshot.value.argv, commandInputs.value, losatCommand.value, ncbiCommand.value));
 const threadsText = computed(() => formatThreadsDetail(snapshot.value.requestedThreads, record.value.threads));
 /** A time in ISO 8601 form, local time (S13 screen review L5: "09/10/2026" read either way). */
 const time = (ms: number | undefined) => (ms === undefined ? '' : formatDateTime(ms));
@@ -231,14 +234,12 @@ const inputs = computed(() => {
     <template v-if="searched">
       <h3>Command line</h3>
       <p class="command-line">
-        <code :data-testid="ownOutputTestId"><CommandText :words="commandWords(snapshot.argv, ownOutput, commandEnv)" :takes-value="takesValue" /></code>
+        <code :data-testid="ownOutputTestId"><CommandText :words="losatCommand" :takes-value="takesValue" /></code>
       </p>
-      <template v-if="ncbiCommand">
-        <p class="command-line">
-          NCBI BLAST+: <code data-testid="run-command-ncbi"><CommandText :words="ncbiCommand" :takes-value="takesValue" /></code>
-        </p>
-        <p v-if="ncbiNames" class="muted small" data-testid="run-command-ncbi-decompress">{{ ncbiNames }}</p>
-      </template>
+      <p v-if="ncbiCommand" class="command-line">
+        NCBI BLAST+: <code data-testid="run-command-ncbi"><CommandText :words="ncbiCommand" :takes-value="takesValue" /></code>
+      </p>
+      <p v-if="inputsNote" class="muted small" data-testid="run-command-inputs">{{ inputsNote }}</p>
       <p v-if="snapshot.database?.blastdbEnv" class="muted small" data-testid="run-database-blastdb">
         {{ ncbiCommand ? 'Run either command' : 'Run it' }} in the folder that holds
         <template v-if="snapshot.database.folder !== undefined"><code>{{ snapshot.database.folder }}/</code></template

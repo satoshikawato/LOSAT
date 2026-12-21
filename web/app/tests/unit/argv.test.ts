@@ -8,7 +8,7 @@ import {
   commandWords,
   madeCommandWords,
   ncbiCommandWords,
-  ncbiInputs,
+  renamedInputs,
   optionNames,
   optionValue,
   refusedFields,
@@ -371,7 +371,7 @@ describe('ncbiCommandWords', () => {
     expect(ncbi(['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa.gz'], 0, undefined, { query: { plainName: 'x.fa' }, subject: { plainName: 'x.fa' } })).toBe(
       'blastn -query x.fa -subject x.fa -outfmt 0',
     );
-    expect(ncbiInputs(['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa'], plainQuery)).toEqual([{ role: 'query', name: 'x.fa.gz', to: 'x_1.fa', decompress: true }]);
+    expect(renamedInputs(['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa'], 0, plainQuery, 'ncbi')).toEqual([{ role: 'query', name: 'x.fa.gz', to: 'x_1.fa', decompress: true }]);
   });
 
   // Two files of one name as query and subject (outside REV-NCBICMD1): `-query x.fa -subject x.fa` reads one file
@@ -379,7 +379,7 @@ describe('ncbiCommandWords', () => {
   it('reads the second of two files of one name under a name of its own, and one file given twice under its name', () => {
     const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
     expect(ncbi(['blastn', '-query', 'x.fa', '-subject', 'x.fa'], 0, undefined, two)).toBe('blastn -query x.fa -subject x_1.fa -outfmt 0');
-    expect(ncbiInputs(['blastn', '-query', 'x.fa', '-subject', 'x.fa'], two)).toEqual([{ role: 'subject', name: 'x.fa', to: 'x_1.fa', decompress: false }]);
+    expect(renamedInputs(['blastn', '-query', 'x.fa', '-subject', 'x.fa'], 0, two, 'ncbi')).toEqual([{ role: 'subject', name: 'x.fa', to: 'x_1.fa', decompress: false }]);
     // Without case; and two compressed files of one name, each decompressed to a name of its own.
     expect(ncbi(['blastn', '-query', 'X.fa', '-subject', 'x.fa', '-logfile', 'x_1.fa'], 0, undefined, two)).toBe(
       'blastn -query X.fa -subject x_2.fa -logfile x_1.fa -outfmt 0',
@@ -389,12 +389,81 @@ describe('ncbiCommandWords', () => {
     // One file (the same sequences) as query and subject: one name, as the user has it.
     const one = { query: { sha256: 'a1' }, subject: { sha256: 'a1' } };
     expect(ncbi(['blastn', '-query', 'x.fa', '-subject', 'x.fa'], 0, undefined, one)).toBe('blastn -query x.fa -subject x.fa -outfmt 0');
-    expect(ncbiInputs(['blastn', '-query', 'x.fa', '-subject', 'x.fa'], one)).toEqual([]);
+    expect(renamedInputs(['blastn', '-query', 'x.fa', '-subject', 'x.fa'], 0, one, 'ncbi')).toEqual([]);
     expect(ncbi(['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa.gz'], 0, undefined, { query: { ...compressed.query }, subject: { ...compressed.query } })).toBe(
       'blastn -query x.fa -subject x.fa -outfmt 0',
     );
     // A database of the query's name is not a file of that name.
     expect(ncbi(['blastn', '-query', 'nt', '-db', 'nt'], 0, undefined, two)).toBe('blastn -query nt -db nt -outfmt 0');
+  });
+
+  // REV-NCBICMD2 S1 (a): BLAST+ 2.17.0 opens -out first. `-query results … -outfmt 13 -out results` emptied the decompressed
+  // query ("Query is Empty!", exit 0, no results_1.json). The name that the command writes is taken like the argv's words.
+  it('names a decompressed file so that it meets no name that the command writes', () => {
+    const files = (query: string, subject: string, outfmt: string) => ['blastn', '-query', query, '-subject', subject, '-outfmt', outfmt];
+    expect(ncbi(files('results.gz', 's.fa', '13'), CUSTOM_OUTPUT, undefined, { query: { plainName: 'results' } })).toBe(
+      'blastn -query results_1 -subject s.fa -outfmt 13 -out results',
+    );
+    expect(ncbi(files('q.fa', 'Results.gz', '14'), CUSTOM_OUTPUT, undefined, { subject: { plainName: 'Results' } })).toBe(
+      'blastn -query q.fa -subject Results_1 -outfmt 14 -out results',
+    );
+    // The command of another output writes no file: the name stays.
+    expect(ncbi(files('results.gz', 's.fa', '13'), 0, undefined, { query: { plainName: 'results' } })).toBe('blastn -query results -subject s.fa -outfmt 0');
+  });
+
+  // REV-NCBICMD2 S1 (b): `-export_search_strategy=x_1.fa` is one word, and BLAST+ emptied x_1.fa, the decompressed query, through it.
+  it('takes the value of a -flag=value word as a name of the command', () => {
+    const plainQuery = { query: { plainName: 'x.fa' } };
+    expect(ncbi(['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa', '-export_search_strategy=x_1.fa'], 0, undefined, plainQuery)).toBe(
+      'blastn -query x_2.fa -subject x.fa -export_search_strategy=x_1.fa -outfmt 0',
+    );
+    const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+    expect(ncbi(['blastn', '-query', 'x.fa', '-subject', 'x.fa', '-logfile=X_1.FA'], 0, undefined, two)).toBe('blastn -query x.fa -subject x_2.fa -logfile=X_1.FA -outfmt 0');
+  });
+
+  // REV-NCBICMD2 N1: file systems that ignore case fold it as Unicode does (U+017F ſ is s, final ς is σ), after NFC.
+  it('compares names as Unicode folds case, after NFC', () => {
+    expect(ncbi(['blastn', '-query', 'ſ.fa.gz', '-subject', 's.fa'], 0, undefined, { query: { plainName: 'ſ.fa' } })).toBe("blastn -query 'ſ_1.fa' -subject s.fa -outfmt 0");
+    expect(ncbi(['blastn', '-query', 'ας.fa.gz', '-subject', 'ασ.fa'], 0, undefined, { query: { plainName: 'ας.fa' } })).toBe("blastn -query 'ας_1.fa' -subject 'ασ.fa' -outfmt 0");
+    expect(ncbi(['blastn', '-query', 'cafe\u0301.fa.gz', '-subject', 'caf\u00e9.fa'], 0, undefined, { query: { plainName: 'cafe\u0301.fa' } })).toBe(
+      "blastn -query 'cafe\u0301_1.fa' -subject 'caf\u00e9.fa' -outfmt 0",
+    );
+  });
+});
+
+// REV-NCBICMD2 O1 and O2: LOSAT's own commands read the inputs under the same rule as BLAST+'s (`renamedInputs`), but a
+// compressed file as it is, which LOSAT reads.
+describe("LOSAT's commands: the names of the inputs", () => {
+  const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+  const losat = (argv: readonly string[], output: 0 | 6 | typeof CUSTOM_OUTPUT, inputs: CommandInputs) => shellWords(commandWords(argv, output, undefined, inputs));
+
+  // O1: `losat blastn -query x.fa -subject x.fa` searched the query against itself on ws (3 lines in place of 5).
+  it('reads the second of two files of one name under a name of its own, as BLAST+ does', () => {
+    expect(losat(['blastn', '-query', 'x.fa', '-subject', 'x.fa'], 0, two)).toBe('losat blastn -query x.fa -subject x_1.fa -outfmt 0');
+    expect(losat(['blastn', '-query', 'x.fa', '-subject', 'x.fa'], 0, { query: { sha256: 'a1' }, subject: { sha256: 'a1' } })).toBe('losat blastn -query x.fa -subject x.fa -outfmt 0');
+    // Compressed: LOSAT reads them as they are, so only the second file is copied, compressed.
+    const compressed = { query: { plainName: 'x.fa', sha256: 'a1' }, subject: { plainName: 'x.fa', sha256: 'b2' } };
+    expect(losat(['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa.gz'], 0, compressed)).toBe('losat blastn -query x.fa.gz -subject x.fa_1.gz -outfmt 0');
+    expect(losat(['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa'], 0, { query: { plainName: 'x.fa' } })).toBe('losat blastn -query x.fa.gz -subject x.fa -outfmt 0');
+  });
+
+  // O2: `losat blastn -query results … -outfmt 13 -out results` emptied the query on ws ("Query is Empty!", exit 0).
+  it('reads an input that has the name of a file that the command writes under a name of its own', () => {
+    const argv = ['blastn', '-query', 'results', '-subject', 's.fa', '-outfmt', '13'];
+    expect(losat(argv, CUSTOM_OUTPUT, {})).toBe('losat blastn -query results_1 -subject s.fa -outfmt 13 -out results');
+    expect(shellWords(ncbiCommandWords(argv, CUSTOM_OUTPUT, undefined, {}))).toBe('blastn -query results_1 -subject s.fa -outfmt 13 -out results');
+    expect(losat(['blastn', '-query', 'q.fa', '-subject', 'RESULTS', '-outfmt', '14'], CUSTOM_OUTPUT, {})).toBe('losat blastn -query q.fa -subject RESULTS_1 -outfmt 14 -out results');
+    // One file given twice keeps one name.
+    expect(losat(['blastn', '-query', 'results', '-subject', 'results', '-outfmt', '13'], CUSTOM_OUTPUT, {})).toBe(
+      'losat blastn -query results_1 -subject results_1 -outfmt 13 -out results',
+    );
+    expect(losat(['blastn', '-query', 'results', '-subject', 's.fa', '-outfmt', '13'], 6, {})).toBe('losat blastn -query results -subject s.fa -outfmt 6');
+    // A file that blast_formatter writes after the search, in the same folder.
+    const archive = 'losat-run2-blastn-20251104T111640Z.outfmt11.asn';
+    const steps = madeCommandWords(['blastn', '-query', 'results', '-subject', 's.fa'], archive, ['blast_formatter', '-archive', archive, '-outfmt', '13', '-out', 'results'], undefined, {});
+    expect(shellWords(steps[0]!)).toBe(`losat blastn -query results_1 -subject s.fa -outfmt 11 -out ${archive}`);
+    const two5 = madeCommandWords(['blastn', '-query', 'x.fa', '-subject', 'x.fa'], archive, ['blast_formatter', '-archive', archive, '-outfmt', '5'], undefined, two);
+    expect(shellWords(two5[0]!)).toBe(`losat blastn -query x.fa -subject x_1.fa -outfmt 11 -out ${archive}`);
   });
 });
 

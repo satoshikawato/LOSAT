@@ -3,6 +3,7 @@
 import { effectScope, nextTick, shallowRef } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AlignmentsSummary, Candidates, CandidatesState, ExtractOptions, OutputResult, SequencesSummary } from '../../src/application/candidates';
+import type { HeldBySession } from '../../src/application/attention';
 import type { AppState, LettersJobView } from '../../src/application/coordinator';
 import { told } from '../../src/ui/announcer';
 import { CANDIDATES_PLACE, fastaFiles, savedText, type FileSummary } from '../../src/ui/fasta-files';
@@ -30,6 +31,7 @@ function files() {
   for (const kind of ['status', 'alert'] as const) told[kind].value = { key: told[kind].value.key, text: '' };
   const state = shallowRef(NOTHING_CHOSEN);
   const app = shallowRef({ runs: [] } as unknown as AppState);
+  const held = shallowRef<HeldBySession>({ resultsHeld: true, candidatesHeld: false });
   const calls: string[] = [];
   let end: (result: OutputResult<FileSummary>) => void = () => {};
   const write = (busy: 'sequences' | 'alignments') => {
@@ -49,8 +51,8 @@ function files() {
   } as unknown as Candidates;
   const scope = effectScope();
   stop = () => scope.stop();
-  const asked = scope.run(() => fastaFiles(candidates, state, app))!;
-  return { files: asked, state, app, calls, end: (result: OutputResult<FileSummary>) => end(result) };
+  const asked = scope.run(() => fastaFiles(candidates, state, app, held))!;
+  return { files: asked, state, app, held, calls, end: (result: OutputResult<FileSummary>) => end(result) };
 }
 
 /** The texts told, once the watcher, the ended file and the announcer have run. */
@@ -106,6 +108,25 @@ describe('fastaFiles', () => {
     page.files.extract(CANDIDATES_PLACE, EXTRACT);
     page.end({ ok: false, message: 'The file q.fa cannot be read.' });
     expect((await toldNow()).alert).toBe('The file q.fa cannot be read.');
+  });
+
+  it('gives the remedy where LOSAT could not be loaded, with what a reload loses of the session now', async () => {
+    const page = files();
+    const cut = 'The sequences could not be written: LOSAT could not start the part that runs searches';
+    page.files.extract(CANDIDATES_PLACE, EXTRACT);
+    page.held.value = { resultsHeld: true, candidatesHeld: true };
+    page.end({ ok: false, message: cut, unavailable: true });
+    const lost = `${cut}. Reload the page; the results, candidates and notes of this session are then lost.`;
+    expect((await toldNow()).alert).toBe(lost);
+    const failed = page.files.asked.value!.result!;
+    expect(page.files.problem(failed)).toBe(lost);
+    // The candidates were removed meanwhile: a reload loses the results alone.
+    page.held.value = { resultsHeld: true, candidatesHeld: false };
+    expect(page.files.problem(failed)).toBe(`${cut}. Reload the page; the results of this session are then lost.`);
+    // Another failure is said as it is, and a cancelled file or a file written says nothing here.
+    expect(page.files.problem({ ok: false, message: 'The file q.fa cannot be read.' })).toBe('The file q.fa cannot be read.');
+    expect(page.files.problem({ ok: false, message: 'cancelled', cancelled: true })).toBeUndefined();
+    expect(page.files.problem({ ok: true, summary: SEQUENCES })).toBeUndefined();
   });
 
   it("says which run the letters of a database wait for, and that they are read once they have the engine", async () => {

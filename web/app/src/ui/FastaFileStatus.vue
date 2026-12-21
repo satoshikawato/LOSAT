@@ -24,7 +24,7 @@ const far = computed(() => {
 });
 const result = computed(() => (props.files.asked.value?.place === props.place ? props.files.asked.value.result : undefined));
 const summary = computed(() => (result.value?.ok ? result.value.summary : undefined));
-const problem = computed(() => (result.value?.ok === false && !result.value.cancelled ? result.value.message : undefined));
+const problem = computed(() => (result.value === undefined ? undefined : props.files.problem(result.value)));
 const clipped = computed(() => (summary.value?.output === 'sequences' ? summary.value.clipped : []));
 const notes = computed(() => (summary.value?.output === 'sequences' ? summary.value.notes : []));
 

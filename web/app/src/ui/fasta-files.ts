@@ -1,6 +1,6 @@
 // The FASTA files that the Descriptions and the Candidates tab ask for (application/candidates.ts writes one at a
 // time): where the last one was asked, so that its result shows there and stays while another tab is shown; what the
-// file being written does now; and what a screen reader is told of both.
+// file being written does now; what a file that failed says; and what a screen reader is told of them.
 import { computed, shallowRef, watch, type ComputedRef, type ShallowRef } from 'vue';
 import type {
   AlignmentOptions,
@@ -11,6 +11,8 @@ import type {
   OutputResult,
   SequencesSummary,
 } from '../application/candidates';
+import type { HeldBySession } from '../application/attention';
+import { withRemedy } from '../application/availability';
 import type { AppState } from '../application/coordinator';
 import { announce } from './announcer';
 import { formatBytes, formatCounted } from './format';
@@ -35,6 +37,11 @@ export interface FastaFiles {
   extract(place: string, options: ExtractOptions): void;
   exportAlignments(place: string, options?: AlignmentOptions): void;
   cancel(): void;
+  /**
+   * What a file that failed says; undefined for one written or cancelled. Where a part of LOSAT could not be loaded or
+   * stopped, the remedy follows, and what a reload loses of this session now.
+   */
+  problem(result: OutputResult<FileSummary>): string | undefined;
 }
 
 /** "Saved losat-candidates.fa: 3 sequences, 1.2 kB". */
@@ -43,8 +50,18 @@ export function savedText(summary: FileSummary): string {
   return `Saved ${summary.fileName}: ${count.replace(' ', '\u00a0')}, ${formatBytes(summary.bytes)}`;
 }
 
-export function fastaFiles(candidates: Candidates, state: Readonly<ShallowRef<CandidatesState>>, app: Readonly<ShallowRef<AppState>>): FastaFiles {
+/** `held`: what of this session a reload loses (Attention), which the remedy of an unavailable LOSAT names. */
+export function fastaFiles(
+  candidates: Candidates,
+  state: Readonly<ShallowRef<CandidatesState>>,
+  app: Readonly<ShallowRef<AppState>>,
+  held: Readonly<ShallowRef<HeldBySession>>,
+): FastaFiles {
   const asked = shallowRef<AskedFile>();
+  const problem = (result: OutputResult<FileSummary>) => {
+    if (result.ok || result.cancelled === true) return undefined;
+    return result.unavailable === true ? withRemedy(result.message, held.value) : result.message;
+  };
   const phase = computed(() => {
     const { busy } = state.value;
     if (busy === undefined) return undefined;
@@ -63,7 +80,7 @@ export function fastaFiles(candidates: Candidates, state: Readonly<ShallowRef<Ca
     const result = await file();
     asked.value = { place, result };
     if (result.ok) announce(savedText(result.summary));
-    else announce(result.cancelled ? 'Cancelled' : result.message, result.cancelled ? 'status' : 'alert');
+    else announce(problem(result) ?? 'Cancelled', result.cancelled ? 'status' : 'alert');
   }
   return {
     asked,
@@ -71,5 +88,6 @@ export function fastaFiles(candidates: Candidates, state: Readonly<ShallowRef<Ca
     extract: (place, options) => void write(place, () => candidates.extract(options)),
     exportAlignments: (place, options) => void write(place, () => candidates.exportAlignments(options)),
     cancel: () => candidates.cancel(),
+    problem,
   };
 }

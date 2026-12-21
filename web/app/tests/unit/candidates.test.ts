@@ -3,7 +3,7 @@
 // of intervals of any runs, roles and databases, as the reading of the runs' inputs does.
 import { describe, expect, it, vi } from 'vitest';
 import type { ProgramId, ShownIds } from 'losat/domain';
-import type { HspRecord } from 'losat/ports';
+import { UnavailableError, type HspRecord } from 'losat/ports';
 import {
   ALIGNMENTS_FILE,
   candidateKey,
@@ -169,15 +169,15 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
   const saved: SavedFile[] = [];
   const reads: Array<readonly ResidueRequest[]> = [];
   const hspReads: Array<readonly [runId: string, indices: readonly number[]]> = [];
-  /** What the readings throw, once set. */
-  const fail: { letters?: string; records: Map<string, string> } = { records: new Map() };
+  /** What the readings throw, once set: an Error with the message, or the error given. */
+  const fail: { letters?: string | Error; records: Map<string, string> } = { records: new Map() };
   const read: ReadResidues = async function* (requests, onTitle) {
     reads.push(requests);
     for (const [k, request] of requests.entries()) {
       onTitle?.(k, encoder.encode(limits.titles?.[request.id] ?? ''));
       const text = letters(request);
       for (const { from, to } of request.intervals) yield encoder.encode(text.slice(from - 1, to));
-      if (fail.letters !== undefined) throw new Error(fail.letters);
+      if (fail.letters !== undefined) throw typeof fail.letters === 'string' ? new Error(fail.letters) : fail.letters;
     }
   };
   /** The signal of each file's reading, and of each that was closed. */
@@ -653,6 +653,21 @@ describe('the sequences of the candidates', () => {
     expect(candidates.state.get()).toMatchObject({ message: expect.any(String) as string, last: (written as { summary: object }).summary });
     candidates.add([]);
     expect(candidates.state.get()).not.toHaveProperty('message');
+  });
+
+  it('says that a file failed as a part of LOSAT could not be loaded, for the remedy, and keeps the candidates and notes', async () => {
+    const { candidates, sources, saved, fail } = setup();
+    candidates.add(await sources('r1'));
+    candidates.setNote('r1/0/0/0', 'n');
+    const before = candidates.state.get().candidates;
+    // As the Engine worker's file cannot be loaded for the letters of a database, or the Data worker ended.
+    fail.letters = new UnavailableError('LOSAT could not start the part that runs searches');
+    const message = 'The sequences could not be written: LOSAT could not start the part that runs searches';
+    expect(await candidates.extract()).toEqual({ ok: false, message, unavailable: true });
+    fail.letters = 'the file is gone';
+    expect(await candidates.extract()).toEqual({ ok: false, message: 'The sequences could not be written: the file is gone' });
+    expect(saved).toEqual([]);
+    expect(candidates.state.get().candidates).toEqual(before);
   });
 });
 

@@ -11,7 +11,7 @@
 // operation is linear in the number of candidates (sorting n log n), and both files are written as they are read,
 // through the writer of the exports (design §12.1), so that neither a file nor a long record is held whole.
 import { failureText, type InputRole, type ProgramId } from 'losat/domain';
-import type { HspRecord } from 'losat/ports';
+import { isUnavailable, type HspRecord } from 'losat/ports';
 import { isClipped, type HspCoordinates, type Interval } from '../domain/coordinates';
 import {
   alignmentFasta,
@@ -170,8 +170,13 @@ export interface AlignmentsSummary {
   readonly notWritten: readonly NotWritten[];
 }
 
-/** `cancelled`: the user ended it (`cancel`), and no message is shown. */
-export type OutputResult<S> = { readonly ok: true; readonly summary: S } | { readonly ok: false; readonly message: string; readonly cancelled?: true };
+/**
+ * `cancelled`: the user ended it (`cancel`), and no message is shown. `unavailable`: a part of LOSAT could not be loaded or
+ * stopped (an UnavailableError), and the screen gives the remedy with what a reload loses (`withRemedy`).
+ */
+export type OutputResult<S> =
+  | { readonly ok: true; readonly summary: S }
+  | { readonly ok: false; readonly message: string; readonly cancelled?: true; readonly unavailable?: true };
 export type AddResult =
   | { readonly ok: true; readonly added: number; /** In the list before, or given twice. */ readonly already: number }
   | { readonly ok: false; readonly message: string };
@@ -498,7 +503,7 @@ export class Candidates {
       }
       const message = `The ${output} could not be written: ${failureText(error).message}`;
       this.set({ ...ended, message });
-      return { ok: false, message };
+      return { ok: false, message, ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
     } finally {
       this.writing = undefined;
     }

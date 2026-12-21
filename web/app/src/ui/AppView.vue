@@ -275,7 +275,7 @@ useRunAnnouncements(state, useStore(props.results.state));
 const resultsView = ref<ResultsView>('hits');
 /** The subjects marked in the Descriptions, and the FASTA files asked there and in the Candidates tab: kept while another tab is shown. */
 const marks = shallowRef<SubjectMarks>(NO_MARKS);
-const files = fastaFiles(props.candidates, candidatesState, state);
+const files = fastaFiles(props.candidates, candidatesState, state, attentionState);
 
 /**
  * Opens a run's results: "Run LOSAT" goes straight to the results page of the run it started, as

@@ -325,15 +325,18 @@ impl TblastnArgs {
         // `ArchiveFormatRequested` parses `-outfmt` (blast_args.cpp:2745-2748) before the
         // option handlers run; a format that NCBI runs and LOSAT does not write is rejected
         // there too. `GetExportSearchStrategyStream` comes first: it creates the search strategy
-        // file (`strategy::open_strategy_file`), which an error after it leaves empty; with it a
-        // value that does not parse is left to the formatting handler
-        // (`app::early_format_choice`).
+        // file (`strategy::open_strategy_file`), which an error after it leaves empty; with it,
+        // or with an imported strategy, a value that does not parse is left to the formatting
+        // handler (`app::early_format_choice`).
         let strategy_file = crate::report::archive::strategy::open_strategy_file(
             args.export_search_strategy.as_deref(),
             "TBLASTN",
         )?;
         let outfmt_bytes = crate::utils::os_bytes::os_str_bytes(&args.outfmt).into_owned();
-        let choice = app::early_format_choice(&outfmt_bytes, strategy_file.is_some())?;
+        let choice = app::early_format_choice(
+            &outfmt_bytes,
+            strategy_file.is_some() || args.import.is_some(),
+        )?;
         let format = choice.report_format(app::Program::Tblastn, args.out.as_deref())?;
         // The BLAST archive (outfmt 11): its request, before anything is read or written.
         // The error archives follow the `-outfmt` text (`writes_error_archive`).
@@ -368,10 +371,20 @@ impl TblastnArgs {
             }
             None => &mut stderr,
         };
-        // An imported strategy's warnings (`RecoverSearchStrategy`), before the program's own.
-        if let Some(import) = &args.import {
-            diagnostics.write_all(&import.warning_lines())?;
-        }
+        // The run of an imported strategy takes `-query_loc`, `-query`, `-out` and the formatting
+        // options here, before the database arguments (`import::before_database`).
+        let early = match crate::report::archive::read::import::before_database(
+            &args,
+            &mut *diagnostics,
+            archive.as_ref(),
+        ) {
+            Ok(early) => early,
+            Err(error) => {
+                write_run_error_archive(&args, &io, archive.as_ref(), &error);
+                return Err(error);
+            }
+        };
+        let (early_query, early_out) = early.map(|files| (files.query, files.out)).unzip();
         // The taxid or seqid list (line DI-8): NCBI's handler of the database arguments
         // (`s_GetTaxIDList`, `CSeqDBFileGiList`) comes before the other option handlers
         // (`m_BlastDbArgs` is among the first of `CBlastpAppArgs`' `m_Args`, blastp_args.cpp:61-65)
@@ -522,10 +535,9 @@ impl TblastnArgs {
             RunIo::Files => {
                 // NCBI opens the query file inside `Run` too: its error is saved and an error
                 // archive follows.
-                match crate::report::archive::read::import::ImportRun::open_query(
-                    args.import.as_ref(),
-                    &args.query,
-                    "TBLASTN",
+                match early_query.map_or_else(
+                    || crate::blastinput::input_files::open_input(&args.query, "query", "TBLASTN"),
+                    Ok,
                 ) {
                     Ok(file) => Input::File(file),
                     Err(error) => {
@@ -536,7 +548,7 @@ impl TblastnArgs {
             }
             RunIo::Memory { query, .. } => Input::Bytes(query),
         };
-        let mut stream = report_stream(&args, &io)?;
+        let mut stream = report_stream(&args, &io, early_out)?;
         // The format as the reports read it: the number and the custom fields, or the value as
         // given when it has a delimiter, which `normalized` drops and the custom tabular report
         // reads (`tabular::tabular_spec`, which parses it again as NCBI does).
@@ -710,7 +722,7 @@ fn write_run_error_archive(
     let Some(lines) = super::archive::error_lines(error, true) else {
         return;
     };
-    if let Ok(mut report) = report_stream(args, io) {
+    if let Ok(mut report) = report_stream(args, io, None) {
         let _ = write_error_archive(io, handle, error, &lines, &mut report);
         let _ = report.finish(Ok(()));
     }
@@ -735,11 +747,16 @@ fn write_error_archive(
 }
 
 /// The report stream of a run: the `-out` file (created) or standard output, or the report
-/// in memory (`RunIo::Memory`).
-fn report_stream(args: &TblastnArgs, io: &RunIo<'_>) -> Result<crate::cli::ReportStream> {
+/// in memory (`RunIo::Memory`). `out`: the file that the run of an imported strategy has opened
+/// already (`import::EarlyFiles`).
+fn report_stream(
+    args: &TblastnArgs,
+    io: &RunIo<'_>,
+    out: Option<Option<std::fs::File>>,
+) -> Result<crate::cli::ReportStream> {
     Ok(match io {
         RunIo::Files => crate::cli::ReportStream::of_cli(
-            open_out_file(args)?,
+            out.map_or_else(|| open_out_file(args), Ok)?,
             "tblastn",
             crate::utils::os_bytes::os_str_bytes(&args.outfmt),
             args.strategy.as_ref(),

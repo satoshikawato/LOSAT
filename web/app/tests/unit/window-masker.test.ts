@@ -156,7 +156,8 @@ describe('the draft and the counts file', () => {
     if (isToolRun(run0)) throw new Error('expected search run');
     const snapshot = run0.snapshot;
     expect(snapshot.argv.slice(-2)).toEqual(['-window_masker_db', 'mg1655_u9.obinary']);
-    expect(snapshot.windowMasker).toEqual({ name: 'mg1655_u9.obinary', file, size: 5, lastModified: 1_700_000_000_000 });
+    const ends = await sha256Hex(new Uint8Array([1, 2, 3, 4, 5]));
+    expect(snapshot.windowMasker).toEqual({ name: 'mg1655_u9.obinary', file, size: 5, lastModified: 1_700_000_000_000, ends });
   });
 
   it('records what the run did with the counts, and keeps the counts in the session only', async () => {

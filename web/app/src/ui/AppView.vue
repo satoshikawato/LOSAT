@@ -67,6 +67,8 @@ const props = defineProps<{
   /** The version of the engine (LOSAT/Cargo.toml). */
   version: string;
   usesFakeEngine: boolean;
+  /** Google Analytics counts the visits of this build (docs/web/analytics.md). */
+  countsVisits: boolean;
 }>();
 /** Search, Results, and Tools (with sub-tabs for WindowMasker, Masking, makeblastdb, and Format Archive): tabs, each with its panel (WA2-AX-12). */
 const ids = useId();
@@ -631,7 +633,7 @@ onUnmounted(() => {
       <StorageStatus :storage="state.storage" />
     </div>
   </main>
-  <PageFooter :version="version" :release="releaseState.own" :offline="releaseState.offline" @try-again="releases.tryAgain()" />
+  <PageFooter :version="version" :release="releaseState.own" :offline="releaseState.offline" :counts-visits="countsVisits" @try-again="releases.tryAgain()" />
   <ReplaceDialog
     name="replace-input"
     :open="settingsState.question !== undefined"

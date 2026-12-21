@@ -601,12 +601,18 @@ impl TblastnArgs {
             self.num_alignments,
             &self.formatting,
         )?;
-        lines.write(&mut *diagnostics, self.archive.as_ref())?;
-        // An imported strategy's warnings for the options it replaces
-        // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
-        if let Some(import) = &self.import {
-            diagnostics.write_all(&import.option_warning_lines())?;
-        }
+        crate::report::archive::read::import::ImportRun::write_handler_lines(
+            self.import.as_ref(),
+            &lines,
+            &mut *diagnostics,
+            self.archive.as_ref(),
+        )?;
+        // The index arguments' error and the warnings for the options that an imported strategy
+        // replaces come after the formatting handler's (`ImportRun::after_database`).
+        crate::report::archive::read::import::ImportRun::after_database(
+            self.import.as_ref(),
+            &mut *diagnostics,
+        )?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:893-903 (the
         // composition-based statistics handler; `blastinput/app.rs`)
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:866-875

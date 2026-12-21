@@ -108,7 +108,10 @@ export interface DatasetStore {
 }
 
 /** The letters of `reads` (`DatasetStore.openResidues`), read as they are taken; leaving the loop ends the reading. */
-export async function* residues(store: DatasetStore, reads: readonly ResidueRead[]): AsyncGenerator<Uint8Array, void, void> {
+export async function* residues(
+  store: Pick<DatasetStore, 'openResidues' | 'nextResidues' | 'closeResidues'>,
+  reads: readonly ResidueRead[],
+): AsyncGenerator<Uint8Array, void, void> {
   const reading = await store.openResidues(reads);
   try {
     for (let part = await store.nextResidues(reading); part !== undefined; part = await store.nextResidues(reading)) yield part;

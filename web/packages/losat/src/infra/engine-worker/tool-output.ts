@@ -1,11 +1,14 @@
 // Where the output of a tool run goes on the main thread (D-WW3-6; line NP WW3a, 2026-11-22): the Engine worker posts the
 // run's standard output, standard error and file frames as the tool writes them, and the Gateway hands each to this router,
-// which gives it to the caller's sink, or, for a stream without one, keeps it as a Blob. Nothing is joined into one array:
-// a stream without a sink is a list of chunks that become a Blob (a browser may keep a large Blob out of the page's memory),
-// and a stream with one keeps nothing.
+// which gives it to the caller's sink, or, for a stream without one, keeps it as a Blob. A stream without a sink is never
+// joined into one array: it is a list of chunks that become a Blob (a browser may keep a large Blob out of the page's
+// memory); a stream with one keeps nothing.
 //
 // The calls come in order and one at a time: every chunk and frame is queued behind the one before, and a sink's call is
-// awaited before the next call of the router. The engine does not wait for the router: the worker stops it while more
+// awaited before the next call of the router. The chunks of a stream with a sink that queue one after another go to it in
+// one call, up to `SINK_PIECE` bytes: a tool that writes a line at a time (blastdbcmd writes a line of its standard error
+// for each ID of -entry_batch that it does not find) waits for one call of the sink, not for one a line, while the sink
+// is behind. The engine does not wait for the router: the worker stops it while more
 // than the credit's limit of the bytes that it posted wait for the sinks (tool-credit.ts, D-WW3-11), where the page can
 // share memory with the worker; without that, the events queue here until the sink has taken them.
 //
@@ -23,6 +26,8 @@ import { postedBytes } from './tool-credit.js';
 export const BLOB_FOLD_BYTES = 32 * 1024 * 1024;
 /** The most bytes of a collected file of the directory that one call of an `onFile` sink takes. */
 const OFFER_PIECE = 1024 * 1024;
+/** The most bytes of the chunks of a stream that one call of its sink takes together; a larger chunk goes alone. */
+export const SINK_PIECE = 1024 * 1024;
 /** The most zero bytes that a hole of a collected file puts in one piece. */
 const ZEROS_PIECE = 1024 * 1024;
 const ZEROS = new Uint8Array(ZEROS_PIECE);
@@ -121,8 +126,29 @@ export interface ToolCollected {
   readonly files: readonly ToolFile[];
 }
 
+/** The chunks of a stream that wait at the end of the queue for one call of its sink, and their bytes. */
+interface WaitingChunks {
+  readonly stream: 'stdout' | 'stderr';
+  readonly chunks: Uint8Array[];
+  bytes: number;
+}
+
+/** `chunks`, of `bytes` together, in one array: the one chunk itself, or a new array. */
+function joined(chunks: readonly Uint8Array[], bytes: number): Uint8Array {
+  if (chunks.length === 1) return chunks[0]!;
+  const all = new Uint8Array(bytes);
+  let at = 0;
+  for (const chunk of chunks) {
+    all.set(chunk, at);
+    at += chunk.length;
+  }
+  return all;
+}
+
 export class ToolOutputRouter {
   private tail: Promise<void> = Promise.resolve();
+  /** The chunks of a stream with a sink queued last, which a chunk of the same stream joins (`SINK_PIECE`). */
+  private waiting: WaitingChunks | undefined;
   private failure: { readonly error: unknown } | undefined;
   private readonly stdoutBlob = new CollectedBlob();
   private readonly stderrBlob = new CollectedBlob();
@@ -144,14 +170,31 @@ export class ToolOutputRouter {
 
   /** A chunk of the tool's standard output; the router owns it from here. */
   stdout(chunk: Uint8Array): void {
-    const sink = this.sinks?.onStdout;
-    this.queue(() => (sink === undefined ? this.stdoutBlob.append(chunk) : sink(chunk)), chunk.length);
+    this.chunk('stdout', chunk, this.sinks?.onStdout, this.stdoutBlob);
   }
 
   /** A chunk of the tool's standard error; the router owns it from here. */
   stderr(chunk: Uint8Array): void {
-    const sink = this.sinks?.onStderr;
-    this.queue(() => (sink === undefined ? this.stderrBlob.append(chunk) : sink(chunk)), chunk.length);
+    this.chunk('stderr', chunk, this.sinks?.onStderr, this.stderrBlob);
+  }
+
+  /**
+   * A chunk of `stream`: into its Blob without a sink; with one, with the chunks of the stream that wait at the end of the
+   * queue where they stay within `SINK_PIECE` bytes, else in a call of its own.
+   */
+  private chunk(stream: WaitingChunks['stream'], chunk: Uint8Array, sink: ((chunk: Uint8Array) => void | Promise<void>) | undefined, blob: CollectedBlob): void {
+    if (sink === undefined) {
+      this.queue(() => blob.append(chunk), chunk.length);
+      return;
+    }
+    const last = this.waiting;
+    if (last?.stream === stream && last.bytes + chunk.length <= SINK_PIECE) {
+      last.chunks.push(chunk);
+      last.bytes += chunk.length;
+      return;
+    }
+    const waiting: WaitingChunks = { stream, chunks: [chunk], bytes: chunk.length };
+    this.queue(() => sink(joined(waiting.chunks, waiting.bytes)), () => waiting.bytes, waiting);
   }
 
   /** A frame of stream 12: the beginning, bytes, truncation or end of a file. */
@@ -188,13 +231,19 @@ export class ToolOutputRouter {
    */
   abort(reason: unknown): Promise<void> {
     this.failure ??= { error: reason };
+    this.waiting = undefined;
     this.tail = this.tail.then(() => this.abortOpen(reason));
     return this.tail;
   }
 
-  /** Queues `work` for `size` posted bytes, which the credit takes when the work is done or dropped. */
-  private queue(work: () => void | Promise<void>, size: number): void {
+  /**
+   * Queues `work` for `size` posted bytes, which the credit takes when the work is done or dropped; `waiting`: the chunks
+   * that it gives to a sink, which later chunks join until it begins.
+   */
+  private queue(work: () => void | Promise<void>, size: number | (() => number), waiting?: WaitingChunks): void {
+    this.waiting = waiting;
     this.tail = this.tail.then(async () => {
+      if (this.waiting === waiting) this.waiting = undefined;
       try {
         if (this.failure !== undefined) return;
         try {
@@ -205,7 +254,7 @@ export class ToolOutputRouter {
           await this.abortOpen(error);
         }
       } finally {
-        this.credit?.take(size);
+        this.credit?.take(typeof size === 'number' ? size : size());
       }
     });
   }

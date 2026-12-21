@@ -5,7 +5,7 @@ import { UnavailableError, type WholeFileInflater } from 'losat/ports';
 import { siteHeaders } from '../../build/headers';
 import type { AvailabilityState } from '../../src/application/availability';
 import { SearchDraft } from '../../src/application/draft';
-import { ExampleLoader, type ExamplesDeps, type ExamplesState } from '../../src/application/examples';
+import { ExampleLoader, failedSentence, type ExamplesDeps, type ExamplesState } from '../../src/application/examples';
 import { Store } from '../../src/application/store';
 import { EXAMPLE_BYTE_LIMIT, EXAMPLE_SETS, exampleById, exampleHost, exampleName, exampleQuery, exampleQuerySources, examplesFor, exampleTerms } from '../../src/domain/examples';
 import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
@@ -667,17 +667,45 @@ describe('The small examples, which are part of the site', () => {
     expect(exampleName(SIXTEEN_S)).toBe('Example 16S rRNA (bacteria)');
   });
 
-  it('say so when their module could not be loaded, and leave the draft as it was', async () => {
-    const { draft, examples, settle } = setup({ bundled: () => Promise.reject(new TypeError('Failed to fetch')) });
+  it('say so when their module could not be loaded, leave the draft as it was, and load when pressed again', async () => {
+    let broken = true;
+    const { draft, examples, settle } = setup({
+      bundled: () => (broken ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve(SMALL_EXAMPLES)),
+    });
     draft.setPaste('query', '>old\nACGT\n');
     examples.load('small-16s');
     await settle();
-    expect(examples.state.get().load).toEqual({
-      id: 'small-16s',
-      progress: { state: 'failed', message: 'The small example could not be loaded. Reload the page.' },
-    });
+    const { load } = examples.state.get();
+    expect(load?.id).toBe('small-16s');
+    if (load?.progress.state !== 'failed') throw new Error('the load did not fail');
+    const says = 'The small example could not be loaded. Press Small example again. If that does not help, reload the page';
+    expect(failedSentence(load.progress, false)).toBe(`${says}.`);
+    expect(failedSentence(load.progress, true)).toBe(`${says}; the results of this session are then lost.`);
     expect(draft.state.get().query.paste).toBe('>old\nACGT\n');
     expect(draft.state.get().subject.sources).toEqual([]);
+    broken = false;
+    examples.load('small-16s');
+    await settle();
+    expect(examples.state.get().load).toBeUndefined();
+    expect(draft.state.get().subject.sources.map((source) => source.name)).toEqual(['16S_rRNA.fasta']);
+  });
+
+  it('put nothing in the inputs after Cancel, while their module loads', async () => {
+    let arrive: () => void = () => undefined;
+    const { draft, examples, settle } = setup({
+      bundled: () => new Promise((resolve) => (arrive = () => resolve(SMALL_EXAMPLES))),
+    });
+    draft.setPaste('query', '>old\nACGT\n');
+    examples.load('small-16s');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(examples.state.get().load).toEqual({ id: 'small-16s', progress: { state: 'asking' } });
+    examples.cancel();
+    arrive();
+    await settle();
+    expect(draft.state.get().query.paste).toBe('>old\nACGT\n');
+    expect(draft.state.get().subject.sources).toEqual([]);
+    expect(examples.state.get().load).toBeUndefined();
+    expect(examples.state.get().loaded).toBeUndefined();
   });
 
   it('end at a mode that has no button for them, while their module loads', async () => {

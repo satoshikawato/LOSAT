@@ -174,7 +174,7 @@ export const EXAMPLE_SETS: readonly ExampleSet[] = Object.freeze([
     fileName: 'recA_regions.fasta',
     sequences: 4,
     provenance:
-      'The recA gene with 500 nt on each side from the RefSeq genomes (NCBI) of Staphylococcus aureus (NC_007795.1), ' +
+      'The recA gene with about 500 nt on each side from the RefSeq genomes (NCBI) of Staphylococcus aureus (NC_007795.1), ' +
       'Escherichia coli K-12 (NC_000913.3) and Synechocystis sp. PCC 6803 (NC_000911.1), and the thyA gene of E. coli K-12.',
     terms: REFSEQ_TERMS,
     queries: { protein: BSU_RECA_PROTEIN, nucleotide: BSU_RECA_CDS },

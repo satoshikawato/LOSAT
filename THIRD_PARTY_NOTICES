@@ -784,7 +784,8 @@ NCBI's own data, INSDC, Ensembl, the Protein Data Bank). The data that do:
   states that its data (hidden Markov models, alignments and thresholds) are available via a
   license that is free to academics and not to commercial users
   (https://smart.embl.de/about.cgi); it states no terms for the description text of a family.
-Files: LOSAT/tests/THIRD_PARTY_DATA.md lists them.
+Files: LOSAT/tests/THIRD_PARTY_DATA.md lists those of the tests; LOSAT Web's eight records are in the
+two files of web/app/ named above.
 License: the licenses named above; LOSAT's own tests are under the MIT License.
 
 ===============================================================================

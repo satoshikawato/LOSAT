@@ -10,7 +10,7 @@
 // keeps the focus (WA2-AX-04).
 import { computed, onBeforeUpdate, onUpdated, ref, watch } from 'vue';
 import type { ProgramId } from 'losat/domain';
-import type { ExampleLoader } from '../application/examples';
+import { failedSentence, type ExampleLoader } from '../application/examples';
 import {
   exampleById,
   exampleHost,
@@ -29,10 +29,20 @@ import HelpTip from './HelpTip.vue';
 import LosatLoader from './LosatLoader.vue';
 import { useStore } from './useStore';
 
-const props = defineProps<{ examples: ExampleLoader; program: ProgramId }>();
+const props = defineProps<{
+  examples: ExampleLoader;
+  program: ProgramId;
+  /** Whether runs hold results, which a reload loses. */
+  resultsHeld: boolean;
+}>();
 const state = useStore(props.examples.state);
 const sets = computed(() => examplesFor(props.program));
 const load = computed(() => state.value.load);
+/** What the line says of a load that failed; undefined while none did. */
+const failed = computed(() => {
+  const progress = load.value?.progress;
+  return progress?.state === 'failed' ? failedSentence(progress, props.resultsHeld) : undefined;
+});
 /** A note on a set of this mode. */
 const note = computed(() => (sets.value.some((set) => set.id === state.value.note?.id) ? state.value.note : undefined));
 
@@ -159,8 +169,8 @@ watch(
     if (loaded !== undefined) announce(`${exampleName(exampleById(loaded.id))} loaded. ${note.value?.id === loaded.id ? note.value.text : ''}`);
   },
 );
-watch(load, (now) => {
-  if (now?.progress.state === 'failed') announce(now.progress.message, 'alert');
+watch(load, () => {
+  if (failed.value !== undefined) announce(failed.value, 'alert');
 });
 
 const buttons: Partial<Record<ExampleId, HTMLButtonElement>> = {};
@@ -253,9 +263,7 @@ function remove(set: DownloadExample): void {
       </ul>
       <HelpTip id="example" label="About the examples" :text="help" />
     </div>
-    <p v-if="load?.progress.state === 'failed'" class="error" data-testid="example-error">
-      {{ load.progress.message }}
-    </p>
+    <p v-if="failed !== undefined" class="error" data-testid="example-error">{{ failed }}</p>
     <p v-if="note" class="muted" data-testid="example-note">{{ note.text }}</p>
   </div>
 </template>

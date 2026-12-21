@@ -55,9 +55,19 @@ export type ExampleLoad =
   | { readonly state: 'saving' }
   /**
    * With `unavailable`, refused as a part of LOSAT could not be loaded or stopped (an UnavailableError, with the remedy):
-   * it goes once LOSAT works (Availability).
+   * it goes once LOSAT works (Availability). With `again`, the site's own file of the set could not be loaded, and `again`
+   * names the button to press again (failedSentence).
    */
-  | { readonly state: 'failed'; readonly message: string; readonly unavailable?: true };
+  | { readonly state: 'failed'; readonly message: string; readonly unavailable?: true; readonly again?: string };
+
+/**
+ * What the line says of a load that failed. For a file of the site it gives the remedy: the button pressed again is enough
+ * after a break in the network, and only a reload helps once a new release of the site took the file away, which loses the
+ * results that runs hold now (`resultsHeld`).
+ */
+export function failedSentence({ message, again }: Extract<ExampleLoad, { state: 'failed' }>, resultsHeld: boolean): string {
+  return again === undefined ? message : withRemedy(message, resultsHeld, `Press ${again} again.`);
+}
 
 export interface ExamplesState {
   /** The saved copy of each set that was looked up; null when there is none. Only a set that is downloaded has one. */
@@ -100,7 +110,8 @@ export interface ExamplesDeps {
 /** What a load says of itself, on the row of its set. */
 interface LoadReport {
   readonly progress: (next: ExampleLoad) => void;
-  readonly fail: (message: string) => void;
+  /** With `again`, the button to press again (ExampleLoad). */
+  readonly fail: (message: string, again?: string) => void;
   /** Not the set's fault: what the page says, with the remedy, until LOSAT works again (the constructor). */
   readonly refuse: (problem: string) => void;
 }
@@ -290,7 +301,7 @@ export class ExampleLoader {
     };
     return {
       progress,
-      fail: (message) => progress({ state: 'failed', message }),
+      fail: (message, again) => progress({ state: 'failed', message, ...(again === undefined ? {} : { again }) }),
       refuse: (problem) => progress({ state: 'failed', message: withRemedy(problem), unavailable: true }),
     };
   }
@@ -301,7 +312,7 @@ export class ExampleLoader {
     try {
       records = await this.deps.bundled();
     } catch {
-      fail(withRemedy('The small example could not be loaded'));
+      fail('The small example could not be loaded', set.label);
       return;
     }
     if (!signal.aborted) this.finish(set, records[set.id]);

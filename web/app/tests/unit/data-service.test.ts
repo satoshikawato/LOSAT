@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex } from 'losat';
+import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
@@ -1084,6 +1084,23 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     expect(read).toEqual([MIB]);
   });
 
+  it('opens no scan for a compressed source that was stopped while it waited for its turn to be inflated', async () => {
+    const { inflater, calls } = scripted({ compression: 'gzip' });
+    const stop = new AbortController();
+    const waited: FileInflater = {
+      open: async (name, sink) => {
+        const inflation = await inflater.open(name, sink);
+        stop.abort();
+        return inflation;
+      },
+    };
+    let scans = 0;
+    const { data } = service({ inflater: waited, scanner: { scan: async () => (scans++, { records: [] }) } });
+    await expect(data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE, undefined, stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(scans).toBe(0);
+    expect(calls).toEqual(['open x.fa.gz', 'cancel']);
+  });
+
   it("stops inflating a tool's file once its signal is given, before its first range too, and leaves nothing of it", async () => {
     const { inflater, calls } = scripted({ compression: 'gzip' });
     const stop = new AbortController();
@@ -1131,10 +1148,14 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     const MEMORY = { name: 'InputMemoryError', message: 'This input needs more memory than the browser can give.' };
     const full = new EngineStoppedError('The engine stopped (it ran out of memory): …', { outOfMemory: true });
     const trapped = new EngineStoppedError('The engine stopped: unreachable');
+    // An instance that could not be opened is LOSAT's failure (openInstance), and a RangeError of the engine's side is not the page's.
+    const unopened = new UnavailableError('LOSAT could not start its engine (WebAssembly.instantiate(): Out of memory)');
     for (const [error, said] of [
       [full, MEMORY],
       [new EngineAllocationError("the browser could not hold the engine's answer of 9 bytes"), MEMORY],
       [trapped, { name: 'EngineStoppedError', message: trapped.message }],
+      [unopened, { name: 'UnavailableError', message: unopened.message }],
+      [new RangeError('Out of memory'), { name: 'RangeError' }],
     ] as const) {
       const scanner: RecordScanner = { scan: () => Promise.reject(error) };
       const { inflater } = scripted({ compression: 'gzip', plain: 'x.fa' });
@@ -1160,6 +1181,9 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     const source = await data.addSource(new Unheld([THREE], 'x.fa'));
     const { revisionId } = await data.indexSource(source.sourceId, NUCLEOTIDE);
     await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(MEMORY);
+    const reading = service();
+    const read = await reading.data.addSource(new Unheld([THREE], 'x.fa'));
+    await expect(reading.data.indexSource(read.sourceId, NUCLEOTIDE)).rejects.toMatchObject(MEMORY);
   });
 
   it('gives the first bytes of a file that is no source, reading no more of a compressed one than they need', async () => {

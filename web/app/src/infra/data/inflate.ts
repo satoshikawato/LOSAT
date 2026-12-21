@@ -118,6 +118,11 @@ export async function inflateAndScan<T>(file: File, inflater: FileInflater, opti
   const collector = new PartCollector(maxBytes);
   const inflation = await inflater.open(file.name, (chunk) => collector.add(chunk));
   if (inflation === undefined) return undefined;
+  // One that waited for its turn (FileInflater.open) may be unwanted by now: it waits for no scan.
+  if (signal?.aborted === true) {
+    await inflation.cancel();
+    signal.throwIfAborted();
+  }
   let failure: { readonly error: unknown } | undefined;
   const checkLimit = () => {
     if (collector.over) throw new InflatedTooLargeError(maxBytes);

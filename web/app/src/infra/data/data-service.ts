@@ -390,7 +390,12 @@ export class DataService implements DataGateway {
   }
 
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
-    return withinMemory(async () => this.deps.checker.check(reader, (await this.assembleRunInput(revisionIds)).bytes));
+    return withinMemory(async () => {
+      const { bytes } = await this.assembleRunInput(revisionIds).catch((error: unknown) => {
+        throw pageMemory(error);
+      });
+      return this.deps.checker.check(reader, bytes);
+    });
   }
 
   async dropSource(sourceId: string): Promise<void> {
@@ -1075,16 +1080,21 @@ function sessionFilePrefix(token: string): string {
   return `tool-inputs/${token}`;
 }
 
-/**
- * What `read` gives; InputMemoryError when it fails for want of memory: the engine's (isOutOfMemory), or the page's for the
- * bytes of the input (a RangeError; one thrown within a call of the engine is an EngineStoppedError).
- */
+/** What `read` gives; InputMemoryError when the engine had no memory for the input (isOutOfMemory), or the page (pageMemory). */
 async function withinMemory<T>(read: () => Promise<T>): Promise<T> {
   try {
     return await read();
   } catch (error) {
-    throw isOutOfMemory(error) || isInstanceOf(error, RangeError) ? new InputMemoryError({ cause: error }) : error;
+    throw isOutOfMemory(error) ? new InputMemoryError({ cause: error }) : error;
   }
+}
+
+/**
+ * An error of the page's reads and joins of the bytes of an input: InputMemoryError for a RangeError (a buffer the browser could
+ * not allocate). Only there: a failure to open an instance of the engine is LOSAT's (openInstance of the package), not the input's.
+ */
+function pageMemory(error: unknown): unknown {
+  return isInstanceOf(error, RangeError) ? new InputMemoryError({ cause: error }) : error;
 }
 
 /**
@@ -1128,7 +1138,7 @@ function recordTable(records: readonly IndexedRecord[], size: number, stop: numb
 /**
  * The bytes of a source in ranges of `chunkBytes`, in order. `onRead` is told, once the reader has taken
  * a range and asks for the next one (or ends), how many bytes it has taken and the source's size. Ends with the reason of
- * `signal` at the range after it was given.
+ * `signal` at the range after it was given, and with InputMemoryError at a range that the page has no memory for (pageMemory).
  */
 async function* readChunks(
   file: Blob,
@@ -1139,7 +1149,9 @@ async function* readChunks(
   for (let offset = 0; offset < file.size; offset += chunkBytes) {
     signal?.throwIfAborted();
     const end = Math.min(file.size, offset + chunkBytes);
-    yield readRange(file, offset, end);
+    yield readRange(file, offset, end).catch((error: unknown) => {
+      throw pageMemory(error);
+    });
     onRead?.(end, file.size);
   }
 }

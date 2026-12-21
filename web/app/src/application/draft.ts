@@ -78,7 +78,8 @@ import {
   type DatabasePickKind,
   type DbMaskMode,
 } from '../domain/blast-db';
-import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, QueryFileSnapshot, ToolFileOrigin } from '../domain/run';
+import type { DatabaseFilterFileSnapshot, DatabaseSnapshot, InputPart, InputSnapshot, QueryFileSnapshot, RunSnapshot, ToolFileOrigin } from '../domain/run';
+import type { SearchSettings } from '../domain/settings-file';
 import { buildArgv, PASTED_NAMES, splitOptions } from '../domain/argv';
 import { listNameRefusal } from '../domain/list-flags';
 import {
@@ -102,6 +103,7 @@ import { failureSentence, withRemedy } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
 import { registryName, unreadableConffile } from './conffile';
 import type { EnqueueAllResult, MadeDatabase, SearchRequest } from './coordinator';
+import { planSettings } from './settings-plan';
 import { SourceRace, type RaceStanding } from './source-race';
 import { SourceRefs } from './source-refs';
 import { Store } from './store';
@@ -177,6 +179,14 @@ export interface SubjectDatabaseInput {
 export interface SubjectDatabaseDraft extends DatabasePickDraft {
   readonly filterValues: Readonly<Record<string, string | boolean>>;
   readonly filterFiles: Readonly<Record<string, File>>;
+}
+
+/** What an applied settings file, or a run's settings, left to the user (`SearchDraft.applySettings`). */
+export interface AppliedSettings {
+  /** Each option left out, as it is written, with the reason. */
+  readonly notApplied: readonly string[];
+  /** The roles whose input the run read and the form does not hold ("Edit Search"). */
+  readonly missing: readonly InputRole[];
 }
 
 /** Result of pressing Run LOSAT on a draft: the queued run IDs, or the refusal message shown to the user. */
@@ -1597,6 +1607,89 @@ export class SearchDraft {
     if (key !== this.extraKey() || (this.answered?.key === key && this.answered.prints === prints)) return;
     this.answered = { key, prints };
     this.set({});
+  }
+
+  // --- settings files and "Edit Search" (application/search-settings.ts) ------------------
+
+  /** The search conditions that the form has now. Throws where its "Additional options" cannot be read. */
+  settings(): SearchSettings {
+    const state = this.state.get();
+    const argv = this.currentArgv();
+    const fileQuery = state.querySource !== 'fasta' && state.queryFile.file !== undefined;
+    const database = state.subjectSource === 'database' && state.database.selected !== undefined && dbRefusal(state) === undefined;
+    return {
+      program: state.program,
+      options: [...(fileQuery ? argv.slice(1, 3) : []), ...(database ? argv.slice(3, 5) : []), ...argv.slice(5)],
+      threads: state.threads,
+    };
+  }
+
+  /**
+   * Puts the search conditions of a settings file, or those of `run` with its Job Title, into the form in place of the
+   * program's own (`planSettings`); an option that they do not have has its default. The inputs stay as they are. Rejects,
+   * with the form as it was, where the engine cannot describe the program.
+   */
+  async applySettings(settings: SearchSettings, options: { readonly maxThreads: number; readonly run?: RunSnapshot }): Promise<AppliedSettings> {
+    const { program } = settings;
+    const { run } = options;
+    if (!this.described.has(program)) void this.loadDescription(program);
+    const description = this.described.get(program) ?? (await this.descriptions.get(program)!);
+    this.setProgram(program);
+    const plan = planSettings(settings, description, this.state.get(), options);
+    if (program === 'blastn' && plan.filteringDb === undefined && this.state.get().values.blastn[FILTERING_DB_FLAG] !== undefined) this.resetFilteringDbPick();
+    if (plan.querySource !== undefined) this.setQuerySource(plan.querySource);
+    if (plan.subjectSource !== undefined) this.setSubjectSource(plan.subjectSource);
+    const { values, files, extra, queryFile, subjectSource, database } = this.state.get();
+    this.set({
+      values: { ...values, [program]: plan.values },
+      files: { ...files, [program]: plan.files },
+      extra: { ...extra, [program]: plan.extra },
+      threads: plan.threads,
+      ...(program === 'psiblast'
+        ? { queryFile: Object.freeze({ ...queryFile, msaMasterIdx: plan.msaMasterIdx, ignoreMsaMaster: plan.ignoreMsaMaster }) }
+        : {}),
+      ...(subjectSource === 'database'
+        ? { database: Object.freeze({ ...database, filterValues: plan.filterValues, filterFiles: plan.filterFiles }) }
+        : {}),
+      ...(run === undefined ? {} : { title: run.title ?? '' }),
+      message: undefined,
+    });
+    if (plan.database !== undefined) this.selectSubjectDatabase(plan.database);
+    if (plan.filteringDb !== undefined) this.selectFilteringDb(plan.filteringDb);
+    this.scheduleValidation();
+
+    // The records are those of the program's FASTA reader, which may read the inputs again.
+    if (ROLES.some((role) => this.role(role).sources.some((source) => source.status === 'indexing'))) await this.idle();
+    const notApplied = [...plan.notApplied];
+    const missing = [...plan.missing];
+    for (const role of ROLES) {
+      const fasta = run === undefined || (run.prints === undefined && (role === 'query' ? run.queryFile : run.database) === undefined);
+      const held = run === undefined || !fasta || (await this.holdsInput(role, run[role], run.group !== undefined));
+      if (!held) missing.push(role);
+      const region = plan.regions[role];
+      const record = held && this.state.get().program === program ? this.regionRecord(role) : undefined;
+      const problem = record === undefined ? `the ${role} is not one sequence` : region === undefined ? undefined : regionProblem(region, record.length);
+      if (region !== undefined && problem !== undefined) {
+        notApplied.push(`${REGION_FLAG[role]} ${region.start}-${region.stop} (${held ? problem.replace(/\.$/, '') : `choose the ${role} first`})`);
+      }
+      if (record !== undefined && fasta) this.setRegion(role, problem === undefined ? region : undefined);
+    }
+    return { notApplied, missing };
+  }
+
+  /** Whether the form's role has the input of a run: the same records of the same source, or an input of the same bytes. */
+  private async holdsInput(role: InputRole, input: InputSnapshot, group: boolean): Promise<boolean> {
+    const groups = this.inputGroups(role);
+    // Of a run that was not one of several, the input is all that the role would search.
+    if (groups.length > 1 && !group) return false;
+    for (const sources of groups) {
+      const revisionIds = await Promise.all(sources.map((source) => this.revisionFor(source)));
+      if (revisionIds.length === input.revisionIds.length && revisionIds.every((id, i) => id === input.revisionIds[i])) return true;
+      const records = sources.flatMap((source) => includedOf(source));
+      const alike = records.length === input.records.length && records.every((r, i) => r.length === input.records[i]!.length && r.id === input.records[i]!.id);
+      if (alike && (await this.deps.data.buildRunInput(revisionIds)).sha256 === input.sha256) return true;
+    }
+    return false;
   }
 
   // --- submit -----------------------------------------------------------------------------

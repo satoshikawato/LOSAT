@@ -93,7 +93,7 @@ import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredT
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
 import { registryName, unreadableConffile } from './conffile';
-import { BlastdbcmdRefusal, readDatabaseRun, type DatabaseOutput } from './database-reading';
+import { BlastdbcmdRefusal, BlastdbcmdTooLarge, readDatabaseRuns, type DatabaseOutput } from './database-reading';
 import { archiveOf, isToolRun, keptOutputOf } from './run-kept';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
@@ -324,10 +324,11 @@ export interface LettersJobView {
 /** The engine, kept for the letters of runs' databases (`Coordinator.lettersTurn`). */
 export interface LettersTurn {
   /**
-   * Reads the sequences of `run` (domain/database-letters.ts) from the database of the completed `-db` run `runId`, which may be
-   * another one each time, by blastdbcmd: the letters of the run's `wanted`, and the sequences' titles. One reading at a time.
+   * Reads the sequences of `runs` (domain/database-letters.ts, of one database) from the database of the completed `-db` run
+   * `runId`, which may be another one each time, by blastdbcmd (application/database-reading.ts, `readDatabaseRuns`): for each
+   * run in turn, the letters of its `wanted` and its sequences' titles. One reading at a time.
    */
-  read(runId: string, run: DatabaseRun): Promise<DatabaseSequences>;
+  read(runId: string, runs: readonly DatabaseRun[]): AsyncIterable<DatabaseSequences>;
   /** Gives the engine back to the queue, once a blastdbcmd that runs is stopped. */
   end(): void;
 }
@@ -1168,21 +1169,7 @@ export class Coordinator {
           const checkOpen = (): void => {
             if (!open) throw signal?.aborted ? signal.reason : new Error('the turn of the engine has ended');
           };
-          resolve({
-            read: async (from, run) => {
-              checkOpen();
-              // A run saved before the engine said whether its list applied reads as one without a list.
-              const listed = this.findSearch(from)?.record.databaseListApplied === true;
-              const reading = readDatabaseRun(run, this.databaseOutput(job, from), checkOpen, listed);
-              job.reading = reading;
-              const sequences = await reading.catch((error: unknown) => {
-                throw signal?.aborted ? signal.reason : error;
-              });
-              signal?.throwIfAborted();
-              return sequences;
-            },
-            end,
-          });
+          resolve({ read: (from, runs) => this.readLetters(job, from, runs, checkOpen, signal), end });
         },
       };
       this.lettersJobs.set(id, job);
@@ -1665,6 +1652,34 @@ export class Coordinator {
     }
   }
 
+  /** The reading of a turn (`LettersTurn.read`): each step's blastdbcmds are the turn's `reading` while they run. */
+  private async *readLetters(
+    job: LettersJob,
+    from: string,
+    runs: readonly DatabaseRun[],
+    checkOpen: () => void,
+    signal: AbortSignal | undefined,
+  ): AsyncGenerator<DatabaseSequences, void, void> {
+    checkOpen();
+    // A run saved before the engine said whether its list applied reads as one without a list.
+    const listed = this.findSearch(from)?.record.databaseListApplied === true;
+    const reading = readDatabaseRuns(runs, this.databaseOutput(job, from), checkOpen, listed);
+    try {
+      for (;;) {
+        const step = reading.next();
+        job.reading = step;
+        const { done, value } = await step.catch((error: unknown) => {
+          throw signal?.aborted ? signal.reason : error;
+        });
+        signal?.throwIfAborted();
+        if (done === true) return;
+        yield value;
+      }
+    } finally {
+      void reading.return(undefined).catch(() => undefined);
+    }
+  }
+
   /** Gives a turn (`lettersTurn`) the engine, until it ends and its last blastdbcmd has stopped. */
   private async executeLetters(job: LettersJob): Promise<void> {
     job.startedAt = this.deps.now();
@@ -1681,8 +1696,8 @@ export class Coordinator {
   }
 
   /**
-   * Runs the blastdbcmds of a turn on the files of a run's directory and the alias files of the sequences asked for, with the
-   * file of their IDs where `form` needs it (`databaseFiles`): each gives what `form` says of them (`databaseArgv`).
+   * Runs the blastdbcmds of a turn on the files of a run's directory and the alias files of the sequences asked for, or the
+   * file of their IDs, as `form` needs them (`databaseFiles`): each gives what `form` says of them (`databaseArgv`).
    */
   private databaseOutput(job: LettersJob, runId: string): DatabaseOutput {
     return async (run, form) => {
@@ -1700,7 +1715,7 @@ export class Coordinator {
         return { name, file: new Blob([bytes]), bytes };
       });
       const directory = [...files, ...made];
-      return this.blastdbcmdOutput(databaseArgv(database, run, prefix, form), directory, runCommandEnv(snapshot)?.blastdb, databaseOutputLimit(run));
+      return this.blastdbcmdOutput(databaseArgv(database, run, prefix, form), directory, runCommandEnv(snapshot)?.blastdb, databaseOutputLimit(run, form));
     };
   }
 
@@ -1717,7 +1732,7 @@ export class Coordinator {
         const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(id, 'stderr', 0, summary.stderrSize)).trim();
         throw new BlastdbcmdRefusal(words === '' ? `blastdbcmd ended with exit status ${status}` : words);
       }
-      if (summary.stdoutSize > most) throw new Error(`blastdbcmd gave ${summary.stdoutSize} bytes for these sequences, more than the ${most} that are read at once: choose fewer sequences`);
+      if (summary.stdoutSize > most) throw new BlastdbcmdTooLarge(`blastdbcmd gave ${summary.stdoutSize} bytes for these sequences, more than the ${most} that are read at once: choose fewer sequences`);
       return await this.deps.data.readToolOutputRange(id, 'stdout', 0, summary.stdoutSize);
     } finally {
       void this.deps.data.deleteRun(id).catch(() => undefined);

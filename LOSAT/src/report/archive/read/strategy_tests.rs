@@ -712,3 +712,26 @@ fn a_strategy_names_what_its_run_reads() {
         );
     }
 }
+
+/// A run keeps the strategy's subject Bioseqs only where it writes the archive.
+#[test]
+fn a_strategys_subject_bioseqs_are_kept_for_the_archive_alone() {
+    use crate::cli::Commands;
+    for (options, kept) in [
+        (&["-outfmt", "11"][..], Some(2)),
+        (&["-outfmt", "11", "-parse_deflines"][..], Some(2)),
+        (&["-outfmt", "6"][..], None),
+        (&[][..], None),
+        (&["-outfmt", "11", "-subject", "other.fa"][..], None),
+    ] {
+        let Commands::Blastp(args) = imported("blastp", "blastp.sub.ss", options) else {
+            panic!("not blastp");
+        };
+        let run = args.import.expect("the import");
+        assert_eq!(
+            run.subject_bioseqs.map(|bioseqs| bioseqs.len()),
+            kept,
+            "{options:?}"
+        );
+    }
+}

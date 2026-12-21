@@ -325,3 +325,54 @@ fn the_found_records_give_the_input_records_by_number() {
         assert_eq!(title(kept.get(item)), None);
     }
 }
+
+/// The subjects of an imported strategy (`ArchiveRequest::subjects`) are written as the file has
+/// them, whatever the records that the search reads hold (the `lcl|Subject_N` line of
+/// `-parse_deflines`), except where the scope finds a query under the subject's id.
+#[test]
+fn an_imported_strategys_subjects_are_written_as_read() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let bioseq = |text: &str| {
+        let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    };
+    let inst = "inst { repr raw, mol aa, topology linear, length 3, seq-data iupacaa \"MKV\" }";
+    let own = vec![
+        bioseq(&format!(
+            "Bioseq ::= {{ id {{ local str \"Subject_1\" }}, {inst} }}"
+        )),
+        bioseq(&format!(
+            "Bioseq ::= {{ id {{ local str \"Subject_2\" }}, descr {{ title \"own\" }}, {inst} }}"
+        )),
+    ];
+    let mut inputs = OptionInputs::new(Program::Blastp, "blastp");
+    inputs.imported_subjects = Some(Arc::new(own));
+    let records = [
+        FastaRecord::new("Subject_1", b"lcl|Subject_1 record", b"MKV"),
+        FastaRecord::new("Subject_2", b"lcl|Subject_2 record", b"MKV"),
+    ];
+    let queries = [FastaRecord::new("Query_1", b"the query", b"MKT")];
+    let subjects_of = |requests: RunRequests<'_>| {
+        let sink = Sink::default();
+        let options = OptionsHandle::default();
+        let export = StrategyExport::new(Box::new(sink.clone()), &inputs, None, options);
+        requests.write(&export, 0, &queries, None).unwrap();
+        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        let (_, subjects) = text.split_once("subject sequences").expect("subjects");
+        subjects.to_string()
+    };
+    let subjects = subjects_of(RunRequests::new(PROTEIN, Some(&records[..])));
+    assert!(!subjects.contains("record"), "{subjects}");
+    assert!(!subjects.contains("DefLine"), "{subjects}");
+    assert_eq!(subjects.matches("title \"own\"").count(), 1, "{subjects}");
+    assert_eq!(subjects.matches("topology linear").count(), 2, "{subjects}");
+    assert_eq!(subjects.matches("iupacaa \"MKV\"").count(), 2, "{subjects}");
+    let found = RunRequests::new(PROTEIN, Some(&records[..]))
+        .with_found(&[(1, 0)], |item| queries.get(item));
+    let subjects = subjects_of(found);
+    assert!(subjects.contains("title \"the query\""), "{subjects}");
+    assert!(!subjects.contains("title \"own\""), "{subjects}");
+    assert_eq!(subjects.matches("topology linear").count(), 1, "{subjects}");
+}

@@ -1,11 +1,13 @@
 // The application on the built serial reactor, in this process: for unit tests that search with the real engine
 // (LOSAT_WEB_REACTORS, build/reactors.ts). `NodeEngine` runs a search as the Engine worker does (the package's
-// EngineRuntime, on one thread) and checks an argv as the Data worker does, without the workers. It runs no tool, so a
-// session of it writes no letters of a database's subjects (`Coordinator.lettersTurn` runs blastdbcmd).
-import { instantiateSerial, reactorControl, ReactorInputChecker, ReactorLetterReader, ReactorScanner, reopening, sha256Hex, type EngineControl } from 'losat';
-import type { EngineGateway, EngineInput, EnginePhase, EngineRunRequest, RunOutputSink } from 'losat/ports';
+// EngineRuntime, on one thread) and checks an argv as the Data worker does, without the workers. A tool (makeblastdb, and
+// the blastdbcmd of `Coordinator.lettersTurn`) runs on the same runtime, with the package's router for its outputs.
+import { instantiateSerial, reactorControl, ReactorInputChecker, ReactorLetterReader, ReactorScanner, reopening, sha256Hex, type EngineControl, type ToolControl } from 'losat';
+import type { DirectoryFile } from 'losat/domain';
+import type { EngineGateway, EngineInput, EnginePhase, EngineRunRequest, RunOutputSink, ToolRunOptions, ToolRunResult, ToolValidateOptions } from 'losat/ports';
 import { inputKey } from '../../../../packages/losat/src/infra/engine-worker/gateway';
 import { EngineRuntime } from '../../../../packages/losat/src/infra/engine-worker/runtime';
+import { ToolOutputRouter } from '../../../../packages/losat/src/infra/engine-worker/tool-output';
 import { Candidates } from '../../../src/application/candidates';
 import { Coordinator, type SearchRequest, type SearchRunView } from '../../../src/application/coordinator';
 import { openRunResidues } from '../../../src/application/residues';
@@ -16,11 +18,43 @@ import { memoryDownloader, type SavedFile } from './memory-downloader';
 import { NodeInflater } from './node-inflater';
 import { until } from './wait';
 
+/** A Blob that holds its bytes, so that they can be read without waiting (a slice of it holds its part). */
+class HeldBlob extends Blob {
+  constructor(readonly data: Uint8Array<ArrayBuffer>) {
+    super([data]);
+  }
+
+  override slice(start?: number, end?: number): Blob {
+    return new HeldBlob(this.data.subarray(start, end));
+  }
+}
+
+/** The read of a run directory's files that a worker's `FileReaderSync` does, which Node lacks: of a `HeldBlob`. */
+class HeldBlobReader {
+  readAsArrayBuffer(blob: Blob): ArrayBuffer {
+    if (!(blob instanceof HeldBlob)) throw new TypeError('a file of the run directory does not hold its bytes');
+    return blob.data.slice().buffer;
+  }
+}
+
+/** The files with their bytes held; a file given again is not read again. */
+const heldFiles = new WeakMap<Blob, Promise<HeldBlob>>();
+const held = (files: readonly DirectoryFile[]): Promise<DirectoryFile[]> =>
+  Promise.all(
+    files.map(async ({ name, file }) => {
+      let bytes = heldFiles.get(file);
+      if (bytes === undefined) heldFiles.set(file, (bytes = file.arrayBuffer().then((buffer) => new HeldBlob(new Uint8Array(buffer)))));
+      return { name, file: await bytes };
+    }),
+  );
+
 export class NodeEngine implements EngineGateway {
   private readonly runtime: EngineRuntime;
-  private readonly control: EngineControl;
+  private readonly control: EngineControl & ToolControl;
 
   constructor(module: WebAssembly.Module) {
+    // The runtime's directory takes the reader when an instance is loaded (run-directory.ts, `fileReaderSync`).
+    Object.assign(globalThis, { FileReaderSync: HeldBlobReader });
     const instantiate = async () => (await instantiateSerial(module)).abi;
     this.control = reactorControl(reopening(instantiate), instantiate);
     this.runtime = new EngineRuntime({
@@ -35,7 +69,9 @@ export class NodeEngine implements EngineGateway {
   start: EngineGateway['start'] = (argv) => this.control.start(argv);
   validate: EngineGateway['validate'] = (argv, registry) => this.control.validate(argv, registry);
 
-  run({ runId, argv, query, subject, files, blastdb, conffile }: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void) {
+  describeTool: ToolControl['describeTool'] = (tool) => this.control.describeTool(tool);
+
+  async run({ runId, argv, query, subject, files, blastdb, conffile }: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void) {
     const program = argv[0]!;
     const input = (role: 'query' | 'subject', given: EngineInput | undefined) =>
       given === undefined ? {} : { [role]: { bytes: given.bytes, records: given.records, key: inputKey(program, given), ...(given.assembled === true ? { assembled: true } : {}) } };
@@ -44,13 +80,32 @@ export class NodeEngine implements EngineGateway {
         ...{ type: 'run', generation: 1, runId, program, argv, threads: 1 },
         ...input('query', query),
         ...input('subject', subject),
-        ...(files === undefined ? {} : { files }),
+        ...(files === undefined ? {} : { files: await held(files) }),
         ...(blastdb === undefined ? {} : { blastdb }),
         ...(conffile === undefined ? {} : { conffile }),
       },
       output,
       onPhase,
     );
+  }
+
+  async validateTool(argv: readonly string[], { directory = [] }: ToolValidateOptions = {}) {
+    return this.runtime.validateTool({ type: 'tool-validate', generation: 1, id: 'validate', argv, files: await held(directory) });
+  }
+
+  async runTool(argv: readonly string[], { directory = [], blastdb, sinks }: ToolRunOptions = {}): Promise<ToolRunResult> {
+    // A sink that fails is told by `finish`.
+    const router = new ToolOutputRouter(sinks, () => undefined);
+    try {
+      const result = await this.runtime.tool(
+        { type: 'tool', generation: 1, runId: 'tool', argv, files: await held(directory), ...(blastdb === undefined ? {} : { blastdb }) },
+        { chunk: (stream, bytes) => router[stream](bytes), file: (frame) => router.frame(frame) },
+      );
+      return { ...result, ...(await router.finish()) };
+    } catch (error) {
+      await router.abort(error);
+      throw error;
+    }
   }
 
   cancel(): void {

@@ -540,6 +540,36 @@ describe('the letters of the subjects of a -db run', () => {
     await expect(text(read()([subject(failed, 0, [1, 4])]))).rejects.toThrow('the files of the database that the run searched are not kept');
   });
 
+  it('asks blastdbcmd for the FASTA too where the letters wanted have a stop or a gap, but not once the reading has ended', async () => {
+    const { coordinator, engine, read, data } = setup();
+    const runId = await search(coordinator, databaseSearch);
+    const forms: string[] = [];
+    vi.spyOn(engine, 'runTool').mockImplementation(async (argv, options) => {
+      const form = argv[argv.indexOf('-outfmt') + 1]!;
+      forms.push(form);
+      const [head, stop, gap] = form === '%f' ? ['>a', '*', '-'] : ['0 500', '\xff', '\xff'];
+      const output = `${head}${form === '%f' ? '\n' : ' '}M${stop}${gap}K${PROTEIN[0].slice(4)}\n`;
+      await options?.sinks?.onStdout?.(Uint8Array.from(output, (letter) => letter.charCodeAt(0)));
+      return { status: 0, stdout: new Blob(), stderr: new Blob(), files: [] };
+    });
+    expect(await text(read()([subject(runId, 0, [4, 9])]))).toBe(`K${PROTEIN[0].slice(4, 9)}`);
+    expect(forms).toEqual(['%o %l %s']);
+    expect(await text(read()([subject(runId, 0, [1, 2], [3, 5])]))).toBe(`M*-K${PROTEIN[0][4]}`);
+    expect(forms.splice(0)).toEqual(['%o %l %s', '%o %l %s', '%f']);
+    await vi.waitFor(() => expect(toolRuns(data).size).toBe(0));
+
+    const stop = new AbortController();
+    const range = data.readToolOutputRange.bind(data);
+    vi.spyOn(data, 'readToolOutputRange').mockImplementation(async (...args) => {
+      const output = await range(...args);
+      stop.abort(new Error('not wanted'));
+      return output;
+    });
+    await expect(text(read(stop.signal)([subject(runId, 0, [1, 4])]))).rejects.toThrow('not wanted');
+    await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([]));
+    expect(forms).toEqual(['%o %l %s']);
+  });
+
   it('gives no letters, but the reason, where blastdbcmd does not give what was asked for', async () => {
     const { coordinator, engine, read, data } = setup();
     const runId = await search(coordinator, databaseSearch);

@@ -8,6 +8,8 @@ import {
   databaseLettersArgv,
   databaseOutputSize,
   databaseRuns,
+  hasStopOrGap,
+  withStopsAndGaps,
   type DatabaseRead,
   type DatabaseRun,
 } from '../../src/domain/database-letters';
@@ -89,6 +91,15 @@ describe('the runs of blastdbcmd for the letters of a database', () => {
       'blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry', 'all', '-range', '11-20', '-outfmt', '%o %l %s',
     ]);
   });
+
+  it('asks for the FASTA with the letters of its longest sequence, or of the range, on one line', () => {
+    expect(databaseLettersArgv({ kind: 'protein' }, { sequences: [{ oid: 0, length: 4 }, { oid: 3, length: 90 }, { oid: 11, length: 9 }], wanted: [] }, 's', 'fasta')).toEqual([
+      'blastdbcmd', '-db', 's0 s3 s11', '-dbtype', 'prot', '-entry', 'all', '-outfmt', '%f', '-line_length', '90',
+    ]);
+    expect(databaseLettersArgv({ kind: 'protein' }, { sequences: [{ oid: 5, length: 90 }], range: { from: 11, to: 20 }, wanted: [] }, 's', 'fasta')).toEqual([
+      'blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry', 'all', '-range', '11-20', '-outfmt', '%f', '-line_length', '10',
+    ]);
+  });
 });
 
 describe('the letters in the output of blastdbcmd', () => {
@@ -125,6 +136,30 @@ describe('the letters in the output of blastdbcmd', () => {
   ])('gives no letters for %s', (_, run, output, words) => {
     expect(() => reading(run, output)).toThrow(`blastdbcmd ${words}`);
     expect(() => reading(run, output)).toThrow('the database is not the one that was searched');
+  });
+
+  // As NCBI BLAST+ 2.17.0 writes them: the byte 255 in a line for a stop and for a gap, `*` and `-` in the FASTA.
+  const latin1 = (text: string) => Uint8Array.from(text, (letter) => letter.charCodeAt(0));
+  const LINES = '0 4 M\xff\xffK\n7 6 \xffKLVAX\n';
+
+  it('takes a protein\'s stops and gaps from the FASTA of the same run', () => {
+    expect(databaseLetters(whole, latin1(LINES)).map((part) => hasStopOrGap([part]))).toEqual([true, false, true]);
+    const given = withStopsAndGaps(whole, latin1(LINES), bytes('>a one >b two\nM*-K\n>c\n*KLVAX\n'));
+    expect(databaseLetters(whole, given).map((part) => new TextDecoder().decode(part))).toEqual(['*K', 'X', '*-K']);
+    const lines = latin1('3 1000 AC\xffTTG\n');
+    expect(new TextDecoder().decode(withStopsAndGaps(range, lines, bytes('>:101-106 d\nAC-TTG\n')))).toBe('3 1000 AC-TTG\n');
+  });
+
+  it.each([
+    ['another letter', '>a\nM*-R\n>c\n*KLVAX\n', 'other letters in the FASTA of the sequence of OID 0'],
+    ['a letter for a stop', '>a\nM*-K\n>c\nXKLVAX\n', 'other letters in the FASTA of the sequence of OID 7'],
+    ['fewer letters', '>a\nM*-\n>c\n*KLVAX\n', 'other letters in the FASTA of the sequence of OID 0'],
+    ['the letters on two lines', '>a\nM*\n-K\n>c\n*KLVAX\n', 'other letters in the FASTA of the sequence of OID 0'],
+    ['a line without its end', '>a\nM*-K\n>c\n*KLVAX', 'other letters in the FASTA of the sequence of OID 7'],
+    ['fewer sequences', '>a\nM*-K\n', 'other letters in the FASTA of the sequence of OID 7'],
+    ['more sequences', '>a\nM*-K\n>c\n*KLVAX\n>d\nK\n', 'more than the sequences asked for'],
+  ])('gives no letters for %s in the FASTA', (_, fasta, words) => {
+    expect(() => withStopsAndGaps(whole, latin1(LINES), bytes(fasta))).toThrow(`blastdbcmd gave ${words}: the database is not the one that was searched`);
   });
 
   it('gives the letters of random reads as their sequences have them', () => {

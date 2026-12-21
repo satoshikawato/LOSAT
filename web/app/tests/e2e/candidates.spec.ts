@@ -6,7 +6,7 @@
 // The FakeEngine build checks the files letter by letter: the FakeEngine's HSPs lie at known coordinates of the inputs
 // below, so the expected FASTA is written here from the input's letters. The engine build checks real searches (a BLASTN
 // hit on the minus strand of one of two records with the same ID, a TBLASTN run): the saved letters are the input file's at
-// the intervals of outfmt 6, read by the Data worker.
+// the intervals of outfmt 6, read by the Data worker; and a BLASTP run on a database, whose letters blastdbcmd reads.
 import { readFile } from 'node:fs/promises';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
@@ -876,5 +876,25 @@ test.describe('engine build', () => {
       expect(piece.k).toBe(qIdx + 1);
       expect(piece.letters).toBe(slice(queries[qIdx]!.letters, piece.from, piece.to));
     }
+  });
+
+  test("BLASTP on a database made from the subjects: a sequence's letters are its file's, with its stops and gaps", async ({ page }) => {
+    const query = 'MKVLAAGIVGLLWHERCSSQMSTNPKPQRKTKRNTNRRPQDVKFPGGGQIVGGVYLLPRR';
+    const subjects = [`MSTAR*-WHKLE${query}QRSA-*DE*`, `GHAWWC-${query.slice(5, 50)}*KLMN`];
+    await openSearch(page);
+    await program(page, 'blastp');
+    await openFiles(page, 'subject', [{ name: 'stops.faa', text: subjects.map((letters, i) => record(`p${i + 1}`, letters)).join('') }]);
+    await page.getByTestId('subject-source-0-make-db-button').click();
+    await expect(page.getByTestId('subject-db-selected')).toContainText('run1/stops.faa', { timeout: 60_000 });
+    await paste(page, 'query', record('q1', query));
+    await search(page, 2);
+    await chooseRun(page, 2);
+    await addAllOfQuery(page, 2);
+    await page.getByTestId('tab-candidates').click();
+    await page.getByTestId('extract-region-whole').check();
+    const file = await saved(page, 'extract-download');
+    expect(parseFasta(file.text).map(({ header, letters }) => [header.match(/ subject_oid=\d+ length=\d+ /)?.[0], letters])).toEqual(
+      subjects.map((letters, oid) => [` subject_oid=${oid} length=${letters.length} `, letters]),
+    );
   });
 });

@@ -75,7 +75,7 @@ import {
   type ToolRunSnapshot,
 } from '../domain/run';
 import { primaryBlastDb } from '../domain/blast-db';
-import { databaseAliases, databaseAliasPrefix, databaseLetters, databaseLettersArgv, databaseOutputSize, NOT_THE_DATABASE, type DatabaseRun } from '../domain/database-letters';
+import { databaseAliases, databaseAliasPrefix, databaseLetters, databaseLettersArgv, databaseOutputSize, hasStopOrGap, NOT_THE_DATABASE, withStopsAndGaps, type DatabaseRun } from '../domain/database-letters';
 import { tarArchive } from '../domain/tar';
 import { handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
@@ -1143,9 +1143,12 @@ export class Coordinator {
         reading: undefined,
         ended,
         start: () => {
-          const read = async (from: string, run: DatabaseRun): Promise<readonly Uint8Array[]> => {
+          const checkOpen = (): void => {
             if (!open) throw signal?.aborted ? signal.reason : new Error('the turn of the engine has ended');
-            const reading = this.readDatabase(job, from, run);
+          };
+          const read = async (from: string, run: DatabaseRun): Promise<readonly Uint8Array[]> => {
+            checkOpen();
+            const reading = this.readDatabase(job, from, run, checkOpen);
             job.reading = reading;
             const letters = await reading.catch((error: unknown) => {
               throw signal?.aborted ? signal.reason : error;
@@ -1647,30 +1650,45 @@ export class Coordinator {
 
   /**
    * Runs one blastdbcmd of a turn on the files of a run's directory and the alias files of the sequences asked for
-   * (`databaseAliases`), through the tool path of Tools (`runStagedTool`), and gives their letters. Its outputs are a tool run
-   * of their own, not among the search run's, whose results may be gone: they are read once and deleted.
+   * (`databaseAliases`), and gives their letters; a second one, for the FASTA, where they have a stop or a gap
+   * (`withStopsAndGaps`), which `checkOpen` lets begin only in a turn that has not ended.
    */
-  private async readDatabase(job: LettersJob, runId: string, run: DatabaseRun): Promise<readonly Uint8Array[]> {
+  private async readDatabase(job: LettersJob, runId: string, run: DatabaseRun, checkOpen: () => void): Promise<readonly Uint8Array[]> {
     const snapshot = this.findSearch(runId)?.snapshot;
     const files = this.runDirectories.get(runId);
     if (snapshot?.database === undefined || files === undefined) throw new Error('the files of the database that the run searched are not kept');
+    const { database } = snapshot;
     if (job.runId !== runId) {
       job.runId = runId;
       this.publishLetters();
     }
     const prefix = databaseAliasPrefix(files);
-    const directory = [...files, ...databaseAliases(snapshot.database, run, prefix).map(({ name, text }) => ({ name, file: new Blob([text]) }))];
+    const directory = [...files, ...databaseAliases(database, run, prefix).map(({ name, text }) => ({ name, file: new Blob([text]) }))];
+    const output = (form: 'lines' | 'fasta', size?: number) =>
+      this.blastdbcmdOutput(databaseLettersArgv(database, run, prefix, form), directory, runCommandEnv(snapshot)?.blastdb, size);
+    // Of the size expected, so that no larger output is read into memory; then line by line.
+    const lines = await output('lines', databaseOutputSize(run));
+    const letters = databaseLetters(run, lines);
+    if (!hasStopOrGap(letters)) return letters;
+    checkOpen();
+    return databaseLetters(run, withStopsAndGaps(run, lines, await output('fasta')));
+  }
+
+  /**
+   * The standard output of a blastdbcmd, run through the tool path of Tools (`runStagedTool`); it must be of `size` bytes where
+   * that is known. Its outputs are a tool run of their own, not among the search run's, whose results may be gone: they are
+   * read once and deleted.
+   */
+  private async blastdbcmdOutput(argv: readonly string[], directory: readonly DirectoryFile[], blastdb: string | undefined, size?: number): Promise<Uint8Array> {
     const id = this.deps.newRunId();
-    const { status, summary } = await this.runStagedTool(id, databaseLettersArgv(snapshot.database, run, prefix), directory, undefined, () => undefined, runCommandEnv(snapshot)?.blastdb);
+    const { status, summary } = await this.runStagedTool(id, argv, directory, undefined, () => undefined, blastdb);
     try {
       if (status !== 0) {
         const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(id, 'stderr', 0, summary.stderrSize)).trim();
         throw new Error(words === '' ? `blastdbcmd ended with exit status ${status}` : words);
       }
-      // Of the size expected, so that no larger output is read into memory; then line by line.
-      const size = databaseOutputSize(run);
-      if (summary.stdoutSize !== size) throw new Error(`blastdbcmd gave ${summary.stdoutSize} bytes, not the ${size} of the sequences asked for: ${NOT_THE_DATABASE}`);
-      return databaseLetters(run, await this.deps.data.readToolOutputRange(id, 'stdout', 0, size));
+      if (size !== undefined && summary.stdoutSize !== size) throw new Error(`blastdbcmd gave ${summary.stdoutSize} bytes, not the ${size} of the sequences asked for: ${NOT_THE_DATABASE}`);
+      return await this.deps.data.readToolOutputRange(id, 'stdout', 0, summary.stdoutSize);
     } finally {
       void this.deps.data.deleteRun(id).catch(() => undefined);
     }

@@ -1,26 +1,21 @@
 // The files of the candidates against real searches (domain/extraction.ts, application/residues.ts and candidates.ts): the
-// built serial reactor reads the inputs, searches them and reads the letters again, in Node (support/node-engine.ts). For
-// every HSP of a search,
-// - each sequence is the letters that the test wrote (support/fasta-writer.ts) of the interval that the HSP's coordinates in
-//   outfmt 6 give, with flanks cut at the record's ends, joined, or of the whole record,
-// - the letters of the HSP's own interval, turned to its strand and translated in its frame where the program translates
-//   (support/genetic-code.ts), are qseq and sseq of outfmt 6 without their gaps, letter by letter.
+// built serial reactor reads the inputs, searches them and reads the letters again, in Node (support/node-engine.ts). The
+// sequences of every HSP are compared (support/extraction-check.ts) with the letters that the test wrote
+// (support/fasta-writer.ts) and with qseq and sseq, for each program, strand and frame.
 // It needs LOSAT_WEB_REACTORS.
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { InputRole, ProgramId } from 'losat/domain';
-import type { HspRecord } from 'losat/ports';
 import { findReactors } from '../../build/reactors';
-import type { CandidateSource, ExtractOptions } from '../../src/application/candidates';
-import type { SequenceInput } from '../../src/application/coordinator';
+import type { SearchRequest } from '../../src/application/coordinator';
+import { checkExtraction, searched, TRANSLATED, type EngineSession } from './support/extraction-check';
 import { FastaWriter, randomLetters, seeded, type Lines, type ReaderKind } from './support/fasta-writer';
-import { coding, FRAMES, placed, reverseComplement, translate, type Frame } from './support/genetic-code';
+import { coding, FRAMES, placed, reverseComplement, type Frame } from './support/genetic-code';
 import { engineSession } from './support/node-engine';
 
 const LF: Lines = { width: 60, eol: '\n' };
 /** Every way that a file may lay out its letters, but for a lone CR. */
 const NOISY: Lines = { width: [40, 90], eol: '\r\n', noise: true };
 const AMINO_ACIDS = 'ACDEFGHIKLMNPQRSTVWY';
-const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 /** The records of a file, as the test writes them: title and letters. */
 type Written = ReadonlyArray<readonly [title: string | null, letters: string]>;
@@ -40,150 +35,16 @@ const planted = (letters: string, at: number, insert: string) => letters.slice(0
 /** `letters` without `count` of them at `at`: a gap in the alignment with the whole. */
 const without = (letters: string, at: number, count: number) => letters.slice(0, at) + letters.slice(at + count);
 
-/** An HSP's row of outfmt 6 with these fields, for the CLI's own coordinates and aligned letters. */
-const FIELDS = '6 qstart qend sstart send qframe sframe qseq sseq';
-interface Row {
-  readonly query: Side;
-  readonly subject: Side;
-}
-interface Side {
-  readonly start: number;
-  readonly end: number;
-  readonly frame: number;
-  readonly aligned: string;
-}
-function rowOf(line: string): Row {
-  const [qstart, qend, sstart, send, qframe, sframe, qseq, sseq] = line.split('\t');
-  return {
-    query: { start: Number(qstart), end: Number(qend), frame: Number(qframe), aligned: qseq! },
-    subject: { start: Number(sstart), end: Number(send), frame: Number(sframe), aligned: sseq! },
-  };
-}
-
-interface Searched {
-  readonly program: ProgramId;
-  readonly codes: Readonly<Record<InputRole, number>>;
-  readonly letters: Readonly<Record<InputRole, readonly string[]>>;
-  readonly hsps: readonly HspRecord[];
-  readonly rows: readonly Row[];
-  readonly sources: readonly CandidateSource[];
-}
-
-/** The sides whose letters the program translates. */
-const TRANSLATED: Readonly<Record<string, readonly InputRole[]>> = { blastn: [], blastp: [], blastx: ['query'], tblastn: ['subject'], tblastx: ['query', 'subject'] };
-
 const reactors = findReactors();
 
 describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searches', () => {
-  let session: ReturnType<typeof engineSession>;
+  let session: EngineSession;
   beforeAll(() => {
     session = engineSession(reactors!.serial.bytes);
   });
 
-  async function search(
-    program: ProgramId,
-    inputs: Readonly<Record<InputRole, Input & { readonly input?: SequenceInput }>>,
-    options: ReadonlyArray<readonly [string, string]> = [],
-  ): Promise<Searched> {
-    const given = ({ input, text }: Input & { readonly input?: SequenceInput }): SequenceInput => input ?? { text };
-    const { snapshot } = await session.search({
-      ...{ program, query: given(inputs.query), subject: given(inputs.subject), parameters: options },
-      extra: ['-outfmt', FIELDS],
-    });
-    const hsps = await session.data.readHits(snapshot.runId);
-    const rows = text(await session.data.readOutput(snapshot.runId, 4)).split('\n').filter((line) => line !== '').map(rowOf);
-    const code = (flag: string) => Number(options.find(([option]) => option === flag)?.[1] ?? 1);
-    return {
-      ...{ program, hsps, rows, sources: await session.sources(snapshot.runId) },
-      codes: { query: code('-query_gencode'), subject: code('-db_gencode') },
-      letters: { query: inputs.query.letters, subject: inputs.subject.letters },
-    };
-  }
-
-  /** The sequences of the file that `options` make of the run's HSPs. */
-  async function sequences({ sources }: Pick<Searched, 'sources'>, options: ExtractOptions): Promise<ReadonlyArray<{ readonly header: string; readonly letters: string }>> {
-    const made = await session.candidates.extract({ sources, ...options });
-    if (!made.ok) throw new Error(made.message);
-    expect(made.summary.notWritten).toEqual([]);
-    const file = text(session.saved.at(-1)!.bytes);
-    const records = file.split('>').slice(1).map((record) => {
-      const [header, ...lines] = record.split('\n');
-      return { header: header!, letters: lines.join('') };
-    });
-    expect(made.summary.sequences).toBe(records.length);
-    return records;
-  }
-
-  /** Compares two texts, and shows only where they differ: they may be long. */
-  function same(got: string, wanted: string, where: string): void {
-    if (got === wanted) return;
-    let at = 0;
-    while (got[at] === wanted[at]) at++;
-    expect.fail(`${where}: ${got.length} letters for ${wanted.length}, which differ at ${at + 1}: ${got.slice(at, at + 30)} for ${wanted.slice(at, at + 30)}`);
-  }
-
-  /** What the checks of a run saw. */
-  interface Seen {
-    /** Where the record cut the flanks of an HSP. */
-    readonly ends: Record<InputRole, Set<'none' | 'left' | 'right' | 'both'>>;
-    readonly strands: Record<InputRole, Set<string>>;
-    /** The frames of the HSPs of 40 aligned letters or more, "query/subject": short ones are chance. */
-    readonly frames: Set<string>;
-    gaps: number;
-  }
-
-  async function check(run: Searched, flanks = { left: 90, right: 150 }): Promise<Seen> {
-    const { program, hsps, rows, letters, codes } = run;
-    expect(hsps.length).toBeGreaterThan(0);
-    expect(rows.map(({ query, subject }) => [query.start, query.end, subject.start, subject.end])).toEqual(hsps.map((hsp) => [hsp.q_start, hsp.q_end, hsp.s_start, hsp.s_end]));
-    const seen: Seen = { ends: { query: new Set(), subject: new Set() }, strands: { query: new Set(), subject: new Set() }, frames: new Set(rows.filter(({ query }) => query.aligned.length >= 40).map(({ query, subject }) => `${query.frame}/${subject.frame}`)), gaps: 0 };
-    for (const role of ['query', 'subject'] as const) {
-      const sides = rows.map((row) => row[role]);
-      const position = (i: number) => (role === 'query' ? hsps[i]!.q_idx : hsps[i]!.s_idx);
-      const written = (i: number) => letters[role][position(i)]!;
-      const where = (i: number) => `${program} HSP ${i} ${role}`;
-
-      const hits = await sequences(run, { role });
-      expect(hits).toHaveLength(hsps.length);
-      sides.forEach(({ start, end, frame, aligned }, i) => {
-        const [from, to] = [Math.min(start, end), Math.max(start, end)];
-        const got = hits[i]!.letters;
-        same(got, written(i).slice(from - 1, to), where(i));
-        expect(hits[i]!.header).toContain(`:${from}-${to} run=`);
-        const translated = TRANSLATED[program]!.includes(role);
-        const minus = start > end;
-        const unit = program === 'blastn' || translated ? 'nt' : 'aa';
-        expect(hits[i]!.header).toContain(` length=${written(i).length} unit=${unit} hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} hit_strand=${minus ? 'minus' : 'plus'}`);
-        expect(minus, where(i)).toBe(translated ? frame < 0 : program === 'blastn' && role === 'subject' && frame < 0);
-        const turned = minus ? reverseComplement(got) : got;
-        same(translated ? translate(turned, codes[role]) : turned, aligned.replaceAll('-', ''), `${where(i)} aligned`);
-        seen.strands[role].add(minus ? 'minus' : 'plus');
-        if (aligned.includes('-')) seen.gaps++;
-      });
-
-      const flanked = await sequences(run, { role, region: { kind: 'flanked', flanks } });
-      sides.forEach(({ start, end }, i) => {
-        const [from, to] = [Math.min(start, end) - flanks.left, Math.max(start, end) + flanks.right];
-        const length = written(i).length;
-        same(flanked[i]!.letters, written(i).slice(Math.max(from, 1) - 1, to), `${where(i)} with flanks`);
-        expect(flanked[i]!.header.match(/ requested=(.*)$/)?.[1]).toBe(from < 1 || to > length ? `${from}-${to}` : undefined);
-        seen.ends[role].add(from < 1 ? (to > length ? 'both' : 'left') : to > length ? 'right' : 'none');
-      });
-
-      // One sequence for each record, at the place of its first HSP.
-      const records = new Map<number, number[]>();
-      hsps.forEach((_, i) => records.set(position(i), [...(records.get(position(i)) ?? []), i]));
-      const joined = await sequences(run, { role, join: 'spanning' });
-      const whole = await sequences(run, { role, region: { kind: 'whole' } });
-      expect([joined.length, whole.length]).toEqual([records.size, records.size]);
-      [...records.values()].forEach((members, at) => {
-        const ends = members.flatMap((i) => [sides[i]!.start, sides[i]!.end]);
-        same(joined[at]!.letters, written(members[0]!).slice(Math.min(...ends) - 1, Math.max(...ends)), `${where(members[0]!)} joined`);
-        same(whole[at]!.letters, written(members[0]!), `${where(members[0]!)} whole`);
-      });
-    }
-    return seen;
-  }
+  const search = (program: ProgramId, { query, subject }: Readonly<Record<InputRole, Input>>, parameters: SearchRequest['parameters'] = []) =>
+    searched(session, { program, query: { text: query.text }, subject: { text: subject.text }, parameters }, { query: query.letters, subject: subject.letters });
 
   it('BLASTN: both strands, gaps, U and lower case', async () => {
     const random = seeded(101);
@@ -197,7 +58,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
       query: fasta(1, [['q1 first', query], ['q2', other]], NOISY),
       subject: fasta(1, [[null, near], ['far', far], ['long', long], ['short', short]], NOISY, 2),
     });
-    const seen = await check(run);
+    const seen = await checkExtraction(run);
     expect(seen.strands.subject).toEqual(new Set(['plus', 'minus']));
     expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
     expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
@@ -219,7 +80,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
       query: fasta(2, [['p1 first', query], ['p2', other]], NOISY),
       subject: fasta(2, [['late', late], ['early', early], ['two', two], ['middle', middle], ['short', other.slice(5, 70)]], NOISY, 2),
     });
-    const seen = await check(run);
+    const seen = await checkExtraction(run);
     expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
     expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
     expect(seen.gaps).toBeGreaterThan(1);
@@ -251,7 +112,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
         },
         [['-seg', 'no'], ...(code === 1 ? [] : [['-query_gencode', String(code)] as const])],
       );
-      const seen = await check(run);
+      const seen = await checkExtraction(run);
       expect(seen.frames).toEqual(new Set(FRAMES.map((frame) => `${frame}/0`)));
       expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
       expect(seen.gaps).toBeGreaterThan(1);
@@ -268,7 +129,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
         },
         [['-seg', 'no'], ...(code === 1 ? [] : [['-db_gencode', String(code)] as const])],
       );
-      const seen = await check(run);
+      const seen = await checkExtraction(run);
       expect(seen.frames).toEqual(new Set(FRAMES.map((frame) => `0/${frame}`)));
       expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
       expect(seen.gaps).toBeGreaterThan(1);
@@ -287,7 +148,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
         },
         [['-seg', 'no'], ['-query_gencode', String(query)], ['-db_gencode', String(subject)]],
       );
-      const seen = await check(run);
+      const seen = await checkExtraction(run);
       for (const q of FRAMES) for (const s of FRAMES) expect(seen.frames).toContain(`${q}/${s}`);
       expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
       expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
@@ -303,7 +164,7 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
       query: fasta(2, [['q', protein(30) + shared + protein(200)]], NOISY),
       subject: fasta(2, [['odd', protein(200) + shared + protein(30)], ['plain', protein(20) + parts.join('A') + protein(20)]], NOISY, 2),
     });
-    await check(run);
+    await checkExtraction(run);
     // One HSP on each record holds all of these letters, or what stands for them.
     for (const s of [0, 1]) expect(run.rows.some(({ query }, i) => run.hsps[i]!.s_idx === s && /U.*O.*J.*B.*Z.*X.*\*/.test(query.aligned)), `record ${s}`).toBe(true);
   });
@@ -329,9 +190,9 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
         query: program === 'tblastn' ? amino : nucleotides('q', 1),
         subject: program === 'blastx' ? amino : nucleotides('s', 2),
       });
-      const seen = await check(run);
+      const seen = await checkExtraction(run);
       expect(seen.frames.size).toBeGreaterThan(1);
-      for (const role of TRANSLATED[program]!) {
+      for (const role of TRANSLATED[program]) {
         const aligned = run.rows.map((row) => row[role].aligned.replaceAll('-', '')).join(' ');
         for (const [i, [, letter]] of CODONS.entries()) expect(aligned).toContain(parts[i]!.slice(-3) + letter);
         if (program !== 'tblastx') expect(aligned).toContain(end.slice(0, 25));

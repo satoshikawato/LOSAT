@@ -16,14 +16,13 @@
 //
 // LOSAT_E2E_SCREENSHOT_DIR=<dir> saves the changed screens at 1280 and 390 px.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { nativeRun, type Written } from './support/makeblastdb-native';
-import { NATIVE, NO_NATIVE_REASON, zoneVariable } from './support/native';
+import { NATIVE, nativeFolder, NO_NATIVE_REASON, zoneVariable } from './support/native';
 import { fullPageScreenshot } from './support/screenshot';
 import { checked, described, openParameters, openSearch, openToolTab, paste, pickRun, program, result, submit, waitStatus } from './support/search';
 import { test } from './support/test';
@@ -253,7 +252,7 @@ test.describe('real engine: database names with a space are the native command l
   test.skip(NATIVE === undefined, NO_NATIVE_REASON);
 
   test('blastn -db on a folder "my dbs" and on an alias "my nslice", and BLASTN\'s Repeats database in a folder "rep dbs"', async ({ page }) => {
-    const work = mkdtempSync(join(tmpdir(), 'losat-ww4d-'));
+    const work = nativeFolder('losat-ww4d-');
     try {
       const dbSearch = join(LOSAT, 'tests/db_search');
       const nslice = filesOf(dbSearch, 'nslice');
@@ -348,7 +347,7 @@ test.describe('real engine: database names with a space are the native command l
   });
 
   test('WindowMasker and dustmasker -infmt blastdb -in "my db/wm", and makeblastdb -out "my db" and -input_type blastdb -in "my dbs/ndb"', async ({ page }) => {
-    const work = mkdtempSync(join(tmpdir(), 'losat-ww4d-'));
+    const work = nativeFolder('losat-ww4d-');
     try {
       // 1. WindowMasker -mk_counts of a database in a folder "my db".
       const wmDb = join(LOSAT, 'tests/windowmasker/db');

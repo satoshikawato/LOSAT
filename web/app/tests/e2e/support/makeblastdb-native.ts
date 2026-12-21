@@ -10,13 +10,12 @@
 // makeblastdb takes from the system (`withoutSystem`).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { Page } from '@playwright/test';
 import { REPOSITORY } from './harness-server';
 import { isLmdb, lmdbEntries } from './lmdb';
-import { NATIVE, SYSTEM, zoneVariable } from './native';
+import { NATIVE, nativeFolder, SYSTEM, zoneVariable } from './native';
 
 /** What a run wrote: its exit status, its streams and the files of its folder that it made or changed, by name. */
 export interface Written {
@@ -39,7 +38,7 @@ export function treeOf(folder: string, prefix = ''): Map<string, Buffer> {
 
 /** A new folder holding `files` (each by its path in the folder). */
 export function folderOf(files: ReadonlyMap<string, Buffer>): string {
-  const folder = mkdtempSync(join(tmpdir(), 'losat-makeblastdb-'));
+  const folder = nativeFolder('losat-makeblastdb-');
   for (const [name, bytes] of files) {
     mkdirSync(dirname(join(folder, name)), { recursive: true });
     writeFileSync(join(folder, name), bytes);

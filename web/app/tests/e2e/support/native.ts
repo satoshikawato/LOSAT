@@ -5,7 +5,8 @@
 // rule 8; the freezes stay NCBI's).
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { OutputFormat } from 'losat/domain';
 import type { SearchCase } from '../harness/engine';
@@ -17,6 +18,14 @@ export const NO_NATIVE_REASON = 'V-BR needs LOSAT_WEB_NATIVE: the native LOSAT b
 
 /** The system that the native LOSAT runs on: this one. */
 export const SYSTEM: NodeJS.Platform = process.platform;
+
+/**
+ * A new temporary folder for runs of the native LOSAT, by its path without links: macOS's temporary folder is behind one
+ * (/var is /private/var), and a program's messages name its working directory by the path without them.
+ */
+export function nativeFolder(prefix: string): string {
+  return realpathSync(mkdtempSync(join(tmpdir(), prefix)));
+}
 
 /** The zones of the tests as Windows' C runtime reads `TZ` (a name, the hours west of UTC, a name of summer time by the rules of the United States); it knows no IANA name and takes one for UTC. */
 const WINDOWS_ZONES: Readonly<Record<string, string>> = {

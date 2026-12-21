@@ -38,9 +38,11 @@ test('in a profile on disk, a search runs on several threads and its results are
     await program(page, 'blastn');
     await openFiles(page, 'query', [{ name: 'multi_query.fasta', text: fasta('outfmt0/multi_query.fasta') }]);
     await openFiles(page, 'subject', [{ name: 'LC738870.fasta', text: fasta('LC738870.fasta') }]);
-    // Threads as the form has it (Auto: half of the processors, at most 8, for inputs of this size), then 4.
+    // Threads as the form has it (Auto: half of the processors, at most 8, for inputs of this size), then 4, or as many
+    // as the form offers: a list that ends at the processors the browser reports (3 in Chromium on GitHub's macOS runner).
+    const most = String(Math.min(4, await page.evaluate(() => navigator.hardwareConcurrency)));
     const runs: Array<{ asked: string; path: string | null; threads: string | null }> = [];
-    for (const asked of ['auto', '4']) {
+    for (const asked of ['auto', most]) {
       const run = runs.length + 1;
       await page.getByTestId('threads').selectOption(asked);
       await submit(page);
@@ -53,7 +55,7 @@ test('in a profile on disk, a search runs on several threads and its results are
       await page.getByTestId('tab-search').click();
     }
     expect(facts['page']).toMatchObject({ crossOriginIsolated: true, sharedArrayBuffer: true });
-    expect(runs[1]).toEqual({ asked: '4', path: 'threaded', threads: '4' });
+    expect(runs[1]).toEqual({ asked: most, path: 'threaded', threads: most });
     expect(facts['results']).toBe('opfs');
   } finally {
     // In the results even when a step above failed.

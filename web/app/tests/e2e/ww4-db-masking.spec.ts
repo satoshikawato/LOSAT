@@ -3,15 +3,14 @@
 // narrow-width checks, and real-engine byte parity against native CLI `losat`.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { ENGINE, NO_ENGINE_REASON } from './support/engine';
 import { REPOSITORY } from './support/harness-server';
 import { GI_MASK_INPUTS, GI_MASK_MAKEBLASTDB, giMaskQuery, treeOf } from './support/makeblastdb-native';
-import { NATIVE, NO_NATIVE_REASON } from './support/native';
+import { NATIVE, nativeFolder, NO_NATIVE_REASON } from './support/native';
 import { chooseRun, openParameters, openSearch, paste, program, result, submit, task, waitStatus } from './support/search';
 import { test } from './support/test';
 
@@ -31,7 +30,7 @@ const selectDbMaskMode = (page: Page, mode: 'none' | 'soft' | 'hard') => page.ge
 const expectValidationState = (page: Page, state: 'ok' | 'invalid') =>
   expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', state);
 async function withTempWorkDir(prefix: string, fn: (work: string) => Promise<void>): Promise<void> {
-  const work = mkdtempSync(join(tmpdir(), prefix));
+  const work = nativeFolder(prefix);
   try {
     await fn(work);
   } finally {

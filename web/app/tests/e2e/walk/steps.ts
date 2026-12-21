@@ -20,13 +20,12 @@
 // value; two runs of the same form give the same bytes. A walk of the engine's build completes
 // runs, and compares them with the native CLI when it is given (runner.ts).
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { uploadableName } from '../support/artifact-names';
 import { axeViolations } from '../support/axe';
-import { NATIVE, readableName, withName } from '../support/native';
+import { NATIVE, nativeFolder, readableName, withName } from '../support/native';
 import { navigate, reload } from '../support/navigate';
 import { described, showDotPlot, storedOutputs } from '../support/search';
 import { alphabetOf, pickFor, type FixtureLibrary } from './fixtures';
@@ -992,7 +991,7 @@ async function verifyRun(walker: Walker, run: number, before: Submitted, at: num
   // upload refuses (a fixture's `<svg …>.fa`): it runs in a folder outside the test's output directory, and
   // a failed comparison copies what it read and wrote there under names the upload keeps (keepEvidence).
   // Windows holds no file of such a name: there the CLI reads it under its readableName.
-  const directory = mkdtempSync(join(tmpdir(), `losat-walk-run-${run}-`));
+  const directory = nativeFolder(`losat-walk-run-${run}-`);
   try {
     for (const file of [query, subject]) writeFileSync(join(directory, readableName(file.name)), file.bytes);
     for (const [format, words] of details.commands) {

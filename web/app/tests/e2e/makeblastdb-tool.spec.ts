@@ -19,8 +19,7 @@
 // LOSAT_E2E_SCREENSHOT_DIR=<dir> saves the screens (empty tab, filled form, finished run, Search after "Use as Database
 // (-db)" in BLASTN and in TBLASTN) at 1280 and 390 px, in the light and the dark colour scheme.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
@@ -37,7 +36,7 @@ import {
   treeOf,
   type Written,
 } from './support/makeblastdb-native';
-import { NATIVE, NO_NATIVE_REASON, zoneVariable } from './support/native';
+import { NATIVE, nativeFolder, NO_NATIVE_REASON, zoneVariable } from './support/native';
 import { checked, described, openSearch, openToolTab, paste, pickRun, result, waitStatus } from './support/search';
 import { fullPageScreenshot } from './support/screenshot';
 import { test } from './support/test';
@@ -463,7 +462,7 @@ test('real engine: the databases of the tab are the native command line\'s, and 
  * files that it wrote above `run` (`-out ../db`), by their paths there; a run that fails stops the test.
  */
 function nativeAbove(argv: readonly string[], inputs: ReadonlyMap<string, Buffer>): Map<string, Buffer> {
-  const parent = mkdtempSync(join(tmpdir(), 'losat-makeblastdb-above-'));
+  const parent = nativeFolder('losat-makeblastdb-above-');
   try {
     const folder = join(parent, 'run');
     for (const [name, bytes] of inputs) {

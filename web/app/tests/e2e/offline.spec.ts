@@ -2,9 +2,9 @@
 // that the test itself serves (support/site.ts): the site can be down, or serve another release. What the browser keeps
 // is read from Cache Storage and from the page's own release id.
 //
-// The other specs run without a service worker (playwright.config.ts); this one tests it, in a profile on disk as a user
-// has it (support/profile.ts), but for one test: Playwright's default context is a private window, where WebKit keeps
-// what the site stored only while a page or the service worker of the site runs.
+// The specs run without a service worker by default (playwright.config.ts); this one tests it, in a profile on disk as a
+// user has it (support/profile.ts), but for one test: Playwright's default context is a private window, where WebKit
+// keeps what the site stored only while a page or the service worker of the site runs.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

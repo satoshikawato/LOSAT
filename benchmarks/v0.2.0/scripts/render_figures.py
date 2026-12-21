@@ -1810,7 +1810,7 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     end_a = _fig3_db_panel(ax_a, fams, fam_label, pts, "ncbi_rss_mib", "losat_rss_mib", xlim, theme, True)
     set_mem_log_y(ax_a, min(rss_vals) / 1.7, max(rss_vals) * 3.0, theme)
     place_labels(ax_a, end_a, theme)
-    ax_a.set_ylabel("Peak memory (max RSS, log)", fontsize=7.8, color=theme["ink2"])
+    ax_a.set_ylabel("Peak memory (log)", fontsize=7.8, color=theme["ink2"])
     add_panel(ax_a, "a", "Database size \u2192 peak memory", theme, y=1.04, sub="label at line end: LOSAT's share of BLAST+")
     ax_b = fig.add_axes([0.565, 0.672, 0.410, 0.200])
     ax_b.set_facecolor(theme["surface"])

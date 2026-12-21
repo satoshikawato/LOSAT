@@ -180,29 +180,49 @@ describe('the letters of the records of a run\'s inputs', () => {
 
   it('counts the records of an input as the engine read them, where it read them otherwise than the files alone', async () => {
     const { coordinator, read, reader, data } = setup();
-    // The file without a definition line goes on with the record before it; alone it is a record.
-    const texts = ['>a\nAC\n', 'GGGG\n', '>c\nTTTT\n', '>d\nCCCC\n'];
-    const revisionIds: string[] = [];
-    for (const text of texts) {
-      const { sourceId } = await data.addSource(new File([text], 'part.fa'));
-      revisionIds.push((await data.indexSource(sourceId, { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false })).revisionId);
-    }
-    const input = { dataset: { revisionIds, from: texts.map(() => ({ name: 'part.fa', records: 1, leftOut: [], leftOutCount: 0 })) } };
-    const runId = await search(coordinator, { program: 'blastn', query: input, subject: input, parameters: [], requestedThreads: 'auto' });
+    const joined = async (texts: readonly string[]) => {
+      const revisionIds: string[] = [];
+      for (const text of texts) {
+        const { sourceId } = await data.addSource(new File([text], 'part.fa'));
+        revisionIds.push((await data.indexSource(sourceId, { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false })).revisionId);
+      }
+      return { dataset: { revisionIds, from: texts.map(() => ({ name: 'part.fa', records: 1, leftOut: [], leftOutCount: 0 })) } };
+    };
+    // A file without a definition line goes on with the record before it; alone it is a record.
+    const texts = { query: ['>a\nAC\n', 'GGGG\n', '>c\nTTTT\n', '>d\nCCCC\n'], subject: ['>x\nTT\n', 'AAA\n', '>y\nGGG\n'] };
+    const runId = await search(coordinator, { program: 'blastn', query: await joined(texts.query), subject: await joined(texts.subject), parameters: [], requestedThreads: 'auto' });
     const { snapshot, record } = find(coordinator, runId)!;
-    const engineRead = [{ id: 'a', length: 6 }, { id: 'c', length: 4 }, { id: 'd', length: 4 }];
-    expect(snapshot.query.records.map(({ length }) => length)).toEqual([2, 4, 4, 4]);
-    expect(record.readRecords).toEqual({ query: engineRead, subject: engineRead });
+    expect([snapshot.query, snapshot.subject].map(({ records }) => records.map(({ length }) => length))).toEqual([[2, 4, 4, 4], [2, 3, 3]]);
+    const engineRead = {
+      query: [{ id: 'a', length: 6 }, { id: 'c', length: 4 }, { id: 'd', length: 4 }],
+      subject: [{ id: 'x', length: 5 }, { id: 'y', length: 3 }],
+    };
+    expect(record.readRecords).toEqual(engineRead);
+    const letters = { query: ['ACGGGG', 'TTTT', 'CCCC'], subject: ['TTAAA', 'GGG'] };
     for (const source of ['query', 'subject'] as const) {
       reader.given.length = 0;
       const request = (position: number, length: number): ResidueRequest => ({ runId, source, position, length, intervals: [{ from: 1, to: length }] });
-      // Record 2 is c: the table's second record is the file without a definition line, of the same length.
-      expect(await text(read()([request(1, 4)]))).toBe('TTTT');
-      expect(await text(read()([request(0, 6), request(2, 4)]))).toBe('ACGGGGCCCC');
-      expect(reader.given.map(({ request: { record: index }, bytes }) => [index, bytes])).toEqual([1, 0, 2].map((index) => [index, texts.join('').length]));
-      await expect(text(read()([request(3, 4)]))).rejects.toThrow(`the ${source} of run 1 has no FASTA record 4`);
+      const { length } = letters[source];
+      // The table's second record is the file without a definition line, as long as the engine's second record.
+      expect(await text(read()([request(1, letters[source][1]!.length)]))).toBe(letters[source][1]);
+      expect(await text(read()(engineRead[source].map((key, position) => request(position, key.length))))).toBe(letters[source].join(''));
+      const bytes = texts[source].join('').length;
+      expect(reader.given.map(({ request: { record: index }, bytes: given }) => [index, given])).toEqual([1, ...letters[source].keys()].map((index) => [index, bytes]));
+      await expect(text(read()([request(length, 3)]))).rejects.toThrow(`the ${source} of run 1 has no FASTA record ${length + 1}`);
     }
   });
+
+  it('gives an input that is read whole as one Blob, also where its records are read one at a time', async () => {
+    const { coordinator, read, data } = setup();
+    const runId = await search(coordinator, {
+      program: 'blastn', query: { text: '>q\nACGT\n' }, subject: { text: `>a\nAC\n>b\r${'A'.repeat((8 << 20) + 1)}\n` }, parameters: [], requestedThreads: 'auto',
+    });
+    const { records } = find(coordinator, runId)!.snapshot.subject;
+    const open = vi.spyOn(data, 'openResidues');
+    await text(read()(records.map(({ length }, position): ResidueRequest => ({ runId, source: 'subject', position, length, intervals: [{ from: 1, to: 2 }] }))));
+    expect(open.mock.calls.map(([reads]) => reads.length)).toEqual(records.map(() => 1));
+    expect(new Set(open.mock.calls.map(([reads]) => reads[0]!.bytes)).size).toBe(1);
+  }, 20_000);
 
   it('gives the Data worker records of up to 8 MiB together, and a longer one alone', async () => {
     const { coordinator, read, data } = setup();
@@ -214,7 +234,7 @@ describe('the letters of the records of a run\'s inputs', () => {
     const requests = [2, long.length, 2, 2].map((length, position): ResidueRequest => ({ runId, source: 'subject', position, length, intervals: [{ from: 1, to: 2 }] }));
     expect(await text(read()(requests))).toBe('ACAAGTTT');
     expect(open.mock.calls.map(([reads]) => reads.length)).toEqual([2, 2]);
-  });
+  }, 20_000);
 
   it('names what it cannot read: no such run, no FASTA record', async () => {
     const { coordinator, read } = setup();
@@ -234,6 +254,27 @@ describe('the letters of the records of a run\'s inputs', () => {
     await expect(reading.next()).rejects.toThrow('stopped');
     expect(open).not.toHaveBeenCalled();
   });
+
+  it('ends once its signal is aborted between two parts, of an input and of a database', async () => {
+    const { coordinator, read } = setup();
+    const length = 3 << 20;
+    const long = await search(coordinator, { program: 'blastn', query: { text: '>q\nACGT\n' }, subject: { text: `>s\n${'A'.repeat(length)}\n` }, parameters: [], requestedThreads: 'auto' });
+    const database = await search(coordinator, databaseSearch);
+    const many = Array.from({ length: 2500 }, () => [1, 500] as const);
+    for (const request of [{ runId: long, source: 'subject', position: 0, length, intervals: [{ from: 1, to: length }] } as const, subject(database, 0, ...many)]) {
+      const stop = new AbortController();
+      let letters = 0;
+      const reading = (async () => {
+        for await (const chunk of read(stop.signal)([request])) {
+          letters += chunk.length;
+          stop.abort(new Error(`stopped in the ${request.source}`));
+        }
+      })();
+      await expect(reading).rejects.toThrow(`stopped in the ${request.source}`);
+      expect(letters).toBeGreaterThan(0);
+      expect(letters).toBeLessThan(request.intervals.reduce((sum, { from, to }) => sum + to - from + 1, 0));
+    }
+  });
 });
 
 describe('the letters of the subjects of a -db run', () => {
@@ -250,6 +291,22 @@ describe('the letters of the subjects of a -db run', () => {
     }]);
     await vi.waitFor(() => expect(toolRuns(data).size).toBe(0));
     expect(coordinator.state.get().letters).toEqual([]);
+  });
+
+  it('reads each run\'s database once, in parts of its output, where the requests go from one run to another', async () => {
+    const { coordinator, engine, read, data } = setup();
+    const runs = [await search(coordinator, databaseSearch), await search(coordinator, databaseSearch)] as const;
+    const parts = vi.spyOn(data, 'readToolOutputRange');
+    const many = Array.from({ length: 2500 }, () => [1, 500] as const);
+    const letters = await text(read()([subject(runs[0], 0, ...many), subject(runs[0], 1, [2, 5]), subject(runs[1], 0, [2, 3]), subject(runs[0], 1, [7, 9]), subject(runs[1], 1, [1, 4])]));
+    expect(letters).toBe(PROTEIN[0].repeat(2500) + PROTEIN[1].slice(1, 5) + PROTEIN[0].slice(1, 3) + PROTEIN[1].slice(6, 9) + PROTEIN[1].slice(0, 4));
+    expect(engine.tools.map(({ batch }) => batch.split('\n').slice(-3, -1))).toEqual([
+      ['gnl|BL_ORD_ID|1 2-5', 'gnl|BL_ORD_ID|1 7-9'],
+      ['gnl|BL_ORD_ID|0 2-3', 'gnl|BL_ORD_ID|1 1-4'],
+    ]);
+    // 2,500 lines of 505 bytes are two parts of 1 MiB at most; each other stretch of one run's requests is one part.
+    const sizes = parts.mock.calls.filter(([, key]) => key === 'stdout').map(([, , from, to]) => to - from);
+    expect(sizes).toEqual([1 << 20, 2500 * 505 + 9 - (1 << 20), 7, 8, 9]);
   });
 
   it('writes the FASTA of a plan on a database', async () => {

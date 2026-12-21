@@ -51,6 +51,8 @@ interface RunSpec {
   readonly queries?: Records;
   readonly subjects?: Records;
   readonly shownIds?: ShownIds;
+  /** The records that the engine read, where they are not `queries` and `subjects` (`RunRecord.readRecords`). */
+  readonly readRecords?: { readonly query?: Records; readonly subject?: Records };
   /** The run searches this database, whose subjects are `subjects` by their OIDs. */
   readonly database?: string;
   readonly queryFile?: '-in_pssm' | '-in_msa';
@@ -75,13 +77,15 @@ const HSPS: readonly HspSpec[] = [
 ];
 
 function runView(spec: RunSpec): RunView {
+  const recordKeys = (records: Records) => records.map(([id, length]) => ({ id, length }));
   const input = (name: string, records: Records) => ({
     name,
     bytes: new Uint8Array(),
     sha256: `sha-${spec.runId}-${name}`,
     revisionIds: [],
-    records: records.map(([id, length]) => ({ id, length })),
+    records: recordKeys(records),
   });
+  const { query, subject } = spec.readRecords ?? {};
   const program = spec.program ?? 'blastn';
   return {
     snapshot: {
@@ -98,7 +102,13 @@ function runView(spec: RunSpec): RunView {
       queuedAt: 0,
     },
     status: spec.status ?? 'completed',
-    record: { messages: 'diagnostics', ...(spec.shownIds === undefined ? {} : { shownIds: spec.shownIds }) },
+    record: {
+      messages: 'diagnostics',
+      ...(spec.shownIds === undefined ? {} : { shownIds: spec.shownIds }),
+      ...(spec.readRecords === undefined
+        ? {}
+        : { readRecords: { ...(query === undefined ? {} : { query: recordKeys(query) }), ...(subject === undefined ? {} : { subject: recordKeys(subject) }) } }),
+    },
   };
 }
 
@@ -146,9 +156,9 @@ function outputs(spec: RunSpec): { readonly records: readonly HspRecord[]; reado
 /** Letters that tell the run, the source and the record apart. */
 function letters({ runId, source, position, length }: Pick<ResidueRequest, 'runId' | 'source' | 'position' | 'length'>): string {
   const seed = [...`${runId}/${source}/${position}`].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) % 9973, 7);
-  let out = '';
-  for (let i = 0; i < length; i++) out += 'ACGT'[(i * 7 + seed + ((i * i) >> 3)) % 4];
-  return out;
+  const out = new Uint8Array(length);
+  for (let i = 0; i < length; i++) out[i] = 'ACGT'.charCodeAt((i * 7 + seed + (((i % 8191) * (i % 8191)) >> 3)) % 4);
+  return decoder.decode(out);
 }
 const cut = (request: Parameters<typeof letters>[0], from: number, to: number): string => letters(request).slice(from - 1, to);
 
@@ -256,6 +266,19 @@ describe('what the results give the candidates', () => {
     ]);
   });
 
+  it('gives the records as the engine read them, where it read them otherwise than the files alone', async () => {
+    const { sources } = setup([{
+      ...{ runId: 'm', number: 1, queries: [['a', 200], ['b', 100], ['c', 90]], subjects: [['x', 40], ['y', 100]] },
+      readRecords: { query: [['a', 300], ['c', 90]] },
+      shownIds: { query: ['a', 'c'], subject: ['x', 'c'], subjectLengths: { 1: 90 } },
+      hsps: [{ q: 1, s: 1, coords: [1, 9, 1, 9] }, { q: 0, s: 0, coords: [250, 258, 1, 9] }],
+    }]);
+    expect((await sources('m')).map(({ query, subject }) => [query.position, query.id, query.length, subject.id, subject.length, subject.foundAs])).toEqual([
+      [1, 'c', 90, 'c', 90, 1],
+      [0, 'a', 300, 'x', 40, undefined],
+    ]);
+  });
+
   it('lists every HSP of a subject in the round shown, whatever the filters hide', async () => {
     const { open } = setup([
       { runId: 'r1', number: 1 },
@@ -315,9 +338,12 @@ describe('the list of candidates', () => {
     candidates.add(all);
     candidates.move(k[0]!, 3);
     expect(keys(candidates)).toEqual([k[1], k[2], k[3], k[0], k[4]]);
-    candidates.move(k[4]!, -5);
+    candidates.move(k[4]!, -1);
     candidates.move(k[2]!, 99);
+    const moved = candidates.state.get();
     candidates.move('nothing', 0);
+    candidates.move(k[2]!, 4);
+    expect(candidates.state.get()).toBe(moved);
     expect(keys(candidates)).toEqual([k[4], k[1], k[3], k[0], k[2]]);
     candidates.setNote(k[3]!, 'check the repeat');
     candidates.setNote('nothing', 'x');
@@ -336,6 +362,10 @@ describe('the list of candidates', () => {
     candidates.remove([k[3]!]);
     candidates.add([all[3]!]);
     expect(candidates.state.get().candidates.map((c) => [c.key, c.note])).toEqual([[k[4], ''], [k[2], ''], [k[3], '']]);
+    // What was said of the last file goes with the list.
+    await candidates.extract();
+    await candidates.extract({ sources: [] });
+    expect(candidates.state.get()).toMatchObject({ message: 'Select one or more candidates.', last: { output: 'sequences' } });
     candidates.clear();
     expect(candidates.state.get()).toEqual({ candidates: [], selected: new Set(), lost: new Map() });
   });
@@ -362,18 +392,30 @@ describe('the list of candidates', () => {
     expect(keys(candidates)).toEqual(added);
   });
 
+  it('sorts the HSPs of a subject by their smaller, then larger coordinate, then the run, the record and the engine order', async () => {
+    const twice: Pick<RunSpec, 'subjects'> = { subjects: [['s', 400], ['t', 400], ['s', 400]] };
+    const at = (s: number, from: number, to: number): HspSpec => ({ q: 0, s, coords: [1, 9, from, to] });
+    const { candidates, sources } = setup([
+      { runId: 'r1', number: 1, ...twice, hsps: [at(0, 300, 50), at(0, 60, 200), at(0, 100, 50), at(0, 50, 70), at(2, 7, 9), at(0, 7, 9), at(0, 7, 9), at(1, 1, 9)] },
+      { runId: 'r2', number: 2, ...twice, hsps: [at(0, 7, 9)] },
+    ]);
+    candidates.add([...(await sources('r2')), ...[...(await sources('r1'))].reverse()]);
+    candidates.sortBy('subject');
+    expect(keys(candidates)).toEqual(['r1/0/0/5', 'r1/0/0/6', 'r1/0/0/4', 'r2/0/0/0', 'r1/0/0/3', 'r1/0/0/2', 'r1/0/0/0', 'r1/0/0/1', 'r1/0/0/7']);
+  });
+
   it('lists the runs that the candidates come from, by their number', async () => {
     const { runs, candidates, sources } = setup([
-      { runId: 'r1', number: 1 },
-      { runId: 'r2', number: 2 },
       { runId: 'r3', number: 3 },
+      { runId: 'r2', number: 2 },
+      { runId: 'r1', number: 1 },
     ]);
     candidates.add((await sources('r3')).slice(0, 1));
     candidates.add((await sources('r1')).slice(0, 3));
     const views = runs.get().runs.filter((run) => !isToolRun(run));
     expect(candidates.origins()).toEqual([
-      { run: views[0], candidates: 3 },
-      { run: views[2], candidates: 1 },
+      { run: views[2], candidates: 3 },
+      { run: views[0], candidates: 1 },
     ]);
   });
 });
@@ -451,6 +493,36 @@ describe('the sequences of the candidates', () => {
     expect(await candidates.extract({ role: 'query' })).toEqual({ ok: false, message: `The sequences could not be written: ${file.reason}` });
   });
 
+  it('lists what cannot be written by run and round, and says a reason once', async () => {
+    const pssm = (runId: string, number: number): RunSpec => ({
+      ...{ runId, number, program: 'psiblast', queryFile: '-in_msa' },
+      hsps: [1, 2, 2].map((round, i) => ({ q: 0, s: 2, round, coords: [1, 9, 1 + i, 9 + i] })),
+    });
+    const { candidates, sources } = setup([pssm('p', 1), pssm('q', 2)]);
+    candidates.add([...(await sources('p')), ...(await sources('q'))]);
+    const reason = 'The query of the run is the file of -in_msa, not a FASTA sequence.';
+    expect(sequencesNotWritten(candidates.state.get().candidates, 'query')).toEqual([
+      { runNumber: 1, round: 1, hsps: ['1.1'], reason },
+      { runNumber: 1, round: 2, hsps: ['1.1', '1.2'], reason },
+      { runNumber: 2, round: 1, hsps: ['1.1'], reason },
+      { runNumber: 2, round: 2, hsps: ['1.1', '1.2'], reason },
+    ]);
+    expect(await candidates.extract({ role: 'query' })).toEqual({ ok: false, message: `The sequences could not be written: ${reason}` });
+  });
+
+  it('asks for at most the letters of one read at a time, with the same bytes', async () => {
+    const whole = setup();
+    const some = setup(undefined, { readResidueLimit: 60 });
+    for (const { candidates, sources } of [whole, some]) {
+      candidates.add(await sources('r1'));
+      expect((await candidates.extract()).ok).toBe(true);
+    }
+    expect(some.textOf()).toBe(whole.textOf());
+    // Two HSPs of s2 (60 + 31 letters), two of s0 (41 + 21), one letter of the subject without an ID.
+    expect(whole.reads.map((requests) => requests.map(({ position }) => position))).toEqual([[2, 0, 1]]);
+    expect(some.reads.map((requests) => requests.map(({ position }) => position))).toEqual([[2], [0], [1]]);
+  });
+
   it('writes HSPs given to it under a name given, without the list', async () => {
     const { candidates, sources, saved, textOf } = setup();
     expect(await candidates.extract({ sources: (await sources('r1')).slice(2, 3), region: { kind: 'whole' }, fileName: 'run1-sequences.fa' })).toMatchObject({ ok: true, summary: { candidates: 1 } });
@@ -473,7 +545,14 @@ describe('the sequences of the candidates', () => {
     expect(saved).toEqual([]);
     expect(candidates.state.get()).toMatchObject({ candidates: before, message: 'The sequences could not be written: the file is gone' });
     delete fail.letters;
-    expect((await candidates.extract()).ok).toBe(true);
+    const written = await candidates.extract();
+    expect(written.ok).toBe(true);
+    expect(candidates.state.get()).not.toHaveProperty('message');
+    // A failed file leaves what was said of the last one written; an addition takes the message away.
+    fail.letters = 'the file is gone';
+    expect((await candidates.extract()).ok).toBe(false);
+    expect(candidates.state.get()).toMatchObject({ message: expect.any(String) as string, last: (written as { summary: object }).summary });
+    candidates.add([]);
     expect(candidates.state.get()).not.toHaveProperty('message');
   });
 });
@@ -506,7 +585,7 @@ describe('the gapped alignments of the candidates', () => {
   it('reads the HSP records some at a time, by their number and their aligned letters, with the same bytes', async () => {
     const whole = setup(TWO);
     const batched = setup(TWO, { hspRecordBatch: 2 });
-    const byLetters = setup([{ runId: 'r1', number: 1, hsps: [10, 20, 900, 10, 10].map((letters, i) => ({ q: 0, s: 2, coords: [1, 9, 1 + i, 9 + i], letters, aligned: ['A', 'A'] })) }], { hspRecordLetters: 60 });
+    const byLetters = setup([{ runId: 'r1', number: 1, hsps: [10, 20, 10, 900, 10, 10].map((letters, i) => ({ q: 0, s: 2, coords: [1, 9, 1 + i, 9 + i], letters, aligned: ['A', 'A'] })) }], { hspRecordLetters: 60 });
     for (const each of [whole, batched]) {
       each.candidates.add([...(await each.sources('r1')), ...(await each.sources('r2'))]);
       each.candidates.move('r2/1/0/0', 1);
@@ -514,10 +593,10 @@ describe('the gapped alignments of the candidates', () => {
     expect(await batched.candidates.exportAlignments()).toEqual(await whole.candidates.exportAlignments());
     expect(batched.textOf()).toBe(whole.textOf());
     expect(batched.hspReads).toEqual([['r1', [0]], ['r2', [0]], ['r1', [1, 2]], ['r1', [3, 4]]]);
-    // 2 x (10 + 20) letters fit in 60; the HSP of 900 is read alone.
+    // 2 x (10 + 20) letters fit in 60, and no more; the HSP of 900 is read alone.
     byLetters.candidates.add(await byLetters.sources('r1'));
-    expect(await byLetters.candidates.exportAlignments()).toMatchObject({ summary: { alignments: 5 } });
-    expect(byLetters.hspReads.map(([, indices]) => indices)).toEqual([[0, 1], [2], [3, 4]]);
+    expect(await byLetters.candidates.exportAlignments()).toMatchObject({ summary: { alignments: 6 } });
+    expect(byLetters.hspReads.map(([, indices]) => indices)).toEqual([[0, 1], [2], [3], [4, 5]]);
   });
 
   it('keeps the candidates and notes of a run whose stored results are gone, writes its sequences, and lists its alignments', async () => {

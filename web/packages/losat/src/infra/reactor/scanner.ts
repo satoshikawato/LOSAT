@@ -14,16 +14,19 @@ import { Places } from './places.js';
 
 /**
  * The most scans at once; further ones wait for their turn. A scan never waits for an inflation to begin (the one it reads from
- * has its place before the scan asks for one), so neither keeps the other waiting for good.
+ * has its place before the scan asks for one), so neither keeps the other waiting for good. As MAX_INFLATIONS (inflater.ts), it
+ * keeps the instances of a tab within its address space (places.ts); it does not keep memory down, so no input waits while
+ * fewer than MAX_SCANS are read (line WPUB, 2026-12-22, rule of 2026-11-05: memory is not bought with time; 2 at once was
+ * rejected, under which an input pasted beside 2 long reads waited for one of them to end).
  *
- * Memory: an ordinary input's instance stays at the module's 3.9 MiB, but one scan may grow its instance to 4 GiB and hold up to
- * about 1 GB of copies of its answer (an input of records up to Chromium's string limit), so the scans of a tab hold at most
- * MAX_SCANS × about 5 GB (on one shared instance, which the scans had before, 4 GiB in all). The scans run on one thread, so 2 already
- * overlap the reading with the scanning: 250 files opened at once were read about as fast as with 8 (Chromium, line WPUB,
- * 2026-12-22; files of 200 bytes, median of 12 runs, 6.49 s against 6.00 s; `.gz` files, median of 6, 5.80 s against 6.46 s).
- * The cost: an input pasted while MAX_SCANS long reads run (a compressed genome takes tens of seconds) waits until one of them ends.
+ * Memory: an ordinary input's instance stays at a few MiB (3.9 MiB at its start, and about 330 bytes a record). In the worst
+ * case, an input of millions of records, a scan in Chromium holds its instance's 4 GiB and about 1 GB of copies of its answer
+ * (up to Chromium's string limit); Firefox and WebKit keep answers past that limit, so there the copies can be 2 to 3 GB
+ * beyond the instance (0.9 GB of 5.6 million reads: largest page process 12.8 GB in Firefox, 16.4 GB in WebKit). MAX_SCANS
+ * such inputs read at once hold MAX_SCANS times as much (on one shared instance, which the scans had before, 4 GiB in all).
+ * The answer given in parts would lower this without a wait (line WPUB-DB-READ, item WPUB-DBREAD-COLS).
  */
-export const MAX_SCANS = 2;
+export const MAX_SCANS = 8;
 
 export class ReactorScanner implements RecordScanner {
   private readonly places = new Places(MAX_SCANS);

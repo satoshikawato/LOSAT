@@ -204,8 +204,8 @@ fn a_taxonomy_read_that_fails_in_the_query_is_one_error_post() {
     assert_eq!(handle.take_messages(), expected);
 }
 
-// NCBI BLAST+ 2.17.0, `blastn -window_masker_taxid N` with each taxid list (line WPUB WMT1): the list
-// reads `-no_taxid_expansion`, which `-window_masker_taxid` excludes, before its own value or file.
+// NCBI BLAST+ 2.17.0, `blastn -window_masker_taxid N` with each taxid list: the list reads
+// `-no_taxid_expansion`, which `-window_masker_taxid` excludes, before its own value or file.
 #[test]
 fn a_taxid_list_beside_an_excluded_no_taxid_expansion_is_ncbis_argument_error() {
     let read = |words: &[&str]| {

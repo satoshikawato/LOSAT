@@ -14,7 +14,7 @@
 //! `.ncbirc` (also when `blastn.ini` turns `.ncbirc` off), a taxid without a usable file (exit 3,
 //! as a damaged counts file) and the options given with it (NCBI's argument and input errors; the
 //! taxid lists of the database, `taxlist_*`, are one of them whatever the taxid: they read
-//! `-no_taxid_expansion`, which `-window_masker_taxid` excludes, blast_args.cpp:2285, 2492-2504).
+//! `-no_taxid_expansion`, which `-window_masker_taxid` excludes, blast_args.cpp:2285, 2493-2504).
 //!
 //! The cases are `tests/fixtures/winmask_blastn/cases.tsv` with `<case>.out`, `.err` and `.rc`,
 //! written by `tests/winmask/make_blastn_error_fixtures.py freeze`; the counts files under

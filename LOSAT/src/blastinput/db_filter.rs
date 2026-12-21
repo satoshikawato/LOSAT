@@ -298,7 +298,7 @@ impl DbFilterArgs {
             return Ok(None);
         };
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2285
-        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2492-2504
+        // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2493-2504
         // NCBI reads the flag (`args[kArgNoTaxIdExpansion].AsBoolean()`) for the call that reads
         // the list, so its exception comes before any error of the list.
         if self.no_taxid_expansion_excluded && matches!(selected, SelectedList::Taxid { .. }) {

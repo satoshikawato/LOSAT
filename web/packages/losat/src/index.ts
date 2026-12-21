@@ -48,7 +48,7 @@ export { compileReactor, instantiateSerial, loadReactor, type CompiledReactor, t
 export { fileReaderSync, RunDirectory, TABLE_BYTES, type BlobReader } from './infra/reactor/run-directory.js';
 export { ReactorScanner, reopening } from './infra/reactor/scanner.js';
 export { ENGINE_ENDED, ENGINE_NOT_STARTED, WasmEngine, type RuntimeEnd, type WasmEngineOptions } from './infra/engine-worker/gateway.js';
-export { DEFAULT_RENEWAL, type RenewalLimits } from './infra/engine-worker/policy.js';
+export { AUTO_MANY_THREADS_FROM_BYTES, chooseThreads, DEFAULT_RENEWAL, type RenewalLimits } from './infra/engine-worker/policy.js';
 export { RunOutputReceiver, type RunOutputResult } from './infra/run-output/receiver.js';
 export { RunOutputWriter } from './infra/run-output/writer.js';
 export { holdLife, watchLife, webLocks, type LifeLocks } from './infra/worker-life.js';

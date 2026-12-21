@@ -14,6 +14,7 @@ import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
 import { ResultsBrowser } from './application/results';
+import { SelfTest } from './application/self-test';
 import { SessionFiles } from './application/session-files';
 import { SubjectDatabase } from './application/subject-database';
 import { ToolDraft } from './application/tool-draft';
@@ -53,6 +54,8 @@ export interface App {
   readonly attention: Attention;
   /** Whether LOSAT itself works: a part that could not be loaded, or that stopped (line WQA's sweep, D1 and D2). */
   readonly availability: Availability;
+  /** The small examples run by this browser's engine and compared with NCBI BLAST+, when the user asks (REQ-19). */
+  readonly selfTest: SelfTest;
   /** True while the engine is the FakeEngine; the UI shows a warning banner. */
   readonly usesFakeEngine: boolean;
 }
@@ -197,6 +200,10 @@ export function createApp(options: AppOptions = {}): App {
     checkStored: () => data.checkStoredResults(),
     now: () => Date.now(),
   });
+  const selfTest = new SelfTest({
+    coordinator,
+    load: () => import('./self-test-parts').then((parts) => parts.makeSelfTestRun(engine, data)),
+  });
   return {
     coordinator,
     draft,
@@ -210,6 +217,7 @@ export function createApp(options: AppOptions = {}): App {
     results,
     attention,
     availability,
+    selfTest,
     usesFakeEngine: ENGINE_ASSETS === null,
   };
 }

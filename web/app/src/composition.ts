@@ -161,6 +161,8 @@ export function createApp(options: AppOptions = {}): App {
   const tools = [toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft];
   const availability = new Availability({ draft, tools, dataWorkerEnded });
   const examples = new ExampleLoader({
+    // The small examples load apart from the page's first code; the Example line says when they could not.
+    bundled: () => import('./domain/small-examples').then((module) => module.SMALL_EXAMPLES),
     downloader: new BrowserFileDownloader({ inflater: data }),
     store: data,
     draft,

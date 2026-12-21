@@ -11,7 +11,7 @@ use losat::web_adapter::{
     run_local_database_tblastx, run_local_tblastn, run_local_tblastx, set_id_scope,
     ApplicationSettings, ArchiveEnd, CallerSink, CallerStart, Cli, Commands, CountsSource,
     ErrorSource, FormatObserver, FormatOutput, FormatRefusal, HspIndex, IdScope, OutputSink,
-    PairwiseHit, ReportOutputs, RunFileOption, RunFiles, SkippingWriter, StrategyFile,
+    PairwiseHit, ReportOutputs, RunFiles, SkippingWriter, StrategyFile,
 };
 
 use crate::emit::{
@@ -1110,7 +1110,7 @@ pub struct Validation {
 /// tables do not support, with NCBI's message (for a batch of one query), TBLASTX's
 /// checks of its options alone (NCBI's `-evalue` check, the options that LOSAT's TBLASTX
 /// rejects), and the names of psiblast's PSSM files that LOSAT Web does not write
-/// (`RunFiles::pssm_refusal`).
+/// (`refuse_psiblast_pssm_files`).
 /// The checks include the hit list size, which differs between the searches of a run
 /// (`search_groups`): they are those of the search of the argv's own format (`own_search`; the
 /// format itself for BLASTP, TBLASTN and TBLASTX), whose outcome is the run's (`run`,
@@ -1238,31 +1238,21 @@ pub fn validate_with(
             })
             .map_err(|error| format!("{error:#}"))
             .and_then(|()| custom_check())?,
-        Commands::Psiblast(mut args) => {
-            let pssm_files = [
-                (RunFileOption::OutPssm, args.out_pssm.clone()),
-                (RunFileOption::OutAsciiPssm, args.out_ascii_pssm.clone()),
-            ];
-            let save_each = args.save_each_pssm;
-            subject_range(args.subject_loc.as_deref())
-                .and_then(|()| {
-                    with_own(&mut args.outfmt);
-                    let blastp = args.into_blastp_args()?;
-                    losat::web_adapter::refuse_psiblast_phi_pattern(&blastp)?;
-                    losat::web_adapter::check_blastp_options(&blastp)
-                })
-                .map_err(|error| format!("{error:#}"))
-                .and_then(|()| custom_check())?;
-            // The run refuses these names last, before it searches (`check_pssm_files`).
-            for (option, name) in &pssm_files {
-                if let Some(refusal) = name
-                    .as_deref()
-                    .and_then(|name| no_files.pssm_refusal(*option, name, save_each))
-                {
-                    return Err(refusal);
-                }
-            }
-        }
+        Commands::Psiblast(mut args) => subject_range(args.subject_loc.as_deref())
+            .and_then(|()| {
+                with_own(&mut args.outfmt);
+                let blastp = args.into_blastp_args()?;
+                losat::web_adapter::refuse_psiblast_phi_pattern(&blastp)?;
+                losat::web_adapter::check_blastp_options(&blastp)?;
+                Ok(blastp)
+            })
+            .map_err(|error| format!("{error:#}"))
+            .and_then(|blastp| {
+                custom_check()?;
+                // The run refuses these names last, before it searches.
+                losat::web_adapter::refuse_psiblast_pssm_files(&blastp, &no_files)
+                    .map_err(|error| format!("{error:#}"))
+            })?,
         Commands::Tblastn(mut args) => subject_range(args.subject_loc.as_deref())
             .and_then(|()| {
                 with_own(&mut args.outfmt);

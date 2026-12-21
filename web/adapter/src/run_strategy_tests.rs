@@ -1070,19 +1070,292 @@ fn the_other_search_reads_names_against_the_runs_files() {
     result.unwrap();
     let named: Vec<String> = files(&streams).into_iter().map(|(name, _)| name).collect();
     assert_eq!(named, ["psiblast/p.asn"]);
-    // The query's own file is a file of the run (registered) for both searches: LOSAT Web's
-    // refusal before either search writes an output.
-    let mut refused = words;
-    refused[13] = "psiblast/q1b_gi.faa";
+    // The query's own file is a file of the run (registered) for both searches: a PSSM file may have
+    // its name, and one that a numbered file (`-save_each_pssm`) would be is LOSAT Web's refusal
+    // before either search writes an output.
+    let mut same = words;
+    same[13] = "psiblast/q1b_gi.faa";
+    let (result, of_same) = run_files_of(&same, words[2], words[4]);
+    result.unwrap();
+    assert_eq!(
+        files(&of_same),
+        [(same[13].to_string(), files(&streams)[0].1.clone())]
+    );
+    let mut refused = words.to_vec();
+    refused[2] = "psiblast/p.asn.2";
+    refused.push("-save_each_pssm");
     let (result, streams) = run_files_of(&refused, words[2], words[4]);
     assert_eq!(
         result.unwrap_err(),
-        "an -out_pssm file 'psiblast/q1b_gi.faa' that is a file of the run's directory (the command \
-         line replaces it; LOSAT Web reads the run's files and writes none of them)"
+        numbered_query_refusal("out_pssm", "psiblast/p.asn", 2)
     );
     assert!(files(&streams).is_empty());
     for stream in [0, 6, 7] {
         assert!(streams.get(&stream).is_none_or(Vec::is_empty), "{stream}");
+    }
+}
+
+/// LOSAT Web's refusal of the file `name` of `option` whose numbered file `number`
+/// (`-save_each_pssm`) is the `-query` file.
+fn numbered_query_refusal(option: &str, name: &str, number: u32) -> String {
+    format!(
+        "an -{option} file '{name}' with -save_each_pssm, whose file '{name}.{number}' is the \
+         -query file (the command line writes it while it still reads the queries from it); give \
+         another -{option} name"
+    )
+}
+
+/// The working directory of the adapter's tests with a folder of the test's own in it, whose files
+/// are files of the run's folder; removed at the end.
+struct RunFolder(String);
+
+impl RunFolder {
+    fn new(name: &str) -> Self {
+        let folder = Self(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder.0);
+        std::fs::create_dir(&folder.0).unwrap();
+        folder
+    }
+
+    /// The name in the run's folder of a copy of the file `file` of `LOSAT/tests`.
+    fn copy(&self, file: &str) -> String {
+        let name = format!("{}/{}", self.0, file.rsplit('/').next().unwrap());
+        std::fs::copy(format!("{DB_ROOT}/tests/{file}"), &name).unwrap();
+        name
+    }
+}
+
+impl Drop for RunFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The result of `run` of the psiblast argv `words` and the bytes of each stream that it emitted,
+/// joined: `query` the bytes of its `-query` (`None`: `-in_pssm` or `-in_msa`), `subject` of its
+/// `-subject` (`None`: `-db`).
+fn psiblast_run(
+    words: &[&str],
+    query: Option<&[u8]>,
+    subject: Option<&[u8]>,
+) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
+    let loaders = data_loaders(words).unwrap();
+    let register = |kind: u32, bytes: Option<&[u8]>| {
+        bytes.map_or(0, |bytes| {
+            crate::store::register(words[0], kind, loaders, false, bytes)
+                .unwrap()
+                .0
+        })
+    };
+    let (query, subject) = (register(0, query), register(1, subject));
+    crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+    let result = crate::store::with_inputs(
+        Program::parse(words[0]).unwrap(),
+        query,
+        subject,
+        words,
+        Some(loaders),
+        |queries, end, subjects, ids| run_with_ids(words, queries, end, subjects, ids),
+    );
+    for handle in [query, subject] {
+        if handle != 0 {
+            crate::store::release(handle).unwrap();
+        }
+    }
+    let mut streams = BTreeMap::new();
+    crate::emit::EMITTED.with(|emitted| {
+        for (stream, bytes) in emitted.borrow().iter() {
+            streams
+                .entry(*stream)
+                .or_insert_with(Vec::new)
+                .extend_from_slice(bytes);
+        }
+    });
+    (result.unwrap(), streams)
+}
+
+/// psiblast's `-out_pssm` and `-out_ascii_pssm` with the name of a file that the run reads: NCBI
+/// BLAST+ 2.17.0 has read every input when it replaces the file, so its report and its PSSM are
+/// those of the run with another name (line WPUB's probes `eng1_probe.py` and `eng1b_probe.py`:
+/// each of these inputs, exit status, standard output and error and the PSSM's bytes). LOSAT Web's
+/// run is that run too, its check of the argv accepts it, and the PSSM is the run's file (stream 8)
+/// under the command line's name; the input that the run was given stays as it is.
+#[test]
+fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
+    let folder = RunFolder::new("pssm-name");
+    let in_msa = folder.copy("fixtures/msa/ps6_b_db_0.aln");
+    let list = folder.copy("db_search/seqidlist/sl_tfp.txt");
+    let database: Vec<String> = [
+        "phr", "pin", "psq", "pdb", "pos", "pog", "pot", "ptf", "pto",
+    ]
+    .iter()
+    .map(|extension| folder.copy(&format!("db_search/taxfilter/tfp.{extension}")))
+    .collect();
+    let db = database[0].strip_suffix(".phr").unwrap();
+    let conffile = format!("{}/losat.ini", folder.0);
+    let _registered = start_tests::Registered::new(&conffile, b"[BLAST]\n");
+    let query = fasta("psiblast/q1b_gi.faa");
+    let subject = fasta("psiblast/q1_subj_ids.faa");
+    let db_query = std::fs::read(format!("{DB_ROOT}/tests/db_search/taxfilter/q.faa")).unwrap();
+    // The PSSM of a run, given to `-in_pssm`.
+    let in_pssm = format!("{}/in.asn", folder.0);
+    let (result, streams) = psiblast_run(
+        &psiblast_argv(false, &["-out_pssm", "p.asn"]),
+        Some(&query),
+        Some(&subject),
+    );
+    result.unwrap();
+    std::fs::write(&in_pssm, &files(&streams)[0].1).unwrap();
+
+    let rounds = ["-num_iterations", "2", "-save_pssm_after_last_round"];
+    let one_round = ["-num_iterations", "1", "-save_pssm_after_last_round"];
+    let of = |words: &[&str], rounds: &[&str]| -> Vec<String> {
+        [&["psiblast"], words, rounds, &["-num_threads", "1"]]
+            .concat()
+            .iter()
+            .map(|word| word.to_string())
+            .collect()
+    };
+    let subjects = ["-subject", "in/s.faa"];
+    let fasta_argv = [&["-query", "in/q.faa"][..], &subjects].concat();
+    let db_argv = ["-query", "q.faa", "-db", db, "-seqidlist", &list];
+    let mut cases: Vec<(Vec<String>, Option<&[u8]>, Option<&[u8]>, String)> = Vec::new();
+    for name in ["in/q.faa", "./in/q.faa", "in/../in/q.faa", "in/s.faa"] {
+        for rounds in [&rounds, &one_round] {
+            cases.push((
+                of(&fasta_argv, rounds),
+                Some(&query),
+                Some(&subject),
+                name.to_string(),
+            ));
+        }
+    }
+    let conf_argv = [&fasta_argv[..], &["-conffile", &conffile]].concat();
+    cases.push((
+        of(&conf_argv, &rounds),
+        Some(&query),
+        Some(&subject),
+        conffile.clone(),
+    ));
+    for (option, name) in [("-in_pssm", &in_pssm), ("-in_msa", &in_msa)] {
+        cases.push((
+            of(&[&[option, name][..], &subjects].concat(), &rounds),
+            None,
+            Some(&subject),
+            name.clone(),
+        ));
+    }
+    for name in database.iter().chain([&list]) {
+        cases.push((of(&db_argv, &rounds), Some(&db_query), None, name.clone()));
+    }
+    for (argv, query, subject, name) in &cases {
+        for option in ["-out_pssm", "-out_ascii_pssm"] {
+            let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+            let on_disk = std::fs::read(name).ok();
+            let of_name = |name: &str| {
+                let words = [&argv[..], &[option, name]].concat();
+                validate(&words).unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                let (result, mut streams) = psiblast_run(&words, *query, *subject);
+                result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                let files = files(&streams);
+                streams.remove(&STREAM_RUN_FILES);
+                (files, streams)
+            };
+            let (other_files, other) = of_name("other.pssm");
+            let (same_files, same) = of_name(name);
+            let [(other_name, pssm)] = &other_files[..] else {
+                panic!("{argv:?} {option}: {} files", other_files.len());
+            };
+            assert_eq!(other_name, "other.pssm");
+            assert!(!pssm.is_empty() && !same[&6].is_empty(), "{argv:?}");
+            let plain = name.rsplit("./").next().unwrap();
+            assert!(
+                same_files == [(plain.to_string(), pssm.clone())],
+                "{argv:?} {option} {name}: the PSSM"
+            );
+            assert!(same == other, "{argv:?} {option} {name}: the outputs");
+            assert_eq!(std::fs::read(name).ok(), on_disk, "{name}");
+        }
+    }
+}
+
+/// LOSAT Web's check of a psiblast argv (`validate`) refuses the PSSM names that its run refuses,
+/// with the run's words, and no others: with `-save_each_pssm` one whose numbered file is the
+/// `-query` file (NCBI writes it while it still reads the queries: the probes' runs of 3 and 33
+/// queries searched others than those of the file), any number of queries and rounds; a file of
+/// procfs. A run that writes no PSSM (one round without `-save_pssm_after_last_round`) reads no
+/// name, and neither does one that ends before it (`-outfmt 13` and `14` without a file).
+#[test]
+fn the_check_of_an_argv_refuses_the_pssm_names_that_its_run_refuses() {
+    let query = fasta("psiblast/q1b_gi.faa");
+    let subject = fasta("psiblast/q1_subj_ids.faa");
+    let last = "-save_pssm_after_last_round";
+    let each = "-save_each_pssm";
+    let procfs = |option: &str| {
+        Some(format!(
+            "an -{option} file '/proc/self/comm' that is a device or a file of procfs (LOSAT Web \
+             writes no such file)"
+        ))
+    };
+    let numbered = |option, name, number| Some(numbered_query_refusal(option, name, number));
+    for (query_name, words, refusal) in [
+        (
+            "p.1",
+            &["-num_iterations", "2", "-out_pssm", "p", each][..],
+            numbered("out_pssm", "p", 1),
+        ),
+        (
+            "p.7",
+            &["-num_iterations", "2", "-out_pssm", "p", each],
+            numbered("out_pssm", "p", 7),
+        ),
+        (
+            "p.2",
+            &["-out_ascii_pssm", "p", each, last],
+            numbered("out_ascii_pssm", "p", 2),
+        ),
+        (
+            "p.2",
+            &["-out_pssm", "x", "-out_ascii_pssm", "p", each, last],
+            numbered("out_ascii_pssm", "p", 2),
+        ),
+        ("p.1", &["-num_iterations", "2", "-out_pssm", "p"], None),
+        (
+            "p.1",
+            &["-num_iterations", "2", "-out_pssm", "p.1", each],
+            None,
+        ),
+        ("p.1", &["-out_pssm", "p", each], None),
+        (
+            "q",
+            &["-out_pssm", "/proc/self/comm", last],
+            procfs("out_pssm"),
+        ),
+        (
+            "q",
+            &["-num_iterations", "2", "-out_ascii_pssm", "/proc/self/comm"],
+            procfs("out_ascii_pssm"),
+        ),
+        ("q", &["-out_pssm", "/proc/self/comm"], None),
+    ] {
+        for outfmt in ["6", "13", "14"] {
+            let argv = [
+                &["psiblast", "-query", query_name, "-subject", "s"],
+                words,
+                &["-outfmt", outfmt, "-num_threads", "1"],
+            ]
+            .concat();
+            let checked = validate(&argv).err();
+            let (result, streams) = psiblast_run(&argv, Some(&query), Some(&subject));
+            assert_eq!(checked, refusal, "{argv:?}: validate");
+            assert_eq!(result.err(), refusal, "{argv:?}: run");
+            if refusal.is_some() {
+                assert!(files(&streams).is_empty(), "{argv:?}");
+                for stream in [0, 6, 7] {
+                    assert!(streams.get(&stream).is_none_or(Vec::is_empty), "{argv:?}");
+                }
+            }
+        }
     }
 }
 

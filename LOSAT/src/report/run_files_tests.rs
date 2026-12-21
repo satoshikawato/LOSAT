@@ -1075,6 +1075,10 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
     }
     use OpenFailure::*;
     let unopened = OutputName::Unopened;
+    let existing = |name: &str| OutputName::Existing {
+        name: name.into(),
+        key: ["\0", "0/", name].concat().into(),
+    };
     for (given, expected) in [
         ("nodir/c.counts", unopened(NotFound)),
         ("nodir/../c.counts", unopened(NotFound)),
@@ -1320,9 +1324,9 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ("/proc/self/exe/x", unopened(NotADirectory)),
         ("/proc/1/exe", unopened(PermissionDenied)),
         ("/proc/1/task/1/exe", unopened(PermissionDenied)),
-        ("in.fa", OutputName::Existing),
-        ("sub/f", OutputName::Existing),
-        ("/proc/self/cwd/in.fa", OutputName::Existing),
+        ("in.fa", existing("in.fa")),
+        ("sub/f", existing("sub/f")),
+        ("/proc/self/cwd/in.fa", existing("in.fa")),
         ("/dev/stdout", OutputName::Stdout),
         ("/dev/fd/1", OutputName::Stdout),
         ("/proc/self/fd/1", OutputName::Stdout),
@@ -1525,7 +1529,10 @@ fn log_and_output_names_share_the_runs_files_view() {
     );
     assert_eq!(
         output_name(b"/abs/outside.fa", &outside_entry),
-        OutputName::Existing
+        OutputName::Existing {
+            name: b"/abs/outside.fa".to_vec(),
+            key: b"/abs/outside.fa".to_vec(),
+        }
     );
     assert_eq!(log_name(b"/abs", Some(&outside_entry)), LogName::Unopened);
     assert_eq!(
@@ -1538,7 +1545,10 @@ fn log_and_output_names_share_the_runs_files_view() {
     );
     assert_eq!(
         output_name(b"../up.fa", &outside_entry),
-        OutputName::Existing
+        OutputName::Existing {
+            name: b"../up.fa".to_vec(),
+            key: [b"\0".as_slice(), b"1/up.fa"].concat(),
+        }
     );
     assert!(matches!(
         log_name(b"../other.log", Some(&outside_entry)),
@@ -2260,6 +2270,143 @@ fn a_pssm_file_of_a_standard_stream_is_the_run_s_file_of_the_stream() {
     assert_eq!(
         RunFiles::pssm_host_name(OsStr::new("./s.asn")).as_deref(),
         Some(b"s.asn".as_slice())
+    );
+}
+
+/// A receiver of a search of LOSAT Web whose queries are the file `query`, with a list file.
+struct Queries {
+    registered: Vec<Vec<u8>>,
+    read: Vec<Vec<u8>>,
+}
+
+impl Queries {
+    fn run_files(query: &str) -> RunFiles {
+        RunFiles::receiver(Arc::new(Queries {
+            registered: vec![query.into()],
+            read: vec![b"in/ids.txt".to_vec()],
+        }))
+    }
+}
+
+impl FileReceiver for Queries {
+    fn receive(&self, _name: &[u8], _bytes: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn registered_files(&self) -> &[Vec<u8>] {
+        &self.registered
+    }
+
+    fn read_files(&self) -> &[Vec<u8>] {
+        &self.read
+    }
+
+    fn query_files(&self) -> &[Vec<u8>] {
+        &self.registered
+    }
+}
+
+/// A PSSM file may have the name of a file that the run reads (`-query`, a list): NCBI BLAST+
+/// 2.17.0 replaces the file when it writes the PSSM, after every read of it. It is the run's file
+/// of the path, under the command line's name, whichever way the name is typed. The other files of
+/// the run still refuse such a name (`OpenFiles::create`, `RunFiles::strategy_target`).
+#[test]
+fn a_pssm_file_takes_the_name_of_a_file_that_the_run_reads() {
+    let files = Queries::run_files("q.fa");
+    for (name, file) in [
+        ("q.fa", "q.fa"),
+        ("./q.fa", "q.fa"),
+        ("in/../q.fa", "q.fa"),
+        ("/proc/self/cwd/q.fa", "q.fa"),
+        ("in/ids.txt", "in/ids.txt"),
+    ] {
+        let target = pssm_file(&files, name);
+        assert_eq!(target.name(), file.as_bytes(), "{name}");
+        assert_eq!(target, pssm_file(&files, file), "{name}");
+        for option in [RunFileOption::OutPssm, RunFileOption::OutAsciiPssm] {
+            assert_eq!(
+                files.pssm_refusal(option, Path::new(name), false),
+                None,
+                "{name}"
+            );
+        }
+        assert!(
+            matches!(OpenFiles::new(&files).create(name), Ok(Created::Refused(_))),
+            "{name}"
+        );
+        assert_eq!(
+            files.strategy_target(OsStr::new(name), &[]),
+            StrategyTarget::Existing,
+            "{name}"
+        );
+    }
+}
+
+/// The PSSM names that LOSAT Web refuses (`RunFiles::pssm_refusal`): with `-save_each_pssm` one
+/// whose numbered file is the `-query` file, whatever its number; and a device or a file of procfs.
+/// A numbered file may be another file that the run reads. The command line refuses none of them.
+#[test]
+fn a_numbered_pssm_file_that_is_the_query_file_is_refused() {
+    let refusal = |query: &str, name: &str, save_each: bool| {
+        Queries::run_files(query).pssm_refusal(RunFileOption::OutPssm, Path::new(name), save_each)
+    };
+    for (query, name, file) in [
+        ("p.1", "p", "p.1"),
+        ("p.2", "p", "p.2"),
+        ("p.4294967295", "p", "p.4294967295"),
+        ("in/p.1", "in/p", "in/p.1"),
+        ("in/p.1", "./in/../in/p", "./in/../in/p.1"),
+        ("./p.1", "p", "p.1"),
+        ("p.asn.12", "p.asn", "p.asn.12"),
+    ] {
+        assert_eq!(
+            refusal(query, name, true).as_deref(),
+            Some(
+                format!(
+                    "an -out_pssm file '{name}' with -save_each_pssm, whose file '{file}' is the \
+                     -query file (the command line writes it while it still reads the queries from \
+                     it); give another -out_pssm name"
+                )
+                .as_str()
+            ),
+            "{query} {name}"
+        );
+        assert_eq!(refusal(query, name, false), None, "{query} {name}");
+    }
+    // No name of a numbered file, or another file's.
+    for (query, name) in [
+        ("p", "p"),
+        ("p.0", "p"),
+        ("p.01", "p"),
+        ("p.+1", "p"),
+        ("p.4294967296", "p"),
+        ("p.fa", "p"),
+        ("p.1.fa", "p"),
+        ("p.1", "p.1"),
+        ("p.1", "in/p"),
+        ("in/p.1", "p"),
+    ] {
+        assert_eq!(refusal(query, name, true), None, "{query} {name}");
+    }
+    // `-save_each_pssm`'s file `in/ids.txt.1` is a new file; `ids.1` is a list that the run reads.
+    let list = RunFiles::receiver(Arc::new(Queries {
+        registered: vec![b"q.fa".to_vec()],
+        read: vec![b"ids.1".to_vec()],
+    }));
+    assert_eq!(
+        list.pssm_refusal(RunFileOption::OutPssm, Path::new("ids"), true),
+        None
+    );
+    assert_eq!(pssm_file(&list, "ids.1").name(), b"ids.1");
+    // A file of procfs is refused under its own name; no numbered name is one.
+    assert!(refusal("q.fa", "/proc/self/comm", false)
+        .unwrap()
+        .starts_with("an -out_pssm file '/proc/self/comm'"));
+    assert_eq!(refusal("q.fa", "/proc/self/comm", true), None);
+    assert!(refusal("q.fa", "/dev/mqueue/q", true).is_some());
+    assert_eq!(
+        RunFiles::Disk.pssm_refusal(RunFileOption::OutPssm, Path::new("p"), true),
+        None
     );
 }
 

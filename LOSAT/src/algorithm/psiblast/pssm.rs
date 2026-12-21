@@ -1655,33 +1655,26 @@ fn unsupported_target(path: &std::path::Path, kind: &str, app: &str) -> anyhow::
 /// Every name the run can write is checked: `F`, or with `-save_each_pssm` the next
 /// `<number of queries>` names `F.N` of the run (`PssmVersions`: from `F.1` but in the library's
 /// later query batches). A PSSM file that is also the standard output, the standard error or the
-/// `-out` file gets NCBI's bytes (`pssm_save`). LOSAT Web's run refuses the names that its check of
-/// the argv refuses (`RunFiles::pssm_refusal`).
+/// `-out` file gets NCBI's bytes (`pssm_save`). LOSAT Web's run refuses what its check of the argv
+/// refuses (`refuse_receiver_names`).
 pub(crate) fn check_pssm_files(
     request: &PssmRequest,
     queries: usize,
     app: &'static str,
 ) -> Result<()> {
+    let paths = [request.asn_path.as_deref(), request.ascii_path.as_deref()];
+    if matches!(request.run_files, RunFiles::Receiver(_)) {
+        return refuse_receiver_names(&request.run_files, paths, request.save_each);
+    }
     let check = PssmFileCheck::new(app);
-    for ((option, path), first) in [
-        (RunFileOption::OutPssm, request.asn_path.as_deref()),
-        (RunFileOption::OutAsciiPssm, request.ascii_path.as_deref()),
-    ]
-    .into_iter()
-    .zip(request.versions.next())
+    for ((option, path), first) in PSSM_FILE_OPTIONS
+        .into_iter()
+        .zip(paths)
+        .zip(request.versions.next())
     {
         let Some(path) = path else {
             continue;
         };
-        if matches!(request.run_files, RunFiles::Receiver(_)) {
-            if let Some(reason) = request
-                .run_files
-                .pssm_refusal(option, path, request.save_each)
-            {
-                anyhow::bail!("{reason}");
-            }
-            continue;
-        }
         let names: Vec<std::path::PathBuf> = if request.save_each {
             (first..first.saturating_add(u32::try_from(queries).unwrap_or(u32::MAX)))
                 .map(|n| numbered_pssm_path(path, n))
@@ -1694,6 +1687,45 @@ pub(crate) fn check_pssm_files(
         }
     }
     Ok(())
+}
+
+/// The options of a run's two PSSM files, in the order in which the run writes them.
+const PSSM_FILE_OPTIONS: [RunFileOption; 2] = [RunFileOption::OutPssm, RunFileOption::OutAsciiPssm];
+
+/// LOSAT Web's refusal of the first of the PSSM files `paths` (`PSSM_FILE_OPTIONS`) that it does
+/// not write (`RunFiles::pssm_refusal`).
+fn refuse_receiver_names(
+    run_files: &RunFiles,
+    paths: [Option<&std::path::Path>; 2],
+    save_each: bool,
+) -> Result<()> {
+    for (option, path) in PSSM_FILE_OPTIONS.into_iter().zip(paths) {
+        if let Some(reason) = path.and_then(|path| run_files.pssm_refusal(option, path, save_each))
+        {
+            anyhow::bail!("{reason}");
+        }
+    }
+    Ok(())
+}
+
+/// LOSAT Web's check of a psiblast argv before its run (`losat_web2_validate`): the refusal of a
+/// PSSM file that the run of `args`, whose files go to `run_files`, makes before its search
+/// (`check_pssm_files`), where the run can write one (`PsiblastPssmOptions::writes_files`).
+pub fn refuse_pssm_files(
+    args: &crate::algorithm::blastp::BlastpArgs,
+    run_files: &RunFiles,
+) -> Result<()> {
+    match args.psiblast_pssm.as_ref() {
+        Some(options) if options.writes_files() => refuse_receiver_names(
+            run_files,
+            [
+                options.out_pssm.as_deref(),
+                options.out_ascii_pssm.as_deref(),
+            ],
+            options.save_each_pssm,
+        ),
+        _ => Ok(()),
+    }
 }
 
 /// `check_pssm_files`' check of one name, also made by the round driver before each write

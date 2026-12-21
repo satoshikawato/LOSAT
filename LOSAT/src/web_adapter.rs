@@ -921,6 +921,10 @@ pub fn refuse_psiblast_phi_pattern(
     Ok(())
 }
 
+/// Refuses the names of `psiblast`'s PSSM files that LOSAT Web does not write, as the run does
+/// before its search.
+pub use crate::algorithm::psiblast::pssm::refuse_pssm_files as refuse_psiblast_pssm_files;
+
 /// The cuts by which `psiblast`'s output formats `numbers` (in the order in which the run's
 /// searches write them) are searched with others, with the options of `command`
 /// (`BlastpApp::search_cuts`, the library's `api::run` grouping), used by `web/adapter` to group

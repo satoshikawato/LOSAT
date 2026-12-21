@@ -401,7 +401,7 @@ impl RunFiles {
     /// while it still reads the queries from it, so its later queries depend on what the PSSM
     /// writes there and on the reader's buffer (of 33 queries in `F.1` it searched 16, exit status
     /// 0). Whether the run comes to number N, and has queries left then, only the queries tell.
-    pub fn pssm_refusal(
+    pub(crate) fn pssm_refusal(
         &self,
         option: RunFileOption,
         name: &Path,

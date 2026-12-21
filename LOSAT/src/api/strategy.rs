@@ -112,6 +112,41 @@ pub fn program_of(command: &Commands) -> Option<Program> {
     })
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3810-3820
+/// What the run of the applied arguments `command`, which writes the output formats `outfmts`,
+/// writes to `diagnostics` before it reads its inputs, and the error that ends it there: the
+/// import's warnings, LOSAT's check of the thread count, `-query_loc` and the formatting handler
+/// (`import::before_inputs`). An error of the run's inputs or database comes after these lines.
+/// Nothing for arguments without an import.
+pub fn before_inputs(
+    command: &Commands,
+    outfmts: &[&[u8]],
+    diagnostics: &mut dyn std::io::Write,
+) -> anyhow::Result<()> {
+    use crate::report::archive::read::import;
+    match command {
+        Commands::Blastp(args) => import::before_inputs(args, outfmts, diagnostics),
+        Commands::Tblastn(args) => import::before_inputs(args, outfmts, diagnostics),
+        Commands::Blastn(args) => import::before_inputs(args, outfmts, diagnostics),
+        Commands::Tblastx(args) => import::before_inputs(args, outfmts, diagnostics),
+        Commands::Blastx(args) => import::before_inputs(args, outfmts, diagnostics),
+        _ => Ok(()),
+    }
+}
+
+/// What that run writes after its database arguments and before the check of its options
+/// (`ImportRun::after_database`): the index arguments' error, else the warnings of the options
+/// that the strategy replaces. An error of the options comes after these lines.
+pub fn after_database(
+    command: &Commands,
+    diagnostics: &mut dyn std::io::Write,
+) -> anyhow::Result<()> {
+    crate::report::archive::read::import::ImportRun::after_database(
+        import_run(command),
+        diagnostics,
+    )
+}
+
 /// The import run state of the applied arguments (the files and the warnings of the strategy).
 fn import_run(command: &Commands) -> Option<&crate::report::archive::read::import::ImportRun> {
     match command {
@@ -169,7 +204,7 @@ pub struct Strategy {
     /// The arguments of the engine's import of the strategy file, made once when the strategy is
     /// read: each of the search's calls takes a copy (`command`). The sequence texts are not here
     /// (they became the records below), and each copy has the import's warnings, which the call's
-    /// run writes first (`ReportOutputs::run_records`). Nothing changes them after the read, so a
+    /// run writes first (`ImportRun::post_warnings`). Nothing changes them after the read, so a
     /// call that panics leaves them whole: the strategy stays unwind-safe, as
     /// [`Inputs`](super::Inputs) and [`Batches`](super::Batches) that refer to it are, although the
     /// arguments hold trait objects (the window masker's counts source).

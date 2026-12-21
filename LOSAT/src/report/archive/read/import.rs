@@ -710,10 +710,6 @@ pub(crate) struct ImportRun {
     /// The command line's `-use_index true` names no index: NCBI's error of the index arguments,
     /// raised at their place among the handlers (`after_database`).
     pub(crate) index_without_name: bool,
-    /// Whether the import is a command line's (`Imported::to_files`), whose run takes the query
-    /// options, the files and the formatting options before the database arguments
-    /// (`before_database`).
-    pub(crate) command_line: bool,
     /// The strategy's query range (`Start::query_range`), which the program's query options
     /// take in place of `-query_loc`'s.
     pub(crate) query_range: Option<crate::blastinput::seq_range::SequenceRange>,
@@ -772,18 +768,33 @@ impl ImportRun {
         }
     }
 
-    /// Writes the formatting handler's lines `lines` of a run of the import `import`: a command
-    /// line's import has written them before its database arguments (`before_database`).
+    /// Writes `RecoverSearchStrategy`'s warnings of the import `import` to the diagnostics of a run
+    /// of records, first of all: the command line's import has written them before its run
+    /// (`import_as`), so what a run refuses at its start (its early reading of `-outfmt`, its
+    /// thread count) comes after them there too. The run's archive saves them later
+    /// (`handlers_before_database`).
+    pub(crate) fn post_warnings(
+        import: Option<&ImportRun>,
+        diagnostics: &mut dyn std::io::Write,
+    ) -> std::io::Result<()> {
+        match import {
+            Some(run) => diagnostics.write_all(&run.warning_lines()),
+            None => Ok(()),
+        }
+    }
+
+    /// Writes the formatting handler's lines `lines` of a run of the import `import`: a run of an
+    /// import has written them before its database arguments (`handlers_before_database`).
     pub(crate) fn write_handler_lines(
         import: Option<&ImportRun>,
         lines: &crate::blastinput::report_counts::HandlerLines,
         diagnostics: &mut dyn std::io::Write,
         archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> std::io::Result<()> {
-        if import.is_some_and(|run| run.command_line) {
-            return Ok(());
+        match import {
+            Some(_) => Ok(()),
+            None => lines.write(diagnostics, archive),
         }
-        lines.write(diagnostics, archive)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3821-3831
@@ -975,7 +986,6 @@ impl Start {
             searchsp_from_strategy: false,
             mb_index: None,
             index_without_name: false,
-            command_line: self.imported.to_files,
             query_range,
             recorded: RemoteOptions::built(&self.imported.options.options).into_params(),
             reads: StrategyReads::of(self.database(), &self.imported.options),
@@ -1418,7 +1428,7 @@ pub(crate) struct Fields<'a> {
 }
 
 /// The arguments of the command line that `SetOptionsForSavedStrategy` takes before the database
-/// arguments ([`before_database`]), and the import's run state.
+/// arguments ([`handlers_before_database`]), and the import's run state.
 pub(crate) struct EarlyArguments<'a> {
     pub(crate) import: Option<&'a ImportRun>,
     pub(crate) query: &'a Path,
@@ -1429,6 +1439,7 @@ pub(crate) struct EarlyArguments<'a> {
     pub(crate) num_descriptions: Option<usize>,
     pub(crate) num_alignments: Option<usize>,
     pub(crate) formatting: &'a crate::blastinput::report_counts::FormattingArgs,
+    pub(crate) num_threads: usize,
 }
 
 /// The files of the run of an import that [`before_database`] opened.
@@ -1440,49 +1451,112 @@ pub(crate) struct EarlyFiles {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3810-3820
-/// What `SetOptionsForSavedStrategy` does before the database arguments, on the command line: the
-/// run of an imported strategy takes its arguments in another order than a run without one
-/// (`SetOptions`, whose first handler is the database arguments'). It reads `-query_loc`, opens
-/// the queries, creates `-out`, and runs the formatting handler: its errors for `-outfmt` (which
-/// NCBI does not read earlier here: `ArchiveFormatRequested` is `SetOptions`'), then its warnings.
-/// `None` for a run without an import, which does all of it at the places of `SetOptions`.
+/// What `SetOptionsForSavedStrategy` does before the database arguments, in every run of an import
+/// (the command line's, the library's, LOSAT Web's): the run of an imported strategy takes its
+/// arguments in another order than a run without one (`SetOptions`, whose first handler is the
+/// database arguments'). It reads `-query_loc`, opens the queries and creates `-out` (`open`, the
+/// caller's own files), and runs the formatting handler: its errors for each `-outfmt` of the run
+/// (`outfmts`, one on the command line), which NCBI does not read earlier here
+/// (`ArchiveFormatRequested` is `SetOptions`'), then its warnings.
 ///
-/// The import's own warnings are on the standard error by now (`import_as`); the archive of the
-/// run, `archive`, saves them here, where it exists.
-pub(crate) fn before_database<A: StrategyArgs>(
+/// The import's own warnings are in the diagnostics by now (`import_as`,
+/// `ImportRun::post_warnings`); the archive of the run, `archive`, saves them here, where it
+/// exists.
+fn handlers_before_database<A: StrategyArgs, Files>(
     args: &A,
+    run: &ImportRun,
+    outfmts: &[&[u8]],
     diagnostics: &mut dyn std::io::Write,
     archive: Option<&crate::report::archive::ArchiveHandle>,
-) -> Result<Option<EarlyFiles>> {
+    open: impl FnOnce() -> Result<Files>,
+) -> Result<Files> {
     use crate::blastinput::app::{formatting_handler_check_of_run, parse_formatting_string};
     use crate::blastinput::report_counts::run_report_counts_with;
     use crate::blastinput::seq_range::{parse_optional_range, RangeRole};
     let early = args.early();
-    let Some(run) = early.import else {
-        return Ok(None);
-    };
     if let Some(archive) = archive {
         archive.feed(&run.warning_lines());
     }
     parse_optional_range(early.query_loc, RangeRole::Query)?;
-    let query = run.open_query(early.query)?;
-    let out = early
-        .out
-        .filter(|path| path.as_os_str() != "-")
-        .map(crate::cli::create_out_file)
-        .transpose()?;
-    let choice = parse_formatting_string(crate::utils::os_bytes::os_str_bytes(early.outfmt))?;
-    formatting_handler_check_of_run(&choice, run.app, A::PROGRAM)?;
+    let files = open()?;
+    let mut numbers = Vec::with_capacity(outfmts.len());
+    for outfmt in outfmts {
+        let choice = parse_formatting_string(outfmt)?;
+        formatting_handler_check_of_run(&choice, run.app, A::PROGRAM)?;
+        numbers.push(choice.number);
+    }
     let (_, lines) = run_report_counts_with(
         run.app.ncbi_name(),
-        &[choice.number],
+        &numbers,
         early.max_target_seqs,
         early.num_descriptions,
         early.num_alignments,
         early.formatting,
     )?;
     lines.write(diagnostics, archive)?;
-    Ok(Some(EarlyFiles { query, out }))
+    Ok(files)
+}
+
+/// [`handlers_before_database`] of the command line, which opens the queries (the strategy's, else
+/// `-query`) and creates `-out`. `None` for a run without an import, which does all of it at the
+/// places of `SetOptions`.
+pub(crate) fn before_database<A: StrategyArgs>(
+    args: &A,
+    diagnostics: &mut dyn std::io::Write,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
+) -> Result<Option<EarlyFiles>> {
+    let early = args.early();
+    let Some(run) = early.import else {
+        return Ok(None);
+    };
+    let outfmt = crate::utils::os_bytes::os_str_bytes(early.outfmt);
+    handlers_before_database(args, run, &[&*outfmt], diagnostics, archive, || {
+        let query = run.open_query(early.query)?;
+        let out = early
+            .out
+            .filter(|path| path.as_os_str() != "-")
+            .map(crate::cli::create_out_file)
+            .transpose()?;
+        Ok(EarlyFiles { query, out })
+    })
+    .map(Some)
+}
+
+/// [`handlers_before_database`] of a run of records (`ReportOutputs::run_records`), whose formats
+/// are `formats`: the queries are read already, and `-out` is the file of `run_to_file`
+/// (`local_blast::open_out`), which the program's own flow then finds made. Nothing for a run
+/// without an import.
+pub(crate) fn before_database_of_records<A: StrategyArgs>(
+    args: &A,
+    formats: &mut [crate::api::local_blast::FormatOutput<'_>],
+    diagnostics: &mut dyn std::io::Write,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
+) -> Result<()> {
+    let Some(run) = args.early().import else {
+        return Ok(());
+    };
+    let outfmts: Vec<&[u8]> = formats.iter().map(|format| format.outfmt).collect();
+    handlers_before_database(args, run, &outfmts, diagnostics, archive, || {
+        crate::api::local_blast::open_out(formats)
+    })
+}
+
+/// [`handlers_before_database`] of a run of the output formats `outfmts` whose files the caller
+/// opens itself, before its inputs are read (LOSAT Web), with what comes before it in the run:
+/// `RecoverSearchStrategy`'s warnings and LOSAT's check of the thread count, in the order of the
+/// command line. Nothing for arguments without an import.
+pub(crate) fn before_inputs<A: StrategyArgs>(
+    args: &A,
+    outfmts: &[&[u8]],
+    diagnostics: &mut dyn std::io::Write,
+) -> Result<()> {
+    let early = args.early();
+    let Some(run) = early.import else {
+        return Ok(());
+    };
+    ImportRun::post_warnings(Some(run), diagnostics)?;
+    crate::utils::threading::validate_threads(early.num_threads)?;
+    handlers_before_database(args, run, outfmts, diagnostics, None, || Ok(()))
 }
 
 /// The arguments that the import keeps from the running program's command line: the classes

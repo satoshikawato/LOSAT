@@ -32,7 +32,9 @@ tabs opened beside it say so too, but none of them opens without a network. This
 are closed and the site's own `/sw.js` is back.
 
 A browser that does not visit during that time keeps its release, so leave the script there long
-enough. Then remove the line and deploy: browsers keep the site's release again.
+enough. Then remove the line and deploy: browsers keep the site's release again. A browser that could
+delete nothing of what it keeps (its storage is broken) opens the withdrawn release again at the second
+visit after that.
 
 ### A kept `/sw.js` that does not answer a visit
 

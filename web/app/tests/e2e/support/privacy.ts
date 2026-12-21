@@ -20,7 +20,9 @@ export const MARKER = {
   digits: '17391739',
 } as const;
 
-export const test = base.extend<{ net: NetworkLog }>({
+export const test = base.extend<{ net: NetworkLog; routed: boolean }>({
+  /** Whether `net` routes the context's requests to other sites to their stand-ins (network-log.ts, `watch`). */
+  routed: [true, { option: true }],
   net: async ({}, use) => {
     const net = await NetworkLog.start(new Markers(Object.values(MARKER)));
     await use(net);
@@ -28,8 +30,8 @@ export const test = base.extend<{ net: NetworkLog }>({
     expect(net.take(), 'requests that V-PRIV does not allow').toEqual([]);
   },
   proxy: async ({ net }, use) => use(net.proxy),
-  context: async ({ context, net }, use) => {
-    await net.watch(context);
+  context: async ({ context, net, routed }, use) => {
+    await net.watch(context, routed);
     await use(context);
   },
 });

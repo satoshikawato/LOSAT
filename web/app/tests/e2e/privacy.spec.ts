@@ -25,22 +25,26 @@
 //   name them (`unseenApis`).
 //
 // The routes of section 5.10, and the file that covers each (a test that needs the engine is skipped in a build without it):
-// - opening the page, its tabs, and a reload of the empty page: this file.
+// - opening the page, its tabs, and a reload of the empty page, which the site's service worker answers: this file.
 // - a search completed, cancelled, failed; files and options that are refused, `-remote` among them; the regions; a database
 //   made from the subject; the results' filters and every download; a reload after a run: privacy-search.spec.ts.
 // - the tools, their downloads, a tool run that fails, `-rid` refused, and PSI-BLAST's PSSM files: privacy-tools.spec.ts.
 // - every text box and file picker of each tab and mode, and a file dropped on it; a database's files, a list of its filters,
 //   the repeats, the file of -conffile, the files of a tool's run directory: privacy-inputs.spec.ts.
 // - the fetches (accession, Example, WindowMasker counts of a taxonomy ID): privacy-fetch.spec.ts.
-// - use without a network, and an update: not here yet. Of the site's service worker, this file reads what opening the page
-//   makes it and the page ask for. The step that adds these routes adds them in privacy-update.spec.ts.
-// - analytics: the app has none. The step that adds it adds its route there too.
+// - use without a network (opening LOSAT, a search and every download of its results with the site down), and an update (the
+//   new service worker installs and takes over, and Update opens the new release): privacy-update.spec.ts. Of the site's
+//   service worker, this file reads what opening the page and its reload make it and the page ask for.
+// - analytics: the tests' build has no measurement ID, so it loads no tag and asks Google for nothing; a build given one
+//   loads Google's standard tag (analytics.spec.ts). V-PRIV does not read what that tag sends; check 2 keeps what the user
+//   gives out of the address, the title and the history, which the tag reads.
 // - notes: the app has none.
 import { expect } from '@playwright/test';
 import { SERVICE_WORKER_PATH } from '../../src/domain/release';
 import { ORIGIN } from './support/browser';
 import { navigate, reload } from './support/navigate';
 import { unseenApis, type Problem } from './support/network-log';
+import { offlineReady } from './support/offline';
 import { MARKER, test } from './support/privacy';
 import { described, openSearch, type DescribedPanel } from './support/search';
 
@@ -49,39 +53,47 @@ test.setTimeout(120_000);
 // V-PRIV run without it, as the specs do by default (playwright.config.ts).
 test.use({ serviceWorkers: 'allow' });
 
-test('opening the page', async ({ page, net }) => {
-  /** Chooses each mode of the panel shown (its stage or tool in WindowMasker and Masking), and says how many it has. */
-  const chooseModes = async (): Promise<number> => {
-    const panel = page.locator('[data-describe]:visible');
-    const id = (await panel.getAttribute('data-testid')) as DescribedPanel;
-    await described(page, id);
-    const modes = await panel.locator('.program-tabs').getByRole('radio').all();
-    for (const mode of modes) {
-      await mode.check();
-      await described(page, id);
-    }
-    return modes.length;
-  };
+// As a user's browser: with its HTTP cache, which any route of the context turns off in Chromium; the service worker then
+// leaves every request to the network (network-log.ts, `watch`). Nothing here asks another site.
+test.describe(() => {
+  test.use({ routed: false });
 
-  await openSearch(page);
-  expect(await chooseModes()).toBeGreaterThan(1);
-  await page.getByTestId('tab-results').click();
-  await expect(page.getByTestId('results-panel')).toBeVisible();
-  await page.getByTestId('tab-tools').click();
-  const tools = await page.getByRole('tablist', { name: 'Tools' }).getByRole('tab').all();
-  expect(tools.length).toBeGreaterThan(1);
-  for (const tool of tools) {
-    await tool.click();
-    await expect(tool).toHaveAttribute('aria-selected', 'true');
-    await chooseModes();
-  }
-  // Until the whole release is downloaded, the service worker asks the site for a page that reloads, and WebKit puts the
-  // address of the worker's script on that request.
-  await expect(page.getByTestId('offline-state')).toHaveText('Works offline', { timeout: 60_000 });
-  await reload(page);
-  await described(page);
-  expect(net.take()).toEqual([]);
-  expect(unseenApis(), 'code for requests that no source sees').toEqual([]);
+  test('opening the page', async ({ page, net }) => {
+    /** Chooses each mode of the panel shown (its stage or tool in WindowMasker and Masking), and says how many it has. */
+    const chooseModes = async (): Promise<number> => {
+      const panel = page.locator('[data-describe]:visible');
+      const id = (await panel.getAttribute('data-testid')) as DescribedPanel;
+      await described(page, id);
+      const modes = await panel.locator('.program-tabs').getByRole('radio').all();
+      for (const mode of modes) {
+        await mode.check();
+        await described(page, id);
+      }
+      return modes.length;
+    };
+
+    await openSearch(page);
+    expect(await chooseModes()).toBeGreaterThan(1);
+    await page.getByTestId('tab-results').click();
+    await expect(page.getByTestId('results-panel')).toBeVisible();
+    await page.getByTestId('tab-tools').click();
+    const tools = await page.getByRole('tablist', { name: 'Tools' }).getByRole('tab').all();
+    expect(tools.length).toBeGreaterThan(1);
+    for (const tool of tools) {
+      await tool.click();
+      await expect(tool).toHaveAttribute('aria-selected', 'true');
+      await chooseModes();
+    }
+    // Until the whole release is downloaded, the service worker asks the site for a page that reloads, and WebKit puts the
+    // address of the worker's script on that request. Then the service worker answers the reload from the kept release.
+    await offlineReady(page);
+    const asked = net.askedOfSite().length;
+    await reload(page);
+    await described(page);
+    expect(net.askedOfSite().slice(asked), 'what the reload asked of the site').not.toContain('/');
+    expect(net.take()).toEqual([]);
+    expect(unseenApis(), 'code for requests that no source sees').toEqual([]);
+  });
 });
 
 const WORKER = '/leak-worker.js';

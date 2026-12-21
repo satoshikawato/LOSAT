@@ -154,7 +154,7 @@ test('without a network: LOSAT opens from what this browser keeps, searches, and
   await search(tab, 1);
   expect(net.take()).toEqual([]);
 
-  // Each format of the Outputs, the input files that LOSAT made, and each item of "Download All".
+  // Each format of the Outputs, the input file that LOSAT made, and each item of "Download All".
   await showOutput(tab, 1, 6, false);
   const format = tab.getByTestId('output-format');
   const formats = await format.locator('option').evaluateAll((all) => all.map((option) => (option as HTMLOptionElement).value));
@@ -163,7 +163,8 @@ test('without a network: LOSAT opens from what this browser keeps, searches, and
     await format.selectOption(value);
     await downloaded(tab, tab.getByTestId('export-output'));
   }
-  for (const role of ['query', 'subject']) expect(await downloaded(tab, tab.getByTestId(`outputs-${role}-download`))).toContain(MARKER.nucleotide);
+  // The input file that LOSAT made: the query, from the pasted text (the subject is the user's own file).
+  expect(await downloaded(tab, tab.getByTestId('outputs-query-download'))).toContain(MARKER.nucleotide);
   const menu = tab.getByTestId('results-download-menu');
   await tab.getByTestId('results-download-all').click();
   const items = await menu.getByRole('button').count();

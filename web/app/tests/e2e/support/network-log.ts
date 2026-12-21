@@ -240,7 +240,7 @@ export class NetworkLog {
       );
       onward.on('error', (error) => {
         // The browser says no more than that the answer is empty; a browser that has gone away is no error.
-        if (!response.destroyed) console.warn(`the site did not answer the proxy of the test: ${url}`, error);
+        if (!response.destroyed) console.warn(`the site did not answer the proxy of the test: ${url} (${error.message})`);
         response.destroy();
       });
       response.on('close', () => onward.destroy());
@@ -315,6 +315,11 @@ export class NetworkLog {
   /** Serves `code` as a script at `path` of the site. */
   serveScript(path: string, code: string): void {
     this.extra.set(path, code);
+  }
+
+  /** The paths that the browser has asked of the site through the proxy, in their order: what no cache of the browser answered. */
+  askedOfSite(): string[] {
+    return this.sent.filter(({ seenBy, url }) => seenBy === 'proxy' && isSite(url)).map(({ url }) => new URL(url).pathname);
   }
 
   /** What is wrong with the requests and places since the last call; nothing is what V-PRIV asks for. */

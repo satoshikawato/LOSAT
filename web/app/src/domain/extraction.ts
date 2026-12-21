@@ -468,7 +468,8 @@ export function alignmentFasta(run: RunRef, hsp: AlignedHsp, ids: { readonly que
 
 /** Why an HSP has no gapped alignment to write (one sentence, for the extraction's notes). */
 export function missingAlignmentNote(run: RunRef, hsp: AlignedHsp): string {
-  return `HSP ${hspLabel(hsp.q_idx, hsp.rank)} of run ${run.number} has no aligned sequences in its HSP record, so it has no gapped alignment to write.`;
+  const round = (hsp.round ?? 0) === 0 ? '' : `round ${hsp.round} of `;
+  return `HSP ${hspLabel(hsp.q_idx, hsp.rank)} of ${round}run ${run.number} has no aligned sequences in its HSP record, so it has no gapped alignment to write.`;
 }
 
 const encoder = new TextEncoder();

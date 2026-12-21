@@ -98,7 +98,7 @@ function setup() {
     digest: sha256Hex,
   });
   const read = (signal?: AbortSignal) =>
-    readRunResidues({ snapshot: (runId) => find(coordinator, runId)?.snapshot, databaseLetters: (...args) => coordinator.databaseLetters(...args), data }, signal);
+    readRunResidues({ run: (runId) => find(coordinator, runId), databaseLetters: (...args) => coordinator.databaseLetters(...args), data }, signal);
   return { engine, reader, data, coordinator, read };
 }
 
@@ -176,6 +176,32 @@ describe('the letters of the records of a run\'s inputs', () => {
     await text(read()(requests));
     expect(reader.given.map(({ request, bytes }) => [request.record, bytes])).toEqual(records.map((_, index) => [index, fasta.length]));
     expect(new Set(open.mock.calls[0]![0].map(({ bytes }) => bytes)).size).toBe(1);
+  });
+
+  it('counts the records of an input as the engine read them, where it read them otherwise than the files alone', async () => {
+    const { coordinator, read, reader, data } = setup();
+    // The file without a definition line goes on with the record before it; alone it is a record.
+    const texts = ['>a\nAC\n', 'GGGG\n', '>c\nTTTT\n', '>d\nCCCC\n'];
+    const revisionIds: string[] = [];
+    for (const text of texts) {
+      const { sourceId } = await data.addSource(new File([text], 'part.fa'));
+      revisionIds.push((await data.indexSource(sourceId, { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false })).revisionId);
+    }
+    const input = { dataset: { revisionIds, from: texts.map(() => ({ name: 'part.fa', records: 1, leftOut: [], leftOutCount: 0 })) } };
+    const runId = await search(coordinator, { program: 'blastn', query: input, subject: input, parameters: [], requestedThreads: 'auto' });
+    const { snapshot, record } = find(coordinator, runId)!;
+    const engineRead = [{ id: 'a', length: 6 }, { id: 'c', length: 4 }, { id: 'd', length: 4 }];
+    expect(snapshot.query.records.map(({ length }) => length)).toEqual([2, 4, 4, 4]);
+    expect(record.readRecords).toEqual({ query: engineRead, subject: engineRead });
+    for (const source of ['query', 'subject'] as const) {
+      reader.given.length = 0;
+      const request = (position: number, length: number): ResidueRequest => ({ runId, source, position, length, intervals: [{ from: 1, to: length }] });
+      // Record 2 is c: the table's second record is the file without a definition line, of the same length.
+      expect(await text(read()([request(1, 4)]))).toBe('TTTT');
+      expect(await text(read()([request(0, 6), request(2, 4)]))).toBe('ACGGGGCCCC');
+      expect(reader.given.map(({ request: { record: index }, bytes }) => [index, bytes])).toEqual([1, 0, 2].map((index) => [index, texts.join('').length]));
+      await expect(text(read()([request(3, 4)]))).rejects.toThrow(`the ${source} of run 1 has no FASTA record 4`);
+    }
   });
 
   it('gives the Data worker records of up to 8 MiB together, and a longer one alone', async () => {

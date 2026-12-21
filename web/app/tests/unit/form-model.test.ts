@@ -69,20 +69,25 @@ describe('searchFormModel', () => {
     expect(tblastxModel.subjectGencodes).toEqual(toProgramDescription(DESCRIBE.tblastx).subjectGencodes);
   });
 
-  it('tracks -no_taxid_expansion only in BLAST database mode and clears it via clearNoTaxidExpansion (WW4)', async () => {
+  it('names what -window_masker_taxid cannot stand beside only in BLAST database mode, and clears -no_taxid_expansion only where that helps (WW4)', async () => {
     const draft = makeDraft();
-    const isNoExpActive = () => searchFormModel(draft, draft.state.get()).noTaxidExpansionActive;
+    const model = () => searchFormModel(draft, draft.state.get());
     await vi.waitFor(() => expect(draft.state.get().description).toBeDefined());
     draft.setDatabaseFilter('-no_taxid_expansion', true);
     // In FASTA subject mode, -no_taxid_expansion is not active.
-    expect(isNoExpActive()).toBe(false);
+    expect(model().windowMaskerTaxidBlockers).toEqual([]);
 
     // In database mode, it becomes active and can be cleared via the FormModel action.
     draft.setSubjectSource('database');
-    const activeModel = searchFormModel(draft, draft.state.get());
-    expect(activeModel.noTaxidExpansionActive).toBe(true);
-    activeModel.clearNoTaxidExpansion?.();
-    expect(isNoExpActive()).toBe(false);
+    expect(model().windowMaskerTaxidBlockers).toEqual(['-no_taxid_expansion']);
+    model().clearNoTaxidExpansion?.();
+    expect(model().windowMaskerTaxidBlockers).toEqual([]);
+
+    // Beside a taxonomy list the flag is not offered for clearing: the list alone excludes -window_masker_taxid.
+    draft.setDatabaseFilter('-no_taxid_expansion', true);
+    draft.setDatabaseFilter('-taxids', '9606');
+    expect(model().windowMaskerTaxidBlockers).toEqual(['-taxids', '-no_taxid_expansion']);
+    expect(model().clearNoTaxidExpansion).toBeUndefined();
   });
 });
 

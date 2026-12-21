@@ -527,7 +527,7 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
           getToolOutputFile: () => Promise.reject(new Error('no run here')),
         },
         enqueueToolAll: async (): Promise<EnqueueAllResult> =>
-          fail.tools === true ? { ok: false, reason: 'unavailable', message: withRemedy(SERIAL) } : { ok: true, runIds: ['run'] },
+          fail.tools === true ? { ok: false, reason: 'unavailable', message: withRemedy(SERIAL), problem: SERIAL } : { ok: true, runIds: ['run'] },
         debounceMs: 0,
       };
     };

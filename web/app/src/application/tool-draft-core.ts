@@ -10,7 +10,7 @@
 // can write masking information the `-outfmt` default of its tool's `-xmlhelp` (`maskOutfmtDefault`). A tool supplies its inputs
 // and its argv through the abstract members.
 import { failureText, type DirectoryFile, type PrintedKind, type SequenceKind, type ToolDescription } from 'losat/domain';
-import { isUnavailable, type EngineGateway, type ToolEngine, type ToolValidation } from 'losat/ports';
+import { isUnavailable, UnavailableError, type EngineGateway, type ToolEngine, type ToolValidation } from 'losat/ports';
 import { duplicateRunFileMessage, normalizeRunPath, pickedFilePath, primaryBlastDbName, RunDirectoryBuilder } from '../domain/blast-db';
 import type { FieldValue } from '../domain/parameters';
 import type { ToolFileOrigin } from '../domain/run';
@@ -18,10 +18,10 @@ import { isSeqdbList, listNameRefusal, seqdbNameList, type ListOption } from '..
 import { fileListNames, maskOutfmtDefault, namesOption, runFileNames, toolCommandWords, toolValidationSummary } from '../domain/tool-argv';
 import { TOOL_FILE_LIST_FLAGS, type ToolId } from '../domain/tools';
 import { ArgvAnswers } from './argv-answer';
-import { failureSentence, withRemedy } from './availability';
+import { answered, formQuestions, unavailableOf, type FormAvailability, type Question } from './availability';
 import type { EnqueueAllResult, ToolDirectoryFile, ToolRequest } from './coordinator';
 import type { FormMessage, SubmitResult, Validation } from './draft';
-import { withoutEndedMessage } from './press-message';
+import { afterChange, unansweredPress } from './press-message';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 
@@ -38,7 +38,7 @@ export interface ToolExtraFile {
 }
 
 /** The state that every tool draft holds. */
-export interface ToolFormState {
+export interface ToolFormState extends FormAvailability {
   readonly runFiles: readonly ToolExtraFile[];
   readonly runFilesError?: string;
   /** The `-xmlhelp` of the tool that the form shows (`shownTool`), and why it could not be read. */
@@ -87,7 +87,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   protected nextKey = 1;
   /** Each tool's `-xmlhelp` once read, and the request of each tool being asked. */
   private readonly descriptions = new Map<ToolId, ToolDescription>();
-  private readonly descriptionRequests = new Map<ToolId, Promise<ToolDescription>>();
+  private readonly descriptionRequests = new Map<ToolId, Promise<void>>();
   /** Why each tool's `-xmlhelp` could not be read, until it is read. */
   private readonly descriptionErrors = new Map<ToolId, { readonly message: string; readonly unavailable: boolean }>();
   private validationTimer: ReturnType<typeof setTimeout> | undefined;
@@ -142,8 +142,8 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   /** The inflated session files that the draft's inputs hold (held while a submit builds its runs). */
   protected heldTokens?(state: S): readonly string[];
 
-  /** The message of an input that could not be read because a part of LOSAT is unavailable. */
-  protected inputsUnavailable?(state: S): string | undefined;
+  /** What the reading of the inputs asks LOSAT: those that the run of `state` reads. */
+  protected inputQuestions?(state: S): readonly Question[];
 
   /** Reads again the inputs that could not be read because a part of LOSAT is unavailable; settles once each is read or failed. */
   protected readInputsAgain?(): Promise<void>;
@@ -176,12 +176,11 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   /** Asks again what could not be asked while LOSAT was unavailable (Availability), and waits for what is still on its way. */
   async askAgain(): Promise<void> {
     await Promise.allSettled([...this.asking, ...this.askUnavailable(true)]);
+    await answered(this.state);
   }
 
-  unavailable(state: S = this.state.get()): string | undefined {
-    if (state.descriptionUnavailable === true && state.descriptionError !== undefined) return state.descriptionError;
-    if (state.validation.state === 'unavailable') return state.validation.message;
-    return this.inputsUnavailable?.(state);
+  unavailable(): string | undefined {
+    return unavailableOf(this.state.get());
   }
 
   // --- the files of the run -------------------------------------------------------------------
@@ -357,11 +356,13 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
       // What a part of LOSAT that could not be loaded left unanswered is asked again first, as Search does: it may load now.
       await Promise.allSettled(this.askUnavailable(!busy));
       if (!busy) await this.settleValidation();
-      // The check asks this too; while the engine is busy the press waits for it here, before it reads the state.
-      await this.askPrints(this.state.get());
-      // Re-read the draft state after awaiting the check (same order as SearchDraft.prepareAndEnqueue),
-      // so changes that arrived during the await (an inflate finishing, an option changing) are used.
-      const state = this.state.get();
+      // The form is read once the engine has answered what its words print (the runs and the check's key read it), with no wait
+      // after that before the press decides: a file read or an option changed meanwhile counts, and what it says is true.
+      let state = this.state.get();
+      while (!this.printsAnswered(state)) {
+        await this.askPrints(state);
+        state = this.state.get();
+      }
       // Hold every inflated session file before any await of buildRequests, so that Remove during the
       // submit cannot drop an OPFS session file out from under it.
       const holder = this.holder('submit', String(this.nextKey++));
@@ -376,9 +377,6 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
           this.reportError(message);
           return { ok: false, message };
         }
-        // The runs (`buildRequests`) and the check's key read what the words print: the engine's answer, which its start gives
-        // on the Data worker, so a press while the engine runs another job waits for it too.
-        await this.askPrints(state);
         const validated = state.validation;
         // While the engine is busy the check may not have answered for this form: its refusal counts only when it was for it.
         if (validated.state === 'invalid' && (!busy || this.validatedKey === this.currentKey(state))) {
@@ -386,13 +384,19 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
           this.reportError(text);
           return { ok: false, message: text };
         }
+        const reading = this.inputsReading?.(state);
+        if (reading !== undefined) {
+          this.reportError(reading);
+          return { ok: false, message: reading };
+        }
         const requests = (await this.buildRequests(state, extra)).map((request) => this.recordMaskOutfmt(request));
         const requestTokens = requests.flatMap((request) => request.sessionTokens ?? []);
         if (requestTokens.length > 0) this.core.sessionFiles?.set(holder, new Set([...stateTokens, ...requestTokens]));
         const result = await this.core.enqueueToolAll(requests);
         if (!result.ok) {
           // Neither is a verdict on the options: kept as the check's refusal, it refused every later press unasked.
-          if (result.reason !== 'argv') {
+          if (result.reason === 'unavailable') throw new UnavailableError(result.problem);
+          if (result.reason === 'counts') {
             this.reportError(result.message);
             return { ok: false, message: result.message };
           }
@@ -403,12 +407,19 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
           });
           return { ok: false, message: text };
         }
+        // The queue found that LOSAT works: what it could not answer before is asked again.
+        void this.askAgain();
         return result;
       } finally {
         this.core.sessionFiles?.release(holder);
       }
     } catch (error) {
-      const message = failureSentence(error);
+      if (isUnavailable(error)) {
+        const press = unansweredPress(this.state.get(), error);
+        this.patch(press);
+        return { ok: false, message: press.message.text };
+      }
+      const { message } = failureText(error);
       this.reportError(message);
       return { ok: false, message };
     } finally {
@@ -479,7 +490,10 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     for (const key of Object.keys(change)) {
       if ((change as Record<string, unknown>)[key] === undefined) delete next[key];
     }
-    const state = withoutEndedMessage(this.state.get(), next as S, (each) => this.passingMessages(each));
+    const state = afterChange(this.state.get(), next as S, {
+      questions: (each) => this.questions(each),
+      waits: (each) => [this.inputsReading?.(each)],
+    });
     this.state.set(state);
     this.askPrintsSoon(state);
   }
@@ -505,10 +519,22 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
 
   // --- internals ----------------------------------------------------------------------------
 
-  /** What a press says that is true only for a while (`withoutEndedMessage`): the inputs being read, a part of LOSAT unavailable. */
-  private passingMessages(state: S): readonly (string | undefined)[] {
-    const problem = this.unavailable(state);
-    return [this.inputsReading?.(state), problem === undefined ? undefined : withRemedy(problem)];
+  /**
+   * What the form asks LOSAT. A check asked while the engine runs a job waits for the job's end (the Engine worker's
+   * `validateTool`), and the job shows that the engine works: it leaves nothing open.
+   */
+  private questions(state: S): readonly Question[] {
+    const checkAsked = state.validation.state === 'checking' && this.core.isBusy?.() !== true;
+    return [...formQuestions(state, checkAsked), ...(this.inputQuestions?.(state) ?? [])];
+  }
+
+  /** Whether the engine has answered what the words of `state` print (`printsOf`); words that cannot be read ask nothing. */
+  private printsAnswered(state: S): boolean {
+    try {
+      return this.printsOf(state, this.parseExtra(state)) !== undefined;
+    } catch {
+      return true;
+    }
   }
 
   /** The argv whose start says what a press prints (`printsOf`): the tool shown and the words of Additional options. */
@@ -586,13 +612,12 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     }
   }
 
-  private loadDescription(tool: ToolId, force = false): Promise<ToolDescription | undefined> {
+  /** Asks for the `-xmlhelp` of `tool`, once while it answers and once it has; settles once the form has the answer. */
+  private loadDescription(tool: ToolId): Promise<void> {
     const pending = this.descriptionRequests.get(tool);
-    if (!force && pending !== undefined) return pending;
-    const request = this.core.engine.describeTool(tool);
-    this.descriptionRequests.set(tool, request);
+    if (pending !== undefined) return pending;
     const shown = () => this.describedTool(this.state.get()) === tool;
-    return request.then(
+    const request = this.core.engine.describeTool(tool).then(
       (description) => {
         this.descriptions.set(tool, description);
         this.descriptionErrors.delete(tool);
@@ -600,10 +625,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
           this.patch({ description, descriptionError: undefined, descriptionUnavailable: undefined });
           this.scheduleValidation();
         }
-        return description;
       },
       (error: unknown) => {
-        if (this.descriptionRequests.get(tool) === request) this.descriptionRequests.delete(tool);
+        this.descriptionRequests.delete(tool);
         const message = failureText(error).message;
         const unavailable = isUnavailable(error);
         this.descriptionErrors.set(tool, { message, unavailable });
@@ -613,9 +637,10 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
             ...(unavailable ? { descriptionUnavailable: true as const } : {}),
           });
         }
-        return undefined;
       },
     );
+    this.descriptionRequests.set(tool, request);
+    return request;
   }
 
   /**
@@ -637,8 +662,8 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   private askUnavailable(check: boolean): ReadonlyArray<Promise<unknown>> {
     const state = this.state.get();
     const asked: Array<Promise<unknown>> = [];
-    if (state.descriptionUnavailable === true) asked.push(this.loadDescription(this.describedTool(state), true));
-    if (this.inputsUnavailable?.(state) !== undefined && this.readInputsAgain !== undefined) asked.push(this.readInputsAgain());
+    if (state.descriptionUnavailable === true) asked.push(this.loadDescription(this.describedTool(state)));
+    if (this.readInputsAgain !== undefined) asked.push(this.readInputsAgain());
     if (check && state.validation.state === 'unavailable') asked.push(this.runValidationNow());
     for (const task of asked) this.trackAsking(task);
     return asked;

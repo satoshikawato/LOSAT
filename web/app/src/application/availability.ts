@@ -7,7 +7,7 @@
 // goes once they read their inputs and options again, and from the Data worker, which comes back only with a reload.
 import { isUnavailable } from 'losat/ports';
 import { failureText } from 'losat/domain';
-import type { DraftState, SearchDraft } from './draft';
+import type { DraftState, SearchDraft, Validation } from './draft';
 import { Store } from './store';
 import type { ToolForm } from './tool-draft-core';
 
@@ -48,8 +48,6 @@ export class Availability {
   private ended: string | undefined;
   /** What each form found unavailable at the last update: the search form, then the tools. */
   private problems: ReadonlyArray<string | undefined> = [];
-  /** The forms asked again because another one worked, until they have answered: what they find asks no other again. */
-  private readonly askedForOthers = new Set<Pick<SearchDraft, 'askAgain'>>();
   /** The parts of the page whose code could not be loaded, in the order they failed, each with its sentence. */
   private readonly missing: { readonly part: string; readonly sentence: string }[] = [];
 
@@ -103,13 +101,11 @@ export class Availability {
     const before = this.problems;
     const problems = [unavailableOf(draft.state.get()), ...tools.map((tool) => tool.unavailable())];
     this.problems = problems;
-    // LOSAT may work again for one form: the others ask it again, or the page said "Reload the page" for them after it did.
-    const back = forms.some((form, i) => before[i] !== undefined && problems[i] === undefined && !this.askedForOthers.has(form));
-    if (back && this.ended === undefined) {
+    // LOSAT answered one form what it could not before: the others ask again, or the page went on with "Reload the page" for them.
+    // A form that asks again keeps its problem until it is answered (`unavailableAfter`), so the forms do not ask each other for ever.
+    if (this.ended === undefined && problems.some((problem, i) => problem === undefined && before[i] !== undefined)) {
       forms.forEach((form, i) => {
-        if (problems[i] === undefined || this.askedForOthers.has(form)) return;
-        this.askedForOthers.add(form);
-        void form.askAgain().finally(() => this.askedForOthers.delete(form));
+        if (problems[i] !== undefined) void form.askAgain();
       });
     }
     // `this.problems`: a form asked again has changed its state, and updated this, meanwhile.
@@ -121,20 +117,68 @@ export class Availability {
   }
 }
 
+/** One thing that a form asks LOSAT: its options, an input, the check of its words. */
+export interface Question {
+  readonly key: string;
+  /** Asked, and not answered yet. */
+  readonly asked: boolean;
+  /** Why LOSAT could not answer it: the message of its UnavailableError. */
+  readonly unavailable?: string;
+}
+
+/** What of LOSAT a form found unavailable, by question: the message, and whether the question is asked again. */
+export type Unavailable = Readonly<Record<string, { readonly message: string; readonly asked: boolean }>>;
+
+/** What the state of a form holds of LOSAT's availability; undefined while LOSAT answers all that the form asks. */
+export interface FormAvailability {
+  readonly unavailable?: Unavailable | undefined;
+}
+
+export function question(key: string, asked: boolean, unavailable?: string): Question {
+  return { key, asked, ...(unavailable === undefined ? {} : { unavailable }) };
+}
+
+/** What every form asks: the options of its program or tool, and the check of its words (`checkAsked`: whether that is on its way). */
+export function formQuestions(
+  state: { readonly description?: unknown; readonly descriptionError?: string; readonly descriptionUnavailable?: true; readonly validation: Validation },
+  checkAsked = state.validation.state === 'checking',
+): readonly Question[] {
+  const { description, descriptionError, descriptionUnavailable, validation } = state;
+  return [
+    question('options', description === undefined && descriptionError === undefined, descriptionUnavailable === true ? descriptionError : undefined),
+    question('check', checkAsked, validation.state === 'unavailable' ? validation.message : undefined),
+  ];
+}
+
 /**
- * The message of the first part of LOSAT that the search form found unavailable: its describe, an input that could not
- * be read or checked, or its validation, failed with an UnavailableError; undefined when none did.
+ * What of LOSAT is unavailable to a form after a change: a question that LOSAT could not answer keeps its message while it is
+ * asked again, and loses it with its answer, or with the question (a file taken out). So what the page and the form say of it
+ * holds until LOSAT is known to work.
  */
-export function unavailableOf(state: DraftState): string | undefined {
-  if (state.descriptionUnavailable === true && state.descriptionError !== undefined) return state.descriptionError;
-  if (state.validation.state === 'unavailable') return state.validation.message;
-  for (const role of ['query', 'subject'] as const) {
-    for (const source of state[role].sources) {
-      if (source.status === 'failed' && source.unavailable === true && source.error !== undefined) return source.error;
-      if (source.check?.state === 'error' && source.check.unavailable === true) return source.check.message;
-    }
-  }
-  return undefined;
+export function unavailableAfter(before: Unavailable | undefined, questions: readonly Question[]): Unavailable | undefined {
+  const found = questions.flatMap(({ key, asked, unavailable }) => {
+    const message = unavailable ?? (asked ? before?.[key]?.message : undefined);
+    return message === undefined ? [] : [[key, { message, asked }] as const];
+  });
+  return found.length === 0 ? undefined : Object.fromEntries(found);
+}
+
+/** The message of the first part of LOSAT that a form found unavailable; undefined when it found none. */
+export function unavailableOf(state: FormAvailability): string | undefined {
+  return Object.values(state.unavailable ?? {})[0]?.message;
+}
+
+/** Settles once no question that LOSAT could not answer is asked again without its answer (a change of the form asks too). */
+export function answered<S extends FormAvailability>(state: Pick<Store<S>, 'get' | 'subscribe'>): Promise<void> {
+  const waits = () => Object.values(state.get().unavailable ?? {}).some(({ asked }) => asked);
+  return new Promise((resolve) => {
+    if (!waits()) return resolve();
+    const stop = state.subscribe(() => {
+      if (waits()) return;
+      stop();
+      resolve();
+    });
+  });
 }
 
 /** An error's message as the sentence that a refusal or a failed run shows: with the remedy when a part of LOSAT is unavailable. */

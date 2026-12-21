@@ -11,7 +11,7 @@ import { withRemedy } from '../../src/application/availability';
 import { SearchDraft } from '../../src/application/draft';
 import { MakeblastdbDraft } from '../../src/application/makeblastdb-draft';
 import { MaskingDraft } from '../../src/application/masking-draft';
-import { withoutEndedMessage } from '../../src/application/press-message';
+import { afterChange, type PressRules, type PressState } from '../../src/application/press-message';
 import { ToolDraft } from '../../src/application/tool-draft';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
@@ -65,7 +65,7 @@ function toolDeps() {
       getToolOutputFile: () => Promise.reject(new Error('no run here')),
     },
     enqueueToolAll: async (): Promise<EnqueueAllResult> => {
-      if (world.down) return { ok: false, reason: 'unavailable', message: RELOAD };
+      if (world.down) return { ok: false, reason: 'unavailable', message: RELOAD, problem: ENGINE_FILE };
       world.queued++;
       return { ok: true, runIds: ['run'] };
     },
@@ -209,7 +209,7 @@ describe('a tool refused while a part of LOSAT is unavailable', () => {
 
 describe('the message of a press, on the Search tab', () => {
   function setup(options: { readonly fetcher?: FakeAccessionFetcher; readonly down?: () => boolean } = {}) {
-    const refused: EnqueueAllResult = { ok: false, reason: 'unavailable', message: RELOAD };
+    const refused: EnqueueAllResult = { ok: false, reason: 'unavailable', message: RELOAD, problem: ENGINE_FILE };
     const fake = new FakeEngine();
     const guarded = <T>(answer: () => Promise<T>) => (options.down?.() === true ? Promise.reject(new UnavailableError(ENGINE_FILE)) : answer());
     return new SearchDraft({
@@ -263,11 +263,11 @@ describe('the message of a press, on the Search tab', () => {
   });
 });
 
-describe('withoutEndedMessage', () => {
+describe('afterChange', () => {
   const state = (text: string | undefined, now: readonly string[]) => ({ now, ...(text === undefined ? {} : { message: { kind: 'error' as const, text } }) });
-  const passing = (each: { readonly now: readonly string[] }) => each.now;
+  const rules: PressRules<PressState & { readonly now: readonly string[] }> = { questions: () => [], waits: (each) => each.now };
   it('removes a sentence that was true before the change and is not after it, and no other message', () => {
-    expect(withoutEndedMessage(state('reading', ['reading']), state('reading', []), passing)).toEqual({ now: [] });
+    expect(afterChange(state('reading', ['reading']), state('reading', []), rules)).toEqual({ now: [] });
     for (const [before, next] of [
       [state('reading', ['reading']), state('reading', ['reading', 'fetching'])],
       [state('refused', ['reading']), state('refused', [])],
@@ -276,7 +276,10 @@ describe('withoutEndedMessage', () => {
       [state(undefined, ['reading']), state('reading', [])],
       [state('reading', ['reading']), state(undefined, [])],
     ] as const) {
-      expect(withoutEndedMessage(before, next, passing)).toBe(next);
+      const after = afterChange(before, next, rules);
+      expect(after).toEqual(next);
+      // The same object: it is told once (`announceMessages`).
+      expect(after.message).toBe(next.message);
     }
   });
 });

@@ -347,7 +347,9 @@ export interface CoordinatorDeps {
  */
 type Queued =
   | { readonly ok: true }
-  | { readonly ok: false; readonly reason: 'argv' | 'counts' | 'unavailable'; readonly message: string };
+  | { readonly ok: false; readonly reason: 'argv' | 'counts'; readonly message: string }
+  /** `problem`: what is unavailable, without the remedy that `message` gives. */
+  | { readonly ok: false; readonly reason: 'unavailable'; readonly message: string; readonly problem: string };
 export type EnqueueResult = Queued & { readonly runId?: string };
 export type EnqueueAllResult = Queued & { readonly runIds?: readonly string[] };
 
@@ -653,7 +655,7 @@ export class Coordinator {
             ? await this.noInput(subjectName)
             : await this.snapshotInput('Subject', request.subject!, subjectName, reader('subject'), made);
       } catch (error) {
-        return { ok: false, reason: isUnavailable(error) ? 'unavailable' : 'argv', message: failureSentence(error) };
+        return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: failureText(error).message };
       }
       const title = request.title?.trim();
       // The run reads the file under the name that its argv gives the option.
@@ -1798,10 +1800,17 @@ function stageOutputs<T>(open: Promise<T>, stopped: Promise<never>, drop: () => 
   });
 }
 
-/** Why the engine could not check the options of a request: a part of LOSAT that is unavailable is said as the page says it. */
-function uncheckedOptions(error: unknown): Extract<Queued, { readonly ok: false }> {
-  if (isUnavailable(error)) return { ok: false, reason: 'unavailable', message: failureSentence(error) };
-  return { ok: false, reason: 'argv', message: `The options could not be checked: ${failureText(error).message}` };
+type Refusal = Extract<Queued, { readonly ok: false }>;
+
+/** Why the engine could not check the options of a request. */
+function uncheckedOptions(error: unknown): Refusal {
+  return unavailableRefusal(error) ?? { ok: false, reason: 'argv', message: `The options could not be checked: ${failureText(error).message}` };
+}
+
+/** The refusal of a request for a part of LOSAT that is unavailable, said as the page says it; undefined for another failure. */
+function unavailableRefusal(error: unknown): Refusal | undefined {
+  if (!isUnavailable(error)) return undefined;
+  return { ok: false, reason: 'unavailable', message: failureSentence(error), problem: failureText(error).message };
 }
 
 /**

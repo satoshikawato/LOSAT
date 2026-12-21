@@ -372,6 +372,7 @@ describe('Coordinator', () => {
       ok: false,
       reason: 'unavailable',
       message: 'LOSAT could not download its engine file /engine/serial.wasm (network error). Reload the page.',
+      problem: unavailable.message,
     });
     const reading = new ManualEngine();
     const { coordinator: other } = setup(reading, (data) =>
@@ -381,6 +382,7 @@ describe('Coordinator', () => {
       ok: false,
       reason: 'unavailable',
       message: 'LOSAT could not download its engine file /engine/serial.wasm (network error). Reload the page.',
+      problem: unavailable.message,
     });
   });
 

@@ -145,10 +145,11 @@ export function failureSentence(error: unknown): string {
 
 /**
  * The message of an UnavailableError and its remedy, as sentences; with `resultsLost`, the consequence that a reload
- * has when runs have results (ResumeNotice's words).
+ * has when runs have results (ResumeNotice's words); with `first`, a step that costs nothing and may be enough, before it.
  */
-export function withRemedy(message: string, resultsLost = false): string {
+export function withRemedy(message: string, resultsLost = false, first?: string): string {
   const text = message.trimEnd();
   const sentence = /[.!?]["')\]]*$/.test(text) ? text : `${text}.`;
-  return `${sentence} Reload the page${resultsLost ? '; the results of this session are then lost' : ''}.`;
+  const reload = first === undefined ? 'Reload' : `${first} If that does not help, reload`;
+  return `${sentence} ${reload} the page${resultsLost ? '; the results of this session are then lost' : ''}.`;
 }

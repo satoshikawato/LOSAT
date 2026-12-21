@@ -722,7 +722,10 @@ FIG2_MASK_WORDS = {
     "xml_version_tag": "BLAST version tag in the XML",
     "busco_version": "BUSCO version line",
     "timestamp": "time stamps",
+    "orthogroup_id_order": "orthogroup numbering and order",
 }
+# Why a run or row whose arms are not both ok is left out (Fig 2, 7): true for every status that fmt_status knows.
+NO_RESULT_WORDS = "BLAST+ or LOSAT gave no complete result"
 
 
 def _base_tool(label: str) -> str:
@@ -734,6 +737,17 @@ def _arm_failure_words(r: dict[str, str]) -> str:
     if ns != "ok" and ls != "ok" and ns == ls:
         return f"both arms {fmt_status(ns)}"
     return ", ".join(f"{arm} {fmt_status(st)}" for arm, st in (("BLAST+", ns), ("LOSAT", ls)) if st != "ok")
+
+
+def left_out_words(rows: list[dict[str, str]]) -> str:
+    """Fig 2's footer sentence for the runs it does not draw (rows: whole_tool.tsv rows whose arms are not both ok)."""
+    if not rows:
+        return "No run was left out."
+    by_reason: dict[str, list[str]] = defaultdict(list)
+    for r in rows:
+        by_reason[_arm_failure_words(r)].append(r["tool"])
+    return (f"Left out, {plural(len(rows), 'run')} where {NO_RESULT_WORDS}: "
+            + "; ".join(f"{', '.join(tools)} ({why})" for why, tools in sorted(by_reason.items())) + ".")
 
 
 def _fig2_order(rows: list[dict[str, str]]) -> tuple[list[dict[str, str]], int | None]:
@@ -813,14 +827,6 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         out_txt += f" \u2020 Outputs differ: {', '.join(differ)}."
     if unhashed:
         out_txt += f" \u2021 No output file hashed: {', '.join(unhashed)}."
-    if left_out:
-        by_reason: dict[str, list[str]] = defaultdict(list)
-        for r in left_out:
-            by_reason[_arm_failure_words(r)].append(r["tool"])
-        left_txt = (f"Left out, {len(left_out)} runs where an arm did not exit 0: "
-                    + "; ".join(f"{', '.join(tools)} ({why})" for why, tools in sorted(by_reason.items())) + ".")
-    else:
-        left_txt = "No run was left out."
     sep_txt = (f" Below a dotted line: runs where BLAST+ took under {STARTUP_S:g} s per search call (start-up dominated)."
                if any(b[1] is not None for b in bands) else "")
     foot_lines = [
@@ -830,7 +836,7 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         "Whole-tool memory = peak of the summed VmRSS of the tool's whole process tree, sampled every \u2264 0.2 s (RssAnon and RssFile "
         "recorded alongside); a filled marker means that arm's peak fell inside a BLAST call in at least half the rounds.",
         out_txt,
-        left_txt,
+        left_out_words(left_out),
     ]
     foot_txt = "\n".join(textwrap.fill(line, width=272) for line in foot_lines)
     n_foot = foot_txt.count("\n") + 1
@@ -2496,7 +2502,7 @@ DIST_NOTE_WORDS = {
     "mt_mode_1": "-mt_mode 1",
     "suite_excluded": "thread, Wasm and utility suites",
     "v20_inputs_changed": "v2.0 rows whose inputs changed later",
-    "arm_not_ok": "an arm did not exit 0",
+    "arm_not_ok": NO_RESULT_WORDS,
     "not_closest_to_16t": "other thread counts of a plotted case",
     "same_experiment": "same run as another case",
 }
@@ -2591,11 +2597,11 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         f"({thr_txt}). LOSAT {', '.join(builds)} vs NCBI BLAST+ {ncbi_v}, {short_hw(meta)}; medians of the counted rounds.",
         "Speedup = BLAST+ \u00f7 LOSAT wall time. Memory = LOSAT's peak RSS as a share of BLAST+'s (BLAST+ max RSS includes memory-mapped DB pages). "
         "Colour = query length class; dot area = DB size on disk; diamond = the mode's Fig 1 workload (Suite A).",
-        f"Not plotted: {sum(excl.values())} rows ("
+        f"Not plotted: {plural(sum(excl.values()), 'row')} ("
         + "; ".join(f"{k}: {n}" for k, n in sorted(excl.items(), key=lambda kv: (-kv[1], kv[0]))) + ")."
         + (f" No Fig 1 workload point: {'; '.join(no_rep)}." if no_rep else "")
-        + f" Panel c: {len(sw)} Suite D5 runs with both arms exited 0"
-        + (f"; {len(sweep) - len(sw)} left out (an arm did not exit 0)." if len(sweep) > len(sw) else "."),
+        + f" Panel c: {plural(len(sw), 'Suite D5 run')} with both arms exited 0"
+        + (f"; {plural(len(sweep) - len(sw), 'run')} left out ({NO_RESULT_WORDS})." if len(sweep) > len(sw) else "."),
     ]
     foot_txt = "\n".join(textwrap.fill(line, width=272) for line in foot_lines)
     n_foot = foot_txt.count("\n") + 1

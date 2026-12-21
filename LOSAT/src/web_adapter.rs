@@ -119,6 +119,57 @@ pub fn side_file_base(out: &str, number: u32) -> String {
 
 pub use crate::report::log_inputs::SearchDatabases;
 
+/// The registry's `[BLAST] BLASTDB` of a search of `program` with `arguments`, whose registry files
+/// are `registry`: the part of the search path that its databases are looked for along
+/// (`seqdb::SearchPath`).
+fn registry_blastdb(
+    program: crate::api::Program,
+    arguments: &[&str],
+    registry: &dyn RegistryFiles,
+) -> Option<Vec<u8>> {
+    crate::blastinput::ncbi_environment::ApplicationStart::with_files(
+        program.name(),
+        arguments,
+        &[],
+        registry,
+    )
+    .settings()
+    .ok()
+    .and_then(|settings| settings.blastdb)
+}
+
+/// The names that the databases of a search and the taxonomy files may have, as its argv and its
+/// registry tell them ([`search_database_names`]).
+#[derive(Clone, Debug, Default)]
+pub struct DatabaseNames {
+    /// The databases' paths without extension (`FileReceiver::database_bases`).
+    pub bases: Vec<Vec<u8>>,
+    /// The paths of the taxonomy files (`FileReceiver::database_files`).
+    pub taxonomy: Vec<Vec<u8>>,
+}
+
+/// The names that the databases `dbs` (`-db`) of a search of `program` with `arguments` and the
+/// taxonomy files may have along its search path, whether or not they are there: LOSAT Web's check
+/// of an argv has none of the run's files.
+pub fn search_database_names(
+    program: crate::api::Program,
+    arguments: &[&str],
+    registry: &dyn RegistryFiles,
+    dbs: &[&str],
+) -> DatabaseNames {
+    let blastdb = registry_blastdb(program, arguments, registry);
+    DatabaseNames {
+        bases: dbs
+            .iter()
+            .flat_map(|db| {
+                let db = crate::seqdb::db_argument_name_bytes(db.as_bytes());
+                crate::seqdb::alias::database_bases(db, blastdb.as_deref())
+            })
+            .collect(),
+        taxonomy: crate::seqdb::taxdb::file_names(blastdb.as_deref()),
+    }
+}
+
 /// File names that `seqdb` checks or opens for the databases `databases` of a search of `program`
 /// with `arguments` ([`SearchDatabases`]: `-db` and the strategy's database with the run's use,
 /// BLASTN's `-filtering_db` and a strategy's repeat filter database with the reads of their
@@ -164,15 +215,7 @@ pub fn search_database_read_files(
     {
         return Vec::new();
     }
-    let blastdb = crate::blastinput::ncbi_environment::ApplicationStart::with_files(
-        program.name(),
-        arguments,
-        &[],
-        registry,
-    )
-    .settings()
-    .ok()
-    .and_then(|settings| settings.blastdb);
+    let blastdb = registry_blastdb(program, arguments, registry);
     let seqtype = match (strategy, program) {
         (Some(reads), _) => reads.database_type,
         (

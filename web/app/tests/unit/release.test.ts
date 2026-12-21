@@ -81,6 +81,8 @@ describe('releaseErrors', () => {
   it.each<[string, (dist: string) => void, string | RegExp]>([
     ['no list', (dist) => rmSync(join(dist, 'release.json')), 'missing required file in dist: release.json'],
     ['a list that is not JSON', (dist) => writeFileSync(join(dist, 'release.json'), '<html>'), 'release.json is not JSON'],
+    ['null for a list', (dist) => writeFileSync(join(dist, 'release.json'), 'null'), 'release.json holds no list of a release'],
+    ['null for a file', (dist) => rewrite(dist, (release) => ({ ...release, files: [null, ...release.files] })), 'release.json names files that are not a list of files'],
     ['another format', (dist) => rewrite(dist, (release) => ({ ...release, format: 2 })), 'release.json has format 2, not 1'],
     ['no version', (dist) => rewrite(dist, (release) => ({ ...release, version: '' })), 'release.json names no engine version'],
     ['no files', (dist) => rewrite(dist, (release) => ({ ...release, files: undefined })), '/icon.svg is missing from release.json'],

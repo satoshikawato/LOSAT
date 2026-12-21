@@ -86,6 +86,10 @@ export function writeRelease(dist: string, version: string): Release {
   return release;
 }
 
+function isObject<T>(value: T): value is T & object {
+  return typeof value === 'object' && value !== null;
+}
+
 /**
  * What is wrong with the release of the site in `dist` (nothing: []): release.json lists exactly the site's files but
  * those of OUTSIDE_THE_LIST, each with its SHA-256 and size, and its id is the one that follows from them and that
@@ -94,16 +98,19 @@ export function writeRelease(dist: string, version: string): Release {
 export function releaseErrors(dist: string): string[] {
   const path = join(dist, LIST);
   if (!existsSync(path)) return [`missing required file in dist: ${LIST}`];
-  let release: Partial<Release>;
+  let parsed: unknown;
   try {
-    release = JSON.parse(readFileSync(path, 'utf8')) as Partial<Release>;
+    parsed = JSON.parse(readFileSync(path, 'utf8'));
   } catch (error) {
     return [`${LIST} is not JSON: ${String(error)}`];
   }
+  if (!isObject(parsed)) return [`${LIST} holds no list of a release`];
+  const release: Partial<Release> = parsed;
   const errors: string[] = [];
   if (release.format !== RELEASE_FORMAT) errors.push(`${LIST} has format ${JSON.stringify(release.format)}, not ${RELEASE_FORMAT}`);
   if (typeof release.version !== 'string' || release.version === '') errors.push(`${LIST} names no engine version`);
-  const files = Array.isArray(release.files) ? release.files : [];
+  const files = Array.isArray(release.files) ? release.files.filter(isObject) : [];
+  if (files.length !== release.files?.length) errors.push(`${LIST} names files that are not a list of files`);
   const found = listed(dist);
 
   const names = files.map((file) => file.path);

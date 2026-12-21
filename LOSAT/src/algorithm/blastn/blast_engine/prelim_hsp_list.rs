@@ -868,7 +868,9 @@ pub(super) fn gapped_hsp_list(
     // Dispatch point of LOSAT_X_QGROUPPAR for the preliminary loop: per query on the
     // pool, each query's purged list concatenated in query order (the serial purge's
     // output, see x_qgroup_par.rs), or the loop over the chunk's list.
-    let mut x_purged = false;
+    // The query groups' list (LOSAT_X_QGROUPPAR), already purged by their tasks; `None` when the
+    // loop ran over the chunk's list into `prelim_hits`.
+    let mut x_grouped_hits: Option<Vec<PrelimHit>> = None;
     if let Some(order) = x_order.as_ref() {
         let x_starts = x_qgroup_par::starts(x_counts.as_deref().unwrap_or(&[]));
         let mut x_rest: &mut [UngappedHit] = ungapped_hits;
@@ -922,8 +924,10 @@ pub(super) fn gapped_hsp_list(
             dbg_containment_skipped += skipped;
             x_hits.extend(hits);
         }
-        *prelim_hits = x_hits;
-        x_purged = true;
+        // The list is the chunk's own: the subject scratch `prelim_hits` keeps its buffer, empty
+        // (cleared per subject, emptied by each chunk's take or drain below).
+        debug_assert!(prelim_hits.is_empty());
+        x_grouped_hits = Some(x_hits);
     } else {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3706-3707,3826-3831
         // query->length is the concatenated length for both strands (2*len + 1). The tree is
@@ -976,12 +980,15 @@ pub(super) fn gapped_hsp_list(
         );
     }
 
+    let x_purged = x_grouped_hits.is_some();
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:488-491
     #[expect(
         clippy::drain_collect,
         reason = "without reuse the scratch keeps its buffer for the next chunk; mem::take would hand the buffer away and allocate again"
     )]
-    let mut chunk_prelim_hits: Vec<PrelimHit> = if reuse_prelim_hits {
+    let mut chunk_prelim_hits: Vec<PrelimHit> = if let Some(hits) = x_grouped_hits {
+        hits
+    } else if reuse_prelim_hits {
         std::mem::take(prelim_hits)
     } else {
         prelim_hits.drain(..).collect()

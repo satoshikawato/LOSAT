@@ -43,7 +43,7 @@ describe('the list of a release', () => {
     expect(releaseErrors(dist)).toEqual([]);
   });
 
-  it('gives an id of 16 hex digits, which index.html names and which follows from the files alone', () => {
+  it('gives an id of 16 hex digits, which index.html names and which follows from the files and their headers alone', () => {
     const [one, two] = [site(), site()];
     const { id } = writeRelease(one, '1.0.0');
     expect(id).toMatch(/^[0-9a-f]{16}$/);
@@ -51,10 +51,10 @@ describe('the list of a release', () => {
     expect(writeRelease(two, '1.0.0').id).toBe(id);
     // An id that the page has already does not count.
     expect(writeRelease(one, '1.0.0').id).toBe(id);
-    // The files outside the list do not count either; another page, another name and other bytes do.
-    expect(writeRelease(site({ 'sw.js': '1', _headers: '/x\n' }), '1.0.0').id).toBe(id);
-    const others = [{ 'index.html': `${PAGE}<p>` }, { 'icon.svg': '<svg />' }, { 'more.txt': '' }].map((files) => writeRelease(site(files), '1.0.0').id);
-    expect(new Set([id, ...others]).size).toBe(4);
+    // The service worker and a comment of `_headers` do not count either; another page, name, content or header does.
+    expect(writeRelease(site({ 'sw.js': '1', _headers: '# a comment\n/*\n' }), '1.0.0').id).toBe(id);
+    const others = [{ 'index.html': `${PAGE}<p>` }, { 'icon.svg': '<svg />' }, { 'more.txt': '' }, { _headers: '/*\n  X-Test: 1\n' }].map((files) => writeRelease(site(files), '1.0.0').id);
+    expect(new Set([id, ...others]).size).toBe(5);
   });
 
   it('needs the tag in index.html', () => {
@@ -94,6 +94,7 @@ describe('releaseErrors', () => {
     ['another size in the list', (dist) => rewrite(dist, (release) => ({ ...release, files: release.files.map((file) => ({ ...file, size: 9 })) })), 'as 9 bytes'],
     ['another id in the list', (dist) => rewrite(dist, (release) => ({ ...release, id: '0'.repeat(16) })), 'release.json has the id "0000000000000000", but'],
     ['another id in the page', (dist) => writeFileSync(join(dist, 'index.html'), PAGE), 'index.html names the release "", and release.json "'],
+    ['other headers', (dist) => writeFileSync(join(dist, '_headers'), '/*\n  X-Test: 1\n'), 'release.json has other headers than _headers'],
     ['a page without the tag', (dist) => writeFileSync(join(dist, 'index.html'), '<head></head>'), 'index.html has no <meta name="losat-release">'],
     ['no page', (dist) => rmSync(join(dist, 'index.html')), 'release.json lists /, which the site does not have'],
   ])('finds %s', (_, spoil, message) => {
@@ -171,7 +172,7 @@ describe('the release plugin', () => {
 
 describe('parseRelease', () => {
   const FILE = { path: '/', sha256: 'a'.repeat(64), size: 1 };
-  const LIST = { format: 1, id: '0123456789abcdef', version: '0.2.0', files: [FILE, { ...FILE, path: '/assets/a-01234567.js' }] };
+  const LIST = { format: 1, id: '0123456789abcdef', version: '0.2.0', files: [FILE, { ...FILE, path: '/assets/a-01234567.js' }], headers: [['/*', { 'X-Test': '1' }]] };
 
   it('reads what the build writes, and leaves out what it does not know', () => {
     const dist = site();
@@ -194,6 +195,8 @@ describe('parseRelease', () => {
     ['a path on another host', { ...LIST, files: [FILE, { ...FILE, path: '//example.org/a.js' }] }],
     ['a digest of another form', { ...LIST, files: [{ ...FILE, sha256: 'A'.repeat(64) }] }],
     ['a size below zero', { ...LIST, files: [{ ...FILE, size: -1 }] }],
+    ['no headers', { ...LIST, headers: undefined }],
+    ['a rule of headers that is none', { ...LIST, headers: [['/*', { 'X-Test': 1 }]] }],
     ['a size that is no number', { ...LIST, files: [{ ...FILE, size: '1' }] }],
   ])('refuses %s', (_, value) => {
     expect(parseRelease(value)).toBeUndefined();

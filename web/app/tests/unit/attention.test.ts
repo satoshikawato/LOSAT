@@ -3,6 +3,8 @@ import { Attention, type AttentionDeps } from '../../src/application/attention';
 import type { AppState, RunView } from '../../src/application/coordinator';
 import type { DraftSource, DraftState, RoleDraft } from '../../src/application/draft';
 import { Store } from '../../src/application/store';
+import type { ToolForm } from '../../src/application/tool-draft-core';
+import { PROGRAMS } from '../../src/domain/programs';
 import type { RunStatus } from '../../src/domain/run';
 import type { StoredResultsCheck } from '../../src/ports/data';
 import type { PagePort, WakeLockHandle } from '../../src/ports/page';
@@ -89,6 +91,7 @@ function setup(
     probeTimeoutMs?: number;
     minHiddenMs?: number;
     draft?: Store<DraftState>;
+    tools?: readonly ToolForm[];
   } = {},
 ) {
   const page = new FakePage(options.supported ?? true);
@@ -99,6 +102,7 @@ function setup(
     page,
     runs,
     ...(options.draft === undefined ? {} : { draft: options.draft }),
+    ...(options.tools === undefined ? {} : { tools: options.tools }),
     keepAwake: options.keepAwake,
     probe: options.probe ?? (() => Promise.resolve()),
     checkStored: options.checkStored ?? (() => Promise.resolve(KEPT)),
@@ -109,6 +113,64 @@ function setup(
   const setRuns = (next: RunView[]) => runs.set({ runs: next });
   return { page, runs, clock, attention, setRuns, state: () => attention.state.get() };
 }
+
+/** What the search form of a new page holds, as far as a reload can lose it. */
+function newForm(): DraftState {
+  const role: RoleDraft = { paste: '', sources: [], mode: 'combined' };
+  const perProgram = <T>(value: T) => Object.fromEntries(PROGRAMS.map(({ id }) => [id, value]));
+  return {
+    program: 'blastn',
+    query: role,
+    subject: role,
+    queryFile: { msaMasterIdx: '', ignoreMsaMaster: false },
+    database: { filterValues: {}, filterFiles: {} },
+    values: perProgram({}),
+    extra: perProgram(''),
+    title: '',
+    threads: 'auto',
+  } as unknown as DraftState;
+}
+
+describe('a form with options and no input', () => {
+  it.each<[string, (form: DraftState) => Partial<DraftState>]>([
+    ['a Job Title', () => ({ title: 'mine' })],
+    ['a number of threads', () => ({ threads: 2 })],
+    ['Additional options', ({ extra }) => ({ extra: { ...extra, blastn: '-html' } })],
+    ['an option of a program that is not shown', ({ values }) => ({ values: { ...values, blastp: { '-evalue': '1e-9' } } })],
+    ['a filter of the database', ({ database }) => ({ database: { ...database, filterValues: { '-taxids': '9606' } } })],
+  ])('has work open for a new version, and no leave guard: %s', (_, change) => {
+    const draft = new Store<DraftState>(newForm());
+    const { page, state } = setup({ draft });
+    expect(state().workOpen).toBe(false);
+    draft.set({ ...newForm(), ...change(newForm()) });
+    expect(state().workOpen).toBe(true);
+    expect(page.guard).toBe(false);
+    draft.set(newForm());
+    expect(state().workOpen).toBe(false);
+  });
+
+  it('has none for an option at its default', () => {
+    const draft = new Store<DraftState>(newForm());
+    const { state } = setup({ draft });
+    const parameters = [{ flag: '-evalue', defaultValue: '10', takesValue: true }];
+    const at = (evalue: string) => ({ ...newForm(), description: { parameters }, values: { ...newForm().values, blastn: { '-evalue': evalue } } }) as unknown as DraftState;
+    draft.set(at('10'));
+    expect(state().workOpen).toBe(false);
+    draft.set(at('1e-9'));
+    expect(state().workOpen).toBe(true);
+  });
+
+  it('is asked of the tools too', () => {
+    const [changes, form] = [new Store({}), { options: false }];
+    const tool: ToolForm = { state: changes, askAgain: () => Promise.resolve(), unavailable: () => undefined, holdsInputs: () => false, holdsOptions: () => form.options };
+    const { page, state } = setup({ tools: [tool] });
+    expect(state().workOpen).toBe(false);
+    form.options = true;
+    changes.set({});
+    expect(state().workOpen).toBe(true);
+    expect(page.guard).toBe(false);
+  });
+});
 
 describe('leave guard', () => {
   it('is off without runs', () => {
@@ -157,7 +219,8 @@ describe('leave guard', () => {
 
   it('is on while the search form holds a pasted text or a source of either role', () => {
     const role = (change: Partial<RoleDraft> = {}): RoleDraft => ({ paste: '', sources: [], mode: 'combined', ...change });
-    const form = (query: RoleDraft, subject: RoleDraft) => ({ query, subject }) as unknown as DraftState;
+    const fresh = newForm();
+    const form = (query: RoleDraft, subject: RoleDraft): DraftState => ({ ...fresh, query, subject });
     const draft = new Store<DraftState>(form(role(), role()));
     const { page, attention } = setup({ draft });
     expect(page.guard).toBe(false);

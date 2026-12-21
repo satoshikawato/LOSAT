@@ -36,8 +36,8 @@ import {
 } from '../../src/domain/blast-db';
 import { commandWords, toShellCommand, userArgv } from '../../src/domain/argv';
 import { hspTable } from '../../src/domain/hsp-table';
+import { approvedDifference } from '../../src/domain/ncbi-difference';
 import { outfmtOption } from '../../src/domain/output-format';
-import { approvedExceptions } from '../../src/domain/verification';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
@@ -697,7 +697,6 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       data,
       describe: (program) => engine.describe(program),
       runs: coordinator.state,
-      verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),
     });
     return { draft, coordinator, results, runCalls, engine };
   }
@@ -1266,8 +1265,8 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       },
     ]);
     expect(table.subjectLength[0]).toBe(12345);
-    expect(approvedExceptions('tblastx', ['tblastx', '-query', 'q.fa', '-subject', 's.fa', '-db_gencode', '4'])).toHaveLength(1);
-    expect(approvedExceptions('tblastx', ['tblastx', '-query', 'q.fa', '-db', 'mydb/nt', '-db_gencode', '4'])).toEqual([]);
+    expect(approvedDifference('tblastx', ['tblastx', '-query', 'q.fa', '-subject', 's.fa', '-db_gencode', '4'])).toBeDefined();
+    expect(approvedDifference('tblastx', ['tblastx', '-query', 'q.fa', '-db', 'mydb/nt', '-db_gencode', '4'])).toBeUndefined();
   });
 
   it('wires -db_soft_mask and -db_hard_mask exclusively and preserves algorithm across mode switch (WW4)', async () => {
@@ -1507,7 +1506,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     expect(toShellCommand(argv, 0)).toContain(`-db '"my dbs/ndb"'`);
     expect(commandWords(argv, 6, { blastdb: 'my dbs' }).slice(0, 7)).toEqual(['BLASTDB=my dbs', 'losat', 'blastn', '-query', argv[2], '-db', '"my dbs/ndb"']);
     expect(outfmtOption([...argv, '-outfmt', '7'])).toEqual({ at: argv.length, words: 2, value: '7' });
-    expect(approvedExceptions('tblastn', ['tblastn', '-query', 'q.fa', '-db', '"my dbs/ndb"', '-db_gencode', '4'])).toEqual([]);
+    expect(approvedDifference('tblastn', ['tblastn', '-query', 'q.fa', '-db', '"my dbs/ndb"', '-db_gencode', '4'])).toBeUndefined();
     await results.open(runId);
     expect(results.state.get().phase).toBe('ready');
   });

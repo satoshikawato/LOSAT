@@ -498,10 +498,11 @@ Service Workerは新バージョンの待機・有効化のライフサイクル
 
 形と限界は計画 5.9 に置く。この章の案との違いは次のとおり。
 
-- ReleaseManifestは、buildが書く`/release.json`（サイトの全ファイルのpath・SHA-256・大きさ）。資産は版ごとのフォルダーではなく、内容のdigestを名前に持つファイルとし、変わらないengineを取り直さない。
+- ReleaseManifestは、buildが書く`/release.json`（サイトの全ファイルのpath・SHA-256・大きさと、応答ヘッダーの規則）。ヘッダーだけを変えたbuildも別のreleaseとする。資産は版ごとのフォルダーではなく、内容のdigestを名前に持つファイルとし、変わらないengineを取り直さない。
 - 取得、照合、採用済みreleaseの固定、旧版の削除はページが行い、Service Workerは保存済みのファイルを答えるだけとする。固定はCache Storageに置き、SWの待機・有効化とは独立に、利用者が「Update」を押したときだけ変わる。
 - 準備完了（`Works offline`）は、そのreleaseの全ファイルがそろって照合を通ったときだけ出す。programごとの部分的な準備完了は出さない。
 - 旧版は、使っているタブがある間はそのブラウザに残る。サイトは最新の1つだけを配布する。ブラウザが保存済みのファイルを消したときの次の訪問は、最新のreleaseを開く。
+- `release.json`の無いbuildに戻したサイトと、更新を知らせられない保存済みのreleaseは、ページからは直せない。保存済みのものを消す`/sw.js`を公開する（`web/deploy/README.md`）。
 
 ## 15. 技術選択とコード境界の案
 

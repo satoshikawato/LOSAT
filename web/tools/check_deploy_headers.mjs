@@ -4,9 +4,10 @@
 // Reads `web/app/public/_headers` as the single source of truth for expected response headers and checks:
 //   0. With `--dist` (web-deploy.yml always passes it), the checks wait until the live `/` is of the release of
 //      that dist: until its `<meta name="losat-release">` has the id that the dist's `index.html` has
-//      (app/build/release-list.ts). For a few seconds after a deploy the host may still serve the previous
-//      version, whose engine files have other names; a site that still serves it after every attempt fails with
-//      a message that names the expected release. `/sw.js`, which the id does not cover, is waited for too.
+//      (app/build/release-list.ts); a deploy that changes only `_headers` has another id too. For a few seconds
+//      after a deploy the host may still serve the previous version, whose engine files have other names; a site
+//      that still serves it after every attempt fails with a message that names the expected release. `/sw.js`,
+//      which the id does not cover, is waited for too.
 //   1. `GET /` returns 200 with every `/*` security/isolation header and `<div id="app">`.
 //      `/release.json` and `/sw.js` return 200 with their types and every header `_headers` gives them, and a
 //      `Cache-Control` that makes a browser ask again at every use (a browser that keeps them would learn of a

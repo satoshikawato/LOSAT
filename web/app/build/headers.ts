@@ -2,6 +2,7 @@
 // same response headers as the deployed site (one source of truth).
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { headersOf } from '../src/domain/release.ts';
 
 export const HEADERS_FILE = fileURLToPath(new URL('../public/_headers', import.meta.url));
 
@@ -36,18 +37,10 @@ export function siteHeaders(): Record<string, string> {
   return headers;
 }
 
-/**
- * The headers of one site path: those of every rule that matches it, in file order. A rule
- * matches its exact path, or every path that starts with it before a final `*`.
- */
+/** The headers of one site path (`headersOf`), by `rules` or else by public/_headers. */
 export function pathHeaders(
   path: string,
   rules: Map<string, Record<string, string>> = parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8')),
 ): Record<string, string> {
-  const headers: Record<string, string> = {};
-  for (const [pattern, values] of rules) {
-    const matches = pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern;
-    if (matches) Object.assign(headers, values);
-  }
-  return headers;
+  return headersOf(rules, path);
 }

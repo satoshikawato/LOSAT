@@ -253,6 +253,15 @@ describe('a later visit', () => {
     expect(tab.page.stored).toBe(0);
   });
 
+  it('is offered it at once, also when the engine never loads and a run is never prepared', async () => {
+    const browser = newBrowser();
+    await open(browser, ID_A).start();
+    browser.site.publish('b', FILES.b);
+    const tab = open(browser, ID_A, { engine: new Promise(() => undefined), runs: new Store(runs('preparing')) });
+    await tab.start();
+    expect(tab.state()).toMatchObject({ offline: { kind: 'ready' }, update: { kind: 'available', release: ID_B } });
+  });
+
   it('is offered the release that the site has published since, and stays on its own', async () => {
     const browser = newBrowser();
     const first = open(browser, ID_A);
@@ -381,6 +390,20 @@ describe('an update', () => {
     // B, which nobody runs, goes at the next question.
     await tab.shownAfter(HOUR);
     expect([A, B, C].map((name) => browser.files(name)?.length)).toEqual([4, undefined, 4]);
+  });
+
+  it('to an older release, when the site was put back to one, is offered and opens it', async () => {
+    const { browser, tab } = await offered();
+    await tab.updates.update();
+    tab.close();
+    const updated = open(browser, ID_B);
+    browser.site.publish('a', FILES.a);
+    await updated.start();
+    expect(updated.state().update).toMatchObject({ kind: 'available', release: ID_A });
+    expect(await opens(browser)).toBe(ID_B);
+    await updated.updates.update();
+    expect(updated.state().update).toEqual({ kind: 'reloading', release: ID_A });
+    expect(await opens(browser)).toBe(ID_A);
   });
 
   it('is offered again when the browser deleted what "Later" left for the next visit', async () => {

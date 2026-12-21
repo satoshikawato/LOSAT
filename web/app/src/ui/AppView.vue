@@ -17,7 +17,7 @@ import {
   type VNodeArrayChildren,
 } from 'vue';
 import { holdsResults, type Attention } from '../application/attention';
-import { withRemedy, type Availability, type PagePart } from '../application/availability';
+import { withRemedy, type Availability } from '../application/availability';
 import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
 import type { Coordinator, MadeDatabase, MaskDataHandover, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { SearchDraft } from '../application/draft';
@@ -87,8 +87,7 @@ const TOOL_TABS = [
  * tab", with the remedy (Availability.partMissing); its place is then empty, also when it had shown its loading line. One
  * that a button opens (`foldOut`) is said in its place, as nothing else on the page needs it.
  */
-function lazyPanel<T extends Component>(name: string, loader: () => Promise<{ default: T }>, inPlace = false) {
-  const part: PagePart = { name };
+function lazyPanel<T extends Component>(part: string, loader: () => Promise<{ default: T }>, inPlace = false) {
   // The panel's place (its id, role and label, which the tab points to), with `content` only.
   const place = (content: () => VNodeArrayChildren) =>
     defineComponent({
@@ -97,9 +96,9 @@ function lazyPanel<T extends Component>(name: string, loader: () => Promise<{ de
         h('div', { id: attrs['id'], role: attrs['role'], 'aria-labelledby': attrs['aria-labelledby'] }, content()),
     });
   const loadingComponent = place(() => [
-    h('p', { class: 'muted', role: 'status', 'data-testid': 'part-loading' }, [h(LosatLoader), `Loading ${name.replace('The ', 'the ')}…`]),
+    h('p', { class: 'muted', role: 'status', 'data-testid': 'part-loading' }, [h(LosatLoader), `Loading ${part.replace('The ', 'the ')}…`]),
   ]);
-  const missing = () => withRemedy(`${name} could not be loaded.`, resultsHeld.value);
+  const missing = () => withRemedy(`${part} could not be loaded.`, resultsHeld.value);
   // Empty for a tab: the notice above the tabs says that it could not be loaded, and what to do.
   const errorComponent = place(() => (inPlace ? [h('p', { class: 'error', 'data-testid': 'part-missing' }, missing())] : []));
   const failed = ref(false);
@@ -478,15 +477,13 @@ const keep = (event: DragEvent) => {
   if (event.dataTransfer?.types.includes('Files')) event.preventDefault();
 };
 /**
- * After the page's first paint, the code of the Results tab, of the tool panels and the table of supported option
- * sets loads, and the tool panels go into the page: the first code is smaller, and the first visit of a tab shows it
- * at once.
+ * After the page's first paint, the code of the Results tab and of the tool panels loads, and the tool panels go into
+ * the page: the first code is smaller, and the first visit of a tab shows it at once.
  */
 function warmUp(): void {
   if (unmounted) return;
   toolPanelsMounted.value = true;
   resultsLazy.load().catch(() => undefined);
-  props.results.preload();
 }
 onMounted(() => {
   requestAnimationFrame(() => setTimeout(warmUp, 0));

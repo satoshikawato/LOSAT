@@ -9,9 +9,10 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { expect, type BrowserContext, type Page } from '@playwright/test';
 import { RELEASE_FAILURES } from '../../src/application/release';
-import { isNamedByContent, SERVICE_WORKER_PATH, type Release, type ReleaseFile } from '../../src/domain/release';
+import { headersOf, isNamedByContent, SERVICE_WORKER_PATH, type Release, type ReleaseFile } from '../../src/domain/release';
 import { OPENING_MS } from '../../src/infra/browser/release-store';
 import { formatBytes } from '../../src/ui/format';
 import { newPin, PIN_CACHE, PIN_PATH, releaseCacheName } from '../../src/infra/service-worker/release-caches';
@@ -20,9 +21,9 @@ import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { focused, listen, spoken, type Spoken } from './support/live';
 import { navigate, reload } from './support/navigate';
-import { checked, chooseRun, described, fasta, openFiles, openParameters, openToolTab, paste, program, showOutput, submit, waitStatus } from './support/search';
+import { checked, chooseRun, described, fasta, openFiles, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
 import { openProfile, test as base } from './support/profile';
-import { buildNextRelease, DeployedSite, DIST, releaseIn } from './support/site';
+import { buildNextRelease, buildWithoutRelease, buildWithOtherHeaders, DeployedSite, DIST, releaseIn } from './support/site';
 import { standInWakeLock } from './support/test';
 
 /** WebKit's wake lock can end the page in the middle of a search (support/test.ts). */
@@ -31,7 +32,7 @@ async function standIn(context: BrowserContext, browserName: string): Promise<Br
   return context;
 }
 
-const test = base.extend<{ site: DeployedSite }, { next: string }>({
+const test = base.extend<{ site: DeployedSite; folder: string }, { next: string }>({
   /** The folder of the release that the site deploys after the one of `npm run build`. */
   next: [
     async ({}, use) => {
@@ -56,12 +57,21 @@ const test = base.extend<{ site: DeployedSite }, { next: string }>({
     await use(site);
     await site.stop();
   },
+  /** A folder for a site that one test alone deploys. */
+  folder: async ({}, use) => {
+    const folder = mkdtempSync(join(tmpdir(), 'losat-site-'));
+    await use(folder);
+    rmSync(folder, { recursive: true, force: true });
+  },
 });
 test.use({ serviceWorkers: 'allow' });
-test.setTimeout(BUILD_HAS_ENGINE ? 240_000 : 90_000);
+// Firefox waits 20 s before it asks again for a file whose transfer broke off, only while Playwright records its trace.
+test.setTimeout(BUILD_HAS_ENGINE ? 240_000 : 150_000);
 
 /** Keeping a release: with the engine, 18.5 MB are downloaded, checked and stored. */
-const KEEP_MS = 60_000;
+const KEEP_MS = 90_000;
+/** The service worker that removes the site's own (web/deploy/README.md). */
+const EMERGENCY_WORKER = fileURLToPath(new URL('../../../deploy/remove-service-worker.js', import.meta.url));
 const NUCLEOTIDES = 'GATTACAGGCTTACGATCGATTGCCATAGCTAGGCTAACGTTAGCCATGCAAGTCCGATAC';
 const PROTEIN = 'MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK';
 
@@ -332,7 +342,8 @@ test('each step of an update is told once and keeps the focus; Cancel and a fail
   await fits(page);
 
   await pressEnter(page, 'update');
-  await expect(notice(page)).toContainText(/Downloading .+ of .+…/);
+  // The files that both releases have, the engine among them, are copied before the first byte arrives.
+  await expect(notice(page)).toContainText(/Downloading .+ of .+…/, { timeout: KEEP_MS });
   await expect.poll(() => focused(page)).toBe('update-cancel');
   await fits(page);
   await page.keyboard.press('Enter');
@@ -357,7 +368,7 @@ test('each step of an update is told once and keeps the focus; Cancel and a fail
   site.cut.clear();
   await paste(page, 'query', `>q1\n${NUCLEOTIDES}\n`);
   await pressEnter(page, 'update');
-  const ready = 'The new version is ready. Reloading clears the inputs and results of this tab.';
+  const ready = 'The new version is ready. Reloading clears the inputs, options and results of this tab.';
   await expect(notice(page)).toContainText(ready, { timeout: KEEP_MS });
   await expect.poll(() => focused(page)).toBe('update-reload');
   steps.push(starts, status(ready));
@@ -394,7 +405,7 @@ test('the footer shows the whole release id and opens the licenses, also without
   }
 });
 
-test('a script that only a press loads is kept with the others', async ({ page, site }) => {
+test('the scripts that only a press loads are kept with the others: the small example and the reader of -html results', async ({ page, site }) => {
   const release = releaseIn(DIST);
   // Not in the browser's HTTP cache either.
   site.noStore = true;
@@ -404,12 +415,107 @@ test('a script that only a press loads is kept with the others', async ({ page, 
   const htmlScript = paths(release).filter((path) => path.startsWith('/assets/outfmt0-html-') && isScript(path));
   expect(htmlScript).toHaveLength(1);
   await site.stop();
+  await page.getByTestId('example-small-16s').click();
+  await expect(page.getByTestId('subject-source-0')).toContainText('16S_rRNA.fasta');
+  await settled(page, 'subject');
+  await expect(page.getByTestId('subject-source-0-summary')).toContainText('6 records');
   await openParameters(page);
   await page.getByTestId('param-extra').fill('-html');
-  await search(page, 1);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
   await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '1');
   await expect.poll(() => scripts(page)).toContain(htmlScript[0]);
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+});
+
+test('a release that differs only in the response headers is offered, and every kept file then has its headers', async ({ page, site, folder }) => {
+  const host = 'https://new.example';
+  const second = buildWithOtherHeaders(DIST, join(folder, 'site'), host);
+  await open(site, page);
+  await offlineReady(page);
+  site.dist = join(folder, 'site');
+  await openAgain(page);
+  await offered(page);
+  await update(page);
+  await opened(page, second.id);
+  await offlineReady(page);
+  await site.stop();
+  await openAgain(page);
+  const answered = await page.evaluate(
+    async (asked) => {
+      const all: Record<string, Record<string, string | null>> = {};
+      for (const [path, names] of asked) {
+        const { headers } = await fetch(path);
+        all[path] = Object.fromEntries(names.map((name) => [name, headers.get(name)]));
+      }
+      return all;
+    },
+    second.files.map(({ path }) => [path, Object.keys(headersOf(second.headers, path))] as const),
+  );
+  expect(answered).toEqual(Object.fromEntries(second.files.map(({ path }) => [path, headersOf(second.headers, path)])));
+  expect(answered['/']!['Content-Security-Policy']).toContain(host);
+  await search(page, 1);
+});
+
+test('a site that goes back to an earlier release offers it, and Update opens it', async ({ page, site, next }) => {
+  const earlier = releaseIn(DIST);
+  site.dist = next;
+  await open(site, page);
+  await offlineReady(page);
+  site.dist = DIST;
+  await openAgain(page);
+  await offered(page);
+  expect(await releaseOf(page)).toBe(releaseIn(next).id);
+  await update(page);
+  await opened(page, earlier.id);
+  await described(page, 'search-panel', 'ready');
+  await offlineReady(page);
+  await expect(notice(page)).toHaveCount(0);
+  await site.stop();
+  await openAgain(page);
+  expect(await releaseOf(page)).toBe(earlier.id);
+});
+
+test('the emergency service worker of web/deploy opens the page of the site again, and a later release is kept as before', async ({
+  page,
+  site,
+  next,
+  folder,
+}) => {
+  const first = releaseIn(DIST);
+  const old = join(folder, 'site');
+  buildWithoutRelease(DIST, old);
+  await open(site, page);
+  await offlineReady(page);
+  // A build of before a browser could keep a release: nothing tells this browser of it.
+  site.dist = old;
+  await openAgain(page);
+  expect(await releaseOf(page)).toBe(first.id);
+
+  site.instead.set(SERVICE_WORKER_PATH, { type: 'text/javascript', body: readFileSync(EMERGENCY_WORKER, 'utf8') });
+  // The browser looks for a new service worker by itself, some time after a visit; here at once. Firefox fails the call
+  // when it has just done so.
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration('/'))?.update().catch(() => undefined));
+  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration('/')) === undefined)).toBe(true);
+  expect(await keptCaches(page)).toEqual([]);
+  await openAgain(page);
+  expect(await releaseOf(page)).toBeUndefined();
+  await search(page, 1);
+  // Where there is nothing to remove it does not install, so that a page does not take it for the real one.
+  const refused = await page.evaluateHandle(async (path) => {
+    const { installing, waiting, active } = await navigator.serviceWorker.register(path);
+    return installing ?? waiting ?? active;
+  }, SERVICE_WORKER_PATH);
+  await expect.poll(() => refused.evaluate((worker) => worker?.state ?? 'redundant')).toBe('redundant');
+
+  site.instead.clear();
+  site.dist = next;
+  page.on('dialog', (dialog) => void dialog.accept());
+  await openAgain(page);
+  expect(await releaseOf(page)).toBe(releaseIn(next).id);
+  await offlineReady(page);
+  expect(await pinned(page)).toBe(releaseIn(next).id);
 });
 
 for (const [name, breakSite, reason] of [
@@ -466,7 +572,7 @@ test('two tabs of two releases both work, and the old release goes only when its
   // With inputs in the form the page asks before it reloads.
   await paste(tab, 'query', `>q1\n${NUCLEOTIDES}\n`);
   await update(tab);
-  await expect(notice(tab)).toContainText('The new version is ready. Reloading clears the inputs and results of this tab.', { timeout: KEEP_MS });
+  await expect(notice(tab)).toContainText('The new version is ready. Reloading clears the inputs, options and results of this tab.', { timeout: KEEP_MS });
   expect(await releaseOf(tab)).toBe(first.id);
   await notice(tab).getByRole('button', { name: 'Later' }).click();
   await expect(notice(tab)).toHaveCount(0);
@@ -514,6 +620,22 @@ test('Reload after an update ends the work of the tab without the question of th
   expect(asked).toEqual([]);
 });
 
+test('Update asks before it clears an option, though the form holds no input', async ({ page, site, next }) => {
+  await open(site, page);
+  await offlineReady(page);
+  site.dist = next;
+  await openAgain(page);
+  await offered(page);
+  await openParameters(page);
+  const extra = page.getByTestId('param-extra');
+  await extra.fill('-html');
+  await update(page);
+  await expect(notice(page)).toContainText('The new version is ready. Reloading clears the inputs, options and results of this tab.', { timeout: KEEP_MS });
+  await notice(page).getByRole('button', { name: 'Later' }).click();
+  expect(await releaseOf(page)).toBe(releaseIn(DIST).id);
+  await expect(extra).toHaveValue('-html');
+});
+
 test('Reload after an update during a search says that it ends the search', async ({ page, site, next }) => {
   test.skip(!BUILD_HAS_ENGINE, 'A search of the FakeEngine ends at once.');
   await open(site, page);
@@ -529,7 +651,7 @@ test('Reload after an update during a search says that it ends the search', asyn
   const run = page.getByTestId('run-1-option');
   await expect(run).toHaveAttribute('data-status', 'running', { timeout: KEEP_MS });
   await update(page);
-  const ends = 'The new version is ready. Reloading ends the running search and clears the inputs and results of this tab.';
+  const ends = 'The new version is ready. Reloading ends the running search and clears the inputs, options and results of this tab.';
   await expect(notice(page)).toContainText(ends, { timeout: KEEP_MS });
   await expect(run).toHaveAttribute('data-status', 'running');
   const asked: string[] = [];

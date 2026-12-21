@@ -44,8 +44,8 @@ const VIRTUAL_WITHOUT_NOTICE: readonly (readonly [prefix: string, why: string])[
 
 /**
  * The packages whose code a virtual module holds. In Vite 8, Rolldown's built-in plugins write
- * Vite's helpers, so those name both. LOSAT's own virtual modules (build/reactors.ts,
- * build/verification.ts) need no notice. A virtual module of any other owner stops the build.
+ * Vite's helpers, so those name both. LOSAT's own virtual module (build/reactors.ts)
+ * needs no notice. A virtual module of any other owner stops the build.
  */
 const VIRTUAL_OWNERS: readonly (readonly [prefix: string, packages: readonly string[]])[] = [
   ['\0virtual:losat-', []],

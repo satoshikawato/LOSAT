@@ -87,6 +87,24 @@ describe('keep', () => {
     expect(await (await browser.caches.match('/favicon.svg', { cacheName: A }))?.text()).toBe('icon a');
   });
 
+  it('gives every file the headers of its release, also one that comes from an older release or from the HTTP cache', async () => {
+    const { browser, tab } = await updated();
+    const b = browser.site.publish('b', FILES_B, [
+      ['/*', { 'Content-Security-Policy': "default-src 'self'" }],
+      ['/engine/*', { 'Content-Type': 'application/gzip' }],
+    ]);
+    // The HTTP cache has the script since a time when the site sent other headers.
+    browser.site.instead.set('/assets/app-bbbbbbbb.js', [() => new Response('app b', { headers: { 'Content-Type': 'text/javascript', 'X-Old': '1' } })]);
+    expect(await tab.store.keep(b)).toEqual({ ok: true, value: undefined });
+    const kept = async (path: string) => Object.fromEntries((await browser.caches.match(path, { cacheName: B }))!.headers);
+    const csp = { 'content-security-policy': "default-src 'self'" };
+    expect(await kept('/')).toEqual({ ...csp, 'content-type': 'text/html; charset=utf-8' });
+    expect(await kept('/LICENSE.txt')).toEqual({ ...csp, 'content-type': 'text/plain' });
+    expect(await kept('/engine/serial-01.wasm.gzip')).toEqual({ ...csp, 'content-type': 'application/gzip' });
+    expect(await kept('/assets/app-bbbbbbbb.js')).toEqual({ ...csp, 'content-type': 'text/javascript' });
+    expect(await (await browser.caches.match('/engine/serial-01.wasm.gzip', { cacheName: B }))?.text()).toBe(ENGINE);
+  });
+
   it('downloads a large file with no other beside it, and never more than four', async () => {
     const browser = new FakeBrowser();
     const small = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`/assets/chunk${i}-01234567.js`, `chunk ${i}`]));
@@ -492,6 +510,8 @@ describe('the service worker', () => {
     const { browser, tab, b } = await updated();
     await tab.store.keep(b);
     expect(browser.workers.registered).toBe(1);
+    // For a new sw.js the browser asks the site itself, not its HTTP cache.
+    expect(browser.workers.asked).toEqual([['/sw.js', { scope: '/', updateViaCache: 'none' }]]);
     browser.workers.registered = 0;
     expect(await tab.store.pinned()).toEqual({ ok: true, value: ID_B });
     expect(browser.workers.registered).toBe(1);

@@ -1,20 +1,22 @@
-// A deployed site for offline.spec.ts: a server of one test that sends the files of a built site with the headers of
-// public/_headers, as Cloudflare does, and that can be stopped, deploy another release, lose a file or cut a transfer.
+// A deployed site for offline.spec.ts: a server of one test that sends the files of a built site with the headers of its
+// _headers, as Cloudflare does, and that can be stopped, deploy another release, lose a file or cut a transfer.
 //
 // The server is stopped, not emulated away: Playwright's `setOffline` does not reach the requests of a service worker in
 // Firefox, and in WebKit it fails the navigations that the service worker would answer (line W7, docs/evidence).
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { extname, join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pathHeaders } from '../../../build/headers';
+import { HEADERS_FILE, parseHeadersFile, pathHeaders } from '../../../build/headers';
 import { filesUnder, releaseErrors, writeRelease } from '../../../build/release-list';
-import { parseRelease, RELEASE_LIST_PATH, type Release } from '../../../src/domain/release';
+import { parseRelease, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type Release } from '../../../src/domain/release';
 
 /** The site that playwright.config.ts builds before the tests. */
 export const DIST = fileURLToPath(new URL('../../../dist/', import.meta.url));
+
+const HEADERS = basename(HEADERS_FILE);
 
 const TYPES: Readonly<Record<string, string>> = {
   '.css': 'text/css; charset=utf-8',
@@ -53,8 +55,29 @@ export function buildNextRelease(from: string, to: string): Release {
     writeFileSync(abs, rel.endsWith('.js') ? `${text}\n// next` : text);
   }
   for (const [name, next] of names) renameSync(join(to, 'assets', name), join(to, 'assets', next));
-  const release = writeRelease(to, releaseIn(from).version);
-  const errors = releaseErrors(to);
+  return listAgain(to);
+}
+
+/** Makes in `to` the site that differs from the one in `from` only in the Content-Security-Policy: it also allows `host`. */
+export function buildWithOtherHeaders(from: string, to: string, host: string): Release {
+  cpSync(from, to, { recursive: true });
+  const path = join(to, HEADERS);
+  writeFileSync(path, readFileSync(path, 'utf8').replace("connect-src 'self'", `connect-src 'self' ${host}`));
+  return listAgain(to);
+}
+
+/** Makes in `to` the site of the build in `from` as it was before a browser could keep a release. */
+export function buildWithoutRelease(from: string, to: string): void {
+  cpSync(from, to, { recursive: true });
+  for (const path of [RELEASE_LIST_PATH, SERVICE_WORKER_PATH]) rmSync(join(to, path));
+  const page = join(to, 'index.html');
+  writeFileSync(page, readFileSync(page, 'utf8').replace(new RegExp(`<meta name="${RELEASE_META}"[^>]*>`), ''));
+}
+
+/** Lists the changed site in `dist` as a release of its own. */
+function listAgain(dist: string): Release {
+  const release = writeRelease(dist, releaseIn(dist).version);
+  const errors = releaseErrors(dist);
   if (errors.length > 0) throw new Error(errors.join('\n'));
   return release;
 }
@@ -106,7 +129,8 @@ export class DeployedSite {
   }
 
   private answer(path: string, etagHeld: string | undefined, response: ServerResponse): void {
-    const headers: Record<string, string> = { 'Cache-Control': 'public, max-age=0, must-revalidate', ...pathHeaders(path) };
+    const rules = parseHeadersFile(readFileSync(join(this.dist, HEADERS), 'utf8'));
+    const headers: Record<string, string> = { 'Cache-Control': 'public, max-age=0, must-revalidate', ...pathHeaders(path, rules) };
     if (this.noStore) headers['Cache-Control'] = 'no-store';
     const file = join(this.dist, path === '/' ? 'index.html' : decodeURIComponent(path));
     const instead = this.instead.get(path);

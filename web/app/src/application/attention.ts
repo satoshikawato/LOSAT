@@ -20,7 +20,7 @@ import type { PagePort, WakeLockHandle } from '../ports/page';
 import type { RunStatus } from '../domain/run';
 import type { AnyRunView, AppState } from './coordinator';
 import { isToolRun } from './run-kept';
-import { holdsInputs, type DraftState } from './draft';
+import { holdsInputs, holdsOptions, type DraftState } from './draft';
 import { Store } from './store';
 import type { ToolForm } from './tool-draft-core';
 
@@ -53,8 +53,9 @@ export interface AttentionState {
   /** A run is active or queued; leaving the page would end it. */
   readonly busy: boolean;
   /**
-   * Leaving or reloading the page would end a search or lose results or inputs: the browser asks before it (the leave
-   * guard), and so does the page before it reloads for a new version (application/release.ts).
+   * Reloading the page would end a search or lose results, inputs, options or a Job Title: the page asks before it
+   * reloads for a new version (application/release.ts). The leave guard, the browser's question to a user who leaves or
+   * reloads the page, is not for options alone: there the user acts, and here the page.
    */
   readonly workOpen: boolean;
   readonly resume?: ResumeReport;
@@ -144,18 +145,22 @@ export class Attention {
     // A report whose runs have all finished keeps its numbers: they describe the past.
   }
 
-  /** On while leaving would end a search or lose results or inputs. */
+  /** The leave guard, on while leaving would end a search or lose results or inputs, and `workOpen`. */
   private updateLeaveGuard(): void {
+    if (this.leaving) return;
     const draft = this.deps.draft?.get();
+    const { tools = [] } = this.deps;
     const on =
       this.state.get().busy ||
       this.deps.runs.get().runs.some(holdsResults) ||
       (draft !== undefined && holdsInputs(draft)) ||
-      (this.deps.tools ?? []).some((tool) => tool.holdsInputs());
-    if (on === this.leaveGuard || this.leaving) return;
-    this.leaveGuard = on;
-    this.deps.page.setLeaveGuard(on);
-    if (on !== this.state.get().workOpen) this.set({ workOpen: on });
+      tools.some((tool) => tool.holdsInputs());
+    if (on !== this.leaveGuard) {
+      this.leaveGuard = on;
+      this.deps.page.setLeaveGuard(on);
+    }
+    const workOpen = on || (draft !== undefined && holdsOptions(draft)) || tools.some((tool) => tool.holdsOptions());
+    if (workOpen !== this.state.get().workOpen) this.set({ workOpen });
   }
 
   private updateWakeLock(): void {

@@ -963,9 +963,12 @@ def render_fig2(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
 # Modes whose DBs Fig 3 a/b draws: the modes of the nested DB families (ref_prok megablast, UniRef50 blastp/blastx).
 FIG3_DB_MODES = ("megablast", "blastp", "blastx")
 MODE_MARKER = {"megablast": "o", "blastp": "D", "blastx": "s"}  # a, b mode shapes (the triangle and cross mark a status)
-# Words for thread_scaling.tsv series_source (schema: `tier1` = D3 + Suite A search-case rows, `standard_grid` = committed
-# dev scaling runs); an unknown source stops the render.
-FIG3_SERIES_SOURCE_WORDS = {"tier1": "search-case runs", "standard_grid": "committed standard runs"}
+# Footer words for thread_scaling.tsv series_source (schema: `tier1` = D3 + Suite A search-case rows, the runs of the
+# other panels: no words; `standard_grid` = committed dev scaling runs); an unknown source stops the render.
+FIG3_SERIES_SOURCE_WORDS = {"tier1": "", "standard_grid": "standard benchmark runs"}
+# How busy the processor was during the `tier1` thread series (MAN DECISIONS 58; the core counts are the harness's).
+FIG3_TIER1_LOAD_WORDS = ("In e, f the {who}runs at {mid} threads went side by side with other searches on the same processor, so that "
+                         "about as many cores were busy (up to 17 of 32) as during the runs at {ends} threads.")
 FIG3_TICK_FS = 7.2  # tick labels of every panel of Fig 3
 # Panels e and f of Fig 3, in inches: title baseline to the first row's panels, panel height, gap between two rows of
 # panels (it holds the mode names), panel foot to the foot of the `Threads` label, gap between two columns, e to f.
@@ -1568,6 +1571,60 @@ def _fig3_thread_panels(fig: plt.Figure, thr: list[dict[str, str]], t_modes: lis
         fig.text((x0 + x1) / 2.0, y_foot / fh, "Threads (log)", fontsize=7.6, va="bottom", ha="center", color=theme["ink2"])
 
 
+def fig3_builds_text(panels: list[tuple[str, list[dict[str, str]], str]]) -> str:
+    """The LOSAT builds behind the panels (name, rows, words on where the rows come from): one build is named once,
+    several (or rows with words of their own) panel by panel."""
+    panels = [(name, sorted({short_sha(r["build"]) for r in rows}), words) for name, rows, words in panels if rows]
+    if len({b for _n, bs, _w in panels for b in bs}) == 1 and not any(w for _n, _b, w in panels):
+        return f"LOSAT build {panels[0][1][0]}"
+    return "LOSAT builds: " + "; ".join(f"{name} {', '.join(bs)}{f' ({w})' if w else ''}" for name, bs, w in panels)
+
+
+def fig3_rounds_text(cases: list[dict[str, str]], db: list[dict[str, str]], qvol: list[dict[str, str]], thr: list[dict[str, str]]) -> str:
+    """How many runs are behind the values of a, b (db), c, d (qvol) and e, f (thr), from the rounds columns of
+    search_cases.tsv (the same run: case, threads, cache, source, build). Panels with a row that has no such run (the
+    committed standard runs) get no words."""
+    names = {"ncbi": "BLAST+", "losat": "LOSAT"}
+    key = ("case", "threads", "cache", "source", "build")
+    found: dict[tuple[str, ...], set[tuple[str, str]]] = defaultdict(set)
+    for r in cases:
+        found[tuple(r[k] for k in key)].add((r["ncbi_rounds"], r["losat_rounds"]))
+    words: dict[tuple[str, str], list[str]] = {}  # (number of runs, exceptions) -> panels
+    for panel, rows in (("a, b", db), ("c, d", qvol), ("e, f", thr)):
+        got: list[tuple[int, str, dict[str, str]]] = []
+        complete = bool(rows)
+        for r in rows:
+            hit = found.get(tuple(r[k] for k in key), set())
+            if len(hit) > 1:
+                sys.exit(f"fig3: search_cases.tsv has {len(hit)} different round counts for {[r[k] for k in key]}")
+            for arm, n in zip(names, next(iter(hit), ("", ""))):
+                if r[f"{arm}_status"] == "ok":
+                    complete = complete and n.isdigit()
+                    if n.isdigit():
+                        got.append((int(n), arm, r))
+        if not complete or not got:
+            continue
+        lo, hi = min(g[0] for g in got), max(g[0] for g in got)
+        runs, exc = f"{lo}" if lo == hi else f"{lo} to {hi}", ""
+        if panel == "e, f" and lo < hi:  # name the points with fewer runs while they are few
+            few: dict[tuple[int, str, str], set[int]] = defaultdict(set)
+            for n, arm, r in got:
+                if n < hi:
+                    few[(n, names[arm], r["mode"])].add(int(r["threads"]))
+            if len(few) <= 3:
+                runs, exc = f"{hi}", ", except " + _and_list([
+                    f"{name} {mode} at {_and_list([str(t) for t in sorted(ts)])} thread{'' if ts == {1} else 's'} ({plural(n, 'run')})"
+                    for (n, name, mode), ts in sorted(few.items())])
+        words.setdefault((runs, exc), []).append(panel)
+    if not words:
+        return ""
+    if list(words.values()) == [["a, b", "c, d", "e, f"]]:
+        ((runs, exc),) = words
+        return f" Each value is the median of {plural(int(runs), 'run')}{exc}." if runs.isdigit() else f" Each value is the median of {runs} runs."
+    return " Each value is the median of its runs: " + "; ".join(
+        f"{runs} in {', '.join(ps).replace('a, b, c, d', 'a-d')}{exc}" for (runs, exc), ps in words.items()) + "."
+
+
 def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> Path:
     meta = read_meta(snap)
     subsets = read_tsv(snap / "db_subsets.tsv")
@@ -1636,7 +1693,7 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         Line2D([0], [0], marker=MODE_MARKER.get(m, "o"), ls="none", color=theme["muted"], ms=5.0, label=m) for m in modes_drawn
     ]
     if any(r["anchor"] == "yes" for r in pts):
-        handles.append(Line2D([0], [0], ls="none", label="* committed standard runs"))
+        handles.append(Line2D([0], [0], ls="none", label="* standard benchmark runs"))
     add_legend(fig, handles, y=0.921, ncol=len(handles), fs=7.6, colsp=1.6)
 
     # Row 1: a (peak memory) and b (wall time) vs DB size
@@ -1694,43 +1751,42 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
                     fontsize=8.4, style="italic", color=theme["muted"])
             add_panel(ax, letter, f"Threads \u2192 {what}", theme, y=1.04)
 
-    def _builds(rows: list[dict[str, str]]) -> str:
-        return ", ".join(sorted({short_sha(r["build"]) for r in rows}))
+    def _searches(n: int, kind: str = "") -> str:
+        return f"{n} {kind}search{'' if n == 1 else 'es'}"
 
-    anchors = [r for r in named if r["anchor"] == "yes"]
     not_drawn_mode = [r for r in named if r["mode"] not in FIG3_DB_MODES]
     cold_sub = [r for r in subsets if r["cache"] != "warm"]
     cold_bad = [r for r in named if r["mode"] in FIG3_DB_MODES and r["cache"] != "warm" and not both_ok(r)]
     miss = []
     if not_drawn_mode:
-        miss.append(f"{plural(len(not_drawn_mode), 'named-DB row')} of {', '.join(sorted({r['mode'] for r in not_drawn_mode}))}")
+        miss.append(f"{_searches(len(not_drawn_mode))} of named databases with {_and_list(sorted({r['mode'] for r in not_drawn_mode}))}")
     if cold_sub:
-        miss.append(plural(len(cold_sub), "cold-cache subset row"))
+        miss.append(f"{_searches(len(cold_sub), 'cold-cache ')} of the subsets")
     if cold_bad:
         sts = sorted({fmt_status(r[f'{a}_status']) for r in cold_bad for a in ("ncbi", "losat") if r[f"{a}_status"] != "ok"})
-        miss.append(f"{plural(len(cold_bad), 'cold-cache row')} with an arm not ok ({'; '.join(sts)})")
+        miss.append(f"{_searches(len(cold_bad), 'cold-cache ')} without a complete result ({'; '.join(sts)})")
     n_not_run = sum(1 for r in ab_rows for a in ("ncbi", "losat") if r[f"{a}_status"] == "not_run")
     if n_not_run:
-        miss.append(plural(n_not_run, "arm") + " not run")
-    # Arms drawn as status markers in a, b (same markers as c, d), by status.
+        miss.append(plural(n_not_run, "value") + " not measured")
+    miss_txt = f"Not drawn in a, b: {'; '.join(miss)}." if miss else ""
+    # Runs drawn as status markers in a, b (same markers as c, d), by status.
     ab_marks: dict[str, list[str]] = defaultdict(list)
     for r in ab_rows:
         where = f"{r['family_label']} {r['frac_display']} ({r['mode']})" if "frac_display" in r else f"{r['label']} ({r['mode']})"
         for a, name in (("ncbi", "BLAST+"), ("losat", "LOSAT")):
             if r[f"{a}_status"] not in ("ok", "not_run"):
                 ab_marks[r[f"{a}_status"]].append(f"{name} {where}")
-    marks_txt = ("Arms not ok in a, b, marked at their limit (else at their recorded value): " + "; ".join(
+    marks_txt = ("Runs in a, b without a complete result, marked at their limit (or at the value recorded): " + "; ".join(
         f"{'open triangle' if status_marker(st) == '^' else 'cross'} = {fmt_status(st)} ({', '.join(v)})"
-        for st, v in sorted(ab_marks.items())) + ". ") if ab_marks else ""
+        for st, v in sorted(ab_marks.items())) + ".") if ab_marks else ""
     q_left = q_ser[2:]
-    q_miss = f" Not drawn in c, d: query-volume series {'; '.join(by_ser[q][0]['series_label'] for q in q_left)}." if q_left else ""
+    q_miss = f"Not drawn in c, d: {'; '.join(by_ser[q][0]['series_label'] for q in q_left)}." if q_left else ""
     fams_present = sorted({r["family_label"] for r in subsets})
-    ur50_note = "" if any(r["family"] == "ur50" for r in subsets) else " UniRef50 nested subsets are not in this snapshot."
+    ur50_note = "" if any(r["family"] == "ur50" for r in subsets) else " There are no subsets of UniRef50 in these data."
     th_src = sorted({r["series_source"] for r in thr})
     for src in th_src:
         if src not in FIG3_SERIES_SOURCE_WORDS:
             sys.exit(f"fig3: no words for thread series_source {src!r}; add it to FIG3_SERIES_SOURCE_WORDS")
-    th_txt = f"{_builds(thr)} ({', '.join(FIG3_SERIES_SOURCE_WORDS[s] for s in th_src)})" if thr else "none drawn"
     # Every series not preferred (schema: one complete 1-16t series per mode is preferred) is counted here.
     th_by: dict[str, list[dict[str, str]]] = defaultdict(list)
     for r in thr_all:
@@ -1747,14 +1803,27 @@ def render_fig3(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     dup = [rs for rs in th_by.values() if rs[0]["series_complete"] == "yes"]
     if dup:
         th_parts.append(f"{len(dup)} further complete series of {', '.join(sorted({rs[0]['mode'] for rs in dup}))} (one series per mode is drawn)")
-    th_miss = f" Not drawn in e, f: {'; '.join(th_parts)}." if th_parts else ""
+    th_miss = f"Not drawn in e, f: {'; '.join(th_parts)}." if th_parts else ""
+    tier1 = [r for r in thr if r["series_source"] == "tier1"]
+    load_txt = ""
+    if tier1 and len(t_all) > 2:
+        load_txt = FIG3_TIER1_LOAD_WORDS.format(
+            who="" if len(tier1) == len(thr) else _and_list(list(dict.fromkeys(r["mode"] for r in tier1))) + " ",
+            mid=_and_list([str(t) for t in t_all[1:-1]]), ends=f"{t_all[0]} and {t_all[-1]}")
+    builds_txt = fig3_builds_text([
+        ("a, b", [r for r in ab_rows + cold if r.get("anchor") != "yes"], ""),
+        ("*", [r for r in ab_rows + cold if r.get("anchor") == "yes"], ""),
+        ("c, d", [r for q in q_ser[:2] for r in by_ser[q]], ""),
+        ("e, f", thr, ", ".join(w for s in th_src if (w := FIG3_SERIES_SOURCE_WORDS[s])))])
+    rounds_txt = fig3_rounds_text(read_tsv(snap / "search_cases.tsv"), ab_rows + cold, [r for q in q_ser[:2] for r in by_ser[q]], thr)
     fit_footer(
         fig,
-        [f"LOSAT builds: a, b {_builds([r for rs in fams.values() for r in rs] + [r for r in pts if r['anchor'] != 'yes'])}"
-         f"{f' (* {_builds(anchors)})' if anchors else ''}; c, d {_builds(qvol)}; e, f {th_txt}. NCBI BLAST+ {ncbi_v}, {short_hw(meta)}.",
-         f"Lines join only nested subsets of one database ({', '.join(fams_present)}); named databases are separate points joined to their BLAST+ value."
-         f"{ur50_note} BLAST+ peak RSS includes memory-mapped database pages.",
-         f"{marks_txt}Not drawn in a, b: {'; '.join(miss) if miss else 'none'}.{q_miss}{th_miss}"],
+        [ln for ln in (
+            f"{builds_txt}. NCBI BLAST+ {ncbi_v}, {short_hw(meta)}.{rounds_txt}",
+            load_txt,
+            f"In a, b, lines join only nested subsets of one database ({', '.join(fams_present)}); named databases are separate points joined to "
+            f"their BLAST+ value.{ur50_note} BLAST+'s peak memory includes the database files it maps into memory.",
+            " ".join(t for t in (marks_txt, miss_txt, q_miss, th_miss) if t)) if ln],
         theme,
         y_rule=y_rule,
     )
@@ -2773,7 +2842,7 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
 FIG_INPUTS = {
     "fig1": ("standard_workloads.tsv", "utilities.tsv"),
     "fig2": ("whole_tool.tsv",),
-    "fig3": ("db_subsets.tsv", "named_dbs.tsv", "query_volume.tsv", "thread_scaling.tsv"),
+    "fig3": ("db_subsets.tsv", "named_dbs.tsv", "query_volume.tsv", "thread_scaling.tsv", "search_cases.tsv"),
     "fig4": ("scop_auc1.tsv", "vs_heuristics_uniref50.tsv", "vs_heuristics_silva.tsv"),
     "fig5": ("webassembly.tsv",),
     "fig6": ("generations.tsv",),

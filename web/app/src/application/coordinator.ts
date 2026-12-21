@@ -311,8 +311,8 @@ export interface AppState {
   readonly storage?: StorageInfo;
   /** The outputs being made from runs' archives (`format`), in the order of the queue; none when nothing is made. */
   readonly formats?: readonly FormatJobView[];
-  /** Whether the self-test has the engine (`withEngine`): what a run waits for meanwhile. */
-  readonly selfTest?: boolean;
+  /** The self-test has the engine (`withEngine`), and a run waits for it meanwhile. `running` as for a run: the engine has started a search of it. */
+  readonly selfTest?: Extract<RunStatus, 'preparing' | 'running'> | undefined;
   /**
    * What the engine's *describe* of each program says of its -outfmt (`ProgramOutfmts`: its numbers, its columns, whether
    * it reads `delim=`), once read: recorded from the describe that queueing a run asks (`taskOfArgv`) or that the Outputs
@@ -462,7 +462,7 @@ export class Coordinator {
     return this.active !== undefined;
   }
 
-  /** Whether the engine has started that run, which shows that LOSAT works: until then its engine file may still not download. */
+  /** Whether the engine has started that job, which shows that LOSAT works: until then its engine file may still not download. */
   hasStarted(): boolean {
     return this.active !== undefined && this.active === this.started;
   }
@@ -470,20 +470,26 @@ export class Coordinator {
   /**
    * Runs `task` with the engine to itself: the self-test (application/self-test.ts), which is no run, so that `AppState`
    * says only that it runs (`selfTest`). It has the engine as a run has it (`active`): what is asked meanwhile waits in the queue, and starts
-   * when it ends. False, and nothing runs, while anything has the engine or waits for it: whatever its kind, a job waits
-   * only behind an active one (`pump`). The end of the Data worker aborts `stop`, as it ends a run (`dataWorkerEnded`).
+   * when it ends. `task` calls `onStart` when the engine has started a search of it. False, and nothing runs, while anything
+   * has the engine or waits for it: whatever its kind, a job waits only behind an active one (`pump`). The end of the Data
+   * worker aborts `stop`, as it ends a run (`dataWorkerEnded`).
    */
-  async withEngine(stop: AbortController, task: () => Promise<void>): Promise<boolean> {
+  async withEngine(stop: AbortController, task: (onStart: () => void) => Promise<void>): Promise<boolean> {
     if (this.isBusy()) return false;
-    this.active = this.deps.newRunId();
+    const id = (this.active = this.deps.newRunId());
+    const show = (selfTest: AppState['selfTest']): void => this.state.set({ ...this.state.get(), selfTest });
     this.stopActive = (error) => stop.abort(error);
-    this.state.set({ ...this.state.get(), selfTest: true });
+    show('preparing');
     try {
-      await task();
+      await task(() => {
+        if (this.active !== id || this.started === id) return;
+        this.started = id;
+        show('running');
+      });
     } finally {
       this.stopActive = undefined;
       this.active = undefined;
-      this.state.set({ ...this.state.get(), selfTest: false });
+      show(undefined);
       this.pump();
     }
     return true;

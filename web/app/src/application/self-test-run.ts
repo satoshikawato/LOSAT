@@ -37,10 +37,10 @@ export const selfTestRun =
       state.set({ status: 'finished', cases: [], summary: parts.unavailable });
       return undefined;
     }
-    return (await parts.coordinator.withEngine(stop, () => runCases(parts, state, stop.signal))) ? undefined : 'in-use';
+    return (await parts.coordinator.withEngine(stop, (onStart) => runCases(parts, state, stop.signal, onStart))) ? undefined : 'in-use';
   };
 
-async function runCases(parts: SelfTestParts, state: Store<SelfTestState>, stop: AbortSignal): Promise<void> {
+async function runCases(parts: SelfTestParts, state: Store<SelfTestState>, stop: AbortSignal, onStart: () => void): Promise<void> {
   const plan = smallExampleSearches().flatMap((search) => parts.threads.map((threads) => ({ search, threads })));
   let cases: readonly SelfTestCase[] = plan.map(({ search, threads }) => ({ program: search.program, threads, state: 'waiting' }));
   const change = (index: number, to: Partial<SelfTestCase>): void => {
@@ -52,7 +52,7 @@ async function runCases(parts: SelfTestParts, state: Store<SelfTestState>, stop:
     if (!stop.aborted) change(index, { state: 'running' });
     let ended: Partial<SelfTestCase>;
     try {
-      ended = await runCase(parts, search, threads, stop);
+      ended = await runCase(parts, search, threads, stop, onStart);
     } catch (error) {
       // A stop that is no Cancel is the end of the Data worker, without which no search runs.
       ended = cancelled(stop) ? { state: 'cancelled' } : { outcome: { kind: 'failed', message: failureSentence(error) } };
@@ -64,8 +64,11 @@ async function runCases(parts: SelfTestParts, state: Store<SelfTestState>, stop:
 
 const cancelled = (stop: AbortSignal): boolean => stop.aborted && failureName(stop.reason) === 'AbortError';
 
-/** Runs one search and compares its outputs; rejects when it could not run, or with the reason of `stop` as soon as it comes. */
-async function runCase(parts: SelfTestParts, search: SmallExampleSearch, threads: number, stop: AbortSignal): Promise<Partial<SelfTestCase>> {
+/**
+ * Runs one search and compares its outputs; rejects when it could not run, or with the reason of `stop` as soon as it comes.
+ * `onStart`: the engine has started it.
+ */
+async function runCase(parts: SelfTestParts, search: SmallExampleSearch, threads: number, stop: AbortSignal, onStart: () => void): Promise<Partial<SelfTestCase>> {
   stop.throwIfAborted();
   const { engine, data } = parts;
   const { program } = search;
@@ -96,7 +99,9 @@ async function runCase(parts: SelfTestParts, search: SmallExampleSearch, threads
       },
     };
     const { path, threads: used, engineBuild, fallbackReason } = await unlessStopped(
-      engine.run({ runId, argv: search.argv, query, subject, requestedThreads: threads }, sink, () => undefined),
+      engine.run({ runId, argv: search.argv, query, subject, requestedThreads: threads }, sink, (phase) => {
+        if (phase === 'running') onStart();
+      }),
     );
     const formats: Array<{ format: OutputFormat; expected: string; got: string }> = [];
     for (const format of OUTPUT_FORMATS) {

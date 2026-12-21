@@ -1,7 +1,7 @@
 // The self-test of the browser (REQ-19): when the user asks, this browser's engine runs the small examples, and the SHA-256
 // of their outputs is compared with those of NCBI BLAST+ (domain/small-example-digests.ts). It sends nothing. This module is
 // its part in the page's first code: its state for the screen, its start and Cancel. The rest loads when it starts
-// (application/self-test-run.ts, src/self-test-parts.ts).
+// (application/self-test-run.ts).
 import type { OutputFormat, ProgramId } from 'losat/domain';
 import type { RuntimeInfo } from 'losat/ports';
 import { Store } from './store';

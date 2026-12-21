@@ -58,7 +58,7 @@ describe.skipIf(reactors === undefined)("the self-test on the serial reactor", (
       selfTestRun({
         coordinator: {
           withEngine: async (_stop, task) => {
-            await task();
+            await task(() => undefined);
             return true;
           },
         },

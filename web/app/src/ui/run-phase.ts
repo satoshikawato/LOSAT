@@ -1,7 +1,7 @@
 // The words of a run that has not finished (RunStatus.vue). A run that prints the command line's help or version in place of a
 // search (`RunSnapshot.prints`, line WQA's D14) runs no search, so its status says "Printing" and its warning "the run" (line
 // WQA's D20 round 3, 2026-11-23).
-import type { AnyRunView, FormatJobView } from '../application/coordinator';
+import type { AnyRunView, AppState, FormatJobView } from '../application/coordinator';
 import { isTerminal, type RunStatus } from '../domain/run';
 
 const LABELS: Readonly<Record<RunStatus, string>> = {
@@ -39,8 +39,8 @@ export function tabWarning(printed: boolean, tool = false): string {
  * the self-test, the output being made (`Waiting for outfmt 5 of run 3`), else the run that has it (`Waiting for run 3`);
  * undefined when none has it.
  */
-export function waitingFor(runs: readonly AnyRunView[], formats: readonly FormatJobView[] | undefined, selfTest = false): string | undefined {
-  if (selfTest) return 'Waiting for the self-test';
+export function waitingFor(runs: readonly AnyRunView[], formats: readonly FormatJobView[] | undefined, selfTest?: AppState['selfTest']): string | undefined {
+  if (selfTest !== undefined) return 'Waiting for the self-test';
   const making = formats?.find((job) => job.startedAt !== undefined);
   if (making !== undefined) return `Waiting for outfmt ${making.value} of run ${making.runNumber}`;
   const run = runs.find((other) => !isTerminal(other.status) && other.status !== 'queued');

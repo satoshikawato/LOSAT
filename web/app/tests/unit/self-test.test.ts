@@ -50,6 +50,7 @@ class TestEngine extends FakeEngine {
     if (this.hold) await new Promise<void>((go, stop) => this.waits.set(request.runId, { go, stop }));
     if (!request.runId.startsWith('self-test-')) return super.run(request, output, onPhase);
     const info = this.answer?.(request, output);
+    onPhase('running');
     if (info === undefined) writeOutputs(request.argv[0]!, output);
     return { path: 'threaded', threads: request.requestedThreads as number, engineBuild: 'test', messages: 'diagnostics', ...info };
   }
@@ -309,7 +310,7 @@ describe('the self-test', () => {
     await expect.poll(() => engine.waiting).toEqual(['self-test-1']);
     expect(coordinator.isBusy()).toBe(true);
     // What the page says that a run waits for (ui/run-phase.ts).
-    expect(coordinator.state.get().selfTest).toBe(true);
+    expect(coordinator.state.get().selfTest).toBe('preparing');
     expect(states(selfTest)).toEqual(['running', 'waiting', 'waiting', 'waiting', 'waiting', 'waiting']);
     const search = await coordinator.enqueue(request);
     const tool = await coordinator.enqueueTool(toolRequest);
@@ -322,10 +323,33 @@ describe('the self-test', () => {
     }
     await running;
     expect(selfTest.state.get().status).toBe('finished');
-    expect(coordinator.state.get().selfTest).toBe(false);
+    expect(coordinator.state.get().selfTest).toBeUndefined();
     await expect.poll(() => engine.waiting).toEqual([search.runId]);
     engine.release();
     await expect.poll(() => [statusOf(coordinator, search.runId!), statusOf(coordinator, tool.runId!)]).toEqual(['completed', 'completed']);
+  });
+
+  // What Availability and the tools' forms read: a search of the self-test shows that LOSAT works, as a run does.
+  it('is told as started once the engine has started a search of it, and not by one whose engine file does not download', async () => {
+    const { selfTest, coordinator, engine } = setup({ threads: [1] });
+    const now = () => [coordinator.state.get().selfTest, coordinator.hasStarted()];
+    engine.hold = true;
+    engine.answer = () => {
+      throw new UnavailableError('LOSAT could not download its engine file');
+    };
+    const running = selfTest.start();
+    await expect.poll(() => engine.waiting).toEqual(['self-test-1']);
+    expect(now()).toEqual(['preparing', false]);
+    engine.release();
+    await expect.poll(() => engine.waiting).toEqual(['self-test-2']);
+    expect(now()).toEqual(['preparing', false]);
+    engine.answer = undefined;
+    engine.release();
+    await expect.poll(() => engine.waiting).toEqual(['self-test-3']);
+    expect(now()).toEqual(['running', true]);
+    selfTest.cancel();
+    await running;
+    expect(now()).toEqual([undefined, false]);
   });
 
   it('ends at Cancel, with the outcomes that it has, and gives the engine to the next run', async () => {

@@ -137,7 +137,8 @@ export class Attention {
   }
 
   private update(): void {
-    const { runs, selfTest = false } = this.deps.runs.get();
+    const { runs, selfTest: test } = this.deps.runs.get();
+    const selfTest = test !== undefined;
     const active = runs.some((run) => ACTIVE.has(run.status));
     const busy = active || runs.some((run) => run.status === 'queued');
     const state = this.state.get();

@@ -315,7 +315,7 @@ test('a build without the engine says that the self-test cannot run', async ({ p
 });
 
 test('a self-test that could not start says why in the window of a phone', async ({ page }) => {
-  await page.route('**/assets/self-test-parts-*.js', (route) => route.abort());
+  await page.route('**/assets/self-test-run-*.js', (route) => route.abort());
   await page.setViewportSize(PHONE);
   await listen(page);
   await openSearch(page);
@@ -329,7 +329,7 @@ test('a self-test that could not start says why in the window of a phone', async
 
 test('after a break in the network Start again is enough, and the words say what a reload would lose', async ({ page }) => {
   let network = false;
-  await page.route('**/assets/self-test-parts-*.js', (route) => (network ? route.continue() : route.abort()));
+  await page.route('**/assets/self-test-run-*.js', (route) => (network ? route.continue() : route.abort()));
   await openSearch(page);
   await searchOnce(page);
   await openSelfTest(page);
@@ -347,7 +347,7 @@ test('after a break in the network Start again is enough, and the words say what
 test('Cancel ends a self-test whose code does not come, and Start runs it when it has come', async ({ page }) => {
   let come!: () => void;
   const network = new Promise<void>((resolve) => (come = resolve));
-  await page.route('**/assets/self-test-parts-*.js', async (route) => {
+  await page.route('**/assets/self-test-run-*.js', async (route) => {
     await network;
     await route.continue();
   });

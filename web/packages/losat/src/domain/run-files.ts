@@ -26,8 +26,9 @@ export interface DirectoryFile {
   /**
    * What the page read of `file`, for a file on the user's disk, which can change after that (a browser may then give its bytes
    * as they are now, without a word): the run compares each block that it reads, and a block with other bytes, or one that
-   * the browser does not give, ends the run with a RunFileChangedError in place of a result. Without it the run takes the bytes
-   * that the browser gives.
+   * the browser does not give, ends the run with a RunFileChangedError in place of a result. The run reads no byte past
+   * `file.size`: a file that only grew, which Firefox gives cut at its size of the choice, passes (a reading of the whole file as
+   * a stream finds it). Without it the run takes the bytes that the browser gives.
    */
   readonly blocks?: FileBlocks;
 }

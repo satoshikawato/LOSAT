@@ -396,7 +396,8 @@ export class Coordinator {
   /**
    * Read-only directory files of search runs (`-db`, filter lists, `-filtering_db`): held while a run is queued or running,
    * and kept with a completed run that keeps its archive for the outputs made from it (`format`; WUX-3 design §5.2),
-   * which read the database. They are `File` references, not copies; any other run lets them go when it ends.
+   * which read the database. Those of a database are `File` references, not copies; a list, PSSM or alignment file is the
+   * copy read at the press (domain/chosen-file.ts `currentFile`). Any other run lets them go when it ends.
    */
   private readonly runDirectories = new Map<string, readonly DirectoryFile[]>();
   /** The outputs made or being made from runs' archives (`format`), by run and -outfmt value (`madeKey`). */

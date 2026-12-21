@@ -210,7 +210,9 @@ A file that the page read before the run can be another one on the disk when the
 page read as `DirectoryFile.blocks`, the digest (`blockDigest`) of each block of `blockBytes` bytes, the last block being
 what is left. The run then reads that file in whole blocks, of which each thread keeps the last, and `run`, `runTool` and
 `validateTool` reject with a `RunFileChangedError`, which names the file (`fileName`), in place of a result when a block
-that the run reads has other bytes or cannot be read.
+that the run reads has other bytes or cannot be read. The run reads no byte past the file's `size`, and Firefox gives a file
+that has grown since it was chosen cut at its size then, so that a file that only grew passes: a reading of the whole file
+as a stream (`Blob.stream()`), which Firefox gives as it is now, finds it.
 
 In Node, `instantiateSerial(module, directory)` takes a `RunDirectory`; give it a function that reads a
 `Blob`'s bytes synchronously, since Node has no `FileReaderSync` (the package's tests read each Blob's

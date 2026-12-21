@@ -145,6 +145,24 @@ describe('a settings file with options that the form does not take', () => {
     expect(form.draft.settings().options.slice(-4)).toEqual(['-export_search_strategy', `it's "mine"`, '-xdrop_gap', '-3']);
   });
 
+  it.each([
+    // A value that is the program's default is not written: true for BLASTN's -soft_masking and TBLASTX's -sum_stats.
+    ['blastn', '-soft_masking', 'F', 'false', ['-soft_masking', 'false']],
+    ['blastn', '-soft_masking', 'T', 'true', []],
+    ['tblastn', '-soft_masking', 'T', 'true', ['-soft_masking', 'true']],
+    ['tblastn', '-soft_masking', 'no', 'false', []],
+    ['tblastx', '-sum_stats', 'T', 'true', []],
+    ['tblastx', '-sum_stats', 'Yes', 'true', []],
+    ['tblastx', '-sum_stats', '0', 'false', ['-sum_stats', 'false']],
+  ] as const)('shows %s %s %s as the form writes it', async (program, flag, written, shown, options) => {
+    const form = await blastnForm();
+    await form.files.load(settingsFile(program, [flag, written]));
+    expect(message(form)).toMatchObject({ kind: 'info', notApplied: [] });
+    // The box is on where the value, or the default in its place, is 'true' (ParameterField).
+    expect(form.draft.state.get().values[program][flag]).toBe(shown);
+    expect(form.draft.settings().options).toEqual(options);
+  });
+
   it('keeps the option of a registry file, and asks for the file under its name', async () => {
     const registryOf = (argv: readonly string[]) => argv[argv.indexOf('-conffile') + 1]!;
     const options = {
@@ -292,6 +310,73 @@ describe('a settings file that is refused', () => {
       text: 'The settings could not be saved: Additional options: a quote (") is not closed',
       notApplied: [],
     });
+  });
+
+  it('names what it leaves out of the file, as no search can use it yet', async () => {
+    const form = await blastnForm();
+    form.draft.setField('-evalue', '1e-5');
+    form.draft.setRegion('query', { start: '10', stop: '400' });
+    form.draft.setSubjectSource('database');
+    form.draft.setDatabaseMask('soft');
+    form.draft.setFilteringDbEnabled(true);
+    form.draft.setRepeats('file');
+    await form.draft.idle();
+    const saved = async (): Promise<string[]> => {
+      form.files.save();
+      return (JSON.parse(new TextDecoder().decode(form.saved.at(-1)!.bytes)) as { options: string[] }).options;
+    };
+    expect(await saved()).toEqual(['-evalue', '1e-5']);
+    const name = form.saved[0]!.name;
+    expect(message(form)).toEqual({
+      kind: 'partial',
+      from: 'file',
+      text: `Saved ${name}.`,
+      notApplied: [
+        '-db (no database chosen)',
+        '-db_soft_mask (no algorithm ID or name)',
+        '-window_masker_db (no file chosen)',
+        '-filtering_db (no database chosen)',
+        '-query_loc 10-400 (The stop must be between 1 and 40, the length of the record)',
+      ],
+      saved: true,
+    });
+
+    // Complete, each of them is in the file and nothing is named.
+    form.draft.setRegion('query', { start: '10', stop: '40' });
+    await form.draft.setSubjectDatabaseFiles([folderFile('dbs/a.nin')]);
+    form.draft.setDatabaseMaskAlgorithm('11');
+    await form.draft.setFilteringDbFiles([folderFile('rep/rep.nin')]);
+    form.draft.setFile('-window_masker_db', new File(['counts'], 'my.obinary'));
+    await form.draft.idle();
+    const options = await saved();
+    expect(message(form)).toBeUndefined();
+    expect(options.slice(0, 2)).toEqual(['-db', 'dbs/a']);
+    for (const [flag, value] of [['-db_soft_mask', '11'], ['-filtering_db', 'rep/rep'], ['-window_masker_db', 'my.obinary'], ['-query_loc', '10-40']] as const)
+      expect(options[options.indexOf(flag) + 1]).toBe(value);
+  });
+
+  it('names a query file that is not chosen, and nothing that the search would not use', async () => {
+    const form = await blastnForm();
+    const left = (): readonly string[] | undefined => {
+      form.files.save();
+      return message(form)?.notApplied;
+    };
+    form.draft.setRegion('subject', { start: '', stop: '9' });
+    form.draft.setFilteringDbEnabled(true);
+    form.draft.setSubjectSource('database');
+    form.draft.setDatabaseMask('hard');
+    await form.draft.idle();
+    expect(left()).toEqual(['-db (no database chosen)', '-db_hard_mask (no algorithm ID or name)', '-filtering_db (no database chosen)']);
+    form.draft.setSubjectSource('fasta');
+    expect(left()).toEqual(['-filtering_db (no database chosen)', '-subject_loc -9 (Enter both the start and the stop)']);
+    form.draft.setProgram('psiblast');
+    form.draft.setQuerySource('pssm');
+    await form.draft.idle();
+    expect(left()).toEqual(['-in_pssm (no file chosen)']);
+    form.draft.setQuerySource('msa');
+    expect(left()).toEqual(['-in_msa (no file chosen)']);
+    form.draft.setQueryFile(new File(['msa'], 'family.aln'));
+    expect(left()).toBeUndefined();
   });
 
   it('reads one file at a time', async () => {

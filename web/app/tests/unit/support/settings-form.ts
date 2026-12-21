@@ -1,7 +1,7 @@
 // One search form for the tests of settings files and "Edit Search" (line WPUB, S15B): the draft with the data layer, the
 // coordinator (so that its runs are the real snapshots) and SearchSettingsFiles, on the fake engine.
 import { sha256Hex } from 'losat';
-import type { InputRole } from 'losat/domain';
+import type { InputRole, RegistryFile, StrategyFile } from 'losat/domain';
 import type { EngineRunRequest, StartResult, ValidationResult } from 'losat/ports';
 import { expect } from 'vitest';
 import { Coordinator } from '../../../src/application/coordinator';
@@ -19,7 +19,8 @@ import { NodeInflater } from './node-inflater';
 import { runEnd } from './run-end';
 
 export interface SettingsFormOptions {
-  readonly validate?: (argv: readonly string[]) => ValidationResult | undefined;
+  /** `file`: the file of the argv's -conffile or -import_search_strategy that the form gives the engine, if it does. */
+  readonly validate?: (argv: readonly string[], file?: { readonly name: string; readonly file: Blob }) => ValidationResult | undefined;
   readonly start?: (argv: readonly string[]) => StartResult | undefined;
   readonly maxThreads?: number;
 }
@@ -37,9 +38,9 @@ export function settingsForm(options: SettingsFormOptions = {}) {
   const engine = new FakeEngine();
   const validated: Array<readonly string[]> = [];
   const validate = engine.validate.bind(engine);
-  engine.validate = async (argv) => {
+  engine.validate = async (argv: readonly string[], registry?: RegistryFile, strategy?: StrategyFile) => {
     validated.push(argv);
-    return options.validate?.(argv) ?? validate(argv);
+    return options.validate?.(argv, registry ?? strategy) ?? validate(argv);
   };
   const start = engine.start.bind(engine);
   engine.start = async (argv) => options.start?.(argv ?? []) ?? start(argv);

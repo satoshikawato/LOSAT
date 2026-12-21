@@ -59,6 +59,26 @@ function asked(form: SettingsForm): Promise<ReplaceQuestion> {
   });
 }
 
+/** "Run LOSAT" starts no search, and says what it waits for. */
+async function refused(form: SettingsForm): Promise<string> {
+  await form.draft.idle();
+  const { runs } = form.coordinator.state.get();
+  const submitted = await form.draft.submit();
+  expect(submitted.ok).toBe(false);
+  expect(form.coordinator.state.get().runs).toEqual(runs);
+  return submitted.ok ? '' : submitted.message;
+}
+
+/** The search that "Run LOSAT" starts is the run's. */
+async function searchesAs(form: SettingsForm, run: RunSnapshot): Promise<void> {
+  await form.draft.idle();
+  expect(form.draft.readiness()).toBeUndefined();
+  const [again, ...more] = await form.search();
+  expect(more).toEqual([]);
+  expect(again!.argv).toEqual(run.argv);
+  expect(again!.database).toEqual(run.database);
+}
+
 describe('Edit Search of a run with FASTA', () => {
   it('gives the conditions back, and leaves the inputs that the form still has', async () => {
     const { form, run } = await searched();
@@ -343,6 +363,7 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
       expect(database.selected).toBeUndefined();
       expect(database.remembered).toEqual({ name: 'mydb/nt', folder: 'mydb' });
       expect(form.draft.readiness()).toBeDefined();
+      expect(await refused(form)).toBe('Choose the folder again.');
     }
     // Chosen again, the search is the run's.
     await pick(form, 'mydb', 'nt');
@@ -371,7 +392,11 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
   });
 
   it('keeps the search strategy file of the run, and asks for it where the form has another', async () => {
-    const { form } = await searched({});
+    // The engine's words of a file that it is not given (run-start.spec.ts).
+    const missing = 'Argument "import_search_strategy". File is not accessible:  `s.asn\'';
+    const { form } = await searched({
+      validate: (argv, file) => (argv.includes('-import_search_strategy') && file?.name !== 's.asn' ? { ok: false, message: missing } : undefined),
+    });
     form.draft.setExtra('-import_search_strategy s.asn');
     form.draft.setStrategy(new File(['Blast4-request'], 'chosen.asn'));
     await form.draft.idle();
@@ -390,11 +415,18 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-import_search_strategy s.asn (choose the file)'] });
     expect(form.draft.state.get().extra.blastn).toBe('-import_search_strategy s.asn');
     expect(form.draft.state.get().strategies.blastn).toBeUndefined();
+    expect(await refused(form)).toBe(missing);
+    form.draft.setStrategy(new File(['Blast4-request'], 'chosen.asn'));
+    await searchesAs(form, run!);
   });
 
   it('keeps the registry file of the run, and asks for it where the form has another', async () => {
+    const missing = 'Critical: (106.23) Registry file "my.ini" not found, aborting.';
     const { form } = await searched({
-      validate: (argv) => (argv.includes('-conffile') ? { ok: true, dataLoaders: true, parseDeflines: false } : undefined),
+      validate: (argv, file) => {
+        if (!argv.includes('-conffile')) return undefined;
+        return file?.name === 'my.ini' ? { ok: true, dataLoaders: true, parseDeflines: false } : { ok: false, message: missing };
+      },
       start: (argv) =>
         argv.includes('-conffile')
           ? { ok: true, start: { conffile: 'my.ini', logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }
@@ -417,6 +449,9 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-conffile my.ini (choose the file)'] });
     expect(form.draft.state.get().extra.blastn).toBe('-conffile my.ini');
     expect(form.draft.state.get().conffiles.blastn).toBeUndefined();
+    expect(await refused(form)).toBe(missing);
+    form.draft.setConffile(new File(['[BLAST]\n'], 'chosen.ini'));
+    await searchesAs(form, run!);
   });
 
   it('goes back from a database to the FASTA of the run', async () => {
@@ -452,6 +487,7 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     expect(form.draft.state.get()).toMatchObject({ querySource: 'pssm', queryFile: {} });
     expect(form.draft.state.get().queryFile.file).toBeUndefined();
     expect(form.draft.readiness()).toBeDefined();
+    expect(await refused(form)).toBe('Choose a PSSM checkpoint file (-in_pssm).');
 
     // Chosen, it is not asked for any more; the other role was not asked for.
     form.files.given(['subject']);
@@ -492,10 +528,111 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     const [again] = await form.search();
     expect(again!.argv).toEqual(run!.argv);
 
+    // The option of the run is on, and "Run LOSAT" waits for its database.
     form.draft.setFilteringDbEnabled(false);
     await form.draft.idle();
     await form.files.edit(run!);
     expect(message(form)).toEqual({ kind: 'partial', from: 'run', text: 'Loaded Run 2.', notApplied: ['-filtering_db rep/rep (choose the database)'] });
+    expect(form.draft.state.get().filteringDb).toEqual({ remembered: { name: 'rep/rep', folder: 'rep' } });
+    expect(form.remembered.filtering).toEqual({ name: 'rep/rep', folder: 'rep' });
+    expect(form.draft.readiness()).toBeDefined();
+    expect(await refused(form)).toBe('Choose the folder again.');
+    await form.draft.setFilteringDbFiles([folderFile('rep/rep.nin')]);
+    await searchesAs(form, run!);
+
+    // Or the box is cleared: a search without the option.
+    form.draft.setFilteringDbEnabled(false);
+    await form.files.edit(run!);
+    form.draft.setFilteringDbEnabled(false);
+    await form.draft.idle();
+    expect(form.draft.readiness()).toBeUndefined();
+    expect((await form.search())[0]!.argv).not.toContain('-filtering_db');
+  });
+
+  it('waits for the repeats database of a makeblastdb run without naming a folder of the disk', async () => {
+    const { form } = await searched();
+    form.draft.setFilteringDbEnabled(true);
+    await form.draft.setFilteringDbFiles([folderFile('rep/rep.nin')]);
+    await form.draft.idle();
+    const [run] = await form.search();
+    const made = { ...run!, filteringDb: { ...run!.filteringDb!, madeBy: 7 } } as RunSnapshot;
+    form.draft.setFilteringDbEnabled(false);
+    await form.files.edit(made);
+    expect(form.draft.state.get().filteringDb.remembered).toBeUndefined();
+    expect(form.draft.state.get().values.blastn['-filtering_db']).toBe(true);
+    expect(await refused(form)).toBe('Choose a repeats database folder or files.');
+  });
+
+  it('waits for a filter list file that the form does not have, until it is chosen or removed', async () => {
+    const { form } = await searched();
+    await pick(form, 'mydb', 'nt');
+    const list = new File(['9606'], 'taxa.txt');
+    form.draft.setDatabaseFilterFile('-taxidlist', list);
+    form.draft.setDatabaseFilter('-db_soft_mask', '11');
+    await form.draft.idle();
+    const [run] = await form.search();
+    const { filterFilesAsked: none } = form.draft.state.get().database;
+    expect(none ?? {}).toEqual({});
+    const editAgain = async (): Promise<void> => {
+      // The same name, and another size.
+      form.draft.setDatabaseFilterFile('-taxidlist', new File(['9606\n10090'], 'taxa.txt'));
+      await form.draft.idle();
+      expect(await form.files.edit(run!)).toBe(true);
+      expect(message(form)).toEqual({ kind: 'partial', from: 'run', text: 'Loaded Run 2.', notApplied: ['-taxidlist taxa.txt (choose the file)'] });
+      expect(form.draft.state.get().database).toMatchObject({ filterFiles: {}, filterFilesAsked: { '-taxidlist': 'taxa.txt' } });
+      expect(form.draft.readiness()).toBe('Choose the file taxa.txt again (-taxidlist).');
+      expect(await refused(form)).toBe('Choose the file taxa.txt again (-taxidlist).');
+    };
+    await editAgain();
+    // The settings that are saved meanwhile say that the file is not in them.
+    form.files.save();
+    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-taxidlist taxa.txt (no file chosen)'], saved: true });
+    // Another choice of the database keeps the question, and a search of the form's FASTA does not wait.
+    await pick(form, 'mydb', 'nt');
+    await form.draft.idle();
+    expect(form.draft.readiness()).toBe('Choose the file taxa.txt again (-taxidlist).');
+    form.draft.setSubjectSource('fasta');
+    await form.draft.idle();
+    expect(form.draft.readiness()).toBeUndefined();
+    form.draft.setSubjectSource('database');
+    form.draft.setDatabaseFilterFile('-taxidlist', list);
+    await searchesAs(form, run!);
+
+    // "Remove" lets the file go: a search of the whole database.
+    await editAgain();
+    form.draft.setDatabaseFilterFile('-taxidlist', undefined);
+    await form.draft.idle();
+    expect(form.draft.readiness()).toBeUndefined();
+    const [whole] = await form.search();
+    expect(whole!.argv).not.toContain('-taxidlist');
+    expect(whole!.argv).toEqual(expect.arrayContaining(['-db_soft_mask', '11']));
+
+    // The next run of "Edit Search" that has no such file asks for none.
+    await editAgain();
+    expect(await form.files.edit(whole!)).toBe(true);
+    expect(message(form)).toBeUndefined();
+    await searchesAs(form, whole!);
+  });
+
+  it('does not wait for a list file of an option that the program does not have', async () => {
+    const form = settingsForm();
+    form.draft.setProgram('blastp');
+    form.draft.addFiles('query', [fasta('q.fasta', '>q\nMKVLAAGIVG\n')]);
+    await form.draft.setSubjectDatabaseFiles([folderFile('mydb/nr.pin'), folderFile('mydb/nt.nin')]);
+    form.draft.setDatabaseFilterFile('-negative_ipglist', new File(['1'], 'ipg.txt'));
+    await form.draft.idle();
+    const [run] = await form.search();
+    form.draft.setDatabaseFilterFile('-negative_ipglist', undefined);
+    await form.draft.idle();
+    await form.files.edit(run!);
+    expect(await refused(form)).toBe('Choose the file ipg.txt again (-negative_ipglist).');
+    form.draft.setProgram('blastn');
+    await form.draft.idle();
+    form.draft.selectSubjectDatabase('mydb/nt');
+    await form.draft.idle();
+    expect(form.draft.readiness()).toBeUndefined();
+    form.files.save();
+    expect(message(form)).toBeUndefined();
   });
 });
 

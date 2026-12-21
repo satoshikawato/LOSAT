@@ -13,7 +13,7 @@ mod ncbi;
 
 use losat::web_adapter::ReaderConfig;
 
-pub use ncbi::{NcbiScanner, ReaderStop, Scanned};
+pub use ncbi::{NcbiScanner, ReaderStop, Scanned, Sink};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanRecord {

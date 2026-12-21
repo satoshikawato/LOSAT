@@ -55,6 +55,9 @@ pub const STREAM_TOOL_FILES: u32 = 12;
 /// that fails, or whose archive's search or report failed, discards it (`STREAM_DISCARD`;
 /// docs/web/abi_v2.md §5, version 19; line WUX's WUX-3 W1).
 pub const STREAM_ARCHIVE: u32 = 13;
+/// The letters of one record of a FASTA input (`letters_chunk`, `letters_end`; docs/web/abi_v2.md
+/// §4, §5, version 20), as the reader of the input stores them.
+pub const STREAM_LETTERS: u32 = 14;
 /// The frame kinds of `STREAM_TOOL_FILES`.
 pub const FRAME_BEGIN: u32 = 0;
 pub const FRAME_BYTES: u32 = 1;

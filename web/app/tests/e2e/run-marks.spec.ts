@@ -1,6 +1,6 @@
-// What the results say of a run besides its outputs (the maintainer, 2026-12-21): nothing on whether its options are
-// supported, whatever the program, the options, the database or the tool; the approved difference from NCBI BLAST+ of a
-// local subject's genetic code, in Run details; "Development build" in a build without the engine modules.
+// What the results say of a run besides its outputs (plan DW-59): nothing on whether its options are supported, whatever
+// the program, the options, the database or the tool; the approved difference from NCBI BLAST+ of a local subject's
+// genetic code, in Run details; "Development build" in a build without the engine modules.
 // The runs with the defaults of every mode and task are searched with one thread and with Auto, whose count reads the
 // processors from navigator.hardwareConcurrency in the page (web/packages/losat/src/infra/engine-worker/gateway.ts),
 // which the tests set, so that it is the same on every machine: 6 of 12 processors below 1 MB of input, 32 of 64 from 1 MB.
@@ -30,7 +30,7 @@ interface Mode {
 
 const MODES: readonly Mode[] = [
   { id: 'blastn', tasks: ['megablast', 'dc-megablast', 'blastn', 'blastn-short', 'rmblastn'], query: 'outfmt0/multi_query.fasta', subject: ['LC738870.fasta'] },
-  { id: 'blastp', tasks: ['blastp', 'blastp-fast'], query: 'outfmt0/e2e_protein_query.faa', subject: ['HtNMV.faa'] },
+  { id: 'blastp', tasks: ['blastp', 'blastp-short', 'blastp-fast'], query: 'outfmt0/e2e_protein_query.faa', subject: ['HtNMV.faa'] },
   { id: 'blastx', tasks: ['blastx', 'blastx-fast'], query: 'outfmt0/pd_sub_q.fna', subject: ['HtNMV.faa'] },
   { id: 'tblastn', tasks: ['tblastn', 'tblastn-fast'], query: 'outfmt0/e2e_protein_query.faa', subject: ['LC738870.fasta'] },
   { id: 'tblastx', tasks: [], query: 'outfmt0/multi_query.fasta', subject: ['LC738870.fasta'] },
@@ -122,7 +122,7 @@ test('tool runs: makeblastdb and windowmasker', async ({ page }) => {
   await expectRunMarks(page, 'windowmasker -unit 11');
 });
 
-test("the approved difference from NCBI: a local subject's genetic code, and no other search", async ({ page }) => {
+test("Run details name the approved difference of a local subject's genetic code, and not on a database", async ({ page }) => {
   const difference = page.getByTestId('approved-difference');
   await openSearch(page);
   await program(page, 'tblastx');

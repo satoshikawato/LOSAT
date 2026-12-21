@@ -1,7 +1,7 @@
 <script setup lang="ts">
-// The details of a run (plan §5.2, §5.8): the approved difference from NCBI BLAST+ of its options, if any, what was
-// fixed when it was queued (RunSnapshot), what happened when it ran (RunRecord), the CLI command of its own output,
-// and any warnings (or where they went when -logfile took them).
+// The details of a run (plan §5.2, §5.8): the approved difference from NCBI BLAST+ of a local subject's genetic code, if
+// the search has one, what was fixed when it was queued (RunSnapshot), what happened when it ran (RunRecord), the CLI
+// command of its own output, and any warnings (or where they went when -logfile took them).
 import { computed } from 'vue';
 import { CUSTOM_OUTPUT } from 'losat/domain';
 import { runCommandEnv, type RunView } from '../application/coordinator';
@@ -30,7 +30,7 @@ const record = computed(() => props.run.record);
  * 2026-11-23).
  */
 const searched = computed(() => props.run.snapshot.prints === undefined);
-/** The approved difference from NCBI BLAST+ of the search's options; none for outputs that no engine wrote. */
+/** The approved difference from NCBI BLAST+ of a local subject's genetic code; none for outputs that no engine wrote. */
 const difference = computed(() =>
   searched.value && developmentBuildNote(props.run) === undefined ? approvedDifference(snapshot.value.program, snapshot.value.argv) : undefined,
 );

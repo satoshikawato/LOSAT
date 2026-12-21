@@ -2,9 +2,10 @@ import type { ProgramId } from 'losat/domain';
 import { optionValue } from './argv';
 
 /**
- * The approved difference from NCBI BLAST+ (AGENTS.md, its approved exceptions) that applies to the options of a search,
- * in the words of its Run details: local subjects searched with a non-default subject genetic code (TBLASTN
- * `PD-TLOSAN-LOCAL-GENCODE-32`, TBLASTX). Undefined for every other search, a search of a database (`-db`) included.
+ * What Run details say of one approved difference from NCBI BLAST+ (AGENTS.md, its approved exceptions): local subjects
+ * searched with a non-default subject genetic code (TBLASTN `PD-TLOSAN-LOCAL-GENCODE-32`, TBLASTX). Undefined for every
+ * other search, a search of a database (`-db`) included. The other approved differences that a search can meet
+ * (docs/manual/src/differences.md) are not said here.
  */
 export function approvedDifference(program: ProgramId, argv: readonly string[]): string | undefined {
   if (program !== 'tblastn' && program !== 'tblastx') return undefined;

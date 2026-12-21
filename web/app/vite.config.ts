@@ -56,13 +56,12 @@ export default defineConfig({
   preview: { headers },
   worker: { format: 'es', plugins: () => [losatEngine({ reactors, emit: false }), notices.worker()] },
   // No module preload polyfill. The chunks that load after the main one (the Results tab, the four
-  // tools, the table of supported option sets, the subject sets of the small examples, the -html text
-  // of domain/outfmt0-html.ts) are fetched
-  // by import(); Vite's preload helper, which calls it, adds modulepreload links for the chunks they
-  // share, and a browser without modulepreload fetches those when the import reaches them: the
-  // polyfill would only fetch them earlier there. Its code (adapted from es-module-shims) has no
-  // notice in the site (build/notices.ts stops the build if it comes back). The preload helper is in
-  // the main chunk with the notices of Vite and Rolldown (build/notices.ts, VIRTUAL_OWNERS).
+  // tools, the subject sets of the small examples, the -html text of domain/outfmt0-html.ts) are
+  // fetched by import(); Vite's preload helper, which calls it, adds modulepreload links for the
+  // chunks they share, and a browser without modulepreload fetches those when the import reaches
+  // them: the polyfill would only fetch them earlier there. Its code (adapted from es-module-shims)
+  // has no notice in the site (build/notices.ts stops the build if it comes back). The preload helper
+  // is in the main chunk with the notices of Vite and Rolldown (build/notices.ts, VIRTUAL_OWNERS).
   build: { target: 'es2022', modulePreload: { polyfill: false } },
   test: {
     include: ['tests/unit/**/*.test.ts'],

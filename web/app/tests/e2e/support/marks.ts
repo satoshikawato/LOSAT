@@ -6,7 +6,7 @@ import { BUILD_HAS_ENGINE } from './browser';
  * The application's own words on the page (its text, titles and ARIA labels), without what the engine wrote (every
  * `pre.output`: the outputs, the Alignments' outfmt 0 text and the warnings keep NCBI's words, "Please verify the
  * query ...", and the inputs' titles). None of them says "verified" or "certified" (the maintainer, 2026-11-04), or
- * whether the run's options are supported (the maintainer, 2026-12-21).
+ * whether the run's options are supported (plan DW-59).
  */
 export async function expectNoMarkWords(page: Page, state: string): Promise<void> {
   const words = await page.evaluate(() => {

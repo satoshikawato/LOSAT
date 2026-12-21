@@ -1,6 +1,6 @@
 // The results screen's domain and application parts (S13): the HSP table and its index,
 // sorting and filtering with engine values, the limits and the orientation, the
-// approved difference from NCBI BLAST+, and the ResultsBrowser's selection by HSP identity.
+// approved difference from NCBI BLAST+ of a local subject's genetic code, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it } from 'vitest';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
 import type { HspRecord, ProgramDescription } from 'losat/ports';
@@ -306,7 +306,7 @@ describe('hitLimits', () => {
   });
 });
 
-// --- the approved difference from NCBI BLAST+ ------------------------------------------------
+// --- the approved difference from NCBI BLAST+ of a local subject's genetic code ----------------
 
 describe('approvedDifference', () => {
   it('is said of a local subject searched with a non-default subject genetic code, and of no other search', () => {

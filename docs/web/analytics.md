@@ -31,7 +31,10 @@ GA4's "enhanced measurement" is on for losat.app. With it the tag also looks for
 | a search on the site | the search term, where the page's address holds one |
 | a YouTube video in the page | its title and address (LOSAT has none) |
 
-@@PROOF@@
+Measured on 2026-12-21 with Google's script for losat.app in Chromium, Firefox and WebKit, every request caught before it left
+the computer: the events held the page's address and title, the addresses of the links to the licence and to Google's page, times
+and browser data. Sequences, their headers (with an e-mail address, a phone number and a postal address in one), file names, job
+titles, database names, accessions and search options were in none of them, as text, encoded or hashed.
 
 Sequences, their names, file names, job titles, search options and results do not go to Google. The tag runs in LOSAT's page and
 reads the page's address and title and the links that are pressed in it, so LOSAT puts nothing of the user's into these: the

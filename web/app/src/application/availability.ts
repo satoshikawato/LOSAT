@@ -7,6 +7,7 @@
 // goes once they read their inputs and options again, and from the Data worker, which comes back only with a reload.
 import { isUnavailable } from 'losat/ports';
 import { failureText } from 'losat/domain';
+import type { AppState } from './coordinator';
 import type { DraftState, SearchDraft, Validation } from './draft';
 import { Store } from './store';
 import type { ToolForm } from './tool-draft-core';
@@ -30,6 +31,8 @@ export interface AvailabilityDeps {
   readonly draft: { readonly state: Store<DraftState> } & Pick<SearchDraft, 'askAgain'>;
   /** The tool tabs' forms (WindowMasker, Masking, Format Archive), whose describeTool and validateTool can also observe an unavailable engine. */
   readonly tools?: readonly ToolForm[];
+  /** The runs that the queue took (`Coordinator.state`): a new one shows that LOSAT works. */
+  readonly runs?: Pick<Store<AppState>, 'subscribe'>;
   /** Settles when the Data worker could not start or ended: for good, as no call of it can succeed again. */
   readonly dataWorkerEnded: Promise<Error>;
 }
@@ -39,12 +42,22 @@ export class Availability {
   private ended: string | undefined;
   /** What each form found unavailable at the last update: the search form, then the tools. */
   private problems: ReadonlyArray<string | undefined> = [];
+  /** The number of the last run that the queue took. */
+  private lastRun = 0;
   /** The parts of the page whose code could not be loaded, in the order they failed, each with its sentence. */
   private readonly missing: { readonly part: string; readonly sentence: string }[] = [];
 
   constructor(private readonly deps: AvailabilityDeps) {
     deps.draft.state.subscribe(() => this.update());
     for (const tool of deps.tools ?? []) tool.state.subscribe(() => this.update());
+    // The queue took a run: LOSAT checked its words, or runs another job. The form that made it may have had no problem, and then
+    // no answer of its own made the others ask: "Reload the page" stood above the results that a reload loses.
+    deps.runs?.subscribe(({ runs }) => {
+      const last = runs.at(-1)?.snapshot.number ?? 0;
+      if (last <= this.lastRun) return;
+      this.lastRun = last;
+      this.askForms();
+    });
     void deps.dataWorkerEnded.then((error) => {
       this.ended = error.message;
       this.update();
@@ -58,7 +71,8 @@ export class Availability {
    * was refused with "Reload the page", and asked nothing, also once the engine file downloaded again (the third
    * review of line WQA's D1 and D2, M1, 2026-11-19). It waits for the answers to what the form asked again, not for
    * the rest of the form's work (its fourth review, M1), also for those still on their way when nothing reads as
-   * unavailable meanwhile: a second press was refused at once, or downloaded at once (its fifth review, M1).
+   * unavailable meanwhile: a second press was refused at once, or downloaded at once (its fifth review, M1). A tool's
+   * check that stands behind a run is no answer to wait for: the run shows that LOSAT works.
    */
   async recheck(): Promise<string | undefined> {
     if (this.ended === undefined) {
@@ -84,19 +98,22 @@ export class Availability {
     this.update();
   }
 
+  /** Asks LOSAT again for every form that still has a problem. */
+  private askForms(): void {
+    if (this.ended !== undefined) return;
+    [this.deps.draft, ...(this.deps.tools ?? [])].forEach((form, i) => {
+      if (this.problems[i] !== undefined) void form.askAgain();
+    });
+  }
+
   private update(): void {
     const { draft, tools = [] } = this.deps;
-    const forms = [draft, ...tools];
     const before = this.problems;
     const problems = [unavailableOf(draft.state.get()), ...tools.map((tool) => tool.unavailable())];
     this.problems = problems;
     // LOSAT answered one form what it could not before: the others ask again, or the page went on with "Reload the page" for them.
     // A form that asks again keeps its problem until it is answered (`unavailableAfter`), so the forms do not ask each other for ever.
-    if (this.ended === undefined && problems.some((problem, i) => problem === undefined && before[i] !== undefined)) {
-      forms.forEach((form, i) => {
-        if (problems[i] !== undefined) void form.askAgain();
-      });
-    }
+    if (problems.some((problem, i) => problem === undefined && before[i] !== undefined)) this.askForms();
     // `this.problems`: a form asked again has changed its state, and updated this, meanwhile.
     const problem = this.ended ?? this.problems.find((message) => message !== undefined);
     const missingPart = this.missing[0]?.sentence;

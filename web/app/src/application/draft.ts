@@ -1625,8 +1625,6 @@ export class SearchDraft {
         this.set({ message: { kind: 'error', text: result.message } });
         return { ok: false, message: result.message };
       }
-      // The queue found that LOSAT works: what it could not answer before is asked again.
-      void this.askAgain();
       return result;
     } finally {
       this.refs.release('submit');
@@ -2142,11 +2140,12 @@ export class SearchDraft {
    * inputs that could not be read or checked, the validation. An engine file that failed to download is downloaded
    * again by the next call, so one network error at load left "Not read." on the options and the page's "Reload the
    * page" for the whole session, also after searches completed (the second review of line WQA's D1 and D2, M1,
-   * 2026-11-19). It is asked when the engine answers the options, an index or a check, when Run LOSAT is pressed, and
-   * before an Example is loaded (Availability.recheck). A question is pending until it answers; one that fails asks
-   * nothing again. Settles once what it asked has answered (and a validation that it asked has run), and what an
-   * earlier call asked that has not answered yet (asking), not the rest of the form's work: an Example waited for all
-   * of it, a large index or a fetch too (the fourth review, M1).
+   * 2026-11-19). It is asked when the engine answers the options, an index or a check, when Run LOSAT is pressed, when
+   * another form was answered or the queue took a run (Availability), and before an Example is loaded
+   * (Availability.recheck). A question is pending until it answers; one that fails asks nothing again. Settles once
+   * what it asked has answered (and a validation that it asked has run), and what an earlier call asked that has not
+   * answered yet (asking), not the rest of the form's work: an Example waited for all of it, a large index or a fetch
+   * too (the fourth review, M1).
    */
   askAgain(): Promise<void> {
     const state = this.state.get();

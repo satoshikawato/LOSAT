@@ -8,11 +8,12 @@ import { describe, expect, it } from 'vitest';
 import { sha256Hex, UnavailableError } from 'losat';
 import type { ToolId } from '../../src/domain/tools';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
-import { unavailableOf, withRemedy } from '../../src/application/availability';
-import { SearchDraft } from '../../src/application/draft';
+import { Availability, unavailableOf, withRemedy } from '../../src/application/availability';
+import { SearchDraft, type DraftState } from '../../src/application/draft';
 import { MakeblastdbDraft } from '../../src/application/makeblastdb-draft';
 import { MaskingDraft } from '../../src/application/masking-draft';
 import { afterChange, type PressRules, type PressState } from '../../src/application/press-message';
+import { Store } from '../../src/application/store';
 import { ToolDraft } from '../../src/application/tool-draft';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
@@ -20,6 +21,7 @@ import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
+import { newRuns } from './support/runs';
 import { settle, until } from './support/wait';
 
 const READING = 'Wait until the opened files finish reading.';
@@ -27,6 +29,7 @@ const ENGINE_FILE = 'LOSAT could not download its engine file /engine/losat-web-
 const RELOAD = withRemedy(ENGINE_FILE);
 /** Another reason for which a part of LOSAT is unavailable, in other words. */
 const OTHER = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (HTTP 503)';
+const never = new Promise<Error>(() => undefined);
 const file = (name: string) => new File(['>a\nACGT\n'], name);
 
 function dataService(): DataService {
@@ -455,6 +458,10 @@ describe('a tool refused while a part of LOSAT is unavailable', () => {
     it(`asks again once the queue took a press that the form could not check, while ${when}, and waits for no answer to say so`, async () => {
       const { deps, world, fake } = toolDeps();
       const draft = new MaskingDraft(deps);
+      const runs = newRuns();
+      // The search form has no problem of its own.
+      const search = { state: new Store({} as DraftState), askAgain: () => Promise.resolve() };
+      new Availability({ draft: search, tools: [draft], runs: runs.state, dataWorkerEnded: never });
       world.checkDown = true;
       draft.setFastaPaste('>a\nACGT\n');
       await until(() => draft.state.get().validation.state === 'unavailable');
@@ -462,6 +469,7 @@ describe('a tool refused while a part of LOSAT is unavailable', () => {
       // form's check after it.
       let runEnds = (): void => undefined;
       world.onQueued = () => {
+        runs.take();
         world.busy = true;
         deps.engine.validateTool = (argv) => new Promise<void>((resolve) => (runEnds = resolve)).then(() => fake.validateTool(argv));
       };
@@ -594,12 +602,15 @@ describe('the message of a press, on the Search tab', () => {
 
   it('asks again once the queue took a press that the form could not check', async () => {
     const { draft, world, paste, page } = setup();
+    const runs = newRuns();
+    new Availability({ draft, runs: runs.state, dataWorkerEnded: never });
     world.checkDown = true;
     await paste();
     expect(page()).toBe(ENGINE_FILE);
     // The connection comes back before the queue's own check.
     world.onQueued = () => {
       world.checkDown = false;
+      runs.take();
     };
     expect(await draft.submit()).toEqual({ ok: true, runIds: ['run'] });
     await draft.idle();

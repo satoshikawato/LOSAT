@@ -472,6 +472,31 @@ test('what Run LOSAT on the WindowMasker tab says stays while other parts of the
   expect(await left()).toEqual({ 'losat-unavailable': 1, 'wm-message': 1 });
 });
 
+// The second review of the messages of a press, finding 1 (2026-12-21): the search form had no problem of its own, so its run
+// made no other form ask again, and the page went on with "Reload the page; the results of this session are then lost" above
+// the results of a search that had completed.
+test('once a search runs, the page no longer says to reload for a tool tab that was opened while the engine file could not be downloaded', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+  test.setTimeout(120_000);
+  const file = await engineFile(page);
+  file.mode = 'pass';
+  await openSearch(page);
+  await described(page, 'search-panel', 'ready');
+  // The network is away for a moment, as the user opens the WindowMasker tab.
+  file.mode = 'fail';
+  await openToolTab(page, 'windowmasker');
+  await described(page, 'wm-panel', 'ready');
+  await checked(page, 'wm-panel', 'unavailable');
+  file.mode = 'pass';
+  await page.getByTestId('tab-search').click();
+  await pasteBoth(page);
+  await expect(page.getByTestId('losat-unavailable')).toContainText(RELOAD);
+  await submit(page);
+  await waitStatus(page, 1, 'completed', 60_000);
+  await checked(page, 'wm-panel', 'ok');
+  await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+});
+
 // The fourth review of D1 and D2, M1 (2026-11-19): while LOSAT was asked again, the Example's load had no state: the row
 // showed no Cancel, and a mode change did not end it, so 16S (8 MB) downloaded and was saved for a mode the user left.
 for (const end of ['a mode change', 'Cancel'] as const) {

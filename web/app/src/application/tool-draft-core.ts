@@ -412,8 +412,6 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
           });
           return { ok: false, message: text };
         }
-        // The queue found that LOSAT works: what it could not answer before is asked again.
-        void this.askAgain();
         return result;
       } finally {
         this.core.sessionFiles?.release(holder);
@@ -670,8 +668,13 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     const asked: Array<Promise<unknown>> = [];
     if (state.descriptionUnavailable === true) asked.push(this.loadDescription(this.describedTool(state)));
     if (this.readInputsAgain !== undefined) asked.push(this.readInputsAgain());
-    if (check && state.validation.state === 'unavailable') asked.push(this.runValidationNow());
     for (const task of asked) this.trackAsking(task);
+    if (check && state.validation.state === 'unavailable') {
+      // Asked from now on. Its answer is waited for by the state (`answered`, `settleValidation`), not by the call: behind a run
+      // it comes at the run's end, and leaves nothing open meanwhile (`questions`).
+      this.patch({ validation: { state: 'checking' } });
+      void this.runValidationNow();
+    }
     return asked;
   }
 

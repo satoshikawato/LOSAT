@@ -163,7 +163,7 @@ export function createApp(options: AppOptions = {}): App {
     isBusy: () => coordinator.isBusy(),
   });
   const tools = [toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft];
-  const availability = new Availability({ draft, tools, dataWorkerEnded });
+  const availability = new Availability({ draft, tools, runs: coordinator.state, dataWorkerEnded });
   const examples = new ExampleLoader({
     // The small examples load apart from the page's first code; the Example line says when they could not.
     bundled: () => import('./domain/small-examples').then((module) => module.SMALL_EXAMPLES),

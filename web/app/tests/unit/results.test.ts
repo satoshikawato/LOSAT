@@ -312,9 +312,12 @@ describe('approvedDifference', () => {
   it('is said of a local subject searched with a non-default subject genetic code, and of no other search', () => {
     expect(approvedDifference('tblastn', ['tblastn', '-subject', 's.fa', '-db_gencode', '4'])).toMatch(/PD-TLOSAN-LOCAL-GENCODE-32.*-db_gencode 4/);
     expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa', '-db_gencode', '11'])).toMatch(/^Approved exception: LOSAT translates.*-db_gencode 11/);
+    expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa', '-db_gencode=4'])).toMatch(/-db_gencode 4/);
     expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa', '-db_gencode', '1'])).toBeUndefined();
+    expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa', '-db_gencode=1'])).toBeUndefined();
     expect(approvedDifference('tblastx', ['tblastx', '-subject', 's.fa'])).toBeUndefined();
     expect(approvedDifference('tblastn', ['tblastn', '-db', 'nt', '-db_gencode', '4'])).toBeUndefined();
+    expect(approvedDifference('tblastn', ['tblastn', '-db=nt', '-db_gencode=4'])).toBeUndefined();
     expect(approvedDifference('blastn', ['blastn', '-subject', 's.fa', '-db_gencode', '4'])).toBeUndefined();
   });
 });

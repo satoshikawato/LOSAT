@@ -307,7 +307,7 @@ for (const size of SIZES) {
     await page.getByTestId('results-notice-clear').click();
     await expect(page.getByTestId('subject-table')).toBeVisible();
 
-    // The run's details (trimmed; Supported hides the badge), then its outputs.
+    // The run's details (trimmed), then its outputs.
     await page.getByTestId('results-view-details').click();
     await expect(page.getByTestId('run-record')).toBeVisible();
     await shoot(page, browserName, size.name, '12-results-run-details');
@@ -523,10 +523,10 @@ for (const size of SIZES) {
   });
 }
 
-// --- Tools sub-tabs, database Run details, and Not-yet-supported badge ---------------------
+// --- Tools sub-tabs and database Run details ------------------------------------------------
 
 for (const size of SIZES) {
-  test(`tools tabs, database run details, and unsupported badge at the ${size.name} size`, async ({ page, browserName }) => {
+  test(`tools tabs and database run details at the ${size.name} size`, async ({ page, browserName }) => {
     await page.setViewportSize({ width: size.width, height: size.height });
     await navigate(page, '/');
     await expect(page.getByTestId('storage-status')).toBeAttached();

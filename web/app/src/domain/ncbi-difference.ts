@@ -1,4 +1,5 @@
 import type { ProgramId } from 'losat/domain';
+import { optionValue } from './argv';
 
 /**
  * The approved difference from NCBI BLAST+ (AGENTS.md, its approved exceptions) that applies to the options of a search,
@@ -7,9 +8,8 @@ import type { ProgramId } from 'losat/domain';
  */
 export function approvedDifference(program: ProgramId, argv: readonly string[]): string | undefined {
   if (program !== 'tblastn' && program !== 'tblastx') return undefined;
-  if (argv.some((word) => word === '-db' || word.startsWith('-db='))) return undefined;
-  const at = argv.lastIndexOf('-db_gencode');
-  const code = at >= 0 ? argv[at + 1]?.trim() : undefined;
+  if (optionValue(argv, '-db') !== undefined) return undefined;
+  const code = optionValue(argv, '-db_gencode')?.trim();
   if (code === undefined || code === '1') return undefined;
   const decision = program === 'tblastn' ? ' (PD-TLOSAN-LOCAL-GENCODE-32)' : '';
   return (

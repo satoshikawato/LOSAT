@@ -85,6 +85,8 @@ export interface Problem {
 }
 
 export interface Answer {
+  /** The headers that the app itself puts on the request, by their lower-case names: each has exactly this value. */
+  readonly asks?: Readonly<Record<string, string>>;
   readonly status?: number;
   readonly headers?: Readonly<Record<string, string>>;
   readonly body: string | Buffer;
@@ -289,7 +291,8 @@ export class NetworkLog {
     else if (request.seenBy === 'proxy') reasons.push('it left the browser past its stand-in');
     if (request.method !== 'GET' && request.method !== 'HEAD') reasons.push(`its method is ${request.method}`);
     if (request.body.length > 0) reasons.push('it has a body');
-    const names = request.headers.map(([name]) => name.toLowerCase()).filter((name) => !isBrowserHeader(name));
+    const asks = site ? undefined : this.standIns.get(request.url)?.asks;
+    const names = request.headers.filter(([name, value]) => !isBrowserHeader(name.toLowerCase()) && asks?.[name.toLowerCase()] !== value).map(([name]) => name.toLowerCase());
     if (names.length > 0) reasons.push(`it has the header ${[...new Set(names)].join(', ')}`);
     return reasons.length === 0 ? [] : [{ check: 'allow-list', seenBy: request.seenBy, what: `${describe(request)}: ${reasons.join(', ')}` }];
   }

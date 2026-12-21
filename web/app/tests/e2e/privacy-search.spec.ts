@@ -1,11 +1,10 @@
 // V-PRIV, the routes of a search (the head of privacy.spec.ts): completed with its views, filters and downloads, cancelled,
 // failed, input and options that are refused, and a reload that leaves the page. The markers are in all that the user gives:
 // file names, FASTA IDs, titles, sequences, the job title, options and filters.
-import { readFileSync } from 'node:fs';
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { reload } from './support/navigate';
-import { MARKER, test } from './support/privacy';
+import { downloaded, MARKER, nucleotides, record, test } from './support/privacy';
 import {
   chooseRun,
   described,
@@ -26,13 +25,10 @@ import {
 // Engine searches are slower in Firefox and WebKit than in Chromium.
 test.setTimeout(300_000);
 
-const GENOME = fasta('LC738868.fasta').toString('latin1').split('\n').slice(1).join('');
-const record = (name: string, residues: string): string => `>${MARKER.word}_${name} ${MARKER.word} title\n${residues}\n`;
-const nucleotide = (from: number): string => GENOME.slice(from, from + 200) + MARKER.nucleotide + GENOME.slice(from + 200, from + 400);
-const QUERY = record('q1', nucleotide(0)) + record('q2', nucleotide(1000));
+const QUERY = record('q1', nucleotides(0)) + record('q2', nucleotides(1000));
 const SUBJECTS = [
-  { name: `${MARKER.word}-subject-1.fa`, text: record('s1', nucleotide(0) + nucleotide(1000)) },
-  { name: `${MARKER.word}-subject-2.fa`, text: record('s2', nucleotide(0)) },
+  { name: `${MARKER.word}-subject-1.fa`, text: record('s1', nucleotides(0) + nucleotides(1000)) },
+  { name: `${MARKER.word}-subject-2.fa`, text: record('s2', nucleotides(0)) },
 ];
 
 /**
@@ -49,18 +45,6 @@ async function options(page: Page, extra = ''): Promise<void> {
   await page.getByTestId('param-perc_identity').fill(MARKER.number);
   await page.getByTestId('param-extra').fill(extra);
   await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
-}
-
-/** When each download of this file's tests came. */
-const downloads: number[] = [];
-
-/** The text of the file that a click on `button` downloads. */
-async function downloaded(page: Page, button: Locator): Promise<string> {
-  // Chromium drops, without a word, what a page downloads after ten files within a second: the eleventh waits for its turn.
-  await expect.poll(() => Date.now() - (downloads.at(-10) ?? 0), { intervals: [50] }).toBeGreaterThan(1000);
-  const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60_000 }), button.click()]);
-  downloads.push(Date.now());
-  return readFileSync((await file.path())!, 'latin1');
 }
 
 test('a completed search: its views, filters and downloads', async ({ page, net }) => {
@@ -230,6 +214,12 @@ test('input and options that are refused', async ({ page, net }) => {
   await submit(page);
   await expect(page.getByTestId('search-message')).toBeVisible();
   if (BUILD_HAS_ENGINE) {
+    // NCBI's -remote sends the search to NCBI's servers. Only the engine knows that LOSAT refuses it.
+    await page.getByTestId('param-extra').fill('-remote');
+    await expect(refusal).toHaveAttribute('data-state', 'invalid');
+    await expect(refusal).toContainText('-remote');
+    await submit(page);
+    await expect(page.getByTestId('search-message')).toBeVisible();
     // Only the engine reads an option's value.
     await page.getByTestId('param-extra').fill('');
     await expect(refusal).toHaveAttribute('data-state', 'ok');

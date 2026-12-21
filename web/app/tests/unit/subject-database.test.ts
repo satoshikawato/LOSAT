@@ -455,13 +455,13 @@ describe('SearchDraft.subjectDatabaseInput', () => {
 
   it('gives the subject that was searched where one of its files changed on the disk since', async () => {
     const ctx = setup();
+    const other = '>z\nMKVLAAGI\n';
     ctx.draft.setPaste('query', PROTEIN);
-    await subjectOf(ctx, 'blastp', [new File([PROTEIN], 'a.fa'), new File(['>z\nMKVLAAGI\n'], 'b.fa')]);
+    await subjectOf(ctx, 'blastp', [new File([PROTEIN], 'a.fa'), new File([other], 'b.fa')]);
     expect(await ctx.draft.submit()).toMatchObject({ ok: true });
-    const { bytes } = ctx.coordinator.state.get().runs[0]!.snapshot.subject;
     ctx.data.buildRunInput = () => Promise.reject(new Error('The requested file could not be read'));
     const { name, file } = await ctx.draft.subjectDatabaseInput(subjectForDatabase(ctx.draft.state.get())!);
     expect(name).toBe('subject.fa');
-    expect(await textOf(file)).toBe(new TextDecoder().decode(bytes));
+    expect(await textOf(file)).toBe(PROTEIN + other);
   });
 });

@@ -470,6 +470,25 @@ impl FoundShown {
         }))
     }
 
+    /// Whether `find` of the queries of `span` finds several ([`Self::span_find`], as
+    /// [`Self::span_holder`] reads them): a `-subject` record's find that `check` keeps refused
+    /// ([`several_kept_refused`]).
+    fn span_finds_several<'r>(
+        &mut self,
+        span: std::ops::Range<usize>,
+        known: std::ops::Range<usize>,
+        (record, skipped): (
+            &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+            &SkippedOf<'_, 'r>,
+        ),
+        find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
+    ) -> bool {
+        matches!(
+            self.span_find(span, known, (record, skipped), find),
+            Ok(Some(crate::seqid::relation::Found::Several { .. }))
+        )
+    }
+
     /// The queries of `span` as [`Self::span_holder`] and [`Self::span_find`] read them
     /// ([`SpanHolders`], made at the span's first find and read on as a later batch's caller has
     /// more of them): `Err` where `known` does not hold the whole span.
@@ -2934,14 +2953,26 @@ pub(crate) fn check(
             }
             // The query that the line finds is one of the batch's span, also where the run's
             // scope for outfmt 5 holds others that the display id matches: none for a later
-            // batch's query, which the line's scope does not hold.
-            let noted = seen.note_described(
-                (query, ordinal),
-                (subject, keys),
-                (scopes.batch_span_of(query), run.known.clone()),
-                (run.record, run.skipped),
-                run.protein,
-            );
+            // batch's query, which the line's scope does not hold. A `-subject` record found by
+            // several queries is not noted ([`several_kept_refused`]).
+            let span = scopes.batch_span_of(query);
+            let noted = if matches!(named, Named::Record(_))
+                && seen.span_finds_several(
+                    span.clone(),
+                    run.known.clone(),
+                    (&run.record, run.skipped),
+                    |holders| holders.display_found(keys),
+                ) {
+                Err(NotNoted::NoHolder)
+            } else {
+                seen.note_described(
+                    (query, ordinal),
+                    (subject, keys),
+                    (span, run.known.clone()),
+                    (run.record, run.skipped),
+                    run.protein,
+                )
+            };
             // A `-subject` record has no description table that refuses what the line does not
             // note (several queries, a weak or name-only find that NCBI's exact rule does not
             // surely take, a query whose tabular ids LOSAT refuses): the check refuses it, as
@@ -2957,15 +2988,10 @@ pub(crate) fn check(
     // query's letters and length count as apart, as LOSAT compares none for such a find). A
     // pair noted before that refusal is one that the call's outfmt 5 alone notes too
     // (`per_format`). A find of several queries is noted as the first added of the span's records
-    // (`FoundShown::span_holder`, item b5-2 of line RG-KB), but not that of the run's scope whose
-    // batches the scope does not tell (`BatchOfFind::Untold`) where reports beside outfmt 5 keep
-    // one batch's scope: their scope may take another query or none, and the refusal below names
-    // both outcomes (`EarlierFind::Several`, lead decision ad-RG-XT-78).
-    let several_untold =
-        || batch == BatchOfFind::Untold && earlier_batch(named, run, || true, |_| true);
+    // (`FoundShown::span_holder`, item b5-2 of line RG-KB), but where `several_kept_refused`.
     if run.shows
         && (!run.loads_found || subject.scope_utf8_read().is_none())
-        && !several_untold()
+        && !several_kept_refused(seen, named, run, (span.clone(), batch), keys)
         && seen
             .note_found(
                 query,
@@ -3179,6 +3205,38 @@ fn seq_align_find(
                 Err(_) => Some((found, scopes.span_of(query), batch)),
             }
         }
+    }
+}
+
+/// Whether `check` keeps refused, not noted, a find of several queries (`Found::Several`) that the
+/// walk notes as the first added of the span's records (`FoundShown::span_holder`, item b5-2 of
+/// line RG-KB, a database search's rule):
+/// - a database sequence's find of the run's scope whose batches the scope does not tell
+///   (`batch`, `BatchOfFind::Untold`) where reports beside outfmt 5 keep one batch's scope
+///   ([`earlier_batch`]): their scope may take another query or none, and `check` refuses it in
+///   the words of both outcomes (`EarlierFind::Several`, lead decision ad-RG-XT-78);
+/// - a `-subject` record's (`Named::Record`) find of several queries of the span (`span`, `keys`:
+///   what the walk looks up, [`FoundShown::span_finds_several`]), which LOSAT keeps refused, as
+///   line RG-XT item X7-6 does (rows `db.x76.blastn.sev_later.f6.reject`,
+///   `db.x76.blastn.sev_other.f6.reject`): NCBI's scope of a `-subject` search also holds the
+///   records and keeps a sequence's first lookup for the run (`query_batch::SubjectFinds::resolve`).
+fn several_kept_refused(
+    seen: &mut FoundShown,
+    named: Named<'_>,
+    run: &SeenRun<'_, '_>,
+    (span, batch): (std::ops::Range<usize>, BatchOfFind),
+    keys: &crate::seqid::relation::ReportedKeys,
+) -> bool {
+    match named {
+        Named::Database(_) => {
+            batch == BatchOfFind::Untold && earlier_batch(named, run, || true, |_| true)
+        }
+        Named::Record(_) => seen.span_finds_several(
+            span,
+            run.known.clone(),
+            (&run.record, run.skipped),
+            |holders| holders.found(keys),
+        ),
     }
 }
 

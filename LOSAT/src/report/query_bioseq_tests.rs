@@ -524,8 +524,9 @@ fn a_found_query_carries_its_record_per_pair_and_batch() {
 /// and BLASTP's walk reads the call's batches again from the first (`per_format`). A query of the
 /// second batch that an earlier walk read is no holder where the caller does not give its record
 /// (at the first batch), and nothing of it is kept for the second batch, where it is the found
-/// query; after `walk_again`, a key that a query of each batch holds finds the first batch's query
-/// at the first batch, as the walk of that batch alone does, not the two (`Found::Several`).
+/// query; after `walk_again`, an id that a query of each batch matches weakly finds the first
+/// batch's query at the first batch, as the walk of that batch alone does, not the one that the
+/// scope takes of the two at the second (`Found::Several`, item b5-2 of line RG-KB).
 #[test]
 fn a_walk_again_reads_the_scopes_queries_as_far_as_its_batch() {
     // The caller's records up to the end `end` of a batch (batch 1 holds query 0, batch 2 query 1).
@@ -581,28 +582,33 @@ fn a_walk_again_reads_the_scopes_queries_as_far_as_its_batch() {
     .unwrap();
     assert_eq!(seen.of(1, 6).map(FoundBioseq::length), Some(90));
 
-    // `lcl|qy` is an id of a query of each batch.
+    // `gb|AAQ00009|` matches a query of each batch weakly; of the two, NCBI's scope takes the
+    // second batch's `gb|AAQ00009.2|`, whose handle is better.
     let queries = [
-        (believed("lcl|qy"), &b"query y"[..], 60),
-        (believed("gi|78|lcl|qy"), &b"query y again"[..], 75),
+        (believed("gb|AAQ00009.1|"), &b"query y"[..], 60),
+        (believed("gi|78|gb|AAQ00009.2|"), &b"query y again"[..], 75),
     ];
     let batch = |end| within(&queries, end);
+    let weak = crate::seqid::relation::ReportedKeys::of(&id("gb|AAQ00009|"), None);
     let mut seen = FoundShown::default();
     let note = |seen: &mut FoundShown, (query, ordinal), end| {
         seen.note(
             query,
             ordinal,
-            (&keys("lcl|qy"), &id("lcl|qy")),
+            (&weak, &id("gb|AAQ00009|")),
             run.clone(),
             run.clone(),
             batch(end),
             true,
         )
     };
-    // The first walk: query 0 at the first batch; the two at the second.
+    // The first walk: query 0 at the first batch; query 1, the one taken of the two, at the
+    // second.
     note(&mut seen, (0, 3), 1).unwrap();
-    assert_eq!(note(&mut seen, (1, 3), 2), Err(NotNoted::NoHolder));
-    // The next walk at the first batch finds query 0, as the first did.
+    note(&mut seen, (1, 3), 2).unwrap();
+    assert_eq!(seen.of(1, 3).map(FoundBioseq::length), Some(75));
+    // The next walk at the first batch finds query 0, as the first did (without `walk_again`, the
+    // two, of which it would take query 1, whose record the caller does not give there).
     seen.walk_again();
     note(&mut seen, (0, 8), 1).unwrap();
     assert_eq!(seen.of(0, 8).map(FoundBioseq::length), Some(60));
@@ -3457,7 +3463,7 @@ fn outfmt_5_keeps_the_runs_scope_and_every_other_format_one_batchs() {
 // (`QueryScopes::batch_of_find`) or by a generated id (`GeneratedQueries::earlier_batch`), until
 // the call writes each format's own finds. Outfmt 5 alone, a call without writers and a find of
 // the batch's own query are not refused so; a find of several queries gets the words of both
-// outcomes beside outfmt 5 and keeps its own refusal with outfmt 5 alone.
+// outcomes beside outfmt 5 and is noted with outfmt 5 alone (item b5-2 of line RG-KB).
 #[test]
 fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
     use crate::blastinput::query_batch::{
@@ -3555,8 +3561,10 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
     // Several queries of the first batch (`Found::Several`), whose batches the scope does not
     // tell: beside outfmt 5, from the second batch's query (whose batch holds none of them) and
     // from the first's (whose batch holds them), one text that names both outcomes of the table
-    // (`EarlierFind::Several`, lead decision ad-RG-XT-78); outfmt 5 alone keeps the refusal of
-    // the batch's scope (`refuse_id_of_a_query`), whose scope is the run's there.
+    // (`EarlierFind::Several`, lead decision ad-RG-XT-78). Outfmt 5 alone, whose scope is the
+    // run's there, notes the query that NCBI's scope takes of them (item b5-2 of line RG-KB:
+    // `gb|AAQ00002.2|`, whose handle is better than `gb|AAQ00002.1|`'s), as its command line
+    // alone writes it.
     for query in [3, 0] {
         let several = checked("gb|AAQ00002|", query, Some(&both), false).unwrap_err();
         assert!(
@@ -3567,14 +3575,24 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
             )) && !several.contains(EARLIER_BATCH_EFFECT),
             "{query}: {several}"
         );
-        let alone = checked("gb|AAQ00002|", query, Some(&xml), false).unwrap_err();
-        assert!(
-            alone.contains(
-                "has the Seq-align id gb|AAQ00002|, which NCBI BLAST+'s scope can match weakly \
-                 to the id of a query read with -parse_deflines (or of the PSSM query of \
-                 -in_pssm) in the query batch that reports it (in any with outfmt 5)"
-            ) && !alone.contains(SEVERAL_QUERIES_EFFECT),
-            "{query}: {alone}"
+        let mut seen = FoundShown::default();
+        let alone = check(
+            &mut seen,
+            &db_record(&[("gb|AAQ00002|", "subject", None)]),
+            Named::Database(&oid),
+            (query, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run(Some(&xml)),
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string());
+        assert_eq!(alone, Ok(()), "{query}");
+        assert_eq!(
+            seen.of(query, 1)
+                .map(|bioseq| bioseq.tabular_ids()[0].clone()),
+            Some(b"gb|AAQ00002.2|".to_vec()),
+            "{query}"
         );
     }
     // A generated id of the first batch's query (`Query_1` to `Query_3`, at most the batch's
@@ -3775,8 +3793,9 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     // batches, so beside the table or the pairwise report the words name both outcomes of that
     // report (`EarlierFind::Several`, lead decision ad-RG-XT-78): from the second batch's query
     // (whose batch holds none of them: the sequence itself) as from the first's (whose batch
-    // holds them: one of them can be taken). Outfmt 5 alone keeps the refusal of the batch's
-    // scope (`refuse_id_of_a_query`), as before.
+    // holds them: one of them can be taken). Outfmt 5 alone, whose scope is the run's, notes the
+    // query that NCBI's scope takes of them (item b5-2 of line RG-KB: `gb|AY000002.2|`, whose
+    // handle is better than `gb|AY000002.1|`'s), as its command line alone writes it.
     let alone_5 = blastn(vec![FoundWriter::Xml]);
     let several_words = format!(
         "has the Seq-align id gb|AY000002|, which NCBI BLAST+'s scope can match weakly to the ids \
@@ -3784,7 +3803,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
          {SEVERAL_QUERIES_EFFECT}"
     );
     for (writers, query) in [(&table, 6), (&pairwise, 6), (&table, 0)] {
-        let refusal = |call| {
+        let checked = |call| {
             let run = SeenRun {
                 shows: true,
                 known: 0..usize::MAX,
@@ -3798,8 +3817,9 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
                 found: NOT_COMPARED,
                 other_batches: None,
             };
-            check(
-                &mut FoundShown::default(),
+            let mut seen = FoundShown::default();
+            let checked = check(
+                &mut seen,
                 &db_record(&[("gb|AY000002|", "subject", None)]),
                 Named::Database(&oid),
                 (query, 1),
@@ -3808,22 +3828,21 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
                 &run,
                 "BLASTN",
             )
-            .unwrap_err()
-            .to_string()
+            .map_err(|refusal| refusal.to_string());
+            let found = seen
+                .of(query, 1)
+                .map(|bioseq| bioseq.tabular_ids()[0].clone());
+            (checked, found)
         };
-        let several = refusal(writers);
+        let several = checked(writers).0.unwrap_err();
         assert!(
             several.contains(&several_words) && !several.contains(EARLIER_BATCH_EFFECT),
             "{query}: {several}"
         );
-        let alone = refusal(&alone_5);
-        assert!(
-            alone.contains(
-                "has the Seq-align id gb|AY000002|, which NCBI BLAST+'s scope can match weakly to \
-                 the id of a query read with -parse_deflines (or of the PSSM query of -in_pssm) \
-                 in the query batch that reports it (in any with outfmt 5)"
-            ) && !alone.contains(SEVERAL_QUERIES_EFFECT),
-            "{query}: {alone}"
+        assert_eq!(
+            checked(&alone_5),
+            (Ok(()), Some(b"gb|AY000002.2|".to_vec())),
+            "{query}"
         );
     }
     // An own find that is not noted (the run's reports do not show a found query, `shows`):
@@ -7708,8 +7727,8 @@ fn a_refusal_of_the_xml2_formats_leaves_the_others() {
 // Line RG item X7-2h (review RV2H-2 N2): beside outfmt 5, a walk of formats that keep one batch's
 // scope (no outfmt 5: `FoundWriters::keeps_run_scope`) finds by a Seq-align id that the run's
 // scope matches to several queries (`Found::Several`) what the reporting batch's scope alone
-// finds, as their command lines alone: of several queries of that batch, the refusal of the
-// batch's scope (`refuse_id_of_a_query`, not the words of both outcomes); of one query of it, that
+// finds, as their command lines alone: of several queries of that batch, the one that the batch's
+// scope takes (item b5-2 of line RG-KB; not the words of both outcomes); of one query of it, that
 // query; of none, nothing.
 #[test]
 fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5() {
@@ -7773,16 +7792,11 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
             .map(|bioseq| bioseq.tabular_ids()[0].clone());
         (checked, found)
     };
-    // Both versions in the reporting batch: the refusal of the batch's scope.
-    let (several, _) = checked("gb|AAQ00002|", 0);
-    let several = several.unwrap_err();
-    assert!(
-        several.contains(
-            "has the Seq-align id gb|AAQ00002|, which NCBI BLAST+'s scope can match weakly to the \
-             id of a query read with -parse_deflines (or of the PSSM query of -in_pssm) in the \
-             query batch that reports it (in any with outfmt 5)"
-        ) && !several.contains(SEVERAL_QUERIES_EFFECT),
-        "{several}"
+    // Both versions in the reporting batch: the query that the batch's scope takes of them (item
+    // b5-2 of line RG-KB: `gb|AAQ00002.2|`, whose handle is better than `gb|AAQ00002.1|`'s).
+    assert_eq!(
+        checked("gb|AAQ00002|", 0),
+        (Ok(()), Some(b"gb|AAQ00002.2|".to_vec()))
     );
     // One version in each batch: the reporting batch's query.
     for (query, own) in [(0, "gb|AAQ00001.1|"), (3, "gb|AAQ00001.2|")] {

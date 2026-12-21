@@ -12,6 +12,7 @@ import { Store } from '../../src/application/store';
 import type { SubjectDatabase } from '../../src/application/subject-database';
 import { buildArgv } from '../../src/domain/argv';
 import { assembleSearchDirectory } from '../../src/domain/blast-db';
+import { changedFileMessage } from '../../src/domain/chosen-file';
 import { hspTable } from '../../src/domain/hsp-table';
 import { MODE_TABS, modeTabOf, programById, querySourcesOf } from '../../src/domain/programs';
 import { DataService } from '../../src/infra/data/data-service';
@@ -19,6 +20,7 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import SearchPanel from '../../src/ui/SearchPanel.vue';
+import { DiskFile } from './support/disk-file';
 import { runEnd } from './support/run-end';
 import { NodeInflater } from './support/node-inflater';
 import { inputValue, renderHtml } from './support/ssr';
@@ -273,5 +275,27 @@ describe('psiblast & tblastn -in_pssm domain, draft, coordinator, and results', 
     await submitFileQuery(draft, coordinator, seenRequests);
     expect(seenRequests[0]!.argv.slice(0, 3)).toEqual(['tblastn', '-in_pssm', 'query.asn']);
     expect(coordinator.state.get().runs[0]!.status).toBe('completed');
+  });
+
+  it.each([
+    ['pssm', 'PssmWithParameters ::= {}', 'PssmWithParameters ::= { x }'],
+    ['msa', '>a\nMKTA\n>b\nMKTA\n', '>a\nMKTA\n>b\nMKTA\n>c\nMKTA\n'],
+  ] as const)('reads a %s file whole at "Run LOSAT": an edit before is in the search, one after is not, and a file that cannot be read stops it', async (source, old, edited) => {
+    const { draft, coordinator, seenRequests } = makeHarness();
+    draft.setProgram('psiblast');
+    draft.setQuerySource(source);
+    const file = new DiskFile(old, 'query.txt');
+    draft.setQueryFile(file);
+    draft.setPaste('subject', '>s1\nMKTAYIAKQRQISFVKSHFSRQ\n');
+    await draft.idle();
+    file.now = edited;
+    const submitted = await draft.submit();
+    expect(submitted.ok, submitted.ok ? '' : submitted.message).toBe(true);
+    file.now = '';
+    await runEnd(coordinator, submitted.runIds![0]!);
+    const read = seenRequests[0]!.files!.find((entry) => entry.name === 'query.txt')!.file;
+    expect([read.size, await read.text()]).toEqual([edited.length, edited]);
+    file.refuse = 'all';
+    expect(await draft.submit()).toMatchObject({ ok: false, message: changedFileMessage('query.txt', 'field') });
   });
 });

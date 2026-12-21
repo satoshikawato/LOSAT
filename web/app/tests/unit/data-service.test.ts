@@ -996,7 +996,8 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     const { inflater, calls } = scripted({ compression: 'gzip' });
     const { data } = service({ inflater });
     const file = new File([THREE], 'gone.fa.gz');
-    file.slice = () => ({ arrayBuffer: () => Promise.reject(new Error('the file is gone')) }) as unknown as Blob;
+    file.arrayBuffer = () => Promise.reject(new Error('the file is gone'));
+    file.slice = () => ({ arrayBuffer: file.arrayBuffer }) as unknown as Blob;
     expect(await rejection(data.addSource(file))).toBe('the file is gone');
     expect(calls).toEqual(['open gone.fa.gz', 'cancel']);
   });

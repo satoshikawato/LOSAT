@@ -2,18 +2,20 @@
 // (`makeblastdb -in <what -subject reads> -dbtype prot|nucl`, `-out` only when makeblastdb needs it), one database of a
 // Combined subject and none in Separate, the hand-over of "Use as Database (-db)" only for the subject it was made of, and
 // Cancel, Remove and a failed run leaving the form as it was.
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from 'losat';
 import type { ProgramId } from 'losat/domain';
 import type { ToolRunOptions, ToolRunResult } from 'losat/ports';
 import { Coordinator, type ToolRequest } from '../../src/application/coordinator';
 import { SearchDraft, subjectForDatabase } from '../../src/application/draft';
+import { changedFileMessage } from '../../src/domain/chosen-file';
 import { SUBJECT_DB_NAME, SubjectDatabase } from '../../src/application/subject-database';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { DiskFile } from './support/disk-file';
 import { NodeInflater } from './support/node-inflater';
 import { runEnd } from './support/run-end';
 import { until } from './support/wait';
@@ -160,14 +162,16 @@ describe('Make database: the makeblastdb request', () => {
     await subjectOf(ctx, 'blastp', [plain]);
     await ctx.service.make();
     expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', 'pdbaa', '-dbtype', 'prot']);
-    expect(ctx.requests[0]!.directory).toEqual([{ name: 'pdbaa', file: plain, origin: { kind: 'picked' } }]);
+    expect(ctx.requests[0]!.directory).toEqual([{ name: 'pdbaa', file: expect.any(File), origin: { kind: 'picked' } }]);
+    expect(await textOf(ctx.requests[0]!.directory[0]!.file)).toBe(PROTEIN);
 
     const gz = new File([gzipSync(PROTEIN)], 'prot.fa.gz');
     const zipped = setup();
     await subjectOf(zipped, 'blastp', [gz]);
     await zipped.service.make();
     expect(zipped.requests[0]!.argv).toEqual(['makeblastdb', '-in', 'prot.fa.gz', '-dbtype', 'prot']);
-    expect(zipped.requests[0]!.directory[0]!.file).toBe(gz);
+    const given = zipped.requests[0]!.directory[0]!.file;
+    expect([(given as File).name, gunzipSync(new Uint8Array(await given.arrayBuffer())).toString()]).toEqual(['prot.fa.gz', PROTEIN]);
 
     const spaced = new File([PROTEIN], 'my prot.fa', { type: 'text/plain' });
     const named = setup();
@@ -417,6 +421,35 @@ describe('Make database: a failed run', () => {
     expect(await ctx.service.make()).toBe(false);
     expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: 'Exit status 1' });
     expectNoSubs(ctx);
+  });
+
+  it.each([
+    ['the same names, lengths and size', (text: string) => text.replace('MKVLAAG', 'MSTNPKP')],
+    ['one more record', (text: string) => `${text}>p4\nMKVLAAG\n`],
+  ])('makes none of a file that changed on the disk: %s', async (_, edit) => {
+    for (const [name, content, changed] of [
+      ['prots.fa', PROTEIN, edit(PROTEIN)],
+      ['prots.fa.gz', gzipSync(PROTEIN), gzipSync(edit(PROTEIN))],
+    ] as const) {
+      const ctx = setup();
+      const file = new DiskFile(content, name);
+      await subjectOf(ctx, 'blastp', [file]);
+      file.now = changed;
+      expect(await ctx.service.make()).toBe(false);
+      expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage(name, 'card') });
+      expect(ctx.requests).toHaveLength(0);
+      expectFasta(ctx);
+      expectNoSubs(ctx);
+    }
+  });
+
+  it('makes the database of the file of the click when the file changes while its run waits', async () => {
+    const ctx = setup();
+    const file = new DiskFile(PROTEIN, 'prots.fa');
+    await subjectOf(ctx, 'blastp', [file]);
+    ctx.hooks.onEnqueue = () => (file.now = `${PROTEIN}>p4\nMKVLAAG\n`);
+    expect(await ctx.service.make()).toBe(true);
+    expect(await textOf(ctx.requests[0]!.directory[0]!.file)).toBe(PROTEIN);
   });
 
   it('refuses a file name containing a double quote before enqueuing', async () => {

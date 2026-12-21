@@ -385,7 +385,7 @@ export interface DraftDeps {
   readonly engine: Pick<EngineGateway, 'describe' | 'start' | 'validate' | 'prepare'>;
   readonly data: Pick<
     DataGateway,
-    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'dropSource' | 'buildRunInput'
+    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'givenFile' | 'dropSource' | 'buildRunInput'
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
   /** The engine's answers of the start of an argv, which the page's forms share (one ask per argv); the draft's own without. */
@@ -738,26 +738,26 @@ export class SearchDraft {
 
   /**
    * The file that makeblastdb reads for `Make database` (SubjectDatabaseInput), for the subject that `subjectForDatabase` gave:
-   * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed as it is, under its own name (a
-   * .gz too, which makeblastdb reads as the command line does); pasted text, several files and a file with records left out are
+   * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed whole, under its own name (a
+   * .gz too, which makeblastdb reads as the command line does), as a copy of what the page read (`givenFile`); pasted text, several files and a file with records left out are
    * the bytes that the search's `-subject` reads (`buildRunInput`), as `subject.fa`. Refused when the subject is no longer that
-   * one. The sources stay held while their bytes are read, also when the form lets them go meanwhile.
+   * one, or when its file changed on the disk. The sources stay held while their bytes are read, also when the form lets them go meanwhile.
    */
   async subjectDatabaseInput(subject: SubjectForDatabase): Promise<SubjectDatabaseInput> {
     const now = subjectForDatabase(this.state.get());
     const sources = now !== undefined && sameSubject(now, subject) ? this.inputGroups('subject') : [];
     if (sources.length !== 1) throw new Error('the subject changed');
     const group = sources[0]!;
-    if (isFileAsGiven(group)) {
-      const file = readSources(group)[0]!.file;
-      return { name: file.name, file, origin: { kind: 'picked' } };
-    }
     const holder = `database-input:${++this.databaseInputs}`;
     this.refs.set(
       holder,
       group.map((source) => source.sourceId!),
     );
     try {
+      if (isFileAsGiven(group)) {
+        const file = await this.deps.data.givenFile(group[0]!.sourceId!);
+        return { name: file.name, file, origin: { kind: 'picked' } };
+      }
       const revisionIds = await Promise.all(group.map((source) => this.revisionFor(source)));
       const { bytes } = await this.deps.data.buildRunInput(revisionIds);
       const parts = fromOf(group) ?? [];

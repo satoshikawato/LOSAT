@@ -622,7 +622,7 @@ export class Coordinator {
 
     // The snapshots hold what the runs need: the sources made here from text and files are
     // dropped once they are read (SURVEY #15), and a request that fails caches nothing.
-    const made: Made = { sources: [], runInputs: [] };
+    const made: Made = { sources: [], runInputs: [], checked: new Map() };
     let result: EnqueueAllResult | undefined;
     try {
       result = await this.freeze(prepared, made);
@@ -1183,7 +1183,8 @@ export class Coordinator {
    * Freezes the run input of an input. Dataset inputs use the revisions as they are; text
    * and files first become a source with a record table, which `made` lists to be dropped. The
    * run input of the same dataset revisions is built once and shared by the snapshots that
-   * use it (a subject kept for many searches is held once); the revisions of text and files
+   * use it (a subject kept for many searches is held once), as long as the files on the disk
+   * are the ones that it was built of (`checkRunInput`); the revisions of text and files
    * are never used again.
    */
   private async snapshotInput(
@@ -1207,6 +1208,16 @@ export class Coordinator {
           runInput.catch(() => this.runInputs.delete(key));
         } else {
           runInput = cached;
+          // Its file can have changed since an earlier "Run LOSAT" read it; what this one read is read once.
+          if (!made.runInputs.includes(key)) {
+            if (!made.checked.has(key)) made.checked.set(key, this.deps.data.checkRunInput(revisionIds));
+            try {
+              await made.checked.get(key);
+            } catch (error) {
+              this.runInputs.delete(key);
+              throw error;
+            }
+          }
         }
       } else {
         const file = 'file' in input ? input.file : new File([input.text], name, { type: 'text/plain' });
@@ -1766,6 +1777,8 @@ interface Prepared {
 interface Made {
   readonly sources: string[];
   readonly runInputs: string[];
+  /** The run inputs of earlier ones that it uses, each with the check that its files are the same still (`checkRunInput`). */
+  readonly checked: Map<string, Promise<void>>;
 }
 
 /**

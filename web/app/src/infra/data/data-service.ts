@@ -1,6 +1,6 @@
 // The data layer of one working session (plan §3.1, §5.4, §5.6). It runs inside the Data
 // worker (src/infra/data-worker/data-worker.ts), and directly in unit tests. It keeps:
-// - the sources: File references, read with `File.slice`, never copied into storage;
+// - the sources: File references, each read by its `SourceFile`, never copied into storage;
 // - the record tables (dataset revisions), built with the index scan port;
 //   both until `dropSource` (the application's SourceRefs says when no one uses a source);
 // - the run registry: staged runs, whose outputs arrive from the engine (openRun's sink, or
@@ -183,10 +183,26 @@ interface CommittedToolRun {
   readonly files: ReadonlyMap<string, CommittedToolFile>;
 }
 
+/** A file that the user added. */
+interface Source {
+  /** The file as it was given. */
+  readonly given: SourceFile;
+  /** The file that its record table, its check and its runs read: `given`, or its inflation in memory (a .gz, .bz2 or .zst). */
+  readonly read: SourceFile;
+}
+
+/** What a run input takes of the source of one of its revisions. */
+interface InputPart {
+  readonly file: SourceFile;
+  readonly included: readonly DatasetRecord[];
+  /** The ranges of the file; absent for the whole file. */
+  readonly ranges?: ReadonlyArray<readonly [number, number]>;
+}
+
 const TOOL_FILE_KEY = /^file:(\d+)$/;
 
 export class DataService implements DataGateway {
-  private readonly sources = new Map<string, SourceFile>();
+  private readonly sources = new Map<string, Source>();
   private readonly revisions = new Map<string, DatasetRevision>();
   private readonly runs = new Map<string, StagedRun | CommittedRun>();
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
@@ -234,14 +250,15 @@ export class DataService implements DataGateway {
 
   async addSource(given: File): Promise<SourceRef> {
     if (!(given instanceof Blob)) throw new TypeError('a source must be a File');
-    const file = await inflateFile(given, this.deps.inflater);
+    const own = new SourceFile(given, this.chunkBytes, this.deps.digest, true);
+    const file = await inflateFile(given, this.deps.inflater, undefined, own.blocks());
     const sourceId = this.deps.newToken();
-    this.sources.set(sourceId, new SourceFile(file, this.chunkBytes, this.deps.digest, file === given));
+    this.sources.set(sourceId, { given: own, read: file === given ? own : new SourceFile(file, this.chunkBytes, this.deps.digest, false) });
     return { sourceId, name: file.name, size: file.size };
   }
 
   async indexSource(sourceId: string, reader: FastaReader, onRead?: (read: number, size: number) => void): Promise<DatasetRevision> {
-    const file = this.source(sourceId);
+    const file = this.source(sourceId).read;
     const parser = fastaParser(programById(reader.program), reader.role);
     const { records, reader_error: stop } = await this.deps.scanner.scan(reader, file.blocks(onRead));
     const revision = this.keep({
@@ -275,11 +292,34 @@ export class DataService implements DataGateway {
     };
   }
 
+  async checkRunInput(revisionIds: readonly string[]): Promise<void> {
+    for (const { file, ranges } of this.inputParts(revisionIds)) await file.unchanged(ranges);
+  }
+
   /**
-   * Assembles the bytes of a run input from its dataset revisions. A source whose reading ends with
-   * the reader's error (`DatasetRevision.readerError`) keeps the bytes from the error on after its
-   * included records, so that the run meets the error as the command line meets it in the file, and
-   * ends the input: the engine reads no record after it (line WQA's D10, 2026-11-19). Between parts,
+   * What the run input of the revisions reads, in order. A source whose reading ends with the reader's error
+   * (`DatasetRevision.readerError`) keeps the bytes from the error on after its included records, so that the run meets the
+   * error as the command line meets it in the file, and ends the input: the engine reads no record after it (line WQA's D10,
+   * 2026-11-19).
+   */
+  private *inputParts(revisionIds: readonly string[]): Generator<InputPart> {
+    for (const revisionId of revisionIds) {
+      const revision = this.revision(revisionId);
+      const file = this.source(revision.sourceId).read;
+      const included = includedRecords(revision);
+      const stop = revision.readerError?.offset;
+      if (revision.excluded.length === 0) {
+        yield { file, included };
+      } else {
+        const records = included.map((record) => [record.header_offset, record.end_offset] as const);
+        yield { file, included, ranges: stop === undefined ? records : [...records, [stop, file.size]] };
+      }
+      if (stop !== undefined) return;
+    }
+  }
+
+  /**
+   * Assembles the bytes of a run input from its dataset revisions (`inputParts`). Between parts,
    * a pure-CR stream stays in CR mode so joining CR files without a trailing CR does not switch
    * NCBI's line reader to mixed mode (line WQA's D17).
    */
@@ -292,19 +332,9 @@ export class DataService implements DataGateway {
     let assembled = revisionIds.length > 1;
     let hasLf = false;
     let hasCr = false;
-    for (const revisionId of revisionIds) {
-      const revision = this.revision(revisionId);
-      const file = this.source(revision.sourceId);
-      const included = includedRecords(revision);
-      const stop = revision.readerError?.offset;
-      if (revision.excluded.length > 0) assembled = true;
-      const bytes =
-        revision.excluded.length === 0
-          ? await file.whole()
-          : await file.ranges([
-              ...included.map((record) => [record.header_offset, record.end_offset] as const),
-              ...(stop === undefined ? [] : [[stop, file.size] as const]),
-            ]);
+    for (const { file, included, ranges } of this.inputParts(revisionIds)) {
+      if (ranges !== undefined) assembled = true;
+      const bytes = ranges === undefined ? await file.whole() : await file.ranges(ranges);
       const previous = parts[parts.length - 1];
       if (bytes.length > 0 && previous !== undefined) {
         const last = previous[previous.length - 1];
@@ -323,7 +353,6 @@ export class DataService implements DataGateway {
         if (!hasCr && bytes.includes(CR)) hasCr = true;
       }
       for (const record of included) records.push(recordKey(record));
-      if (stop !== undefined) break;
     }
     return { bytes: concatBytes(parts), records: Object.freeze(records), assembled };
   }
@@ -343,7 +372,14 @@ export class DataService implements DataGateway {
   }
 
   async previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array> {
-    return this.source(sourceId).head(maxBytes);
+    return this.source(sourceId).read.head(maxBytes);
+  }
+
+  async givenFile(sourceId: string): Promise<File> {
+    const { given } = this.source(sourceId);
+    const { name, type, lastModified } = given.file;
+    // The bytes are in an ArrayBuffer of their own (`whole`).
+    return new File([(await given.whole()) as Uint8Array<ArrayBuffer>], name, { type, lastModified });
   }
 
   // --- runs -----------------------------------------------------------------------------
@@ -971,7 +1007,7 @@ export class DataService implements DataGateway {
     return frozen;
   }
 
-  private source(sourceId: string): SourceFile {
+  private source(sourceId: string): Source {
     const file = this.sources.get(sourceId);
     if (file === undefined) throw new Error(`unknown source ${sourceId}`);
     return file;

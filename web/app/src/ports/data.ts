@@ -35,8 +35,10 @@ export interface RunInput {
 
 export interface DatasetStore {
   /**
-   * Keeps a reference to `file`. Its bytes are read with `File.slice` when needed and are
-   * never copied into storage (design §6.1). A File named `.gz`, `.bz2` or `.zst` is inflated first
+   * Keeps a reference to `file`. Its bytes are read when needed and are never copied into storage
+   * (design §6.1). The file on the disk can change meanwhile: a later call that reads it and finds
+   * other bytes than the first reading did rejects with a ChangedFileError (src/domain/chosen-file.ts),
+   * `indexSource`, `buildRunInput`, `checkInput`, `checkRunInput` and `givenFile`. A File named `.gz`, `.bz2` or `.zst` is inflated first
    * by the engine's decoders (losat/ports: inflate.ts) and kept under its name without the suffix; its ref
    * carries that name and the inflated size. A file whose bytes are not what its name says is
    * refused with the engine's sentence.
@@ -63,6 +65,11 @@ export interface DatasetStore {
    */
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**
+   * Reads again what `buildRunInput` of the revisions reads, a block at a time, and keeps none of it: rejects as it would,
+   * for a run input that was built before and is used again.
+   */
+  checkRunInput(revisionIds: readonly string[]): Promise<void>;
+  /**
    * The engine's reading of the run input of the revisions with the reader `reader` (its program,
    * role and data loaders; losat/ports: input-check.ts). Resolves with the engine's verdict;
    * rejects only when the check itself cannot run.
@@ -70,6 +77,11 @@ export interface DatasetStore {
   checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
   /** The first `maxBytes` bytes of a source, for its preview. */
   previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array>;
+  /**
+   * The file that `addSource` was given (a .gz before its inflation), under its own name: a copy in memory of the bytes that
+   * were read of it, which no later change of the file on the disk reaches.
+   */
+  givenFile(sourceId: string): Promise<File>;
   /**
    * Forgets a source and every revision of it, giving back their memory; later calls that
    * name them reject as for an unknown id. The caller drops only what no one uses

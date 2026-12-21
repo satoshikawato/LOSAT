@@ -1,7 +1,7 @@
 // The one reader of a source's file (DataService). The record table, the check and the run read the same file at different
 // times, and a file on the disk can change between them (domain/chosen-file.ts): each block of it is told apart by the digest of
 // its first reading, and a later reading that gives other bytes fails with a ChangedFileError.
-import { ChangedFileError } from '../../domain/chosen-file';
+import { ChangedFileError, readFailure } from '../../domain/chosen-file';
 
 /** How many blocks of a whole file are digested at a time (`whole`); each digest holds a copy of its block. */
 const DIGESTS_AT_A_TIME = 4;
@@ -82,6 +82,58 @@ export class SourceFile {
     return joined;
   }
 
+  /**
+   * Rejects unless the file still is the one that was read: read again whole, or only the blocks that hold `ranges`, one block
+   * in memory at a time. A stream of the file gives, as `whole`, the bytes after the size that the file had too.
+   */
+  async unchanged(ranges?: ReadonlyArray<readonly [number, number]>): Promise<void> {
+    if (!this.onDisk) return;
+    if (ranges === undefined) return this.wholeUnchanged();
+    let next = 0;
+    for (const [start, end] of ranges) {
+      for (let index = Math.max(next, Math.floor(start / this.blockBytes)); index * this.blockBytes < end; index++) {
+        await (await this.block(index)).same;
+        next = index + 1;
+      }
+    }
+  }
+
+  private async wholeUnchanged(): Promise<void> {
+    const reader = this.file.stream().getReader();
+    const block = new Uint8Array(Math.min(this.blockBytes, this.size));
+    let filled = 0;
+    let index = 0;
+    // The digest of the block before, made while the next one is read (it holds a copy of its block).
+    let before = Promise.resolve();
+    const take = async (): Promise<void> => {
+      await before;
+      before = this.same(index++, block.subarray(0, filled));
+      before.catch(() => undefined);
+      filled = 0;
+    };
+    try {
+      for (;;) {
+        const { done, value } = await reader.read().catch(async (error: unknown) => {
+          throw await readFailure(this.file, 'card', error);
+        });
+        if (done) break;
+        for (let from = 0; from < value.length; ) {
+          const room = Math.min(block.length, this.size - index * this.blockBytes) - filled;
+          if (room <= 0) throw this.changed();
+          const part = value.subarray(from, from + room);
+          block.set(part, filled);
+          filled += part.length;
+          from += part.length;
+          if (part.length === room) await take();
+        }
+      }
+      if (filled > 0 || index * this.blockBytes < this.size) throw this.changed();
+      await before;
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+  }
+
   /** The first bytes of the file as it is now, at most `length`: for the page to show, not to search. */
   async head(length: number): Promise<Uint8Array> {
     return new Uint8Array(await this.file.slice(0, Math.max(0, length)).arrayBuffer());
@@ -109,7 +161,7 @@ export class SourceFile {
     try {
       return new Uint8Array(await part.arrayBuffer());
     } catch (error) {
-      throw before ? this.changed(error) : error;
+      throw before ? await readFailure(this.file, 'card', error) : error;
     }
   }
 
@@ -121,7 +173,7 @@ export class SourceFile {
     if ((await digest) !== (await known)) throw this.changed();
   }
 
-  private changed(cause?: unknown): ChangedFileError {
-    return new ChangedFileError(this.file.name, cause === undefined ? undefined : { cause });
+  private changed(): ChangedFileError {
+    return new ChangedFileError(this.file.name, 'card');
   }
 }

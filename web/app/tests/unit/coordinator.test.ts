@@ -43,6 +43,7 @@ import {
 } from '../../src/application/coordinator';
 import { formatChoices } from '../../src/application/format-choices';
 import { isToolRun } from '../../src/application/run-kept';
+import { changedFileMessage } from '../../src/domain/chosen-file';
 import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/counts';
 import { archiveFileName, archiveMediaType, archiveOutput, formatFileName } from '../../src/domain/output-format';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
@@ -55,6 +56,7 @@ import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { COUNTS_IN_USE, type CountsLocks } from '../../src/ports/counts';
 import type { DataGateway } from '../../src/ports/data';
 import type { Downloader } from '../../src/ports/download';
+import { DiskFile } from './support/disk-file';
 import { MemoryOpfs } from './support/memory-opfs';
 import { NodeInflater } from './support/node-inflater';
 
@@ -1438,6 +1440,40 @@ describe('Coordinator', () => {
     expect(builds).toBe(2);
     expect(a!.query.bytes).toBe(b!.query.bytes);
     expect(a!.subject.bytes).toBe(b!.subject.bytes);
+  });
+
+  it('reads the files of an input again for each "Run LOSAT", once, and searches none that changed on the disk', async () => {
+    const checked: (readonly string[])[] = [];
+    const { coordinator, data } = setup(new FakeEngine(), (d) => {
+      const gateway = Object.create(d) as DataGateway;
+      gateway.checkRunInput = (ids) => {
+        checked.push(ids);
+        return d.checkRunInput(ids);
+      };
+      return gateway;
+    });
+    const file = new DiskFile('>s1\nACGT\n>s2\nGGCC\n', 's.fa');
+    const source = await data.addSource(file);
+    const subject = (await data.indexSource(source.sourceId, { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false })).revisionId;
+    const query = await addIndexed(data, 'q.fa', '>q\nACGT\n');
+    const one: SearchRequest = { ...request, query: { dataset: { name: 'q.fa', revisionIds: [query] } }, subject: { dataset: { name: 's.fa', revisionIds: [subject] } } };
+    // Two searches of one press: the files were read just now.
+    expect((await coordinator.enqueueAll([one, one])).ok).toBe(true);
+    expect(checked).toEqual([]);
+    expect((await coordinator.enqueueAll([one, one])).ok).toBe(true);
+    expect(checked).toEqual([[query], [subject]]);
+    for (const text of ['>s1\nTTTT\n>s2\nGGCC\n', `${String(file.now)}>s3\nTTTT\n`]) {
+      const before = file.now;
+      file.now = text;
+      for (let press = 0; press < 2; press++) {
+        const refused = await coordinator.enqueue(one);
+        expect(refused).toMatchObject({ ok: false, message: `Subject FASTA: ${changedFileMessage('s.fa', 'card')}` });
+      }
+      // The edit undone.
+      file.now = before;
+      expect((await coordinator.enqueue(one)).ok).toBe(true);
+    }
+    expect(coordinator.state.get().runs).toHaveLength(6);
   });
 
   it('records engine readRecords on RunRecord when an assembled input reads differently at register (D17)', async () => {

@@ -1,19 +1,7 @@
 // Display helpers of the UI. They format application values only, never BLAST values.
 import { withUnit } from '../domain/units';
 
-const UNITS = ['bytes', 'kB', 'MB', 'GB', 'TB'] as const;
-
-/** A byte count in SI units, for example "1.5 MB" (the number and the unit joined by a no-break space: line WQA's sweep, D9, 2026-11-19). */
-export function formatBytes(bytes: number): string {
-  let value = bytes;
-  let unit = 0;
-  while (value >= 1000 && unit < UNITS.length - 1) {
-    value /= 1000;
-    unit++;
-  }
-  const digits = unit === 0 ? 0 : 1;
-  return withUnit(value.toFixed(digits), UNITS[unit]!);
-}
+export { formatBytes } from '../domain/units';
 
 /** A count with thousands separators, for example "12,345". */
 export function formatCount(count: number): string {

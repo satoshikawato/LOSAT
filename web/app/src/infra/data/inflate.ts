@@ -22,6 +22,13 @@ import { asStorageFull, isStorageFull, type BlockWriter } from './block-store';
 const SLICE_BYTES = 8 * 1024 * 1024;
 const PART_BYTES = 8 * 1024 * 1024;
 
+/** The bytes of a file, read a slice at a time. */
+async function* slices(file: File): AsyncGenerator<Uint8Array> {
+  for (let start = 0; start < file.size; start += SLICE_BYTES) {
+    yield new Uint8Array(await file.slice(start, Math.min(start + SLICE_BYTES, file.size)).arrayBuffer());
+  }
+}
+
 /** The inflation gave more than its limit of bytes. */
 export class InflatedTooLargeError extends Error {
   constructor(maxBytes: number) {
@@ -76,14 +83,19 @@ class PartCollector {
  * InflatedTooLargeError once more than `maxBytes` bytes have come out (a downloaded Example set; a
  * source has no limit).
  */
-export async function inflateFile(file: File, inflater: FileInflater, maxBytes = Number.POSITIVE_INFINITY): Promise<File> {
+export async function inflateFile(
+  file: File,
+  inflater: FileInflater,
+  maxBytes = Number.POSITIVE_INFINITY,
+  /** The bytes of `file`, in order. */
+  blocks: AsyncIterable<Uint8Array> = slices(file),
+): Promise<File> {
   const collector = new PartCollector(maxBytes);
   const inflation = await inflater.open(file.name, (chunk) => collector.add(chunk));
   if (inflation === undefined) return file;
   try {
-    for (let start = 0; start < file.size; start += SLICE_BYTES) {
-      const end = Math.min(start + SLICE_BYTES, file.size);
-      await inflation.push(new Uint8Array(await file.slice(start, end).arrayBuffer()));
+    for await (const block of blocks) {
+      await inflation.push(block);
       if (collector.over) throw new InflatedTooLargeError(maxBytes);
     }
     await inflation.end();
@@ -127,9 +139,8 @@ export async function inflateToWriter(
   };
   try {
     writer = await openWriter();
-    for (let start = 0; start < file.size; start += SLICE_BYTES) {
-      const end = Math.min(start + SLICE_BYTES, file.size);
-      await inflation.push(new Uint8Array(await file.slice(start, end).arrayBuffer()));
+    for await (const block of slices(file)) {
+      await inflation.push(block);
       checkFailure();
     }
     await inflation.end();

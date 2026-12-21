@@ -154,7 +154,7 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    |---|---|---|---|
    | BLASTN | `small-16s` | 細菌の 16S rRNA 6 本（RefSeq）。1 本は megablast で当たらない | NR_102783.2 |
    | BLASTP / BLASTX / PSI-BLAST | `small-proteins` | RecA 3 本、RadA、RAD51、DMC1、当たらないリゾチーム（UniProtKB/Swiss-Prot 2026_04） | P16971、BLASTX はその CDS |
-   | TBLASTN / TBLASTX | `small-reca-regions` | 3 つの細菌の recA とその両側の約 500 nt、当たらない thyA（RefSeq） | 同上 |
+   | TBLASTN / TBLASTX | `small-reca-regions` | 3 つの細菌の recA とその両側の約 500 nt、当たらない thyA（RefSeq） | 同上（TBLASTN は P16971、TBLASTX は CDS） |
 
    既定の option での `-outfmt 6` は NCBI BLAST+ 2.17.0 の出力とバイト単位で一致する：`web/app/scripts/small-example-digests.mjs` が
    NCBI の実行ファイルから行数と SHA-256 の表を作り、`tests/e2e/small-examples.spec.ts` がエンジン入りの build で比べる。

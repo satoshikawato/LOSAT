@@ -1297,7 +1297,7 @@ fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
 /// `-query` file (NCBI writes it while it still reads the queries: the probes' runs of 3 and 33
 /// queries searched others than those of the file), any number of queries and rounds; a file of
 /// procfs. A run that writes no PSSM (one round without `-save_pssm_after_last_round`) reads no
-/// name, and neither does one that ends before it (`-outfmt 13` and `14` without a file).
+/// name. Each holds for `-outfmt` 6 and for 13 and 14, whose files LOSAT Web writes without `-out`.
 #[test]
 fn the_check_of_an_argv_refuses_the_pssm_names_that_its_run_refuses() {
     let query = fasta("psiblast/q1b_gi.faa");

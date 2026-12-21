@@ -776,6 +776,8 @@ its form.
 2026-12-21 (no ABI version bump): the archive of a run that imports a search strategy (stream 13, and stream 4 for an
 argv of `-outfmt 11`) holds the import's warnings (`Overriding database/subject in saved strategy`, `Overriding query in
 saved strategy`, BLASTN's `Overriding megablast BLAST DB indexed options in saved strategy`) as the CLI's and NCBI's
-archives do; earlier modules wrote them on stream 3 alone. A run that fails before its search starts (a format or an
-option that LOSAT or NCBI refuses there) has its error without these warnings, as the CLI's. No field, stream or call
-changes its form.
+archives do; earlier modules wrote them on stream 3 alone. The messages of a run that fails are those of earlier
+modules: stream 3 has these warnings where the CLI writes them before the error (a `-query_loc` past the query's end) and
+not where the CLI does not (`-outfmt 99`). An error of `losat_web2_validate` or of the inputs' registration comes
+without them, also where the CLI writes them before it (`-query_loc 9-1`, an empty `-subject`), and so does the run's
+refusal of `-outfmt 17` outside BLASTN. No field, stream or call changes its form.

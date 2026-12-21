@@ -4,8 +4,16 @@
 // 11-19 s, long enough to look stuck. The input here has the same shape at the size of a CI run: 30,000 protein records whose
 // deflines run to 600 characters, one of them of more than 150,000 characters with ^A separators, and 7 nucleotide records
 // among them, which the card counts as records that look like nucleotide sequences. Its 13.5 MiB take two of the Data worker's
-// 8 MiB ranges, so the card shows two shares read before the records.
-import { expect } from '@playwright/test';
+// 8 MiB ranges, so the card shows two shares read before the records. The same input as a .gz shows the share of the .gz from its
+// first MiB on (line WPUB, 2026-12-21): before, the card showed none until the whole file was inflated.
+// An input of more FASTA text than the engine takes (MAX_FASTA_BYTES) is refused with what to do.
+import { closeSync, ftruncateSync, mkdirSync, openSync, rmSync, writeSync } from 'node:fs';
+import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { expect, type Page } from '@playwright/test';
+import { MAX_FASTA_BYTES } from '../../src/domain/dataset';
+import { axeViolations } from './support/axe';
+import { BUILD_HAS_ENGINE } from './support/browser';
 import { test } from './support/test';
 import { openSearch, program, settled } from './support/search';
 
@@ -51,12 +59,8 @@ function largeFasta(): Buffer {
   return Buffer.from(lines.join(''));
 }
 
-test('a FASTA input of many records with long deflines is read, shows how much has been read, and is accepted', async ({ page }) => {
-  const fasta = largeFasta();
-  expect(fasta.length).toBeGreaterThan(8 * 1024 * 1024);
-  await openSearch(page);
-  await program(page, 'blastx');
-  // Each text that the card's "Reading the records…" line shows, as the page draws it.
+/** Collects each text that the "Reading the records…" line of the first subject shows, as the page draws it. */
+async function watchReading(page: Page): Promise<void> {
   await page.evaluate(() => {
     const shown: string[] = [];
     (window as unknown as { readingTexts: string[] }).readingTexts = shown;
@@ -65,19 +69,91 @@ test('a FASTA input of many records with long deflines is read, shows how much h
       if (text !== undefined && shown.at(-1) !== text) shown.push(text);
     }).observe(document.body, { subtree: true, childList: true, characterData: true });
   });
-  await page.getByTestId('subject-files').setInputFiles({ name: 'pdb-like.fa', mimeType: 'text/plain', buffer: fasta });
-  await settled(page, 'subject');
-  const card = page.getByTestId('subject-source-0');
-  await expect(card).toHaveAttribute('data-status', 'ready');
-  await expect(page.getByTestId('subject-source-0-summary')).toContainText('30,000 records');
-  await expect(page.getByTestId('subject-source-0-check')).toContainText('Accepted by the BLASTX engine: 30,000 records');
-  await expect(page.getByTestId('subject-source-0-kind-warning')).toContainText('7 records look like nucleotide sequences');
-  await expect(page.getByTestId('subject-source-0-reading')).toHaveCount(0);
+}
+
+/** The shares that the line showed since `watchReading`, in percent. */
+async function sharesShown(page: Page): Promise<{ readonly shares: readonly number[]; readonly texts: string }> {
   const texts = await page.evaluate(() => (window as unknown as { readingTexts: string[] }).readingTexts);
   const shares = texts.flatMap((text) => {
     const share = /^Reading the records… (\d+)%$/.exec(text);
     return share === null ? [] : [Number(share[1])];
   });
-  // The share of each 8 MiB range, rounded down; at most 99 until the records are on the page.
-  expect(shares, texts.join(' | ')).toEqual([Math.floor((8 * 1024 * 1024 * 100) / fasta.length), 99]);
+  return { shares, texts: texts.join(' | ') };
+}
+
+/** The shares of a file of `size` bytes read in ranges of `range`, each rounded down and at most 99 until the records are on the page. */
+function sharesOf(size: number, range: number): readonly number[] {
+  const shares: number[] = [];
+  for (let end = range; end < size + range; end += range) {
+    const share = Math.min(99, Math.floor((Math.min(end, size) * 100) / size));
+    if (shares.at(-1) !== share) shares.push(share);
+  }
+  return shares;
+}
+
+const MIB = 1024 * 1024;
+
+/** The input as the user has it, and the size of the ranges in which it is read. */
+const FORMS = [
+  { form: 'plain', name: 'pdb-like.fa', range: 8 * MIB, bytes: (fasta: Buffer) => fasta },
+  { form: '.gz', name: 'pdb-like.fa.gz', range: MIB, bytes: (fasta: Buffer) => gzipSync(fasta) },
+];
+
+for (const { form, name, range, bytes } of FORMS) {
+  test(`a FASTA input of many records with long deflines (${form}) is read, shows how much has been read, and is accepted`, async ({ page }) => {
+    test.skip(form !== 'plain' && !BUILD_HAS_ENGINE, 'the FakeEngine inflates no file: the engine build runs this test');
+    const file = bytes(largeFasta());
+    expect(file.length).toBeGreaterThan(range);
+    await openSearch(page);
+    await program(page, 'blastx');
+    await watchReading(page);
+    await page.getByTestId('subject-files').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: file });
+    await settled(page, 'subject');
+    const card = page.getByTestId('subject-source-0');
+    await expect(card).toHaveAttribute('data-status', 'ready');
+    await expect(page.getByTestId('subject-source-0-summary')).toContainText('30,000 records');
+    await expect(page.getByTestId('subject-source-0-check')).toContainText('Accepted by the BLASTX engine: 30,000 records');
+    await expect(page.getByTestId('subject-source-0-kind-warning')).toContainText('7 records look like nucleotide sequences');
+    await expect(page.getByTestId('subject-source-0-reading')).toHaveCount(0);
+    const { shares, texts } = await sharesShown(page);
+    expect(shares, texts).toEqual(sharesOf(file.length, range));
+  });
+}
+
+test('an input of more FASTA text than the browser can search says so and what to do', async ({ page }) => {
+  // One byte over the limit, all but the first record a hole of the file: refused by its size, before any byte is read.
+  const directory = test.info().outputPath();
+  mkdirSync(directory, { recursive: true });
+  const path = join(directory, 'genome.fna');
+  const file = openSync(path, 'w');
+  writeSync(file, '>chr1\nACGT\n');
+  ftruncateSync(file, MAX_FASTA_BYTES + 1);
+  closeSync(file);
+  const holds = 'This input holds more than 2.1 GB of FASTA text, the most that the browser can search as FASTA.';
+  try {
+    await openSearch(page);
+    await program(page, 'tblastn');
+    await page.getByTestId('subject-files').setInputFiles(path);
+    await settled(page, 'subject');
+    await expect(page.getByTestId('subject-source-0-error')).toHaveText(`${holds} Make a BLAST database of it to search it.`);
+    await expect(page.getByTestId('subject-source-0-make-db-button')).toBeEnabled();
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), `overflow at ${width}px`).toBe(false);
+      expect(await axeViolations(page, ['main']), `axe violations at ${width}px`).toEqual([]);
+    }
+    // Several inputs make no one database while one of them cannot be read: the card says where to make it.
+    await page.getByTestId('subject-files').setInputFiles({ name: 'more.fna', mimeType: 'text/plain', buffer: Buffer.from('>s2\nACGTACGTACGT\n') });
+    await settled(page, 'subject', 1);
+    await expect(page.getByTestId('subject-source-0-make-db-button')).toHaveCount(0);
+    await expect(page.getByTestId('subject-source-0-large-hint')).toHaveText('Make it in Tools > makeblastdb, then choose Use as Database (-db).');
+
+    await program(page, 'blastn');
+    await page.getByTestId('query-files').setInputFiles(path);
+    await settled(page, 'query');
+    await expect(page.getByTestId('query-source-0-error')).toHaveText(`${holds} Split it into smaller files.`);
+    await expect(page.getByTestId('query-source-0-make-db-button')).toHaveCount(0);
+  } finally {
+    rmSync(path, { force: true });
+  }
 });

@@ -639,40 +639,29 @@ pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
 }
 
 /// The subject whose hit shows each of one query's hits, whose subjects are `s_idxs` in the
-/// report's order (`shown_in`): the first of the subjects that it shows. [`QueryGroup::new`] and
+/// report's order: its own, or, for a subject whose first hit follows a hit of subject `previous`
+/// and whose hits `joins(previous, s_idx)` shows in `previous`'s hit, the subject that shows
+/// `previous`'s (asked where the subject changes, once per subject). [`QueryGroup::new`] and
 /// [`QueryGroup::read_order`] group by it.
 pub(crate) fn shown_subjects(
     s_idxs: impl IntoIterator<Item = u32>,
     joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
-    shown_in(s_idxs, joins, |s_idx, joined| joined.unwrap_or(s_idx))
-}
-
-/// The hit of the report that shows each of one query's hits, whose subjects are `s_idxs` in the
-/// report's order, as the caller names the report's hits: `hit(s_idx, joined)` is asked once for
-/// each subject, at its first hit, and names the hit that shows it: `joined`, where that first hit
-/// follows a hit of subject `previous` and `joins(previous, s_idx)` shows the subject's hits in the
-/// one that shows `previous`'s, or without it one of the subject's own.
-pub(crate) fn shown_in<H: Copy>(
-    s_idxs: impl IntoIterator<Item = u32>,
-    joins: impl Fn(u32, u32) -> bool,
-    mut hit: impl FnMut(u32, Option<H>) -> H,
-) -> Vec<H> {
-    let mut asked: HashMap<u32, H> = HashMap::new();
-    let mut previous: Option<(u32, H)> = None;
+    let mut shown_in: HashMap<u32, u32> = HashMap::new();
+    let mut previous: Option<(u32, u32)> = None;
     s_idxs
         .into_iter()
         .map(|s_idx| {
             let shown = match previous {
                 Some((same, shown)) if same == s_idx => shown,
-                _ => match asked.get(&s_idx) {
+                _ => match shown_in.get(&s_idx) {
                     Some(&shown) => shown,
                     None => {
-                        let joined = previous
-                            .filter(|&(before, _)| joins(before, s_idx))
-                            .map(|(_, shown)| shown);
-                        let shown = hit(s_idx, joined);
-                        asked.insert(s_idx, shown);
+                        let shown = match previous {
+                            Some((before, shown)) if joins(before, s_idx) => shown,
+                            _ => s_idx,
+                        };
+                        shown_in.insert(s_idx, shown);
                         shown
                     }
                 },

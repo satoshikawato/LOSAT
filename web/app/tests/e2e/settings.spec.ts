@@ -311,11 +311,13 @@ test('Edit Search of a -db run asks for the database that the form no longer has
 });
 
 test('Edit Search gives each run its own query where the file in the form was changed on the disk after it was opened', async ({ page }, testInfo) => {
-  // Two texts and a third one with the same name, IDs and size, so that the page has to read the file to tell them apart.
-  const [first, second] = QUERY.split('>').slice(1).map((record) => record.split('\n')) as [string[], string[]];
-  const texts = [QUERY, `>${first[0]}\n${second[1]}\n>${second[0]}\n${first[1]}\n`];
+  // Texts with the same name, IDs and size, so that the page has to read the file to tell them apart: two with the record
+  // lengths of the query too, and one with the sequences of its records exchanged, which the test engine also answers otherwise.
+  const edited = QUERY.replace('TTGACCGATCAAGGCA', 'ACACGTGTACACGTGT');
   const notSearched = QUERY.replaceAll('TTGACC', 'CCAGTT').replaceAll('GGCATT', 'TTACGG');
-  expect([texts[1]!.length, notSearched.length]).toEqual([QUERY.length, QUERY.length]);
+  const [first, second] = QUERY.split('>').slice(1).map((record) => record.split('\n')) as [string[], string[]];
+  const exchanged = `>${first[0]}\n${second[1]}\n>${second[0]}\n${first[1]}\n`;
+  expect([edited, notSearched, exchanged].map((text) => text.length)).toEqual([QUERY.length, QUERY.length, QUERY.length]);
   const folder = testInfo.outputPath('files');
   mkdirSync(folder, { recursive: true });
   let written = 0;
@@ -357,19 +359,20 @@ test('Edit Search gives each run its own query where the file in the form was ch
     await expect(page.getByTestId('query-source-0')).toContainText('2 records');
     expect(await run(), `Run ${number} again`).toBe(output);
   };
-  const outputs = [await search(texts[0]!), await search(texts[1]!)] as const;
-  expect(outputs[1]).not.toBe(outputs[0]);
+  const output = await search(QUERY);
+  await search(edited);
   // The form has the file that Run 2 read. It was searched, so there is nothing to ask.
   changeOnDisk('q.fasta');
-  await givesBack(1, outputs[0]);
+  await givesBack(1, output);
   // The edit is undone. Firefox does not refuse to read a file that changed: it gives the text of now, here that of Run 1.
-  expect(await search(texts[1]!)).toBe(outputs[1]);
-  write('q.fasta', texts[0]!);
-  await givesBack(1, outputs[0]);
+  const other = await search(exchanged);
+  expect(other).not.toBe(output);
+  write('q.fasta', QUERY);
+  await givesBack(1, output);
   // The file that the run itself read.
-  expect(await search(texts[1]!)).toBe(outputs[1]);
+  expect(await search(exchanged)).toBe(other);
   changeOnDisk('q.fasta');
-  await givesBack(6, outputs[1]);
+  await givesBack(6, other);
 
   // One that no run has searched is asked about by its name.
   await open('other.fasta', notSearched);

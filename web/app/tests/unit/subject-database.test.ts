@@ -191,11 +191,14 @@ describe('Make database: the makeblastdb request', () => {
       ctx.draft.addFiles('subject', [given]);
       await ctx.draft.idle();
       expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({ status: 'failed', tooLarge: true, name: given.name });
-      expect(offerOf(ctx)).toEqual({ kind: 'protein', sources: [{ key: 'file-1', excluded: [] }] });
+      const { sourceId } = ctx.draft.state.get().subject.sources[0]!;
+      expect(sourceId).toBeDefined();
+      expect(offerOf(ctx)).toEqual({ kind: 'protein', sources: [{ key: 'file-1', sourceId, excluded: [] }] });
       expect(await ctx.service.make()).toBe(true);
       expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', given.name, '-dbtype', 'prot']);
-      // The page read none of it: beside the run, it reads it again for its length only (Firefox cuts its parts at the size of the choice).
-      expect(ctx.requests[0]!.directory).toEqual([{ name: given.name, file: given, asRead: { file: given }, origin: { kind: 'picked' } }]);
+      // The page reads none of it at the press: beside the run, its source's reader reads it again (Firefox cuts its parts at the
+      // size of the choice), and keeps that it was found changed.
+      expect(ctx.requests[0]!.directory).toEqual([{ name: given.name, file: given, asRead: { file: given, sourceId }, origin: { kind: 'picked' } }]);
       expect(ctx.draft.state.get().subjectSource).toBe('database');
       expectNoSubs(ctx);
       // Not beside another input: one database is not made of both.
@@ -532,6 +535,37 @@ describe('Make database: a failed run', () => {
     expect(runOf(ctx, lastRunId(ctx))).toMatchObject({ status: 'failed', record: { error: changedFileMessage('prots.fa', 'card') } });
     expectFasta(ctx);
     expectNoSubs(ctx);
+  });
+
+  // A file found changed stays refused until it is chosen again, in every browser: the one too large to search too, whose
+  // source the page keeps for that.
+  type Content = string | Uint8Array;
+  it.each([
+    ['grows, and its length is put back (Firefox)', (file: DiskFile, grown: Content) => (file.now = grown), (file: DiskFile, content: Content) => (file.now = content)],
+    ['is refused by the browser, then read again (Chromium, WebKit)', (file: DiskFile) => (file.refuse = 'all'), (file: DiskFile) => (file.refuse = 'no')],
+  ])('makes none of a file too large to search that %s, until it is chosen again', async (_, change, undo) => {
+    for (const [name, content, grown] of [
+      ['prots.fa', PROTEIN, `${PROTEIN}>p4\nMKVLAAG\n`],
+      ['prots.fa.gz', gzipSync(PROTEIN), gzipSync(`${PROTEIN}>p4\nMKVLAAG\n`)],
+    ] as const) {
+      const ctx = setup(new FakeEngine(), PROTEIN.length - 1);
+      const file = new DiskFile(content, name);
+      ctx.draft.setProgram('blastp');
+      ctx.draft.addFiles('subject', [file]);
+      await ctx.draft.idle();
+      expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({ tooLarge: true });
+      change(file, grown);
+      expect(await ctx.service.make()).toBe(false);
+      undo(file, content);
+      expect(await ctx.service.make()).toBe(false);
+      expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage(name, 'card') });
+      // Chosen again, it is a new file: its database is made.
+      ctx.draft.removeSource('subject', ctx.draft.state.get().subject.sources[0]!.key);
+      ctx.draft.addFiles('subject', [new DiskFile(content, name)]);
+      await ctx.draft.idle();
+      expect(await ctx.service.make()).toBe(true);
+      expectNoSubs(ctx);
+    }
   });
 
   it('makes none of a file with a record left out that grew on the disk (Firefox cuts its blocks at the size of the choice)', async () => {

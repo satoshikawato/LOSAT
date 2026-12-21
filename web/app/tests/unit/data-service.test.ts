@@ -1094,20 +1094,28 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     // At the limit, both are read.
     expect(await limited({}, THREE.length).data.addSource(new File([THREE], 'x.fa'))).toMatchObject({ size: THREE.length });
     expect(await limited({ compression: 'gzip' }, THREE.length).data.addSource(new File([THREE], 'x.fa.gz'))).toMatchObject({ size: THREE.length });
-    // One byte over it, a plain file is refused without a read.
+    // One byte over it, a plain file is refused without a read: no record table is made of it. Its source is kept under the
+    // file's own name and size (for "Make database", which reads the file as given).
     const plain = new File([THREE], 'x.fa');
     plain.slice = () => {
       throw new Error('the file was read');
     };
-    await expect(limited({}, THREE.length - 1).data.addSource(plain, NUCLEOTIDE)).rejects.toMatchObject({ name: 'InputTooLargeError', message: TOO_LARGE });
-    await expect(limited({ compression: 'gzip' }, THREE.length - 1).data.addSource(new File([THREE], 'x.fa.gz'))).rejects.toMatchObject({
-      name: 'InputTooLargeError',
-      message: TOO_LARGE,
-    });
+    const over = limited({}, THREE.length - 1).data;
+    const kept = await over.addSource(plain, NUCLEOTIDE);
+    expect(kept).toMatchObject({ name: 'x.fa', size: THREE.length });
+    await expect(over.indexSource(kept.sourceId, NUCLEOTIDE)).rejects.toMatchObject({ name: 'InputTooLargeError', message: TOO_LARGE });
+    const packed = new File([THREE], 'x.fa.gz');
+    const gz = limited({ compression: 'gzip' }, THREE.length - 1).data;
+    const keptGz = await gz.addSource(packed);
+    expect(keptGz).toMatchObject({ name: 'x.fa.gz', size: packed.size });
+    await expect(gz.indexSource(keptGz.sourceId, NUCLEOTIDE)).rejects.toMatchObject({ name: 'InputTooLargeError', message: TOO_LARGE });
     // A larger one is stopped at the piece that passes the limit.
     const { data, calls } = limited({ compression: 'gzip' }, 100_000);
-    await expect(data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE)).rejects.toMatchObject({ name: 'InputTooLargeError' });
+    const large = await data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE);
     expect(calls).toEqual(['open x.fa.gz', 'push 65536', 'push 65536', 'cancel']);
+    await expect(data.indexSource(large.sourceId, NUCLEOTIDE)).rejects.toMatchObject({ name: 'InputTooLargeError' });
+    // Its preview is the text that its start inflates to.
+    expect(await data.previewSource(large.sourceId, 9)).toEqual(encoder.encode(LARGE.slice(0, 9)));
   });
 
   it('gives the first bytes of a file that is no source, reading no more of a compressed one than they need', async () => {

@@ -7,9 +7,8 @@
   first block that the run uses or the browser refuses to read the file, and otherwise the run fails and keeps
   no outputs, each with one sentence: "The file q.fa was changed, moved or deleted after it was chosen. Remove
   it and choose it again." A FASTA file found changed stays refused until it is chosen again, in every
-  browser, also when the edit is undone. Of a FASTA file too large to search, which only "Make database"
-  takes, each press checks the length: Firefox makes no database of it once it is longer than when it was
-  chosen.
+  browser, also when the edit is undone. So does a FASTA file too large to search, which only "Make
+  database" takes: Firefox finds it changed when its length is not the one it had when it was chosen.
 - LOSAT Web: a list file of a database search (`-seqidlist`, `-taxidlist` and their like), PSSM or alignment
   file is read whole as it is at "Run LOSAT", also when the search waits for another one, or the search
   stops with "Choose it again." where the browser refuses to read the changed file. Firefox cut a longer list

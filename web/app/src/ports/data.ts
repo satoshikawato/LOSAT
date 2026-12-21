@@ -75,8 +75,9 @@ export interface DatasetStore {
    * that reader answers from it at once, its error included. `onRead` is told, after each range of the compressed file, how
    * many of the file's own bytes have been read and its size. `signal` ends the reading at its next range.
    *
-   * Rejects with InputTooLargeError for more than MAX_FASTA_BYTES of text: a plain file before any byte is read, a
-   * compressed one as soon as that many bytes have come out of it.
+   * A file of more than MAX_FASTA_BYTES of text, a plain one by its size before any byte is read, a compressed one as soon as
+   * that many bytes have come out of it, is kept too, under its own name and size: `indexSource` refuses it, and "Make
+   * database" gives it to `checkFiles` with its source, so that it stays found changed once it was.
    */
   addSource(file: File, reader?: FastaReader, onRead?: (read: number, size: number) => void, signal?: AbortSignal): Promise<SourceRef>;
   /**
@@ -84,7 +85,8 @@ export interface DatasetStore {
    * program, role and data loaders), with the kind that each record's residues suggest. `onRead` is
    * told, after each range of the source that the scan has taken, how many bytes it has taken and the
    * source's size; never after the call has settled. Rejects with the reader's error, or its refusal
-   * in the CLI's words. `signal` ends the reading at its next range.
+   * in the CLI's words, and with InputTooLargeError for a source of more than MAX_FASTA_BYTES of text (`addSource`), of
+   * which nothing is read. `signal` ends the reading at its next range.
    */
   indexSource(
     sourceId: string,
@@ -118,11 +120,11 @@ export interface DatasetStore {
    * rejects only when the check itself cannot run.
    */
   checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
-  /** The first `maxBytes` bytes of a source, for its preview. */
+  /** The first `maxBytes` bytes of a source, for its preview; of a compressed one too large to search, as `previewFile`. */
   previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array>;
   /**
-   * The first `maxBytes` bytes of the text of a file that is no source (one that addSource refused as too large): of a
-   * compressed file, what its start inflates to; no more of the file is read.
+   * The first `maxBytes` bytes of the text of a file, also one that is no source: of a compressed file, what its start
+   * inflates to; no more of the file is read.
    */
   previewFile(file: File, maxBytes: number): Promise<Uint8Array>;
   /**

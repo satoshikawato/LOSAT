@@ -3,9 +3,9 @@
 // that it had when it was chosen. The rule for a search's FASTA inputs, its lists, PSSM and alignment, and for "Make database" is
 // the same in each browser: they use what the page read of the file, or the whole file as it is now where the page read none of
 // it, else they stop with `changedFileMessage`. A FASTA file too large to search, which "Make database" reads (`DraftSource.tooLarge`:
-// the page reads none of it), is read whole beside the run for its length only (Firefox gives its parts cut at the size of the
-// choice). The files of a database (`-db`), a counts file of WindowMasker and the files of the Tools pages are given to the
-// engine as the browser gives them.
+// the page reads none of it at the press), is read whole beside the run, where its length tells it changed (Firefox gives its parts
+// cut at the size of the choice), and of a .gz, also the blocks of it that the page read. The files of a database (`-db`), a counts
+// file of WindowMasker and the files of the Tools pages are given to the engine as the browser gives them.
 //
 // A FASTA file is told apart by the digests of its blocks (`FileAsRead`). When "Run LOSAT" or "Make database" uses it, the form
 // reads what the run takes of it, or only its first block where the run takes bytes read before (the .gz of an inflated file:

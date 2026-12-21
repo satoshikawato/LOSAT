@@ -163,8 +163,9 @@ export interface SubjectForDatabase {
 
 export interface SubjectSourceForDatabase {
   readonly key: string;
-  /** The source and its record table; absent for an input of more than MAX_FASTA_BYTES, which has none (`DraftSource.tooLarge`). */
+  /** The source of the data layer. */
   readonly sourceId?: string;
+  /** Its record table; absent for an input of more than MAX_FASTA_BYTES, which has none (`DraftSource.tooLarge`). */
   readonly revisionId?: string;
   readonly excluded: readonly number[];
 }
@@ -246,7 +247,7 @@ export interface DraftSource {
   readonly unavailable?: true;
   /**
    * The input holds more than MAX_FASTA_BYTES of text (`error` says so, and what to do unless `lead` does): no reader reads
-   * it, but makeblastdb does, from the file itself (subjectForDatabase).
+   * it, but makeblastdb does, from the file itself (subjectForDatabase). Its source (`sourceId`) has no record table.
    */
   readonly tooLarge?: true;
   /** The record table: the revision of the data layer that includes every record. */
@@ -769,17 +770,21 @@ export class SearchDraft {
    * The file that makeblastdb reads for `Make database` (SubjectDatabaseInput), for the subject that `subjectForDatabase` gave:
    * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed whole, under its own name (a
    * .gz too, which makeblastdb reads as the command line does), with what the page read of it (`givenFile`); a file too large to
-   * search, of which the page read nothing, with its length only; pasted text, several files and a file with records left out are
-   * the bytes that the search's `-subject` reads (`buildRunInput`), as `subject.fa`, with the files read whole beside the run
-   * (`RunInput.toCheck`). Refused when the subject is no longer that
-   * one, when its file changed on the disk, and when several files hold more together than one input may (MAX_FASTA_BYTES), with
-   * where their database is made. The sources stay held while their bytes are read, also when the form lets them go meanwhile.
+   * search, of which the page reads nothing at the press, with its source, whose reader keeps that it was found changed
+   * (`DataGateway.checkFiles`); pasted text, several files and a file with records left out are the bytes that the search's
+   * `-subject` reads (`buildRunInput`), as `subject.fa`, with the files read whole beside the run (`RunInput.toCheck`). Refused
+   * when the subject is no longer that one, when its file changed on the disk, and when several files hold more together than
+   * one input may (MAX_FASTA_BYTES), with where their database is made. The sources stay held while their bytes are read, also
+   * when the form lets them go meanwhile.
    */
   async subjectDatabaseInput(subject: SubjectForDatabase): Promise<SubjectDatabaseInput> {
     const now = subjectForDatabase(this.state.get());
     const same = now !== undefined && sameSubject(now, subject);
     const large = this.role('subject').sources.find((source) => source.tooLarge === true);
-    if (same && large !== undefined) return { name: large.file.name, file: large.file, asRead: { file: large.file }, origin: { kind: 'picked' } };
+    if (same && large !== undefined) {
+      const asRead = { file: large.file, ...(large.sourceId === undefined ? {} : { sourceId: large.sourceId }) };
+      return { name: large.file.name, file: large.file, asRead, origin: { kind: 'picked' } };
+    }
     const sources = same ? this.inputGroups('subject') : [];
     if (sources.length !== 1) throw new Error('the subject changed');
     const group = sources[0]!;
@@ -2421,7 +2426,8 @@ export class SearchDraft {
         status: 'failed',
         error: `${failureText(error).message}${remedy}`,
         ...(isUnavailable(error) ? { unavailable: true } : {}),
-        ...(tooLarge ? { tooLarge: true } : {}),
+        // The data layer keeps its source, which "Make database" checks its file with (`subjectDatabaseInput`).
+        ...(tooLarge ? { tooLarge: true, ...(sourceId === undefined ? {} : { sourceId }) } : {}),
         ...(lead === undefined ? {} : { lead }),
       }));
     } finally {
@@ -3049,7 +3055,8 @@ export function subjectForDatabase(state: DraftState): SubjectForDatabase | unde
   if (state.subjectSource !== 'fasta' || sources.length === 0 || (mode === 'separate' && sources.length > 1)) return undefined;
   if (sources.length === 1 && sources[0]!.tooLarge === true) {
     if (sources[0]!.lead !== undefined) return undefined;
-    return { kind: programById(state.program).subject, sources: [{ key: sources[0]!.key, excluded: [] }] };
+    const { key, sourceId } = sources[0]!;
+    return { kind: programById(state.program).subject, sources: [{ key, ...(sourceId === undefined ? {} : { sourceId }), excluded: [] }] };
   }
   const accepted = (source: DraftSource): boolean =>
     source.status === 'ready' &&

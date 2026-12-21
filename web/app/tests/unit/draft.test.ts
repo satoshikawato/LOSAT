@@ -160,9 +160,9 @@ describe('SearchDraft inputs', () => {
 
   it('says that an input holds more than the browser can search as FASTA, and what to do, and does not read it again', async () => {
     const { draft, data } = setup();
-    let adds = 0;
-    data.addSource = async () => {
-      adds++;
+    let reads = 0;
+    data.indexSource = async () => {
+      reads++;
       throw new InputTooLargeError();
     };
     const SAID = 'This input holds more than 2.1\u00A0GB of text, the most that the browser can search as FASTA.';
@@ -174,8 +174,10 @@ describe('SearchDraft inputs', () => {
     expect(await draft.submit()).toEqual({ ok: false, message: `Query (file q.fa): ${SAID} Split it into smaller files.` });
     draft.setProgram('blastp');
     await draft.idle();
-    expect(adds).toBe(2);
+    expect(reads).toBe(2);
     expect(sourceOf(draft, 'subject')).toMatchObject({ status: 'failed', tooLarge: true, parser: 2 });
+    // The data layer keeps its source, without a record table: "Make database" checks its file with it.
+    expect(sourceOf(draft, 'subject').sourceId).toBeDefined();
   });
 
   // Line WUX (2026-12-01): the card of a large input (NCBI pdbaa, 100.9 MB) said "Reading the records…" with no change for

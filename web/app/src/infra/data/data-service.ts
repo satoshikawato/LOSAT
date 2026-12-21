@@ -208,6 +208,11 @@ interface Source {
   readonly given: SourceFile;
   /** The file that its record table, its check and its runs read: `given`, or its inflation in memory (a .gz, .bz2 or .zst). */
   readonly read: SourceFile;
+  /**
+   * The file holds more than `maxInputBytes` of text: no record table is made of it (`indexSource`), and `read` is `given`. It
+   * is kept for "Make database", which reads the file as given, so that a file found changed stays so (`checkFiles`).
+   */
+  readonly tooLarge?: true;
 }
 
 /** What a run input takes of the source of one of its revisions. */
@@ -286,11 +291,15 @@ export class DataService implements DataGateway {
     const scan = reader === undefined ? undefined : (chunks: AsyncIterable<Uint8Array>) => this.deps.scanner.scan(reader, chunks);
     const options = { maxBytes: this.maxInputBytes, scan, onRead, signal, blocks: own.blocks() };
     const first = await inflateAndScan(given, this.deps.inflater, options).catch((error: unknown) => {
-      throw error instanceof InflatedTooLargeError ? new InputTooLargeError() : error;
+      if (error instanceof InflatedTooLargeError) return error;
+      throw error;
     });
-    const file = first?.file ?? given;
-    if (file.size > this.maxInputBytes) throw new InputTooLargeError();
     const sourceId = this.deps.newToken();
+    if (first instanceof InflatedTooLargeError || (first?.file ?? given).size > this.maxInputBytes) {
+      this.sources.set(sourceId, { given: own, read: own, tooLarge: true });
+      return { sourceId, name: given.name, size: given.size };
+    }
+    const file = first?.file ?? given;
     this.sources.set(sourceId, { given: own, read: first === undefined ? own : new SourceFile(first.file, this.chunkBytes, false) });
     if (reader !== undefined && first?.scanned !== undefined) this.firstScans.set(sourceId, { reader, scanned: first.scanned });
     return { sourceId, name: file.name, size: file.size };
@@ -302,7 +311,9 @@ export class DataService implements DataGateway {
     onRead?: (read: number, size: number) => void,
     signal?: AbortSignal,
   ): Promise<DatasetRevision> {
-    const file = this.source(sourceId).read;
+    const source = this.source(sourceId);
+    if (source.tooLarge === true) throw new InputTooLargeError();
+    const file = source.read;
     const parser = fastaParser(programById(reader.program), reader.role);
     const { records, reader_error: stop } =
       this.firstScan(sourceId, reader) ?? (await this.deps.scanner.scan(reader, file.blocks(onRead, signal)));
@@ -464,7 +475,9 @@ export class DataService implements DataGateway {
   }
 
   async previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array> {
-    return this.source(sourceId).read.head(maxBytes);
+    const { read, tooLarge } = this.source(sourceId);
+    // Of a compressed file too large to search, what its start inflates to.
+    return tooLarge === true ? this.previewFile(read.file, maxBytes) : read.head(maxBytes);
   }
 
   async givenFile(sourceId: string): Promise<FileAsRead> {

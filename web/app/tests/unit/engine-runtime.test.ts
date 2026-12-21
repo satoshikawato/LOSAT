@@ -36,6 +36,7 @@ import {
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineRuntime } from '../../../packages/losat/src/infra/engine-worker/runtime';
 import { warmUp, warmUpInputs } from '../../../packages/losat/src/infra/engine-worker/warm-up';
+import { settle } from './support/wait';
 
 // The runtime's calls of the warm-up are counted; the warm-up itself runs as it is.
 vi.mock('../../../packages/losat/src/infra/engine-worker/warm-up', async (importOriginal) => {
@@ -609,7 +610,6 @@ describe('ReactorAbi', () => {
       begun.push(name);
       return inflation!;
     };
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
     const asked = Array.from({ length: 13 }, (_, i) => ask(`f${i}.fa.gz`));
     await settle();
     expect(begun).toEqual(['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'].map((name) => `${name}.fa.gz`));

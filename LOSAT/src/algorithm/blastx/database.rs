@@ -108,7 +108,7 @@ impl BlastxDatabase {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
     }
@@ -1008,7 +1008,9 @@ impl ReportedSubjects {
         // note (`note_loaded`); the lines of a holder that no report names are read from the
         // database.
         let (loads, walk) = HitLoads::of_noted(
-            database.taxdb.loads_before(read.batch),
+            database
+                .taxdb
+                .loads_before(crate::report::db_subject::FormatAnswers::FIRST, read.batch),
             after,
             report_lists.iter().map(|lists| {
                 let keys = match pairwise_reads.next() {
@@ -1344,6 +1346,7 @@ impl ReportedSubjects {
             };
             let order = walk.filter(|_| uncut);
             database.taxdb.note_loaded_with(
+                crate::report::db_subject::FormatAnswers::FIRST,
                 batch,
                 || {
                     loaded_lists(batches, gapped, loads, cuts)
@@ -1773,7 +1776,7 @@ impl ReportedSubjects {
                     crate::report::query_bioseq::check(
                         &mut self.seen,
                         subject,
-                        || oid,
+                        crate::report::query_bioseq::Named::Database(&|| oid),
                         (first + batch.query_ordinal + qidx, self.ordinals[list.oid]),
                         // A nucleotide query is never compared with the protein sequence.
                         &crate::report::query_bioseq::ReportedHsps {
@@ -1808,6 +1811,11 @@ impl ReportedSubjects {
             }
         }
         Ok(())
+    }
+
+    /// Whether NCBI's scope finds a query for some reported sequence (`seen_of`).
+    pub(crate) fn finds_queries(&self) -> bool {
+        !self.seen.is_empty()
     }
 
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of

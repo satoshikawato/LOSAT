@@ -1214,17 +1214,20 @@ fn later_part_posts<W: Write>(
     place_heading_posts(html, made, writer, place)
 }
 
-/// HTML heading lines of a `-subject` record without parsed Seq-ids, or the Seq-id text of NCBI's
-/// `alignment skipped` line when the heading's title or HTML link throws.
+/// HTML heading lines of a `-subject` record without parsed Seq-ids or of a record shown by its
+/// title (`titled_record`, whose own id the heading's link and anchor take), or the Seq-id text of
+/// NCBI's `alignment skipped` line when the heading's title or HTML link throws.
 fn record_html_lines(
     heading: &Result<Cow<'_, [u8]>, super::defline::UnknownEncoding>,
     html: HtmlHeading<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     s_idx: u32,
 ) -> io::Result<Result<Vec<u8>, Vec<u8>>> {
+    let shown =
+        titled_record(parsed, s_idx).map(crate::report::db_subject::ParsedSubject::alignment_id);
     let mut lines = Vec::new();
-    if let Err(error) = html.unparsed_start(&mut lines) {
-        return HtmlHeading::skips(error, || html.unparsed_skipped_id()).map(Err);
+    if let Err(error) = html.unparsed_start(shown, &mut lines) {
+        return HtmlHeading::skips(error, || html.unparsed_skipped_id(shown)).map(Err);
     }
     Ok(match heading {
         Ok(heading) => {
@@ -1415,7 +1418,8 @@ impl SubjectHeading<'_> {
 /// `parsed` (by subject index): the definition lines of one with them (`DatabaseHeading::loaded`
 /// with `gapped`, `Skipped` where its load throws: `thrown`, `QuerySections::thrown`), else a
 /// database sequence's stored title (`database`, the sources `sources`) or a `-subject` record's
-/// title.
+/// title; a record shown as one (`titled_record`: a found query's, under `-subject` or `-db`) by
+/// its own title.
 fn group_heading<'g>(
     group: &'g super::x_pairwise_par::QueryGroup<'_>,
     parsed: &'g [Option<Arc<crate::report::db_subject::ParsedSubject>>],
@@ -1433,10 +1437,16 @@ fn group_heading<'g>(
             group.own_hsps(s_idx),
             thrown,
         )),
-        None if database => {
-            SubjectHeading::Database(DatabaseHeading::Title(title, stored_source(sources, s_idx)))
-        }
-        None => SubjectHeading::Record(RecordTitle::of(title, parsed, s_idx)),
+        None => match titled_record(parsed, s_idx) {
+            Some(record) => {
+                SubjectHeading::Record(RecordTitle::of(record.first_title(), parsed, s_idx))
+            }
+            None if database => SubjectHeading::Database(DatabaseHeading::Title(
+                title,
+                stored_source(sources, s_idx),
+            )),
+            None => SubjectHeading::Record(RecordTitle::of(title, parsed, s_idx)),
+        },
     }
 }
 
@@ -1953,8 +1963,8 @@ impl<'a> DatabaseHeading<'a> {
             DatabaseHeading::Title(title, source) => (title, source),
         };
         let mut lines = Vec::new();
-        if let Err(error) = html.unparsed_start(&mut lines) {
-            return HtmlHeading::skips(error, || html.unparsed_skipped_id()).map(Err);
+        if let Err(error) = html.unparsed_start(None, &mut lines) {
+            return HtmlHeading::skips(error, || html.unparsed_skipped_id(None)).map(Err);
         }
         Ok(match stored_heading_title(title, source, protein) {
             Ok(title) => {
@@ -4241,7 +4251,7 @@ fn blastp_row_segments(
 /// subjects' records, the records that the report of the section's query writes in their places
 /// (`FoundRecords`: a found query's, `report_write::found_records`; the writer
 /// `BlastnSections::alignments` and the model asked before the reports,
-/// `report_write::refuse_anchored_reports`, read the one list) and the loads of the writer's call,
+/// `report_write::refuse_pairwise_reports`, read the one list) and the loads of the writer's call,
 /// as `section_hsps_of` takes them.
 pub(crate) fn blastn_section_hsps(
     num_alignments: usize,
@@ -4397,6 +4407,39 @@ fn described_row_range(
                 .or_else(|| seen_row_range(remaps, hits, hit, AlignRow::Subject))
         })
     })
+}
+
+/// Whether the description table's reads of the HSPs of subject `s_idx` (in `grouped`) throw, so
+/// that NCBI writes no row for it: the predicates of the writers' stops, of one subject (BLASTX's
+/// and TBLASTN's `described_row_range` and Std-segs without lengths, BLASTN's
+/// `query_left_of_record`).
+pub(super) fn table_reads_throw(
+    reads: super::subject_scores::RowReads,
+    s_idx: u32,
+    grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
+) -> bool {
+    use super::subject_scores::RowReads;
+    match reads {
+        RowReads::All => false,
+        RowReads::DenseSegs => reads_left_of_record(&grouped[&s_idx]),
+        RowReads::StdSegs { remaps } => {
+            described_row_range(remaps, &[s_idx], grouped).is_some()
+                || std_seg_lengths_throw(&grouped[&s_idx])
+        }
+    }
+}
+
+/// Whether a subject's HSPs `hits` hold a BLASTN one whose query row lies left of the record
+/// (`PairwiseHit::query_left_of_record`), whose gapped Dense-seg throws where its range is read.
+fn reads_left_of_record(hits: &[&PairwiseHit]) -> bool {
+    hits.iter().any(|hit| hit.query_left_of_record())
+}
+
+/// Whether a subject's HSPs `hits` hold a TBLASTN one whose Std-seg's lengths are not accurate
+/// (`PairwiseEdge::NullbStdSegLengths`), on which the description table throws.
+fn std_seg_lengths_throw(hits: &[&PairwiseHit]) -> bool {
+    hits.iter()
+        .any(|hit| hit.edge == PairwiseEdge::NullbStdSegLengths)
 }
 
 /// Whether a BLASTX subject's HSPs `hits` hold one with empty rows whose Std-seg `-subject`'s
@@ -4990,9 +5033,10 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                     .get(&s_idx)
                     .map_or(&[][..], Vec::as_slice);
                 subject_description_label(
-                    RecordTitle::of(title, parsed, s_idx),
+                    title,
                     stored_source(self.subject_sources, s_idx),
-                    parsed_subject(parsed, s_idx),
+                    parsed,
+                    s_idx,
                     true,
                     // In the scope of this query's batch (line DBID hlb).
                     self.loads.describes_thrown_in(q_idx, s_idx as usize),
@@ -5224,6 +5268,15 @@ pub(super) fn table_scores(shown: Option<&PairwiseHit>) -> (f64, f64) {
     shown.map_or((0.0, 0.0), |hit| (hit.hit.bit_score, hit.hit.e_value))
 }
 
+/// The total bit score that the description table shows for a subject whose HSPs are `hits`
+/// (`GetSeqAlignSetCalcParams`' `total_bits`).
+///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4261-4309
+pub(super) fn total_bits(hits: &[&PairwiseHit]) -> f64 {
+    hits.iter()
+        .fold(0.0, |total, hit| total + hit.hit.bit_score)
+}
+
 // The description table of a report: BLASTN's, BLASTP's, TBLASTN's and TBLASTX's
 // (`write_blastn_description_table`), BLASTX's
 // (`write_subject_summary_table_with_sum_n`), which differ only in the line that names a
@@ -5327,8 +5380,7 @@ fn write_description_table<W: Write>(
             Some((
                 *s_idx,
                 best,
-                hits.iter()
-                    .fold(0.0, |total, hit| total + hit.hit.bit_score),
+                total_bits(hits),
                 sum_n,
                 columns.map(|columns| SortColumnValues::of(hits, best, columns)),
             ))
@@ -5457,7 +5509,7 @@ fn write_description_table<W: Write>(
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-974
         if let Some(Ok(values)) = values {
-            let identity = values.percent_identity.to_string();
+            let identity = values.shown_identity().to_string();
             write!(writer, "  {identity}%")?;
             write_spaces(writer, "Max ident".len().saturating_sub(identity.len()))?;
         }
@@ -5572,16 +5624,16 @@ impl<'a> GivenRows<'a> {
 }
 
 /// The values of one row's columns of `-sorthits` (`SortColumns`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SortColumnValues {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SortColumnValues {
     /// `percent_coverage`.
-    percent_coverage: i64,
-    /// The shown identity: `percent_identity` plus 0.5, cast to `int`, 99 above 100.
-    percent_identity: i64,
+    pub(super) percent_coverage: i64,
+    /// `percent_identity`, not rounded (`shown_identity`).
+    pub(super) percent_identity: f64,
 }
 
 impl SortColumnValues {
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1538-1539,966-970
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1540-1541,966-970
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954,971-973
     /// The columns of a subject whose row NCBI takes from its first Seq-align's `seq_` scores
     /// (`PairwiseConfig::table_values`): its `seq_percent_coverage` and `seq_percent_identity`,
@@ -5600,14 +5652,21 @@ impl SortColumnValues {
         if !(-100_000_000.0 < shown && shown < 2_147_483_648.0) {
             return Err(SortColumnRefusal::MaxIdent(values.percent_identity));
         }
-        let mut percent_identity = shown as i64;
-        if percent_identity > 100 {
-            percent_identity = percent_identity.min(99);
-        }
         Ok(Self {
             percent_coverage: values.percent_coverage,
-            percent_identity,
+            percent_identity: values.percent_identity,
         })
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-970
+    /// The identity that the table shows: `percent_identity` plus 0.5, cast to `int`, 99 above 100.
+    fn shown_identity(&self) -> i64 {
+        let shown = (0.5 + self.percent_identity) as i64;
+        if shown > 100 {
+            99
+        } else {
+            shown
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4271-4306
@@ -5617,7 +5676,11 @@ impl SortColumnValues {
     /// with `m_TranslatedNucAlignment` false (TBLASTX's identities over its nucleotide lengths). The
     /// cover is computed without NCBI's `int` product `100*master_covered_length`, which
     /// overflows above about 21 million covered letters.
-    fn of(hits: &[&PairwiseHit], best: Option<&PairwiseHit>, columns: SortColumns) -> Self {
+    pub(super) fn of(
+        hits: &[&PairwiseHit],
+        best: Option<&PairwiseHit>,
+        columns: SortColumns,
+    ) -> Self {
         use super::hit_sort::{percent_identity, query_coverage, HspScores};
         let scores: Vec<HspScores> = hits.iter().map(|hit| HspScores::of(hit)).collect();
         let covered = query_coverage(&scores);
@@ -5633,14 +5696,9 @@ impl SortColumnValues {
                 best.alignment_length(columns.tblastx, false),
             )
         });
-        let identity = percent_identity(num_ident, length);
-        let mut percent_identity = (0.5 + identity) as i64;
-        if percent_identity > 100 {
-            percent_identity = percent_identity.min(99);
-        }
         Self {
             percent_coverage,
-            percent_identity,
+            percent_identity: percent_identity(num_ident, length),
         }
     }
 }
@@ -5825,6 +5883,50 @@ fn parsed_subject(
         .get(s_idx as usize)
         .and_then(Option::as_deref)
         .filter(|subject| !subject.shown_as_record())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
+/// The record in the place of the subject `s_idx` among `parsed` that the reports show as a record
+/// read without `-parse_deflines` (`ParsedSubject::shown_as_record`, which `parsed_subject` leaves
+/// out): a `-subject` record's own, or a found query's (`FoundRecords`, under `-subject` or `-db`),
+/// whose Bioseq NCBI shows by its title (`GetSeqIdList` puts the title's first word in the place
+/// of its `lcl|Subject_` id). Its heading and description line take that record's title, never
+/// the subject's own or stored one (line RG item X7-6, review RR-a3 N1 and N4).
+fn titled_record(
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    s_idx: u32,
+) -> Option<&crate::report::db_subject::ParsedSubject> {
+    parsed
+        .get(s_idx as usize)
+        .and_then(Option::as_deref)
+        .filter(|record| record.shown_as_record())
+}
+
+/// The description-table label of the subject `s_idx` whose record `parsed` holds (by subject
+/// index; a found query's in its subject's place, `FoundRecords`), `title` and `source` the
+/// `-subject` record's title or the database sequence's stored title and source:
+/// `database_description_label` of that record, or of a record shown as one (`titled_record`) by
+/// its own title and source (a Bioseq of a BLAST archive's request by the titles of the whole
+/// Bioseq, `RecordTitle::of`, `record_description_label`). `thrown`: the report reads the subject
+/// where its load throws.
+pub(crate) fn subject_description_label(
+    title: &[u8],
+    source: &super::defline::SourceTaxname,
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    s_idx: u32,
+    protein: bool,
+    thrown: bool,
+) -> DescriptionLabel {
+    let (title, source) = titled_record(parsed, s_idx).map_or((title, source), |record| {
+        (record.first_title(), record.source())
+    });
+    record_description_label(
+        RecordTitle::of(title, parsed, s_idx),
+        source,
+        parsed_subject(parsed, s_idx),
+        protein,
+        thrown,
+    )
 }
 
 /// The id of NCBI's line in place of each alignment of the subject `s_idx` whose alignment NCBI
@@ -6085,12 +6187,12 @@ pub fn database_description_label(
         title,
         bioseq: None,
     };
-    subject_description_label(record, source, parsed, protein, thrown)
+    record_description_label(record, source, parsed, protein, thrown)
 }
 
 /// `database_description_label` of a subject whose title is `record`'s (a Bioseq of a BLAST
 /// archive's request has the titles of the whole Bioseq, `RecordTitle::of`).
-fn subject_description_label(
+fn record_description_label(
     record: RecordTitle<'_>,
     source: &super::defline::SourceTaxname,
     parsed: Option<&crate::report::db_subject::ParsedSubject>,
@@ -6164,9 +6266,10 @@ fn write_blastn_description_table<W: Write>(
             // too: its description is the Seq-align id and `Unknown`.
             let title = subject_titles.get(&s_idx).map_or(&[][..], Vec::as_slice);
             subject_description_label(
-                RecordTitle::of(title, parsed, s_idx),
+                title,
                 stored_source(sources, s_idx),
-                parsed_subject(parsed, s_idx),
+                parsed,
+                s_idx,
                 protein,
                 loads.describes_thrown(s_idx as usize),
             )
@@ -6597,11 +6700,9 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         // lookup.
         let described = group.described(report.num_descriptions);
         if report.gapped
-            && described.iter().any(|s| {
-                group.subject_hits[s]
-                    .iter()
-                    .any(|h| h.query_left_of_record())
-            })
+            && described
+                .iter()
+                .any(|s| reads_left_of_record(&group.subject_hits[s]))
         {
             if self.config.html.is_some() {
                 place.at(
@@ -7750,11 +7851,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             .or_else(|| {
                 descriptions
                     .iter()
-                    .any(|oid| {
-                        grouped[oid]
-                            .iter()
-                            .any(|hit| hit.edge == PairwiseEdge::NullbStdSegLengths)
-                    })
+                    .any(|oid| std_seg_lengths_throw(&grouped[oid]))
                     .then_some(EmptyRowsStop::StdSegLengths)
             });
         write_blastn_description_table(

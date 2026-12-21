@@ -1,7 +1,7 @@
 import { gzipSync, zstdCompressSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from 'losat';
-import type { InputRole, RegistryFile } from 'losat/domain';
+import type { InputRole, RegistryFile, StrategyFile } from 'losat/domain';
 import type { EnginePrepareHint, StartResult, ValidationResult } from 'losat/ports';
 import { Coordinator, type EnqueueAllResult, type RunView, type SearchRequest } from '../../src/application/coordinator';
 import { isToolRun } from '../../src/application/run-kept';
@@ -19,7 +19,7 @@ import { until } from './support/wait';
 
 function setup(
   options: {
-    validate?: (argv: readonly string[], registry?: RegistryFile) => ValidationResult | Promise<ValidationResult>;
+    validate?: (argv: readonly string[], registry?: RegistryFile, strategy?: StrategyFile) => ValidationResult | Promise<ValidationResult>;
     /** The engine's start of an argv; by default none of its files and no dry run. */
     start?: (argv: readonly string[]) => StartResult;
     useCoordinator?: boolean;
@@ -51,10 +51,10 @@ function setup(
     describe: fake.describe.bind(fake),
     start: async (argv: readonly string[]): Promise<StartResult> =>
       options.start?.(argv) ?? { ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } },
-    validate: async (argv: readonly string[], registry?: RegistryFile): Promise<ValidationResult> => {
+    validate: async (argv: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult> => {
       validated.push(argv);
       registries.push(registry);
-      return (await options.validate?.(argv, registry)) ?? { ok: true, dataLoaders: true, parseDeflines: false };
+      return (await options.validate?.(argv, registry, strategy)) ?? { ok: true, dataLoaders: true, parseDeflines: false };
     },
     prepare: (hint: EnginePrepareHint) => void prepared.push(hint),
   };
@@ -2275,6 +2275,47 @@ describe('SearchDraft submit', () => {
     await draft.idle();
     expect(draft.state.get().conffiles.blastn).toBeUndefined();
     expect(draft.state.get().validation).toEqual({ state: 'invalid', message: missing });
+  });
+
+  it('validates with the file chosen for -import_search_strategy under its name, runs with it, and says which file the browser no longer reads', async () => {
+    const given: Array<readonly [RegistryFile | undefined, StrategyFile | undefined]> = [];
+    let refuse = false;
+    const { draft, requests } = setup({
+      start: (argv) => ({ ok: true, start: { conffile: argv.includes('-conffile') ? 'c.ini' : null, logFile: null, strategyFile: null, dryRun: false, registerInputs: true, prints: null, database: false } }),
+      validate: (_argv, registry, strategy) => {
+        given.push([registry, strategy]);
+        if (refuse) throw Object.assign(new Error('The file could not be read.'), { name: 'FileReadError' });
+        return { ok: true, dataLoaders: true, parseDeflines: false };
+      },
+    });
+    draft.setPaste('query', '>q\nACGT\n');
+    draft.setPaste('subject', '>s\nACGT\n');
+    draft.setExtra('-import_search_strategy s.asn');
+    await draft.idle();
+    expect(given.at(-1)).toEqual([undefined, undefined]);
+    const chosen = file('saved.asn', 'Blast4-request');
+    draft.setStrategy(chosen);
+    await draft.idle();
+    expect(given.at(-1)).toEqual([undefined, { name: 's.asn', file: chosen }]);
+    expect((await draft.submit()).ok).toBe(true);
+    expect(requests.at(-1)![0]!.strategy).toBe(chosen);
+    // `-` is the command line's standard input: it names no file.
+    draft.setExtra('-import_search_strategy -');
+    await draft.idle();
+    expect(given.at(-1)).toEqual([undefined, undefined]);
+    // The chosen file changed on the disk: of the two files, the message names the one that cannot be read.
+    refuse = true;
+    const registry = file('my.ini', '[BLAST]\n');
+    draft.setConffile(registry);
+    draft.setExtra('-conffile c.ini -import_search_strategy s.asn');
+    await draft.idle();
+    const words = (name: string) => `The file chosen for ${name} could not be read: The file could not be read. Choose it again.`;
+    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: words('-import_search_strategy s.asn (saved.asn)') });
+    registry.slice = () => ({ arrayBuffer: () => Promise.reject(new Error('gone')) }) as unknown as Blob;
+    draft.setConffile(undefined);
+    draft.setConffile(registry);
+    await draft.idle();
+    expect(draft.state.get().validation).toEqual({ state: 'invalid', message: words('-conffile c.ini (my.ini)') });
   });
 
   // The row of -conffile follows the argv: it goes when the argv cannot be made or the program changes

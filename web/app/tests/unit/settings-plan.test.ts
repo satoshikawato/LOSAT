@@ -144,6 +144,31 @@ describe('a settings file with options that the form does not take', () => {
     expect(other.draft.state.get().conffiles.blastn).toBeUndefined();
   });
 
+  it('keeps the option of a search strategy file, and asks for the file under its name', async () => {
+    const form = await blastnForm();
+    form.draft.setExtra('-import_search_strategy saved.asn');
+    form.draft.setStrategy(new File(['Blast4-request'], 'chosen.asn'));
+    await form.draft.idle();
+    const file = form.save();
+    await form.files.load(file);
+    expect(message(form)).toMatchObject({ kind: 'info', notApplied: [] });
+    expect(form.draft.state.get().strategies.blastn?.name).toBe('chosen.asn');
+
+    // A form with another strategy file: that one is not the settings' file.
+    const other = await blastnForm();
+    other.draft.setExtra('-import_search_strategy other.asn');
+    other.draft.setStrategy(new File(['Blast4-request'], 'other.asn'));
+    await other.draft.idle();
+    await other.files.load(file);
+    expect(message(other)).toMatchObject({ kind: 'partial', notApplied: ['-import_search_strategy saved.asn (choose the file)'] });
+    expect(other.draft.state.get().extra.blastn).toBe('-import_search_strategy saved.asn');
+    expect(other.draft.state.get().strategies.blastn).toBeUndefined();
+
+    // PSI-BLAST has no such option.
+    await other.files.load(settingsFile('psiblast', ['-import_search_strategy', 'saved.asn']));
+    expect(message(other)!.notApplied).toEqual(['-import_search_strategy saved.asn (not an option of PSIBLAST)']);
+  });
+
   it('selects the database of the file among those of the folder that the form holds', async () => {
     const form = await blastnForm();
     await form.draft.setSubjectDatabaseFiles([folderFile('dbs/a.nin'), folderFile('dbs/b.nin')]);

@@ -9,6 +9,7 @@ import {
   type OutputFormat,
   type OutputPlace,
   type RegistryFile,
+  type StrategyFile,
   type RunFile,
   type ShownIds,
 } from 'losat/domain';
@@ -137,6 +138,7 @@ class ManualEngine implements EngineGateway {
   readonly requests: EngineRunRequest[] = [];
   /** The registry files that `validate` was given, in order. */
   readonly registries: Array<RegistryFile | undefined> = [];
+  readonly strategies: Array<StrategyFile | undefined> = [];
   /** What the engine's start reads of every argv, or its message. */
   startResult: StartResult = { ok: true, start: { conffile: null, logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } };
   private readonly pending = new Map<
@@ -169,8 +171,9 @@ class ManualEngine implements EngineGateway {
   async start(): Promise<StartResult> {
     return this.startResult;
   }
-  async validate(_argv?: readonly string[], registry?: RegistryFile): Promise<ValidationResult> {
+  async validate(_argv?: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult> {
     this.registries.push(registry);
+    this.strategies.push(strategy);
     return { ok: true, dataLoaders: true, parseDeflines: false };
   }
   run(req: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
@@ -696,6 +699,49 @@ describe('Coordinator', () => {
     const { coordinator } = setup(engine);
     expect(await coordinator.enqueue(request)).toEqual({ ok: false, reason: 'argv', message: 'bad option' });
     expect(coordinator.state.get().runs).toHaveLength(0);
+  });
+
+  // The search strategy file of -import_search_strategy is read once at enqueue and given to the validation and the run
+  // under the argv's name, as the registry file of -conffile is; the run has no task to say, because the file gives it.
+  it('gives the search strategy file of -import_search_strategy to the validation and the run', async () => {
+    const engine = new ManualEngine();
+    const { coordinator } = setup(engine);
+    const text = 'Blast4-request ::= {}\n';
+    const sha256 = createHash('sha256').update(text).digest('hex');
+    const chosen = new File([text], 'saved search.asn');
+    const held = (coordinator as unknown as { strategies: Map<string, Blob> }).strategies;
+    const extra = ['-import_search_strategy', 's.asn'];
+    const runId = (await coordinator.enqueue({ ...request, extra, strategy: chosen })).runId!;
+    expect(engine.registries).toEqual([undefined]);
+    expect(engine.strategies.map((strategy) => strategy?.name)).toEqual(['s.asn']);
+    expect(await engine.strategies[0]!.file.text()).toBe(text);
+    const { snapshot } = viewOf(coordinator, runId)!;
+    expect(snapshot.strategy).toEqual({ name: 's.asn', fileName: 'saved search.asn', size: text.length, sha256 });
+    expect('conffile' in snapshot).toBe(false);
+    expect('task' in snapshot).toBe(false);
+    await waitFor(coordinator, runId, 'running');
+    expect(engine.requests[0]!.strategy).toEqual({ name: 's.asn', file: engine.strategies[0]!.file });
+    expect(held.size).toBe(1);
+    // A run that waits lets its file go when it is cancelled, and any run when it ends.
+    const waiting = (await coordinator.enqueue({ ...request, extra, strategy: chosen })).runId!;
+    expect(held.size).toBe(2);
+    coordinator.cancel(waiting);
+    expect(held.size).toBe(1);
+    engine.finish(runId);
+    await waitFor(coordinator, runId, 'completed');
+    expect(held.size).toBe(0);
+
+    // Without the option a chosen file is not read; one that the browser no longer reads is named with its option.
+    const plain = (await coordinator.enqueue({ ...request, strategy: chosen })).runId!;
+    expect(engine.strategies.at(-1)).toBeUndefined();
+    expect('strategy' in viewOf(coordinator, plain)!.snapshot).toBe(false);
+    const gone = new File([text], 'gone.asn');
+    gone.arrayBuffer = () => Promise.reject(new DOMException('The file could not be read.', 'NotReadableError'));
+    expect(await coordinator.enqueue({ ...request, extra, strategy: gone })).toEqual({
+      ok: false,
+      reason: 'argv',
+      message: 'The file chosen for -import_search_strategy s.asn (gone.asn) could not be read: The file could not be read. Choose it again.',
+    });
   });
 
   // NCBI's application start (line RG E1w-3b): the engine's start of the argv names the registry

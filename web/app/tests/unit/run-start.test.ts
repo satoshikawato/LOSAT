@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { instantiateSerial, reactorControl, reopening, RunDirectory, RunOutputReceiver, WasmEngine } from 'losat';
-import { ARCHIVE_STREAM, readStoredZip, type FoundSubject, type OutputPlace, type RegistryFile, type RunFile } from 'losat/domain';
+import { ARCHIVE_STREAM, readStoredZip, type FoundSubject, type OutputPlace, type RegistryFile, type RunFile, type StrategyFile } from 'losat/domain';
 import {
   DIAGNOSTICS_STREAM,
   FileReadError,
@@ -426,6 +426,18 @@ describe("the Data worker's validate with the registry file of -conffile", () =>
       'shared validate blastp held=[]',
     ]);
     expect(opened).toBe(2);
+    // A search strategy file is kind 3, on an instance of its own too, beside a registry file or alone.
+    log.length = 0;
+    const strategy = { name: 's.asn', file: new Blob(['Blast4-request']) };
+    await control.validate(['blastp', '-import_search_strategy', 's.asn'], undefined, strategy);
+    await control.validate(['blastp', '-conffile', 'c.ini', '-import_search_strategy', 's.asn'], { name: 'c.ini', file: new Blob(['[BLAST]\n']) }, strategy);
+    expect(log).toEqual([
+      'own3 begin 3 s.asn 14',
+      'own3 validate blastp -import_search_strategy s.asn held=[s.asn]',
+      'own4 begin 2 c.ini 8',
+      'own4 begin 3 s.asn 14',
+      'own4 validate blastp -conffile c.ini -import_search_strategy s.asn held=[c.ini,s.asn]',
+    ]);
     // The verdict and start are the engine's.
     const { abi } = fakeExports({ validate: 'LOSAT query/options error: bad' });
     const engine = reactorControl(async () => abi, async () => fakeExports({ validate: 'LOSAT query/options error: bad' }).abi);
@@ -696,7 +708,7 @@ function runtimeWith(abi: ReactorAbi) {
 }
 
 /** A run of `words` after the inputs, whose output sink records what the Engine worker sent. */
-function workerRun(words: readonly string[], conffile?: RegistryFile) {
+function workerRun(words: readonly string[], conffile?: RegistryFile, strategy?: StrategyFile) {
   const received: Array<{ readonly type: string }> = [];
   const sink = { postMessage: (message: { readonly type: string }) => void received.push(message) };
   const input = (role: string) => ({ bytes: new Uint8Array([62, 10, 65]), records: [{ id: role, length: 3 }], key: `k-${role}` });
@@ -710,6 +722,7 @@ function workerRun(words: readonly string[], conffile?: RegistryFile) {
     query: input('q'),
     subject: input('s'),
     ...(conffile === undefined ? {} : { conffile }),
+    ...(strategy === undefined ? {} : { strategy }),
   };
   const delivered = async () => received;
   const close = () => undefined;
@@ -747,6 +760,30 @@ describe("the Engine worker's runtime and the files of a run", () => {
     const next = workerRun([]);
     expect('runFiles' in (await runtimeWith(plain.abi).run(next.run, next.sink, () => undefined))).toBe(false);
     expect(plain.calls.some((call) => call.startsWith('begin') || call.startsWith('file release'))).toBe(false);
+    next.close();
+  });
+
+  it('registers the file of -import_search_strategy as a search strategy, beside that of -conffile, for this search only', async () => {
+    const { abi, calls } = fakeAbi();
+    const strategy = { name: 's.asn', file: new Blob(['Blast4-request']) };
+    const words = ['-conffile', 'c.ini', '-import_search_strategy', 's.asn'];
+    const { run, sink, close } = workerRun(words, CONFFILE, strategy);
+    await runtimeWith(abi).run(run, sink, () => undefined);
+    expect(calls.filter((call) => /^(begin|validate|file release)/.test(call))).toEqual([
+      'begin 2 c.ini 8',
+      'begin 3 s.asn 14',
+      `validate tblastx -query q.fa -subject s.fa ${words.join(' ')} -num_threads 1`,
+      'file release 101',
+      'file release 102',
+    ]);
+    close();
+    // A strategy file that cannot be read ends the search; the registry file that the instance took before it goes.
+    const failed = fakeAbi();
+    const gone = { slice: () => ({ arrayBuffer: () => Promise.reject(new Error('gone')) }), size: 14 } as unknown as Blob;
+    const next = workerRun(words, CONFFILE, { name: 's.asn', file: gone });
+    await expect(runtimeWith(failed.abi).run(next.run, next.sink, () => undefined)).rejects.toThrow('gone');
+    expect(failed.calls.filter((call) => /^(validate|file release)/.test(call))).toContain('file release 101');
+    expect(failed.calls.some((call) => call.startsWith('validate'))).toBe(false);
     next.close();
   });
 

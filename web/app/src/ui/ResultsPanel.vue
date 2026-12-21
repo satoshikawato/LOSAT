@@ -328,6 +328,8 @@ const programText = computed(() => {
   if (run === undefined) return '';
   const task = loaded.value?.run.snapshot.runId === run.snapshot.runId ? loaded.value.task : undefined;
   const label = programById(run.snapshot.program).label;
+  // The task of a search strategy file is not the argv's.
+  if (run.snapshot.strategy !== undefined && run.snapshot.prints === undefined) return `${label} (search strategy ${run.snapshot.strategy.fileName})`;
   // A run that printed the command line's help or version used no task (line WQA's D20 round 3, 2026-11-23).
   return task === undefined || run.snapshot.prints !== undefined ? label : `${label} (task ${task})`;
 });

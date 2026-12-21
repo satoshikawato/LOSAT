@@ -321,6 +321,28 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     expect(form.remembered.subject).toBeUndefined();
   });
 
+  it('keeps the search strategy file of the run, and asks for it where the form has another', async () => {
+    const { form } = await searched({});
+    form.draft.setExtra('-import_search_strategy s.asn');
+    form.draft.setStrategy(new File(['Blast4-request'], 'chosen.asn'));
+    await form.draft.idle();
+    const [run] = await form.search();
+    expect(run!.strategy).toMatchObject({ name: 's.asn', fileName: 'chosen.asn' });
+    form.draft.setExtra('');
+    await form.draft.idle();
+    await form.files.edit(run!);
+    expect(message(form)).toBeUndefined();
+    const [again] = await form.search();
+    expect(again!.argv).toEqual(run!.argv);
+    expect(again!.strategy).toEqual(run!.strategy);
+    form.draft.setStrategy(new File(['another strategy'], 'chosen.asn'));
+    await form.draft.idle();
+    await form.files.edit(run!);
+    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-import_search_strategy s.asn (choose the file)'] });
+    expect(form.draft.state.get().extra.blastn).toBe('-import_search_strategy s.asn');
+    expect(form.draft.state.get().strategies.blastn).toBeUndefined();
+  });
+
   it('keeps the registry file of the run, and asks for it where the form has another', async () => {
     const { form } = await searched({
       validate: (argv) => (argv.includes('-conffile') ? { ok: true, dataLoaders: true, parseDeflines: false } : undefined),

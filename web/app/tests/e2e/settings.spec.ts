@@ -31,13 +31,14 @@ async function saveSettings(page: Page): Promise<{ name: string; bytes: Buffer }
   return { name: download.suggestedFilename(), bytes: readFileSync((await download.path())!) };
 }
 
-// A listener that stays: Playwright keeps the browser's own file dialog away only while the page has one. With the waiter
-// of each load alone, Firefox gave no chooser in 1 of about 15 loads, and none for that input afterwards, as for one whose
-// own dialog is open (the button's click and input.click() ran, with a user's activation); with this listener, 0 of 1200.
-const keepChooser = (): void => undefined;
+// A listener that stays from the page's opening: Playwright keeps the browser's own file dialog away only while the page has
+// one. With the waiter of each load alone, Firefox gave no chooser in 1 of about 15 loads, and none for that input afterwards,
+// as for one whose own dialog is open (the button's click and input.click() ran, with a user's activation).
+test.beforeEach(({ context }) => {
+  context.on('page', (page) => page.on('filechooser', () => undefined));
+});
 
 async function loadSettings(page: Page, name: string, content: string | Buffer): Promise<void> {
-  page.on('filechooser', keepChooser);
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByTestId('settings-load').click()]);
   await chooser.setFiles({ name, mimeType: 'application/json', buffer: Buffer.from(content) });
 }

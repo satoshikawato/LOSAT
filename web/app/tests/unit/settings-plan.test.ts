@@ -64,6 +64,16 @@ describe('a settings file with options that the form does not take', () => {
     expect(run!.query.name).toBe('q.fasta');
   });
 
+  it('changes the program, also to one that this page has not shown yet', async () => {
+    const form = await blastnForm();
+    await form.files.load(settingsFile('psiblast', ['-num_iterations', '3', '-in_msa', 'family.aln']));
+    expect(form.draft.state.get()).toMatchObject({ program: 'psiblast', querySource: 'msa', values: { psiblast: { '-num_iterations': '3' } } });
+    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-in_msa family.aln (choose the file)'] });
+    await form.files.load(settingsFile('blastx', ['-query_gencode', '11']));
+    expect(form.draft.state.get().program).toBe('blastx');
+    expect(form.draft.settings()).toEqual({ program: 'blastx', options: ['-query_gencode', '11'], threads: 'auto' });
+  });
+
   it('counts the ones after the twentieth', async () => {
     const form = await blastnForm();
     await form.files.load(settingsFile('blastn', Array.from({ length: 25 }, (_, i) => `word${i}`)));

@@ -218,6 +218,30 @@ describe('Edit Search of a run with FASTA', () => {
     expect(message(form)).toBeUndefined();
   });
 
+  it('takes away what would keep the run from being searched: a file that cannot be read, accessions that are not fetched', async () => {
+    const { form, run } = await searched();
+    form.draft.addFiles('query', [new File([new Uint8Array([0x1f, 0x8b, 8, 0, 1])], 'broken.fa.gz')]);
+    form.draft.setPaste('subject', 'NC_000932.1\n');
+    await form.draft.idle();
+    expect(form.sources('query').map((source) => source.status)).toEqual(['ready', 'failed']);
+    expect(form.draft.readiness()).toBeDefined();
+    await form.files.edit(run);
+    expect(form.draft.readiness()).toBeUndefined();
+    const [again] = await form.search();
+    expect(again!.argv).toEqual(run.argv);
+    expect([again!.query.sha256, again!.subject.sha256]).toEqual([run.query.sha256, run.subject.sha256]);
+  });
+
+  it('waits for an input that is still being read', async () => {
+    const { form, run } = await searched();
+    replace(form, 'query', fasta('q.fasta', Q));
+    expect(form.sources('query')[0]!.status).toBe('indexing');
+    const { key } = form.sources('query')[0]!;
+    await form.files.edit(run);
+    expect(form.sources('query').map((source) => [source.key, source.status])).toEqual([[key, 'ready']]);
+    expect(form.draft.readiness()).toBeUndefined();
+  });
+
   it('starts the search that is on its way into the form when Run LOSAT is pressed', async () => {
     const { form, run } = await searched();
     replace(form, 'query', fasta('other.fa', TWO));
@@ -276,6 +300,52 @@ describe('Edit Search of a run with a file that a run does not keep', () => {
     await form.draft.idle();
     const [again] = await form.search();
     expect(again!.argv).toEqual(run!.argv);
+  });
+
+  it('keeps the database that a makeblastdb run made, and names that run where the form does not have it', async () => {
+    const { form } = await searched();
+    const made = { kind: 'nucleotide', files: [new File(['data'], 'db.nin')], names: ['run7/db.nin'], runNumber: 7 } as const;
+    await form.draft.useMadeDatabase(made);
+    await form.draft.idle();
+    const [run] = await form.search();
+    form.draft.setSubjectSource('fasta');
+    await form.files.edit(run!);
+    expect(message(form)).toBeUndefined();
+    expect(form.draft.state.get().database).toMatchObject({ selected: 'run7/db', madeBy: 7 });
+    await pick(form, 'mydb', 'nt');
+    await form.files.edit(run!);
+    expect(message(form)!.text).toBe('Loaded Run 2. Choose the database run7/db (made by run 7) again.');
+    expect(form.draft.state.get().database.selected).toBeUndefined();
+    // No folder of the disk has it, so the form names none to choose, now or after a reload.
+    expect(form.draft.state.get().database.remembered).toBeUndefined();
+    expect(form.remembered.subject).toBeUndefined();
+  });
+
+  it('keeps the registry file of the run, and asks for it where the form has another', async () => {
+    const { form } = await searched({
+      validate: (argv) => (argv.includes('-conffile') ? { ok: true, dataLoaders: true, parseDeflines: false } : undefined),
+      start: (argv) =>
+        argv.includes('-conffile')
+          ? { ok: true, start: { conffile: 'my.ini', logFile: null, strategyFile: null, dryRun: false, registerInputs: false, prints: null, database: false } }
+          : undefined,
+    });
+    form.draft.setExtra('-conffile my.ini');
+    form.draft.setConffile(new File(['[BLAST]\n'], 'chosen.ini'));
+    await form.draft.idle();
+    const [run] = await form.search();
+    form.draft.setExtra('');
+    await form.draft.idle();
+    await form.files.edit(run!);
+    expect(message(form)).toBeUndefined();
+    const [again] = await form.search();
+    expect(again!.argv).toEqual(run!.argv);
+    expect(again!.conffile).toEqual(run!.conffile);
+    form.draft.setConffile(new File(['[NCBI]\nx=1\n'], 'chosen.ini'));
+    await form.draft.idle();
+    await form.files.edit(run!);
+    expect(message(form)).toMatchObject({ kind: 'partial', notApplied: ['-conffile my.ini (choose the file)'] });
+    expect(form.draft.state.get().extra.blastn).toBe('-conffile my.ini');
+    expect(form.draft.state.get().conffiles.blastn).toBeUndefined();
   });
 
   it('goes back from a database to the FASTA of the run', async () => {

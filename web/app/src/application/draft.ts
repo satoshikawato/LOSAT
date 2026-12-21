@@ -1719,11 +1719,13 @@ export class SearchDraft {
   /**
    * Whether the form's role has the input of a run: the same records of the same source, or an input of the same bytes. Of a run
    * that was not one of several, the input is all that the role would search; one that Separate would search in parts is
-   * combined again.
+   * combined again. A role that no search can start with (a file that could not be read, accessions that are not fetched)
+   * does not have it.
    */
   private async holdsInput(role: InputRole, input: InputSnapshot, group: boolean): Promise<boolean> {
-    const ready = this.role(role).sources.filter((source) => source.status === 'ready');
-    const searched = group ? this.inputGroups(role) : ready.length === 0 ? [] : [ready];
+    const all = this.role(role).sources;
+    if (this.accessionProblem(role) !== undefined || all.some((source) => source.status !== 'ready')) return false;
+    const searched = group ? this.inputGroups(role) : all.length === 0 ? [] : [all];
     for (const sources of searched) {
       const revisionIds = await Promise.all(sources.map((source) => this.revisionFor(source)));
       const records = sources.flatMap((source) => includedOf(source));

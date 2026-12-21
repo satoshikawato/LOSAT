@@ -3,7 +3,7 @@
 // search; what the form could not take is said with the reason.
 import { failureText } from 'losat/domain';
 import { isUnavailable } from 'losat/ports';
-import type { RunSnapshot } from '../domain/run';
+import type { DatabaseSnapshot, RunSnapshot } from '../domain/run';
 import {
   readSettings,
   settingsFileName,
@@ -112,13 +112,18 @@ export class SearchSettingsFiles {
 /** What "Edit Search" left to the user; nothing where the form has the whole search again, as it shows. */
 function editMessage(run: RunSnapshot, { missing, notApplied }: AppliedSettings): SettingsMessage | undefined {
   if (missing.length === 0 && notApplied.length === 0) return undefined;
-  const again = missing.map((role) => (role === 'query' ? `the query file ${run.queryFile!.name}` : `the database ${run.database!.name}`));
+  const again = missing.map((role) => (role === 'query' ? `the query file ${run.queryFile!.name}` : `the database ${databaseText(run.database!)}`));
   return {
     kind: 'partial',
     from: 'run',
     text: `Loaded Run ${run.number}.${again.length === 0 ? '' : ` Choose ${again.join(' and ')} again.`}`,
     notApplied: named(notApplied),
   };
+}
+
+/** The database as the run names it; one that a makeblastdb run made is on no disk to choose it from, so its run is named. */
+function databaseText({ name, madeBy }: DatabaseSnapshot): string {
+  return madeBy === undefined ? name : `${name} (made by run ${madeBy})`;
 }
 
 function named(items: readonly string[]): readonly string[] {

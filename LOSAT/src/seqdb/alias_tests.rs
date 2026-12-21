@@ -2171,3 +2171,33 @@ fn a_name_found_in_the_working_directory_is_placed_by_its_spelling() {
     assert!(!via_blastdb.by_spelling);
     assert!(super::OutputFolder::outside(b"db", &via_blastdb).is_some());
 }
+
+/// The database or volume that a file is one of by its name: the extensions of its molecule, and
+/// all of them.
+#[test]
+fn database_of_file_takes_the_extensions_of_the_molecule() {
+    let protein = |file: &str| {
+        super::database_of_file(file.as_bytes(), SeqType::Protein)
+            .map(|database| String::from_utf8(database.to_vec()).unwrap())
+    };
+    for (file, database) in [
+        ("db.phr", "db"),
+        ("dbs/db.00.pin", "dbs/db.00"),
+        ("db.pal", "db"),
+        ("db.pdb", "db"),
+        ("db.pdb-lock", "db"),
+        ("db.pto", "db"),
+        ("db.pxm", "db"),
+    ] {
+        assert_eq!(protein(file).as_deref(), Some(database), "{file}");
+    }
+    for file in [
+        "db", "phr", "db.nhr", "db.hr", "db.phr.1", "db.phrx", "db.p", "db.asn", "",
+    ] {
+        assert_eq!(protein(file), None, "{file}");
+    }
+    assert_eq!(
+        super::database_of_file(b"db.nhr", SeqType::Nucleotide),
+        Some(&b"db"[..])
+    );
+}

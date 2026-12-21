@@ -150,9 +150,10 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
         const got = hits[i]!.letters;
         same(got, written(i).slice(from - 1, to), where(i));
         expect(hits[i]!.header).toContain(`:${from}-${to} run=`);
-        expect(hits[i]!.header).toContain(` hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} `);
         const translated = TRANSLATED[program]!.includes(role);
         const minus = start > end;
+        const unit = program === 'blastn' || translated ? 'nt' : 'aa';
+        expect(hits[i]!.header).toContain(` length=${written(i).length} unit=${unit} hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} hit_strand=${minus ? 'minus' : 'plus'}`);
         expect(minus, where(i)).toBe(translated ? frame < 0 : program === 'blastn' && role === 'subject' && frame < 0);
         const turned = minus ? reverseComplement(got) : got;
         same(translated ? translate(turned, codes[role]) : turned, aligned.replaceAll('-', ''), `${where(i)} aligned`);

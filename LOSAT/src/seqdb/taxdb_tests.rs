@@ -1010,3 +1010,19 @@ fn lookup_files_includes_bti_and_paired_btd_when_bti_exists() {
         "None stays empty when taxdb.bti exists"
     );
 }
+
+#[test]
+fn is_taxdb_file_takes_the_index_and_its_data_in_any_folder() {
+    for (file, expected) in [
+        ("taxdb.bti", true),
+        ("taxdb.btd", true),
+        ("/data/dbs/taxdb.btd", true),
+        ("taxdb", false),
+        ("taxdb.bti.1", false),
+        ("mytaxdb.bti", false),
+        ("taxdb.bti/x", false),
+        ("taxonomy4blast.sqlite3", false),
+    ] {
+        assert_eq!(super::is_taxdb_file(file.as_bytes()), expected, "{file}");
+    }
+}

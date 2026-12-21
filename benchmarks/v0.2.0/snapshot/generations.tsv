@@ -1,0 +1,9 @@
+case	mode_label	program	task	threads	form	v010_wall_s	v010_rss_mib	ncbi_arm	ncbi_wall_s	ncbi_rss_mib	ncbi_subj_wall_s	ncbi_subj_rss_mib	losat_wall_s	losat_rss_mib	parity_arm	v010_parity	losat_parity	runs	run_set
+G2_mb	megablast	blastn	megablast	1	subject	923.5384	221.0	ncbi_db	111.5743	138.5469	113.1342	439.9883	58.5698	42.1875	ncbi_subj	diff	same_as_ncbi	3/3/3	tier1_v22@6739af03d
+G2_mb	megablast	blastn	megablast	16	subject	57.7318	2032.0	ncbi_db	10.4257	139.5391	112.5625	439.543	3.8828	64.082	ncbi_subj	diff	same_as_ncbi	3/3/3	tier1_v22@6739af03d
+G2_bn	blastn	blastn	blastn	1	subject	325.171	3833.7852	ncbi_db	294.3033	129.4844	297.1357	630.043	63.6712	44.0312	ncbi_subj	same_as_ncbi	same_as_ncbi	3/3/3	tier1_v22@6739af03d
+G2_bn	blastn	blastn	blastn	16	subject	210.5561	3858.9883	ncbi_db	18.6706	1915.4062	265.6564	630.1094	4.5922	71.6289	ncbi_subj	same_as_ncbi	same_as_ncbi	3/3/3	tier1_v22@6739af03d
+G2_bp	blastp	blastp	blastp	1	subject	191.166	437.0	ncbi_db	133.7944	80.0469	132.3974	155.2891	42.7354	33.0	ncbi_subj	same_as_ncbi	same_as_ncbi	3/3/3	tier1_v22@6739af03d
+G2_bp	blastp	blastp	blastp	16	subject	15.6589	577.5703	ncbi_db	9.0203	132.0	131.8215	155.332	2.8812	49.6562	ncbi_subj	same_as_ncbi	same_as_ncbi	3/3/3	tier1_v22@6739af03d
+G2_tbx	tblastx	tblastx	tblastx	1	subject	669.7627	840.0391	ncbi_db	21430.1027	302.5195	5081.5639	278.8086	75.511	161.3672	ncbi_db	diff	same_as_ncbi	1/1/1	tier1_v22@6739af03d
+G2_tbx	tblastx	tblastx	tblastx	16	subject	187.7303	1486.1875	ncbi_db	3004.7532	727.5664	1651.6132	279.7109	4.61	555.6094	ncbi_db	diff	same_as_ncbi	1/1/1	tier1_v22@6739af03d

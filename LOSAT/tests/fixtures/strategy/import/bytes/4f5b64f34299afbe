@@ -1,0 +1,3 @@
+Warning: [tblastn] Overriding database/subject in saved strategy
+Warning: [tblastn] Overriding query in saved strategy
+BLAST engine error: Invalid specification of query location (start cannot be larger than stop)

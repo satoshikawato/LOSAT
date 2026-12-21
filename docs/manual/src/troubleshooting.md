@@ -1,22 +1,16 @@
 # Troubleshooting
 
-Questions and answers for the problems people meet most. Each answer is based on what LOSAT v0.2.0 does. If your problem is not here, see [Where to report a problem](#where-to-report-a-problem).
+Common issues in LOSAT v0.2.0. For unlisted problems, see [Where to report a problem](#where-to-report-a-problem).
 
 ## LOSAT says an option is not supported
-
-**What does it look like?**
 
 ```text
 Error: the NCBI BLAST+ option -remote is not supported by LOSAT's BLASTN
 ```
 
-The command exits with status 1 and runs nothing. For an output format that NCBI writes and LOSAT does not (`tblastn -in_pssm -outfmt 11`), see [Output formats](output-formats.md) and [Which `-outfmt` values `psiblast`, `deltablast` and `tblastn -in_pssm` write](#which--outfmt-values-psiblast-deltablast-and-tblastn--in_pssm-write).
+LOSAT exits with status 1 without running rather than ignoring unsupported flags. Check [What LOSAT refuses](refusals.md) and the program's page (for `tblastn -in_pssm -outfmt 11`, see [Output formats](output-formats.md) and [below](#which--outfmt-values-psiblast-deltablast-and-tblastn--in_pssm-write)). `-remote` and `-entrez_query` (NCBI's servers), and `-import_search_strategy` in `psiblast`, `deltablast`, `rpsblast` and `rpstblastn` or with a binary or XML strategy file, need NCBI BLAST+ ([Introduction](introduction.md) lists deferred features).
 
-**Why?** LOSAT stops with an error for each option and value it does not implement. It never ignores an option and never runs something else in its place, so a result you get is the result you asked for.
-
-**What can I do?** Look the option up in [What LOSAT refuses](refusals.md) and on the page of your program. Options that need NCBI's servers (`-remote`, `-entrez_query`) and `-import_search_strategy` are not available. For an option that is refused, use NCBI BLAST+ for that run. The [Introduction](introduction.md) lists the programs and options planned for a later release.
-
-A different message, NCBI's short usage followed by `Error: Unknown argument: "xyz"` (exit status 1), means the option does not exist. Check the spelling with `losat <program> -help`. LOSAT takes NCBI's single-dash names (`-evalue`, not `--evalue`).
+Short usage plus `Error: Unknown argument: "xyz"` (exit status 1) means an unknown flag: check `losat <program> -help` and use single dashes (`-evalue`, not `--evalue`).
 
 ## `losat --install-shims` stops with "nothing was installed"
 
@@ -24,20 +18,11 @@ A different message, NCBI's short usage followed by `Error: Unknown argument: "x
 losat --install-shims: these files exist and are not this executable; nothing was installed: /path/to/bin/blastn
 ```
 
-A file with one of the 19 program names is already in the folder, often NCBI's own `blastn`. LOSAT never overwrites a file that is not a LOSAT link or copy, and it makes none of the names when one is in the way. Exit status is 1.
-
-You can:
-
-- give another folder, `losat --install-shims ~/losat-bin`, and put that folder first on your `PATH`; or
-- rename or remove the file that is in the way, then run the command again.
-
-Links made by an earlier LOSAT are replaced without a message, so you can run the command again after an upgrade. See [Coming from NCBI BLAST+](from-ncbi-blast.md).
+One of the 22 program names already exists and is not an earlier LOSAT shim (e.g. NCBI's `blastn`), so LOSAT exits with status 1 without writing anything. Install into another folder first on `PATH` (`losat --install-shims ~/losat-bin`), or remove the conflicting file and re-run. Earlier LOSAT shims are replaced automatically ([Coming from NCBI BLAST+](from-ncbi-blast.md)).
 
 ## `blastn: command not found`, or the wrong `blastn` answers
 
-The names exist only after `losat --install-shims`. Make sure the folder you gave is on your `PATH`, and before any folder with NCBI's programs if you want LOSAT to answer. `blastn -version` shows who answers: LOSAT's first line ends with `compatible (LOSAT 0.2.0)` (`blastn: 2.17.0+ compatible (LOSAT 0.2.0)`) and its second line starts with `Package: LOSAT`.
-
-If you moved or replaced `losat` after making the links, run `losat --install-shims DIR` again.
+Run `losat --install-shims`, place that folder on `PATH` before NCBI BLAST+, and re-run `losat --install-shims DIR` if `losat` moved or was replaced. `blastn -version` shows who answers: LOSAT prints `blastn: 2.17.0+ compatible (LOSAT 0.2.0)` and `Package: LOSAT...`.
 
 ## The database is not found
 
@@ -45,95 +30,75 @@ If you moved or replaced `losat` after making the links, run `losat --install-sh
 LOSAT database error: No alias or index file found for protein database [nodb] in search path [...]
 ```
 
-The message is NCBI's; where NCBI starts it with `BLAST Database error:`, LOSAT starts it with `LOSAT database error:`. Check the database name, that it is a protein or nucleotide database as the program needs (`blastp` reads protein, `blastn` reads nucleotide), and where LOSAT looks for it: the current directory, then the directories in `BLASTDB`, then the configuration in `.ncbirc`, as NCBI BLAST+ does. See [BLAST databases](databases.md).
+The message is NCBI's, with `LOSAT database error:` where NCBI writes `BLAST Database error:` ([Differences](differences.md#the-version-line-and-the-error-prefixes-name-losat)). Check the database name, molecule type (`blastp` reads protein; `blastn` reads nucleotide), and search path (current folder, `BLASTDB`, `.ncbirc`; [BLAST databases](databases.md#where-losat-looks-for-a-database)).
 
 ## A `-seqidlist` warning names `blastdb_aliastool`
 
-With a text file in `-seqidlist` or `-negative_seqidlist`, LOSAT writes NCBI's warning on the standard error (`Warning: [blastp] To obtain better run time performance, please run blastdb_aliastool -seqid_file_in <INPUT_FILE_NAME> -seqid_file_out <OUT_FILE_NAME> and use <OUT_FILE_NAME> as the argument to -seqidlist`). The search runs normally. To get a binary list, run [`losat blastdb_aliastool -seqid_file_in`](programs/blastdb_aliastool.md). LOSAT reads both the text and the binary list.
+Text `-seqidlist` or `-negative_seqidlist` files print `Warning: [blastp] To obtain better run time performance, please run blastdb_aliastool -seqid_file_in <INPUT_FILE_NAME> -seqid_file_out <OUT_FILE_NAME> and use <OUT_FILE_NAME> as the argument to -seqidlist` on stderr while searching normally. Convert via [`losat blastdb_aliastool -seqid_file_in`](programs/blastdb_aliastool.md) if desired; text and binary lists both work.
 
 ## A compressed input fails
 
-A `-query`, `-subject` or `makeblastdb -in` file whose name ends in `.gz`, `.bz2` or `.zst` is decompressed by LOSAT, and the name alone decides. If the file is not really compressed, LOSAT stops before the search with a message such as `-query: 'x.fa.gz' is named .gz but is not gzip data` (exit status 1). Rename the file, or decompress it yourself.
-
-A search program writes the decompressed data into a temporary file next to the input first. If that folder refuses it or has no room, LOSAT uses the folder in `TMPDIR`, so point `TMPDIR` to one with room. `makeblastdb` streams and needs no copy. A WASI command has no `TMPDIR` to fall back on: if the input's folder refuses the copy, it stops; see [WASI host problems](#wasi-host-problems).
+`-query`, `-subject` and `makeblastdb -in` files named `.gz`, `.bz2` or `.zst` inflate by suffix alone. A file with those suffixes that is not really compressed fails before searching (`-query: 'x.fa.gz' is named .gz but is not gzip data`, exit status 1); rename or decompress it. Search programs write the inflated copy next to the input; if that folder refuses it or has no room, they use `TMPDIR`, so point it to a folder with room (`makeblastdb` streams without a copy; [Environment variables](environment.md#temporary-files)); WASI has no `TMPDIR` ([below](#wasi-host-problems)).
 
 ## macOS blocks the downloaded program
 
-Files you download with a browser can carry a quarantine mark. macOS (Gatekeeper) can then refuse to start `losat`, with a message that it cannot be opened because it comes from an unidentified developer. The release binaries are not code-signed or notarized, so this can happen.
-
-If you trust the file you downloaded, remove the mark. In a terminal, go to the folder with `losat` and run:
+A browser download can carry a quarantine mark; Gatekeeper can then refuse to start the unsigned `losat`, saying it cannot be opened because it comes from an unidentified developer. This is the standard macOS step, not something LOSAT checks (the maintainers cannot test on Apple hardware). If you trust the file, first [check it](installation.md#check-a-download) against `SHA256SUMS`, then clear the mark:
 
 ```bash
 xattr -d com.apple.quarantine ./losat
+# unpacked folder: xattr -dr com.apple.quarantine LOSAT-0.2.0-aarch64-apple-darwin
+./losat --version
 ```
-
-Use `xattr -dr com.apple.quarantine LOSAT-0.2.0-aarch64-apple-darwin` for the whole unpacked folder. Then run `./losat --version`.
-
-The maintainers cannot test on Apple hardware, so this is the standard macOS step and not something LOSAT checks. To be sure the file is the one the project published, [check it](installation.md#check-a-download) against `SHA256SUMS` first.
 
 ## Windows
 
-- **A warning when you run `losat.exe`.** The Windows binary is not code-signed, so Windows can ask you to confirm before it runs a downloaded file. This is Windows behaviour, and the same advice applies as on macOS: check the file against `SHA256SUMS` first.
-- **`losat` is not found.** Unzip the file, then put the folder with `losat.exe` on your `PATH`, or run it by its full path.
-- **The NCBI names.** On Windows `losat --install-shims` makes copies of `losat.exe`, not links. After you replace `losat.exe`, run the command again to refresh the copies.
-- **`BLASTDB` with several folders.** Separate them with `;` on Windows (`:` elsewhere).
-- **Times.** `makeblastdb` writes its times and the database date in local time, as NCBI BLAST+ does on Windows.
+- **Security prompt on `losat.exe`:** binaries are unsigned; check `SHA256SUMS` first.
+- **Not found or stale shims:** unzip, add `losat.exe`'s folder to `PATH` (or run it by its full path), and re-run `losat --install-shims` after upgrades to refresh `.exe` copies ([Platforms](platforms.md#windows) covers `;` in `BLASTDB` and local times).
 
 ## WASI host problems
 
-These apply when you run `losat.wasm` yourself. See [Platforms and WebAssembly](platforms.md) for the full list of what a host must pass.
+Applies when running `losat.wasm` directly ([Platforms and WebAssembly](platforms.md#wasi-losatwasm)):
 
-- **"File not found" for a file that exists.** The host must preopen the directory that holds it. The release tests give the module `/`.
-- **`makeblastdb` writes UTC times, or `New DB name:` shows `/...`.** The host did not pass `TZ` (or the zone files) and `PWD`. Pass both.
-- **A compressed input stops the search.** The WASI command writes the decompressed copy beside the input and has no temporary directory to fall back on. Make the input's folder writable for the module, or pipe the data to `-query -`.
-- **A path with `..` works when it should not.** With Node.js, `..` is read as text without looking at the directory before it, so `-query gone/../q.fa` reads `q.fa` even if `gone` does not exist. NCBI BLAST+ and native LOSAT stop with an error.
-- **Calls fail with `EINVAL` on large runs.** A host that passes pointers as signed numbers breaks once the module uses 2 GiB or more of memory. Pass WASI parameters as unsigned 32-bit values; the repository's Node.js runner does.
-- **The threaded module will not start.** It needs a host with shared memory and WASI threads. It declares a shared memory of up to 4 GiB less one page, and a host that cannot reserve that much address space fails when it creates the memory. The repository's Node.js runner (`LOSAT/tests/run_losat_wasi_threads.js`) retries with smaller maximums.
+| Symptom | Fix |
+| :--- | :--- |
+| `"File not found"` on an existing path | Preopen the folder in the host (release tests preopen `/`). |
+| `makeblastdb` prints UTC or `New DB name: /...` | Pass `TZ` (or zone files) and `PWD`. |
+| Compressed search input stops | Make the input's folder writable or pipe to `-query -` ([Platforms](platforms.md#what-a-wasi-host-must-pass)). |
+| Path with `..` works past a missing folder | Node.js reads `..` as text ([Platforms](platforms.md#a-nodejs-difference-with-)); native LOSAT and NCBI stop with an error. |
+| `EINVAL` at 2 GiB+ memory | Pass unsigned 32-bit WASI pointers/lengths (`LOSAT/tests/run_losat_wasi.js` does). |
+| Threaded module will not start | Needs shared memory and WASI threads (declares up to 4 GiB minus one page; `LOSAT/tests/run_losat_wasi_threads.js` retries smaller limits). |
 
 ## Memory and threads
 
-- **`-num_threads` sets the number of threads.** The default is 1. The output is the same at every thread count, and it is what NCBI BLAST+ writes with `-num_threads 1` (apart from the version line, which names LOSAT). `-mt_mode` is accepted and changes nothing in the output (`blastn`, `blastp`, `blastx` and `tblastn` take 0, 1 or 2; `rpsblast` and `rpstblastn` take 0 or 1; `tblastx` and `psiblast` have no `-mt_mode`, as in NCBI BLAST+ 2.17.0). `-num_threads` takes an integer of 1 or more (`rpsblast` also reads 0 as one thread for each volume of the database).
-- **Threads and memory.** The page [Threads, speed and memory](performance.md) explains how threads and memory use relate.
-- **A search of a compressed file needs room for the copy.** See "A compressed input fails" above.
-- **Development variables.** Variables that start with `LOSAT_X_`, and `LOSAT_TIMING`, are for development; leave them unset.
+`-num_threads` defaults to `1` (integers >= `1`; `rpsblast` also takes `0` = one thread per volume) and matches NCBI BLAST+ `-num_threads 1` output (apart from LOSAT's version line) at every count ([Threads, speed and memory](performance.md)). `-mt_mode` changes nothing (`0`, `1`, `2` in `blastn`, `blastp`, `blastx`, `tblastn`; `0`, `1` in `rpsblast`, `rpstblastn`; none in `tblastx`, `psiblast`). Keep `LOSAT_X_*` and `LOSAT_TIMING` unset.
 
 ## The output differs from NCBI BLAST+
 
-First check [Differences from NCBI BLAST+](differences.md). A few differences are on purpose, for example a local `tblastx` or `tblastn` subject translated with `-db_gencode` and the `CL:` tag of SAM output. If your case is not covered there, it is a bug: please report it.
+Check [Differences from NCBI BLAST+](differences.md) (e.g. local `tblastx`/`tblastn` `-db_gencode`, SAM `CL:`); report any unlisted difference.
 
 ## Which `-outfmt` values `psiblast`, `deltablast` and `tblastn -in_pssm` write
 
-`psiblast` writes `-outfmt 0` to `16`, `18` and `20` from a FASTA query, `-in_pssm`, `-in_msa` or `-phi_pattern`, at any `-num_iterations`, and `deltablast` writes `0` to `16`, `18` and `20` at any `-num_iterations`. `tblastn -in_pssm` writes every format but `11`.
+See [Output formats](output-formats.md#which-program-writes-which-format). Use NCBI BLAST+ for:
 
-- With `-phi_pattern`, formats `8`, `9` and `12` get NCBI's own error (exit status 3) where an alignment is found.
-- `tblastn -in_pssm -outfmt 11` stops (exit status 1) after the PSSM is read, because NCBI's own run of it stops with a C++ exception whose report changes from run to run. Where NCBI stops earlier, before the search or at a search strategy's request that its stream cannot write, LOSAT writes NCBI's error and its error archive instead.
-
-Use NCBI BLAST+ if your workflow requires those formats.
+- `psiblast -phi_pattern` `-outfmt 8`, `9` or `12` (hits NCBI's error, exit status 3, when an alignment is found).
+- `tblastn -in_pssm -outfmt 11` (exits with status 1 after reading the PSSM; where NCBI stops earlier, before the search or at a search strategy's request that its stream cannot write, LOSAT writes NCBI's error and its error archive).
 
 ## `rpsblast` or `rpstblastn` rejects `-subject`
 
-Both `rpsblast` and `rpstblastn` search profile databases (`-db`, such as CDD) only and have no `-subject` option, matching NCBI BLAST+ 2.17.0. Passing `-subject` prints NCBI's usage and `Unknown argument: "subject"`, and exits with status 1, as NCBI BLAST+ does.
+Both take `-db` only; `-subject` prints usage and `Unknown argument: "subject"` (exit status 1), as in NCBI BLAST+ 2.17.0.
 
 ## `blastn -use_index true` stops with an error
 
-`losat blastn -use_index true` searches with MegaBLAST index files built by `makembindex`. It refuses the search when an index volume is damaged or does not match the database (see [What LOSAT refuses](refusals.md#blastn)). Omit `-use_index true` to search without an index.
+`losat blastn -use_index true` refuses damaged or mismatched `makembindex` volumes ([What LOSAT refuses](refusals.md#blastn)); omit `-use_index true` to search unindexed.
 
 ## `deltablast`, `rpsblast`, `rpstblastn`, or `rpsbproc` is missing in Python (`pylosat`), Rust (`losat::api`), or LOSAT Web
 
-In v0.2.0, `losat::api`, `pylosat`, the `losat` npm package, and LOSAT Web run the six core search programs (`blastn`, `blastp`, `blastx`, `tblastn`, `tblastx`, `psiblast`). `losat::api` and `pylosat` wrap the eight tools (`makeblastdb`, `blastdbcmd`, `dustmasker`, `segmasker`, `windowmasker`, `convert2blastmask`, `makembindex` and `blast_formatter`), and the `losat` npm package and LOSAT Web run `windowmasker` and `blast_formatter`. `deltablast`, `rpsblast`, `rpstblastn` and `rpsbproc` run on the command line only (through `losat` or its installed shims).
+`losat::api`, `pylosat`, the `losat` npm package and LOSAT Web run `blastn`, `blastp`, `blastx`, `tblastn`, `tblastx` and `psiblast`, plus six tools (`windowmasker`, `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask`); `losat::api` and `pylosat` also wrap `blastdbcmd` and `makembindex`. `deltablast`, `rpsblast`, `rpstblastn`, `rpsbproc`, `makeprofiledb`, `blastdb_aliastool`, `blastdbcheck` and `cleanup-blastdb-volumes.py` are CLI-only.
 
 ## Full-precision E-values on macOS vs. NCBI BLAST+ built on macOS
 
-LOSAT computes `exp`, `log`, `log10` and `pow` with the same cross-platform floating-point routines on every target, so on macOS (`-outfmt 8` and `-outfmt 11` included) LOSAT matches the Linux x86_64 NCBI BLAST+ 2.17.0 bytes. An NCBI BLAST+ binary compiled natively against Apple's system `libm` can differ by 1 in the 15th significant digit of a full-precision E-value. See [Differences from NCBI BLAST+](differences.md#ncbis-own-builds-differ-across-platforms) and [Platforms and WebAssembly](platforms.md#macos).
+On macOS LOSAT writes the Linux x86_64 NCBI BLAST+ 2.17.0 bytes ([Platforms](platforms.md#macos)); an NCBI BLAST+ built on macOS against Apple's `libm` can differ by 1 in the 15th significant digit of a full-precision E-value ([Differences](differences.md#ncbis-own-builds-differ-across-platforms)).
 
 ## Where to report a problem
 
-Open an issue at [github.com/satoshikawato/LOSAT/issues](https://github.com/satoshikawato/LOSAT/issues) when LOSAT fails or its output differs from NCBI BLAST+ 2.17.0 for the same command. The issue form asks for:
-
-1. the exact LOSAT command line and the output of `losat --version`;
-2. the matching NCBI BLAST+ command and the output of `<program> -version` (write "not run" if you did not run it);
-3. a small input that shows the problem (attach files if they are long);
-4. the output you expected, and the output you got (for a difference, the lines that differ);
-5. your platform: operating system and architecture, or the WebAssembly host (browser, Node.js or another host).
-
-Use small public or synthetic sequences. Do not post confidential, restricted or proprietary data. Report a security vulnerability privately, through the repository's Security tab ("Report a vulnerability"), and not in a public issue.
+Open an issue at [github.com/satoshikawato/LOSAT/issues](https://github.com/satoshikawato/LOSAT/issues) with: (1) LOSAT command and `losat --version`; (2) matching NCBI command and `<program> -version` (or "not run"); (3) a small public or synthetic input that shows the problem (attach long files; no confidential, restricted or proprietary data); (4) expected vs. actual output (for a difference, the lines that differ); (5) OS and architecture, or the WebAssembly host (browser, Node.js or another). Report security vulnerabilities privately via the **Security** tab ("Report a vulnerability").

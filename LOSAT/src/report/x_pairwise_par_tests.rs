@@ -614,21 +614,27 @@ fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
     for hits in [None, Some(0), Some(3)] {
         assert_eq!(sorted(hits).subject_order, [3, 9, 4], "{hits:?}");
     }
-    // By the highest score and by the total score, 9 comes first and 4 right after 3.
-    for hits in [Some(1), Some(2)] {
+    // By the highest score and by the total score, 9 comes first and the copies right after
+    // each other, one hit: by the highest score 3, then 4; by the total score 4, then 3 (NCBI
+    // compares totals with `>=`, so its list sort puts the later of two equal hits first). The
+    // first shows the other's HSP after its own.
+    for (hits, shown, shown_rows) in [(Some(1), 3, [0, 3]), (Some(2), 4, [3, 0])] {
         let group = sorted(hits);
-        assert_eq!(group.subject_order, [9, 3], "{hits:?}");
-        assert_eq!(group.subject_hit_indices[&3], [0, 3], "{hits:?}");
-        assert_eq!((group.subject_hits[&3].len(), group.own_hsps(3)), (2, 1));
+        assert_eq!(group.subject_order, [9, shown], "{hits:?}");
+        assert_eq!(group.subject_hit_indices[&shown], shown_rows, "{hits:?}");
+        assert_eq!(
+            (group.subject_hits[&shown].len(), group.own_hsps(shown)),
+            (2, 1)
+        );
         assert_eq!(
             (group.described(2), group.aligned(1)),
-            (&[9, 3][..], &[9][..])
+            (&[9, shown][..], &[9][..])
         );
         let sort = ReportSort { hits, hsps: None };
         let s_idxs: Vec<u32> = rows.iter().map(|row| row.hit.s_idx).collect();
         let scores: Vec<HspScores> = rows.iter().map(HspScores::of).collect();
         let (reads, _) = QueryGroup::sorted_reads(&s_idxs, &scores, joins, sort, false).unwrap();
-        assert_eq!(reads, [vec![1, 2], vec![0, 3]], "{hits:?}");
+        assert_eq!(reads, [vec![1, 2], shown_rows.to_vec()], "{hits:?}");
         let reading = crate::report::pairwise::PairwiseReading {
             sort,
             shown: crate::report::db_subject::Shown {

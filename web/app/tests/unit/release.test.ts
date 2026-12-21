@@ -95,6 +95,15 @@ describe('releaseErrors', () => {
     ['another id in the list', (dist) => rewrite(dist, (release) => ({ ...release, id: '0'.repeat(16) })), 'release.json has the id "0000000000000000", but'],
     ['another id in the page', (dist) => writeFileSync(join(dist, 'index.html'), PAGE), 'index.html names the release "", and release.json "'],
     ['other headers', (dist) => writeFileSync(join(dist, '_headers'), '/*\n  X-Test: 1\n'), 'release.json has other headers than _headers'],
+    ['a rule for a host', (dist) => writeFileSync(join(dist, '_headers'), 'https://losat.example/*\n  X-Test: 1\n'), '_headers has the rule https://losat.example/*, but'],
+    ['a rule with a placeholder', (dist) => writeFileSync(join(dist, '_headers'), '/assets/:name\n  X-Test: 1\n'), '_headers has the rule /assets/:name, but'],
+    ['a rule with "*" inside', (dist) => writeFileSync(join(dist, '_headers'), '/assets/*.js\n  X-Test: 1\n'), '_headers has the rule /assets/*.js, but'],
+    [
+      'a header that two rules give one path',
+      (dist) => writeFileSync(join(dist, '_headers'), '/*\n  X-Test: 1\n/icon.svg\n  x-test: 2\n'),
+      '_headers gives X-Test in the rules /* and /icon.svg, which match the same paths',
+    ],
+    ['a header twice in one rule', (dist) => writeFileSync(join(dist, '_headers'), '/*\n  X-Test: 1\n  x-test: 2\n'), 'duplicate _headers header in one rule: x-test'],
     ['a page without the tag', (dist) => writeFileSync(join(dist, 'index.html'), '<head></head>'), 'index.html has no <meta name="losat-release">'],
     ['no page', (dist) => rmSync(join(dist, 'index.html')), 'release.json lists /, which the site does not have'],
   ])('finds %s', (_, spoil, message) => {

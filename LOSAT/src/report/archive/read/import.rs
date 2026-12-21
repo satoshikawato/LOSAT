@@ -43,9 +43,8 @@ use crate::report::serial::asn_types::Value;
 pub(crate) struct Command<'a> {
     /// `-import_search_strategy`'s value (`-`: the standard input).
     pub(crate) path: &'a Path,
-    /// The strategy's bytes when the caller holds them (the library API and LOSAT Web, which have
-    /// no file to name): read in place of the file `path`.
-    pub(crate) bytes: Option<&'a [u8]>,
+    /// Where the strategy's bytes come from.
+    pub(crate) source: Source<'a>,
     /// The running program's name in LOSAT's refusals (`BLASTN`, ...).
     pub(crate) program: &'static str,
     /// `override_query`: `-query` has a value other than `-`.
@@ -54,6 +53,19 @@ pub(crate) struct Command<'a> {
     pub(crate) override_subject: bool,
     /// `-use_index` given with a value other than its default (false).
     pub(crate) use_index_set: bool,
+}
+
+/// Where an import reads the strategy that `-import_search_strategy` names.
+#[derive(Clone, Copy)]
+pub(crate) enum Source<'a> {
+    /// The command line's file of that name (`-`: the standard input).
+    File,
+    /// The bytes that a caller holds under that name (the library API and LOSAT Web, which have
+    /// no file to name).
+    Bytes(&'a [u8]),
+    /// A caller that holds no file under that name (LOSAT Web's name that is not registered): the
+    /// command line's file that is not accessible.
+    Missing,
 }
 
 /// The strategy's subject when the command line does not override it.
@@ -399,12 +411,16 @@ pub(crate) fn recover(command: &Command<'_>) -> std::result::Result<Imported, Im
         warnings.push("Overriding megablast BLAST DB indexed options in saved strategy".into());
     }
     let program = command.program;
-    let to_files = command.bytes.is_none();
-    let value = match command.bytes {
-        Some(bytes) => extract_request(std::io::Cursor::new(bytes), program),
-        None => {
+    let to_files = matches!(command.source, Source::File);
+    let value = match command.source {
+        Source::Bytes(bytes) => extract_request(std::io::Cursor::new(bytes), program),
+        Source::File => {
             open_strategy(command.path, program).and_then(|input| extract_request(input, program))
         }
+        Source::Missing => Err(crate::cli::inaccessible(
+            "import_search_strategy",
+            command.path,
+        )),
     }
     .map_err(|e| fail(&warnings, e))?;
     let request = Request::from_strategy(value).map_err(|stop| {
@@ -1771,7 +1787,7 @@ impl Collected {
 /// returned as they are. The one import of the command line, the library API and LOSAT Web.
 pub(crate) fn apply(
     command: Commands,
-    source: Option<&[u8]>,
+    source: Source<'_>,
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<Commands> {
     use crate::algorithm::{blastn, blastp, blastx, tblastn, tblastx};
@@ -1795,38 +1811,55 @@ pub(crate) fn apply(
     }
 }
 
+/// Where [`apply_in_run`] writes the error archive of an import that fails.
+pub(crate) enum ErrorArchiveTo<'a> {
+    /// The command line's output: its `-out` file, else its standard output.
+    CommandLine,
+    /// The bytes of a caller that names no file (the library API and LOSAT Web, which give the
+    /// strategy's bytes): what the command line's output of the same arguments holds.
+    Bytes(&'a mut Vec<u8>),
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:128-133
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:913-929
-/// [`apply`] of a command line, at the start of its run. NCBI reads the strategy inside `Run`, so
-/// an error of the import ends as the run's later errors end: with `-outfmt 11`, the error
-/// archive of the posts until then and of the error (`PrintErrorArchive`) is the output. (The run
-/// of an import that is done saves the import's warnings itself, [`before_database`].)
+/// [`apply`] at the start of a run, the one import of the command line, the library API and
+/// LOSAT Web. NCBI reads the strategy inside `Run`, so an error of the import ends as the run's
+/// later errors end: where the arguments' `-outfmt` text is 11 (`ArchiveHandle::with_outfmt_text`),
+/// the error archive of the posts until then and of the error (`PrintErrorArchive`) is the output,
+/// written to `archive`. (The run of an import that is done saves the import's warnings itself,
+/// [`before_database`].) The library API's arguments have no `-outfmt` (its formats are named at
+/// each call, after the strategy is read), so its import writes none.
 pub(crate) fn apply_in_run(
     command: Commands,
+    source: Source<'_>,
     diagnostics: &mut (dyn std::io::Write + Send),
+    archive: ErrorArchiveTo<'_>,
 ) -> Result<Commands> {
     use crate::report::archive::{
-        options::OptionInputs, write_run_error_archive, writes_error_archive, ArchiveHandle,
-        DiagTee, OptionsHandle,
+        options::OptionInputs, write_run_error_archive, write_run_error_archive_into,
+        ArchiveHandle, DiagTee, OptionsHandle,
     };
     let Some((program, arguments)) = arguments(&command) else {
         return Ok(command);
     };
     let outfmt = arguments.outfmt.to_os_string();
-    let text = crate::utils::os_bytes::os_str_bytes(&outfmt);
-    if !writes_error_archive(&text) {
-        return apply(command, None, diagnostics);
-    }
-    let out = arguments.out.map(Path::to_path_buf);
     let app = program.ncbi_name();
     let handle = ArchiveHandle::for_program(
         &OptionInputs::new(program, app),
         None,
         &OptionsHandle::default(),
-    );
+    )
+    .with_outfmt_text(crate::utils::os_bytes::os_str_bytes(&outfmt));
+    if !handle.error_archive_enabled() {
+        return apply(command, source, diagnostics);
+    }
+    let out = arguments.out.map(Path::to_path_buf);
     let mut diagnostics = DiagTee::new(diagnostics, handle.clone());
-    apply(command, None, &mut diagnostics).inspect_err(|error| {
-        write_run_error_archive(Some(&handle), error, out.as_deref(), app, &outfmt);
+    apply(command, source, &mut diagnostics).inspect_err(|error| match archive {
+        ErrorArchiveTo::CommandLine => {
+            write_run_error_archive(Some(&handle), error, out.as_deref(), app, &outfmt)
+        }
+        ErrorArchiveTo::Bytes(bytes) => write_run_error_archive_into(&handle, error, bytes),
     })
 }
 
@@ -1862,7 +1895,7 @@ fn arguments(command: &Commands) -> Option<(Program, EarlyArguments<'_>)> {
 /// The import of the running program `A`'s arguments.
 fn import<A: StrategyArgs>(
     args: A,
-    source: Option<&[u8]>,
+    source: Source<'_>,
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<Commands> {
     use crate::algorithm::{blastn::BlastnArgs, blastx::BlastxArgs, tblastx::TblastxArgs};
@@ -1872,7 +1905,7 @@ fn import<A: StrategyArgs>(
     let start = start(
         &Command {
             path: &kept.path,
-            bytes: source,
+            source,
             program,
             override_query: kept.query.as_os_str() != "-",
             override_subject: kept.database.is_some(),

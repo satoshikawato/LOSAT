@@ -37,6 +37,26 @@ pub struct Applied {
     pub database: Option<String>,
 }
 
+/// An import that failed ([`apply`]): the error, and the error archive that the command line
+/// writes as its output for the same arguments (NCBI's `PrintErrorArchive`: an `-outfmt` of 11),
+/// empty where it writes none.
+#[derive(Debug)]
+pub struct Failed {
+    /// The command line's messages: the warnings posted before the error, then the error.
+    pub error: Error,
+    /// The command line's output: the error archive, or nothing.
+    pub archive: Vec<u8>,
+}
+
+impl From<Error> for Failed {
+    fn from(error: Error) -> Self {
+        Self {
+            error,
+            archive: Vec::new(),
+        }
+    }
+}
+
 /// The file that the argv's `-import_search_strategy` names, as the parser kept it.
 pub fn import_name(command: &Commands) -> Option<&Path> {
     match command {
@@ -67,21 +87,33 @@ pub fn import_name(command: &Commands) -> Option<&Path> {
 /// Errors are the command line's messages (after the warnings it posts before them): a file
 /// that is not a strategy is NCBI's error that the strategy cannot be read, and a strategy of
 /// another program that the command line does not run or with a PSSM query is refused as there.
-pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, Error> {
+/// The import is the command line's at the start of its run (`import::apply_in_run`), whose error
+/// archive ([`Failed::archive`]) is what the command line's output of the same arguments holds.
+pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, Failed> {
     use crate::report::archive::read::import;
     #[cfg(test)]
     tests::APPLIED.with(|count| count.set(count.get() + 1));
     if !import::imports(&command) {
-        return Err(Error::Input(
+        return Err(Failed::from(Error::Input(
             b"-import_search_strategy is not supported by this program of LOSAT".to_vec(),
-        ));
+        )));
     }
     // The warnings that the command line posts before a failure (to its standard error) come
     // first in the error's text, as the two come on a terminal.
     let mut posted = Vec::new();
-    let command = import::apply(command, Some(bytes), &mut posted).map_err(|error| {
+    let mut archive = Vec::new();
+    let command = import::apply_in_run(
+        command,
+        import::Source::Bytes(bytes),
+        &mut posted,
+        import::ErrorArchiveTo::Bytes(&mut archive),
+    )
+    .map_err(|error| {
         posted.extend_from_slice(format!("{error:#}").as_bytes());
-        Error::Input(posted)
+        Failed {
+            error: Error::Input(std::mem::take(&mut posted)),
+            archive: std::mem::take(&mut archive),
+        }
     })?;
     let text = |held: Option<&std::sync::Arc<import::StrategyText>>| {
         held.map_or(Ok(Vec::new()), |text| text.take())
@@ -263,7 +295,8 @@ impl Search {
         // No call has started (`validate` reads its argv so too): the posts of an argument error
         // are the error's.
         let command = self.strategy_command()?;
-        let applied = apply(command, strategy)?;
+        // The argv has no `-outfmt` (`API_OWNED`): no error archive.
+        let applied = apply(command, strategy).map_err(|failed| failed.error)?;
         let records = read_search_inputs(
             program_of(&applied.command).unwrap_or(self.program()),
             &applied.command,

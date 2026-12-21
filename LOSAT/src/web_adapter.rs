@@ -1086,9 +1086,11 @@ pub fn records_refused_options(program: crate::api::Program) -> &'static [&'stat
 // engine's import over them (the strategy's program's arguments, `program_of`), the file that the
 // parsed arguments name (`api::strategy`; the same path as the command line's and the library's
 // `Search::read_strategy`). The arguments carry the warnings of the import, which the run writes
-// first (`ReportOutputs::run_records`).
+// first (`ReportOutputs::run_records`); an import that fails gives the error and the command
+// line's error archive of the argv's `-outfmt` (`ImportFailed`).
 pub use crate::api::strategy::{
     apply as import_strategy, import_name as strategy_file_name, program_of,
+    Failed as ImportFailed,
 };
 
 // The WindowMasker unit counts of `-window_masker_db` that the adapter holds in memory under their

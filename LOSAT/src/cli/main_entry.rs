@@ -597,7 +597,14 @@ fn import_strategy(
     if let Err(error) = settings {
         return Err(if blastx { end(error) } else { error });
     }
-    crate::report::archive::read::import::apply_in_run(command, &mut std::io::stderr()).map_err(end)
+    use crate::report::archive::read::import::{apply_in_run, ErrorArchiveTo, Source};
+    apply_in_run(
+        command,
+        Source::File,
+        &mut std::io::stderr(),
+        ErrorArchiveTo::CommandLine,
+    )
+    .map_err(end)
 }
 
 /// Ends `losat rpsbproc` as its `outcome` says: its own status (`Run`'s or `DryRun`'s

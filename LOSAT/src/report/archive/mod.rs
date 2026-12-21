@@ -1280,9 +1280,9 @@ pub fn write_error_archive_after_post(
 /// The error archive of a command line run that stopped in `Run` with `error` before its search
 /// wrote anything, when NCBI writes one (`PrintErrorArchive`): into `out` (`-out`; `None` or `-`
 /// is the standard output), or nothing when that cannot be opened (NCBI's call swallows that).
-/// `app` is the running application and `outfmt` its `-outfmt` text, which `handle` has too
-/// (`ArchiveHandle::with_outfmt_text`: `-outfmt "11 qseqid"` stops NCBI's call at the number,
-/// before it opens `-out`).
+/// `app` is the running application and `outfmt` its `-outfmt` text. Whether it is written is
+/// `handle`'s (`ArchiveHandle::with_outfmt_text` of that text: `-outfmt "11 qseqid"` stops NCBI's
+/// call at the number, before it opens `-out`; a handle that has no `-outfmt` text writes it).
 pub(crate) fn write_run_error_archive(
     handle: Option<&ArchiveHandle>,
     error: &anyhow::Error,
@@ -1290,27 +1290,65 @@ pub(crate) fn write_run_error_archive(
     app: &'static str,
     outfmt: &std::ffi::OsStr,
 ) {
+    write_run_error_archive_with(handle, error, || {
+        let out_file = match out.filter(|path| path.as_os_str() != "-") {
+            Some(path) => Some(crate::cli::create_out_file(path).ok()?),
+            None => None,
+        };
+        Some(crate::cli::ReportStream::of_cli(
+            out_file,
+            app,
+            crate::utils::os_bytes::os_str_bytes(outfmt),
+            None,
+        ))
+    });
+}
+
+/// [`write_run_error_archive`] into the bytes `out` of a caller that names no file (the library
+/// API and LOSAT Web: the import of a strategy, `import::apply_in_run`).
+pub(crate) fn write_run_error_archive_into(
+    handle: &ArchiveHandle,
+    error: &anyhow::Error,
+    out: &mut Vec<u8>,
+) {
+    write_run_error_archive_with(Some(handle), error, || Some(out));
+}
+
+/// The one writer of [`write_run_error_archive`] and [`write_run_error_archive_into`]: the error
+/// archive of `error` when `handle` writes one, on the stream that `open` opens (`None`: it does
+/// not open, and nothing is written).
+fn write_run_error_archive_with<W: RunErrorArchiveOut>(
+    handle: Option<&ArchiveHandle>,
+    error: &anyhow::Error,
+    open: impl FnOnce() -> Option<W>,
+) {
     let Some(handle) = handle.filter(|handle| handle.error_archive_enabled()) else {
         return;
     };
     let Some(lines) = error_lines(error, true) else {
         return;
     };
-    let out_file = match out.filter(|path| path.as_os_str() != "-") {
-        Some(path) => match crate::cli::create_out_file(path) {
-            Ok(file) => Some(file),
-            Err(_) => return,
-        },
-        None => None,
+    let Some(mut out) = open() else {
+        return;
     };
-    let mut report = crate::cli::ReportStream::of_cli(
-        out_file,
-        app,
-        crate::utils::os_bytes::os_str_bytes(outfmt),
-        None,
-    );
-    let _ = write_error_archive_after_post(handle, error, &lines, &mut report);
-    let _ = report.finish(Ok(()));
+    let _ = write_error_archive_after_post(handle, error, &lines, &mut out);
+    out.end();
+}
+
+/// A stream of [`write_run_error_archive_with`]: the command line's report stream, which ends
+/// as the run's output ends, or a caller's bytes.
+trait RunErrorArchiveOut: crate::report::ostream::ReportWrite {
+    fn end(self);
+}
+
+impl RunErrorArchiveOut for crate::cli::ReportStream {
+    fn end(mut self) {
+        let _ = self.finish(Ok(()));
+    }
+}
+
+impl RunErrorArchiveOut for &mut Vec<u8> {
+    fn end(self) {}
 }
 
 /// A diagnostics stream that saves what it writes as the messages of the next archive.

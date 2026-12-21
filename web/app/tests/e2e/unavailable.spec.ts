@@ -28,7 +28,20 @@ import { exampleById } from '../../src/domain/examples';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { navigate } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
-import { described, fasta, openFiles, openParameters, openSearch, paste, pickRun, program, runMessage, submit, waitStatus } from './support/search';
+import {
+  described,
+  fasta,
+  openFiles,
+  openParameters,
+  openSearch,
+  openToolTab,
+  paste,
+  pickRun,
+  program,
+  runMessage,
+  submit,
+  waitStatus,
+} from './support/search';
 
 const ENGINE_ONLY = 'the FakeEngine build has no engine modules nor Engine worker: the engine build runs this test';
 const RELOAD = 'Reload the page.';
@@ -349,6 +362,35 @@ for (const press of ['Run LOSAT', 'an Example'] as const) {
     await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
   });
 }
+
+// The same on the tool tabs (line WPUB, 2026-12-21): a .gz that was not read was never read again, and the refusal of the
+// press stood for every later press until an option changed, also once the engine file could be downloaded.
+test('Run LOSAT on the Masking tab reads the opened .gz again once the engine file can be downloaded, and is not refused', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+  test.setTimeout(120_000);
+  const file = await engineFile(page);
+  await openSearch(page);
+  await openToolTab(page, 'masking');
+  await described(page, 'ms-panel', 'failed');
+  await page.getByTestId('ms-fasta-files').setInputFiles({ name: 'q.fa.gz', mimeType: 'application/gzip', buffer: gzipSync(QUERY) });
+  // The page says what is unavailable, and the file is not blamed.
+  await expect(page.getByTestId('ms-fasta-list').locator('[data-status="failed"]')).toHaveCount(1, { timeout: 15_000 });
+  const line = (await page.getByTestId('losat-unavailable').textContent())!.trim();
+  await page.getByTestId('ms-run-losat').click();
+  await expect(page.getByTestId('ms-message')).toHaveText(line, { timeout: 15_000 });
+  await expect(page.getByTestId('ms-run-losat')).toHaveText('Run LOSAT');
+  await expect(page.getByTestId('ms-fasta-unread-0')).toHaveText('Not read.');
+
+  // The connection is back; nothing is edited.
+  file.mode = 'pass';
+  await page.getByTestId('ms-run-losat').click();
+  await waitStatus(page, 1, 'completed', 60_000);
+  await openToolTab(page, 'masking');
+  await expect(page.getByTestId('ms-fasta-name-0')).toHaveText('q.fa');
+  await expect(page.getByTestId('ms-fasta-unread-0')).toHaveCount(0);
+  await expect(page.getByTestId('ms-message')).toHaveCount(0);
+  await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+});
 
 // The fourth review of D1 and D2, M1 (2026-11-19): while LOSAT was asked again, the Example's load had no state: the row
 // showed no Cancel, and a mode change did not end it, so 16S (8 MB) downloaded and was saved for a mode the user left.

@@ -3,8 +3,8 @@
 // worker) is no fault of the inputs or the options: the page says it once, with the remedy, which is to reload the
 // page (UnavailableError). Before, each input card said "This input cannot be read: Failed to fetch" in the browser's
 // words, Run LOSAT was refused for the pasted query, and the only sentence about the engine was in the closed
-// Algorithm parameters. What the page says comes from what the search form found (`unavailableOf`), so it goes
-// once the form reads its inputs and options again, and from the Data worker, which comes back only with a reload.
+// Algorithm parameters. What the page says comes from what the forms found (`unavailableOf`, `ToolForm.unavailable`), so it
+// goes once they read their inputs and options again, and from the Data worker, which comes back only with a reload.
 import { isUnavailable } from 'losat/ports';
 import { failureText } from 'losat/domain';
 import type { DraftState, SearchDraft } from './draft';
@@ -46,7 +46,10 @@ export interface AvailabilityDeps {
 export class Availability {
   readonly state = new Store<AvailabilityState>({});
   private ended: string | undefined;
-  private draftWasUnavailable = false;
+  /** What each form found unavailable at the last update: the search form, then the tools. */
+  private problems: ReadonlyArray<string | undefined> = [];
+  /** The forms asked again because another one worked, until they have answered: what they find asks no other again. */
+  private readonly askedForOthers = new Set<Pick<SearchDraft, 'askAgain'>>();
   /** The parts of the page whose code could not be loaded, in the order they failed, each with its sentence. */
   private readonly missing: { readonly part: string; readonly sentence: string }[] = [];
 
@@ -95,16 +98,22 @@ export class Availability {
   }
 
   private update(): void {
-    const draftProblem = unavailableOf(this.deps.draft.state.get());
-    const tools = this.deps.tools ?? [];
-    const toolProblems = tools.map((tool) => tool.unavailable());
-    if (this.draftWasUnavailable && draftProblem === undefined && this.ended === undefined) {
-      tools.forEach((tool, index) => {
-        if (toolProblems[index] !== undefined) void tool.askAgain();
+    const { draft, tools = [] } = this.deps;
+    const forms = [draft, ...tools];
+    const before = this.problems;
+    const problems = [unavailableOf(draft.state.get()), ...tools.map((tool) => tool.unavailable())];
+    this.problems = problems;
+    // LOSAT may work again for one form: the others ask it again, or the page said "Reload the page" for them after it did.
+    const back = forms.some((form, i) => before[i] !== undefined && problems[i] === undefined && !this.askedForOthers.has(form));
+    if (back && this.ended === undefined) {
+      forms.forEach((form, i) => {
+        if (problems[i] === undefined || this.askedForOthers.has(form)) return;
+        this.askedForOthers.add(form);
+        void form.askAgain().finally(() => this.askedForOthers.delete(form));
       });
     }
-    this.draftWasUnavailable = draftProblem !== undefined;
-    const problem = this.ended ?? draftProblem ?? toolProblems.find((message) => message !== undefined);
+    // `this.problems`: a form asked again has changed its state, and updated this, meanwhile.
+    const problem = this.ended ?? this.problems.find((message) => message !== undefined);
     const missingPart = this.missing[0]?.sentence;
     const current = this.state.get();
     if (problem === current.problem && missingPart === current.missingPart) return;

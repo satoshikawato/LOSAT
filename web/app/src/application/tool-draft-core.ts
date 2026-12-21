@@ -173,26 +173,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     }
   }
 
-  /** Asks for `-xmlhelp`, reads the inputs and checks the argv again when LOSAT became unavailable (Availability.recheck). */
+  /** Asks again what could not be asked while LOSAT was unavailable (Availability), and waits for what is still on its way. */
   async askAgain(): Promise<void> {
-    const state = this.state.get();
-    const tasks: Array<Promise<unknown>> = [...this.asking];
-    if (state.descriptionUnavailable === true) {
-      const task = this.loadDescription(this.describedTool(state), true);
-      this.trackAsking(task);
-      tasks.push(task);
-    }
-    if (this.inputsUnavailable?.(state) !== undefined && this.readInputsAgain !== undefined) {
-      const task = this.readInputsAgain();
-      this.trackAsking(task);
-      tasks.push(task);
-    }
-    if (state.validation.state === 'unavailable') {
-      const task = this.runValidationNow();
-      this.trackAsking(task);
-      tasks.push(task);
-    }
-    await Promise.allSettled(tasks);
+    await Promise.allSettled([...this.asking, ...this.askUnavailable(true)]);
   }
 
   unavailable(state: S = this.state.get()): string | undefined {
@@ -372,11 +355,8 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     try {
       const busy = this.core.isBusy?.() === true;
       // What a part of LOSAT that could not be loaded left unanswered is asked again first, as Search does: it may load now.
-      if (this.inputsUnavailable?.(this.state.get()) !== undefined) await this.readInputsAgain?.();
-      if (!busy) {
-        if (this.state.get().validation.state === 'unavailable') void this.runValidationNow();
-        await this.settleValidation();
-      }
+      await Promise.allSettled(this.askUnavailable(!busy));
+      if (!busy) await this.settleValidation();
       // The check asks this too; while the engine is busy the press waits for it here, before it reads the state.
       await this.askPrints(this.state.get());
       // Re-read the draft state after awaiting the check (same order as SearchDraft.prepareAndEnqueue),
@@ -651,6 +631,17 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
   /** The tool whose `-xmlhelp` the form shows: the tab's own tool, or the one that `shownTool` names. */
   private describedTool(state: S): ToolId {
     return this.shownTool?.(state) ?? this.tool;
+  }
+
+  /** Asks again for `-xmlhelp`, the inputs and, with `check`, the check of the argv, each when LOSAT was unavailable for it. */
+  private askUnavailable(check: boolean): ReadonlyArray<Promise<unknown>> {
+    const state = this.state.get();
+    const asked: Array<Promise<unknown>> = [];
+    if (state.descriptionUnavailable === true) asked.push(this.loadDescription(this.describedTool(state), true));
+    if (this.inputsUnavailable?.(state) !== undefined && this.readInputsAgain !== undefined) asked.push(this.readInputsAgain());
+    if (check && state.validation.state === 'unavailable') asked.push(this.runValidationNow());
+    for (const task of asked) this.trackAsking(task);
+    return asked;
   }
 
   private trackAsking(promise: Promise<unknown>): void {

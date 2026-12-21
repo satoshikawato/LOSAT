@@ -9,7 +9,10 @@ import { Availability, failureSentence, SUPPORT_STATUS, unavailableOf, withRemed
 import type { EnqueueAllResult } from '../../src/application/coordinator';
 import { SearchDraft, type DraftSource } from '../../src/application/draft';
 import { ExampleLoader } from '../../src/application/examples';
+import { MaskingDraft } from '../../src/application/masking-draft';
+import { ToolDraft } from '../../src/application/tool-draft';
 import { exampleById } from '../../src/domain/examples';
+import type { ToolId } from '../../src/domain/tools';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeFileDownloader, MemoryExampleStore } from '../../src/infra/fake/fake-examples';
@@ -17,6 +20,7 @@ import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
+import { settle } from './support/wait';
 
 const SERIAL = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (network error)';
 
@@ -499,6 +503,82 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     expect(availability.state.get()).toEqual({});
     expect(examples.state.get().load).toBeUndefined();
     expect(downloader.requests).toEqual([]);
+  });
+
+  /** The search form, WindowMasker's and Masking's, whose questions fail while `fail.tools` (the search form's: its flags) is set. */
+  function forms(fail: { describe?: boolean; validate?: boolean; tools?: boolean }) {
+    const fake = new FakeEngine();
+    const asked = { windowmasker: 0, masking: 0 };
+    const deps = (tab: keyof typeof asked) => {
+      const guarded = <T>(answer: () => Promise<T>): Promise<T> => {
+        asked[tab]++;
+        return fail.tools === true ? Promise.reject(new UnavailableError(SERIAL)) : answer();
+      };
+      return {
+        engine: {
+          describeTool: (tool: ToolId) => guarded(() => fake.describeTool(tool)),
+          start: (argv: readonly string[]) => fake.start(argv),
+          validateTool: (argv: readonly string[]) => guarded(() => fake.validateTool(argv)),
+        },
+        data: {
+          inflateToSessionFile: async (file: File) => ({ name: file.name, size: file.size, file }),
+          dropSessionFile: async () => undefined,
+          getToolOutputFile: () => Promise.reject(new Error('no run here')),
+        },
+        enqueueToolAll: async (): Promise<EnqueueAllResult> =>
+          fail.tools === true ? { ok: false, reason: 'unavailable', message: withRemedy(SERIAL) } : { ok: true, runIds: ['run'] },
+        debounceMs: 0,
+      };
+    };
+    const { draft } = setup(fail);
+    const tools = [new ToolDraft(deps('windowmasker')), new MaskingDraft(deps('masking'))] as const;
+    return { draft, tools, asked, availability: new Availability({ draft, tools, dataWorkerEnded: never }) };
+  }
+
+  // The page said "Reload the page" after a run of a tool, though a reload loses the run's results: only the search form's
+  // answers asked the tools again, never a tool's the search form (line WPUB, 2026-12-21).
+  it('once a press of a tool finds that LOSAT works, the other forms ask again, and the page no longer says to reload', async () => {
+    const fail = { describe: true, validate: true, tools: true };
+    const { draft, tools, availability } = forms(fail);
+    for (const tool of tools) tool.ensureLoaded();
+    await draft.idle();
+    await settle();
+    const [windowMasker, masking] = tools;
+    expect([unavailableOf(draft.state.get()), windowMasker.unavailable(), masking.unavailable()]).toEqual([SERIAL, SERIAL, SERIAL]);
+    expect(availability.state.get()).toEqual({ problem: SERIAL });
+
+    fail.describe = fail.validate = fail.tools = false;
+    masking.setFastaPaste('>q\nACGT\n');
+    expect(await masking.submit()).toEqual({ ok: true, runIds: ['run'] });
+    // The press read its options again too, as Search's does.
+    expect(masking.state.get().description?.tool).toBe('dustmasker');
+    await draft.idle();
+    await settle();
+    expect(draft.state.get().description?.program).toBe('blastn');
+    expect(windowMasker.unavailable()).toBeUndefined();
+    expect(availability.state.get()).toEqual({});
+  });
+
+  it('while LOSAT stays unavailable, what a form is asked for another asks no form again', async () => {
+    // The options are read, and each check fails: every form's answer comes after its question was no longer a failure.
+    const fail = { validate: false, tools: false };
+    const { draft, tools, asked, availability } = forms(fail);
+    for (const tool of tools) tool.ensureLoaded();
+    await draft.idle();
+    await settle();
+    fail.validate = fail.tools = true;
+    draft.setPaste('query', '>q\nACGT\n');
+    draft.setPaste('subject', '>s\nACGT\n');
+    for (const tool of tools) tool.setFastaPaste('>q\nACGT\n');
+    await draft.idle();
+    await later(20);
+    expect(availability.state.get()).toEqual({ problem: SERIAL });
+    const before = { ...asked };
+    expect(await tools[1].submit()).toEqual({ ok: false, message: withRemedy(SERIAL) });
+    await later(50);
+    expect(asked.windowmasker - before.windowmasker).toBeLessThanOrEqual(1);
+    expect(asked.masking - before.masking).toBeLessThanOrEqual(1);
+    expect(availability.state.get()).toEqual({ problem: SERIAL });
   });
 
   it('a Data worker that ended is not asked again', async () => {

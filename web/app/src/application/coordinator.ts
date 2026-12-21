@@ -1227,7 +1227,7 @@ export class Coordinator {
         const source = await this.deps.data.addSource(file);
         made.sources.push(source.sourceId);
         // The data layer decompresses a compressed file and gives the name without the suffix.
-        if (source.name !== file.name) plainName = source.name;
+        if (source.inflatedFrom !== undefined) plainName = source.name;
         const revision = await this.deps.data.indexSource(source.sourceId, reader);
         revisionIds = Object.freeze([revision.revisionId]);
         runInput = this.deps.data.buildRunInput(revisionIds);

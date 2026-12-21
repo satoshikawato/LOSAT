@@ -28,6 +28,8 @@
 // - opening the page, its tabs, and a reload of the empty page: this file.
 // - a search completed, cancelled, failed; files and options that are refused, `-remote` among them; the regions; a database
 //   made from the subject; the results' filters and every download; a reload after a run: privacy-search.spec.ts.
+// - the candidates' notes, the FASTA files of the Descriptions and of the candidates, a reload that loses the notes:
+//   privacy-candidates.spec.ts.
 // - the tools, their downloads, a tool run that fails, `-rid` refused, and PSI-BLAST's PSSM files: privacy-tools.spec.ts.
 // - every text box and file picker of each tab and mode, and a file dropped on it; a database's files, a list of its filters,
 //   the repeats, the file of -conffile, the files of a tool's run directory: privacy-inputs.spec.ts.
@@ -35,7 +37,6 @@
 // - use without a network, and an update: not here yet. Of the site's service worker, this file reads what opening the page
 //   makes it and the page ask for. The step that adds these routes adds them in privacy-update.spec.ts.
 // - analytics: the app has none. The step that adds it adds its route there too.
-// - notes: the app has none.
 import { expect } from '@playwright/test';
 import { SERVICE_WORKER_PATH } from '../../src/domain/release';
 import { ORIGIN } from './support/browser';

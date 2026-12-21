@@ -9,6 +9,7 @@
 import type { FastaReader } from '../../domain/dataset.js';
 import type { RecordScanner, ScanResponse } from '../../ports/scan.js';
 import type { ReactorAbi } from './abi.js';
+import { openInstance } from './instance.js';
 import { Places } from './places.js';
 
 /**
@@ -32,12 +33,33 @@ export class ReactorScanner implements RecordScanner {
 
   async scan(reader: FastaReader, chunks: AsyncIterable<Uint8Array>): Promise<ScanResponse> {
     const leave = await this.places.take();
+    const iterator = chunks[Symbol.asyncIterator]();
+    /** The chunks ended. A scan that stops before lets them go (`return`), as `for await` does. */
+    let ended = false;
+    const next = async (): Promise<IteratorResult<Uint8Array>> => {
+      // A `next` that fails ends them too.
+      ended = true;
+      const result = await iterator.next();
+      ended = result.done === true;
+      return result;
+    };
     try {
-      const abi = await this.instantiate();
+      // The first chunk comes before the instance: a read that was stopped while it waited for its place opens none.
+      let chunk = await next();
+      const abi = await openInstance(this.instantiate);
       const scanner = abi.scanBegin(reader);
-      for await (const chunk of chunks) abi.scanChunk(scanner, chunk);
+      for (; chunk.done !== true; chunk = await next()) abi.scanChunk(scanner, chunk.value);
       // A scan that stops before this goes with its instance: its end would make the whole answer first.
       return abi.scanEnd(scanner) as ScanResponse;
+    } catch (error) {
+      if (!ended) {
+        try {
+          await iterator.return?.();
+        } catch {
+          // The scan's own error is the one reported.
+        }
+      }
+      throw error;
     } finally {
       leave();
     }

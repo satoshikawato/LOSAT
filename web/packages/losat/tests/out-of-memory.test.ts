@@ -7,6 +7,7 @@ import { EngineAllocationError, EngineCallError, EngineStoppedError, isOutOfMemo
 import { ReactorInputChecker } from '../src/infra/reactor/checker.ts';
 import { Places } from '../src/infra/reactor/places.ts';
 import { MAX_SCANS, ReactorScanner } from '../src/infra/reactor/scanner.ts';
+import { UnavailableError } from '../src/ports/engine.ts';
 
 const READER = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
 const INPUT = new TextEncoder().encode('>a\nACGT\n');
@@ -111,6 +112,40 @@ describe('ReactorScanner', () => {
     expect(opened).toBe(MAX_SCANS + 2);
     for (const end of ends) end();
     expect(await Promise.all(scans)).toEqual([undefined, new Error('no longer wanted'), ...Array<undefined>(MAX_SCANS).fill(undefined)]);
+  });
+
+  it('opens no instance for a read that was stopped while it waited for its place, and lets the chunks go when it stops before them', async () => {
+    let opened = 0;
+    const scanner = new ReactorScanner(async () => (opened++, engine().abi));
+    const stopped = new DOMException('no longer wanted', 'AbortError');
+    let returned = 0;
+    const chunks = (next: () => Promise<IteratorResult<Uint8Array>>): AsyncIterable<Uint8Array> => ({
+      [Symbol.asyncIterator]: () => ({ next, return: async () => (returned++, { done: true, value: undefined }) }),
+    });
+    expect(await failure(scanner.scan(READER, chunks(() => Promise.reject(stopped))))).toBe(stopped);
+    expect(opened).toBe(0);
+    // Chunks that failed are not let go again, as in `for await`.
+    expect(returned).toBe(0);
+    // A scan that stops with chunks still to come lets them go: here its instance cannot be opened.
+    const refused = new ReactorScanner(() => Promise.reject(new RangeError('Out of memory')));
+    expect(await failure(refused.scan(READER, chunks(async () => ({ done: false, value: INPUT }))))).toBeInstanceOf(UnavailableError);
+    expect(returned).toBe(1);
+  });
+});
+
+describe('An instance that cannot be opened', () => {
+  it('is a failure of LOSAT, not of the input, in the scan and in the check', async () => {
+    const refused = new RangeError('WebAssembly.instantiate(): Out of memory: Cannot allocate Wasm memory for new instance');
+    const open = () => Promise.reject(refused);
+    for (const work of [new ReactorScanner(open).scan(READER, input()), new ReactorInputChecker(open).check(READER, INPUT)]) {
+      const error = await failure(work);
+      expect(error).toBeInstanceOf(UnavailableError);
+      expect(error).toMatchObject({ message: `LOSAT could not start its engine (${refused.message})`, cause: refused });
+      expect(isOutOfMemory(error)).toBe(false);
+    }
+    // A module that could not be loaded says so already.
+    const unloaded = new UnavailableError('LOSAT could not download its engine file losat-web-serial.wasm.gzip (network error)');
+    expect(await failure(new ReactorInputChecker(() => Promise.reject(unloaded)).check(READER, INPUT))).toBe(unloaded);
   });
 });
 

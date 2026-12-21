@@ -585,6 +585,70 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     assert_eq!((group.subject_hits[&5].len(), group.own_hsps(5)), (8, 3));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3102-3118
+// Line WPUB SORT1: NCBI sorts its hits and flattens them into one Seq-align set, whose table,
+// cuts and alignments take a Seq-align whose id `Match`es that of the one before it as the same
+// subject's: copies of one record that only `-sorthits` puts next to each other are one hit, with
+// one description line and one heading (`sort_group`). The group of the writer, the order of the
+// reads (`sorted_reads`) and the model of the reads (`read_order`) join them alike.
+#[test]
+fn copies_that_the_sort_puts_next_to_each_other_are_one_hit() {
+    use super::super::hit_sort::{HspScores, ReportSort};
+    // In the order of the rows: subject 3, subject 9 (two HSPs) and 4, a copy of 3.
+    let rows: Vec<PairwiseHit> = [(3, 50.0), (9, 90.0), (9, 60.0), (4, 50.0)]
+        .iter()
+        .map(|&(s_idx, bits)| {
+            let mut row = hit(0, s_idx, 100);
+            row.hit.bit_score = bits;
+            row
+        })
+        .collect();
+    let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
+    let joins = |previous: u32, s_idx: u32| matches!((previous, s_idx), (3, 4) | (4, 3));
+    let sorted = |hits: Option<u8>| {
+        let sort = ReportSort { hits, hsps: None };
+        QueryGroup::sorted(&query_hits, &[], joins, sort, (false, &[])).unwrap()
+    };
+    // Without a sort, and where the sort keeps 9 between them (by identity: all are 100%), the
+    // copies are two hits.
+    for hits in [None, Some(0), Some(3)] {
+        assert_eq!(sorted(hits).subject_order, [3, 9, 4], "{hits:?}");
+    }
+    // By the highest score and by the total score, 9 comes first and 4 right after 3.
+    for hits in [Some(1), Some(2)] {
+        let group = sorted(hits);
+        assert_eq!(group.subject_order, [9, 3], "{hits:?}");
+        assert_eq!(group.subject_hit_indices[&3], [0, 3], "{hits:?}");
+        assert_eq!((group.subject_hits[&3].len(), group.own_hsps(3)), (2, 1));
+        assert_eq!(
+            (group.described(2), group.aligned(1)),
+            (&[9, 3][..], &[9][..])
+        );
+        let sort = ReportSort { hits, hsps: None };
+        let s_idxs: Vec<u32> = rows.iter().map(|row| row.hit.s_idx).collect();
+        let scores: Vec<HspScores> = rows.iter().map(HspScores::of).collect();
+        let (reads, _) = QueryGroup::sorted_reads(&s_idxs, &scores, joins, sort, false).unwrap();
+        assert_eq!(reads, [vec![1, 2], vec![0, 3]], "{hits:?}");
+        let reading = crate::report::pairwise::PairwiseReading {
+            sort,
+            shown: crate::report::db_subject::Shown {
+                descriptions: 500,
+                alignments: 500,
+            },
+        };
+        let model = QueryGroup::read_order(
+            rows.iter().map(|row| (row.hit.s_idx, row)),
+            |row| HspScores::of(row),
+            joins,
+            reading,
+            false,
+            None,
+        );
+        assert_eq!(model.hits, [vec![9], vec![3, 4]], "{hits:?}");
+        assert_eq!(model, writer_reads(&rows, joins, reading, false, None));
+    }
+}
+
 // Review 3 of line RG T3a, D1; review 2 of line DBID pfoff-3, M1, and review 1's H1: the
 // subjects whose description lines a report shows, which NCBI looks up (by their display ids,
 // and where the batch's prefetch is off by their Seq-align ids): the first
@@ -642,7 +706,7 @@ fn the_described_subjects_are_the_first_subjects_or_those_of_the_first_hsps() {
 // that the writer reads is never one that the loads leave unread, nor the reverse.
 #[test]
 fn the_model_of_the_reads_is_the_writers_group() {
-    // Subjects 5 (3 HSPs), 2, 7 (2), 3 and its copy 4 (joined after 3): values that each sort
+    // Subjects 5 (3 HSPs), 2, 7 (2), 3 and its copy 4 (joined after 3), 6: values that each sort
     // orders differently from the rows.
     let values = [
         (5, 40.0, 1e-8, 30, 9),
@@ -653,6 +717,7 @@ fn the_model_of_the_reads_is_the_writers_group() {
         (7, 60.0, 1e-10, 5, 22),
         (3, 50.0, 1e-9, 25, 15),
         (4, 55.0, 1e-9, 25, 2),
+        (6, 88.0, 1e-19, 11, 33),
     ];
     let rows: Vec<PairwiseHit> = values
         .iter()
@@ -665,7 +730,8 @@ fn the_model_of_the_reads_is_the_writers_group() {
             row
         })
         .collect();
-    let joins = |previous: u32, s_idx: u32| (previous, s_idx) == (3, 4);
+    // 6 is a copy of 2 after the rows of others, which the sorts by score put next to 2.
+    let joins = |previous: u32, s_idx: u32| matches!((previous, s_idx), (3, 4) | (2, 6) | (6, 2));
     let mut found = [false; 8];
     found[7] = true;
     found[4] = true;

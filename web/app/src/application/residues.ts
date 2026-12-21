@@ -1,10 +1,10 @@
 // The letters of the records of this session's runs, for the extraction of sequences (`ReadResidues`, domain/extraction.ts):
 // a query or a subject from the FASTA that the run keeps (`InputSnapshot.bytes`), read by the engine's reader in the Data
-// worker; a subject of a `-db` run from the files of its database, read by blastdbcmd (`Coordinator.lettersTurn`). And
-// their titles (`ReadTitles`), from the same places: the definition lines in the run's input, and those blastdbcmd gives.
+// worker; a subject of a `-db` run from the files of its database, read by blastdbcmd (`Coordinator.lettersTurn`). Their
+// titles come from the same places: the definition lines in the run's input, and those blastdbcmd gives with the letters.
 import { recordMismatch, recordReadings, type FastaReader, type InputRole, type RecordKey } from 'losat/domain';
-import { databaseRuns, titleRuns } from '../domain/database-letters';
-import type { ReadResidues, ReadTitles, ResidueRequest } from '../domain/extraction';
+import { databaseRuns, firstWord } from '../domain/database-letters';
+import type { ReadResidues, ResidueRequest } from '../domain/extraction';
 import type { RunRecord, RunSnapshot } from '../domain/run';
 import { residues, untilAborted, type DataGateway, type InputIndex, type ResidueRead } from '../ports/data';
 import type { LettersTurn } from './coordinator';
@@ -24,7 +24,6 @@ export interface ResidueSources {
 /** The letters and the titles of this session's runs for one file. */
 export interface RunResidues {
   readonly read: ReadResidues;
-  readonly titles: ReadTitles;
   /** Ends the reading, and gives the engine back; whoever made it calls it when the file is written or has failed. */
   close(): void;
 }
@@ -40,7 +39,7 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
   let turn: Promise<LettersTurn> | undefined;
   const whole = wholeInputs();
   return {
-    async *read(requests) {
+    async *read(requests, onTitle) {
       let readings: ResidueRead[] = [];
       let bytes = 0;
       const given = (): AsyncIterable<Uint8Array> => {
@@ -50,18 +49,25 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
         bytes = 0;
         return residues(sources.data, reads, signal);
       };
+      let next = 0;
       for (const together of byInput(requests)) {
         signal?.throwIfAborted();
         const { runId, source } = together[0]!;
+        const first = next;
+        next += together.length;
+        const titleOf = (k: number, title: Uint8Array): void => onTitle?.(first + k, title);
         if (source === 'database') {
           if (readings.length > 0) yield* given();
-          for (const run of databaseRuns(together.map(({ position, length, intervals }) => ({ oid: position, length, intervals })))) {
-            const letters = await (await (turn ??= sources.lettersTurn(runId, signal))).read(runId, run);
+          let titled = 0;
+          for (const run of databaseRuns(together.map(({ position, length, id, intervals }) => ({ oid: position, length, id, intervals })))) {
+            const { letters, titles } = await (await (turn ??= sources.lettersTurn(runId, signal))).read(runId, run);
             signal?.throwIfAborted();
+            // The runs have the requests in their order; a request of a long sequence has several runs.
+            for (; titled < together.length && titles.has(together[titled]!.position); titled++) titleOf(titled, titles.get(together[titled]!.position)!);
             yield letters;
           }
         } else {
-          for await (const reading of inputReadings(sources, together, whole, signal)) {
+          for await (const reading of inputReadings(sources, together, whole, titleOf, signal)) {
             readings.push(reading);
             bytes += reading.bytes.size;
             if (bytes >= READ_BYTES || readings.length === READINGS) yield* given();
@@ -69,22 +75,6 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
         }
       }
       if (readings.length > 0) yield* given();
-    },
-    async titles(requests) {
-      const titles: Uint8Array[] = [];
-      for (const together of byInput(requests)) {
-        signal?.throwIfAborted();
-        const { runId, source } = together[0]!;
-        if (source === 'database') {
-          for (const { run, sequences } of titleRuns(together.map(({ position, length, id }) => ({ oid: position, length, id })))) {
-            titles.push(...(await (await (turn ??= sources.lettersTurn(runId, signal))).titles(runId, run, sequences)));
-          }
-        } else {
-          const { bytes, places } = await inputPlaces(sources, together, whole, signal);
-          for (const { start, end } of places) titles.push(definitionTitle(bytes.subarray(start, end)));
-        }
-      }
-      return titles;
     },
     close() {
       // A turn that is still waited for is ended by the signal, or here when it comes.
@@ -94,7 +84,7 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
 }
 
 /** The requests on one input or database together, in their order. */
-function* byInput<T extends ResidueRequest>(requests: readonly T[]): Generator<readonly T[], void, void> {
+function* byInput(requests: readonly ResidueRequest[]): Generator<readonly ResidueRequest[], void, void> {
   for (let at = 0, end = 0; at < requests.length; at = end) {
     const { runId, source } = requests[at]!;
     while (end < requests.length && requests[end]!.runId === runId && requests[end]!.source === source) end++;
@@ -111,15 +101,9 @@ const [DEFLINE, SPACE] = new TextEncoder().encode('> ');
  */
 function definitionTitle(record: Uint8Array): Uint8Array {
   if (record[0] !== DEFLINE) return new Uint8Array();
-  const skip = (at: number, space: boolean): number => {
-    while (at < record.length && (space ? record[at]! === SPACE : record[at]! > SPACE!)) at++;
-    return at;
-  };
   let end = 1;
   while (end < record.length && record[end]! >= SPACE!) end++;
-  while (record[end - 1] === SPACE) end--;
-  const from = skip(skip(skip(1, true), false), true);
-  return record.slice(from, Math.max(from, end));
+  return firstWord(record.subarray(1, end)).rest.slice();
 }
 
 /** The bytes of the inputs that are read whole, each as one Blob, whatever the number of its records. */
@@ -188,9 +172,11 @@ async function* inputReadings(
   sources: ResidueSources,
   requests: readonly ResidueRequest[],
   whole: (bytes: Uint8Array) => Blob,
+  onTitle: (k: number, title: Uint8Array) => void,
   signal: AbortSignal | undefined,
 ): AsyncGenerator<ResidueRead, void, void> {
   const { reader, bytes, places } = await inputPlaces(sources, requests, whole, signal);
+  places.forEach(({ start, end }, k) => onTitle(k, definitionTitle(bytes.subarray(start, end))));
   let at = 0;
   for (const { start, end, records } of recordReadings(bytes, places)) {
     const wanted = requests.slice(at, (at += records.length));

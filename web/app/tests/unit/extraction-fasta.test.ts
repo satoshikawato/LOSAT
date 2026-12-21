@@ -15,7 +15,6 @@ import {
   type ExtractionOptions,
   type ExtractionPlan,
   type ReadResidues,
-  type ReadTitles,
   type ResidueRequest,
   type RunRef,
 } from '../../src/domain/extraction';
@@ -42,12 +41,13 @@ function plan(hsps: ReadonlyArray<readonly [number, number, number]>, options = 
 }
 
 /** A reader of `records` in chunks of `chunk` letters that do not end where a record or an interval ends. */
-function reader(chunk = 7, records: readonly Uint8Array[] = RECORDS) {
+function reader(chunk = 7, records: readonly Uint8Array[] = RECORDS, titles: readonly Uint8Array[] = []) {
   const batches: (readonly ResidueRequest[])[] = [];
   let given = 0;
   let closed = 0;
-  const read: ReadResidues = async function* (requests) {
+  const read: ReadResidues = async function* (requests, onTitle) {
     batches.push(requests);
+    requests.forEach(({ position }, k) => titles[position] !== undefined && onTitle?.(k, titles[position]));
     const all = Buffer.concat(requests.flatMap(({ position, intervals }) => intervals.map(({ from, to }) => records[position]!.subarray(from - 1, to))));
     try {
       for (let at = 0; at < all.length; at += chunk) {
@@ -233,28 +233,23 @@ describe('the FASTA file of an extraction', () => {
     expect(given()).toBeLessThanOrEqual(10_000);
   });
 
-  it("ends each header with its record's title as the record has it, asked once for the records read together, by their place", async () => {
-    const asked: (readonly string[])[] = [];
-    // The second is not UTF-8, and has a TAB and a DEL; the third record has no title.
+  it("ends each header with its record's title as the record has it", async () => {
+    // The second is not UTF-8, and has a TAB and a DEL, which outfmt 0 leaves out; the third record has no title.
     const titles = [Uint8Array.from(Buffer.from('first; two words  3')), Uint8Array.of(0x4d, 0xfc, 0x09, 0x6c, 0x7f, 0x6c), new Uint8Array()];
-    const readTitles: ReadTitles = async (requests) => {
-      asked.push(requests.map(({ id }) => id));
-      return requests.map(({ position }) => titles[position]!);
-    };
     const hsps = [[2, 1, 6], [1, 1, 4], [0, 1, 300], [1, 9, 6]] as const;
     for (const maxResidues of [FASTA_LINE_WIDTH, undefined]) {
-      asked.length = 0;
       const p = plan(hsps);
-      const file = Buffer.concat(await blocks(extractionFasta(p, reader().read, maxResidues, undefined, undefined, readTitles)));
+      const { read, batches } = reader(7, RECORDS, titles);
+      const file = Buffer.concat(await blocks(extractionFasta(p, read, maxResidues)));
       const headers = file.toString('latin1').split('\n').filter((line) => line.startsWith('>'));
       expect(headers).toEqual([
         `>${sequenceHeader(p.pieces[0]!)}`,
-        `>${sequenceHeader(p.pieces[1]!)} M\u00fc l l`,
+        `>${sequenceHeader(p.pieces[1]!)} M\u00fc ll`,
         `>${sequenceHeader(p.pieces[2]!)} first; two words  3`,
-        `>${sequenceHeader(p.pieces[3]!)} M\u00fc l l`,
+        `>${sequenceHeader(p.pieces[3]!)} M\u00fc ll`,
       ]);
-      // With 60 letters at once, the 300 of the first record are written as they are read.
-      expect(asked).toEqual(maxResidues === undefined ? [['r0', 'r1', 'r2']] : [['r1', 'r2'], ['r0']]);
+      // With 60 letters at once, the 300 of the first record are written as they are read. The ID tells a database's title.
+      expect(batches.map((batch) => batch.map(({ id }) => id))).toEqual(maxResidues === undefined ? [['r0', 'r1', 'r2']] : [['r1', 'r2'], ['r0']]);
       expect(await written(extractionFasta(p, reader().read, maxResidues))).toBe(expected(p));
     }
   });

@@ -82,8 +82,8 @@ async function fakeDatabaseOids(name: string, protein: boolean, directory: reado
 }
 
 /**
- * What the fake's blastdbcmd writes, as NCBI's (BLAST+ 2.17.0) does: with `-entry all` a line of -outfmt (`%o`, `%l`, `%s`, `%a`, `%t`)
- * for each sequence of the names of -db, by ascending OID whatever their order, the letters cut to -range, or whole where
+ * What the fake's blastdbcmd writes, as NCBI's (BLAST+ 2.17.0) does: with `-entry all` a line of -outfmt (`%o`, `%l`, `%s`), or the FASTA
+ * (`%f`), for each sequence of the names of -db, by ascending OID whatever their order, the letters cut to -range, or whole where
  * the range starts after their end; with `-entry_batch` nothing for `gnl|BL_ORD_ID|n`, which a version 5 database does not
  * find. It reads no other entry.
  */
@@ -104,12 +104,14 @@ async function fakeBlastdbcmd(argv: readonly string[], directory: readonly Direc
     }
     for (const oid of oids) found.add(oid);
   }
-  const [from, to] = (toolOptionValue(argv, '-range') ?? '1-').split('-').map(Number) as [number, number];
+  const range = toolOptionValue(argv, '-range');
+  const [from, to] = (range ?? '1-').split('-').map(Number) as [number, number];
   const format = toolOptionValue(argv, '-outfmt') ?? '%f';
   const lines = [...found].sort((a, b) => a - b).map((oid) => {
     const letters = fakeDatabaseLetters(oid, protein);
     const given = from > letters.length ? letters : letters.slice(from - 1, to || undefined);
-    return `${format.replace('%o', String(oid)).replace('%l', String(letters.length)).replace('%s', given).replace('%a', `BL_ORD_ID:${oid}`).replace('%t', fakeDatabaseTitle(oid))}\n`;
+    if (format === '%f') return `>${range === undefined ? '' : `:${range} `}${fakeDatabaseTitle(oid)}\n${given}\n`;
+    return `${format.replace('%o', String(oid)).replace('%l', String(letters.length)).replace('%s', given)}\n`;
   });
   return { lines: lines.join(''), errors: '', status: 0 };
 }

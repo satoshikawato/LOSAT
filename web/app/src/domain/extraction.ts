@@ -175,6 +175,8 @@ export interface ResidueRequest {
   readonly source: ResidueSource;
   /** The record's position in the input `source`, or its OID in the run's database. */
   readonly position: number;
+  /** The ID that the results show, which tells the title to take where a database has several for one sequence. */
+  readonly id: string;
   /** The record's length, which its reading must find. */
   readonly length: number;
   /** The positions that the pieces on the record need, each once, ascending (`covered`). */
@@ -185,20 +187,10 @@ export interface ResidueRequest {
  * Reads records: gives the letters of the requests' intervals, one after another, in the order of the requests and of
  * their intervals, in chunks of any size. It rejects where a record does not have the letters that its request says. The
  * requests on one input or database come one after another, by rising position, so that one pass over it gives them.
+ * `onTitle` is given the title of the `k`th request before the first of its letters: the bytes of its definition line after the
+ * ID, none for a record without a title.
  */
-export type ReadResidues = (requests: readonly ResidueRequest[]) => AsyncIterable<Uint8Array>;
-
-/** A record whose letters and title an extraction reads. */
-export interface RecordRequest extends ResidueRequest {
-  /** The ID that the results show, which tells the title to take where a database has several for one sequence. */
-  readonly id: string;
-}
-
-/**
- * Reads the titles of records: the bytes of each one's definition line after its ID, none for a record without a title,
- * in the order of the requests, which is that of `ReadResidues`.
- */
-export type ReadTitles = (requests: readonly RecordRequest[]) => Promise<readonly Uint8Array[]>;
+export type ReadResidues = (requests: readonly ResidueRequest[], onTitle?: (k: number, title: Uint8Array) => void) => AsyncIterable<Uint8Array>;
 
 /** "3.2": the query record + 1 and the HSP rank + 1 (the HSP's place in the results). */
 export const hspLabel = (qIdx: number, rank: number): string => `${qIdx + 1}.${rank + 1}`;
@@ -323,7 +315,7 @@ function unknownStrandNote(target: ExtractionTarget): string {
 }
 
 /** What a plan reads: one request per record, in the order in which the pieces first need them, and the request of each piece. */
-export function residueRequests(plan: ExtractionPlan): { readonly requests: readonly RecordRequest[]; readonly requestOf: readonly number[] } {
+export function residueRequests(plan: ExtractionPlan): { readonly requests: readonly ResidueRequest[]; readonly requestOf: readonly number[] } {
   const indices = new Map<string, number>();
   const wanted: { runId: string; source: ResidueSource; position: number; id: string; length: number; intervals: Interval[] }[] = [];
   const requestOf = plan.pieces.map((piece) => {
@@ -351,7 +343,7 @@ interface HeldResidues {
   readonly intervals: readonly Interval[];
   readonly starts: Float64Array;
   readonly letters: Uint8Array;
-  readonly title?: Uint8Array;
+  title?: Uint8Array;
 }
 
 const lettersOf = (request: ResidueRequest): number => request.intervals.reduce((sum, each) => sum + intervalLength(each), 0);
@@ -362,8 +354,7 @@ const lettersOf = (request: ResidueRequest): number => request.intervals.reduce(
  * EXTRACTION_READ_RECORDS records. The letters that the pieces on a record need are held from its reading to its last
  * piece; a longer sequence that is its record's only one is written as it is read, and not held, unless it is a reverse
  * complement, which begins with its last letter. `onRecords` is told how many of the records to read have all their
- * letters, 0 of them first. `readTitles` is asked for the titles of the records that are read together, before their
- * letters; without it the headers have none.
+ * letters, 0 of them first. The headers have the titles that `read` gives.
  */
 export async function* extractionFasta(
   plan: ExtractionPlan,
@@ -371,7 +362,6 @@ export async function* extractionFasta(
   maxResidues = EXTRACTION_READ_RESIDUES,
   maxRecords = EXTRACTION_READ_RECORDS,
   onRecords?: (read: number, of: number) => void,
-  readTitles?: ReadTitles,
 ): AsyncGenerator<Uint8Array, void, void> {
   if (!Number.isSafeInteger(maxResidues) || maxResidues < FASTA_LINE_WIDTH || maxResidues % FASTA_LINE_WIDTH !== 0) {
     throw new RangeError(`a read of ${maxResidues} letters is not a whole number of lines of ${FASTA_LINE_WIDTH}`);
@@ -391,8 +381,7 @@ export async function* extractionFasta(
       let end = next + 1;
       if (letters > maxResidues && lastPiece[at] === i && piece.reversed !== true) {
         next = end;
-        const [title] = (await readTitles?.([requests[at]!])) ?? [];
-        yield* streamed(piece, title, read([requests[at]!]));
+        yield* streamed(piece, requests[at]!, read);
         onRecords?.(end, requests.length);
         continue;
       }
@@ -400,7 +389,7 @@ export async function* extractionFasta(
       const batch = requests.slice(next, end);
       const before = next;
       const onRead = onRecords === undefined ? undefined : (count: number): void => onRecords(before + count, requests.length);
-      for (const [k, residues] of (await readTogether(batch, read, readTitles, onRead)).entries()) held.set(before + k, residues);
+      for (const [k, residues] of (await readTogether(batch, read, onRead)).entries()) held.set(before + k, residues);
       next = end;
     }
     yield* written(piece, held.get(at)!, maxResidues);
@@ -409,12 +398,13 @@ export async function* extractionFasta(
 }
 
 /** The FASTA of a piece as its letters arrive. */
-async function* streamed(piece: ExtractionPiece, title: Uint8Array | undefined, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array, void, void> {
+async function* streamed(piece: ExtractionPiece, request: ResidueRequest, read: ReadResidues): AsyncGenerator<Uint8Array, void, void> {
   const expected = intervalLength(piece.interval.actual);
-  yield headerLine(sequenceHeader(piece), title);
   const lines = lineWriter();
+  let title: Uint8Array | undefined;
   let count = 0;
-  for await (const letters of chunks) {
+  for await (const letters of read([request], (_, given) => (title = given))) {
+    if (count === 0 && letters.length > 0) yield headerLine(sequenceHeader(piece), title);
     count += letters.length;
     if (count > expected) break;
     if (letters.length > 0) yield lines.write(letters);
@@ -462,31 +452,27 @@ function byPlace(a: ResidueRequest, b: ResidueRequest): number {
 
 /** Reads the requests together and gives the letters and the title of each. `onRead` is told how many of them have all their letters, when that changes. */
 async function readTogether(
-  requests: readonly RecordRequest[],
+  requests: readonly ResidueRequest[],
   read: ReadResidues,
-  readTitles?: ReadTitles,
   onRead?: (count: number) => void,
 ): Promise<readonly HeldResidues[]> {
   const order = requests.map((_, i) => i).sort((a, b) => byPlace(requests[a]!, requests[b]!));
   const inOrder = order.map((i) => requests[i]!);
-  const titles = await readTitles?.(inOrder);
-  const titleOf = new Map(titles === undefined ? [] : order.map((i, k) => [i, titles[k]!]));
-  const held = requests.map((request, index): HeldResidues => {
+  const held = requests.map((request): HeldResidues => {
     const starts = new Float64Array(request.intervals.length);
     let letters = 0;
     request.intervals.forEach((each, i) => {
       starts[i] = letters;
       letters += intervalLength(each);
     });
-    const title = titleOf.get(index);
-    return { intervals: request.intervals, starts, letters: new Uint8Array(letters), ...(title === undefined ? {} : { title }) };
+    return { intervals: request.intervals, starts, letters: new Uint8Array(letters) };
   });
   const expected = held.reduce((sum, each) => sum + each.letters.length, 0);
   let count = 0;
   /** The requests that have all their letters, and the letters that the next one has. Every request asks for a letter. */
   let k = 0;
   let filled = 0;
-  for await (const chunk of read(inOrder)) {
+  for await (const chunk of read(inOrder, (i, title) => (held[order[i]!]!.title = title))) {
     count += chunk.length;
     if (count > expected) break;
     const before = k;
@@ -583,7 +569,7 @@ const DELETE = 0x7f;
 /** The bytes of a header line: a title is written as its record has it, in whatever encoding, on this one line. */
 function headerLine(header: string, title?: Uint8Array): Uint8Array {
   if (title === undefined || title.length === 0) return encoder.encode(`>${header}\n`);
-  return joined([encoder.encode(`>${header} `), title.map((byte) => (byte < SPACE || byte === DELETE ? SPACE : byte)), Uint8Array.of(LF)]);
+  return joined([encoder.encode(`>${header} `), title.filter((byte) => byte !== DELETE).map((byte) => (byte < SPACE ? SPACE : byte)), Uint8Array.of(LF)]);
 }
 
 function joined(parts: readonly Uint8Array[]): Uint8Array {

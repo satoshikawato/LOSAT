@@ -7,8 +7,9 @@ import type { HspRecord } from 'losat/ports';
 import {
   ALIGNMENTS_FILE,
   candidateKey,
-  Candidates, PROGRESS_MS,
+  Candidates,
   FASTA_MIME,
+  PROGRESS_MS,
   SEQUENCES_FILE,
   sequencesNotWritten,
   type CandidatesDeps,
@@ -170,9 +171,10 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
   const hspReads: Array<readonly [runId: string, indices: readonly number[]]> = [];
   /** What the readings throw, once set. */
   const fail: { letters?: string; records: Map<string, string> } = { records: new Map() };
-  const read: ReadResidues = async function* (requests) {
+  const read: ReadResidues = async function* (requests, onTitle) {
     reads.push(requests);
-    for (const request of requests) {
+    for (const [k, request] of requests.entries()) {
+      onTitle?.(k, encoder.encode(limits.titles?.[request.id] ?? ''));
       const text = letters(request);
       for (const { from, to } of request.intervals) yield encoder.encode(text.slice(from - 1, to));
       if (fail.letters !== undefined) throw new Error(fail.letters);
@@ -186,7 +188,7 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
     runs,
     residues: (signal) => {
       signals.push(signal);
-      return { read, titles: async (requests) => requests.map(({ id }) => encoder.encode(limits.titles?.[id] ?? '')), close: () => void closed.push(signal) };
+      return { read, close: () => void closed.push(signal) };
     },
     data: {
       readHspRecords: async (runId, indices) => {
@@ -573,7 +575,6 @@ describe('the sequences of the candidates', () => {
               for (const { from, to } of request.intervals) yield encoder.encode(cut(request, from, to));
             }
           },
-          titles: async (requests) => requests.map(() => new Uint8Array()),
           close: () => {},
         }),
       },

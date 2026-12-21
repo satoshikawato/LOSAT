@@ -1,10 +1,10 @@
-// The letters of a database's sequences as blastdbcmd gives them (WPUB-S14): the subjects of a `-db` run are not in the
-// run's input, so an extraction (domain/extraction.ts) reads them by OID from the run's database, with the command line's
-// own tool. No entry names a sequence by its OID in every database (`gnl|BL_ORD_ID|n` finds nothing in a version 5 one,
-// NCBI BLAST+ 2.17.0), so each sequence gets a small alias file that has it alone (`databaseAliases`), and one -db names
+// The letters and titles of a database's sequences as blastdbcmd gives them (WPUB-S14): the subjects of a `-db` run are not
+// in the run's input, so an extraction (domain/extraction.ts) reads them by OID from the run's database, with the command
+// line's own tool. No entry names a sequence by its OID in every database (`gnl|BL_ORD_ID|n` finds nothing in a version 5
+// one, NCBI BLAST+ 2.17.0), so each sequence gets a small alias file that has it alone (`databaseAliases`), and one -db names
 // several of them. Here are the runs of blastdbcmd that some intervals need, its words, and the reading of its standard
-// output, of which every line must say the OID and the length that were asked for. A line does not tell a protein's stops from
-// its gaps, which its FASTA does (`withStopsAndGaps`).
+// output: FASTA, which has the title and the letters of a sequence once, however many definition lines it has, and tells a
+// protein's stops from its gaps, as -outfmt %s does not. Each sequence must have the letters that were asked for.
 import { intervalLength, intervalText, type Interval } from './coordinates';
 import { seqdbNameList } from './list-flags';
 import type { DatabaseSnapshot } from './run';
@@ -14,19 +14,21 @@ export interface DatabaseRead {
   readonly oid: number;
   /** The sequence's length, which the database must say too. */
   readonly length: number;
+  /** The ID that the results show for it, which tells the title to take where the sequence has several. */
+  readonly id: string;
   readonly intervals: readonly Interval[];
 }
 
-/** One run of blastdbcmd: a line for each sequence. */
+/** One run of blastdbcmd. */
 export interface DatabaseRun {
   /** By ascending OID, each once, as blastdbcmd gives them whatever the order of the names in its -db. */
-  readonly sequences: ReadonlyArray<{ readonly oid: number; readonly length: number }>;
+  readonly sequences: ReadonlyArray<Pick<DatabaseRead, 'oid' | 'length' | 'id'>>;
   /**
    * The -range of the run's only sequence; without it the sequences are given whole. No range serves several sequences:
    * one that starts after the end of a sequence gives the whole of it, without an error.
    */
   readonly range?: Interval;
-  /** What is wanted of the lines, in the order in which it was asked for. */
+  /** What is wanted of the letters, in the order in which it was asked for. */
   readonly wanted: ReadonlyArray<{ readonly oid: number; readonly interval: Interval }>;
 }
 
@@ -49,7 +51,7 @@ export function databaseRuns(reads: readonly DatabaseRead[], maxLetters = DATABA
   const endTogether = (): void => {
     if (together.length > 0) {
       runs.push({
-        sequences: together.map(({ oid, length }) => ({ oid, length })).sort((a, b) => a.oid - b.oid),
+        sequences: together.map(({ oid, length, id }) => ({ oid, length, id })).sort((a, b) => a.oid - b.oid),
         wanted: together.flatMap(({ oid, intervals }) => intervals.map((interval) => ({ oid, interval }))),
       });
     }
@@ -75,7 +77,7 @@ export function databaseRuns(reads: readonly DatabaseRead[], maxLetters = DATABA
 }
 
 /** The runs that read a sequence by ranges of at most `maxLetters`: an interval that fits in the range before it goes there. */
-function ranges({ oid, length, intervals }: DatabaseRead, maxLetters: number): readonly DatabaseRun[] {
+function ranges({ oid, length, id, intervals }: DatabaseRead, maxLetters: number): readonly DatabaseRun[] {
   const parts: Array<{ range: Interval; readonly wanted: Interval[] }> = [];
   for (const { from, to } of intervals) {
     for (let at = from; at <= to; at += maxLetters) {
@@ -88,7 +90,7 @@ function ranges({ oid, length, intervals }: DatabaseRead, maxLetters: number): r
       } else parts.push({ range: interval, wanted: [interval] });
     }
   }
-  return parts.map(({ range, wanted }) => ({ sequences: [{ oid, length }], range, wanted: wanted.map((interval) => ({ oid, interval })) }));
+  return parts.map(({ range, wanted }) => ({ sequences: [{ oid, length, id }], range, wanted: wanted.map((interval) => ({ oid, interval })) }));
 }
 
 /** The start of the alias files' names, which no file of the run's directory has: an alias's name is this and its OID. */
@@ -109,59 +111,68 @@ export function databaseAliases(database: Pick<DatabaseSnapshot, 'name' | 'kind'
   }));
 }
 
-/**
- * blastdbcmd's argv for a run on its alias files: a line for each sequence with its OID in the database, its whole length
- * and its letters (`lines`), or its FASTA, whose letters are on one line (`fasta`), or a line for each of its definition
- * lines with its OID, accession and title (`titles`). -dbtype is said, since a folder can hold a protein and a nucleotide database
- * of one name.
- */
-export function databaseLettersArgv(database: Pick<DatabaseSnapshot, 'kind'>, run: DatabaseRun, prefix: string, form: 'lines' | 'fasta' | 'titles' = 'lines'): readonly string[] {
-  const longest = (): number => Math.max(...run.sequences.map(({ length }) => givenLetters(run, length)));
-  return [
-    ...['blastdbcmd', '-db', seqdbNameList('-db', run.sequences.map(({ oid }) => `${prefix}${oid}`))],
-    ...['-dbtype', database.kind === 'protein' ? 'prot' : 'nucl', '-entry', 'all'],
-    ...(run.range === undefined ? [] : ['-range', intervalText(run.range)]),
-    ...(form === 'fasta' ? ['-outfmt', '%f', '-line_length', String(longest())] : ['-outfmt', form === 'lines' ? '%o %l %s' : '%o %a %t']),
-  ];
-}
-
-const encoder = new TextEncoder();
-const LF = 0x0a;
-const SPACE = 0x20;
-/** What a line has for a stop and for a gap of a protein: `%s` writes IUPACaa, which has no letter for either; FASTA has `*` and `-`. */
-const NO_LETTER = 0xff;
-const [STOP, GAP, DEFLINE] = encoder.encode('*->');
-export const NOT_THE_DATABASE = 'the database is not the one that was searched';
-
-const lineHead = ({ oid, length }: { readonly oid: number; readonly length: number }): string => `${oid} ${length} `;
 /** The letters that a run gives of its sequence of `length` letters. */
 const givenLetters = (run: DatabaseRun, length: number): number => (run.range === undefined ? length : intervalLength(run.range));
 
-/** The bytes of the standard output of a run's blastdbcmd. */
-export const databaseOutputSize = (run: DatabaseRun): number =>
-  run.sequences.reduce((sum, sequence) => sum + lineHead(sequence).length + givenLetters(run, sequence.length) + 1, 0);
+/**
+ * blastdbcmd's argv for a run on its alias files: the FASTA of its sequences, each with its definition lines on one line, `^A`
+ * between them, and its letters on the next (`fasta`); or a line with the OID and the whole length of each (`length`). -dbtype is
+ * said, since a folder can hold a protein and a nucleotide database of one name.
+ */
+export function databaseArgv(database: Pick<DatabaseSnapshot, 'kind'>, run: DatabaseRun, prefix: string, form: 'fasta' | 'length'): readonly string[] {
+  const longest = Math.max(...run.sequences.map(({ length }) => givenLetters(run, length)));
+  return [
+    ...['blastdbcmd', '-db', seqdbNameList('-db', run.sequences.map(({ oid }) => `${prefix}${oid}`))],
+    ...['-dbtype', database.kind === 'protein' ? 'prot' : 'nucl', '-entry', 'all'],
+    ...(form === 'length' ? ['-outfmt', '%o %l'] : [...(run.range === undefined ? [] : ['-range', intervalText(run.range)]), '-outfmt', '%f', '-ctrl_a', '-line_length', String(longest)]),
+  ];
+}
+
+const LF = 0x0a;
+const SPACE = 0x20;
+/** `>`, which begins a sequence. */
+const DEFLINE = 0x3e;
+/** `^A`, between the definition lines of one sequence (-ctrl_a). */
+const NEXT_DEFINITION = 0x01;
+const decoder = new TextDecoder();
+export const NOT_THE_DATABASE = 'the database is not the one that was searched';
+
+/** The bytes of the definition lines of one run's sequences that are read at most: a sequence of a non-redundant database can have hundreds of thousands of them. */
+const DATABASE_RUN_DEFINITIONS = 256 << 20;
+
+/** The most bytes of the standard output of a run's blastdbcmd that are read into memory: the letters asked for, and `DATABASE_RUN_DEFINITIONS`. */
+export const databaseOutputLimit = (run: DatabaseRun): number =>
+  run.sequences.reduce((sum, { length }) => sum + givenLetters(run, length) + 1, DATABASE_RUN_DEFINITIONS);
+
+/** What blastdbcmd writes for the lengths of a run's sequences (`length`), which the FASTA of a range does not tell. */
+export const databaseLengths = (run: DatabaseRun): string => run.sequences.map(({ oid, length }) => `${oid} ${length}\n`).join('');
+
+/** What a run gives. */
+export interface DatabaseSequences {
+  /** The letters that the run was made for, those of each of its `wanted` one after another. */
+  readonly letters: Uint8Array;
+  /** The title of each of its sequences, by OID; none (no bytes) where the definition line has only an ID. */
+  readonly titles: ReadonlyMap<number, Uint8Array>;
+}
 
 /**
- * The letters that a run was made for, those of each of `wanted` one after another, from the whole standard output of its
- * blastdbcmd. Throws, and gives no letters, where a line is not of the OID, the length and the number of letters that were
- * asked for.
+ * The letters and titles of a run from the whole standard output of its blastdbcmd (`fasta`). Throws, and gives nothing, where
+ * it does not have the number of letters asked for of each sequence.
  */
-export function databaseLetters(run: DatabaseRun, output: Uint8Array): Uint8Array {
-  /** Where the first letter of each sequence's line is, by OID. */
+export function databaseSequences(run: DatabaseRun, output: Uint8Array): DatabaseSequences {
+  /** Where the first letter of each sequence is, by OID. */
   const starts = new Map<number, number>();
+  const titles = new Map<number, Uint8Array>();
   let at = 0;
-  for (const sequence of run.sequences) {
-    const { oid, length } = sequence;
-    const head = encoder.encode(lineHead(sequence));
-    if (!head.every((byte, i) => output[at + i] === byte)) {
-      throw new Error(`blastdbcmd did not give the sequence of OID ${oid} with its ${length} letters: ${NOT_THE_DATABASE}`);
-    }
-    const start = at + head.length;
+  for (const { oid, length, id } of run.sequences) {
+    const start = output[at] === DEFLINE ? output.indexOf(LF, at) + 1 : 0;
+    if (start === 0) throw new Error(`blastdbcmd did not give the sequence of OID ${oid}: ${NOT_THE_DATABASE}`);
     const expected = givenLetters(run, length);
     const end = output.indexOf(LF, start);
     if (end - start !== expected) {
       throw new Error(`blastdbcmd gave ${end < 0 ? 'no whole line' : `${end - start} letters`}, not the ${expected} asked for, of the sequence of OID ${oid}: ${NOT_THE_DATABASE}`);
     }
+    titles.set(oid, titleShownWith(id, output.subarray(at + 1, start - 1), run.range));
     starts.set(oid, start);
     at = end + 1;
   }
@@ -174,100 +185,45 @@ export function databaseLetters(run: DatabaseRun, output: Uint8Array): Uint8Arra
     letters.set(output.subarray(start + interval.from, start + interval.to + 1), given);
     given += intervalLength(interval);
   }
-  return letters;
+  return { letters, titles };
 }
 
-/** Whether letters of a run have a stop or a gap that its lines do not tell (`withStopsAndGaps`). */
-export const hasStopOrGap = (letters: Uint8Array): boolean => letters.includes(NO_LETTER);
-
-/**
- * The standard output of a run's blastdbcmd (`lines`, which `databaseLetters` has read) with the stops and the gaps that the
- * `fasta` of the same run gives. Throws where the two are not the same letters otherwise.
- */
-export function withStopsAndGaps(run: DatabaseRun, lines: Uint8Array, fasta: Uint8Array): Uint8Array {
-  const whole = lines.slice();
-  let line = 0;
-  let at = 0;
-  for (const sequence of run.sequences) {
-    const first = line + lineHead(sequence).length;
-    const count = givenLetters(run, sequence.length);
-    const start = fasta.indexOf(LF, at) + 1;
-    let same = fasta[at] === DEFLINE && start > 0 && fasta[start + count] === LF;
-    for (let i = 0; same && i < count; i++) {
-      const letter = fasta[start + i]!;
-      if (lines[first + i] === NO_LETTER) {
-        same = letter === STOP || letter === GAP;
-        whole[first + i] = letter;
-      } else same = letter === lines[first + i];
-    }
-    if (!same) throw new Error(`blastdbcmd gave other letters in the FASTA of the sequence of OID ${sequence.oid}: ${NOT_THE_DATABASE}`);
-    line = first + count + 1;
-    at = start + count + 1;
-  }
-  if (at !== fasta.length) throw new Error(`blastdbcmd gave more than the sequences asked for: ${NOT_THE_DATABASE}`);
-  return whole;
-}
-
-/** A sequence of a database whose title is wanted, and the ID that the results of the run show for it. */
-export interface TitledSequence {
-  readonly oid: number;
-  readonly length: number;
-  readonly id: string;
-}
-
-/**
- * The runs of blastdbcmd that give the titles of `sequences`, which come by ascending OID: they give no letters, so only the
- * number of the alias files bounds a run.
- */
-export function titleRuns(sequences: readonly TitledSequence[], maxSequences = DATABASE_RUN_SEQUENCES): ReadonlyArray<{ readonly run: DatabaseRun; readonly sequences: readonly TitledSequence[] }> {
-  const runs: Array<{ readonly run: DatabaseRun; readonly sequences: readonly TitledSequence[] }> = [];
-  for (let at = 0; at < sequences.length; at += maxSequences) {
-    const part = sequences.slice(at, at + maxSequences);
-    runs.push({ run: { sequences: part.map(({ oid, length }) => ({ oid, length })), wanted: [] }, sequences: part });
-  }
-  return runs;
-}
-
-/** What blastdbcmd writes for a title that a definition line does not have. */
-const NO_TITLE = 'N/A';
-/** The accession that blastdbcmd gives a sequence of a database without IDs of its own (made without -parse_seqids). */
-const NO_ID = 'BL_ORD_ID:';
-
-/**
- * The title of each of `sequences`, from the standard output of the blastdbcmd of their `titles`: a sequence has a line for
- * each of its definition lines, and the title is that of the line with the accession that the results show, or of the first. In a
- * database without IDs a title begins with that ID, which is taken off.
- */
-export function databaseTitles(sequences: readonly TitledSequence[], output: Uint8Array): readonly Uint8Array[] {
-  const text = (from: number, to: number): string => new TextDecoder().decode(output.subarray(from, to));
-  let at = 0;
-  const titles = sequences.map(({ oid, id }) => {
-    const head = encoder.encode(`${oid} `);
-    let title: Uint8Array | undefined;
-    let found = false;
-    while (at < output.length && head.every((byte, i) => output[at + i] === byte)) {
-      const end = output.indexOf(LF, at);
-      const idEnd = output.indexOf(SPACE, at + head.length);
-      if (end < 0 || idEnd < 0 || idEnd > end) break;
-      const own = text(at + head.length, idEnd);
-      if (title === undefined || (!found && isShownAs(own, id))) {
-        found = isShownAs(own, id);
-        title = titleWithoutId(output.subarray(idEnd + 1, end), own.startsWith(NO_ID) ? encoder.encode(id) : undefined);
-      }
-      at = end + 1;
-    }
-    if (title === undefined) throw new Error(`blastdbcmd did not give the title of the sequence of OID ${oid}: ${NOT_THE_DATABASE}`);
-    return title;
-  });
-  if (at !== output.length) throw new Error(`blastdbcmd gave more than the sequences asked for: ${NOT_THE_DATABASE}`);
-  return titles;
-}
-
-/** Whether results that show `shown` (saccver) have it from the definition line whose accession blastdbcmd writes as `own` (`%a`): only a PIR one differs, `pir||A12345` for `A12345`. */
+/** Whether results that show `shown` (saccver) have it from the definition line that blastdbcmd begins with `own`: only a PIR one differs, `pir||A12345` for `A12345`. */
 const isShownAs = (own: string, shown: string): boolean => own === shown || own.endsWith(`|${shown}`);
 
-function titleWithoutId(title: Uint8Array, id: Uint8Array | undefined): Uint8Array {
-  const from = id !== undefined && id.every((byte, i) => title[i] === byte) && (title.length === id.length || title[id.length] === SPACE) ? id.length + 1 : 0;
-  const rest = title.slice(from);
-  return new TextDecoder().decode(rest) === NO_TITLE ? new Uint8Array() : rest;
+/**
+ * The title that a sequence shown as `id` has: that of its definition line with this ID, or of the first. A range stands after
+ * the ID of the first line (`AAB1.1:11-20 title`), and before the whole definition line in a database without IDs of its own (made
+ * without -parse_seqids), whose IDs are the first words of its definition lines.
+ */
+function titleShownWith(id: string, definitions: Uint8Array, range: Interval | undefined): Uint8Array {
+  const rangeWord = range === undefined ? '' : `:${intervalText(range)}`;
+  let first: Uint8Array | undefined;
+  for (let at = 0; at <= definitions.length; ) {
+    const next = definitions.indexOf(NEXT_DEFINITION, at);
+    const end = next < 0 ? definitions.length : next;
+    let { word, rest } = firstWord(definitions.subarray(at, end));
+    if (at === 0 && rangeWord !== '' && word.endsWith(rangeWord)) {
+      if (word === rangeWord) ({ word, rest } = firstWord(rest));
+      else word = word.slice(0, -rangeWord.length);
+    }
+    if (isShownAs(word, id)) return rest.slice();
+    first ??= rest;
+    at = end + 1;
+  }
+  return first!.slice();
+}
+
+/** The first word of a definition line, its ID, and what follows it, its title (a view), without the spaces around either. */
+export function firstWord(definition: Uint8Array): { readonly word: string; readonly rest: Uint8Array } {
+  const skip = (at: number, space: boolean): number => {
+    while (at < definition.length && (space ? definition[at]! === SPACE : definition[at]! > SPACE)) at++;
+    return at;
+  };
+  let end = definition.length;
+  while (end > 0 && definition[end - 1] === SPACE) end--;
+  const start = skip(0, true);
+  const wordEnd = skip(start, false);
+  const from = skip(wordEnd, true);
+  return { word: decoder.decode(definition.subarray(start, wordEnd)), rest: definition.subarray(from, Math.max(from, end)) };
 }

@@ -399,9 +399,9 @@ export class Candidates {
       if (targets.length === 0) throw new Error(reasonsOf(notWritten));
       const plan = planExtraction(targets, { region, join, direction });
       const bytes = await writeFile(this.deps.downloader, fileName, FASTA_MIME, async (writer) => {
-        const { read, titles, close } = this.deps.residues(signal);
+        const { read, close } = this.deps.residues(signal);
         try {
-          for await (const block of extractionFasta(plan, read, this.deps.readResidueLimit ?? EXTRACTION_READ_RESIDUES, undefined, tell, titles)) {
+          for await (const block of extractionFasta(plan, read, this.deps.readResidueLimit ?? EXTRACTION_READ_RESIDUES, undefined, tell)) {
             signal.throwIfAborted();
             await writer.bytes(block);
           }

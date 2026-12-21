@@ -26,6 +26,7 @@ import type { SubjectDatabase } from '../application/subject-database';
 import type { ExampleLoader } from '../application/examples';
 import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
 import type { MaskingDraft } from '../application/masking-draft';
+import type { ReleaseUpdates } from '../application/release';
 import type { ResultsBrowser } from '../application/results';
 import type { ToolDraft } from '../application/tool-draft';
 import { useStore } from './useStore';
@@ -57,6 +58,7 @@ const props = defineProps<{
   results: ResultsBrowser;
   attention: Attention;
   availability: Availability;
+  releases: ReleaseUpdates;
   usesFakeEngine: boolean;
 }>();
 /** Search, Results, and Tools (with sub-tabs for WindowMasker, Masking, makeblastdb, and Format Archive): tabs, each with its panel (WA2-AX-12). */

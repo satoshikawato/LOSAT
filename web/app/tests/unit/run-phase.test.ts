@@ -47,11 +47,11 @@ describe('waitingFor', () => {
 // Make database (MakeDatabase.vue) says what it waits for from the press: a run asked for while anything has the engine is queued.
 describe('makeDatabaseWaiting', () => {
   const run = (number: number, status: RunStatus) => ({ snapshot: { number }, status }) as unknown as AnyRunView;
-  const held = { runs: [run(1, 'running')], formats: undefined, selfTest: undefined };
-  const idle = { runs: [run(1, 'completed')], formats: undefined, selfTest: undefined };
+  const held = { runs: [run(1, 'running')] };
+  const idle = { runs: [run(1, 'completed')] };
   it('says what has the engine before the job has a run, and while its run is queued', () => {
     expect(makeDatabaseWaiting({}, held)).toBe('Waiting for run 1');
-    expect(makeDatabaseWaiting({}, { ...idle, selfTest: 'preparing' })).toBe('Waiting for the self-test');
+    expect(makeDatabaseWaiting({}, { ...idle, selfTest: 'preparing' as const })).toBe('Waiting for the self-test');
     expect(makeDatabaseWaiting({ runId: 'r2', queued: true }, { ...held, runs: [...held.runs, run(2, 'queued')] })).toBe('Waiting for run 1');
   });
   it('says nothing (Making the database) when nothing has the engine before the job has a run, or when its run has it', () => {

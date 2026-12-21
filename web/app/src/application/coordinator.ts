@@ -1682,7 +1682,11 @@ export class Coordinator {
         this.publishLetters();
       }
       const prefix = databaseAliasPrefix(files);
-      const directory = [...files, ...databaseAliases(database, run, prefix).map(({ name, text }) => ({ name, file: new Blob([text]) }))];
+      const aliases = databaseAliases(database, run, prefix).map(({ name, text }) => {
+        const bytes = new TextEncoder().encode(text);
+        return { name, file: new Blob([bytes]), bytes };
+      });
+      const directory = [...files, ...aliases];
       return this.blastdbcmdOutput(databaseArgv(database, run, prefix, form), directory, runCommandEnv(snapshot)?.blastdb, databaseOutputLimit(run));
     };
   }

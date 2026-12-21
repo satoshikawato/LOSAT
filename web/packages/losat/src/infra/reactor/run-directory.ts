@@ -240,6 +240,8 @@ interface FileNode {
   readonly ino: bigint;
   /** The user's bytes, if it was a user's file: those below `baseSize` that no chunk covers show. */
   readonly base: Blob | undefined;
+  /** The bytes of `base`, where they came with it (`DirectoryFile.bytes`). */
+  readonly bytes: Uint8Array | undefined;
   baseSize: number;
   /** What the run wrote, by chunk (index × CHUNK_BYTES); a chunk also holds the user's bytes of its range. */
   readonly chunks: Map<number, Uint8Array>;
@@ -467,12 +469,14 @@ export class RunDirectory {
       if (there?.kind === 'file') throw new Error(`two files are named ${path}`);
       if (there !== undefined) throw new Error(`${path} is both a file and a folder`);
       const size = file.file.size;
+      if (file.bytes !== undefined && file.bytes.length !== size) throw new Error(`the bytes given for ${path} are not those of its Blob`);
       const mtime = BigInt(Math.max(0, Math.trunc((file.file as File).lastModified ?? 0))) * 1_000_000n;
       const node: FileNode = {
         kind: 'file',
         id,
         ino: BigInt(id + 2),
         base: file.file,
+        bytes: file.bytes,
         baseSize: size,
         chunks: new Map(),
         size,
@@ -641,9 +645,10 @@ export class RunDirectory {
    * Each part, kept or just read, goes to `put` as it is found, so that a hit is copied once, from the store into the
    * caller's destination. A file's number in the store is its number in the run's list, the same on every thread. The
    * kept bytes are the Blob's, which never changes; what the run writes is read from its chunks before this (`readNode`),
-   * and a cut file reads none of them past its size.
+   * and a cut file reads none of them past its size. The bytes of a file that came with them are taken from there.
    */
   private readBase(node: FileNode, start: number, end: number, put: PiecePut): void {
+    if (node.bytes !== undefined) return put(node.bytes.subarray(start, end), 0);
     const read = this.read;
     if (read === undefined) throw new Error('this thread cannot read a file synchronously');
     if (this.store === undefined) throw new Error("this thread has the run's files without the run's store");
@@ -1012,6 +1017,7 @@ export class RunDirectory {
           id: this.fileNodes.length,
           ino: this.nextIno++,
           base: undefined,
+          bytes: undefined,
           baseSize: 0,
           chunks: new Map(),
           size: 0,

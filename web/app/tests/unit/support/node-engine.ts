@@ -41,10 +41,10 @@ class HeldBlobReader {
 const heldFiles = new WeakMap<Blob, Promise<HeldBlob>>();
 const held = (files: readonly DirectoryFile[]): Promise<DirectoryFile[]> =>
   Promise.all(
-    files.map(async ({ name, file }) => {
+    files.map(async ({ file, ...rest }) => {
       let bytes = heldFiles.get(file);
       if (bytes === undefined) heldFiles.set(file, (bytes = file.arrayBuffer().then((buffer) => new HeldBlob(new Uint8Array(buffer)))));
-      return { name, file: await bytes };
+      return { ...rest, file: await bytes };
     }),
   );
 

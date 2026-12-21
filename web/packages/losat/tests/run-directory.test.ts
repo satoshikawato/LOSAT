@@ -211,6 +211,44 @@ describe("the run's working directory", () => {
     expect(g.read(fd, 1).errno).toBe(ERRNO.BADF);
   });
 
+  it('takes the bytes of a file that come with it from there, and reads its Blob never (DirectoryFile.bytes)', () => {
+    const list = [
+      { name: 'one.pal', text: 'TITLE one\nDBLIST nr\n' },
+      { name: 'empty.pal', text: '' },
+      { name: 'q.faa', text: '>q\nMKV\n' },
+    ].map(({ name, text }) => {
+      const bytes = new TextEncoder().encode(text);
+      return { name, file: new Blob([bytes]), ...(name === 'q.faa' ? {} : { bytes }) };
+    });
+    const reads: Array<[Blob, number, number]> = [];
+    const query = new TextEncoder().encode('>q\nMKV\n');
+    const directory = new RunDirectory(undefined, (blob, start, end) => {
+      reads.push([blob, start, end]);
+      return query.slice(start, end);
+    });
+    directory.open(list);
+    const g = guest(directory);
+    const { fd } = g.open('one.pal');
+    expect(g.stat('one.pal')).toEqual({ errno: 0, type: 4, size: 20n });
+    expect(g.read(fd, 6, 3)).toEqual({ errno: 0, bytes: 'TITLE one' });
+    expect(g.read(fd, 100)).toEqual({ errno: 0, bytes: '\nDBLIST nr\n' });
+    expect(g.read(fd, 100)).toEqual({ errno: 0, bytes: '' });
+    expect(g.pread(fd, 6, 10n)).toEqual({ errno: 0, bytes: 'DBLIST' });
+    expect(g.seek(fd, -3n, 2)).toEqual({ errno: 0, at: 17n });
+    expect(g.read(fd, 100)).toEqual({ errno: 0, bytes: 'nr\n' });
+    expect(g.read(g.open('empty.pal').fd, 100)).toEqual({ errno: 0, bytes: '' });
+    expect(reads).toEqual([]);
+    // A file beside them that came without its bytes is read from its Blob.
+    expect(g.read(g.open('q.faa').fd, 100)).toEqual({ errno: 0, bytes: '>q\nMKV\n' });
+    expect(reads).toEqual([[list[2]!.file, 0, query.length]]);
+    expect(reads[0]![0]).toBe(list[2]!.file);
+  });
+
+  it('refuses bytes that are not as long as the Blob they come with', () => {
+    const directory = new RunDirectory(undefined, () => new Uint8Array());
+    expect(() => directory.open([{ name: 'one.pal', file: new Blob(['TITLE one']), bytes: new Uint8Array(3) }])).toThrow('the bytes given for one.pal are not those of its Blob');
+  });
+
   it('reads a file read in order ahead, twice as far each time up to AHEAD_BYTES, and a read elsewhere only its own bytes', () => {
     const fasta = new Uint8Array(5 * AHEAD_BYTES + 123).map((_, i) => (i * 7) % 251);
     const mask = new Uint8Array(3 * AHEAD_BYTES).map((_, i) => (i * 13) % 241);
@@ -902,13 +940,13 @@ function writtenOf({ directory, frames }: { readonly directory: RunDirectory; re
 const textOf = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 /** A tool run's directory over `files` (writable), with the calls that Rust's `std::fs` makes on WASI. */
-function writableOf(files: Record<string, string | Uint8Array>, pages?: number) {
+function writableOf(files: Record<string, string | Uint8Array>, pages?: number, withBytes = false) {
   const contents = new Map<Blob, Uint8Array>();
   const list = Object.entries(files).map(([name, value]) => {
     const data = typeof value === 'string' ? new TextEncoder().encode(value) : value;
     const file = new Blob([data as BlobPart]);
     contents.set(file, data);
-    return { name, file };
+    return withBytes ? { name, file, bytes: data } : { name, file };
   });
   const reader = syncReader(contents);
   const directory = new RunDirectory(undefined, reader.read);
@@ -1097,6 +1135,22 @@ describe("a tool run's writable directory", () => {
     expect(w.stat('u').size).toBe(12n);
     expect(await w.files[0]!.file.text()).toBe('0123456789');
     expect(writtenOf(w).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([['u', '0123\0\0\0\0\0\0\0\0']]);
+  });
+
+  it("writes over, cuts and extends a user's file that came with its bytes, and changes neither them nor its Blob", async () => {
+    const bytes = new TextEncoder().encode('0123456789');
+    const w = writableOf({ u: bytes }, undefined, true);
+    const { fd } = w.openWith('u', { read: true, write: true });
+    w.seek(fd, 2n, 0);
+    expect(w.write(fd, 'WX').count).toBe(2);
+    expect(w.contents('u')).toBe('01WX456789');
+    expect(w.wasi.fd_filestat_set_size!(fd, 5n)).toBe(ERRNO.SUCCESS);
+    expect(w.wasi.fd_filestat_set_size!(fd, 7n)).toBe(ERRNO.SUCCESS);
+    expect(w.contents('u')).toBe('01WX4\0\0');
+    expect(w.reader.reads).toEqual([]);
+    expect(writtenOf(w).map(([name, written]) => [name, textOf(written)])).toEqual([['u', '01WX4\0\0']]);
+    expect(new TextDecoder().decode(bytes)).toBe('0123456789');
+    expect(await w.files[0]!.file.text()).toBe('0123456789');
   });
 
   it("writes into a large user's file in its view: the chunks that a write touches take the user's bytes of their range, the rest is read in place", () => {

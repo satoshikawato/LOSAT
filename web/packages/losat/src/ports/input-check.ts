@@ -14,7 +14,18 @@ export type InputCheck =
   | { readonly ok: true; readonly records: readonly RecordKey[]; readonly readerError?: string }
   | { readonly ok: false; readonly message: string };
 
+/**
+ * The bytes of an input in pieces that follow each other, each copied into the engine's memory before the next one is asked
+ * for, so that the caller need not hold the input whole: at most `size` bytes in all, the engine's memory taken for them, of
+ * which the engine reads those that the pieces held. An error of the pieces (a read of the file that they come from) is the
+ * caller's: it ends the call as it was thrown, before the engine reads anything.
+ */
+export interface InputPieces {
+  readonly size: number;
+  readonly pieces: Iterable<Uint8Array>;
+}
+
 export interface InputChecker {
-  /** Registers `bytes` with the engine's reader `reader` (its program, role and data loaders). */
-  check(reader: FastaReader, bytes: Uint8Array): Promise<InputCheck>;
+  /** Registers the input, whole or in pieces, with the engine's reader `reader` (its program, role and data loaders). */
+  check(reader: FastaReader, bytes: Uint8Array | InputPieces): Promise<InputCheck>;
 }

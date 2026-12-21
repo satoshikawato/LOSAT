@@ -1,6 +1,7 @@
-// How a run's input goes to the Engine worker (src/infra/engine-worker/input-pieces.ts), and from its pieces into the engine's memory (reactor/abi.ts).
+// How a run's input goes to the Engine worker, and the input of a check from its file (src/infra/engine-worker/input-pieces.ts),
+// and from their pieces into the engine's memory (reactor/abi.ts).
 import { describe, expect, it } from 'vitest';
-import { INPUT_PIECE_BYTES, inputPieces, takePieces } from '../src/infra/engine-worker/input-pieces.ts';
+import { blobPieces, INPUT_PIECE_BYTES, inputPieces, takePieces } from '../src/infra/engine-worker/input-pieces.ts';
 import { ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 
 const bytesOf = (length: number) => new Uint8Array(length).map((_, i) => (i * 7 + 1) % 256);
@@ -32,6 +33,57 @@ describe('inputPieces', () => {
 
   it('keeps a piece far below what a browser can copy at once', () => {
     expect(INPUT_PIECE_BYTES).toBe(16 * 1024 * 1024);
+  });
+});
+
+describe('blobPieces', () => {
+  /** A Blob of `parts` and a read of it that tells the ranges it was asked for, as FileReaderSync reads a worker's File. */
+  function source(parts: readonly number[]) {
+    const bytes = bytesOf(parts.reduce((sum, part) => sum + part, 0));
+    const blobParts: Array<Uint8Array<ArrayBuffer>> = [];
+    for (let at = 0, i = 0; i < parts.length; at += parts[i]!, i++) blobParts.push(bytes.slice(at, at + parts[i]!));
+    const blob = new Blob(blobParts);
+    const reads: Array<[number, number]> = [];
+    const read = (given: Blob, from: number, to: number) => {
+      expect(given).toBe(blob);
+      reads.push([from, to]);
+      return bytes.slice(from, to);
+    };
+    return { blob, bytes, reads, read };
+  }
+
+  it.each([
+    [0, 20, [[0, 8], [8, 16], [16, 20]]],
+    [0, 16, [[0, 8], [8, 16]]],
+    // A range that starts and ends inside the Blob's parts (5, 7 and 8 bytes) and crosses them.
+    [3, 17, [[3, 11], [11, 17]]],
+    [6, 7, [[6, 7]]],
+    [9, 9, []],
+  ])('reads the bytes %i to %i in pieces of 8, each when it is asked for', (start, end, ranges) => {
+    const { blob, bytes, reads, read } = source([5, 7, 8]);
+    const pieces = blobPieces(blob, start, end, read, 8);
+    expect(reads).toEqual([]);
+    const given: Uint8Array[] = [];
+    for (const piece of pieces) {
+      expect(reads).toHaveLength(given.length + 1);
+      given.push(piece);
+    }
+    expect(reads).toEqual(ranges);
+    expect(joined(given)).toEqual(bytes.slice(start, end));
+  });
+
+  it('ends with the error of a read as it was thrown, and reads no more', () => {
+    const { blob, reads, read } = source([20]);
+    const gone = new DOMException('The requested file could not be read', 'NotReadableError');
+    const failing = (given: Blob, from: number, to: number) => {
+      if (from > 0) throw gone;
+      return read(given, from, to);
+    };
+    const pieces = blobPieces(blob, 0, 20, failing, 8);
+    expect(pieces.next().value).toHaveLength(8);
+    expect(() => pieces.next()).toThrow(gone);
+    expect(pieces.next().done).toBe(true);
+    expect(reads).toEqual([[0, 8]]);
   });
 });
 
@@ -73,6 +125,33 @@ describe('an input in pieces in the engine\'s memory', () => {
     ref.abi = new ReactorAbi(exports, () => '');
     return { abi: ref.abi, given, freed };
   }
+
+  it('gives the engine the bytes that the pieces held when they hold fewer than `size`, and frees all of `size`', () => {
+    const { abi, given, freed } = engine();
+    const bytes = bytesOf(13);
+    abi.register('blastn', 1, true, false, { size: 20, pieces: inputPieces(bytes, 8) });
+    expect(given).toEqual([bytes]);
+    expect(freed.map(([, size]) => size)).toContain(20);
+  });
+
+  it('ends the call with an error of the pieces as it was thrown, frees what it took, and the instance goes on', () => {
+    const { abi, given, freed } = engine();
+    const gone = new DOMException('The requested file could not be read', 'NotReadableError');
+    const failing = (function* () {
+      yield bytesOf(8);
+      throw gone;
+    })();
+    expect(() => abi.register('blastn', 1, true, false, { size: 20, pieces: failing })).toThrow(gone);
+    // The program's name (6 bytes) and the input's 20.
+    expect(freed.map(([, size]) => size).sort((a, b) => a - b)).toEqual([6, 20]);
+    expect(given).toEqual([]);
+    // Pieces that hold more than `size` are refused the same way.
+    expect(() => abi.register('blastn', 1, true, false, { size: 7, pieces: [bytesOf(8)] })).toThrow('the pieces of an input hold more than its 7 bytes');
+    expect(freed).toHaveLength(4);
+    expect(abi.stoppedBy).toBeUndefined();
+    abi.register('blastn', 1, true, false, bytesOf(5));
+    expect(given).toEqual([bytesOf(5)]);
+  });
 
   it.each([[0], [5], [20], [50_000]])('holds %i bytes in one piece of memory, as for the whole array, and frees it after the call', (length) => {
     const { abi, given, freed } = engine();

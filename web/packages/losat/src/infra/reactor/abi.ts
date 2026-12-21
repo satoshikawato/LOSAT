@@ -12,6 +12,7 @@ import { isPrintedKind } from '../../domain/run-files.js';
 import { parseToolFrame, type ToolFrame } from '../../domain/tool-frames.js';
 import { FileReadError, type StartResult, type ToolValidation, type ValidationResult } from '../../ports/engine.js';
 import type { Compression } from '../../ports/inflate.js';
+import type { InputPieces } from '../../ports/input-check.js';
 import { DIAGNOSTICS_STREAM } from '../../ports/run-output.js';
 
 /** The version of ABI v2 that this host speaks (`losat_web2_abi_version`, ABI v2 §10). */
@@ -300,12 +301,6 @@ const encoder = new TextEncoder();
  */
 function encodeArgv(argv: readonly string[]): Uint8Array {
   return encoder.encode(argv.map((word) => `${word}\0`).join(''));
-}
-
-/** The bytes of an input in pieces that follow each other, `size` bytes in all: each is copied into engine memory before the next one is asked for. */
-export interface InputPieces {
-  readonly size: number;
-  readonly pieces: Iterable<Uint8Array>;
 }
 
 /** Bytes copied into engine memory that the caller holds (`ChunkBuffer`). */
@@ -755,13 +750,16 @@ export class ReactorAbi {
 
   /**
    * Calls an export; each byte array, whole or in pieces, becomes a (ptr, len) pair in engine memory, and a `Placed`
-   * argument (bytes copied into memory the caller holds) a (ptr, len) pair as it is.
+   * argument (bytes copied into memory the caller holds) a (ptr, len) pair as it is. Pieces take `size` bytes of memory and
+   * give the engine the bytes that they held; an error of the pieces (InputPieces: the caller's) frees the memory taken and
+   * ends the call as it was thrown, and the instance goes on, as nothing of the engine ran.
    */
   private call(fn: Export, args: ReadonlyArray<number | Uint8Array | InputPieces | Placed>): number {
     if (this.stopped !== undefined) throw this.stopped;
     // A response belongs to the call that sends it.
     this.dropResponse();
     const allocations: Array<readonly [number, number]> = [];
+    let filling = false;
     try {
       const flat: number[] = [];
       for (const arg of args) {
@@ -781,17 +779,20 @@ export class ReactorAbi {
         allocations.push([ptr, size]);
         const memory = new Uint8Array(this.exports.memory.buffer, ptr, size);
         let at = 0;
+        filling = true;
         for (const piece of pieces) {
+          if (piece.length > size - at) throw new Error(`the pieces of an input hold more than its ${size} bytes`);
           memory.set(piece, at);
           at += piece.length;
         }
-        flat.push(ptr, size);
+        filling = false;
+        flat.push(ptr, at);
       }
       const result = fn(...flat);
       for (const [ptr, len] of allocations.splice(0)) this.exports.losat_web2_dealloc(ptr, len);
       return result;
     } catch (error) {
-      if (isInstanceOf(error, EngineCallError)) {
+      if (filling || isInstanceOf(error, EngineCallError)) {
         for (const [ptr, len] of allocations) this.exports.losat_web2_dealloc(ptr, len);
         throw error;
       }

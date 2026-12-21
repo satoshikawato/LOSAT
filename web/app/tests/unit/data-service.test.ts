@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
+import { EngineAllocationError, EngineStoppedError, fileReaderSync, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
@@ -1201,7 +1201,18 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
       const { revisionId } = await data.indexSource(source.sourceId, NUCLEOTIDE);
       await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(said);
     }
-    // The page has no memory for the bytes of the input.
+    // The page has no memory for the bytes of the input: for a piece that the check reads (FileReaderSync), and for a range
+    // that the scan reads.
+    const unheld = new RangeError('Array buffer allocation failed');
+    const { data } = service({
+      scanner: { scan: async () => ({ records: [] }) },
+      readBlob: () => {
+        throw unheld;
+      },
+    });
+    const source = await data.addSource(new File([THREE], 'x.fa'));
+    const { revisionId } = await data.indexSource(source.sourceId, NUCLEOTIDE);
+    await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject({ ...MEMORY, cause: unheld });
     class Unheld extends File {
       override slice(...range: Parameters<File['slice']>): Blob {
         const part = super.slice(...range);
@@ -1209,10 +1220,6 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
         return part;
       }
     }
-    const { data } = service({ scanner: { scan: async () => ({ records: [] }) } });
-    const source = await data.addSource(new Unheld([THREE], 'x.fa'));
-    const { revisionId } = await data.indexSource(source.sourceId, NUCLEOTIDE);
-    await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(MEMORY);
     const reading = service();
     const read = await reading.data.addSource(new Unheld([THREE], 'x.fa'));
     await expect(reading.data.indexSource(read.sourceId, NUCLEOTIDE)).rejects.toMatchObject(MEMORY);
@@ -1258,6 +1265,139 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
       // What is left out does not count.
       const less = (await data.reviseDataset(ids[0]!, [0])).revisionId;
       expect(decoder.decode((await data.buildRunInput([less, ids[1]!])).bytes)).toBe('>b\nGG\n');
+    }
+  });
+});
+
+// Line WPUB-BIGFA (F2a, 2026-12-22): the check was given the run input read whole into one buffer of the Data worker, which
+// stayed beside the engine's copy of it until the next garbage collection.
+describe('DataService checkInput: the run input in pieces read from its sources', () => {
+  const SUBJECT: FastaReader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false };
+  const PIECE = 4;
+
+  /** A service whose check keeps what it was given, and whose read of the sources (FileReaderSync) tells what it read. */
+  function checking(overrides: Partial<DataServiceDeps> = {}) {
+    const given: Array<{ readonly reader: FastaReader; readonly size: number; readonly pieces: readonly Uint8Array[] }> = [];
+    const reads: Array<readonly [Blob, number, number]> = [];
+    const read = fileReaderSync()!;
+    const { data } = service({
+      readChunkBytes: PIECE,
+      checker: {
+        check: async (reader, input) => {
+          if (input instanceof Uint8Array) throw new Error('the check was given the input whole');
+          given.push({ reader, size: input.size, pieces: [...input.pieces].map((piece) => piece.slice()) });
+          return { ok: true, records: [] };
+        },
+      },
+      readBlob: (blob, start, end) => {
+        reads.push([blob, start, end]);
+        return read(blob, start, end);
+      },
+      ...overrides,
+    });
+    const add = async (parts: BlobPart[], name = 'x.fa', excluded: readonly number[] = []) => {
+      const { sourceId } = await data.addSource(new File(parts, name));
+      const revision = await data.indexSource(sourceId, NUCLEOTIDE);
+      return excluded.length === 0 ? revision : data.reviseDataset(revision.revisionId, excluded);
+    };
+    /** Checks the revisions, and tells that the pieces held exactly the bytes of their run input, none longer than PIECE. */
+    const check = async (ids: readonly string[], reader = NUCLEOTIDE) => {
+      const { bytes } = await data.buildRunInput(ids);
+      reads.length = 0;
+      expect(await data.checkInput(reader, ids)).toEqual({ ok: true, records: [] });
+      const { pieces, size } = given.pop()!;
+      expect(new Uint8Array(Buffer.concat(pieces))).toEqual(bytes);
+      expect(pieces.every((piece) => piece.length > 0 && piece.length <= PIECE)).toBe(true);
+      expect(size).toBeGreaterThanOrEqual(bytes.length);
+      return { bytes, pieces, size };
+    };
+    return { data, given, reads, add, check };
+  }
+
+  it('gives the check, for either role, pieces read from the source as they are asked for', async () => {
+    const { add, check, given, reads, data } = checking();
+    const { revisionId } = await add([THREE]);
+    for (const reader of [NUCLEOTIDE, SUBJECT]) {
+      const { pieces, size } = await check([revisionId], reader);
+      expect(size).toBe(THREE.length);
+      expect(pieces).toHaveLength(Math.ceil(THREE.length / PIECE));
+      expect(reads.map(([, start, end]) => [start, end])).toEqual(pieces.map((_, i) => [i * PIECE, Math.min(THREE.length, (i + 1) * PIECE)]));
+    }
+    // The check is given the reader that it was asked for.
+    await data.checkInput(SUBJECT, [revisionId]);
+    expect(given.pop()!.reader).toBe(SUBJECT);
+  });
+
+  it('reads only the ranges of the records left in, whose ends lie inside the parts of the File, joining those that touch', async () => {
+    const { add, check, reads } = checking();
+    // Records at 0-12, 12-18 and 18-31; the File's parts end at 9, 18, 26 and 31.
+    const revision = await add(['>a one\nAC', 'GT\n>b\nGG\n', '>c three', '\nTTT\n'], 'x.fa', [1]);
+    const [a, , c] = revision.records;
+    const { bytes } = await check([revision.revisionId]);
+    expect(decoder.decode(bytes)).toBe('>a one\nACGT\n>c three\nTTT\n');
+    const ranges = reads.map(([, start, end]) => [start, end] as const);
+    expect(ranges[0]![0]).toBe(a!.header_offset);
+    expect(ranges.at(-1)![1]).toBe(c!.end_offset);
+    for (const [start, end] of ranges) {
+      expect(start >= c!.header_offset || end <= a!.end_offset).toBe(true);
+    }
+    // Two records that touch are read as one range, which starts inside a part, and whose pieces cross the parts' ends.
+    const touching = await add(['>a one\nAC', 'GT\n>b\nGG\n', '>c three', '\nTTT\n'], 'x.fa', [0]);
+    expect(decoder.decode((await check([touching.revisionId])).bytes)).toBe('>b\nGG\n>c three\nTTT\n');
+    expect(reads.map(([, start, end]) => [start, end])).toEqual([[12, 16], [16, 20], [20, 24], [24, 28], [28, 31]]);
+  });
+
+  it('reads a compressed source from its inflated bytes', async () => {
+    const { add, check, reads } = checking();
+    const { revisionId } = await add([gzipSync(THREE)], 'x.fa.gz');
+    const { bytes } = await check([revisionId]);
+    expect(decoder.decode(bytes)).toBe(THREE);
+    expect(reads.every(([blob]) => blob.size === THREE.length)).toBe(true);
+  });
+
+  it.each([
+    ['without a line end at its end', ['>a\nACGT', '>b\nGG\n'], '>a\nACGT\n>b\nGG\n'],
+    ['with a line end at its end', ['>a\nACGT\n', '>b\nGG'], '>a\nACGT\n>b\nGG'],
+    ['of CR line ends', ['>a\rACGT', '>b\rGG', '>c\rTT'], '>a\rACGT\r>b\rGG\r>c\rTT'],
+    ['of CR line ends, ended with one', ['>a\rAC\r', '>b\rGG'], '>a\rAC\r>b\rGG'],
+    ['of CRLF line ends', ['>a\r\nACGT', '>b\r\nGG'], '>a\r\nACGT\n>b\r\nGG'],
+    // The LF is in a later piece than the first CR.
+    ['of CR line ends and a later LF', ['>a\rAC\rGT\nAA', '>b\rGG'], '>a\rAC\rGT\nAA\n>b\rGG'],
+  ])('puts between joined inputs %s the line end of the run input', async (_, texts, joined) => {
+    const { add, check } = checking();
+    const ids: string[] = [];
+    for (const text of texts) ids.push((await add([text])).revisionId);
+    const { bytes, size } = await check(ids);
+    expect(decoder.decode(bytes)).toBe(joined);
+    expect(size).toBe(texts.join('').length + texts.length - 1);
+  });
+
+  it("joins no input after one whose reading ends with the reader's error, and reads none of it", async () => {
+    const { add, check, reads } = checking();
+    const stopped = await add(['>a\nACGT\n>b\nAC\n>c\n$$$$\n>d\nACGT\n'], 'stop.fa', [0]);
+    const later = await add(['>e\nACGT\n'], 'later.fa');
+    const { bytes, size } = await check([stopped.revisionId, later.revisionId]);
+    expect(decoder.decode(bytes)).toBe('>b\nAC\n>c\n$$$$\n>d\nACGT\n');
+    expect(size).toBe(bytes.length);
+    expect(reads.every(([blob]) => blob.size !== '>e\nACGT\n'.length)).toBe(true);
+  });
+
+  it("ends the check with a read's error as it was thrown, and with InputMemoryError where the page has no memory for a piece", async () => {
+    const gone = new DOMException('The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.', 'NotReadableError');
+    const unheld = new RangeError('Array buffer allocation failed');
+    for (const error of [gone, new Error('the file is gone'), unheld]) {
+      let count = 0;
+      const { add, data } = checking({
+        readBlob: (blob, start, end) => {
+          if (++count === 2) throw error;
+          return fileReaderSync()!(blob, start, end);
+        },
+        checker: new FakeInputChecker(),
+      });
+      const { revisionId } = await add([THREE]);
+      const checked = data.checkInput(NUCLEOTIDE, [revisionId]);
+      if (error === unheld) await expect(checked).rejects.toMatchObject({ name: 'InputMemoryError', cause: unheld });
+      else await expect(checked).rejects.toBe(error);
     }
   });
 });

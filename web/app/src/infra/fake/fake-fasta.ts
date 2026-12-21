@@ -9,7 +9,7 @@
 // never takes a first line for a Seq-id that NCBI's data loaders would fetch. It refuses a record
 // over 2147483647 letters as the engine's reader does, in its words.
 import { failureText, type FastaParserKind, type FastaReader, type IndexedRecord, type InputRole, type ProgramId, type RecordKey } from 'losat/domain';
-import type { InputCheck, InputChecker, RecordScanner, ScanResponse } from 'losat/ports';
+import type { InputCheck, InputChecker, InputPieces, RecordScanner, ScanResponse } from 'losat/ports';
 import { recordKey } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
 import { concatBytes } from '../bytes';
@@ -244,7 +244,8 @@ function finish(builder: Builder, index: number, end: number): IndexedRecord {
  * without the engine.
  */
 export class FakeInputChecker implements InputChecker {
-  async check({ program, role }: FastaReader, bytes: Uint8Array): Promise<InputCheck> {
+  async check({ program, role }: FastaReader, input: Uint8Array | InputPieces): Promise<InputCheck> {
+    const bytes = input instanceof Uint8Array ? input : concatBytes([...input.pieces]);
     let scanned: ScanResponse;
     try {
       scanned = fakeScan(bytes, program, role);

@@ -37,8 +37,8 @@ import {
   ROLE_SUBJECT,
   type AbiExports,
   type FileInfo,
-  type InputPieces,
 } from '../../../packages/losat/src/infra/reactor/abi';
+import type { InputPieces } from '../../../packages/losat/src/ports/input-check';
 
 // --- the form and the argv ---------------------------------------------------------------------
 

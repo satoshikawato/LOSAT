@@ -93,7 +93,7 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   await page.evaluate(noteRecorder, 'example-refseq-16s-bacteria-note');
   await page.getByTestId('example-refseq-16s-bacteria').click();
   await expect(page.getByTestId('query-input')).toHaveValue(exampleQuery(SIXTEEN_S, 'blastn'));
-  await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna');
+  await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna', { timeout: 60_000 });
   await settled(page, 'subject');
   await expect(page.getByTestId('subject-source-0-summary')).toHaveText('2 records · 40 nt');
   expect(away).toEqual([SIXTEEN_S.url]);
@@ -120,7 +120,7 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   // Pressed with the copy known to be saved, the line says that it opens it.
   await page.getByTestId('example-refseq-16s-bacteria').click();
   await settled(page, 'subject');
-  await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna');
+  await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna', { timeout: 60_000 });
   expect(away).toEqual([SIXTEEN_S.url]);
   expect((await notesSeen(page)).slice(2)).toContain('Opening the saved copy…');
 

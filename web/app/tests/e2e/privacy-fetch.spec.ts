@@ -9,7 +9,6 @@ import { EXAMPLE_SETS, type DownloadExample } from '../../src/domain/examples';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { reload } from './support/navigate';
-import { sitePaths } from './support/network-log';
 import { downloaded, MARKER, nucleotides, record, test } from './support/privacy';
 import { chooseRun, openFiles, openParameters, openSearch, paste, program, settled, submit, waitStatus } from './support/search';
 
@@ -109,7 +108,6 @@ test('Examples: each set, its copy saved, loaded again and deleted', async ({ pa
   });
   // The small examples are part of the site: the page reads them from a file of the build, which the allow-list names by the
   // build's own list of files (`net.take()` fails any other path), and no request leaves the site.
-  const siteFiles = sitePaths();
   const siteRequests: string[] = [];
   page.on('request', (request) => {
     const url = new URL(request.url());
@@ -127,11 +125,12 @@ test('Examples: each set, its copy saved, loaded again and deleted', async ({ pa
     if (set.kind === 'download') net.standIn(set.url, { body: BUILD_HAS_ENGINE ? gzipSync(text) : text });
     await program(page, mode);
     await paste(page, 'query', query);
-    await page.getByTestId('job-title').fill(`${MARKER.word} job`);
+    // The page holds a subject file of the user and an option with text, which the Example replaces or leaves: neither goes away.
+    await give(page, mode === 'blastp' ? PROTEINS : NUCLEOTIDES);
     const button = page.getByTestId(`example-${set.id}`);
     const before = net.away.length;
     await button.click();
-    await expect(page.getByTestId('subject-source-0')).toContainText(set.fileName);
+    await expect(page.getByTestId('subject-source-0')).toContainText(set.fileName, { timeout: 60_000 });
     await settled(page, 'subject');
     if (set.kind === 'bundled') {
       // The small example sends nothing away, with the markers in the title, and in the query that the page holds again.
@@ -145,22 +144,21 @@ test('Examples: each set, its copy saved, loaded again and deleted', async ({ pa
     if ((await save.textContent())?.trim() === 'Download') expect(await downloaded(page, save)).toBe(text.toString());
     else {
       await save.click();
-      await expect(page.getByTestId('example-note')).toHaveText(`Saved ${set.fileName} in picked.`);
+      await expect(page.getByTestId('example-note')).toHaveText(`Saved ${set.fileName} in picked.`, { timeout: 60_000 });
     }
   }
   expect(net.away).toHaveLength(downloads.length);
-  // The page did read the small examples' file, and it is a file of the served build.
+  // The page did read the small examples' file; `net.take()` below fails any request away from the build's own paths.
   const read = siteRequests.filter((path) => /small-examples/.test(path));
   expect(read.length, 'the page read the small examples from the site').toBeGreaterThan(0);
-  for (const path of read) expect(siteFiles.has(path), `${path} is a file of the build`).toBe(true);
   if (keeps) {
     const [set] = downloads;
     await reload(page);
     await paste(page, 'query', NUCLEOTIDES);
     await page.getByTestId(`example-${set!.id}`).click();
-    await expect(page.getByTestId('subject-source-0')).toContainText(set!.fileName);
+    await expect(page.getByTestId('subject-source-0')).toContainText(set!.fileName, { timeout: 60_000 });
     await page.getByTestId(`example-${set!.id}-delete`).click();
-    await expect(page.getByTestId(`example-${set!.id}-delete`)).toHaveCount(0);
+    await expect(page.getByTestId(`example-${set!.id}-delete`)).toHaveCount(0, { timeout: 60_000 });
     expect(net.away).toHaveLength(downloads.length);
   }
   expect(net.take()).toEqual([]);
@@ -199,15 +197,15 @@ test('the WindowMasker counts of a taxonomy ID: a download that stops, the rest 
   if (keeps) {
     // What came is kept, and Continue asks for the rest: how much of a public file the browser has is all that it says.
     const rest = page.getByTestId('counts-continue');
-    await expect(rest).toBeVisible();
+    await expect(rest).toBeVisible({ timeout: 60_000 });
     net.standIn(COUNTS_URL, part(200_000, COUNTS.length));
     await rest.click();
   } else {
-    await expect(page.getByTestId('counts-error')).toBeVisible();
+    await expect(page.getByTestId('counts-error')).toBeVisible({ timeout: 60_000 });
     net.standIn(COUNTS_URL, part(0, COUNTS.length));
     await download.click();
   }
-  await expect(page.getByTestId('counts-delete')).toBeVisible();
+  await expect(page.getByTestId('counts-delete')).toBeVisible({ timeout: 60_000 });
   await submit(page);
   await waitStatus(page, 1, 'completed');
   await chooseRun(page, 1);

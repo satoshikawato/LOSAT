@@ -20,7 +20,7 @@ export class ReactorInflater implements FileInflater {
   private readonly places = new Places(MAX_INFLATIONS);
 
   /**
-   * `shared` is the session's instance (the scanner's too); it only reads the
+   * `shared` is the session's instance, which serves the control calls (control.ts); here it only reads the
    * engine's name rule, so that a plain name opens no instance. `instantiate` opens a new
    * instance of the serial module; each inflation takes one, and its place among MAX_INFLATIONS until it ends.
    */

@@ -43,23 +43,3 @@ export class ReactorScanner implements RecordScanner {
     }
   }
 }
-
-/**
- * Opens a reactor on first use, and again after it failed to open or stopped (a trap
- * leaves it unusable). The returned function gives the current one.
- */
-export function reopening(open: () => Promise<ReactorAbi>): () => Promise<ReactorAbi> {
-  let current: Promise<ReactorAbi> | undefined;
-  return async () => {
-    if (current === undefined) {
-      current = open();
-      return current;
-    }
-    const pending = current;
-    const abi = await pending.catch(() => undefined);
-    if (abi !== undefined && abi.stoppedBy === undefined) return abi;
-    // Only the first caller that sees the failure opens a new one.
-    if (current === pending) current = open();
-    return current;
-  };
-}

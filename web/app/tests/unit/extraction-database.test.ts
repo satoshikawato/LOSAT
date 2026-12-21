@@ -185,11 +185,11 @@ describe.skipIf(reactors === undefined)('letters that are not a record\'s own li
     const random = seeded(21);
     const [q1, q2] = [randomLetters(random, 300, AMINO_ACIDS), randomLetters(random, 240, AMINO_ACIDS)];
     const query = `>gb|KCW91003.1| one\n${q1}\n>gb|KCW91004.1| two\n${q2}\n`;
-    const subject = `>lcl|other\n${q1.slice(100, 200)}\n>gb|KCW91004| the ID of the second query, without its version\n${q2.slice(60, 180)}\n`;
-    const letters = { query: [q1, q2], subject: [q1.slice(100, 200), q2] };
+    const subject = `>gb|KCW91004| the ID of the second query, without its version\n${q2.slice(60, 180)}\n>lcl|other\n${q1.slice(100, 200)}\n`;
+    const letters = { query: [q1, q2], subject: [q2, q1.slice(100, 200)] };
     const run = await searched(session, { program: 'blastp', query: { text: query }, subject: { text: subject }, parameters: [['-parse_deflines', true]] }, letters);
     // The record itself has other letters at these positions than sseq shows (ABI v2, `found`).
-    expect(run.sources.map(({ subject }) => [subject.position, subject.id, subject.length, subject.foundAs])).toContainEqual([1, 'KCW91004.1', q2.length, 1]);
+    expect(run.sources.map(({ subject }) => [subject.position, subject.id, subject.length, subject.foundAs])).toContainEqual([0, 'KCW91004.1', q2.length, 1]);
     const seen = await checkExtraction(run);
     expect(seen.records.subject).toEqual(oids(2));
   });

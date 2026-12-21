@@ -151,3 +151,49 @@ test("a compressed query whose decompressed name is the subject's gets a name of
   expect(stored[0].length).toBeGreaterThan(0);
   expect(run.stdout.equals(stored[0]), `${words.join(' ')}: the native CLI's standard output`).toBe(true);
 });
+
+// Two files of one name as query and subject (x.fa from two folders): NCBI BLAST+'s command was `-query x.fa -subject x.fa`, which
+// reads one file for both. What the two hold tells them apart: the subject gets a name of its own and the line says to copy it there;
+// one file given twice keeps its name and has no line. Run in a folder with the query and the subject copied as the line says, the
+// command reads what the run read: the native CLI, in place of BLAST+, writes the stored outfmt 0.
+test("two files of one name as query and subject get two names in NCBI BLAST+'s command, one file given twice one name", async ({ page }) => {
+  const query: UserFile = { name: 'x.fa', bytes: fasta('outfmt0/multi_query.fasta') };
+  const subject: UserFile = { name: 'x.fa', bytes: fasta('outfmt0/multi_subject.fasta') };
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: query.name, text: query.bytes }]);
+  await openFiles(page, 'subject', [{ name: subject.name, text: subject.bytes }]);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await page.getByTestId('results-view-details').click();
+  const command = page.getByTestId('run-command-ncbi');
+  await expect(command).toHaveText('blastn -query x.fa -subject x_1.fa -outfmt 0');
+  const line = page.getByTestId('run-command-ncbi-decompress');
+  await expect(line).toHaveText('The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.');
+  if (NATIVE === undefined) test.info().annotations.push({ type: 'skip', description: `The command's bytes: ${NO_NATIVE_REASON}` });
+  else {
+    mkdirSync(test.info().outputPath(), { recursive: true });
+    const directory = mkdtempSync(join(test.info().outputPath(), 'user-'));
+    writeFileSync(join(directory, query.name), query.bytes);
+    const [, from, to] = /copy the subject (\S+) to (\S+) first\.$/.exec((await line.textContent()) ?? '') ?? [];
+    expect(from).toBe(subject.name);
+    expect(existsSync(join(directory, to!)), `${to!} is a name of its own`).toBe(false);
+    writeFileSync(join(directory, to!), subject.bytes);
+    const words = ((await command.textContent()) ?? '').trim().split(' ');
+    const run = spawnSync(NATIVE, [...words, '-num_threads', '1'], { cwd: directory, maxBuffer: 1 << 28, argv0: 'losat' });
+    expect(run.status, run.stderr.toString('utf8')).toBe(0);
+    const stored = (await storedOutputs(page, 1)).outputs;
+    expect(stored[0].length).toBeGreaterThan(0);
+    expect(run.stdout.equals(stored[0]), `${words.join(' ')}: the native CLI's standard output`).toBe(true);
+  }
+  // One file as query and subject: one name, as the user has it, and no line.
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('subject-source-0-remove').click();
+  await openFiles(page, 'subject', [{ name: query.name, text: query.bytes }]);
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+  await chooseRun(page, 2);
+  await page.getByTestId('results-view-details').click();
+  await expect(command).toHaveText('blastn -query x.fa -subject x.fa -outfmt 0');
+  await expect(line).toHaveCount(0);
+});

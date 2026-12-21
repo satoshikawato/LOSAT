@@ -192,7 +192,8 @@ async function run(command: WorkerRun): Promise<void> {
 
 /**
  * A tool run: its standard output, standard error and file frames are posted to the main thread as the engine emits them,
- * each buffer transferred (D-WW3-6: nothing is held here), and the exit status last. Runs in its turn, as a search does.
+ * each buffer transferred (D-WW3-6: nothing of them is held here), with the frames of the files that it writes in its
+ * directory (run-directory.ts says what of those is held), and the exit status last. Runs in its turn, as a search does.
  */
 async function tool(command: WorkerTool): Promise<void> {
   const { runId } = command;

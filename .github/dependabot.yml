@@ -10,7 +10,8 @@
 #   LOSAT also requires). So before merging, add a commit that moves
 #   web/adapter's lock file to the same versions, for each package that changed:
 #     cargo update --manifest-path web/adapter/Cargo.toml -p <package>@<old> --precise <new>
-#   and the same for python/Cargo.toml (python.yml and the license check build with --locked)
+#   and the same for python/Cargo.toml, whose lock file no check compares with LOSAT's (with --locked,
+#   python.yml and the license check fail only when LOSAT/Cargo.toml's requirement moved)
 #   (`@<old>` picks one when the lock file holds two versions of the package), and raise
 #   web/adapter/Cargo.toml's own requirement when bzip2 or flate2 moves to a new major. Then run
 #     python3 scripts/third_party_licenses.py
@@ -18,9 +19,11 @@
 #   every linked crate (ci.yml, job `rust lint`, fails while they are stale).
 # - npm: minor and patch updates of web/ (the npm workspaces web/app and web/packages/losat, one lock
 #   file web/package-lock.json) in one pull request; each major update in its own. @playwright/test
-#   has a pull request of its own: web.yml's container image must have its version, and auto-merge
-#   does not take a pull request that edits .github/ (Owner 2026-12-11), so a maintainer changes the
-#   image there and merges it, while the group merges by itself.
+#   has a pull request of its own, which fails until web.yml's container image has its version, so
+#   that the group merges without it. Do not push the image to that pull request: its auto-merge is
+#   on since it was opened (auto-merge.yml looks for files under .github/ only when it turns
+#   auto-merge on), and workflow changes wait for the maintainer (Owner 2026-12-11). Open another one
+#   with the update and the image; Dependabot closes its own once dev has the version.
 # - auto-merge.yml turns on auto-merge for these pull requests as for every other one (Owner
 #   2026-11-05): a cargo pull request merges once the web/adapter commit above makes web.yml pass.
 #   It does not for the security updates into main (Owner 2026-12-05): the maintainer merges or
@@ -46,10 +49,11 @@ updates:
     cooldown:
       default-days: 7
     ignore:
-      # jiff 1.1.0 requires jiff-core 1.1, which reads the POSIX rules of a year that is all
-      # daylight time (TZ=XXX5YYY,0/0,J365/25) otherwise than glibc, whose time makeblastdb writes:
-      # `writedb::local_offset::tests::local_time_is_glibcs` fails on two rules that 1.0.2 reads as
-      # glibc does, and on more instants of a third (#2089). Remove when a release passes the test.
+      # jiff 1.1.0 requires jiff-core 1.1, which reads some POSIX rules with a change that falls in
+      # another year in UTC (such as TZ=XXX5YYY,J365/25,0/0) otherwise than glibc, whose time
+      # makeblastdb writes: `writedb::local_offset::tests::local_time_is_glibcs` fails on two rules
+      # that 1.0.2 reads as glibc does, and on more instants of a third (#2089). Remove when a
+      # release passes the test.
       - dependency-name: jiff
         versions: ['>= 1.1']
 

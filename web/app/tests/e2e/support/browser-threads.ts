@@ -205,7 +205,7 @@ export async function describeStalledTest(
 /**
  * What watchStalledTest needs of Playwright (the `playwright` fixture): the pages of every browser that it started, and
  * a call before any of their contexts closes. Its public API has neither; its own test runner uses these two for a
- * failed test's screenshots and page snapshot (`_setupArtifacts` and ArtifactsRecorder, playwright/lib/index.js 1.65.1).
+ * failed test's screenshots and page snapshot (`_setupArtifacts` and ArtifactsRecorder, playwright/lib/index.js 1.66.0).
  */
 export interface PlaywrightPages {
   _allPages(): readonly Pick<Page, 'evaluate'>[];

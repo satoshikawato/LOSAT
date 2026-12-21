@@ -190,9 +190,8 @@ export class ReleaseUpdates {
 
   private async checkOnce(): Promise<void> {
     const { releases } = this.deps;
-    // Here, and not right after an update, which would leave no time to a page that was opened from the release pinned
-    // until then: it holds that release only once its script runs (`begin`). A page that takes even longer loses the
-    // files that it loads later; it is offered the pinned release, which is here already and which a reload opens.
+    // What an update replaced stays for some minutes, so the first question after them deletes it: of a later page, or
+    // of this one an hour later.
     const deleted = await releases.cleanUp();
     if (deleted.ok && deleted.value) this.deps.onStored?.();
     // Also where a release was kept before: the browser may have deleted the site's data since.
@@ -208,6 +207,12 @@ export class ReleaseUpdates {
     const latest = await releases.latest();
     if (latest.ok) {
       this.askedAt = this.deps.now();
+      // Where a release is kept, the service worker runs (`pinned`). Where none is, nothing has started it yet, and a
+      // browser that blocks it could not update: there a reload opens the newest release from the network.
+      if (this.state.get().offline.kind !== 'ready' && latest.value.id !== releases.own) {
+        const started = await releases.startWorker();
+        if (!started.ok) return this.notReady(started.why);
+      }
       await this.offer(latest.value);
     }
     // Kept before, or by an update that the user started meanwhile.
@@ -226,19 +231,27 @@ export class ReleaseUpdates {
 
   private notReady(why: ReleaseFailure | 'newer'): void {
     if (why === 'blocked') this.refused = true;
-    this.set({ offline: unavailable(why) });
+    this.set({ offline: unavailable(why), update: this.refused && this.isOffering() ? { kind: 'none' } : this.state.get().update });
+  }
+
+  /** Whether `update` is what the page offers, or could offer. */
+  private isOffering(): boolean {
+    return ['none', 'available', 'failed'].includes(this.state.get().update.kind);
   }
 
   /** Offers the newest release, unless this tab runs it or the next visit opens it. An update that is on its way is left as it is. */
   private async offer(newest: Release): Promise<void> {
     const isAnother = () => newest.id !== this.state.get().own && newest.id !== this.next;
     const bytes = isAnother() ? await this.deps.releases.toDownload(newest) : 0;
-    if (!['none', 'available', 'failed'].includes(this.state.get().update.kind)) return;
+    if (this.refused || !this.isOffering()) return;
     this.set({ update: isAnother() ? { kind: 'available', release: newest.id, bytes } : { kind: 'none' } });
   }
 
   private notUpdated(offered: OfferedRelease, why: ReleaseFailure): void {
-    this.set({ update: why === 'cancelled' ? { kind: 'available', ...offered } : { kind: 'failed', ...offered, reason: RELEASE_FAILURES[why] } });
+    if (why === 'cancelled') return this.set({ update: { kind: 'available', ...offered } });
+    this.set({ update: { kind: 'failed', ...offered, reason: RELEASE_FAILURES[why] } });
+    // The browser has come to refuse the site since the offer, so trying again cannot help either.
+    if (why === 'blocked') this.notReady(why);
   }
 
   private leave(release: string): void {

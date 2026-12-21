@@ -5,10 +5,10 @@ import type { AppState } from '../../src/application/coordinator';
 import { RELEASE_FAILURES, ReleaseUpdates, type ReleaseState } from '../../src/application/release';
 import { Store } from '../../src/application/store';
 import type { RunStatus } from '../../src/domain/run';
-import { ReleaseStore } from '../../src/infra/browser/release-store';
+import { OPENING_MS, ReleaseStore } from '../../src/infra/browser/release-store';
 import { PIN_CACHE, pinnedRelease, releaseCacheName } from '../../src/infra/service-worker/release-caches';
 import type { ReleasePort } from '../../src/ports/release';
-import { FakeBrowser } from './support/release-browser';
+import { FakeBrowser, release } from './support/release-browser';
 import { settle, until } from './support/wait';
 
 const HOUR = 60 * 60 * 1000;
@@ -52,13 +52,14 @@ function open(browser: FakeBrowser, own: string | undefined, options: TabOptions
     supported: store.supported,
     hold: () => counted(store.hold()),
     pinned: () => counted(store.pinned()),
+    startWorker: () => counted(store.startWorker()),
     latest: (signal) => counted(store.latest(signal)),
     toDownload: (release) => counted(store.toDownload(release)),
     keep: (release, keep) => counted(store.keep(release, keep)),
     cleanUp: () => counted(store.cleanUp()),
   };
   const listeners: ((visible: boolean) => void)[] = [];
-  const page = { now: 0, workOpen: false, reloads: 0, stored: 0 };
+  const page = { workOpen: false, reloads: 0, stored: 0 };
   const updates = new ReleaseUpdates({
     releases,
     engineLoaded: () => options.engine ?? Promise.resolve(),
@@ -71,7 +72,7 @@ function open(browser: FakeBrowser, own: string | undefined, options: TabOptions
     },
     attention: { state: { get: () => page }, reload: () => (page.reloads += 1) },
     onStored: () => (page.stored += 1),
-    now: () => page.now,
+    now: () => browser.now,
   });
   const states: ReleaseState[] = [];
   updates.state.subscribe((state) => states.push(state));
@@ -97,7 +98,7 @@ function open(browser: FakeBrowser, own: string | undefined, options: TabOptions
     /** The page is hidden, and shown again `ms` later. */
     shownAfter: async (ms: number) => {
       for (const listener of listeners) listener(false);
-      page.now += ms;
+      browser.now += ms;
       for (const listener of listeners) listener(true);
       await quiet();
     },
@@ -276,7 +277,7 @@ describe('the question for the newest release', () => {
     browser.site.publish('b', FILES.b);
     browser.site.asked.length = 0;
     await tab.shownAfter(HOUR - 1);
-    tab.page.now += 1;
+    browser.now += 1;
     tab.listeners[0]!(false);
     await tab.quiet();
     expect(browser.site.asked).toEqual([]);
@@ -311,7 +312,7 @@ describe('the question for the newest release', () => {
 });
 
 describe('an update', () => {
-  it('downloads the new files, reloads the tab, and the next page deletes the old release', async () => {
+  it('downloads the new files and reloads the tab; a page of ten minutes later deletes the old release', async () => {
     const { browser, tab } = await offered();
     // The answers to the question that follows a download do nothing before it.
     tab.updates.reload();
@@ -331,8 +332,13 @@ describe('an update', () => {
     const next = open(browser, ID_B);
     await next.start();
     expect(next.state()).toEqual({ own: ID_B, offline: { kind: 'ready' }, update: { kind: 'none' } });
+    expect(browser.files(A)).toHaveLength(4);
+    expect(next.page).toMatchObject({ reloads: 0, stored: 0 });
+    browser.now += OPENING_MS;
+    const later = open(browser, ID_B);
+    await later.start();
     expect(browser.files(A)).toBeUndefined();
-    expect(next.page).toMatchObject({ reloads: 0, stored: 1 });
+    expect(later.page).toMatchObject({ reloads: 0, stored: 1 });
   });
 
   it('asks before it reloads when that would lose work, also work of after the click', async () => {
@@ -475,7 +481,7 @@ describe('an update', () => {
     await until(() => browser.site.downloaded.length === NEW_FILES_B.length);
     const asked = browser.site.asked.length;
     for (const listener of tab.listeners) {
-      tab.page.now += HOUR;
+      browser.now += HOUR;
       listener(true);
     }
     await until(() => browser.site.asked.length > asked);
@@ -506,7 +512,7 @@ describe('an update', () => {
       await new Promise<void>((resolve) => (answer = resolve));
       return before;
     };
-    tab.page.now += HOUR;
+    browser.now += HOUR;
     tab.listeners[0]!(true);
     await until(() => read);
     own.store.pinned = pinned;
@@ -532,13 +538,30 @@ describe('an update', () => {
     expect(browser.site.downloaded).toEqual([]);
   });
 
-  it('deletes the release of a page that starts too slowly to hold it; that page is offered the update, already here', async () => {
+  it('leaves its files to a page that was opened from the old release before and still loads, however many pages clean up', async () => {
     const { browser, tab } = await offered();
     // Opened from A by the service worker; its script does not run yet.
     const slow = open(browser, ID_A);
     await tab.updates.update();
     tab.close();
-    expect(browser.files(A)).toBeDefined();
+    for (const wait of [0, OPENING_MS - 1]) {
+      browser.now += wait;
+      await open(browser, ID_B).start();
+      expect(browser.files(A)).toHaveLength(4);
+    }
+    await slow.start();
+    browser.now += HOUR;
+    await open(browser, ID_B).start();
+    expect(browser.files(A)).toHaveLength(4);
+    expect(slow.state()).toEqual({ own: ID_A, offline: { kind: 'ready' }, update: { kind: 'available', release: ID_B, bytes: 0 } });
+  });
+
+  it('is offered, already here, to a page whose script took more than ten minutes to run and whose release is deleted', async () => {
+    const { browser, tab } = await offered();
+    const slow = open(browser, ID_A);
+    await tab.updates.update();
+    tab.close();
+    browser.now += OPENING_MS;
     await open(browser, ID_B).start();
     expect(browser.files(A)).toBeUndefined();
 
@@ -606,12 +629,71 @@ describe('a browser that keeps no release', () => {
     expect(browser.site.asked).toEqual([]);
   });
 
+  it.each(['blocked', 'replaced'] as const)('as service workers are %s is not offered the release that the site has published since the page was loaded', async (behaviour) => {
+    const browser = newBrowser();
+    browser.workers.behaviour = behaviour;
+    browser.site.publish('b', FILES.b);
+    const tab = open(browser, ID_A);
+    await tab.start();
+    const refused = { own: ID_A, offline: { kind: 'unavailable', reason: RELEASE_FAILURES.blocked, retry: false }, update: { kind: 'none' } };
+    expect(tab.states.map(({ update }) => update.kind)).not.toContain('available');
+    expect(tab.state()).toEqual(refused);
+    await tab.shownAfter(HOUR);
+    expect(tab.state()).toEqual(refused);
+    // Nothing is kept, so a reload opens the site's page.
+    expect(browser.site.asked.map(({ path }) => path)).toEqual(['/release.json']);
+    expect(await opens(browser)).toBeUndefined();
+  });
+
+  it('as its service worker does not start offers the newer release once that works', async () => {
+    const browser = newBrowser();
+    browser.workers.behaviour = 'no script';
+    browser.site.publish('b', FILES.b);
+    const tab = open(browser, ID_A);
+    await tab.start();
+    expect(tab.state()).toEqual({ own: ID_A, offline: { kind: 'unavailable', reason: RELEASE_FAILURES.worker, retry: true }, update: { kind: 'none' } });
+    browser.workers.behaviour = 'works';
+    tab.updates.tryAgain();
+    await tab.quiet();
+    expect(tab.state()).toMatchObject({ offline: { reason: RELEASE_FAILURES.newer }, update: { kind: 'available', release: ID_B } });
+  });
+
+  it('as it has come to block service workers since an offer takes the offer back, at the update or at the next question', async () => {
+    for (const act of ['update', 'failed update', 'question'] as const) {
+      const { browser, tab } = await offered();
+      if (act === 'failed update') {
+        browser.site.online = false;
+        await tab.updates.update();
+        expect(tab.state().update.kind).toBe('failed');
+        browser.site.online = true;
+      }
+      browser.workers.behaviour = 'blocked';
+      if (act === 'update') await tab.updates.update();
+      else await tab.shownAfter(HOUR);
+      expect(tab.state(), act).toEqual({ own: ID_A, offline: { kind: 'unavailable', reason: RELEASE_FAILURES.blocked, retry: false }, update: { kind: 'none' } });
+      expect(tab.page.reloads).toBe(0);
+    }
+  });
+
+  it('as it blocks service workers is not offered a release by a question that was on its way', async () => {
+    const { browser, tab } = await offered();
+    const list = heldBack(browser, '/release.json', JSON.stringify(release('b', FILES.b)));
+    browser.now += HOUR;
+    tab.listeners[0]!(true);
+    await until(() => browser.site.asked.length === 1);
+    browser.workers.behaviour = 'blocked';
+    await tab.updates.update();
+    list.go();
+    await tab.quiet();
+    expect(tab.state()).toEqual({ own: ID_A, offline: { kind: 'unavailable', reason: RELEASE_FAILURES.blocked, retry: false }, update: { kind: 'none' } });
+  });
+
   it.each([
     ['without service workers, Cache Storage or Web Locks', ID_A],
     ['with a page of no release', undefined],
   ])('%s asks nothing of the site', async (_, own) => {
     const browser = newBrowser();
-    const tab = own === undefined ? open(browser, own) : open(browser, own, {}, { store: new ReleaseStore({ own, browser: undefined, fetch: browser.site.fetch }), close: () => undefined });
+    const tab = own === undefined ? open(browser, own) : open(browser, own, {}, { store: new ReleaseStore({ own, browser: undefined, fetch: browser.site.fetch, now: () => browser.now }), close: () => undefined });
     await tab.start();
     await tab.shownAfter(HOUR);
     tab.updates.tryAgain();

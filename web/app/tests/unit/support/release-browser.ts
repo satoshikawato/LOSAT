@@ -232,12 +232,14 @@ export class FakeBrowser {
   readonly locks = new FakeLocks();
   readonly workers = new FakeWorkers();
   readonly site = new FakeSite();
+  /** The browser's clock. */
+  now = Date.UTC(2026, 11, 21);
 
   /** A tab that opened the site's page of the release `own`. */
   tab(own: string | undefined, limits: { readonly stalledMs?: number; readonly workerStartMs?: number } = {}): { readonly store: ReleaseStore; close(): void } {
     const { locks, close } = this.locks.tab();
     const browser = { caches: this.caches as unknown as CacheStorage, locks, workers: this.workers };
-    return { store: new ReleaseStore({ own, browser, fetch: this.site.fetch, ...limits }), close };
+    return { store: new ReleaseStore({ own, browser, fetch: this.site.fetch, now: () => this.now, ...limits }), close };
   }
 
   /** The paths stored under a cache name; undefined when there is no such cache. */

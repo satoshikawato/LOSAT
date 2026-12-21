@@ -5,9 +5,11 @@
 import { RELEASE_LIST_PATH } from '../../domain/release';
 
 const RELEASE_CACHE_PREFIX = 'losat-release-';
-/** The cache of the pin, and the one entry in it: a response whose text is the id of the pinned release. */
+/** The cache of the pin, and the one entry in it: a response whose text is the id of the pinned release (`newPin`). */
 export const PIN_CACHE = 'losat-pin';
 export const PIN_PATH = '/pin';
+/** The header of that response with the time at which the release was pinned, and so the one before it no longer was: ms since 1970. */
+const PINNED_AT = 'Losat-Pinned-At';
 
 export function releaseCacheName(id: string): string {
   return `${RELEASE_CACHE_PREFIX}${id}`;
@@ -36,13 +38,26 @@ export function keptList(caches: CacheReader, id: string): Promise<Response | un
   return keptFile(caches, id, RELEASE_LIST_PATH);
 }
 
-async function pin(caches: CacheReader): Promise<string | undefined> {
-  return (await cachedIn(caches, PIN_CACHE, PIN_PATH))?.text();
+export interface Pin {
+  readonly id: string;
+  /** NaN when it is not known. */
+  readonly at: number;
+}
+
+/** The entry of the pin's cache that pins the release `id` at the time `at`. */
+export function newPin({ id, at }: Pin): Response {
+  return new Response(id, { headers: { [PINNED_AT]: String(at) } });
+}
+
+/** The pin, also to a release that is not kept whole. */
+export async function readPin(caches: CacheReader): Promise<Pin | undefined> {
+  const entry = await cachedIn(caches, PIN_CACHE, PIN_PATH);
+  return entry === undefined ? undefined : { id: await entry.text(), at: Number.parseInt(entry.headers.get(PINNED_AT) ?? '', 10) };
 }
 
 /** The id of the pinned release; undefined without a pin, or when that release is not kept whole. */
 export async function pinnedRelease(caches: CacheReader): Promise<string | undefined> {
-  const id = await pin(caches);
+  const id = (await readPin(caches))?.id;
   return id === undefined || (await keptList(caches, id)) === undefined ? undefined : id;
 }
 
@@ -54,7 +69,7 @@ export async function pinnedPage(caches: CacheReader): Promise<Response | undefi
 
 /** The file at `path` in a kept release: the pinned one first, then those that other tabs may still run. */
 export async function releaseFile(caches: CacheReader, path: string): Promise<Response | undefined> {
-  const pinned = await pin(caches);
+  const pinned = (await readPin(caches))?.id;
   const others = (await keptReleases(caches)).filter((id) => id !== pinned);
   for (const id of pinned === undefined ? others : [pinned, ...others]) {
     const file = await keptFile(caches, id, path);

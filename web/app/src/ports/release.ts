@@ -51,6 +51,8 @@ export interface ReleasePort {
    * runs (it is started if need be); undefined when none is.
    */
   pinned(): Promise<Outcome<string | undefined>>;
+  /** Starts the service worker if it does not run yet: whether this browser can keep a release at all, before one is offered. */
+  startWorker(): Promise<Outcome>;
   /** The newest release: the one that the site serves now. */
   latest(signal?: AbortSignal): Promise<Outcome<Release>>;
   /** The bytes that keeping `release` would download: the files that no kept release has. */
@@ -60,6 +62,9 @@ export interface ReleasePort {
    * on a visit opens it. On a failure nothing is pinned and an incomplete release is deleted. Tabs do this in turn.
    */
   keep(release: Release, options?: KeepOptions): Promise<Outcome>;
-  /** Deletes the releases that are neither pinned nor in use by a tab; whether it deleted one. */
+  /**
+   * Deletes the releases that are neither pinned nor in use by a tab; whether it deleted one. Not in the first minutes
+   * after the pin changed: a page that a visit opened just before may not have come to `hold` yet.
+   */
   cleanUp(): Promise<Outcome<boolean>>;
 }

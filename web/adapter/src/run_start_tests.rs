@@ -2383,10 +2383,12 @@ fn tblastx_writes_an_error_before_its_search_to_the_logfile() {
     let missing = "Command line argument error: Argument \"export_search_strategy\". File is not accessible:  `/nosuch/dir/x'\n";
     let no_subjects = losat::web_adapter::losat_text(
         "BLAST query/options error: Either a BLAST database or subject sequence(s) must be specified\nPlease refer to the BLAST+ user manual.\n",
-    );
+    )
+    .into_owned();
     let airr = losat::web_adapter::losat_text(
         "BLAST query/options error: AIRR rearrangement format is only applicable to igblastn\nPlease refer to the BLAST+ user manual.\n",
-    );
+    )
+    .into_owned();
     for (words, error) in [
         (
             argv("tblastx", &["-outfmt", "99"]),
@@ -2396,8 +2398,11 @@ fn tblastx_writes_an_error_before_its_search_to_the_logfile() {
             argv("tblastx", &["-export_search_strategy", "/nosuch/dir/x"]),
             missing,
         ),
-        (vec!["tblastx", "-query", "arch_tbx_q.fna"], &*no_subjects),
-        (argv("tblastx", &["-outfmt", "19"]), &*airr),
+        (
+            vec!["tblastx", "-query", "arch_tbx_q.fna"],
+            no_subjects.as_str(),
+        ),
+        (argv("tblastx", &["-outfmt", "19"]), airr.as_str()),
     ] {
         let failed = [&words[..], &["-logfile", "run.log"][..]].concat();
         let (result, streams) = run_of(&failed);

@@ -250,9 +250,10 @@ fn a_refused_thread_count_ends_a_run_of_an_import_before_its_query_range() {
     let handle = register_strategy("threads.ss", &std::fs::read(file).unwrap());
     let range = losat::web_adapter::losat_text(
         "BLAST engine error: Invalid specification of query location (start cannot be larger than stop)\n",
-    );
+    )
+    .into_owned();
     let refused = "unsupported num_threads=4: this build does not support parallel search";
-    for (threads, error, log) in [("1", &*range, &*range), ("4", refused, "")] {
+    for (threads, error, log) in [("1", range.as_str(), range.as_str()), ("4", refused, "")] {
         let words = [
             "tblastx",
             "-import_search_strategy",

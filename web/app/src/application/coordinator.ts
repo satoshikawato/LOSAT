@@ -73,8 +73,10 @@ import {
   type ToolOutputEntry,
   type ToolRunRecord,
   type ToolRunSnapshot,
+  searchedProgram,
 } from '../domain/run';
 import { primaryBlastDb } from '../domain/blast-db';
+import { programOfReport } from '../domain/programs';
 import { tarArchive } from '../domain/tar';
 import { handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
@@ -225,9 +227,21 @@ export interface MaskDataHandover {
 export interface SessionArchiveEntry {
   readonly runId: string;
   readonly runNumber: number;
-  readonly program: ProgramId;
+  /** The program that searched (`searchedProgram`); undefined where nothing tells it. */
+  readonly program: ProgramId | undefined;
   readonly name: string;
 }
+
+/**
+ * What the engine says of the -outfmt of the program that searched in `run` (`searchedProgram`), once it is read. While nothing
+ * tells that program, or for a run that named none, the argv's program stands for it.
+ */
+export function outfmtsOfRun(outfmts: AppState['outfmts'], run: RunView): ProgramOutfmts | undefined {
+  return outfmts?.[searchedProgram(run) ?? run.snapshot.program];
+}
+
+/** The bytes of a report in which `programOfReport` looks for the program: past the head of a page of -html. */
+const REPORT_START_BYTES = 1024;
 
 /** The archive of `run` as Format Archive's archive: a completed search whose archive is stored (`archiveOf`). */
 export function sessionArchiveOf(run: AnyRunView): SessionArchiveEntry | undefined {
@@ -235,8 +249,8 @@ export function sessionArchiveOf(run: AnyRunView): SessionArchiveEntry | undefin
   const archive = archiveOf(run);
   // A lost archive is not offered, as a failed output is not (WUX-3 design §5.3).
   if (archive === undefined || 'lost' in archive) return undefined;
-  const { runId, number, program } = run.snapshot;
-  return { runId, runNumber: number, program, name: archiveFileName(run.snapshot) };
+  const { runId, number } = run.snapshot;
+  return { runId, runNumber: number, program: searchedProgram(run), name: archiveFileName(run.snapshot) };
 }
 
 /**
@@ -549,7 +563,8 @@ export class Coordinator {
         });
         // A search strategy file gives the search its task: the argv's does not count, and the run has none to say.
         task = strategyName(probe) === undefined ? await this.taskOfArgv(request.program, probe, descriptions) : undefined;
-        const run = { number, program: request.program, ...(task === undefined ? {} : { task }), queuedAt };
+        const strategy = strategyName(probe);
+        const run = { number, program: request.program, ...(task === undefined ? {} : { task }), ...(strategy === undefined ? {} : { strategy }), queuedAt };
         if (request.queryFile !== undefined) {
           queryName = request.queryFile.name;
         } else {
@@ -980,7 +995,8 @@ export class Coordinator {
    * its columns (`servedNow`), so a value that is served once they are read is never made (PR #2072 review round 4, R4-1).
    */
   async format(runId: string, value: string): Promise<FormatServed> {
-    const program = this.findSearch(runId)?.snapshot.program;
+    const asked = this.findSearch(runId);
+    const program = asked === undefined ? undefined : (searchedProgram(asked) ?? asked.snapshot.program);
     if (program !== undefined) await this.programOutfmts(program);
     const now = this.servedNow(runId, value);
     if (now instanceof Error) throw now;
@@ -1021,7 +1037,7 @@ export class Coordinator {
   private servedNow(runId: string, value: string): FormatServed | Error | undefined {
     const view = this.findSearch(runId);
     if (view?.result === undefined) return new Error('run has no outputs');
-    const fields = this.state.get().outfmts?.[view.snapshot.program]?.fields;
+    const fields = outfmtsOfRun(this.state.get().outfmts, view)?.fields;
     const kept = keptOutputOf(view, value, fields);
     if (kept !== undefined) return { kind: 'stored', output: kept };
     const archive = archiveOf(view);
@@ -1149,6 +1165,20 @@ export class Coordinator {
     // Without the engine's default task the name has none; the file is still saved.
     const description = await asked;
     return runTask(argv, description?.parameters ?? []);
+  }
+
+  /**
+   * The program that a run with a search strategy file ran (`RunRecord.program`): the one that its report names, outfmt 7's
+   * first line, else outfmt 0's, where the run wrote them. Undefined for any other run, and where neither names one (a dry run).
+   */
+  private async programOfRun(snapshot: RunSnapshot, result: ResultSetRef | undefined): Promise<ProgramId | undefined> {
+    if (snapshot.strategy === undefined || result === undefined) return undefined;
+    for (const output of [7, 0] as const) {
+      const start = await this.deps.data.readOutputRange(snapshot.runId, output, 0, Math.min(REPORT_START_BYTES, result.byteLengths[output])).catch(() => undefined);
+      const program = start === undefined ? undefined : programOfReport(new TextDecoder().decode(start));
+      if (program !== undefined) return program;
+    }
+    return undefined;
   }
 
   /** Opens one output of a run that kept its outputs without reading it (a binary one, which is not shown): rejects as `readOutput` when it cannot be read. */
@@ -1358,8 +1388,8 @@ export class Coordinator {
       runFiles = runtime.runFiles;
       if (stop !== undefined) throw stop;
       this.update(runId, { status: 'finalizing' });
-      const commit = this.deps.data.commitRun(runId);
-      const result = await Promise.race([commit, stopped]).catch((error: unknown) => {
+      const commit = this.deps.data.commitRun(runId).then(async (result) => ({ result, program: await this.programOfRun(snapshot, result) }));
+      const { result, program } = await Promise.race([commit, stopped]).catch((error: unknown) => {
         // Results that the commit makes after the run ended are deleted.
         void commit.then(() => this.deps.data.deleteRun(runId)).catch(() => undefined);
         throw error;
@@ -1371,6 +1401,7 @@ export class Coordinator {
           endedAt: this.deps.now(),
           runtimePath: runtime.path,
           threads: runtime.threads,
+          ...(program === undefined ? {} : { program }),
           engineBuild: runtime.engineBuild,
           ...(runtime.fallbackReason === undefined ? {} : { fallbackReason: runtime.fallbackReason }),
           ...(runtime.runtimeGeneration === undefined ? {} : { runtimeGeneration: runtime.runtimeGeneration }),

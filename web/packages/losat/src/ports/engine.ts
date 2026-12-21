@@ -202,8 +202,8 @@ export interface RuntimeInfo {
    */
   readonly printed?: Uint8Array;
   /**
-   * The records that the engine read at `register` for an assembled input (`EngineInput.assembled`)
-   * when they differ from the request's per-file record table (`EngineInput.records`; line WQA's D17).
+   * The records that the engine read at `register` for an assembled input (`EngineInput.assembled`), or for an input of a
+   * run with a search strategy file (`EngineRunRequest.strategy`), when they differ from the request's per-file record table (`EngineInput.records`; line WQA's D17).
    * Absent when the engine read the same records as the table.
    */
   readonly readRecords?: {
@@ -223,7 +223,8 @@ export interface EngineInput {
    * ID and length of each record in `bytes`, from the data layer's index scan. After
    * `register`, the engine compares the records its own parser read with these and fails
    * the run with InputMismatchError, before searching, if they differ (plan §5.4), unless
-   * `assembled` is true.
+   * `assembled` is true or the run has a search strategy file, whose program reads the inputs:
+   * it can be another one than the argv's, for which the index scan read them.
    */
   readonly records: readonly RecordKey[];
   /**

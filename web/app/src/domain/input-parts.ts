@@ -61,20 +61,23 @@ export function inputLabel(input: { readonly name: string; readonly from?: reado
 /**
  * Explains when the engine's reading of an assembled input (`readRecords`) differs from the
  * per-file record tables (`tableRecords`) because NCBI's line reader keeps line-end state across
- * parts (line WQA's D17). Undefined when they agree.
+ * parts (line WQA's D17), or because the program of a search strategy file (`strategyProgram`, as the results name it) read
+ * the input, for which the page had it read by the form's program. Undefined when they agree.
  */
 export function readDifferenceText(
   tableRecords: readonly RecordKey[],
   readRecords: readonly RecordKey[] | undefined,
   partCount: number,
+  strategyProgram?: string,
 ): string | undefined {
   if (readRecords === undefined) return undefined;
+  const reading = strategyProgram === undefined ? 'Read as one file, as the command line reads it' : `Read by ${strategyProgram.replace(/^The /, 'the ')}`;
   const multiple = partCount > 1;
   if (readRecords.length !== tableRecords.length) {
     if (multiple) {
-      return `Read as one file, as the command line reads it, these give ${records(readRecords.length)} (${count(tableRecords.length)} when each file is read alone).`;
+      return `${reading}, these give ${records(readRecords.length)} (${count(tableRecords.length)} when each file is read alone).`;
     }
-    return `Read as one file, as the command line reads it, this selection gives ${records(readRecords.length)} (${count(tableRecords.length)} in the record table).`;
+    return `${reading}, this selection gives ${records(readRecords.length)} (${count(tableRecords.length)} in the record table).`;
   }
   let diffCount = 0;
   let first = -1;
@@ -96,5 +99,5 @@ export function readDifferenceText(
       : `record ${first + 1}: ${nameOf(got)} (length ${count(got.length)}) instead of ${nameOf(want)} (length ${count(want.length)})`;
   const target = multiple ? 'reading each file alone' : 'the record table';
   const subject = diffCount === 1 ? '1 record differs' : `${count(diffCount)} records differ`;
-  return `Read as one file, as the command line reads it, ${subject} from ${target} (${diffCount === 1 ? detail : `first: ${detail}`}).`;
+  return `${reading}, ${subject} from ${target} (${diffCount === 1 ? detail : `first: ${detail}`}).`;
 }

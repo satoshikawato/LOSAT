@@ -252,7 +252,7 @@ function onSessionChange(event: Event): void {
               @change="onSessionChange"
             >
               <option v-for="entry in sessionArchives" :key="entry.runId" :value="entry.runId">
-                Run {{ entry.runNumber }} · {{ entry.program }} ({{ entry.name }})
+                Run {{ entry.runNumber }} · {{ entry.program ?? 'search strategy' }} ({{ entry.name }})
               </option>
             </select>
           </span>

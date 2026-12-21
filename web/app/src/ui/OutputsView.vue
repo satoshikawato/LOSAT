@@ -14,7 +14,8 @@
 // version in place of a search has that text as its one output, "Help" or "Version" (PrintedText; line WQA's D14, 2026-11-20).
 import { computed, onMounted, ref, useId, watch } from 'vue';
 import { runFileOption, type ToolDescription } from 'losat/domain';
-import { formatCommand, madeFormat, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
+import { searchedProgram } from '../domain/run';
+import { formatCommand, madeFormat, outfmtsOfRun, sessionArchiveOf, type Coordinator, type RunView, type SessionArchiveEntry } from '../application/coordinator';
 import { formatChoices } from '../application/format-choices';
 import { OutputReader, OutputSaver } from '../application/outputs';
 import { archiveOf, failedOutput, keptOutputOf } from '../application/run-kept';
@@ -56,7 +57,7 @@ const app = useStore(props.coordinator.state);
  * What the engine's *describe* of the run's program says of its -outfmt (`AppState.outfmts`), once read: the formats offered,
  * the columns that it knows (a word that names none is no column) and whether a format takes a delimiter.
  */
-const described = computed(() => app.value.outfmts?.[props.run.snapshot.program]);
+const described = computed(() => outfmtsOfRun(app.value.outfmts, props.run));
 const fields = computed(() => described.value?.fields);
 
 /** The formats offered (`formatChoices`), the run's own value first; none for a run that printed. */
@@ -99,7 +100,7 @@ onMounted(() => {
     () => undefined,
   );
   // The program's formats and columns (`described`), where its queueing did not read them (they are recorded once read).
-  void props.coordinator.programOutfmts(props.run.snapshot.program);
+  void props.coordinator.programOutfmts(searchedProgram(props.run) ?? props.run.snapshot.program);
 });
 const ids = useId();
 

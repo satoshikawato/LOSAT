@@ -190,6 +190,12 @@ export interface RunRecord {
   readonly threads?: number;
   readonly fallbackReason?: string;
   readonly engineBuild?: string;
+  /**
+   * The program that searched, as the run's own report names it (`programOfReport`), of a run whose options a search strategy
+   * file gave (`RunSnapshot.strategy`): it is the file's, which can be another one than the argv's. Read when the run ends;
+   * `searchedProgram` is what asks for it.
+   */
+  readonly program?: ProgramId;
   /** The engine runtime (Engine worker) that ran the search; it changes after a cancel. */
   readonly runtimeGeneration?: number;
   /** Linear memory of the engine instance around the search (plan §5.5). */
@@ -245,8 +251,17 @@ export interface RunRecord {
 }
 
 /**
+ * The program that searches in a run: the argv's, or, of a run with a search strategy file, the one that its report names
+ * (`RunRecord.program`), and undefined until that is read. What the results show of the run (its name, the kinds and units
+ * of its sequences, the formats that can be made of it) is this program's; the command, and what the form had, are the argv's.
+ */
+export function searchedProgram(run: { readonly snapshot: RunSnapshot; readonly record: RunRecord }): ProgramId | undefined {
+  return run.snapshot.strategy === undefined || run.snapshot.prints !== undefined ? run.snapshot.program : run.record.program;
+}
+
+/**
  * The records that a run actually searched for `role`: the engine's own reading when an assembled
- * input read differently as one file (`RunRecord.readRecords`), otherwise the snapshot's record table.
+ * input, or an input that the program of a search strategy file read, was read differently (`RunRecord.readRecords`), otherwise the snapshot's record table.
  */
 export function runInputRecords(
   run: { readonly snapshot: RunSnapshot; readonly record: RunRecord },

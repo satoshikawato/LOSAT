@@ -157,7 +157,7 @@ function namedFiles(draft: SearchDraft, state: DraftState): readonly NamedFileFi
             name: strategy,
             file: state.strategies[state.program],
             help: 'A search strategy, as a search with -export_search_strategy writes it: the search reads the file chosen here under the name in Additional options.',
-            note: "The search takes its options from this file, and the Query and the Subject from the form, not from the file. The warnings of the results name options of the form that were not used.",
+            note: "The search takes its program and its options from this file, and the Query and the Subject from the form, not from the file. The results name the program, and their warnings the options of the form that were not used.",
             setFile: (file: File | undefined) => draft.setStrategy(file),
           },
         ]),

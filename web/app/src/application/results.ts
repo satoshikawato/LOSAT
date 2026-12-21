@@ -30,7 +30,7 @@ import {
   type SubjectSortKey,
   type ViewFilters,
 } from '../domain/result-index';
-import { isTerminal, runInputRecords } from '../domain/run';
+import { isTerminal, runInputRecords, searchedProgram } from '../domain/run';
 import { toolTakesValue } from '../domain/tools';
 import {
   toolOptionGrammar,
@@ -336,7 +336,8 @@ export class ResultsBrowser {
       if (token !== this.loadToken) return;
       const messages = run.record.messages;
       if (messages === undefined) throw new Error('the record of the run does not say where its messages went');
-      const program = programById(run.snapshot.program);
+      const searched = searchedProgram(run) ?? run.snapshot.program;
+      const program = programById(searched);
       const kinds = { query: program.query, subject: program.subject };
       // The options of a search strategy file, not the argv's, limited the hits: nothing is claimed of them.
       const limits = run.snapshot.strategy === undefined ? hitLimits(run.snapshot.argv, description.parameters, run.snapshot.task) : {};
@@ -354,7 +355,7 @@ export class ResultsBrowser {
           : {
               badge: verificationBadge(
                 {
-                  program: run.snapshot.program,
+                  program: searched,
                   argv: run.snapshot.argv,
                   formats: description.formats,
                   custom: customOutfmt(run.snapshot.argv),
@@ -841,7 +842,7 @@ export class ResultsBrowser {
     const { table } = loaded.index;
     // Frames belong to the translated roles only (docs/web/results_columns.md "Frames": TBLASTN
     // and TBLASTX): the engine's BLASTP records carry frame 1 for both sequences.
-    const translated = (kind: SequenceKind) => kind === 'nucleotide' && loaded.run.snapshot.program !== 'blastn';
+    const translated = (kind: SequenceKind) => kind === 'nucleotide' && searchedProgram(loaded.run) !== 'blastn';
     const queryFrame = translated(loaded.kinds.query) ? frame(table.queryFrame, row) : undefined;
     const subjectFrame = translated(loaded.kinds.subject) ? frame(table.subjectFrame, row) : undefined;
     return {

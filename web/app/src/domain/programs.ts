@@ -727,6 +727,15 @@ export function querySourcesOf(program: ProgramId): readonly QuerySource[] {
   return ['fasta'];
 }
 
+/**
+ * The program that a report of a search names at its start: outfmt 7 in its first line (`# TBLASTX (LOSAT 0.2.0)`), outfmt 0
+ * in a line of its own (`TBLASTX (LOSAT 0.2.0)`, with `<b>` around it under -html). Undefined where the text names none.
+ */
+export function programOfReport(start: string): ProgramId | undefined {
+  const name = /^(?:# |<b>)?(BLASTN|BLASTP|BLASTX|TBLASTN|TBLASTX|PSIBLAST) /m.exec(start)?.[1]?.toLowerCase();
+  return PROGRAMS.find((program) => program.id === name)?.id;
+}
+
 export function programById(id: ProgramId): ProgramDescriptor {
   const program = PROGRAMS.find((p) => p.id === id);
   if (program === undefined) throw new Error(`unknown program: ${id}`);

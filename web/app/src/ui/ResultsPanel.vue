@@ -10,6 +10,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, useId, watch } from 'vue';
 import { runFileOption } from 'losat/domain';
 import type { AnyRunView, Coordinator, MadeDatabase, MaskDataHandover, RunView, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
+import { outfmtsOfRun } from '../application/coordinator';
 import type { CountsLoader } from '../application/counts';
 import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
@@ -19,7 +20,7 @@ import { shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
-import { isTerminal, runInputRecords, type RunSnapshot } from '../domain/run';
+import { isTerminal, runInputRecords, searchedProgram, type RunSnapshot } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
 import { withUnit } from '../domain/units';
 import { showSupportBadge } from '../domain/verification';
@@ -28,6 +29,7 @@ import AlignmentsView from './AlignmentsView.vue';
 import CommandText from './CommandText.vue';
 import DotPlot from './DotPlot.vue';
 import { formatCount } from './format';
+import { runProgramText } from './run-phase';
 import FormatProgress from './FormatProgress.vue';
 import GraphicSummary from './GraphicSummary.vue';
 import LosatLoader from './LosatLoader.vue';
@@ -179,12 +181,12 @@ const downloads = computed(() => {
       ? [{ key: 'printed', printed: true, label: prints === 'help' ? 'Help' : 'Version', testid: 'results-download-printed' }]
       : run === undefined
         ? []
-        : downloadFormats(run, app.value.outfmts?.[run.snapshot.program]).map((choice): DownloadItem => ({
+        : downloadFormats(run, outfmtsOfRun(app.value.outfmts, run)).map((choice): DownloadItem => ({
             key: `format-${choice.key}`,
             value: choice.value,
             label: choice.label,
             testid: `results-download-${choice.key === 'own' ? 'custom' : choice.key}`,
-            ...(downloadsLost.value !== undefined && keptOutputOf(run, choice.value, app.value.outfmts?.[run.snapshot.program]?.fields) === undefined ? { disabled: true as const } : {}),
+            ...(downloadsLost.value !== undefined && keptOutputOf(run, choice.value, outfmtsOfRun(app.value.outfmts, run)?.fields) === undefined ? { disabled: true as const } : {}),
           }));
   // The file of a query or subject that is not a file of the user's as given, which the run's command names (line WQA's D22).
   for (const role of ['query', 'subject'] as const) {
@@ -304,14 +306,14 @@ function runLabel(run: AnyRunView): string {
     const suffix = tool === 'windowmasker' ? ` · ${toolStageLabel(tool, stage)}` : '';
     return `Run ${number} · ${toolLabel(tool)}${suffix}${status}`;
   }
-  const { number, program, query, subject, database, prints, title } = run.snapshot;
+  const { number, query, subject, database, prints, title } = run.snapshot;
   const status = run.status === 'completed' ? '' : ` (${run.status === 'queued' ? 'waiting' : run.status})`;
   // The inputs are named as the user gave them (a compressed file by its own name), a file that LOSAT made by what it is made of. A run that prints the command line's help
   // or version reads none, so it names none (line WQA's D21, the review of D20's F2, 2026-11-23).
   const target = database !== undefined ? `${database.name} (database)` : inputLabel(subject);
   const files = prints === undefined ? ` · ${inputLabel(query)} vs ${target}` : '';
   const jobTitle = title !== undefined && title.trim() !== '' ? ` · ${title.trim()}` : '';
-  return `Run ${number}${jobTitle} · ${programById(program).label}${files}${status}`;
+  return `Run ${number}${jobTitle} · ${runProgramText(run)}${files}${status}`;
 }
 
 /**
@@ -327,21 +329,22 @@ const programText = computed(() => {
   const run = selectedSearch.value;
   if (run === undefined) return '';
   const task = loaded.value?.run.snapshot.runId === run.snapshot.runId ? loaded.value.task : undefined;
-  const label = programById(run.snapshot.program).label;
-  // The task of a search strategy file is not the argv's.
-  if (run.snapshot.strategy !== undefined && run.snapshot.prints === undefined) return `${label} (search strategy ${run.snapshot.strategy.fileName})`;
+  const label = runProgramText(run);
   // A run that printed the command line's help or version used no task (line WQA's D20 round 3, 2026-11-23).
   return task === undefined || run.snapshot.prints !== undefined ? label : `${label} (task ${task})`;
 });
 const units = computed(() => {
-  const program = selectedSearch.value === undefined ? undefined : programById(selectedSearch.value.snapshot.program);
+  const run = selectedSearch.value;
+  const program = run === undefined ? undefined : programById(searchedProgram(run) ?? run.snapshot.program);
   return program === undefined ? { query: '', subject: '' } : { query: residueUnit(program.query), subject: residueUnit(program.subject) };
 });
 const plural = (count: number, one: string) => `${formatCount(count)} ${count === 1 ? one : `${one}s`}`;
 const queryRecords = computed(() => (selectedSearch.value === undefined ? [] : runInputRecords(selectedSearch.value, 'query')));
 const subjectRecords = computed(() => (selectedSearch.value === undefined ? [] : runInputRecords(selectedSearch.value, 'subject')));
+/** What the read difference says read the inputs: the program of the run's search strategy file, if it has one. */
+const strategyReader = (run: RunView) => (run.snapshot.strategy === undefined ? undefined : runProgramText(run));
 const readDiffOf = (run: RunView, role: 'query' | 'subject'): string | undefined =>
-  readDifferenceText(run.snapshot[role].records, run.record.readRecords?.[role], run.snapshot[role].from?.length ?? 1);
+  readDifferenceText(run.snapshot[role].records, run.record.readRecords?.[role], run.snapshot[role].from?.length ?? 1, strategyReader(run));
 /** "Results for" (the query list) is for runs of more than one query, as NCBI's. */
 const multiQuery = computed(() => (loaded.value === undefined ? 0 : runInputRecords(loaded.value.run, 'query').length) > 1);
 

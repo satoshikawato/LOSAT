@@ -367,6 +367,9 @@ export class EngineRuntime {
       let subjectRetained = false;
       let readQuery: readonly RecordKey[] | undefined;
       let readSubject: readonly RecordKey[] | undefined;
+      // The program of a search strategy file reads the inputs (`registerInputs`), another one than the argv's where the
+      // file is of another: its reading stands, as that of an assembled input does.
+      const readingStands = (input: { readonly assembled?: boolean }) => input.assembled === true || request.strategy !== undefined;
       if (!prints) {
         let queryHandle = 0;
         const givenQuery = request.query;
@@ -375,7 +378,7 @@ export class EngineRuntime {
           query = registered.handle;
           const queryMismatch = recordMismatch(givenQuery.records, registered.records);
           if (queryMismatch !== undefined) {
-            if (givenQuery.assembled === true) readQuery = registered.records;
+            if (readingStands(givenQuery)) readQuery = registered.records;
             else throw new InputMismatchError('query', queryMismatch);
           }
           queryHandle = registered.handle;
@@ -387,7 +390,7 @@ export class EngineRuntime {
           const subject = together?.subject ?? this.subject(loaded, given, request.program, dataLoaders);
           const subjectMismatch = recordMismatch(given.records, subject.records);
           if (subjectMismatch !== undefined) {
-            if (given.assembled === true) readSubject = subject.records;
+            if (readingStands(given)) readSubject = subject.records;
             else throw new InputMismatchError('subject', subjectMismatch);
           }
           subjectHandle = subject.handle;

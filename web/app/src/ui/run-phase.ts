@@ -1,8 +1,9 @@
 // The words of a run that has not finished (RunStatus.vue). A run that prints the command line's help or version in place of a
 // search (`RunSnapshot.prints`, line WQA's D14) runs no search, so its status says "Printing" and its warning "the run" (line
 // WQA's D20 round 3, 2026-11-23).
-import type { AnyRunView, FormatJobView } from '../application/coordinator';
-import { isTerminal, type RunStatus } from '../domain/run';
+import type { AnyRunView, FormatJobView, RunView } from '../application/coordinator';
+import { programById } from '../domain/programs';
+import { isTerminal, searchedProgram, type RunStatus } from '../domain/run';
 
 const LABELS: Readonly<Record<RunStatus, string>> = {
   queued: 'Waiting',
@@ -19,6 +20,19 @@ export function phaseLabel(status: RunStatus, printed: boolean, tool = false): s
   if (printed && status === 'running') return 'Printing';
   if (tool && status === 'running') return 'Running';
   return LABELS[status];
+}
+
+/**
+ * The program of a run as the results name it: the one that searched (`searchedProgram`), with the search strategy file that
+ * gave it, if one did. While the run has not named it, only the file is said.
+ */
+export function runProgramText(run: Pick<RunView, 'snapshot' | 'record'>): string {
+  const { strategy, prints } = run.snapshot;
+  const program = searchedProgram(run);
+  const label = program === undefined ? undefined : programById(program).label;
+  const file = strategy === undefined || prints !== undefined ? undefined : `search strategy ${strategy.fileName}`;
+  if (file === undefined) return label ?? '';
+  return label === undefined ? `The program of the ${file}` : `${label} (${file})`;
 }
 
 /** What closing or reloading the tab ends while the run has not finished. */

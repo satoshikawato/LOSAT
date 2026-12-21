@@ -22,6 +22,8 @@ scope.addEventListener('fetch', (event) => {
   const rule = ruleOf(event.request, scope.location.origin);
   // Without respondWith the browser asks the network itself, as without a service worker.
   if (rule.from === 'network') return;
+  // The read has no time limit: on a slow disk that would open the site's release instead of the pinned one, and the
+  // other files of its page would come from the kept one.
   event.respondWith(
     keptAnswer(rule, scope.caches)
       // Storage that the browser refuses to read must not keep the site from opening.

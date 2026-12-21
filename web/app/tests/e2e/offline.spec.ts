@@ -21,7 +21,7 @@ import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { focused, listen, spoken, type Spoken } from './support/live';
 import { navigate, reload } from './support/navigate';
-import { checked, chooseRun, described, fasta, openFiles, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
+import { checked, chooseRun, described, openParameters, openToolTab, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
 import { openProfile, test as base } from './support/profile';
 import { buildNextRelease, buildWithoutRelease, buildWithOtherHeaders, DeployedSite, DIST, releaseIn } from './support/site';
 import { standInWakeLock } from './support/test';
@@ -477,6 +477,17 @@ test('a site that goes back to an earlier release offers it, and Update opens it
   expect(await releaseOf(page)).toBe(earlier.id);
 });
 
+/** The site serves the service worker of web/deploy, after the script `before`, and the browser runs it. */
+async function removeWorker(page: Page, site: DeployedSite, before = ''): Promise<void> {
+  site.instead.set(SERVICE_WORKER_PATH, { type: 'text/javascript', body: before + readFileSync(EMERGENCY_WORKER, 'utf8') });
+  // The browser looks for a new service worker by itself, some time after a visit; here at once. Firefox fails the call
+  // when it has just done so.
+  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration('/'))?.update().catch(() => undefined));
+  const removed = () => page.evaluate(async () => (await navigator.serviceWorker.getRegistration('/')) === undefined);
+  // It waits 10 s for the deletions.
+  await expect.poll(removed, { timeout: 30_000 }).toBe(true);
+}
+
 test('the emergency service worker of web/deploy opens the page of the site again, and a later release is kept as before', async ({
   page,
   site,
@@ -493,11 +504,7 @@ test('the emergency service worker of web/deploy opens the page of the site agai
   await openAgain(page);
   expect(await releaseOf(page)).toBe(first.id);
 
-  site.instead.set(SERVICE_WORKER_PATH, { type: 'text/javascript', body: readFileSync(EMERGENCY_WORKER, 'utf8') });
-  // The browser looks for a new service worker by itself, some time after a visit; here at once. Firefox fails the call
-  // when it has just done so.
-  await page.evaluate(async () => (await navigator.serviceWorker.getRegistration('/'))?.update().catch(() => undefined));
-  await expect.poll(() => page.evaluate(async () => (await navigator.serviceWorker.getRegistration('/')) === undefined)).toBe(true);
+  await removeWorker(page, site);
   expect(await keptCaches(page)).toEqual([]);
   await openAgain(page);
   expect(await releaseOf(page)).toBeUndefined();
@@ -517,6 +524,30 @@ test('the emergency service worker of web/deploy opens the page of the site agai
   await offlineReady(page);
   expect(await pinned(page)).toBe(releaseIn(next).id);
 });
+
+for (const [how, answer] of [
+  ['fails', "Promise.reject(new DOMException('broken', 'UnknownError'))"],
+  ['never ends', 'new Promise(() => undefined)'],
+] as const) {
+  test(`the emergency service worker goes when the deletion of a release ${how}, and that release does not come back`, async ({ page, site, next }) => {
+    const old = releaseCacheName(releaseIn(DIST).id);
+    await open(site, page);
+    await offlineReady(page);
+    site.dist = next;
+    const broken = `const remove = CacheStorage.prototype.delete;
+      CacheStorage.prototype.delete = function (name) { return name === '${old}' ? ${answer} : remove.call(this, name); };\n`;
+    await removeWorker(page, site, broken);
+    expect(await keptCaches(page)).toEqual([old]);
+
+    // The site's own service worker again.
+    site.instead.clear();
+    await openAgain(page);
+    await offlineReady(page);
+    await openAgain(page);
+    expect(await releaseOf(page)).toBe(releaseIn(next).id);
+    expect(await pinned(page)).toBe(releaseIn(next).id);
+  });
+}
 
 for (const [name, breakSite, reason] of [
   ['a transfer breaks off', (site: DeployedSite, path: string) => void site.cut.add(path), RELEASE_FAILURES.network],
@@ -636,17 +667,32 @@ test('Update asks before it clears an option, though the form holds no input', a
   await expect(extra).toHaveValue('-html');
 });
 
+/** From the next opening of `page` on, it is not told that a search has ended: a search that runs goes on until the page is left. */
+async function holdSearches(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    window.Worker = class extends Worker {
+      constructor(url: string | URL, options?: WorkerOptions) {
+        super(url, options);
+        if (options?.name !== 'losat-engine') return;
+        // Before the listener of the page (engine-worker/gateway.ts); a search that fails is told.
+        this.addEventListener('message', (event: MessageEvent<{ type: string; phase?: string; ok?: boolean }>) => {
+          const { type, phase, ok } = event.data;
+          if ((type === 'phase' && phase === 'finalizing') || (type === 'done' && ok)) event.stopImmediatePropagation();
+        });
+      }
+    };
+  });
+}
+
 test('Reload after an update during a search says that it ends the search', async ({ page, site, next }) => {
-  test.skip(!BUILD_HAS_ENGINE, 'A search of the FakeEngine ends at once.');
+  test.skip(!BUILD_HAS_ENGINE, 'The FakeEngine has no worker, and its search ends at once.');
+  await holdSearches(page);
   await open(site, page);
   await offlineReady(page);
   site.dist = next;
   await openAgain(page);
   await offered(page);
-  // A proteome against itself: many seconds in every browser (search.spec.ts).
-  const proteome = 'NZ_CP006932.faa';
-  await program(page, 'blastp');
-  for (const role of ['query', 'subject'] as const) await openFiles(page, role, [{ name: proteome, text: fasta(proteome) }]);
+  for (const role of ['query', 'subject'] as const) await paste(page, role, `>${role}\n${NUCLEOTIDES}\n`);
   await submit(page);
   const run = page.getByTestId('run-1-option');
   await expect(run).toHaveAttribute('data-status', 'running', { timeout: KEEP_MS });

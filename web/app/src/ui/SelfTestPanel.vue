@@ -20,6 +20,8 @@ const titleId = useId();
 const title = ref<HTMLElement>();
 const start = ref<HTMLElement>();
 const cancel = ref<HTMLElement>();
+/** Start, Cancel, and the line on how far the self-test is, how it ended or why it did not start. */
+const controls = ref<HTMLElement>();
 defineExpose({
   // The panel opens where the footer was, at the end of the page: its text and Start come into view with the heading.
   showHeading: () => {
@@ -48,6 +50,11 @@ watch(state, async (now, before) => {
   await nextTick();
   start.value?.focus();
 }, { flush: 'pre' });
+
+// A press on Start puts Cancel and then a line under it. Start can stand at the lower edge of the window: they come into view.
+watch(state, (now, before) => {
+  if (now.status === 'loading' || before.status === 'loading') controls.value?.scrollIntoView({ block: 'nearest' });
+}, { flush: 'post' });
 
 const mode = ({ program }: SelfTestCase): string => programById(program).label;
 /** The threads that the search was asked for, and those that it had, when they are others. */
@@ -93,14 +100,16 @@ const report = computed(() =>
       thread, and compares outfmt 0, 6 and 7 with the outputs of {{ NCBI_BLAST }}. It takes some seconds and sends nothing.
     </p>
     <p>LOSAT states its own version in the first line of outfmt 0 and 7. Everything else must be the same.</p>
-    <div class="self-test-actions">
-      <button ref="start" type="button" class="primary-action" :aria-disabled="active || undefined" data-testid="self-test-start" @click="selfTest.start()">
-        <LosatLoader v-if="active" />Start
-      </button>
-      <button v-if="active" ref="cancel" type="button" data-testid="self-test-cancel" @click="selfTest.cancel()">Cancel</button>
+    <div ref="controls" class="self-test-controls">
+      <div class="self-test-actions">
+        <button ref="start" type="button" class="primary-action" :aria-disabled="active || undefined" data-testid="self-test-start" @click="selfTest.start()">
+          <LosatLoader v-if="active" />Start
+        </button>
+        <button v-if="active" ref="cancel" type="button" data-testid="self-test-cancel" @click="selfTest.cancel()">Cancel</button>
+      </div>
+      <p v-if="problem" class="error" data-testid="self-test-problem">{{ problem }}</p>
+      <p v-if="state.cases.length > 0 || state.summary" class="self-test-summary" data-testid="self-test-summary">{{ summary }}</p>
     </div>
-    <p v-if="problem" class="error" data-testid="self-test-problem">{{ problem }}</p>
-    <p v-if="state.cases.length > 0 || state.summary" class="self-test-summary" data-testid="self-test-summary">{{ summary }}</p>
     <div v-if="different.length + failed.length > 0" class="warning" data-testid="self-test-advice">
       <p>
         <template v-if="different.length > 0">In this browser, the results of your own searches can differ from those of NCBI BLAST+ too.</template>

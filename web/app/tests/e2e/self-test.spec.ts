@@ -31,6 +31,9 @@ async function openSelfTest(page: Page): Promise<void> {
   await expect(page.getByTestId('self-test-start')).toBeInViewport({ ratio: 1 });
 }
 
+/** A phone's window: Start stands at its lower edge when the self-test opens. */
+const PHONE = { width: 390, height: 844 };
+
 /** Lets the self-test compare the outputs of its first `cases` searches, and holds the next until `letGo`. */
 async function holdAfter(page: Page, cases: number): Promise<void> {
   await page.addInitScript((digests) => {
@@ -125,6 +128,16 @@ test.describe('the self-test on the engine', () => {
     await expect(page.getByTestId('self-test-summary')).toHaveText(ALL_SAME);
   });
 
+  test('while it runs, Cancel and how far it is are in the window of a phone', async ({ page }) => {
+    await holdAfter(page, 0);
+    await page.setViewportSize(PHONE);
+    await openSearch(page);
+    await openSelfTest(page);
+    await page.getByTestId('self-test-start').click();
+    await expect(page.getByTestId('self-test-summary')).toHaveText('0 of 12 searches done.');
+    for (const id of ['self-test-start', 'self-test-cancel', 'self-test-summary']) await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 });
+  });
+
   test('a search asked for meanwhile says what it waits for, and runs when the self-test has ended', async ({ page }) => {
     await holdAfter(page, 0);
     await openSearch(page);
@@ -215,6 +228,18 @@ test('a build without the engine says that the self-test cannot run', async ({ p
   await expectClean(page);
 });
 
+test('a self-test that could not start says why in the window of a phone', async ({ page }) => {
+  await page.route('**/assets/self-test-parts-*.js', (route) => route.abort());
+  await page.setViewportSize(PHONE);
+  await listen(page);
+  await openSearch(page);
+  await openSelfTest(page);
+  await page.getByTestId('self-test-start').click();
+  await expect(page.getByTestId('self-test-problem')).toHaveText(SELF_TEST_PROBLEMS['not-loaded']);
+  await expect(page.getByTestId('self-test-problem')).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => told(page, 'alert')).toEqual([SELF_TEST_PROBLEMS['not-loaded']]);
+});
+
 test('a self-test whose code could not be loaded says so in its place', async ({ page }) => {
   await page.route('**/assets/SelfTestPanel-*.js', (route) => route.abort());
   await listen(page);
@@ -282,7 +307,13 @@ test('the steps of "Getting started" name what the page shows, in the order of a
     Descriptions: [results.getByRole('heading', { name: 'Descriptions', exact: true })],
     Alignments: [results.getByRole('heading', { name: 'Alignments', exact: true })],
     'Dot Plot': [results.getByRole('heading', { name: 'Dot Plot', exact: true })],
-    'Download All': [results.getByRole('button', { name: 'Download All', exact: true })],
+    'Download All': [
+      results.getByRole('button', { name: 'Download All', exact: true }),
+      async () => {
+        await results.getByRole('button', { name: 'Download All', exact: true }).click();
+        await Promise.all([page.waitForEvent('download'), results.getByRole('button', { name: '0 — Pairwise', exact: true }).click()]);
+      },
+    ],
   };
   const names = TUTORIAL_STEPS.flatMap(stepParts).filter((part) => part.named);
   for (const { text } of names) {

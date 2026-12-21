@@ -597,6 +597,11 @@ input[type='radio'] {
   margin: 8px 0;
 }
 
+/* Not flush with the window's edge when it is scrolled into view. */
+.self-test-controls {
+  scroll-margin-bottom: 10px;
+}
+
 .self-test-actions {
   display: flex;
   flex-wrap: wrap;

@@ -61,10 +61,11 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
   }
 
   /**
-   * The database `name` with the first definition line of the sequences `oids` without its IDs, as LOSAT/tests/db_search/make_idlist.py
+   * The database `name` with the definition lines `lines` (by OID, from 0) without their IDs, as LOSAT/tests/db_search/make_idlist.py
    * (`drop_seqids`) makes one: a header (`Blast-def-line-set`, BER) is written anew, and the index (.pin) has where each begins.
+   * makeblastdb writes no such line (NCBI BLAST+ 2.17.0 drops a part of a definition line without an ID); other writers can.
    */
-  async function withoutFirstIds(files: readonly DirectoryFile[], name: string, oids: readonly number[]): Promise<DirectoryFile[]> {
+  async function withoutIds(files: readonly DirectoryFile[], name: string, lines: Readonly<Record<number, readonly number[]>>): Promise<DirectoryFile[]> {
     type Node = { readonly tag: number; value: Uint8Array | Node[] };
     const bytesOf = async (extension: string) => new Uint8Array(await files.find((each) => each.name === `${name}.${extension}`)!.file.arrayBuffer());
     const [index, headers] = [await bytesOf('pin'), await bytesOf('phr')];
@@ -96,8 +97,8 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     for (let oid = 0; oid < count; oid++) {
       const [set, end] = parse(view.getInt32(at + 4 * oid));
       expect(end).toBe(view.getInt32(at + 4 * oid + 4));
-      if (oids.includes(oid)) {
-        const ids = ((set.value as Node[])[0]!.value as Node[]).find(({ tag }) => tag === 0xa1)!;
+      for (const line of lines[oid] ?? []) {
+        const ids = ((set.value as Node[])[line]!.value as Node[]).find(({ tag }) => tag === 0xa1)!;
         (ids.value as Node[])[0]!.value = [];
       }
       // The offset of this header is read above, that of the next one with the next.
@@ -232,7 +233,7 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     const letters = [query.slice(0, 90), `${query.slice(20, 110)}*-A`, query.slice(100, 190)];
     const definitions = ['gb|AAA00001.1| plain', 'gb|AAA00002.1| front\u0001gb|AAA00003.1| second', 'gb|AAA00004.1| before\u0001gb|AAA00005.1| after'];
     const file = new File([letters.map((each, i) => `>${definitions[i]!}\n${each}\n`).join('')], 'in.fa');
-    const files = await withoutFirstIds(await madeOf(file, 'noid', 'protein', ['-parse_seqids']), 'noid', [1, 2]);
+    const files = await withoutIds(await madeOf(file, 'noid', 'protein', ['-parse_seqids']), 'noid', { 1: [0], 2: [0] });
     const run = await session.search({ program: 'blastp', query: { text: `>q\n${query}\n` }, ...(await database('noid', 'protein', files)), parameters: [['-max_hsps', '1']] });
     const made = await session.candidates.extract({ sources: await session.sources(run.snapshot.runId), region: { kind: 'whole' } });
     if (!made.ok) throw new Error(made.message);
@@ -243,6 +244,58 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       ['AAA00003.1 front', letters[1]],
       ['AAA00005.1 before', letters[2]],
     ]);
+  });
+
+  it('the title that the results show of a sequence with a definition line without an ID, with a list of the search and without', async () => {
+    const query = randomLetters(seeded(34), 200, AMINO_ACIDS);
+    const letters = [query.slice(0, 90), query.slice(20, 110), query.slice(40, 130), query.slice(80, 170)];
+    const definitions = [
+      'gb|AAA00001.1| plain',
+      'gb|AAA00002.1| front\u0001gb|AAA00003.1| second',
+      'gb|AAA00004.1| zero\u0001gb|AAA00005.1| one\u0001gb|AAA00006.1| two',
+      'gb|AAA00009.1| a0\u0001gb|AAA00010.1| a1\u0001gb|AAA00011.1| a2',
+    ];
+    const file = new File([letters.map((each, i) => `>${definitions[i]!}\n${each}\n`).join('')], 'in.fa');
+    // The first line of the second and third sequence, and the second of the fourth, without their IDs.
+    const files = await withoutIds(await madeOf(file, 'noid', 'protein', ['-parse_seqids', '-taxid', '9606']), 'noid', { 1: [0], 2: [0], 3: [1] });
+    const db = await database('noid', 'protein', files);
+    /** The sseqid and stitle of each hit, and each header of the hits' file without what is between the ID and the title. */
+    const shown = async (parameters: SearchRequest['parameters'], lists: readonly DirectoryFile[] = []) => {
+      const run = await session.search({ program: 'blastp', query: { text: `>q\n${query}\n` }, ...db, files: [...(db.files ?? []), ...lists], parameters: [['-max_hsps', '1'], ...parameters], extra: ['-outfmt', '6 sseqid stitle'] });
+      const rows = new TextDecoder().decode(await session.data.readOutput(run.snapshot.runId, 4)).split('\n').filter((line) => line !== '');
+      const headers = await headersOf(session, { sources: await session.sources(run.snapshot.runId) });
+      return { rows: rows.sort(), headers: headers.map((header) => header.replace(/:\d.* hit_strand=plus/, '')).sort() };
+    };
+    // What NCBI BLAST+ 2.17.0 shows of this database (2026-12-22): without a list, the title of the first line, also where
+    // that has no ID and the results show the ID of a later one; with one, the title of the first line that the list keeps,
+    // which a line without an ID never is. -taxids without the taxonomy file, and without -no_taxid_expansion, is no list.
+    const first = { rows: ['gb|AAA00001.1|\tplain', 'gb|AAA00003.1|\tfront', 'gb|AAA00005.1|\tzero', 'gb|AAA00009.1|\ta0'], headers: ['AAA00001.1 plain', 'AAA00003.1 front', 'AAA00005.1 zero', 'AAA00009.1 a0'] };
+    const kept = { rows: ['gb|AAA00001.1|\tplain', 'gb|AAA00003.1|\tsecond', 'gb|AAA00005.1|\tone', 'gb|AAA00009.1|\ta0'], headers: ['AAA00001.1 plain', 'AAA00003.1 second', 'AAA00005.1 one', 'AAA00009.1 a0'] };
+    expect(await shown([])).toEqual(first);
+    expect(await shown([['-seqidlist', 'ids.txt']], [alias('ids.txt', 'AAA00003.1\nAAA00006.1\nAAA00011.1\nAAA00001.1\n')])).toEqual({
+      rows: ['gb|AAA00001.1|\tplain', 'gb|AAA00003.1|\tsecond', 'gb|AAA00006.1|\ttwo', 'gb|AAA00011.1|\ta2'],
+      headers: ['AAA00001.1 plain', 'AAA00003.1 second', 'AAA00006.1 two', 'AAA00011.1 a2'],
+    });
+    expect(await shown([['-negative_seqidlist', 'not.txt']], [alias('not.txt', 'AAA99999.1\n')])).toEqual(kept);
+    expect(await shown([['-taxids', '9606'], ['-no_taxid_expansion', true]])).toEqual(kept);
+    expect(await shown([['-taxids', '9606']])).toEqual(first);
+  });
+
+  it('a title "N/A" where the definition line has that title, and none where it has none, with a list of the search and without', async () => {
+    const query = randomLetters(seeded(35), 200, AMINO_ACIDS);
+    const letters = Array.from({ length: 4 }, (_, i) => query.slice(i * 20, i * 20 + 90));
+    const definitions = ['gb|AAA00040.1| N/A\u0001gb|AAA00041.1| N/A', 'gb|AAA00042.1|\u0001gb|AAA00043.1|', 'gb|AAA00044.1| N/A\u0001gb|AAA00045.1|', 'gb|AAA00046.1|\u0001gb|AAA00047.1| N/A'];
+    const file = new File([letters.map((each, i) => `>${definitions[i]!}\n${each}\n`).join('')], 'in.fa');
+    const db = await database('na', 'protein', await madeOf(file, 'na', 'protein', ['-parse_seqids']));
+    const written = async (lists: readonly DirectoryFile[]) => {
+      const parameters: SearchRequest['parameters'] = [['-max_hsps', '1'], ...lists.map(({ name }) => ['-seqidlist', name] as const)];
+      const run = await session.search({ program: 'blastp', query: { text: `>q\n${query}\n` }, ...db, files: [...(db.files ?? []), ...lists], parameters, extra: ['-outfmt', '6 sseqid'] });
+      const headers = await headersOf(session, { sources: await session.sources(run.snapshot.runId) });
+      return headers.map((header) => header.replace(/:\d.* hit_strand=plus/, '')).sort();
+    };
+    // NCBI's stitle is "N/A" for all of them; its FASTA (-ctrl_a) tells the title "N/A" from none.
+    expect(await written([])).toEqual(['AAA00040.1 N/A', 'AAA00042.1', 'AAA00044.1 N/A', 'AAA00046.1']);
+    expect(await written([alias('ids.txt', 'AAA00041.1\nAAA00043.1\nAAA00045.1\nAAA00047.1\n')])).toEqual(['AAA00041.1 N/A', 'AAA00043.1', 'AAA00045.1', 'AAA00047.1 N/A']);
   });
 
   it('two databases with the same IDs under one alias file', async () => {

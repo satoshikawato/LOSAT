@@ -354,7 +354,7 @@ NOTICE: see section 5, NOTICE 1 (shared by 7 crates)
 bitflags 2.13.2
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/bitflags/bitflags
-Linked into: losat CLI (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64); pylosat wheel (all 5 targets)
+Linked into: losat CLI (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64, WASI, WASI threads); pylosat wheel (all 5 targets); LOSAT Web (both reactors)
 
 --- LICENSE-MIT ---
 
@@ -1117,7 +1117,7 @@ SOFTWARE
 errno 0.3.14
 License: MIT OR Apache-2.0 (used under MIT)
 Repository: https://github.com/lambda-fairy/rust-errno
-Linked into: losat CLI (macOS aarch64, macOS x86-64); pylosat wheel (macOS aarch64, macOS x86-64)
+Linked into: losat CLI (macOS aarch64, macOS x86-64, WASI, WASI threads); pylosat wheel (macOS aarch64, macOS x86-64); LOSAT Web (both reactors)
 
 --- LICENSE-MIT ---
 
@@ -2131,7 +2131,7 @@ DEALINGS IN THE SOFTWARE.
 rustix 1.1.6
 License: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (used under MIT)
 Repository: https://github.com/bytecodealliance/rustix
-Linked into: losat CLI (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64); pylosat wheel (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64)
+Linked into: losat CLI (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64, WASI, WASI threads); pylosat wheel (Linux x86-64, Linux aarch64, macOS aarch64, macOS x86-64); LOSAT Web (both reactors)
 
 --- LICENSE-MIT ---
 

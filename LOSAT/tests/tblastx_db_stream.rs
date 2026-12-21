@@ -224,9 +224,9 @@ fn a_report_without_letters_gives_the_columns_of_one_with_them() {
 // local_blast.cpp:177-224 (`CheckInternalData`): NCBI does not search a query batch without a
 // valid context, so the sequence file is read by the first batch with one (as
 // `tblastx_db_search.rs` `the_sequence_file_is_read_by_the_first_batch_with_a_valid_context`).
-// MelaMJNV, a block of its own, is checked without its 2-bit data
-// (`common::database::x_check_nucleotide_stores`, `SeqDb::x_nucleotide_check`): only the last
-// 2-bit byte and the ambiguity data. The reports of the batches before the failed one are written
+// The database is checked before the search from its index and the lengths of its files
+// (`common::database::x_check_nucleotide_stores`, `SeqDb::check_nucleotide_search_block`), without
+// a read of the sequences. The reports of the batches before the failed one are written
 // with NCBI's errors (an engine error) and with LOSAT's refusals (since line RG series D, D-SO-5;
 // before, a refusal stopped the run before them), whether the reports are written batch by batch
 // (outfmt 7) or after the loop (outfmt 5).

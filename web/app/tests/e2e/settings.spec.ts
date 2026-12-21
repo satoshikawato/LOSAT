@@ -1,12 +1,12 @@
 // "Save settings", "Load settings…" and "Edit Search" (line WPUB, S15B; REQ-15) through the real application: the search
 // conditions of the form as a file, those of a file back in a new tab, a file that is not one, and a run's search back in the
 // form with its inputs, after a question where the form holds an input that was not searched. The tests run with the FakeEngine build and with the engine build (LOSAT_WEB_REACTORS).
-import { readFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { REPOSITORY } from './support/harness-server';
-import { described, openFiles, openParameters, openSearch, paste, pickRun, program, settled, submit, task, waitStatus } from './support/search';
+import { described, openFiles, openParameters, openSearch, paste, pickRun, program, result, settled, submit, task, waitStatus } from './support/search';
 import { test } from './support/test';
 
 /** A folder for the pictures of the screens; none are taken without it. */
@@ -22,6 +22,15 @@ const DATABASE_FILES = ['phr', 'pin', 'psq', 'pdb', 'pog', 'pos', 'pot', 'ptf', 
   mimeType: 'application/octet-stream',
   buffer: readFileSync(join(REPOSITORY, 'LOSAT/tests/db_search/multidb', `${DATABASE}.${extension}`)),
 }));
+
+/** blastp's database with taxonomy IDs (LOSAT/tests/db_search/taxfilter), and a list of one of them. */
+const TAXA = join(REPOSITORY, 'LOSAT/tests/db_search/taxfilter');
+const TAXA_DATABASE = ['phr', 'pin', 'psq', 'pdb', 'pog', 'pos', 'pot', 'ptf', 'pto'].map((extension) => ({
+  name: `tfp.${extension}`,
+  mimeType: 'application/octet-stream',
+  buffer: readFileSync(join(TAXA, `tfp.${extension}`)),
+}));
+const TAXID_LIST = { name: 'taxa.txt', mimeType: 'text/plain', buffer: Buffer.from('9606\n') };
 
 test.setTimeout(300_000);
 
@@ -299,6 +308,173 @@ test('Edit Search of a -db run asks for the database that the form no longer has
   await expect(message(page)).toHaveCount(0);
   await submit(page);
   await waitStatus(page, 2, 'completed');
+});
+
+test('Edit Search gives each run its own query where the file in the form was changed on the disk after it was opened', async ({ page, browserName }, testInfo) => {
+  // Two texts and a third one with the same name, IDs and size, so that the page has to read the file to tell them apart.
+  const [first, second] = QUERY.split('>').slice(1).map((record) => record.split('\n')) as [string[], string[]];
+  const texts = [QUERY, `>${first[0]}\n${second[1]}\n>${second[0]}\n${first[1]}\n`];
+  const notSearched = QUERY.replaceAll('TTGACC', 'CCAGTT').replaceAll('GGCATT', 'TTACGG');
+  expect([texts[1]!.length, notSearched.length]).toEqual([QUERY.length, QUERY.length]);
+  const folder = testInfo.outputPath('files');
+  mkdirSync(folder, { recursive: true });
+  let written = 0;
+  /** The browser reads these files from the disk, unlike those of `openFiles`. WebKit tells a changed one by the second of its time. */
+  const write = (name: string, text: string): string => {
+    const path = join(folder, name);
+    writeFileSync(path, text);
+    const time = Date.now() / 1000 - 1000 + 10 * written++;
+    utimesSync(path, time, time);
+    return path;
+  };
+  const open = async (name: string, text: string) => {
+    await page.getByTestId('tab-search').click();
+    if ((await page.getByTestId('query-source-0').count()) > 0) await page.getByTestId('query-source-0-remove').click();
+    await page.getByTestId('query-files').setInputFiles(write(name, text));
+    await settled(page, 'query');
+  };
+  const changeOnDisk = (name: string) => write(name, '>other\nACGT\n');
+
+  await openSearch(page);
+  await openFiles(page, 'subject', [{ name: 'genome.fna', text: SUBJECT }]);
+  let runs = 0;
+  const run = async (): Promise<string> => {
+    await submit(page);
+    await waitStatus(page, ++runs, 'completed');
+    return (await result(page, runs, 7)).output;
+  };
+  const search = async (text: string): Promise<string> => {
+    await open('q.fasta', text);
+    await page.getByTestId('job-title').fill(`Search ${runs + 1}`);
+    return run();
+  };
+  const givesBack = async (number: number, output: string) => {
+    await editSearch(page, number);
+    await expect(message(page)).toHaveCount(0);
+    await expect(page.getByTestId('job-title')).toHaveValue(`Search ${number}`);
+    await settled(page, 'query');
+    await expect(page.getByTestId('query-source-0')).toContainText('q.fasta');
+    await expect(page.getByTestId('query-source-0')).toContainText('2 records');
+    expect(await run(), `Run ${number} again`).toBe(output);
+  };
+  const outputs = [await search(texts[0]!), await search(texts[1]!)] as const;
+  expect(outputs[1]).not.toBe(outputs[0]);
+  // The form has the file that Run 2 read. It was searched, so there is nothing to ask.
+  changeOnDisk('q.fasta');
+  await givesBack(1, outputs[0]);
+  // The file that the run itself read. Firefox does not refuse to read a file that changed: it gives the text of now.
+  if (browserName !== 'firefox') {
+    expect(await search(texts[1]!)).toBe(outputs[1]);
+    changeOnDisk('q.fasta');
+    await givesBack(4, outputs[1]);
+  }
+
+  // One that no run has searched is asked about by its name.
+  await open('other.fasta', notSearched);
+  changeOnDisk('other.fasta');
+  await pickRun(page, 1);
+  await page.getByTestId('results-edit-search').click();
+  await asks(page, 'Replace the query with that of Run 1?', 'The query (other.fasta) in the form has not been searched. This cannot be undone.');
+  await page.getByTestId('replace-input-confirm').click();
+  await searchShown(page);
+  await expect(page.getByTestId('query-source-0')).toContainText('q.fasta');
+  await expect(message(page)).toHaveCount(0);
+});
+
+test('Edit Search gives a run of several separate searches its own subject alone, and asks about a file that was added', async ({ page }) => {
+  await openSearch(page);
+  await paste(page, 'query', QUERY);
+  await openFiles(page, 'subject', [{ name: 's.fna', text: SUBJECT }, { name: 't.fna', text: SUBJECT.replace('>s1', '>t1') }]);
+  await page.getByTestId('subject-mode-separate').check();
+  const button = page.getByTestId('run-losat');
+  await expect(button).toHaveText('Run LOSAT (2 runs)');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await waitStatus(page, 2, 'completed');
+  const { output } = await result(page, 2, 7);
+
+  // Both files were searched: there is nothing to ask, and Run 2 is a search of one of them.
+  const ofRun2 = async () => {
+    await expect(page.getByTestId('subject-source-0')).toContainText('t.fna');
+    await expect(page.getByTestId('subject-source-1')).toHaveCount(0);
+    await expect(message(page)).toHaveCount(0);
+    await settled(page, 'subject');
+    await expect(button).toHaveText('Run LOSAT');
+  };
+  await editSearch(page, 2);
+  await ofRun2();
+
+  await openFiles(page, 'subject', [{ name: 'new.fna', text: SUBJECT.replace('>s1', '>n1 not searched') }]);
+  await page.getByTestId('subject-mode-separate').check();
+  await expect(button).toHaveText('Run LOSAT (2 runs)');
+  await pickRun(page, 2);
+  await page.getByTestId('results-edit-search').click();
+  await asks(page, 'Replace the subject with that of Run 2?', 'The subject (new.fna) in the form has not been searched. This cannot be undone.');
+  await page.getByTestId('replace-input-confirm').click();
+  await searchShown(page);
+  await ofRun2();
+  await submit(page);
+  await waitStatus(page, 3, 'completed');
+  await expect(page.getByTestId('run-4-option')).toHaveCount(0);
+  expect((await result(page, 3, 7)).output).toBe(output);
+});
+
+test('Edit Search asks for the list file of a -db run, and Save settings names it as not saved until it is chosen', async ({ page }) => {
+  const asked = page.getByTestId('db-filter-taxidlist-asked');
+  const list = page.getByTestId('db-filter-taxidlist-input');
+  const left = page.getByTestId('settings-not-applied').getByRole('listitem');
+  await openSearch(page);
+  await program(page, 'blastp');
+  await paste(page, 'query', readFileSync(join(TAXA, 'q.faa'), 'utf8'));
+  await page.getByTestId('subject-source-database').check();
+  await page.getByTestId('subject-db-files-input').setInputFiles(TAXA_DATABASE);
+  await expect(page.getByTestId('subject-db-selected')).toContainText('tfp');
+  await page.getByTestId('subject-db-filters-toggle').click();
+  await list.setInputFiles(TAXID_LIST);
+  await expect(page.getByTestId('db-filter-taxidlist-name')).toContainText('taxa.txt (');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  const options = await runOptions(page, 1);
+  expect(options).toContain('-taxidlist taxa.txt');
+
+  // The form still has the file: nothing to say, and all of it is saved but its text.
+  await editSearch(page, 1);
+  await expect(asked).toHaveCount(0);
+  await expect(message(page)).toHaveCount(0);
+
+  await page.getByTestId('db-filter-taxidlist-remove').click();
+  await editSearch(page, 1);
+  await expect(asked).toHaveText('Choose taxa.txt again.');
+  await expect(asked).toBeVisible();
+  await expect(message(page)).toHaveAttribute('data-kind', 'partial');
+  await expect(message(page)).toContainText('Loaded Run 1.');
+  await expect(message(page)).toContainText('Not applied:');
+  await expect(left).toHaveText(['-taxidlist taxa.txt (choose the file)']);
+  await look(page, 'list-again', 'db-filter-taxidlist-asked');
+  await page.getByTestId('run-losat').click();
+  await expect(page.getByTestId('search-message')).toHaveText('Choose the file taxa.txt again (-taxidlist).');
+  await expect(page.getByTestId('run-2-option')).toHaveCount(0);
+
+  await openParameters(page);
+  const { bytes } = await saveSettings(page);
+  expect(bytes.toString('utf8')).not.toContain('taxidlist');
+  await expect(message(page)).toHaveAttribute('data-kind', 'partial');
+  await expect(message(page)).toContainText('Saved losat-settings-blastp.json.');
+  await expect(message(page)).toContainText('Not saved:');
+  await expect(message(page)).not.toContainText('Not applied:');
+  await expect(left).toHaveText(['-taxidlist taxa.txt (no file chosen)']);
+  await expect(page.getByTestId('announce-status')).toContainText('Not saved: -taxidlist taxa.txt (no file chosen)');
+  await look(page, 'not-saved', 'settings-message');
+
+  await list.setInputFiles(TAXID_LIST);
+  await expect(asked).toHaveCount(0);
+  await expect(page.getByTestId('db-filter-taxidlist-name')).toContainText('taxa.txt (');
+  const whole = JSON.parse((await saveSettings(page)).bytes.toString('utf8')) as { options: string[] };
+  expect(whole.options).toEqual(expect.arrayContaining(['-db', 'tfp', '-taxidlist', 'taxa.txt']));
+  await expect(message(page)).toHaveCount(0);
+  await submit(page);
+  await waitStatus(page, 2, 'completed');
+  expect(await runOptions(page, 2)).toBe(options);
 });
 
 test('Edit Search of a PSI-BLAST run from an alignment asks for the alignment that the form no longer has', async ({ page }) => {

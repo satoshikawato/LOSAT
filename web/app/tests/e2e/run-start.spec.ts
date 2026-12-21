@@ -17,7 +17,7 @@ import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
-import { chooseRun, openFiles, openParameters, openSearch, paste, pickRun, program, runInputNames, showDotPlot, storedOutputs, submit, waitStatus } from './support/search';
+import { chooseRun, openFiles, openParameters, openSearch, paste, pickRun, program, result, runInputNames, showDotPlot, storedOutputs, submit, waitStatus } from './support/search';
 
 const SCREENS = process.env['LOSAT_WEB_SCREENS'] || undefined;
 
@@ -610,20 +610,28 @@ test('the file that -conffile names is chosen in the form and read under that na
 // search its program and its options; the query and the subject are the form's, and the warnings say what was not used.
 const STRATEGIES = join(REPOSITORY, 'LOSAT/tests/fixtures/strategy/import/ss');
 
+/** The files of a database of LOSAT/tests/db_search/multidb and its name: what -db searches in place of a -subject. */
+interface DatabaseFiles {
+  readonly db: string;
+  readonly files: ReadonlyArray<{ readonly name: string; readonly mimeType: string; readonly buffer: Buffer }>;
+}
+
 /** Outfmt 0, 6 and 7 of run `run` and its warnings are the native CLI's for `words` (program first), read in one directory with `strategy` as saved.ss. */
-async function sameAsNative(page: Page, run: number, words: readonly string[], query: string, subject: string, strategy: Buffer): Promise<void> {
+async function sameAsNative(page: Page, run: number, words: readonly string[], query: string, subject: string | DatabaseFiles, strategy: Buffer): Promise<void> {
   if (NATIVE === undefined) {
     test.info().annotations.push({ type: 'skip', description: `The bytes of the outputs: ${NO_NATIVE_REASON}` });
     return;
   }
   const { outputs, warnings } = await storedOutputs(page, run);
   const names = await runInputNames(page, run);
-  const directory = nativeDirectory(query, subject);
+  const directory = nativeDirectory(query, typeof subject === 'string' ? subject : '');
   writeFileSync(join(directory, names.query), query);
-  writeFileSync(join(directory, names.subject), subject);
+  if (typeof subject === 'string') writeFileSync(join(directory, names.subject), subject);
+  else for (const { name, buffer } of subject.files) writeFileSync(join(directory, name), buffer);
+  const searched = typeof subject === 'string' ? ['-subject', names.subject] : ['-db', subject.db];
   writeFileSync(join(directory, 'saved.ss'), strategy);
   for (const format of [0, 6, 7] as const) {
-    const cli = spawnSync(NATIVE, [words[0]!, '-query', names.query, '-subject', names.subject, ...words.slice(1), '-outfmt', String(format), '-num_threads', '1'], { cwd: directory });
+    const cli = spawnSync(NATIVE, [words[0]!, '-query', names.query, ...searched, ...words.slice(1), '-outfmt', String(format), '-num_threads', '1'], { cwd: directory });
     expect(cli.status, String(cli.stderr)).toBe(0);
     expect(outputs[format].toString(), `outfmt ${format}`).toBe(cli.stdout.toString());
     // The warnings name each option of the command, -outfmt and -num_threads among them; the run gives the ones of the form's command.
@@ -690,6 +698,45 @@ test('the file that -import_search_strategy names is chosen in the form and the 
   await page.getByTestId('param-extra').fill('');
   await expect(row).toHaveCount(0);
   await expect(validation).toHaveAttribute('data-state', 'ok');
+});
+
+// With -db the search reads the database of the form, not the one that the file names (tests/db_search/arch_sprot), with the file's
+// options: BLOSUM45 gives a second HSP that the form's BLOSUM62 does not.
+test('a search strategy searches the database of the form with the options of its file', async ({ page, browserName }) => {
+  const query = '>q1 first query\nLSCSNIGNSPWFGYNKCLVRRYRLLSVAVRWLTQRTLYGWIVTRAERKGYWQGEEVVMQQ\n';
+  const strategy = readFileSync(join(STRATEGIES, 'blastp.matrix.ss'));
+  const database: DatabaseFiles = {
+    db: 'cpXg',
+    files: ['phr', 'pin', 'psq', 'pdb', 'pog', 'pos', 'pot', 'ptf', 'pto'].map((extension) => ({
+      name: `cpXg.${extension}`,
+      mimeType: 'application/octet-stream',
+      buffer: readFileSync(join(REPOSITORY, 'LOSAT/tests/db_search/multidb', `cpXg.${extension}`)),
+    })),
+  };
+  await program(page, 'blastp');
+  await paste(page, 'query', query);
+  await page.getByTestId('subject-source-database').check();
+  await page.getByTestId('subject-db-files-input').setInputFiles(database.files);
+  await expect(page.getByTestId('subject-db-selected')).toContainText('cpXg');
+  await openParameters(page);
+  await page.getByTestId('param-extra').fill('-import_search_strategy saved.ss');
+  await page.getByTestId('param-strategy-file').setInputFiles({ name: 'my search.ss', mimeType: 'text/plain', buffer: strategy });
+  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await expect(page.getByTestId('results-program')).toHaveText('BLASTP (search strategy my search.ss)');
+  const output = (await result(page, 1, 0)).output;
+  expect(output).toContain('Database: cpXg');
+  expect(output).toContain('Matrix: BLOSUM45');
+  expect((await result(page, 1, 6)).output.trimEnd().split('\n')).toHaveLength(2);
+  await chooseRun(page, 1);
+  await look(page, page.getByTestId('results-panel'), '13-strategy-database', browserName, 3600);
+  await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-database')).toContainText('cpXg');
+  await expect(page.getByTestId('run-strategy')).toContainText('saved.ss: my search.ss, ');
+  await expect(page.getByTestId('run-diagnostics')).toContainText('Overriding database/subject in saved strategy');
+  await sameAsNative(page, 1, ['blastp', '-import_search_strategy', 'saved.ss'], query, database, strategy);
 });
 
 // The file's program searches, not the form's: the results name it, and count the sequences as it reads them.

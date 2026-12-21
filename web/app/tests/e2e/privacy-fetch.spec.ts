@@ -5,10 +5,11 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
-import { EXAMPLE_SETS } from '../../src/domain/examples';
+import { EXAMPLE_SETS, type DownloadExample } from '../../src/domain/examples';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { reload } from './support/navigate';
+import { sitePaths } from './support/network-log';
 import { downloaded, MARKER, nucleotides, record, test } from './support/privacy';
 import { chooseRun, openFiles, openParameters, openSearch, paste, program, settled, submit, waitStatus } from './support/search';
 
@@ -106,22 +107,38 @@ test('Examples: each set, its copy saved, loaded again and deleted', async ({ pa
       target.showDirectoryPicker = async () => (await navigator.storage.getDirectory()).getDirectoryHandle('picked', { create: true });
     }
   });
+  // The small examples are part of the site: the page reads them from a file of the build, which the allow-list names by the
+  // build's own list of files (`net.take()` fails any other path), and no request leaves the site.
+  const siteFiles = sitePaths();
+  const siteRequests: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.origin === new URL(page.url()).origin) siteRequests.push(url.pathname);
+  });
   await openSearch(page);
   const keeps = (await page.getByTestId('storage-status').getAttribute('data-backend')) === 'opfs';
+  const downloads = EXAMPLE_SETS.filter((set): set is DownloadExample => set.kind === 'download');
   for (const set of EXAMPLE_SETS) {
     const mode = set.programs[0]!;
     const residues = mode === 'blastp' ? 'MALLHSARVLSGVASAFHPG' : RESIDUES;
     const text = Buffer.from(`>public ${set.id}\n${residues}\n`);
+    const query = mode === 'tblastn' || mode === 'blastp' ? PROTEINS : NUCLEOTIDES;
     // A build without the engine cannot decode gzip: it gets the file decoded.
-    net.standIn(set.url, { body: BUILD_HAS_ENGINE ? gzipSync(text) : text });
+    if (set.kind === 'download') net.standIn(set.url, { body: BUILD_HAS_ENGINE ? gzipSync(text) : text });
     await program(page, mode);
-    await paste(page, 'query', mode === 'tblastn' || mode === 'blastp' ? PROTEINS : NUCLEOTIDES);
+    await paste(page, 'query', query);
     await page.getByTestId('job-title').fill(`${MARKER.word} job`);
     const button = page.getByTestId(`example-${set.id}`);
     const before = net.away.length;
     await button.click();
     await expect(page.getByTestId('subject-source-0')).toContainText(set.fileName);
     await settled(page, 'subject');
+    if (set.kind === 'bundled') {
+      // The small example sends nothing away, with the markers in the title, and in the query that the page holds again.
+      await paste(page, 'query', query);
+      expect(net.away.slice(before)).toEqual([]);
+      continue;
+    }
     expect(net.away.slice(before)).toEqual([set.url]);
     if (!keeps) continue;
     const save = page.getByTestId(`example-${set.id}-save`);
@@ -131,16 +148,20 @@ test('Examples: each set, its copy saved, loaded again and deleted', async ({ pa
       await expect(page.getByTestId('example-note')).toHaveText(`Saved ${set.fileName} in picked.`);
     }
   }
-  expect(net.away).toHaveLength(EXAMPLE_SETS.length);
+  expect(net.away).toHaveLength(downloads.length);
+  // The page did read the small examples' file, and it is a file of the served build.
+  const read = siteRequests.filter((path) => /small-examples/.test(path));
+  expect(read.length, 'the page read the small examples from the site').toBeGreaterThan(0);
+  for (const path of read) expect(siteFiles.has(path), `${path} is a file of the build`).toBe(true);
   if (keeps) {
-    const [set] = EXAMPLE_SETS;
+    const [set] = downloads;
     await reload(page);
     await paste(page, 'query', NUCLEOTIDES);
     await page.getByTestId(`example-${set!.id}`).click();
     await expect(page.getByTestId('subject-source-0')).toContainText(set!.fileName);
     await page.getByTestId(`example-${set!.id}-delete`).click();
     await expect(page.getByTestId(`example-${set!.id}-delete`)).toHaveCount(0);
-    expect(net.away).toHaveLength(EXAMPLE_SETS.length);
+    expect(net.away).toHaveLength(downloads.length);
   }
   expect(net.take()).toEqual([]);
 });

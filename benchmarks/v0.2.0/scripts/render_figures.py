@@ -247,8 +247,12 @@ def fmt_mem_share(losat_mib: float, base_mib: float, compact: bool = False) -> s
     """LOSAT's memory as a share of the baseline (DECISIONS 26 Q1=A): `44% (1/2.3)`, compact `1/2.3`.
 
     At or above the baseline there is no `1/N` form (`1/0.9` would read as a reduction): the percent alone (`101%`).
+    From 99.5 to 100.5 the percent alone with one decimal, in every form (`99.9%`, `100.4%`): whole percents would
+    write a smaller and a larger share alike, and `1/1.00` says nothing.
     """
     pct = 100.0 * losat_mib / base_mib
+    if 99.5 <= pct <= 100.5:
+        return f"{pct:.1f}%"
     if losat_mib >= base_mib:
         return fmt_pct(pct)
     frac = fmt_frac(base_mib / losat_mib)

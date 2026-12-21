@@ -48,6 +48,7 @@ import {
   type FetchGroup,
   type FetchSourceId,
 } from '../domain/accession';
+import { hasRow, recordsWithin } from '../domain/held-records';
 import { MOST_LEFT_OUT_IDS, partText } from '../domain/input-parts';
 import {
   ALL_DB_FILTER_FIELDS,
@@ -189,12 +190,28 @@ export interface AppliedSettings {
   readonly missing: readonly InputRole[];
 }
 
-/** An input of the form that "Edit Search" would replace and that no run has searched (`SearchDraft.unsearchedInputs`). */
+/** An input of the form that "Edit Search" would replace and that no run has searched (`RunInputs.unsearched`). */
 export interface UnsearchedInput {
   readonly role: InputRole;
   /** What it is, as the question about it says it: "2 pasted sequences", a file's name. */
   readonly parts: readonly string[];
 }
+
+/** What "Edit Search" of a run does with the inputs of the form: decided once, before the form is touched (`SearchDraft.inputsFor`). */
+export interface RunInputs {
+  /** The roles whose FASTA in the form is what the run read: it stays. The other roles that the run read FASTA of get the run's. */
+  readonly kept: readonly InputRole[];
+  /** What the form loses for good: the inputs that go and that no search of the session has read. */
+  readonly unsearched: readonly UnsearchedInput[];
+  /** The inputs of the form that this was decided for (`inputsOf`). */
+  readonly of: readonly unknown[];
+}
+
+/** `run`: the settings are those of a run ("Edit Search"), and `inputs` what `inputsFor` decided about its inputs. */
+export type ApplyOptions = { readonly maxThreads: number } & (
+  | { readonly run?: never }
+  | { readonly run: RunSnapshot; readonly inputs: RunInputs }
+);
 
 /** Result of pressing Run LOSAT on a draft: the queued run IDs, or the refusal message shown to the user. */
 export type SubmitResult = (
@@ -419,6 +436,8 @@ const ROLES: readonly InputRole[] = ['query', 'subject'];
 const PASTE_KEY = 'paste';
 /** The suffixes by which the engine's readers inflate a file, in any case (LOSAT/src/blastinput/compressed.rs). */
 const COMPRESSED_SUFFIX = /\.(?:gz|bz2|zst)$/i;
+/** More bytes than a compressed file has beyond its text where the text does not compress. */
+const COMPRESSED_MORE = 65_536;
 /** Bytes of a source read for its preview, and the lines shown. */
 const HEAD_BYTES = 2048;
 const HEAD_LINES = 6;
@@ -1653,25 +1672,41 @@ export class SearchDraft {
   /**
    * Puts the search conditions of a settings file into the form in place of the program's own (`planSettings`); an option that
    * they do not have has its default, and the inputs stay as they are. With `run` they are the conditions of that run ("Edit
-   * Search"), and its Job Title and inputs come too: FASTA that the form no longer has comes from the bytes that the run keeps
-   * (`restoreInput`); of a PSSM, an alignment or a database, which a run does not keep, another one that the form has goes, and
-   * the user is asked for the run's (`missing`). Rejects, with the form as it was, where the engine cannot describe the program.
+   * Search"), and its Job Title and inputs come too: FASTA that the form does not have (`inputs`) comes from the bytes that the
+   * run keeps (`restoreInput`); of a PSSM, an alignment or a database, which a run does not keep, another one that the form has
+   * goes, and the user is asked for the run's (`missing`). Rejects, with the form as it was, where the engine cannot describe
+   * the program, and where the query or the subject is no longer what `inputs` was decided for.
    */
-  applySettings(settings: SearchSettings, options: { readonly maxThreads: number; readonly run?: RunSnapshot }): Promise<AppliedSettings> {
+  applySettings(settings: SearchSettings, options: ApplyOptions): Promise<AppliedSettings> {
     const work = this.applying.then(() => this.apply(settings, options));
     this.applying = work.catch(() => undefined);
     return work;
   }
 
-  private async apply(settings: SearchSettings, options: { readonly maxThreads: number; readonly run?: RunSnapshot }): Promise<AppliedSettings> {
+  private async apply(settings: SearchSettings, options: ApplyOptions): Promise<AppliedSettings> {
     const { program } = settings;
     const { run } = options;
     if (!this.described.has(program)) void this.loadDescription(program);
     const description = this.described.get(program) ?? (await this.descriptions.get(program)!);
     // The settings may name a database of the folder that is being read.
     await this.databasesRead();
+
+    // From here to the last change of the form nothing is waited for: what can fail fails before the first one.
+    const before = this.state.get();
+    const plan = planSettings(settings, description, { ...before, program }, options);
+    const restored: Array<{ readonly role: InputRole; readonly file: File }> = [];
+    let kept: readonly InputRole[] = [];
+    if (options.run !== undefined && options.run.prints === undefined) {
+      const { run: from, inputs } = options;
+      if (!isSame(inputs.of, inputsOf(before))) throw new Error('the query or the subject in the form changed meanwhile');
+      for (const role of ROLES) {
+        const fasta = (role === 'query' ? from.queryFile : from.database) === undefined;
+        if (fasta && !inputs.kept.includes(role)) restored.push({ role, file: inputFile(from[role]) });
+      }
+      kept = inputs.kept;
+    }
+    for (const { role } of restored) this.emptyRole(role);
     this.setProgram(program);
-    const plan = planSettings(settings, description, this.state.get(), options);
     if (program === 'blastn' && plan.filteringDb === undefined && this.state.get().values.blastn[FILTERING_DB_FLAG] !== undefined) this.resetFilteringDbPick();
     if (plan.querySource !== undefined) this.setQuerySource(plan.querySource);
     if (plan.subjectSource !== undefined) this.setSubjectSource(plan.subjectSource);
@@ -1696,18 +1731,17 @@ export class SearchDraft {
     });
     if (plan.database !== undefined) this.selectSubjectDatabase(plan.database);
     if (plan.filteringDb !== undefined) this.selectFilteringDb(plan.filteringDb);
+    // A run reads one input of each role: files that Separate would search one by one are combined.
+    for (const role of kept) if (this.role(role).sources.length > 1) this.setMode(role, 'combined');
+    for (const { role, file } of restored) {
+      this.setMode(role, 'combined');
+      this.addFiles(role, [file]);
+    }
     this.scheduleValidation();
 
     // A subrange belongs to a record as the program's reader gives it: the program or an option (`-parse_deflines`, which the
     // validation tells) may read the inputs again.
     await this.sourcesRead();
-    if (run !== undefined && run.prints === undefined) {
-      for (const role of ROLES) {
-        const fasta = (role === 'query' ? run.queryFile : run.database) === undefined;
-        if (fasta && !(await this.holdsInput(role, run[role], run.group !== undefined))) this.restoreInput(role, run[role]);
-      }
-      await this.sourcesRead();
-    }
     const notApplied = [...plan.notApplied];
     for (const role of ROLES) {
       const region = plan.regions[role];
@@ -1721,64 +1755,104 @@ export class SearchDraft {
   }
 
   /**
-   * What `applySettings` with `run` would take out of the form for good: the inputs that the run's take the place of and that
-   * none of `runs`, the searches of the session, has read. The other role inputs stay, or a run gives them back.
+   * What `applySettings` with `run` does with the inputs of the form: which roles keep their FASTA, because it is what the run
+   * read, and what goes for good, which none of `runs`, the searches of the session, has read (a run gives back what it read).
+   * An input that cannot be read (a file that changed on the disk) is neither. Rejects where a part of LOSAT fails.
    */
-  async unsearchedInputs(run: RunSnapshot, runs: readonly RunSnapshot[]): Promise<readonly UnsearchedInput[]> {
+  async inputsFor(run: RunSnapshot, runs: readonly RunSnapshot[]): Promise<RunInputs> {
     // A run that printed the help or the version read no input, so the form keeps its own.
-    if (run.prints !== undefined) return [];
-    const query = run.queryFile === undefined ? await this.unsearchedSources('query', runs) : this.unsearchedQueryFile(runs);
-    const subject = run.database === undefined ? await this.unsearchedSources('subject', runs) : await this.unsearchedDatabase(runs);
-    const inputs: readonly UnsearchedInput[] = [
-      { role: 'query', parts: query },
-      { role: 'subject', parts: subject },
-    ];
-    return inputs.filter(({ parts }) => parts.length > 0);
-  }
-
-  private unsearchedQueryFile(runs: readonly RunSnapshot[]): readonly string[] {
-    const { file } = this.state.get().queryFile;
-    if (file === undefined || runs.some(({ queryFile }) => queryFile !== undefined && holdsFile(file, queryFile.name, queryFile.size))) return [];
-    return [file.name];
-  }
-
-  private async unsearchedDatabase(runs: readonly RunSnapshot[]): Promise<readonly string[]> {
+    if (run.prints !== undefined) return { kept: ROLES, unsearched: [], of: inputsOf(this.state.get()) };
     await this.databasesRead();
-    const { discovery, selected, madeBy } = this.state.get().database;
-    if (discovery === undefined || selected === undefined || madeBy !== undefined) return [];
-    return runs.some(({ database }) => database !== undefined && areFilesOf(discovery, database)) ? [] : [`database ${selected}`];
+    const inputs = [...new Map([run, ...runs].flatMap(({ query, subject }) => [query, subject]).map((input) => [input.sha256, input])).values()].sort(
+      (a, b) => a.bytes.length - b.bytes.length,
+    );
+    // A file that is still being read is waited for only where a run read as much; a compressed one can be a little longer than its text.
+    const longest = (inputs.at(-1)?.bytes.length ?? 0) + COMPRESSED_MORE;
+    const wanted = ({ status, origin, size }: DraftSource) => status === 'indexing' && (origin === 'paste' || size <= longest);
+    if (ROLES.some((role) => this.role(role).sources.some(wanted))) await this.sourcesRead();
+
+    const state = this.state.get();
+    const kept: InputRole[] = [];
+    const unsearched: UnsearchedInput[] = [];
+    for (const role of ROLES) {
+      let parts: readonly string[];
+      if (role === 'query' && run.queryFile !== undefined) parts = unsearchedQueryFile(state, runs);
+      else if (role === 'subject' && run.database !== undefined) parts = unsearchedDatabase(state, runs);
+      else if (await this.holdsInput(state[role], run[role], fastaParser(programById(run.program), role))) {
+        kept.push(role);
+        continue;
+      } else parts = await this.unsearchedSources(state[role], inputs);
+      if (parts.length > 0) unsearched.push({ role, parts });
+    }
+    const of = inputsOf(state);
+    // What came into the form meanwhile has not been looked at.
+    return isSame(of, inputsOf(this.state.get())) ? { kept, unsearched, of } : this.inputsFor(run, runs);
   }
 
-  private async unsearchedSources(role: InputRole, runs: readonly RunSnapshot[]): Promise<readonly string[]> {
-    const { paste, sources } = this.role(role);
-    const inputs = runs.flatMap(({ query, subject }) => [query, subject]);
+  /**
+   * Whether all that a role of the form has is the input of a run, whose program reads it with `parser`: the same records of the
+   * same sources, or the same bytes. The sources must still be there to read, as the search that the form starts reads them
+   * again. A role that no search can start with (a file that could not be read, accessions that are not fetched) does not have it.
+   */
+  private async holdsInput({ paste, sources }: RoleDraft, input: InputSnapshot, parser: FastaParserKind): Promise<boolean> {
+    if (sources.length === 0 || accessionLines(paste) !== undefined) return false;
+    const read = sources.flatMap((source) => readBy(source, parser, sources.length === 1) ?? []);
+    if (read.length < sources.length) return false;
+    const searched = readSources(read);
+    // Sources joined have a line end between them where one has none at its end.
+    const size = searched.reduce((sum, source) => sum + sizeRead(source), 0);
+    if (input.bytes.length < size || input.bytes.length >= size + searched.length) return false;
+    const held = await ifReadable(async () => {
+      const revisionIds = await Promise.all(searched.map((source) => this.revisionFor(source)));
+      if (!isSame(revisionIds, input.revisionIds)) {
+        return (await this.deps.data.buildRunInput(revisionIds)).sha256 === input.sha256;
+      }
+      await Promise.all(searched.map(({ base }) => this.deps.data.previewSource(base!.sourceId, 1)));
+      return true;
+    });
+    return held === true;
+  }
+
+  /** What of a role's FASTA none of `inputs`, those of the searches of the session, has, as the question names it. */
+  private async unsearchedSources({ paste, sources }: RoleDraft, inputs: readonly InputSnapshot[]): Promise<readonly string[]> {
     const accessions = accessionLines(paste);
     const parts = accessions === undefined ? [] : [counted(accessions.length, 'accession')];
     for (const source of sources) {
-      if ((source.key === PASTE_KEY && paste.trim() === '') || (await this.isSearched(role, source, inputs))) continue;
-      const records = source.base?.records.length ?? 0;
-      parts.push(source.origin === 'file' ? source.name : records === 0 ? 'pasted text' : counted(records, 'pasted sequence'));
+      if (source.origin === 'file') {
+        if (!(await this.isSearched(source, inputs))) parts.push(source.name);
+      } else if (paste.trim() !== '') parts.push(...(await unsearchedText(source, inputs)));
     }
     return parts;
   }
 
   /**
-   * Whether one of the runs' inputs has what a source gives a search: a run read the source itself (under the reader of any
-   * program), or the same bytes (a text pasted or a file opened again, or the input that "Edit Search" gave back).
+   * Whether one of `inputs` has a file, or what the form reads of it (the user can open the file again for the records left out):
+   * a run read the file itself, under the reader of any program, or its input has the same text (a file opened again, one
+   * searched together with others, or the input that "Edit Search" gave back).
    */
-  private async isSearched(role: InputRole, given: DraftSource, inputs: readonly InputSnapshot[]): Promise<boolean> {
-    // An input that is still being read is waited for only where a run read as many bytes.
-    if (given.status === 'indexing' && inputs.some(({ bytes }) => bytes.length === given.size)) await this.sourcesRead();
-    const source = this.role(role).sources.find(({ key }) => key === given.key) ?? given;
-    const ids = new Set(Object.values(source.tables ?? {}).map(({ base }) => base.revisionId));
-    if (source.base !== undefined) ids.add(source.base.revisionId).add(await this.revisionFor(source));
-    if (inputs.some(({ revisionIds }) => revisionIds.some((id) => ids.has(id)))) return true;
-    const records = includedOf(source).length;
-    const alike = inputs.filter((input) => input.records.length === records);
-    // Where every record is left out there is nothing to compare: no search reads the source.
-    if (source.status !== 'ready' || alike.length === 0 || (records === 0 && source.excluded.length > 0)) return false;
-    const { sha256 } = await this.deps.data.buildRunInput([await this.revisionFor(source)]);
-    return alike.some((input) => input.sha256 === sha256);
+  private async isSearched(source: DraftSource, inputs: readonly InputSnapshot[]): Promise<boolean> {
+    const read = readings(source);
+    const parts: Array<{ readonly id: string; readonly records: readonly DatasetRecord[] }> = [];
+    for (const reading of read) {
+      parts.push({ id: reading.base!.revisionId, records: reading.base!.records });
+      const included = includedOf(reading);
+      if (reading.excluded.length === 0 || included.length === 0) continue;
+      const id = await ifReadable(() => this.revisionFor(reading));
+      if (id !== undefined) parts.push({ id, records: included });
+    }
+    if (inputs.some(({ revisionIds }) => parts.some(({ id }) => revisionIds.includes(id)))) return true;
+    for (const { id, records } of parts) {
+      // The file is read only where a run's input has as many records of the same lengths in a row.
+      const lengths = records.map((record) => record.length);
+      const alike = inputs.filter((input) =>
+        lengths.length === 0 ? source.size <= input.bytes.length : hasRow(input.records.map((record) => record.length), lengths),
+      );
+      if (alike.length === 0) continue;
+      const input = await ifReadable(() => this.deps.data.buildRunInput([id]));
+      if (input === undefined) return false;
+      if (alike.some(({ bytes }) => recordsWithin(bytes, [input.bytes])[0])) return true;
+    }
+    return false;
   }
 
   /**
@@ -1797,45 +1871,6 @@ export class SearchDraft {
   private async sourcesRead(): Promise<void> {
     await this.validationSettled();
     if (ROLES.some((role) => this.role(role).sources.some((source) => source.status === 'indexing'))) await this.idle();
-  }
-
-  /**
-   * Whether the form's role has the input of a run: the same records of the same source, or an input of the same bytes. Of a run
-   * that was not one of several, the input is all that the role would search; one that Separate would search in parts is
-   * combined again. A role that no search can start with (a file that could not be read, accessions that are not fetched)
-   * does not have it.
-   */
-  private async holdsInput(role: InputRole, input: InputSnapshot, group: boolean): Promise<boolean> {
-    const all = this.role(role).sources;
-    if (this.accessionProblem(role) !== undefined || all.some((source) => source.status !== 'ready')) return false;
-    const searched = group ? this.inputGroups(role) : all.length === 0 ? [] : [all];
-    for (const sources of searched) {
-      const revisionIds = await Promise.all(sources.map((source) => this.revisionFor(source)));
-      const records = sources.flatMap((source) => includedOf(source));
-      if (
-        (revisionIds.length === input.revisionIds.length && revisionIds.every((id, i) => id === input.revisionIds[i])) ||
-        (records.length === input.records.length &&
-          records.every((r, i) => r.length === input.records[i]!.length && r.id === input.records[i]!.id) &&
-          (await this.deps.data.buildRunInput(revisionIds)).sha256 === input.sha256)
-      ) {
-        if (!group && sources.length > 1) this.setMode(role, 'combined');
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /**
-   * Puts the FASTA of a run in the place of what the role reads: the bytes that the run read, as a file under the name that the
-   * run shows. The records that the run left out are not in them. A run that read a compressed file keeps it inflated, so the
-   * file has the name without the suffix that would have it inflated again.
-   */
-  private restoreInput(role: InputRole, input: InputSnapshot): void {
-    this.emptyRole(role);
-    this.setMode(role, 'combined');
-    // The data layer gave the bytes in an ArrayBuffer of their own (never a shared one); the File is the browser's, no copy here.
-    const file = new File([input.bytes as Uint8Array<ArrayBuffer>], input.from === undefined ? input.name.replace(COMPRESSED_SUFFIX, '') : input.name);
-    this.addFiles(role, [file]);
   }
 
   // --- submit -----------------------------------------------------------------------------
@@ -2334,11 +2369,13 @@ export class SearchDraft {
    * An input of a run, from its sources: the user's file name where it is the user's file as given, otherwise (it is a file that
    * LOSAT makes) what it is made of, and the revisions. The name of a made input is the run's, given by the coordinator. What it
    * is made of is made here, when the run is resolved, not when the runs are counted (runCount): it reads the record tables.
+   * The revisions are those that the run reads (readSources): what an input has is asked of them ("Edit Search").
    */
   private async resolveGroup(sources: readonly DraftSource[]) {
-    const revisionIds = await Promise.all(sources.map((source) => this.revisionFor(source)));
+    const read = readSources(sources);
+    const revisionIds = await Promise.all(read.map((source) => this.revisionFor(source)));
     const from = fromOf(sources);
-    return from === undefined ? { name: readSources(sources)[0]!.file.name, revisionIds } : { revisionIds, from };
+    return from === undefined ? { name: read[0]!.file.name, revisionIds } : { revisionIds, from };
   }
 
   // --- asynchronous work ------------------------------------------------------------------
@@ -3104,6 +3141,91 @@ export function holdsInputs(state: DraftState): boolean {
     state.database?.discovery !== undefined ||
     state.filteringDb?.discovery !== undefined
   );
+}
+
+/** What of the form "Edit Search" may replace, each part by its identity: another text, file, selection or database is another part. */
+function inputsOf({ query, subject, queryFile, database }: DraftState): readonly unknown[] {
+  const roles = [query, subject].flatMap(({ paste, sources }) => [paste, sources.length, ...sources.flatMap((source) => [source.file, source.excludedKeys])]);
+  return [...roles, queryFile.file, database.discovery, database.selected];
+}
+
+const isSame = (a: readonly unknown[], b: readonly unknown[]): boolean => a.length === b.length && a.every((part, i) => part === b[i]);
+
+/**
+ * The FASTA of a run as a file under the name that the run shows: the bytes that the run read, without the records that it left
+ * out. A run that read a compressed file keeps it inflated, so the file has the name without the suffix that would have it
+ * inflated again.
+ */
+function inputFile({ bytes, from, name }: InputSnapshot): File {
+  // The data layer gave the bytes in an ArrayBuffer of their own (never a shared one); the File is the browser's, no copy here.
+  return new File([bytes as Uint8Array<ArrayBuffer>], from === undefined ? name.replace(COMPRESSED_SUFFIX, '') : name);
+}
+
+/** What `read` gives; undefined where the input cannot be read. A part of LOSAT that failed says nothing about the input: rejects. */
+async function ifReadable<T>(read: () => Promise<T>): Promise<T | undefined> {
+  try {
+    return await read();
+  } catch (error) {
+    if (isUnavailable(error)) throw error;
+    return undefined;
+  }
+}
+
+/** The source under each reader that has read it, the form's own first, with the records that are left out of it. */
+function readings(source: DraftSource): readonly DraftSource[] {
+  const others = Object.values(source.tables ?? {}).map(({ base }) => ({
+    ...source,
+    parser: base.parser,
+    base,
+    excluded: excludedIndicesFor(base.records, source.excludedKeys),
+  }));
+  return source.base === undefined ? others : [source, ...others];
+}
+
+/**
+ * The source as the reader `parser` reads it. Where that reader has not read it, its reading by the other one does if a search
+ * reads the same of both: no record is left out, and it is `alone` or read to its end.
+ */
+function readBy(source: DraftSource, parser: FastaParserKind, alone: boolean): DraftSource | undefined {
+  const own = readings(source).find(({ base }) => base!.parser === parser);
+  if (own !== undefined) return own;
+  return source.status === 'ready' && source.excludedKeys.size === 0 && (alone || !endsInput(source.base)) ? source : undefined;
+}
+
+/** The bytes that a run reads of a source: the whole file, or its records that are not left out and what the reader's error ends it with. */
+function sizeRead(source: DraftSource): number {
+  if (source.excluded.length === 0) return source.size;
+  const stop = source.base?.readerError?.offset ?? source.size;
+  return includedOf(source).reduce((sum, record) => sum + record.end_offset - record.header_offset, source.size - stop);
+}
+
+/**
+ * What of a pasted or fetched text none of `inputs` has, as the question names it: its records, also those that are left out,
+ * as the text is nowhere else. Nothing where they have all of it.
+ */
+async function unsearchedText(source: DraftSource, inputs: readonly InputSnapshot[]): Promise<readonly string[]> {
+  const text = new Uint8Array(await source.file.arrayBuffer());
+  const table = readings(source)[0]?.base;
+  const records = table?.records.map((record) => text.subarray(record.header_offset, record.end_offset)) ?? [];
+  let left = [...records, ...(table?.readerError === undefined ? [] : [text.subarray(table.readerError.offset)])];
+  for (const { bytes } of inputs) {
+    const [whole, ...held] = recordsWithin(bytes, [text, ...left]);
+    if (whole) return [];
+    left = left.filter((_, i) => !held[i]);
+    if (left.length === 0 && records.length > 0) return [];
+  }
+  return [records.length === 0 ? 'pasted text' : counted(left.length, 'pasted sequence')];
+}
+
+function unsearchedQueryFile({ queryFile: { file } }: DraftState, runs: readonly RunSnapshot[]): readonly string[] {
+  if (file === undefined || runs.some(({ queryFile }) => queryFile !== undefined && holdsFile(file, queryFile.name, queryFile.size))) return [];
+  return [file.name];
+}
+
+function unsearchedDatabase({ database: { discovery, selected, madeBy } }: DraftState, runs: readonly RunSnapshot[]): readonly string[] {
+  // One that a makeblastdb run made is still that run's.
+  if (discovery === undefined || selected === undefined || madeBy !== undefined) return [];
+  return runs.some(({ database }) => database !== undefined && areFilesOf(discovery, database)) ? [] : [`database ${selected}`];
 }
 
 /** The source without the share read (`DraftSource.readPercent`). */

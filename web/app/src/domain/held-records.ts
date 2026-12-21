@@ -55,3 +55,22 @@ export function recordsWithin(bytes: Uint8Array, texts: readonly Uint8Array[]): 
   }
   return held;
 }
+
+/** Whether `row` is in `numbers`, its numbers one after the other (Knuth, Morris and Pratt: equal lengths of reads cost no more). */
+export function hasRow(numbers: readonly number[], row: readonly number[]): boolean {
+  if (row.length === 0) return true;
+  /** How much of the start of `row` its first i + 1 numbers end with. */
+  const again = [0];
+  for (let i = 1, k = 0; i < row.length; i++) {
+    while (k > 0 && row[i] !== row[k]) k = again[k - 1]!;
+    if (row[i] === row[k]) k++;
+    again.push(k);
+  }
+  let k = 0;
+  for (const number of numbers) {
+    while (k > 0 && number !== row[k]) k = again[k - 1]!;
+    if (number === row[k]) k++;
+    if (k === row.length) return true;
+  }
+  return false;
+}

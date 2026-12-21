@@ -17,7 +17,7 @@ import {
 } from '../domain/settings-file';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
-import type { AppliedSettings, SearchDraft, UnsearchedInput } from './draft';
+import type { AppliedSettings, RunInputs, SearchDraft, UnsearchedInput } from './draft';
 import { Store } from './store';
 
 /** The most options and inputs that a message names; the others are counted. */
@@ -48,7 +48,7 @@ export interface SearchSettingsState {
 }
 
 export interface SearchSettingsDeps {
-  readonly draft: Pick<SearchDraft, 'settings' | 'applySettings' | 'unsearchedInputs'>;
+  readonly draft: Pick<SearchDraft, 'settings' | 'applySettings' | 'inputsFor'>;
   /** The searches of the session. */
   readonly runs: () => readonly RunSnapshot[];
   readonly downloader: Pick<Downloader, 'save'>;
@@ -100,9 +100,10 @@ export class SearchSettingsFiles {
     if (this.asking || this.state.get().busy) return false;
     const failed = `Run ${run.number} was not loaded: `;
     this.asking = true;
+    let inputs: RunInputs;
     try {
-      const unsearched = await this.deps.draft.unsearchedInputs(run, this.deps.runs());
-      if (unsearched.length > 0 && !(await this.ask(replaceQuestion(run, unsearched)))) return false;
+      inputs = await this.deps.draft.inputsFor(run, this.deps.runs());
+      if (inputs.unsearched.length > 0 && !(await this.ask(replaceQuestion(run, inputs.unsearched)))) return false;
     } catch (error) {
       show();
       return this.notLoaded('run', failed, error);
@@ -113,6 +114,7 @@ export class SearchSettingsFiles {
       const applied = await this.deps.draft.applySettings(settingsOfArgv(run.program, run.argv, run.requestedThreads), {
         maxThreads: this.deps.maxThreads(),
         run,
+        inputs,
       });
       this.asked = { run: run.number, inputs: inputsToChoose(run, applied.missing), notApplied: named(applied.notApplied) };
       return editMessage(this.asked);

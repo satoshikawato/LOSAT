@@ -1,6 +1,6 @@
 // What a run's input holds of a FASTA text (domain/held-records.ts).
 import { describe, expect, it } from 'vitest';
-import { recordsWithin } from '../../src/domain/held-records';
+import { hasRow, recordsWithin } from '../../src/domain/held-records';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 const within = (input: string, ...texts: string[]) => recordsWithin(bytes(input), texts.map(bytes));
@@ -34,5 +34,23 @@ describe('recordsWithin', () => {
     const records = Array.from({ length: 20_000 }, (_, i) => `>r${i} x\nACGT${i}\n`);
     const held = within(records.filter((_, i) => i % 2 === 0).join(''), ...records);
     expect(held.every((is, i) => is === (i % 2 === 0))).toBe(true);
+  });
+});
+
+describe('hasRow', () => {
+  it.each<[readonly number[], readonly number[], boolean]>([
+    [[1, 2, 3], [2, 3], true],
+    [[1, 2, 3], [1, 3], false],
+    [[1, 1, 2, 1, 1, 1, 2, 1, 1, 2, 5], [1, 1, 2, 1, 1, 2, 5], true],
+    [[1, 1, 1], [1, 1, 1, 1], false],
+    [[], [], true],
+    [[], [1], false],
+  ])('%j has %j: %s', (numbers, row, held) => {
+    expect(hasRow(numbers, row)).toBe(held);
+  });
+
+  it('does not take longer where many numbers are the same', () => {
+    const same = (count: number) => new Array<number>(count).fill(150);
+    expect(hasRow(same(300_000), [...same(150_000), 1])).toBe(false);
   });
 });

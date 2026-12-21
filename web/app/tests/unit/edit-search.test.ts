@@ -2,6 +2,7 @@
 // form then starts reads the same bytes with the same options. What a run does not keep (a PSSM, an alignment, a database) stays
 // where the form has it, and is asked for where it does not.
 import { gzipSync } from 'node:zlib';
+import { UnavailableError } from 'losat/ports';
 import { describe, expect, it } from 'vitest';
 import { shellWords } from '../../src/domain/argv';
 import type { ReplaceQuestion } from '../../src/application/search-settings';
@@ -163,7 +164,7 @@ describe('Edit Search of a run with FASTA', () => {
     expect(again!.query.sha256).toBe(run!.query.sha256);
   });
 
-  it('gives one run of several separate searches its own input, and all the files again to a run of all of them', async () => {
+  it('gives one run of several separate searches its own input, and keeps all the files for a run of all of them', async () => {
     const form = settingsForm();
     form.draft.addFiles('query', [fasta('q.fasta', Q)]);
     form.draft.addFiles('subject', [fasta('s.fasta', S), fasta('t.fasta', '>t\nACGTACGT\n')]);
@@ -175,10 +176,6 @@ describe('Edit Search of a run with FASTA', () => {
     const [first, second] = await form.search();
     expect([first!.subject.name, second!.subject.name]).toEqual(['s.fasta', 't.fasta']);
 
-    // The form still searches t.fasta by itself: it stays as it is, with the others of the group.
-    await form.files.edit(second!);
-    expect(names(form, 'subject')).toEqual(['s.fasta', 't.fasta']);
-    expect(form.draft.state.get().subject.mode).toBe('separate');
     // The run of both files: they are combined again.
     await form.files.edit(together!);
     expect(names(form, 'subject')).toEqual(['s.fasta', 't.fasta']);
@@ -186,9 +183,34 @@ describe('Edit Search of a run with FASTA', () => {
     const [again, ...more] = await form.search();
     expect(more).toEqual([]);
     expect(again!.subject.sha256).toBe(together!.subject.sha256);
-    // The form searches both together now, which is not what the second run searched.
-    await form.files.edit(second!);
-    expect(names(form, 'subject')).toEqual(['t.fasta']);
+    // The form would search both, one by one or together, and the second run searched t.fasta.
+    for (const mode of ['separate', 'combined'] as const) {
+      replace(form, 'subject', fasta('s.fasta', S), fasta('t.fasta', '>t\nACGTACGT\n'));
+      form.draft.setMode('subject', mode);
+      await form.draft.idle();
+      expect(await form.files.edit(second!)).toBe(true);
+      expect(names(form, 'subject')).toEqual(['t.fasta']);
+      const runs = await form.search();
+      expect(runs.map(({ subject }) => subject.sha256)).toEqual([second!.subject.sha256]);
+    }
+  });
+
+  it('has only the input of a run of a group after a file was added to the group, and asks about that file', async () => {
+    const form = settingsForm();
+    form.draft.addFiles('query', [fasta('q.fasta', Q)]);
+    form.draft.addFiles('subject', [fasta('s.fna', S), fasta('t.fna', '>t\nACGTACGT\n')]);
+    form.draft.setMode('subject', 'separate');
+    await form.draft.idle();
+    const [, second] = await form.search();
+    form.draft.addFiles('subject', [fasta('new.fna', TWO)]);
+    await form.draft.idle();
+    expect(await editAndReplace(form, second!)).toBe('The subject (new.fna) in the form has not been searched. This cannot be undone.');
+    expect(names(form, 'subject')).toEqual(['t.fna']);
+    expect(form.draft.runCount()).toBe(1);
+    const [again, ...more] = await form.search();
+    expect(more).toEqual([]);
+    expect(again!.argv).toEqual(second!.argv);
+    expect(again!.subject.sha256).toBe(second!.subject.sha256);
   });
 
   it('puts the subranges on the records of the input that it gives back, read as the options read it', async () => {
@@ -626,15 +648,140 @@ describe('the question of Edit Search', () => {
     expect(form.draft.state.get().database.selected).toBe('third/nt');
   });
 
-  it('says why the run was not loaded where the inputs cannot be compared', async () => {
+  /** A file that changed on the disk after it was opened: the browser reads no byte of it any more. */
+  function changedOnDisk(form: SettingsForm, role: 'query' | 'subject'): void {
+    const { sourceId } = form.sources(role)[0]!;
+    const { previewSource, buildRunInput, reviseDataset } = form.data;
+    const gone = new Error('The requested file could not be read');
+    const ids = new Set([form.sources(role)[0]!.base!.revisionId]);
+    form.data.previewSource = (id, bytes) => (id === sourceId ? Promise.reject(gone) : previewSource.call(form.data, id, bytes));
+    form.data.buildRunInput = (of) => (of.some((id) => ids.has(id)) ? Promise.reject(gone) : buildRunInput.call(form.data, of));
+    form.data.reviseDataset = async (id, excluded) => {
+      const revision = await reviseDataset.call(form.data, id, excluded);
+      if (ids.has(id)) ids.add(revision.revisionId);
+      return revision;
+    };
+  }
+
+  it('gives the run its own bytes back where a file of the form that was searched cannot be read any more', async () => {
     const { form, run } = await searched();
-    replace(form, 'query', fasta('q.fasta', PASTED));
+    // The same name, ID and length as the query of Run 1.
+    replace(form, 'query', fasta('q.fasta', '>q1\nACGTACGTACGTACGTACGTACGTAAAA\n'));
+    form.draft.setTitle('second');
     await form.draft.idle();
-    form.data.buildRunInput = () => Promise.reject(new Error('it cannot be read'));
+    const [second] = await form.search();
+    changedOnDisk(form, 'query');
+    // Run 1 read another text, and Run 2 the file itself, which the search that the form starts could not read.
+    for (const of of [run, second!]) {
+      expect(await form.files.edit(of)).toBe(true);
+      expect(message(form)).toBeUndefined();
+      const [again] = await form.search();
+      expect(again!.argv).toEqual(of.argv);
+      expect(again!.title).toBe(of.title);
+      expect(again!.query.sha256).toBe(of.query.sha256);
+    }
+  });
+
+  it('gives a file that the run read and that cannot be read any more back from the run', async () => {
+    const { form, run } = await searched();
+    changedOnDisk(form, 'query');
+    const { key } = form.sources('query')[0]!;
+    expect(await form.files.edit(run)).toBe(true);
+    expect(form.sources('query')[0]).toMatchObject({ name: 'q.fasta', status: 'ready' });
+    expect(form.sources('query')[0]!.key).not.toBe(key);
+    const [again] = await form.search();
+    expect(again!.query.sha256).toBe(run.query.sha256);
+  });
+
+  it('is asked for a file that cannot be read any more and that no run has searched', async () => {
+    const { form, run } = await searched();
+    replace(form, 'query', fasta('other.fasta', '>o\nACGTACGTACGTACGTACGTACGTACGT\n'));
+    await form.draft.idle();
+    changedOnDisk(form, 'query');
+    expect(await editAndReplace(form, run)).toBe('The query (other.fasta) in the form has not been searched. This cannot be undone.');
+    expect(message(form)).toBeUndefined();
+    expect(names(form, 'query')).toEqual(['q.fasta']);
+  });
+
+  it('leaves the form as it is where a part of LOSAT fails while the inputs are compared', async () => {
+    const { form, run } = await searched();
+    replace(form, 'query', fasta('q.fasta', '>q1\nACGTACGTACGTACGTACGTACGTAAAA\n'));
+    form.draft.setTitle('second');
+    await form.draft.idle();
+    const before = form.draft.state.get();
+    form.data.buildRunInput = () => Promise.reject(new UnavailableError('the worker stopped'));
     let shown = 0;
     expect(await form.files.edit(run, () => shown++)).toBe(false);
     expect(shown).toBe(1);
-    expect(message(form)).toMatchObject({ kind: 'error', from: 'run', text: 'Run 1 was not loaded: it cannot be read' });
+    expect(message(form)).toMatchObject({ kind: 'error', from: 'run' });
+    expect(form.draft.state.get()).toBe(before);
+  });
+
+  it('leaves the form as it is where the program of the run cannot be described', async () => {
+    const { form, run } = await searched();
+    form.draft.setProgram('tblastx');
+    replace(form, 'query', fasta('two.fa', TWO));
+    await form.draft.idle();
+    await form.search();
+    const inputs = await form.draft.inputsFor(run, [run]);
+    const before = form.draft.state.get();
+    const settings = { program: 'blastp', options: [], threads: 1 } as const;
+    form.engine.describe = () => Promise.reject(new Error('no answer'));
+    await expect(form.draft.applySettings(settings, { maxThreads: 8, run, inputs })).rejects.toThrow('no answer');
+    expect(form.draft.state.get()).toMatchObject({ program: 'tblastx', title: before.title });
+    expect(names(form, 'query')).toEqual(['two.fa']);
+  });
+
+  it('leaves the form as it is where its inputs changed while the question was open', async () => {
+    const { form, run } = await searched();
+    replace(form, 'query', fasta('two.fa', TWO));
+    form.draft.setField('-evalue', '3');
+    await form.draft.idle();
+    const editing = form.files.edit(run);
+    await asked(form);
+    form.draft.setPaste('query', PASTED);
+    form.files.answer(true);
+    expect(await editing).toBe(false);
+    expect(message(form)!.text).toBe('Run 1 was not loaded: the query or the subject in the form changed meanwhile');
+    await form.draft.idle();
+    expect(names(form, 'query')).toEqual(['query.fa', 'two.fa']);
+    expect(form.draft.state.get().values.blastn['-evalue']).toBe('3');
+  });
+
+  it('asks about the records of a pasted text that no run has searched, also those that are left out', async () => {
+    const { form, run } = await searched();
+    const paste = async (...left: number[]) => {
+      replace(form, 'query');
+      form.draft.setPaste('query', `${TWO}>c\nTTTTACGT\n`);
+      await form.draft.idle();
+      form.draft.setIncluded('query', 'paste', left, false);
+      await form.draft.idle();
+    };
+    await paste(1, 2);
+    await form.search();
+    expect(await editAndReplace(form, run)).toBe('The query (2 pasted sequences) in the form has not been searched. This cannot be undone.');
+    await paste(0, 1);
+    await form.search();
+    expect(await editAndReplace(form, run)).toBe('The query (1 pasted sequence) in the form has not been searched. This cannot be undone.');
+    // Every record has been in a run by now, in one or another.
+    await paste(0, 2);
+    await form.search();
+    await paste();
+    expect(await form.files.edit(run)).toBe(true);
     expect(names(form, 'query')).toEqual(['q.fasta']);
+  });
+
+  it('reads no file whose records have other lengths than those of the runs', async () => {
+    const { form, run } = await searched();
+    replace(form, 'query', fasta('other.fa', '>o\nACGTACGTACGTACGTACGTACGTACG\n'));
+    await form.draft.idle();
+    let reads = 0;
+    const { buildRunInput } = form.data;
+    form.data.buildRunInput = (ids) => (reads++, buildRunInput.call(form.data, ids));
+    const editing = form.files.edit(run);
+    await asked(form);
+    expect(reads).toBe(0);
+    form.files.answer(false);
+    await editing;
   });
 });

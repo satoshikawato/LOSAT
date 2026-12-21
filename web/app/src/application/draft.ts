@@ -185,7 +185,7 @@ export interface SubjectDatabaseDraft extends DatabasePickDraft {
 export interface AppliedSettings {
   /** Each option left out, as it is written, with the reason. */
   readonly notApplied: readonly string[];
-  /** The roles whose input the run read and the form does not hold ("Edit Search"). */
+  /** The roles whose PSSM, alignment or database the run read and the form does not hold ("Edit Search"). */
   readonly missing: readonly InputRole[];
 }
 
@@ -408,6 +408,8 @@ export interface DraftDeps {
 
 const ROLES: readonly InputRole[] = ['query', 'subject'];
 const PASTE_KEY = 'paste';
+/** The suffixes by which the engine's readers inflate a file, in any case (LOSAT/src/blastinput/compressed.rs). */
+const COMPRESSED_SUFFIX = /\.(?:gz|bz2|zst)$/i;
 /** Bytes of a source read for its preview, and the lines shown. */
 const HEAD_BYTES = 2048;
 const HEAD_LINES = 6;
@@ -464,6 +466,8 @@ export class SearchDraft {
   /** The validation that runs, or the last one: the next waits for it (validateInTurn). */
   private validationTurn: Promise<void> = Promise.resolve();
   private nextKey = 1;
+  /** The settings that are being put into the form (applySettings): one at a time, and "Run LOSAT" waits for them. */
+  private applying: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: DraftDeps) {
     this.answers = deps.answers ?? new ArgvAnswers(deps.engine);
@@ -1167,20 +1171,23 @@ export class SearchDraft {
     const { remembered: _rem, ...restDb } = this.state.get().database;
     void _rem;
     this.set({ querySource: 'fasta', subjectSource: 'fasta', database: Object.freeze(restDb) });
-    for (const role of ROLES) {
-      for (const source of this.role(role).sources) {
-        if (source.key !== PASTE_KEY) this.dropSource(role, source.key);
-      }
-      this.updateRole(role, (draft) => {
-        const next = { ...draft };
-        delete next.regions;
-        return next;
-      });
-    }
-    this.setPaste('subject', '');
+    for (const role of ROLES) this.emptyRole(role);
     this.setPaste('query', query);
     this.addFile('subject', subject, example);
     this.scheduleValidation();
+  }
+
+  /** Lets go of everything that a role reads: its pasted text, its files and the subranges chosen on them. */
+  private emptyRole(role: InputRole): void {
+    for (const source of this.role(role).sources) {
+      if (source.key !== PASTE_KEY) this.dropSource(role, source.key);
+    }
+    this.updateRole(role, (draft) => {
+      const next = { ...draft };
+      delete next.regions;
+      return next;
+    });
+    this.setPaste(role, '');
   }
 
   /** Removes the sources made from an Example's copy, which was deleted and can no longer be read. */
@@ -1625,11 +1632,19 @@ export class SearchDraft {
   }
 
   /**
-   * Puts the search conditions of a settings file, or those of `run` with its Job Title, into the form in place of the
-   * program's own (`planSettings`); an option that they do not have has its default. The inputs stay as they are. Rejects,
-   * with the form as it was, where the engine cannot describe the program.
+   * Puts the search conditions of a settings file into the form in place of the program's own (`planSettings`); an option that
+   * they do not have has its default, and the inputs stay as they are. With `run` they are the conditions of that run ("Edit
+   * Search"), and its Job Title and inputs come too: FASTA that the form no longer has comes from the bytes that the run keeps
+   * (`restoreInput`); of a PSSM, an alignment or a database, which a run does not keep, another one that the form has goes, and
+   * the user is asked for the run's (`missing`). Rejects, with the form as it was, where the engine cannot describe the program.
    */
-  async applySettings(settings: SearchSettings, options: { readonly maxThreads: number; readonly run?: RunSnapshot }): Promise<AppliedSettings> {
+  applySettings(settings: SearchSettings, options: { readonly maxThreads: number; readonly run?: RunSnapshot }): Promise<AppliedSettings> {
+    const work = this.applying.then(() => this.apply(settings, options));
+    this.applying = work.catch(() => undefined);
+    return work;
+  }
+
+  private async apply(settings: SearchSettings, options: { readonly maxThreads: number; readonly run?: RunSnapshot }): Promise<AppliedSettings> {
     const { program } = settings;
     const { run } = options;
     if (!this.described.has(program)) void this.loadDescription(program);
@@ -1639,6 +1654,8 @@ export class SearchDraft {
     if (program === 'blastn' && plan.filteringDb === undefined && this.state.get().values.blastn[FILTERING_DB_FLAG] !== undefined) this.resetFilteringDbPick();
     if (plan.querySource !== undefined) this.setQuerySource(plan.querySource);
     if (plan.subjectSource !== undefined) this.setSubjectSource(plan.subjectSource);
+    if (plan.missing.includes('query')) this.setQueryFile(undefined);
+    if (run?.database !== undefined && plan.missing.includes('subject')) this.askForDatabase(run.database);
     const { values, files, extra, queryFile, subjectSource, database } = this.state.get();
     this.set({
       values: { ...values, [program]: plan.values },
@@ -1658,38 +1675,81 @@ export class SearchDraft {
     if (plan.filteringDb !== undefined) this.selectFilteringDb(plan.filteringDb);
     this.scheduleValidation();
 
-    // The records are those of the program's FASTA reader, which may read the inputs again.
-    if (ROLES.some((role) => this.role(role).sources.some((source) => source.status === 'indexing'))) await this.idle();
-    const notApplied = [...plan.notApplied];
-    const missing = [...plan.missing];
-    for (const role of ROLES) {
-      const fasta = run === undefined || (run.prints === undefined && (role === 'query' ? run.queryFile : run.database) === undefined);
-      const held = run === undefined || !fasta || (await this.holdsInput(role, run[role], run.group !== undefined));
-      if (!held) missing.push(role);
-      const region = plan.regions[role];
-      const record = held && this.state.get().program === program ? this.regionRecord(role) : undefined;
-      const problem = record === undefined ? `the ${role} is not one sequence` : region === undefined ? undefined : regionProblem(region, record.length);
-      if (region !== undefined && problem !== undefined) {
-        notApplied.push(`${REGION_FLAG[role]} ${region.start}-${region.stop} (${held ? problem.replace(/\.$/, '') : `choose the ${role} first`})`);
+    // A subrange belongs to a record as the program's reader gives it: the program or an option (`-parse_deflines`, which the
+    // validation tells) may read the inputs again.
+    await this.sourcesRead();
+    if (run !== undefined && run.prints === undefined) {
+      for (const role of ROLES) {
+        const fasta = (role === 'query' ? run.queryFile : run.database) === undefined;
+        if (fasta && !(await this.holdsInput(role, run[role], run.group !== undefined))) this.restoreInput(role, run[role]);
       }
-      if (record !== undefined && fasta) this.setRegion(role, problem === undefined ? region : undefined);
+      await this.sourcesRead();
     }
-    return { notApplied, missing };
+    const notApplied = [...plan.notApplied];
+    for (const role of ROLES) {
+      const region = plan.regions[role];
+      const fasta = (role === 'query' ? this.state.get().querySource : this.state.get().subjectSource) === 'fasta';
+      const record = fasta ? this.regionRecord(role) : undefined;
+      const problem = record === undefined ? `the ${role} is not one sequence` : region && regionProblem(region, record.length)?.replace(/\.$/, '');
+      if (region !== undefined && problem !== undefined) notApplied.push(`${REGION_FLAG[role]} ${region.start}-${region.stop} (${problem})`);
+      if (fasta) this.setRegion(role, problem === undefined ? region : undefined);
+    }
+    return { notApplied, missing: plan.missing };
   }
 
-  /** Whether the form's role has the input of a run: the same records of the same source, or an input of the same bytes. */
+  /**
+   * Lets the chosen database go for the one that a run searched, which its files are not here for: the form names it and asks
+   * for the folder or files again, as it does after a reload (`remembered`); one that a makeblastdb run made has none to choose.
+   */
+  private askForDatabase({ name, folder, madeBy }: DatabaseSnapshot): void {
+    this.clearSubjectDatabase();
+    if (madeBy !== undefined) return;
+    const remembered: RememberedDatabase = folder === undefined ? { name } : { name, folder };
+    this.deps.databaseMemory?.write('subject', remembered);
+    this.set({ database: this.subjectDatabaseWith({ remembered }) });
+  }
+
+  /** Settles once the validation of the argv has run and no input is being read. */
+  private async sourcesRead(): Promise<void> {
+    await this.validationSettled();
+    if (ROLES.some((role) => this.role(role).sources.some((source) => source.status === 'indexing'))) await this.idle();
+  }
+
+  /**
+   * Whether the form's role has the input of a run: the same records of the same source, or an input of the same bytes. Of a run
+   * that was not one of several, the input is all that the role would search; one that Separate would search in parts is
+   * combined again.
+   */
   private async holdsInput(role: InputRole, input: InputSnapshot, group: boolean): Promise<boolean> {
-    const groups = this.inputGroups(role);
-    // Of a run that was not one of several, the input is all that the role would search.
-    if (groups.length > 1 && !group) return false;
-    for (const sources of groups) {
+    const ready = this.role(role).sources.filter((source) => source.status === 'ready');
+    const searched = group ? this.inputGroups(role) : ready.length === 0 ? [] : [ready];
+    for (const sources of searched) {
       const revisionIds = await Promise.all(sources.map((source) => this.revisionFor(source)));
-      if (revisionIds.length === input.revisionIds.length && revisionIds.every((id, i) => id === input.revisionIds[i])) return true;
       const records = sources.flatMap((source) => includedOf(source));
-      const alike = records.length === input.records.length && records.every((r, i) => r.length === input.records[i]!.length && r.id === input.records[i]!.id);
-      if (alike && (await this.deps.data.buildRunInput(revisionIds)).sha256 === input.sha256) return true;
+      if (
+        (revisionIds.length === input.revisionIds.length && revisionIds.every((id, i) => id === input.revisionIds[i])) ||
+        (records.length === input.records.length &&
+          records.every((r, i) => r.length === input.records[i]!.length && r.id === input.records[i]!.id) &&
+          (await this.deps.data.buildRunInput(revisionIds)).sha256 === input.sha256)
+      ) {
+        if (!group && sources.length > 1) this.setMode(role, 'combined');
+        return true;
+      }
     }
     return false;
+  }
+
+  /**
+   * Puts the FASTA of a run in the place of what the role reads: the bytes that the run read, as a file under the name that the
+   * run shows. The records that the run left out are not in them. A run that read a compressed file keeps it inflated, so the
+   * file has the name without the suffix that would have it inflated again.
+   */
+  private restoreInput(role: InputRole, input: InputSnapshot): void {
+    this.emptyRole(role);
+    this.setMode(role, 'combined');
+    // The data layer gave the bytes in an ArrayBuffer of their own (never a shared one); the File is the browser's, no copy here.
+    const file = new File([input.bytes as Uint8Array<ArrayBuffer>], input.from === undefined ? input.name.replace(COMPRESSED_SUFFIX, '') : input.name);
+    this.addFiles(role, [file]);
   }
 
   // --- submit -----------------------------------------------------------------------------
@@ -1742,6 +1802,8 @@ export class SearchDraft {
   }
 
   private async prepareAndEnqueue(): Promise<SubmitResult> {
+    // Settings that are on their way into the form, with a run's inputs, are what the user sees and searches.
+    await this.applying;
     // Run never fetches, nor waits for a fetch that is running (fetchAccessions). A run that prints the command line's
     // help or version reads no input (the engine's start says so, `prints`; line WQA's D14, 2026-11-20): it is read once the
     // validation of the draft's argv has answered (not `idle`, which waits for a fetch too), so that a word typed just before

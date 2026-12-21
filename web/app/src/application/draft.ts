@@ -237,8 +237,8 @@ export interface DraftSource {
    */
   readonly unavailable?: true;
   /**
-   * The input holds more than MAX_FASTA_BYTES of FASTA text (`error` says so, and what to do): no reader reads it, but
-   * makeblastdb does, from the file itself (subjectForDatabase).
+   * The input holds more than MAX_FASTA_BYTES of text (`error` says so, and what to do unless `lead` does): no reader reads
+   * it, but makeblastdb does, from the file itself (subjectForDatabase).
    */
   readonly tooLarge?: true;
   /** The record table: the revision of the data layer that includes every record. */
@@ -391,7 +391,7 @@ export interface DraftDeps {
   readonly engine: Pick<EngineGateway, 'describe' | 'start' | 'validate' | 'prepare'>;
   readonly data: Pick<
     DataGateway,
-    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'dropSource' | 'buildRunInput'
+    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'previewFile' | 'dropSource' | 'buildRunInput'
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
   /** The engine's answers of the start of an argv, which the page's forms share (one ask per argv); the draft's own without. */
@@ -404,7 +404,7 @@ export interface DraftDeps {
 }
 
 const ROLES: readonly InputRole[] = ['query', 'subject'];
-/** What to do with an input that is too large to be searched as FASTA (`DraftSource.tooLarge`). */
+/** What to do with an input that is too large to be searched as FASTA (`DraftSource.tooLarge`), and that looks like FASTA. */
 const TOO_LARGE_REMEDY: Readonly<Record<InputRole, string>> = {
   query: 'Split it into smaller files.',
   subject: 'Make a BLAST database of it to search it.',
@@ -2365,10 +2365,18 @@ export class SearchDraft {
       if (!current()) return;
       const tooLarge = isInputTooLarge(error);
       if (!tooLarge && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
+      if (tooLarge) {
+        // One that does not start as FASTA (FASTQ, GenBank, a byte order mark) is neither to be split nor to become a database:
+        // the card says what it is.
+        const start = await this.deps.data.previewFile(file, HEAD_BYTES).catch(() => undefined);
+        if (!current()) return;
+        lead = start === undefined ? undefined : inputLead(start, false);
+      }
+      const remedy = tooLarge && lead === undefined ? ` ${TOO_LARGE_REMEDY[role]}` : '';
       this.updateSource(role, key, (source) => ({
         ...source,
         status: 'failed',
-        error: tooLarge ? `${failureText(error).message} ${TOO_LARGE_REMEDY[role]}` : failureText(error).message,
+        error: `${failureText(error).message}${remedy}`,
         ...(isUnavailable(error) ? { unavailable: true } : {}),
         ...(tooLarge ? { tooLarge: true } : {}),
         ...(lead === undefined ? {} : { lead }),
@@ -2986,12 +2994,14 @@ export function noSequenceOf(source: DraftSource): 'none' | 'excluded' | undefin
  * input shows the engine's "Accepted" (the card's mark: checked, no reader's error, residues to search, and in Combined none that
  * cannot follow another input), one input, or several in Combined, which one search's `-subject` reads as one (in Separate each
  * input is a search of its own, which one database cannot be). No size rule: every accepted subject gets it, and so does a
- * single file that is too large to be searched as FASTA, which makeblastdb reads as the user gave it.
+ * single file that is too large to be searched as FASTA, which makeblastdb reads as the user gave it, unless it starts as
+ * another format or with a byte order mark, which makeblastdb refuses.
  */
 export function subjectForDatabase(state: DraftState): SubjectForDatabase | undefined {
   const { sources, mode } = state.subject;
   if (state.subjectSource !== 'fasta' || sources.length === 0 || (mode === 'separate' && sources.length > 1)) return undefined;
   if (sources.length === 1 && sources[0]!.tooLarge === true) {
+    if (sources[0]!.lead !== undefined) return undefined;
     return { kind: programById(state.program).subject, sources: [{ key: sources[0]!.key, excluded: [] }] };
   }
   const accepted = (source: DraftSource): boolean =>

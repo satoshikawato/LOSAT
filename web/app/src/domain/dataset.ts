@@ -71,14 +71,16 @@ export function recordKey(record: RecordKey): RecordKey {
 }
 
 /**
- * The most bytes of FASTA text that one input of a run may hold: the engine takes an input as one allocation, and in 32-bit
- * WebAssembly no allocation is larger (Rust's `isize::MAX`, 2^31 - 1; `losat_web2_alloc`, web/adapter/src/lib.rs). It counts
- * the text itself: a compressed file's inflated bytes, and the inputs that a run joins together.
+ * The most bytes of text that one input of a run may hold (2,147,352,576): the engine takes an input as one allocation
+ * (`losat_web2_alloc`, web/adapter/src/lib.rs), and in 32-bit WebAssembly one allocation, with the 64 KiB pages that the engine's
+ * allocator adds for it, stays under 2^31 bytes. What fits depends on what the instance holds already: from 2^31 - 65,604 to
+ * 2^31 - 100 bytes, measured 2026-12-21. Two pages less fit in every state. It counts the text itself: a compressed file's
+ * inflated bytes, and the inputs that a run joins together.
  */
-export const MAX_FASTA_BYTES = 2_147_483_647;
+export const MAX_FASTA_BYTES = 2 ** 31 - 2 * 65_536;
 
 /** What an input over MAX_FASTA_BYTES holds, in the page's words: "This input holds " + this. */
-export const OVER_MAX_FASTA = `more than ${withUnit(Math.floor(MAX_FASTA_BYTES / 1e8) / 10, 'GB')} of FASTA text, the most that the browser can search as FASTA.`;
+export const OVER_MAX_FASTA = `more than ${withUnit(Math.floor(MAX_FASTA_BYTES / 1e8) / 10, 'GB')} of text, the most that the browser can search as FASTA.`;
 
 /** Where a BLAST database of a subject over MAX_FASTA_BYTES is made when `Make database` cannot make it of the form's inputs. */
 export const MAKE_IN_TOOLS = 'Make it in Tools > makeblastdb, then choose Use as Database (-db).';

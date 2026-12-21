@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
@@ -1084,7 +1085,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
   });
 
   it('takes no more FASTA text than one input may hold: a plain file by its size, a compressed one by what comes out of it', async () => {
-    const TOO_LARGE = 'This input holds more than 2.1\u00A0GB of FASTA text, the most that the browser can search as FASTA.';
+    const TOO_LARGE = 'This input holds more than 2.1\u00A0GB of text, the most that the browser can search as FASTA.';
     const limited = (options: Parameters<typeof scripted>[0], maxInputBytes: number) => {
       const { inflater, calls } = scripted(options);
       return { calls, data: service({ inflater, maxInputBytes }).data };
@@ -1106,6 +1107,17 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     const { data, calls } = limited({ compression: 'gzip' }, 100_000);
     await expect(data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE)).rejects.toMatchObject({ name: 'InputTooLargeError' });
     expect(calls).toEqual(['open x.fa.gz', 'push 65536', 'push 65536', 'cancel']);
+  });
+
+  it('gives the first bytes of a file that is no source, reading no more of a compressed one than they need', async () => {
+    const { inflater, calls } = scripted({ compression: 'gzip', plain: 'x.fa' });
+    const { data } = service({ inflater });
+    expect(await data.previewFile(new File([LARGE], 'x.fa.gz'), 9)).toEqual(encoder.encode(LARGE.slice(0, 9)));
+    expect(calls).toEqual(['open x.fa.gz', 'push 65536', 'cancel']);
+    expect(await data.previewFile(new File([THREE], 'x.fa'), 9)).toEqual(encoder.encode(THREE.slice(0, 9)));
+    // A file shorter than asked for, plain or compressed, gives what it holds.
+    expect(await data.previewFile(new File([THREE], 'x.fa'), 1000)).toEqual(encoder.encode(THREE));
+    expect(await service().data.previewFile(new File([gzipSync(THREE)], 'x.fa.gz'), 1000)).toEqual(encoder.encode(THREE));
   });
 
   it('sums the inputs that a run joins, with the line ends between them, before it reads them', async () => {

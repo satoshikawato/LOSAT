@@ -1009,8 +1009,8 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
     expect(await inflated(gzipSync(''), '.gz')).toEqual({ name: 'input', text: '' });
   });
 
-  it('inflates a file of several 8 MiB slices into several 8 MiB parts', async () => {
-    // 17 MiB of bytes that do not compress (xorshift32): each compressed file holds three slices.
+  it('inflates a file of several 1 MiB slices into several 8 MiB parts', async () => {
+    // 17 MiB of bytes that do not compress (xorshift32): each compressed file holds more than 16 slices.
     let state = 2463534242;
     const bytes = new Uint8Array(17 * 1024 * 1024 + 5).map(() => {
       state ^= state << 13;

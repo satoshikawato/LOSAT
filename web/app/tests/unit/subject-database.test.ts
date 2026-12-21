@@ -200,6 +200,30 @@ describe('Make database: the makeblastdb request', () => {
     }
   });
 
+  // Such a file is refused by makeblastdb too ("Input doesn't start with a defline or comment around line 1").
+  it('offers no database of a file that is too large and does not start as FASTA, and says what it is', async () => {
+    const FASTQ = '@r1\nACGT\n+\nIIII\n';
+    for (const [text, lead] of [
+      [FASTQ, { format: 'FASTQ' }],
+      [`\uFEFF${PROTEIN}`, { mark: 'UTF-8' }],
+    ] as const) {
+      for (const given of [new File([text], 'reads.txt'), new File([gzipSync(text)], 'reads.txt.gz')]) {
+        const ctx = setup(new FakeEngine(), 4);
+        ctx.draft.addFiles('subject', [given]);
+        await ctx.draft.idle();
+        expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({
+          status: 'failed',
+          tooLarge: true,
+          lead,
+          error: 'This input holds more than 2.1\u00A0GB of text, the most that the browser can search as FASTA.',
+        });
+        expect(offerOf(ctx)).toBeUndefined();
+        expect(await ctx.service.make()).toBe(false);
+        expect(ctx.requests).toEqual([]);
+      }
+    }
+  });
+
   it('says where the database is made of several files that hold more together than one input may', async () => {
     const ctx = setup(new FakeEngine(), PROTEIN.length + 1);
     ctx.draft.setProgram('blastp');
@@ -209,7 +233,7 @@ describe('Make database: the makeblastdb request', () => {
     expect(ctx.service.state.get()).toMatchObject({
       status: 'failed',
       message:
-        'These inputs together hold more than 2.1\u00A0GB of FASTA text, the most that the browser can search as FASTA. ' +
+        'These inputs together hold more than 2.1\u00A0GB of text, the most that the browser can search as FASTA. ' +
         'Make it in Tools > makeblastdb, then choose Use as Database (-db).',
     });
     expect(ctx.requests).toEqual([]);

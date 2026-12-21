@@ -38,7 +38,7 @@ const INPUT_TOO_LARGE = 'InputTooLargeError';
 /** Why the inputs that a run joins cannot be one input of it. */
 export const INPUTS_TOO_LARGE = `These inputs together hold ${OVER_MAX_FASTA}`;
 
-/** An input, or the inputs that a run joins (`joined`), of more than MAX_FASTA_BYTES of FASTA text. */
+/** An input, or the inputs that a run joins (`joined`), of more than MAX_FASTA_BYTES of text. */
 export class InputTooLargeError extends Error {
   constructor(joined = false) {
     super(
@@ -67,7 +67,7 @@ export interface DatasetStore {
    * that reader answers from it at once, its error included. `onRead` is told, after each range of the compressed file, how
    * many of the file's own bytes have been read and its size. `signal` ends the reading at its next range.
    *
-   * Rejects with InputTooLargeError for more than MAX_FASTA_BYTES of FASTA text: a plain file before any byte is read, a
+   * Rejects with InputTooLargeError for more than MAX_FASTA_BYTES of text: a plain file before any byte is read, a
    * compressed one as soon as that many bytes have come out of it.
    */
   addSource(file: File, reader?: FastaReader, onRead?: (read: number, size: number) => void, signal?: AbortSignal): Promise<SourceRef>;
@@ -93,8 +93,9 @@ export interface DatasetStore {
    * keeps CR so NCBI's line reader stays in CR mode, line WQA's D17). `records` comes from
    * the revisions' record tables without rescanning `bytes`; when assembled from multiple
    * sources or a record selection, `assembled` is true so the engine's `register` may report
-   * its own reading if line-reader state across parts changes what it reads. Rejects with InputTooLargeError, before any
-   * byte is read, when the parts hold more than MAX_FASTA_BYTES together.
+   * its own reading if line-reader state across parts changes what it reads. Rejects with InputTooLargeError when the parts
+   * hold more than MAX_FASTA_BYTES together: before any byte is read, or once they are read when only the newlines added
+   * between them pass it.
    */
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**
@@ -105,6 +106,11 @@ export interface DatasetStore {
   checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
   /** The first `maxBytes` bytes of a source, for its preview. */
   previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array>;
+  /**
+   * The first `maxBytes` bytes of the text of a file that is no source (one that addSource refused as too large): of a
+   * compressed file, what its start inflates to; no more of the file is read.
+   */
+  previewFile(file: File, maxBytes: number): Promise<Uint8Array>;
   /**
    * Forgets a source and every revision of it, giving back their memory; later calls that
    * name them reject as for an unknown id. The caller drops only what no one uses

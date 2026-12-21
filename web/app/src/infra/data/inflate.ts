@@ -18,11 +18,13 @@ import { asStorageFull, isStorageFull, type BlockWriter } from './block-store';
 // from 2026-11-04 (line GZ decision 11) because the pure-JS bzip2 decoder of that time ran at
 // 1.1 MB/s and held about 3x the inflated size; the engine's decoder has neither cost.
 
-/**
- * Bytes read from the file at once (the step of the share read), and given to the engine at once: gzip can hold a thousand
- * times its size, and what one call gives cannot be stopped nor handed on until it returns.
- */
+/** Bytes read from the file at once: the step of the share read. */
 const SLICE_BYTES = 1024 * 1024;
+/**
+ * Bytes given to the engine at once where the inflated bytes are handed on or may pass a limit: gzip can hold a thousand times
+ * its size, and what one call gives cannot be stopped nor handed on until it returns. `inflateToWriter` gives a whole slice:
+ * its writer takes the bytes within the call.
+ */
 const PUSH_BYTES = 64 * 1024;
 /** Inflated bytes gathered into one Blob part. */
 const PART_BYTES = 8 * 1024 * 1024;
@@ -166,6 +168,28 @@ async function settled<T>(work: Promise<T>): Promise<Settled<T>> {
 /** The file inflated under its plain name (`inflateAndScan`), or the file itself when its name is plain. */
 export async function inflateFile(file: File, inflater: FileInflater, maxBytes = Number.POSITIVE_INFINITY): Promise<File> {
   return (await inflateAndScan(file, inflater, { maxBytes }))?.file ?? file;
+}
+
+/** The first `maxBytes` bytes that a compressed file inflates to, reading no more of it than they need; undefined when its name is plain. */
+export async function inflateHead(file: File, inflater: FileInflater, maxBytes: number): Promise<Uint8Array | undefined> {
+  const head = new Uint8Array(maxBytes);
+  let bytes = 0;
+  const inflation = await inflater.open(file.name, (chunk) => {
+    const taken = chunk.subarray(0, maxBytes - bytes);
+    head.set(taken, bytes);
+    bytes += taken.length;
+  });
+  if (inflation === undefined) return undefined;
+  try {
+    for (let start = 0; start < file.size && bytes < maxBytes; start += PUSH_BYTES) {
+      await inflation.push(new Uint8Array(await file.slice(start, start + PUSH_BYTES).arrayBuffer()));
+    }
+    // The whole file was read for less than asked for: its last bytes may come at the end.
+    if (bytes < maxBytes) await inflation.end();
+  } finally {
+    await inflation.cancel();
+  }
+  return head.slice(0, bytes);
 }
 
 /**

@@ -165,7 +165,7 @@ describe('SearchDraft inputs', () => {
       adds++;
       throw new InputTooLargeError();
     };
-    const SAID = 'This input holds more than 2.1\u00A0GB of FASTA text, the most that the browser can search as FASTA.';
+    const SAID = 'This input holds more than 2.1\u00A0GB of text, the most that the browser can search as FASTA.';
     draft.addFiles('query', [file('q.fa', '>a\nACGT\n')]);
     draft.addFiles('subject', [file('s.fa', '>a\nACGT\n')]);
     await draft.idle();

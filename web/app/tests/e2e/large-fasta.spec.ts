@@ -14,6 +14,7 @@ import { expect, type Page } from '@playwright/test';
 import { MAX_FASTA_BYTES } from '../../src/domain/dataset';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { forget, listen, told } from './support/live';
 import { test } from './support/test';
 import { openSearch, program, settled } from './support/search';
 
@@ -129,13 +130,17 @@ test('an input of more FASTA text than the browser can search says so and what t
   writeSync(file, '>chr1\nACGT\n');
   ftruncateSync(file, MAX_FASTA_BYTES + 1);
   closeSync(file);
-  const holds = 'This input holds more than 2.1 GB of FASTA text, the most that the browser can search as FASTA.';
+  const holds = 'This input holds more than 2.1 GB of text, the most that the browser can search as FASTA.';
+  const makeIn = 'Make it in Tools > makeblastdb, then choose Use as Database (-db).';
   try {
+    await listen(page);
     await openSearch(page);
     await program(page, 'tblastn');
     await page.getByTestId('subject-files').setInputFiles(path);
     await settled(page, 'subject');
     await expect(page.getByTestId('subject-source-0-error')).toHaveText(`${holds} Make a BLAST database of it to search it.`);
+    await expect.poll(() => told(page)).toContain(`genome.fna: ${holds} Make a BLAST database of it to search it.`);
+    await forget(page);
     await expect(page.getByTestId('subject-source-0-make-db-button')).toBeEnabled();
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
@@ -146,7 +151,8 @@ test('an input of more FASTA text than the browser can search says so and what t
     await page.getByTestId('subject-files').setInputFiles({ name: 'more.fna', mimeType: 'text/plain', buffer: Buffer.from('>s2\nACGTACGTACGT\n') });
     await settled(page, 'subject', 1);
     await expect(page.getByTestId('subject-source-0-make-db-button')).toHaveCount(0);
-    await expect(page.getByTestId('subject-source-0-large-hint')).toHaveText('Make it in Tools > makeblastdb, then choose Use as Database (-db).');
+    await expect(page.getByTestId('subject-source-0-large-hint')).toHaveText(makeIn);
+    await expect.poll(() => told(page)).toContain(`genome.fna: ${holds} Make a BLAST database of it to search it. ${makeIn}`);
 
     await program(page, 'blastn');
     await page.getByTestId('query-files').setInputFiles(path);

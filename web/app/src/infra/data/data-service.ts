@@ -65,7 +65,7 @@ import type {
 } from '../../ports/data';
 import { concatBytes } from '../bytes';
 import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type BlockWriter } from './block-store';
-import { inflateAndScan, InflatedTooLargeError, inflateToWriter, type Settled } from './inflate';
+import { inflateAndScan, inflateHead, InflatedTooLargeError, inflateToWriter, type Settled } from './inflate';
 import { hasEntryBytes } from './zip-entries';
 
 /** The storage of the working session (session.ts, startDataSession). */
@@ -99,7 +99,7 @@ export interface DataServiceDeps {
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
   /** Largest range read from a source at once; 8 MiB by default. */
   readonly readChunkBytes?: number;
-  /** The most bytes of FASTA text of one input; MAX_FASTA_BYTES by default. */
+  /** The most bytes of text of one input; MAX_FASTA_BYTES by default. */
   readonly maxInputBytes?: number;
 }
 
@@ -403,6 +403,10 @@ export class DataService implements DataGateway {
   async previewSource(sourceId: string, maxBytes: number): Promise<Uint8Array> {
     const file = this.source(sourceId);
     return readRange(file, 0, Math.min(file.size, Math.max(0, maxBytes)));
+  }
+
+  async previewFile(file: File, maxBytes: number): Promise<Uint8Array> {
+    return (await inflateHead(file, this.deps.inflater, maxBytes)) ?? readRange(file, 0, Math.min(file.size, maxBytes));
   }
 
   // --- runs -----------------------------------------------------------------------------

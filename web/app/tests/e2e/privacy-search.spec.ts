@@ -101,6 +101,12 @@ test('a completed search: its views, filters and downloads', async ({ page, net 
     const text = await downloaded(page, page.getByTestId('export-output'));
     if (['own', '0', '6', '7', '11'].includes(value)) expect(text, `the output of ${value}`).toContain(MARKER.word);
   }
+  await format.selectOption('6');
+  const delimiter = page.getByTestId('output-delimiter');
+  await delimiter.fill(MARKER.word);
+  await delimiter.press('Tab');
+  await expect(page.getByTestId('result-command')).toContainText(`delim=${MARKER.word}`);
+  await downloaded(page, page.getByTestId('export-output'));
   for (const role of ['query', 'subject']) expect(await downloaded(page, page.getByTestId(`outputs-${role}-download`))).toContain(MARKER.nucleotide);
   if (BUILD_HAS_ENGINE) {
     await page.getByTestId('format-run-files').click();
@@ -119,6 +125,35 @@ test('a completed search: its views, filters and downloads', async ({ page, net 
     await page.getByTestId('results-download-all').click();
     await downloaded(page, menu.getByRole('button').nth(item));
   }
+  expect(net.take()).toEqual([]);
+});
+
+test('a region of each sequence, and a database made from the subject', async ({ page, net }) => {
+  await openSearch(page);
+  await program(page, 'blastn');
+  await paste(page, 'query', record('q1', nucleotides(0)));
+  await openFiles(page, 'subject', [{ name: `${MARKER.word}-subject.fa`, text: record('s1', nucleotides(0)) }]);
+  await jobTitle(page);
+  for (const role of ['query', 'subject'] as const) {
+    for (const end of ['start', 'stop']) await page.getByTestId(`${role}-region-${end}`).fill(MARKER.word);
+    await expect(page.getByTestId(`${role}-region-problem`)).toBeVisible();
+    await page.getByTestId(`${role}-region-start`).fill('2');
+    await page.getByTestId(`${role}-region-stop`).fill('400');
+    await expect(page.getByTestId(`${role}-region-problem`)).toHaveCount(0);
+  }
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await chooseRun(page, 1);
+  await expect(page.getByTestId('results-job-title')).toContainText(MARKER.word);
+  await expect(page.getByTestId('results-run-options')).toContainText('-subject_loc 2-400');
+  expect(net.take()).toEqual([]);
+
+  await page.getByTestId('tab-search').click();
+  await page.getByTestId('subject-region-clear').click();
+  await page.getByTestId('subject-source-0-make-db-button').click();
+  await expect(page.getByTestId('subject-db-selected')).toContainText(`run2/${MARKER.word}-subject.fa`);
+  await submit(page);
+  await waitStatus(page, 3, 'completed');
   expect(net.take()).toEqual([]);
 });
 

@@ -32,8 +32,8 @@ function markedFolder(): string {
   return folder;
 }
 
-/** What a text box gets: the marker. The taxonomy ID of the counts keeps only the digits of what is typed. */
-const typed = (id: string): string => (id === 'param-window_masker_db-taxid' ? '17391739' : MARKER.word);
+/** What a text box gets: a marker. The taxonomy ID of the counts keeps only the digits of what is typed. */
+const typed = (id: string): string => (id === 'param-window_masker_db-taxid' ? MARKER.digits : MARKER.word);
 
 // What changes which text boxes and file pickers a form shows, beside its modes (`.program-tabs`):
 /** the parts that start closed: the options, and the filters of a database; */

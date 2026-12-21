@@ -16,6 +16,8 @@ export const MARKER = {
   protein: 'MWHKCYFWDEQNRTHWPYGKVCIL',
   /** For options that take a number. */
   number: '17.391739',
+  /** For a box that keeps only digits: a taxonomy ID. */
+  digits: '17391739',
 } as const;
 
 export const test = base.extend<{ net: NetworkLog }>({

@@ -1,17 +1,16 @@
 // The letters of the records of this session's runs, for the extraction of sequences (`ReadResidues`, domain/extraction.ts):
 // a query or a subject from the FASTA that the run keeps (`InputSnapshot.bytes`), read by the engine's reader in the Data
 // worker; a subject of a `-db` run from the files of its database, read by blastdbcmd (`Coordinator.lettersTurn`).
-import { recordMismatch, type InputRole, type RecordKey } from 'losat/domain';
-import { intervalLength } from '../domain/coordinates';
+import { recordMismatch, recordReadings, type InputRole, type RecordKey } from 'losat/domain';
 import { databaseRuns } from '../domain/database-letters';
 import type { ReadResidues, ResidueRequest } from '../domain/extraction';
-import { recordReading } from '../domain/record-reading';
 import type { RunRecord, RunSnapshot } from '../domain/run';
 import { residues, untilAborted, type DataGateway, type InputIndex, type ResidueRead } from '../ports/data';
 import type { LettersTurn } from './coordinator';
 
-/** Records of an input are given to the Data worker together up to this many bytes, so that one record at most is copied beyond it. */
+/** The Data worker is given readings of inputs together up to this many bytes, so that one reading at most is copied beyond it, and up to this many readings. */
 const READ_BYTES = 8 << 20;
+const READINGS = 1_000;
 
 export interface ResidueSources {
   /** A search run of this session. */
@@ -29,49 +28,48 @@ export interface RunResidues {
 }
 
 /**
- * The letters of this session's runs for one file. The first subject of a database takes the engine, after a run that has
- * it, and keeps it until `close`: the file does not wait again for the runs in the queue. The subjects that one call names
- * of one database are read together (`databaseRuns`), also where those of another run's database are between them. `signal`
- * ends the reading, and the wait for the engine too, with the signal's reason.
+ * The letters of this session's runs for one file. The requests that a call names one after another on one input, by
+ * rising position, are read together: in one pass where the input is read whole (`recordReadings`), and in as few runs of
+ * blastdbcmd as its database needs (`databaseRuns`). The first subject of a database takes the engine, after a run that has
+ * it, and keeps it until `close`: the file does not wait again for the runs in the queue. `signal` ends the reading, and
+ * the wait for the engine too, with the signal's reason.
  */
 export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): RunResidues {
   let turn: Promise<LettersTurn> | undefined;
-  /** The letters of a run's database for all of `requests` that name it, in their order; no part has those of two requests. */
-  async function* databaseLetters(runId: string, requests: readonly ResidueRequest[]): AsyncGenerator<Uint8Array, void, void> {
-    const reads = requests.filter((request) => request.source === 'database' && request.runId === runId).map(({ position, length, intervals }) => ({ oid: position, length, intervals }));
-    for (const run of databaseRuns(reads)) yield* await (await (turn ??= sources.lettersTurn(runId, signal))).read(runId, run);
-  }
+  const whole = wholeInputs();
   return {
     async *read(requests) {
-      /** The databases' letters that this call reads, by run. */
-      const databases = new Map<string, AsyncGenerator<Uint8Array, void, void>>();
-      const whole = wholeInputs();
-      for (let at = 0; at < requests.length; ) {
+      let readings: ResidueRead[] = [];
+      let bytes = 0;
+      const given = (): AsyncIterable<Uint8Array> => {
         signal?.throwIfAborted();
-        const { runId, source, intervals } = requests[at]!;
-        let end = at + 1;
+        const reads = readings;
+        readings = [];
+        bytes = 0;
+        return residues(sources.data, reads, signal);
+      };
+      for (let at = 0, end = 0; at < requests.length; at = end) {
+        signal?.throwIfAborted();
+        const { runId, source } = requests[at]!;
+        while (end < requests.length && requests[end]!.runId === runId && requests[end]!.source === source) end++;
+        const together = requests.slice(at, end);
         if (source === 'database') {
-          let database = databases.get(runId);
-          if (database === undefined) databases.set(runId, (database = databaseLetters(runId, requests)));
-          for (let left = intervals.reduce((sum, each) => sum + intervalLength(each), 0); left > 0; ) {
-            const { value: letters } = await database.next();
-            if (letters === undefined) throw new Error(`the database of a sequence to extract gave ${left} letters too few`);
-            signal?.throwIfAborted();
-            yield letters;
-            left -= letters.length;
+          if (readings.length > 0) yield* given();
+          for (const run of databaseRuns(together.map(({ position, length, intervals }) => ({ oid: position, length, intervals })))) {
+            for (const letters of await (await (turn ??= sources.lettersTurn(runId, signal))).read(runId, run)) {
+              signal?.throwIfAborted();
+              yield letters;
+            }
           }
         } else {
-          const reads: ResidueRead[] = [];
-          end = at;
-          for (let bytes = 0; end < requests.length && requests[end]!.source !== 'database' && bytes < READ_BYTES; end++) {
-            const read = await fastaRead(sources, requests[end]!, whole, signal);
-            reads.push(read);
-            bytes += read.bytes.size;
+          for await (const reading of inputReadings(sources, together, whole, signal)) {
+            readings.push(reading);
+            bytes += reading.bytes.size;
+            if (bytes >= READ_BYTES || readings.length === READINGS) yield* given();
           }
-          yield* residues(sources.data, reads, signal);
         }
-        at = end;
       }
+      if (readings.length > 0) yield* given();
     },
     close() {
       // A turn that is still waited for is ended by the signal, or here when it comes.
@@ -114,30 +112,40 @@ function enginePlaces(engineRead: readonly RecordKey[], scan: () => Promise<Inpu
   return places;
 }
 
-/** What the Data worker reads for a request on an input of a run, whose HSPs count the records as the engine read them. */
-async function fastaRead(
+/**
+ * What the Data worker reads for requests on one input of a run, in their order; the run's HSPs count the records as the
+ * engine read them. Each reading is made as it is taken, since it copies its bytes.
+ */
+async function* inputReadings(
   sources: ResidueSources,
-  { runId, source, position, length, intervals }: ResidueRequest,
+  requests: readonly ResidueRequest[],
   whole: (bytes: Uint8Array) => Blob,
   signal: AbortSignal | undefined,
-): Promise<ResidueRead> {
+): AsyncGenerator<ResidueRead, void, void> {
+  const { runId, source, position: first } = requests[0]!;
   const run = sources.run(runId);
   if (run === undefined) throw new Error('the run of a sequence to extract is not in this session');
+  const noRecord = (position: number) => new Error(`the ${source} of run ${run.snapshot.number} has no FASTA record ${position + 1}`);
   const role: InputRole = source === 'query' ? 'query' : 'subject';
   const input = run.snapshot[role];
   const { reader, bytes } = input;
+  if (reader === undefined) throw noRecord(first);
   const engineRead = run.record.readRecords?.[role];
-  const places: Partial<RecordPlaces> =
-    engineRead === undefined || reader === undefined ? input : await untilAborted(enginePlaces(engineRead, () => sources.data.indexInput(reader, whole(bytes))), signal);
-  const start = places.recordStarts?.[position];
-  const end = places.recordEnds?.[position];
-  if (reader === undefined || start === undefined || end === undefined) {
-    throw new Error(`the ${source} of run ${run.snapshot.number} has no FASTA record ${position + 1}`);
+  const { recordStarts, recordEnds }: Partial<RecordPlaces> =
+    engineRead === undefined ? input : await untilAborted(enginePlaces(engineRead, () => sources.data.indexInput(reader, whole(bytes))), signal);
+  const places = requests.map(({ position }) => {
+    const start = recordStarts?.[position];
+    const end = recordEnds?.[position];
+    if (start === undefined || end === undefined) throw noRecord(position);
+    return { index: position, start, end };
+  });
+  let at = 0;
+  for (const { start, end, records } of recordReadings(bytes, places)) {
+    const wanted = requests.slice(at, (at += records.length));
+    yield {
+      reader,
+      bytes: start === 0 && end === bytes.length ? whole(bytes) : new Blob([bytes.subarray(start, end) as Uint8Array<ArrayBuffer>]),
+      records: records.map((record, i) => ({ record, length: wanted[i]!.length, intervals: wanted[i]!.intervals })),
+    };
   }
-  const place = recordReading(bytes, { index: position, start, end });
-  return {
-    reader,
-    bytes: place.start === 0 && place.end === bytes.length ? whole(bytes) : new Blob([bytes.subarray(place.start, place.end) as Uint8Array<ArrayBuffer>]),
-    ...{ record: place.record, length, intervals },
-  };
 }

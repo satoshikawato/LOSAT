@@ -40,13 +40,19 @@ export interface RunInput {
 /** The records of a run input as one reading of its bytes finds them (`indexInput`). */
 export type InputIndex = Pick<RunInput, 'records' | 'recordStarts' | 'recordEnds'>;
 
-/** One record to read, and the intervals of it whose letters to give (`openResidues`). */
+/** One reading of an input for the letters of its records (`openResidues`; `recordReadings`, losat/domain). */
 export interface ResidueRead {
-  /** The engine's reader of the input that the record is of. */
+  /** The engine's reader of the input. */
   readonly reader: FastaReader;
-  /** Bytes that the reader reads the record from: the record's own (`InputSnapshot.recordStarts`), or more of its input. */
+  /** The bytes that are read: those of one record (`InputSnapshot.recordStarts`), or the whole input. */
   readonly bytes: Blob;
-  /** Which record of `bytes` it is, from 0. */
+  /** The records whose letters are wanted, by rising number. */
+  readonly records: readonly ResidueRecord[];
+}
+
+/** One record of a reading, and the intervals of it whose letters to give. */
+export interface ResidueRecord {
+  /** Which record of the reading's bytes it is, from 0. */
   readonly record: number;
   /** The record's length in the record table, which the reading must find. */
   readonly length: number;
@@ -96,10 +102,11 @@ export interface DatasetStore {
   indexInput(reader: FastaReader, bytes: Blob): Promise<InputIndex>;
   /**
    * Begins a reading of records with the engine's reader, for the extraction of sequences (domain/extraction.ts):
-   * `nextResidues` gives, in parts of about 1 MiB, the letters of the intervals one after another, in the order of
-   * `reads`, and undefined at the end. Each record is read once, from its first byte to its last, whatever its
-   * intervals, and nothing is read ahead of the calls. A record that the reader does not read as its `length` says
-   * rejects `nextResidues`, and ends the reading. `closeResidues` ends it early, at the next range of bytes where a call
+   * `nextResidues` gives the letters of the intervals one after another, in the order of `reads` and of their records, in
+   * parts of about 1 MiB (smaller where many bytes hold few of the letters), and undefined at the end. The bytes of a
+   * reading are read once, up to the end of its last record, whatever its records and their intervals, and nothing is
+   * read ahead of the calls. A record that the reader does not read as its `length` says rejects `nextResidues`, and ends
+   * the reading; letters of it may have been given by then. `closeResidues` ends it early, at the next range of bytes where a call
    * of `nextResidues` is reading, which then rejects; an unknown or ended reading is ignored.
    * `residues` (below) wraps the three.
    */

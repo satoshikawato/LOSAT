@@ -30,6 +30,7 @@ import {
   type InputCheck,
   type InputChecker,
   type OutputStream,
+  type RecordLetterReader,
   type RecordScanner,
   type RunOutputSink,
 } from 'losat/ports';
@@ -37,7 +38,6 @@ import { includedRecords, normalizeExclusion, recordKey, type DatasetRecord, typ
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
-import type { RecordLetterReader } from '../../ports/letters';
 import type {
   ArchiveLoss,
   CleanupState,
@@ -85,7 +85,7 @@ export interface DataServiceDeps {
   readonly inflater: FileInflater;
   /** The engine's reading of an input (`register`), for checkInput. */
   readonly checker: InputChecker;
-  /** The engine's reading of one record's letters, for openResidues. */
+  /** The engine's reading of the letters of records, for openResidues. */
   readonly letters: RecordLetterReader;
   /** Lower-case hex SHA-256. */
   readonly digest: (bytes: Uint8Array) => Promise<string>;
@@ -108,6 +108,8 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
 };
 /** The letters that `nextResidues` gives at a time, about: it gives what it has once it has this many. */
 const RESIDUES_PART = 1024 * 1024;
+/** The bytes of an input after which it gives the letters that it has, however few: a pass over a large input shows how far it is. */
+const RESIDUES_PASS = 8 * 1024 * 1024;
 /** Why `nextResidues` gives nothing of a reading that has ended. */
 const READING_ENDED = 'this reading of records has ended';
 /** The most bytes between two wanted HSP records that `readHspRecords` reads over rather than read twice. */
@@ -414,15 +416,22 @@ export class DataService implements DataGateway {
     await open?.parts.return();
   }
 
-  /** The letters of the intervals of `reads`, from one pass over each record, in parts of about RESIDUES_PART. */
+  /** The letters of the intervals of `reads`, from one pass over the bytes of each, in parts of about RESIDUES_PART, or of RESIDUES_PASS bytes. */
   private async *readResidues(reads: readonly ResidueRead[], stop: AbortSignal): AsyncGenerator<Uint8Array, void, void> {
     let parts: Uint8Array[] = [];
     let held = 0;
-    for (const { reader, bytes, record, length, intervals } of reads) {
-      /** The letters of the record read so far. */
+    for (const { reader, bytes, records } of reads) {
+      /** How many of the bytes the reader has taken, and how many when letters were given last. */
+      let taken = 0;
+      let given = 0;
+      const chunks = readChunks(bytes, this.chunkBytes, (count) => (taken = count));
+      /** The record whose letters come, and how many of them were read. */
+      let at = 0;
       let read = 0;
       let next = 0;
-      for await (const letters of this.deps.letters.letters({ reader, record, length }, untilStopped(readChunks(bytes, this.chunkBytes), stop))) {
+      for await (const { record, letters } of this.deps.letters.letters({ reader, records }, untilStopped(chunks, stop))) {
+        for (; records[at]!.record !== record; at++) read = next = 0;
+        const { intervals } = records[at]!;
         for (; next < intervals.length && intervals[next]!.from <= read + letters.length; next++) {
           const { from, to } = intervals[next]!;
           const start = Math.max(0, from - 1 - read);
@@ -433,13 +442,12 @@ export class DataService implements DataGateway {
           if (to > read + letters.length) break;
         }
         read += letters.length;
-        if (held < RESIDUES_PART) continue;
+        if (held === 0 || (held < RESIDUES_PART && taken - given < RESIDUES_PASS)) continue;
+        given = taken;
         yield concatBytes(parts);
         parts = [];
         held = 0;
       }
-      // The intervals are positions of the record table's length: letters of another number are not at those positions.
-      if (read !== length) throw new Error(`the reader found ${read} letters in a record of ${length}`);
     }
     if (held > 0) yield concatBytes(parts);
   }

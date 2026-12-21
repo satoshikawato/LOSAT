@@ -14,6 +14,7 @@ import {
   reactorControl,
   ReactorInflater,
   ReactorInputChecker,
+  ReactorLetterReader,
   ReactorScanner,
   reopening,
   sha256Hex,
@@ -21,8 +22,7 @@ import {
   type ReactorAbi,
   type ToolControl,
 } from 'losat';
-import type { FileInflater, InputChecker, RecordScanner, WholeFileInflater } from 'losat/ports';
-import type { RecordLetterReader } from '../../ports/letters';
+import type { FileInflater, InputChecker, RecordLetterReader, RecordScanner, WholeFileInflater } from 'losat/ports';
 import { opfsCountsStore } from '../data/counts-store';
 import { opfsExampleStore } from '../data/example-store';
 import { inflateFile } from '../data/inflate';
@@ -73,7 +73,7 @@ if (ENGINE_ASSETS === null) {
     return compiled;
   };
   const instantiate = async (): Promise<ReactorAbi> => (await instantiateSerial(await module())).abi;
-  // The shared instance serves the scanner, the checker and the control calls. An inflation takes
+  // The shared instance serves the scanner, the reader of letters, the checker and the control calls. An inflation takes
   // an instance of its own, from the same compiled module, and lets it go at its end: what it grew
   // in the linear memory (a zstd window of up to 128 MiB) cannot shrink, and goes with it.
   const reactor: () => Promise<ReactorAbi> = reopening(instantiate);
@@ -83,8 +83,7 @@ if (ENGINE_ASSETS === null) {
   // A downloaded Example set takes the path of a source (inflate.ts), on an instance of its own.
   whole = { inflateFile: (file, maxBytes) => inflateFile(file, reactorInflater, maxBytes) };
   checker = new ReactorInputChecker(reactor);
-  // The package's ReactorLetterReader (ABI version 20) takes this place; no screen asks for letters before it.
-  letters = { letters: () => { throw new Error('this engine does not give the letters of a record'); } };
+  letters = new ReactorLetterReader(reactor);
   // A validation with the registry file of -conffile takes an instance of its own, as an inflation does.
   control = reactorControl(reactor, instantiate);
 }

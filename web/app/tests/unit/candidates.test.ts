@@ -447,7 +447,7 @@ describe('the sequences of the candidates', () => {
       ].join('\n'),
     );
     expect(saved[0]).toMatchObject({ name: SEQUENCES_FILE, mime: FASTA_MIME, blocks: 1 });
-    expect(reads.map((requests) => requests.map((request) => request.position))).toEqual([[0, 2, 1]]);
+    expect(reads.map((requests) => requests.map((request) => request.position))).toEqual([[0, 1, 2]]);
     expect(result).toMatchObject({
       ok: true,
       summary: {
@@ -493,7 +493,7 @@ describe('the sequences of the candidates', () => {
       '>A:250-258 run=1 subject_record=1 found_as=query_record_1 length=300 unit=nt hsps=1.1 hit_strand=plus',
       '>s2:31-60 run=2 subject_oid=2 length=400 unit=nt hsps=1.1 hit_strand=minus',
     ]);
-    expect(reads.at(-1)!.map(({ runId, source, position }) => [runId, source, position])).toEqual([['f', 'query', 0], ['d', 'database', 2]]);
+    expect(reads.at(-1)!.map(({ runId, source, position }) => [runId, source, position])).toEqual([['d', 'database', 2], ['f', 'query', 0]]);
     // The query of -in_msa is no FASTA sequence; the other run's queries are written.
     const file = { runNumber: 2, round: 0, hsps: ['1.1'], reason: 'The query of the run is the file of -in_msa, not a FASTA sequence.' };
     expect(await candidates.extract({ role: 'query' })).toMatchObject({ summary: { sequences: 3, notWritten: [file] } });
@@ -527,7 +527,7 @@ describe('the sequences of the candidates', () => {
     }
     expect(some.textOf()).toBe(whole.textOf());
     // Two HSPs of s2 (60 + 31 letters), two of s0 (41 + 21), one letter of the subject without an ID.
-    expect(whole.reads.map((requests) => requests.map(({ position }) => position))).toEqual([[2, 0, 1]]);
+    expect(whole.reads.map((requests) => requests.map(({ position }) => position))).toEqual([[0, 1, 2]]);
     expect(some.reads.map((requests) => requests.map(({ position }) => position))).toEqual([[2], [0], [1]]);
   });
 

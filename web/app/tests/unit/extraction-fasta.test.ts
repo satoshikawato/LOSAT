@@ -120,7 +120,9 @@ describe('the FASTA file of an extraction', () => {
     for (const chunk of [1, 7, 60, 100_000]) {
       const { read, batches, closed } = reader(chunk);
       expect(await written(extractionFasta(p, read))).toBe(expected(p));
-      expect(batches).toEqual([residueRequests(p).requests]);
+      // Asked for by rising position, whatever the order of first need.
+      expect(batches.map((batch) => batch.map(({ position }) => position))).toEqual([[0, 1, 2]]);
+      expect(new Set(batches[0])).toEqual(new Set(residueRequests(p).requests));
       expect(closed()).toBe(1);
     }
   });
@@ -146,7 +148,26 @@ describe('the FASTA file of an extraction', () => {
     expect(await positions(600)).toEqual([[0], [1, 2]]);
     expect(EXTRACTION_READ_RESIDUES % FASTA_LINE_WIDTH).toBe(0);
     expect(EXTRACTION_READ_RESIDUES).toBeGreaterThan(4_000_000);
-    expect(EXTRACTION_READ_RECORDS).toBe(1_000);
+    expect(EXTRACTION_READ_RECORDS).toBe(100_000);
+  });
+
+  it('asks for the records of each input of each run one after another, by rising position', async () => {
+    const targets = (['run-b', 'run-a'] as const).flatMap((runId, r) =>
+      [2, 0, 1].flatMap((position, rank) =>
+        (['subject', 'query'] as const).map((role) => {
+          const { length } = RECORDS[position]!;
+          const from = 1 + r * 5 + rank * 7 + (role === 'query' ? 3 : 0);
+          const hsp = { q_idx: position, s_idx: position, rank, q_start: from, q_end: from + 70, s_start: from, s_end: from + 70, query_frame: null, subject_frame: null };
+          return extractionTarget({ runId, number: r + 1, program: 'blastn' }, hsp, role, { id: `${role}${position}`, length });
+        }),
+      ),
+    );
+    const p = planExtraction(targets, HIT);
+    const { read, batches } = reader(50);
+    expect(await written(extractionFasta(p, read))).toBe(expected(p));
+    expect(batches.map((batch) => batch.map(({ runId, source, position }) => `${runId} ${source} ${position}`))).toEqual([
+      ['run-a', 'run-b'].flatMap((runId) => ['query', 'subject'].flatMap((source) => [0, 1, 2].map((position) => `${runId} ${source} ${position}`))),
+    ]);
   });
 
   it('says how many of the records have all their letters, as they are read', async () => {

@@ -9,9 +9,8 @@
 // never takes a first line for a Seq-id that NCBI's data loaders would fetch. It refuses a record
 // over 2147483647 letters as the engine's reader does, in its words.
 import { failureText, type FastaParserKind, type FastaReader, type IndexedRecord, type InputRole, type ProgramId, type RecordKey } from 'losat/domain';
-import type { InputCheck, InputChecker, RecordScanner, ScanResponse } from 'losat/ports';
+import type { InputCheck, InputChecker, LettersRequest, RecordLetterReader, RecordLetters, RecordScanner, ScanResponse } from 'losat/ports';
 import { recordKey } from '../../domain/dataset';
-import type { LettersRequest, RecordLetterReader } from '../../ports/letters';
 import { fastaParser, programById } from '../../domain/programs';
 import { concatBytes } from '../bytes';
 
@@ -36,23 +35,22 @@ export class FakeScanner implements RecordScanner {
   }
 }
 
-/** The letters of a record as the fake scan counts them, in chunks of `chunkLetters`. */
+/** The letters of records as the fake scan counts them, in chunks of `chunkLetters`. */
 export class FakeLetterReader implements RecordLetterReader {
   constructor(private readonly chunkLetters = 1024 * 1024) {}
 
-  async *letters(request: LettersRequest, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array, void, void> {
+  async *letters({ reader, records }: LettersRequest, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<RecordLetters, void, void> {
     const parts: Uint8Array[] = [];
     for await (const chunk of chunks) parts.push(chunk.slice());
-    const { program, role } = request.reader;
-    const letters = new Uint8Array(request.length);
-    let count = 0;
-    fakeScan(concatBytes(parts), program, role, (record, letter, repeats) => {
-      if (record !== request.record) return;
-      letters.fill(letter, count, count + repeats);
-      count += repeats;
+    const wanted = new Map(records.map(({ record, length }) => [record, { letters: new Uint8Array(length), count: 0 }]));
+    fakeScan(concatBytes(parts), reader.program, reader.role, (index, letter, repeats) => {
+      const of = wanted.get(index);
+      of?.letters.fill(letter, of.count, (of.count += repeats));
     });
-    if (count !== request.length) throw new Error(`record ${request.record + 1} has ${count} letters, not ${request.length}`);
-    for (let at = 0; at < count; at += this.chunkLetters) yield letters.slice(at, at + this.chunkLetters);
+    for (const [record, { letters, count }] of wanted) {
+      if (count !== letters.length) throw new Error(`the engine read ${count} letters in a record of ${letters.length}`);
+      for (let at = 0; at < count; at += this.chunkLetters) yield { record, letters: letters.slice(at, at + this.chunkLetters) };
+    }
   }
 }
 

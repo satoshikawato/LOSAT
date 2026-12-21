@@ -59,8 +59,11 @@ import { programById, residueUnit, sequenceKind, type ResidueUnit } from './prog
 export const FASTA_LINE_WIDTH = 60;
 /** The letters that extraction reads together, and writes in one block, at most: a whole number of lines (69,905 of 60). */
 export const EXTRACTION_READ_RESIDUES = FASTA_LINE_WIDTH * 69_905;
-/** The records that extraction reads together at most. */
-export const EXTRACTION_READ_RECORDS = 1_000;
+/**
+ * The records that extraction reads together at most. It bounds what is held for each of them beside its letters, and no
+ * more: an input that is read whole takes a pass for each such reading (`recordReadings`, losat/domain).
+ */
+export const EXTRACTION_READ_RECORDS = 100_000;
 
 /** The HSP record fields that extraction uses (docs/web/abi_v2.md §8; `HspRecord` has them all). */
 export interface ExtractedHsp extends HspCoordinates {
@@ -167,7 +170,8 @@ export interface ResidueRequest {
 
 /**
  * Reads records: gives the letters of the requests' intervals, one after another, in the order of the requests and of
- * their intervals, in chunks of any size. It rejects where a record does not have the letters that its request says.
+ * their intervals, in chunks of any size. It rejects where a record does not have the letters that its request says. The
+ * requests on one input or database come one after another, by rising position, so that one pass over it gives them.
  */
 export type ReadResidues = (requests: readonly ResidueRequest[]) => AsyncIterable<Uint8Array>;
 
@@ -405,6 +409,13 @@ function* written(piece: ExtractionPiece, held: HeldResidues, maxResidues: numbe
   for (let from = 0; from < letters.length; from += maxResidues) yield fastaLines(letters.subarray(from, from + maxResidues));
 }
 
+/** The order in which `ReadResidues` takes requests: by input, and by rising position in it. */
+function byPlace(a: ResidueRequest, b: ResidueRequest): number {
+  if (a.runId !== b.runId) return a.runId < b.runId ? -1 : 1;
+  if (a.source !== b.source) return a.source < b.source ? -1 : 1;
+  return a.position - b.position;
+}
+
 /** Reads the requests together and gives the letters of each. `onRead` is told how many of them have all their letters, when that changes. */
 async function readTogether(requests: readonly ResidueRequest[], read: ReadResidues, onRead?: (count: number) => void): Promise<readonly HeldResidues[]> {
   const held = requests.map((request): HeldResidues => {
@@ -417,16 +428,17 @@ async function readTogether(requests: readonly ResidueRequest[], read: ReadResid
     return { intervals: request.intervals, starts, letters: new Uint8Array(letters) };
   });
   const expected = held.reduce((sum, each) => sum + each.letters.length, 0);
+  const order = requests.map((_, i) => i).sort((a, b) => byPlace(requests[a]!, requests[b]!));
   let count = 0;
   /** The requests that have all their letters, and the letters that the next one has. Every request asks for a letter. */
   let k = 0;
   let filled = 0;
-  for await (const chunk of read(requests)) {
+  for await (const chunk of read(order.map((i) => requests[i]!))) {
     count += chunk.length;
     if (count > expected) break;
     const before = k;
     for (let from = 0; from < chunk.length; ) {
-      const { letters } = held[k]!;
+      const { letters } = held[order[k]!]!;
       const part = chunk.subarray(from, from + letters.length - filled);
       letters.set(part, filled);
       filled += part.length;

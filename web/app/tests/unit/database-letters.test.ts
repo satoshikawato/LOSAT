@@ -1,5 +1,5 @@
 // blastdbcmd's runs, their alias files and words, and the lines of its standard output, for the letters of a database's sequences
-// (domain/database-letters.ts), and which bytes of an input a record is read from (domain/record-reading.ts).
+// (domain/database-letters.ts).
 import { describe, expect, it } from 'vitest';
 import {
   databaseAliases,
@@ -11,7 +11,6 @@ import {
   type DatabaseRead,
   type DatabaseRun,
 } from '../../src/domain/database-letters';
-import { recordReading } from '../../src/domain/record-reading';
 import { between, randomLetters, seeded } from './support/fasta-writer';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
@@ -160,27 +159,5 @@ describe('the letters in the output of blastdbcmd', () => {
       expect(got).toBe(reads.flatMap(({ oid, intervals }) => intervals.map(({ from, to }) => sequences[oid]!.slice(from - 1, to))).join(''));
     }
     expect(ranged).toBeGreaterThan(100);
-  });
-});
-
-describe('recordReading', () => {
-  const place = { index: 1, start: 6, end: 12 };
-  it.each([
-    ['LF', '>a\nAC\n>b\nGT\n'],
-    ['CRLF', '>a\r\nAC\r\n>b\r\nGT\r\n'],
-    ['CR alone', '>a\rAC\r>b\rGT\r'],
-    ['no line end', '>a'],
-  ])('reads a record from its own bytes: %s', (_, input) => {
-    expect(recordReading(bytes(input), place)).toEqual({ start: 6, end: 12, record: 0 });
-  });
-
-  it.each([
-    ['a CR inside a file of LF', '>a\nA\rC\n>b\nGT\n'],
-    ['an LF inside a file of CR', '>a\rAC\r>b\nGT\r'],
-    ['a CR that ends the file', '>a\nAC\n>b\nGT\r'],
-    ['a CR before a CRLF', '>a\r\nAC\r\r\n>b\r\nGT\r\n'],
-  ])('reads a record from the whole input: %s', (_, input) => {
-    const whole = bytes(input);
-    expect(recordReading(whole, place)).toEqual({ start: 0, end: whole.length, record: 1 });
   });
 });

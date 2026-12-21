@@ -5,14 +5,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { RunOutputWriter, sha256Hex } from 'losat';
 import { OUTPUT_FORMATS, type FastaReader } from 'losat/domain';
-import type { HspRecord } from 'losat/ports';
+import type { HspRecord, LettersRequest, RecordLetterReader, RecordLetters } from 'losat/ports';
 import type { Interval } from '../../src/domain/coordinates';
 import { extractionFasta, extractionTarget, planExtraction, sequenceHeader, type ReadResidues, type RunRef } from '../../src/domain/extraction';
 import { DataService, type DataServiceDeps } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { residues, type ResidueRead, type RunInput } from '../../src/ports/data';
-import type { LettersRequest, RecordLetterReader } from '../../src/ports/letters';
 import { between, FastaWriter, pick, randomLetters, seeded, type LineEnd } from './support/fasta-writer';
 import { NodeInflater } from './support/node-inflater';
 import { until } from './support/wait';
@@ -58,7 +57,7 @@ class CountingBlob extends Blob {
 const recordRead = (input: RunInput, position: number, intervals?: readonly Interval[], reader = NUCLEOTIDE): ResidueRead => {
   const length = input.records[position]!.length;
   const bytes = new CountingBlob([input.bytes.slice(input.recordStarts[position], input.recordEnds[position])]);
-  return { reader, bytes, record: 0, length, intervals: intervals ?? [{ from: 1, to: length }] };
+  return { reader, bytes, records: [{ record: 0, length, intervals: intervals ?? [{ from: 1, to: length }] }] };
 };
 
 async function lettersOf(data: DataService, reads: readonly ResidueRead[]): Promise<string> {
@@ -73,14 +72,15 @@ const cut = (letters: string, { from, to }: Interval) => letters.slice(from - 1,
 class LineReader implements RecordLetterReader {
   readonly events: string[] = [];
 
-  async *letters({ record }: LettersRequest, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array, void, void> {
+  async *letters({ records }: LettersRequest, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<RecordLetters, void, void> {
+    const { record } = records[0]!;
     this.events.push(`open ${record}`);
     let header = true;
     try {
       for await (const chunk of chunks) {
         const from = header ? chunk.indexOf(0x0a) + 1 : 0;
         header = false;
-        yield chunk.slice(from).filter((byte) => byte !== 0x0a);
+        yield { record, letters: chunk.slice(from).filter((byte) => byte !== 0x0a) };
       }
     } finally {
       this.events.push(`close ${record}`);
@@ -206,9 +206,54 @@ describe('the letters of records', () => {
         reads.push(recordRead(input, position, intervals));
       }
       reads.splice(3, 0, recordRead(other, 0, [{ from: 500, to: 500 }], PROTEIN));
-      const before = reads.slice(0, 3).reduce((sum, { intervals }) => sum + intervals.reduce((all, { from, to }) => all + to - from + 1, 0), 0);
+      const before = reads.slice(0, 3).reduce((sum, { records }) => sum + records[0]!.intervals.reduce((all, { from, to }) => all + to - from + 1, 0), 0);
       expect(await lettersOf(data, reads)).toBe(expected.slice(0, before) + protein.letters[499]! + expected.slice(before));
     }
+  });
+
+  it('gives the records of one reading of an input, each with its own intervals, across the chunks of the reader and of the file', async () => {
+    const random = seeded(23);
+    const writer = new FastaWriter(random, 1);
+    for (let i = 0; i < 9; i++) writer.record(`r${i}`, i === 4 ? '' : randomLetters(random, between(random, 1, 900), DNA, 0.2), { width: [40, 80], eol: '\n' });
+    const content = writer.toString();
+    for (const [readChunkBytes, chunkLetters] of [[7, 1], [64, 13], [4096, 100], [undefined, undefined]] as const) {
+      const data = service({ ...(readChunkBytes === undefined ? {} : { readChunkBytes }), letters: new FakeLetterReader(chunkLetters) });
+      const bytes = new CountingBlob([content]);
+      // Record 4 has no letters, records 0, 2 and 7 are not asked for.
+      const records = [1, 3, 4, 5, 6, 8].map((record) => {
+        const { length } = writer.records[record]!.letters;
+        return { record, length, intervals: length === 0 ? [] : [{ from: 1, to: Math.ceil(length / 3) }, { from: length, to: length }] };
+      });
+      const expected = records.map(({ record, intervals }) => intervals.map((each) => cut(writer.records[record]!.letters, each)).join('')).join('');
+      expect(await lettersOf(data, [{ reader: NUCLEOTIDE, bytes, records }])).toBe(expected);
+      expect(bytes.read).toBe(content.length);
+    }
+  });
+
+  it('gives the letters of short records as a pass over a large input goes on, and those of small readings together', async () => {
+    /** The reader's letters come with the chunk that has them, as the engine's do. */
+    const reader: RecordLetterReader = {
+      async *letters({ records }, chunks) {
+        let at = 0;
+        for await (const chunk of chunks) {
+          for (const letter of chunk.filter((byte) => byte !== 0x0a)) yield { record: records[at++]!.record, letters: Uint8Array.of(letter) };
+        }
+      },
+    };
+    const data = service({ letters: reader });
+    const lines = (mib: number) => '\n'.repeat(mib * 1024 * 1024);
+    const one = [{ from: 1, to: 1 }];
+    const wide: ResidueRead = { reader: NUCLEOTIDE, bytes: new Blob(['A', lines(3), 'C', lines(14), 'G', lines(1), 'T', lines(8)]), records: [0, 3, 5, 8].map((record) => ({ record, length: 1, intervals: one })) };
+    const small = [...'ACG'].map((letter): ResidueRead => ({ reader: NUCLEOTIDE, bytes: new Blob([letter]), records: [{ record: 0, length: 1, intervals: one }] }));
+    const parts = async (reads: readonly ResidueRead[]) => {
+      const out: string[] = [];
+      for await (const part of residues(data, reads)) out.push(text(part));
+      return out;
+    };
+    // Letters are given with the first one that comes after 8 MiB more.
+    expect(await parts([wide])).toEqual(['ACG', 'T']);
+    expect(await parts(small)).toEqual(['ACG']);
+    expect(await parts([...small, wide])).toEqual(['ACGACG', 'T']);
   });
 
   it('gives a gap line of the record as the letters that the reader counts for it', async () => {
@@ -242,7 +287,7 @@ describe('the letters of records', () => {
     const line = `${'ACGTTGCA'.repeat(8)}\n`;
     const bytes = new CountingBlob([`>big\n${line.repeat(5 * 16 * 1024)}`]);
     const length = 64 * 5 * 16 * 1024;
-    const read: ResidueRead = { reader: NUCLEOTIDE, bytes, record: 0, length, intervals: [{ from: 1, to: length }] };
+    const read: ResidueRead = { reader: NUCLEOTIDE, bytes, records: [{ record: 0, length, intervals: [{ from: 1, to: length }] }] };
     const reading = await data.openResidues([read, read]);
     expect([bytes.read, reader.events]).toEqual([0, []]);
     let given = 0;
@@ -273,7 +318,7 @@ describe('the letters of records', () => {
     const data = service({ readChunkBytes: 256 * 1024, letters: reader });
     const length = 3 * 1024 * 1024;
     const bytes = new CountingBlob([`>a\n${'A'.repeat(length)}\n`]);
-    const read: ResidueRead = { reader: NUCLEOTIDE, bytes, record: 0, length, intervals: [{ from: 1, to: length }] };
+    const read: ResidueRead = { reader: NUCLEOTIDE, bytes, records: [{ record: 0, length, intervals: [{ from: 1, to: length }] }] };
     for await (const part of residues(data, [read])) {
       expect(part.length).toBeGreaterThan(0);
       break;
@@ -303,7 +348,7 @@ describe('the letters of records', () => {
     }
     const bytes = new ClosingBlob([`>a\n${'A'.repeat(length)}\n`]);
     // Its only letter is the last one: the part that has it takes the whole pass.
-    const read: ResidueRead = { reader: NUCLEOTIDE, bytes, record: 0, length, intervals: [{ from: length, to: length }] };
+    const read: ResidueRead = { reader: NUCLEOTIDE, bytes, records: [{ record: 0, length, intervals: [{ from: length, to: length }] }] };
     const reading: string = await data.openResidues([read, read]);
     await expect(data.nextResidues(reading)).rejects.toThrow('this reading of records has ended');
     await closed;
@@ -357,14 +402,12 @@ describe('the letters of records', () => {
   });
 
   it('refuses a record that is not read with its length in the record table, and ends the reading', async () => {
-    for (const letters of [new LineReader(), new FakeLetterReader()]) {
-      const data = service({ letters });
-      const input = await data.buildRunInput([await source(data, '>a\nACGT\n>b\nAC\n')]);
-      for (const length of [1, 3]) {
-        const reading = await data.openResidues([recordRead(input, 0), { ...recordRead(input, 1), length, intervals: [{ from: 1, to: 1 }] }]);
-        await expect(data.nextResidues(reading)).rejects.toThrow(letters instanceof LineReader ? `the reader found 2 letters in a record of ${length}` : `record 1 has 2 letters, not ${length}`);
-        await expect(data.nextResidues(reading)).rejects.toThrow('this reading of records has ended');
-      }
+    const data = service();
+    const input = await data.buildRunInput([await source(data, '>a\nACGT\n>b\nAC\n')]);
+    for (const length of [1, 3]) {
+      const reading = await data.openResidues([recordRead(input, 0), { ...recordRead(input, 1), records: [{ record: 0, length, intervals: [{ from: 1, to: 1 }] }] }]);
+      await expect(data.nextResidues(reading)).rejects.toThrow(`the engine read 2 letters in a record of ${length}`);
+      await expect(data.nextResidues(reading)).rejects.toThrow('this reading of records has ended');
     }
   });
 });

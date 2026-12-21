@@ -595,7 +595,7 @@ describe('the sequences of the candidates', () => {
     expect(headers(textOf())).toHaveLength(count);
   });
 
-  it('writes the titles of the records, and a hit on the minus strand in the direction asked for', async () => {
+  it('writes the titles of the records, and a hit on the minus strand in the direction of its record', async () => {
     const { candidates, sources, textOf } = setup(undefined, { titles: { q0: 'the query', s2: 'chromosome 2' } });
     candidates.add(await sources('r1'));
     candidates.select(keys(candidates).filter((_, i) => i !== 1), false);
@@ -604,9 +604,6 @@ describe('the sequences of the candidates', () => {
     // The HSP is at 120 to 90 of the subject.
     await candidates.extract();
     expect(textOf()).toBe(`${line('90-120')}\n${cut(record, 90, 120)}\n`);
-    await candidates.extract({ direction: 'hit' });
-    const complement = { A: 'T', C: 'G', G: 'C', T: 'A' } as Record<string, string>;
-    expect(textOf()).toBe(`${line('c120-90')}\n${[...cut(record, 90, 120)].reverse().map((letter) => complement[letter]).join('')}\n`);
     await candidates.extract({ role: 'query' });
     expect(headers(textOf())).toEqual(['>q0:70-100 run=1 query_record=1 length=300 unit=nt hsps=1.2 hit_strand=plus the query']);
   });

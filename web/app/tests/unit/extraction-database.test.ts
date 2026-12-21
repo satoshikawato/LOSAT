@@ -159,8 +159,8 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       const seen = await checkExtraction(run);
       expect(seen.records.subject).toEqual(wanted);
       expect(seen.strands.subject).toEqual(new Set(['plus', 'minus']));
-      // For each of the five files; titles and letters come together.
-      expect(tools).toHaveBeenCalledTimes(5 * runs);
+      // For each of the four files; titles and letters come together.
+      expect(tools).toHaveBeenCalledTimes(4 * runs);
       tools.mockRestore();
     }
   });

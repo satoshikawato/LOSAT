@@ -146,8 +146,6 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
 
     const hits = await sequences(run, { role });
     expect(hits).toHaveLength(hsps.length);
-    const turnedHits = await sequences(run, { role, direction: 'hit' });
-    expect(turnedHits).toHaveLength(hsps.length);
     sides.forEach(({ start, end, frame, aligned }, i) => {
       const [from, to] = [Math.min(start, end), Math.max(start, end)];
       const got = hits[i]!.letters;
@@ -165,14 +163,12 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
       const { title } = rows[i]!;
       const own = title === subject.id ? '' : title.startsWith(`${subject.id} `) ? title.slice(subject.id.length + 1) : title;
       const ends = `${place}${own === '' ? '' : ` ${own}`}`;
-      const [header, turnedHeader] = [hits[i]!.header, turnedHits[i]!.header].map((each) => each.slice(each.indexOf(` ${origin}`) + 1)) as [string, string];
+      const header = hits[i]!.header.slice(hits[i]!.header.indexOf(` ${origin}`) + 1);
       if (role === 'subject' && foundAs == null) expect(header, where(i)).toBe(ends);
-      expect(turnedHeader).toBe(header);
       expect(hits[i]!.header).toContain(`:${from}-${to} ${place}`);
-      expect(turnedHits[i]!.header).toContain(`:${minus ? `c${to}-${from}` : `${from}-${to}`} ${place}`);
       expect(minus, where(i)).toBe(translated ? frame < 0 : program === 'blastn' && role === 'subject' && frame < 0);
+      // The letters in the direction of the search, as its alignment has them.
       const turned = minus ? reverseComplement(got) : got;
-      same(turnedHits[i]!.letters, turned, `${where(i)} in its own direction`);
       same(translated ? translate(turned, codes[role]) : turned, aligned.replaceAll('-', ''), `${where(i)} aligned`);
       seen.strands[role].add(minus ? 'minus' : 'plus');
       if (aligned.includes('-')) seen.gaps++;

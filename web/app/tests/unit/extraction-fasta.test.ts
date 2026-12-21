@@ -254,30 +254,6 @@ describe('the FASTA file of an extraction', () => {
     }
   });
 
-  it('writes the HSPs on the minus strand as their reverse complement where their direction is asked for, and no others', async () => {
-    const records = ['AACCGGTTMRWSYKVHDBN'.repeat(40)].map((letters) => new TextEncoder().encode(letters));
-    const complement: Record<string, string> = { A: 'T', C: 'G', G: 'C', T: 'A', M: 'K', R: 'Y', W: 'W', S: 'S', Y: 'R', K: 'M', V: 'B', H: 'D', D: 'H', B: 'V', N: 'N' };
-    const reversed = (from: number, to: number) =>
-      [...text(records[0]!.subarray(from - 1, to))].reverse().map((letter) => complement[letter]!).join('').replace(/.{1,60}/g, '$&\n');
-    const p = plan([[0, 19, 1], [0, 1, 19], [0, 400, 5], [0, 7, 7]], { ...HIT, direction: 'hit' }, records);
-    const length = records[0]!.length;
-    const header = (n: number, place: string, strand: string) => `>r0:${place} run=2 subject_record=1 length=${length} unit=nt hsps=1.${n} hit_strand=${strand}\n`;
-    const file = [
-      header(1, 'c19-1', 'minus') + 'NVHDBMRSWYKAACCGGTT\n',
-      header(2, '1-19', 'plus') + 'AACCGGTTMRWSYKVHDBN\n',
-      header(3, 'c400-5', 'minus') + reversed(5, 400),
-      header(4, '7-7', 'unknown') + 'T\n',
-    ].join('');
-    // Held whole, and in blocks of lines.
-    for (const maxResidues of [undefined, FASTA_LINE_WIDTH, 2 * FASTA_LINE_WIDTH]) expect(await written(extractionFasta(p, reader(7, records).read, maxResidues))).toBe(file);
-    // The only sequence of its record, longer than one read: it begins with its last letter, so it is held.
-    const alone = plan([[0, 400, 5]], { ...HIT, direction: 'hit' }, records);
-    expect(await written(extractionFasta(alone, reader(7, records).read, FASTA_LINE_WIDTH))).toBe(header(1, 'c400-5', 'minus') + reversed(5, 400));
-    // The records' own direction: the default, that of proteins, and that of a region with both strands.
-    expect(plan([[0, 19, 1]], HIT, records).pieces[0]!.reversed).toBeUndefined();
-    expect(plan([[0, 19, 1], [0, 1, 19]], { region: { kind: 'hit' }, join: 'spanning', direction: 'hit' }, records).pieces.map((piece) => piece.reversed)).toEqual([undefined]);
-  });
-
   it('fails where the reader gives fewer or more letters than were asked for, held or written as read', async () => {
     const p = plan([[0, 1, 600]]);
     const giving = (count: number): ReadResidues =>

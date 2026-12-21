@@ -22,7 +22,6 @@ import {
   planExtraction,
   recordLabel,
   type ExtractedHsp,
-  type ExtractionDirection,
   type ExtractionJoin,
   type ExtractionRegion,
   type ResidueSource,
@@ -221,8 +220,6 @@ export interface ExtractOptions extends AlignmentOptions {
   readonly region?: ExtractionRegion;
   /** One sequence for each HSP (default), or one region spanning them for each record. */
   readonly join?: ExtractionJoin;
-  /** The records' own direction (default), or that of the HSPs. */
-  readonly direction?: ExtractionDirection;
 }
 
 export interface CandidatesDeps {
@@ -392,7 +389,7 @@ export class Candidates {
    * A failure to read saves nothing, leaves the candidates as they were, and says why.
    */
   async extract(options: ExtractOptions = {}): Promise<OutputResult<SequencesSummary>> {
-    const { role = 'subject', region = { kind: 'hit' }, join = 'separate', direction = 'record', fileName = SEQUENCES_FILE } = options;
+    const { role = 'subject', region = { kind: 'hit' }, join = 'separate', fileName = SEQUENCES_FILE } = options;
     return this.write('sequences', options.sources, async (chosen, signal, tell) => {
       const notWritten = sequencesNotWritten(chosen, role);
       const targets = chosen
@@ -402,7 +399,7 @@ export class Candidates {
           return extractionTarget(runRef(source), extractedHsp(source), role, { id, length, ...(foundAs == null ? {} : { foundAs }) });
         });
       if (targets.length === 0) throw new Error(reasonsOf(notWritten));
-      const plan = planExtraction(targets, { region, join, direction });
+      const plan = planExtraction(targets, { region, join });
       const bytes = await writeFile(this.deps.downloader, fileName, FASTA_MIME, async (writer) => {
         const { read, close } = this.deps.residues(signal);
         try {

@@ -11,7 +11,7 @@ import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
 import type { Candidates, CandidatesState } from '../application/candidates';
 import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
-import type { ExtractionDirection, ExtractionRegion } from '../domain/extraction';
+import type { ExtractionRegion } from '../domain/extraction';
 import { exportPrefix } from '../domain/output-format';
 import type { SubjectSortKey } from '../domain/result-index';
 import { allInCandidates, useAddToCandidates } from './add-to-candidates';
@@ -79,10 +79,10 @@ function addMarked(): void {
   if (marked.value.length > 0 && !allAdded.value) add(markedHsps.value);
 }
 
-/** NCBI's items of "Download" above its Descriptions, whose files have the aligned part of a minus-strand hit as its reverse complement. */
-const FILES: readonly { readonly label: string; readonly name: string; readonly region: ExtractionRegion; readonly direction: ExtractionDirection; readonly testid: string }[] = [
-  { label: 'FASTA (complete sequence)', name: 'sequences', region: { kind: 'whole' }, direction: 'record', testid: 'subject-download-complete' },
-  { label: 'FASTA (aligned sequences)', name: 'aligned', region: { kind: 'hit' }, direction: 'hit', testid: 'subject-download-aligned' },
+/** NCBI's items of "Download" above its Descriptions. Its files have a sequence in the direction of its record, also the aligned part of a minus-strand hit. */
+const FILES: readonly { readonly label: string; readonly name: string; readonly region: ExtractionRegion; readonly testid: string }[] = [
+  { label: 'FASTA (complete sequence)', name: 'sequences', region: { kind: 'whole' }, testid: 'subject-download-complete' },
+  { label: 'FASTA (aligned sequences)', name: 'aligned', region: { kind: 'hit' }, testid: 'subject-download-aligned' },
 ];
 const downloadId = useId();
 const downloadButton = ref<HTMLButtonElement>();
@@ -92,7 +92,7 @@ const downloadable = computed(() => marked.value.length > 0 && props.candidatesS
 watch(downloadable, (now) => {
   if (!now) downloadOpen.value = false;
 });
-function download({ name, region, direction }: (typeof FILES)[number]): void {
+function download({ name, region }: (typeof FILES)[number]): void {
   downloadOpen.value = false;
   // The chosen item leaves the page with the list; the focus stays on "Download".
   downloadButton.value?.focus();
@@ -101,7 +101,6 @@ function download({ name, region, direction }: (typeof FILES)[number]): void {
   props.files.extract(list.value, {
     sources: props.results.candidateSources(markedHsps.value),
     region,
-    direction,
     fileName: `${exportPrefix(run.snapshot)}.${name}.fa`,
   });
 }

@@ -2,9 +2,8 @@
 // chose, and the FASTA that the application writes from them. Two outputs, kept apart:
 //
 // - Sequences: the letters of a record as the engine's reader stores them (upper case, `U` of a nucleotide record as
-//   `T`, a `>?` gap line as `N` or `X`), in the record's own direction, or in that of its HSPs (`direction` 'hit'): then a
-//   nucleotide region of HSPs on the minus strand is written as its reverse complement. A region is the HSP's interval (`hit`), that
-//   interval with left and right flanks on the record's axis (`flanked`, left toward position 1), or the whole record
+//   `T`, a `>?` gap line as `N` or `X`), in the record's own direction, also for an HSP on the minus strand, as NCBI's
+//   "FASTA (aligned sequences)" writes it (BLAST web page, 2026-12-22). A region is the HSP's interval (`hit`), that interval with left and right flanks on the record's axis (`flanked`, left toward position 1), or the whole record
 //   (`whole`). Several HSPs on one record of one result list (a run's, or a PSI-BLAST round's) give one sequence each
 //   (`separate`, overlaps kept) or one interval from their smallest to their largest position (`spanning`); nothing else
 //   is merged. `whole` gives one sequence per record, listing every chosen HSP on it. Ends cut a region, and the header
@@ -12,8 +11,8 @@
 //
 //     >{id}:{from}-{to} run={N}[ round={R}] {role}_record={K}[ found_as=query_record_{F}] length={L} unit={nt|aa} hsps={Q.R,...}[ more_hsps={M}] hit_strand={plus|minus|unknown|mixed}[ requested={a}-{b}][ {title}]
 //
-//   {from}-{to} is the extracted interval (1-based, both ends included, from <= to, whatever the strand); a reverse
-//   complement has `c{to}-{from}` in its place, as in NCBI's files. Two sequences of one interval begin with the same word:
+//   {from}-{to} is the extracted interval (1-based, both ends included, from <= to, whatever the strand), as in NCBI's
+//   files. Two sequences of one interval begin with the same word:
 //   the HSPs tell them apart, and no suffix is made up. N is the run's number; `round` only for a run with rounds; role
 //   `query` or `subject`; K the record's position in the run's input plus 1, which tells records with the same ID apart.
 //   The subject of a run of -db has `subject_oid={OID}` in place of `subject_record`. `found_as` only for a subject that the
@@ -141,14 +140,9 @@ export type ExtractionRegion =
 /** How several HSPs on one record of one result list become sequences. */
 export type ExtractionJoin = 'separate' | 'spanning';
 
-/** 'record': as the record has the letters; 'hit': the reverse complement for HSPs on the minus strand of a nucleotide record. */
-export type ExtractionDirection = 'record' | 'hit';
-
 export interface ExtractionOptions {
   readonly region: ExtractionRegion;
   readonly join: ExtractionJoin;
-  /** The direction of the sequences: their records' own (without it), or that of their HSPs. */
-  readonly direction?: ExtractionDirection;
 }
 
 /** One sequence to extract: an interval of one record of a run. */
@@ -158,8 +152,6 @@ export interface ExtractionPiece extends Omit<ExtractionTarget, 'span' | 'hsp'> 
   /** The labels of the HSPs that the piece is for, in the order given. */
   readonly hsps: readonly string[];
   readonly strand: Strand | 'mixed';
-  /** The sequence is the reverse complement of the interval's letters (`ExtractionDirection` 'hit'). */
-  readonly reversed?: true;
 }
 
 export interface ExtractionPlan {
@@ -274,7 +266,7 @@ export function planExtraction(targets: readonly ExtractionTarget[], options: Ex
       group.push(target);
     }
   }
-  const { region, join, direction = 'record' } = options;
+  const { region, join } = options;
   const cut = (wanted: Interval, length: number): ClippedInterval =>
     region.kind === 'flanked' ? flanked(wanted, region.flanks, length) : clipToRecord(wanted, length);
   const piece = (members: readonly ExtractionTarget[], interval: ClippedInterval): ExtractionPiece => {
@@ -286,7 +278,6 @@ export function planExtraction(targets: readonly ExtractionTarget[], options: Ex
       interval,
       hsps: [...new Set(members.map((member) => member.hsp))],
       strand,
-      ...(direction === 'hit' && unit === 'nt' && strand === 'minus' ? { reversed: true } : {}),
     };
   };
   const pieces: ExtractionPiece[] = [];
@@ -379,7 +370,7 @@ export async function* extractionFasta(
     if (at === next) {
       let letters = lettersOf(requests[next]!);
       let end = next + 1;
-      if (letters > maxResidues && lastPiece[at] === i && piece.reversed !== true) {
+      if (letters > maxResidues && lastPiece[at] === i) {
         next = end;
         yield* streamed(piece, requests[at]!, read);
         onRecords?.(end, requests.length);
@@ -428,20 +419,8 @@ function* written(piece: ExtractionPiece, held: HeldResidues, maxResidues: numbe
   const start = held.starts[low]! + actual.from - held.intervals[low]!.from;
   const letters = held.letters.subarray(start, start + intervalLength(actual));
   yield headerLine(sequenceHeader(piece), held.title);
-  for (let from = 0; from < letters.length; from += maxResidues) {
-    const to = Math.min(from + maxResidues, letters.length);
-    yield fastaLines(piece.reversed === true ? reverseComplement(letters.subarray(letters.length - to, letters.length - from)) : letters.subarray(from, to));
-  }
+  for (let from = 0; from < letters.length; from += maxResidues) yield fastaLines(letters.subarray(from, Math.min(from + maxResidues, letters.length)));
 }
-
-/** The complement of each letter of a nucleotide record as the reader stores it; `S`, `W`, `N` and every other byte are their own. */
-const COMPLEMENT = Uint8Array.from({ length: 256 }, (_, byte) => byte);
-for (const [a, b] of ['AT', 'CG', 'MK', 'RY', 'BV', 'DH']) {
-  COMPLEMENT[a!.charCodeAt(0)] = b!.charCodeAt(0);
-  COMPLEMENT[b!.charCodeAt(0)] = a!.charCodeAt(0);
-}
-
-const reverseComplement = (letters: Uint8Array): Uint8Array => letters.map((_, i) => COMPLEMENT[letters[letters.length - 1 - i]!]!);
 
 /** The order in which `ReadResidues` takes requests: by input, and by rising position in it. */
 function byPlace(a: ResidueRequest, b: ResidueRequest): number {
@@ -515,7 +494,7 @@ const hspsText = (hsps: readonly string[]): string =>
 export function sequenceHeader(piece: ExtractionPiece): string {
   const { actual, requested } = piece.interval;
   return (
-    `${recordLabel(piece.recordId, piece)}:${piece.reversed === true ? `c${actual.to}-${actual.from}` : intervalText(actual)} ${placeText(piece)} ` +
+    `${recordLabel(piece.recordId, piece)}:${intervalText(actual)} ${placeText(piece)} ` +
     `length=${piece.recordLength} unit=${piece.unit} ${hspsText(piece.hsps)} hit_strand=${piece.strand}` +
     (isClipped(piece.interval) ? ` requested=${requested.from}-${requested.to}` : '')
   );

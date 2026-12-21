@@ -542,9 +542,8 @@ test.describe('FakeEngine build', () => {
     await button.click();
     file = await saved(page, 'subject-download-aligned');
     expect(file.name).toMatch(/^losat-run1-blastn-\S+\.aligned\.fa$/);
-    // The hit on the minus strand is written as its reverse complement.
-    const [first, second, minus] = Q1_HITS;
-    expectRecords(file.text, [first!, second!, { header: minus!.header.replace('s2:2-19 ', 's2:c19-2 '), letters: reverseComplement(minus!.letters) }]);
+    // The hit on the minus strand is in the direction of its record, as in NCBI's file of a minus-strand hit.
+    expectRecords(file.text, Q1_HITS);
     // The result is of this list of subjects: the Candidates tab does not show it, and it is here again on return.
     await addAllOfQuery(page, 4);
     await openCandidates(page, 4);

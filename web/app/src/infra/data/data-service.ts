@@ -42,6 +42,7 @@ import type {
   ArchiveLoss,
   CleanupState,
   DataGateway,
+  InputIndex,
   KeptRun,
   ResidueRead,
   ResultSetRef,
@@ -107,6 +108,8 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
 };
 /** The letters that `nextResidues` gives at a time, about: it gives what it has once it has this many. */
 const RESIDUES_PART = 1024 * 1024;
+/** Why `nextResidues` gives nothing of a reading that has ended. */
+const READING_ENDED = 'this reading of records has ended';
 /** The most bytes between two wanted HSP records that `readHspRecords` reads over rather than read twice. */
 const HIT_GAP_BYTES = 64 * 1024;
 const LF = 0x0a;
@@ -206,7 +209,7 @@ export class DataService implements DataGateway {
   private readonly runs = new Map<string, StagedRun | CommittedRun>();
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
   /** The readings of records in progress (`openResidues`). */
-  private readonly readings = new Map<string, AsyncGenerator<Uint8Array, void, void>>();
+  private readonly readings = new Map<string, { readonly parts: AsyncGenerator<Uint8Array, void, void>; readonly stop: AbortController }>();
   private readonly sessionFiles = new Map<string, { readonly prefix: string; readonly path: string }>();
   private readonly chunkBytes: number;
   private cleanup: CleanupState = { state: 'pending' };
@@ -372,17 +375,28 @@ export class DataService implements DataGateway {
     return this.deps.checker.check(reader, bytes);
   }
 
+  async indexInput(reader: FastaReader, bytes: Blob): Promise<InputIndex> {
+    const { records, reader_error: stop } = await this.deps.scanner.scan(reader, readChunks(bytes, this.chunkBytes));
+    const table = recordTable(records, bytes.size, stop?.offset);
+    return {
+      records: table.map(recordKey),
+      recordStarts: Float64Array.from(table, (record) => record.header_offset),
+      recordEnds: Float64Array.from(table, (record) => record.end_offset),
+    };
+  }
+
   async openResidues(reads: readonly ResidueRead[]): Promise<string> {
     const reading = this.deps.newToken();
-    this.readings.set(reading, this.readResidues(reads));
+    const stop = new AbortController();
+    this.readings.set(reading, { parts: this.readResidues(reads, stop.signal), stop });
     return reading;
   }
 
   async nextResidues(reading: string): Promise<Uint8Array | undefined> {
-    const parts = this.readings.get(reading);
-    if (parts === undefined) throw new Error('this reading of records has ended');
+    const open = this.readings.get(reading);
+    if (open === undefined) throw new Error(READING_ENDED);
     try {
-      const { value, done } = await parts.next();
+      const { value, done } = await open.parts.next();
       if (done !== true) return value;
     } catch (error) {
       this.readings.delete(reading);
@@ -393,20 +407,22 @@ export class DataService implements DataGateway {
   }
 
   async closeResidues(reading: string): Promise<void> {
-    const parts = this.readings.get(reading);
+    const open = this.readings.get(reading);
     this.readings.delete(reading);
-    await parts?.return();
+    // `return` alone waits until the part that is being read is full, which may take a whole pass over a run's input.
+    open?.stop.abort(new Error(READING_ENDED));
+    await open?.parts.return();
   }
 
   /** The letters of the intervals of `reads`, from one pass over each record, in parts of about RESIDUES_PART. */
-  private async *readResidues(reads: readonly ResidueRead[]): AsyncGenerator<Uint8Array, void, void> {
+  private async *readResidues(reads: readonly ResidueRead[], stop: AbortSignal): AsyncGenerator<Uint8Array, void, void> {
     let parts: Uint8Array[] = [];
     let held = 0;
     for (const { reader, bytes, record, length, intervals } of reads) {
       /** The letters of the record read so far. */
       let read = 0;
       let next = 0;
-      for await (const letters of this.deps.letters.letters({ reader, record, length }, readChunks(bytes, this.chunkBytes))) {
+      for await (const letters of this.deps.letters.letters({ reader, record, length }, untilStopped(readChunks(bytes, this.chunkBytes), stop))) {
         for (; next < intervals.length && intervals[next]!.from <= read + letters.length; next++) {
           const { from, to } = intervals[next]!;
           const start = Math.max(0, from - 1 - read);
@@ -1215,6 +1231,14 @@ async function* readChunks(file: Blob, chunkBytes: number, onRead?: (read: numbe
     const end = Math.min(file.size, offset + chunkBytes);
     yield readRange(file, offset, end);
     onRead?.(end, file.size);
+  }
+}
+
+/** The chunks, up to the one during whose reading `stop` is aborted: there it throws the signal's reason. */
+async function* untilStopped(chunks: AsyncIterable<Uint8Array>, stop: AbortSignal): AsyncGenerator<Uint8Array> {
+  for await (const chunk of chunks) {
+    stop.throwIfAborted();
+    yield chunk;
   }
 }
 

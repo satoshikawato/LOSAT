@@ -1,13 +1,13 @@
 // The letters of the records of this session's runs, for the extraction of sequences (`ReadResidues`, domain/extraction.ts):
 // a query or a subject from the FASTA that the run keeps (`InputSnapshot.bytes`), read by the engine's reader in the Data
 // worker; a subject of a `-db` run from the files of its database, read by blastdbcmd (`Coordinator.lettersTurn`).
-import type { InputRole, RecordKey } from 'losat/domain';
+import { recordMismatch, type InputRole, type RecordKey } from 'losat/domain';
 import { intervalLength } from '../domain/coordinates';
 import { databaseRuns } from '../domain/database-letters';
 import type { ReadResidues, ResidueRequest } from '../domain/extraction';
-import { recordReading, type RecordReading } from '../domain/record-reading';
-import type { InputSnapshot, RunRecord, RunSnapshot } from '../domain/run';
-import { residues, type DataGateway, type ResidueRead } from '../ports/data';
+import { recordReading } from '../domain/record-reading';
+import type { RunRecord, RunSnapshot } from '../domain/run';
+import { residues, untilAborted, type DataGateway, type InputIndex, type ResidueRead } from '../ports/data';
 import type { LettersTurn } from './coordinator';
 
 /** Records of an input are given to the Data worker together up to this many bytes, so that one record at most is copied beyond it. */
@@ -18,7 +18,7 @@ export interface ResidueSources {
   readonly run: (runId: string) => { readonly snapshot: RunSnapshot; readonly record: RunRecord } | undefined;
   /** `Coordinator.lettersTurn`. */
   readonly lettersTurn: (runId: string, signal?: AbortSignal) => Promise<LettersTurn>;
-  readonly data: Pick<DataGateway, 'openResidues' | 'nextResidues' | 'closeResidues'>;
+  readonly data: Pick<DataGateway, 'indexInput' | 'openResidues' | 'nextResidues' | 'closeResidues'>;
 }
 
 /** The letters of this session's runs for one file. */
@@ -45,8 +45,7 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
     async *read(requests) {
       /** The databases' letters that this call reads, by run. */
       const databases = new Map<string, AsyncGenerator<Uint8Array, void, void>>();
-      /** The inputs that are read whole, each given as one Blob, whatever the number of its records. */
-      const whole = new Map<Uint8Array, Blob>();
+      const whole = wholeInputs();
       for (let at = 0; at < requests.length; ) {
         signal?.throwIfAborted();
         const { runId, source, intervals } = requests[at]!;
@@ -65,14 +64,11 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
           const reads: ResidueRead[] = [];
           end = at;
           for (let bytes = 0; end < requests.length && requests[end]!.source !== 'database' && bytes < READ_BYTES; end++) {
-            const read = fastaRead(sources, requests[end]!, whole);
+            const read = await fastaRead(sources, requests[end]!, whole, signal);
             reads.push(read);
             bytes += read.bytes.size;
           }
-          for await (const letters of residues(sources.data, reads)) {
-            signal?.throwIfAborted();
-            yield letters;
-          }
+          yield* residues(sources.data, reads, signal);
         }
         at = end;
       }
@@ -84,32 +80,64 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
   };
 }
 
-/**
- * Which bytes of an input give the letters of the record that a run's HSPs call `position`. Where the engine read other
- * records than the files alone give (`RunRecord.readRecords`), `position` counts those of the engine, which the starts
- * and ends of the files' records do not tell: that record is read from the whole input, by its number.
- */
-function recordPlace(input: InputSnapshot, engineRead: readonly RecordKey[] | undefined, position: number): RecordReading | undefined {
-  if (engineRead !== undefined) return position < engineRead.length ? { start: 0, end: input.bytes.length, record: position } : undefined;
-  const start = input.recordStarts?.[position];
-  const end = input.recordEnds?.[position];
-  return start === undefined || end === undefined ? undefined : recordReading(input.bytes, { index: position, start, end });
+/** The bytes of the inputs that are read whole, each as one Blob, whatever the number of its records. */
+function wholeInputs(): (bytes: Uint8Array) => Blob {
+  const blobs = new Map<Uint8Array, Blob>();
+  return (bytes) => {
+    let blob = blobs.get(bytes);
+    if (blob === undefined) blobs.set(bytes, (blob = new Blob([bytes as Uint8Array<ArrayBuffer>])));
+    return blob;
+  };
 }
 
-/** What the Data worker reads for a request on an input of a run. */
-function fastaRead(sources: ResidueSources, { runId, source, position, length, intervals }: ResidueRequest, whole: Map<Uint8Array, Blob>): ResidueRead {
+/** Where the records of an input are in its bytes. */
+type RecordPlaces = Pick<InputIndex, 'recordStarts' | 'recordEnds'>;
+
+/** `enginePlaces` of the runs asked for, by the records that the engine read (`RunRecord.readRecords`): one index scan a run. */
+const scanned = new WeakMap<readonly RecordKey[], Promise<RecordPlaces>>();
+
+/**
+ * Where the records are that the engine read of a run's input, where they are others than the files alone give: the starts
+ * and ends of the files' records do not tell. The index scan of the whole input must find the records that the run read.
+ */
+function enginePlaces(engineRead: readonly RecordKey[], scan: () => Promise<InputIndex>): Promise<RecordPlaces> {
+  let places = scanned.get(engineRead);
+  if (places === undefined) {
+    places = scan().then(({ records, recordStarts, recordEnds }) => {
+      const mismatch = recordMismatch(engineRead, records);
+      if (mismatch !== undefined) throw new Error(`the input of a sequence to extract is not read as the run read it: ${mismatch}`);
+      return { recordStarts, recordEnds };
+    });
+    scanned.set(engineRead, places);
+    places.catch(() => scanned.delete(engineRead));
+  }
+  return places;
+}
+
+/** What the Data worker reads for a request on an input of a run, whose HSPs count the records as the engine read them. */
+async function fastaRead(
+  sources: ResidueSources,
+  { runId, source, position, length, intervals }: ResidueRequest,
+  whole: (bytes: Uint8Array) => Blob,
+  signal: AbortSignal | undefined,
+): Promise<ResidueRead> {
   const run = sources.run(runId);
   if (run === undefined) throw new Error('the run of a sequence to extract is not in this session');
   const role: InputRole = source === 'query' ? 'query' : 'subject';
   const input = run.snapshot[role];
-  const place = recordPlace(input, run.record.readRecords?.[role], position);
-  if (input.reader === undefined || place === undefined) {
+  const { reader, bytes } = input;
+  const engineRead = run.record.readRecords?.[role];
+  const places: Partial<RecordPlaces> =
+    engineRead === undefined || reader === undefined ? input : await untilAborted(enginePlaces(engineRead, () => sources.data.indexInput(reader, whole(bytes))), signal);
+  const start = places.recordStarts?.[position];
+  const end = places.recordEnds?.[position];
+  if (reader === undefined || start === undefined || end === undefined) {
     throw new Error(`the ${source} of run ${run.snapshot.number} has no FASTA record ${position + 1}`);
   }
-  let bytes: Blob | undefined;
-  if (place.start === 0 && place.end === input.bytes.length) {
-    bytes = whole.get(input.bytes);
-    if (bytes === undefined) whole.set(input.bytes, (bytes = new Blob([input.bytes as Uint8Array<ArrayBuffer>])));
-  } else bytes = new Blob([input.bytes.subarray(place.start, place.end) as Uint8Array<ArrayBuffer>]);
-  return { reader: input.reader, bytes, record: place.record, length, intervals };
+  const place = recordReading(bytes, { index: position, start, end });
+  return {
+    reader,
+    bytes: place.start === 0 && place.end === bytes.length ? whole(bytes) : new Blob([bytes.subarray(place.start, place.end) as Uint8Array<ArrayBuffer>]),
+    ...{ record: place.record, length, intervals },
+  };
 }

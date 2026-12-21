@@ -46,6 +46,7 @@ on:
       - 'python/**'
       - 'LOSAT/src/**'
       - 'LOSAT/build.rs'
+      - 'LOSAT/build/**'
       - 'LOSAT/Cargo.toml'
       - 'LOSAT/Cargo.lock'
       - 'rust-toolchain.toml'

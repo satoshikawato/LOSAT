@@ -1,0 +1,672 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastn",
+      service "megablast",
+      queries seq-loc-list {
+        int {
+          from 0,
+          to 479,
+          strand both,
+          id genbank {
+            name "KCNAMEF",
+            accession "KCW91006",
+            version 1
+          }
+        }
+      },
+      subject sequences {
+        {
+          id {
+            local str "kco1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kco1 kc12c own_lcl subject"
+                }
+              }
+            },
+            title "kc12c own_lcl subject"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 360,
+            seq-data ncbi2na '34D8675BD451151DC1ACD9C58214456FDDCEC6B5857B9AFA
+C6B16B3A7845067BC1AFDC6039BEA0C7D167379DFA37DAF9BCDE92011EB1DCE06FF5B0415BAADE
+E52BC04806E16DE9D66F7DCDC60ACE44D9E139159E9CD38D00E9FA'H
+          }
+        },
+        {
+          id {
+            local str "kcb0"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb0 kc12c own_lcl better"
+                }
+              }
+            },
+            title "kc12c own_lcl better"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 600,
+            seq-data ncbi2na '4BDDD63A7F401457BA856BF7AE0DCD9FD9EFE61041AE1841
+02F83717187D81B9C549E45237ADC10455919FD48EE52DDE05B00D16B177BD6ADB45E856AE736B
+6CD36B6DB877AE1DD282B8415A1DE08516EF9C5DD105B6E083717935659BAD28417965854BDEB9
+01B580167371BCEF5281E860C77DCE85E4814B76CD83DF776FD000580AC138D84DE85361DEF152
+BEF00D79E14049B160'H
+          }
+        },
+        {
+          id {
+            other {
+              accession "NM_912002",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">ref|NM_912002.1| kc12c own_ref subject"
+                }
+              }
+            },
+            title "kc12c own_ref subject"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 360,
+            seq-data ncbi2na '6EB4A73806F182FAEF84EF5E44038DE8E44084D83A85BE85
+9C038E14E47116BE606FAE600453AB0059F9C45BC19CE0127A0BCE041E9E7B787135207785BE6F
+E7D3AB061F773A038500D03A87A44D3717966DB831F5B79B37116B'H
+          }
+        },
+        {
+          id {
+            local str "kcb1"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb1 kc12c own_ref better"
+                }
+              }
+            },
+            title "kc12c own_ref better"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 600,
+            seq-data ncbi2na 'C4E03917A45EE4139100D0565BD005EAF8711409D6C41480
+C5B46F3AFBFA796385AEF6F9377EAF37D16016FADB9E1BD11518374B781B85238D9D2ADB5929E0
+451E9B7A0C677BA0318796DE6EB345DD6E7759E5B1C564A1AF93A1EA03854BAEB114D045840EBD
+045ADE5B9E40DC587A6E084E440E85040845460E45DC000E7B9ADB6D2140AE139BF67E967B96FD
+F45821E67ADB78EE52'H
+          }
+        },
+        {
+          id {
+            pdb {
+              mol "9KC3",
+              chain 65,
+              chain-id "A"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">pdb|9KC3|A kc12c own_pdb subject"
+                }
+              }
+            },
+            title "kc12c own_pdb subject"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 360,
+            seq-data ncbi2na 'F6F9DE7B7C5E140E7A5AFF609C09F1F459EB00D5A19E76E0
+6EBDF905E805AF1E6FE60467F45EB716F04EE52C6048E8610450513929C0041EA16EFBEF6C5E6B
+0116E76EF039012F4E6E14A10795BD02138E5B93AFE716D6580EB9'H
+          }
+        },
+        {
+          id {
+            local str "kcb2"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb2 kc12c own_pdb better"
+                }
+              }
+            },
+            title "kc12c own_pdb better"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 600,
+            seq-data ncbi2na '9C54AFF7AE85F7D340AD286B345DD6805360E96377F5E141
+02BDC1C5E5BA14034080E581C5E15645B5A03776DB145F51C4D391001592461F7A37A6DB492485
+F5B36004107ADDEE9258E8673AFE8E7819EBE795BA45259E5BA79BDE75BA85E6C05BD17DE9600E
+5B76DB831AF138003ABE787A816C6FC6B00DC51381C45485EB704D492EAF47A3A0E9E38D37DAF9
+EAF15239E052F5EDCE'H
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "KCW91004"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91004| kc12c weak_unver subject"
+                }
+              }
+            },
+            title "kc12c weak_unver subject"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 360,
+            seq-data ncbi2na 'F4101105E3805A759184101EAF7E5B001DFA07D4716E0456
+81207706F1795856F9C569C504E14186B9E1BE101BC4DF5259180E496780E6016BEBA0564A19DE
+15B04DC7701B9C0DE0C4D84EBFA4AF00E49E16006780E4B1ACD6E7'H
+          }
+        },
+        {
+          id {
+            local str "kcb3"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb3 kc12c weak_unver better"
+                }
+              }
+            },
+            title "kc12c weak_unver better"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 600,
+            seq-data ncbi2na 'EBD792585C413B7056361BD29C07B1DDB6CD1414BD1519FD
+E9E46138D37DAE1077377879F5645E060816DD69F74913B179B6F7040F4E9EF82BBE75ABEA0039
+4B9BEB9C15A7580E45356481E6B6F9367DF7DD2F6F377485867C79140F4079134E580DC07B1805
+E805ABC4EC52DE10673A16FA800492AFDAE7361000E5E061E517A07A7031DE0C60C5B4803A14AF
+9EFF527B7837C77E91'H
+          }
+        },
+        {
+          id {
+            genbank {
+              name "KCNAMEE",
+              accession "KCW91005",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91005.1|KCNAMEE kc12c weak_name subject"
+                }
+              }
+            },
+            title "kc12c weak_name subject"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 360,
+            seq-data ncbi2na 'F7D471079161BFAE4045EE5BE7738E6EF496E965815AB05B
+3B7796BC086714E00E6C5C413413774A19E0AE7BF96E73965AFEBDF51445BCD38E6CDF60141800
+E615BA4529DE87AF4E34D86B9C0C4E452F7AE670614B1140152040'H
+          }
+        },
+        {
+          id {
+            local str "kcb4"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb4 kc12c weak_name better"
+                }
+              }
+            },
+            title "kc12c weak_name better"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 600,
+            seq-data ncbi2na 'E7DE6104DE8E6E7041F5E4B10276CE45E005C45E8035EDF1
+03185E01B35E02B35607D791DDE00D38D781596820DD1C7DC7A060DF76DB596345AD1E79F52EBA
+4AB6D64BA39B5A149BAD2BC078D077827441EB78218396C145649185EE5236F051E60BD65B7581
+59E156BF19D186105148D151F797A1E5E04046BE56871E965ABC6F9F99CDE400518779CEC71837
+6FDE81796E965A0C6F'H
+          }
+        },
+        {
+          id {
+            genbank {
+              name "KCNAMEF",
+              accession "KCW91006",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91006.1|KCNAMEF q weak_alone pos1"
+                }
+              }
+            },
+            title "q weak_alone pos1"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 480,
+            seq-data ncbi2na 'AE1E56152156020AD69D684539EF67780AC1E528116FD812
+E79492DE14798456DE48DAEBAC0E7AAD6DC1F6FE7DBFAC677B936B5B71677B938EADB077E859D1
+39BBEBAFDADEF6FF4E35EE4D06084559B171ACE81B79282000D86747734506F4BA0713BD9D1BE7
+46BF6F00515E379F6FF7A5B1179BE117AE4E'H
+          }
+        },
+        {
+          id {
+            local str "kcb5"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb5 kc12c weak_alone better"
+                }
+              }
+            },
+            title "kc12c weak_alone better"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 600,
+            seq-data ncbi2na '461E5E9DE01B9D6000C408370604AFAC534D84149EE79020
+05BDEB4A0E51DDE39236F011AE1861DDB039581AC5BF7F4579B8516F79F778EEABDE1AFA5AB3A7
+5854A04BDE77DEB179C71C4DBE1DC1C7AF5607AEA1005840AFD6D145158E060BD616F35EC7902B
+F7D1608794615A738EEBABDBDCEF675B948EF6B58D58DDEB820381E7DE773BD361040BE734D351
+4B11676F7381DFA592'H
+          }
+        },
+        {
+          id {
+            pir {
+              accession "KCPIR7"
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">pir|KCPIR7| kc12c weak_pir subject"
+                }
+              }
+            },
+            title "kc12c weak_pir subject"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 360,
+            seq-data ncbi2na 'F41DCD839C519E04406C0BF938549E34D38516B03A6E044E
+167F608515BADFDEAB7B9E6002F4AB35658581B811E9148D85EE779CEBE7879C71BFA841BC1179
+7AFC61AE1C4EF6B4BA5B7012AF15B74674AF15EF56BF148E17A596'H
+          }
+        },
+        {
+          id {
+            local str "kcb6"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb6 kc12c weak_pir better"
+                }
+              }
+            },
+            title "kc12c weak_pir better"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 600,
+            seq-data ncbi2na 'EA0DDB04E5B1C5247AE776FD38D879E7DE6F85E36B351580
+6D6F7939685E5BAF6FF52BDE4B1DF958EDDBBE0037037AFDF67F7D3819DB78D8166DBE9607A361
+6E0360EBAE60492C56DC139BC4D78185E38180D16F837C56456BD29F9BCE6DBF51F5B7A09FA860
+00EADBF710206E0031BFA85685E6F9BEB4A7EA0360E61F605807855BAF41C5E5814AB9E15B9361
+59286115178006BF4D'H
+          }
+        },
+        {
+          id {
+            gi 91008,
+            local str "kcd8"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gi|91008|lcl|kcd8 kc12c disp subject"
+                }
+              }
+            },
+            title "kc12c disp subject"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 360,
+            seq-data ncbi2na '83103D83AC6747716FE71AF18165B7037DFDEA03AB879BFA
+9DBBC5EBAAC183705207900186F85E816860E40045140167152BC1F5149EAF944EE41AC045E01E
+1456EFAD634DF51C4E7B13928419E13A7E61480801156F4D49BF6F'H
+          }
+        },
+        {
+          id {
+            local str "kcb7"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb7 kc12c disp better"
+                }
+              }
+            },
+            title "kc12c disp better"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 600,
+            seq-data ncbi2na '831F715A1F40C4104EBF15BDBE014E3BA6E77A0C45345040
+78EF616DB46087702BDE0F406F934138E01201244180E6DEDFD78EE91456BCE59BAE0812AD6BC1
+005381DD1DE046785EE60EA14711561459FD840E71860EB944082B34EF770200565B1E4DC517B7
+17117958085258D8413B16CE05B6EF16B44D6D25A0471E41AEF03D0376E7EA71406D1AFA7B717A
+8016D1C71467460492'H
+          }
+        },
+        {
+          id {
+            other {
+              accession "NM_912009",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">ref|NM_912009.1| kc12c ctl_none subject"
+                }
+              }
+            },
+            title "kc12c ctl_none subject"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 360,
+            seq-data ncbi2na '0414BA05E48D9D139B87A3929D18398673516D19E17A0796
+DF1F5205616705259B781341480DFA391141F51061E776F76FABDEAD21419C5DF704083A385EB7
+BD6C4179B17A46B8529FDE9138E49E37A852F7AF6FACE6DE4A779B'H
+          }
+        },
+        {
+          id {
+            local str "kcb8"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb8 kc12c ctl_none better"
+                }
+              }
+            },
+            title "kc12c ctl_none better"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 600,
+            seq-data ncbi2na '06B580DC00676D69F7851ACD37138585245E4A15805804AF
+3B716FF7A6DBAC10678319CDACD4A03B70393B9E79E4047748D5A1C606F9AD6356EBA041021DE0
+1514A0491879E817BA141477DFAC4D6EF3806E7DD116FBF9DCE879C40F7D7B9E7AEA747D78EE6B
+59BF515A0F45AF1BC13406D1DC16EF871467AD6C4D34E4855966D6879385792BC182F7B179E001
+AC1C71141377012461'H
+          }
+        },
+        {
+          id {
+            genbank {
+              accession "KCW91010",
+              version 1
+            }
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">gb|KCW91010.1| kc12c ctl_rev subject"
+                }
+              }
+            },
+            title "kc12c ctl_rev subject"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 360,
+            seq-data ncbi2na '8417AFF45F7D06F36BDEB36BE815AB48DE7714044D15635E
+AE73614564BDDCD6F7E5B38086F0604B1E5EE9180DBE135102BBC0DE1591852E5EE5B877ACDDE0
+C5BE8549E45E440F777BD079EA746BF5E47744E0417B1C61E9E6FD'H
+          }
+        },
+        {
+          id {
+            local str "kcb9"
+          },
+          descr {
+            user {
+              type str "CFastaReader",
+              data {
+                {
+                  label str "DefLine",
+                  data str ">lcl|kcb9 kc12c ctl_rev better"
+                }
+              }
+            },
+            title "kc12c ctl_rev better"
+          },
+          inst {
+            repr raw,
+            mol na,
+            length 600,
+            seq-data ncbi2na 'ADB8517BADC517A6C5F410677BAC716D6BE1E5B5B9E794B9
+DEBAEF1517B73916F938D4675B9EA15AB9EB02082FBE1E4E7A19D6C5B3A0812351F5B78D492079
+DEB0519E19EFDD6811056DFAC6B4AB781C714A0C5B58017934081107A16BE8DBD615B04EE919E0
+07A15B06085637AAC046FDC147D04DE8D03786101185BDEB4B71564815B938DDD2060E859F15BD
+82F460F56851BD1AD1'H
+          }
+        }
+      },
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, -10 }
+        },
+        {
+          name "MaskAtHash",
+          value boolean TRUE
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 4343120
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 360
+          },
+          {
+            id str "blast_score",
+            value int 360
+          },
+          {
+            id str "e_value",
+            value real { 0, 10, 0 }
+          },
+          {
+            id str "bit_score",
+            value real { 665914169075352, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 360
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 755, 10, -1 }
+          }
+        },
+        segs denseg {
+          dim 2,
+          numseg 1,
+          ids {
+            genbank {
+              name "KCNAMEF",
+              accession "KCW91006",
+              version 1
+            },
+            genbank {
+              name "KCNAMEF"
+            }
+          },
+          starts {
+            0,
+            0
+          },
+          lens {
+            360
+          },
+          strands {
+            plus,
+            plus
+          }
+        }
+      }
+    },
+    masks {
+    },
+    ka-blocks {
+      {
+        lambda { 133270576282382, 10, -14 },
+        k { 620991117264207, 10, -15 },
+        h { 112409184650115, 10, -14 },
+        gapped FALSE
+      },
+      {
+        lambda { 128, 10, -2 },
+        k { 46, 10, -2 },
+        h { 85, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 4343120",
+      "Effective search space used: 4343120",
+      "Length adjustment: 14"
+    }
+  }
+}

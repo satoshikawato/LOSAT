@@ -459,3 +459,158 @@ fn a_read_that_fails_in_the_query_gives_ncbis_sqlite_texts() {
         crate::wording::losat_text(&ncbi_step)
     );
 }
+
+/// p512.sqlite3 followed by overflow pages up to `pages` pages of 512 bytes: page `n` (from 1)
+/// past the fixture names `next(n)` as the next page of its chain and holds the byte `n as u8` in
+/// each of its `U-4` payload bytes.
+struct ChainSrc {
+    base: Vec<u8>,
+    pages: u64,
+    next: fn(u64) -> u64,
+}
+
+impl ReadAt for ChainSrc {
+    fn len(&self) -> u64 {
+        self.pages * 512
+    }
+
+    fn read_exact_at(&self, buf: &mut [u8], offset: u64) -> Result<(), ReadError> {
+        if let Some(stored) = self.base.get(offset as usize..offset as usize + buf.len()) {
+            buf.copy_from_slice(stored);
+            return Ok(());
+        }
+        let page = offset / 512 + 1;
+        let next = (self.next)(page) as u32;
+        for (i, byte) in buf.iter_mut().enumerate() {
+            let within = (offset % 512) as usize + i;
+            *byte = match within {
+                0..=3 => next.to_be_bytes()[within],
+                _ => page as u8,
+            };
+        }
+        Ok(())
+    }
+}
+
+/// The first `want` bytes of a payload of `want` bytes, 4 of them on its page and the rest on the
+/// chain from page 4096 of `src`, whose b-tree has `page_count` pages.
+fn chain_payload(src: &ChainSrc, page_count: u64, want: u64) -> Result<Vec<u8>, ReadError> {
+    let mut db = TaxonomySqlite::open(src).unwrap();
+    db.page_count = page_count;
+    let mut page_bytes = vec![0u8; 512];
+    page_bytes[4..8].copy_from_slice(&4096u32.to_be_bytes());
+    let pg = Page {
+        data: Arc::new(page_bytes),
+        kind: 0x0d,
+        ncells: 1,
+        right: 0,
+        ptrs: 8,
+        min_cell: 8,
+    };
+    db.payload_prefix(&pg, 0, want, 4, want)
+}
+
+// SQLite reads a cell's payload through its overflow chain until it has the bytes it needs: no
+// limit of its own below SQLITE_MAX_LENGTH (1e9 bytes) and no check for a page met twice (only
+// `PRAGMA integrity_check` reports one). NCBI BLAST+ 2.17.0 reads such a taxonomy4blast.sqlite3 as
+// any other (PR #2056 review 1: a view of 1.2 MB in sqlite_master, a 20 KB view whose chain loops
+// 4 -> 5 -> 6 -> 4; rc 0 and the hits of the intact file). LOSAT reads both: a payload past 1 MiB,
+// and a chain that loops, followed until the payload's bytes are read.
+#[test]
+fn payload_prefix_reads_long_and_looping_overflow_chains_as_sqlite_does() {
+    let chunk = 512 - 4;
+    // 2 MiB: 4 bytes on the cell's page, the rest on 4,129 overflow pages of 508 bytes, pages
+    // 4096 to 8224 of a file of 8,448 pages.
+    let long = ChainSrc {
+        base: load("p512.sqlite3"),
+        pages: 8_448,
+        next: |n| n + 1,
+    };
+    let want = 2 * 1024 * 1024;
+    let out = chain_payload(&long, long.pages, want).unwrap();
+    assert_eq!(out.len() as u64, want);
+    for (k, piece) in out[4..].chunks(chunk).enumerate() {
+        assert!(
+            piece.iter().all(|&byte| byte == (4096 + k) as u8),
+            "page {k}"
+        );
+    }
+
+    let looping = ChainSrc {
+        base: load("p512.sqlite3"),
+        pages: 8_192,
+        next: |n| if n == 4098 { 4096 } else { n + 1 },
+    };
+    let out = chain_payload(&looping, looping.pages, 20_000).unwrap();
+    assert_eq!(out.len(), 20_000);
+    for (k, piece) in out[4..].chunks(chunk).enumerate() {
+        assert!(
+            piece.iter().all(|&byte| byte == (4096 + k % 3) as u8),
+            "page {k}"
+        );
+    }
+}
+
+// SQLite 3.26.0, which NCBI BLAST+ 2.17.0 links, reads an overflow page through its pager with no
+// check against the b-tree's page count (`accessPayload`): a page that the file holds past that
+// count reads from the file, and a page past the end of the file reads as zeros
+// (`getPageNormal`), whose next page number, 0, ends the chain. NCBI reads a
+// taxonomy4blast.sqlite3 whose 20 KB view names, for its last overflow page, the page after the
+// file's last one (rc 0, the hits of the intact file, empty standard error; PR #2056 fix round 1,
+// pr2056/fix2/probe_past). A chain that needs bytes past that zero page ends early, as in SQLite;
+// the pager refuses the lock page (the one at byte 0x40000000), a page past 2^31 - 1, and one past
+// its limit `SQLITE_MAX_PAGE_COUNT`.
+#[test]
+fn overflow_pages_past_the_page_count_read_as_sqlite_reads_them() {
+    let chunk = 512 - 4;
+    let src = ChainSrc {
+        base: load("p512.sqlite3"),
+        pages: 8_192,
+        next: |n| n + 1,
+    };
+    let page_bytes = |out: &[u8]| {
+        out.chunks(chunk)
+            .enumerate()
+            .all(|(k, piece)| piece.iter().all(|&byte| byte == (4096 + k) as u8))
+    };
+    // Pages 4096 to 8192 of the file, then 100 bytes of page 8193, past its end: zeros.
+    let held = 4_097 * chunk;
+    let want = 4 + held as u64 + 100;
+    let out = chain_payload(&src, src.pages, want).unwrap();
+    assert_eq!(out.len() as u64, want);
+    assert!(page_bytes(&out[4..4 + held]));
+    assert!(out[4 + held..].iter().all(|&byte| byte == 0));
+    // Bytes left past the zero page: the chain ends early.
+    let error = chain_payload(&src, src.pages, want + chunk as u64)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("overflow chain ends early"), "{error}");
+    // The b-tree's page count (the header's) below the pages of the file: the chain reads on.
+    let out = chain_payload(&src, 4_096, 4 + 3 * chunk as u64).unwrap();
+    assert!(page_bytes(&out[4..]));
+    let refused: [(fn(u64) -> u64, &str); 3] = [
+        (
+            |n| if n == 4096 { 2_097_153 } else { n + 1 },
+            "[11] database disk image is malformed",
+        ),
+        (
+            |n| if n == 4096 { 2_147_483_648 } else { n + 1 },
+            "[11] database disk image is malformed",
+        ),
+        (
+            |n| if n == 4096 { 1_073_741_824 } else { n + 1 },
+            "[13] database or disk is full",
+        ),
+    ];
+    for (next, code) in refused {
+        let src = ChainSrc {
+            base: load("p512.sqlite3"),
+            pages: 8_192,
+            next,
+        };
+        let error = chain_payload(&src, src.pages, 4 + 2 * chunk as u64)
+            .unwrap_err()
+            .to_string();
+        assert!(error.starts_with(code), "{error}");
+    }
+}

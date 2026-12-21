@@ -334,6 +334,7 @@ fn a_string_byte_from_0x7f_up_is_written_as_it_is_and_a_control_byte_is_an_error
             byte: 1,
             position: StreamPosition::Line(4),
             string: std::sync::Arc::from(&[][..]),
+            fixed: 0,
         }]
     );
     assert_eq!(
@@ -584,7 +585,7 @@ impl<E: Encoder> Encoder for Flushing<'_, E> {
         self.inner.end_document();
         self.flush();
     }
-    fn begin_sequence(&mut self, type_name: &str) {
+    fn begin_sequence(&mut self, type_name: &'static str) {
         self.inner.begin_sequence(type_name);
         self.flush();
     }
@@ -600,7 +601,7 @@ impl<E: Encoder> Encoder for Flushing<'_, E> {
         self.inner.end_named();
         self.flush();
     }
-    fn member(&mut self, name: &str, tag: u8) {
+    fn member(&mut self, name: &'static str, tag: u8) {
         self.inner.member(name, tag);
         self.flush();
     }
@@ -620,7 +621,7 @@ impl<E: Encoder> Encoder for Flushing<'_, E> {
         self.inner.end_list();
         self.flush();
     }
-    fn variant(&mut self, type_name: &str, name: &str, tag: u8) {
+    fn variant(&mut self, type_name: &'static str, name: &'static str, tag: u8) {
         self.inner.variant(type_name, name, tag);
         self.flush();
     }

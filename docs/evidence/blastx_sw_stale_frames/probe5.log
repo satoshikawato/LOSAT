@@ -1,0 +1,41 @@
+wsq: untimed request 15270 rl4sites-c45: 2 CPUs on node 0
+wsq: lease 15270 rl4sites-c45: node 0 CPUs 88-89 (waited 1 s)
+== pair qok1_rc sfail
+  ncbi1 rc 0 out 0 sha e3b0c44298fc err b''
+  ncbi2 rc 0 out 0 sha e3b0c44298fc err b''
+  losat rc 0 out 0 sha e3b0c44298fc err b''
+== pair qok1_rc sfail4
+  ncbi1 rc 0 out 0 sha e3b0c44298fc err b''
+  ncbi2 rc 0 out 0 sha e3b0c44298fc err b''
+  losat rc 0 out 0 sha e3b0c44298fc err b''
+== pair qok1_rc sok1
+  ncbi1 rc -11 out 0 sha e3b0c44298fc err b''
+  ncbi2 rc -11 out 0 sha e3b0c44298fc err b''
+  losat rc 3 out 0 sha e3b0c44298fc err b'LOSAT engine error: Traceback failed\n'
+== pair tks_W_nt sfail
+  ncbi1 rc 3 out 0 sha e3b0c44298fc err b'BLAST engine error: Traceback failed\n'
+  ncbi2 rc 3 out 0 sha e3b0c44298fc err b'BLAST engine error: Traceback failed\n'
+  losat rc 3 out 0 sha e3b0c44298fc err b'LOSAT engine error: Traceback failed\n'
+== pair tks_W_nt sfail4
+  ncbi1 rc 3 out 0 sha e3b0c44298fc err b'BLAST engine error: Traceback failed\n'
+  ncbi2 rc 3 out 0 sha e3b0c44298fc err b'BLAST engine error: Traceback failed\n'
+  losat rc 3 out 0 sha e3b0c44298fc err b'LOSAT engine error: Traceback failed\n'
+== pair tks_W_nt sok1
+  ncbi1 rc 0 out 0 sha e3b0c44298fc err b''
+  ncbi2 rc 0 out 0 sha e3b0c44298fc err b''
+  losat rc 0 out 0 sha e3b0c44298fc err b''
+== pair qok1_nt sfail
+  ncbi1 rc 0 out 0 sha e3b0c44298fc err b''
+  ncbi2 rc 0 out 0 sha e3b0c44298fc err b''
+  losat rc 0 out 0 sha e3b0c44298fc err b''
+== pair qok1_nt sfail4
+  ncbi1 rc 0 out 0 sha e3b0c44298fc err b''
+  ncbi2 rc 0 out 0 sha e3b0c44298fc err b''
+  losat rc 0 out 0 sha e3b0c44298fc err b''
+== pair qok1_nt sok1
+  ncbi1 rc 3 out 0 sha e3b0c44298fc err b'BLAST engine error: Traceback failed\n'
+  ncbi2 rc 3 out 0 sha e3b0c44298fc err b'BLAST engine error: Traceback failed\n'
+  losat rc 3 out 0 sha e3b0c44298fc err b'LOSAT engine error: Traceback failed\n'
+== gdb qok1_rc alone vs subj.faa
+  gdb ['enter hspcnt=2 listlen=2 list=0x2944280 ctx=2 oid=1', 'Program received signal SIGSEGV, Segmentation fault.']
+  losat q0 alone rc 3 out 0 sha e3b0c44298fc err b'LOSAT engine error: Traceback failed\n'

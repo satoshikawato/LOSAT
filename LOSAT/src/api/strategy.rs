@@ -124,19 +124,6 @@ fn import_run(command: &Commands) -> Option<&crate::report::archive::read::impor
     }
 }
 
-fn import_run_mut(
-    command: &mut Commands,
-) -> Option<&mut crate::report::archive::read::import::ImportRun> {
-    match command {
-        Commands::Blastp(args) => args.import.as_mut(),
-        Commands::Tblastn(args) => args.import.as_mut(),
-        Commands::Blastn(args) => args.import.as_mut(),
-        Commands::Tblastx(args) => args.import.as_mut(),
-        Commands::Blastx(args) => args.import.as_mut(),
-        _ => None,
-    }
-}
-
 /// The query range that the strategy gives (`-query_loc` of the command line's import comes from
 /// the strategy's `QueryRange`, `Start::run`): the search's range where the argv has none.
 pub(crate) fn query_range(
@@ -171,21 +158,6 @@ fn set_out(command: &mut Commands, path: &Path) {
     }
 }
 
-/// The warnings that the import posts before the program's own (`RecoverSearchStrategy`'s and
-/// the strategy's own, before the arguments' options are checked), taken from the arguments so
-/// that the search, which writes them itself in one of its entries (tblastn's), does not write
-/// them twice. A search of records writes them once at its start, first. The warnings for the
-/// options that the strategy replaces (`x_IssueWarningsForIgnoredOptions`) are the search's own,
-/// after the formatting handler's.
-pub fn take_warnings(command: &mut Commands) -> Vec<u8> {
-    let Some(run) = import_run_mut(command) else {
-        return Vec::new();
-    };
-    let lines = run.warning_lines();
-    run.warnings.clear();
-    lines
-}
-
 /// A search strategy read for a search (`Search::read_strategy`): the options that the
 /// command line's import takes from the search's argv and from the strategy, and the queries and
 /// subjects (or the database) that the strategy carries. [`Inputs::strategy`](super::Inputs::strategy)
@@ -196,9 +168,9 @@ pub struct Strategy {
     argv: Vec<String>,
     /// The arguments of the engine's import of the strategy file, made once when the strategy is
     /// read: each of the search's calls takes a copy (`command`). The sequence texts are not here
-    /// (they became the records below), and each copy has the import's warnings, which a call
-    /// takes for itself (`take_warnings`). Nothing changes them after the read, so a call that
-    /// panics leaves them whole: the strategy stays unwind-safe, as [`Inputs`](super::Inputs) and
+    /// (they became the records below), and each copy has the import's warnings, which the call's
+    /// run writes first (`ReportOutputs::run_records`). Nothing changes them after the read, so a
+    /// call that panics leaves them whole: the strategy stays unwind-safe, as [`Inputs`](super::Inputs) and
     /// [`Batches`](super::Batches) that refer to it are, although the arguments hold trait objects
     /// (the window masker's counts source).
     applied: std::panic::AssertUnwindSafe<Commands>,

@@ -784,9 +784,10 @@ fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
 
 /// A run whose argv gives its own inputs over the strategy's posts the import's warnings first
 /// (`Overriding database/subject in saved strategy`, `Overriding query in saved strategy`), and
-/// its archive holds them, as NCBI's does: whichever format the argv names, stream 13 is NCBI's
-/// `-outfmt 11` and stream 3 NCBI's standard error (rows `I.<program>.sub.own.f11`, the strategy
-/// of subject sequences, and `I.<program>.db.own.f11`, that of a database).
+/// its archive holds them, as NCBI's does: stream 4 of an argv of `-outfmt 11` and stream 13 of
+/// one without it are NCBI's `-outfmt 11`, and stream 3 NCBI's standard error (rows
+/// `I.<program>.sub.own.f11`, the strategy of subject sequences, and `I.<program>.db.own.f11`,
+/// that of a database).
 #[test]
 fn the_archive_holds_the_warnings_of_the_strategys_overridden_inputs() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
@@ -820,14 +821,17 @@ fn the_archive_holds_the_warnings_of_the_strategys_overridden_inputs() {
             let text = String::from_utf8_lossy(bytes).replace('\n', "");
             text.replace(&absolute, relative)
         };
-        for own in [&args[2..], &args[2..args.len() - 2]] {
+        for (own, place) in [
+            (&args[2..], STREAM_CUSTOM),
+            (&args[2..args.len() - 2], STREAM_ARCHIVE),
+        ] {
             let words = [&[cells[1], args[0], file][..], own].concat();
             let streams = run_imported(&words, &input("-query"), &input("-subject"))
                 .unwrap_or_else(|error| panic!("{words:?}: {error}"));
             let stream = |id: u32| streams.get(&id).map_or(&[][..], Vec::as_slice);
-            let saved = stream(STREAM_ARCHIVE);
+            let saved = stream(place);
             if saved != archive && !(database && unwrapped(saved) == unwrapped(&archive)) {
-                failed.push(format!("{words:?}: stream 13 is NCBI's -outfmt 11"));
+                failed.push(format!("{words:?}: stream {place} is NCBI's -outfmt 11"));
             }
             if stream(STREAM_DIAGNOSTICS) != diagnostics {
                 let stderr = String::from_utf8_lossy(stream(STREAM_DIAGNOSTICS));

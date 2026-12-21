@@ -604,14 +604,19 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     max_pct_red = float(max_mem_r["mem_reduction"])
 
     def _share(pct: float, red: float) -> str:
-        """`44% (1/2.3)` from the row's mem_reduction; at or above BLAST+ the percent alone (as fmt_mem_share)."""
-        return f"{fmt_pct(pct)} ({fmt_frac(red)})" if pct < 100.0 else fmt_pct(pct)
+        """`44% (1/2.3)` from the row's mem_reduction; near, at or above BLAST+'s the percent alone (fmt_mem_share)."""
+        return f"{fmt_pct(pct)} ({fmt_frac(red)})" if pct < 99.5 else fmt_mem_share(pct, 100.0)
 
     # b: a row at or above BLAST+'s memory runs past 100 % (draw_shrink_mem_bar); its label moves right of the bar, the
     # axis grows to hold it, and the legend gains the `over` row, as in Fig 2.
     mem_pcts = [100.0 * float(r["losat_rss_mib"]) / float(r["ncbi_rss_mib"]) for r in std16 + util]
-    # A utility can have several workload rows (makeblastdb on 16S and on GRCh38); the title counts utilities.
-    n_util = len(dict.fromkeys(r["label"] for r in util))
+    # The title names each utility program once: one can have several rows (`makeblastdb (nucl)`, `makeblastdb (prot)`).
+    measured = _and_list([f"all {len(std16)} search modes measured", *dict.fromkeys(_base_tool(r["label"]) for r in util)])
+    lo_txt, hi_txt = (f"{fmt_fold(float(r['speedup']))} ({r['label']})" for r in (slow_r, fast_r))
+    if float(slow_r["speedup"]) >= 1.0:
+        speed_txt = f"16-thread wall time: {lo_txt} to {fmt_fold(float(fast_r['speedup']))} faster ({fast_r['label']})"
+    else:
+        speed_txt = f"At 16 threads LOSAT runs at {lo_txt} to {hi_txt} the speed of BLAST+"
     any_over = max(mem_pcts) >= 100.0
     better = not any_over and all(float(r["speedup"]) >= 1.0 for r in std + util)
     same_output = all(r["parity"] in FIG1_SAME_OUTPUT for r in std)
@@ -622,8 +627,8 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     fig = new_fig((13.4, base_h), theme)
     add_header(
         fig,
-        f"LOSAT v{need_meta(meta, 'losat_version', 'fig1')} {'outperforms' if better else 'vs'} NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig1')} across all {len(std16)} search modes and {n_util} utilities",
-        f"16-thread wall time: {fmt_fold(float(slow_r['speedup']))} ({slow_r['label']}) to {fmt_fold(float(fast_r['speedup']))} faster ({fast_r['label']})  \u00b7  "
+        f"LOSAT v{need_meta(meta, 'losat_version', 'fig1')} {'outperforms' if better else 'vs'} NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig1')} in {measured}",
+        f"{speed_txt}  \u00b7  "
         f"Peak memory: {_share(min_pct, min_pct_red)} to {_share(max_pct, max_pct_red)} of BLAST+"
         + ("  \u00b7  Same output as BLAST+ in every search" if same_output else ""),
         theme,
@@ -704,8 +709,12 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             r16, r1 = by_kt[(str(item), 16)], by_kt[(str(item), 1)]
             s16, s1 = float(r16["speedup"]), float(r1["speedup"])
             ax_s.plot([1.0, max(s16, s1)], [yv, yv], color=theme["losat_soft"], linewidth=2.2, solid_capstyle="butt", zorder=3)
-            ax_s.scatter([s1], [yv], marker="o", s=38, facecolors=theme["surface"], edgecolors=theme["losat"], linewidths=1.6, zorder=4)
+            # The 1t ring is filled under the 16t dot and outlined above it, with a surface-coloured edge around the
+            # outline: where the two speedups are close, both marks show (a dot inside a ring).
+            ax_s.scatter([s1], [yv], marker="o", s=38, color=theme["surface"], linewidths=0, zorder=4)
             ax_s.scatter([s16], [yv], marker="o", s=48, color=theme["losat"], zorder=5)
+            for col, lw in ((theme["surface"], 3.2), (theme["losat"], 1.6)):
+                ax_s.scatter([s1], [yv], marker="o", s=38, facecolors="none", edgecolors=col, linewidths=lw, zorder=6)
             ends.append((max(s16, s1), draw_two_lines(
                 ax_s, max(s16, s1, 1.0), yv, f"{fmt_fold(s16)} (16t)  \u00b7  {fmt_fold(s1)} (1t)",
                 f"16t: {fmt_sec(float(r16['losat_wall_s']))} vs {fmt_sec(float(r16['ncbi_wall_s']))}", theme, dx=lbl_gap)))
@@ -734,7 +743,7 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     ax_s.set_xlim(x_lo, x_hi)
     ax_s.axvspan(1.0, x_hi, color=theme["zone"], alpha=0.55, zorder=0)
     ax_s.axvline(1.0, color=theme["ref"], linewidth=1.15, zorder=2)
-    ax_s.set_xlabel("Faster \u2192   Wall-time speedup (BLAST+ \u00f7 LOSAT)", fontsize=7.8, color=theme["ink2"], labelpad=4)
+    ax_s.set_xlabel("Faster \u2192   Wall-time speedup (BLAST+ \u00f7 LOSAT, log)", fontsize=7.8, color=theme["ink2"], labelpad=4)
     add_panel(ax_s, "a", "Speedup at 16 threads (16t) and 1 thread (1t)", theme, y=y_panel, sub=grey)
 
     def _runs_summary(rows_t: list[dict[str, str]]) -> str:
@@ -745,7 +754,7 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             by_pair[(int(r["losat_runs"]), int(r["ncbi_runs"]))].append(r["label"])
         main_pair = max(by_pair, key=lambda k: len(by_pair[k]))
         lo_m, nc_m = main_pair
-        head = plural(lo_m, "run") if lo_m == nc_m else f"{lo_m} LOSAT / {nc_m} NCBI"
+        head = ("one run each" if lo_m == 1 else f"{lo_m} runs") if lo_m == nc_m else f"{lo_m} LOSAT / {nc_m} NCBI"
         excs = []
         for pair, lbls in sorted(by_pair.items(), key=lambda kv: (-len(kv[1]), kv[0])):
             if pair == main_pair:
@@ -762,7 +771,8 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     std1 = [r for r in std if int(r["threads"]) == 1]
     util_runs = [{"label": f"{r['label']}, {r['short_desc']}", "losat_runs": r["runs"], "ncbi_runs": r["runs"]} for r in util]
     if len({(r["losat_runs"], r["ncbi_runs"]) for r in std}) == 1:
-        runs_txt = f"medians of {_runs_summary(std + util_runs)}"
+        runs_txt = _runs_summary(std + util_runs)
+        runs_txt = f"from {runs_txt}" if runs_txt.startswith("one run") else f"medians of {runs_txt}"
     else:
         runs_txt = f"medians; at 16t: {_runs_summary(std16)}; at 1t: {_runs_summary(std1)}; utilities: {_runs_summary(util_runs)}"
 

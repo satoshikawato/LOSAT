@@ -2763,11 +2763,11 @@ DIST_NOTE_WORDS = {
     "cold_cache": "cold cache",
     "mt_mode_1": "-mt_mode 1",
     "subject_one_thread": "BLAST+ runs -subject on one thread",
-    "suite_excluded": "runs for the thread, WebAssembly and utility comparisons",
+    "suite_excluded": "runs of the thread series in Fig 3 e, f",
     "v20_inputs_changed": "v2.0 rows whose inputs changed later",
     "arm_not_ok": NO_RESULT_WORDS,
     "not_closest_to_16t": "other thread counts of a plotted case",
-    "same_experiment": "same run as another case",
+    "same_experiment": "same search as another point",
 }
 FIG7_DB_SIZE_KEYS = (1e6, 1e8, 1e10)  # dot-area legend keys, bytes
 
@@ -2900,8 +2900,8 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     mp_lo, mp_hi = min(mps) * 0.6, max(max(mps) * 1.2, 125.0)
     sp_ticks = [t for t in (0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000) if sp_lo <= t <= sp_hi]
     mp_ticks = [t for t in (0.1, 0.2, 1, 5, 25, 100) if mp_lo <= t <= mp_hi]
-    style_log_x(ax_s, sp_ticks, [f"{t:g}\u00d7" for t in sp_ticks], theme, tick_fs=7.4, skip_one=True)
-    style_log_x(ax_m, mp_ticks, ["100%\n(BLAST+)" if t == 100 else f"{t:g}%\n(1/{100 / t:g})" for t in mp_ticks], theme, tick_fs=7.4)
+    style_log_x(ax_s, sp_ticks, [f"{t:,g}\u00d7" for t in sp_ticks], theme, tick_fs=7.4, skip_one=True)
+    style_log_x(ax_m, mp_ticks, ["100%\n(BLAST+)" if t == 100 else f"{t:g}%\n(1/{100 / t:,g})" for t in mp_ticks], theme, tick_fs=7.4)
     ax_s.set_xlim(sp_lo, sp_hi)
     ax_m.set_xlim(mp_lo, mp_hi)
     ax_s.axvline(1.0, color=theme["ref"], linewidth=1.1, zorder=2)
@@ -2952,11 +2952,13 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     series: dict[str, list[tuple[int, float]]] = {}
     for r in sw:
         series.setdefault(r["mode"], []).append((int(r["identity_pct"]), float(r["speedup"])))
-    colors = [theme["losat"], theme["wasm"], theme["diamond"], theme["mmseqs"], theme["vsearch"]]
+    # One ink colour: the colours of a, b mean query length classes. The modes differ in line style and marker.
+    looks = (("-", "o"), ("--", "s"), (":", "^"), ("-.", "D"), ((0, (7, 1.5)), "v"))
     ax_c.axhline(1.0, color=theme["ref"], linewidth=0.9, linestyle="--", zorder=1)
     for i, (m, pts) in enumerate(series.items()):
         pts.sort()
-        ax_c.plot([p[0] for p in pts], [p[1] for p in pts], marker="o", linewidth=1.8, markersize=4.6, color=colors[i % len(colors)], label=m, zorder=3)
+        ls, mk = looks[i % len(looks)]
+        ax_c.plot([p[0] for p in pts], [p[1] for p in pts], ls=ls, marker=mk, linewidth=1.5, markersize=4.8, color=theme["ink"], label=m, zorder=3)
     ids = sorted({int(r["identity_pct"]) for r in sw})
     if ids:
         ax_c.set_xlim(ids[0] - 2, ids[-1] + 2)
@@ -2982,7 +2984,7 @@ def render_fig7(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     mem_sw = [float(r["mem_share_pct"]) for r in sw]
     sub_c = f"LOSAT memory over the sweep: {fmt_mem_share(min(mem_sw), 100.0)} to {fmt_mem_share(max(mem_sw), 100.0)} of BLAST+" if mem_sw else ""
     add_panel(ax_c, "c", "Speedup across read identity (nucleotide modes)", theme, y=1.06, sub=sub_c)
-    leg = ax_c.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, fontsize=7.6, handlelength=2.0)
+    leg = ax_c.legend(loc="upper left", bbox_to_anchor=(1.01, 1.0), frameon=False, fontsize=7.6, handlelength=3.4)
     for t in leg.get_texts():
         t.set_color(theme["ink"])
 

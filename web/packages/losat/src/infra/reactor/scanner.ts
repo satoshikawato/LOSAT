@@ -34,10 +34,10 @@ export class ReactorScanner implements RecordScanner {
   /** `instantiate` opens an instance of the serial module for each scan. */
   constructor(private readonly instantiate: () => Promise<ReactorAbi>) {}
 
-  async scan(reader: FastaReader, chunks: AsyncIterable<Uint8Array>): Promise<ScanResponse> {
+  async scan(reader: FastaReader, chunks: AsyncIterable<Uint8Array>, signal?: AbortSignal): Promise<ScanResponse> {
     // Before the place, which only the `finally` below gives back.
     const iterator = chunks[Symbol.asyncIterator]();
-    const leave = await this.places.take();
+    let leave: (() => void) | undefined;
     /** The chunks ended. A scan that stops before lets them go (`return`), as `for await` does. */
     let ended = false;
     const next = async (): Promise<IteratorResult<Uint8Array>> => {
@@ -48,6 +48,8 @@ export class ReactorScanner implements RecordScanner {
       return result;
     };
     try {
+      // A read that is stopped while it waits for its place leaves the queue.
+      leave = await this.places.take(signal);
       // The first chunk comes before the instance: a read that was stopped while it waited for its place opens none.
       let chunk = await next();
       const abi = await openInstance(this.instantiate);
@@ -65,7 +67,7 @@ export class ReactorScanner implements RecordScanner {
       }
       throw error;
     } finally {
-      leave();
+      leave?.();
     }
   }
 }

@@ -1101,6 +1101,38 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     expect(calls).toEqual(['open x.fa.gz', 'cancel']);
   });
 
+  it('stops a read, compressed or plain, that waits for its turn to be scanned: a compressed one lets its inflation go at once', async () => {
+    // The scanner's places are all taken (MAX_SCANS long reads, ReactorScanner): a scan waits until its signal is given.
+    const signals: Array<AbortSignal | undefined> = [];
+    let asked = (): void => undefined;
+    const waiting: RecordScanner = {
+      scan: (_reader, _chunks, signal) =>
+        new Promise((_resolve, reject) => {
+          signals.push(signal);
+          signal?.addEventListener('abort', () => reject(signal.reason));
+          asked();
+        }),
+    };
+    const { inflater, calls } = scripted({ compression: 'gzip', plain: 'x.fa' });
+    const { data } = service({ inflater, scanner: waiting });
+    const stop = new AbortController();
+    let turn = new Promise<void>((resolve) => (asked = resolve));
+    const added = data.addSource(new File([LARGE], 'x.fa.gz'), NUCLEOTIDE, undefined, stop.signal);
+    await turn;
+    stop.abort();
+    await expect(added).rejects.toMatchObject({ name: 'AbortError' });
+    // Nothing of it was inflated, and the inflation (in the Data worker, with its place among MAX_INFLATIONS) is let go.
+    expect(calls).toEqual(['open x.fa.gz', 'cancel']);
+    const source = await data.addSource(new File([LARGE], 'x.fa'));
+    const stopPlain = new AbortController();
+    turn = new Promise<void>((resolve) => (asked = resolve));
+    const indexed = data.indexSource(source.sourceId, NUCLEOTIDE, undefined, stopPlain.signal);
+    await turn;
+    stopPlain.abort();
+    await expect(indexed).rejects.toMatchObject({ name: 'AbortError' });
+    expect(signals).toEqual([stop.signal, stopPlain.signal]);
+  });
+
   it("stops inflating a tool's file once its signal is given, before its first range too, and leaves nothing of it", async () => {
     const { inflater, calls } = scripted({ compression: 'gzip' });
     const stop = new AbortController();

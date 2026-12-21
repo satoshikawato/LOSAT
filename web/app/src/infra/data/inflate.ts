@@ -90,8 +90,8 @@ class PartCollector {
 export interface InflateOptions<T> {
   /** The most bytes that may come out; none when absent. */
   readonly maxBytes?: number;
-  /** Takes the inflated bytes in order, as they come (`FirstRead.scanned`). */
-  readonly scan?: ((chunks: AsyncIterable<Uint8Array>) => Promise<T>) | undefined;
+  /** Takes the inflated bytes in order, as they come (`FirstRead.scanned`), and the signal, which also ends its wait for its turn. */
+  readonly scan?: ((chunks: AsyncIterable<Uint8Array>, signal?: AbortSignal) => Promise<T>) | undefined;
   /** Told, after each range of the file, how many of the file's own bytes have been read, and its size. */
   readonly onRead?: ((read: number, size: number) => void) | undefined;
   /** Ends the inflation at its next range; the call then rejects with the signal's reason. */
@@ -155,7 +155,8 @@ export async function inflateAndScan<T>(file: File, inflater: FileInflater, opti
   const pass = ranges(inflation);
   // The scan gets no `return`: when it stops at an error, the pass goes on below.
   const chunks: AsyncIterable<Uint8Array> = { [Symbol.asyncIterator]: () => ({ next: () => pass.next() }) };
-  const scanned = scan === undefined ? undefined : await settled(scan(chunks));
+  // A scan that is stopped while it waits for its turn fails at once, and the pass below then cancels the inflation.
+  const scanned = scan === undefined ? undefined : await settled(scan(chunks, signal));
   while (failure === undefined && (await pass.next()).done !== true);
   if (failure !== undefined) throw (failure as { readonly error: unknown }).error;
   const plain = new File(collector.finish(), inflation.plainName, { type: 'text/plain' });

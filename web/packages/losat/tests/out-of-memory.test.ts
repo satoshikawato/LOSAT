@@ -65,6 +65,30 @@ describe('Places', () => {
     (await waits[1]!)();
     expect(taken).toEqual(['a', 'b']);
   });
+
+  it('lets one who waits leave the queue once its signal is given, so that the place goes to the next, also when handed over then', async () => {
+    const places = new Places(1);
+    const leave = await places.take();
+    const stops = [new AbortController(), new AbortController()];
+    const taken: string[] = [];
+    const take = (name: string, signal?: AbortSignal) => places.take(signal).then((left) => (taken.push(name), left));
+    const stopped = failure(take('a', stops[0]!.signal));
+    const handed = failure(take('b', stops[1]!.signal));
+    const next = take('c');
+    stops[0]!.abort(new Error('a is no longer wanted'));
+    expect(await stopped).toEqual(new Error('a is no longer wanted'));
+    // The place is left to b, and b's signal is given before b has it: it goes on to c.
+    leave();
+    stops[1]!.abort(new Error('b is no longer wanted'));
+    expect(await handed).toEqual(new Error('b is no longer wanted'));
+    const leaveC = await next;
+    expect(taken).toEqual(['c']);
+    // One whose signal was given before it asks takes no place.
+    expect(await failure(places.take(stops[0]!.signal))).toEqual(new Error('a is no longer wanted'));
+    leaveC();
+    (await places.take())();
+    expect(taken).toEqual(['c']);
+  });
 });
 
 describe('ReactorScanner', () => {
@@ -112,6 +136,42 @@ describe('ReactorScanner', () => {
     expect(opened).toBe(MAX_SCANS + 2);
     for (const end of ends) end();
     expect(await Promise.all(scans)).toEqual([undefined, new Error('no longer wanted'), ...Array<undefined>(MAX_SCANS).fill(undefined)]);
+  });
+
+  it('lets a scan that waits for its place leave the queue once its signal is given: it opens nothing, and the next one gets the place', async () => {
+    let opened = 0;
+    const scanner = new ReactorScanner(async () => (opened++, engine().abi));
+    const ends: Array<() => void> = [];
+    const held = () =>
+      scanner.scan(
+        READER,
+        (async function* () {
+          yield INPUT;
+          await new Promise<void>((resolve) => ends.push(resolve));
+        })(),
+      );
+    const running = Array.from({ length: MAX_SCANS }, held);
+    await vi.waitFor(() => expect(ends).toHaveLength(MAX_SCANS));
+    const stop = new AbortController();
+    let pulled = 0;
+    let returned = 0;
+    const chunks: AsyncIterable<Uint8Array> = {
+      [Symbol.asyncIterator]: () => ({
+        next: async () => (pulled++, { done: true, value: undefined }),
+        return: async () => (returned++, { done: true, value: undefined }),
+      }),
+    };
+    const stopped = failure(scanner.scan(READER, chunks, stop.signal));
+    const after = held();
+    stop.abort(new DOMException('no longer wanted', 'AbortError'));
+    // At once: every place is still held.
+    expect(await stopped).toMatchObject({ name: 'AbortError', message: 'no longer wanted' });
+    expect([pulled, returned, opened]).toEqual([0, 1, MAX_SCANS]);
+    ends[0]!();
+    await vi.waitFor(() => expect(ends).toHaveLength(MAX_SCANS + 1));
+    for (const end of ends) end();
+    await Promise.all([...running, after]);
+    expect(opened).toBe(MAX_SCANS + 1);
   });
 
   it('opens no instance for a read that was stopped while it waited for its place, and lets the chunks go when it stops before them', async () => {

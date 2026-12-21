@@ -260,7 +260,10 @@ export class DataService implements DataGateway {
     signal?: AbortSignal,
   ): Promise<SourceRef> {
     if (!(given instanceof Blob)) throw new TypeError('a source must be a File');
-    const scan = reader === undefined ? undefined : (chunks: AsyncIterable<Uint8Array>) => this.deps.scanner.scan(reader, chunks);
+    const scan =
+      reader === undefined
+        ? undefined
+        : (chunks: AsyncIterable<Uint8Array>, stop?: AbortSignal) => this.deps.scanner.scan(reader, chunks, stop);
     const first = await inflateAndScan(given, this.deps.inflater, { maxBytes: this.maxInputBytes, scan, onRead, signal }).catch(
       (error: unknown) => {
         throw error instanceof InflatedTooLargeError ? new InputTooLargeError() : error;
@@ -283,7 +286,9 @@ export class DataService implements DataGateway {
     const file = this.source(sourceId);
     const parser = fastaParser(programById(reader.program), reader.role);
     const { records, reader_error: stop } = await withinMemory(
-      async () => this.firstScan(sourceId, reader) ?? (await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes, onRead, signal))),
+      async () =>
+        this.firstScan(sourceId, reader) ??
+        (await this.deps.scanner.scan(reader, readChunks(file, this.chunkBytes, onRead, signal), signal)),
     );
     const revision = this.keep({
       revisionId: this.deps.newToken(),

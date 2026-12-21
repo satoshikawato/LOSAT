@@ -4,6 +4,7 @@
 // tabpanel that the chosen tab labels; Left and Right (around the ends), Home and End choose (the
 // output formats: move the focus, and Enter or Space chooses).
 import { expect, type Page } from '@playwright/test';
+import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { focused } from './support/live';
 import { BUILD_HAS_ENGINE } from './support/browser';
@@ -96,9 +97,9 @@ test('Search, Results, Candidates, Tools and its sub-tabs, and the results views
   await expectTabs(page, 'Results view', VIEWS, 'results-view-outputs');
   await press(page, 'Home', 'results-view-hits');
   // One Tab stop: Tab leaves the list from the chosen tab, and Shift+Tab comes back to it.
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect(VIEWS).not.toContain(await focused(page));
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   expect(await focused(page)).toBe('results-view-hits');
 
   await page.getByTestId('results-view-outputs').click();

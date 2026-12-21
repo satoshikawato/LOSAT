@@ -16,7 +16,8 @@ name: Auto-merge
 #   renames, or deletes files under `.github/`, or whose file list reaches GitHub's 3,000-file REST
 #   cap; a maintainer reviews workflow changes and merges or dispatches `workflow_dispatch` on main.
 #   This file looks at the files only when it turns auto-merge on: auto-merge-recheck.yml looks again
-#   after each push, and turns auto-merge off when files under `.github/` changed (Owner 2026-12-21).
+#   after each push, and turns auto-merge off when the pull request's files under `.github/` changed
+#   (Owner 2026-12-21).
 # - Fork pull requests, draft pull requests, and Dependabot pull requests targeting `main`
 #   (Owner 2026-12-05) are never armed. Dependabot version updates targeting `dev` are armed when
 #   they do not touch `.github/`.
@@ -244,9 +245,11 @@ jobs:
                   return 0
               merge_token, source = select_merge_token(api_url, repo)
               env = {**os.environ, "GH_TOKEN": merge_token, "GH_PROMPT_DISABLED": "1"}
+              # GitHub refuses to turn it on when a push came after the files were listed.
+              listed = ["--match-head-commit", os.environ["WR_HEAD_SHA"].strip()] if event_name == "workflow_run" else []
               for pr_num in to_arm:
                   subprocess.run(
-                      ["gh", "pr", "merge", "--auto", "--merge", "--repo", repo, str(pr_num)],
+                      ["gh", "pr", "merge", "--auto", "--merge", *listed, "--repo", repo, str(pr_num)],
                       env=env,
                       check=True,
                   )

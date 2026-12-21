@@ -52,7 +52,10 @@ const BROWSER_WORDS =
   /Security error|GetDirectory|transient|out of memory|access is denied|request was denied|not allowed in this context|create actor|state cached|interface object/i;
 /** The note of a private window and the name of the browser's error in it. */
 const PRIVATE = { firefox: [REFUSED_NOTE, 'SecurityError'], webkit: [UNOPENED_NOTE, 'UnknownError'] } as const;
-/** The folder of a profile that holds the sites' storage, and the name of the error when it fails. */
+/**
+ * The folder of a profile that holds the sites' storage, and the name of the error when it fails. Playwright's WebKit on
+ * macOS keeps the sites' storage outside the profile (a new profile's page finds the session of an earlier one's).
+ */
 const STORAGE_FOLDER = {
   chromium: ['Default/File System', 'InvalidStateError'],
   firefox: ['storage/default', 'UnknownError'],
@@ -162,6 +165,14 @@ test('a normal window whose storage fails keeps results in memory, and is not to
   await rm(join(dir, folder), { recursive: true, force: true });
   await writeFile(join(dir, folder), '');
   const window = await playwright[browserName].launchPersistentContext(dir, options);
+  // Where the storage is not in the profile, the Data worker gets the refusal that a storage that fails gives.
+  if (browserName === 'webkit' && process.platform === 'darwin') {
+    await window.route('**/assets/data-worker-*.js', async (route) => {
+      const response = await route.fetch();
+      const refuse = `StorageManager.prototype.getDirectory = () => Promise.reject(new DOMException('The storage failed.', '${errorName}'));\n`;
+      await route.fulfill({ response, body: refuse + (await response.text()) });
+    });
+  }
   try {
     await expectMemoryNote(await openApp(window), UNOPENED_NOTE, errorName);
   } finally {

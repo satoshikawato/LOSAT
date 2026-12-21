@@ -3,6 +3,7 @@
 // (LOSAT_WEB_REACTORS); what only the engine can show (its messages, the kept subject, a
 // search long enough to edit or cancel while it runs) is checked in the engine build.
 import { expect, type Page } from '@playwright/test';
+import { tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
@@ -39,14 +40,16 @@ import {
 import { hideWhenARunStarts, removeStored, showPage, storedRuns } from './support/stored-results';
 
 /**
- * A BLASTP search of a proteome against itself (about 500,000 residues): many seconds in
- * every browser (S09's "Auto" measurements), long enough to edit or cancel during it.
+ * A BLASTP search of a proteome, ten times over, against itself (about 200,000 residues once). Every test that starts it
+ * cancels it, so it has to last as long as the test's steps, on any machine: the proteome once took 15 s on GitHub's
+ * macOS runner, less than the steps before the cancel took there (run 50722562769).
  */
 const SLOW = { program: 'blastp', query: 'NZ_CP006932.faa', subject: 'NZ_CP006932.faa' } as const;
 
 async function startSlowSearch(page: Page): Promise<void> {
   await program(page, SLOW.program);
-  await openFiles(page, 'query', [{ name: SLOW.query, text: fasta(SLOW.query) }]);
+  const query = fasta(SLOW.query).toString('latin1');
+  await openFiles(page, 'query', [{ name: SLOW.query, text: Array.from({ length: 10 }, (_, i) => query.replaceAll(/^>/gm, `>c${i + 1}_`)).join('') }]);
   await openFiles(page, 'subject', [{ name: SLOW.subject, text: fasta(SLOW.subject) }]);
   await submit(page);
   await expect(page.getByTestId('run-1-option')).toHaveAttribute('data-status', 'running', { timeout: 60_000 });
@@ -1147,10 +1150,10 @@ test('the header, and the "?" help that shows on hover or keyboard focus and sta
   await expect(help).toHaveCount(0);
   // Reached with the keyboard (Tab from the task's radio): shown until the focus moves on.
   await page.getByTestId('param-task-megablast').click();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(toggle).toBeFocused();
   await expect(help).toBeVisible();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(help).toHaveCount(0);
 });
 

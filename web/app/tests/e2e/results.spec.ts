@@ -13,6 +13,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 import type { OutputFormat } from 'losat/domain';
+import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { formatLabel } from '../../src/domain/output-format';
@@ -1836,7 +1837,7 @@ test('the dot plot: the HSPs of the pair on a canvas; zoom; choosing an HSP on i
   // Reached with Tab, the plot opens the popup with Enter, and the popup shows its focus in every
   // browser (W4b screen review L11: Firefox showed none).
   await page.getByTestId('dotplot-reset').focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(canvas).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(popup).toBeFocused();
@@ -2332,13 +2333,13 @@ test('the Descriptions and HSP tables are grids: one row is a Tab stop, with its
   const selected = rows.and(page.locator('[aria-selected="true"]'));
   const first = await subjectIndex(selected);
   await page.getByTestId('subject-sort-length').focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(selected).toBeFocused();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(page.getByTestId(`subject-mark-${first}`)).toBeFocused();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expectFocusLeft(page, 'subject-(row|mark)-');
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   await expect(page.getByTestId(`subject-mark-${first}`)).toBeFocused();
   // The arrow keys go from check box to check box; Space marks the row's sequence and does not select the row.
   await page.keyboard.press('ArrowDown');
@@ -2351,7 +2352,7 @@ test('the Descriptions and HSP tables are grids: one row is a Tab stop, with its
   await expect(second).not.toBeChecked();
   await page.keyboard.press('ArrowUp');
   await expect(page.getByTestId(`subject-mark-${first}`)).toBeFocused();
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   await expect(selected).toBeFocused();
   // Down moves the focus, not the selection; Enter selects; Home and Space select the first again.
   await page.keyboard.press('ArrowDown');
@@ -2376,7 +2377,7 @@ test('the Descriptions and HSP tables are grids: one row is a Tab stop, with its
   await expect(hsps).toHaveAttribute('aria-rowcount', '3');
   await expect(alignmentsSection(page).getByTestId('hsp-count')).toHaveText('2 shown');
   await alignmentsSection(page).getByTestId('hsp-sort-sStart').focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(hspRows(page).nth(0)).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(hspRows(page).nth(1)).toBeFocused();
@@ -2384,7 +2385,7 @@ test('the Descriptions and HSP tables are grids: one row is a Tab stop, with its
   await expect(hspRows(page).nth(1)).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-hsp', await hspId(hspRows(page).nth(1)));
   await expect(hspRows(page).nth(1)).toBeFocused();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expectFocusLeft(page, 'hsp-row-');
 
   expect(await axeViolations(page, ['[data-testid="subject-table"]', '[data-testid="section-alignments"] [data-testid="hsp-table"]', '[data-testid="query-list"]'])).toEqual([]);
@@ -2427,9 +2428,9 @@ test('the query list: one Tab stop; the keys move the focus beyond the drawn row
   await expect(item(148)).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(item(148)).toHaveAttribute('aria-pressed', 'true');
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expectFocusLeft(page, 'query-row-');
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   await expect(item(148)).toBeFocused();
 });
 
@@ -2506,7 +2507,7 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
 
   // One Tab stop, at the chosen row; the keys reach the first rows and the last.
   await page.getByTestId('subject-sort-length').focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   await expect(chosen).toBeFocused();
   await page.keyboard.press('Home');
   await expect(byOrder(1)).toBeFocused();
@@ -2825,7 +2826,8 @@ test('the Outputs view lays out blocks of lines near the view, and shows, finds 
       });
       const overBoundary = { marked: marked(), lastSkipped: blocks.length > 2 ? skipped(blocks.at(-1)!) : null };
       await change('selecting all the output', () => selection.selectAllChildren(element));
-      const all = { marked: marked(), chars: selection.toString().trimEnd().length };
+      // Firefox on Windows writes a selection's text with the system's line ends (CRLF).
+      const all = { marked: marked(), chars: selection.toString().replaceAll('\r\n', '\n').trimEnd().length };
       await change('removing that selection', () => selection.removeAllRanges());
       const found = (window as unknown as { find(text: string): boolean }).find(lastLine);
       selection.removeAllRanges();

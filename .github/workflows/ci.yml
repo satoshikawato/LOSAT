@@ -1,3 +1,4 @@
+# auto-merge-recheck.yml and dev-head.yml start on the runs of the workflow of this name.
 name: CI
 
 # Pull requests run the fast checks (no NCBI executable); pushes run them on main

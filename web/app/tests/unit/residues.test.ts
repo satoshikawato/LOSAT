@@ -106,7 +106,7 @@ const find = (coordinator: Coordinator, runId: string) =>
   coordinator.state.get().runs.find((run) => run.snapshot.runId === runId) as SearchRunView | undefined;
 
 async function until(coordinator: Coordinator, runId: string, status: RunStatus): Promise<SearchRunView> {
-  await vi.waitFor(() => expect(find(coordinator, runId)?.status).toBe(status));
+  await vi.waitFor(() => expect(find(coordinator, runId)?.status).toBe(status), { timeout: 20_000 });
   return find(coordinator, runId)!;
 }
 

@@ -1,7 +1,6 @@
 // Browser implementations of small platform services used by the composition root.
 import { failureName, isInstanceOf } from 'losat/domain';
 import type { Downloader, ExportSink, FileSaver } from '../../ports/download';
-import { nextTask } from './next-task';
 
 /** The blocks of a file are joined into one Blob after this many bytes. */
 const BLOB_JOIN_BYTES = 16 * 1024 * 1024;
@@ -28,8 +27,8 @@ class BlobSink implements ExportSink {
       this.parts = [new Blob(this.parts)];
       this.unjoined = 0;
     }
-    // Lets the page draw between the blocks of a long file.
-    await nextTask();
+    // Lets the page draw between the blocks of a long file (a block is about 1 MiB, so the timer's delay is small beside it).
+    await new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   async close(): Promise<void> {

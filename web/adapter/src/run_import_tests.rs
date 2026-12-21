@@ -82,17 +82,19 @@ fn run_imported(
     query: &[u8],
     subject: &[u8],
 ) -> Result<BTreeMap<u32, Vec<u8>>, String> {
-    let (result, streams) = run_imported_streams(words, query, subject)?;
+    let Ran { result, streams } = run_imported_streams(words, query, subject)?;
     result.map(|()| streams)
+}
+
+/// What a run did: its outcome, and the streams that it emitted whether it failed or not.
+struct Ran {
+    result: Result<(), String>,
+    streams: BTreeMap<u32, Vec<u8>>,
 }
 
 /// `run_imported` with the streams that the run emitted whether it failed or not, beside its
 /// outcome; `Err` where `register_inputs` fails.
-fn run_imported_streams(
-    words: &[&str],
-    query: &[u8],
-    subject: &[u8],
-) -> Result<(Result<(), String>, BTreeMap<u32, Vec<u8>>), String> {
+fn run_imported_streams(words: &[&str], query: &[u8], subject: &[u8]) -> Result<Ran, String> {
     let program = Program::parse(words[0]).unwrap();
     let (query_handle, subject_handle, _) = crate::store::register_inputs(words, query, subject)?;
     crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
@@ -119,7 +121,7 @@ fn run_imported_streams(
                 .extend_from_slice(bytes);
         }
     });
-    Ok((result, streams))
+    Ok(Ran { result, streams })
 }
 
 #[test]
@@ -254,7 +256,7 @@ fn an_import_that_fails_writes_the_command_lines_error_archive() {
             response.matches("\"records\":[]").count() == 2,
             "{name}: no input is read: {response}"
         );
-        let (result, streams) = run_imported_streams(&argv, b"", b"").unwrap();
+        let Ran { result, streams } = run_imported_streams(&argv, b"", b"").unwrap();
         assert_eq!(result, Err(error), "{name}: the run's error");
         assert_eq!(
             text(streams.get(&STREAM_CUSTOM).map_or(&[][..], Vec::as_slice)),

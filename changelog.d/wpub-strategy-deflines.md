@@ -15,3 +15,6 @@
   of the archive. A strategy with a taxid list and a negative one, an empty one too, now
   ends with NCBI's error "Cannot have more than one type of id list filtering." (exit status 3);
   before, LOSAT refused two filled lists in its own words and ran when one was empty.
+- `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` with `-import_search_strategy`: a strategy
+  whose subject sequence LOSAT does not import (for example one with a comment) is refused with a
+  message that names the subject; before, the message called it a query.

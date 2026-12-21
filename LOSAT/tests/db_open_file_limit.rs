@@ -4,10 +4,10 @@
 //! sequence, one of them with a hit, NCBI's blastn needs a limit of 65 and its blastp (databases
 //! made with `-parse_seqids`) one of 100; a LOSAT that kept every volume's header file open after
 //! the check of the Seq-ids (`SeqDb::has_parsed_seqids`) needed 93 and 123. The limits here lie
-//! between the two, so that a few files which the test's own process leaves to its children do not
-//! matter. A header file that does not open, past the limit or missing, ends a search with NCBI's
-//! error also where a negative seqid list makes the search itself read the header. NCBI is not run
-//! here.
+//! between the two, so that a few files which the test's own process leaves to its children, and the
+//! log that a build with the `blastx-worker-probe` feature holds open, do not matter. A header file
+//! that does not open, past the limit or missing, ends a search with NCBI's error also where a
+//! negative seqid list makes the search itself read the header. NCBI is not run here.
 #![cfg(unix)]
 
 use std::path::Path;

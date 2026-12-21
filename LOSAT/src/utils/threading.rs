@@ -427,14 +427,20 @@ fn probe_lifecycle(event: &str, index: usize) {
 #[cfg(feature = "blastx-worker-probe")]
 pub(crate) fn probe_write(message: String) {
     use std::io::Write;
-    let path = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
-        .expect("diagnostic probe requires LOSAT_BLASTX_WORKER_LOG");
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .expect("diagnostic worker log must be writable");
-    file.write_all(message.as_bytes())
+    // The log opens once, for the first line, which the caller writes before it starts a thread:
+    // a thread that starts while the search holds as many files as the process may open (its
+    // databases under `ulimit -n`) has its line written too.
+    static LOG: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+    let mut log = LOG.get_or_init(|| {
+        let path = std::env::var_os("LOSAT_BLASTX_WORKER_LOG")
+            .expect("diagnostic probe requires LOSAT_BLASTX_WORKER_LOG");
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .expect("diagnostic worker log must be writable")
+    });
+    log.write_all(message.as_bytes())
         .expect("diagnostic worker log write");
 }
 

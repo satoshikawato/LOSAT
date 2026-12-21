@@ -5028,7 +5028,10 @@ pub fn run(
         args.app.name(),
     )?;
     let outfmt_bytes = crate::utils::os_bytes::os_str_bytes(&args.outfmt).into_owned();
-    let choice = app::early_format_choice(&outfmt_bytes, strategy_file.is_some())?;
+    let choice = app::early_format_choice(
+        &outfmt_bytes,
+        strategy_file.is_some() || args.import.is_some(),
+    )?;
     let format = choice.report_format(app::Program::Blastp, args.out.as_deref())?;
     // The BLAST archive (outfmt 11): its request, before anything is read or written.
     // The error archives follow the `-outfmt` text (`writes_error_archive`).
@@ -5065,10 +5068,20 @@ pub fn run(
         }
         None => &mut stderr,
     };
-    // An imported strategy's warnings (`RecoverSearchStrategy`), before the program's own.
-    if let Some(import) = &args.import {
-        diagnostics.write_all(&import.warning_lines())?;
-    }
+    // The run of an imported strategy takes `-query_loc`, `-query`, `-out` and the formatting
+    // options here, before the database arguments (`import::before_database`).
+    let early = match crate::report::archive::read::import::before_database(
+        &args,
+        &mut *diagnostics,
+        archive.as_ref(),
+    ) {
+        Ok(early) => early,
+        Err(error) => {
+            write_run_error_archive(&args, archive.as_ref(), &error);
+            return Err(error);
+        }
+    };
+    let (early_query, early_out) = early.map(|files| (files.query, files.out)).unzip();
     // The taxid or seqid list (line DI-8): NCBI's handler of the database arguments
     // (`s_GetTaxIDList`, `CSeqDBFileGiList`) comes before the other option handlers
     // (`m_BlastDbArgs` is among the first of `CBlastpAppArgs`' `m_Args`, blastp_args.cpp:61-65)
@@ -5121,10 +5134,9 @@ pub fn run(
     } else {
         // NCBI opens the query file inside `Run` too: its error is saved and an error archive
         // follows.
-        match crate::report::archive::read::import::ImportRun::open_query(
-            args.import.as_ref(),
-            &args.query,
-            args.app.name(),
+        match early_query.map_or_else(
+            || crate::blastinput::input_files::open_input(&args.query, "query", args.app.name()),
+            Ok,
         ) {
             Ok(file) => Some(file),
             Err(error) => {
@@ -5133,7 +5145,7 @@ pub fn run(
             }
         }
     };
-    let out_file = open_out_file(&args)?;
+    let out_file = early_out.map_or_else(|| open_out_file(&args), Ok)?;
     // LOSAT's reports read the format number and the custom fields that NCBI keeps; a custom
     // tabular report of a delimiter, which `normalized` drops, reads the value as given, as the
     // library's: whether the app's formatter gets the delimiter (blastp's does, psiblast's and

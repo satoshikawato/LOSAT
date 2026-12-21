@@ -75,7 +75,10 @@ impl RunSetup {
             program.refusal,
         )?;
         let outfmt_bytes = crate::utils::os_bytes::os_str_bytes(&args.outfmt);
-        let choice = app::early_format_choice(&outfmt_bytes, strategy_file.is_some())?;
+        let choice = app::early_format_choice(
+            &outfmt_bytes,
+            strategy_file.is_some() || args.import.is_some(),
+        )?;
         let format = choice.report_format(Program::Blastx, args.out.as_deref())?;
         // The BLAST archive (outfmt 11): its request, before anything is read or written.
         // The error archives follow the `-outfmt` text (`writes_error_archive`).

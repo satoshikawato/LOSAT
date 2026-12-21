@@ -6576,7 +6576,10 @@ pub fn run(
         args.app().name(),
     )?;
     let outfmt_bytes = crate::utils::os_bytes::os_str_bytes(&args.outfmt).into_owned();
-    let choice = app::early_format_choice(&outfmt_bytes, strategy_file.is_some())?;
+    let choice = app::early_format_choice(
+        &outfmt_bytes,
+        strategy_file.is_some() || args.import.is_some(),
+    )?;
     let output_formats = output_formats_of(&choice, args.out.as_deref())?;
     // The BLAST archive (outfmt 11): its request, before anything is read or written.
     let archive_requested = output_formats.contains(&BlastnOutputFormat::Archive);
@@ -6626,10 +6629,20 @@ pub fn run(
         }
         None => &mut stderr,
     };
-    // An imported strategy's warnings (`RecoverSearchStrategy`), before the program's own.
-    if let Some(import) = &args.import {
-        diagnostics.write_all(&import.warning_lines())?;
-    }
+    // The run of an imported strategy takes `-query_loc`, `-query`, `-out` and the formatting
+    // options here, before the database arguments (`import::before_database`).
+    let early = match crate::report::archive::read::import::before_database(
+        &args,
+        &mut *diagnostics,
+        archive.as_ref(),
+    ) {
+        Ok(early) => early,
+        Err(error) => {
+            write_run_error_archive(&args, archive.as_ref(), &error);
+            return Err(error);
+        }
+    };
+    let (early_query, early_out) = early.map(|files| (files.query, files.out)).unzip();
     // The taxid or seqid list (line DI-8): NCBI's handler of the database arguments
     // (`s_GetTaxIDList`, `CSeqDBFileGiList`) comes before the other option handlers
     // (`m_BlastDbArgs` is among the first of `CBlastpAppArgs`' `m_Args`, blastp_args.cpp:61-65)
@@ -6679,10 +6692,9 @@ pub fn run(
     // stops at a check leaves an empty file; `-` is standard output.
     // NCBI opens the query file inside `Run` too (`CStdCmdLineArgs` in its handler of the
     // arguments does not): its error is saved and an error archive follows.
-    let query_file = match crate::report::archive::read::import::ImportRun::open_query(
-        args.import.as_ref(),
-        &args.query,
-        args.app().name(),
+    let query_file = match early_query.map_or_else(
+        || crate::blastinput::input_files::open_input(&args.query, "query", args.app().name()),
+        Ok,
     ) {
         Ok(file) => file,
         Err(error) => {
@@ -6692,7 +6704,7 @@ pub fn run(
     };
     // The output file is opened once, as NCBI's stream (a named pipe gives one reader one
     // end of file).
-    let out_file = open_out_file(&args)?;
+    let out_file = early_out.map_or_else(|| open_out_file(&args), Ok)?;
     let outfmt = crate::utils::os_bytes::os_str_bytes(&args.outfmt).into_owned();
     // NCBI's posts of the stream carry the running application's prefix (`SetDiagPostPrefix`),
     // also where it runs another program's strategy.
@@ -7414,14 +7426,18 @@ fn process_options(args: &mut BlastnArgs, outputs: &mut ReportOutputs<'_>) -> Re
     // format, and the archive saves those of the archive alone (`HandlerLines`).
     let (counts, lines) = crate::algorithm::blastn::scoring::report_counts_of(args, &outfmts)?;
     args.report_counts = counts;
-    lines.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-    // An imported strategy's warnings for the options it replaces
-    // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
-    if let Some(import) = &args.import {
-        outputs
-            .diagnostics
-            .write_all(&import.option_warning_lines())?;
-    }
+    crate::report::archive::read::import::ImportRun::write_handler_lines(
+        args.import.as_ref(),
+        &lines,
+        &mut *outputs.diagnostics,
+        args.archive.as_ref(),
+    )?;
+    // The index arguments' error and the warnings for the options that an imported strategy
+    // replaces come after the formatting handler's (`ImportRun::after_database`).
+    crate::report::archive::read::import::ImportRun::after_database(
+        args.import.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
     check_scoring_options(args)
 }
 

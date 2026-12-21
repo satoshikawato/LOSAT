@@ -731,6 +731,20 @@ impl import::StrategyArgs for BlastnArgs {
         }
     }
 
+    fn early(&self) -> import::EarlyArguments<'_> {
+        import::EarlyArguments {
+            import: self.import.as_ref(),
+            query: &self.query,
+            query_loc: self.query_loc.as_deref(),
+            out: self.out.as_deref(),
+            outfmt: &self.outfmt,
+            max_target_seqs: self.max_target_seqs,
+            num_descriptions: self.num_descriptions,
+            num_alignments: self.num_alignments,
+            formatting: &self.formatting,
+        }
+    }
+
     fn set_task(&mut self, task: &str) {
         self.task = task.to_string();
     }

@@ -208,9 +208,6 @@ fn run_inner(
         write_run_error_archive(args, archive.as_ref(), &error);
         error
     };
-    // `-subject -` is `cin` (ncbiargs.cpp:717-721, cited at `input_files::open_input`), the
-    // stream that `-query -` names too: one owner opens both (`open_input`).
-    let subject_file = open_subject_input(args, program, &early_archive_error)?;
     // With 2+ threads batches are searched on other threads while this function runs. A diagnostic
     // or a panic message written there must not wait for a lock this thread keeps for the whole
     // run, so the handle is used unlocked: the same bytes, the lock taken for each write.
@@ -228,10 +225,16 @@ fn run_inner(
         }
         None => Box::new(crate::cli::CliStderr::process()),
     };
-    // An imported strategy's warnings (`RecoverSearchStrategy`), before the program's own.
-    if let Some(import) = &args.import {
-        stderr.write_all(&import.warning_lines())?;
-    }
+    // The run of an imported strategy takes `-query_loc`, `-query`, `-out` and the formatting
+    // options here, before the database arguments (`import::before_database`).
+    let (early_query, early_out) =
+        crate::report::archive::read::import::before_database(args, &mut *stderr, archive.as_ref())
+            .map_err(early_archive_error)?
+            .map(|files| (files.query, files.out))
+            .unzip();
+    // `-subject -` is `cin` (ncbiargs.cpp:717-721, cited at `input_files::open_input`), the
+    // stream that `-query -` names too: one owner opens both (`open_input`).
+    let subject_file = open_subject_input(args, program, &early_archive_error)?;
     // The taxid or seqid list (line DI-8): NCBI's handler of the database arguments
     // (`s_GetTaxIDList`, `CSeqDBFileGiList`) comes before the formatting handler and before
     // `CStdCmdLineArgs`, which opens the query and the output: its warning before theirs (probe
@@ -286,12 +289,12 @@ fn run_inner(
     if args.db.is_none() && subjects.is_empty() {
         return Err(early_archive_error(engine("Empty CBlastQueryVector")));
     }
-    let mut query_file = crate::report::archive::read::import::ImportRun::open_query(
-        args.import.as_ref(),
-        &args.query,
-        program.refusal,
-    )
-    .map_err(early_archive_error)?;
+    let mut query_file = early_query
+        .map_or_else(
+            || crate::blastinput::input_files::open_input(&args.query, "query", program.refusal),
+            Ok,
+        )
+        .map_err(early_archive_error)?;
     // BLAST XML (outfmt 5) and the XML2 and JSON documents (outfmt 13 to 16): the output can
     // hold the whole document in memory (`blast_xml::HeldOutput`), decided below before the
     // search.
@@ -319,7 +322,7 @@ fn run_inner(
     // NCBI's posts of the stream carry the running application's prefix (`SetDiagPostPrefix`),
     // also where tblastx runs a BLASTX strategy.
     let device = crate::cli::ReportStream::of_cli(
-        out_file.map(create).transpose()?,
+        early_out.map_or_else(|| out_file.map(create).transpose(), Ok)?,
         program.app,
         &outfmt_bytes,
         strategy.as_ref(),
@@ -384,12 +387,21 @@ fn run_inner(
     )?;
     // The warnings of the hit list size and of an ignored -num_descriptions
     // (`blastinput::report_counts`).
-    stderr.write_all(&warnings_of(args, choice.number))?;
-    // An imported strategy's warnings for the options it replaces
-    // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
-    if let Some(import) = &args.import {
-        stderr.write_all(&import.option_warning_lines())?;
-    }
+    crate::report::archive::read::import::ImportRun::write_handler_lines(
+        args.import.as_ref(),
+        &crate::blastinput::report_counts::HandlerLines {
+            shown: warnings_of(args, choice.number),
+            saved: None,
+        },
+        &mut *stderr,
+        archive.as_ref(),
+    )?;
+    // The index arguments' error and the warnings for the options that an imported strategy
+    // replaces come after the formatting handler's (`ImportRun::after_database`).
+    crate::report::archive::read::import::ImportRun::after_database(
+        args.import.as_ref(),
+        &mut *stderr,
+    )?;
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:172-175
     let mut options = resolution.map_err(options_error)?;
     options.html = html;

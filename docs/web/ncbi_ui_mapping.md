@@ -263,7 +263,7 @@ LOSAT が足すもの（W4 の判断 18 を保つ）：ズーム（ボタン、+
 
 | 要素 | gbdraw | LOSAT Web |
 |---|---|---|
-| 字 | Inter（同梱の woff2、Noto Sans JP が後ろ） | 同じ。`web/app/public/fonts/inter/`（latin・latin-ext の 400〜700、SIL OFL 1.1、`LICENSE.txt`）。CSP は `self` だけなので外部の font は読まない |
+| 字 | Inter（同梱の woff2、Noto Sans JP が後ろ） | 同じ。`web/app/src/ui/fonts/inter/`（latin・latin-ext の 400〜700、SIL OFL 1.1、`LICENSE.txt`。サイトでは `THIRD_PARTY_LICENSES_FONTS.txt`）。CSP は `self` だけなので外部の font は読まない |
 | 地と文字 | ページ `#eef2f6`、カード `#fff`、文字 `#1e293b` / `#334155`、薄い文字 `#64748b`、線 `#e2e8f0` / `#cbd5e1` | 同じ値（`--page` `--bg` `--fg` `--fg-2` `--muted` `--border` `--border-strong`） |
 | アクセント | 青 `#2563eb`、hover `#1d4ed8`、薄い青 `#eff6ff` | 同じ（`--accent` `--accent-hover` `--accent-bg`） |
 | カード | 角 12 px、1 px の線、薄い影 | NCBI の各ブロック（Enter Query Sequence …）、Run LOSAT の行、Algorithm parameters、Results がカード。Algorithm parameters の中は下の「Algorithm parameters の形」 |

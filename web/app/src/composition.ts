@@ -13,6 +13,7 @@ import { CountsLoader } from './application/counts';
 import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
+import { ReleaseUpdates } from './application/release';
 import { ResultsBrowser } from './application/results';
 import { SelfTest } from './application/self-test';
 import { SessionFiles } from './application/session-files';
@@ -28,6 +29,7 @@ import { browserExampleDeletions } from './infra/browser/example-deletions';
 import { BrowserFileDownloader } from './infra/browser/example-downloader';
 import { browserPage } from './infra/browser/page';
 import { browserDownloader, browserFileSaver } from './infra/browser/platform';
+import { browserReleases } from './infra/browser/release-store';
 import { startDataWorker } from './infra/data-worker/gateway';
 
 export interface App {
@@ -56,6 +58,8 @@ export interface App {
   readonly availability: Availability;
   /** The small examples run by this browser's engine and compared with NCBI BLAST+, when the user asks (REQ-19). */
   readonly selfTest: SelfTest;
+  /** Use without a network, and the update to a new version of LOSAT (application/release.ts). */
+  readonly releases: ReleaseUpdates;
   /** True while the engine is the FakeEngine; the UI shows a warning banner. */
   readonly usesFakeEngine: boolean;
 }
@@ -201,6 +205,16 @@ export function createApp(options: AppOptions = {}): App {
     now: () => Date.now(),
   });
   const selfTest = new SelfTest(() => import('./self-test-parts').then((parts) => parts.makeSelfTestRun({ coordinator, engine, data })));
+  const releases = new ReleaseUpdates({
+    releases: browserReleases(),
+    // The first answer of the page's forms: the serial module has loaded by then. The gateway loads the threaded one ahead.
+    engineLoaded: () => engine.describe('blastn'),
+    runs: coordinator.state,
+    page: browserPage,
+    attention,
+    onStored: () => void coordinator.refreshStorage(),
+    now: () => Date.now(),
+  });
   return {
     coordinator,
     draft,
@@ -215,6 +229,7 @@ export function createApp(options: AppOptions = {}): App {
     attention,
     availability,
     selfTest,
+    releases,
     usesFakeEngine: ENGINE_ASSETS === null,
   };
 }

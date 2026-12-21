@@ -495,8 +495,8 @@ which an engine of 19 refuses. A module of 19 lacks the three exports, so a host
 
 A search strategy file whose import fails (§7; line WPUB, #2155, 2026-12-22) kept version 20. Where the CLI's run
 writes the error archive (`-outfmt 11`), `validate` passes the argv, `register_inputs` returns two handles that hold
-no records, and `run` sends the archive on stream 4 and fails with the import's error; an engine before it failed
-`validate` with that error. With `-dryrun`, `validate` passes and `run` ends without an output, as the CLI's run. Without
+no records, and `run` sends the archive on stream 4, writes NCBI's message to the file of TBLASTX's `-logfile`, and
+fails with the import's error; an engine before it failed `validate` with that error. With `-dryrun`, `validate` passes and `run` ends without an output, as the CLI's run. Without
 an archive, `validate` and `register_inputs` fail with the import's error, as before. A host that runs an argv that
 `validate` passes gets the CLI's outcome with no change of its own; a host that calls `register_inputs` or `run`
 without `validate` (a test harness) meets the same errors as before where there is no archive.

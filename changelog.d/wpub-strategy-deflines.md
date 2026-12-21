@@ -7,8 +7,8 @@
   `-outfmt 11`, on the command line and in LOSAT Web: a strategy file that is missing, cut off or
   holds a search that BLAST+ does not run now writes NCBI's error archive, to the standard output
   or to `-out` (in LOSAT Web, the search's output). Before, only the message came and the output
-  stayed empty. In LOSAT Web, such a search with `-dryrun` now ends without an error, as on the
-  command line.
+  stayed empty. In LOSAT Web, such a search with `-dryrun` now ends without an error, and the file
+  of `tblastx`'s `-logfile` holds the error, as on the command line.
 - `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` with `-import_search_strategy` of a
   database search whose strategy holds an empty taxid list (as a `-seqidlist` search exports it):
   the BLAST archive (`-outfmt 11`) keeps that empty list, as NCBI BLAST+ does; LOSAT left it out
@@ -17,4 +17,8 @@
   before, LOSAT refused two filled lists in its own words and ran when one was empty.
 - `blastn`, `blastp`, `blastx`, `tblastn` and `tblastx` with `-import_search_strategy`: a strategy
   whose subject sequence LOSAT does not import (for example one with a comment) is refused with a
-  message that names the subject; before, the message called it a query.
+  message that names the subject; before, the message called it a query. A query's giim Seq-id is
+  now refused as "a giim Seq-id of a query" (before: "a giim Seq-id in the queries"). The refusals
+  of letters that LOSAT does not read (a delta Bioseq past 2^32 letters, a Bioseq made of other
+  Bioseqs, packed letters that end inside their last byte) name neither a query nor a subject, here
+  and in `blast_formatter`'s refusal of an archive's subject; before, they called it a query.

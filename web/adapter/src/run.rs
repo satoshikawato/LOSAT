@@ -1245,7 +1245,8 @@ pub fn validate_with(
         }
     };
     let settings = started.settings()?;
-    check_arguments(parsed, settings, &mut lines).map_err(|error| after_lines(&lines, error))?;
+    check_arguments(parsed, settings, &no_files, &mut lines)
+        .map_err(|error| after_lines(&lines, error))?;
     Ok(Validation {
         data_loaders: settings.data_loaders,
         parse_deflines,
@@ -1255,10 +1256,12 @@ pub fn validate_with(
 /// `validate`'s checks of the arguments after `-outfmt` (`started_command`). The run of an imported
 /// strategy reads `-subject_loc` with its database arguments, before its other options, and then
 /// writes the warnings of the options that the strategy replaces
-/// (`losat::web_adapter::import_after_database`), which `lines` gets.
+/// (`losat::web_adapter::import_after_database`), which `lines` gets. The names of psiblast's PSSM
+/// files are read against the run's files `run_files`.
 fn check_arguments(
     (program, command, requested): (Program, Commands, Requested),
     settings: &ApplicationSettings,
+    run_files: &RunFiles,
     lines: &mut Vec<u8>,
 ) -> Result<(), String> {
     use losat::web_adapter::{parse_optional_range, RangeRole};
@@ -1349,7 +1352,7 @@ fn check_arguments(
             .and_then(|blastp| {
                 custom_check()?;
                 // The run refuses these names last, before it searches.
-                losat::web_adapter::refuse_psiblast_pssm_files(&blastp, &no_files)
+                losat::web_adapter::refuse_psiblast_pssm_files(&blastp, run_files)
                     .map_err(|error| format!("{error:#}"))
             })?,
         Commands::Tblastn(mut args) => subject_range(args.subject_loc.as_deref())

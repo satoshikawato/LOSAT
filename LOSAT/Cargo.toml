@@ -135,6 +135,11 @@ rustix = { version = "1.1.6", default-features = false, features = ["std", "para
 # version Cargo.lock already had through rustix; no default features (no `std`).
 libc = { version = "0.2.186", default-features = false }
 
+# The positioned read of the database files (`seqdb::file`): WASI's `fd_pread`, which `std` gives
+# in no stable form.
+[target.'cfg(target_os = "wasi")'.dependencies]
+rustix = { version = "1.1.6", default-features = false, features = ["std"] }
+
 # Windows file-handle type (`GetFileType`, `GetConsoleMode`, `GetConsoleScreenBufferInfo` for
 # `cleanup-blastdb-volumes.py`'s stdout column width) for the stream-position test of
 # `IsIStreamEmpty` (`input_files::has_stream_position`), the read-only file mappings of the

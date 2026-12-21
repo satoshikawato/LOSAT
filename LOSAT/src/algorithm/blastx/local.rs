@@ -1942,12 +1942,18 @@ fn check_resolutions(
         args.num_alignments,
         &args.formatting,
     )?;
-    lines.write(&mut *diagnostics, archive)?;
-    // An imported strategy's warnings for the options it replaces
-    // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
-    if let Some(import) = &args.import {
-        diagnostics.write_all(&import.option_warning_lines())?;
-    }
+    crate::report::archive::read::import::ImportRun::write_handler_lines(
+        args.import.as_ref(),
+        &lines,
+        &mut *diagnostics,
+        archive,
+    )?;
+    // The index arguments' error and the warnings for the options that an imported strategy
+    // replaces come after the formatting handler's (`ImportRun::after_database`).
+    crate::report::archive::read::import::ImportRun::after_database(
+        args.import.as_ref(),
+        &mut *diagnostics,
+    )?;
     let resolved = resolutions
         .into_iter()
         .map(|resolution| {

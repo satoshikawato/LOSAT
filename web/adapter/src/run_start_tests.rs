@@ -200,10 +200,10 @@ fn signals(streams: &BTreeMap<u32, Vec<u8>>) -> Vec<(u32, u32)> {
 
 /// Registers the registry file `name` (kind 2) with `bytes`, for one test: names are unique per
 /// test, since the registrations are the process's and the tests run at once.
-struct Registered(u32);
+pub(super) struct Registered(u32);
 
 impl Registered {
-    fn new(name: &str, bytes: &[u8]) -> Self {
+    pub(super) fn new(name: &str, bytes: &[u8]) -> Self {
         let file = crate::files::begin(crate::files::KIND_REGISTRY, name, bytes.len()).unwrap();
         crate::files::chunk(file, bytes).unwrap();
         let response = crate::files::end(file).unwrap();

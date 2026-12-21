@@ -387,6 +387,10 @@ the run has ended. The share says how far the run is for files that the tool wor
 a BLAST database, which is read in parts. `makeblastdb` looks at the start of every file before it works through the first, and
 bytes read again count once: with many small files the share is high early.
 
+`onStart: () => …` is called once, when the engine is loaded and starts the tool, before any output comes: the first run of a
+worker waits for the engine file until then. A run that is cancelled earlier, or whose engine file cannot be loaded, rejects
+without this call.
+
 `engine.validateTool(argv, { directory })` checks the words as the command line does before the tool opens a file, and reads
 the run's registry files (`-conffile`, `.ncbirc`, `windowmasker.ini`) as the command line does, so it takes the same
 `directory` as `runTool`: it opens the files on the instance that the Engine worker has loaded (a threaded runtime that the

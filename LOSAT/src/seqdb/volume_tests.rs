@@ -1726,9 +1726,9 @@ fn a_short_sequence_places_its_entries_as_a_long_one_would() {
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1833-1838
 /// The stored length that places a block's ambiguity entries (D-LS-AMB): its letters' one, 0
 /// for letters of no byte (NCBI's negative length: every offset is its `Int4`, so `Na8` skips a
-/// run stored at base 2^31 + 8). A block that holds the ambiguity data only
-/// (`x_nucleotide_check_offsets`) has letters of no byte: it places the entries of a sequence of
-/// 2^31 - 1 bases or fewer, the only ones the check returns, where its letters would.
+/// run stored at base 2^31 + 8). A block that held the ambiguity data only (no read makes one: the
+/// test is of the length's function) would place the entries of a sequence of 2^31 - 1 bases or
+/// fewer where its letters do.
 #[test]
 fn a_block_of_ambiguity_data_only_places_entries_as_its_letters_would() {
     use super::stored_bases;

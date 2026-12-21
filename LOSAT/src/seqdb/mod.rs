@@ -99,8 +99,8 @@ pub(crate) use volume::{
     ncbi_nucleotide_length, ncbi_protein_length, ncbi_whole_bytes, XPooledBlock,
 };
 pub use volume::{
-    AmbiguityReach, AmbiguityRun, NucleotideAmbiguity, RebuildDna, SequenceBlock, Volume,
-    VolumeHeader,
+    AmbiguityReach, AmbiguityRun, CheckedBlock, NucleotideAmbiguity, RebuildDna, SequenceBlock,
+    Volume, VolumeHeader,
 };
 #[cfg(test)]
 pub use volume::{BLASTNA_SENTINEL, FENCE_SENTRY};
@@ -4333,7 +4333,7 @@ impl SeqDb {
     /// NCBI's reads of the excluded OIDs after the last included one where `read` did not stop at
     /// a negative length (`is_stopped`, `mt_check_after_last_block`). The one owner of the scan's
     /// order around a block, for the search's blocks (`mt_search_block`) and the check of one
-    /// nucleotide (`x_nucleotide_search_check`).
+    /// block of nucleotides (`check_nucleotide_search_block`).
     fn mt_scan<T>(
         &self,
         range: BlockRange,
@@ -4368,19 +4368,19 @@ impl SeqDb {
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
-    /// The check of the one nucleotide of `range` as the search reads it
-    /// ([`Self::read_nucleotide_search_block`], honoring [`Self::mt_stop_at_negative`]) without
-    /// its 2-bit data where its offsets are in order (`Volume::x_nucleotide_search_check`): its
-    /// length and a block whose `ambiguity_runs(0)` is the search block's, or `None` where NCBI's
-    /// scan stops at it or before it (`mt_scan`).
-    pub fn x_nucleotide_search_check(
+    /// The checks of the nucleotides of `range` as the search reads them
+    /// ([`Self::read_nucleotide_search_block`], honoring [`Self::mt_stop_at_negative`]), with the
+    /// errors of that read, and their number and lengths, without a read of the sequence file
+    /// where the offsets are in order (`Volume::check_nucleotide_search_block_mt`), in NCBI's scan
+    /// (`mt_scan`).
+    pub fn check_nucleotide_search_block(
         &self,
         range: BlockRange,
-    ) -> Result<Option<(usize, SequenceBlock)>, SeqDbError> {
+    ) -> Result<CheckedBlock, SeqDbError> {
         self.mt_scan(
             range,
             |volume, first_oid| {
-                volume.x_nucleotide_search_check(
+                volume.check_nucleotide_search_block_mt(
                     range.first,
                     range.end,
                     range.first_ordinal,
@@ -4388,8 +4388,11 @@ impl SeqDb {
                     self.mt_stop_at_negative,
                 )
             },
-            |_, _| None,
-            Option::is_none,
+            |_, _| CheckedBlock {
+                stopped: true,
+                ..CheckedBlock::default()
+            },
+            |checked| checked.stopped,
         )
     }
 
@@ -4399,7 +4402,7 @@ impl SeqDb {
     /// (`Volume::read_nucleotide_search_block_mt`, which stops at a negative length with
     /// [`Self::mt_stop_at_negative`]), without the scan's checks of the excluded OIDs around it
     /// (`mt_scan`): the reads of a database whose scan was checked once for the run
-    /// (`algorithm::common::x_db_stream`, whose check reads [`Self::read_nucleotide_search_block`]).
+    /// (`algorithm::common::x_db_stream`, whose check is [`Self::check_nucleotide_search_block`]).
     pub fn x_read_nucleotide_scanned_block(&self, range: BlockRange) -> SeqBlockResult {
         let (volume, first_oid) = self.volume_and_first_oid(range)?;
         volume.read_nucleotide_search_block_mt(
@@ -4471,28 +4474,6 @@ impl SeqDb {
             at.id,
             self.location_oid(&at),
             false,
-        )
-    }
-
-    /// The length and the ambiguity data that
-    /// `read_block(range)` gives the one nucleotide of `range`, read without its 2-bit data, with
-    /// the errors of `read_block` (`Volume::x_nucleotide_check`).
-    pub fn x_nucleotide_check(
-        &self,
-        range: BlockRange,
-    ) -> Result<(usize, SequenceBlock), SeqDbError> {
-        let Some(volume) = self.volumes.get(range.volume) else {
-            return Err(SeqDbError::Range(format!(
-                "volume {} is outside the database ({} volumes)",
-                range.volume,
-                self.volumes.len()
-            )));
-        };
-        volume.x_nucleotide_check(
-            range.first,
-            range.end,
-            range.first_ordinal,
-            self.volume_ranges[range.volume].oid(range.first),
         )
     }
 

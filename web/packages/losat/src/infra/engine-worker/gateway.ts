@@ -51,6 +51,7 @@ import type { RunOutputSink } from '../../ports/run-output.js';
 import { engineBuildName, type EngineAssets } from '../reactor/assets.js';
 import type { EngineControl, ToolControl } from '../reactor/control.js';
 import { watchLife, webLocks, type LifeLocks } from '../worker-life.js';
+import { inputPieces } from './input-pieces.js';
 import { InstanceUse } from './instance-use.js';
 import { loadInWorker } from './module-loader.js';
 import { chooseThreads, DEFAULT_RENEWAL, limitsHolding, renewalReason, type RenewalLimits } from './policy.js';
@@ -289,7 +290,9 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       const router: ToolOutputRouter = new ToolOutputRouter(options.sinks, (error) => this.stopTool(active, error), page);
       const active: ActiveRun = {
         runId,
-        onPhase: () => undefined,
+        onPhase: (phase) => {
+          if (phase === 'running') options.onStart?.();
+        },
         resolve: (result) => {
           finish();
           resolve(result as ToolRunResult);
@@ -476,7 +479,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(request.windowMasker === undefined ? {} : { windowMasker: workerCounts(request.windowMasker) }),
       ...(request.conffile === undefined ? {} : { conffile: request.conffile }),
     };
-    generation.worker.postMessage(command);
+    const moved = [command.query, command.subject].flatMap((input) => (input?.pieces ?? []).map((piece) => piece.buffer as ArrayBuffer));
+    generation.worker.postMessage(command, moved);
   }
 
   /**
@@ -816,7 +820,7 @@ function workerCounts(counts: CountsFile): WorkerCounts {
 
 function workerInput(program: string, input: EngineInput): WorkerInput {
   return {
-    bytes: input.bytes,
+    pieces: inputPieces(input.bytes),
     records: input.records,
     key: inputKey(program, input),
     ...(input.assembled === true ? { assembled: true } : {}),

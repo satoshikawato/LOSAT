@@ -441,8 +441,11 @@ Combined は、複数ファイルのレコードをつないだ 1 回の実行�
 - 画面の流れ：Run → Query → Subject 一覧 → HSP →（ドットプロット / 詳細）。選択の中心は HSP の ID で、行番号やヘッダーは使わない。
 - Subject 一覧の列は、outfmt 6 の値と、outfmt 0 の見出し部の値から始める。Total score や Query cover のように NCBI Web にしか無い集約列は、列定義表（設計書 §11.2）で採用が決まったものだけを、NCBI の `align_format` からエンジンへ移植する（S13 で判断し、必要ならセッションを挿入する）。TS で独自に計算しない。
 - ドットプロットは Canvas で描く。軸の単位（nt / aa）と frame・向きを示す。未採用の全対全計算を裏で行うことはしない。
-- 抽出の座標は `domain` の 1 か所で計算する。既定は元のレコードの向き。flank は左右を別々に指定でき、端で切り詰めたときは要求した範囲と実際の範囲を両方記録する。複数の HSP は、別々の配列にするか、間を含む 1 区間にするかを選べる。ギャップ付きアラインメントは `PairwiseHit` の整列文字列から作り、原配列の抽出とは区別する。
-- 候補トレイは application 層の状態で、元の run・HSP への参照とメモを持つ。
+- 抽出の座標は `domain` の 1 か所（`web/app/src/domain/coordinates.ts`）で計算する。既定は元のレコードの向き。flank は左右を別々に指定でき、端で切り詰めたときは要求した範囲と実際の範囲を両方記録する。複数の HSP は、別々の配列にするか、間を含む 1 区間にするかを選べる。ギャップ付きアラインメントは HSP レコードの整列文字列（`query_aligned`・`subject_aligned`）をそのまま書き、原配列の抽出とは区別する。ファイルの見出しの形は設計書 §11.4。
+- 原配列の文字は、検索に使ったエンジンの読み取りから 1 レコードずつ読む（ABI 20、S14R）。アプリは FASTA の第 2 の読み取りを持たない。`-db` の検索の subject は、エンジンの `blastdbcmd` に OID で尋ねる。ファイルは読んだ分から順に書き、レコードや配列を丸ごとは持たない。
+- 候補（`application/candidates.ts`）は application 層の状態で、元の run・HSP への参照（入力レコードと outfmt 6 の値を含む）とメモと追加した時刻を持つ。完了した run の HSP だけ足せる。ブラウザが run の結果を消しても候補とメモは残り、配列はその run の入力かデータベースから書けるが、アラインメントは書けない。保存はしない（セッションの file は S15）。
+- 画面（`docs/web/ncbi_ui_mapping.md`）：Descriptions の「select all」と行の印と「Download」（NCBI の「FASTA (complete sequence)」「FASTA (aligned sequences)」）、LOSAT の「Add to candidates」を Descriptions の帯、Alignments の subject の帯と各 Range、Dot Plot のポップアップに置く。主タブ「Candidates (n)」は候補の表（メモ、並べ替え、上下、結果へ戻る、削除）、「Download the selected candidates」（Sequence、Region、HSPs on the same sequence。「Download FASTA」と「Download gapped alignments (FASTA)」）、候補を出した run の一覧を持つ。
+- 判断（Owner-delegated、常設指示 2026-09-29 / 2026-10-07、2026-12-21）：文字はエンジンの読み取りで読む（OLD の TypeScript の読み取りを持ち込まない）。HSP の同一性は run・query・round・rank。翻訳する側の区間は核酸の区間で、単位は配列の種類で決める。FASTA でない query（`-in_msa`、`-in_pssm`）の配列は書けない理由を示す。Subject を query として見つけた結果は、その query の文字を書く。候補は主タブに置く（複数の run の HSP を集めるため）。
 
 ### 5.8 出力・セッション・再現性
 
@@ -524,7 +527,7 @@ NCBI BLAST+（oracle） ─[既存の認証]─► ネイティブ LOSAT の凍�
 | S12 | **W3** 検索画面 | program のタブ、入力、レコード一覧と除外、領域の指定（DW-9）、`describe` から作るフォーム、キュー、スレッド、段階と経過時間、診断、モバイル、Wake Lock など | 研究作業と境界条件の E2E。**完了（2026-10-06、[W3 のゲート記録](evidence/losat_web_w3/README.md)）** |
 | S13 | **W4** 結果画面 | Subject 一覧、HSP、詳細、ドットプロット、Run の詳細、検証バッジ（DW-59 で外した）、フィルター、列定義表 | 対応済みの全 program の E2E。HSP と行・節との対応の試験 |
 | S13b | **W4b** 画面を NCBI BLAST Web に寄せる | NCBI の参照画面を固定し、対応表を作り、検索画面と結果画面を NCBI の配置・節の順・言葉に寄せる。ブランドは写さず、値はエンジンが書いたまま示す（DW-25。[指示書](losat_web_gui_sessions/session_s13b_w4b_ncbi_style_ui.md)） | NCBI の参照画面との対応表、検索画面と結果画面がそれに従う（画面レビュー）、E2E と HSP の対応の試験、計測が S13 から大きく悪くならない |
-| S14 | **W5** 抽出と候補 | flank、ヒット区間、全長、複数 HSP、multi-FASTA、ギャップ付きアラインメント、候補トレイ、メモ | 領域指定、端、逆向き、翻訳の各場合で原配列と一致 |
+| S14 | **W5** 抽出と候補 | flank、ヒット区間、全長、複数 HSP、multi-FASTA、ギャップ付きアラインメント、候補（主タブ「Candidates」）、メモ。Descriptions の印と「Download」、Alignments・Dot Plot の「Add to candidates」。エンジンの文字の読み出し（ABI 20、S14R）と `-db` の subject の文字（`blastdbcmd`） | 領域指定、端、逆向き、翻訳の各場合で原配列と一致。実エンジンの検索（BLASTN・BLASTX、`-db`、PSI-BLAST の round）で、書いたファイルの文字が入力と一致 |
 | S15 | **W6** 出力と再現性 | CSV / JSON、レポート、設定ファイル、セッション、CLI コマンド、NCBI との比較用コマンド、使った入力 FASTA の書き出し | セッションを再読込しても再計算しない。元配列が無いとできない操作を明示する。勝手につなぎ直さない |
 | S16 | **W7** 配信の仕上げ | オフライン、明示更新、GA4 の方式の決定と実装、V-PRIV、例題 5 つ、最短のチュートリアル、任意のブラウザ自己試験、Cloudflare のプレビュー（デプロイは保守者） | V-OFF と V-PRIV が通る。プレビューで `crossOriginIsolated === true` |
 | SF | **E2h** FASTA の読み方（`CFastaReader` の移植） | NCBI の読み込みの経路（`CBlastFastaInputSource`・`CBlastInputReader`・`CFastaReader`・`CStreamLineReader` と、読んだ ID と題を使う報告）の棚卸しと一括の移植で、TD-12 と、E2b・E2e で TBLASTX・TBLASTN・BLASTP に入れた同じ種類の拒否をなくす（BLASTX は SX）。アダプタの `scan` に NCBI の読み込み器の種類を足し、`register` をそれで読む（TD-8、DW-13） | 棚卸しの表が経路を網羅し、未移植と差のある移植が残らない（残すものは明示的な拒否か承認済みの例外）。入力の読み方の fixture（abi_v2 の `register` の拒否の一覧と E2c の §E・§G・§M・§N の各場合、outfmt 0/6/7、スレッド 1/2/4、stdout・stderr・終了コード）で NCBI とバイト一致。入力の sweep が、一致、同じ誤り、明示的な拒否のどれか。新しい `scan` の種類がエンジンの読み込み器と性質試験で一致。各 program の既存のゲート、Gate A、TLOSAN の Stage G、fixture、sweep、v1 の検査に退行なし。変えた program の V-ABI。V-PERF の非退行。独立監査 |

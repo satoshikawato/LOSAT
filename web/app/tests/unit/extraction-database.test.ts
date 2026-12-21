@@ -141,6 +141,42 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     expect(await written(withoutIds)).toEqual(['gb|AAA00001.1| first title gb|AAA00002.1| second title', 'gb|AAA00003.1|', `lcl|${local}`]);
   });
 
+  it('the title of the ID that the results show, where the FASTA of blastdbcmd does not tell it, or is refused', async () => {
+    const query = randomLetters(seeded(32), 200, AMINO_ACIDS);
+    const definitions = [
+      ['lcl|locH human loc\u0001lcl|locM mouse loc', 'locH human loc'],
+      ['gb|AAA00012.1|\u0001gb|AAA00013.1| ten', 'AAA00012.1'],
+      ['gb|AAA00014.1| x >sp|bad y', 'AAA00014.1 x >sp|bad y'],
+      ['gb|AAA00019.1| x >pdb|1ABC y', 'AAA00019.1 x >pdb|1ABC y'],
+      ['gb|AAA00021.1| first of two\u0001gb|AAA00022.1| second of two', 'AAA00021.1 first of two'],
+      // LOSAT's blastdbcmd refuses the FASTA of this one.
+      ['gb|AAA00020.1| x >gb|A|B|C|D y', 'AAA00020.1 x >gb|A|B|C|D y'],
+    ] as const;
+    const written = async (count: number, list: string | undefined) => {
+      // Each with a stop and a gap.
+      const letters = definitions.slice(0, count).map((_, i) => `${query.slice(i * 20, i * 20 + 90)}*-${'ACDEFG'[i]}`);
+      const file = new File([letters.map((each, i) => `>${definitions[i]![0]}\n${each}\n`).join('')], 'in.fa');
+      const db = await database('odd', 'protein', await madeOf(file, 'odd', 'protein', ['-parse_seqids']));
+      const lists = list === undefined ? [] : [alias('ids.txt', list)];
+      const run = await session.search({
+        program: 'blastp',
+        query: { text: `>q\n${query}\n` },
+        ...db,
+        files: [...(db.files ?? []), ...lists],
+        parameters: [['-max_hsps', '1'], ...lists.map(({ name }) => ['-seqidlist', name] as const)],
+      });
+      const made = await session.candidates.extract({ sources: await session.sources(run.snapshot.runId), region: { kind: 'whole' } });
+      if (!made.ok) throw new Error(made.message);
+      const records = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes).split(/^>/m).slice(1);
+      for (const record of records) expect(letters).toContain(record.slice(record.indexOf('\n') + 1).replaceAll('\n', ''));
+      return records.map((record) => record.split('\n')[0]!.replace(/:1-93 .* hit_strand=plus/, '')).sort();
+    };
+    for (const count of [5, 6]) {
+      expect(await written(count, undefined)).toEqual(definitions.slice(0, count).map(([, title]) => title).sort());
+      expect(await written(count, 'locM\nAAA00013.1\nAAA00022.1\n')).toEqual(['AAA00013.1 ten', 'AAA00022.1 second of two', 'locM mouse loc']);
+    }
+  });
+
   it('two databases with the same IDs under one alias file', async () => {
     const protein = randomLetters(seeded(14), 260, AMINO_ACIDS);
     const gene = coding(seeded(15), protein);

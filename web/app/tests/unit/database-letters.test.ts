@@ -1,14 +1,20 @@
-// blastdbcmd's runs, their alias files and words, and the FASTA of its standard output, for the letters and titles of a database's
+// blastdbcmd's runs, their alias files and words, and the forms of its standard output, for the letters and titles of a database's
 // sequences (domain/database-letters.ts).
 import { describe, expect, it } from 'vitest';
 import {
   databaseAliases,
   databaseAliasPrefix,
   databaseArgv,
+  databaseFasta,
   databaseLengths,
+  databaseLines,
   databaseOutputLimit,
   databaseRuns,
-  databaseSequences,
+  databaseTitles,
+  hasStopOrGap,
+  onlyTitle,
+  wantedLetters,
+  type ByOid,
   type DatabaseRead,
   type DatabaseRun,
 } from '../../src/domain/database-letters';
@@ -16,17 +22,17 @@ import { between, randomLetters, seeded } from './support/fasta-writer';
 
 const bytes = (text: string) => new TextEncoder().encode(text);
 
-/** The letters that `databaseSequences` gives of an output, those of each of `wanted`, which follow one another. */
-function reading(run: DatabaseRun, output: string): readonly string[] {
-  const { letters } = databaseSequences(run, bytes(output));
+/** The letters of each of a run's `wanted`, which follow one another, from those that its sequences have. */
+function wanted(run: DatabaseRun, given: ByOid): readonly string[] {
+  const letters = wantedLetters(run, given);
   let at = 0;
   const cut = run.wanted.map(({ interval }) => new TextDecoder().decode(letters.subarray(at, (at += interval.to - interval.from + 1))));
   expect(at).toBe(letters.length);
   return cut;
 }
-/** The titles that it gives, by OID. */
-const titles = (run: DatabaseRun, output: string) =>
-  Object.fromEntries([...databaseSequences(run, bytes(output)).titles].map(([oid, title]) => [oid, new TextDecoder().decode(title)]));
+/** Those that a FASTA has. */
+const reading = (run: DatabaseRun, output: string) => wanted(run, databaseFasta(run, bytes(output))!.letters);
+const texts = (given: ByOid) => Object.fromEntries([...given].map(([oid, each]) => [oid, new TextDecoder().decode(each)]));
 
 describe('the runs of blastdbcmd for the letters of a database', () => {
   it('reads the sequences that fit whole, several together, each run by ascending OID', () => {
@@ -99,8 +105,16 @@ describe('the runs of blastdbcmd for the letters of a database', () => {
     expect(databaseArgv({ kind: 'protein' }, range, 's', 'fasta')).toEqual([
       'blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry', 'all', '-range', '11-20', '-outfmt', '%f', '-ctrl_a', '-line_length', '10',
     ]);
-    // The length is that of the whole sequence.
-    expect(databaseArgv({ kind: 'protein' }, range, 's', 'length')).toEqual(['blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry', 'all', '-outfmt', '%o %l']);
+    expect(databaseArgv({ kind: 'protein' }, range, 's', 'longIds')).toEqual([
+      'blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry', 'all', '-range', '11-20', '-outfmt', '%f', '-long_seqids', '-line_length', '10',
+    ]);
+    // The length is that of the whole sequence, and its titles are not cut; a line has the letters of the range.
+    const fields = (form: 'length' | 'lines' | 'titles' | 'bareTitles') => databaseArgv({ kind: 'protein' }, range, 's', form);
+    const start = ['blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry', 'all'];
+    expect(fields('length')).toEqual([...start, '-outfmt', '%o %l']);
+    expect(fields('lines')).toEqual([...start, '-range', '11-20', '-outfmt', '%o %l %s']);
+    expect(fields('titles')).toEqual([...start, '-outfmt', '%o %a %t']);
+    expect(fields('bareTitles')).toEqual([...start, '-outfmt', '%o %t']);
     expect(databaseLengths(range)).toBe('5 90\n');
   });
 });
@@ -120,14 +134,25 @@ describe('the FASTA of blastdbcmd', () => {
     expect(reading(whole, '>a one > two\nACGT\n>c\nTTGCAN\n')).toEqual(['TT', 'N', 'CGT']);
     expect(reading(whole, '>a\nM*-K\n>c\n*KLVAX\n')).toEqual(['*K', 'X', '*-K']);
     expect(reading(range, '>a:101-106 one\nACGTTG\n')).toEqual(['A', 'TTG']);
-    expect(databaseSequences({ sequences: [], wanted: [] }, new Uint8Array())).toEqual({ letters: new Uint8Array(), titles: new Map() });
+    expect(databaseFasta({ sequences: [], wanted: [] }, new Uint8Array())).toEqual({ letters: new Map(), definitions: new Map() });
+  });
+
+  it('has the line before the letters of each sequence, without its `>`', () => {
+    expect(texts(databaseFasta(whole, bytes('>a one > two\x01b three\nACGT\n>\nTTGCAN\n'))!.definitions)).toEqual({ 0: 'a one > two\x01b three', 7: '' });
+  });
+
+  // blastdbcmd writes the letters alone of a sequence whose first definition line has no ID.
+  it.each([
+    ['nothing', ''],
+    ['letters without a definition line', 'ACGT\n>c\nTTGCAN\n'],
+    ['letters without one after others', '>a\nACGT\nTTGCAN\n'],
+    ['a definition line alone', '>a one'],
+    ['fewer sequences', '>a\nACGT\n'],
+  ])('is none for %s', (_, output) => {
+    expect(databaseFasta(whole, bytes(output))).toBeUndefined();
   });
 
   it.each([
-    ['nothing', whole, '', 'did not give the sequence of OID 0'],
-    ['no FASTA', whole, 'ACGT\nTTGCAN\n', 'did not give the sequence of OID 0'],
-    ['a definition line alone', whole, '>a one', 'did not give the sequence of OID 0'],
-    ['fewer sequences', whole, '>a\nACGT\n', 'did not give the sequence of OID 7'],
     ['more sequences', whole, '>a\nACGT\n>c\nTTGCAN\n>d\nA\n', 'gave more than the sequences asked for'],
     ['a line after the last sequence', whole, '>a\nACGT\n>c\nTTGCAN\n\n', 'gave more than the sequences asked for'],
     ['the sequences in another order', whole, '>c\nTTGCAN\n>a\nACGT\n', 'gave 6 letters, not the 4 asked for, of the sequence of OID 0'],
@@ -141,45 +166,6 @@ describe('the FASTA of blastdbcmd', () => {
   ])('gives nothing for %s', (_, run, output, words) => {
     expect(() => reading(run, output)).toThrow(`blastdbcmd ${words}`);
     expect(() => reading(run, output)).toThrow('the database is not the one that was searched');
-  });
-
-  // The definition lines of these tests are as NCBI BLAST+ 2.17.0 writes them, with -ctrl_a.
-  const of = (oid: number, id: string) => ({ oid, length: 2, id });
-  const all = (...sequences: DatabaseRun['sequences']): DatabaseRun => ({ sequences, wanted: [] });
-
-  it('has the title of the definition line whose ID the results show, else that of the first one', () => {
-    const output = '>P12345.2 first  of three >x y\x01pir||A12345 second\x011ABC_A chain\nMK\n>mydb:xx1 only one\nKL\n';
-    expect(titles(all(of(3, '1ABC_A'), of(40, 'mydb:xx1')), output)).toEqual({ 3: 'chain', 40: 'only one' });
-    // A PIR one has another form in the results.
-    expect(titles(all(of(3, 'A12345'), of(40, 'mydb:xx1')), output)).toEqual({ 3: 'second', 40: 'only one' });
-    expect(titles(all(of(3, 'P12345.2'), of(40, '')), output)).toEqual({ 3: 'first  of three >x y', 40: 'only one' });
-    expect(titles(all(of(3, '345.2'), of(40, 'xx1')), output)).toEqual({ 3: 'first  of three >x y', 40: 'only one' });
-    // The title of the ID shown is taken where it is empty, too.
-    expect(titles(all(of(3, 'B1.1')), '>A1.1 first\x01B1.1 \x01C1.1 third\nMK\n')).toEqual({ 3: '' });
-  });
-
-  it('has no title for a definition line that is only an ID, and one without its first word where the database has no IDs', () => {
-    const output = '>NP_000001.1 \nMK\n>\nMK\n>chr1\nMK\n>chr10 long arm\nMK\n>  chr2   lead\nMK\n>c c c\nMK\n';
-    expect(titles(all(of(0, 'NP_000001.1'), of(1, ''), of(2, 'chr1'), of(3, 'chr10'), of(4, 'chr2'), of(5, 'c')), output)).toEqual({ 0: '', 1: '', 2: '', 3: 'long arm', 4: 'lead', 5: 'c c' });
-  });
-
-  it.each([
-    ['after the ID', '>P1.1:101-106 GENE X\x01P2.1 second', 'P1.1', 'GENE X'],
-    ['of the first definition line alone', '>P1.1:101-106 GENE X\x01P2.1 second', 'P2.1', 'second'],
-    ['after an ID that ends like it', '>x:101-106:101-106 title', 'x:101-106', 'title'],
-    ['after the ID alone', '>P1.1:101-106 ', 'P1.1', ''],
-    ['before the definition line in a database without IDs', '>:101-106   chr1  long arm', 'chr1', 'long arm'],
-    ['before one that begins with the same word', '>:101-106 :101-106 title', ':101-106', 'title'],
-    ['before one that is empty', '>:101-106 ', '', ''],
-  ])('tells the range %s, which is no part of the title', (_, definitions, id, title) => {
-    expect(titles({ ...range, sequences: [{ oid: 3, length: 1000, id }] }, `${definitions}\nACGTTG\n`)).toEqual({ 3: title });
-  });
-
-  it('keeps the bytes of a title, whatever their encoding, and not those of the output', () => {
-    const output = Uint8Array.from([...bytes('>AAB1.1 M'), 0xfc, ...bytes('ller\nMK\n')]);
-    const { titles: given } = databaseSequences(all(of(0, 'AAB1.1')), output);
-    output.fill(0);
-    expect(given).toEqual(new Map([[0, Uint8Array.from([0x4d, 0xfc, ...bytes('ller')])]]));
   });
 
   it('gives the letters of random reads as their sequences have them, in no more bytes than are read', () => {
@@ -209,11 +195,127 @@ describe('the FASTA of blastdbcmd', () => {
         expect(lines.join('').length).toBeLessThanOrEqual(maxLetters);
         const output = oids.map((oid, i) => `>s${oid}${range === undefined ? '' : `:${range.from}-${range.to}`} title ${oid}\n${lines[i]}\n`).join('');
         expect(databaseOutputLimit(run)).toBeGreaterThan(output.length);
-        expect(titles(run, output)).toEqual(Object.fromEntries(oids.map((oid) => [oid, `title ${oid}`])));
-        got += reading(run, output).join('');
+        const { definitions } = databaseFasta(run, bytes(output))!;
+        expect(oids.map((oid) => new TextDecoder().decode(onlyTitle(definitions.get(oid)!, range)))).toEqual(oids.map((oid) => `title ${oid}`));
+        const letters = reading(run, output);
+        expect(wanted(run, databaseLines(run, bytes(oids.map((oid, i) => `${oid} ${sequences[oid]!.length} ${lines[i]}\n`).join(''))))).toEqual(letters);
+        got += letters.join('');
       }
       expect(got).toBe(reads.flatMap(({ oid, intervals }) => intervals.map(({ from, to }) => sequences[oid]!.slice(from - 1, to))).join(''));
     }
     expect(ranged).toBeGreaterThan(100);
+  });
+});
+
+// The outputs of these tests are as NCBI BLAST+ 2.17.0 writes them.
+describe('the title in a definition line of blastdbcmd', () => {
+  const title = (definition: string, range?: DatabaseRun['range']) => {
+    const given = onlyTitle(bytes(definition), range);
+    return given === undefined ? undefined : new TextDecoder().decode(given);
+  };
+
+  it('is what follows its first word, and none where there is only an ID', () => {
+    for (const [definition, expected] of [
+      ['mydb:xx1 only one', 'only one'], ['NP_000001.1 ', ''], ['', ''], ['chr1', ''], ['chr10 long arm', 'long arm'], ['  chr2   lead', 'lead'], ['c c c', 'c c'],
+      ['a >', undefined], ['a x>y > z', undefined], ['a x>y->z', 'x>y->z'], ['>a b', 'b'],
+    ] as const) expect(title(definition), definition).toBe(expected);
+  });
+
+  it.each([
+    ['of another definition line, after a title', 'P1.1 first\x01P2.1 second'],
+    ['of another definition line, after a local ID', 'locH human loc >lcl|locM mouse loc'],
+    ['of another definition line, after a first one without a title', 'P1.1 >gb|P2.1| second'],
+    ['of the title, before a word like an ID', 'P1.1 x\x01BAD y'],
+    ['of the title, before another word', 'P1.1 grown >100 h'],
+  ])('is not told where a ^A or a ` >` can be %s', (_, definition) => {
+    expect(title(definition)).toBeUndefined();
+    expect(title(definition.replace(/ /, ':101-106 '), { from: 101, to: 106 })).toBeUndefined();
+  });
+
+  it.each([
+    ['after the ID', 'P1.1:101-106 GENE X', 'GENE X'],
+    ['after an ID that ends like it', 'x:101-106:101-106 title', 'title'],
+    ['after the ID alone', 'P1.1:101-106 ', ''],
+    ['before the definition line in a database without IDs', ':101-106   chr1  long arm', 'long arm'],
+    ['before one that begins with the same word', ':101-106 :101-106 title', 'title'],
+    ['before one that is empty', ':101-106 ', ''],
+  ])('is without the range %s', (_, definition, expected) => {
+    expect(title(definition, { from: 101, to: 106 })).toBe(expected);
+  });
+
+  it('keeps its bytes, whatever their encoding, and not those of the output', () => {
+    const definition = Uint8Array.from([...bytes('AAB1.1 M'), 0xfc, ...bytes('ller')]);
+    const given = onlyTitle(definition, undefined);
+    definition.fill(0);
+    expect(given).toEqual(Uint8Array.from([0x4d, 0xfc, ...bytes('ller')]));
+  });
+});
+
+describe('the lines of blastdbcmd with the letters', () => {
+  const run: DatabaseRun = {
+    sequences: [{ oid: 0, length: 4, id: 'a' }, { oid: 7, length: 6, id: 'c' }],
+    wanted: [{ oid: 7, interval: { from: 1, to: 2 } }, { oid: 0, interval: { from: 2, to: 4 } }],
+  };
+
+  it('have those of each sequence, whole or in a range, with one byte for a stop and a gap', () => {
+    expect(wanted(run, databaseLines(run, bytes('0 4 ACGT\n7 6 TTGCAN\n')))).toEqual(['TT', 'CGT']);
+    const range: DatabaseRun = { sequences: [{ oid: 3, length: 1000, id: 'a' }], range: { from: 101, to: 103 }, wanted: [] };
+    expect(texts(databaseLines(range, bytes('3 1000 MKV\n')))).toEqual({ 3: 'MKV' });
+    const protein = databaseLines(run, Uint8Array.from([...bytes('0 4 MK'), 0xff, ...bytes('V\n7 6 TTGCAN\n')]));
+    expect([0, 7].map((oid) => hasStopOrGap(protein.get(oid)!))).toEqual([true, false]);
+  });
+
+  it.each([
+    ['nothing', '', 'did not give the sequence of OID 0 with its 4 letters'],
+    ['fewer sequences', '0 4 ACGT\n', 'did not give the sequence of OID 7 with its 6 letters'],
+    ['the sequences in another order', '7 6 TTGCAN\n0 4 ACGT\n', 'did not give the sequence of OID 0 with its 4 letters'],
+    ['a sequence of another length', '0 4 ACGT\n7 60 TTGCAN\n', 'did not give the sequence of OID 7 with its 6 letters'],
+    ['fewer letters', '0 4 ACG\n7 6 TTGCAN\n', 'gave 3 letters, not the 4 asked for, of the sequence of OID 0'],
+    ['a line without its end', '0 4 ACGT\n7 6 TTGCAN', 'gave no whole line, not the 6 asked for, of the sequence of OID 7'],
+    ['more sequences', '0 4 ACGT\n7 6 TTGCAN\n8 1 A\n', 'gave more than the sequences asked for'],
+  ])('are refused for %s', (_, output, words) => {
+    expect(() => databaseLines(run, bytes(output))).toThrow(`blastdbcmd ${words}: the database is not the one that was searched`);
+  });
+});
+
+describe('the titles of blastdbcmd by accession', () => {
+  const of = (oid: number, id: string) => ({ oid, length: 2, id });
+  const titles = (sequences: DatabaseRun['sequences'], output: string, form: 'titles' | 'bareTitles' = 'titles') => texts(databaseTitles(sequences, bytes(output), form));
+
+  it('are those of the ID that the results show, else of the first definition line', () => {
+    const output = '3 P12345.2 first  of three >x y\n3 pir||A12345 second\n3 1ABC_A chain\n40 mydb:xx1 only one\n';
+    expect(titles([of(3, '1ABC_A'), of(40, 'mydb:xx1')], output)).toEqual({ 3: 'chain', 40: 'only one' });
+    // A PIR one has another form in the results.
+    expect(titles([of(3, 'A12345'), of(40, 'mydb:xx1')], output)).toEqual({ 3: 'second', 40: 'only one' });
+    expect(titles([of(3, 'P12345.2'), of(40, '')], output)).toEqual({ 3: 'first  of three >x y', 40: 'only one' });
+    expect(titles([of(3, '345.2'), of(40, 'xx1')], output)).toEqual({ 3: 'first  of three >x y', 40: 'only one' });
+    // The first one with that ID.
+    expect(titles([of(3, 'A.1')], '3 B.1 one\n3 A.1 two\n3 A.1 three\n')).toEqual({ 3: 'two' });
+  });
+
+  it('are none where the definition line has only an ID, also that of the ID shown', () => {
+    expect(titles([of(3, 'B1.1')], '3 A1.1 first\n3 B1.1 N/A\n3 C1.1 third\n')).toEqual({ 3: '' });
+    expect(titles([of(3, 'A1.1')], '3 A1.1 N/A\n3 B1.1 second\n')).toEqual({ 3: '' });
+  });
+
+  it('are without their first word, the ID, in a database without IDs', () => {
+    expect(titles([of(0, 'c1'), of(12, 'c2')], '0 BL_ORD_ID:0 c1 long >gb|A| arm\n12 BL_ORD_ID:12 c2\n')).toEqual({ 0: 'long >gb|A| arm', 12: '' });
+  });
+
+  it('are the first ones where they come without accessions', () => {
+    expect(titles([of(1, 'B1.1'), of(12, 'C1.1')], '1 first one\n1 second\n12 N/A\n', 'bareTitles')).toEqual({ 1: 'first one', 12: '' });
+  });
+
+  it.each([
+    ['nothing', ''],
+    ['another sequence', '30 A1.1 first\n'],
+    ['a line without its end', '3 A1.1 first'],
+    ['a line without a title', '3 A1.1\n'],
+  ])('are refused for %s', (_, output) => {
+    expect(() => titles([of(3, 'A1.1')], output)).toThrow('blastdbcmd did not give the title of the sequence of OID 3: the database is not the one that was searched');
+  });
+
+  it('are refused for more sequences', () => {
+    expect(() => titles([of(3, 'A1.1')], '3 A1.1 first\n4 B1.1 second\n')).toThrow('blastdbcmd gave more than the sequences asked for');
   });
 });

@@ -593,7 +593,7 @@ describe('the letters of the subjects of a -db run', () => {
       return text(read()([subject(runId, 0, [1, 4])]));
     };
     await expect(output(`>a\n${PROTEIN[0]}\n>b\nA\n`)).rejects.toThrow(`blastdbcmd gave more than the sequences asked for: ${other}`);
-    await expect(output('')).rejects.toThrow(`blastdbcmd did not give the sequence of OID 0: ${other}`);
+    await expect(output('')).rejects.toThrow(`blastdbcmd did not give the sequence of OID 0 with its 500 letters: ${other}`);
     await expect(output(`>a\n${PROTEIN[0]}\n`, 'Error: [blastdbcmd] a word\n', 1)).rejects.toThrow(/^Error: \[blastdbcmd\] a word$/);
     await expect(output('', '', 3)).rejects.toThrow('blastdbcmd ended with exit status 3');
     expect(await output(`>a\n${PROTEIN[0]}\n`)).toBe('FAKE');
@@ -605,7 +605,7 @@ describe('the letters of the subjects of a -db run', () => {
       const given = await answer(...args);
       return given.ok && given.summary !== undefined ? { ...given, summary: { ...given.summary, stdoutSize: most + 1 } } : given;
     });
-    await expect(output(`>a\n${PROTEIN[0]}\n`)).rejects.toThrow(`blastdbcmd gave ${most + 1} bytes for the sequences asked for, more than the ${most} that are read`);
+    await expect(output(`>a\n${PROTEIN[0]}\n`)).rejects.toThrow(`blastdbcmd gave ${most + 1} bytes for these sequences, more than the ${most} that are read at once: choose fewer sequences`);
     expect(reads).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(toolRuns(data).size).toBe(0));
   });
@@ -651,14 +651,22 @@ describe('the titles of the records of a run', () => {
     expect(await titlesOf(open(), [query(runId, 0, 6, 1, 6)])).toEqual(['']);
   });
 
-  it('come with the letters of the subjects of a database from one blastdbcmd, that of the ID shown where a sequence has several', async () => {
+  it('come with the letters of the subjects of a database from one blastdbcmd, and from a second one for the sequences that have several', async () => {
     const { coordinator, engine, open } = setup();
     const runId = await search(coordinator, databaseSearch);
     const file = open();
     expect(await titlesOf(file, [query(runId, 1, 4, 1, 2), subject(runId, 0, [1, 4], [6, 9]), subject(runId, 1, [1, 4]), query(runId, 0, 10, 1, 2)])).toEqual(['', 'sequence 1 of the FAKE database', 'sequence 2 of the FAKE database', '']);
     expect(engine.tools.map(({ argv }) => argv.slice(1, 3))).toEqual([['-db', 'sequence_0 sequence_1']]);
-    engine.output = { stdout: `>A1.1 one\x01B1.1 two\n${PROTEIN[0]}\n>A2.1 three\x01B2.1 four\n${PROTEIN[1]}\n`, stderr: '', status: 0 };
+    const asked: string[] = [];
+    vi.spyOn(engine, 'runTool').mockImplementation(async (argv, options) => {
+      const format = argv[argv.indexOf('-outfmt') + 1];
+      asked.push(`${argv[argv.indexOf('-db') + 1]}: ${format}`);
+      const stdout = format === '%f' ? `>A1.1 one\x01B1.1 two\n${PROTEIN[0]}\n>A2.1 three\n${PROTEIN[1]}\n` : '0 A1.1 one\n0 B1.1 two\n';
+      await options?.sinks?.onStdout?.(new TextEncoder().encode(stdout));
+      return { status: 0, stdout: new Blob(), stderr: new Blob(), files: [] };
+    });
     expect(await titlesOf(file, [titled(subject(runId, 0, [1, 4]), 'B1.1'), titled(subject(runId, 1, [1, 4]), 'A2.1')])).toEqual(['two', 'three']);
+    expect(asked).toEqual(['sequence_0 sequence_1: %f', 'sequence_0: %o %a %t']);
     file.close();
   });
 });

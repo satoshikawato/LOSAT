@@ -81,10 +81,7 @@ import {
   databaseAliases,
   databaseAliasPrefix,
   databaseArgv,
-  databaseLengths,
   databaseOutputLimit,
-  databaseSequences,
-  NOT_THE_DATABASE,
   type DatabaseRun,
   type DatabaseSequences,
 } from '../domain/database-letters';
@@ -96,6 +93,7 @@ import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredT
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
 import { registryName, unreadableConffile } from './conffile';
+import { BlastdbcmdRefusal, readDatabaseRun, type DatabaseOutput } from './database-reading';
 import { archiveOf, isToolRun, keptOutputOf } from './run-kept';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
@@ -1163,7 +1161,7 @@ export class Coordinator {
           resolve({
             read: async (from, run) => {
               checkOpen();
-              const reading = this.readDatabase(run, this.databaseOutput(job, from, run), checkOpen);
+              const reading = readDatabaseRun(run, this.databaseOutput(job, from), checkOpen);
               job.reading = reading;
               const sequences = await reading.catch((error: unknown) => {
                 throw signal?.aborted ? signal.reason : error;
@@ -1673,8 +1671,8 @@ export class Coordinator {
    * Runs the blastdbcmds of a turn on the files of a run's directory and the alias files of the sequences asked for
    * (`databaseAliases`): each gives what `form` says of them (`databaseArgv`).
    */
-  private databaseOutput(job: LettersJob, runId: string, run: DatabaseRun): DatabaseOutput {
-    return async (form) => {
+  private databaseOutput(job: LettersJob, runId: string): DatabaseOutput {
+    return async (run, form) => {
       const snapshot = this.findSearch(runId)?.snapshot;
       const files = this.runDirectories.get(runId);
       if (snapshot?.database === undefined || files === undefined) throw new Error('the files of the database that the run searched are not kept');
@@ -1690,18 +1688,6 @@ export class Coordinator {
   }
 
   /**
-   * The letters and titles that a run of blastdbcmd gives. The FASTA of a range does not tell the length of its sequence, which
-   * another blastdbcmd gives first; `checkOpen` lets the second begin only in a turn that has not ended.
-   */
-  private async readDatabase(run: DatabaseRun, output: DatabaseOutput, checkOpen: () => void): Promise<DatabaseSequences> {
-    if (run.range !== undefined) {
-      if (new TextDecoder().decode(await output('length')) !== databaseLengths(run)) throw new Error(`blastdbcmd gave another length of the sequence: ${NOT_THE_DATABASE}`);
-      checkOpen();
-    }
-    return databaseSequences(run, await output('fasta'));
-  }
-
-  /**
    * The standard output of a blastdbcmd, run through the tool path of Tools (`runStagedTool`); more than `most` bytes are
    * refused. Its outputs are a tool run of their own, not among the search run's, whose results may be gone: they are
    * read once and deleted.
@@ -1712,9 +1698,9 @@ export class Coordinator {
     try {
       if (status !== 0) {
         const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(id, 'stderr', 0, summary.stderrSize)).trim();
-        throw new Error(words === '' ? `blastdbcmd ended with exit status ${status}` : words);
+        throw new BlastdbcmdRefusal(words === '' ? `blastdbcmd ended with exit status ${status}` : words);
       }
-      if (summary.stdoutSize > most) throw new Error(`blastdbcmd gave ${summary.stdoutSize} bytes for the sequences asked for, more than the ${most} that are read`);
+      if (summary.stdoutSize > most) throw new Error(`blastdbcmd gave ${summary.stdoutSize} bytes for these sequences, more than the ${most} that are read at once: choose fewer sequences`);
       return await this.deps.data.readToolOutputRange(id, 'stdout', 0, summary.stdoutSize);
     } finally {
       void this.deps.data.deleteRun(id).catch(() => undefined);
@@ -1878,9 +1864,6 @@ export class Coordinator {
     this.state.set({ ...this.state.get(), runs: Object.freeze([...runs]) });
   }
 }
-
-/** The standard output of a blastdbcmd on the sequences of a run of it (`Coordinator.databaseOutput`). */
-type DatabaseOutput = (form: 'fasta' | 'length') => Promise<Uint8Array>;
 
 /** A turn of the engine for letters of runs' databases (`Coordinator.lettersTurn`). */
 interface LettersJob {

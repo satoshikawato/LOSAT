@@ -17,10 +17,10 @@ Content-Type: application/json
 ```
 
 - `release` is the ID of the page's release: 16 hex digits, from `<meta name="losat-release">`.
-- `client` is two random numbers from 1 to 2147483648 joined by a period, as `1503238553.92`: a form that
-  GA4's Measurement Protocol asks for ("Two positive numbers, joined by a period",
-  [reference](https://developers.google.com/analytics/devguides/collection/protocol/ga4/reference?client_type=gtag), read on
-  2026-12-21). It is made with `crypto.getRandomValues` at the moment of consent, holds no time and nothing
+- `client` is two random numbers from 1 to 2147483648 joined by a period, as `1503238553.92`: the form
+  that GA4's Measurement Protocol recommends ("Two positive numbers, joined by a period",
+  [reference](https://developers.google.com/analytics/devguides/collection/protocol/ga4/reference?client_type=gtag),
+  read on 2026-12-21). It is made with `crypto.getRandomValues` at the moment of consent, holds no time and nothing
   of the visitor, and is kept in this browser, so that a returning visitor is counted as one user.
 - One request per page load, and one at the moment of consent: no retry, no queue, no other event, no
   error report. The request carries no credentials and no referrer. A request that is blocked, refused
@@ -74,7 +74,7 @@ event gets the 404 of a path that is no file, and nothing is counted.
 - In the browser: the choice, with its client ID, stays until the visitor withdraws the consent or clears the
   site's data. It has no end date.
 - At Google: an event and its client ID stay as long as the property's data retention says, 2 or 14 months, and
-  are then deleted once a month; reports of totals keep their numbers. "Do not allow" ends the sending, but
+  are then deleted once a month; the standard reports keep their totals. "Do not allow" ends the sending, but
   deletes nothing that Google already has.
 - With GA4's switch "Reset user data on new activity" on, each visit starts the time of the client ID again: that
   of a visitor who keeps coming back is never deleted
@@ -82,12 +82,12 @@ event gets the 404 of a path that is no file, and nothing is counted.
 
 ## Not decided
 
-The maintainer decides these before the site asks anybody (step 3 of "What the maintainer sets up"):
+To settle before the site asks anybody (["The site"](#3-the-site)):
 
 - The data retention in GA4, 2 or 14 months, and "Reset user data on new activity", on or off.
 - The words of the notice. They say nothing of how long the data are kept.
 - A legal check of the words and of this way to ask: none was made.
-- The visitor's address, which is a check and not a choice (below).
+- What of the visitor's address reaches Google: to be looked at (["The visitor's address"](#the-visitors-address)).
 - A limit on the requests to the path (["The visit counter"](#the-visit-counter)).
 
 ## Where the page asks
@@ -139,6 +139,10 @@ site itself stays a set of files without code on the server, and neither deploym
   ([Rate limiting rules](https://developers.cloudflare.com/waf/rate-limiting-rules/), read on 2026-12-21).
   It was not tried.
 
+[`web-visit-deploy.yml`](../../.github/workflows/web-visit-deploy.yml) deploys it, by hand only: a dry run
+by default, production only from `main` or a `v*` tag. After a production deployment it asks the live
+route with a `GET` (405) and with a body that is no event (400). It never posts a valid event.
+
 ### The visitor's address
 
 Cloudflare can tell the host that a Worker asks which address the visitor has, in `CF-Connecting-IP`. The
@@ -148,10 +152,6 @@ so for a host outside Cloudflare
 but **what arrives there has not been looked at yet**. Until it has, do not say that Google does not get the
 address, and do not let the site ask: the notice names everything that is sent, and an address is not named.
 How to look is step 3 of ["Cloudflare"](#2-cloudflare).
-
-[`web-visit-deploy.yml`](../../.github/workflows/web-visit-deploy.yml) deploys it, by hand only: a dry run
-by default, production only from `main` or a `v*` tag. After a production deployment it asks the live
-route with a `GET` (405) and with a body that is no event (400). It never posts a valid event.
 
 ## What the maintainer sets up
 

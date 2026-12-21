@@ -27,6 +27,7 @@ import type { SubjectDatabase } from '../application/subject-database';
 import type { ExampleLoader } from '../application/examples';
 import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
 import type { MaskingDraft } from '../application/masking-draft';
+import type { ReleaseUpdates } from '../application/release';
 import type { HspId, ResultsBrowser } from '../application/results';
 import type { ToolDraft } from '../application/tool-draft';
 import { formatCount } from './format';
@@ -42,11 +43,12 @@ import type ResultsPanelComponent from './ResultsPanel.vue';
 import type { ResultsView } from './ResultsPanel.vue';
 import ResumeNotice from './ResumeNotice.vue';
 import SearchPanel from './SearchPanel.vue';
+import PageFooter from './PageFooter.vue';
 import { useRunAnnouncements } from './run-announcements';
 import StorageStatus, { hasStorageNotice } from './StorageStatus.vue';
 import { tabNavigation, type MainTab } from './tab-history';
 import TabList from './TabList.vue';
-
+import UpdateNotice from './UpdateNotice.vue';
 
 const props = defineProps<{
   coordinator: Coordinator;
@@ -62,6 +64,9 @@ const props = defineProps<{
   candidates: Candidates;
   attention: Attention;
   availability: Availability;
+  releases: ReleaseUpdates;
+  /** The version of the engine (LOSAT/Cargo.toml). */
+  version: string;
   usesFakeEngine: boolean;
 }>();
 /** Search, Results, Candidates (with their number), and Tools (with sub-tabs for WindowMasker, Masking, makeblastdb, and Format Archive): tabs, each with its panel (WA2-AX-12). */
@@ -127,6 +132,7 @@ const mainTabItems = computed(() =>
 );
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
+const releaseState = useStore(props.releases.state);
 /** Whether runs hold results, which a reload loses. */
 const resultsHeld = computed(() => state.value.runs.some(holdsResults));
 /**
@@ -450,6 +456,17 @@ function steady<T>(source: () => T): Readonly<Ref<T>> {
 }
 const unavailableShown = steady(() => unavailable.value);
 const resumeShown = steady(() => attentionState.value.resume);
+const updateShown = steady(() => releaseState.value.update);
+/** A step of the update replaces the button that was pressed: the focus goes to the next one, or on from the notice when it leaves. */
+watch(updateShown, async () => {
+  const notice = () => document.querySelector('[data-testid="update-notice"]');
+  if (!notice()?.contains(document.activeElement)) return;
+  await nextTick();
+  if (notice()?.contains(document.activeElement)) return;
+  const next = notice()?.querySelector('button');
+  if (next) next.focus();
+  else mainTabs.value?.focus();
+});
 
 // A file dropped outside an input's drop zone would make the browser open it in place of
 // the application (and end the searches of this tab).
@@ -492,12 +509,21 @@ onUnmounted(() => {
     <h1><LosatLogo /><span class="visually-hidden">LOSAT</span></h1>
     <span class="tagline">A miniaturized reimplementation of NCBI BLAST algorithm</span>
   </header>
-  <div v-if="usesFakeEngine || unavailableShown || resumeShown" role="region" aria-label="System notices">
+  <div v-if="usesFakeEngine || unavailableShown || resumeShown || updateShown.kind !== 'none'" role="region" aria-label="System notices">
     <p v-if="usesFakeEngine" class="banner" data-testid="fake-engine-banner">
       Development build: a fake engine is in use. Outputs are not search results.
     </p>
     <p v-if="unavailableShown" class="error unavailable" role="alert" data-testid="losat-unavailable">{{ unavailableShown }}</p>
     <ResumeNotice v-if="resumeShown" :report="resumeShown" @dismiss="dismissResume" />
+    <UpdateNotice
+      v-if="updateShown.kind !== 'none'"
+      :update="updateShown"
+      :work="attentionState"
+      @update="releases.update()"
+      @cancel="releases.cancel()"
+      @reload="releases.reload()"
+      @later="releases.later()"
+    />
   </div>
   <!-- The tabs stay in the page's navigation landmark, which they were before they were tabs (WA2-AX-12). -->
   <nav aria-label="Main">
@@ -618,5 +644,6 @@ onUnmounted(() => {
       <StorageStatus :storage="state.storage" />
     </div>
   </main>
+  <PageFooter :version="version" :release="releaseState.own" :offline="releaseState.offline" @try-again="releases.tryAgain()" />
   <LiveAnnouncer />
 </template>

@@ -246,7 +246,9 @@ pub struct BlastnArgs {
     // WindowMasker, but it is one of the filtering databases given. The database arguments
     // exclude it with `-no_taxid_expansion` (`DbFilterArgs`, shared with programs that have no
     // `-window_masker_taxid`): an argument error, also with `-dryrun` (NCBI BLAST+ 2.17.0, line RG
-    // item E1b probe `blastn.x.no_taxid_expansion.window_masker_taxid`: USAGE, rc 1).
+    // item E1b probe `blastn.x.no_taxid_expansion.window_masker_taxid`: USAGE, rc 1). A taxid
+    // list beside it reads the excluded flag, which is an argument error of the run, for every
+    // value of this option (`DbFilterArgs::resolve`).
     pub window_masker_taxid: Option<i32>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:358-363
     // Read by the filtering handler after `-dust` (`resolve_window_masker`).

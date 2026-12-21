@@ -1172,10 +1172,31 @@ def retry_notes(rows: list[dict[str, str]]) -> list[str]:
                   if r.get("_retries") and int(r["round"]) != 0)
 
 
+def claim_tier1_keys(
+    rows: list[dict[str, str]], path: Path, owners: dict[tuple[object, ...], tuple[Path, set[frozenset[tuple[str, str]]]]],
+) -> list[str]:
+    """--tier1-only: the first file with a row of a (suite, case key) gives that key's rows. A later file (rows = its raw
+    rows, as read) may repeat the key only with rows identical to rows of that file (a job's TSV beside the lane TSV its
+    rows were copied into); returns every other row, named. Rows are never pooled across files."""
+    mine: dict[tuple[object, ...], set[frozenset[tuple[str, str]]]] = defaultdict(set)
+    other: list[str] = []
+    for r in rows:
+        key = (r["suite"].strip(), *_tier1_key(r, f"{path} case {r['case']}"))
+        raw = frozenset(r.items())
+        if key not in owners:
+            mine[key].add(raw)
+        elif raw not in owners[key][1]:
+            other.append(f"{path} {' '.join(f'{c}={r[c]}' for c in _BUILD_ROW_COLUMNS['tier1'])}: not a row of "
+                         f"{owners[key][0]}, which has this case's rows")
+    owners.update({k: (path, raws) for k, raws in mine.items()})
+    return other
+
+
 def load_tier1(
     specs: list[tuple[str, Path]], core: bool = False,
 ) -> tuple[Tier1Keyed, dict[str, int], dict[str, Tier1Keyed]]:
-    """Tier 1 rows (Spec v2.0 and v2.2 runner format) keyed (case, threads, mt_mode, cache); earlier files win.
+    """Tier 1 rows (Spec v2.0 and v2.2 runner format) keyed (case, threads, mt_mode, cache); earlier files win,
+    and with core a later file that has other rows for a key exits (claim_tier1_keys).
 
     Returns the search rows (suites TIER1_SEARCH_SUITES), the number of skipped rows per suite of CORE_SUITE_ARMS
     (all 0 with core), and per side suite (heuristic suites F2 / F4; with core also Suites C, G1, G2) its rows keyed
@@ -1191,8 +1212,12 @@ def load_tier1(
     skipped = {s: 0 for s in CORE_SUITE_ARMS}
     # (case key, arm) -> runner format -> sha16 of the ok counted rounds in files of that format
     ok_shas: dict[tuple[tuple[str, int, int, str], str], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    owners: dict[tuple[object, ...], tuple[Path, set[frozenset[tuple[str, str]]]]] = {}
+    other_rows: list[str] = []
     for label, path in specs:
         rows = read_checked_tsv(path, TIER1_COLUMNS)
+        if core:
+            other_rows += claim_tier1_keys(rows, path, owners)
         is_v22 = "mode" in rows[0]
         if is_v22:
             missing = [c for c in TIER1_V22_COLUMNS if c not in rows[0]]
@@ -1240,6 +1265,9 @@ def load_tier1(
         for suite, sg in hgroups.items():
             for key, grp in sg.items():
                 heur[suite].setdefault(key, (label, path, grp))
+    if other_rows:
+        sys.exit("--tier1-only: a case's rows (one threads, mt_mode, cache) must come from one --tier1 file:\n  "
+                 + "\n  ".join(other_rows))
     for (key, arm), by_fmt in sorted(ok_shas.items()):
         if len(by_fmt) == 2 and by_fmt["v20"] != by_fmt["v22"] and not v20_inputs_changed(key[0]):
             sys.exit(f"{key} {arm}: ok output sha16 {sorted(by_fmt['v20'])} in v2.0 rows but {sorted(by_fmt['v22'])} in "
@@ -2064,6 +2092,8 @@ TIER1_ONLY_PLAN: dict[str, tuple[tuple[int, ...], tuple[str, ...]]] = {
 TIER1_ONLY_EXTRA_KEYS: tuple[tuple[str, str, int], ...] = (("suite_f4", "F4_silva_amp1e4", 1),)
 TIER1_ONLY_MT_MODES: dict[str, tuple[int, ...]] = {"B2_bp_mt": (0, 1), "B2_mb_mt": (0, 1), "B2_bns_mt": (0, 1)}
 TIER1_ONLY_COLD = frozenset({"D1N_rpr_cold", "D1N_cnt_cold"})
+# counted rounds of a Suite D3 (case, arm) that are not (1, 2, 3): one BLAST+ tblastn run per thread count (MAN DECISIONS 56)
+TIER1_ONLY_D3_ROUNDS: dict[tuple[str, str], tuple[int, ...]] = {("D3_tbn", "ncbi"): (1,)}
 # arms that run a LOSAT build (the one-build guard); v010 is the LOSAT v0.1.0 release, a version of its own
 LOSAT_BUILD_ARMS = ("losat", "wasm_threads", "wasm_serial")
 # options that point at (or label) inputs of older builds; --tier1-only refuses them instead of ignoring them
@@ -2101,7 +2131,9 @@ def tier1_only_planned() -> dict[tuple[str, int, int, str], str]:
 
 def check_tier1_plan(search: Tier1Keyed, side: dict[str, Tier1Keyed]) -> None:
     """--tier1-only: exits naming, all at once, every planned (suite, case, threads, mt_mode, cache, arm) without
-    counted rows (round >= 1) and every key that is not planned."""
+    counted rows (round >= 1), every Suite D3 arm whose counted rounds are not the planned ones (TIER1_ONLY_D3_ROUNDS;
+    its points are measured in separate jobs, so a short job would show only here; an arm that is not ok is left to
+    its status) and every key that is not planned."""
     planned = tier1_only_planned()
     problems: list[str] = []
     for key, suite in planned.items():
@@ -2109,9 +2141,15 @@ def check_tier1_plan(search: Tier1Keyed, side: dict[str, Tier1Keyed]) -> None:
         rows = hit[2] if hit is not None else []
         for arm in tier1_only_arms(suite, key[0], key[1]):
             counted = [r for r in rows if r["arm"].strip() == arm and _int_field(r, "round", f"{key} {arm}") != 0]
+            cell = f"{suite} {key[0]} threads={key[1]} mt_mode={key[2]} cache={key[3]} arm {arm}"
             if not counted:
-                problems.append(f"missing {suite} {key[0]} threads={key[1]} mt_mode={key[2]} cache={key[3]} arm {arm}"
+                problems.append(f"missing {cell}"
                                 f"{' (only warm-up rows)' if any(r['arm'].strip() == arm for r in rows) else ''}")
+            elif suite == "suite_d3" and all(_int_field(r, "rc", cell) == 0 for r in counted):
+                got = sorted(_int_field(r, "round", cell) for r in counted)
+                want = TIER1_ONLY_D3_ROUNDS.get((key[0], arm), (1, 2, 3))
+                if got != list(want):
+                    problems.append(f"rounds {cell}: counted rounds {got}, planned {list(want)}")
     for suite, keyed in (("search", search), *side.items()):
         for key, (_label, path, _rows) in keyed.items():
             if planned.get(key) is None or (suite != "search" and planned[key] != suite):
@@ -2518,7 +2556,8 @@ def main() -> int:
     ap.add_argument("--wasm-paired", action="store_true")
     ap.add_argument("--wasm-derived-from", default="6a0a8719")
     ap.add_argument("--tier1", action="append", default=[], metavar="LABEL=PATH",
-                    help="Spec v2.0/v2.2 Tier 1 rows (LABEL = build label); earlier files win per case key")
+                    help="Spec v2.0/v2.2 Tier 1 rows (LABEL = build label); earlier files win per case key (with "
+                         "--tier1-only a later file may repeat a key only with the same rows)")
     ap.add_argument("--suite-e", action="append", default=[], metavar="LABEL=PATH",
                     help="Suite E whole-tool raw rows (LABEL = build label); earlier files win per case")
     ap.add_argument("--subset-builds", action="append", type=Path, default=[], help="nested DB subset builds TSV")

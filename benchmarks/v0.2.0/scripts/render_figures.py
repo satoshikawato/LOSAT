@@ -2163,7 +2163,9 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     ax_a = fig.add_axes([0.062, 0.135, 0.470, 0.680])
     ax_a.set_facecolor(theme["surface"])
     _fig4_scop_panel(ax_a, scop, theme, tcol)
-    add_panel(ax_a, "a", f"SCOPe40: sensitivity vs speed ({base['threads']} threads)", theme, y=1.018)
+    moved_note = (f"faint \u2192 solid: same setting, {fmt_count(int(base['n_queries']))} \u2192 [N] queries"
+                  if any(r["from_speedup_vs_blastp"] for r in scop) else "")
+    add_panel(ax_a, "a", f"SCOPe40: sensitivity vs speed ({base['threads']} threads)", theme, y=1.018, sub=moved_note)
 
     # Panel b: UniRef50 rows (wall time, memory share of BLAST+ blastp, agreement)
     qsets = sorted({r["query_set"] for r in ur50}, key=lambda q: int(re.sub(r"\D", "", q) or 0))

@@ -2548,6 +2548,44 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   await expect(byOrder(509)).toBeInViewport();
 });
 
+test('the Descriptions and HSP tables have room for the longest bit scores and E values', async ({ page }) => {
+  /** What of BLAST's longest values, of 9 characters, is cut in a copy of the table's first row, or runs past its column. */
+  const cut = (table: 'subject-table' | 'hsp-table') =>
+    tableLocator(page, table).locator('.table-row').first().evaluate((row) => {
+      const out: string[] = [];
+      for (const [bitscore, evalue] of [['1.234e+05', '0.0'], ['88888', '8.88e-180'], ['482', '4.43e-134']] as const) {
+        const copy = row.cloneNode(true) as HTMLElement;
+        row.after(copy);
+        for (const [field, value] of Object.entries({ bitscore, evalue })) {
+          const cell = copy.querySelector(`[data-field="${field}"]`)!;
+          cell.textContent = value;
+          const text = document.createRange();
+          text.selectNodeContents(cell);
+          const [wide, room] = [text.getBoundingClientRect().width, cell.getBoundingClientRect().width];
+          if (cell.scrollWidth > cell.clientWidth || wide > room) out.push(`${field} ${value}: ${wide.toFixed(1)} px in ${room.toFixed(1)}`);
+        }
+        copy.remove();
+      }
+      return out;
+    });
+  // BLASTN's tables have an orientation, TBLASTX's the frames; each has other columns at 800 px and below.
+  for (const [i, id] of (['blastn', 'tblastx'] as const).entries()) {
+    const c = PROGRAM_CASES.find((programCase) => programCase.id === id)!;
+    if (i > 0) await page.getByTestId('tab-search').click();
+    await program(page, c.id);
+    await openFiles(page, 'query', [{ name: basename(c.query), text: fasta(c.query) }]);
+    await openFiles(page, 'subject', [{ name: basename(c.subject), text: fasta(c.subject) }]);
+    await submit(page);
+    await waitStatus(page, i + 1, 'completed');
+    await show(page, 'hits');
+    for (const width of [1280, 801, 800, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const table of ['subject-table', 'hsp-table'] as const) expect(await cut(table), `${id}, ${table}, ${width} px`).toEqual([]);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+  }
+});
+
 test('narrow screens: the results are no wider than the screen; "Run LOSAT" opens them; the tables show the key values first', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // A translated search (frames) of files with long names: the run's label in the run picker is long.

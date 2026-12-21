@@ -425,17 +425,15 @@ impl RunFiles {
             // The number at the end of the query file's name, written as NCBI writes it.
             let dot = query.iter().rposition(|byte| *byte == b'.')?;
             let number = std::str::from_utf8(&query[dot + 1..]).ok()?;
-            let file = numbered_pssm_path(name, number.parse().ok().filter(|n| *n > 0)?);
+            let number = number.parse().ok().filter(|number| *number > 0)?;
+            let file = numbered_pssm_path(name, number);
             let key = output_key(file.as_os_str().as_encoded_bytes())?;
             (output_key(query)? == key).then(|| {
+                let (option, name) = (option.flag(), name.display());
                 format!(
-                    "an {} file '{}' with -save_each_pssm, whose file '{}' is the -query file (the \
-                     command line writes it while it still reads the queries from it); give another \
-                     {} name",
-                    option.flag(),
-                    name.display(),
-                    file.display(),
-                    option.flag()
+                    "an {option} file '{name}' with -save_each_pssm, whose file '{name}.{number}' \
+                     is the -query file (the command line writes it while it still reads the \
+                     queries from it); give another {option} name"
                 )
             })
         })

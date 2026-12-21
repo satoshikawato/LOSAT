@@ -10,7 +10,7 @@
 - Threads that read a volume first at the same time open its file once; before, such a search could
   fail at a limit of open files that holds each file once.
 - A search with a `-db` of many names takes less time: the title, date and counts that the report shows
-  come from the files that are already open, and the directory of each name is resolved once, not again
-  for each of its volumes. With 250 small databases a search takes 44 % less CPU time in `blastn` and
-  29 % less in `blastp` (databases made with `-parse_seqids`); with one alias file that names them,
-  5 % and 2 % less.
+  come from the files that are already open, and the volumes in the directory of a name, or under it,
+  are resolved from that directory, not each from the start. With 250 small databases a search takes
+  44 % less CPU time in `blastn` and 29 % less in `blastp` (databases made with `-parse_seqids`); with
+  one alias file that names them, 5 % and 2 % less.

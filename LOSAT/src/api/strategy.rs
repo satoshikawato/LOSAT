@@ -292,8 +292,11 @@ impl Search {
     ///
     /// The error is the command line's: a file that is not a strategy, a strategy of a program the
     /// strategy of which is not run by this one, a strategy the engine does not run yet (a PSSM
-    /// query, standard XML, a query by Seq-id), or `-import_search_strategy`'s refusal for
-    /// psiblast.
+    /// query, standard XML, a query by Seq-id), `-import_search_strategy`'s refusal for psiblast,
+    /// or an error of the reading of the strategy's sequences, after the import's warnings, which
+    /// the command line has written by then. The formatting options' warnings, which the command
+    /// line writes between the two, depend on the output formats, which only the search's run
+    /// knows: they are not in the error.
     pub fn read_strategy(&self, strategy: &[u8]) -> Result<Strategy, Error> {
         // No call has started (`validate` reads its argv so too): the posts of an argument error
         // are the error's.
@@ -306,7 +309,13 @@ impl Search {
             true,
             &applied.queries,
             &applied.subjects,
-        )?;
+        )
+        .map_err(|error| match (error, import_run(&applied.command)) {
+            (Error::Input(message), Some(run)) => {
+                Error::Input([run.warning_lines(), message].concat())
+            }
+            (error, _) => error,
+        })?;
         Ok(Strategy {
             program: self.program(),
             argv: self.argv().to_vec(),

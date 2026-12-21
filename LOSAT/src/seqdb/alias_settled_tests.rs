@@ -1,7 +1,8 @@
 //! Tests of `normalize_path_settled`: a settled result is one that `normalize_path` gives back
 //! unchanged, which lets `Resolver::normal_name` take the volumes in the directory of a resolved
 //! name without normalising that directory a second time (`resolve_in_recording`), and read only
-//! the components below it of a directory under it (`normalize_path_under`).
+//! the components below it of a directory under it (`normalize_path_under`), as it reads those
+//! below the working directory's normal form of a name found from the working directory.
 
 #[cfg(unix)]
 use super::{normalize_path, normalize_path_settled, normalize_path_under};
@@ -123,5 +124,68 @@ fn a_path_under_a_settled_directory_normalises_as_the_whole_path() {
             normalize_path_settled(&whole),
             "{rest}"
         );
+    }
+}
+
+/// Each way a database name is found (as given, from the working directory, from `BLASTDB`,
+/// through an alias file: in its directory, under it, as the local copy in the working directory,
+/// from the working directory along the search path) gives the volume names that the
+/// normalisation of each whole directory gives, as NCBI names them: for a working directory that
+/// is its own normal form, one reached through a link (whose spelling is the local copy's), one
+/// past the link depth limit (whose normal form is not settled), and one whose name holds the
+/// splitter (whose first directory on the search path is a link that its normal form does not
+/// follow).
+#[cfg(unix)]
+#[test]
+fn a_name_found_each_way_is_named_as_its_whole_directory_normalises() {
+    use super::super::SeqType;
+    use super::{resolve_in, SearchPath};
+    use std::os::unix::fs::symlink;
+    let dir = crate::utils::test_dir::TempDir::unique("alias-found");
+    let root = dir.canonicalize().unwrap();
+    let data = root.join("data");
+    std::fs::create_dir_all(data.join("sub")).unwrap();
+    std::fs::create_dir_all(root.join("work/deep")).unwrap();
+    std::fs::create_dir_all(root.join("x:y")).unwrap();
+    for volume in ["n0", "n1", "sub/n2"] {
+        std::fs::write(data.join(format!("{volume}.nin")), b"").unwrap();
+    }
+    std::fs::write(data.join("al.nal"), "DBLIST n0 sub/n2\n").unwrap();
+    std::fs::write(data.join("al2.nal"), "DBLIST ../../link/n1\n").unwrap();
+    symlink(&data, root.join("link")).unwrap();
+    symlink("data", root.join("x")).unwrap();
+    // The normalisation of `l0` stops at the depth limit on `l1024`, a link to `data` that the
+    // system's look-up follows (it follows at most 40 links in a path).
+    const LINKS: usize = 1_024;
+    for i in 0..LINKS {
+        symlink(format!("l{}", i + 1), root.join(format!("l{i}"))).unwrap();
+    }
+    symlink("data", root.join(format!("l{LINKS}"))).unwrap();
+    let r = |tail: &str| [bytes(&root), b"/".to_vec(), tail.as_bytes().to_vec()].concat();
+    let s = |tail: &str| String::from_utf8(r(tail)).unwrap();
+    let (n0, n1, n2) = (r("data/n0"), r("data/n1"), r("data/sub/n2"));
+    let (link_n0, al2, link) = (s("link/n0"), s("data/al2"), s("link"));
+    let blastdb_two = format!("{}:{}", s("work"), s("x"));
+    // (working directory, BLASTDB, -db, volumes)
+    let cases: [(&str, Option<&str>, &str, Vec<Vec<u8>>); 13] = [
+        ("work", None, link_n0.as_str(), vec![n0.clone()]),
+        ("data", None, "n0", vec![n0.clone()]),
+        ("link", None, "n0", vec![n0.clone()]),
+        ("work", None, "../link/sub/n2", vec![n2.clone()]),
+        ("work/deep", None, "../../x/n1", vec![n1.clone()]),
+        ("l0", None, "n0", vec![n0.clone()]),
+        ("l0", None, "./n0", vec![n0.clone()]),
+        ("x:y", None, "n0", vec![n0.clone()]),
+        ("work", Some(link.as_str()), "n0", vec![n0.clone()]),
+        ("work", Some(blastdb_two.as_str()), "n0", vec![n0.clone()]),
+        ("link", None, "al", vec![n0.clone(), n2.clone()]),
+        ("data", None, "al", vec![n0.clone(), n2.clone()]),
+        ("work/deep", None, al2.as_str(), vec![n1]),
+    ];
+    for (cwd, blastdb, db, want) in cases {
+        let search = SearchPath::new(&root.join(cwd), blastdb.map(std::ffi::OsStr::new), None);
+        let tree = resolve_in(db.as_bytes(), SeqType::Nucleotide, &search)
+            .unwrap_or_else(|error| panic!("{cwd} {blastdb:?} {db}: {error}"));
+        assert_eq!(tree.volumes, want, "{cwd} {blastdb:?} {db}");
     }
 }

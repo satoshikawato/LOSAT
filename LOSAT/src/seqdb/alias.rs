@@ -355,6 +355,21 @@ fn normalize_path_under(settled: &[u8], rest: &[u8]) -> (Vec<u8>, bool) {
     follow_pieces(head, tail, Vec::new())
 }
 
+/// [`normalize_path_settled`] of `dir` where it is `settled`, a settled result that is neither
+/// empty, `.` nor the root, or lies under it ([`normalize_path_under`]); `None` where it does not.
+/// Only the bytes are compared: whatever way `dir` was made, a first pass over the components of
+/// `settled` would read each as no link and keep it.
+fn normalize_path_from(settled: &[u8], dir: &[u8]) -> Option<(Vec<u8>, bool)> {
+    if settled.is_empty() || settled == b"." || settled == [SEPARATOR] {
+        return None;
+    }
+    if dir == settled {
+        return Some((dir.to_vec(), true));
+    }
+    let rest = dir.strip_prefix(settled)?.strip_prefix(&[SEPARATOR])?;
+    Some(normalize_path_under(settled, rest))
+}
+
 /// The steps of [`normalize_path_settled`] from the components `head` already taken, the
 /// components `tail` still to take and the path `current` to split before them.
 fn follow_pieces(
@@ -503,6 +518,9 @@ pub struct SearchPath {
     /// splitter after it ends: the directories of the path that start in it are the working
     /// directory's ([`Self::along_cwd`]).
     cwd_end: usize,
+    /// Whether that `NormalizePath` is settled ([`normalize_path_settled`]): a directory in or
+    /// under it is normalised from there ([`Self::settled_cwd`]).
+    cwd_settled: bool,
     /// Files that every look-up along this path takes for absent ([`Self::without_files`]);
     /// none (an empty list, never allocated) except on the path of makeprofiledb's look-ups
     /// after its removal.
@@ -734,7 +752,7 @@ impl SearchPath {
         let cwd = path_bytes(cwd).into_owned();
         let blastdb = blastdb.map(os_str_bytes).unwrap_or_default();
         let splitter = path_splitter();
-        let mut path = normalize_path(&cwd);
+        let (mut path, cwd_settled) = normalize_path_settled(&cwd);
         let cwd_end = path.len();
         path.push(splitter);
         path.extend_from_slice(&normalize_path(&blastdb));
@@ -747,6 +765,7 @@ impl SearchPath {
             cwd,
             path,
             cwd_end,
+            cwd_settled,
             absent: AbsentFiles::default(),
         }
     }
@@ -801,6 +820,13 @@ impl SearchPath {
     /// `CDir::GetCwd()` held by this search path.
     pub(super) fn cwd_bytes(&self) -> &[u8] {
         &self.cwd
+    }
+
+    /// The working directory's `NormalizePath`, the first directory of this path, where it is
+    /// settled ([`normalize_path_settled`]): a name found from the working directory lies in or
+    /// under it, and [`normalize_path_from`] reads only the components below it.
+    fn settled_cwd(&self) -> Option<&[u8]> {
+        self.cwd_settled.then(|| &self.path[..self.cwd_end])
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:332-376
@@ -1507,23 +1533,22 @@ impl Resolver<'_, '_> {
         if self.search.is_none() {
             return base.to_vec();
         }
-        let dir = dir_name(base);
-        let mut name = match &self.settled_dir {
-            Some(settled) if settled.as_slice() == dir => dir.to_vec(),
-            Some(settled)
-                if settled.as_slice() != b"."
-                    && settled.as_slice() != [SEPARATOR]
-                    && dir.len() > settled.len()
-                    && dir.starts_with(settled)
-                    && dir[settled.len()] == SEPARATOR =>
-            {
-                normalize_path_under(settled, &dir[settled.len() + 1..]).0
-            }
-            _ => normalize_path(dir),
-        };
+        let (mut name, _) = self.normal_dir(dir_name(base));
         name.push(SEPARATOR);
         name.extend_from_slice(base_name(base));
         name
+    }
+
+    /// [`normalize_path_settled`] of `dir`, read from a settled directory that holds it where
+    /// there is one ([`normalize_path_from`]): the directory of the name being expanded
+    /// ([`Self::settled_dir`]), else the working directory's ([`SearchPath::settled_cwd`]).
+    fn normal_dir(&self, dir: &[u8]) -> (Vec<u8>, bool) {
+        let cwd = self.search.and_then(SearchPath::settled_cwd);
+        [self.settled_dir.as_deref(), cwd]
+            .into_iter()
+            .flatten()
+            .find_map(|settled| normalize_path_from(settled, dir))
+            .unwrap_or_else(|| normalize_path_settled(dir))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:203-222
@@ -2090,7 +2115,7 @@ pub(super) fn resolve_in_recording(
         // file; its directory is normalised and its base name loses the extension.
         let resolved_path = resolver.alias_path(&resolved);
         let resolved_path = path_bytes(&resolved_path);
-        let (mut resolved_name, settled) = normalize_path_settled(dir_name(&resolved_path));
+        let (mut resolved_name, settled) = resolver.normal_dir(dir_name(&resolved_path));
         settled_dirs.push(settled.then_some(resolved_name.len()));
         resolved_name.push(SEPARATOR);
         resolved_name.extend_from_slice(remove_extn(base_name(&resolved_path)));

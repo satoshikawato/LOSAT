@@ -208,6 +208,7 @@ LOSAT が足すもの（W4 の判断 18 を保つ）：ズーム（ボタン、+
 | Run の状態、取消 | 結果のページの中：終わっていない Run は「Run」の select の下に状態の行（`run-status`：段階、経過時間、道具の run では入力を読んだ割合、待っている理由、Cancel・Cancel the group）。Run の一覧は「Run」の select（状態つき）。2026-11-02 まで右にあったキューの領域（カードと「Open results」）は保守者の指示「検索の queue 要らない」で無くした。検索は今も 1 つずつ順に走る（coordinator は変えない） |
 | 離れることへの備え（wake lock、戻ったときの確認）、保存の状態 | ページの下の注の行（`notes`、広い画面で 2 列）。wake lock の選択「Keep searching while you're away」は既定 ON で、手持ちの端末（`(pointer: coarse)`）だけに出す。理由は「?」の後ろ（DW-41、§4） |
 | 版、オフラインでの利用、ライセンス（計画 DW-60、2026-12-21） | ページの最後のフッター（`page-footer`、小さい字の 1 行。NCBI のフッターの写しではない）：「LOSAT 0.2.0 (000fcefb)」（押すと release の ID を全部出す。指の画面には title が出ない）、「Saving for offline use… 45%」→「Works offline」か「Not available offline: <理由>.」と「Try again」（もう一度で直り得るときだけ）、「Licenses」（押すとサイトの中のライセンスの文書へのリンク） |
+| 訪問数の計測（GA4、計画 5.10、2026-12-21） | 同じフッターの最後の 1 文（`analytics`）：「This site uses Google Analytics to count visits (how Google uses the data).」。括弧の中は Google の説明へのリンク。測定 ID を渡したビルド（公開サイト）だけに出る |
 | 新しい版の知らせ（同上） | 見出しの帯のすぐ下の System notices：「A new version of LOSAT is available.」「Update」「Downloads 1.1 MB」。取得中は「Downloading 893.8 kB of 1.1 MB…」と「Cancel」、失敗は理由と「Update」、失う作業があるときは「Reload」と「Later」 |
 | Combined / Separate、レコード一覧と除外 | 検索画面の各枠の中 |
 | 手元の subject の遺伝暗号による NCBI との差 | Run details の先頭の 1 文（`approved-difference`）。手元の subject を 1 以外の `-db_gencode` で検索した TBLASTN・TBLASTX に出す（`-db` の検索には出ない）。ほかの承認済みの差は `docs/manual/src/differences.md`。run の option が対応済みかどうかの印は、結果・Run details・道具のどの画面にも出さない（DW-59） |

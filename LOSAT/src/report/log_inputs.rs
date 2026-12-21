@@ -1209,7 +1209,7 @@ fn run_index(
     if template {
         return None;
     }
-    request.run_index(forced).ok().flatten()
+    request.run_index(forced)
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:843-879

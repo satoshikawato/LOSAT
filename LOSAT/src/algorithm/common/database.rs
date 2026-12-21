@@ -990,9 +990,11 @@ pub(crate) fn read_nucleotide_stores(
     Ok((stores, faults))
 }
 
-/// What `x_check_nucleotide_stores` keeps of the lengths it reads: the number of sequences and
-/// the lengths of the first, of the longest and of all of them, not a length per sequence (a
-/// `u32` each was 529 MB on core_nt, held through the search).
+/// What `x_check_nucleotide_stores` keeps of the lengths: the number of sequences, the length of the
+/// first, and the longest and the sum of all as the index gives them (at most 3 bases a sequence
+/// more than the stored ones, `CheckedBlock`: they choose between paths of the same result and
+/// share out the work), not a length per sequence (a `u32` each was 529 MB on core_nt, held through
+/// the search).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct XChecked {
     pub(crate) count: usize,
@@ -1002,31 +1004,33 @@ pub(crate) struct XChecked {
 }
 
 impl XChecked {
-    fn add(&mut self, length: u64) {
-        if self.count == 0 {
-            self.first = length;
-        }
-        self.count += 1;
-        self.longest = self.longest.max(length);
-        self.total += length;
+    fn add(&mut self, block: crate::seqdb::CheckedBlock) {
+        self.count += block.count;
+        self.longest = self.longest.max(block.longest);
+        self.total += block.total;
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:324-373,684-710
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1425-1432
 /// The checks of `read_nucleotide_stores` without the copy (the `-db` searches of TBLASTN and
-/// TBLASTX, which read their subjects where they search them, `x_read_nucleotide_store`). The
-/// database is read in the same blocks as the search reads them (`SeqDb::
-/// read_nucleotide_search_block`, NCBI's scan: with [`SeqDb::mt_stop_at_negative`] it stops at
-/// the first sequence of negative length, else that sequence is one of no bases, which the search
-/// skips as NCBI's does), and every sequence's length is read with the same errors in the same
-/// order (a length that does not fit a signed 32-bit integer is an error of the read); the
-/// ambiguity data are not decoded, as NCBI reads them only where it fetches a sequence with hits
-/// (`AmbiguityFetch`). The lengths are summed up (`XChecked`), not kept, and the count is that of the sequences
-/// before the scan's stop, the subjects the search reads. The search fails the query batch that
-/// the copy would fail, with the same text. A block of one sequence (one longer than a block, or
-/// the last of its volume) is checked without its 2-bit data where its offsets are in order
-/// (`SeqDb::x_nucleotide_search_check`): a human chromosome is not read here only to be dropped.
+/// TBLASTX, which read their subjects where they search them, `x_read_nucleotide_store`), from the
+/// index and the lengths of the sequence files (and, of the sequences, the last byte of the first
+/// one and the blocks whose offsets are irregular, read as the search reads them). The database is
+/// checked in the blocks and the order in which the copy reads it (`SeqDb::
+/// check_nucleotide_search_block`, NCBI's scan: with [`SeqDb::mt_stop_at_negative`] it stops at the
+/// first sequence of negative length, else that sequence is one of no bases, which the search skips
+/// as NCBI's does), with the copy's errors (a length that does not fit a signed 32-bit integer is an
+/// error of the read), so the search fails the query batch that the copy would fail, with the same
+/// text. Of several defects the check names the first in the order of the scan; the copy took the
+/// lengths of a block after the scan's checks of the excluded OIDs that follow it. The other
+/// sequences' bytes are read only by the threads that search them: an error of the system in the
+/// middle of a file, which this check does not see, is met there (`x_db_stream::XReadError`; a file
+/// that cannot be read at all fails where it is opened), unless the check sees a defect further on,
+/// in the same volume or a later one, which is then the run's error. The ambiguity data are not decoded either, as NCBI
+/// reads them only where it fetches a sequence with hits (`AmbiguityFetch`). The lengths are summed
+/// up (`XChecked`), not kept, and the count is that of the sequences before the scan's stop, the
+/// subjects the search reads.
 pub(crate) fn x_check_nucleotide_stores(db: &SeqDb, program: &str) -> Result<XChecked> {
     // A list that includes no OID leaves no block, but NCBI's multithreaded scan still reads the
     // raw OIDs of the iteration range (`SeqDb::mt_check_scan_without_blocks`).
@@ -1035,27 +1039,14 @@ pub(crate) fn x_check_nucleotide_stores(db: &SeqDb, program: &str) -> Result<XCh
     let mut checked = XChecked::default();
     let mut next_ordinal = 0u32;
     while let Some(range) = db.next_block(next_ordinal, STORE_BLOCK_BYTES) {
-        if range.len() == 1 {
-            let Some((length, _)) = db
-                .x_nucleotide_search_check(range)
-                .map_err(|error| search_read_error(error, program))?
-            else {
-                break;
-            };
-            checked.add(length as u64);
-            next_ordinal = range.end_ordinal();
-            continue;
-        }
         let block = db
-            .read_nucleotide_search_block(range)
+            .check_nucleotide_search_block(range)
             .map_err(|error| search_read_error(error, program))?;
-        for i in 0..block.len() {
-            let length = block
-                .nucleotide_len(i)
-                .map_err(|error| search_read_error(error, program))?;
-            checked.add(length as u64);
+        if checked.count == 0 && block.count > 0 {
+            checked.first = x_nucleotide_length(db, next_ordinal, program)? as u64;
         }
-        if block.stopped_at_negative() {
+        checked.add(block);
+        if block.stopped {
             break;
         }
         next_ordinal = range.end_ordinal();

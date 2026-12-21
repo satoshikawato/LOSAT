@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 
 use crate::utils::os_bytes::{os_str_bytes, path_bytes, path_from_bytes, path_of_bytes};
 use crate::utils::same_file::{folder_identity, FolderIdentity};
-use crate::writedb::build_db::VOLUME_EXTENSIONS;
+use crate::writedb::build_db::{LMDB_EXTENSIONS, VOLUME_EXTENSIONS};
 
 use super::file::DbFile;
 use super::id_list::{AliasIdList, IdListKind, PackedStrings, SeqIdSlice};
@@ -1693,6 +1693,20 @@ pub(super) fn strip_dir_prefix<'a>(path: &'a [u8], dir: &[u8]) -> Option<&'a [u8
         let rest = rest.strip_prefix(&[SEPARATOR])?;
         (!rest.is_empty()).then_some(rest)
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:2629-2668
+// (`SeqDB_GetFileExtensions`, `SeqDB_GetLMDBFileExtensions`)
+/// The path without extension of the database of `seqtype`, or of its volume, that the file `file`
+/// is one of by its name (`db.00` for `db.00.phr`); `None` for a file with another extension.
+pub(crate) fn database_of_file(file: &[u8], seqtype: SeqType) -> Option<&[u8]> {
+    let dot = file.iter().rposition(|&byte| byte == b'.')?;
+    let extension = file[dot + 1..].strip_prefix(seqtype.letter().as_bytes())?;
+    VOLUME_EXTENSIONS
+        .iter()
+        .chain(&LMDB_EXTENSIONS)
+        .any(|known| known.as_bytes() == extension)
+        .then_some(&file[..dot])
 }
 
 // No NCBI counterpart: LOSAT Web reads `-logfile` and `windowmasker -out` against the files that

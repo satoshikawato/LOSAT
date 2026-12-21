@@ -224,7 +224,7 @@ export class EngineRuntime {
    * returns for every status; an error is the engine's (a name that is not a tool) or a stop of the instance, which the
    * next run starts again.
    */
-  async tool(request: WorkerTool, posts: ToolPosts): Promise<WorkerToolResult> {
+  async tool(request: WorkerTool, posts: ToolPosts, phase: (phase: EnginePhase) => void = () => undefined): Promise<WorkerToolResult> {
     const loaded = await this.load('serial');
     const abi = loaded.instance.abi;
     try {
@@ -240,6 +240,7 @@ export class EngineRuntime {
       // The engine's standard error of this run only, for a stop message.
       loaded.instance.wasi.clear();
       const linearBytesBefore = abi.memoryBytes();
+      phase('running');
       const status = abi.tool(request.argv, {
         stdout: (bytes) => posts.chunk('stdout', bytes.slice()),
         stderr: (bytes) => posts.chunk('stderr', bytes.slice()),

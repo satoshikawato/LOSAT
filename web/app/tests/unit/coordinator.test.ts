@@ -372,8 +372,9 @@ describe('Coordinator', () => {
     const { coordinator } = setup(engine);
     expect(await coordinator.enqueue(request)).toEqual({
       ok: false,
-      reason: 'argv',
+      reason: 'unavailable',
       message: 'LOSAT could not download its engine file /engine/serial.wasm (network error). Reload the page.',
+      problem: unavailable.message,
     });
     const reading = new ManualEngine();
     const { coordinator: other } = setup(reading, (data) =>
@@ -381,8 +382,9 @@ describe('Coordinator', () => {
     );
     expect(await other.enqueue(request)).toEqual({
       ok: false,
-      reason: 'argv',
+      reason: 'unavailable',
       message: 'LOSAT could not download its engine file /engine/serial.wasm (network error). Reload the page.',
+      problem: unavailable.message,
     });
   });
 
@@ -1481,6 +1483,70 @@ describe('Coordinator', () => {
 });
 
 // --- saved counts held by the runs that read them -------------------------------------------------
+
+// A run shows that LOSAT works once the engine has started it: the engine file may still not download for the Engine worker, also
+// when the queue took the run (line WPUB's third review of the messages of a press, 2026-12-21). A tool's run said "Running" before.
+describe('whether the engine has started the active run', () => {
+  class StartingEngine extends ManualEngine {
+    /** What a run waits for until the engine is loaded, in the order of the runs: it is loaded, or could not be. */
+    readonly loads: Array<{ readonly loaded: () => void; readonly failed: () => void }> = [];
+    private load(): Promise<void> {
+      return new Promise((resolve, reject) =>
+        this.loads.push({ loaded: () => resolve(), failed: () => reject(new UnavailableError('LOSAT could not download its engine file')) }),
+      );
+    }
+    override run(...args: Parameters<ManualEngine['run']>): Promise<RuntimeInfo> {
+      return this.load().then(() => super.run(...args));
+    }
+    async runTool(_argv: readonly string[], options: ToolRunOptions = {}): Promise<ToolRunResult> {
+      await this.load();
+      options.onStart?.();
+      return { status: 0, stdout: new Blob(), stderr: new Blob(), files: [] };
+    }
+    validateTool = () => Promise.resolve({ ok: true } as const);
+    describeTool = (tool: string) => new FakeEngine().describeTool(tool);
+  }
+
+  for (const [what, enqueue] of [
+    ['a search', (coordinator: Coordinator) => coordinator.enqueue(request)],
+    ['a run of a tool', (coordinator: Coordinator) => coordinator.enqueueTool({ tool: 'windowmasker', stage: 'mk_counts', argv: ['windowmasker', '-mk_counts', '-in', 'g.fa'], directory: [] })],
+  ] as const) {
+    it(`is told of ${what} once the engine is loaded, and never of one whose engine could not be loaded`, async () => {
+      const engine = new StartingEngine();
+      const { coordinator } = setup(engine);
+      const seen: Array<readonly [number, RunStatus, boolean]> = [];
+      coordinator.state.subscribe(({ runs }) => {
+        const last = runs.at(-1);
+        if (last === undefined) return;
+        const now = [last.snapshot.number, last.status, coordinator.hasStarted()] as const;
+        if (JSON.stringify(seen.at(-1)) !== JSON.stringify(now)) seen.push(now);
+      });
+      const first = (await enqueue(coordinator)).runId!;
+      await vi.waitFor(() => expect(engine.loads).toHaveLength(1));
+      expect(coordinator.isBusy()).toBe(true);
+      engine.loads[0]!.failed();
+      await waitFor(coordinator, first, 'failed');
+      const second = (await enqueue(coordinator)).runId!;
+      await vi.waitFor(() => expect(engine.loads).toHaveLength(2));
+      engine.loads[1]!.loaded();
+      if (what === 'a search') {
+        await waitFor(coordinator, second, 'running');
+        engine.finish(second);
+      }
+      await waitFor(coordinator, second, 'completed');
+      await vi.waitFor(() => expect(coordinator.isBusy()).toBe(false));
+      expect(coordinator.hasStarted()).toBe(false);
+      expect(seen.filter(([, status]) => status !== 'queued')).toEqual([
+        [1, 'preparing', false],
+        [1, 'failed', false],
+        [2, 'preparing', false],
+        [2, 'running', true],
+        [2, 'finalizing', true],
+        [2, 'completed', true],
+      ]);
+    });
+  }
+});
 
 describe('the saved counts of a taxonomy ID, held by the runs that read them', () => {
   const TAXID = 562;

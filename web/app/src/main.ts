@@ -6,9 +6,11 @@ import './ui/styles.css';
 import { createApp as createVueApp } from 'vue';
 import AppView from './ui/AppView.vue';
 import { createApp } from './composition';
+import { pageMeasurementId, startGoogleTag } from './infra/browser/analytics';
 
 const { coordinator, draft, toolDraft, maskingDraft, blastFormatterDraft, makeblastdbDraft, examples, counts, subjectDatabase, results, candidates, attention, availability, releases, usesFakeEngine } =
   createApp();
+const measurementId = pageMeasurementId();
 createVueApp(AppView, {
   coordinator,
   draft,
@@ -26,5 +28,7 @@ createVueApp(AppView, {
   releases,
   version: __LOSAT_VERSION__,
   usesFakeEngine,
+  countsVisits: measurementId !== undefined,
 }).mount('#app');
 releases.start();
+if (measurementId !== undefined) startGoogleTag(measurementId);

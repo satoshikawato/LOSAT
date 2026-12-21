@@ -707,6 +707,13 @@ pub(crate) struct ImportRun {
     /// (`ForceMbIndex` with its name, a new-style index), or the one that the command line's
     /// `-use_index true` names over it; the name and whether the index is old-style.
     pub(crate) mb_index: Option<(Vec<u8>, bool)>,
+    /// The command line's `-use_index true` names no index: NCBI's error of the index arguments,
+    /// raised at their place among the handlers (`after_database`).
+    pub(crate) index_without_name: bool,
+    /// Whether the import is a command line's (`Imported::to_files`), whose run takes the query
+    /// options, the files and the formatting options before the database arguments
+    /// (`before_database`).
+    pub(crate) command_line: bool,
     /// The strategy's query range (`Start::query_range`), which the program's query options
     /// take in place of `-query_loc`'s.
     pub(crate) query_range: Option<crate::blastinput::seq_range::SequenceRange>,
@@ -741,11 +748,6 @@ impl ImportRun {
         Self::lines(&self.warnings, self.app.ncbi_name())
     }
 
-    /// `x_IssueWarningsForIgnoredOptions`' warnings as the running program posts them.
-    pub(crate) fn option_warning_lines(&self) -> Vec<u8> {
-        Self::lines(&self.option_warnings, self.app.ncbi_name())
-    }
-
     /// The running application of a run of the program `own`'s engine: the program of the
     /// command line that imported the strategy (`ImportRun::app`), else `own`. The one reading
     /// of the identity that the diagnostics' prefix and the formatting handler take.
@@ -763,15 +765,46 @@ impl ImportRun {
     }
 
     /// The query input of the run: the strategy's queries, else `-query`.
-    pub(crate) fn open_query(
-        import: Option<&ImportRun>,
-        path: &Path,
-        program: &str,
-    ) -> Result<crate::blastinput::input_files::InputFile> {
-        match import.and_then(|run| run.queries.as_ref()) {
+    fn open_query(&self, path: &Path) -> Result<crate::blastinput::input_files::InputFile> {
+        match &self.queries {
             Some(text) => Self::input_of("query", text),
-            None => crate::blastinput::input_files::open_input(path, "query", program),
+            None => crate::blastinput::input_files::open_input(path, "query", self.app.name()),
         }
+    }
+
+    /// Writes the formatting handler's lines `lines` of a run of the import `import`: a command
+    /// line's import has written them before its database arguments (`before_database`).
+    pub(crate) fn write_handler_lines(
+        import: Option<&ImportRun>,
+        lines: &crate::blastinput::report_counts::HandlerLines,
+        diagnostics: &mut dyn std::io::Write,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+    ) -> std::io::Result<()> {
+        if import.is_some_and(|run| run.command_line) {
+            return Ok(());
+        }
+        lines.write(diagnostics, archive)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3821-3831
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3407-3410
+    /// What `SetOptionsForSavedStrategy` does between the database arguments and the check of the
+    /// options: the index arguments' error where `-use_index true` names no index, then
+    /// `x_IssueWarningsForIgnoredOptions`' warnings, as the running program posts them.
+    pub(crate) fn after_database(
+        import: Option<&ImportRun>,
+        diagnostics: &mut dyn std::io::Write,
+    ) -> Result<()> {
+        let Some(run) = import else {
+            return Ok(());
+        };
+        if run.index_without_name {
+            return Err(crate::blastinput::app::options_error(
+                "Can not deduce database index name",
+            ));
+        }
+        diagnostics.write_all(&Self::lines(&run.option_warnings, run.app.ncbi_name()))?;
+        Ok(())
     }
 
     /// An input file of the strategy's `text` (an unnamed temporary file, which a run that reads
@@ -941,6 +974,8 @@ impl Start {
             app: self.app,
             searchsp_from_strategy: false,
             mb_index: None,
+            index_without_name: false,
+            command_line: self.imported.to_files,
             query_range,
             recorded: RemoteOptions::built(&self.imported.options.options).into_params(),
             reads: StrategyReads::of(self.database(), &self.imported.options),
@@ -1354,6 +1389,8 @@ pub(crate) trait StrategyArgs: Sized {
     fn keep(&mut self, kept: Kept) -> Result<()>;
     /// The arguments that the import sets in the same way in every program.
     fn fields(&mut self) -> Fields<'_>;
+    /// The arguments that the run of the import takes before the database arguments.
+    fn early(&self) -> EarlyArguments<'_>;
     /// `-task`.
     fn set_task(&mut self, task: &str);
     /// The program's table: `setter` set on the option of the command line that it stands for,
@@ -1378,6 +1415,74 @@ pub(crate) struct Fields<'a> {
     pub(crate) searchsp: &'a mut Option<i64>,
     pub(crate) formatting: &'a mut crate::blastinput::report_counts::FormattingArgs,
     pub(crate) import: &'a mut Option<ImportRun>,
+}
+
+/// The arguments of the command line that `SetOptionsForSavedStrategy` takes before the database
+/// arguments ([`before_database`]), and the import's run state.
+pub(crate) struct EarlyArguments<'a> {
+    pub(crate) import: Option<&'a ImportRun>,
+    pub(crate) query: &'a Path,
+    pub(crate) query_loc: Option<&'a std::ffi::OsStr>,
+    pub(crate) out: Option<&'a Path>,
+    pub(crate) outfmt: &'a std::ffi::OsStr,
+    pub(crate) max_target_seqs: Option<usize>,
+    pub(crate) num_descriptions: Option<usize>,
+    pub(crate) num_alignments: Option<usize>,
+    pub(crate) formatting: &'a crate::blastinput::report_counts::FormattingArgs,
+}
+
+/// The files of the run of an import that [`before_database`] opened.
+pub(crate) struct EarlyFiles {
+    /// The queries: the strategy's, else `-query`.
+    pub(crate) query: crate::blastinput::input_files::InputFile,
+    /// `-out`, `None` for the standard output.
+    pub(crate) out: Option<std::fs::File>,
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3810-3820
+/// What `SetOptionsForSavedStrategy` does before the database arguments, on the command line: the
+/// run of an imported strategy takes its arguments in another order than a run without one
+/// (`SetOptions`, whose first handler is the database arguments'). It reads `-query_loc`, opens
+/// the queries, creates `-out`, and runs the formatting handler: its errors for `-outfmt` (which
+/// NCBI does not read earlier here: `ArchiveFormatRequested` is `SetOptions`'), then its warnings.
+/// `None` for a run without an import, which does all of it at the places of `SetOptions`.
+///
+/// The import's own warnings are on the standard error by now (`import_as`); the archive of the
+/// run, `archive`, saves them here, where it exists.
+pub(crate) fn before_database<A: StrategyArgs>(
+    args: &A,
+    diagnostics: &mut dyn std::io::Write,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
+) -> Result<Option<EarlyFiles>> {
+    use crate::blastinput::app::{formatting_handler_check_of_run, parse_formatting_string};
+    use crate::blastinput::report_counts::run_report_counts_with;
+    use crate::blastinput::seq_range::{parse_optional_range, RangeRole};
+    let early = args.early();
+    let Some(run) = early.import else {
+        return Ok(None);
+    };
+    if let Some(archive) = archive {
+        archive.feed(&run.warning_lines());
+    }
+    parse_optional_range(early.query_loc, RangeRole::Query)?;
+    let query = run.open_query(early.query)?;
+    let out = early
+        .out
+        .filter(|path| path.as_os_str() != "-")
+        .map(crate::cli::create_out_file)
+        .transpose()?;
+    let choice = parse_formatting_string(crate::utils::os_bytes::os_str_bytes(early.outfmt))?;
+    formatting_handler_check_of_run(&choice, run.app, A::PROGRAM)?;
+    let (_, lines) = run_report_counts_with(
+        run.app.ncbi_name(),
+        &[choice.number],
+        early.max_target_seqs,
+        early.num_descriptions,
+        early.num_alignments,
+        early.formatting,
+    )?;
+    lines.write(diagnostics, archive)?;
+    Ok(Some(EarlyFiles { query, out }))
 }
 
 /// The arguments that the import keeps from the running program's command line: the classes
@@ -1496,15 +1601,13 @@ impl MbIndexRequest {
     /// The MegaBLAST index that the run searches with, by its name and whether it is old style:
     /// the one that the command line names, else the one that the strategy forces (`strategy`,
     /// `ForceMbIndex` with `MbIndexName`: a new-style index by its name, whose loader goes on to
-    /// the old-style index files of the name). `Err` with NCBI's error where the command line asks
-    /// for an index and names none.
-    pub(crate) fn run_index(self, strategy: Option<String>) -> Result<Option<(Vec<u8>, bool)>> {
+    /// the old-style index files of the name). None where the command line asks for an index and
+    /// names none, whose error the run raises (`ImportRun::after_database`).
+    pub(crate) fn run_index(self, strategy: Option<String>) -> Option<(Vec<u8>, bool)> {
         match self {
-            Self::NoName => Err(crate::blastinput::app::options_error(
-                "Can not deduce database index name",
-            )),
-            Self::Index { name, old_style } => Ok(Some((name, old_style))),
-            Self::None => Ok(strategy.map(|name| (name.into_bytes(), false))),
+            Self::NoName => None,
+            Self::Index { name, old_style } => Some((name, old_style)),
+            Self::None => strategy.map(|name| (name.into_bytes(), false)),
         }
     }
 }
@@ -1751,20 +1854,21 @@ fn import<A: StrategyArgs>(
 }
 
 /// The import as the arguments of the program `T` (the running program's or, for another
-/// program's strategy, that program's). An error comes after the import's warnings, which NCBI
-/// has posted by then.
+/// program's strategy, that program's). The import's warnings are written when it is done, whether
+/// it gives arguments or an error: NCBI has posted them by then, so that every later error of the
+/// run comes after them. A command line's are on its standard error (its run saves them for the
+/// archive, [`before_database`]); the library API takes them only before an error, and its run
+/// writes them (`api::local_blast`, `ImportRun::warning_lines`).
 fn import_as<T: StrategyArgs>(
     mut start: Start,
     kept: Kept,
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<Commands> {
     let imported = import_into::<T>(&mut start, kept);
-    if imported.is_err() {
-        let _ = diagnostics.write_all(&ImportRun::lines(
-            &start.imported.warnings,
-            start.app.ncbi_name(),
-        ));
-    }
+    let _ = diagnostics.write_all(&ImportRun::lines(
+        &start.imported.warnings,
+        start.app.ncbi_name(),
+    ));
     imported
 }
 
@@ -1856,7 +1960,8 @@ fn import_into<T: StrategyArgs>(start: &mut Start, mut kept: Kept) -> Result<Com
     // the strategy's (a new-style index by its name). The index is searched by blastn's loader
     // of a database (`blast_engine::mb_index`), which LOSAT runs for blastn's searches of a
     // database only.
-    let index = mb_index.run_index(collected.index.take())?;
+    run.index_without_name = mb_index == MbIndexRequest::NoName;
+    let index = mb_index.run_index(collected.index.take());
     if index.is_some() && (T::PROGRAM != Program::Blastn || out.fields().db.is_none()) {
         return Err(unported(
             "a search strategy with a MegaBLAST database index (ForceMbIndex) outside a BLASTN search of a database",

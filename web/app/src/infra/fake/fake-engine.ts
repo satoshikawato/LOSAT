@@ -353,13 +353,13 @@ export class FakeEngine implements EngineGateway, ToolEngine {
       if (options.sinks?.onStderr !== undefined) await options.sinks.onStderr(bytes);
       else stderrParts.push(bytes);
     };
+    options.onStart?.();
     if (argv[0] === 'blastdbcmd') {
       const { lines, errors, status } = await fakeBlastdbcmd(argv, options.directory);
       if (lines !== '') await writeStdout(lines);
       if (errors !== '') await writeStderr(errors);
       return finish(status);
     }
-
     const verdict = await this.validateTool(argv);
     if (!verdict.ok) {
       await writeStderr(`${verdict.message}\n`);

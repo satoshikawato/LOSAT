@@ -24,8 +24,8 @@ const props = defineProps<{ candidates: Candidates; state: CandidatesState; file
 const emit = defineEmits<{ reveal: [id: HspId] }>();
 
 const narrow = useNarrow();
-/** A phone shows three cards and half of the fourth: the cut one says that the list scrolls. */
-const ROWS = computed(() => (narrow.value ? { px: 192, max: 3.5 } : { px: 46, max: 10 }));
+/** A phone shows two cards and half of the third, which is less than its window: the cut one says that the list scrolls. */
+const ROWS = computed(() => (narrow.value ? { px: 212, max: 2.5 } : { px: 46, max: 10 }));
 const heading = ref<HTMLElement>();
 const list = ref<InstanceType<typeof VirtualRows>>();
 const gutter = ref(0);
@@ -46,8 +46,12 @@ function rangeOf({ coordinates }: Candidate): string {
 const strandOf = ({ coordinates, subject }: Candidate) => (subject.unit === 'aa' ? '' : spanOn(coordinates, 'subject', 'nucleotide').strand);
 const modeOf = (candidate: Candidate) => programById(candidate.run.program).label;
 const hspOf = ({ id }: Candidate) => `HSP ${hspLabel(id.qIdx, id.rank)}${id.round === 0 ? '' : `, round ${id.round}`}`;
-const LOST = { removed: 'the browser removed the results', unreadable: 'the results cannot be read' } as const;
-const lostOf = (candidate: Candidate): string | undefined => {
+/** What the row says of a run whose results are lost, and what its title says. */
+const LOST = {
+  removed: { short: 'results removed', title: 'The browser removed the results of the run.' },
+  unreadable: { short: 'results not readable', title: 'The results of the run cannot be read.' },
+} as const;
+const lostOf = (candidate: Candidate): (typeof LOST)[keyof typeof LOST] | undefined => {
   const lost = props.state.lost.get(candidate.run.runId);
   return lost === undefined ? undefined : LOST[lost];
 };
@@ -177,6 +181,7 @@ const origins = computed(() => {
             <span role="columnheader">Subject and query</span>
             <span role="columnheader">Subject range</span>
             <span role="columnheader">Strand</span>
+            <span class="num-head" role="columnheader">Bit score</span>
             <span class="num-head" role="columnheader">E value</span>
             <span role="columnheader">Run</span>
             <span role="columnheader">Note</span>
@@ -221,8 +226,9 @@ const origins = computed(() => {
                 <span role="gridcell" class="num" data-field="n">{{ position + 1 }}</span>
                 <span role="gridcell" data-field="subject">
                   <span class="candidate-id" :title="nameOf(candidate, 'subject')"
-                    ><template v-for="(part, i) in breakParts(nameOf(candidate, 'subject'))" :key="i">{{ part }}<wbr /></template
-                  ></span>
+                    ><template v-for="(part, i) in narrow ? breakParts(nameOf(candidate, 'subject')) : []" :key="i">{{ part }}<wbr /></template
+                    ><template v-if="!narrow">{{ nameOf(candidate, 'subject') }}</template></span
+                  >
                   <span class="candidate-more muted small" :title="`query ${nameOf(candidate, 'query')}`" data-field="query"
                     >{{ hspOf(candidate) }}, query {{ nameOf(candidate, 'query') }}</span
                   >
@@ -231,10 +237,11 @@ const origins = computed(() => {
                   rangeOf(candidate)
                 }}</span>
                 <span role="gridcell" data-field="strand">{{ strandOf(candidate) }}</span>
+                <span role="gridcell" class="num" data-field="bitscore"><span v-if="narrow" class="muted">Bit score </span>{{ candidate.row.bitscore }}</span>
                 <span role="gridcell" class="num" data-field="evalue"><span v-if="narrow" class="muted">E value </span>{{ candidate.row.evalue }}</span>
-                <span role="gridcell" data-field="run" :title="candidate.run.title">
+                <span role="gridcell" data-field="run" :title="lostOf(candidate)?.title ?? candidate.run.title">
                   <span>Run {{ candidate.run.number }}</span
-                  >&#32;<span class="candidate-more muted small" :class="{ error: lostOf(candidate) }">{{ lostOf(candidate) ?? modeOf(candidate) }}</span>
+                  >&#32;<span class="candidate-more muted small" :class="{ error: lostOf(candidate) }">{{ lostOf(candidate)?.short ?? modeOf(candidate) }}</span>
                 </span>
                 <span role="gridcell" data-field="note">
                   <input

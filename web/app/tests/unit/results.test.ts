@@ -39,6 +39,7 @@ import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
 import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
+import { NO_MARKS } from '../../src/ui/subject-marks';
 import { optionText, renderHtml } from './support/ssr';
 
 // --- a small run: two queries (the second without hits), three subjects ----------------------
@@ -651,7 +652,7 @@ describe("the Run select's options (ResultsPanel)", () => {
     const runs = [run(1, undefined), run(2, 'Strict E-value 1e-10'), run(3, '   '), run(4, '  Live compare ', 'running')];
     // The panel reads `coordinator.state` (the formats being made) when it is set up: a state without any.
     const coordinator = { state: new Store<AppState>({ runs }) } as unknown as Coordinator;
-    const html = await renderHtml(ResultsPanel, { coordinator, results, runs });
+    const html = await renderHtml(ResultsPanel, { coordinator, results, runs, candidates: { state: new Store({ candidates: [], selected: new Set(), lost: new Map() }) }, marks: NO_MARKS });
     expect(optionText(html, 'run-1-option')).toBe('Run 1 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-2-option')).toBe('Run 2 · Strict E-value 1e-10 · BLASTN · x.fa vs x.fa');
     expect(optionText(html, 'run-3-option')).toBe('Run 3 · BLASTN · x.fa vs x.fa');

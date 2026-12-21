@@ -2278,16 +2278,16 @@ label.inline {
   padding-left: 12px;
 }
 
-/* The candidates: the mark, #, subject and query, subject range, strand, E value, run and mode, note, buttons. */
+/* The candidates: the mark, #, subject and query, subject range, strand, bit score, E value, run and mode, note, buttons. */
 .candidate-grid {
   display: grid;
   gap: 6px;
   align-items: center;
-  grid-template-columns: 24px 4ch minmax(16ch, 1fr) 17ch 7ch 9.5ch 9ch minmax(12ch, 22ch) 312px;
+  grid-template-columns: 24px 4ch minmax(16ch, 1fr) 16ch 6ch 7.5ch 9ch 13ch minmax(12ch, 18ch) 312px;
 }
 
 .candidate-grid > [data-field='run'],
-.candidate-grid > [role='columnheader']:nth-child(7) {
+.candidate-grid > [role='columnheader']:nth-child(8) {
   padding-left: 8px;
 }
 
@@ -2297,6 +2297,7 @@ label.inline {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .candidate-grid > [data-field='note'],
@@ -2730,10 +2731,11 @@ pre.range-text > .output-chunk {
     order: 6;
   }
 
-  /* A candidate is a card: the mark, # and subject with its query; range, strand and E value; run; note; buttons. */
+  /* A candidate is a card: the mark, # and subject with its query; range and strand; bit score and E value; run; note;
+     buttons. */
   .candidate-grid.table-row {
-    grid-template-columns: 24px 3ch auto auto minmax(0, 1fr);
-    grid-template-rows: 58px 20px 18px 40px 36px;
+    grid-template-columns: 24px 3ch auto minmax(0, 1fr);
+    grid-template-rows: 58px 20px 18px 18px 40px 36px;
     gap: 2px 8px;
     align-items: center;
     padding: 4px 8px 4px 0;
@@ -2761,10 +2763,12 @@ pre.range-text > .output-chunk {
     line-height: 19px;
   }
 
-  .candidate-grid > [data-field='range'] {
+  .candidate-grid > [data-field='range'],
+  .candidate-grid > [data-field='bitscore'] {
     grid-column: 3;
   }
 
+  .candidate-grid > [data-field='bitscore'],
   .candidate-grid > [data-field='evalue'] {
     text-align: left;
   }

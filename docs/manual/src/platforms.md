@@ -76,4 +76,4 @@ Any WASI preview 1 host passing preopened files and `PWD` can run the serial mod
 
 ## Web GUI (Preview)
 
-[LOSAT Web (Browser GUI)](web.md) (`web/app`) runs searches locally in the browser without network uploads, reading local BLAST databases in place and refusing remote NCBI options. Status is **Preview**, outside release files and the release's NCBI parity claim ([boundary decision](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-WEB-APP-BOUNDARY.md)). Each run is marked **Supported** or **Not yet supported** ([LOSAT Web](web.md#key-properties)). The same engine powers browser [gbdraw](https://github.com/satoshikawato/gbdraw).
+[LOSAT Web (Browser GUI)](web.md) (`web/app`) runs searches locally in the browser without network uploads, reading local BLAST databases in place and refusing remote NCBI options. Status is **Preview**, outside release files and the release's NCBI parity claim ([boundary decision](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-WEB-APP-BOUNDARY.md)). The same engine powers browser [gbdraw](https://github.com/satoshikawato/gbdraw).

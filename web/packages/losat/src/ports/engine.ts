@@ -540,7 +540,7 @@ export interface ToolEngine {
   runTool(argv: readonly string[], options?: ToolRunOptions): Promise<ToolRunResult>;
   /**
    * Checks the words of a tool as the command line checks them, up to where the tool reads an input past its start
-   * (abi_v2.md §4): a masking tool's run up to its opening of `-out`, which opens `-in` and reads its start, blastdbcmd's up to the opening of its database, makeblastdb's
+   * (abi_v2.md §4): a masking tool's run up to its opening of `-out`, which opens `-in` and reads its start, blastdbcmd's up to its opening of `-out`, which comes before its database, makeblastdb's
    * up to the log's opening of `-logfile`, which reads the title of an input database, with the run's error. It reads the run's registry
    * files (`-conffile`, `.ncbirc`, `windowmasker.ini`) as the command line does, so give it the same `directory` as
    * `runTool`: it opens them on the instance that the Engine worker has loaded (a threaded runtime that the searches use

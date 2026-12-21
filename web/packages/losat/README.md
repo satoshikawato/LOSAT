@@ -98,6 +98,9 @@ them: do not pass them after another input's records.
 A subject with such a record is refused when it is registered, as the command line reads every
 subject before its first query.
 
+`ReactorLetterReader` gives the letters of one record as the search reads them, for a host that
+writes sequences out. `recordReading` says which bytes of the input to give it.
+
 The engine tells the host which outputs a run could not write, and where their errors are: for
 each, it sends stream 9 (`DISCARD_STREAM`), whose 8 bytes are that output's stream number and then
 the place of its error, each a little-endian unsigned integer (`discardSignal` reads them), and the

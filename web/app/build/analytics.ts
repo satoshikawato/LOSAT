@@ -5,7 +5,8 @@
 import type { Plugin } from 'vite';
 import { ANALYTICS_META, VISIT_PATH } from '../src/domain/analytics.ts';
 
-const TAG = `<meta name="${ANALYTICS_META}" content="${VISIT_PATH}">`;
+/** The tag as the build writes it. */
+export const ANALYTICS_TAG = `<meta name="${ANALYTICS_META}" content="${VISIT_PATH}">`;
 
 /**
  * The plugin. `endpoint`: undefined or '' (as an unset repository variable of GitHub Actions gives) for a build that does
@@ -27,6 +28,6 @@ export function losatAnalytics(endpoint: string | undefined = process.env.LOSAT_
 /** What is wrong with the usage statistics' tag of a built page (its HTML); undefined for a page with the exact tag, or with none. */
 export function analyticsTagError(html: string): string | undefined {
   const named = html.split(ANALYTICS_META).length - 1;
-  if (named === 0 || (named === 1 && html.includes(TAG))) return undefined;
-  return `may name the usage statistics' path only once, as ${TAG}`;
+  if (named === 0 || (named === 1 && html.includes(ANALYTICS_TAG))) return undefined;
+  return `may name the usage statistics' path only once, as ${ANALYTICS_TAG}`;
 }

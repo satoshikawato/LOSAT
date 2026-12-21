@@ -230,7 +230,7 @@ describe('the page', () => {
   /** The words of the notice and of the footer's line, one after the other, without tags. */
   async function shown(a: Analytics): Promise<{ notice: string; setting: string }> {
     const words = async (component: typeof AnalyticsConsent | typeof AnalyticsSetting) =>
-      (await renderHtml(component, { analytics: a })).replace(/<!--.*?-->/gs, '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+      (await renderHtml(component, { analytics: a })).replace(/<!--.*?-->/gs, '').replace(/<[^>]*>/g, ' ').replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
     return { notice: await words(AnalyticsConsent), setting: await words(AnalyticsSetting) };
   }
 
@@ -247,20 +247,21 @@ describe('the page', () => {
     const a = analytics(port);
     a.start();
     const question =
-      'May LOSAT count your visits? If you allow it, each time you open this page it sends three things through this site to Google Analytics: that the page was opened, its version, and a random number that this browser keeps, so that your visits count as those of one visitor. Your inputs, your results and the names of your files are never part of it. Allow Do not allow';
+      'May LOSAT count your visits? If you allow it, each time you open this page it sends three things through this site to Google Analytics: that the page was opened, its version, and a random number that this browser keeps, so that your visits count as those of one visitor. Your inputs, your results and the names of your files are never sent with them.';
+    const answers = 'Allow Do not allow';
     expect(await shown(a)).toEqual({
-      notice: `Usage statistics ${question} You can change your answer at any time at the bottom of this page.`,
+      notice: `${question} You can change your answer at any time under "Usage statistics" at the bottom of this page. ${answers}`,
       setting: '',
     });
     a.allow();
-    expect(await shown(a)).toEqual({ notice: '', setting: `Usage statistics: on ${question}` });
+    expect(await shown(a)).toEqual({ notice: '', setting: `Usage statistics: on ${question} ${answers}` });
     a.deny();
-    expect(await shown(a)).toEqual({ notice: '', setting: `Usage statistics: off ${question}` });
+    expect(await shown(a)).toEqual({ notice: '', setting: `Usage statistics: off ${question} ${answers}` });
     port.failWrites = true;
     a.allow();
     expect(await shown(a)).toEqual({
       notice: '',
-      setting: `Usage statistics: off. This browser could not keep your answer, so LOSAT will ask again at your next visit. ${question}`,
+      setting: `Usage statistics: off. This browser could not keep your answer, so LOSAT will ask again at your next visit. ${question} ${answers}`,
     });
   });
 });

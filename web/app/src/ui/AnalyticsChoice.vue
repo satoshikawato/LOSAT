@@ -21,7 +21,7 @@ function answer(allowed: boolean): void {
 <template>
   <div class="analytics-choice">
     <p><strong :id="question">{{ ANALYTICS_QUESTION }}</strong> {{ ANALYTICS_SENT }}</p>
-    <p>{{ ANALYTICS_NEVER_SENT }}</p>
+    <p>{{ ANALYTICS_NEVER_SENT }} <slot /></p>
     <div class="analytics-answers" role="group" :aria-labelledby="question">
       <button type="button" data-testid="analytics-allow" @click="answer(true)">{{ ANALYTICS_ALLOW }}</button>
       <button type="button" data-testid="analytics-deny" @click="answer(false)">{{ ANALYTICS_DENY }}</button>

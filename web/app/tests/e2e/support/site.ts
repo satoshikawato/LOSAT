@@ -5,10 +5,11 @@
 // Firefox, and in WebKit it fails the navigations that the service worker would answer (line W7, docs/evidence).
 import { createHash } from 'node:crypto';
 import { cpSync, existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { createServer, type Server, type ServerResponse } from 'node:http';
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ANALYTICS_TAG, analyticsTagError } from '../../../build/analytics';
 import { pathHeaders } from '../../../build/headers';
 import { filesUnder, releaseErrors, writeRelease } from '../../../build/release-list';
 import { parseRelease, RELEASE_LIST_PATH, type Release } from '../../../src/domain/release';
@@ -59,6 +60,24 @@ export function buildNextRelease(from: string, to: string): Release {
   return release;
 }
 
+/** Makes in `to` the site that a build for usage statistics gives (build/analytics.ts): its page names the event's path. */
+export function buildMeasuringRelease(from: string, to: string): Release {
+  cpSync(from, to, { recursive: true });
+  const page = join(to, 'index.html');
+  writeFileSync(page, readFileSync(page, 'utf8').replace('</head>', `${ANALYTICS_TAG}</head>`));
+  const release = writeRelease(to, releaseIn(from).version);
+  const errors = [...releaseErrors(to), analyticsTagError(readFileSync(page, 'utf8')) ?? []].flat();
+  if (errors.length > 0) throw new Error(errors.join('\n'));
+  return release;
+}
+
+/** A request that the page posted. */
+export interface Posted {
+  readonly path: string;
+  readonly headers: IncomingHttpHeaders;
+  readonly body: string;
+}
+
 export class DeployedSite {
   /** The paths that were asked for, in order. */
   readonly asked: string[] = [];
@@ -66,6 +85,10 @@ export class DeployedSite {
   readonly cut = new Set<string>();
   /** What the site answers instead of a file: undefined for "not found". */
   readonly instead = new Map<string, { readonly type: string; readonly body: string } | undefined>();
+  /** What was posted, in order. */
+  readonly posted: Posted[] = [];
+  /** The answer to what is posted: a status, or none, as the connection breaks. The site itself has no path that takes it. */
+  postAnswer: number | undefined = 404;
   /** Every answer says `no-store`, so that no file can come from the browser's HTTP cache. */
   noStore = false;
   private server: Server | undefined;
@@ -82,6 +105,10 @@ export class DeployedSite {
     const server = createServer((request, response) => {
       const path = new URL(request.url ?? '/', 'http://localhost').pathname;
       this.asked.push(path);
+      if (request.method === 'POST') {
+        void this.takePost(path, request, response);
+        return;
+      }
       this.answer(path, request.headers['if-none-match'], response);
     });
     await new Promise<void>((resolve, reject) => {
@@ -101,6 +128,14 @@ export class DeployedSite {
       server.close(() => resolve());
       server.closeAllConnections();
     });
+  }
+
+  private async takePost(path: string, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const parts: Buffer[] = [];
+    for await (const part of request) parts.push(part as Buffer);
+    this.posted.push({ path, headers: request.headers, body: Buffer.concat(parts).toString('utf8') });
+    if (this.postAnswer === undefined) response.destroy();
+    else response.writeHead(this.postAnswer, pathHeaders(path)).end();
   }
 
   private answer(path: string, etagHeld: string | undefined, response: ServerResponse): void {

@@ -88,7 +88,7 @@ export class SourceFile {
    */
   async unchanged(ranges?: ReadonlyArray<readonly [number, number]>): Promise<void> {
     if (!this.onDisk) return;
-    if (ranges === undefined) return this.wholeUnchanged();
+    if (ranges === undefined) return this.readAgain();
     let next = 0;
     for (const [start, end] of ranges) {
       for (let index = Math.max(next, Math.floor(start / this.blockBytes)); index * this.blockBytes < end; index++) {
@@ -98,7 +98,19 @@ export class SourceFile {
     }
   }
 
-  private async wholeUnchanged(): Promise<void> {
+  /**
+   * A copy in memory of the bytes that were read of the file, which no later change of it reaches; rejects as `unchanged`. It is
+   * made a block at a time: the bytes of a large file are held once.
+   */
+  async copy(): Promise<File> {
+    const blocks: Blob[] = [];
+    await this.readAgain((block) => blocks.push(new Blob([block])));
+    const { name, type, lastModified } = this.file;
+    return new File(blocks, name, { type, lastModified });
+  }
+
+  /** Reads the whole file again and rejects unless it is the one that was read. `each` is given its blocks, valid only at the call. */
+  private async readAgain(each?: (block: Uint8Array<ArrayBuffer>) => void): Promise<void> {
     const reader = this.file.stream().getReader();
     const block = new Uint8Array(Math.min(this.blockBytes, this.size));
     let filled = 0;
@@ -107,7 +119,9 @@ export class SourceFile {
     let before = Promise.resolve();
     const take = async (): Promise<void> => {
       await before;
-      before = this.same(index++, block.subarray(0, filled));
+      const bytes = block.subarray(0, filled);
+      each?.(bytes);
+      before = this.same(index++, bytes);
       before.catch(() => undefined);
       filled = 0;
     };

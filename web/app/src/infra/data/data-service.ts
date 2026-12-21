@@ -376,10 +376,7 @@ export class DataService implements DataGateway {
   }
 
   async givenFile(sourceId: string): Promise<File> {
-    const { given } = this.source(sourceId);
-    const { name, type, lastModified } = given.file;
-    // The bytes are in an ArrayBuffer of their own (`whole`).
-    return new File([(await given.whole()) as Uint8Array<ArrayBuffer>], name, { type, lastModified });
+    return this.source(sourceId).given.copy();
   }
 
   // --- runs -----------------------------------------------------------------------------

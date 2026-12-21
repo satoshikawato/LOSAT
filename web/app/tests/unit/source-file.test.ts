@@ -145,6 +145,11 @@ describe.each([
   });
 });
 
+it('the sentence for a changed file says what to do where the form keeps it', () => {
+  expect(changedFileMessage('q.fa', 'card')).toBe('The file q.fa was changed, moved or deleted after it was chosen. Remove it and choose it again.');
+  expect(changedFileMessage('ids.txt', 'field')).toBe('The file ids.txt was changed, moved or deleted after it was chosen. Choose it again.');
+});
+
 describe('currentFile', () => {
   it('is a copy of the whole file as it is now, which a later change of the file does not reach', async () => {
     const file = new DiskFile('P1\nP2\n', 'ids.txt');

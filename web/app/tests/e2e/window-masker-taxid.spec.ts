@@ -595,7 +595,7 @@ test('Cancel stops the download and keeps what came; Delete removes it, and noth
   if (backend !== 'opfs') return expectNothingKept(page);
   await expect(page.getByTestId('counts-continue')).toBeVisible();
   // The part's line is two rows: Continue, then its sentence with Delete. At the widest page where it is, the Delete's
-  // shorter sentence fits beside the button, to which it rose (Windows and macOS at 390 px; Linux's fonts are wider).
+  // shorter sentence fits beside the button, to which it rose (Windows and macOS at 390 px, where the font is drawn about 2 px narrower than on Linux).
   const line = page.getByTestId('counts-line');
   const width = await narrowUntilBelow(page, line);
   let open!: () => void;

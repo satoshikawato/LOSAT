@@ -24,7 +24,8 @@ Playwright's WebKit is not Safari.
   threads; so did searches whose engine memory was above 2 GiB.
 - In a normal window (a profile on disk), a search asked to use 3 or 4 threads ran on them, and its results were kept on disk.
 - In a private window of Firefox and WebKit, and where the browser refuses storage to the site, results were kept in memory, and the
-  page said so. A private window of Chromium and Edge kept them on disk.
+  page said so. In a private window of Chromium and Edge the page used the site's storage as in a normal window; Chromium holds that
+  storage in memory, so large results fill memory there (Edge was not probed).
 - The page fits its window from 320 to 1280 px wide.
 
 Skipped tests are measurements and screen pictures that run only on request, tests for a build without the engine, and tests that need
@@ -49,7 +50,7 @@ The lowest versions that have what the code needs, from MDN's browser compatibil
 | any search | 97 | 114 | 16.4 | Chrome, Edge: `'wasm-unsafe-eval'` in the Content-Security-Policy; Firefox: module workers; Safari: `DecompressionStream`, WebAssembly SIMD |
 | a search on several threads | 97 | 145 | 16.4 | `Atomics.waitAsync` (Chrome, Edge: from 90) |
 | results on disk | 108 | 114 | 16.4 | `FileSystemSyncAccessHandle` with synchronous methods (Firefox: from 111) |
-| sequences by accession, the larger example sets | 100 | 114 | 16.4 | `AbortSignal.throwIfAborted` (Firefox: from 97; Safari: from 15.4) |
+| sequences by accession, the larger example sets, the download of WindowMasker counts | 100 | 114 | 16.4 | `AbortSignal.throwIfAborted` (Firefox: from 97; Safari: from 15.4) |
 | the form's layout | 117 | 121 | 16.4 | CSS `subgrid` (Chrome, Edge), `:has()` (Firefox) |
 
 Without the features for several threads a search runs on one thread, and Run details gives the reason. Without those for results on
@@ -58,5 +59,6 @@ disk, results are kept in memory, at most 512 MB in a tab, and the page says so.
 ## Running it again
 
 `gh workflow run web.yml --ref <branch> -f platforms=true` starts the same tests on all three systems. Each `platforms` job uploads
-`results.json`, which has every test's result and, in the annotation `environment`, the versions above; the Linux jobs
-(`browser-engine`) print them in their logs. Write the tables again from such a run, and name the run and its commit.
+`results.json`, which has every test's result and, in the annotation `environment`, the browser's version, the system's kernel
+version and architecture, and the number of processors; the Linux jobs (`browser-engine`) print them in their logs. The system names and
+processor makes of the table (macOS 15.8.3, AMD, Intel) are from the jobs' logs. Write the tables again from such a run, and name the run and its commit.

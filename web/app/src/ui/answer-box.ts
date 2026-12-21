@@ -29,7 +29,7 @@ function sentenceBelow(line: Element): boolean {
  * The box of a line's last drawn answer: its height, whether its sentence is on a row below its button (sentenceBelow),
  * and the width of the page it was laid out at. The words of a line that waits are shorter than its answer's: where only
  * they fit beside the button, the sentence rose to the button's row at a Delete and fell back at its answer (Windows and
- * macOS at 390 px, their fonts narrower than Linux's there). The box holds only at that width: a line's rows wrap with the
+ * macOS at 390 px, where the page's one font, Inter, is drawn about 2 px narrower, enough for the line). The box holds only at that width: a line's rows wrap with the
  * page (at 390 px the saved 16S set's row is three rows, 86 px; at 1280 px one, 34 px), so a page that turned or was
  * resized while the line waited kept a blank band under its words until the answer (review r4 L2 of #2023).
  */

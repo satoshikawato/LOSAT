@@ -43,7 +43,7 @@ jobs:
   # also checks whether an open pull request covers the branch (the promotion pull request into
   # main): that pull request's run checks the same commit, so the push run would build it a second
   # time (2026-10-16, when every branch had push runs: 86 of 135 push runs on pull-request
-  # branches in 72 hours, 2,447 runner-minutes). A workflow_dispatch run runs every job.
+  # branches in 72 hours, 2,447 runner-minutes). A workflow_dispatch run runs every job except `platform-native` and `platforms`, which also need `platforms=true`.
   changes:
     name: changes
     runs-on: ubuntu-latest

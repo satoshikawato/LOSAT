@@ -1,5 +1,5 @@
 // What a user's browser gets from LOSAT Web on this machine, in a profile on disk (support/profile.ts;
-// Playwright's default contexts are private windows, where Firefox and WebKit keep results in memory):
+// Playwright's default contexts keep results on disk in Firefox, in memory in WebKit):
 // the page is cross-origin isolated, a search runs on several threads, and its results are kept on disk.
 // The facts go into the test's annotation `environment`: docs/web/supported_environments.md is written from
 // the results of web.yml's `platforms` and `browser-engine` jobs.

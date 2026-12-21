@@ -560,24 +560,6 @@ for (const size of SIZES) {
     await page.getByTestId('results-view-details').click();
     await expect(page.getByTestId('run-record')).toBeVisible();
     await shoot(page, browserName, size.name, '38-run-details-blastn-db');
-
-    // 39-40: A Not-yet-supported run (option outside the certified rows).
-    await page.getByTestId('tab-search').click();
-    await page.getByTestId('subject-source-fasta').check();
-    await clearInputs(page);
-    await openFiles(page, 'query', [{ name: 'multi_query.fasta', text: fasta('outfmt0/multi_query.fasta') }]);
-    await openFiles(page, 'subject', [{ name: 'multi_subject.fasta', text: fasta('outfmt0/multi_subject.fasta') }]);
-    await openParameters(page);
-    await page.getByTestId('param-evalue').fill('0.123');
-    await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
-    await submit(page);
-    await waitStatus(page, 2, 'completed');
-    await openResults(page, 2);
-    await expect(page.getByTestId('results-summary').getByTestId('verification-badge')).toHaveText('Not yet supported');
-    await shoot(page, browserName, size.name, '39-results-not-yet-supported-hits');
-    await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('verification-details')).toHaveAttribute('data-level', 'outside');
-    await shoot(page, browserName, size.name, '40-results-not-yet-supported-details');
   });
 }
 
@@ -599,7 +581,7 @@ for (const size of SIZES) {
     await waitStatus(page, 1, 'completed');
     await openResults(page, 1);
     await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('verification-exception')).toContainText('-db_gencode 4');
+    await expect(page.getByTestId('approved-difference')).toContainText('-db_gencode 4');
     await shoot(page, browserName, size.name, '41-run-details-exceptions');
   });
 }

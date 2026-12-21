@@ -22,15 +22,6 @@ export interface AvailabilityState {
   readonly missingPart?: string;
 }
 
-/** A part of the page whose code loads apart from the page's first code: its name on the page, and what works without it. */
-export interface PagePart {
-  readonly name: string;
-  readonly meanwhile?: string;
-}
-
-/** The support status of runs (the badge of a run on the Results tab): the results show without it. */
-export const SUPPORT_STATUS: PagePart = { name: 'The support status of runs', meanwhile: 'results show without it' };
-
 export interface AvailabilityDeps {
   /**
    * The search form, whose describe, inputs, checks and validation say when a part of LOSAT could not be loaded, and
@@ -76,19 +67,17 @@ export class Availability {
   }
 
   /**
-   * `part` (as "The Results tab") could not be loaded: the page says so, and what works without it, with the remedy,
-   * until it loads.
+   * A part of the page whose code loads apart from the page's first code (`part`, as "The Results tab") could not be
+   * loaded: the page says so, with the remedy, until it loads.
    */
-  partMissing({ name, meanwhile }: PagePart): void {
-    if (!this.missing.some((each) => each.part === name)) {
-      this.missing.push({ part: name, sentence: `${name} could not be loaded${meanwhile === undefined ? '' : `; ${meanwhile}`}.` });
-    }
+  partMissing(part: string): void {
+    if (!this.missing.some((each) => each.part === part)) this.missing.push({ part, sentence: `${part} could not be loaded.` });
     this.update();
   }
 
   /** `part` loaded, also when an earlier load of it failed. */
-  partLoaded({ name }: PagePart): void {
-    const index = this.missing.findIndex((each) => each.part === name);
+  partLoaded(part: string): void {
+    const index = this.missing.findIndex((each) => each.part === part);
     if (index < 0) return;
     this.missing.splice(index, 1);
     this.update();

@@ -1,37 +1,40 @@
 <script setup lang="ts">
-// The details of a run (plan §5.2, §5.8): its support status when not supported (and approved
-// exception notices), what was fixed when it was queued (RunSnapshot), what happened when it ran
-// (RunRecord), the CLI command of its own output, and any warnings (or where they went when
-// -logfile took them).
+// The details of a run (plan §5.2, §5.8): the approved difference from NCBI BLAST+ of its options, if any, what was
+// fixed when it was queued (RunSnapshot), what happened when it ran (RunRecord), the CLI command of its own output,
+// and any warnings (or where they went when -logfile took them).
 import { computed } from 'vue';
 import { CUSTOM_OUTPUT } from 'losat/domain';
 import { runCommandEnv, type RunView } from '../application/coordinator';
-import { optionGrammar, type LoadedRun } from '../application/results';
+import { developmentBuildNote, searchTakesValue, type LoadedRun } from '../application/results';
 import { commandWords, shellWords, userArgv } from '../domain/argv';
 import { COUNTS_FILE } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
 import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts';
+import { approvedDifference } from '../domain/ncbi-difference';
 import { ownRunOutput } from '../domain/output-format';
 import { programById } from '../domain/programs';
 import { runInputRecords } from '../domain/run';
-import { showSupportBadge } from '../domain/verification';
 import CommandText from './CommandText.vue';
+import DevelopmentBuild from './DevelopmentBuild.vue';
 import { formatBytes, formatCount, formatDateTime, formatDuration, formatThreadsDetail } from './format';
 import { NO_WARNINGS, warningsPlaceParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
-import VerificationBadge from './VerificationBadge.vue';
 
 const props = defineProps<{ run: RunView; loaded: LoadedRun }>();
 const snapshot = computed(() => props.run.snapshot);
 const record = computed(() => props.run.record);
 /**
  * Whether the run searched: a run that printed the command line's help or version (`RunSnapshot.prints`, line WQA's D14)
- * compared no options, wrote no output and used no engine memory for a search, so Run details says nothing of those
- * (line WQA's D20, S3-1, 2026-11-23).
+ * wrote no output and used no engine memory for a search, so Run details says nothing of those (line WQA's D20, S3-1,
+ * 2026-11-23).
  */
 const searched = computed(() => props.run.snapshot.prints === undefined);
-const takesValue = computed(() => optionGrammar(props.loaded.description).takesValue);
+/** The approved difference from NCBI BLAST+ of the search's options; none for outputs that no engine wrote. */
+const difference = computed(() =>
+  searched.value && developmentBuildNote(props.run) === undefined ? approvedDifference(snapshot.value.program, snapshot.value.argv) : undefined,
+);
+const takesValue = computed(() => searchTakesValue(props.loaded.description));
 const commandEnv = computed(() => runCommandEnv(snapshot.value));
 /** The run's own output for the single command line. */
 const ownOutput = computed(() => ownRunOutput(snapshot.value.argv));
@@ -80,13 +83,8 @@ const inputs = computed(() => {
 
 <template>
   <div class="run-details" data-testid="run-details">
-    <template v-if="loaded.badge && showSupportBadge(loaded.badge)">
-      <h3>Support status</h3>
-      <VerificationBadge :badge="loaded.badge" />
-    </template>
-    <template v-else-if="loaded.badge && loaded.badge.exceptions.length > 0">
-      <p v-for="(line, i) in loaded.badge.exceptions" :key="`e${i}`" class="notice" data-testid="verification-exception">{{ line }}</p>
-    </template>
+    <DevelopmentBuild :run="run" />
+    <p v-if="difference" class="notice" data-testid="approved-difference">{{ difference }}</p>
 
     <div class="details-grid">
       <!-- A printed run is a command, not a search (line WQA's D20, 2026-11-23). -->

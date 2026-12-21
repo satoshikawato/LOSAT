@@ -13,7 +13,7 @@ import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { forget, listen, told } from './support/live';
 import { holdReads, reads } from './support/read-gate';
-import { chooseRun, fasta, openFiles, openSearch, paste, program, showDotPlot, showOutput, submit, waitStatus } from './support/search';
+import { chooseRun, fasta, openFiles, openParameters, openSearch, paste, program, showDotPlot, showOutput, submit, waitStatus } from './support/search';
 import { hideWhenARunStarts, removeStored, showPage, storedRuns } from './support/stored-results';
 import { test } from './support/test';
 
@@ -156,6 +156,41 @@ async function order(page: Page): Promise<string[]> {
     }),
   );
 }
+
+/**
+ * What of the candidates' rows is not whole at the page's width: a value that its cell cuts, a button or a note's box outside
+ * its row. With `longest`, a copy of a row has the longest values: BLAST's E value and bit score of 9 characters (they come
+ * together with none), and a range on a chromosome of 9 digits.
+ */
+const notWhole = (page: Page, longest: boolean) =>
+  rows(page).evaluateAll((elements, long) => {
+    const out: string[] = [];
+    const look = (line: Element) => {
+      const { right, bottom } = line.getBoundingClientRect();
+      for (const cell of line.querySelectorAll<HTMLElement>('[data-field="range"], [data-field="strand"], [data-field="bitscore"], [data-field="evalue"]')) {
+        if (cell.scrollWidth > cell.clientWidth) out.push(`${cell.dataset['field']} "${cell.textContent}" ${cell.scrollWidth} > ${cell.clientWidth}`);
+      }
+      for (const control of line.querySelectorAll('button, input')) {
+        const box = control.getBoundingClientRect();
+        if (box.right > right + 0.5 || box.bottom > bottom + 0.5) out.push(`${control.getAttribute('aria-label')} is outside the row`);
+      }
+    };
+    elements.forEach(look);
+    if (long && elements[0] !== undefined) {
+      for (const [bitscore, evalue] of [['1.234e+05', '0.0'], ['88888', '8.88e-180'], ['482', '4.43e-134']] as const) {
+        const copy = elements[0].cloneNode(true) as HTMLElement;
+        const set = (name: string, text: string) => [...copy.querySelector(`[data-field="${name}"]`)!.childNodes].findLast((node) => node.nodeType === Node.TEXT_NODE)!.nodeValue = text;
+        set('range', '888888888 to 999999999');
+        set('strand', 'minus');
+        set('bitscore', bitscore);
+        set('evalue', evalue);
+        elements[0].after(copy);
+        look(copy);
+        copy.remove();
+      }
+    }
+    return out;
+  }, longest);
 
 const noSideScroll = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth);
 
@@ -358,7 +393,10 @@ test.describe('FakeEngine build', () => {
     await page.getByTestId('candidate-mark-1').check();
     await page.getByTestId('candidate-mark-2').check();
     await page.getByTestId('candidates-remove-selected').click();
+    await expect(page.getByTestId('remove-candidates-message')).toHaveText('1 note will be lost.');
+    await page.getByTestId('remove-candidates-confirm').click();
     await expect(tab(page)).toHaveText('Candidates (5)');
+    await expect(page.getByTestId('candidates-remove-selected')).toBeFocused();
     expect(await order(page)).toEqual(['1/1.4', '2/1.1', '2/1.2', '2/1.3', '2/1.4']);
 
     // "Show in results" of a candidate of run 2 that a view filter hides.
@@ -399,6 +437,73 @@ test.describe('FakeEngine build', () => {
     await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-hsp', '0:0');
     await expect(cleared).toHaveCount(0);
     await expect(page.getByTestId('range-0-0').getByTestId('range-label')).toBeFocused();
+  });
+
+  test('a candidate with a note is removed only after a question, which names the notes; Cancel, Escape and the browser\'s Forward keep it', async ({ page }) => {
+    await openSearch(page);
+    await blastnRun(page);
+    await addAllOfQuery(page, 4);
+    await openCandidates(page, 4);
+    await page.getByTestId('candidate-note-2').fill('check the second exon');
+    await page.getByTestId('candidate-note-3').fill('and this one');
+    const dialog = page.getByTestId('remove-candidates-dialog');
+    const question = page.getByTestId('remove-candidates-message');
+    const cancel = page.getByTestId('remove-candidates-cancel');
+
+    // Of one row.
+    await page.getByTestId('candidate-remove-2').click();
+    await expect(dialog.getByRole('heading')).toHaveText('Remove 1 candidate?');
+    await expect(question).toHaveText('1 note will be lost.');
+    await expect(cancel).toBeFocused();
+    await cancel.click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId('candidate-remove-2')).toBeFocused();
+    // Of the selected ones.
+    const removeSelected = page.getByTestId('candidates-remove-selected');
+    await removeSelected.click();
+    await expect(dialog.getByRole('heading')).toHaveText('Remove 4 candidates?');
+    await expect(question).toHaveText('2 notes will be lost.');
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(removeSelected).toBeFocused();
+    // Forward shows the results: the question goes, and the page can be used.
+    await removeSelected.click();
+    await expect(dialog).toBeVisible();
+    await page.goForward();
+    await expect(page.getByTestId('tab-results')).toHaveAttribute('aria-selected', 'true');
+    await expect(dialog).toBeHidden();
+    await openCandidates(page, 4);
+    await expect(dialog).toBeHidden();
+    await expect(page.getByTestId('candidate-note-2')).toHaveValue('check the second exon');
+
+    // One without a note goes at once; then the others, after the question.
+    await page.getByTestId('candidate-remove-1').click();
+    await expect(dialog).toBeHidden();
+    await expect(tab(page)).toHaveText('Candidates (3)');
+    await removeSelected.click();
+    await page.getByTestId('remove-candidates-confirm').click();
+    await expect(tab(page)).toHaveText('Candidates (0)');
+    await expect(dialog).toBeHidden();
+  });
+
+  test("a flank that is no number, or too long, is marked and its message is the box's description; an empty one is 0", async ({ page }) => {
+    await openSearch(page);
+    await blastnRun(page);
+    await addAllOfQuery(page, 4);
+    await openCandidates(page, 4);
+    const [left, right] = [page.getByTestId('extract-flank-left'), page.getByTestId('extract-flank-right')];
+    for (const [text, message] of [['1.5', 'A flank is a whole number, 0 or more.'], ['9999999999999999', 'A flank is at most 1,000,000,000,000,000.']] as const) {
+      await right.fill(text);
+      await expect(page.getByTestId('extract-flank-error')).toHaveText(message);
+      await expect(right).toHaveAttribute('aria-invalid', 'true');
+      await expect(right).toHaveAccessibleDescription(message);
+      await expect(left).not.toHaveAttribute('aria-invalid');
+      await expect(page.getByTestId('extract-download')).toBeDisabled();
+    }
+    await right.fill('');
+    await expect(page.getByTestId('extract-flank-error')).toHaveCount(0);
+    await expect(right).not.toHaveAttribute('aria-invalid');
+    expectRecords((await saved(page, 'extract-download')).text, Q1_HITS);
   });
 
   test("the Descriptions' Download saves the marked subjects' complete and aligned sequences, and says what it saved", async ({ page }) => {
@@ -779,6 +884,32 @@ test.describe('engine build', () => {
     const [, id, from, to, run, role, k, length, unit, hsps, strand] = match!;
     return { id: id!, from: Number(from), to: Number(to), run: Number(run), role: role!, k: Number(k), length: Number(length), unit: unit!, hsps: hsps!, strand: strand! };
   }
+
+  test("a candidate's range, bit score and E value are whole, and its buttons inside its row, from a phone's width to a desktop's", async ({ page }) => {
+    // Matches of several lengths, so E values of every form.
+    const query = dna(61, 700);
+    const matches = [700, 262, 150, 40, 25, 18, 14];
+    await openSearch(page);
+    await program(page, 'blastn');
+    await openParameters(page);
+    await page.getByTestId('param-task-blastn').check();
+    await paste(page, 'query', record('q1', query, 70));
+    await paste(page, 'subject', matches.map((length, i) => record(`s${i + 1}`, dna(70 + i, 300) + query.slice(5, 5 + length) + dna(90 + i, 200), 70)).join(''));
+    await search(page, 1);
+    await chooseRun(page, 1);
+    const hits = await outfmt6(page, 1);
+    await addAllOfQuery(page, hits.length);
+    await openCandidates(page, hits.length);
+    const evalues = await rows(page).locator('[data-field="evalue"]').allTextContents();
+    expect(evalues).toContain('0.0');
+    expect(evalues.some((text) => /^\d\.\d\de-1\d\d$/.test(text)), evalues.join(' ')).toBe(true);
+    // The widths where the row changes its form, and those of the review.
+    for (const width of [1280, 1200, 1199, 1024, 801, 800, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect.poll(() => notWhole(page, true), `${width} px`).toEqual([]);
+      expect(await noSideScroll(page), `${width} px`).toBe(true);
+    }
+  });
 
   test('BLASTN: a hit on the minus strand of one of two subject records with the same ID; the saved residues are the file\'s letters at the outfmt 6 intervals', async ({
     page,

@@ -132,7 +132,7 @@ async function keepAsked(): Promise<void> {
   if (position === undefined) removeButton.value?.focus();
   else await list.value?.focusRow(position, 'remove');
 }
-// The browser's Back shows another tab: a question left open in a hidden one would keep the whole page from being used.
+// The browser's Forward shows the results: a question left open in a hidden tab would keep the whole page from being used.
 watch(
   () => props.shown,
   (now) => {

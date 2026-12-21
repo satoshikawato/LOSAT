@@ -66,7 +66,7 @@ const uncheckedLarge = computed(() =>
 );
 /**
  * A subject too large to be searched as FASTA, on a card without `Make database` (several inputs, which one database is not made
- * of while one of them cannot be read): the card says where a database of it is made instead. Not for a file that does not start
+ * of while one of them cannot be read or checked): the card says where a database of it is made instead. Not for a file that does not start
  * as FASTA, whose card says what it is.
  */
 const largeElsewhere = computed(

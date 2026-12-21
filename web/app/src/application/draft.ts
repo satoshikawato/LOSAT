@@ -97,7 +97,7 @@ import { changedFields, describedSections, formControlOf, formParameters, setFie
 import { fastaParser, programById, programForDatabase, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
-import { INPUTS_TOO_LARGE, isInputTooLarge, type DataGateway, type SourceRef } from '../ports/data';
+import { INPUTS_TOO_LARGE, isInputOverLimit, isInputTooLarge, type DataGateway, type SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { answered, formQuestions, question, withRemedy, type FormAvailability, type Question } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
@@ -245,6 +245,8 @@ export interface DraftSource {
    * to do unless `lead` does): no reader reads it, but makeblastdb does, from the file itself (subjectForDatabase).
    */
   readonly tooLarge?: true;
+  /** `tooLarge` by its text (MAX_FASTA_BYTES): no other reader is tried. One that there was no memory for is read again as any failed input. */
+  readonly overLimit?: true;
   /** The record table: the revision of the data layer that includes every record. */
   readonly base?: DatasetRevision;
   /** Indices of the records in `base` that runs leave out, ascending. */
@@ -413,7 +415,7 @@ const TOO_LARGE_REMEDY: Readonly<Record<InputRole, string>> = {
   query: 'Split it into smaller files.',
   subject: 'Make a BLAST database of it to search it.',
 };
-/** Why an input is too large (an InputTooLargeError), and what to do with it unless it does not start as FASTA (`lead`), whose card says so. */
+/** Why an input is too large (`isInputTooLarge`), and what to do with it unless it does not start as FASTA (`lead`), whose card says so. */
 const tooLargeText = (error: unknown, role: InputRole, lead: InputLead | undefined): string =>
   `${failureText(error).message}${lead === undefined ? ` ${TOO_LARGE_REMEDY[role]}` : ''}`;
 const PASTE_KEY = 'paste';
@@ -784,7 +786,7 @@ export class SearchDraft {
     try {
       const revisionIds = await Promise.all(group.map((source) => this.revisionFor(source)));
       const { bytes } = await this.deps.data.buildRunInput(revisionIds).catch((error: unknown) => {
-        throw isInputTooLarge(error) ? new Error(`${INPUTS_TOO_LARGE} ${MAKE_IN_TOOLS}`) : error;
+        throw isInputOverLimit(error) ? new Error(`${INPUTS_TOO_LARGE} ${MAKE_IN_TOOLS}`) : error;
       });
       const parts = fromOf(group) ?? [];
       const pastedAlone = group.length === 1 && group[0]!.origin === 'paste' && group[0]!.excluded.length === 0;
@@ -2275,7 +2277,7 @@ export class SearchDraft {
     const source = this.role(role).sources.find((s) => s.key === key);
     if (source === undefined) return Promise.resolve();
     // Too large for every reader: not read again to say the same.
-    if (source.tooLarge === true) {
+    if (source.overLimit === true) {
       this.updateSource(role, key, (s) => ({ ...s, parser }));
       return Promise.resolve();
     }
@@ -2305,6 +2307,7 @@ export class SearchDraft {
       delete (next as { check?: unknown }).check;
       delete (next as { error?: unknown }).error;
       delete (next as { unavailable?: unknown }).unavailable;
+      delete (next as { tooLarge?: unknown }).tooLarge;
       delete (next as { indexMs?: unknown }).indexMs;
       if (kept?.indexMs !== undefined) return { ...next, indexMs: kept.indexMs };
       return next;
@@ -2388,7 +2391,8 @@ export class SearchDraft {
     } catch (error) {
       if (!current()) return;
       const tooLarge = isInputTooLarge(error);
-      if (!tooLarge && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
+      const overLimit = isInputOverLimit(error);
+      if (!overLimit && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
       if (tooLarge) {
         // One that does not start as FASTA (FASTQ, GenBank, a byte order mark) is neither to be split nor to become a database:
         // the card says what it is.
@@ -2402,6 +2406,7 @@ export class SearchDraft {
         error: tooLarge ? tooLargeText(error, role, lead) : failureText(error).message,
         ...(isUnavailable(error) ? { unavailable: true } : {}),
         ...(tooLarge ? { tooLarge: true } : {}),
+        ...(overLimit ? { overLimit: true } : {}),
         ...(lead === undefined ? {} : { lead }),
       }));
     } finally {
@@ -2485,10 +2490,8 @@ export class SearchDraft {
       if (verdict === undefined) {
         verdict = this.deps.data.checkInput(reader, [revisionId]);
         this.verdicts.set(key, verdict);
-        // A check that could not run is tried again next time, except of an input that is too large for it.
-        verdict.catch((error: unknown) => {
-          if (!isInputTooLarge(error)) this.verdicts.delete(key);
-        });
+        // A check that could not run is tried again next time.
+        verdict.catch(() => this.verdicts.delete(key));
       }
       check = toSourceCheck(await verdict, source);
       // A Combined input reads the sources before this one first: the run's error names its own

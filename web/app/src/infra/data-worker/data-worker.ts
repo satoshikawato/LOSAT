@@ -70,11 +70,11 @@ if (ENGINE_ASSETS === null) {
     return compiled;
   };
   const instantiate = async (): Promise<ReactorAbi> => (await instantiateSerial(await module())).abi;
-  // The shared instance serves the scanner and the control calls. An inflation and the check of an input take
-  // an instance of their own, from the same compiled module, and let it go at their end: what they grew
-  // in the linear memory (a zstd window of up to 128 MiB; the input and its records) cannot shrink, and goes with it.
+  // The shared instance serves the control calls and the name rule. An inflation, a scan and the check of an input take
+  // an instance of their own, from the same compiled module, and let it go at their end: what they grew in the linear
+  // memory (a zstd window of up to 128 MiB; the records; the input and its records) cannot shrink, and goes with it.
   const reactor: () => Promise<ReactorAbi> = reopening(instantiate);
-  scanner = new ReactorScanner(reactor);
+  scanner = new ReactorScanner(instantiate);
   const reactorInflater = new ReactorInflater(reactor, instantiate);
   inflater = reactorInflater;
   // A downloaded Example set takes the path of a source (inflate.ts), on an instance of its own.

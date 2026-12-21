@@ -11,6 +11,7 @@
 // 124 instances, and of more files given together each one after those could not be read (line WPUB, 2026-12-21).
 import type { Compression, FileInflater, InflatedSink, Inflation } from '../../ports/inflate.js';
 import type { BegunInflation, ReactorAbi } from './abi.js';
+import { Places } from './places.js';
 
 /** The most inflations at once. They share one thread, so more would not end sooner, and each may hold a window of 128 MiB. */
 export const MAX_INFLATIONS = 8;
@@ -56,27 +57,6 @@ export class ReactorInflater implements FileInflater {
       // The inflation is dropped whatever its outcome (§4).
     }
     return true;
-  }
-}
-
-/** A number of places, taken in the order of asking: who asks when none is free waits for one. */
-class Places {
-  private readonly waiting: Array<() => void> = [];
-
-  constructor(private free: number) {}
-
-  /** Settles once a place is taken; the function that it gives leaves the place (once, however often it is called). */
-  async take(): Promise<() => void> {
-    if (this.free > 0) this.free--;
-    else await new Promise<void>((resolve) => this.waiting.push(resolve));
-    let held = true;
-    return () => {
-      if (!held) return;
-      held = false;
-      const next = this.waiting.shift();
-      if (next === undefined) this.free++;
-      else next();
-    };
   }
 }
 

@@ -195,12 +195,13 @@ export async function inflateHead(file: File, inflater: FileInflater, maxBytes: 
 /**
  * Inflates a compressed file directly into a `BlockWriter` (OPFS session storage) in chunks so
  * inflated bytes are never held in JS memory. Returns `undefined` when the file name is plain.
+ * An inflation that `signal` ends leaves no block.
  */
 export async function inflateToWriter(
   file: File,
   inflater: FileInflater,
   openWriter: () => Promise<BlockWriter>,
-  maxBytes = Number.POSITIVE_INFINITY,
+  { maxBytes = Number.POSITIVE_INFINITY, signal }: Pick<InflateOptions<never>, 'maxBytes' | 'signal'> = {},
 ): Promise<{ readonly plainName: string; readonly size: number } | undefined> {
   let writer: BlockWriter | undefined;
   let bytes = 0;
@@ -223,8 +224,11 @@ export async function inflateToWriter(
     if (failure !== undefined) throw failure;
   };
   try {
+    // One that waited for its turn (FileInflater.open) may be unwanted by now.
+    signal?.throwIfAborted();
     writer = await openWriter();
     for (let start = 0; start < file.size; start += SLICE_BYTES) {
+      signal?.throwIfAborted();
       const end = Math.min(start + SLICE_BYTES, file.size);
       await inflation.push(new Uint8Array(await file.slice(start, end).arrayBuffer()));
       checkFailure();

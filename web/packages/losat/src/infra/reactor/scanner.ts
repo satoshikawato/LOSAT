@@ -2,30 +2,37 @@
 // `scan_end`, docs/web/abi_v2.md §4, §9; plan TD-8): the RecordScanner of the Data worker.
 // The response is the *scan* JSON as the adapter writes it, and a failure is the parser's
 // error text.
+//
+// Each scan runs on an instance of its own, dropped when it ends, as each inflation and each check does (inflater.ts,
+// checker.ts). On one instance the scans that run together shared its 4 GiB: an input of too many records stopped the instance
+// under the others, which failed with it, and two that each fit did not fit together (line WPUB, 2026-12-22).
 import type { FastaReader } from '../../domain/dataset.js';
 import type { RecordScanner, ScanResponse } from '../../ports/scan.js';
 import type { ReactorAbi } from './abi.js';
+import { Places } from './places.js';
+
+/**
+ * The most scans at once; further ones wait for their turn. A scan never waits for an inflation to begin (the one it reads from
+ * has its place before the scan asks for one), so neither keeps the other waiting for good.
+ */
+export const MAX_SCANS = 8;
 
 export class ReactorScanner implements RecordScanner {
-  constructor(private readonly reactor: () => Promise<ReactorAbi>) {}
+  private readonly places = new Places(MAX_SCANS);
+
+  /** `instantiate` opens an instance of the serial module for each scan. */
+  constructor(private readonly instantiate: () => Promise<ReactorAbi>) {}
 
   async scan(reader: FastaReader, chunks: AsyncIterable<Uint8Array>): Promise<ScanResponse> {
-    const abi = await this.reactor();
-    const scanner = abi.scanBegin(reader);
-    let ended = false;
+    const leave = await this.places.take();
     try {
+      const abi = await this.instantiate();
+      const scanner = abi.scanBegin(reader);
       for await (const chunk of chunks) abi.scanChunk(scanner, chunk);
-      ended = true;
+      // A scan that stops before this goes with its instance: its end would make the whole answer first.
       return abi.scanEnd(scanner) as ScanResponse;
     } finally {
-      // A scan that stops early still frees its scanner in the engine.
-      if (!ended && abi.stoppedBy === undefined) {
-        try {
-          abi.scanEnd(scanner);
-        } catch {
-          // The scan's own error is the one to report.
-        }
-      }
+      leave();
     }
   }
 }

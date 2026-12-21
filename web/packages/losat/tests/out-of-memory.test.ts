@@ -1,11 +1,12 @@
 // What an instance says when an input needs more memory than there is (line WPUB, item WPUB-BIGFA, 2026-12-21): the host tells
 // it from every other failure by `isOutOfMemory`, so that LOSAT Web can say what to do with such an input. A file of very many
-// short records does so below the largest input: its record table is one answer, too long for a string of the browser from about
-// 5 million records on in Chromium, and too large for the engine's memory at 13 million.
+// records does so below the largest input: its record table is one answer, too long for a string of Chromium from about 3 million
+// reads or 2 million proteins on, and too large for the engine's memory at 13 million reads.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineAllocationError, EngineCallError, EngineStoppedError, isOutOfMemory, ReactorAbi, type AbiExports } from '../src/infra/reactor/abi.ts';
 import { ReactorInputChecker } from '../src/infra/reactor/checker.ts';
-import { ReactorScanner } from '../src/infra/reactor/scanner.ts';
+import { Places } from '../src/infra/reactor/places.ts';
+import { MAX_SCANS, ReactorScanner } from '../src/infra/reactor/scanner.ts';
 
 const READER = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
 const INPUT = new TextEncoder().encode('>a\nACGT\n');
@@ -37,13 +38,10 @@ function engine({ answer = '{"handle":7,"records":[]}', full = false, trap }: { 
 }
 
 const check = (abi: ReactorAbi) => new ReactorInputChecker(async () => abi).check(READER, INPUT);
-const scan = (abi: ReactorAbi) =>
-  new ReactorScanner(async () => abi).scan(
-    READER,
-    (async function* () {
-      yield INPUT;
-    })(),
-  );
+async function* input() {
+  yield INPUT;
+}
+const scan = (abi: ReactorAbi) => new ReactorScanner(async () => abi).scan(READER, input());
 const failure = (work: Promise<unknown>): Promise<unknown> =>
   work.then(
     () => undefined,
@@ -51,6 +49,70 @@ const failure = (work: Promise<unknown>): Promise<unknown> =>
   );
 
 afterEach(() => vi.restoreAllMocks());
+
+describe('Places', () => {
+  it('gives the place that is left to the first who waits, and once however often it is left', async () => {
+    const places = new Places(1);
+    const leave = await places.take();
+    const taken: string[] = [];
+    const waits = ['a', 'b'].map((name) => places.take().then((left) => (taken.push(name), left)));
+    leave();
+    leave();
+    const leaveA = await waits[0]!;
+    expect(taken).toEqual(['a']);
+    leaveA();
+    (await waits[1]!)();
+    expect(taken).toEqual(['a', 'b']);
+  });
+});
+
+describe('ReactorScanner', () => {
+  it('scans each input on an instance of its own: one that runs out of memory leaves the others as they were', async () => {
+    const instances = [engine({ trap: 'memory allocation of 9 bytes failed' }), engine()];
+    let opened = 0;
+    const scanner = new ReactorScanner(async () => instances[opened++]!.abi);
+    // The second scan has begun when the first one stops, and goes on after it.
+    let go = (): void => undefined;
+    const stopped = new Promise<void>((resolve) => (go = resolve));
+    const full = failure(scanner.scan(READER, input())).finally(go);
+    const fits = scanner.scan(
+      READER,
+      (async function* () {
+        yield INPUT;
+        await stopped;
+        yield INPUT;
+      })(),
+    );
+    expect(isOutOfMemory(await full)).toBe(true);
+    expect(await fits).toMatchObject({ records: [] });
+    expect(opened).toBe(2);
+  });
+
+  it('runs a number of scans at once: a further one waits until one ends, fails or is given no more chunks', async () => {
+    let opened = 0;
+    const scanner = new ReactorScanner(async () => (opened++, engine().abi));
+    const ends: Array<(error?: Error) => void> = [];
+    const held = () =>
+      scanner.scan(
+        READER,
+        (async function* () {
+          yield INPUT;
+          await new Promise<void>((resolve, reject) => ends.push((error) => (error === undefined ? resolve() : reject(error))));
+        })(),
+      );
+    const scans = Array.from({ length: MAX_SCANS + 2 }, () => failure(held()));
+    const running = (count: number) => vi.waitFor(() => expect(ends).toHaveLength(count));
+    await running(MAX_SCANS);
+    expect(opened).toBe(MAX_SCANS);
+    ends[0]!();
+    await running(MAX_SCANS + 1);
+    ends[1]!(new Error('no longer wanted'));
+    await running(MAX_SCANS + 2);
+    expect(opened).toBe(MAX_SCANS + 2);
+    for (const end of ends) end();
+    expect(await Promise.all(scans)).toEqual([undefined, new Error('no longer wanted'), ...Array<undefined>(MAX_SCANS).fill(undefined)]);
+  });
+});
 
 describe('isOutOfMemory', () => {
   it.each([
@@ -80,6 +142,20 @@ describe('isOutOfMemory', () => {
     expect(isOutOfMemory(error)).toBe(true);
   });
 
+  it('is true of an answer whose parts the browser cannot keep, which stops no instance', async () => {
+    for (const work of [check, scan]) {
+      const { abi } = engine();
+      vi.spyOn(Uint8Array.prototype, 'slice').mockImplementationOnce(() => {
+        throw new RangeError('Array buffer allocation failed');
+      });
+      const error = await failure(work(abi));
+      expect(error).toMatchObject({ name: 'EngineAllocationError', message: "the browser could not hold the engine's answer of 25 bytes" });
+      expect(isOutOfMemory(error)).toBe(true);
+      expect(abi.stoppedBy).toBeUndefined();
+      vi.restoreAllMocks();
+    }
+  });
+
   it('is true of an answer that the browser cannot hold: an empty text for it (Chromium), or an error (Firefox)', async () => {
     const decodings: ReadonlyArray<() => string> = [
       () => '',
@@ -98,6 +174,12 @@ describe('isOutOfMemory', () => {
       expect(checked.released).toEqual([7]);
       vi.restoreAllMocks();
     }
+    // JSON.parse may run out of memory too; an answer that is no JSON is a fault of the engine.
+    vi.spyOn(JSON, 'parse').mockImplementationOnce(() => {
+      throw new RangeError('Out of memory');
+    });
+    expect(isOutOfMemory(await failure(check(engine().abi)))).toBe(true);
+    expect(await failure(check(engine({ answer: '{"handle":' }).abi))).toBeInstanceOf(SyntaxError);
     // So it is after a check that ends well.
     const accepted = engine();
     expect(await check(accepted.abi)).toEqual({ ok: true, records: [] });

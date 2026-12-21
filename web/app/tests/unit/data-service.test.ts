@@ -1084,6 +1084,24 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     expect(read).toEqual([MIB]);
   });
 
+  it("stops inflating a tool's file once its signal is given, before its first range too, and leaves nothing of it", async () => {
+    const { inflater, calls } = scripted({ compression: 'gzip' });
+    const stop = new AbortController();
+    const stopping: FileInflater = {
+      open: async (name, sink) => {
+        const inflation = (await inflater.open(name, sink))!;
+        return { ...inflation, push: async (bytes) => (stop.abort(), inflation.push(bytes)) };
+      },
+    };
+    const { data, store } = service({ inflater: stopping });
+    for (const read of [['push 1048576'], []]) {
+      calls.length = 0;
+      await expect(data.inflateToSessionFile(new File([LARGE], 'x.fa.gz'), stop.signal)).rejects.toMatchObject({ name: 'AbortError' });
+      expect(calls).toEqual(['open x.fa.gz', ...read, 'cancel']);
+      expect(store.usage()).toBe(0);
+    }
+  });
+
   it('takes no more FASTA text than one input may hold: a plain file by its size, a compressed one by what comes out of it', async () => {
     const TOO_LARGE = 'This input holds more than 2.1\u00A0GB of text, the most that the browser can search as FASTA.';
     const limited = (options: Parameters<typeof scripted>[0], maxInputBytes: number) => {
@@ -1110,7 +1128,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
   });
 
   it('says that an input needs more memory than there is when its scan or its check runs out of it, and passes any other failure on', async () => {
-    const MEMORY = { name: 'InputTooLargeError', message: 'This input needs more memory than the browser can give.' };
+    const MEMORY = { name: 'InputMemoryError', message: 'This input needs more memory than the browser can give.' };
     const full = new EngineStoppedError('The engine stopped (it ran out of memory): …', { outOfMemory: true });
     const trapped = new EngineStoppedError('The engine stopped: unreachable');
     for (const [error, said] of [
@@ -1130,6 +1148,18 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
       const { revisionId } = await data.indexSource(source.sourceId, NUCLEOTIDE);
       await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(said);
     }
+    // The page has no memory for the bytes of the input.
+    class Unheld extends File {
+      override slice(...range: Parameters<File['slice']>): Blob {
+        const part = super.slice(...range);
+        part.arrayBuffer = () => Promise.reject(new RangeError('Array buffer allocation failed'));
+        return part;
+      }
+    }
+    const { data } = service({ scanner: { scan: async () => ({ records: [] }) } });
+    const source = await data.addSource(new Unheld([THREE], 'x.fa'));
+    const { revisionId } = await data.indexSource(source.sourceId, NUCLEOTIDE);
+    await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toMatchObject(MEMORY);
   });
 
   it('gives the first bytes of a file that is no source, reading no more of a compressed one than they need', async () => {

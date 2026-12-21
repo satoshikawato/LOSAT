@@ -38,29 +38,36 @@ const INPUT_TOO_LARGE = 'InputTooLargeError';
 /** Why the inputs that a run joins cannot be one input of it. */
 export const INPUTS_TOO_LARGE = `These inputs together hold ${OVER_MAX_FASTA}`;
 
-/**
- * Why an input cannot be searched as FASTA in the browser: it holds more than MAX_FASTA_BYTES of `text`, the inputs that a run
- * joins do so together (`joined`), or its records need more `memory` than the engine has or than the browser can hold (very
- * many short records do, below MAX_FASTA_BYTES too).
- */
-export type TooLargeCause = 'text' | 'joined' | 'memory';
-
-const TOO_LARGE_TEXT: Readonly<Record<TooLargeCause, string>> = {
-  text: `This input holds ${OVER_MAX_FASTA}`,
-  joined: `${INPUTS_TOO_LARGE} Choose Separate to search each input alone.`,
-  memory: 'This input needs more memory than the browser can give.',
-};
-
+/** An input, or the inputs that a run joins (`joined`), of more than MAX_FASTA_BYTES of text. */
 export class InputTooLargeError extends Error {
-  constructor(why: TooLargeCause = 'text', options?: { cause?: unknown }) {
-    super(TOO_LARGE_TEXT[why], options);
+  constructor(joined = false) {
+    super(
+      joined
+        ? `${INPUTS_TOO_LARGE} Choose Separate to search each input alone.`
+        : `This input holds ${OVER_MAX_FASTA}`,
+    );
     this.name = INPUT_TOO_LARGE;
   }
 }
 
+const INPUT_MEMORY = 'InputMemoryError';
+
+/** An input that the engine or the page has no memory for; very many records need it, below MAX_FASTA_BYTES too. */
+export class InputMemoryError extends Error {
+  constructor(options?: { cause?: unknown }) {
+    super('This input needs more memory than the browser can give.', options);
+    this.name = INPUT_MEMORY;
+  }
+}
+
 /** Whether `error` is an InputTooLargeError; by its name, which it keeps on its way from the Data worker. */
-export function isInputTooLarge(error: unknown): boolean {
+export function isInputOverLimit(error: unknown): boolean {
   return failureName(error) === INPUT_TOO_LARGE;
+}
+
+/** Whether `error` says that an input is too large to be searched as FASTA in the browser, by its text or by the memory it needs. */
+export function isInputTooLarge(error: unknown): boolean {
+  return isInputOverLimit(error) || failureName(error) === INPUT_MEMORY;
 }
 
 export interface DatasetStore {
@@ -84,7 +91,7 @@ export interface DatasetStore {
    * program, role and data loaders), with the kind that each record's residues suggest. `onRead` is
    * told, after each range of the source that the scan has taken, how many bytes it has taken and the
    * source's size; never after the call has settled. Rejects with the reader's error, or its refusal
-   * in the CLI's words, and with InputTooLargeError when the records need more memory than there is. `signal` ends the reading
+   * in the CLI's words, and with InputMemoryError when the records need more memory than there is. `signal` ends the reading
    * at its next range.
    */
   indexSource(
@@ -110,7 +117,7 @@ export interface DatasetStore {
   /**
    * The engine's reading of the run input of the revisions with the reader `reader` (its program,
    * role and data loaders; losat/ports: input-check.ts). Resolves with the engine's verdict;
-   * rejects only when the check itself cannot run: with InputTooLargeError when the input needs more memory than there is.
+   * rejects only when the check itself cannot run: with InputMemoryError when the input needs more memory than there is.
    */
   checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck>;
   /** The first `maxBytes` bytes of a source, for its preview. */
@@ -343,9 +350,10 @@ export interface ToolRunStore {
   getToolOutputFile(runId: string, key: string, fileName: string): Promise<File>;
   /**
    * Inflates a compressed file (`.gz`, `.bz2`, `.zst`) directly into session OPFS (`tmp/`) and returns
-   * an OPFS-backed `File` under its plain name. A plain file is returned as-is without copying.
+   * an OPFS-backed `File` under its plain name. A plain file is returned as-is without copying. `signal` ends the reading at
+   * its next range, and nothing of the file is kept.
    */
-  inflateToSessionFile(file: File): Promise<SessionFileRef>;
+  inflateToSessionFile(file: File, signal?: AbortSignal): Promise<SessionFileRef>;
   /** Drops a session file created by `inflateToSessionFile`. Unknown tokens are ignored. */
   dropSessionFile(token: string): Promise<void>;
 }

@@ -187,8 +187,9 @@ export class EngineStoppedError extends Error {
 }
 
 /**
- * Whether a call of an instance failed for want of memory: the engine's 32-bit memory was full, or the browser could not hold
- * what the engine answered. The same input needs as much again, so the call fails again.
+ * Whether a call of an instance failed for want of memory: the engine's 32-bit memory was full (or the browser had no more to
+ * give it), or the browser could not hold what the engine answered. On an instance of its own a call fails so for its own
+ * input, not for another's.
  */
 export function isOutOfMemory(error: unknown): boolean {
   return isInstanceOf(error, EngineAllocationError) || (isInstanceOf(error, EngineStoppedError) && error.outOfMemory);
@@ -316,7 +317,10 @@ interface Placed {
 
 export class ReactorAbi {
   private sink: StreamSink | undefined;
+  /** The parts of the response of the last call, its size, and why a part could not be kept, if one could not. */
   private responses: Uint8Array[] = [];
+  private responseBytes = 0;
+  private unheld: { readonly cause: unknown } | undefined;
   private stopped: EngineStoppedError | undefined;
 
   /**
@@ -332,9 +336,27 @@ export class ReactorAbi {
   /** The `losat_host.emit` import of the instance. */
   readonly emit = (stream: number, ptr: number, len: number): void => {
     const view = new Uint8Array(this.exports.memory.buffer, ptr >>> 0, len >>> 0);
-    if (stream === RESPONSE_STREAM) this.responses.push(view.slice());
+    if (stream === RESPONSE_STREAM) this.keepResponse(view);
     else this.sink?.(stream, view);
   };
+
+  /** Copies a part of a response. It is called from within the engine's call, so it never throws (that would stop the instance). */
+  private keepResponse(part: Uint8Array): void {
+    this.responseBytes += part.length;
+    if (this.unheld !== undefined) return;
+    try {
+      this.responses.push(part.slice());
+    } catch (error) {
+      this.responses = [];
+      this.unheld = { cause: error };
+    }
+  }
+
+  private dropResponse(): void {
+    this.responses = [];
+    this.responseBytes = 0;
+    this.unheld = undefined;
+  }
 
   /** The error that stopped the instance, if it stopped. */
   get stoppedBy(): EngineStoppedError | undefined {
@@ -411,7 +433,7 @@ export class ReactorAbi {
     // The *validation* comes before the option checks, so a refused argv may have it too (line WQA's D13 round 3, L1):
     // it is read before the error, whose call drops the responses.
     const known =
-      status < 0 && this.responses.length === 0
+      status < 0 && this.responseBytes === 0
         ? undefined
         : (this.response() as { data_loaders: boolean; parse_deflines?: boolean });
     if (status < 0) {
@@ -642,7 +664,7 @@ export class ReactorAbi {
     } finally {
       this.sink = undefined;
     }
-    if (this.responses.length === 0) return [];
+    if (this.responseBytes === 0) return [];
     const { subjects } = (this.response() ?? {}) as { subjects?: unknown };
     if (!Array.isArray(subjects)) throw new EngineCallError('the engine sent a found response without subjects');
     return Object.freeze(
@@ -698,30 +720,30 @@ export class ReactorAbi {
   /**
    * The stream 2 response of the last call. The adapter sends every stream in chunks of
    * at most 1 MiB (ABI v2 §5), so a large response (the scan of thousands of records)
-   * arrives in several `emit` calls. A response longer than a string of the browser may be (Chromium: 536,870,888
-   * characters, the scan of about 5 million records; Firefox: about 2^30) is an EngineAllocationError: Chromium's decoder
-   * gives an empty text for it, Firefox's throws.
+   * arrives in several `emit` calls. A response that the browser cannot hold is an EngineAllocationError. So is one longer
+   * than a string of the browser may be (Chromium: 536,870,888 characters, the scan of about 3 million reads or 2 million
+   * proteins, as a record takes 170 to 300; Firefox: about 2^30): Chromium's decoder gives an empty text for it, Firefox's throws.
    */
   private response(): unknown {
-    const chunks = this.responses;
-    this.responses = [];
-    if (chunks.length === 0) throw new EngineCallError('the engine sent no response');
-    const size = chunks.reduce((total, chunk) => total + chunk.length, 0);
-    let text = '';
-    let cause: unknown;
+    const { responses, responseBytes: size, unheld } = this;
+    this.dropResponse();
+    if (size === 0) throw new EngineCallError('the engine sent no response');
     try {
+      if (unheld !== undefined) throw unheld.cause;
       const bytes = new Uint8Array(size);
       let offset = 0;
-      for (const chunk of chunks) {
-        bytes.set(chunk, offset);
-        offset += chunk.length;
+      for (const part of responses) {
+        bytes.set(part, offset);
+        offset += part.length;
       }
-      text = new TextDecoder().decode(bytes);
+      const text = new TextDecoder().decode(bytes);
+      if (text === '') throw new Error('the decoder gave an empty text');
+      return JSON.parse(text) as unknown;
     } catch (error) {
-      cause = error;
+      // An answer that is no JSON is a fault of the engine; anything else is the browser's memory.
+      if (isInstanceOf(error, SyntaxError)) throw error;
+      throw new EngineAllocationError(`the browser could not hold the engine's answer of ${size} bytes`, { cause: error });
     }
-    if (text === '' && size > 0) throw new EngineAllocationError(`the browser could not hold the engine's answer of ${size} bytes`, { cause });
-    return JSON.parse(text) as unknown;
   }
 
   private lastError(): string {
@@ -738,7 +760,7 @@ export class ReactorAbi {
   private call(fn: Export, args: ReadonlyArray<number | Uint8Array | InputPieces | Placed>): number {
     if (this.stopped !== undefined) throw this.stopped;
     // A response belongs to the call that sends it.
-    this.responses = [];
+    this.dropResponse();
     const allocations: Array<readonly [number, number]> = [];
     try {
       const flat: number[] = [];

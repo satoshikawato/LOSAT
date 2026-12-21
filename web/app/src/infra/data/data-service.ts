@@ -13,6 +13,7 @@ import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   failureText,
+  isInstanceOf,
   OUTPUT_FORMATS,
   toError,
   type FastaReader,
@@ -46,7 +47,7 @@ import {
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
-import { InputTooLargeError } from '../../ports/data';
+import { InputMemoryError, InputTooLargeError } from '../../ports/data';
 import type {
   ArchiveLoss,
   CleanupState,
@@ -373,7 +374,7 @@ export class DataService implements DataGateway {
       if (stop !== undefined) break;
     }
     // The line ends added between the parts count too.
-    if (parts.reduce((sum, part) => sum + part.length, 0) > this.maxInputBytes) throw new InputTooLargeError('joined');
+    if (parts.reduce((sum, part) => sum + part.length, 0) > this.maxInputBytes) throw new InputTooLargeError(true);
     return { bytes: concatBytes(parts), records: Object.freeze(records), assembled };
   }
 
@@ -383,14 +384,13 @@ export class DataService implements DataGateway {
     for (const revisionId of revisionIds) {
       const revision = this.revision(revisionId);
       for (const [start, end] of runInputRanges(revision, this.source(revision.sourceId).size)) sum += end - start;
-      if (sum > this.maxInputBytes) throw new InputTooLargeError('joined');
+      if (sum > this.maxInputBytes) throw new InputTooLargeError(true);
       if (revision.readerError !== undefined) return;
     }
   }
 
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
-    const { bytes } = await this.assembleRunInput(revisionIds);
-    return withinMemory(() => this.deps.checker.check(reader, bytes));
+    return withinMemory(async () => this.deps.checker.check(reader, (await this.assembleRunInput(revisionIds)).bytes));
   }
 
   async dropSource(sourceId: string): Promise<void> {
@@ -656,12 +656,12 @@ export class DataService implements DataGateway {
     return this.storage.store.readFile(path, fileName, 'application/octet-stream');
   }
 
-  async inflateToSessionFile(file: File): Promise<SessionFileRef> {
+  async inflateToSessionFile(file: File, signal?: AbortSignal): Promise<SessionFileRef> {
     if (!(file instanceof Blob)) throw new TypeError('an input must be a File');
     const token = this.deps.newToken();
     const prefix = sessionFilePrefix(token);
     const path = `${prefix}/data`;
-    const inflated = await inflateToWriter(file, this.deps.inflater, () => this.storage.store.create(path));
+    const inflated = await inflateToWriter(file, this.deps.inflater, () => this.storage.store.create(path), { signal });
     if (inflated === undefined) {
       return { file, name: file.name, size: file.size };
     }
@@ -1075,12 +1075,15 @@ function sessionFilePrefix(token: string): string {
   return `tool-inputs/${token}`;
 }
 
-/** What the engine reads of an input; a call that fails for want of memory rejects with InputTooLargeError. */
+/**
+ * What `read` gives; InputMemoryError when it fails for want of memory: the engine's (isOutOfMemory), or the page's for the
+ * bytes of the input (a RangeError; one thrown within a call of the engine is an EngineStoppedError).
+ */
 async function withinMemory<T>(read: () => Promise<T>): Promise<T> {
   try {
     return await read();
   } catch (error) {
-    throw isOutOfMemory(error) ? new InputTooLargeError('memory', { cause: error }) : error;
+    throw isOutOfMemory(error) || isInstanceOf(error, RangeError) ? new InputMemoryError({ cause: error }) : error;
   }
 }
 

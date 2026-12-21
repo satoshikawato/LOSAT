@@ -418,8 +418,9 @@ impl RunFiles {
     ///   depends on the query's source, the number of volumes and the hits, so every one that the run
     ///   has is refused, also those for which its run is that of another name (`db.pin`); a name of
     ///   theirs that no file has is that of a new file, as on the command line. A PSSM in `taxdb.bti`
-    ///   or `taxdb.btd`, new or not, it reads as the taxonomy database: an error, or a report without
-    ///   accessions, titles and organism names, by the format. So these two are refused in every run.
+    ///   or `taxdb.btd`, new or not, it can read as the taxonomy database: an error, or a report
+    ///   without accessions, titles and organism names, by the format. So these two are refused in
+    ///   every run.
     ///   None of these files ends in a number, so no `<name>.N` is one.
     /// - With `-save_each_pssm`, one whose `<name>.N` is the `-query` file
     ///   (`FileReceiver::query_files`): NCBI BLAST+ 2.17.0 empties that file in place while it still

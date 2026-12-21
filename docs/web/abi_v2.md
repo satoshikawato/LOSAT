@@ -784,10 +784,10 @@ as the stream 8 file of that name and leaves the host's file as it is. Four kind
   the file and then can read the PSSM as its database (NCBI BLAST+ 2.17.0 with `-in_pssm` and the PSSM in `db.phr`: exit
   status 255; in `db.psq`: signal 11, or a report without the hits). A name of theirs that no file has is that of a new
   file (`db.00.phr` beside a database of one volume).
-- `taxdb.bti` and `taxdb.btd`, in any folder, in every run, whether the file is there or not: the command line can read
-  the PSSM as the taxonomy database (NCBI BLAST+ 2.17.0 with a new `taxdb.bti` and `-outfmt 15`: the hits of the later
-  reports have no accession, title and taxid; with one that was there and `-outfmt 11`: `Tax database file has wrong magic
-  number.`). The lists and masks that an alias file names and `taxonomy4blast.sqlite3` are files like any other.
+- `taxdb.bti` and `taxdb.btd`, in any folder, in every run without `-save_each_pssm`, whether the file is there or not:
+  the command line can read the PSSM as the taxonomy database (NCBI BLAST+ 2.17.0 with a new `taxdb.bti` and
+  `-outfmt 15`: the hits of the later reports have no accession, title and taxid; with one that was there, `-in_pssm` and
+  `-outfmt 11`: `Tax database file has wrong magic number.`). The lists and masks that an alias file names and `taxonomy4blast.sqlite3` are files like any other.
 - With `-save_each_pssm`, a name whose numbered file `<name>.<N>`, for any `N` from 1, is the `-query` file: the command
   line writes that file while it still reads the queries from it.
 - A device or a file of procfs that no PSSM file can be (`/proc/self/comm`), as before.
@@ -795,7 +795,8 @@ as the stream 8 file of that name and leaves the host's file as it is. Four kind
 `losat_web2_validate` now makes these refusals, in the words of the run, for an argv whose run can write a PSSM (more
 than one round, `-in_pssm`, `-in_msa`, or `-save_pssm_after_last_round`); before, only the run made them. The first kind
 needs the run's files: a host whose working directory does not hold them when it asks (LOSAT Web's page) gets that
-refusal from the run, before its search. The other three need no file. No field, stream or call changes its form.
+refusal from the run, before its search. The other three need no file, but a taxonomy name in a folder of the run's
+directory (`-out_pssm tdb/taxdb.bti`) needs that folder, so there too the run refuses. No field, stream or call changes its form.
 
 2026-12-21 (no ABI version bump): the archive of a run that imports a search strategy (stream 13, and stream 4 for an
 argv of `-outfmt 11`) holds the import's warnings (`Overriding database/subject in saved strategy`, `Overriding query in

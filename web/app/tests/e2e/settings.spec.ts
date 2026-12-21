@@ -134,6 +134,9 @@ test('Load settings names each option that the form did not take, and refuses a 
     await expect(page.getByTestId('param-evalue')).toHaveValue('0.5');
   }
   await look(page, 'refused', 'settings-message');
+  await page.getByTestId('restore-defaults').click();
+  await expect(page.getByTestId('param-evalue')).toHaveValue('10');
+  await expect(message(page)).toHaveCount(0);
 });
 
 test('Edit Search gives a FASTA run back to the form, with the inputs that the form no longer has', async ({ page }) => {

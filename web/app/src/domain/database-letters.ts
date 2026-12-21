@@ -100,7 +100,7 @@ export function databaseAliasPrefix(files: ReadonlyArray<{ readonly name: string
 }
 
 /** The alias files of a run's sequences, for the directory of the run's database: each has one sequence of the database. */
-export function databaseAliases(database: Pick<DatabaseSnapshot, 'name' | 'kind'>, run: DatabaseRun, prefix: string): ReadonlyArray<{ readonly name: string; readonly text: string }> {
+function databaseAliases(database: Pick<DatabaseSnapshot, 'name' | 'kind'>, run: DatabaseRun, prefix: string): ReadonlyArray<{ readonly name: string; readonly text: string }> {
   const extension = database.kind === 'protein' ? 'pal' : 'nal';
   const list = seqdbNameList('-db', [database.name]);
   // FIRST_OID and LAST_OID count from 1.
@@ -110,6 +110,25 @@ export function databaseAliases(database: Pick<DatabaseSnapshot, 'name' | 'kind'
   }));
 }
 
+/** The name of the file of the IDs that the results show for a run's sequences (`shownTitle`), one a line, in the run's order. */
+const shownIdsFile = (prefix: string): string => `${prefix}shown.txt`;
+
+/**
+ * The files that the blastdbcmd of `form` on a run's sequences reads besides the run's directory: the alias files of the
+ * sequences, and for `shownTitle` the file of their IDs (-entry_batch, which takes an ID with a comma whole, where -entry
+ * would split it).
+ */
+export function databaseFiles(
+  database: Pick<DatabaseSnapshot, 'name' | 'kind'>,
+  run: DatabaseRun,
+  prefix: string,
+  form: DatabaseForm,
+): ReadonlyArray<{ readonly name: string; readonly text: string }> {
+  const aliases = databaseAliases(database, run, prefix);
+  if (form !== 'shownTitle') return aliases;
+  return [...aliases, { name: shownIdsFile(prefix), text: run.sequences.map(({ id }) => `${id}\n`).join('') }];
+}
+
 /** The letters that a run gives of its sequence of `length` letters. */
 const givenLetters = (run: DatabaseRun, length: number): number => (run.range === undefined ? length : intervalLength(run.range));
 
@@ -117,11 +136,16 @@ const givenLetters = (run: DatabaseRun, length: number): number => (run.range ==
  * What blastdbcmd is asked for: a line for each sequence with its OID and its whole length (`length`), and with its letters
  * too (`lines`), where a stop and a gap of a protein are one byte; its FASTA, the letters on one line, under its definition
  * lines on one line, `^A` between them (`fasta`), or under a line with whole IDs, whose title NCBI rewrites (`longIds`); or a
- * line for each of its definition lines, with its OID, accession and title (`titles`), or without the accession (`bareTitles`).
+ * line for each of its definition lines, with its OID, accession and title (`titles`), or without the accession (`bareTitles`);
+ * or a line with the title of the definition line that has the ID that the results show (`shownTitle`, -target_only), which
+ * blastdbcmd gives where it refuses the accessions of a sequence with a line without an ID.
  */
-export type DatabaseForm = 'length' | 'lines' | 'fasta' | 'longIds' | 'titles' | 'bareTitles';
+export type DatabaseForm = 'length' | 'lines' | 'fasta' | 'longIds' | 'titles' | 'bareTitles' | 'shownTitle';
 
-const FIELDS = { length: '%o %l', lines: '%o %l %s', titles: '%o %a %t', bareTitles: '%o %t' } as const;
+/** The forms that give titles (`databaseTitles`). */
+export type TitleForm = 'titles' | 'bareTitles' | 'shownTitle';
+
+const FIELDS = { length: '%o %l', lines: '%o %l %s', titles: '%o %a %t', bareTitles: '%o %t', shownTitle: '%o %t' } as const;
 
 /** blastdbcmd's argv for a run on its alias files. -dbtype is said, since a folder can hold a protein and a nucleotide database of one name. */
 export function databaseArgv(database: Pick<DatabaseSnapshot, 'kind'>, run: DatabaseRun, prefix: string, form: DatabaseForm): readonly string[] {
@@ -129,7 +153,8 @@ export function databaseArgv(database: Pick<DatabaseSnapshot, 'kind'>, run: Data
   const longest = Math.max(...run.sequences.map(({ length }) => givenLetters(run, length)));
   return [
     ...['blastdbcmd', '-db', seqdbNameList('-db', run.sequences.map(({ oid }) => `${prefix}${oid}`))],
-    ...['-dbtype', database.kind === 'protein' ? 'prot' : 'nucl', '-entry', 'all'],
+    ...['-dbtype', database.kind === 'protein' ? 'prot' : 'nucl'],
+    ...(form === 'shownTitle' ? ['-entry_batch', shownIdsFile(prefix), '-target_only'] : ['-entry', 'all']),
     ...(run.range !== undefined && (fasta || form === 'lines') ? ['-range', intervalText(run.range)] : []),
     ...(fasta ? ['-outfmt', '%f', form === 'fasta' ? '-ctrl_a' : '-long_seqids', '-line_length', String(longest)] : ['-outfmt', FIELDS[form]]),
   ];
@@ -250,25 +275,13 @@ export const hasStopOrGap = (letters: Uint8Array): boolean => letters.includes(S
 const isShownAs = (own: string, shown: string): boolean => own === shown || own.endsWith(`|${shown}`);
 
 /**
- * The title in the definition line of a sequence in a run's `fasta`: what follows its first word. A range stands after the ID
- * (`AAB1.1:11-20 title`), and before the whole definition line in a database without IDs of its own. Undefined where the line
- * can have more than this title, that is where it has a `^A` or a ` >`: blastdbcmd (NCBI BLAST+ 2.17.0) writes a next definition
- * line after a `^A`, but after ` >` where the first ID is a local one or the first line has no title, and a ` >` within a title
- * before a word like an ID as a `^A`. The `titles` tell them apart.
- */
-export function onlyTitle(definition: Uint8Array, range: Interval | undefined): Uint8Array | undefined {
-  for (let at = definition.indexOf(DEFLINE); at >= 0; at = definition.indexOf(DEFLINE, at + 1)) if (definition[at - 1] === SPACE) return undefined;
-  if (definition.includes(NEXT_DEFINITION)) return undefined;
-  const { word, rest } = firstWord(definition);
-  return (range !== undefined && word === `:${intervalText(range)}` ? firstWord(rest).rest : rest).slice();
-}
-
-/**
  * The titles of `sequences` from the whole standard output of the blastdbcmd of their `titles`: of the definition line with the
- * ID that the results show, or of the first; of their `bareTitles`, which have no IDs, of the first. blastdbcmd gives "N/A" for
- * a line without a title too; such a line has none unless its FASTA (`definitions`, by OID) has that title (`hasTitleNa`).
+ * ID that the results show, or of the first; of their `bareTitles`, which have no IDs, of the first; of their `shownTitle`, the
+ * one line of the ID that the results show. blastdbcmd gives "N/A" for a line without a title too; such a line has none unless
+ * its FASTA (`definitions`, by OID) has that title (`hasTitleNa`). The FASTA does not tell which line a `shownTitle` is, so
+ * there "N/A" is none.
  */
-export function databaseTitles(sequences: DatabaseRun['sequences'], output: Uint8Array, form: 'titles' | 'bareTitles', definitions?: ByOid): ByOid {
+export function databaseTitles(sequences: DatabaseRun['sequences'], output: Uint8Array, form: TitleForm, definitions?: ByOid): ByOid {
   const titles = new Map<number, Uint8Array>();
   let at = 0;
   for (const { oid, id } of sequences) {
@@ -290,7 +303,7 @@ export function databaseTitles(sequences: DatabaseRun['sequences'], output: Uint
       title = ownId || shown ? withoutSpaces(text) : firstWord(text).rest;
     }
     if (title === undefined) throw new Error(`blastdbcmd did not give the title of the sequence of OID ${oid}: ${NOT_THE_DATABASE}`);
-    const none = decoder.decode(title) === NO_TITLE && !(ownId && hasTitleNa(definitions?.get(oid), lines, line) === true);
+    const none = decoder.decode(title) === NO_TITLE && !(form !== 'shownTitle' && ownId && hasTitleNa(definitions?.get(oid), lines, line) === true);
     titles.set(oid, none ? new Uint8Array() : title.slice());
   }
   checkEnd(output, at);

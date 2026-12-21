@@ -78,9 +78,9 @@ import {
 } from '../domain/run';
 import { primaryBlastDb } from '../domain/blast-db';
 import {
-  databaseAliases,
   databaseAliasPrefix,
   databaseArgv,
+  databaseFiles,
   databaseOutputLimit,
   type DatabaseRun,
   type DatabaseSequences,
@@ -1171,7 +1171,9 @@ export class Coordinator {
           resolve({
             read: async (from, run) => {
               checkOpen();
-              const reading = readDatabaseRun(run, this.databaseOutput(job, from), checkOpen);
+              // A run saved before the engine said whether its list applied reads as one without a list.
+              const listed = this.findSearch(from)?.record.databaseListApplied === true;
+              const reading = readDatabaseRun(run, this.databaseOutput(job, from), checkOpen, listed);
               job.reading = reading;
               const sequences = await reading.catch((error: unknown) => {
                 throw signal?.aborted ? signal.reason : error;
@@ -1493,6 +1495,7 @@ export class Coordinator {
           ...(runFiles === undefined ? {} : { runFiles }),
           ...(runtime.printed === undefined ? {} : { printed: runtime.printed }),
           ...(runtime.readRecords === undefined ? {} : { readRecords: runtime.readRecords }),
+          ...(runtime.databaseListApplied === undefined ? {} : { databaseListApplied: runtime.databaseListApplied }),
         },
       });
     } catch (error) {
@@ -1678,8 +1681,8 @@ export class Coordinator {
   }
 
   /**
-   * Runs the blastdbcmds of a turn on the files of a run's directory and the alias files of the sequences asked for
-   * (`databaseAliases`): each gives what `form` says of them (`databaseArgv`).
+   * Runs the blastdbcmds of a turn on the files of a run's directory and the alias files of the sequences asked for, with the
+   * file of their IDs where `form` needs it (`databaseFiles`): each gives what `form` says of them (`databaseArgv`).
    */
   private databaseOutput(job: LettersJob, runId: string): DatabaseOutput {
     return async (run, form) => {
@@ -1692,11 +1695,11 @@ export class Coordinator {
         this.publishLetters();
       }
       const prefix = databaseAliasPrefix(files);
-      const aliases = databaseAliases(database, run, prefix).map(({ name, text }) => {
+      const made = databaseFiles(database, run, prefix, form).map(({ name, text }) => {
         const bytes = new TextEncoder().encode(text);
         return { name, file: new Blob([bytes]), bytes };
       });
-      const directory = [...files, ...aliases];
+      const directory = [...files, ...made];
       return this.blastdbcmdOutput(databaseArgv(database, run, prefix, form), directory, runCommandEnv(snapshot)?.blastdb, databaseOutputLimit(run));
     };
   }

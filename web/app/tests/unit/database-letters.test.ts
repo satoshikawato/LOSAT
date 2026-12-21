@@ -2,21 +2,21 @@
 // sequences (domain/database-letters.ts).
 import { describe, expect, it } from 'vitest';
 import {
-  databaseAliases,
   databaseAliasPrefix,
   databaseArgv,
   databaseFasta,
+  databaseFiles,
   databaseLengths,
   databaseLines,
   databaseOutputLimit,
   databaseRuns,
   databaseTitles,
   hasStopOrGap,
-  onlyTitle,
   wantedLetters,
   type ByOid,
   type DatabaseRead,
   type DatabaseRun,
+  type TitleForm,
 } from '../../src/domain/database-letters';
 import { between, randomLetters, seeded } from './support/fasta-writer';
 
@@ -87,11 +87,17 @@ describe('the runs of blastdbcmd for the letters of a database', () => {
   const several: DatabaseRun = { sequences: [{ oid: 0, length: 4, id: 'a' }, { oid: 11, length: 90, id: 'b' }, { oid: 12, length: 9, id: 'c' }], wanted: [] };
 
   it('writes an alias file for each sequence, whose OIDs count from 1, beside the files of the run', () => {
-    expect(databaseAliases({ name: 'mydb/nt', kind: 'nucleotide' }, several, 'sequence_').slice(0, 2)).toEqual([
+    expect(databaseFiles({ name: 'mydb/nt', kind: 'nucleotide' }, several, 'sequence_', 'fasta').slice(0, 2)).toEqual([
       { name: 'sequence_0.nal', text: 'TITLE sequence_0\nDBLIST mydb/nt\nFIRST_OID 1\nLAST_OID 1\n' },
       { name: 'sequence_11.nal', text: 'TITLE sequence_11\nDBLIST mydb/nt\nFIRST_OID 12\nLAST_OID 12\n' },
     ]);
-    const [protein] = databaseAliases({ name: 'my dbs/nr', kind: 'protein' }, several, 'sequence2_');
+    expect(databaseFiles({ name: 'mydb/nt', kind: 'nucleotide' }, several, 'sequence_', 'titles')).toHaveLength(3);
+    // The title of the line of the ID shown: the file of the IDs too, one a line, in the run's order.
+    expect(databaseFiles({ name: 'mydb/nt', kind: 'nucleotide' }, several, 'sequence_', 'shownTitle').slice(2)).toEqual([
+      { name: 'sequence_12.nal', text: 'TITLE sequence_12\nDBLIST mydb/nt\nFIRST_OID 13\nLAST_OID 13\n' },
+      { name: 'sequence_shown.txt', text: 'a\nb\nc\n' },
+    ]);
+    const [protein] = databaseFiles({ name: 'my dbs/nr', kind: 'protein' }, several, 'sequence2_', 'fasta');
     expect(protein).toEqual({ name: 'sequence2_0.pal', text: 'TITLE sequence2_0\nDBLIST "my dbs/nr"\nFIRST_OID 1\nLAST_OID 1\n' });
     expect(databaseAliasPrefix([{ name: 'db/sequence_1.nin' }])).toBe('sequence_');
     expect(databaseAliasPrefix([{ name: 'sequence_nt.nin' }, { name: 'sequence2_7.nal' }])).toBe('sequence3_');
@@ -109,12 +115,14 @@ describe('the runs of blastdbcmd for the letters of a database', () => {
       'blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry', 'all', '-range', '11-20', '-outfmt', '%f', '-long_seqids', '-line_length', '10',
     ]);
     // The length is that of the whole sequence, and its titles are not cut; a line has the letters of the range.
-    const fields = (form: 'length' | 'lines' | 'titles' | 'bareTitles') => databaseArgv({ kind: 'protein' }, range, 's', form);
+    const fields = (form: 'length' | 'lines' | TitleForm) => databaseArgv({ kind: 'protein' }, range, 's', form);
     const start = ['blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry', 'all'];
     expect(fields('length')).toEqual([...start, '-outfmt', '%o %l']);
     expect(fields('lines')).toEqual([...start, '-range', '11-20', '-outfmt', '%o %l %s']);
     expect(fields('titles')).toEqual([...start, '-outfmt', '%o %a %t']);
     expect(fields('bareTitles')).toEqual([...start, '-outfmt', '%o %t']);
+    // The line of the ID that the results show, from the file of the IDs (-entry would split an ID at a comma).
+    expect(fields('shownTitle')).toEqual(['blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry_batch', 'sshown.txt', '-target_only', '-outfmt', '%o %t']);
     expect(databaseLengths(range)).toBe('5 90\n');
   });
 });
@@ -196,7 +204,7 @@ describe('the FASTA of blastdbcmd', () => {
         const output = oids.map((oid, i) => `>s${oid}${range === undefined ? '' : `:${range.from}-${range.to}`} title ${oid}\n${lines[i]}\n`).join('');
         expect(databaseOutputLimit(run)).toBeGreaterThan(output.length);
         const { definitions } = databaseFasta(run, bytes(output))!;
-        expect(oids.map((oid) => new TextDecoder().decode(onlyTitle(definitions.get(oid)!, range)))).toEqual(oids.map((oid) => `title ${oid}`));
+        expect(oids.map((oid) => new TextDecoder().decode(definitions.get(oid)!))).toEqual(oids.map((oid) => `s${oid}${range === undefined ? '' : `:${range.from}-${range.to}`} title ${oid}`));
         const letters = reading(run, output);
         expect(wanted(run, databaseLines(run, bytes(oids.map((oid, i) => `${oid} ${sequences[oid]!.length} ${lines[i]}\n`).join(''))))).toEqual(letters);
         got += letters.join('');
@@ -204,50 +212,6 @@ describe('the FASTA of blastdbcmd', () => {
       expect(got).toBe(reads.flatMap(({ oid, intervals }) => intervals.map(({ from, to }) => sequences[oid]!.slice(from - 1, to))).join(''));
     }
     expect(ranged).toBeGreaterThan(100);
-  });
-});
-
-// The outputs of these tests are as NCBI BLAST+ 2.17.0 writes them.
-describe('the title in a definition line of blastdbcmd', () => {
-  const title = (definition: string, range?: DatabaseRun['range']) => {
-    const given = onlyTitle(bytes(definition), range);
-    return given === undefined ? undefined : new TextDecoder().decode(given);
-  };
-
-  it('is what follows its first word, and none where there is only an ID', () => {
-    for (const [definition, expected] of [
-      ['mydb:xx1 only one', 'only one'], ['NP_000001.1 ', ''], ['', ''], ['chr1', ''], ['chr10 long arm', 'long arm'], ['  chr2   lead', 'lead'], ['c c c', 'c c'],
-      ['a >', undefined], ['a x>y > z', undefined], ['a x>y->z', 'x>y->z'], ['>a b', 'b'],
-    ] as const) expect(title(definition), definition).toBe(expected);
-  });
-
-  it.each([
-    ['of another definition line, after a title', 'P1.1 first\x01P2.1 second'],
-    ['of another definition line, after a local ID', 'locH human loc >lcl|locM mouse loc'],
-    ['of another definition line, after a first one without a title', 'P1.1 >gb|P2.1| second'],
-    ['of the title, before a word like an ID', 'P1.1 x\x01BAD y'],
-    ['of the title, before another word', 'P1.1 grown >100 h'],
-  ])('is not told where a ^A or a ` >` can be %s', (_, definition) => {
-    expect(title(definition)).toBeUndefined();
-    expect(title(definition.replace(/ /, ':101-106 '), { from: 101, to: 106 })).toBeUndefined();
-  });
-
-  it.each([
-    ['after the ID', 'P1.1:101-106 GENE X', 'GENE X'],
-    ['after an ID that ends like it', 'x:101-106:101-106 title', 'title'],
-    ['after the ID alone', 'P1.1:101-106 ', ''],
-    ['before the definition line in a database without IDs', ':101-106   chr1  long arm', 'long arm'],
-    ['before one that begins with the same word', ':101-106 :101-106 title', 'title'],
-    ['before one that is empty', ':101-106 ', ''],
-  ])('is without the range %s', (_, definition, expected) => {
-    expect(title(definition, { from: 101, to: 106 })).toBe(expected);
-  });
-
-  it('keeps its bytes, whatever their encoding, and not those of the output', () => {
-    const definition = Uint8Array.from([...bytes('AAB1.1 M'), 0xfc, ...bytes('ller')]);
-    const given = onlyTitle(definition, undefined);
-    definition.fill(0);
-    expect(given).toEqual(Uint8Array.from([0x4d, 0xfc, ...bytes('ller')]));
   });
 });
 
@@ -280,7 +244,7 @@ describe('the lines of blastdbcmd with the letters', () => {
 
 describe('the titles of blastdbcmd by accession', () => {
   const of = (oid: number, id: string) => ({ oid, length: 2, id });
-  const titles = (sequences: DatabaseRun['sequences'], output: string, form: 'titles' | 'bareTitles' = 'titles', definitions?: Readonly<Record<number, string>>) =>
+  const titles = (sequences: DatabaseRun['sequences'], output: string, form: TitleForm = 'titles', definitions?: Readonly<Record<number, string>>) =>
     texts(databaseTitles(sequences, bytes(output), form, definitions === undefined ? undefined : new Map(Object.entries(definitions).map(([oid, line]) => [Number(oid), bytes(line)]))));
 
   it('are those of the ID that the results show, else of the first definition line', () => {
@@ -327,6 +291,13 @@ describe('the titles of blastdbcmd by accession', () => {
 
   it('are the first ones where they come without accessions', () => {
     expect(titles([of(1, 'B1.1'), of(12, 'C1.1')], '1 first one\n1 second\n12 N/A\n', 'bareTitles')).toEqual({ 1: 'first one', 12: '' });
+  });
+
+  it('are those of the lines of the IDs shown where blastdbcmd gives them alone, and none for "N/A"', () => {
+    // -target_only gives one line a sequence; which of its lines that is, the FASTA does not tell, so it does not tell "N/A" either.
+    const definitions = { 1: 'B1.1 second', 12: 'C1.1 N/A' };
+    expect(titles([of(1, 'B1.1'), of(12, 'C1.1')], '1  second \n12 N/A\n', 'shownTitle', definitions)).toEqual({ 1: 'second', 12: '' });
+    expect(() => titles([of(1, 'B1.1')], '2 second\n', 'shownTitle')).toThrow('blastdbcmd did not give the title of the sequence of OID 1');
   });
 
   it.each([

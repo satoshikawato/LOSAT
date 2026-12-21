@@ -1,8 +1,9 @@
 // The letters and titles that one run of a database's sequences is read for (domain/database-letters.ts), asked of blastdbcmd
-// one form after another. Its FASTA gives both, so most runs ask once. The titles that the FASTA does not tell for certain
-// (`onlyTitle`) are asked for by accession. Where blastdbcmd refuses the FASTA of a run, as LOSAT's does for a title in which
-// NCBI reads an ID with a warning (` >gb|A|B|C|D`), or writes it without the definition line of a sequence (whose first one has
-// no ID), the letters and the titles are asked for apart: one such title does not stop a file.
+// one form after another. Its FASTA gives the letters. The titles are blastdbcmd's `%t` (`titles`), of the definition line
+// whose ID the results show: the FASTA does not tell them for certain, since it joins a later line without an ID to the title
+// before it (`>AAA00007.1 t0 t1`, where NCBI shows `t0`). Where blastdbcmd refuses the FASTA of a run, as LOSAT's does for a
+// title in which NCBI reads an ID with a warning (` >gb|A|B|C|D`), or writes it without the definition line of a sequence
+// (whose first one has no ID), the letters are asked for apart: one such title does not stop a file.
 import {
   databaseFasta,
   databaseLengths,
@@ -10,12 +11,12 @@ import {
   databaseTitles,
   hasStopOrGap,
   NOT_THE_DATABASE,
-  onlyTitle,
   wantedLetters,
   type ByOid,
   type DatabaseForm,
   type DatabaseRun,
   type DatabaseSequences,
+  type TitleForm,
 } from '../domain/database-letters';
 
 /** The standard output of the blastdbcmd of `form` on the sequences of a run. */
@@ -29,8 +30,12 @@ function noneWhereRefused(error: unknown): undefined {
   if (!(error instanceof BlastdbcmdRefusal)) throw error;
 }
 
-/** What `run` is made for. `checkOpen` lets no other blastdbcmd begin in a turn of the engine that has ended. */
-export async function readDatabaseRun(run: DatabaseRun, output: DatabaseOutput, checkOpen: () => void): Promise<DatabaseSequences> {
+/**
+ * What `run` is made for. `checkOpen` lets no other blastdbcmd begin in a turn of the engine that has ended. `listed`: the list of
+ * the search (`-seqidlist`, `-taxids`, ...) restricted the database, as the engine said (`RunRecord.databaseListApplied`), which
+ * decides the title of a sequence with a definition line without an ID (`titlesAlone`).
+ */
+export async function readDatabaseRun(run: DatabaseRun, output: DatabaseOutput, checkOpen: () => void, listed: boolean): Promise<DatabaseSequences> {
   const ask: DatabaseOutput = (some, form) => {
     checkOpen();
     return output(some, form);
@@ -42,13 +47,7 @@ export async function readDatabaseRun(run: DatabaseRun, output: DatabaseOutput, 
   const written = await ask(run, 'fasta').catch(noneWhereRefused);
   const fasta = written === undefined ? undefined : databaseFasta(run, written);
   const letters = fasta?.letters ?? (await lettersAlone(run, ask));
-  const titles = new Map<number, Uint8Array>();
-  for (const [oid, definition] of fasta?.definitions ?? []) {
-    const title = onlyTitle(definition, run.range);
-    if (title !== undefined) titles.set(oid, title);
-  }
-  const others = run.sequences.filter(({ oid }) => !titles.has(oid));
-  if (others.length > 0) for (const [oid, title] of await titlesAlone(others, ask, fasta?.definitions)) titles.set(oid, title);
+  const titles = await titlesAlone(run.sequences, ask, fasta?.definitions, listed);
   return { letters: wantedLetters(run, letters), titles };
 }
 
@@ -67,14 +66,17 @@ async function lettersAlone(run: DatabaseRun, ask: DatabaseOutput): Promise<ByOi
   return letters;
 }
 
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbvol.hpp:943-962
 /**
- * The titles of the sequences by their accessions; that of a sequence with a definition line without an ID, for which blastdbcmd
- * refuses that, is its first. The `definitions` of their FASTA tell a title "N/A" from none.
+ * The titles of the sequences by their accessions. blastdbcmd refuses those of a sequence with a definition line without an ID;
+ * its title is then that of the line with the ID that the results show where the search's list restricted the database
+ * (`listed`), which keeps only lines with IDs, and that of its first line where none did, as NCBI's search shows them. The
+ * `definitions` of their FASTA tell a title "N/A" from none.
  */
-function titlesAlone(sequences: DatabaseRun['sequences'], ask: DatabaseOutput, definitions: ByOid | undefined): Promise<ByOid> {
-  const read = async (some: DatabaseRun['sequences'], form: 'titles' | 'bareTitles'): Promise<ByOid> =>
+function titlesAlone(sequences: DatabaseRun['sequences'], ask: DatabaseOutput, definitions: ByOid | undefined, listed: boolean): Promise<ByOid> {
+  const read = async (some: DatabaseRun['sequences'], form: TitleForm): Promise<ByOid> =>
     databaseTitles(some, await ask({ sequences: some, wanted: [] }, form), form, definitions);
-  return together(sequences, (some) => read(some, 'titles'), (some) => read(some, 'bareTitles'));
+  return together(sequences, (some) => read(some, 'titles'), (some) => read(some, listed ? 'shownTitle' : 'bareTitles'));
 }
 
 /** What `read` gives of the sequences together, or of each half of them where blastdbcmd refuses them; `last` reads a sequence that it refuses alone. */

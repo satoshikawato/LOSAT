@@ -273,7 +273,7 @@ function fakeAbi(options: { failEnd?: boolean; stopOnBegin?: boolean } = {}) {
     run: (_argv: readonly string[], _query: number, _subject: number, sink: (stream: number, bytes: Uint8Array) => void) => {
       calls.push('run');
       sink(MESSAGES_STREAM, new Uint8Array([3, 0, 0, 0]));
-      return [];
+      return { found: [] };
     },
     fileBegin: (kind: number, name: string, size: number) => {
       calls.push(`begin ${kind} ${name} ${size}`);

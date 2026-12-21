@@ -82,7 +82,8 @@ async function fakeDatabaseOids(name: string, protein: boolean, directory: reado
 }
 
 /**
- * What the fake's blastdbcmd writes, as NCBI's (BLAST+ 2.17.0) does: with `-entry all` a line of -outfmt (`%o`, `%l`, `%s`), or the FASTA
+ * What the fake's blastdbcmd writes, as NCBI's (BLAST+ 2.17.0) does: with `-entry all` a line of -outfmt (`%o`, `%l`, `%s`; `%a`, which
+ * is `BL_ORD_ID:` and the OID in a database without IDs of its own, and `%t`, the whole definition line there), or the FASTA
  * (`%f`), for each sequence of the names of -db, by ascending OID whatever their order, the letters cut to -range, or whole where
  * the range starts after their end; with `-entry_batch` nothing for `gnl|BL_ORD_ID|n`, which a version 5 database does not
  * find. It reads no other entry.
@@ -111,7 +112,8 @@ async function fakeBlastdbcmd(argv: readonly string[], directory: readonly Direc
     const letters = fakeDatabaseLetters(oid, protein);
     const given = from > letters.length ? letters : letters.slice(from - 1, to || undefined);
     if (format === '%f') return `>${range === undefined ? '' : `:${range} `}${fakeDatabaseTitle(oid)}\n${given}\n`;
-    return `${format.replace('%o', String(oid)).replace('%l', String(letters.length)).replace('%s', given)}\n`;
+    const fields: Readonly<Record<string, string>> = { o: String(oid), a: `BL_ORD_ID:${oid}`, t: fakeDatabaseTitle(oid), l: String(letters.length), s: given };
+    return `${format.replace(/%([oatls])/g, (_, field: string) => fields[field]!)}\n`;
   });
   return { lines: lines.join(''), errors: '', status: 0 };
 }

@@ -3839,3 +3839,14 @@ Owner-delegated, docs/decisions/OWNER_DECISIONS.d/2105.md; the criterion of Owne
 `self_p_title.faa` against `self_p` gives NCBI's XML with the database's title for v3p3's report (9,763 bytes, the
 bytes of `self_p.faa`'s run; one batch, without `BATCH_SIZE`, shows the query's own title, 9,781 bytes): LOSAT
 refuses it (row `db.x72h.bp.title.f5.reject`).
+
+## `x72sq/hash_*`: two handles whose handle bytes share one hash (line RG-XT item X7-2k)
+
+Inputs of the rows `db.x72.bn.sqhash.*` of `../db_search_manifest/blastn.x72.tsv` (NCBI BLAST+ 2.17.0, 2026-12-22).
+`hash_pair.fna` holds `lcl|xb87e347fc8958b44 first` and `lcl|x1feb09a6ab8e7be3 second`, two `CSeq_id_Handle`s whose
+handle bytes (`seqid::mask_handle::with_handle_key`) have one 64-bit SipHash-1-3 (std's `DefaultHasher`,
+a3601f1cf5d439e4), found by a parallel collision search over the ids `lcl|x<16 hex digits>`; `hash_one.fna` holds `one`.
+All three records have the same 300 random nt. As queries (`-outfmt 17`, whose references are the queries) and as
+`-subject` records (`-outfmt "17 SR"`, whose references are the subjects), NCBI writes an `@SQ` line for each of the
+two handles; LOSAT, whose set of a run's `@SQ` handles held them by that hash, wrote one (now `seqid::relation::HandleSet`
+compares their bytes).

@@ -634,18 +634,18 @@ fn added_handles_confirm_a_key_by_the_handle() {
     handles.add_handle(key, 1, &beta, &ids_of);
     handles.add_handle(key, 2, &beta, &ids_of);
     handles.add_handle(key, 2, &alpha, &ids_of);
-    assert_eq!(handles.exact.len(), 1);
-    assert_eq!(handles.collided, [(key, 1)]);
+    assert_eq!(handles.keys.exact.len(), 1);
+    assert_eq!(handles.keys.collided, [(key, 1)]);
     assert_eq!(handles.holder(key, &alpha, &ids_of), Some(0));
     assert_eq!(handles.holder(key, &beta, &ids_of), Some(1));
     assert_eq!(handles.holder(key, &gamma, &ids_of), None);
     // `finds` takes a key's Bioseq only where its ids hold the handle: `alpha`'s key made to
     // hold Bioseq 1 (`beta`'s) finds none for `alpha`, whose other ids it does not match either.
     let mut wrong = AddedHandles::default();
-    wrong.exact.insert(key, 1);
+    wrong.keys.exact.insert(key, 1);
     assert_eq!(wrong.finds(&added[0], NameBlockers::Unknown, ids_of), None);
     let built = AddedHandles::new(added.iter().enumerate(), ids_of);
-    assert!(built.collided.is_empty());
+    assert!(built.keys.collided.is_empty());
     assert_eq!(
         built.finds(&added[0], NameBlockers::Unknown, ids_of),
         Some(Finds::One(0))
@@ -658,6 +658,60 @@ fn added_handles_confirm_a_key_by_the_handle() {
         built.finds(&id("lcl|gamma"), NameBlockers::Unknown, ids_of),
         None
     );
+}
+
+// Line RG-XT item X7-2k: a `HandleSet` (the handles of a SAM run's `@SQ` lines,
+// `CSAM_Headers::AddSequence`) holds a handle by its bytes, not by its key, a hash, which two
+// handles may share: two handles of one key are two, each held where it comes again, as
+// `CSeq_id_Handle::operator==` tells them apart.
+#[test]
+fn a_handle_set_tells_two_handles_of_one_key_apart() {
+    let handle = |text: &str| with_handle_key(&id(text), <[u8]>::to_vec).expect("a handle");
+    let (alpha, beta, gamma) = (handle("lcl|alpha"), handle("lcl|beta"), handle("lcl|gamma"));
+    // `beta` and `gamma` added under `alpha`'s key, as if the three hashed alike.
+    let key = hash_handle_bytes(&alpha);
+    let mut set = HandleSet::default();
+    assert_eq!(set.capacity(), 0);
+    assert!(set.insert_handle(key, &alpha));
+    assert!(set.insert_handle(key, &beta));
+    assert!(!set.insert_handle(key, &alpha));
+    assert!(!set.insert_handle(key, &beta));
+    assert!(set.insert_handle(key, &gamma));
+    assert!(!set.insert_handle(key, &gamma));
+    // A handle that is the start of a held one is another handle.
+    assert!(set.insert_handle(key, &alpha[..alpha.len() - 1]));
+    assert!(!set.insert_handle(key, &alpha));
+    assert_eq!(set.keys.exact.len(), 1);
+    assert_eq!(set.keys.collided.len(), 3);
+    // A handle of 128 bytes or more: its length takes two bytes.
+    let long = handle(&format!("lcl|{}", "n".repeat(200)));
+    assert!(long.len() >= 128);
+    assert!(set.insert_handle(key, &long));
+    assert!(!set.insert_handle(key, &long));
+    assert!(!set.insert_handle(key, &beta));
+
+    // By the ids themselves: a local id in any letter case is one handle, a packed accession is
+    // one handle in GenBank and EMBL, a name makes another; a text id with neither accession nor
+    // name, and a `giim` id, have no handle to keep.
+    let mut set = HandleSet::default();
+    assert_eq!(set.insert(&id("lcl|alpha")), Some(true));
+    assert_eq!(set.insert(&id("lcl|ALPHA")), Some(false));
+    assert_eq!(set.insert(&id("gb|AF000001.1|")), Some(true));
+    assert_eq!(set.insert(&id("emb|af000001.1|")), Some(false));
+    assert_eq!(set.insert(&id("gb|AF000001.1|NAME")), Some(true));
+    assert_eq!(
+        set.insert(&ParsedSeqId::Genbank(TextseqId::default())),
+        None
+    );
+    let giim = ParsedSeqId::Giim(crate::seqid::model::GiimportId {
+        id: 7,
+        db: None,
+        release: None,
+    });
+    assert_eq!(set.insert(&giim), None);
+    set.clear();
+    assert_eq!(set.insert(&id("lcl|alpha")), Some(true));
+    assert!(set.capacity() > 0);
 }
 
 #[test]

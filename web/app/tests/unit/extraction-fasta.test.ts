@@ -1,0 +1,241 @@
+// The FASTA file of an extraction, written as its letters are read (domain/extraction.ts `residueRequests` and
+// `extractionFasta`, design §11.4): each record is asked for once whatever the number of its pieces, what is read
+// together is bounded, and a sequence written as it is read has the bytes of one that was held.
+import { describe, expect, it } from 'vitest';
+import {
+  EXTRACTION_READ_RECORDS,
+  EXTRACTION_READ_RESIDUES,
+  extractionFasta,
+  extractionTarget,
+  FASTA_LINE_WIDTH,
+  lineWriter,
+  planExtraction,
+  residueRequests,
+  sequenceHeader,
+  type ExtractionOptions,
+  type ExtractionPlan,
+  type ReadResidues,
+  type ResidueRequest,
+  type RunRef,
+} from '../../src/domain/extraction';
+
+const RUN: RunRef = { runId: 'run-a', number: 2, program: 'blastn' };
+const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+const HIT: ExtractionOptions = { region: { kind: 'hit' }, join: 'separate' };
+
+/** Letters of a record, the same for the same record. */
+const lettersOf = (length: number, record: number): Uint8Array =>
+  Uint8Array.from({ length }, (_, i) => 'ACGTNRYKMS'.charCodeAt((i * 31 + record * 7 + ((i * i) >> 4)) % 10));
+
+/** Records of 10,000, 500 and 2,000 letters; HSPs given as [record, start, end]. */
+const LENGTHS = [10_000, 500, 2_000];
+const RECORDS = LENGTHS.map(lettersOf);
+function plan(hsps: ReadonlyArray<readonly [number, number, number]>, options = HIT, records = RECORDS): ExtractionPlan {
+  const targets = hsps.map(([s_idx, s_start, s_end], rank) =>
+    extractionTarget(RUN, { q_idx: 0, s_idx, rank, q_start: 1, q_end: 10, s_start, s_end, query_frame: null, subject_frame: null }, 'subject', {
+      id: `r${s_idx}`,
+      length: records[s_idx]!.length,
+    }),
+  );
+  return planExtraction(targets, options);
+}
+
+/** A reader of `records` in chunks of `chunk` letters that do not end where a record or an interval ends. */
+function reader(chunk = 7, records: readonly Uint8Array[] = RECORDS) {
+  const batches: (readonly ResidueRequest[])[] = [];
+  let given = 0;
+  let closed = 0;
+  const read: ReadResidues = async function* (requests) {
+    batches.push(requests);
+    const all = Buffer.concat(requests.flatMap(({ position, intervals }) => intervals.map(({ from, to }) => records[position]!.subarray(from - 1, to))));
+    try {
+      for (let at = 0; at < all.length; at += chunk) {
+        const part = Uint8Array.from(all.subarray(at, at + chunk));
+        given += part.length;
+        yield part;
+      }
+    } finally {
+      closed++;
+    }
+  };
+  return { read, batches, given: () => given, closed: () => closed };
+}
+
+async function blocks(file: AsyncIterable<Uint8Array>): Promise<Uint8Array[]> {
+  const out: Uint8Array[] = [];
+  for await (const block of file) out.push(block);
+  return out;
+}
+const written = async (file: AsyncIterable<Uint8Array>) => text(Buffer.concat(await blocks(file)));
+
+/** The file as its definition says: each piece's header, and its letters 60 to a line. */
+const expected = (p: ExtractionPlan, records: readonly Uint8Array[] = RECORDS): string =>
+  p.pieces
+    .map((piece) => {
+      const { from, to } = piece.interval.actual;
+      return `>${sequenceHeader(piece)}\n${text(records[piece.position]!.subarray(from - 1, to)).replace(/.{1,60}/g, '$&\n')}`;
+    })
+    .join('');
+
+describe('what an extraction reads', () => {
+  it('asks for each record once, with the positions that its pieces need, in the order of first need', () => {
+    const p = plan([
+      [2, 1, 60],
+      [0, 700, 709],
+      [1, 5, 1],
+      [0, 100, 149],
+      [0, 140, 160],
+      [0, 161, 170],
+      [0, 172, 180],
+      [2, 50, 55],
+    ]);
+    expect(residueRequests(p)).toEqual({
+      requests: [
+        { runId: 'run-a', source: 'subject', position: 2, length: 2_000, intervals: [{ from: 1, to: 60 }] },
+        { runId: 'run-a', source: 'subject', position: 0, length: 10_000, intervals: [{ from: 100, to: 170 }, { from: 172, to: 180 }, { from: 700, to: 709 }] },
+        { runId: 'run-a', source: 'subject', position: 1, length: 500, intervals: [{ from: 1, to: 5 }] },
+      ],
+      requestOf: [0, 1, 2, 1, 1, 1, 1, 0],
+    });
+  });
+
+  it('refuses sequences that disagree about the length of the record that both are read from', () => {
+    const shown = (length: number) =>
+      extractionTarget(RUN, { q_idx: 0, s_idx: length, rank: 0, q_start: 1, q_end: 2, s_start: 1, s_end: 2, query_frame: null, subject_frame: null }, 'subject', { id: 'q1', length, foundAs: 0 });
+    expect(() => residueRequests(planExtraction([shown(10), shown(11)], HIT))).toThrow('the sequences of query record 1 of run 2 disagree about its length');
+  });
+});
+
+describe('the FASTA file of an extraction', () => {
+  it('has the pieces in their order, whatever the order of their positions and records, and reads each record once', async () => {
+    const p = plan([
+      [0, 9_990, 10_000],
+      [1, 1, 500],
+      [0, 200, 1],
+      [2, 1_999, 1_000],
+      [0, 100, 260],
+      [1, 61, 120],
+      [0, 1, 1],
+    ]);
+    for (const chunk of [1, 7, 60, 100_000]) {
+      const { read, batches, closed } = reader(chunk);
+      expect(await written(extractionFasta(p, read))).toBe(expected(p));
+      expect(batches).toEqual([residueRequests(p).requests]);
+      expect(closed()).toBe(1);
+    }
+  });
+
+  it('reads records together up to the bounds of letters and of records', async () => {
+    const p = plan([
+      [0, 1, 600],
+      [1, 1, 300],
+      [2, 1, 61],
+      [0, 601, 660],
+    ]);
+    const positions = async (maxResidues?: number, maxRecords?: number) => {
+      const { read, batches } = reader();
+      expect(await written(extractionFasta(p, read, maxResidues, maxRecords))).toBe(expected(p));
+      return batches.map((batch) => batch.map((request) => request.position));
+    };
+    expect(await positions()).toEqual([[0, 1, 2]]);
+    // 660 letters of record 0, 300 and 61: 1,021.
+    expect(await positions(1_020)).toEqual([[0, 1], [2]]);
+    expect(await positions(1_080)).toEqual([[0, 1, 2]]);
+    expect(await positions(960, 1)).toEqual([[0], [1], [2]]);
+    // Record 0 needs more than one read, and is held, as a later piece needs it too.
+    expect(await positions(600)).toEqual([[0], [1, 2]]);
+    expect(EXTRACTION_READ_RESIDUES % FASTA_LINE_WIDTH).toBe(0);
+    expect(EXTRACTION_READ_RESIDUES).toBeGreaterThan(4_000_000);
+    expect(EXTRACTION_READ_RECORDS).toBe(1_000);
+  });
+
+  it('writes a sequence as it is read with the same bytes as from held letters', async () => {
+    for (const [from, to] of [
+      [1, 10_000],
+      [7, 9_999],
+      [1, 961],
+      [1, 960],
+      [9_999, 40],
+    ] as const) {
+      const p = plan([[0, from, to]]);
+      for (const chunk of [1, 59, 60, 61, 4_096]) {
+        const streamed = reader(chunk);
+        expect(await written(extractionFasta(p, streamed.read, 60))).toBe(expected(p));
+        expect(streamed.batches).toHaveLength(1);
+        const held = reader(chunk);
+        expect(await written(extractionFasta(p, held.read, 10_020))).toBe(expected(p));
+      }
+    }
+  });
+
+  it('holds no more of a long sequence than what it was given: it writes each part before it asks for the next', async () => {
+    const p = plan([[0, 1, 10_000], [1, 1, 500]], { region: { kind: 'whole' }, join: 'separate' });
+    const { read, given } = reader(500);
+    let out = 0;
+    for await (const block of extractionFasta(p, read, 960)) {
+      out += block.filter((byte) => byte >= 0x41 && byte <= 0x5a).length;
+      expect(given() - out).toBeLessThanOrEqual(500);
+      expect(block.length).toBeLessThanOrEqual(520);
+    }
+    expect(given()).toBe(10_500);
+  });
+
+  it('writes a long held sequence in blocks of whole lines', async () => {
+    const p = plan([[0, 1, 10_000], [0, 5, 9_000]]);
+    const { read, batches } = reader(3_000);
+    const file = await blocks(extractionFasta(p, read, 960));
+    expect(text(Buffer.concat(file))).toBe(expected(p));
+    expect(batches).toHaveLength(1);
+    expect(Math.max(...file.map((block) => block.length))).toBe(960 + 16);
+  });
+
+  it('writes many pieces of one record from one reading of it', async () => {
+    const p = plan(Array.from({ length: 5_000 }, (_, i) => [0, ((i * 7_919) % 9_900) + 1, ((i * 7_919) % 9_900) + 100] as const));
+    const { read, batches, given } = reader(4_096);
+    expect(await written(extractionFasta(p, read))).toBe(expected(p));
+    expect(batches.map((batch) => batch.length)).toEqual([1]);
+    expect(given()).toBeLessThanOrEqual(10_000);
+  });
+
+  it('fails where the reader gives fewer or more letters than were asked for, held or written as read', async () => {
+    const p = plan([[0, 1, 600]]);
+    const giving = (count: number): ReadResidues =>
+      async function* () {
+        for (let left = count; left > 0; left -= 100) yield lettersOf(Math.min(100, left), 0);
+      };
+    for (const maxResidues of [60, 600]) {
+      await expect(written(extractionFasta(p, giving(599), maxResidues))).rejects.toThrow('the records gave 599 of the 600 letters of the extraction');
+      await expect(written(extractionFasta(p, giving(700), maxResidues))).rejects.toThrow('the records gave more than 600 of the 600 letters of the extraction');
+      await expect(written(extractionFasta(p, giving(0), maxResidues))).rejects.toThrow('the records gave 0 of the 600 letters');
+      const failing: ReadResidues = async function* () {
+        yield lettersOf(100, 0);
+        throw new Error('the record cannot be read');
+      };
+      await expect(written(extractionFasta(p, failing, maxResidues))).rejects.toThrow('the record cannot be read');
+    }
+  });
+
+  it('ends the reading when the writer of the file stops', async () => {
+    const p = plan([[0, 1, 10_000]]);
+    const { read, given, closed } = reader(100);
+    let count = 0;
+    for await (const block of extractionFasta(p, read, 960)) if (block.length > 0 && ++count === 3) break;
+    expect([given(), closed()]).toEqual([200, 1]);
+  });
+
+  it('refuses a read that is not a whole number of lines, and writes nothing for no pieces', async () => {
+    const p = plan([[0, 1, 10]]);
+    for (const bad of [1000, 59, 0, -60, 60.5]) await expect(written(extractionFasta(p, reader().read, bad))).rejects.toThrow(RangeError);
+    const none = reader();
+    expect(await written(extractionFasta({ pieces: [], notes: [] }, none.read))).toBe('');
+    expect(none.batches).toEqual([]);
+  });
+
+  it('breaks letters into lines wherever their chunks end', () => {
+    const lines = lineWriter(2);
+    const encoder = new TextEncoder();
+    expect(['A', 'BCD', '', 'E'].map((letters) => text(lines.write(encoder.encode(letters))))).toEqual(['A', 'B\nCD\n', '', 'E']);
+    expect([text(lines.end()), text(lines.end())]).toEqual(['\n', '']);
+    expect(() => lineWriter(0)).toThrow(RangeError);
+  });
+});

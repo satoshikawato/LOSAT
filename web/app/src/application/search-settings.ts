@@ -59,7 +59,7 @@ export interface SearchSettingsState {
 }
 
 export interface SearchSettingsDeps {
-  readonly draft: Pick<SearchDraft, 'state' | 'settings' | 'notInSettings' | 'applySettings' | 'inputsFor' | 'unansweredPress'>;
+  readonly draft: Pick<SearchDraft, 'state' | 'settings' | 'notInSettings' | 'applySettings' | 'inputsFor' | 'unavailablePress'>;
   /** The searches of the session. */
   readonly runs: () => readonly RunView[];
   readonly downloader: Pick<Downloader, 'save'>;
@@ -238,8 +238,8 @@ export class SearchSettingsFiles {
   }
 
   private notLoaded(from: SettingsMessage['from'], failed: string, error: unknown): false {
-    if (isUnavailable(error)) this.update(false, { kind: 'error', from, text: this.deps.draft.unansweredPress(error), notApplied: [], unavailable: true });
-    else this.fail(from, `${failed}${failureText(error).message}`);
+    if (!isUnavailable(error)) this.fail(from, `${failed}${failureText(error).message}`);
+    else this.update(false, { kind: 'error', from, text: this.deps.draft.unavailablePress(error), notApplied: [], unavailable: true });
     return false;
   }
 

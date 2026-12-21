@@ -2046,7 +2046,7 @@ export class SearchDraft {
    * Run LOSAT (`unansweredPress`). The form's check is the question when no other is left unanswered, so that the page says it
    * too and the message can go once LOSAT answers the form (`SearchDraft.state.unavailable` undefined).
    */
-  unansweredPress(error: Error): string {
+  unavailablePress(error: Error): string {
     const { message, validation } = unansweredPress(this.state.get(), error);
     if (validation !== undefined) this.set({ validation });
     return message.text;

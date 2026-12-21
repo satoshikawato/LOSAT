@@ -1,71 +1,226 @@
+// V-PRIV (docs/losat_web_gui_plan.md section 5.10, docs/web/losat_web_design_v0.1.md sections 13.1, 13.3 and 13.4,
+// web/AGENTS.md rule 4): nothing that the user gives the app leaves the browser, except the accession, the taxonomy ID or
+// the public file's URL of a fetch that the user asked for, to the sites of the policy's connect-src.
+//
+// Two checks read every request of a test's context (support/network-log.ts), and neither relies on the other:
+// 1. allow-list: a request to the site is a GET or HEAD of `/` or of a file of the served build, with no query, no body and
+//    no header but the browsers' own; a request to another site is exactly an URL that the test expects. It does not
+//    depend on how a leak would be written.
+// 2. marker: the unusual strings that the tests give the app (support/privacy.ts, MARKER) are in no request's URL, headers
+//    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in document.title, the address or history.
+// `control` sends each kind of request with a marker, and each check must report it; the test after it proves that a
+// problem that a test does not read fails that test.
+//
+// What Playwright's events do not say (its browsers of 1.65), and what does:
+// - A service worker's requests, in Firefox and WebKit, and in Firefox the script of a worker that a worker starts: the
+//   proxy has them. Of a service worker's request to another site it sees the site's name, not the path.
+// - What the site's policy stops: the policy's reports say it, for pages and workers. WebKit reports nothing of what the
+//   policy stops in a worker. That request does not leave the browser, and the other two browsers report it.
+// - A WebSocket's address is in the events of the three browsers. In Chromium and Firefox the proxy sees only that the
+//   page asks for a tunnel to the site, which check 1 refuses.
+// - WebRTC, WebTransport and names looked up ahead (dns-prefetch, preconnect) are in no source: the build's code must not
+//   name them (`unseenApis`).
+//
+// The routes of section 5.10, and the file that covers each:
+// - opening the page, its tabs, and a reload of the empty page: this file.
+// - a search completed, cancelled, failed; invalid input; export; reload after a run: privacy-search.spec.ts.
+// - the tools: privacy-tools.spec.ts. The fetches (accession, Example, WindowMasker counts): privacy-fetch.spec.ts.
+// - update (offline) and analytics: the app has neither. The step that adds one adds its route in privacy-update.spec.ts.
+// - notes: the app has none.
 import { expect } from '@playwright/test';
-import { test as base } from './support/test';
-import { navigate } from './support/navigate';
-import { Markers, NetworkLog, unseenApis } from './support/network-log';
+import { ORIGIN } from './support/browser';
+import { navigate, reload } from './support/navigate';
+import { unseenApis, type Problem } from './support/network-log';
+import { MARKER, test } from './support/privacy';
+import { described, openSearch, type DescribedPanel } from './support/search';
 
-const STEM = 'zqxjkv';
-const NUCLEOTIDE = 'GATTCGCACCATGTTCGAAGCTTAGGCATCCA';
-const PROTEIN = 'MWHKCYFWDEQNRTHWPYGKVCIL';
+test.setTimeout(120_000);
 
-const test = base.extend<{ net: NetworkLog }>({
-  net: async ({}, use) => {
-    const net = await NetworkLog.start(new Markers([STEM, NUCLEOTIDE, PROTEIN]));
-    await use(net);
-    await net.stop();
-    expect(net.take(), 'requests that V-PRIV does not allow').toEqual([]);
-  },
-  proxy: async ({ net }, use) => use({ server: net.proxy.server }),
-  context: async ({ context, net }, use) => {
-    await net.watch(context);
-    await use(context);
-  },
+test('opening the page', async ({ page, net }) => {
+  /** Chooses each mode of the panel shown (its stage or tool in WindowMasker and Masking), and says how many it has. */
+  const chooseModes = async (): Promise<number> => {
+    const panel = page.locator('[data-describe]:visible');
+    const id = (await panel.getAttribute('data-testid')) as DescribedPanel;
+    await described(page, id);
+    const modes = await panel.locator('.program-tabs').getByRole('radio').all();
+    for (const mode of modes) {
+      await mode.check();
+      await described(page, id);
+    }
+    return modes.length;
+  };
+
+  await openSearch(page);
+  expect(await chooseModes()).toBeGreaterThan(1);
+  await page.getByTestId('tab-results').click();
+  await expect(page.getByTestId('results-panel')).toBeVisible();
+  await page.getByTestId('tab-tools').click();
+  const tools = await page.getByRole('tablist', { name: 'Tools' }).getByRole('tab').all();
+  expect(tools.length).toBeGreaterThan(1);
+  for (const tool of tools) {
+    await tool.click();
+    await expect(tool).toHaveAttribute('aria-selected', 'true');
+    await chooseModes();
+  }
+  await reload(page);
+  await described(page);
+  expect(net.take()).toEqual([]);
+  expect(unseenApis(), 'code for requests that no source sees').toEqual([]);
 });
 
-const LEAK_WORKER = '/leak-worker.js';
-const LEAK_SERVICE_WORKER = '/leak-service-worker.js';
+const WORKER = '/leak-worker.js';
+const NESTED_WORKER = '/leak-nested-worker.js';
+const SERVICE_WORKER = '/leak-service-worker.js';
 
-/** Requests that a page could send with what the user gave it. Each names its kind in its address. */
-const LEAKS: Readonly<Record<string, (marker: string) => unknown>> = {
-  'fetch-body': (marker) => fetch('/leak-fetch-body', { method: 'POST', body: marker }),
-  'fetch-query': (marker) => fetch(`/leak-fetch-query?q=${marker}`),
-  'fetch-path': (marker) => fetch(`/leak-fetch-path/${marker}`),
-  'fetch-header': (marker) => fetch('/leak-fetch-header', { headers: { 'X-Note': marker } }),
-  'fetch-percent': (marker) => fetch(`/leak-fetch-percent/${[...marker].map((letter) => `%${letter.charCodeAt(0).toString(16)}`).join('')}`),
-  'fetch-base64': (marker) => fetch(`/leak-fetch-base64/${btoa(`a${marker}`)}`),
-  beacon: (marker) => navigator.sendBeacon('/leak-beacon', marker),
-  image: (marker) => {
-    new Image().src = `/leak-image.png?${marker}`;
+interface Leak {
+  /** Runs in the page: sends `marker` to `address`, which names the leak's kind, or puts it where no request is. */
+  readonly send: (to: { readonly address: string; readonly marker: string }) => void;
+  /** The reports of it that must come, each `<check> <source>`, or `<check>` where the source depends on the browser. */
+  readonly reports: readonly string[];
+  /** What its reports have in their text, where that is not its address. */
+  readonly names?: RegExp;
+  /** The marker, where it is not MARKER.word. */
+  readonly marker?: string;
+  /** The browser that has nothing to report. */
+  readonly not?: 'firefox' | 'webkit';
+}
+
+const PROXY = ['allow-list proxy', 'marker proxy'];
+const EVENTS = ['allow-list events', 'marker events'];
+const POLICY = ['allow-list policy', 'marker policy'];
+
+/** Each kind of request that a page could make with what the user gave it. */
+const LEAKS: Readonly<Record<string, Leak>> = {
+  body: { reports: PROXY, send: ({ address, marker }) => void fetch(address, { method: 'POST', body: marker }) },
+  query: { reports: PROXY, send: ({ address, marker }) => void fetch(`${address}?q=${marker}`) },
+  path: { reports: PROXY, send: ({ address, marker }) => void fetch(`${address}${marker}`) },
+  header: { reports: PROXY, send: ({ address, marker }) => void fetch(address, { headers: { 'X-Note': marker } }) },
+  percent: {
+    reports: PROXY,
+    send: ({ address, marker }) => void fetch(`${address}${[...marker].map((letter) => `%${letter.charCodeAt(0).toString(16)}`).join('')}`),
   },
-  'event-source': (marker) => {
-    new EventSource(`/leak-event-source?${marker}`).onerror = (event) => (event.target as EventSource).close();
+  base64: { reports: PROXY, send: ({ address, marker }) => void fetch(`${address}${btoa(`a${marker}`)}`) },
+  complement: {
+    reports: PROXY,
+    // The reverse complement of MARKER.nucleotide.
+    marker: 'TGGATGCCTAAGCTTCGAACATGGTGCGAATC',
+    send: ({ address, marker }) => void fetch(address, { method: 'POST', body: marker }),
   },
-  'web-socket': (marker) => {
-    new WebSocket(`${location.origin.replace('http', 'ws')}/leak-web-socket?${marker}`);
+  beacon: { reports: PROXY, send: ({ address, marker }) => void navigator.sendBeacon(address, marker) },
+  image: { reports: PROXY, send: ({ address, marker }) => void (new Image().src = `${address}?${marker}`) },
+  'event-source': {
+    reports: PROXY,
+    send: ({ address, marker }) => {
+      const source = new EventSource(`${address}?${marker}`);
+      source.onerror = () => source.close();
+    },
   },
-  worker: (marker) => {
-    new Worker(`/leak-worker.js`).postMessage(marker);
+  ping: {
+    reports: PROXY,
+    // Firefox sends no ping (its preference browser.send_pings is off).
+    not: 'firefox',
+    send: ({ address, marker }) => {
+      const link = document.body.appendChild(document.createElement('a'));
+      link.href = '#';
+      link.ping = `${address}?${marker}`;
+      link.click();
+    },
   },
-  window: (marker) => {
-    window.open(`/leak-window?${marker}`);
+  'web-socket': {
+    reports: [...EVENTS, 'allow-list proxy'],
+    names: /\/leak\/web-socket\/|CONNECT localhost:/,
+    send: ({ address, marker }) => void new WebSocket(`${location.origin.replace('http', 'ws')}${address}?${marker}`),
   },
-  'away-fetch': (marker) => fetch(`https://www.ebi.ac.uk/leak-away-fetch?${marker}`),
-  'away-beacon': (marker) => navigator.sendBeacon('https://www.ebi.ac.uk/leak-away-beacon', marker),
-  'away-image': (marker) => {
-    new Image().src = `https://www.ebi.ac.uk/leak-away-image?${marker}`;
+  window: { reports: PROXY, send: ({ address, marker }) => void window.open(`${address}?${marker}`) },
+  worker: { reports: PROXY, send: (to) => new Worker('/leak-worker.js').postMessage(to) },
+  'nested-worker': { reports: PROXY, send: (to) => new Worker('/leak-nested-worker.js').postMessage(to) },
+  'service-worker': { reports: PROXY, send: () => void navigator.serviceWorker.register('/leak-service-worker.js') },
+  // Sent by the same service worker.
+  'away-service-worker': { reports: ['allow-list'], names: /rest\.uniprot\.org/, send: () => undefined },
+  'away-fetch': { reports: EVENTS, send: ({ address, marker }) => void fetch(`https://www.ebi.ac.uk${address}?${marker}`) },
+  'away-beacon': { reports: EVENTS, send: ({ address, marker }) => void navigator.sendBeacon(`https://www.ebi.ac.uk${address}`, marker) },
+  'away-worker': {
+    reports: EVENTS,
+    send: ({ address, marker }) => new Worker('/leak-worker.js').postMessage({ address: `https://www.ebi.ac.uk${address}`, marker }),
   },
+  'stopped-image': { reports: POLICY, send: ({ address, marker }) => void (new Image().src = `https://www.ebi.ac.uk${address}?${marker}`) },
+  'stopped-fetch': { reports: POLICY, send: ({ address, marker }) => void fetch(`https://example.org${address}?${marker}`) },
+  'stopped-form': {
+    reports: POLICY,
+    send: ({ address, marker }) => {
+      const form = document.body.appendChild(document.createElement('form'));
+      form.method = 'post';
+      form.action = `${address}?${marker}`;
+      // Not form.submit(), which throws in Firefox when the policy stops it.
+      form.requestSubmit();
+    },
+  },
+  'stopped-worker': {
+    reports: POLICY,
+    not: 'webkit',
+    send: ({ address, marker }) => new Worker('/leak-worker.js').postMessage({ address: `https://example.org${address}?${marker}`, marker }),
+  },
+  // Each check alone.
+  unmarked: { reports: ['allow-list proxy'], send: ({ address }) => void fetch(address, { method: 'POST' }) },
+  language: {
+    reports: ['marker proxy'],
+    names: /in the header accept-language/i,
+    send: ({ marker }) => void fetch('/', { headers: { 'Accept-Language': marker } }),
+  },
+  // No request: what a reload, a bookmark or the browser's own services would take along.
+  title: { reports: ['marker page'], names: /in the document\.title/, send: ({ marker }) => void (document.title = marker) },
+  history: { reports: ['marker page'], names: /in the history\.pushState/, send: ({ marker }) => history.pushState({ marker }, '') },
+  hash: { reports: ['marker page'], names: /in the address/, send: ({ marker }) => void (location.hash = marker) },
 };
+/** Leaves the page, so it comes after the others. */
+const NAVIGATION: Leak = { reports: PROXY, send: ({ address, marker }) => location.assign(`${address}?${marker}`) };
 
-test('control', async ({ page, net, browserName }) => {
+test('control: each check reports each kind of leak', async ({ page, net, browserName }) => {
   await navigate(page, '/');
   await expect(page.getByTestId('search-panel')).toBeVisible();
   expect(net.take()).toEqual([]);
-  net.serveScript(LEAK_WORKER, `onmessage = ({ data }) => fetch('/leak-worker-fetch', { method: 'POST', body: data });`);
-  net.serveScript(LEAK_SERVICE_WORKER, `oninstall = (event) => event.waitUntil(fetch('/leak-service-worker-fetch?${STEM}'));`);
-  for (const [kind, leak] of Object.entries(LEAKS)) {
-    await page.evaluate(`void (${leak.toString()})(${JSON.stringify(STEM)})`);
-    await page.waitForTimeout(700);
-    console.log(browserName, kind, net.sent.filter((s) => s.url.includes('leak')).map((s) => `${s.seenBy} ${s.method} ${s.url} [${s.body}]`).join(' | '));
-    console.log(browserName, kind, net.take().join('\n   '));
-    net.sent.length = 0; (net as any).checked = 0;
-  }
+  net.serveScript(WORKER, `onmessage = ({ data }) => fetch(data.address, { method: 'POST', body: data.marker });`);
+  net.serveScript(NESTED_WORKER, `onmessage = ({ data }) => new Worker('${WORKER}').postMessage(data);`);
+  net.serveScript(
+    SERVICE_WORKER,
+    `oninstall = (event) => event.waitUntil(Promise.allSettled([
+      fetch('/leak/service-worker/?${MARKER.word}'),
+      fetch('https://rest.uniprot.org/leak/away-service-worker/?${MARKER.word}'),
+    ]));`,
+  );
+
+  const problems: Problem[] = [];
+  /** The reports of one kind of leak, each `<check> <source>`. */
+  const reported = (kind: string, { names }: Leak): string[] =>
+    problems.filter(({ what }) => (names === undefined ? what.includes(`/leak/${kind}/`) : names.test(what))).map(({ check, seenBy }) => `${check} ${seenBy}`);
+  const sendAll = async (leaks: Readonly<Record<string, Leak>>): Promise<void> => {
+    for (const [kind, { send, marker = MARKER.word }] of Object.entries(leaks)) await page.evaluate(send, { address: `/leak/${kind}/`, marker });
+    await expect
+      .poll(() => {
+        problems.push(...net.take());
+        return Object.entries(leaks).flatMap(([kind, leak]) =>
+          leak.not === browserName
+            ? []
+            : leak.reports.filter((report) => !reported(kind, leak).some((text) => text.startsWith(report))).map((report) => `${kind}: ${report}`),
+        );
+      }, { message: 'the reports that did not come', timeout: 30_000 })
+      .toEqual([]);
+  };
+  await sendAll(LEAKS);
+  await sendAll({ navigation: NAVIGATION });
+  expect(reported('unmarked', LEAKS['unmarked']!).filter((report) => report.startsWith('marker'))).toEqual([]);
+  expect(problems.filter(({ check, what }) => check === 'allow-list' && what.startsWith(`GET ${ORIGIN}/:`))).toEqual([]);
+
+  // What a second source still says of these requests is not a problem that the test left unread.
+  await page.context().close();
+  net.take();
+});
+
+// The body swallows its own failures: the only one that `test.fail` can meet is that of the end of `net`.
+test.fail('control: a test that ends with an unread problem fails', async ({ page }) => {
+  const sent = async (): Promise<void> => {
+    await navigate(page, '/');
+    await page.evaluate(() => fetch('/', { method: 'POST' }).then(() => undefined));
+  };
+  await sent().catch((error: unknown) => console.warn(error));
 });

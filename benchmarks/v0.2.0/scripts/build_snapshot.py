@@ -1784,6 +1784,7 @@ def _scop_days(r: dict[str, str], rows: list[dict[str, str]], path: Path) -> set
 # tables, in the 10-14 / 10-31 tables' columns plus status, rounds/runs, source and note.
 NCBI_VERSION = "2.17.0"
 VSEARCH_1031_VERSION = "2.32.0"  # vsearch of the 2026-10-31 SILVA run (bench-silva-20261031 STATE.md)
+VSEARCH_CITATION = "Rognes T"  # tool_version of the vsearch rows of 2026-12-21: how its citation begins
 F2_CASE_RE = re.compile(r"F2_ur50_(q\d+)(_fast)?")
 # arm_id, tool, mode, indexed, runner case suffix ("" = the -task blastp case), runner arm, exact_ncbi_parity
 F2_TABLE_ARMS: tuple[tuple[str, str, str, str, str, str, str], ...] = (
@@ -2015,7 +2016,9 @@ def build_vs_heuristics_silva_v22(
                 if ov is None:
                     sys.exit(f"{vctx}: ok vsearch arm without agreement_all (its overlap with NCBI's pairs)")
                 parity["vsearch"] = f"heuristic_{round(100.0 * ov)}pct_overlap"
-                sha["vsearch"] = arm_sha16(vagg, vctx)
+                # vsearch's file differs from run to run (same rows, bytes and overlap): a hash only if all runs agree
+                vsha = {hashed_sha16(r) for r in vagg["rows"]}
+                sha["vsearch"] = vsha.pop() if len(vsha) == 1 else ""
             else:
                 parity["vsearch"], sha["vsearch"] = "", ""
             extra["vsearch"] = ()
@@ -2068,8 +2071,11 @@ def build_vs_heuristics_silva_v22(
     if versions["NCBI BLAST+"] != NCBI_VERSION:
         sys.exit(f"vs_heuristics_silva: NCBI BLAST+ rows give version {versions['NCBI BLAST+']}, but the snapshot "
                  f"states NCBI BLAST+ {NCBI_VERSION} (metadata.json ncbi_version)")
-    versions["vsearch"] = (tool_version(tool_rows["vsearch"], "vsearch", None, "vs_heuristics_silva")
-                           if tool_rows["vsearch"] else VSEARCH_1031_VERSION)
+    # vsearch prints its version on stderr and its citation on stdout, and the runner kept the citation; the binary is
+    # the one of the 2026-10-31 run
+    cited = all(r.get("tool_version", "").strip() == VSEARCH_CITATION for r in tool_rows["vsearch"])
+    versions["vsearch"] = (VSEARCH_1031_VERSION if cited
+                           else tool_version(tool_rows["vsearch"], "vsearch", None, "vs_heuristics_silva"))
     for row, tool, label in pending:
         row["build_note"] = f"LOSAT {label}" if tool == "LOSAT" else f"{tool} {versions[tool]}"
     losat_builds = list(dict.fromkeys(label for _row, tool, label in pending if tool == "LOSAT"))
@@ -2123,8 +2129,9 @@ TIER1_ONLY_PLAN: dict[str, tuple[tuple[int, ...], tuple[str, ...]]] = {
     "suite_g1_wasm": (CORE_THREADS, tuple(f"G1_{cid}" for cid in SUITE_G1_IDS)),
     "suite_g2_v010": (CORE_THREADS, ("G2_bp", "G2_mb", "G2_bn", "G2_tbx")),
 }
-# planned keys outside the suite thread lists: lane n0_1t_f4amp (the NCBI 1-thread reference of vs_heuristics_silva)
-TIER1_ONLY_EXTRA_KEYS: tuple[tuple[str, str, int], ...] = (("suite_f4", "F4_silva_amp1e4", 1),)
+# keys outside the suite thread lists that may have no rows at all: the 1-thread reference of vs_heuristics_silva, which
+# is needed only where LOSAT's and BLAST+'s outputs differ at the most threads (its run was stopped, MAN DECISIONS 66)
+TIER1_ONLY_OPTIONAL_KEYS: tuple[tuple[str, str, int], ...] = (("suite_f4", "F4_silva_amp1e4", 1),)
 TIER1_ONLY_MT_MODES: dict[str, tuple[int, ...]] = {"B2_bp_mt": (0, 1), "B2_mb_mt": (0, 1), "B2_bns_mt": (0, 1)}
 TIER1_ONLY_COLD = frozenset({"D1N_rpr_cold", "D1N_cnt_cold"})
 # counted rounds of a Suite D3 (case, arm) that are not (1, 2, 3): one BLAST+ tblastn run per thread count (MAN DECISIONS 56)
@@ -2158,7 +2165,7 @@ def tier1_only_planned() -> dict[tuple[str, int, int, str], str]:
     """Planned key (case, threads, mt_mode, cache) -> suite."""
     planned: dict[tuple[str, int, int, str], str] = {}
     keys = [(s, c, th) for s, (threads, cases) in TIER1_ONLY_PLAN.items() for c in cases for th in threads]
-    for suite, case, th in [*keys, *TIER1_ONLY_EXTRA_KEYS]:
+    for suite, case, th in [*keys, *TIER1_ONLY_OPTIONAL_KEYS]:
         for mt in TIER1_ONLY_MT_MODES.get(case, (0,)):
             planned[(case, th, mt, "cold" if case in TIER1_ONLY_COLD else "warm")] = suite
     return planned
@@ -2166,13 +2173,15 @@ def tier1_only_planned() -> dict[tuple[str, int, int, str], str]:
 
 def check_tier1_plan(search: Tier1Keyed, side: dict[str, Tier1Keyed]) -> None:
     """--tier1-only: exits naming, all at once, every planned (suite, case, threads, mt_mode, cache, arm) without
-    counted rows (round >= 1), every Suite D3 arm whose counted rounds are not the planned ones (TIER1_ONLY_D3_ROUNDS;
-    its points are measured in separate jobs, so a short job would show only here; an arm that is not ok is left to
-    its status) and every key that is not planned."""
+    counted rows (round >= 1; a key of TIER1_ONLY_OPTIONAL_KEYS may have no rows at all), every Suite D3 arm whose
+    counted rounds are not the planned ones (TIER1_ONLY_D3_ROUNDS; its points are measured in separate jobs, so a short
+    job would show only here; an arm that is not ok is left to its status) and every key that is not planned."""
     planned = tier1_only_planned()
     problems: list[str] = []
     for key, suite in planned.items():
         hit = (side[suite] if suite in side else search).get(key)
+        if hit is None and (suite, key[0], key[1]) in TIER1_ONLY_OPTIONAL_KEYS:
+            continue
         rows = hit[2] if hit is not None else []
         for arm in tier1_only_arms(suite, key[0], key[1]):
             counted = [r for r in rows if r["arm"].strip() == arm and _int_field(r, "round", f"{key} {arm}") != 0]

@@ -399,11 +399,54 @@ option: nucleotide and protein, BLAST database versions 4 and 5, `-parse_seqids`
 help and version) on the files of `options.directory`, and writes the same bytes as the command line. The run's directory
 is the command line's working directory, and it is writable for a tool's run: the database's files go into it as the
 command line writes them, the run reads them back, renames and removes files (a run that replaces a database of
-`directory` removes the old volumes), and makes the folders of `-out sub/dir/db`. What it writes is kept in the Engine
-worker's memory, and the user's files (the Blobs of `directory`) are never changed. When the run has ended, the files that
-it made or changed and that are still there come to `sinks.onFile`, or to `files` as Blobs, in the byte order of their
-names: a file that the run removed never arrives, nor does a file of `directory` that it left as it was. The standard
-input is empty (`-in -` reads no sequence, as the command line with `< /dev/null`).
+`directory` removes the old volumes), and makes the folders of `-out sub/dir/db`. The user's files (the Blobs of
+`directory`) are never changed. When the run has ended, the files that it made or changed and that are still there come to
+`sinks.onFile`, or to `files` as Blobs, in the byte order of their names: a file that the run removed never arrives, nor does a
+file of `directory` that it left as it was. The standard input is empty (`-in -` reads no sequence, as the command line with
+`< /dev/null`).
+
+The Engine worker's memory does not hold a large database: once a file that the run writes has 1 MiB, its bytes leave the
+worker as the run writes them, and 1 MiB of its start stays for the run to read back. The LMDB files (`.ndb`, `.pdb`), which
+the run reads while it writes them, and the files below 1 MiB stay until the run ends. By default the host collects what has
+left as Blobs, which the browser may keep on disk, and hands them over at the end. `sinks.onDirectoryFile` takes the bytes as
+they come, so that a database can go straight into storage. A file's name is known only when the run ends (the volume
+`db.00.nsq` of a small database becomes `db.nsq`), so the sink gets it with `close`; `drop` says that the run removed the file:
+
+```ts
+import { WasmEngine } from 'losat';
+
+declare const engine: WasmEngine; // as in "Use"
+declare const genome: File; // a FASTA file, from a file picker
+declare const folder: FileSystemDirectoryHandle; // a folder of the browser's storage, from navigator.storage.getDirectory()
+
+const names = new Map<string, string>(); // the file of the storage that holds each file of the database
+await engine.runTool(['makeblastdb', '-in', 'genome.fna', '-dbtype', 'nucl', '-out', 'genome'], {
+  directory: [{ name: 'genome.fna', file: genome }],
+  sinks: {
+    onDirectoryFile: async () => {
+      const stored = crypto.randomUUID();
+      const writable = await (await folder.getFileHandle(stored, { create: true })).createWritable();
+      return {
+        // Not always an append: a table at the start of a file may be written last.
+        write: (chunk, offset) => writable.write({ type: 'write', position: offset, data: chunk }),
+        truncate: (length) => writable.truncate(length),
+        close: async (name) => {
+          await writable.close();
+          names.set(name, stored);
+        },
+        drop: async () => {
+          await writable.abort();
+          await folder.removeEntry(stored);
+        },
+        abort: async (reason) => {
+          await writable.abort(reason);
+          await folder.removeEntry(stored);
+        },
+      };
+    },
+  },
+});
+```
 
 The dates that the database holds (the index files' "Nov 27, 2026  12:23 AM", an alias file's "Alias file created", the
 mask column's and the report's dates) are the user's local time, as on the user's machine: the host gives the engine the

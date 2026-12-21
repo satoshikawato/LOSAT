@@ -198,7 +198,7 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     expect(joined(run.stderr).toString()).toContain("Application's execution failed: error reading the file: Is a directory");
   });
 
-  it('runs makeblastdb in the writable directory: its database comes after the run, by name, and the input does not', async () => {
+  it('runs makeblastdb in the writable directory: its database comes by name, and the input does not', async () => {
     const worker = runtime();
     const run = posts();
     const done = await worker.tool(toolOf(['makeblastdb', '-in', 'ns.fna', '-dbtype', 'nucl', '-parse_seqids', '-out', 'dbs/db'], [memoryFile('ns.fna', corpus('ns.fna'))]), run);

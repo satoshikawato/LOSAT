@@ -526,8 +526,8 @@ export interface ToolRunOptions {
    * `-gi_mask` files, `-taxid_map`, a BLAST database of `-input_type blastdb`, `.ncbirc`), as `EngineRunRequest.files` gives
    * them to a search: the engine reads each in place, never copied whole. A `ToolFile` of an earlier run may be given here.
    * A tool's run may make, change, rename and remove files in this directory as on Linux (a `makeblastdb` that replaces a
-   * database given here): what it writes is kept in the Engine worker's memory until the run ends, and the given Blobs are
-   * never changed.
+   * database given here), and the given Blobs are never changed. The Engine worker's memory holds of what it writes the
+   * files below 1 MiB, those that the run opens for reading while it writes them, and 1 MiB of the start of every other.
    */
   readonly directory?: readonly DirectoryFile[];
   /**

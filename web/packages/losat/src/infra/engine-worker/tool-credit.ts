@@ -1,5 +1,5 @@
 // Backpressure of a tool run (D-WW3-11; line NP WW3a, 2026-11-23): the Engine worker posts the tool's standard output,
-// standard error and file frames as the engine emits them, and the engine's call is synchronous, so a sink that takes
+// standard error and file frames (those of the run's directory too, while the engine writes the files) as the engine emits them, and the engine's call is synchronous, so a sink that takes
 // the bytes slower than the engine writes them would make the page hold what has not been taken (a genome masked as
 // FASTA is 3.1 GB). Where the page can share memory with the worker (a `SharedArrayBuffer`: a cross-origin isolated
 // page, Node), the two count the bytes that were posted and not yet taken in a shared cell; the worker adds each

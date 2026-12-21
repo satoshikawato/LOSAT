@@ -340,9 +340,16 @@ test.describe('WW4 database masking & WindowMasker -db form controls', () => {
     await chooseDatabaseSource(page);
     await expect(wmConflict).toContainText('Incompatible with -negative_taxidlist, -no_taxid_expansion in');
     await expect(wmConflict.getByRole('button')).toHaveText(['Use Counts file']);
+    // The download of the taxonomy ID's counts waits while the ID cannot be used.
+    await expect(page.getByTestId('counts-download')).toHaveCount(0);
     await page.getByTestId('param-window_masker_db-use-file').click();
     await expect(wmBy).toHaveValue('file');
     await expectWmConflict(page, false);
+    // The pressed button is gone: the focus goes to the one that chooses the counts file; two options are named with "are".
+    await expect(page.getByTestId('param-window_masker_db-choose')).toBeFocused();
+    await expect(page.getByTestId('param-window_masker_db-taxid-disabled-note')).toContainText(
+      'while -negative_taxidlist, -no_taxid_expansion are set',
+    );
     await expect(page.getByTestId('db-filter-negative_taxidlist-conflict')).toHaveCount(0);
 
     // 6. Switching to BLASTP updates the database mask placeholder to protein ("21 or seg").

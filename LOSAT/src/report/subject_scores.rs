@@ -4,9 +4,9 @@
 //! `-sorthits` table, made by the functions that write it (`pairwise::write_description_table`),
 //! of every subject of the hit list, whatever `-num_descriptions` and `-outfmt` are.
 
-use super::hit_sort::ReportSort;
+use super::hit_sort::{sort_query_hits, HspScores, ReportSort};
 use super::pairwise::{self, PairwiseHit, SortColumns};
-use super::x_pairwise_par::{shown_subjects, QueryGroup};
+use super::x_pairwise_par::shown_in;
 
 /// The values of one subject of a query in NCBI's description table.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,35 +110,70 @@ impl SubjectScores {
         let mut scores = Vec::new();
         for query in hits.chunk_by(|a, b| a.hit.q_idx == b.hit.q_idx) {
             let q_idx = query[0].hit.q_idx;
-            let indexed: Vec<_> = query.iter().enumerate().collect();
-            let Some(group) =
-                QueryGroup::sorted(&indexed, &[], joins, report.sort, (report.tblastx, &[]))
-            else {
-                continue;
-            };
             let columns = SortColumns {
                 query_length: query_length(q_idx as usize),
                 tblastx: report.tblastx,
             };
-            let rows: std::collections::HashMap<u32, Option<TableRow>> = group
-                .subject_hits
-                .iter()
-                .map(|(&shown, hsps)| (shown, table_row(hsps, columns, report.reads)))
-                .collect();
-            let s_idxs = || query.iter().map(|hit| hit.hit.s_idx);
-            let mut listed = std::collections::HashSet::new();
-            for (s_idx, shown) in s_idxs().zip(shown_subjects(s_idxs(), joins)) {
-                if listed.insert(s_idx) {
-                    scores.push(SubjectScores {
-                        q_idx,
-                        s_idx,
-                        row: rows[&shown],
-                    });
-                }
-            }
+            let (subjects, rows) = query_rows(query, report, joins, columns);
+            scores.extend(subjects.into_iter().map(|(s_idx, row)| SubjectScores {
+                q_idx,
+                s_idx,
+                row: rows[row],
+            }));
         }
         scores
     }
+}
+
+/// The subjects of one query's HSPs `query` in the order of their first HSPs, each with the number
+/// of its row, and the rows: the HSPs of each subject, or of the subjects that one row shows
+/// (`joins`, `shown_in`), in the order of `-sorthits` and `-sorthsps`. They are the subjects and
+/// the HSPs of the report's own group (`QueryGroup::sorted`, which holds them in maps by subject
+/// with the titles and the places of the HSPs); a caller's list of many subjects of one HSP each
+/// needs one look-up a subject, not that group's.
+fn query_rows(
+    query: &[PairwiseHit],
+    report: &TableReport<'_>,
+    joins: impl Fn(u32, u32) -> bool,
+    columns: SortColumns,
+) -> (Vec<(u32, usize)>, Vec<Option<TableRow>>) {
+    let mut subjects: Vec<(u32, usize)> = Vec::new();
+    let mut count = 0;
+    let shown = shown_in(
+        query.iter().map(|hit| hit.hit.s_idx),
+        joins,
+        |s_idx, joined| {
+            let row = joined.unwrap_or_else(|| {
+                count += 1;
+                count - 1
+            });
+            subjects.push((s_idx, row));
+            row
+        },
+    );
+    let mut hsps: Vec<(usize, &PairwiseHit)> = shown.into_iter().zip(query).collect();
+    // Stable: the HSPs of a row stay in the report's order.
+    hsps.sort_by_key(|&(row, _)| row);
+    let by_row = || hsps.chunk_by(|a, b| a.0 == b.0);
+    let sorted = if report.sort.sorts() {
+        let scores: Vec<Vec<HspScores>> = by_row()
+            .map(|row| row.iter().map(|(_, hit)| HspScores::of(hit)).collect())
+            .collect();
+        sort_query_hits(report.sort, report.tblastx, &scores)
+    } else {
+        None
+    };
+    let mut ordered: Vec<&PairwiseHit> = Vec::new();
+    let mut rows = Vec::with_capacity(count);
+    for (number, row) in by_row().enumerate() {
+        ordered.clear();
+        match &sorted {
+            Some(sorted) => ordered.extend(sorted.hsps[number].iter().map(|&at| row[at].1)),
+            None => ordered.extend(row.iter().map(|&(_, hit)| hit)),
+        }
+        rows.push(table_row(&ordered, columns, report.reads));
+    }
+    (subjects, rows)
 }
 
 /// The row of a subject's HSPs `hsps` in the table's order, `None` where its reads throw.

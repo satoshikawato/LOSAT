@@ -257,10 +257,11 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
   expect(typed.slice(1).every((state) => state.place)).toBe(true);
   expect(typed.slice(2).map((state) => state.text)).toContain(LOOKING);
   expectSteady(typed.slice(1));
-  // At 390 px an answer's words wrap to two rows and the look-up's take one: the line keeps the height of its last answer
-  // while the next digit is looked up, so that the form below it does not rise and fall at each digit (round 3 of #2023).
+  // At 412 px an answer's words take two rows under the button and the look-up's would fit beside it: the line keeps the
+  // height of its last answer while the next digit is looked up, so that the form below it does not rise and fall at each
+  // digit (round 3 of #2023), and the words keep their row, where they went up and came back down at each digit.
   const wide = page.viewportSize()!;
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 412, height: 844 });
   await field.fill('');
   await expect(page.getByTestId('counts-line')).toHaveCount(0);
   // IDs that this page has not looked up yet (an ID is looked up once).
@@ -586,54 +587,58 @@ test('an ID typed before the storage opens: the line looks for saved counts, and
   expect(site.ranges).toHaveLength(backend === 'opfs' ? 1 : 0);
 });
 
-test('Cancel stops the download and keeps what came; Delete removes it, and nothing opens it meanwhile', async ({ page }) => {
-  const site = await stubSite(page);
-  await holdDeletes(page);
-  await openBlastn(page);
-  const backend = await storageOpened(page);
-  await cutFirstDownload(page, site, 200_000);
-  if (backend !== 'opfs') return expectNothingKept(page);
-  await expect(page.getByTestId('counts-continue')).toBeVisible();
-  let open!: () => void;
-  site.gate = new Promise<void>((resolve) => (open = resolve));
-  await page.getByTestId('counts-continue').click();
-  await page.getByTestId('counts-cancel').click();
-  // At 390 px the part's line is two rows: Continue, then its sentence with Delete.
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.evaluate(recordLine);
-  open();
-  await expect(note(page)).toHaveText(/^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/);
-  await expect(page.getByTestId('counts-continue')).toBeVisible();
-  // While Delete removes the part, the line says so and offers neither Continue nor Delete: Continue keeps its place,
-  // hidden, and a press of it does nothing. Dev said "Opening the saved counts…" of the part being removed (review r3 L2
-  // of #2023).
-  const asked = site.ranges.length;
-  const line = page.getByTestId('counts-line');
-  const answer = (await line.boundingBox())!.height;
-  await deletes(page, 'hold', '562');
-  await page.getByTestId('counts-delete').click();
-  await expect(note(page)).toHaveText('Deleting the saved counts…');
-  await expect(page.getByTestId('counts-delete')).toHaveCount(0);
-  await expect(page.getByTestId('counts-continue')).toBeHidden();
-  await page.getByTestId('counts-continue').dispatchEvent('click');
-  await expect(note(page)).toHaveText('Deleting the saved counts…');
-  // Nothing moves from the part's line to the Delete's: the line keeps its box (review r3 L1 of #2023).
-  const states = await lineStates(page);
-  const deleting = states.findIndex((state) => state.text === 'Deleting the saved counts…');
-  expect(states[deleting - 1]?.text, JSON.stringify(states)).toMatch(/^Downloaded /);
-  expect(states.map((state) => state.text)).not.toContain('Opening the saved counts…');
-  expectSteady(states.slice(deleting - 1));
-  // The kept height holds at the width it was taken at (review r4 L2 of #2023): turned to 1280 px, the line is one row
-  // with no blank band under it; back at 390 px it keeps the part's height.
-  await page.setViewportSize({ width: 1280, height: 844 });
-  await expect.poll(() => bandBelow(line), { message: 'the blank band under the line at 1280 px' }).toBeLessThan(1);
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(async () => Math.abs((await line.boundingBox())!.height - answer)).toBeLessThan(1);
-  await deletes(page, 'release', '562');
-  await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
-  expect(site.ranges).toHaveLength(asked);
-  expect((await lineStates(page)).map((state) => state.text)).not.toContain('Opening the saved counts…');
-});
+// Two phone widths: "Deleting the saved counts…" fits beside Continue at 412 px in every browser, and at 390 px in Firefox
+// 162 only (by 0.2 px of its 308 px line; in Chromium it is 1.2 px too wide). It went up there from the part's own row.
+for (const width of [390, 412]) {
+  test(`Cancel stops the download and keeps what came; Delete removes it, and nothing opens it meanwhile (${width} px)`, async ({ page }) => {
+    const site = await stubSite(page);
+    await holdDeletes(page);
+    await openBlastn(page);
+    const backend = await storageOpened(page);
+    await cutFirstDownload(page, site, 200_000);
+    if (backend !== 'opfs') return expectNothingKept(page);
+    await expect(page.getByTestId('counts-continue')).toBeVisible();
+    let open!: () => void;
+    site.gate = new Promise<void>((resolve) => (open = resolve));
+    await page.getByTestId('counts-continue').click();
+    await page.getByTestId('counts-cancel').click();
+    // The part's line is two rows: Continue, then its sentence with Delete.
+    await page.setViewportSize({ width, height: 844 });
+    await page.evaluate(recordLine);
+    open();
+    await expect(note(page)).toHaveText(/^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/);
+    await expect(page.getByTestId('counts-continue')).toBeVisible();
+    // While Delete removes the part, the line says so and offers neither Continue nor Delete: Continue keeps its place,
+    // hidden, and a press of it does nothing. Dev said "Opening the saved counts…" of the part being removed (review r3 L2
+    // of #2023).
+    const asked = site.ranges.length;
+    const line = page.getByTestId('counts-line');
+    const answer = (await line.boundingBox())!.height;
+    await deletes(page, 'hold', '562');
+    await page.getByTestId('counts-delete').click();
+    await expect(note(page)).toHaveText('Deleting the saved counts…');
+    await expect(page.getByTestId('counts-delete')).toHaveCount(0);
+    await expect(page.getByTestId('counts-continue')).toBeHidden();
+    await page.getByTestId('counts-continue').dispatchEvent('click');
+    await expect(note(page)).toHaveText('Deleting the saved counts…');
+    // Nothing moves from the part's line to the Delete's: the line keeps its box (review r3 L1 of #2023).
+    const states = await lineStates(page);
+    const deleting = states.findIndex((state) => state.text === 'Deleting the saved counts…');
+    expect(states[deleting - 1]?.text, JSON.stringify(states)).toMatch(/^Downloaded /);
+    expect(states.map((state) => state.text)).not.toContain('Opening the saved counts…');
+    expectSteady(states.slice(deleting - 1));
+    // The kept height holds at the width it was taken at (review r4 L2 of #2023): turned to 1280 px, the line is one row
+    // with no blank band under it; back at the phone's width it keeps the part's height.
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await expect.poll(() => bandBelow(line), { message: 'the blank band under the line at 1280 px' }).toBeLessThan(1);
+    await page.setViewportSize({ width, height: 844 });
+    await expect.poll(async () => Math.abs((await line.boundingBox())!.height - answer)).toBeLessThan(1);
+    await deletes(page, 'release', '562');
+    await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
+    expect(site.ranges).toHaveLength(asked);
+    expect((await lineStates(page)).map((state) => state.text)).not.toContain('Opening the saved counts…');
+  });
+}
 
 test('a file that changed on the site (another Last-Modified) is downloaded again from its first byte', async ({ page }) => {
   const site = await stubSite(page);

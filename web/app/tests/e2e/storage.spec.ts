@@ -3,6 +3,7 @@
 // quota that runs out. Each test uses its own Chromium profile on disk (support/profile.ts)
 // and the Chrome DevTools Protocol to freeze a tab and to set the quota.
 import { readFile } from 'node:fs/promises';
+import { FULL_QUOTA } from './harness/protocol';
 import {
   expectResult,
   heldSessionLocks,
@@ -151,9 +152,7 @@ test('a run that runs out of storage fails with the reason; earlier results stay
 }) => {
   const page = await openApp(profile.context);
   await runSearch(page, 1);
-  // A quota of zero, not the current usage: navigator.storage.estimate() can lag behind the
-  // usage that Chromium checks, which would leave room for the next run.
-  await setQuota(page, 0);
+  await setQuota(page, FULL_QUOTA);
   try {
     await startSearch(page);
     await expect(page.getByTestId('run-2-option')).toHaveAttribute('data-status', 'failed');

@@ -11,18 +11,36 @@ import { ref, type Ref } from 'vue';
  */
 export function answerHeight(line: Element): number {
   const top = line.getBoundingClientRect().top;
-  const rows = [...line.children].filter((child) => !child.matches('.error, .muted'));
-  return Math.max(0, ...rows.map((child) => child.getBoundingClientRect().bottom - top));
+  return Math.max(0, ...answerItems(line).map((child) => child.getBoundingClientRect().bottom - top));
+}
+
+/** The items of a line's answer: its button, its sentence and what follows it, without the messages. */
+function answerItems(line: Element): Element[] {
+  return [...line.children].filter((child) => !child.matches('.error, .muted'));
 }
 
 /**
- * The box of a line's last drawn answer: its height, and the width of the page it was laid out at. The height holds only
- * at that width: a line's rows wrap with the page (at 390 px the saved 16S set's row is three rows, 86 px; at 1280 px one,
+ * Whether the line's sentence, its second item, has wrapped to a row under the button, its first. The words of a line
+ * that waits are shorter than its answer's: at the widths where they fit beside the button and the answer does not (a
+ * counts line whose Delete runs, in Chromium 160: pages of 392 to 465 px, most phones), the sentence went up beside the
+ * button and came back down at the next answer.
+ */
+function sentenceWrapped(line: Element): boolean {
+  const [button, sentence] = answerItems(line);
+  if (button === undefined || sentence === undefined) return false;
+  return sentence.getBoundingClientRect().top >= button.getBoundingClientRect().bottom;
+}
+
+/**
+ * The box of a line's last drawn answer: its height, whether its sentence had a row of its own under the button
+ * (`ownRow`, the class that keeps it there), and the width of the page it was laid out at. The box holds only at that
+ * width: a line's rows wrap with the page (at 390 px the saved 16S set's row is three rows, 86 px; at 1280 px one,
  * 34 px), so a page that turned or was resized while the line waited kept a blank band under its words until the answer
  * (review r4 L2 of #2023).
  */
 export interface AnswerBox {
   readonly height: number;
+  readonly ownRow: boolean;
   readonly width: number;
 }
 
@@ -33,16 +51,16 @@ export interface AnswerBox {
 export function answerBox(line: Element): AnswerBox {
   const page = pageWidth();
   page.value = layoutWidth();
-  return { height: answerHeight(line), width: page.value };
+  return { height: answerHeight(line), ownRow: sentenceWrapped(line), width: page.value };
 }
 
 /**
- * The least height of a line that waits for its next answer: the kept box's, while the page is laid out at the width the
- * box was taken at; at any other width, none, so that the line has its own height. Back at that width the box holds again.
- * Read in a render or a computed, it follows the page's width.
+ * The box that a line keeps while it waits for its next answer: `box`, while the page is laid out at the width it was
+ * taken at; at any other width, none, so that the line has its own height and rows. Back at that width the box holds
+ * again. Read in a render or a computed, it follows the page's width.
  */
-export function boxHeight(box: AnswerBox | undefined): number | undefined {
-  return box !== undefined && box.width === pageWidth().value ? box.height : undefined;
+export function heldBox(box: AnswerBox | undefined): AnswerBox | undefined {
+  return box !== undefined && box.width === pageWidth().value ? box : undefined;
 }
 
 /**

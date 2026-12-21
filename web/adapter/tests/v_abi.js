@@ -1029,6 +1029,7 @@ function checkSurface(reactor, native) {
       assert.equal(reactor.call("losat_web2_release", reg.status).status, 0);
     }
   }
+  checkLetters(reactor);
   // register with parse_deflines=1 matches register_inputs on CheckDataLine boundary inputs (Finding 2).
   const spJunk = Buffer.from(">sp|P99987.1|NAME_J\nEEEEEE\n%%%%%%\n");
   const tiJunk = Buffer.from(">gnl|TI|12400\nEEEEEE\n%%%%%%\n");
@@ -1054,6 +1055,64 @@ function checkSurface(reactor, native) {
     assert.match(begun.error, error);
   }
   checkFiles(reactor);
+}
+
+// The letters of one record (`losat_web2_letters_begin` / `_chunk` / `_end`, ABI version 20; line WPUB item S14,
+// 2026-12-21) against letters written out here, read from the record's own bytes or, where the input has both a CR
+// without its LF and an LF, from the whole input; their number is the scan's `length`.
+function checkLetters(reactor) {
+  const read = (reader, input, record, size) => {
+    const handle = reactor.call("losat_web2_letters_begin", ...reader, record).status;
+    assert.ok(handle > 0);
+    const letters = [];
+    for (let at = 0; at < input.length; at += size) {
+      const chunk = reactor.call("losat_web2_letters_chunk", handle, input.subarray(at, at + size));
+      if (chunk.streams.has(14)) letters.push(chunk.streams.get(14));
+      if (chunk.status !== 0) {
+        if (chunk.status < 0) return chunk.error;
+        break;
+      }
+    }
+    const end = reactor.call("losat_web2_letters_end", handle);
+    if (end.status !== 0) return end.error;
+    if (end.streams.has(14)) letters.push(end.streams.get(14));
+    const text = Buffer.concat(letters).toString();
+    assert.deepEqual(JSON.parse(end.streams.get(2).toString()), { length: text.length });
+    return [text];
+  };
+  const nucleotide = ["blastn", 1, 1, 0], protein = ["blastp", 0, 1, 0];
+  for (const [label, reader, input, want] of [
+    ["LF, lower case, U", nucleotide, ">a\nacgu\nRYN\n\n>b x\n;c\nGG\n", ["ACGTRYN", "GG"]],
+    ["CRLF", nucleotide, ">a\r\nAC\r\nGT\r\n>b\r\nTT", ["ACGT", "TT"]],
+    ["a gap line", nucleotide, ">a\nAC\n>?5\nGT\n>b\n>?unk100\nA\n", ["ACNNNNNGT", "N".repeat(100) + "A"]],
+    ["a gap line, protein", protein, ">a\nMK\n>?3\nLV*\n>b\nUOJ\n", ["MKXXXLV*", "UOJ"]],
+  ]) {
+    const bytes = Buffer.from(input);
+    const begun = reactor.call("losat_web2_scan_begin", ...reader).status;
+    assert.equal(reactor.call("losat_web2_scan_chunk", begun, bytes).status, 0);
+    const { records } = JSON.parse(reactor.call("losat_web2_scan_end", begun).streams.get(2).toString());
+    assert.deepEqual(records.map((record) => record.length), want.map((letters) => letters.length), `letters, ${label}: the scan`);
+    for (const size of [1, 7, bytes.length]) {
+      want.forEach((letters, record) => {
+        const { header_offset: from, end_offset: to } = records[record];
+        assert.deepEqual(read(reader, bytes.subarray(from, to), 0, size), [letters], `letters, ${label}, record ${record}, its bytes`);
+        assert.deepEqual(read(reader, bytes, record, size), [letters], `letters, ${label}, record ${record}, the input`);
+      });
+      assert.equal(read(reader, bytes, 2, size), "record 2 is not in the input, which has 2 records");
+    }
+  }
+  // Molecules of -parse_deflines: the letters are as many as the scan with the same reader counts.
+  for (const [program, file, lengths] of [["blastn", "s_sp_nucx_bn.fa", [300]], ["blastp", "s_ti_prot.fa", [107, 110]]]) {
+    const bytes = fs.readFileSync(path.join(ROOT, "LOSAT/tests/fasta/outfmt0/pd_mol", file));
+    lengths.forEach((length, record) => assert.equal(read([program, 1, 1, 1], bytes, record, 64)[0].length, length, `letters, ${file}`));
+  }
+  // More than one chunk of 1 MiB from one call.
+  assert.deepEqual(read(nucleotide, Buffer.from(">a\n>?3000000\nAC\n"), 0, 64), ["N".repeat(3000000) + "AC"]);
+  // The reader's words, the arguments, and a handle that is not open.
+  assert.match(read(protein, Buffer.from("2HHB\nMK\n"), 0, 64), /^the first line of the query \("2HHB"\) is not a defline /);
+  assert.match(reactor.call("losat_web2_letters_begin", "blastp", 2, 1, 0, 0).error, /^unknown input role 2$/);
+  assert.match(reactor.call("losat_web2_letters_chunk", 999999, Buffer.from("A")).error, /^unknown letter reading 999999$/);
+  assert.match(reactor.call("losat_web2_letters_end", 999999).error, /^unknown letter reading 999999$/);
 }
 
 // The words with which the command line prints its help or its version (line WQA's D14, 2026-11-20; abi_v2.md §5 stream
@@ -2428,7 +2487,7 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 19);
+    assert.equal(own.exports.losat_web2_abi_version(), 20);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);

@@ -1732,16 +1732,86 @@ def makeblastdb() -> list[dict]:
     return rows
 
 
+# The files that a run of `blastdbcmd` sees (`blastdbcmd`): published path -> source under LOSAT/tests. `tm` is a protein
+# alias over two databases of version 4, `pdbp` and `ndbp` are databases of version 5 with parsed Seq-ids, `nz_n` and
+# `nz_nc` two of version 4.
+BLASTDBCMD_FILES = {
+    "tm.pal": "db_search/tm_2vol.pal",
+    **{f"tm_2vol_{part}.{extension}": f"db_search/tm_2vol_{part}.{extension}" for part in "ab" for extension in "phr pin psq".split()},
+    **{f"{name}.{extension}": f"db_search/{name}.{extension}" for name in ("nz_n", "nz_nc") for extension in "nhr nin nog nsd nsi nsq".split()},
+    **{f"ndbp.{extension}": f"dropin_corpus/ndbp.{extension}" for extension in "ndb nhr nin nog nos not nsq ntf nto".split()},
+    **{f"pdbp.{extension}": f"dropin_corpus/pdbp.{extension}" for extension in "pdb phr pin pog pos pot psq ptf pto".split()},
+}
+
+
+def blastdbcmd() -> list[dict]:
+    """The runs of `blastdbcmd` (`"tool": "run"`) and the checks of its argv (`"tool": "validate"`), compared with the
+    command line's run of the same words in a folder of the same files (line WPUB item S14, 2026-12-21): one sequence by
+    its number, which LOSAT Web asks for a hit of a `-db` search (an alias file `one.<nal|pal>` with `FIRST_OID` and
+    `LAST_OID`, over the `-db` words of the search), the batch forms, `-info`, `-list`, `-out` and `-logfile`, the
+    errors. `"expect"` as in `tool`."""
+    tests = REPO / "LOSAT/tests"
+    directory = REPO / "LOSAT/target/v_abi_blastdbcmd"
+    directory.mkdir(parents=True, exist_ok=True)
+    files = {name: str(tests / source) for name, source in BLASTDBCMD_FILES.items()}
+    aliases = {}
+    for name, kind, databases, oid in (("tm0", "prot", "tm", 0), ("tm1", "prot", "tm", 1), ("n0", "nucl", "ndbp", 0),
+                                       ("n2", "nucl", "ndbp", 2), ("p1", "prot", "pdbp", 1),
+                                       ("nz0", "nucl", "nz_n nz_nc", 0), ("nz1", "nucl", "nz_nc nz_n", 1)):
+        source = directory / f"{name}.{kind[0]}al"
+        source.write_text(f"TITLE one\nDBLIST {databases}\nFIRST_OID {oid + 1}\nLAST_OID {oid + 1}\n")
+        files[source.name] = str(source)
+        aliases[name] = kind
+    (directory / "batch.txt").write_text("gnl|BL_ORD_ID|1\n")
+    files["batch.txt"] = str(directory / "batch.txt")
+    rows: list[dict] = []
+
+    def add(case_id: str, words: str, expect: str | None = None, kind: str = "run") -> None:
+        row = {"program": "blastdbcmd", "tool": kind, "argv": shlex.split(words), "cwd": str(tests), "files": files,
+               "cases": [f"blastdbcmd.{case_id}"], "frozen": {}}
+        if expect is not None:
+            row["expect"] = expect
+        rows.append(row)
+
+    for name, kind in aliases.items():
+        one = f"-db {name} -dbtype {kind} -entry all"
+        add(f"{name}.whole", f"{one} -outfmt %s")
+        add(f"{name}.range", f"{one} -range 3-11 -outfmt '%l %s'")
+        add(f"{name}.fasta", f"{one} -outfmt %f")
+        if kind == "nucl":
+            add(f"{name}.minus", f"{one} -range 3-11 -strand minus -outfmt %s")
+    add("info", "-db tm -dbtype prot -info")
+    add("metadata", "-db ndbp -dbtype nucl -metadata")
+    add("batch.v4", "-db nz_n -dbtype nucl -entry_batch batch.txt -outfmt %s", "failure")
+    add("batch.v5", "-db ndbp -dbtype nucl -entry_batch batch.txt -outfmt %s", "failure")
+    add("out", "-db ndbp -dbtype nucl -entry all -out all.fa")
+    add("out.logfile", "-db nz_n -dbtype nucl -info -out info.txt -logfile run.log")
+    add("missing", "-db none -dbtype nucl -info", "failure")
+    add("entry_none", "-db ndbp -dbtype nucl -entry none -logfile run.log", "failure")
+    add("help", "-help")
+    add("version", "-version")
+    for case_id, words, expect in (
+            ("valid", "-db ndbp -entry all -outfmt %s", None),
+            ("missing", "-db none -info", "late_failure"),
+            ("unknown_option", "-nosuchoption", "failure"),
+            ("range_info", "-db ndbp -info -range 1-5", "failure"),
+            ("out.nodir", "-db ndbp -entry all -out nodir/x", "failure")):
+        add(f"validate.{case_id}", words, expect, kind="validate")
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--suite", choices=["quick", "full"], default="quick")
-    parser.add_argument("--group", choices=["fasta_input"], help="one group of the full suite alone")
+    parser.add_argument("--group", choices=["fasta_input", "blastdbcmd"], help="one group of the full suite alone")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.group and args.suite != "full":
         parser.error("--group selects a group of --suite full")
     if args.group == "fasta_input":
         searches = fasta_input()
+    elif args.group == "blastdbcmd":
+        searches = blastdbcmd()
     elif args.suite == "full":
         searches = group(capture.all_cases(set(FORMATS)), frozen=True) + outfmt0_fixtures() + fasta_input()
     else:
@@ -1759,6 +1829,7 @@ def main() -> int:
         searches += tool()
         searches += masking()
         searches += makeblastdb()
+        searches += blastdbcmd()
     args.out.write_text(json.dumps(searches, indent=2) + "\n")
     print(f"{len(searches)} searches -> {args.out}")
     return 0

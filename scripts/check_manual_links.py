@@ -7,14 +7,19 @@ Manual sources (SRC_DIR, built by mdBook):
   `#fragment` names a heading of that page (mdBook heading ids).
 - Text outside code says none of "verification", "verify", "verified", "certified",
   "certification": the Owner's rule for text users read (2026-11-04).
+- A row of a table (a header line and a delimiter row, then rows up to a blank line or the
+  start of another block; in a list item or a block quote too; `table_rows` lists its
+  rules and limits) has no unescaped `|` inside a code span: GFM ends the cell there even
+  inside backticks, so write `\\|` (mdBook shows `|`).
 
 Repository Markdown files (--repo-readme PATH):
 - Relative links, <img>, <source srcset>, and <a> targets stay inside --repo-root and
   exist (with valid `#fragment` heading anchors on `.md` targets).
 - Text outside code contains none of the forbidden words above.
+- The table `|` check above (GitHub renders tables the same way).
 
 Package READMEs (--package-readme PATH, for crates.io / PyPI / npm):
-- Same forbidden-word check outside code.
+- Same forbidden-word check outside code, and the same table `|` check.
 - Only https:// URLs or same-page `#fragment` heading anchors are allowed; relative file
   paths fail because package registries do not serve files outside the README.
 
@@ -36,8 +41,26 @@ HTML_SRC = re.compile(r"""<img\s[^>]*src=["']([^"']+)["']""", re.IGNORECASE)
 HTML_SRCSET = re.compile(r"""<source\s[^>]*srcset=["']([^"']+)["']""", re.IGNORECASE)
 HTML_HREF = re.compile(r"""<a\s[^>]*href=["']([^"']+)["']""", re.IGNORECASE)
 HEADING = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
-FENCE = re.compile(r"^\s*(```|~~~)")
+LIST_MARKER = r"(?:[-*+]|[0-9]{1,9}[.)])"
+FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
+OPENING_FENCE = re.compile(rf"^\s*(?:{LIST_MARKER}[ \t]+)*(`{{3,}}|~{{3,}})")
 INLINE_CODE = re.compile(r"`+[^`]*`+")
+QUOTE_MARKERS = re.compile(r"^(?:[ ]{0,3}>[ ]?)*")
+QUOTE_MARKERS_IN_LISTS = re.compile(rf"^(?:[ \t]*(?:{LIST_MARKER}[ \t]+)*>[ ]?)*")
+LIST_ITEM = re.compile(rf"^([ \t]*)({LIST_MARKER})([ \t]+|$)")
+HEADING_LINE = re.compile(r"^[ ]{0,3}#{1,6}(?:[ \t]|$)")
+THEMATIC_BREAK = re.compile(r"^[ ]{0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+SETEXT_UNDERLINE = re.compile(r"^[ ]{0,3}-+[ \t]*$")
+HTML_BLOCK_START = re.compile(
+    r"^[ ]{0,3}(?:<(?:script|pre|style|textarea)(?:[\s>]|$)|<!--|<\?|(?-i:<![A-Z])|<!\[CDATA\["
+    r"|</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details"
+    r"|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr"
+    r"|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param"
+    r"|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|/?>|$))",
+    re.IGNORECASE,
+)
+DELIMITER_ROW = re.compile(r"^[ \t]*(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$")
+UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 ATTR_URL = re.compile(r"""(?:src|srcset|href)=["'][^"']*["']""", re.IGNORECASE)
 FORBIDDEN = re.compile(r"\b(verif(?:y|ied|ies|ication|ying)|certif(?:ied|ication|y))\b", re.IGNORECASE)
 
@@ -57,14 +80,35 @@ def heading_id(text: str) -> str:
 
 
 def prose_lines(text: str):
-    """(line number, line) of the lines outside fenced code blocks."""
-    in_fence = False
+    """(line number, line) of the lines outside fenced code blocks. A fence may open after list
+    markers on its line; it then also ends with that list item, at a line with text
+    indented less than the opening run. A run of backticks does not open a fence where
+    the rest of its line holds a backtick (CommonMark: that line is text). A fence
+    closes at a line of its own character, at least as long as the opening run, with
+    nothing after it, indented less than the opening line's indent + 4 (a line indented
+    further is code; tabs count to the next multiple of 4)."""
+    fence = None
+    opened_at = 0
+    item_column = 0
     for number, line in enumerate(text.splitlines(), 1):
-        if FENCE.match(line):
-            in_fence = not in_fence
-            continue
-        if not in_fence:
+        if fence and line.strip() and len(line[: -len(line.lstrip())].expandtabs(4)) < item_column:
+            fence = None
+        match = (OPENING_FENCE if fence is None else FENCE).match(line)
+        indent = len(line[: match.start(1)].expandtabs(4)) if match else 0
+        if fence is None:
+            if match and not (match.group(1)[0] == "`" and "`" in line[match.end() :]):
+                fence, opened_at = match.group(1), indent
+                item_column = indent if line[: match.start(1)].strip() else 0
+                continue
             yield number, line
+        elif (
+            match
+            and match.group(1)[0] == fence[0]
+            and len(match.group(1)) >= len(fence)
+            and not line[match.end() :].strip()
+            and indent < opened_at + 4
+        ):
+            fence = None
 
 
 def anchors(path: Path) -> set[str]:
@@ -106,6 +150,153 @@ def _check_forbidden(label: str, number: int, prose: str, problems: list[str]) -
         problems.append(f"{label}:{number}: says '{word}' (use 'check', 'Supported' or 'Not yet supported')")
 
 
+def _code_spans(line: str) -> list[str]:
+    """Code spans of one line, as CommonMark finds them: a run of n backticks opens a span
+    that the next run of exactly n backticks closes; a backslash outside a span escapes the
+    next character; a run with no closing run is literal text."""
+    spans: list[str] = []
+    i = 0
+    while i < len(line):
+        if line[i] == "\\":
+            i += 2
+            continue
+        if line[i] != "`":
+            i += 1
+            continue
+        run = len(line[i:]) - len(line[i:].lstrip("`"))
+        close = re.compile(rf"(?<!`)`{{{run}}}(?!`)")
+        found = close.search(line, i + run)
+        if found is None:
+            i += run
+            continue
+        spans.append(line[i : found.end()])
+        i = found.end()
+    return spans
+
+
+def _cell_count(row: str) -> int:
+    """Cells of a table row as GFM splits it: at every unescaped `|`, code spans included."""
+    row = row.strip()
+    if row.startswith("|"):
+        row = row[1:]
+    if row.endswith("|") and not row.endswith("\\|"):
+        row = row[:-1]
+    return len(UNESCAPED_PIPE.split(row))
+
+
+def _after_list_markers(body: str) -> str:
+    """The text of a line after its list markers (none, one, or nested ones on one line)."""
+    while match := LIST_ITEM.match(body):
+        body = body[match.end() :]
+    return body
+
+
+def _starts_block(text: str) -> bool:
+    """A line that starts a heading, thematic break, list item or HTML block (CommonMark
+    types 1 to 6) at an indent of 3 or less: any of these ends a table body."""
+    item = LIST_ITEM.match(text)
+    return bool(
+        HEADING_LINE.match(text)
+        or THEMATIC_BREAK.match(text)
+        or (item and len(item.group(1).expandtabs(4)) <= 3)
+        or HTML_BLOCK_START.match(text)
+    )
+
+
+def table_rows(text: str) -> set[int]:
+    """Line numbers of the rows of GFM tables (header and body rows), outside fenced code.
+
+    A table starts where a line is followed by a delimiter row with the same number of
+    cells, at the same block-quote depth or deeper (GitHub takes a line that continues a
+    quoted paragraph without its `>` as the header). The body is at the delimiter row's
+    depth. The header may follow list markers on its line. It is read with and without
+    them (GitHub keeps a marker that cannot start a list item as header text), and
+    either reading makes a header if it is not empty, is not a heading or thematic
+    break, and has the delimiter row's number of cells. A delimiter of `-` only with no
+    `|` is a setext underline. Tabs count as indentation. The body runs to a blank line,
+    a fence, a change of block-quote depth, or a line that starts a heading, thematic
+    break, list item or HTML block of types 1 to 6 at an indent of 3 or less, as GitHub
+    reads them: `<search>` and `<!` with a lower-case letter start no block there.
+    GitHub's type-6 list also has `source`; it is left out on purpose, the safe side:
+    mdBook keeps a `<source>` line as a row and breaks the row after it.
+
+    Where GFM's container rules would refuse a table or end it, the finder keeps checking:
+    it does not follow list item content columns, lazy continuation lines, indented code
+    or HTML blocks. So a table-shaped block that a renderer shows as indented code, raw
+    HTML or paragraph text is checked too, and so is a line after a table that a renderer
+    reads as indented code, a type-7 HTML block or a block nested deeper than an indent of
+    3.
+
+    Block-quote markers are read in two ways, and a row that either way finds counts: at an
+    indent of 3 or less, and at any indent or after list markers. The second finds a block
+    quote in a list item; the first finds a header where GitHub keeps an indented `>` as text
+    (`Text` / `    > | A | B |` / a delimiter row of 3 cells).
+
+    Known cases that it does not follow, so rows there are missed:
+    - Fence lines that prose_lines reads otherwise than GFM, so that it hides lines GFM
+      shows: one inside an HTML block, one in indented code, one after a list marker that
+      starts no list item (`2.` after a paragraph line), an unclosed one on a later line of
+      a list item, which GFM closes with the item, and a closing line that GFM keeps as code
+      because the opening fence was indented 1 to 3 past its container's column (it is
+      indented 4 or more past that column, but less than the opening's indent + 4; GFM's
+      real closing line then opens a fence for prose_lines).
+    - Two that only GitHub breaks: a header with an indented `>` kept as text inside a quote
+      in a list item, and a header in a list item indented less than its delimiter row, to
+      which GitHub adds an empty cell."""
+    lines = list(prose_lines(text))
+    return _table_rows(lines, QUOTE_MARKERS) | _table_rows(lines, QUOTE_MARKERS_IN_LISTS)
+
+
+def _table_rows(lines: list[tuple[int, str]], quote_markers: re.Pattern[str]) -> set[int]:
+    """The rows that `table_rows` finds in these lines with one reading of quote markers."""
+    found: set[int] = set()
+    k = 0
+    while k < len(lines):
+        number, line = lines[k]
+        quote = quote_markers.match(line).group(0)
+        depth = quote.count(">")
+        raw = line[len(quote) :]
+        if k + 1 < len(lines) and lines[k + 1][0] == number + 1:
+            next_line = lines[k + 1][1]
+            next_quote = quote_markers.match(next_line).group(0)
+            delimiter = next_line[len(next_quote) :]
+            if (
+                next_quote.count(">") >= depth
+                and DELIMITER_ROW.match(delimiter)
+                and not ("|" not in delimiter and SETEXT_UNDERLINE.match(delimiter))
+                and any(
+                    header.strip()
+                    and not (HEADING_LINE.match(header) or THEMATIC_BREAK.match(header))
+                    and _cell_count(header) == _cell_count(delimiter)
+                    for header in (raw, _after_list_markers(raw))
+                )
+            ):
+                found.update((number, lines[k + 1][0]))
+                last = lines[k + 1][0]
+                depth = next_quote.count(">")
+                k += 2
+                while k < len(lines) and lines[k][0] == last + 1:
+                    row_number, row = lines[k]
+                    row_quote = quote_markers.match(row).group(0)
+                    row_body = row[len(row_quote) :]
+                    if row_quote.count(">") != depth or not row_body.strip() or _starts_block(row_body):
+                        break
+                    found.add(row_number)
+                    last = row_number
+                    k += 1
+                continue
+        k += 1
+    return found
+
+
+def _check_table_pipes(label: str, number: int, line: str, rows: set[int], problems: list[str]) -> None:
+    if number not in rows:
+        return
+    for span in _code_spans(line):
+        if UNESCAPED_PIPE.search(span):
+            problems.append(f"{label}:{number}: {span} has a '|' that ends the table cell (write \\|)")
+
+
 def _resolve_anchor_check(
     label: str,
     number: int,
@@ -144,7 +335,10 @@ def check(src: Path) -> list[str]:
     src_resolved = src.resolve()
     for page in sorted(pages - {"SUMMARY.md"}):
         path = src / page
-        for number, line in prose_lines(path.read_text(encoding="utf-8")):
+        text = path.read_text(encoding="utf-8")
+        rows = table_rows(text)
+        for number, line in prose_lines(text):
+            _check_table_pipes(page, number, line, rows, problems)
             prose = INLINE_CODE.sub("", line)
             _check_forbidden(page, number, prose, problems)
             for target in _extract_targets(prose):
@@ -176,7 +370,10 @@ def check_repo_markdown(path: Path, repo_root: Path | None = None) -> list[str]:
         label = str(path)
 
     anchor_cache: dict[Path, set[str]] = {}
-    for number, line in prose_lines(path_resolved.read_text(encoding="utf-8")):
+    text = path_resolved.read_text(encoding="utf-8")
+    rows = table_rows(text)
+    for number, line in prose_lines(text):
+        _check_table_pipes(label, number, line, rows, problems)
         prose = INLINE_CODE.sub("", line)
         _check_forbidden(label, number, prose, problems)
         for target in _extract_targets(prose):
@@ -203,7 +400,10 @@ def check_package_readme(path: Path, display_name: str | None = None) -> list[st
     label = display_name or str(path)
     anchor_cache: dict[Path, set[str]] = {}
     path_resolved = path.resolve()
-    for number, line in prose_lines(path_resolved.read_text(encoding="utf-8")):
+    text = path_resolved.read_text(encoding="utf-8")
+    rows = table_rows(text)
+    for number, line in prose_lines(text):
+        _check_table_pipes(label, number, line, rows, problems)
         prose = INLINE_CODE.sub("", line)
         _check_forbidden(label, number, prose, problems)
         for target in _extract_targets(prose):

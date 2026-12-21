@@ -156,6 +156,185 @@ class CheckManualLinks(unittest.TestCase):
         problems = "\n".join(check_manual_links.check(src))
         self.assertIn("SUMMARY.md:2: lists intro.md more than once", problems)
 
+    def test_table_row_pipe_inside_code_span(self):
+        src = book(
+            {
+                "SUMMARY.md": "- [Intro](intro.md)\n",
+                "intro.md": (
+                    "# Intro\n\n"
+                    "| Option | Values |\n"
+                    "|---|---|\n"
+                    "| `-strand` | `both|plus` |\n"
+                    "| `-strand` | `both\\|plus` |\n"
+                    "| ``a`|`b`` | `x` \\| `y` |\n"
+                    "| \\`not|code\\` | `open | x |\n"
+                    "| `x ``y|z` |\n"
+                    "\n"
+                    "Prose `a|b` is not a table row.\n"
+                    "| `a|b` starts a paragraph line, not a table.\n\n"
+                    "```text\n| A | B |\n|---|---|\n| `a|b` | in a fence |\n```\n"
+                ),
+            }
+        )
+        problems = check_manual_links.check(src)
+        self.assertEqual(len(problems), 3, problems)
+        self.assertIn("intro.md:5: `both|plus` has a '|' that ends the table cell", problems[0])
+        self.assertIn("intro.md:7: ``a`|`b`` has a '|'", problems[1])
+        self.assertIn("intro.md:9: `x ``y|z` has a '|'", problems[2])
+
+    def test_tables_are_found_as_gfm_finds_them(self):
+        rows = check_manual_links.table_rows
+        table = "| A | B |\n|---|---|\n| `a|b` | x |\n"
+        rows_after = "| A | B |\n|---|---|\n| x | y |\n{}\n| `a|b` | z |\n"
+        # No leading pipe: header, delimiter and body rows.
+        self.assertEqual(rows("A | B\n--|--\n`a|b` | end\n\nafter\n"), {1, 2, 3})
+        # A block quote, and a table inside a list item.
+        self.assertEqual(rows("> | A | B |\n> |---|---|\n> | `a|b` | end |\n"), {1, 2, 3})
+        self.assertEqual(rows("- item\n\n  | A | B |\n  |---|---|\n  | `a|b` | end |\n"), {3, 4, 5})
+        # A paragraph line that starts with a pipe; a table after a paragraph line.
+        self.assertEqual(rows("Some text\n| `a|b` is fine here\n"), set())
+        self.assertEqual(rows("Text\n" + table), {2, 3, 4})
+        # Delimiter cells must match the header; a setext underline is not a delimiter row.
+        self.assertEqual(rows("| A | B |\n|---|\n| x | y |\n"), set())
+        self.assertEqual(rows("| A |\n|---|---|\n| `a|b` | x |\n"), set())
+        self.assertEqual(rows("Title\n---\n"), set())
+        self.assertEqual(rows("| A |\n---\n| `a|b` |\n"), set())
+        self.assertEqual(rows("| A |\n:---\n| `a|b` |\n"), {1, 2, 3})
+        # GitHub needs no `|` at all; a delimiter row after a blank line has no header.
+        self.assertEqual(rows("A\n:---\nx `a|b`\n"), {1, 2, 3})
+        self.assertEqual(rows("Text\n\n|---|\n| `a|b` |\n"), set())
+        # A heading or a thematic break is not a header.
+        self.assertEqual(rows("# A | B\n|---|---|\n| `a|b` | x |\n"), set())
+        self.assertEqual(rows("***\n|---|\n| `a|b` |\n"), set())
+        # Header and delimiter row: adjacent (a fence between them breaks the table), the
+        # delimiter row at the header's block-quote depth or deeper.
+        self.assertEqual(rows("| A | B |\n```\nx\n```\n|---|---|\n| `a|b` | x |\n"), set())
+        self.assertEqual(rows("> | A |\n|---|\n| x |\n"), set())
+        # GitHub: a header that continues a quoted paragraph without its `>`. With no quote
+        # above it the same lines are no table: the safe side.
+        self.assertEqual(rows("> Text\n| A | B |\n> |---|---|\n> | `a|b` | x |\n"), {2, 3, 4})
+        self.assertEqual(rows("| A |\n> |---|\n> | x |\n| y |\n"), {1, 2, 3})
+        # A fence closes only at a line of its own character, at least as long (a longer run
+        # closes it too), with nothing after it but spaces or a tab.
+        fences = ("~~~\n```\n~~~\n", "````\n```\n````\n", "```\n```python\n```\n", "~~~~\n~~~\n~~~~\n")
+        for fence in fences + ("```\nx\n````\n", "```\nx\n```   \n", "```\nx\n```\t\n"):
+            self.assertEqual(rows(fence + table), {4, 5, 6}, fence)
+        # A run of backticks whose line holds another backtick is text, not a fence (a run of
+        # tildes may hold one).
+        self.assertEqual(rows("``` x`y\n``` x`y\n\n" + table), {4, 5, 6})
+        self.assertEqual(rows("```foo``` is inline code.\n```bar``` too.\n\n" + table), {4, 5, 6})
+        self.assertEqual(rows("``` x`y\n\n" + table + "\n```\n"), {3, 4, 5})
+        self.assertEqual(rows("~~~ x`y\n" + table + "~~~\n"), set())
+        # A closing fence line is not a header.
+        self.assertEqual(rows("```\nx\n```\n|---|\n| `a|b` |\n"), set())
+        # A fence closes only at a line indented less than the opening line's indent + 4 (a
+        # tab counts to the next multiple of 4); a line indented further is code.
+        self.assertEqual(rows("```\n    ```\n```\n" + table), {4, 5, 6})
+        self.assertEqual(rows("```\n\t```\n```\n" + table), {4, 5, 6})
+        self.assertEqual(rows("```\nx\n    ```\nmore\n```\n\n" + table), {7, 8, 9})
+        for closing in ("     ```", "\t```"):
+            self.assertEqual(rows(f"- a\n\n  ```\n  x\n{closing}\n\n" + table), {7, 8, 9}, closing)
+        # A fence that opens after list markers; inside a fence such a line is code.
+        self.assertEqual(rows("- ```\n  x\n  ```\n\n" + table), {5, 6, 7})
+        self.assertEqual(rows("1. ```\n   x\n   ```\n\n" + table), {5, 6, 7})
+        self.assertEqual(rows("- 1. ~~~\n     x\n     ~~~\n\n" + table), {5, 6, 7})
+        self.assertEqual(rows("- ```\n  x\n      ```\n  ```\n\n" + table), {6, 7, 8})
+        self.assertEqual(rows("```\n- ```\n```\n" + table), {4, 5, 6})
+        # ... and that ends with its list item: at a line with text indented less than it.
+        self.assertEqual(rows("- ```\n  x\n\n" + table), {4, 5, 6})
+        self.assertEqual(rows("- ```\n | A | B |\n |---|---|\n | `a|b` | x |\n"), {2, 3, 4})
+        self.assertEqual(rows("- ```\n  x\n- ```\n  y\n\n  ```\n" + table), {7, 8, 9})
+        self.assertEqual(rows("- ```\n\n\t| A |\n  |---|\n  | `a|b` |\n  ```\n"), set())
+        # A fence with no list marker on its line does not end at such a line.
+        self.assertEqual(rows("  ```\n" + table + "  ```\n"), set())
+        self.assertEqual(rows("- ```x``` is code.\n\n" + table), {3, 4, 5})
+        # A header after list markers, nested ones included; `- - -` is a thematic break.
+        self.assertEqual(rows("- | A | B |\n  |---|---|\n  | `a|b` | x |\n"), {1, 2, 3})
+        self.assertEqual(rows("- 1. | A | B |\n     |---|---|\n     | `a|b` | x |\n"), {1, 2, 3})
+        self.assertEqual(rows("- - -\n| A |\n|---|\n| `a|b` |\n"), {2, 3, 4})
+        # A body ends at a blank line, a fence, a change of quote depth, or a block start at an
+        # indent of 3 or less; `#1` is not a heading and inline HTML starts no block.
+        self.assertEqual(rows("| A |\n|---|\n| x |\n## Next\n| y |\n"), {1, 2, 3})
+        self.assertEqual(rows("| A |\n|---|\n> | x |\n"), {1, 2})
+        self.assertEqual(rows("| A |\n|---|\n| x |\n```\ny\n```\n| `a|b` |\n"), {1, 2, 3})
+        self.assertEqual(rows("| A | B |\n|---|---|\n#1 | x\n| `a|b` | y |\n"), {1, 2, 3, 4})
+        ends = ("- item `a|b`", "   1. item `a|b`", "* x | `a|b`", "-", "***", "---", "<div>", "<!-- note -->", "<?>")
+        for end in ends + ("<pre>", "<script>", "<style>", "<textarea>", "<!X", "<![CDATA["):
+            self.assertEqual(rows(rows_after.format(end)), {1, 2, 3}, end)
+        self.assertEqual(rows("| A | B |\n|---|---|\n<b>x</b> `a|b` | y\n"), {1, 2, 3})
+        # GitHub's lists of HTML block starts: no `search`, and `<!` needs an upper-case letter.
+        # `<divx>` starts no type-6 block, and `source` is left out of the type-6 list on
+        # purpose: mdBook keeps either line as a row (and breaks the next), GitHub ends the table.
+        for kept in ("<search> x", "<!doctype html>", "<!x x", "<divx>", "<source> x"):
+            self.assertEqual(rows(rows_after.format(kept)), {1, 2, 3, 4, 5}, kept)
+        # Block starts count at an indent of 3 or less.
+        self.assertEqual(rows("| A | B |\n|---|---|\n| x | y |\n    <div> `a|b` | z\n"), {1, 2, 3, 4})
+        # Tabs count as indentation, after a quote marker and before a list marker too.
+        self.assertEqual(rows("- item\n\n\t| A | B |\n\t|---|---|\n\t| `a|b` | x |\n"), {3, 4, 5})
+        self.assertEqual(rows("- | A | B |\n\t|---|---|\n\t| `a|b` | x |\n"), {1, 2, 3})
+        self.assertEqual(rows("-\t| A | B |\n\t|---|---|\n\t| `a|b` | x |\n"), {1, 2, 3})
+        self.assertEqual(rows(">\t| A | B |\n>\t|---|---|\n>\t| `a|b` | x |\n"), {1, 2, 3})
+        self.assertEqual(rows("- a\n\t- | A | B |\n\t  |---|---|\n\t  | `a|b` | x |\n"), {2, 3, 4})
+        # GitHub keeps a marker that cannot start a list item as header text.
+        self.assertEqual(rows("Text\n2. | A |\n|---|---|\n| `a|b` | x |\n"), {2, 3, 4})
+        self.assertEqual(rows("Text\n    - | A |\n|---|---|\n| `a|b` | x |\n"), {2, 3, 4})
+        # Either reading of the line (with or without its markers) makes the header, so the
+        # text GitHub keeps may also look like a heading, a thematic break or nothing.
+        for header in ("\t- # A | B", "2. # A | B", "    - # A | B"):
+            self.assertEqual(rows(f"Text\n{header}\n|---|---|\n| `a|b` | x |\n"), {2, 3, 4}, header)
+        for header in ("\t- ***", "2. ***", "2."):
+            self.assertEqual(rows(f"Text\n{header}\n|---|\n| `a|b` |\n"), {2, 3, 4}, header)
+        # The safe side: where GFM's container rules refuse a table or end it, the finder
+        # keeps checking. Indented code, a list item's content column, lazy lines, HTML blocks:
+        self.assertEqual(rows("Text.\n\n    | A | B |\n    |---|---|\n    | `a|b` | x |\n"), {3, 4, 5})
+        self.assertEqual(rows("- item\n\n      | A | B |\n      |---|---|\n      | `a|b` | x |\n"), {3, 4, 5})
+        self.assertEqual(rows("- | A | B |\n|---|---|\n| `a|b` | x |\n"), {1, 2, 3})
+        self.assertEqual(rows("- item\n| A |\n|---|\n| `a|b` |\n"), {2, 3, 4})
+        self.assertEqual(rows("<div>\n" + table + "</div>\n"), {2, 3, 4})
+        self.assertEqual(rows("<!--\n" + table + "-->\n"), {2, 3, 4, 5})
+        self.assertEqual(rows("<span>\n" + table), {2, 3, 4})
+        # ... and a line after a table that a renderer reads as code or a block nested deeper
+        # than an indent of 3 stays a row.
+        for nested in ("    - item `a|b`", "\t- item `a|b`"):
+            self.assertEqual(rows(f"| A | B |\n|---|---|\n| x | y |\n{nested}\n"), {1, 2, 3, 4}, nested)
+        # A type-7 line after a table stays a row: mdBook keeps it as one (and breaks the next
+        # row), GitHub ends the table there.
+        self.assertEqual(rows("| A | B |\n|---|---|\n| x | y |\n<span>\n| `a|b` | z |\n"), {1, 2, 3, 4, 5})
+        # Tables that mdBook or GitHub makes in these places are all found: nested lists, a
+        # marker that is not a list item, a lone tag before a table, `<search>`, `<?>`.
+        self.assertEqual(rows("- a\n  - b\n    - c\n\n    | A | B |\n    |---|---|\n    | `a|b` | x |\n"), {5, 6, 7})
+        self.assertEqual(rows("Text\n2. x\n" + table), {3, 4, 5})
+        self.assertEqual(rows("    steps:\n      - uses: x\n" + table), {3, 4, 5})
+        self.assertEqual(rows("- item\n<span>\n# H\n" + table), {4, 5, 6})
+        self.assertEqual(rows("Text\n<search> x\n" + table), {3, 4, 5})
+        self.assertEqual(rows("<search> A | B\n---|---\n`a|b` | x\n"), {1, 2, 3})
+        self.assertEqual(rows("<?>\n" + table), {2, 3, 4})
+        self.assertEqual(rows("- item\n\n  > x\n\n    | A | B |\n    |---|---|\n    | `a|b` | x |\n"), {5, 6, 7})
+        # A block quote in a list item, at an indent of 4 or more or after the list marker.
+        quoted = "    > | A | B |\n    > |---|---|\n    > | `a|b` | x |\n"
+        self.assertEqual(rows("- a\n\n" + quoted), {3, 4, 5})
+        self.assertEqual(rows("- a\n  - b\n\n" + quoted), {4, 5, 6})
+        self.assertEqual(rows("- a\n\n\t> | A | B |\n\t> |---|---|\n\t> | `a|b` | x |\n"), {3, 4, 5})
+        self.assertEqual(rows("- > | A | B |\n  > |---|---|\n  > | `a|b` | x |\n"), {1, 2, 3})
+        self.assertEqual(rows("- 1. > | A | B |\n     > |---|---|\n     > | `a|b` | x |\n"), {1, 2, 3})
+        # ... and a header where GitHub keeps the indented `>` as text: both readings count.
+        self.assertEqual(rows("Text\n    > | A | B |\n|---|---|---|\n| `a|b` | x | y |\n"), {2, 3, 4})
+
+    def test_table_row_pipe_check_in_repo_and_package_readmes(self):
+        root = Path(tempfile.mkdtemp())
+        readme = root / "README.md"
+        readme.write_text("# LOSAT\n\n| Form | Note |\n|---|---|\n| `a|b` | x |\n", encoding="utf-8")
+        self.assertIn("README.md:5: `a|b`", "\n".join(check_manual_links.check_repo_markdown(readme, repo_root=root)))
+        self.assertIn("pkg:5: `a|b`", "\n".join(check_manual_links.check_package_readme(readme, display_name="pkg")))
+
+    def test_code_spans_follow_commonmark(self):
+        spans = check_manual_links._code_spans
+        self.assertEqual(spans("`a` and ``b`c``"), ["`a`", "``b`c``"])
+        self.assertEqual(spans("\\`a` `b`"), ["` `"])
+        self.assertEqual(spans("``a` b"), [])
+        # A closing run has exactly the opening run's length.
+        self.assertEqual(spans("`x ``y`"), ["`x ``y`"])
+        self.assertEqual(spans("`a``b`"), ["`a``b`"])
 
 if __name__ == "__main__":
     unittest.main()

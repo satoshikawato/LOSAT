@@ -133,7 +133,7 @@ jobs:
       # The digest pins the image as the actions here are pinned by SHA; a bump changes the tag and
       # the digest together (the tag's multi-arch index digest, the Docker-Content-Digest header of
       # https://mcr.microsoft.com/v2/playwright/manifests/<tag>).
-      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      image: mcr.microsoft.com/playwright:v1.66.0-noble@sha256:34fd38488e4367bb217f88795119f8f07eb2822ee8684d7f24d3430945319bbe
       # Playwright's CI advice for Chromium in a container: a shared IPC namespace, and an init
       # process that reaps the browsers' children.
       # Firefox's sandbox makes a user namespace, which Docker's default seccomp profile refuses
@@ -167,6 +167,13 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
+      # Tests map NCBI's frozen bytes to LOSAT's words with LOSAT/tests/losat_wording.py. The image has
+      # no Python (up to v1.65.1 it came with the image's Node package): this one is the runner's own,
+      # from its tool cache.
+      - &container-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
       - run: npm ci
       - run: npm run check
         if: matrix.project == 'chromium'
@@ -476,6 +483,7 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - *container-python
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: reactors

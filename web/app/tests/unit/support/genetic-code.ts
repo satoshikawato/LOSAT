@@ -20,11 +20,17 @@ const COMPLEMENT = Object.fromEntries(
 
 export const reverseComplement = (letters: string): string => [...letters].reverse().map((letter) => COMPLEMENT[letter]!).join('');
 
-/** The amino acid of a codon: that of all its readings, or X where they differ. */
+/** The letters of proteins that stand for two amino acids. */
+const EITHER: ReadonlyArray<readonly [letter: string, of: string]> = [['B', 'DN'], ['Z', 'EQ'], ['J', 'IL']];
+
+/**
+ * The amino acid of a codon: that of all its readings, the letter that stands for the two amino acids of its readings, or X.
+ * NCBI BLAST+ 2.17.0 shows the same letter in qseq and sseq for each of the 3,311 codons with a letter for several bases.
+ */
 function aminoAcid(codon: string, code: string): string {
   const [first, second, third] = [...codon].map((letter) => [...IUPAC[letter]!]);
   const read = new Set(first!.flatMap((a) => second!.flatMap((b) => third!.map((c) => code[BASES.indexOf(a) * 16 + BASES.indexOf(b) * 4 + BASES.indexOf(c)]!))));
-  return read.size === 1 ? [...read][0]! : 'X';
+  return read.size === 1 ? [...read][0]! : (EITHER.find(([, of]) => [...read].every((letter) => of.includes(letter)))?.[0] ?? 'X');
 }
 
 export function translate(nucleotides: string, code = 1): string {

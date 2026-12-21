@@ -264,17 +264,23 @@ def fmt_bytes(b: float) -> str:
 
 
 def fmt_status(status: str) -> str:
-    """Words for a Spec v2.2 snapshot arm status (`ok`, `cap_<N>g`, `timeout_<N>s`, `timeout`, `fail_<rc>`, `not_run`)."""
+    """Words for a Spec v2.2 snapshot arm status (`ok`, `cap_<N>g`, `timeout_<N>s`, `timeout`, `stopped_<N>s`,
+    `no_output`, `fail_<rc>`, `not_run`)."""
     m = re.fullmatch(r"cap_(\d+)g", status)
     if m:
         return f"did not finish under {m.group(1)} GiB"
     m = re.fullmatch(r"timeout_(\d+)s", status)
     if m:
         return f"stopped at the {m.group(1)} s limit"
+    m = re.fullmatch(r"stopped_(\d+)s", status)
+    if m:
+        sec = int(m.group(1))
+        return f"stopped after {sec / 3600:.1f} h, not finished" if sec >= 3600 else f"stopped after {sec} s, not finished"
     m = re.fullmatch(r"fail_(\d+)", status)
     if m:
         return f"exit {m.group(1)}"
-    return {"timeout": "timed out", "not_run": "not run"}.get(status, status)
+    return {"timeout": "timed out", "no_output": "wrote none of the compared output files",
+            "not_run": "not run"}.get(status, status)
 
 
 # Text no figure may contain: memory as "N× lower/less/smaller" (DECISIONS 26 Q1=A) and the public words the
@@ -995,14 +1001,15 @@ def spread_positions(vals: list[float], min_gap: float) -> list[float]:
 
 
 def status_marker(status: str) -> str:
-    """Marker of an arm that is not ok (Fig 3): open triangle for a time limit, cross for anything else."""
-    return "^" if status.startswith("timeout") else "X"
+    """Marker of an arm that is not ok (Fig 3): open triangle for a run stopped by a time limit or by hand (its full
+    time is longer than the point), cross for anything else."""
+    return "^" if status.startswith(("timeout", "stopped")) else "X"
 
 
 def limit_or_value(status: str, value: str, is_mem: bool, per_gib: float) -> float | None:
     """Where a figure draws an arm: its value when ok; when not ok, at its limit (the N s of `timeout_<N>s` on a
     wall-time axis, the cap of `cap_<N>g` on a memory axis, per_gib units per GiB), else at the recorded value (medians
-    of the failing rounds); None when there is no value (an arm not run)."""
+    of the failing rounds; for `stopped_<N>s` how long it ran until it was stopped); None when there is no value (an arm not run)."""
     if status != "ok":
         m = re.fullmatch(r"cap_(\d+)g", status) if is_mem else re.fullmatch(r"timeout_(\d+)s", status)
         if m:

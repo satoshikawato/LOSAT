@@ -993,9 +993,11 @@ _CAP_NOTE_RE = re.compile(r"did_not_finish_under_(\d+)GiB")
 _ABS_PATH_RE = re.compile(r"/[^\s'\"|,;:()]+")
 
 
-def classify_status(rc: int, note: str) -> str:
+def classify_status(rc: int, note: str, wall_s: float | None) -> str:
     """Status of one run. A memory-cap hit is known only from the runner's note did_not_finish_under_<N>GiB; rc 137
-    without it (external SIGKILL, kernel OOM killer) is fail_137."""
+    without it (external SIGKILL, kernel OOM killer) is fail_137. rc 143 (SIGTERM) without a cap or timeout note is a
+    run stopped by hand after wall_s seconds, rounded: stopped_<N>s (MAN DECISIONS 55). The Suite E runner's note
+    fail_nooutput (rc -2: exit 0, but none of the compared output files) is no_output."""
     if rc == 0:
         return "ok"
     m = _CAP_NOTE_RE.search(note)
@@ -1006,6 +1008,10 @@ def classify_status(rc: int, note: str) -> str:
         return f"timeout_{m.group(1)}s"
     if rc == 124:
         return "timeout"
+    if rc == 143 and wall_s is not None:
+        return f"stopped_{round(wall_s)}s"
+    if note == "fail_nooutput":
+        return "no_output"
     return f"fail_{rc}"
 
 
@@ -1074,8 +1080,10 @@ def aggregate_arm(rows: list[dict[str, str]], fields: tuple[str, ...], ctx: str)
     counted = sorted((r for r in rows if _int_field(r, "round", ctx) != 0), key=lambda r: _int_field(r, "round", ctx))
     if not counted:
         sys.exit(f"only warm-up rows for {ctx}")
-    failing = [(r, classify_status(_int_field(r, "rc", ctx), r.get("note") or "")) for r in counted
-               if _int_field(r, "rc", ctx) != 0]
+    wall_col = "tool_wall_s" if "tool_wall_s" in counted[0] else "wall_s"  # Suite E rows; every other suite
+    failing = [(r, classify_status(_int_field(r, "rc", ctx), r.get("note") or "",
+                                   _float_or_none(r.get(wall_col), wall_col, ctx)))
+               for r in counted if _int_field(r, "rc", ctx) != 0]
     if failing:
         status = failing[0][1]
         used = [r for r, st in failing if st == status]

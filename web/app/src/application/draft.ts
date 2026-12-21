@@ -1656,6 +1656,7 @@ export class SearchDraft {
     if (plan.subjectSource !== undefined) this.setSubjectSource(plan.subjectSource);
     if (plan.missing.includes('query')) this.setQueryFile(undefined);
     if (run?.database !== undefined && plan.missing.includes('subject')) this.askForDatabase(run.database);
+    if (plan.asksConffile) this.setConffile(undefined);
     const { values, files, extra, queryFile, subjectSource, database } = this.state.get();
     this.set({
       values: { ...values, [program]: plan.values },

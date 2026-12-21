@@ -33,6 +33,8 @@ export interface SettingsPlan {
   readonly values: FormValues;
   readonly files: Readonly<Record<string, File>>;
   readonly extra: string;
+  /** `extra` has a `-conffile` whose registry file the form does not hold: one chosen for another goes. */
+  readonly asksConffile: boolean;
   readonly threads: number | 'auto';
   /** The Query's and the Subject's source that the options need; undefined: any that the form has. */
   readonly querySource?: QuerySource;
@@ -81,10 +83,15 @@ export function planSettings(
   let filteringDb: string | undefined;
   let msaMasterIdx = '';
   let ignoreMsaMaster = false;
+  let asksConffile = false;
 
   /** Puts one option into the form; the reason why it was not applied, or undefined. */
   const apply = ({ flag, value, words }: ArgvOption): string | undefined => {
     const text = typeof value === 'string' ? value : '';
+    if (run === undefined) {
+      if (takesValue(flag) === false && value !== true) return 'it takes no value';
+      if (takesValue(flag) === true && text.trim() === '') return 'it has no value';
+    }
     const fileQuery = Object.hasOwn(FILE_QUERY, flag) ? FILE_QUERY[flag] : undefined;
     if (flag === DB_FLAG) {
       subjectSource = 'database';
@@ -133,10 +140,7 @@ export function planSettings(
     }
     const field = fields.get(flag);
     if (field !== undefined) {
-      if (field.kind === 'flag') {
-        if (value !== true) return 'it takes no value';
-        values[flag] = true;
-      } else if (text.trim() === '') return 'it has no value';
+      if (field.kind === 'flag') values[flag] = true;
       else if (field.kind === 'file') {
         const file = flag === WINDOW_MASKER_FLAG ? countsFile(run) : undefined;
         const held = file ?? state.files[settings.program][flag];
@@ -153,13 +157,15 @@ export function planSettings(
       } else values[flag] = text;
       return undefined;
     }
-    if (flag === CONFFILE && !holdsConffile(state, text, run)) return 'choose the file';
+    if (flag === CONFFILE && !holdsConffile(state, text, run)) {
+      // The option stays: the form asks for the file of a -conffile that its words name.
+      extra.push(...words);
+      asksConffile = true;
+      return 'choose the file';
+    }
     if (run === undefined) {
-      const refused = words.map((word) => refusedWord(settings.program, word)).find((reason) => reason !== undefined);
-      if (refused !== undefined) return 'managed by LOSAT';
+      if (refusedWord(settings.program, flag) !== undefined) return 'managed by LOSAT';
       if (takesValue(flag) === undefined) return notAnOption;
-      if (takesValue(flag) !== (value !== true)) return value === true ? 'it has no value' : 'it takes no value';
-      if (words.some((word) => word === '' || word === '--')) return 'it has no value';
     }
     extra.push(...words);
     return undefined;
@@ -173,7 +179,8 @@ export function planSettings(
       extra.push(...option.words);
       continue;
     }
-    const why = option.flag === '' ? 'not an option' : seen.has(option.flag) && run === undefined ? 'given more than once' : apply(option);
+    const alone = takesValue(option.words[0]!) === true ? 'it has no value' : 'not an option';
+    const why = option.flag === '' ? alone : seen.has(option.flag) && run === undefined ? 'given more than once' : apply(option);
     seen.add(option.flag);
     if (why !== undefined) notApplied.push(`${shellWords(option.words)} (${why})`);
   }
@@ -184,6 +191,7 @@ export function planSettings(
     values: Object.freeze(values),
     files: Object.freeze(files),
     extra: shellWords(extra),
+    asksConffile,
     threads,
     ...(querySource === undefined ? {} : { querySource }),
     msaMasterIdx,

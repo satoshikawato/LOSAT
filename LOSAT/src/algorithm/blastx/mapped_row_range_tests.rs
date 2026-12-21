@@ -140,6 +140,7 @@ pub(crate) fn run_subject_report(ops: Vec<GapEditOp>, outfmt: &str) -> SubjectRe
     let shown = ShownSubjects::Fasta {
         path: Path::new("subject.faa"),
         parsed: &no_parsed,
+        seen: Default::default(),
     };
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();

@@ -1,14 +1,18 @@
 <script setup lang="ts">
-// Shared counts-file picker row used by WindowMasker Convert (-in) and Mask (-ustat).
-import { ref } from 'vue';
+// Shared counts-file picker row used by WindowMasker Convert (-in) and Mask (-ustat): the row's name and its control.
+// The name labels the select when there is one; else it names the "Choose file…" button with the button's own words,
+// so that no label points to a control that is not there.
+import { computed, ref } from 'vue';
 import type { SessionCountsEntry } from '../application/coordinator';
 import type { ToolCountsChoice } from '../application/tool-draft';
 import { COUNTS_HOST, countsName } from '../domain/counts';
 import type { SavedCountsEntry } from '../ports/counts';
 import { formatBytes } from './format';
+import OptionName from './OptionName.vue';
 
 const props = defineProps<{
   prefix: 'convert' | 'ustat';
+  flag: '-in' | '-ustat';
   source: ToolCountsChoice;
   sessionCounts: readonly SessionCountsEntry[];
   savedCounts: readonly SavedCountsEntry[];
@@ -23,6 +27,7 @@ const emit = defineEmits<{
 }>();
 
 const fileInput = ref<HTMLInputElement | null>(null);
+const hasCounts = computed(() => props.sessionCounts.length > 0 || props.savedCounts.length > 0);
 
 function selectValue(choice: ToolCountsChoice): string {
   if (choice.kind === 'session') return `session:${choice.runId}:${choice.key}`;
@@ -53,8 +58,10 @@ function onFileChange(event: Event): void {
 </script>
 
 <template>
+  <label v-if="hasCounts" class="param-label" :for="`wm-${prefix}-select`">Counts file <OptionName class="flag" :name="flag" /></label>
+  <span v-else :id="`wm-${prefix}-label`" class="param-label">Counts file <OptionName class="flag" :name="flag" /></span>
   <div class="param-control wm-counts-pick">
-    <span v-if="sessionCounts.length > 0 || savedCounts.length > 0" class="select-clip">
+    <span v-if="hasCounts" class="select-clip">
       <select
         :id="`wm-${prefix}-select`"
         :value="selectValue(source)"
@@ -70,7 +77,15 @@ function onFileChange(event: Event): void {
         </option>
       </select>
     </span>
-    <button type="button" :data-testid="`wm-${prefix}-choose`" @click="fileInput?.click()">Choose file…</button>
+    <button
+      :id="`wm-${prefix}-choose`"
+      type="button"
+      :aria-labelledby="hasCounts ? undefined : `wm-${prefix}-choose wm-${prefix}-label`"
+      :data-testid="`wm-${prefix}-choose`"
+      @click="fileInput?.click()"
+    >
+      Choose file…
+    </button>
     <input
       ref="fileInput"
       class="visually-hidden"

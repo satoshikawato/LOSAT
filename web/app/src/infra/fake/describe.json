@@ -6,6 +6,231 @@
    6,
    7
   ],
+  "outfmts": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   20
+  ],
+  "fields": [
+   [
+    "qseqid",
+    "query id"
+   ],
+   [
+    "qgi",
+    "query gi"
+   ],
+   [
+    "qacc",
+    "query acc."
+   ],
+   [
+    "qaccver",
+    "query acc.ver"
+   ],
+   [
+    "qlen",
+    "query length"
+   ],
+   [
+    "sseqid",
+    "subject id"
+   ],
+   [
+    "sallseqid",
+    "subject ids"
+   ],
+   [
+    "sgi",
+    "subject gi"
+   ],
+   [
+    "sallgi",
+    "subject gis"
+   ],
+   [
+    "sacc",
+    "subject acc."
+   ],
+   [
+    "saccver",
+    "subject acc.ver"
+   ],
+   [
+    "sallacc",
+    "subject accs."
+   ],
+   [
+    "slen",
+    "subject length"
+   ],
+   [
+    "qstart",
+    "q. start"
+   ],
+   [
+    "qend",
+    "q. end"
+   ],
+   [
+    "sstart",
+    "s. start"
+   ],
+   [
+    "send",
+    "s. end"
+   ],
+   [
+    "qseq",
+    "query seq"
+   ],
+   [
+    "sseq",
+    "subject seq"
+   ],
+   [
+    "evalue",
+    "evalue"
+   ],
+   [
+    "bitscore",
+    "bit score"
+   ],
+   [
+    "score",
+    "score"
+   ],
+   [
+    "length",
+    "alignment length"
+   ],
+   [
+    "pident",
+    "% identity"
+   ],
+   [
+    "nident",
+    "identical"
+   ],
+   [
+    "mismatch",
+    "mismatches"
+   ],
+   [
+    "positive",
+    "positives"
+   ],
+   [
+    "gapopen",
+    "gap opens"
+   ],
+   [
+    "gaps",
+    "gaps"
+   ],
+   [
+    "ppos",
+    "% positives"
+   ],
+   [
+    "frames",
+    "query/sbjct frames"
+   ],
+   [
+    "qframe",
+    "query frame"
+   ],
+   [
+    "sframe",
+    "sbjct frame"
+   ],
+   [
+    "btop",
+    "BTOP"
+   ],
+   [
+    "staxid",
+    "subject tax id"
+   ],
+   [
+    "ssciname",
+    "subject sci name"
+   ],
+   [
+    "scomname",
+    "subject com names"
+   ],
+   [
+    "sblastname",
+    "subject blast name"
+   ],
+   [
+    "sskingdom",
+    "subject super kingdom"
+   ],
+   [
+    "staxids",
+    "subject tax ids"
+   ],
+   [
+    "sscinames",
+    "subject sci names"
+   ],
+   [
+    "scomnames",
+    "subject com names"
+   ],
+   [
+    "sblastnames",
+    "subject blast names"
+   ],
+   [
+    "sskingdoms",
+    "subject super kingdoms"
+   ],
+   [
+    "stitle",
+    "subject title"
+   ],
+   [
+    "salltitles",
+    "subject titles"
+   ],
+   [
+    "sstrand",
+    "subject strand"
+   ],
+   [
+    "qcovs",
+    "% query coverage per subject"
+   ],
+   [
+    "qcovhsp",
+    "% query coverage per hsp"
+   ],
+   [
+    "qcovus",
+    "% query coverage per uniq subject"
+   ]
+  ],
+  "delimiter": true,
   "parameters": [
    {
     "flag": "-import_search_strategy",
@@ -473,6 +698,230 @@
    6,
    7
   ],
+  "outfmts": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   18,
+   20
+  ],
+  "fields": [
+   [
+    "qseqid",
+    "query id"
+   ],
+   [
+    "qgi",
+    "query gi"
+   ],
+   [
+    "qacc",
+    "query acc."
+   ],
+   [
+    "qaccver",
+    "query acc.ver"
+   ],
+   [
+    "qlen",
+    "query length"
+   ],
+   [
+    "sseqid",
+    "subject id"
+   ],
+   [
+    "sallseqid",
+    "subject ids"
+   ],
+   [
+    "sgi",
+    "subject gi"
+   ],
+   [
+    "sallgi",
+    "subject gis"
+   ],
+   [
+    "sacc",
+    "subject acc."
+   ],
+   [
+    "saccver",
+    "subject acc.ver"
+   ],
+   [
+    "sallacc",
+    "subject accs."
+   ],
+   [
+    "slen",
+    "subject length"
+   ],
+   [
+    "qstart",
+    "q. start"
+   ],
+   [
+    "qend",
+    "q. end"
+   ],
+   [
+    "sstart",
+    "s. start"
+   ],
+   [
+    "send",
+    "s. end"
+   ],
+   [
+    "qseq",
+    "query seq"
+   ],
+   [
+    "sseq",
+    "subject seq"
+   ],
+   [
+    "evalue",
+    "evalue"
+   ],
+   [
+    "bitscore",
+    "bit score"
+   ],
+   [
+    "score",
+    "score"
+   ],
+   [
+    "length",
+    "alignment length"
+   ],
+   [
+    "pident",
+    "% identity"
+   ],
+   [
+    "nident",
+    "identical"
+   ],
+   [
+    "mismatch",
+    "mismatches"
+   ],
+   [
+    "positive",
+    "positives"
+   ],
+   [
+    "gapopen",
+    "gap opens"
+   ],
+   [
+    "gaps",
+    "gaps"
+   ],
+   [
+    "ppos",
+    "% positives"
+   ],
+   [
+    "frames",
+    "query/sbjct frames"
+   ],
+   [
+    "qframe",
+    "query frame"
+   ],
+   [
+    "sframe",
+    "sbjct frame"
+   ],
+   [
+    "btop",
+    "BTOP"
+   ],
+   [
+    "staxid",
+    "subject tax id"
+   ],
+   [
+    "ssciname",
+    "subject sci name"
+   ],
+   [
+    "scomname",
+    "subject com names"
+   ],
+   [
+    "sblastname",
+    "subject blast name"
+   ],
+   [
+    "sskingdom",
+    "subject super kingdom"
+   ],
+   [
+    "staxids",
+    "subject tax ids"
+   ],
+   [
+    "sscinames",
+    "subject sci names"
+   ],
+   [
+    "scomnames",
+    "subject com names"
+   ],
+   [
+    "sblastnames",
+    "subject blast names"
+   ],
+   [
+    "sskingdoms",
+    "subject super kingdoms"
+   ],
+   [
+    "stitle",
+    "subject title"
+   ],
+   [
+    "salltitles",
+    "subject titles"
+   ],
+   [
+    "sstrand",
+    "subject strand"
+   ],
+   [
+    "qcovs",
+    "% query coverage per subject"
+   ],
+   [
+    "qcovhsp",
+    "% query coverage per hsp"
+   ],
+   [
+    "qcovus",
+    "% query coverage per uniq subject"
+   ]
+  ],
+  "delimiter": true,
   "parameters": [
    {
     "flag": "-import_search_strategy",
@@ -1108,6 +1557,230 @@
    6,
    7
   ],
+  "outfmts": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   18,
+   20
+  ],
+  "fields": [
+   [
+    "qseqid",
+    "query id"
+   ],
+   [
+    "qgi",
+    "query gi"
+   ],
+   [
+    "qacc",
+    "query acc."
+   ],
+   [
+    "qaccver",
+    "query acc.ver"
+   ],
+   [
+    "qlen",
+    "query length"
+   ],
+   [
+    "sseqid",
+    "subject id"
+   ],
+   [
+    "sallseqid",
+    "subject ids"
+   ],
+   [
+    "sgi",
+    "subject gi"
+   ],
+   [
+    "sallgi",
+    "subject gis"
+   ],
+   [
+    "sacc",
+    "subject acc."
+   ],
+   [
+    "saccver",
+    "subject acc.ver"
+   ],
+   [
+    "sallacc",
+    "subject accs."
+   ],
+   [
+    "slen",
+    "subject length"
+   ],
+   [
+    "qstart",
+    "q. start"
+   ],
+   [
+    "qend",
+    "q. end"
+   ],
+   [
+    "sstart",
+    "s. start"
+   ],
+   [
+    "send",
+    "s. end"
+   ],
+   [
+    "qseq",
+    "query seq"
+   ],
+   [
+    "sseq",
+    "subject seq"
+   ],
+   [
+    "evalue",
+    "evalue"
+   ],
+   [
+    "bitscore",
+    "bit score"
+   ],
+   [
+    "score",
+    "score"
+   ],
+   [
+    "length",
+    "alignment length"
+   ],
+   [
+    "pident",
+    "% identity"
+   ],
+   [
+    "nident",
+    "identical"
+   ],
+   [
+    "mismatch",
+    "mismatches"
+   ],
+   [
+    "positive",
+    "positives"
+   ],
+   [
+    "gapopen",
+    "gap opens"
+   ],
+   [
+    "gaps",
+    "gaps"
+   ],
+   [
+    "ppos",
+    "% positives"
+   ],
+   [
+    "frames",
+    "query/sbjct frames"
+   ],
+   [
+    "qframe",
+    "query frame"
+   ],
+   [
+    "sframe",
+    "sbjct frame"
+   ],
+   [
+    "btop",
+    "BTOP"
+   ],
+   [
+    "staxid",
+    "subject tax id"
+   ],
+   [
+    "ssciname",
+    "subject sci name"
+   ],
+   [
+    "scomname",
+    "subject com names"
+   ],
+   [
+    "sblastname",
+    "subject blast name"
+   ],
+   [
+    "sskingdom",
+    "subject super kingdom"
+   ],
+   [
+    "staxids",
+    "subject tax ids"
+   ],
+   [
+    "sscinames",
+    "subject sci names"
+   ],
+   [
+    "scomnames",
+    "subject com names"
+   ],
+   [
+    "sblastnames",
+    "subject blast names"
+   ],
+   [
+    "sskingdoms",
+    "subject super kingdoms"
+   ],
+   [
+    "stitle",
+    "subject title"
+   ],
+   [
+    "salltitles",
+    "subject titles"
+   ],
+   [
+    "sstrand",
+    "subject strand"
+   ],
+   [
+    "qcovs",
+    "% query coverage per subject"
+   ],
+   [
+    "qcovhsp",
+    "% query coverage per hsp"
+   ],
+   [
+    "qcovus",
+    "% query coverage per uniq subject"
+   ]
+  ],
+  "delimiter": true,
   "parameters": [
    {
     "flag": "-import_search_strategy",
@@ -1690,6 +2363,230 @@
    6,
    7
   ],
+  "outfmts": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   18,
+   20
+  ],
+  "fields": [
+   [
+    "qseqid",
+    "query id"
+   ],
+   [
+    "qgi",
+    "query gi"
+   ],
+   [
+    "qacc",
+    "query acc."
+   ],
+   [
+    "qaccver",
+    "query acc.ver"
+   ],
+   [
+    "qlen",
+    "query length"
+   ],
+   [
+    "sseqid",
+    "subject id"
+   ],
+   [
+    "sallseqid",
+    "subject ids"
+   ],
+   [
+    "sgi",
+    "subject gi"
+   ],
+   [
+    "sallgi",
+    "subject gis"
+   ],
+   [
+    "sacc",
+    "subject acc."
+   ],
+   [
+    "saccver",
+    "subject acc.ver"
+   ],
+   [
+    "sallacc",
+    "subject accs."
+   ],
+   [
+    "slen",
+    "subject length"
+   ],
+   [
+    "qstart",
+    "q. start"
+   ],
+   [
+    "qend",
+    "q. end"
+   ],
+   [
+    "sstart",
+    "s. start"
+   ],
+   [
+    "send",
+    "s. end"
+   ],
+   [
+    "qseq",
+    "query seq"
+   ],
+   [
+    "sseq",
+    "subject seq"
+   ],
+   [
+    "evalue",
+    "evalue"
+   ],
+   [
+    "bitscore",
+    "bit score"
+   ],
+   [
+    "score",
+    "score"
+   ],
+   [
+    "length",
+    "alignment length"
+   ],
+   [
+    "pident",
+    "% identity"
+   ],
+   [
+    "nident",
+    "identical"
+   ],
+   [
+    "mismatch",
+    "mismatches"
+   ],
+   [
+    "positive",
+    "positives"
+   ],
+   [
+    "gapopen",
+    "gap opens"
+   ],
+   [
+    "gaps",
+    "gaps"
+   ],
+   [
+    "ppos",
+    "% positives"
+   ],
+   [
+    "frames",
+    "query/sbjct frames"
+   ],
+   [
+    "qframe",
+    "query frame"
+   ],
+   [
+    "sframe",
+    "sbjct frame"
+   ],
+   [
+    "btop",
+    "BTOP"
+   ],
+   [
+    "staxid",
+    "subject tax id"
+   ],
+   [
+    "ssciname",
+    "subject sci name"
+   ],
+   [
+    "scomname",
+    "subject com names"
+   ],
+   [
+    "sblastname",
+    "subject blast name"
+   ],
+   [
+    "sskingdom",
+    "subject super kingdom"
+   ],
+   [
+    "staxids",
+    "subject tax ids"
+   ],
+   [
+    "sscinames",
+    "subject sci names"
+   ],
+   [
+    "scomnames",
+    "subject com names"
+   ],
+   [
+    "sblastnames",
+    "subject blast names"
+   ],
+   [
+    "sskingdoms",
+    "subject super kingdoms"
+   ],
+   [
+    "stitle",
+    "subject title"
+   ],
+   [
+    "salltitles",
+    "subject titles"
+   ],
+   [
+    "sstrand",
+    "subject strand"
+   ],
+   [
+    "qcovs",
+    "% query coverage per subject"
+   ],
+   [
+    "qcovhsp",
+    "% query coverage per hsp"
+   ],
+   [
+    "qcovus",
+    "% query coverage per uniq subject"
+   ]
+  ],
+  "delimiter": true,
   "parameters": [
    {
     "flag": "-import_search_strategy",
@@ -2273,6 +3170,230 @@
    6,
    7
   ],
+  "outfmts": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   18,
+   20
+  ],
+  "fields": [
+   [
+    "qseqid",
+    "query id"
+   ],
+   [
+    "qgi",
+    "query gi"
+   ],
+   [
+    "qacc",
+    "query acc."
+   ],
+   [
+    "qaccver",
+    "query acc.ver"
+   ],
+   [
+    "qlen",
+    "query length"
+   ],
+   [
+    "sseqid",
+    "subject id"
+   ],
+   [
+    "sallseqid",
+    "subject ids"
+   ],
+   [
+    "sgi",
+    "subject gi"
+   ],
+   [
+    "sallgi",
+    "subject gis"
+   ],
+   [
+    "sacc",
+    "subject acc."
+   ],
+   [
+    "saccver",
+    "subject acc.ver"
+   ],
+   [
+    "sallacc",
+    "subject accs."
+   ],
+   [
+    "slen",
+    "subject length"
+   ],
+   [
+    "qstart",
+    "q. start"
+   ],
+   [
+    "qend",
+    "q. end"
+   ],
+   [
+    "sstart",
+    "s. start"
+   ],
+   [
+    "send",
+    "s. end"
+   ],
+   [
+    "qseq",
+    "query seq"
+   ],
+   [
+    "sseq",
+    "subject seq"
+   ],
+   [
+    "evalue",
+    "evalue"
+   ],
+   [
+    "bitscore",
+    "bit score"
+   ],
+   [
+    "score",
+    "score"
+   ],
+   [
+    "length",
+    "alignment length"
+   ],
+   [
+    "pident",
+    "% identity"
+   ],
+   [
+    "nident",
+    "identical"
+   ],
+   [
+    "mismatch",
+    "mismatches"
+   ],
+   [
+    "positive",
+    "positives"
+   ],
+   [
+    "gapopen",
+    "gap opens"
+   ],
+   [
+    "gaps",
+    "gaps"
+   ],
+   [
+    "ppos",
+    "% positives"
+   ],
+   [
+    "frames",
+    "query/sbjct frames"
+   ],
+   [
+    "qframe",
+    "query frame"
+   ],
+   [
+    "sframe",
+    "sbjct frame"
+   ],
+   [
+    "btop",
+    "BTOP"
+   ],
+   [
+    "staxid",
+    "subject tax id"
+   ],
+   [
+    "ssciname",
+    "subject sci name"
+   ],
+   [
+    "scomname",
+    "subject com names"
+   ],
+   [
+    "sblastname",
+    "subject blast name"
+   ],
+   [
+    "sskingdom",
+    "subject super kingdom"
+   ],
+   [
+    "staxids",
+    "subject tax ids"
+   ],
+   [
+    "sscinames",
+    "subject sci names"
+   ],
+   [
+    "scomnames",
+    "subject com names"
+   ],
+   [
+    "sblastnames",
+    "subject blast names"
+   ],
+   [
+    "sskingdoms",
+    "subject super kingdoms"
+   ],
+   [
+    "stitle",
+    "subject title"
+   ],
+   [
+    "salltitles",
+    "subject titles"
+   ],
+   [
+    "sstrand",
+    "subject strand"
+   ],
+   [
+    "qcovs",
+    "% query coverage per subject"
+   ],
+   [
+    "qcovhsp",
+    "% query coverage per hsp"
+   ],
+   [
+    "qcovus",
+    "% query coverage per uniq subject"
+   ]
+  ],
+  "delimiter": true,
   "parameters": [
    {
     "flag": "-import_search_strategy",
@@ -2697,6 +3818,230 @@
    6,
    7
   ],
+  "outfmts": [
+   0,
+   1,
+   2,
+   3,
+   4,
+   5,
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   12,
+   13,
+   14,
+   15,
+   16,
+   18,
+   20
+  ],
+  "fields": [
+   [
+    "qseqid",
+    "query id"
+   ],
+   [
+    "qgi",
+    "query gi"
+   ],
+   [
+    "qacc",
+    "query acc."
+   ],
+   [
+    "qaccver",
+    "query acc.ver"
+   ],
+   [
+    "qlen",
+    "query length"
+   ],
+   [
+    "sseqid",
+    "subject id"
+   ],
+   [
+    "sallseqid",
+    "subject ids"
+   ],
+   [
+    "sgi",
+    "subject gi"
+   ],
+   [
+    "sallgi",
+    "subject gis"
+   ],
+   [
+    "sacc",
+    "subject acc."
+   ],
+   [
+    "saccver",
+    "subject acc.ver"
+   ],
+   [
+    "sallacc",
+    "subject accs."
+   ],
+   [
+    "slen",
+    "subject length"
+   ],
+   [
+    "qstart",
+    "q. start"
+   ],
+   [
+    "qend",
+    "q. end"
+   ],
+   [
+    "sstart",
+    "s. start"
+   ],
+   [
+    "send",
+    "s. end"
+   ],
+   [
+    "qseq",
+    "query seq"
+   ],
+   [
+    "sseq",
+    "subject seq"
+   ],
+   [
+    "evalue",
+    "evalue"
+   ],
+   [
+    "bitscore",
+    "bit score"
+   ],
+   [
+    "score",
+    "score"
+   ],
+   [
+    "length",
+    "alignment length"
+   ],
+   [
+    "pident",
+    "% identity"
+   ],
+   [
+    "nident",
+    "identical"
+   ],
+   [
+    "mismatch",
+    "mismatches"
+   ],
+   [
+    "positive",
+    "positives"
+   ],
+   [
+    "gapopen",
+    "gap opens"
+   ],
+   [
+    "gaps",
+    "gaps"
+   ],
+   [
+    "ppos",
+    "% positives"
+   ],
+   [
+    "frames",
+    "query/sbjct frames"
+   ],
+   [
+    "qframe",
+    "query frame"
+   ],
+   [
+    "sframe",
+    "sbjct frame"
+   ],
+   [
+    "btop",
+    "BTOP"
+   ],
+   [
+    "staxid",
+    "subject tax id"
+   ],
+   [
+    "ssciname",
+    "subject sci name"
+   ],
+   [
+    "scomname",
+    "subject com names"
+   ],
+   [
+    "sblastname",
+    "subject blast name"
+   ],
+   [
+    "sskingdom",
+    "subject super kingdom"
+   ],
+   [
+    "staxids",
+    "subject tax ids"
+   ],
+   [
+    "sscinames",
+    "subject sci names"
+   ],
+   [
+    "scomnames",
+    "subject com names"
+   ],
+   [
+    "sblastnames",
+    "subject blast names"
+   ],
+   [
+    "sskingdoms",
+    "subject super kingdoms"
+   ],
+   [
+    "stitle",
+    "subject title"
+   ],
+   [
+    "salltitles",
+    "subject titles"
+   ],
+   [
+    "sstrand",
+    "subject strand"
+   ],
+   [
+    "qcovs",
+    "% query coverage per subject"
+   ],
+   [
+    "qcovhsp",
+    "% query coverage per hsp"
+   ],
+   [
+    "qcovus",
+    "% query coverage per uniq subject"
+   ]
+  ],
+  "delimiter": true,
   "parameters": [
    {
     "flag": "-export_search_strategy",

@@ -572,10 +572,21 @@ impl import::StrategyArgs for BlastxArgs {
             dbsize: &mut self.dbsize,
             searchsp: &mut self.searchsp,
             formatting: &mut self.formatting,
+            import: &mut self.import,
+        }
+    }
+
+    fn early(&self) -> import::EarlyArguments<'_> {
+        import::EarlyArguments {
+            import: self.import.as_ref(),
+            query: &self.query,
+            query_loc: self.query_loc.as_deref(),
+            out: self.out.as_deref(),
+            outfmt: &self.outfmt,
+            max_target_seqs: super::args::max_target_seqs_count(self.max_target_seqs),
             num_descriptions: self.num_descriptions,
             num_alignments: self.num_alignments,
-            outfmt: &self.outfmt,
-            import: &mut self.import,
+            formatting: &self.formatting,
         }
     }
 

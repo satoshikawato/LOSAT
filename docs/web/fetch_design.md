@@ -138,13 +138,26 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    |---|---|---|---|---|
    | BLASTN | 16S rRNA (bacteria) | NCBI FTP `refseq/TargetedLoci/Bacteria/bacteria.16SrRNA.fna.gz`（8.0 MB） | 41.8 MB、26,888 本 | NR_102783.2（B. subtilis 168 の 16S） |
    | BLASTN | ITS (fungi) | NCBI FTP `refseq/TargetedLoci/Fungi/fungi.ITS.fna.gz`（3.0 MB） | 13.9 MB、20,390 本 | NR_111007.1（S. cerevisiae の ITS） |
-   | BLASTP / BLASTX | E. coli K-12 proteins (UniProt reviewed) | UniProt REST `uniprotkb/stream?query=reviewed:true+AND+organism_id:83333&format=fasta&compressed=true`（0.98 MB） | 1.9 MB、4,531 本 | P16971（B. subtilis RecA）/ その CDS AL009126.3:1764645-1765691 |
-   | BLASTP / BLASTX | PDB proteins (pdbaa) | NCBI FTP `blast/db/FASTA/pdbaa.gz`（36.8 MB） | 101 MB、156,894 本 | 同上 |
+   | BLASTP / BLASTX / PSI-BLAST | E. coli K-12 proteins (UniProt reviewed) | UniProt REST `uniprotkb/stream?query=reviewed:true+AND+organism_id:83333&format=fasta&compressed=true`（0.98 MB） | 1.9 MB、4,531 本 | P16971（B. subtilis RecA）、BLASTX はその CDS AL009126.3:1764645-1765691 |
+   | BLASTP / BLASTX / PSI-BLAST | PDB proteins (pdbaa) | NCBI FTP `blast/db/FASTA/pdbaa.gz`（36.8 MB） | 101 MB、156,894 本 | 同上 |
    | TBLASTN / TBLASTX | E. coli K-12 genome | NCBI FTP `genomes/all/GCF/000/005/845/GCF_000005845.2_ASM584v2/…_genomic.fna.gz`（1.4 MB） | 4.7 MB、1 本 | 同上（TBLASTN は RecA、TBLASTX は CDS） |
 
    query は表に埋め込む（数百 B〜1.6 kB）。1 回の操作で送る要求は 1 つで、その場の一文が名乗る host だけになる。§3 のファージ（efetch）は
    accession を 3 つ eutils へ送り、Content-Length も無いので、固定の版の E. coli K-12 のゲノムにした。話は 1 本：B. subtilis 168 の
    16S・RecA を RefSeq と E. coli K-12 に当てる（RecA の CDS の翻訳は P16971 と一致、単体試験で確かめる）。
+
+   **小さな例題**（2026-12-21、REQ-19）。各 mode の行の最初のボタン「Small example」は、subject もサイトに含む（表の `kind` が
+   `bundled`、上の表の組は `download`）。取得も保存もしないので、その場の一文は「6 sequences, no download」だけで、Save と Delete は
+   出ない。FASTA（合わせて 20 kB）は `domain/small-examples.ts` にあり、押したときに読み込む。
+
+   | mode | 組 | 配列（2026-12-21 に取得） | query |
+   |---|---|---|---|
+   | BLASTN | `small-16s` | 細菌の 16S rRNA 6 本（RefSeq）。1 本は megablast で当たらない | NR_102783.2 |
+   | BLASTP / BLASTX / PSI-BLAST | `small-proteins` | RecA 3 本、RadA、RAD51、DMC1、当たらないリゾチーム（UniProtKB/Swiss-Prot 2026_04） | P16971、BLASTX はその CDS |
+   | TBLASTN / TBLASTX | `small-reca-regions` | 3 つの細菌の recA とその両側の約 500 nt、当たらない thyA（RefSeq） | 同上（TBLASTN は P16971、TBLASTX は CDS） |
+
+   既定の option での `-outfmt 6` は NCBI BLAST+ 2.17.0 の出力とバイト単位で一致する：`web/app/scripts/small-example-digests.mjs` が
+   NCBI の実行ファイルから行数と SHA-256 の表を作り、`tests/e2e/small-examples.spec.ts` がエンジン入りの build で比べる。
 2. **SHA-256 は表に持たない**。RefSeq Targeted Loci は release ごとに変わり（Last-Modified 2026-10-27）、UniProt も release ごとに
    変わる（2026_03）ので、固定した hash は次の release で Example を壊す。表は URL、その場の一文の大きさ（「Downloads 8.0 MB from
    ftp.ncbi.nlm.nih.gov」、実測の値）、ファイル名、出典と利用条件だけ。保存した写しが来たものを記録する：URL、版（FTP は
@@ -174,11 +187,16 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    写しは捨てる。OPFS か Web Locks の無いブラウザ（結果をメモリに置くタブ）では何も残さず、そのタブでだけ使う。保存を断られた
    （容量が一杯）ときもそのタブでは使い、「Not kept for the next time: …」と出す。
 6. **画面**（`ui/ExampleLine.vue`）。ボタンの横のその場の一文が、押すと何を送るか（「Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov」）、
-   保存した写し（「Saved in this browser (2026-10-27, 41.8 MB)」と「Delete」）、取得中の進捗と「Cancel」を言う。設計の「Temporary
+   保存した写し（「Saved in this browser (2026-10-27, 41.8 MB)」と「Delete」）、取得中の進捗と「Cancel」を言う。ストレージが組の写しを
+   調べ終えるまで（ページを開いた直後、写しの無い組を押した直後）は、写しが有っても無くても正しい「Looking for a saved copy…」、
+   写しが有ると分かっている組を押したときは「Opening the saved copy…」（#2023）。設計の「Temporary
    storage の表示に載せる」（§5）は、その表示が stop-describing-ui で外れた（`ncbi_ui_mapping.md` §4）ので、Example の行に置く。
    「Delete」は写しと、それから作った subject の source を外す（File が読めなくなる）。他のタブにも BroadcastChannel
-   `losat-web:examples` で知らせ（中身は表の id だけ）、そのタブも同じ source を外す。削除の途中に同じ組を押すと、読み込みは削除の
-   後に始まる（消える写しを draft に渡さない）。保存中に Cancel しても写しは残るので、行は「Saved in this browser」になる。
+   `losat-web:examples` で知らせ（中身は表の id だけ）、そのタブも同じ source を外す。このタブの削除の間、行は「Deleting the saved
+   copy…」と言い、Save・Delete を出さず、組のボタンは押せない（aria-disabled。押しても何も始まらず、Cancel も出ない。押せたときの
+   Cancel は押した読み込みを止めるだけで、削除は止めなかった）。読み込みが削除の後にしか始まらない（消える写しを draft に渡さない）
+   ことは読み込みの側（`ExampleLoader`）でも守る。行は削除前の答えの高さを保つが、それを測ったときのページの幅の間だけで、削除の
+   間に幅が変われば（電話の向き、窓の大きさ）行は自分の高さになる（#2023）。保存中に Cancel しても写しは残るので、行は「Saved in this browser」になる。
    他の説明は「?」の後ろ。
 7. **Example は両方の欄を置き換える**（EBI の「Use example sequence」と同じ）：query の欄に表の query、subject は組の写しだけ。
    他の source と範囲（subrange）は外れる。読み込みは 1 つずつで、別のボタン、Cancel、その組の無い mode への切り替え、失敗で
@@ -302,8 +320,10 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
      別タブが書いているときは保存か取得か区別できないため `another tab is saving or downloading the counts for <taxid>.`）。
      このタブが保存している間、BLASTN の Taxonomy ID 行は「Saving the counts made by run `<r>`…」を出し（Download・Delete・Cancel は出さない）、
      同じ ID への Download は NCBI へ問い合わせる前にその場で断る。一方、Cancel や別 ID への切替えで止めた取得がまだ終了処理を完了していない間に
-     同じ ID の Download / Continue を押した場合は断らず、前の取得が ID を放すまで「Opening the saved counts…」を表示して待ち、その後に取得を始める
-     （待っている間に Cancel された場合は要求を出さずに終える）。差し替えが始まると書いているタブ自身の `-ustat` / `-in` 選択一覧からも
+     同じ ID の Download / Continue を押した場合は断らず、前の取得が ID を放すまで、保存済みの一部があれば「Opening the saved counts…」、無ければ「Looking for saved counts…」を表示して待ち、その後に取得を始める
+     （待っている間に Cancel された場合は要求を出さずに終える）。このタブの Delete が保存済みを消している間は、行は「Deleting the saved
+     counts…」と言い、Download・Continue・Delete を出さない（Continue の場所は隠して保ち、行の高さも、それを測ったときのページの幅の間は保つ）。消えるコピーを
+     「Opening the saved counts…」とは言わない（#2023）。差し替えが始まると書いているタブ自身の `-ustat` / `-in` 選択一覧からも
      置き換え中のコピーを外し、完了後に新しいコピーを並べる。
      途中で途切れた作成コピー（`complete: false`）は再開せず、次の読み取り時に削除する。
    - 保存済み counts を読む run（`-window_masker_taxid` の検索、保存済みコピーを `-ustat`・`-in` に選んだ WindowMasker の run）は、

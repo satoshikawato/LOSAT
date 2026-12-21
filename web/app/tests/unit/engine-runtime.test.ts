@@ -14,6 +14,7 @@ import {
   ReactorInputChecker,
   ReactorScanner,
   reopening,
+  sha256Hex,
   toProgramDescription,
 } from 'losat';
 import { INFLATED_TOO_LARGE, InputMismatchError } from 'losat/ports';
@@ -22,7 +23,9 @@ import { findReactors } from '../../build/reactors';
 import { BLAST_FORMATTER_USAGE_ORDER, MAKEBLASTDB_USAGE_ORDER, MASKING_USAGE_ORDER, WINDOWMASKER_USAGE_ORDER } from '../../src/domain/tools';
 import { ABI_VERSION, EngineStoppedError, ReactorAbi, stopMessage, type AbiExports } from '../../../packages/losat/src/infra/reactor/abi';
 import { ABI_EXPORTS, inspectReactor } from '../../../packages/losat/src/infra/reactor/artifact';
+import { DataService } from '../../src/infra/data/data-service';
 import { inflateFile } from '../../src/infra/data/inflate';
+import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { PROGRAMS } from '../../src/domain/programs';
 import {
   AUTO_MANY_THREADS_FROM_BYTES,
@@ -33,9 +36,11 @@ import {
   DEFAULT_RENEWAL,
   renewalReason,
 } from '../../../packages/losat/src/infra/engine-worker/policy';
+import { inputPieces } from '../../../packages/losat/src/infra/engine-worker/input-pieces';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineRuntime } from '../../../packages/losat/src/infra/engine-worker/runtime';
 import { warmUp, warmUpInputs } from '../../../packages/losat/src/infra/engine-worker/warm-up';
+import { settle } from './support/wait';
 
 // The runtime's calls of the warm-up are counted; the warm-up itself runs as it is.
 vi.mock('../../../packages/losat/src/infra/engine-worker/warm-up', async (importOriginal) => {
@@ -212,37 +217,103 @@ describe('inspectReactor', () => {
 });
 
 describe('loadReactor', () => {
+  // The build serves each module gzip-compressed (the package's engineFile; record DW-58 of docs/losat_web_gui_plan.md).
   const bytes = moduleBytes(SERIAL);
-  const asset = { url: '/engine/serial.wasm', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
-  const serve = (type: string, status = 200) =>
-    vi.stubGlobal('fetch', async () => new Response(status === 200 ? (bytes as BufferSource) : null, { status, headers: { 'Content-Type': type } }));
+  const file = gzipSync(bytes, { level: 9 });
+  const asset = { url: '/engine/serial.wasm.gzip', sha256: createHash('sha256').update(bytes).digest('hex'), size: bytes.length, artifactSha256: 'a'.repeat(64) };
+  const serve = (type: string, status = 200, body: Uint8Array = file, headers: Readonly<Record<string, string>> = {}) =>
+    vi.stubGlobal('fetch', async () => new Response(status === 200 ? (body as BufferSource) : null, { status, headers: { 'Content-Type': type, ...headers } }));
+  /** A response whose body comes in `chunks`, or ends with a network error after them. */
+  const serveChunks = (chunks: readonly Uint8Array[], fail = false) => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const chunk of chunks) controller.enqueue(chunk.slice());
+        if (fail) controller.error(new TypeError('network error'));
+        else controller.close();
+      },
+    });
+    vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/gzip' } }));
+  };
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it('compiles a Wasm response while it arrives and returns the module after the SHA-256 check', async () => {
-    serve('application/wasm');
-    const streaming = vi.spyOn(WebAssembly, 'compileStreaming');
-    const loaded = await loadReactor(asset);
-    expect(streaming).toHaveBeenCalledTimes(1);
-    expect(loaded.module).toBeInstanceOf(WebAssembly.Module);
-    expect(loaded.artifact.kind).toBe('serial-reactor');
-  });
+  // Whatever type the server gives the file (the site's `_headers` gives application/gzip), the module is decompressed
+  // and compiles while it arrives.
+  it.each(['application/gzip', 'application/octet-stream'])(
+    'decompresses a file served as %s, compiles the module while it arrives and returns it after the SHA-256 check',
+    async (type) => {
+      serve(type);
+      const streaming = vi.spyOn(WebAssembly, 'compileStreaming');
+      const loaded = await loadReactor(asset);
+      expect(streaming).toHaveBeenCalledTimes(1);
+      expect(loaded.module).toBeInstanceOf(WebAssembly.Module);
+      expect(loaded.artifact.kind).toBe('serial-reactor');
+    },
+  );
 
   it('refuses bytes of another SHA-256 even when they compile', async () => {
-    serve('application/wasm');
+    serve('application/gzip');
     await expect(loadReactor({ ...asset, sha256: 'b'.repeat(64) })).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: `LOSAT could not load its engine file /engine/serial.wasm: it is not the one of this release (SHA-256 ${asset.sha256})`,
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (SHA-256 ${asset.sha256})`,
     });
   });
 
-  it('compiles from the bytes when the response is not served as Wasm', async () => {
-    serve('application/octet-stream');
+  it('refuses a file that decompresses to another module, with the SHA-256 of that module', async () => {
+    const other = moduleBytes(THREADED);
+    serve('application/gzip', 200, gzipSync(other));
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (SHA-256 ${createHash('sha256').update(other).digest('hex')})`,
+    });
+  });
+
+  it('refuses a plain module: it does not decompress', async () => {
+    serve('application/wasm', 200, bytes);
     const streaming = vi.spyOn(WebAssembly, 'compileStreaming');
-    expect((await loadReactor(asset)).artifact.kind).toBe('serial-reactor');
-    expect(streaming).not.toHaveBeenCalled();
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: 'LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (it does not decompress as gzip)',
+    });
+    expect(streaming).toHaveBeenCalledTimes(1);
+  });
+
+  // A server that marks the file `Content-Encoding: gzip` (a server or a header rule that labels the stored file so)
+  // makes the browser decompress it: the page gets the plain module, and the message names the header.
+  it.each(['gzip', 'br'])('names the cause when the file came with Content-Encoding: %s', async (encoding) => {
+    serve('application/wasm', 200, bytes, { 'Content-Encoding': encoding });
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gzip: it was served with Content-Encoding: ${encoding}, so the browser had decompressed it already (serve the file as stored, without Content-Encoding)`,
+    });
+  });
+
+  // A server may compress the file again for the transfer: the browser undoes that, and the file loads.
+  it('loads a file that the server compressed again with Content-Encoding', async () => {
+    serve('application/gzip', 200, file, { 'Content-Encoding': 'gzip' });
+    const loaded = await loadReactor(asset);
+    expect(loaded.artifact.kind).toBe('serial-reactor');
+  });
+
+  it('refuses a file whose gzip data ends early', async () => {
+    serveChunks([file.subarray(0, file.length - 9)]);
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: 'LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (it does not decompress as gzip)',
+    });
+  });
+
+  it('says so in a browser without DecompressionStream, before it fetches the file', async () => {
+    const fetched = vi.fn(async () => new Response(file as BufferSource));
+    vi.stubGlobal('fetch', fetched);
+    vi.stubGlobal('DecompressionStream', undefined);
+    await expect(loadReactor(asset)).rejects.toMatchObject({
+      name: 'UnavailableError',
+      message: 'LOSAT could not load its engine file /engine/serial.wasm.gzip: this browser cannot decompress gzip (it has no DecompressionStream)',
+    });
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   // Line WQA's sweep, D1 (2026-11-19): a file that could not be downloaded is LOSAT's failure, named with its URL and why;
@@ -251,7 +322,7 @@ describe('loadReactor', () => {
     serve('text/plain', 404);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm (HTTP 404)',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (HTTP 404)',
     });
   });
 
@@ -261,42 +332,31 @@ describe('loadReactor', () => {
     });
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm (network error)',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)',
     });
   });
 
+  // The error reaches the reader of the module through the decompression; it is still the download's.
   it('reports a connection that ends during the body as a network error', async () => {
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(bytes.subarray(0, 8));
-        controller.error(new TypeError('network error'));
-      },
-    });
-    vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/octet-stream' } }));
+    serveChunks([file.subarray(0, 8)], true);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: 'LOSAT could not download its engine file /engine/serial.wasm (network error)',
+      message: 'LOSAT could not download its engine file /engine/serial.wasm.gzip (network error)',
     });
   });
 
-  // The body is read into a buffer of the release's file size (instance.ts, bodyBytes): a longer or shorter file is
-  // refused with the SHA-256 of what came, not of the buffer.
+  // The module is read into a buffer of the release's module size (instance.ts, moduleBytes): a longer or shorter module
+  // is refused with the SHA-256 of what came, not of the buffer.
   it.each([
     ['longer', [bytes, bytes.subarray(0, 5), Uint8Array.of(1, 2, 3)]],
     ['shorter', [bytes.subarray(0, 7)]],
-  ])('refuses a %s file with the SHA-256 of what came', async (_, chunks) => {
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        for (const chunk of chunks) controller.enqueue(chunk.slice());
-        controller.close();
-      },
-    });
-    vi.stubGlobal('fetch', async () => new Response(body, { headers: { 'Content-Type': 'application/wasm' } }));
-    const came = createHash('sha256');
-    for (const chunk of chunks) came.update(chunk);
+  ])('refuses a %s module with the SHA-256 of what came', async (_, parts) => {
+    const came = Buffer.concat(parts);
+    const gz = gzipSync(came);
+    serveChunks([gz.subarray(0, 5), gz.subarray(5, 20), gz.subarray(20)]);
     await expect(loadReactor(asset)).rejects.toMatchObject({
       name: 'UnavailableError',
-      message: `LOSAT could not load its engine file /engine/serial.wasm: it is not the one of this release (SHA-256 ${came.digest('hex')})`,
+      message: `LOSAT could not load its engine file /engine/serial.wasm.gzip: it is not the one of this release (SHA-256 ${createHash('sha256').update(came).digest('hex')})`,
     });
   });
 });
@@ -541,6 +601,47 @@ describe('ReactorAbi', () => {
     await expect(open1!.push(new Uint8Array([1]))).rejects.toThrow('the inflation has ended');
   });
 
+  it('runs at most 8 inflations at once: further files wait in their order until one ends, fails or is cancelled', async () => {
+    const { opened, open } = fakeInstances(1);
+    let failOpen = false;
+    const inflater = new ReactorInflater(
+      reopening(open),
+      async () => (failOpen ? Promise.reject(new Error('no memory for a new instance')) : open()),
+    );
+    const begun: string[] = [];
+    const ask = async (name: string) => {
+      const inflation = await inflater.open(name, () => undefined);
+      begun.push(name);
+      return inflation!;
+    };
+    const asked = Array.from({ length: 13 }, (_, i) => ask(`f${i}.fa.gz`));
+    await settle();
+    expect(begun).toEqual(['f0', 'f1', 'f2', 'f3', 'f4', 'f5', 'f6', 'f7'].map((name) => `${name}.fa.gz`));
+    // The shared instance and the 8 of the files.
+    expect(opened).toHaveLength(9);
+    // A plain name waits for nothing.
+    expect(await inflater.open('plain.fa', () => undefined)).toBeUndefined();
+    // f0 is on the instance that traps.
+    await expect((await asked[0]!).push(new Uint8Array([1]))).rejects.toThrow(EngineStoppedError);
+    await settle();
+    expect(begun.slice(8)).toEqual(['f8.fa.gz']);
+    await (await asked[0]!).cancel();
+    await (await asked[1]!).end();
+    await (await asked[2]!).cancel();
+    await (await asked[2]!).cancel();
+    await settle();
+    expect(begun.slice(8)).toEqual(['f8.fa.gz', 'f9.fa.gz', 'f10.fa.gz']);
+    // An instance that does not open leaves its place too.
+    failOpen = true;
+    await (await asked[3]!).end();
+    await expect(asked[11]).rejects.toThrow('no memory for a new instance');
+    await expect(asked[12]).rejects.toThrow('no memory for a new instance');
+    failOpen = false;
+    const last = await ask('last.fa.gz');
+    await expect((async () => (await asked[4]!).end())()).resolves.toBeUndefined();
+    await last.end();
+  });
+
   it('stops the inflation of an instance that traps, ends none on it, and leaves the other inflations and the shared instance as they were', async () => {
     // Instance 0 is the shared one; the first inflation's instance (1) traps in `inflate_chunk`.
     const { opened, open } = fakeInstances(1);
@@ -663,8 +764,8 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
           program: 'blastn',
           argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa'],
           threads: 1,
-          query: { bytes: queryBytes, records: staleTable, key: 'q', ...(assembled ? { assembled: true } : {}) },
-          subject: { bytes: subjectBytes, records: [{ id: 's1', length: 20 }], key: 's' },
+          query: { pieces: inputPieces(queryBytes, 7), records: staleTable, key: 'q', ...(assembled ? { assembled: true } : {}) },
+          subject: { pieces: inputPieces(subjectBytes, 7), records: [{ id: 's1', length: 20 }], key: 's' },
         },
         sink,
         () => undefined,
@@ -683,7 +784,7 @@ describe.skipIf(reactors === undefined)('responses of more than 1 MiB from the s
 
 describe.skipIf(reactors === undefined)('RecordScanner contract: the serial reactor in Node', () => {
   const module = reactors === undefined ? undefined : new WebAssembly.Module(reactors.serial.bytes as BufferSource);
-  const scanner = new ReactorScanner(reopening(async () => (await instantiateSerial(module!)).abi));
+  const scanner = new ReactorScanner(async () => (await instantiateSerial(module!)).abi);
   for (const contractCase of RECORD_SCANNER_CASES) {
     it(contractCase.name, async () => {
       await contractCase.run({ scanner });
@@ -692,7 +793,7 @@ describe.skipIf(reactors === undefined)('RecordScanner contract: the serial reac
 });
 
 describe.skipIf(reactors === undefined)('the serial reactor scans with the NCBI reader kinds', () => {
-  const scanner = new ReactorScanner(reopening(async () => (await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource))).abi));
+  const scanner = new ReactorScanner(async () => (await instantiateSerial(new WebAssembly.Module(reactors!.serial.bytes as BufferSource))).abi);
   const bytes = () => (async function* () {
     yield new TextEncoder().encode('>a desc\nACGT\n>b\nACGTAC\n');
   })();
@@ -816,8 +917,24 @@ describe.skipIf(reactors === undefined)('the serial reactor answers the search f
     }
   });
 
+  // The linear memory of an instance cannot shrink: a check on the shared one left up to 4 GiB beside the search (line WPUB, 2026-12-21).
+  it('checks each input on an instance of its own', async () => {
+    const grown: Array<() => number> = [];
+    const checker = new ReactorInputChecker(async () => {
+      const abi = await open();
+      grown.push(() => abi.memoryBytes());
+      return abi;
+    });
+    const reader = { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false } as const;
+    expect(await checker.check(reader, new TextEncoder().encode(`>a\n${'ACGT'.repeat(2_000_000)}\n`))).toMatchObject({ ok: true });
+    expect(await checker.check(reader, new TextEncoder().encode('>a\nACGT\n'))).toMatchObject({ ok: true });
+    expect(grown).toHaveLength(2);
+    expect(grown[0]!()).toBeGreaterThan(16_000_000);
+    expect(grown[1]!()).toBeLessThan(8_000_000);
+  });
+
   it("checks an input with the engine's register: the verdict and the message", async () => {
-    const checker = new ReactorInputChecker(reopening(open));
+    const checker = new ReactorInputChecker(open);
     const reader = (program: 'blastn' | 'blastp' | 'tblastx', role: 'query' | 'subject', dataLoaders = true, parseDeflines = false) => ({
       program,
       role,
@@ -951,8 +1068,8 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
     expect(await inflated(gzipSync(''), '.gz')).toEqual({ name: 'input', text: '' });
   });
 
-  it('inflates a file of several 8 MiB slices into several 8 MiB parts', async () => {
-    // 17 MiB of bytes that do not compress (xorshift32): each compressed file holds three slices.
+  it('inflates a file of several 1 MiB slices into several 8 MiB parts', async () => {
+    // 17 MiB of bytes that do not compress (xorshift32): each compressed file holds more than 16 slices.
     let state = 2463534242;
     const bytes = new Uint8Array(17 * 1024 * 1024 + 5).map(() => {
       state ^= state << 13;
@@ -1012,6 +1129,49 @@ describe.skipIf(reactors === undefined)("the serial reactor inflates sources wit
     expect(await failure('', 'e.fa.zst')).toBe(sentence('e.fa.zst', '.zst', 'zstd', 'the file is empty'));
     expect(await failure(A, 'a.fa.bz2')).toBe(sentence('a.fa.bz2', '.bz2', 'bzip2', 'bzip2: bz2 header missing'));
     expect(await inflated(gzipSync(A), 'after.fa.gz')).toEqual({ name: 'after.fa', text: A });
+  });
+
+  it('reads a compressed source in one pass with its scan as in two: the records, the reader errors, the name and the size', async () => {
+    const reader = { program: 'blastn', role: 'subject', dataLoaders: false, parseDeflines: false } as const;
+    const many = Array.from({ length: 30_000 }, (_, i) => `>r${i} title ${i * 7919}\n${'ACGTTGCAAGTC'.repeat(1 + (i % 20))}\n`).join('');
+    const read = async (file: File, onePass: boolean) => {
+      let token = 0;
+      const data = new DataService({
+        session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
+        scanner: new ReactorScanner(instantiate),
+        inflater,
+        checker: new ReactorInputChecker(instantiate),
+        digest: sha256Hex,
+        newToken: () => `token-${++token}`,
+      });
+      const shares: number[] = [];
+      try {
+        const source = onePass ? await data.addSource(file, reader, (now) => shares.push(now)) : await data.addSource(file);
+        return { shares, outcome: { source, base: await data.indexSource(source.sourceId, reader) } };
+      } catch (error) {
+        return { shares, outcome: (error as Error).message };
+      }
+    };
+    const gz = gzipSync(many);
+    for (const [name, bytes] of [
+      ['many.fa.gz', gz],
+      ['many.fa.zst', zstdCompressSync(many)],
+      ['two.fa.bz2', Buffer.from(TWO_BZIP2, 'base64')],
+      ['members.fa.gz', Buffer.concat([gzipSync(many), gzipSync(B)])],
+      ['frames.fa.zst', Buffer.concat([zstdCompressSync(A), zstdCompressSync(many)])],
+      ['cut.fa.gz', gz.subarray(0, gz.length >> 1)],
+      ['text.fa.gz', Buffer.from(A)],
+      ['bare.fa.gz', gzipSync('\n\nACGT\n')],
+      ['id.fa.gz', gzipSync('AB000001.1\n')],
+      ['later.fa.gz', gzipSync(`${A}>\n${many}`)],
+      ['empty.fa.gz', gzipSync('')],
+    ] as const) {
+      const file = new File([bytes as BlobPart], name);
+      const one = await read(file, true);
+      expect(one.outcome, name).toEqual((await read(file, false)).outcome);
+      if (typeof one.outcome !== 'string') expect(one.shares.at(-1), name).toBe(bytes.length);
+    }
+    expect((await read(new File([gz as BlobPart], 'many.fa.gz'), true)).outcome).toMatchObject({ source: { name: 'many.fa', size: many.length } });
   });
 
   it('stops a downloaded Example set past its limit of inflated bytes, and goes on', async () => {

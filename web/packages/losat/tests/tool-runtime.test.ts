@@ -23,6 +23,7 @@ import { EngineStoppedError, ROLE_SUBJECT, type ReactorAbi } from '../src/infra/
 import { compileReactor } from '../src/infra/reactor/instance.ts';
 import { RunDirectory, TABLE_BYTES } from '../src/infra/reactor/run-directory.ts';
 import type { WorkerRun, WorkerTool, WorkerToolValidate } from '../src/infra/engine-worker/protocol.ts';
+import { inputPieces } from '../src/infra/engine-worker/input-pieces.ts';
 import { InstanceUse } from '../src/infra/engine-worker/instance-use.ts';
 import { EngineRuntime, type RuntimeOptions, type ToolPosts } from '../src/infra/engine-worker/runtime.ts';
 import { RunFileChangedError } from '../src/ports/engine.ts';
@@ -740,7 +741,8 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
         program: 'blastn',
         argv: ['blastn', '-db', 'db', '-query', 'q.fa', '-dust', 'no', '-max_target_seqs', '5', '-outfmt', '0'],
         threads: 1,
-        query: { bytes: QUERY, records: [{ id: 'q', length: 90 }], key: 'q' },
+        // Pieces of their own for each search: the search takes them.
+        query: { pieces: inputPieces(QUERY), records: [{ id: 'q', length: 90 }], key: 'q' },
         files,
       }) as WorkerRun;
     const search = async (worker: EngineRuntime, files: DirectoryFile[]) => {

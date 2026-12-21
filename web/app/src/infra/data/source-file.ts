@@ -32,10 +32,12 @@ export class SourceFile {
   /**
    * The bytes of the file in blocks, in order; the next one is read while the reader takes the one before. `onRead` is told,
    * once the reader has taken a block and asks for the next one (or ends), how many bytes it has taken and the file's size.
+   * Ends with the reason of `signal` at the block after it was given.
    */
-  async *blocks(onRead?: (read: number, size: number) => void): AsyncGenerator<Uint8Array> {
+  async *blocks(onRead?: (read: number, size: number) => void, signal?: AbortSignal): AsyncGenerator<Uint8Array> {
     let next: Promise<Uint8Array> | undefined;
     for (let index = 0; index * this.blockBytes < this.size; index++) {
+      signal?.throwIfAborted();
       const bytes = await (next ?? this.block(index));
       const end = Math.min(this.size, (index + 1) * this.blockBytes);
       next = end < this.size ? this.block(index + 1) : undefined;

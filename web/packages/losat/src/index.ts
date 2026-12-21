@@ -33,6 +33,7 @@ export {
   type DiscardSignal,
   type FileInfo,
   type FileLoader,
+  type InputPieces,
   type RegistryFileInfo,
   type RegisteredInput,
   type StrategyFileInfo,

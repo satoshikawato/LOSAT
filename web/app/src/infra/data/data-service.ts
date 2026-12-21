@@ -31,13 +31,23 @@ import {
   type InputChecker,
   type OutputStream,
   type RecordScanner,
+  type ScanResponse,
   type RunOutputSink,
 } from 'losat/ports';
 import type { FileAsRead } from '../../domain/chosen-file';
-import { includedRecords, normalizeExclusion, recordKey, type DatasetRecord, type DatasetRevision } from '../../domain/dataset';
+import {
+  includedRecords,
+  MAX_FASTA_BYTES,
+  normalizeExclusion,
+  recordKey,
+  sameReader,
+  type DatasetRecord,
+  type DatasetRevision,
+} from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
+import { InputTooLargeError } from '../../ports/data';
 import type {
   ArchiveLoss,
   CleanupState,
@@ -56,7 +66,7 @@ import type {
 } from '../../ports/data';
 import { concatBytes } from '../bytes';
 import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type BlockWriter } from './block-store';
-import { inflateFile, inflateToWriter } from './inflate';
+import { inflateAndScan, inflateHead, InflatedTooLargeError, inflateToWriter, type Settled } from './inflate';
 import { SourceFile } from './source-file';
 import { hasEntryBytes } from './zip-entries';
 
@@ -91,6 +101,14 @@ export interface DataServiceDeps {
   readonly estimate?: () => Promise<{ readonly usage: number; readonly quota: number } | undefined>;
   /** Largest range read from a source at once; 8 MiB by default. */
   readonly readChunkBytes?: number;
+  /** The most bytes of text of one input; MAX_FASTA_BYTES by default. */
+  readonly maxInputBytes?: number;
+}
+
+/** What the scan of a compressed source found while it was inflated (addSource), until indexSource takes it. */
+interface FirstScan {
+  readonly reader: FastaReader;
+  readonly scanned: Settled<ScanResponse>;
 }
 
 /** Block names of a run; tmp/<session-token>/runs/<run-token>/<name> in OPFS. */
@@ -204,11 +222,13 @@ const TOOL_FILE_KEY = /^file:(\d+)$/;
 
 export class DataService implements DataGateway {
   private readonly sources = new Map<string, Source>();
+  private readonly firstScans = new Map<string, FirstScan>();
   private readonly revisions = new Map<string, DatasetRevision>();
   private readonly runs = new Map<string, StagedRun | CommittedRun>();
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
   private readonly sessionFiles = new Map<string, { readonly prefix: string; readonly path: string }>();
   private readonly chunkBytes: number;
+  private readonly maxInputBytes: number;
   private cleanup: CleanupState = { state: 'pending' };
   /** The session's storage, once it has opened (`opened`). */
   private session: SessionStorage | undefined;
@@ -220,6 +240,7 @@ export class DataService implements DataGateway {
 
   constructor(private readonly deps: DataServiceDeps) {
     this.chunkBytes = deps.readChunkBytes ?? 8 * 1024 * 1024;
+    this.maxInputBytes = deps.maxInputBytes ?? MAX_FASTA_BYTES;
     const { session } = deps;
     if ('then' in session) {
       this.opened = session.then((storage) => this.open(storage));
@@ -249,19 +270,38 @@ export class DataService implements DataGateway {
 
   // --- sources and record tables -------------------------------------------------------
 
-  async addSource(given: File): Promise<SourceRef> {
+  async addSource(
+    given: File,
+    reader?: FastaReader,
+    onRead?: (read: number, size: number) => void,
+    signal?: AbortSignal,
+  ): Promise<SourceRef> {
     if (!(given instanceof Blob)) throw new TypeError('a source must be a File');
+    // A compressed file is read by its own reader, which keeps the digests of its blocks for a later reading (givenFile).
     const own = new SourceFile(given, this.chunkBytes, true);
-    const file = await inflateFile(given, this.deps.inflater, undefined, own.blocks());
+    const scan = reader === undefined ? undefined : (chunks: AsyncIterable<Uint8Array>) => this.deps.scanner.scan(reader, chunks);
+    const options = { maxBytes: this.maxInputBytes, scan, onRead, signal, blocks: own.blocks() };
+    const first = await inflateAndScan(given, this.deps.inflater, options).catch((error: unknown) => {
+      throw error instanceof InflatedTooLargeError ? new InputTooLargeError() : error;
+    });
+    const file = first?.file ?? given;
+    if (file.size > this.maxInputBytes) throw new InputTooLargeError();
     const sourceId = this.deps.newToken();
-    this.sources.set(sourceId, { given: own, read: file === given ? own : new SourceFile(file, this.chunkBytes, false) });
+    this.sources.set(sourceId, { given: own, read: first === undefined ? own : new SourceFile(first.file, this.chunkBytes, false) });
+    if (reader !== undefined && first?.scanned !== undefined) this.firstScans.set(sourceId, { reader, scanned: first.scanned });
     return { sourceId, name: file.name, size: file.size };
   }
 
-  async indexSource(sourceId: string, reader: FastaReader, onRead?: (read: number, size: number) => void): Promise<DatasetRevision> {
+  async indexSource(
+    sourceId: string,
+    reader: FastaReader,
+    onRead?: (read: number, size: number) => void,
+    signal?: AbortSignal,
+  ): Promise<DatasetRevision> {
     const file = this.source(sourceId).read;
     const parser = fastaParser(programById(reader.program), reader.role);
-    const { records, reader_error: stop } = await this.deps.scanner.scan(reader, file.blocks(onRead));
+    const { records, reader_error: stop } =
+      this.firstScan(sourceId, reader) ?? (await this.deps.scanner.scan(reader, file.blocks(onRead, signal)));
     const revision = this.keep({
       revisionId: this.deps.newToken(),
       sourceId,
@@ -271,6 +311,18 @@ export class DataService implements DataGateway {
       ...(stop === undefined ? {} : { readerError: Object.freeze({ offset: stop.offset, defline: stop.defline, message: stop.message }) }),
     });
     return revision;
+  }
+
+  /**
+   * What the scan of the source found while the file was inflated, if `reader` was its reader; throws the scan's error. It is
+   * taken once, whatever the reader: the record table holds it from then on.
+   */
+  private firstScan(sourceId: string, reader: FastaReader): ScanResponse | undefined {
+    const first = this.firstScans.get(sourceId);
+    this.firstScans.delete(sourceId);
+    if (first === undefined || !sameReader(first.reader, reader)) return undefined;
+    if (!first.scanned.ok) throw first.scanned.error;
+    return first.scanned.value;
   }
 
   async reviseDataset(revisionId: string, excluded: readonly number[]): Promise<DatasetRevision> {
@@ -333,6 +385,7 @@ export class DataService implements DataGateway {
     revisionIds: readonly string[],
   ): Promise<{ readonly bytes: Uint8Array; readonly records: readonly RecordKey[]; readonly assembled: boolean }> {
     if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');
+    this.checkRunInputBytes(revisionIds);
     const parts: Uint8Array[] = [];
     const records: RecordKey[] = [];
     let assembled = revisionIds.length > 1;
@@ -360,7 +413,18 @@ export class DataService implements DataGateway {
       }
       for (const record of included) records.push(recordKey(record));
     }
+    // The line ends added between the parts count too.
+    if (parts.reduce((sum, part) => sum + part.length, 0) > this.maxInputBytes) throw new InputTooLargeError(true);
     return { bytes: concatBytes(parts), records: Object.freeze(records), assembled };
+  }
+
+  /** Refuses the revisions whose parts of a run input hold too much together, by their sizes: nothing is read. */
+  private checkRunInputBytes(revisionIds: readonly string[]): void {
+    let sum = 0;
+    for (const { file, ranges } of this.inputParts(revisionIds)) {
+      sum += ranges === undefined ? file.size : ranges.reduce((bytes, [start, end]) => bytes + end - start, 0);
+      if (sum > this.maxInputBytes) throw new InputTooLargeError(true);
+    }
   }
 
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
@@ -370,6 +434,7 @@ export class DataService implements DataGateway {
 
   async dropSource(sourceId: string): Promise<void> {
     this.sources.delete(sourceId);
+    this.firstScans.delete(sourceId);
     for (const [revisionId, revision] of this.revisions) {
       if (revision.sourceId === sourceId) {
         this.revisions.delete(revisionId);
@@ -389,6 +454,10 @@ export class DataService implements DataGateway {
 
   async checkFiles(files: readonly FileAsRead[]): Promise<void> {
     for (const file of files) await SourceFile.of(file).unchanged(file.ranges);
+  }
+
+  async previewFile(file: File, maxBytes: number): Promise<Uint8Array> {
+    return (await inflateHead(file, this.deps.inflater, maxBytes)) ?? new Uint8Array(await file.slice(0, Math.max(0, maxBytes)).arrayBuffer());
   }
 
   // --- runs -----------------------------------------------------------------------------

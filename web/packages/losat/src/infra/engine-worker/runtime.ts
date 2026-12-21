@@ -50,6 +50,7 @@ import { instantiateSerial, instantiateThreadedMain, type ReactorInstance } from
 import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { createSharedMemory } from '../reactor/shared-memory.js';
 import { RunOutputWriter } from '../run-output/writer.js';
+import { takePieces } from './input-pieces.js';
 import type { InstanceUse } from './instance-use.js';
 import type {
   RuntimePath,
@@ -364,7 +365,7 @@ export class EngineRuntime {
       let together: RegisteredInputs | undefined;
       if (!prints && started.start.registerInputs && !(database && fileQuery)) {
         if (!database) this.releaseRetained(loaded);
-        together = abi.registerInputs(argv, request.query?.bytes ?? new Uint8Array(0), request.subject?.bytes ?? new Uint8Array(0));
+        together = abi.registerInputs(argv, takePieces(request.query?.pieces ?? []), takePieces(request.subject?.pieces ?? []));
         ownSubject = together.subject?.handle;
       }
       let handles: readonly [number, number] = [0, 0];
@@ -375,7 +376,7 @@ export class EngineRuntime {
         let queryHandle = 0;
         const givenQuery = request.query;
         if (givenQuery !== undefined) {
-          const registered = together?.query ?? abi.register(request.program, ROLE_QUERY, dataLoaders, false, givenQuery.bytes);
+          const registered = together?.query ?? abi.register(request.program, ROLE_QUERY, dataLoaders, false, takePieces(givenQuery.pieces));
           query = registered.handle;
           const queryMismatch = recordMismatch(givenQuery.records, registered.records);
           if (queryMismatch !== undefined) {
@@ -609,7 +610,7 @@ export class EngineRuntime {
     const abi = loaded.instance.abi;
     if (this.retains(loaded, given, dataLoaders)) return loaded.retained!;
     this.releaseRetained(loaded);
-    const registered = abi.register(program, ROLE_SUBJECT, dataLoaders, false, given.bytes);
+    const registered = abi.register(program, ROLE_SUBJECT, dataLoaders, false, takePieces(given.pieces));
     loaded.retained = { key: given.key, dataLoaders, handle: registered.handle, records: registered.records };
     return loaded.retained;
   }

@@ -32,7 +32,9 @@ What the page says beside the command, and why
 - BLAST+ does not read compressed files, which LOSAT does: the command has the name of the decompressed file, and one sentence
   names the file to decompress and the name to decompress it to (`zstd -d Q.FA.ZST` does not know the suffix, `bunzip2 Q.FA.BZ2`
   writes `Q.FA.BZ2.out`). Where that name is the other input's (`x.fa.gz` and `x.fa`), the file gets another one (`x_1.fa`):
-  under one name, BLAST+ would search one of the two files twice.
+  under one name, BLAST+ would search one of the two files twice. For the same reason, where the query and the subject are two
+  files of one name (`x.fa` from two folders, with other sequences), the subject gets another name and the sentence says to
+  copy it there; one file given twice keeps its name.
 - `tblastn -db_gencode 32` ([PD-TLOSAN-LOCAL-GENCODE-32](../../product_decisions/PD-TLOSAN-LOCAL-GENCODE-32.md)): BLAST+ ends
   with an argument error, so there is no command.
 - `-window_masker_taxid <n>`: BLAST+ and LOSAT read `<n>/wmasker.obinary` in the folder of `WINDOW_MASKER_PATH`, or in the

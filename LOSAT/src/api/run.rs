@@ -1263,8 +1263,8 @@ fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::s
 /// also after what the run writes after its database arguments (`strategy::after_database`: the
 /// index arguments' error, the warnings of the options that the strategy replaces). Where the run
 /// fails before that point, the search goes on and its run meets that error, with what the command
-/// line writes for it (the error archive of `-outfmt 11`); the thread count, which the search checks
-/// after `-query_loc`, fails here. A search that goes on writes those lines in its run.
+/// line writes for it (the error archive of `-outfmt 11`); the thread count, which the search
+/// checks after `-query_loc`, fails here. A search that goes on writes those lines in its run.
 fn searches(
     search: &Search,
     inputs: Inputs<'_>,

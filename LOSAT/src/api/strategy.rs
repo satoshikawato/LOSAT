@@ -343,9 +343,10 @@ impl Search {
     /// strategy of which is not run by this one, a strategy the engine does not run yet (a PSSM
     /// query, standard XML, a query by Seq-id), `-import_search_strategy`'s refusal for psiblast,
     /// or an error of the reading of the strategy's sequences, after the import's warnings, which
-    /// the command line has written by then, and after the errors of the thread count and of
-    /// `-query_loc`, which it meets before it reads them. The formatting options' warnings, which the command
-    /// line writes between the two, depend on the output formats, which only the search's run
+    /// the command line has written by then. An error of the thread count or of `-query_loc`,
+    /// which the command line meets before it reads the sequences, comes in the place of the
+    /// latter. The formatting options' warnings, which the command line writes between the
+    /// import's warnings and the error, depend on the output formats, which only the search's run
     /// knows: they are not in the error.
     pub fn read_strategy(&self, strategy: &[u8]) -> Result<Strategy, Error> {
         // No call has started (`validate` reads its argv so too): the posts of an argument error

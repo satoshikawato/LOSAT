@@ -1561,9 +1561,10 @@ pub(crate) fn before_inputs<A: StrategyArgs>(
 }
 
 /// The checks of a run of an import after its warnings and before it opens its queries: LOSAT's
-/// check of the thread count, then `-query_loc` (`handlers_before_database` reads it first). An
-/// error of the reading of the strategy's sequences (`Search::read_strategy`, which reads them all
-/// at once) comes after them, as the command line reads the sequences after them.
+/// check of the thread count, then `-query_loc`, which `handlers_before_database` reads again
+/// where the run takes the range (`before_inputs` reads it twice, the second time without an
+/// error). An error of the reading of the strategy's sequences (`Search::read_strategy`, which
+/// reads them all at once) comes after them, as the command line reads the sequences after them.
 pub(crate) fn checks_before_query<A: StrategyArgs>(args: &A) -> Result<()> {
     use crate::blastinput::seq_range::{parse_optional_range, RangeRole};
     let early = args.early();

@@ -26,6 +26,9 @@ const ended = (page: Page) => expect(panel(page)).toHaveAttribute('data-status',
 async function openSelfTest(page: Page): Promise<void> {
   await page.getByTestId('self-test').click();
   await expect(panel(page).getByRole('heading')).toBeFocused();
+  // It opens at the end of the page, and all of it comes into view, from the heading to Start.
+  await expect(panel(page).getByRole('heading')).toBeInViewport({ ratio: 1 });
+  await expect(page.getByTestId('self-test-start')).toBeInViewport({ ratio: 1 });
 }
 
 /** Lets the self-test compare the outputs of its first `cases` searches, and holds the next until `letGo`. */
@@ -65,7 +68,7 @@ test.describe('the self-test on the engine', () => {
     await expect(page.getByRole('region', { name: 'Test this browser' }).getByRole('heading')).toBeFocused();
     await expect(button).toHaveAttribute('aria-expanded', 'true');
     // What it does is said before it starts.
-    await expect(panel(page)).toContainText(`compares the outputs with those of ${NCBI}. It takes some seconds and sends nothing.`);
+    await expect(panel(page)).toContainText(`compares outfmt 0, 6 and 7 with the outputs of ${NCBI}. It takes some seconds and sends nothing.`);
     await expect(panel(page)).toContainText('LOSAT states its own version');
     await expect(rows(page)).toHaveCount(0);
     await forget(page);
@@ -76,7 +79,8 @@ test.describe('the self-test on the engine', () => {
     await expect(page.getByTestId('self-test-summary')).toHaveText(ALL_SAME);
     await expect(sameRows(page)).toHaveCount(12);
     const modes = await rows(page).getByRole('rowheader').allTextContents();
-    expect(modes).toEqual(PROGRAMS.flatMap(({ id }) => [programById(id).label, programById(id).label]));
+    // Every mode twice, on many threads and on one; the modes come in the order of the examples' sets.
+    expect(modes.toSorted()).toEqual(PROGRAMS.flatMap(({ id }) => [programById(id).label, programById(id).label]).toSorted());
     await expect(page.getByTestId('self-test-advice')).toHaveCount(0);
     // Told once each: the start and the end.
     await expect.poll(() => told(page)).toEqual(['The self-test started: 12 searches.', ALL_SAME]);
@@ -107,13 +111,18 @@ test.describe('the self-test on the engine', () => {
     await expect(page.getByTestId('self-test-cases').locator('tr[data-outcome="cancelled"]')).toHaveCount(10);
     await expect(page.getByTestId('self-test-start')).toBeFocused();
     await expect.poll(() => told(page)).toEqual([summary]);
-    await letGo(page);
+    // Started again and closed, it does not hold the engine unseen.
     await page.getByTestId('self-test-start').click();
-    await expect(sameRows(page)).toHaveCount(1, { timeout: WHOLE });
-    // Closed, it does not hold the engine unseen.
+    await expect(page.getByTestId('self-test-cases').locator('tr[data-outcome="running"]')).toHaveCount(1);
     await page.getByTestId('self-test-close').click();
     await expect(panel(page)).toHaveAttribute('data-status', 'finished');
     await expect(page.getByTestId('self-test')).toBeFocused();
+    await letGo(page);
+    await openSelfTest(page);
+    await expect(page.getByTestId('self-test-summary')).toHaveText('The self-test was cancelled after 0 of 12 searches.');
+    await page.getByTestId('self-test-start').click();
+    await ended(page);
+    await expect(page.getByTestId('self-test-summary')).toHaveText(ALL_SAME);
   });
 
   test('a search asked for meanwhile says what it waits for, and runs when the self-test has ended', async ({ page }) => {
@@ -187,7 +196,7 @@ test.describe('the self-test on the engine', () => {
       await expect(advice.getByRole('link')).toHaveAttribute('href', 'https://github.com/satoshikawato/LOSAT/issues');
       const report = page.getByTestId('self-test-report');
       await expect(report).toContainText('TBLASTN, threads: 1, ');
-      await expect(report).toContainText(`outfmt 6: SHA-256 ${expected}, expected ${other}`);
+      await expect(report).toContainText(`outfmt 6: SHA-256 ${expected} expected: ${other}`);
       await expectClean(page);
     });
   }

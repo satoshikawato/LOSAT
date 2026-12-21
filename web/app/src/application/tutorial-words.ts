@@ -4,11 +4,11 @@
 export const TUTORIAL_TITLE = 'Getting started';
 
 export const TUTORIAL_STEPS: readonly string[] = [
-  'Choose a mode, such as [BLASTN].',
-  'Press [Small example] to fill in a query and subject sequences, or give your own.',
-  'Press [Run LOSAT]. The search runs in your browser.',
-  'Read the results: [Graphic Summary], [Descriptions], [Alignments] and [Dot Plot].',
-  'Press [Download All] to save the results as a file.',
+  'Choose a mode for what you want to search. [BLASTN] searches nucleotide subjects with a nucleotide query; the other modes are named on the page.',
+  'Press [Small example] to fill in a query and subject sequences that come with the page. You can paste or open your own FASTA sequences instead.',
+  'Press [Run LOSAT] to start the search. It runs in your browser, and your sequences are not sent anywhere.',
+  'Read the results in [Graphic Summary], [Descriptions], [Alignments] and [Dot Plot]. They show the same hits in four ways.',
+  'Press [Download All] to save the results as a file. Save a copy of what you want to keep.',
 ];
 
 /** A step in pieces: its plain text, and the names of what the page shows. */

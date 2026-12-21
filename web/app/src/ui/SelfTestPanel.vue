@@ -20,7 +20,13 @@ const titleId = useId();
 const title = ref<HTMLElement>();
 const start = ref<HTMLElement>();
 const cancel = ref<HTMLElement>();
-defineExpose({ showHeading: () => title.value?.focus() });
+defineExpose({
+  // The panel opens where the footer was, at the end of the page: its text and Start come into view with the heading.
+  showHeading: () => {
+    title.value?.focus();
+    title.value?.closest('section')?.scrollIntoView({ block: 'nearest' });
+  },
+});
 
 const state = useStore(props.selfTest.state);
 const active = computed(() => state.value.status === 'loading' || state.value.status === 'running');
@@ -70,7 +76,7 @@ const report = computed(() =>
       const { outcome: ended, runtime } = entry;
       const search = `${mode(entry)}, threads: ${threads(entry)}${runtime === undefined ? '' : `, ${runtime.path}, ${runtime.engineBuild}`}`;
       if (ended?.kind === 'failed') return [`${search}: ${ended.message}`];
-      return ended?.kind === 'different' ? [search, ...ended.formats.map(({ format, expected, got }) => `outfmt ${format}: SHA-256 ${got}, expected ${expected}`)] : [];
+      return ended?.kind === 'different' ? [search, ...ended.formats.map(({ format, expected, got }) => `outfmt ${format}: SHA-256 ${got}\nexpected: ${expected}`)] : [];
     }),
   ].join('\n'),
 );
@@ -84,7 +90,7 @@ const report = computed(() =>
     </div>
     <p>
       Runs the small example of each mode in this browser, once on the threads that a large search uses and once on one
-      thread, and compares the outputs with those of {{ NCBI_BLAST }}. It takes some seconds and sends nothing.
+      thread, and compares outfmt 0, 6 and 7 with the outputs of {{ NCBI_BLAST }}. It takes some seconds and sends nothing.
     </p>
     <p>LOSAT states its own version in the first line of outfmt 0 and 7. Everything else must be the same.</p>
     <div class="self-test-actions">
@@ -102,7 +108,7 @@ const report = computed(() =>
         Reload the page and start the self-test again. If it ends the same way, use another browser, and please report it with the
         text below at <a :href="ISSUES" target="_blank" rel="noopener">{{ ISSUES.replace('https://', '') }}</a>.
       </p>
-      <pre tabindex="0" role="group" aria-label="Text for the report" data-testid="self-test-report">{{ report }}</pre>
+      <pre role="group" aria-label="Text for the report" data-testid="self-test-report">{{ report }}</pre>
     </div>
     <table v-if="state.cases.length > 0" class="self-test-cases" data-testid="self-test-cases">
       <thead>

@@ -208,6 +208,8 @@ LOSAT が足すもの（W4 の判断 18 を保つ）：ズーム（ボタン、+
 | Outputs（run の形式の原文、診断、書き出し。Additional options の `-outfmt` の列指定の出力、DW-47。run が書かなかった形式は archive から blast_formatter で作る、WUX-3 2026-12-09） | タブ「Outputs」の select「Output format」（`output-format`、名前は「6 qseqid sseqid pident — Tabular」、`formatLabel`）、「Columns」「Delimiter」「Tags」、「Download」と見出しの「Download All」 |
 | Tools（WindowMasker・Masking・makeblastdb・Format Archive、DW-55〜DW-57） | 上の主タブの末尾「Tools」の中のサブタブ（「WindowMasker」「Masking」「makeblastdb」「Format Archive」）。WindowMasker は段階の切り替え（Make counts `-mk_counts`、Mask `-ustat`、Convert counts `-convert`）、Input・Counts（セッション内作成・taxonomy ID で保存済みの `windowmasker/<taxid>/wmasker.obinary`・ファイル選択）・Output の枠、開閉する「WindowMasker options」（`-xmlhelp` の全 option、Files of the run、Additional options）。実行は検索と同じ 1 つのキュー（`Coordinator`）に入り、Results の見出しは対応外のときだけ `Not yet supported` の印、下に「Outputs」（先頭 512 KiB のプレビューまたは `Binary, <大きさ>`、`Download output` / `Download warnings` / ファイル名、`-out` に書いた counts への「Use in BLASTN」「Mask with these counts」「Save for taxonomy ID [____] Save」と差し替え確認ダイアログ）と「Run details」を示す。BLASTN の「Species-specific repeats filter for:」で「Counts file」を選んだ横に「Make counts…」のリンク |
 | FakeEngine の帯 | 画面の上（W0） |
+| 最短の手順（REQ-19） | 見出しの帯の右端のボタン「Getting started」（`getting-started`）。押すと帯の下、タブの上に手順（5 つまで）を開き（`getting-started-panel`）、もう一度押すか「Close」で閉じる。訪問のたびに閉じていて、自分では開かず、読んだかどうかも保存しない。文は `application/tutorial-words.ts`。太字の名前は画面のボタンや見出しと同じ字で、`tests/e2e/self-test.spec.ts` がその順に押して確かめる |
+| self-test（REQ-19） | フッターのボタン「Test this browser」（`self-test`）。押すとフッターの上に開く（`self-test-panel`）：何をするかの文、Start・Cancel、検索ごとの 1 行（Mode・Threads・Outputs）、まとめの 1 文。違いや失敗があるときだけ、することと、報告に写す文を出す（送らない）。閉じると取り消す。中身は `fetch_design.md` の「self-test」 |
 
 ## 4. 文言の方針（stop-describing-ui、2026-11-02）
 

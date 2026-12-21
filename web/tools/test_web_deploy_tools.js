@@ -1205,16 +1205,17 @@ test('web-deploy.yml follows workflow security and pinning invariants', () => {
   assert.match(workflow, /--url\s+"\$PROD_URL"/, 'production post-deploy check must pass --url directly');
 });
 
-test('web-deploy.yml gives the measurement ID of Google Analytics to the build of the production site, never to a preview', async () => {
+// To stop the counting, the ID (or the line) goes out of the workflow: this test passes then too.
+test('web-deploy.yml never gives a measurement ID of Google Analytics to a preview, and the dry run gets what production gets', async () => {
   const lines = readFileSync(WORKFLOW_PATH, 'utf8').split('\n').filter((line) => /LOSAT_WEB_GA_MEASUREMENT_ID|G-[A-Z0-9]{4}/.test(line));
-  assert.equal(lines.length, 1, lines.join('\n'));
+  assert.ok(lines.length <= 1, lines.join('\n'));
+  if (lines.length === 0) return;
   const [, expression] = /^ {10}LOSAT_WEB_GA_MEASUREMENT_ID: \$\{\{ (.+) \}\}$/.exec(lines[0]);
   // The expression gives the same in JavaScript as in GitHub Actions.
-  const given = (target) => new Function('inputs', `return ${expression};`)({ target });
+  const given = (target, repository = 'satoshikawato/LOSAT') => new Function('inputs', 'github', `return ${expression};`)({ target }, { repository });
   const { losatAnalytics } = await analyticsToolPromise;
-  assert.equal(given('production'), 'G-FNWC5QNDN2');
-  assert.doesNotThrow(() => losatAnalytics(given('production')));
-  // The dry run builds and checks the page that production gets.
-  assert.equal(given('dry-run'), given('production'));
   assert.equal(given('preview'), '');
+  assert.equal(given('production', 'somebody/LOSAT'), '', 'the site of a fork');
+  assert.equal(given('dry-run'), given('production'));
+  assert.doesNotThrow(() => losatAnalytics(given('production')));
 });

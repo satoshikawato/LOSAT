@@ -149,7 +149,7 @@ jobs:
         env:
           # The site's Google Analytics 4 measurement ID (docs/web/analytics.md), which is public: every page of the site
           # holds it. A preview counts no visits.
-          LOSAT_WEB_GA_MEASUREMENT_ID: ${{ inputs.target != 'preview' && 'G-FNWC5QNDN2' || '' }}
+          LOSAT_WEB_GA_MEASUREMENT_ID: ${{ github.repository == 'satoshikawato/LOSAT' && inputs.target != 'preview' && 'G-FNWC5QNDN2' || '' }}
         run: |
           set -euo pipefail
           npm ci

@@ -1093,20 +1093,11 @@ fn psiblast_args(
 /// The reading of `read_input_records` goes on where the command line's reader of the format
 /// stops, so a reader error of a later subject record (with `read_inputs`, of any query record) is
 /// what it returns (`Error::Input`), where the command line gives this refusal: both refuse the
-/// input (exit status 1), with another text.
+/// input (exit status 1), with another text. The refusal comes with the input whose records it
+/// refuses, which tells how far the command line's run has come when its reader refuses them
+/// (`refusal_end`): it reads the subjects before the database arguments, the queries after them.
+/// None for the call's own refusal (`Error::Argv`), which no run of the command line meets.
 pub(super) fn check_inputs(
-    search: &Search,
-    inputs: Inputs<'_>,
-    numbers: &[i32],
-) -> Result<(), Error> {
-    refused_inputs(search, inputs, numbers).map_err(|(refusal, _)| refusal)
-}
-
-/// `check_inputs`' refusal with the input whose records it refuses, which tells how far the
-/// command line's run has come when its reader refuses them (`searches`): it reads the subjects
-/// before the database arguments, the queries after them. None for the call's own refusal
-/// (`Error::Argv`), which no run of the command line meets.
-fn refused_inputs(
     search: &Search,
     inputs: Inputs<'_>,
     numbers: &[i32],
@@ -1126,26 +1117,65 @@ fn refused_inputs(
             None,
         ));
     }
+    // The command line reads the subjects before the queries: the refusals of the subjects come
+    // first, those of the archive's reader (a range) and of the reader of another format (two
+    // records of one weak id family), then those of the queries.
+    let archived = match numbers.contains(&ARCHIVE_FORMAT) {
+        true => check_archive_inputs(search.program(), inputs).err(),
+        false => None,
+    };
+    if let Some((refusal, Role::Subject)) = archived {
+        return Err((refusal, Some(Role::Subject)));
+    }
+    if numbers.iter().any(|&number| number != ARCHIVE_FORMAT) {
+        check_subject_id_families(search.program(), inputs)
+            .map_err(|refusal| (refusal, Some(Role::Subject)))?;
+    }
     // Records that left the ids of their reading (`Inputs::new` from the fields of
     // `InputRecords`, or from the records of two readings, one of the queries and one of the
     // subjects): a query that the subjects find as a record with other contents cannot be
-    // resolved without the ids of one reading, and is refused as `read_inputs` refuses it (as it
-    // reads, so before the checks of the formats below).
+    // resolved without the ids of one reading, and is refused as `read_inputs` refuses it as it
+    // reads the query.
     if parse_deflines && !inputs.database && inputs.id_scope.is_none() && !inputs.subject.is_empty()
     {
         if let Some(refusal) = subject_find_refusal(search, inputs) {
             return Err((refusal, Some(Role::Query)));
         }
     }
-    if numbers.contains(&ARCHIVE_FORMAT) {
-        check_archive_inputs(search.program(), inputs)
-            .map_err(|(refusal, role)| (refusal, Some(role)))?;
+    match archived {
+        Some((refusal, role)) => Err((refusal, Some(role))),
+        None => Ok(()),
     }
-    if numbers.iter().any(|&number| number != ARCHIVE_FORMAT) {
-        check_subject_id_families(search.program(), inputs)
-            .map_err(|refusal| (refusal, Some(Role::Subject)))?;
+}
+
+/// How a search ends whose records `check_inputs` refuses (`refused`): where the command line's
+/// reader meets them, after what the run of an imported strategy writes before, which `lines` gets
+/// (the lines before the inputs, written by `before` (`strategy::before_inputs`), and for a query
+/// the lines after the database arguments, `strategy::after_database`). `Some(Ok(refusal))` ends
+/// the search with the refusal, `Some(Err(error))` with the error of the thread count, which the
+/// command line checks before the others and the search's run after `-query_loc`; `None` where the
+/// command line's run ends with an earlier error of the import: the search goes on, and its run
+/// meets that error where the command line's does, with what the command line writes for it (the
+/// error archive of `-outfmt 11`).
+fn refusal_end(
+    command: &Commands,
+    (refusal, role): (Error, Option<Role>),
+    lines: &mut Vec<u8>,
+    before: impl FnOnce(&mut dyn Write) -> anyhow::Result<()>,
+) -> Option<Result<Error, anyhow::Error>> {
+    use crate::utils::threading::validate_threads;
+    let Some(role) = role else {
+        return Some(Ok(refusal));
+    };
+    let mut run = before(lines);
+    if run.is_ok() && role == Role::Query {
+        run = super::strategy::after_database(command, lines);
     }
-    Ok(())
+    match run {
+        Ok(()) => Some(Ok(refusal)),
+        Err(error) if validate_threads(num_threads(command)).is_err() => Some(Err(error)),
+        Err(_) => None,
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (cited at
@@ -1246,7 +1276,6 @@ fn searches(
 ) -> Result<(Vec<Vec<usize>>, usize, Vec<i32>), Error> {
     use super::error::chain_bytes;
     use crate::blastinput::app::parse_formatting_string;
-    use crate::utils::threading::validate_threads;
     if formats.is_empty() {
         return Err(Error::Argv("no output format was requested".into()));
     }
@@ -1272,29 +1301,16 @@ fn searches(
             });
         }
     };
-    match refused_inputs(search, inputs, &numbers) {
-        Ok(()) => {}
-        Err((refusal, None)) => return Err(refusal),
-        Err((refusal, Some(role))) => {
-            // What the run of an import writes before its reader meets the refused record.
-            let mut lines = Vec::new();
-            let mut run = before_inputs(&mut lines);
-            if run.is_ok() && role == Role::Query {
-                run = super::strategy::after_database(command, &mut lines);
-            }
-            let written = |log: &mut RunLog| log.sink(diagnostics, true).write_all(&lines);
-            match run {
-                Ok(()) => {
-                    let _ = written(log);
-                    return Err(refusal);
-                }
-                Err(error) if validate_threads(num_threads(command)).is_err() => {
-                    let _ = written(log);
-                    return Err(log.failed(&error));
-                }
-                // The search's run meets the error, as the command line's (above).
-                Err(_) => {}
-            }
+    if let Err(refused) = check_inputs(search, inputs, &numbers) {
+        let mut lines = Vec::new();
+        let end = refusal_end(command, refused, &mut lines, before_inputs);
+        if end.is_some() && !lines.is_empty() {
+            let _ = log.sink(diagnostics, true).write_all(&lines);
+        }
+        match end {
+            Some(Ok(refusal)) => return Err(refusal),
+            Some(Err(error)) => return Err(log.failed(&error)),
+            None => {}
         }
     }
     let groups = search_groups(command, &numbers);

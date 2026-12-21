@@ -21,6 +21,7 @@ db_filter.negative_taxidlist = None
 db_filter.ipglist = None
 db_filter.negative_ipglist = None
 db_filter.no_taxid_expansion = false
+db_filter.no_taxid_expansion_excluded = false
 db_mask.db_soft_mask = None
 db_mask.db_hard_mask = None
 dbsize = None
@@ -99,16 +100,24 @@ batch_scope = None
 + dbsize = 2
 [blastx -gilist x]
 - db_filter.gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastx -seqidlist x]
 - db_filter.seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastx -negative_gilist x]
 - db_filter.negative_gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastx -negative_seqidlist x]
 - db_filter.negative_seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastx -taxids x]
 - db_filter.taxids = None
 + db_filter.taxids = "x"
@@ -138,10 +147,14 @@ batch_scope = None
 + db_mask.db_hard_mask = "x"
 [blastx -subject x]
 - subject = None
+- db_filter.no_taxid_expansion_excluded = false
 + subject = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastx -subject_loc x]
 - subject_loc = None
+- db_filter.no_taxid_expansion_excluded = false
 + subject_loc = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastx -query x]
 - query = "-"
 + query = "x"
@@ -290,6 +303,7 @@ db_filter.negative_taxidlist = None
 db_filter.ipglist = None
 db_filter.negative_ipglist = None
 db_filter.no_taxid_expansion = false
+db_filter.no_taxid_expansion_excluded = false
 db_mask.db_soft_mask = None
 db_mask.db_hard_mask = None
 db_mask_resolved = None
@@ -398,16 +412,24 @@ batch_scope = None
 + dbsize = 2
 [blastn -gilist x]
 - db_filter.gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastn -seqidlist x]
 - db_filter.seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastn -negative_gilist x]
 - db_filter.negative_gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastn -negative_seqidlist x]
 - db_filter.negative_seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastn -taxids x]
 - db_filter.taxids = None
 + db_filter.taxids = "x"
@@ -431,9 +453,13 @@ batch_scope = None
 + db_mask.db_hard_mask = "x"
 [blastn -subject x]
 - subject = None
+- db_filter.no_taxid_expansion_excluded = false
 + subject = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastn -subject_loc x]
+- db_filter.no_taxid_expansion_excluded = false
 - subject_loc = None
++ db_filter.no_taxid_expansion_excluded = true
 + subject_loc = "x"
 [blastn -query x]
 - query = "-"
@@ -503,7 +529,9 @@ batch_scope = None
 - filtering_db = None
 + filtering_db = "x"
 [blastn -window_masker_taxid 2]
+- db_filter.no_taxid_expansion_excluded = false
 - window_masker_taxid = None
++ db_filter.no_taxid_expansion_excluded = true
 + window_masker_taxid = 2
 [blastn -window_masker_db x]
 - window_masker_db = None
@@ -605,6 +633,7 @@ db_filter.negative_taxidlist = None
 db_filter.ipglist = None
 db_filter.negative_ipglist = None
 db_filter.no_taxid_expansion = false
+db_filter.no_taxid_expansion_excluded = false
 db_mask.db_soft_mask = None
 db_mask.db_hard_mask = None
 dbsize = None
@@ -688,16 +717,24 @@ delta = None
 + dbsize = 2
 [blastp -gilist x]
 - db_filter.gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastp -seqidlist x]
 - db_filter.seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastp -negative_gilist x]
 - db_filter.negative_gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastp -negative_seqidlist x]
 - db_filter.negative_seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastp -taxids x]
 - db_filter.taxids = None
 + db_filter.taxids = "x"
@@ -727,9 +764,13 @@ delta = None
 + db_mask.db_hard_mask = "x"
 [blastp -subject x]
 - subject = None
+- db_filter.no_taxid_expansion_excluded = false
 + subject = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [blastp -subject_loc x]
+- db_filter.no_taxid_expansion_excluded = false
 - subject_loc = None
++ db_filter.no_taxid_expansion_excluded = true
 + subject_loc = "x"
 [blastp -query x]
 - query = "-"
@@ -867,6 +908,7 @@ db_filter.negative_taxidlist = None
 db_filter.ipglist = None
 db_filter.negative_ipglist = None
 db_filter.no_taxid_expansion = false
+db_filter.no_taxid_expansion_excluded = false
 db_mask.db_soft_mask = None
 db_mask.db_hard_mask = None
 dbsize = None
@@ -942,16 +984,24 @@ command_line = None
 + dbsize = 2
 [tblastx -gilist x]
 - db_filter.gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [tblastx -seqidlist x]
 - db_filter.seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [tblastx -negative_gilist x]
 - db_filter.negative_gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [tblastx -negative_seqidlist x]
 - db_filter.negative_seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [tblastx -taxids x]
 - db_filter.taxids = None
 + db_filter.taxids = "x"
@@ -975,9 +1025,13 @@ command_line = None
 + db_mask.db_hard_mask = "x"
 [tblastx -subject x]
 - subject = None
+- db_filter.no_taxid_expansion_excluded = false
 + subject = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [tblastx -subject_loc x]
+- db_filter.no_taxid_expansion_excluded = false
 - subject_loc = None
++ db_filter.no_taxid_expansion_excluded = true
 + subject_loc = "x"
 [tblastx -query x]
 - query = "-"
@@ -1104,6 +1158,7 @@ db_filter.negative_taxidlist = None
 db_filter.ipglist = None
 db_filter.negative_ipglist = None
 db_filter.no_taxid_expansion = false
+db_filter.no_taxid_expansion_excluded = false
 db_mask.db_soft_mask = None
 db_mask.db_hard_mask = None
 dbsize = None
@@ -1184,16 +1239,24 @@ batch_scope = None
 + dbsize = 2
 [tblastn -gilist x]
 - db_filter.gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [tblastn -seqidlist x]
 - db_filter.seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [tblastn -negative_gilist x]
 - db_filter.negative_gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [tblastn -negative_seqidlist x]
 - db_filter.negative_seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [tblastn -taxids x]
 - db_filter.taxids = None
 + db_filter.taxids = "x"
@@ -1217,9 +1280,13 @@ batch_scope = None
 + db_mask.db_hard_mask = "x"
 [tblastn -subject x]
 - subject = None
+- db_filter.no_taxid_expansion_excluded = false
 + subject = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [tblastn -subject_loc x]
+- db_filter.no_taxid_expansion_excluded = false
 - subject_loc = None
++ db_filter.no_taxid_expansion_excluded = true
 + subject_loc = "x"
 [tblastn -query x]
 - query = "-"
@@ -1368,6 +1435,7 @@ db_filter.negative_taxidlist = None
 db_filter.ipglist = None
 db_filter.negative_ipglist = None
 db_filter.no_taxid_expansion = false
+db_filter.no_taxid_expansion_excluded = false
 dbsize = None
 show_gis = false
 html = false
@@ -1441,16 +1509,24 @@ pssm_run_files = Disk
 + dbsize = 2
 [psiblast -gilist x]
 - db_filter.gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [psiblast -seqidlist x]
 - db_filter.seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [psiblast -negative_gilist x]
 - db_filter.negative_gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [psiblast -negative_seqidlist x]
 - db_filter.negative_seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [psiblast -taxids x]
 - db_filter.taxids = None
 + db_filter.taxids = "x"
@@ -1474,9 +1550,13 @@ pssm_run_files = Disk
 + db_filter.negative_ipglist = "x"
 [psiblast -subject x]
 - subject = None
+- db_filter.no_taxid_expansion_excluded = false
 + subject = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [psiblast -subject_loc x]
+- db_filter.no_taxid_expansion_excluded = false
 - subject_loc = None
++ db_filter.no_taxid_expansion_excluded = true
 + subject_loc = "x"
 [psiblast -query x]
 - query = "-"
@@ -1651,6 +1731,7 @@ db_filter.negative_taxidlist = None
 db_filter.ipglist = None
 db_filter.negative_ipglist = None
 db_filter.no_taxid_expansion = false
+db_filter.no_taxid_expansion_excluded = false
 dbsize = None
 show_gis = false
 html = false
@@ -1719,16 +1800,24 @@ show_domain_hits = false
 + dbsize = 2
 [deltablast -gilist x]
 - db_filter.gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [deltablast -seqidlist x]
 - db_filter.seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [deltablast -negative_gilist x]
 - db_filter.negative_gilist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_gilist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [deltablast -negative_seqidlist x]
 - db_filter.negative_seqidlist = None
+- db_filter.no_taxid_expansion_excluded = false
 + db_filter.negative_seqidlist = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [deltablast -taxids x]
 - db_filter.taxids = None
 + db_filter.taxids = "x"
@@ -1746,9 +1835,13 @@ show_domain_hits = false
 + db_filter.no_taxid_expansion = true
 [deltablast -subject x]
 - subject = None
+- db_filter.no_taxid_expansion_excluded = false
 + subject = "x"
++ db_filter.no_taxid_expansion_excluded = true
 [deltablast -subject_loc x]
+- db_filter.no_taxid_expansion_excluded = false
 - subject_loc = None
++ db_filter.no_taxid_expansion_excluded = true
 + subject_loc = "x"
 [deltablast -query x]
 - query = "-"

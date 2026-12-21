@@ -298,7 +298,61 @@ test.describe('WW4 database masking & WindowMasker -db form controls', () => {
     await expect(page.getByTestId('db-filter-no_taxid_expansion')).not.toBeChecked();
     await expect(page.getByTestId('db-filter-no_taxid_expansion')).toBeDisabled();
 
-    // 5. Switching to BLASTP updates the database mask placeholder to protein ("21 or seg").
+    // 5. A taxonomy list reads -no_taxid_expansion, so -window_masker_taxid cannot stand beside it either: the form says
+    // so before the run and offers the Counts file only.
+    const wmConflict = page.getByTestId('param-window_masker_db-no-taxid-conflict');
+    const taxids = page.getByTestId('db-filter-taxids');
+    await selectDbMaskMode(page, 'none');
+    await taxids.fill('9606');
+    await expect(wmConflict).toContainText('Incompatible with -taxids in Database masking and filters.');
+    await expect(wmConflict.getByRole('button')).toHaveText(['Use Counts file']);
+    await expect(page.getByTestId('param-window_masker_db-taxid')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByTestId('db-filter-taxids-conflict')).toHaveText('Incompatible with -window_masker_taxid.');
+    await expect(taxids).toHaveAccessibleDescription('Incompatible with -window_masker_taxid.');
+    await expect(taxids).toHaveAttribute('aria-invalid', 'true');
+    await submit(page);
+    await expect(page.getByTestId('search-message')).toHaveText(
+      '-window_masker_taxid is incompatible with -taxids. Switch WindowMasker to Counts file (-window_masker_db).',
+    );
+    for (const width of [320, 390, 768, 1280]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expectNoOrphanHelpTips(page, `WW4 blastn -taxids -window_masker_taxid at ${width}px`);
+      if (width === 390 || width === 1280) expect(await axeViolations(page, ['main']), `axe violations at ${width}px`).toEqual([]);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    // Without the list the taxonomy ID stays; a list file meets it in the same way.
+    await taxids.fill('');
+    await expectWmConflict(page, false);
+    await expect(page.getByTestId('db-filter-taxids-conflict')).toHaveCount(0);
+    await page.getByTestId('db-filter-negative_taxidlist-input').setInputFiles({ name: 'tax.txt', mimeType: 'text/plain', buffer: Buffer.from('9606\n') });
+    await expect(wmConflict).toContainText('Incompatible with -negative_taxidlist in');
+    await expect(page.getByTestId('db-filter-negative_taxidlist-conflict')).toBeVisible();
+    // -no_taxid_expansion beside the list (checked while a FASTA subject lets the ID go): clearing it would not help.
+    await chooseFastaSource(page);
+    await wmBy.selectOption('file');
+    await chooseDatabaseSource(page);
+    await expect(wmBy.locator('option[value="taxid"]')).toBeDisabled();
+    await expect(page.getByTestId('param-window_masker_db-taxid-disabled-note')).toContainText('while -negative_taxidlist is set');
+    await checkNoTaxidExpansion(page);
+    await chooseFastaSource(page);
+    await wmBy.selectOption('taxid');
+    await page.getByTestId('param-window_masker_db-taxid').fill('562');
+    await chooseDatabaseSource(page);
+    await expect(wmConflict).toContainText('Incompatible with -negative_taxidlist, -no_taxid_expansion in');
+    await expect(wmConflict.getByRole('button')).toHaveText(['Use Counts file']);
+    // The download of the taxonomy ID's counts waits while the ID cannot be used.
+    await expect(page.getByTestId('counts-download')).toHaveCount(0);
+    await page.getByTestId('param-window_masker_db-use-file').click();
+    await expect(wmBy).toHaveValue('file');
+    await expectWmConflict(page, false);
+    // The pressed button is gone: the focus goes to the one that chooses the counts file; two options are named with "are".
+    await expect(page.getByTestId('param-window_masker_db-choose')).toBeFocused();
+    await expect(page.getByTestId('param-window_masker_db-taxid-disabled-note')).toContainText(
+      'while -negative_taxidlist, -no_taxid_expansion are set',
+    );
+    await expect(page.getByTestId('db-filter-negative_taxidlist-conflict')).toHaveCount(0);
+
+    // 6. Switching to BLASTP updates the database mask placeholder to protein ("21 or seg").
     await program(page, 'blastp');
     await openDbFilters(page);
     await selectDbMaskMode(page, 'soft');
@@ -706,6 +760,49 @@ test.describe('WW4 real engine byte parity vs native losat', () => {
         mustOmit: ['-window_masker_taxid'],
         label: 'blastn -db -window_masker_db -no_taxid_expansion',
       });
+    });
+  });
+
+  test('BLASTN -db with -taxids beside -window_masker_taxid does not run, and with the Counts file gives the native losat bytes', async ({
+    page,
+  }) => {
+    await withTempWorkDir('losat-ww4-taxids-', async (work) => {
+      const dbDir = join(work, 'taxdb');
+      const taxfilter = join(LOSAT, 'tests/db_search/taxfilter');
+      const files = copyMatching(taxfilter, dbDir, (name) => name === 'taxonomy4blast.sqlite3' || /^tfn\..*(?<!fna|map)$/.test(name));
+      const queryPath = join(taxfilter, 'q.fna');
+      await openSearch(page);
+      await program(page, 'blastn');
+      await paste(page, 'query', readFileSync(queryPath, 'utf8'));
+      await chooseDatabaseSource(page);
+      await setSubjectDbFiles(page, files);
+      await expect(page.getByTestId('subject-db-selected')).toContainText('tfn');
+      await openParameters(page);
+      await enableWmTaxid(page, WM_TAXID);
+      await openDbFilters(page);
+      await page.getByTestId('db-filter-taxids').fill('9606');
+
+      // The engine takes the command line and refuses it only as the run reads the list: the form says it before that.
+      await expectValidationState(page, 'ok');
+      await expectWmConflict(page, true);
+      await expect(page.getByTestId('param-window_masker_db-clear-noexp')).toHaveCount(0);
+      await submit(page);
+      await expect(page.getByTestId('search-message')).toHaveText(
+        '-window_masker_taxid is incompatible with -taxids. Switch WindowMasker to Counts file (-window_masker_db).',
+      );
+
+      await page.getByTestId('param-window_masker_db-use-file').click();
+      await page.getByTestId('param-window_masker_db-file').setInputFiles(WM_COUNTS_PATH);
+      await submitReadyRun(page, 1);
+      const base = ['blastn', '-query', queryPath, '-db', 'tfn'];
+      const found = await expectRunParity(page, 1, [0, 6, 7], {
+        nativeArgs: [...base, '-window_masker_db', WM_COUNTS_PATH, '-taxids', '9606'],
+        cwd: dbDir,
+        mustContain: ['-db tfn', '-window_masker_db mg1655_u9.obinary', '-taxids 9606'],
+        mustOmit: ['-window_masker_taxid'],
+        label: 'blastn -db -window_masker_db -taxids 9606',
+      });
+      expect(found).not.toBe(runNative([...base, '-window_masker_db', WM_COUNTS_PATH], dbDir, 6));
     });
   });
 });

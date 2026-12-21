@@ -48,6 +48,7 @@ import {
   RUN_FILES_STREAM,
   type AbiExports,
   type FileLoader,
+  type InputPieces,
 } from '../../../packages/losat/src/infra/reactor/abi';
 
 /** The adapter's reading of an argv (web/adapter/src/lib.rs `words`): NUL-separated words, the empty one after the last NUL dropped. */
@@ -621,17 +622,17 @@ function fakeAbi(
       },
     }),
     memoryBytes: () => 1,
-    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: Uint8Array) => {
+    register: (_program: string, role: number, _dataLoaders: boolean, _parseDeflines: boolean, bytes: InputPieces) => {
       calls.push(`register ${role === ROLE_QUERY ? 'query' : 'subject'}`);
-      return { handle: ++handle, records: [{ id: role === ROLE_SUBJECT ? 's' : 'q', length: bytes.length }] };
+      return { handle: ++handle, records: [{ id: role === ROLE_SUBJECT ? 's' : 'q', length: bytes.size }] };
     },
-    registerInputs: (argv: readonly string[], query: Uint8Array, subject: Uint8Array) => {
+    registerInputs: (argv: readonly string[], query: InputPieces, subject: InputPieces) => {
       calls.push(`register inputs ${argv.join(' ')}`);
       // A run of -db reads the query alone (ABI v2 §9 *inputs*, `subject` null).
       const database = argv.includes('-db');
       return {
-        query: { handle: ++handle, records: [{ id: 'q', length: query.length }] },
-        subject: database ? undefined : { handle: ++handle, records: [{ id: 's', length: subject.length }] },
+        query: { handle: ++handle, records: [{ id: 'q', length: query.size }] },
+        subject: database ? undefined : { handle: ++handle, records: [{ id: 's', length: subject.size }] },
         shownIds: { query: ['Q.1'], subject: database ? [] : ['S.1'] },
       };
     },
@@ -699,7 +700,7 @@ function runtimeWith(abi: ReactorAbi) {
 function workerRun(words: readonly string[], conffile?: RegistryFile) {
   const received: Array<{ readonly type: string }> = [];
   const sink = { postMessage: (message: { readonly type: string }) => void received.push(message) };
-  const input = (role: string) => ({ bytes: new Uint8Array([62, 10, 65]), records: [{ id: role, length: 3 }], key: `k-${role}` });
+  const input = (role: string) => ({ pieces: [new Uint8Array([62, 10, 65])], records: [{ id: role, length: 3 }], key: `k-${role}` });
   const run: WorkerRun = {
     type: 'run',
     generation: 1,

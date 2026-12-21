@@ -203,6 +203,15 @@ class CheckManualLinks(unittest.TestCase):
         # GitHub needs no `|` at all; a delimiter row after a blank line has no header.
         self.assertEqual(rows("A\n:---\nx `a|b`\n"), {1, 2, 3})
         self.assertEqual(rows("Text\n\n|---|\n| `a|b` |\n"), set())
+        self.assertEqual(rows("| A | B | C |\n|---| |---|\n| `a|b` | x |\n"), set())
+        # Spaces, tabs and colons in a delimiter row, the last space included.
+        self.assertEqual(rows("- A\n\t---: \n\tx `a|b`\n"), {1, 2, 3})
+        self.assertEqual(rows("| A | B |\n| :---: | :---: | \n| `a|b` | x |\n"), {1, 2, 3})
+        # mdBook takes spaces and colons anywhere in a delimiter row that has a `|`.
+        for delimiter in ("- ---|---", "|--- ---|---|", "|-:-|:: --|", ": ---|--- :", "|---|:"):
+            self.assertEqual(rows(f"| A | B |\n{delimiter}\n| `a|b` | x |\n"), {1, 2, 3}, delimiter)
+        for line in ("- - -", ":- -:", "::--"):
+            self.assertEqual(rows(f"A\n{line}\nx `a|b`\n"), set(), line)
         # A heading or a thematic break is not a header.
         self.assertEqual(rows("# A | B\n|---|---|\n| `a|b` | x |\n"), set())
         self.assertEqual(rows("***\n|---|\n| `a|b` |\n"), set())
@@ -214,6 +223,16 @@ class CheckManualLinks(unittest.TestCase):
         # above it the same lines are no table: the safe side.
         self.assertEqual(rows("> Text\n| A | B |\n> |---|---|\n> | `a|b` | x |\n"), {2, 3, 4})
         self.assertEqual(rows("| A |\n> |---|\n> | x |\n| y |\n"), {1, 2, 3})
+        self.assertEqual(rows("> > Text\n| A | B |\n> > |---|---|\n> > | `a|b` | x |\n"), {2, 3, 4})
+        # GitHub: a space or tab before the leading `|` of such a header is a cell of its own.
+        for header in (" | A |", "\t| A |", " | A"):
+            self.assertEqual(rows(f"> Text\n{header}\n> |---|---|\n> | `a|b` | x |\n"), {2, 3, 4}, header)
+        self.assertEqual(rows("- a\n | A |\n  |---|---|\n  | `a|b` | x |\n"), {2, 3, 4})
+        self.assertEqual(rows("> Text\n A\n> |---|---|\n> | `a|b` | x |\n"), set())
+        self.assertEqual(rows("> Text\n | A |\n> |---|---|---|\n> | `a|b` | x | y |\n"), set())
+        # The last line of a table, its delimiter row too, can be the header of the next table.
+        self.assertEqual(rows("| A | B |\n> |---|---|\n> | C | D |\n> - | -\n> | `a|b` | x |\n"), {1, 2, 3, 4, 5})
+        self.assertEqual(rows("> > T\nA | B\n> |---|---|\n> > |---|---|\n> > | `a|b` | x |\n"), {2, 3, 4, 5})
         # A fence closes only at a line of its own character, at least as long (a longer run
         # closes it too), with nothing after it but spaces or a tab.
         fences = ("~~~\n```\n~~~\n", "````\n```\n````\n", "```\n```python\n```\n", "~~~~\n~~~\n~~~~\n")

@@ -59,7 +59,13 @@ HTML_BLOCK_START = re.compile(
     r"|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|/?>|$))",
     re.IGNORECASE,
 )
-DELIMITER_ROW = re.compile(r"^[ \t]*(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$")
+# With a `|`: a `-` in each cell, and spaces and `:` anywhere, as mdBook takes it (GitHub's rows
+# are among these); a last cell with no `|` after it may be `:` alone. With no `|`: GitHub's row
+# of one cell.
+DELIMITER_ROW = re.compile(
+    r"^(?=.*\|)(?:[ \t]*\|)?[ \t:]*-[ \t:-]*(?:\|[ \t:]*-[ \t:-]*)*(?:\|[ \t:]*)?$|^[ \t]*:?-+:?[ \t]*$"
+)
+INDENTED_PIPE = re.compile(r"^[ \t]+\|")
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 ATTR_URL = re.compile(r"""(?:src|srcset|href)=["'][^"']*["']""", re.IGNORECASE)
 FORBIDDEN = re.compile(r"\b(verif(?:y|ied|ies|ication|ying)|certif(?:ied|ication|y))\b", re.IGNORECASE)
@@ -184,6 +190,14 @@ def _cell_count(row: str) -> int:
     return len(UNESCAPED_PIPE.split(row))
 
 
+def _header_cells(header: str) -> set[int]:
+    """The cell counts a header line can have: its cells, and one more if a space or tab stands
+    before its leading `|`. In a line that continues a paragraph of a list item or block quote
+    without its indent or `>`, GitHub reads that space as an empty first cell."""
+    cells = _cell_count(header)
+    return {cells, cells + 1} if INDENTED_PIPE.match(header) else {cells}
+
+
 def _after_list_markers(body: str) -> str:
     """The text of a line after its list markers (none, one, or nested ones on one line)."""
     while match := LIST_ITEM.match(body):
@@ -212,13 +226,14 @@ def table_rows(text: str) -> set[int]:
     depth. The header may follow list markers on its line. It is read with and without
     them (GitHub keeps a marker that cannot start a list item as header text), and
     either reading makes a header if it is not empty, is not a heading or thematic
-    break, and has the delimiter row's number of cells. A delimiter of `-` only with no
-    `|` is a setext underline. Tabs count as indentation. The body runs to a blank line,
-    a fence, a change of block-quote depth, or a line that starts a heading, thematic
-    break, list item or HTML block of types 1 to 6 at an indent of 3 or less, as GitHub
-    reads them: `<search>` and `<!` with a lower-case letter start no block there.
+    break, and has the delimiter row's number of cells (`_header_cells`). A delimiter of
+    `-` only with no `|` is a setext underline. Tabs count as indentation. The body runs to
+    a blank line, a fence, a change of block-quote depth, or a line that starts a heading,
+    thematic break, list item or HTML block of types 1 to 6 at an indent of 3 or less, as
+    GitHub reads them: `<search>` and `<!` with a lower-case letter start no block there.
     GitHub's type-6 list also has `source`; it is left out on purpose, the safe side:
-    mdBook keeps a `<source>` line as a row and breaks the row after it.
+    mdBook keeps a `<source>` line as a row and breaks the row after it. The last line of a
+    table can also be the header of the next one.
 
     Where GFM's container rules would refuse a table or end it, the finder keeps checking:
     it does not follow list item content columns, lazy continuation lines, indented code
@@ -240,9 +255,8 @@ def table_rows(text: str) -> set[int]:
       because the opening fence was indented 1 to 3 past its container's column (it is
       indented 4 or more past that column, but less than the opening's indent + 4; GFM's
       real closing line then opens a fence for prose_lines).
-    - Two that only GitHub breaks: a header with an indented `>` kept as text inside a quote
-      in a list item, and a header in a list item indented less than its delimiter row, to
-      which GitHub adds an empty cell."""
+    - One that only GitHub breaks: a header with an indented `>` kept as text inside a quote
+      in a list item."""
     lines = list(prose_lines(text))
     return _table_rows(lines, QUOTE_MARKERS) | _table_rows(lines, QUOTE_MARKERS_IN_LISTS)
 
@@ -267,7 +281,7 @@ def _table_rows(lines: list[tuple[int, str]], quote_markers: re.Pattern[str]) ->
                 and any(
                     header.strip()
                     and not (HEADING_LINE.match(header) or THEMATIC_BREAK.match(header))
-                    and _cell_count(header) == _cell_count(delimiter)
+                    and _cell_count(delimiter) in _header_cells(header)
                     for header in (raw, _after_list_markers(raw))
                 )
             ):
@@ -284,6 +298,9 @@ def _table_rows(lines: list[tuple[int, str]], quote_markers: re.Pattern[str]) ->
                     found.add(row_number)
                     last = row_number
                     k += 1
+                # Read the last line again: it can be the header of a deeper table. The table
+                # took two lines or more, so the scan still moves on.
+                k -= 1
                 continue
         k += 1
     return found

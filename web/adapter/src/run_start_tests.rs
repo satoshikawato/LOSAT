@@ -2370,6 +2370,32 @@ fn tblastx_writes_its_run_and_its_error_to_the_logfile() {
     );
 }
 
+// NCBI BLAST+ 2.17.0 and LOSAT's command line (review 4 of line WPUB's strategy errors, S-a): an
+// error that ends TBLASTX's run before its search is in the file of `-logfile` too, with nothing on
+// the standard error: `-outfmt 99` (exit status 255) and a file of `-export_search_strategy` that
+// cannot be made (exit status 1). In LOSAT Web the file was empty.
+#[test]
+fn tblastx_writes_an_error_before_its_search_to_the_logfile() {
+    let missing = "Command line argument error: Argument \"export_search_strategy\". File is not accessible:  `/nosuch/dir/x'\n";
+    for (words, error) in [
+        (
+            ["-outfmt", "99"],
+            "Error: Formatting choice is out of range\n",
+        ),
+        (["-export_search_strategy", "/nosuch/dir/x"], missing),
+    ] {
+        let failed = argv("tblastx", &[&["-logfile", "run.log"][..], &words[..]].concat());
+        let (result, streams) = run_of(&failed);
+        assert_eq!(result.unwrap_err(), error, "{words:?}");
+        assert_eq!(stream_text(&streams, STREAM_DIAGNOSTICS), "", "{words:?}");
+        assert_eq!(
+            run_files(&streams),
+            Some(vec![("run.log".to_string(), error.to_string())]),
+            "{words:?}"
+        );
+    }
+}
+
 // Line WQA's sweep, D7 (2026-11-20): each output that a run could not write is signalled with the
 // place where its error is (stream 9), which is where the sink wrote it (`CallerSink::error`), for
 // each `-logfile`. The tabular formats' hit list size of 0 fails them alone with NCBI's message.

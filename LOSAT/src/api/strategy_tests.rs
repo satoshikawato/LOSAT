@@ -239,6 +239,53 @@ fn a_refusal_of_a_strategys_records_comes_after_the_lines_before_the_inputs() {
     assert_eq!(report, "");
 }
 
+/// A `-out` that cannot be made ends `run_to_file` with the command line's error of `-out`, which
+/// comes after the import's warnings and before the reader meets the query, whether or not the
+/// strategy's records are refused. NCBI BLAST+ 2.17.0 and LOSAT's command line with the strategy
+/// of the query `Query_1:1-5` and `-parse_deflines -outfmt 11 -out /nosuch/dir/o`: exit status 1,
+/// `Command line argument error: Argument "out". File is not accessible:  `/nosuch/dir/o'`, after
+/// the warning of `-use_index true` with it (review 4 of line WPUB's strategy errors, X1: the
+/// refused records gave "the -out file could not be made").
+#[test]
+fn an_out_file_that_cannot_be_made_is_the_command_lines_error_before_a_refusal_of_the_records() {
+    let missing = crate::utils::test_dir::temp_dir()
+        .join(format!(
+            "losat-x1-{}-missing",
+            crate::utils::test_dir::process_id()
+        ))
+        .join("o");
+    let call = |argv: &[&str], strategy: &[u8]| {
+        let argv = [&["-parse_deflines"], argv].concat();
+        let search = validate(Program::Blastn, &argv).unwrap();
+        let strategy = search.read_strategy(strategy).unwrap();
+        let mut diagnostics = Vec::new();
+        let error = run_to_file(
+            &search,
+            Inputs::strategy(&strategy),
+            "11",
+            &missing,
+            &mut diagnostics,
+        )
+        .unwrap_err();
+        (String::from_utf8(diagnostics).unwrap(), error)
+    };
+    let expected = Error::Search(
+        format!(
+            "Command line argument error: Argument \"out\". File is not accessible:  `{}'\n",
+            missing.display()
+        )
+        .into(),
+    );
+    let refused = edited_strategy("local str \"Query_1\"", "local str \"Query_1:1-5\"");
+    for strategy in [strategy_file("blastn.sub.ss"), refused] {
+        for (argv, warned) in [(&[][..], ""), (&["-use_index", "true"][..], INDEX_WARNING)] {
+            let (written, error) = call(argv, &strategy);
+            assert_eq!((written.as_str(), &error), (warned, &expected), "{argv:?}");
+        }
+    }
+    assert!(!missing.parent().unwrap().exists());
+}
+
 /// An error of the reading of a strategy's sequences (a first subject of digits, which the reader
 /// refuses) has the import's warnings before it, as the command line writes them.
 #[test]

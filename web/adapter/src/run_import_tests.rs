@@ -193,7 +193,10 @@ fn an_error_of_the_arguments_comes_in_the_command_lines_order() {
 /// that its search meets is in the file after the import's warnings, with nothing on the standard
 /// error, and the error archive of `-outfmt 11` is its output. NCBI BLAST+ 2.17.0 with the row
 /// `O.tblastx.sub.queryloc.noquery.f11` and `-logfile run.log`: exit status 3, the row's standard
-/// error in the file, the row's standard output; without `-outfmt 11` no output.
+/// error in the file, the row's standard output; without `-outfmt 11` no output; with `-outfmt 99`
+/// (out of range) or `-outfmt 19` (AIRR, which TBLASTX does not write), which the run refuses
+/// before its search, the same file and no output (LOSAT's command line too; review 4 of line
+/// WPUB's strategy errors, S-a: the file was empty).
 #[test]
 fn tblastxs_logfile_holds_an_error_of_the_query_range_after_an_import() {
     let rows = order_rows(|name| name == "O.tblastx.sub.queryloc.noquery.f11");
@@ -207,7 +210,17 @@ fn tblastxs_logfile_holds_an_error_of_the_query_range_after_an_import() {
     logged.extend(["-logfile", "run.log"]);
     let at = logged.iter().position(|word| *word == "-outfmt").unwrap();
     let plain = [&logged[..at], &logged[at + 2..]].concat();
-    for (words, output) in [(logged, output.clone()), (plain, Vec::new())] {
+    let refused = |outfmt| {
+        let mut words = logged.clone();
+        words[at + 1] = outfmt;
+        words
+    };
+    for (words, output) in [
+        (logged.clone(), output.clone()),
+        (plain, Vec::new()),
+        (refused("99"), Vec::new()),
+        (refused("19"), Vec::new()),
+    ] {
         crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
         let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]);
         assert!(run.is_err(), "{name} {words:?}");

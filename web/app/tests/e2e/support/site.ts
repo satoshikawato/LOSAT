@@ -1,4 +1,4 @@
-// A deployed site for offline.spec.ts: a server of one test that sends the files of a built site with the headers of its
+// A deployed site for offline.spec.ts and analytics.spec.ts: a server of one test that sends the files of a built site with the headers of its
 // _headers, as Cloudflare does, and that can be stopped, deploy another release, lose a file or cut a transfer.
 //
 // The server is stopped, not emulated away: Playwright's `setOffline` does not reach the requests of a service worker in
@@ -9,6 +9,7 @@ import { createServer, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { analyticsTag } from '../../../build/analytics';
 import { HEADERS_FILE, parseHeadersFile, pathHeaders } from '../../../build/headers';
 import { filesUnder, releaseErrors, writeRelease } from '../../../build/release-list';
 import { parseRelease, RELEASE_LIST_PATH, RELEASE_META, SERVICE_WORKER_PATH, type Release } from '../../../src/domain/release';
@@ -63,6 +64,14 @@ export function buildWithOtherHeaders(from: string, to: string, host: string): R
   cpSync(from, to, { recursive: true });
   const path = join(to, HEADERS);
   writeFileSync(path, readFileSync(path, 'utf8').replace("connect-src 'self'", `connect-src 'self' ${host}`));
+  return listAgain(to);
+}
+
+/** Makes in `to` the site that the build in `from` gives with the measurement ID `id` of Google Analytics (build/analytics.ts). */
+export function buildWithAnalytics(from: string, to: string, id: string): Release {
+  cpSync(from, to, { recursive: true });
+  const page = join(to, 'index.html');
+  writeFileSync(page, readFileSync(page, 'utf8').replace('</head>', `${analyticsTag(id)}</head>`));
   return listAgain(to);
 }
 

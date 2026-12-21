@@ -2351,9 +2351,12 @@ def make_wasm_row(
     }
 
 
-def build_webassembly_tier1(core: dict[tuple[str, int], CoreArms], label: str) -> list[dict[str, object]]:
+def build_webassembly_tier1(
+    core: dict[tuple[str, int], CoreArms], label: str, suite_a: dict[tuple[str, int], CoreArms],
+) -> list[dict[str, object]]:
     """webassembly.tsv from Suite G1: losat -> native, wasm_threads -> wasm, ncbi; wasm_serial (1 thread) -> the
-    added columns wasm_serial_s / wasm_serial_mib."""
+    added columns wasm_serial_s / wasm_serial_mib; ncbi_source / native_ratio_suite_a (_g1_ncbi_source; suite_a =
+    the standard_workloads core rows, Suite A of the same run)."""
     rows: list[dict[str, object]] = []
     for cid in SUITE_G1_IDS:
         for th in CORE_THREADS:
@@ -2366,8 +2369,57 @@ def build_webassembly_tier1(core: dict[tuple[str, int], CoreArms], label: str) -
             serial = med.get("wasm_serial")
             row["wasm_serial_s"] = round(serial[0], 3) if serial else ""
             row["wasm_serial_mib"] = round(serial[1], 2) if serial else ""
+            row["ncbi_source"], row["native_ratio_suite_a"] = _g1_ncbi_source(
+                core[(case, th)]["ncbi"]["rows"], suite_a.get((f"A_{cid}", th)), med["losat"][0], f"A_{cid}",
+                f"{case} threads={th} ncbi")
             rows.append(row)
     return rows
+
+
+# note of a G1 NCBI row the runner copied from Suite A (run_tier1_bench.py g1_reused_row; MAN DECISIONS 49)
+G1_REUSE_NOTE = re.compile(r"reused_same_run:([^:]+):(A_[a-z0-9]+):r([0-9]+)\(losat_ratio=([0-9]+\.[0-9]{4})\)")
+
+
+def _g1_ncbi_source(
+    nc_rows: list[dict[str, str]], a_arms: CoreArms | None, g1_losat_s: float, a_case: str, ctx: str,
+) -> tuple[str, object]:
+    """Where a G1 (case, threads)'s counted NCBI rounds come from, as webassembly.tsv (ncbi_source,
+    native_ratio_suite_a): ('same_lease', '') = measured in the G1 lane; ('suite_a_same_run', ratio) = the runner
+    copied the NCBI rounds of a_case at the same threads in this run (note reused_same_run:<file>:<a_case>:r<k>
+    (losat_ratio=<x>)), ratio = G1 / Suite A native LOSAT median wall, recomputed here from both tables' counted rows
+    (a_arms = Suite A's arms at those threads). Exits on a mix of reused and measured rounds, a malformed note, a note
+    naming another case or round, a reused row whose wall_s, maxrss_kb or sha16 differs from the Suite A NCBI row of
+    its round (so Fig 5's NCBI values are Fig 1's), or a note ratio more than its rounding away from the recomputed
+    one."""
+    notes = [str(r.get("note") or "") for r in nc_rows]
+    reused = [n.startswith("reused_same_run:") for n in notes]
+    if not any(reused):
+        return "same_lease", ""
+    if not all(reused):
+        sys.exit(f"{ctx}: ncbi rounds mix reused Suite A rows and rounds measured in the G1 lane: {notes}")
+    if a_arms is None or "ncbi" not in a_arms or "losat" not in a_arms:
+        sys.exit(f"{ctx}: ncbi rounds reused from {a_case}, which has no ok ncbi and losat arms at these threads")
+    a_nc = {_int_field(r, "round", f"{a_case} ncbi"): r for r in a_arms["ncbi"]["rows"]}
+    a_losat_s = statistics.median(x[0] for x in _run_records(a_arms["losat"], f"{a_case} losat ({ctx})"))
+    ratio = g1_losat_s / a_losat_s
+    for r, n in zip(nc_rows, notes):
+        m = G1_REUSE_NOTE.fullmatch(n)
+        if m is None:
+            sys.exit(f"{ctx}: malformed reuse note {n!r}")
+        k = _int_field(r, "round", ctx)
+        if m.group(2) != a_case or int(m.group(3)) != k:
+            sys.exit(f"{ctx} round {k}: reuse note {n!r} names {m.group(2)} r{m.group(3)}, expected {a_case} r{k}")
+        src = a_nc.get(k)
+        if src is None:
+            sys.exit(f"{ctx} round {k}: reused from {a_case}, which has no counted ncbi round {k}")
+        diff = [f"{c} {r.get(c)!r} vs {src.get(c)!r}" for c in ("wall_s", "maxrss_kb", "sha16")
+                if (r.get(c) or "").strip() != (src.get(c) or "").strip()]
+        if diff:
+            sys.exit(f"{ctx} round {k}: reused row differs from {a_case} ncbi round {k}: {'; '.join(diff)}")
+        if not abs(float(m.group(4)) - ratio) <= 5e-5 + 1e-9:
+            sys.exit(f"{ctx} round {k}: note losat_ratio={m.group(4)}, but G1 / {a_case} native LOSAT median wall "
+                     f"= {g1_losat_s} / {a_losat_s} = {ratio:.6f}")
+    return "suite_a_same_run", round(ratio, 6)
 
 
 def _gen_sha(recs: list[RunRecord], required: bool, ctx: str) -> str:
@@ -2838,8 +2890,8 @@ def main() -> int:
     for name, (_fields, rows) in v22_tables.items():
         v22_counts.append(f"{name}={len(rows)}")
 
-    wasm_rows = (build_webassembly_tier1(core_rows["webassembly"], core_label) if args.tier1_only
-                 else build_webassembly(args.wasm_csv))
+    wasm_rows = (build_webassembly_tier1(core_rows["webassembly"], core_label, core_rows["standard_workloads"])
+                 if args.tier1_only else build_webassembly(args.wasm_csv))
     in_fields = ["source", "case", "role", "file", "sequences", "residues", "disk_bytes", "sha256", "db_name"]
     if old_inputs:
         in_rows = [{"source": "j2", **r} for r in read_tsv(j_inputs_path)] + [

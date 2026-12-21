@@ -393,7 +393,7 @@ def grow_bottom(fig: plt.Figure, extra_in: float) -> None:
 
 
 def fit_footer(fig: plt.Figure, lines: list[str], theme: dict[str, object], y_rule: float) -> None:
-    """Footer of a fixed-fraction layout (Fig 3, 4): each line wrapped to the figure width (272 characters per 13.4 in,
+    """Footer of a fixed-fraction layout (Fig 3, 4, 5): each line wrapped to the figure width (272 characters per 13.4 in,
     as Fig 2 and 7); when the wrapped text needs more room than lies under y_rule, the figure grows at the bottom."""
     txt = "\n".join(textwrap.fill(part, width=int(272 * fig.get_figwidth() / 13.4)) for ln in lines for part in ln.split("\n"))
     n = txt.count("\n") + 1
@@ -2091,6 +2091,46 @@ def render_fig4(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
 # ---------------------------------------------------------------------------
 # Figure 5 (Pattern 5A): WebAssembly 3-Engine Physical-Scale Dumbbells
 # ---------------------------------------------------------------------------
+# webassembly.tsv ncbi_source (SNAPSHOT_SCHEMA_V22): NCBI BLAST+ rounds measured in the G1 lease, or copied by the
+# runner from Suite A of the same run (MAN DECISIONS 49; native_ratio_suite_a = G1 / Suite A native LOSAT median).
+FIG5_NCBI_SOURCES = ("same_lease", "suite_a_same_run")
+
+
+def fig5_ncbi_note(rows: list[dict[str, str]]) -> str:
+    """Fig 5 footer, second line of a measured (not wasm_derived) set: where the NCBI BLAST+ times and peak memory
+    come from. A snapshot without the ncbi_source column, or with no suite_a_same_run row, keeps the old sentence.
+    The stated gap is the largest |native_ratio_suite_a - 1| plus the half unit of its 6 decimals, rounded up to 0.1 %:
+    never below the true gap of a reused pair, and never 0.0 %."""
+    gaps: list[float] = []
+    for r in rows:
+        src = r.get("ncbi_source", "same_lease")
+        if src not in FIG5_NCBI_SOURCES:
+            sys.exit(f"webassembly.tsv {r['case']} {r['threads']}t: ncbi_source {src!r} (expected one of {FIG5_NCBI_SOURCES})")
+        if src == "suite_a_same_run":
+            try:
+                ratio = float(r.get("native_ratio_suite_a") or "")
+            except ValueError:
+                ratio = math.nan
+            if not (math.isfinite(ratio) and ratio > 0):
+                sys.exit(f"webassembly.tsv {r['case']} {r['threads']}t: ncbi_source suite_a_same_run needs a positive "
+                         f"native_ratio_suite_a, got {r.get('native_ratio_suite_a')!r}")
+            gaps.append(abs(ratio - 1.0))
+    if not gaps:
+        return "Direct paired native, WebAssembly, and NCBI BLAST+ runs in the same lease."
+    gap_pct = math.ceil((max(gaps) + 5e-7) * 1000.0) / 10.0
+    own: dict[str, list[str]] = {}
+    for r in rows:
+        if r.get("ncbi_source", "same_lease") == "same_lease" and r.get("ncbi_s"):
+            own.setdefault(r["mode_label"], []).append(f"{r['threads']}t")
+    reused = (f"from the Figure 1 runs of the same command in this benchmark run; native LOSAT's median time here is "
+              f"within {gap_pct:.1f}% of its median in the Figure 1 runs.")
+    lead = "Native LOSAT and WebAssembly runs are paired in the same lease. "
+    if not own:
+        return f"{lead}NCBI BLAST+ times and peak memory are {reused}"
+    timed = ", ".join(f"{mode} {'/'.join(ths)}" for mode, ths in own.items())
+    return f"{lead}NCBI BLAST+ was timed in this lease for {timed}; for the others, its times and peak memory are {reused}"
+
+
 def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> Path:
     rows = read_tsv(snap / "webassembly.tsv")
     by_kt = {(r["case"], int(r["threads"])): r for r in rows}
@@ -2128,7 +2168,9 @@ def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         sub_extra = f"  \u00b7  Estimated times scaled from build {base_sha} via side-by-side ratio"
     else:
         fig5_title = f"Inside WebAssembly, LOSAT is faster than native NCBI BLAST+ {ncbi_ver} in {n_wins16} of {len(rows16_m)} measured modes at 16t"
-        sub_extra = "  \u00b7  Direct paired runs under Node.js"
+        reused = any(r.get("ncbi_source") == "suite_a_same_run" for r in rows)
+        sub_extra = ("  \u00b7  Native and WebAssembly runs paired; NCBI BLAST+ as noted below" if reused else
+                     "  \u00b7  Direct paired runs under Node.js")
     add_header(
         fig,
         fig5_title,
@@ -2229,12 +2271,14 @@ def render_fig5(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
         f"Note: {wasm_sha} times are scaled from measured build {base_sha} by a side-by-side ratio run; "
         f"'~equal' means within \u00b15% of the estimate (ratio 0.95\u20131.05). NCBI BLAST+ tblastx was not timed in this set."
         if wasm_derived
-        else "Direct paired native, WebAssembly, and NCBI BLAST+ runs in the same lease."
+        else fig5_ncbi_note(rows)
     )
-    add_footer(
+    # fit_footer wraps each line to the figure width and grows the bottom per extra line; two unwrapped lines fit
+    # under y_rule, so a two-line footer is drawn as add_footer drew it
+    fit_footer(
         fig,
-        f"LOSAT {wasm_sha} (native & wasm32-wasip1-threads under Node.js) vs native NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig5')}, {short_hw(meta)}. "
-        f"Wasm / native % = native time \u00f7 Wasm time (100% = native parity).\n{derived_note}",
+        [f"LOSAT {wasm_sha} (native & wasm32-wasip1-threads under Node.js) vs native NCBI BLAST+ {need_meta(meta, 'ncbi_version', 'fig5')}, {short_hw(meta)}. "
+         f"Wasm / native % = native time \u00f7 Wasm time (100% = native parity).", derived_note],
         theme,
         y_rule=0.064,
     )

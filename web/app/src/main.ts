@@ -23,6 +23,7 @@ createVueApp(AppView, {
   attention,
   availability,
   releases,
+  version: __LOSAT_VERSION__,
   usesFakeEngine,
 }).mount('#app');
 releases.start();

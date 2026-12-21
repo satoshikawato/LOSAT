@@ -10,10 +10,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, type BrowserContext, type JSHandle, type Page } from '@playwright/test';
-import type { ReleaseState, ReleaseUpdates } from '../../src/application/release';
+import { expect, type BrowserContext, type Page } from '@playwright/test';
+import { RELEASE_FAILURES } from '../../src/application/release';
 import { isNamedByContent, type Release, type ReleaseFile } from '../../src/domain/release';
 import { OPENING_MS } from '../../src/infra/browser/release-store';
+import { formatBytes } from '../../src/ui/format';
 import { newPin, PIN_CACHE, PIN_PATH, releaseCacheName } from '../../src/infra/service-worker/release-caches';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { navigate, reload } from './support/navigate';
@@ -62,7 +63,10 @@ const KEEP_MS = 60_000;
 const NUCLEOTIDES = 'GATTACAGGCTTACGATCGATTGCCATAGCTAGGCTAACGTTAGCCATGCAAGTCCGATAC';
 const PROTEIN = 'MKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAPILSRVGDGTQDNLSGAEKAVQVKVK';
 
-const READY: ReleaseState['offline'] = { kind: 'ready' };
+/** What the page's footer says of use without a network, and the notice of a new version. */
+const offlineState = (page: Page) => page.getByTestId('offline-state');
+const notice = (page: Page) => page.getByTestId('update-notice');
+const unavailable = (reason: string) => `Not available offline: ${reason}.`;
 
 /** Opens LOSAT in `page`, or in a new tab, and waits until its search form is there. */
 async function open(site: DeployedSite, on: Page | BrowserContext): Promise<Page> {
@@ -115,22 +119,9 @@ const keptCaches = (page: Page) => page.evaluate(async () => (await caches.keys(
 /** What `kept` gives for the files of `release`, without its list. */
 const filesOf = (release: Release) => Object.fromEntries(release.files.map((file) => [file.path, file.sha256]));
 
-/**
- * The state of the page's release and the user's acts (application/release.ts), from the props of the page's Vue
- * application, where every build has them.
- */
-function updates(page: Page): Promise<JSHandle<ReleaseUpdates>> {
-  return page.evaluateHandle(() => {
-    const root = document.querySelector('#app') as unknown as { __vue_app__: { _props: { releases: ReleaseUpdates } } };
-    return root.__vue_app__._props.releases;
-  });
-}
-
-const stateOf = async (page: Page): Promise<ReleaseState> => (await updates(page)).evaluate((releases) => releases.state.get());
-
 /** Waits until this browser keeps the page's release for use without a network and the service worker answers the page. */
 async function offlineReady(page: Page): Promise<void> {
-  await expect.poll(async () => (await stateOf(page)).offline, { timeout: KEEP_MS }).toEqual(READY);
+  await expect(offlineState(page)).toHaveText('Works offline', { timeout: KEEP_MS });
   await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.state)).toBe('activated');
 }
 
@@ -144,16 +135,16 @@ const workers = (page: Page, look = false) =>
     return { active: found.active !== null, waiting: found.waiting !== null };
   }, look);
 
-/** The user's Update; `ends`: the state of the update that it comes to. */
-async function update(page: Page, ends: 'downloaded' | 'failed'): Promise<ReleaseState['update']> {
-  await (await updates(page)).evaluate((releases) => void releases.update());
-  await expect.poll(async () => (await stateOf(page)).update.kind, { timeout: KEEP_MS }).toBe(ends);
-  return (await stateOf(page)).update;
+/** Waits for the notice of a new version. */
+async function offered(page: Page): Promise<void> {
+  await expect(notice(page)).toContainText('A new version of LOSAT is available.', { timeout: KEEP_MS });
 }
 
-async function offered(page: Page): Promise<ReleaseState['update']> {
-  await expect.poll(async () => (await stateOf(page)).update.kind, { timeout: KEEP_MS }).toBe('available');
-  return (await stateOf(page)).update;
+const update = (page: Page) => notice(page).getByRole('button', { name: 'Update' }).click();
+
+/** Waits until the page has reloaded with the release `id`. */
+async function opened(page: Page, id: string): Promise<void> {
+  await expect.poll(() => releaseOf(page).catch(() => undefined), { timeout: KEEP_MS }).toBe(id);
 }
 
 /** The scripts that the page has loaded. */
@@ -235,7 +226,8 @@ test('after one visit LOSAT opens without a network, cross-origin isolated, and 
   await other.getByTestId('export-output').click();
   expect(await readFile((await (await download).path())!, 'latin1')).toContain(BUILD_HAS_ENGINE ? 'BLASTN (LOSAT ' : 'FAKE ENGINE OUTPUT');
   await mask(other, modes.length + 1);
-  expect(await stateOf(other)).toMatchObject({ offline: READY, update: { kind: 'none' } });
+  await expect(offlineState(other)).toHaveText('Works offline');
+  await expect(notice(other)).toHaveCount(0);
   await again.close();
 });
 
@@ -248,12 +240,10 @@ test('another release on the site changes nothing until the user updates, which 
   site.dist = next;
   site.asked.length = 0;
   await openAgain(page);
-  expect(await offered(page)).toEqual({
-    kind: 'available',
-    release: second.id,
-    // The engine and the fonts are the same files, which this browser has.
-    bytes: newFiles(second, first).reduce((sum, file) => sum + file.size, 0),
-  });
+  await offered(page);
+  // The engine and the fonts are the same files, which this browser has.
+  const bytes = newFiles(second, first).reduce((sum, file) => sum + file.size, 0);
+  await expect(notice(page)).toContainText(`Downloads ${formatBytes(bytes)}`);
   await openAgain(page);
   expect(await releaseOf(page)).toBe(first.id);
   // The browser looks for a new service worker by itself, some time after a visit; here at once. It waits for the tabs.
@@ -271,11 +261,11 @@ test('another release on the site changes nothing until the user updates, which 
   expect(new Set(site.asked)).toEqual(new Set(['/release.json', '/sw.js']));
 
   site.asked.length = 0;
-  await (await updates(tab)).evaluate((releases) => void releases.update());
-  await expect.poll(() => releaseOf(tab).catch(() => undefined), { timeout: KEEP_MS }).toBe(second.id);
+  await update(tab);
+  await opened(tab, second.id);
   await described(tab, 'search-panel', 'ready');
   await offlineReady(tab);
-  expect(await stateOf(tab)).toMatchObject({ own: second.id, update: { kind: 'none' } });
+  await expect(notice(tab)).toHaveCount(0);
   expect(await pinned(tab)).toBe(second.id);
   const loaded = await scripts(tab);
   expect(loaded.length).toBeGreaterThan(0);
@@ -296,12 +286,12 @@ test('another release on the site changes nothing until the user updates, which 
 });
 
 for (const [name, breakSite, reason] of [
-  ['a transfer breaks off', (site: DeployedSite, path: string) => void site.cut.add(path), 'the files could not be downloaded; check the network connection'],
-  ['a file is missing', (site: DeployedSite, path: string) => void site.instead.set(path, undefined), 'the site changed while LOSAT was downloading it'],
+  ['a transfer breaks off', (site: DeployedSite, path: string) => void site.cut.add(path), RELEASE_FAILURES.network],
+  ['a file is missing', (site: DeployedSite, path: string) => void site.instead.set(path, undefined), RELEASE_FAILURES.changed],
   [
     'a file has another content',
     (site: DeployedSite, path: string) => void site.instead.set(path, { type: 'text/html', body: '<title>Sign in</title>' }),
-    'the site changed while LOSAT was downloading it',
+    RELEASE_FAILURES.changed,
   ],
 ] as const) {
   test(`an update that fails because ${name} keeps the release, and can be tried again`, async ({ page, site, next }) => {
@@ -313,7 +303,8 @@ for (const [name, breakSite, reason] of [
     breakSite(site, newFiles(second, first).filter((file) => isNamedByContent(file.path)).at(-1)!.path);
     await openAgain(page);
     await offered(page);
-    expect(await update(page, 'failed')).toMatchObject({ kind: 'failed', release: second.id, reason });
+    await update(page);
+    await expect(notice(page)).toContainText(`LOSAT was not updated: ${reason}.`, { timeout: KEEP_MS });
     expect(await pinned(page)).toBe(first.id);
     expect(await keptCaches(page)).toEqual([PIN_CACHE, releaseCacheName(first.id)]);
     await site.stop();
@@ -326,8 +317,8 @@ for (const [name, breakSite, reason] of [
     site.instead.clear();
     await openAgain(page);
     await offered(page);
-    await (await updates(page)).evaluate((releases) => void releases.update());
-    await expect.poll(() => releaseOf(page).catch(() => undefined), { timeout: KEEP_MS }).toBe(second.id);
+    await update(page);
+    await opened(page, second.id);
   });
 }
 
@@ -347,10 +338,11 @@ test('two tabs of two releases both work, and the old release goes only when its
   await offered(tab);
   // With inputs in the form the page asks before it reloads.
   await paste(tab, 'query', `>q1\n${NUCLEOTIDES}\n`);
-  expect(await update(tab, 'downloaded')).toEqual({ kind: 'downloaded', release: second.id });
+  await update(tab);
+  await expect(notice(tab)).toContainText('The new version is ready. Reloading clears the inputs and results of this tab.', { timeout: KEEP_MS });
   expect(await releaseOf(tab)).toBe(first.id);
-  await (await updates(tab)).evaluate((releases) => releases.later());
-  expect((await stateOf(tab)).update).toEqual({ kind: 'none' });
+  await notice(tab).getByRole('button', { name: 'Later' }).click();
+  await expect(notice(tab)).toHaveCount(0);
   await expect(tab.getByTestId('query-source-0')).toBeVisible();
 
   // The next visit opens the new release, and the browser does not ask when the user reloads.
@@ -382,14 +374,16 @@ test('Reload after an update ends the work of the tab without the question of th
   await openAgain(page);
   await offered(page);
   await search(page, 1);
-  await update(page, 'downloaded');
+  await update(page);
+  const reloads = notice(page).getByRole('button', { name: 'Reload' });
+  await expect(reloads).toBeVisible({ timeout: KEEP_MS });
   const asked: string[] = [];
   page.on('dialog', (dialog) => {
     asked.push(dialog.type());
     void dialog.accept();
   });
-  await (await updates(page)).evaluate((releases) => releases.reload());
-  await expect.poll(() => releaseOf(page).catch(() => undefined), { timeout: KEEP_MS }).toBe(releaseIn(next).id);
+  await reloads.click();
+  await opened(page, releaseIn(next).id);
   expect(asked).toEqual([]);
 });
 
@@ -398,22 +392,18 @@ test('a first visit that cannot keep the site works, says why, and can try again
   // A proxy's page instead of the service worker, then a transfer that breaks off.
   site.instead.set('/sw.js', { type: 'text/html', body: '<title>Sign in</title>' });
   await open(site, page);
-  const unavailable = (reason: string) => ({ kind: 'unavailable', reason, retry: true });
-  await expect
-    .poll(async () => (await stateOf(page)).offline, { timeout: KEEP_MS })
-    .toEqual(unavailable('this browser could not start LOSAT for use without a network'));
+  const tryAgain = offlineState(page).getByRole('button', { name: 'Try again' });
+  await expect(offlineState(page)).toContainText(unavailable(RELEASE_FAILURES.worker), { timeout: KEEP_MS });
   site.instead.clear();
   // The last file of the list that the page has not loaded.
   site.cut.add('/THIRD_PARTY_NOTICES.txt');
-  await (await updates(page)).evaluate((releases) => releases.tryAgain());
-  await expect
-    .poll(async () => (await stateOf(page)).offline, { timeout: KEEP_MS })
-    .toEqual(unavailable('the files could not be downloaded; check the network connection'));
+  await tryAgain.click();
+  await expect(offlineState(page)).toContainText(unavailable(RELEASE_FAILURES.network), { timeout: KEEP_MS });
   expect(await pinned(page)).toBeUndefined();
   expect(await keptCaches(page)).toEqual([]);
   await search(page, 1);
   site.cut.clear();
-  await (await updates(page)).evaluate((releases) => releases.tryAgain());
+  await tryAgain.click();
   await offlineReady(page);
   expect(await pinned(page)).toBe(release.id);
 });
@@ -431,15 +421,16 @@ test("where the browser blocks the site's data LOSAT works, says that it does no
   try {
     const context = await standIn(await browser.newContext(browserName === 'firefox' ? {} : { serviceWorkers: 'block' }), browserName);
     const page = await open(site, context);
-    const refused = { kind: 'unavailable', reason: 'this browser does not let the site store files in this window', retry: false };
-    await expect.poll(async () => (await stateOf(page)).offline, { timeout: KEEP_MS }).toEqual(refused);
+    // Without "Try again", which could not help.
+    const refused = unavailable(RELEASE_FAILURES.blocked);
+    await expect(offlineState(page)).toHaveText(refused, { timeout: KEEP_MS });
     await search(page, 1);
     page.on('dialog', (dialog) => void dialog.accept());
     site.dist = next;
     await openAgain(page);
     expect(await releaseOf(page)).toBe(releaseIn(next).id);
-    await expect.poll(async () => (await stateOf(page)).offline, { timeout: KEEP_MS }).toEqual(refused);
-    expect((await stateOf(page)).update).toEqual({ kind: 'none' });
+    await expect(offlineState(page)).toHaveText(refused, { timeout: KEEP_MS });
+    await expect(notice(page)).toHaveCount(0);
     await search(page, 1);
   } finally {
     await browser.close();

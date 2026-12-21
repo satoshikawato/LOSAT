@@ -477,6 +477,28 @@ describe('the service worker', () => {
   });
 });
 
+describe('a service worker that does not find the pinned release', () => {
+  const lost = { keys: () => Promise.resolve([]), match: () => Promise.resolve(undefined) };
+
+  it('makes a release that looks kept one that no visit opens, for a later page and for the page that keeps it', async () => {
+    const { browser, tab, b } = await updated();
+    browser.workerCaches = lost;
+    expect(await tab.store.pinned()).toEqual({ ok: false, why: 'unread' });
+    expect(await tab.store.keep(b)).toEqual({ ok: false, why: 'unread' });
+    // The browser refuses the worker the caches; the site has no such file.
+    browser.workerCaches = { keys: lost.keys, match: () => Promise.reject(new DOMException('denied', 'SecurityError')) };
+    expect(await tab.store.pinned()).toEqual({ ok: false, why: 'unread' });
+  });
+
+  it('is not asked by a page that was opened past it', async () => {
+    const { browser, tab } = await updated();
+    browser.workerCaches = lost;
+    browser.workers.controller = null;
+    expect(await tab.store.pinned()).toEqual({ ok: true, value: ID_A });
+    expect(browser.site.asked).toEqual([]);
+  });
+});
+
 describe('a browser that cannot keep a release', () => {
   it('asks nothing of the network', async () => {
     const fetched = vi.fn(() => Promise.reject(new Error('no request expected')));

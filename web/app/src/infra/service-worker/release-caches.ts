@@ -5,7 +5,10 @@
 import { RELEASE_LIST_PATH } from '../../domain/release';
 
 const RELEASE_CACHE_PREFIX = 'losat-release-';
-/** The cache of the pin, and the one entry in it: a response whose text is the id of the pinned release (`newPin`). */
+/**
+ * The cache of the pin, and the one entry in it: a response whose text is the id of the pinned release (`newPin`). The page
+ * asks the service worker for the same path (rules.ts).
+ */
 export const PIN_CACHE = 'losat-pin';
 export const PIN_PATH = '/pin';
 /** The header of that response with the time at which the release was pinned, and so the one before it no longer was: ms since 1970. */

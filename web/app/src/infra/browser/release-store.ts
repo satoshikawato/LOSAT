@@ -48,6 +48,8 @@ export interface ReleaseLocks {
 
 /** The part of `navigator.serviceWorker` used here. */
 export interface WorkerContainer {
+  /** The worker that answers this page's requests; null in a page that the browser opened past it (a forced reload). */
+  readonly controller: object | null;
   getRegistration(scope: string): Promise<{ readonly active: object | null } | undefined>;
   /** Something that blocks service workers by replacing `register` may resolve with nothing. */
   register(url: string, options: RegistrationOptions): Promise<{ readonly active: object | null } | undefined>;
@@ -119,7 +121,10 @@ export class ReleaseStore implements ReleasePort {
   pinned(): Promise<Outcome<string | undefined>> {
     return this.outcome(async ({ caches, workers }) => {
       const id = await pinnedRelease(caches);
-      if (id !== undefined) await this.runWorker(workers);
+      if (id !== undefined) {
+        await this.runWorker(workers);
+        await this.workerFindsPin(workers);
+      }
       return id;
     });
   }
@@ -156,6 +161,7 @@ export class ReleaseStore implements ReleasePort {
         signal?.throwIfAborted();
         await this.pin(caches, release.id);
       });
+      await this.workerFindsPin(workers);
     }, signal);
   }
 
@@ -226,6 +232,19 @@ export class ReleaseStore implements ReleasePort {
       timer = setTimeout(() => reject(new Failure('worker')), this.deps.workerStartMs ?? WORKER_START_MS);
     });
     await Promise.race([workers.ready, late]).finally(() => clearTimeout(timer));
+  }
+
+  /**
+   * Sees that the service worker finds the pinned release, so that a visit opens it. In a private session of WebKit it
+   * does not once a changed sw.js has taken over: the pin's entry is gone, a new one is not kept although `put` succeeds,
+   * and every visit opens the newest release from the network (a probe, 2026-12-21). A page without a worker cannot ask,
+   * and what is kept there holds for the next visit.
+   */
+  private async workerFindsPin(workers: WorkerContainer): Promise<void> {
+    if (workers.controller === null) return;
+    // Any release: another tab may have moved the pin just now. An answer of the site is not an id.
+    const found = await this.request(PIN_PATH, 'no-store', undefined, async (response) => /^[0-9a-f]{16}$/.test(await response.text())).catch(() => false);
+    if (!found) throw new Failure('unread');
   }
 
   /** Stores `release` whole; deletes what it stored when that fails. */

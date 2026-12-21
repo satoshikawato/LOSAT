@@ -3,6 +3,8 @@
 import { createHash } from 'node:crypto';
 import { RELEASE_FORMAT, type Release } from '../../../src/domain/release';
 import { ReleaseStore, type ReleaseLocks, type WorkerContainer } from '../../../src/infra/browser/release-store';
+import { PIN_PATH, type CacheReader } from '../../../src/infra/service-worker/release-caches';
+import { keptAnswer, ruleOf } from '../../../src/infra/service-worker/rules';
 
 export const ORIGIN = 'https://losat.example';
 
@@ -142,6 +144,8 @@ export class FakeLocks {
 /** `navigator.serviceWorker`: how a registration goes. */
 export class FakeWorkers implements WorkerContainer {
   registered = 0;
+  /** What answers a page: the worker, once it runs; null as in a page that was opened past it. */
+  controller: object | null = null;
   private started: () => void = () => undefined;
   readonly ready = new Promise<void>((resolve) => (this.started = resolve));
 
@@ -158,6 +162,7 @@ export class FakeWorkers implements WorkerContainer {
     if (this.behaviour === 'replaced') return Promise.resolve(undefined);
     if (this.behaviour === 'works') {
       this.registered += 1;
+      this.controller = {};
       setTimeout(this.started);
     }
     return Promise.resolve({ active: null });
@@ -242,6 +247,8 @@ export class FakeBrowser {
   readonly locks = new FakeLocks();
   readonly workers = new FakeWorkers();
   readonly site = new FakeSite();
+  /** What the service worker reads: the browser's caches, unless a test sets others. */
+  workerCaches: CacheReader = this.caches as unknown as CacheStorage;
   /** The browser's clock. */
   now = Date.UTC(2026, 11, 21);
 
@@ -249,7 +256,12 @@ export class FakeBrowser {
   tab(own: string | undefined, limits: { readonly stalledMs?: number; readonly workerStartMs?: number } = {}): { readonly store: ReleaseStore; close(): void } {
     const { locks, close } = this.locks.tab();
     const browser = { caches: this.caches as unknown as CacheStorage, locks, workers: this.workers };
-    return { store: new ReleaseStore({ own, browser, fetch: this.site.fetch, now: () => this.now, ...limits }), close };
+    // Of what a page asks through its worker, only the question for the pin: the others are asked of the site.
+    const fetch = async (path: string, init: RequestInit) =>
+      (path === PIN_PATH && this.workers.controller !== null
+        ? await keptAnswer(ruleOf({ method: 'GET', url: ORIGIN + path, mode: 'cors', cache: init.cache ?? 'default' }, ORIGIN), this.workerCaches)
+        : undefined) ?? this.site.fetch(path, init);
+    return { store: new ReleaseStore({ own, browser, fetch, now: () => this.now, ...limits }), close };
   }
 
   /** The paths stored under a cache name; undefined when there is no such cache. */

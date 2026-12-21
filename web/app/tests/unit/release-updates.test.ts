@@ -645,6 +645,22 @@ describe('a browser that keeps no release', () => {
     expect(await opens(browser)).toBeUndefined();
   });
 
+  it('as its service worker does not find what the page stored says so, and is offered nothing, at the first visit and later', async () => {
+    const browser = newBrowser();
+    browser.workerCaches = { keys: () => Promise.resolve([]), match: () => Promise.resolve(undefined) };
+    const unread = { own: ID_A, offline: { kind: 'unavailable', reason: RELEASE_FAILURES.unread, retry: false }, update: { kind: 'none' } };
+    const first = open(browser, ID_A);
+    await first.start();
+    expect(first.states.map(({ offline }) => offline.kind)).not.toContain('ready');
+    expect(first.state()).toEqual(unread);
+    browser.site.publish('b', FILES.b);
+    const later = open(browser, ID_A);
+    await later.start();
+    await later.shownAfter(HOUR);
+    expect(later.states.map(({ update }) => update.kind)).not.toContain('available');
+    expect(later.state()).toEqual(unread);
+  });
+
   it('as its service worker does not start offers the newer release once that works', async () => {
     const browser = newBrowser();
     browser.workers.behaviour = 'no script';

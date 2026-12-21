@@ -15,6 +15,7 @@ import { Store } from './store';
 export const RELEASE_FAILURES: Readonly<Record<Exclude<ReleaseFailure, 'cancelled'> | 'newer', string>> = {
   unsupported: 'this browser cannot keep a site for use without a network',
   blocked: 'this browser does not let the site store files in this window',
+  unread: 'this browser does not open the stored files in this window',
   full: 'this browser has not enough space left to store the files',
   storage: 'this browser could not store the files',
   worker: 'this browser could not start LOSAT for use without a network',
@@ -73,8 +74,10 @@ export interface ReleaseUpdatesDeps {
 }
 
 const HOUR_MS = 60 * 60 * 1000;
+/** The browser does not open what the site keeps, and will not while the page is open: a visit opens the newest release from the network. */
+const REFUSED = new Set<string>(['blocked', 'unread'] satisfies ReleaseFailure[]);
 /** What does not change while the page is open: the browser refuses, or the site has no more of this page's release. */
-const FINAL: ReadonlySet<string> = new Set<keyof typeof RELEASE_FAILURES>(['unsupported', 'blocked', 'newer']);
+const FINAL = new Set<string>([...REFUSED, 'unsupported', 'newer']);
 
 function unavailable(why: ReleaseFailure | 'newer'): OfflineState {
   // This page cancels only updates, whose failures are not told here.
@@ -86,7 +89,7 @@ export class ReleaseUpdates {
   readonly state: Store<ReleaseState>;
   private started = false;
   private checking = false;
-  /** The browser refuses to keep the site: a visit opens the newest release from the network, so nothing is offered. */
+  /** One of REFUSED: nothing is offered. */
   private refused = false;
   /** When the site last answered with its newest release. */
   private askedAt = Number.NEGATIVE_INFINITY;
@@ -228,7 +231,7 @@ export class ReleaseUpdates {
   }
 
   private notReady(why: ReleaseFailure | 'newer'): void {
-    if (why === 'blocked') this.refused = true;
+    if (REFUSED.has(why)) this.refused = true;
     this.set({ offline: unavailable(why), update: this.refused && this.isOffering() ? { kind: 'none' } : this.state.get().update });
   }
 
@@ -249,7 +252,7 @@ export class ReleaseUpdates {
     if (why === 'cancelled') return this.set({ update: { kind: 'available', ...offered } });
     this.set({ update: { kind: 'failed', ...offered, reason: RELEASE_FAILURES[why] } });
     // The browser has come to refuse the site since the offer, so trying again cannot help either.
-    if (why === 'blocked') this.notReady(why);
+    if (REFUSED.has(why)) this.notReady(why);
   }
 
   private leave(release: string): void {

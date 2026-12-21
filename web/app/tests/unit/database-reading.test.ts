@@ -56,7 +56,6 @@ function standIn(database: Database, refuses: (form: DatabaseForm, oids: readonl
           const title = lines.find(([own]) => own === id)![1];
           return `${oid} ${title === '' ? 'N/A' : title}\n`;
         }
-        case 'titlesByIds': throw new Error('given above');
       }
     }).join('');
     return Uint8Array.from(text, (letter) => letter.charCodeAt(0));

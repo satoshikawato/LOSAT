@@ -31,7 +31,12 @@ export interface SettingsMessage {
   readonly text: string;
   /** The options left out, each with the reason. */
   readonly notApplied: readonly string[];
+  /** They were left out of the file that "Save settings" wrote, not of the form. */
+  readonly saved?: true;
 }
+
+/** What the options that a message names (`notApplied`) are said to be. */
+export const leftOutWords = ({ saved }: SettingsMessage): string => (saved === true ? 'Not saved:' : 'Not applied:');
 
 /** What "Edit Search" asks before it replaces an input that no run has searched: the text cannot be got back afterwards. */
 export interface ReplaceQuestion {
@@ -48,7 +53,7 @@ export interface SearchSettingsState {
 }
 
 export interface SearchSettingsDeps {
-  readonly draft: Pick<SearchDraft, 'settings' | 'applySettings' | 'inputsFor'>;
+  readonly draft: Pick<SearchDraft, 'settings' | 'notInSettings' | 'applySettings' | 'inputsFor'>;
   /** The searches of the session. */
   readonly runs: () => readonly RunSnapshot[];
   readonly downloader: Pick<Downloader, 'save'>;
@@ -68,12 +73,14 @@ export class SearchSettingsFiles {
 
   constructor(private readonly deps: SearchSettingsDeps) {}
 
-  /** "Save settings": the form's program, options and threads as a file. */
+  /** "Save settings": the form's program, options and threads as a file. What is not complete is not in it, and is named. */
   save(): void {
     try {
       const settings = this.deps.draft.settings();
-      this.deps.downloader.save(settingsFileName(settings.program), writeSettings(settings), SETTINGS_MIME);
-      this.update(false);
+      const left = named(this.deps.draft.notInSettings());
+      const name = settingsFileName(settings.program);
+      this.deps.downloader.save(name, writeSettings(settings), SETTINGS_MIME);
+      this.update(false, left.length === 0 ? undefined : { kind: 'partial', from: 'file', text: `Saved ${name}.`, notApplied: left, saved: true });
     } catch (error) {
       this.fail('file', `The settings could not be saved: ${failureText(error).message}`);
     }

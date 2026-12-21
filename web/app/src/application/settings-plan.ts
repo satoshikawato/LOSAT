@@ -14,7 +14,7 @@ import {
   type BlastDbDiscovery,
 } from '../domain/blast-db';
 import { seqdbNames } from '../domain/list-flags';
-import { describedSections, type FieldValue, type FormValues } from '../domain/parameters';
+import { describedSections, normalizeBooleanDefault, type FieldValue, type FormValues } from '../domain/parameters';
 import { programById, querySourcesOf, sequenceKind } from '../domain/programs';
 import type { RegionText } from '../domain/region';
 import type { DatabaseSnapshot, NamedFileSnapshot, RunSnapshot } from '../domain/run';
@@ -46,8 +46,12 @@ export interface SettingsPlan {
   /** The databases to select among those that the form holds. */
   readonly database?: string;
   readonly filteringDb?: string;
+  /** The repeats database of the run that the form does not hold: the option is on, and the form asks for the database. */
+  readonly asksFilteringDb?: DatabaseSnapshot;
   readonly filterValues: Readonly<Record<string, string | boolean>>;
   readonly filterFiles: Readonly<Record<string, File>>;
+  /** The filter list files of the run that the form does not hold, by option: the form asks for each. */
+  readonly filterFilesAsked: Readonly<Record<string, string>>;
   readonly regions: Readonly<Partial<Record<InputRole, RegionText>>>;
   /** Each option left out, as it is written (a long one cut), with the reason. */
   readonly notApplied: readonly string[];
@@ -76,6 +80,7 @@ export function planSettings(
   const extra: string[] = [];
   const filterValues: Record<string, string | boolean> = {};
   const filterFiles: Record<string, File> = {};
+  const filterFilesAsked: Record<string, string> = {};
   const regions: Partial<Record<InputRole, RegionText>> = {};
   const notApplied: string[] = [];
   const missing: InputRole[] = [];
@@ -83,6 +88,7 @@ export function planSettings(
   let subjectSource: SubjectSource | undefined = run !== undefined && run.prints === undefined ? 'fasta' : undefined;
   let database: string | undefined;
   let filteringDb: string | undefined;
+  let asksFilteringDb: DatabaseSnapshot | undefined;
   let msaMasterIdx = '';
   let ignoreMsaMaster = false;
   let asksConffile = false;
@@ -129,7 +135,11 @@ export function planSettings(
       else {
         const file = state.database.filterFiles[flag];
         const size = run?.database?.filterFiles?.find((f) => f.flag === flag)?.size;
-        if (file === undefined || !holdsFile(file, text, size)) return 'choose the file';
+        if (file === undefined || !holdsFile(file, text, size)) {
+          // The run's search is not one without the list: "Run LOSAT" waits for the file.
+          if (run !== undefined) filterFilesAsked[flag] = text;
+          return 'choose the file';
+        }
         filterFiles[flag] = file;
       }
       return undefined;
@@ -153,10 +163,17 @@ export function planSettings(
       } else if (field.kind === 'database') {
         const [name, ...more] = seqdbNames(text);
         if (name === undefined || more.length > 0 || !holdsDatabase(state.filteringDb.discovery, name, field.database!.kind, run?.filteringDb)) {
+          if (run?.filteringDb !== undefined) {
+            values[flag] = true;
+            asksFilteringDb = run.filteringDb;
+          }
           return 'choose the database';
         }
         filteringDb = name;
         values[flag] = name;
+      } else if (field.kind === 'boolean') {
+        // BLAST+ reads T, yes and 1 as true too, and the form shows "true" and "false".
+        values[flag] = normalizeBooleanDefault(text) ?? text;
       } else values[flag] = text;
       return undefined;
     }
@@ -208,8 +225,10 @@ export function planSettings(
     ...(subjectSource === undefined ? {} : { subjectSource }),
     ...(database === undefined ? {} : { database }),
     ...(filteringDb === undefined ? {} : { filteringDb }),
+    ...(asksFilteringDb === undefined ? {} : { asksFilteringDb }),
     filterValues: Object.freeze(filterValues),
     filterFiles: Object.freeze(filterFiles),
+    filterFilesAsked: Object.freeze(filterFilesAsked),
     regions,
     notApplied,
     missing,

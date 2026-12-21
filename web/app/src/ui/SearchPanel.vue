@@ -13,7 +13,7 @@ import type { Attention, AttentionState } from '../application/attention';
 import type { SearchDraft } from '../application/draft';
 import type { CountsLoader } from '../application/counts';
 import type { ExampleLoader } from '../application/examples';
-import type { SearchSettingsFiles, SettingsMessage as SettingsMessageText } from '../application/search-settings';
+import { leftOutWords, type SearchSettingsFiles, type SettingsMessage as SettingsMessageText } from '../application/search-settings';
 import type { SubjectDatabase } from '../application/subject-database';
 import { changedFields, effectiveValue, placementFlags, sectionsAt } from '../domain/parameters';
 import {
@@ -187,7 +187,7 @@ announceMessages(() => {
   const message = settingsState.value.message;
   if (message === undefined) return undefined;
   const { kind, text, notApplied } = message;
-  return { kind: kind === 'error' ? 'error' : 'info', text: notApplied.length === 0 ? text : `${text} Not applied: ${notApplied.join('; ')}` };
+  return { kind: kind === 'error' ? 'error' : 'info', text: notApplied.length === 0 ? text : `${text} ${leftOutWords(message)} ${notApplied.join('; ')}` };
 });
 
 function onSettingsFile(event: Event): void {

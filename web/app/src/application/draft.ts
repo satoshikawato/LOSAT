@@ -180,6 +180,8 @@ export interface SubjectDatabaseInput {
 export interface SubjectDatabaseDraft extends DatabasePickDraft {
   readonly filterValues: Readonly<Record<string, string | boolean>>;
   readonly filterFiles: Readonly<Record<string, File>>;
+  /** The filter list files that the run of "Edit Search" read and the form does not have, by option: no search starts without them. */
+  readonly filterFilesAsked?: Readonly<Record<string, string>>;
 }
 
 /** What an applied settings file, or a run's settings, left to the user (`SearchDraft.applySettings`). */
@@ -933,8 +935,10 @@ export class SearchDraft {
     const next: Record<string, File> = { ...database.filterFiles };
     if (file === undefined) delete next[flag];
     else next[flag] = file;
+    const filterFilesAsked = { ...database.filterFilesAsked };
+    delete filterFilesAsked[flag];
     this.set({
-      database: Object.freeze({ ...database, filterFiles: Object.freeze(next) }),
+      database: Object.freeze({ ...database, filterFiles: Object.freeze(next), filterFilesAsked: Object.freeze(filterFilesAsked) }),
       message: undefined,
     });
     this.scheduleValidation();
@@ -1010,8 +1014,8 @@ export class SearchDraft {
   }
 
   private subjectDatabaseWith(pick: DatabasePickDraft): SubjectDatabaseDraft {
-    const { filterValues, filterFiles } = this.state.get().database;
-    return Object.freeze({ filterValues, filterFiles, ...pick });
+    const { filterValues, filterFiles, filterFilesAsked } = this.state.get().database;
+    return Object.freeze({ filterValues, filterFiles, ...(filterFilesAsked === undefined ? {} : { filterFilesAsked }), ...pick });
   }
 
   /**
@@ -1669,6 +1673,35 @@ export class SearchDraft {
     };
   }
 
+  /** What the form has set and `settings` leaves out, as no search can use it yet: each option with the reason. */
+  notInSettings(): readonly string[] {
+    const state = this.state.get();
+    const { program, values, description, querySource, queryFile, subjectSource, database } = state;
+    const reason = (refusal: string | undefined, none: string) => refusal?.replace(/\.$/, '') ?? none;
+    const left: string[] = [];
+    if (querySource !== 'fasta' && queryFile.file === undefined) left.push(`${querySource === 'pssm' ? '-in_pssm' : '-in_msa'} (no file chosen)`);
+    if (subjectSource === 'database') {
+      const refusal = dbRefusal(state);
+      if (database.selected === undefined || refusal !== undefined) left.push(`${DB_FLAG} (${reason(refusal, 'no database chosen')})`);
+      const mask = dbMaskState(database.filterValues);
+      if (mask.mode !== 'none' && mask.value.trim() === '') left.push(`${mask.flag} (no algorithm ID or name)`);
+      for (const [flag, name] of this.askedFilterFiles()) left.push(`${cutText(`${flag} ${name}`)} (no file chosen)`);
+    }
+    for (const { kind, flag, file } of describedSections(programById(program), description?.parameters).flatMap((section) => section.fields)) {
+      if (kind === 'database' && values[program][flag] === true) left.push(`${flag} (${reason(repeatsRefusal(state), 'no database chosen')})`);
+      if (kind === 'file' && values[program][flag] === true) left.push(`${flag} (no file chosen)`);
+      if (kind === 'file' && file?.taxid !== undefined && values[program][file.taxid.flag] === true) left.push(`${file.taxid.flag} (no taxonomy ID)`);
+    }
+    for (const role of ROLES) {
+      if ((role === 'query' ? querySource : subjectSource) !== 'fasta') continue;
+      const [region, record] = [this.region(role), this.regionRecord(role)];
+      if (region === undefined || record === undefined || (region.start.trim() === '' && region.stop.trim() === '')) continue;
+      const problem = regionProblem(region, record.length);
+      if (problem !== undefined) left.push(`${cutText(`${REGION_FLAG[role]} ${region.start}-${region.stop}`)} (${reason(problem, '')})`);
+    }
+    return left;
+  }
+
   /**
    * Puts the search conditions of a settings file into the form in place of the program's own (`planSettings`); an option that
    * they do not have has its default, and the inputs stay as they are. With `run` they are the conditions of that run ("Edit
@@ -1724,13 +1757,21 @@ export class SearchDraft {
         ? { queryFile: Object.freeze({ ...queryFile, msaMasterIdx: plan.msaMasterIdx, ignoreMsaMaster: plan.ignoreMsaMaster }) }
         : {}),
       ...(subjectSource === 'database'
-        ? { database: Object.freeze({ ...database, filterValues: plan.filterValues, filterFiles: plan.filterFiles }) }
+        ? {
+            database: Object.freeze({
+              ...database,
+              filterValues: plan.filterValues,
+              filterFiles: plan.filterFiles,
+              filterFilesAsked: plan.filterFilesAsked,
+            }),
+          }
         : {}),
       ...(run === undefined ? {} : { title: run.title ?? '' }),
       message: undefined,
     });
     if (plan.database !== undefined) this.selectSubjectDatabase(plan.database);
     if (plan.filteringDb !== undefined) this.selectFilteringDb(plan.filteringDb);
+    if (plan.asksFilteringDb !== undefined) this.askForFilteringDb(plan.asksFilteringDb);
     // A run reads one input of each role: files that Separate would search one by one are combined.
     for (const role of kept) if (this.role(role).sources.length > 1) this.setMode(role, 'combined');
     for (const { role, file } of restored) {
@@ -1865,6 +1906,15 @@ export class SearchDraft {
     const remembered: RememberedDatabase = folder === undefined ? { name } : { name, folder };
     this.deps.databaseMemory?.write('subject', remembered);
     this.set({ database: this.subjectDatabaseWith({ remembered }) });
+  }
+
+  /** The same for the repeats database of a run. */
+  private askForFilteringDb({ name, folder, madeBy }: DatabaseSnapshot): void {
+    this.resetFilteringDbPick();
+    if (madeBy !== undefined) return;
+    const remembered: RememberedDatabase = folder === undefined ? { name } : { name, folder };
+    this.deps.databaseMemory?.write('filtering', remembered);
+    this.set({ filteringDb: Object.freeze({ remembered }) });
   }
 
   /** Settles once the validation of the argv has run and no input is being read. */
@@ -2163,6 +2213,8 @@ export class SearchDraft {
     if (subjectSource === 'database') {
       const mask = dbMaskState(database.filterValues);
       if (mask.mode !== 'none' && mask.value.trim() === '') return dbMaskMissingMessage(mask.mode);
+      const [asked] = this.askedFilterFiles();
+      if (asked !== undefined) return `Choose the file ${asked[1]} again (${asked[0]}).`;
     }
     if (wmTaxidConflict && validation.state !== 'invalid') return NO_TAXID_EXPANSION_WM_CONFLICT;
     for (const section of describedSections(programById(program), description?.parameters)) {
@@ -2202,6 +2254,13 @@ export class SearchDraft {
       return failureText(error).message;
     }
     return undefined;
+  }
+
+  /** The filter list files to choose again (`filterFilesAsked`) whose options the program has. */
+  private askedFilterFiles(): ReadonlyArray<readonly [string, string]> {
+    const { database, description } = this.state.get();
+    const has = (flag: string) => description === undefined || description.parameters.some((option) => option.flag === flag);
+    return Object.entries(database.filterFilesAsked ?? {}).filter(([flag]) => has(flag));
   }
 
   private activeDatabaseFilterFiles(state: DraftState): Readonly<Record<string, File>> {

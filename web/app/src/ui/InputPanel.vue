@@ -247,8 +247,12 @@ const noTaxidConflictActive = computed(() => noTaxidChecked.value && noTaxidConf
 function dbFilterId(flag: string): string {
   return `db-filter-${flag.slice(1)}`;
 }
+/** The name of the option's file that "Edit Search" asks for. */
+function askedFilterFile(flag: string): string | undefined {
+  return props.state.database.filterFilesAsked?.[flag];
+}
 function isDbFilterSet(field: { readonly flag: string; readonly kind: string }): boolean {
-  if (field.kind === 'file') return props.state.database.filterFiles[field.flag] !== undefined;
+  if (field.kind === 'file') return props.state.database.filterFiles[field.flag] !== undefined || askedFilterFile(field.flag) !== undefined;
   const val = props.state.database.filterValues[field.flag];
   return field.kind === 'flag' ? val === true : typeof val === 'string' && val.trim() !== '';
 }
@@ -278,6 +282,14 @@ watch(
   hasDbFilterRefusal,
   (refused) => {
     if (refused) dbFiltersOpen.value = true;
+  },
+  { immediate: true },
+);
+// A file to choose again is in the section.
+watch(
+  () => isDatabase.value && Object.keys(props.state.database.filterFilesAsked ?? {}).length > 0,
+  (asked) => {
+    if (asked) dbFiltersOpen.value = true;
   },
   { immediate: true },
 );
@@ -639,17 +651,20 @@ function onDrop(event: DragEvent): void {
               </component>
               <div class="param-control">
                 <span v-if="field.kind === 'file'" class="file-pick">
-                  <template v-if="state.database.filterFiles[field.flag]">
+                  <template v-if="isDbFilterSet(field)">
                     <button
                       type="button"
                       v-bind="dbFileButtonAria(field.flag)"
                       :data-testid="`${dbFilterId(field.flag)}-choose`"
                       @click="dbFilterFileInputs[field.flag]?.click()"
                     >
-                      Change file…
+                      {{ state.database.filterFiles[field.flag] ? 'Change file…' : 'Choose file…' }}
                     </button>
                     <span :class="dbOptionHelp(field.flag) ? 'hint-line' : 'text-line'">
-                      <span class="file-name" :data-testid="`${dbFilterId(field.flag)}-name`">
+                      <span v-if="askedFilterFile(field.flag) !== undefined" :data-testid="`${dbFilterId(field.flag)}-asked`">
+                        Choose <span class="file-name">{{ askedFilterFile(field.flag) }}</span> again.
+                      </span>
+                      <span v-else class="file-name" :data-testid="`${dbFilterId(field.flag)}-name`">
                         {{ state.database.filterFiles[field.flag]!.name }} ({{ formatBytes(state.database.filterFiles[field.flag]!.size) }})
                       </span><wbr />
                       <button

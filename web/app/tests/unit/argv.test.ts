@@ -465,6 +465,81 @@ describe("LOSAT's commands: the names of the inputs", () => {
     const two5 = madeCommandWords(['blastn', '-query', 'x.fa', '-subject', 'x.fa'], archive, ['blast_formatter', '-archive', archive, '-outfmt', '5'], undefined, two);
     expect(shellWords(two5[0]!)).toBe(`losat blastn -query x.fa -subject x_1.fa -outfmt 11 -out ${archive}`);
   });
+
+  // REV-NCBICMD3 N1: BLAST+ 2.17.0 writes `results` and then results_1.json, results_2.json, … (one for each query) with
+  // -outfmt 13 -out results, and results_1.xml, … with 14. A query results_1.json was the first report's file.
+  it('reads an input that has the name of a report of -outfmt 13 or 14 under a name of its own', () => {
+    const files = (query: string, outfmt: string) => ['blastn', '-query', query, '-subject', 's.fa', '-outfmt', outfmt];
+    expect(losat(files('results_1.json', '13'), CUSTOM_OUTPUT, {})).toBe('losat blastn -query results_1_1.json -subject s.fa -outfmt 13 -out results');
+    expect(shellWords(ncbiCommandWords(files('Results_12.XML', '14'), CUSTOM_OUTPUT, undefined, {}))).toBe(
+      'blastn -query Results_12_1.XML -subject s.fa -outfmt 14 -out results',
+    );
+    // A compressed one, once decompressed: the free name is no report either.
+    expect(shellWords(ncbiCommandWords(files('results_1.json.gz', '13'), CUSTOM_OUTPUT, undefined, { query: { plainName: 'results_1.json' } }))).toBe(
+      'blastn -query results_1_1.json -subject s.fa -outfmt 13 -out results',
+    );
+    // Not a report of the command: -outfmt 13 writes no .xml, -outfmt 6 no file, and results_x.json is no report.
+    expect(losat(files('results_1.xml', '13'), CUSTOM_OUTPUT, {})).toBe('losat blastn -query results_1.xml -subject s.fa -outfmt 13 -out results');
+    expect(losat(files('results_1.json', '13'), 6, {})).toBe('losat blastn -query results_1.json -subject s.fa -outfmt 6');
+    expect(losat(files('results_x.json', '13'), CUSTOM_OUTPUT, {})).toBe('losat blastn -query results_x.json -subject s.fa -outfmt 13 -out results');
+    // A report that blast_formatter writes after the search, in the same folder.
+    const archive = 'losat-run2-blastn-20251104T111640Z.outfmt11.asn';
+    const steps = madeCommandWords(files('results_2.json', '0'), archive, ['blast_formatter', '-archive', archive, '-outfmt', '13', '-out', 'results'], undefined, {});
+    expect(shellWords(steps[0]!)).toBe(`losat blastn -query results_2_1.json -subject s.fa -outfmt 11 -out ${archive}`);
+  });
+});
+
+// REV-NCBICMD3 SF1: `-export_search_strategy ./x_1.fa` names x_1.fa, the decompressed query, which BLAST+ 2.17.0 emptied
+// ("Query is Empty!", exit 0, 0 lines).
+describe('the names of the inputs: another spelling of a name of the command', () => {
+  const plainQuery = { query: { plainName: 'x.fa' } };
+  const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
+  it.each([['./x_1.fa'], ['sub/../x_1.fa'], ['.//x_1.fa'], ['./sub/./../X_1.FA']])('takes %s as x_1.fa', (spelling) => {
+    for (const extra of [['-export_search_strategy', spelling], [`-export_search_strategy=${spelling}`]]) {
+      const words = ['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa', ...extra];
+      expect(shellWords(ncbiCommandWords(words, 0, undefined, plainQuery))).toBe(`blastn -query x_2.fa -subject x.fa ${extra.join(' ')} -outfmt 0`);
+      const copied = ['blastn', '-query', 'x.fa', '-subject', 'x.fa', ...extra];
+      expect(shellWords(commandWords(copied, 0, undefined, two))).toBe(`losat blastn -query x.fa -subject x_2.fa ${extra.join(' ')} -outfmt 0`);
+    }
+  });
+  it('keeps a name that only looks like one of the command', () => {
+    // ../x_1.fa is in the folder above; x_1.fa.bak is another file.
+    for (const other of ['../x_1.fa', 'x_1.fa.bak', 'sub/x_1.fa']) {
+      expect(shellWords(ncbiCommandWords(['blastn', '-query', 'x.fa.gz', '-subject', 'x.fa', '-logfile', other], 0, undefined, plainQuery))).toBe(
+        `blastn -query x_1.fa -subject x.fa -logfile ${other} -outfmt 0`,
+      );
+    }
+  });
+});
+
+// REV-NCBICMD3 SF2: one line says to make the files of both commands, in one folder. With names chosen for each command,
+// `results_1` was the decompressed query for BLAST+ and the copied subject for LOSAT, and BLAST+ searched the subject as the query.
+describe('the names of the inputs: one choice for both commands', () => {
+  const files = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-outfmt', '13'];
+  it('gives each file that the line makes one name, the same in both commands', () => {
+    const argv = files('results.gz', 'results');
+    const inputs = { query: { plainName: 'results' } };
+    expect(shellWords(commandWords(argv, CUSTOM_OUTPUT, undefined, inputs))).toBe('losat blastn -query results.gz -subject results_2 -outfmt 13 -out results');
+    expect(shellWords(ncbiCommandWords(argv, CUSTOM_OUTPUT, undefined, inputs))).toBe('blastn -query results_1 -subject results_2 -outfmt 13 -out results');
+  });
+  it.each<[string, readonly string[], CommandInputs]>([
+    ['a decompressed query and a copied subject', files('results.gz', 'results'), { query: { plainName: 'results' } }],
+    ['a decompressed query of the copied name', files('results_1.gz', 'results'), { query: { plainName: 'results_1' } }],
+    ['two compressed files of one name', files('x.fa.gz', 'x.fa.gz'), { query: { plainName: 'x.fa', sha256: 'a1' }, subject: { plainName: 'x.fa', sha256: 'b2' } }],
+    ['two files of one name, one written', files('results', 'results'), { query: { sha256: 'a1' }, subject: { sha256: 'b2' } }],
+    ['a compressed subject of the query name', files('results', 'results.gz'), { subject: { plainName: 'results' } }],
+  ])('names no two files alike: %s', (_, argv, inputs) => {
+    const made = new Map<string, string>();
+    for (const reader of ['losat', 'ncbi'] as const) {
+      for (const { role, name, to, decompress } of renamedInputs(argv, CUSTOM_OUTPUT, inputs, reader)) {
+        const file = `${decompress ? 'decompressed' : 'copied'} ${role} ${name}`;
+        expect(made.get(to.toLowerCase()) ?? file).toBe(file);
+        made.set(to.toLowerCase(), file);
+        // No name that the line makes is a word of either command.
+        expect(argv.map((word) => word.toLowerCase())).not.toContain(to.toLowerCase());
+      }
+    }
+  });
 });
 
 // WUX-3 design §5.4: the command of the run's archive (stream 13) is the run's with -outfmt 11, and a format made from it

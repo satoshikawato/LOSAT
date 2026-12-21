@@ -5,14 +5,15 @@ The commands are those of the fixed searches of web/app/tests/unit/ncbi-command.
 (`commandWords` and `ncbiCommandWords`, web/app/src/domain/argv.ts). Each command runs with `bash -c` in a folder of its own
 that holds the small files named in FILES as the user has them (a `.gz` one compressed); in each folder, each file that its
 command reads under a name of its own (`named`, `renamedInputs` of argv.ts) is then made under that name as the page says it:
-decompressed (BLAST+'s command only), or copied. The subject of two files of one name is copied from its own file (SUBJECTS):
+decompressed (for BLAST+'s command), or copied. Each folder gets the files of both commands, in the order of the line that
+says to make them, as a user who makes them in one folder has them. The subject of two files of one name is copied from its own file (SUBJECTS):
 the folder's file of that name is the query.
 
 1. Options: every option that the engine describes to the page (web/app/src/infra/fake/describe.json, the engine's answer) is
    in `<program> -xmlhelp` of NCBI BLAST+ 2.17.0, so that no option of the page has to be left out of its command.
 2. Commands: for each search, NCBI BLAST+ accepts the command of the run's own output (exit status 0) and writes the same
-   files, the first file of an -outfmt 13 or 14 (`<-out>_1.json` or `.xml`) included, and its -outfmt 6 lines equal LOSAT's
-   byte for byte (those of an own -outfmt 6 too).
+   files, the first file of an -outfmt 13 or 14 (`<-out>_1.json` or `.xml`) included, neither command writes a file that it
+   reads, and its -outfmt 6 lines equal LOSAT's byte for byte (those of an own -outfmt 6 too).
 
 Statuses: `same`; `accepted` (an own output that is not tabular: LOSAT writes its own name and version there); `approved
 exception` (a local subject with a genetic code other than 1, AGENTS.md: the lines may differ); `refused` (the page shows no
@@ -63,6 +64,9 @@ FILES: dict[str, dict[str, str]] = {
     'blastn.samename': {'x.fa': MULTI[0]},
     'blastn.results': {'results': MULTI[0], 's.fa': MULTI[1]},
     'blastn.results_gz': {'results.gz': MULTI[0], 's.fa': MULTI[1]},
+    'blastn.flag_dot': {'x.fa.gz': MULTI[0], 'x.fa': MULTI[1]},
+    'blastn.one_line': {'results.gz': MULTI[0], 'results': MULTI[1]},
+    'blastn.report_name': {'results_1.json': MULTI[0], 's.fa': MULTI[1]},
     'blastn.sam': {'q.fa': MULTI[0], 's.fa': MULTI[1]},
     'blastn.window_masker_db': {**MASKED, 'my counts.obinary': 'winmask/counts/mg1655_u9.obinary'},
     'blastn.window_masker_taxid': {**MASKED, '562/wmasker.obinary': 'winmask/counts/mg1655_u9.obinary'},
@@ -114,12 +118,18 @@ def stage(case: str, folder: Path, named: list[dict]) -> None:
         (folder / file['to']).write_bytes(gzip.decompress(given) if file['decompress'] else given)
 
 
+def contents(folder: Path) -> dict[str, str]:
+    """The SHA-256 of each file in the folder, by its name there."""
+    return {str(file.relative_to(folder)): sha256(file.read_bytes()) for file in folder.rglob('*') if file.is_file()}
+
+
 def run(command: str, folder: Path, path: str) -> tuple[int, bytes, bytes, list[str]]:
-    """The command's exit status, standard output, standard error and the files that it made."""
-    before = {str(file.relative_to(folder)) for file in folder.rglob('*')}
+    """The command's exit status, standard output, standard error and the files that it wrote: new ones, and those whose
+    bytes it changed (a user's file of the name of a report, REV-NCBICMD3 N1)."""
+    before = contents(folder)
     env = {'PATH': path, 'HOME': str(folder), 'LC_ALL': 'C', 'BLAST_USAGE_REPORT': 'false'}
     done = subprocess.run(['bash', '-c', command], cwd=folder, env=env, capture_output=True, timeout=TIMEOUT_S, check=False)
-    made = sorted({str(file.relative_to(folder)) for file in folder.rglob('*')} - before)
+    made = sorted(name for name, digest in contents(folder).items() if before.get(name) != digest)
     return done.returncode, done.stdout, done.stderr, made
 
 
@@ -135,24 +145,43 @@ def first_file(command: str) -> str | None:
     return f"{values['-out']}_1." if values.get('-outfmt') in ('13', '14') and '-out' in values else None
 
 
+def line_files(named: dict[str, list[dict]]) -> list[dict]:
+    """The files that the one line under both commands says to make, in its order: the decompressed ones, then the copies."""
+    files = [file for file in named['ncbi'] if file['decompress']]
+    for file in named['losat'] + named['ncbi']:
+        if not file['decompress'] and file not in files:
+            files.append(file)
+    return files
+
+
+def read_files(command: str) -> set[str]:
+    """The files that a command reads as its inputs: the values of -query, -subject, -in_pssm and -in_msa."""
+    words = shlex.split(command)
+    return {words[i + 1] for i, word in enumerate(words[:-1]) if word in ('-query', '-subject', '-in_pssm', '-in_msa')}
+
+
 def check(case: dict, output: str, work: Path, path: str) -> dict:
     commands = case[output]
     folders = {program: work / case['id'] / output / program for program in ('losat', 'ncbi', 'ncbi_as_given')}
-    stage(case['id'], folders['losat'], commands['named']['losat'])
-    stage(case['id'], folders['ncbi'], commands['named']['ncbi'])
+    # Each folder holds every file of the line, as a user who makes them in one folder has them (REV-NCBICMD3 SF2).
+    stage(case['id'], folders['losat'], line_files(commands['named']))
+    stage(case['id'], folders['ncbi'], line_files(commands['named']))
     losat = run(commands['losat'], folders['losat'], path)
     ncbi = run(commands['ncbi'], folders['ncbi'], path)
     tabular = output == 'tabular' or '-outfmt \'6 ' in commands['ncbi']
     first = first_file(commands['ncbi'])
     wrote = first is None or any(name.startswith(first) for name in ncbi[3])
-    accepted = losat[0] == 0 and ncbi[0] == 0 and losat[3] == ncbi[3] and wrote
+    # No command writes over a file that it reads (REV-NCBICMD3 N1: a query named as the first report of -outfmt 13).
+    kept = not read_files(commands['losat']) & set(losat[3]) and not read_files(commands['ncbi']) & set(ncbi[3])
+    accepted = losat[0] == 0 and ncbi[0] == 0 and losat[3] == ncbi[3] and wrote and kept
     same = losat[1] == ncbi[1]
     detail = f"files: {', '.join(ncbi[3])}" if ncbi[3] else ''
     if case['refused']:
         status = 'refused' if losat[0] == 0 and ncbi[0] != 0 else 'UNEXPECTED'
         detail = last_line(ncbi[2])
     elif not accepted or losat[2] != ncbi[2] and tabular:
-        status, detail = 'UNEXPECTED', f'LOSAT: {last_line(losat[2])} {losat[3]}; NCBI: {last_line(ncbi[2])} {ncbi[3]}'
+        wrote_over = '' if kept else 'a command wrote over a file that it reads; '
+        status, detail = 'UNEXPECTED', f'{wrote_over}LOSAT: {last_line(losat[2])} {losat[3]}; NCBI: {last_line(ncbi[2])} {ncbi[3]}'
     elif case['id'] in APPROVED:
         status, detail = 'approved exception', 'the same lines' if same else 'other lines' if tabular else 'accepted'
     elif tabular:

@@ -371,6 +371,11 @@ describe('commandInputsNote', () => {
     const two = { query: { sha256: 'a1' }, subject: { sha256: 'b2' } };
     expect(ncbiInputsNote(argv('x.fa', 'x.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject x.fa to x_1.fa first.');
     expect(ncbiInputsNote(argv('x.fa', 'x.fa'), { query: { sha256: 'a1' }, subject: { sha256: 'a1' } })).toBeUndefined();
+    // REV-NCBICMD3 N4: names that are one where case is ignored (Unicode's caseless match: ß is ss) are said as they are.
+    expect(ncbiInputsNote(argv('X.fa', 'x.fa'), two)).toBe('The query X.fa and the subject x.fa are two files of one name where case is ignored: copy the subject x.fa to x_1.fa first.');
+    expect(ncbiInputsNote(argv('ß.fa', 'ss.fa'), two)).toBe('The query ß.fa and the subject ss.fa are two files of one name where case is ignored: copy the subject ss.fa to ss_1.fa first.');
+    // One name in two Unicode forms (é composed, and e with its accent) looks the same: the sentence of one name.
+    expect(ncbiInputsNote(argv('caf\u00e9.fa', 'cafe\u0301.fa'), two)).toBe('The query and the subject are two files of one name: copy the subject cafe\u0301.fa to cafe\u0301_1.fa first.');
     // Two compressed files of one name: the role says which goes to which name.
     // Two compressed files of one name: LOSAT reads them as they are and needs the copy alone.
     expect(ncbiInputsNote(argv('x.fa.gz', 'x.fa.gz'), { query: { plainName: 'x.fa', sha256: 'a1' }, subject: { plainName: 'x.fa', sha256: 'b2' } })).toBe(
@@ -382,15 +387,28 @@ describe('commandInputsNote', () => {
   // REV-NCBICMD2 O2 and S1 (a): BLAST+ and LOSAT open -out first, which empties a file of that name.
   it('says which file to copy where the commands write a file of its name', () => {
     const files = (query: string, subject: string) => ['blastn', '-query', query, '-subject', subject, '-outfmt', '13'];
-    expect(ncbiInputsNote(files('results', 's.fa'), {}, CUSTOM_OUTPUT)).toBe('Both commands write results: copy the query results to results_1 first.');
-    expect(ncbiInputsNote(files('results', 'results'), {}, CUSTOM_OUTPUT)).toBe('Both commands write results: copy results to results_1 first.');
+    // REV-NCBICMD3 N2: "write results" read as search results, "the query results" as the query's results.
+    expect(ncbiInputsNote(files('results', 's.fa'), {}, CUSTOM_OUTPUT)).toBe('Both commands write a file named results: copy the query file results to results_1 first.');
+    expect(ncbiInputsNote(files('results', 'results'), {}, CUSTOM_OUTPUT)).toBe('Both commands write a file named results: copy the file results to results_1 first.');
+    expect(ncbiInputsNote(files('results_1.json', 's.fa'), {}, CUSTOM_OUTPUT)).toBe(
+      'Both commands write a file named results_1.json: copy the query file results_1.json to results_1_1.json first.',
+    );
     expect(ncbiInputsNote(files('results.gz', 's.fa'), { query: { plainName: 'results' } }, CUSTOM_OUTPUT)).toBe(
       'NCBI BLAST+ does not read compressed files: decompress results.gz to results_1 first.',
     );
     expect(ncbiInputsNote(files('results', 's.fa'), {}, 6)).toBeUndefined();
     // Without BLAST+'s command (it refuses the search), and in the Outputs: LOSAT's command alone.
     const pssm = ['tblastn', '-in_pssm', 'results', '-subject', 's.fa', '-outfmt', '14'];
-    expect(commandInputsNote(pssm, {}, commandWords(pssm, CUSTOM_OUTPUT))).toBe('The command writes results: copy the -in_pssm file results to results_1 first.');
+    expect(commandInputsNote(pssm, {}, commandWords(pssm, CUSTOM_OUTPUT))).toBe('The command writes a file named results: copy the -in_pssm file results to results_1 first.');
+  });
+
+  // REV-NCBICMD3 SF2: the steps of one line, made in one folder in their order, leave each command its own files.
+  it('says the names of both commands, one name for each file', () => {
+    const files = ['blastn', '-query', 'results.gz', '-subject', 'results', '-outfmt', '13'];
+    expect(ncbiInputsNote(files, { query: { plainName: 'results' } }, CUSTOM_OUTPUT)).toBe(
+      'NCBI BLAST+ does not read compressed files: decompress results.gz to results_1 first. ' +
+        'Both commands write a file named results: copy the subject file results to results_2 first.',
+    );
   });
 
   it('says what a kept command was made with, from its words', () => {

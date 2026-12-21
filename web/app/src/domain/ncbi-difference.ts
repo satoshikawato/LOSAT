@@ -56,20 +56,23 @@ export function commandInputsNote(argv: readonly string[], inputs: CommandInputs
   for (const file of all.filter((other) => !other.decompress)) {
     const inAll = file.commands.size === shown;
     const whose = file.commands.has('losat') ? 'the losat command' : "NCBI BLAST+'s command";
-    const copy = `copy ${file.twice ? '' : `the ${roleWord(argv, file.role)} `}${file.name} to ${file.to}`;
     if (file.role === 'subject' && twoFiles) {
-      sentences.push(`The query and the subject are two files of one name: ${copy} ${inAll ? 'first' : `for ${whose}`}.`);
+      const [query, subject] = [argv[2]!, argv[4]!];
+      // Names that are one only where case is ignored (`X.fa`, `x.fa`; `ß.fa`, `ss.fa`: Unicode's caseless match) are said.
+      const names = query.normalize('NFC') === subject.normalize('NFC') ? 'The query and the subject are two files of one name' : `The query ${query} and the subject ${subject} are two files of one name where case is ignored`;
+      sentences.push(`${names}: copy the subject ${file.name} to ${file.to} ${inAll ? 'first' : `for ${whose}`}.`);
     } else {
+      // "a file named results", "the query file results": not the results of a search (REV-NCBICMD3 N2).
       const writes = inAll ? (shown === 2 ? 'Both commands write' : 'The command writes') : `${whose === 'the losat command' ? 'The losat command' : whose} writes`;
-      sentences.push(`${writes} ${file.name}: ${copy} first.`);
+      sentences.push(`${writes} a file named ${file.name}: copy the ${file.twice ? '' : `${roleWord(argv, file.role)} `}file ${file.name} to ${file.to} first.`);
     }
   }
   return sentences.length === 0 ? undefined : sentences.join(' ');
 }
 
-/** What the note calls the input of `role`: the query, the subject, or the file of the query's option (`-in_pssm file`). */
+/** What the note calls the input of `role`: the query, the subject, or the query's option (`-in_pssm`). */
 function roleWord(argv: readonly string[], role: 'query' | 'subject'): string {
-  return role === 'query' && argv[1] !== '-query' ? `${argv[1]} file` : role;
+  return role === 'query' && argv[1] !== '-query' ? argv[1]! : role;
 }
 
 /**

@@ -81,6 +81,28 @@ const FIXED_CASES: readonly FixedCase[] = [
     ncbi: 'blastn -query results_1 -subject s.fa -outfmt 13 -out results',
   },
   {
+    // REV-NCBICMD3 SF1: another spelling of the free name (`./x_1.fa`) is that name too.
+    id: 'blastn.flag_dot',
+    input: { program: 'blastn', queryName: 'x.fa.gz', subjectName: 'x.fa', parameters: [], extra: ['-export_search_strategy', './x_1.fa'] },
+    inputs: { query: { plainName: 'x.fa' } },
+    ncbi: 'blastn -query x_2.fa -subject x.fa -export_search_strategy ./x_1.fa -outfmt 0',
+  },
+  {
+    // REV-NCBICMD3 SF2: the names of both commands are chosen once, as one line says to make them in one folder.
+    id: 'blastn.one_line',
+    input: { program: 'blastn', queryName: 'results.gz', subjectName: 'results', parameters: [], extra: ['-outfmt', '13'] },
+    inputs: { query: { plainName: 'results' } },
+    losat: 'losat blastn -query results.gz -subject results_2 -outfmt 13 -out results',
+    ncbi: 'blastn -query results_1 -subject results_2 -outfmt 13 -out results',
+  },
+  {
+    // REV-NCBICMD3 N1: -outfmt 13 -out results writes results_1.json, the first report, too.
+    id: 'blastn.report_name',
+    input: { program: 'blastn', queryName: 'results_1.json', subjectName: 's.fa', parameters: [], extra: ['-outfmt', '13'] },
+    losat: 'losat blastn -query results_1_1.json -subject s.fa -outfmt 13 -out results',
+    ncbi: 'blastn -query results_1_1.json -subject s.fa -outfmt 13 -out results',
+  },
+  {
     id: 'blastn.sam',
     input: { program: 'blastn', queryName: 'q.fa', subjectName: 's.fa', parameters: [], extra: ['-outfmt=17 SQ'] },
     ncbi: "blastn -query q.fa -subject s.fa '-outfmt=17 SQ'",

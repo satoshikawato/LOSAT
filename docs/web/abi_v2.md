@@ -774,5 +774,6 @@ its outputs and its PSSM are those of a run with another name; the module writes
 name and leaves the host's file as it is. With `-save_each_pssm`, a name whose numbered file `<name>.<N>`, for any `N`
 from 1, is the `-query` file is refused: the command line writes that file while it still reads the queries from it. A
 device or a file of procfs that no PSSM file can be (`/proc/self/comm`) is refused as before. `losat_web2_validate` now
-makes both refusals, in the words of the run, for an argv whose run can write a PSSM (more than one round, or
-`-save_pssm_after_last_round`); before, only the run made them. No field, stream or call changes its form.
+makes both refusals, in the words of the run, for an argv whose run can write a PSSM (more than one round,
+`-in_pssm`, or `-save_pssm_after_last_round`); before, only the run made them. No field, stream or call changes its
+form.

@@ -779,14 +779,16 @@ modules refused in the run. The command line removes that file and makes a new o
 removed file it reads on, so its outputs and its PSSM are those of a run with another name. The module writes the PSSM
 as the stream 8 file of that name and leaves the host's file as it is. Three kinds of names are refused:
 
-- A file of a `-db` database (its volumes, its index files, its alias file) or of the taxonomy database, as before: the
-  command line replaces the file and then can read the PSSM as its database (NCBI BLAST+ 2.17.0 with `-in_pssm` and the
-  PSSM in `db.phr`: exit status 255; in `db.psq`: signal 11). The names in the argv decide, whether or not the files are
-  there. A volume that only an alias file names is refused by the run, which reads the alias file.
+- A file that the run has of its `-db` databases (their volumes, index files and alias files) or of the taxonomy database
+  (`taxdb.bti`, `taxdb.btd`): the command line replaces the file and then can read the PSSM as its database (NCBI BLAST+
+  2.17.0 with `-in_pssm` and the PSSM in `db.phr`: exit status 255; in `db.psq`: signal 11). A name that no file has is
+  that of a new file, also `db.00.phr` beside a database of one volume, and so are the names of the lists and masks that
+  an alias file names and of `taxonomy4blast.sqlite3`.
 - With `-save_each_pssm`, a name whose numbered file `<name>.<N>`, for any `N` from 1, is the `-query` file: the command
   line writes that file while it still reads the queries from it.
 - A device or a file of procfs that no PSSM file can be (`/proc/self/comm`), as before.
 
 `losat_web2_validate` now makes these refusals, in the words of the run, for an argv whose run can write a PSSM (more
-than one round, `-in_pssm`, `-in_msa`, or `-save_pssm_after_last_round`); before, only the run made them. No field,
-stream or call changes its form.
+than one round, `-in_pssm`, `-in_msa`, or `-save_pssm_after_last_round`); before, only the run made them. The first kind
+needs the run's files: a host whose working directory does not hold them when it asks (LOSAT Web's page) gets that
+refusal from the run, before its search. No field, stream or call changes its form.

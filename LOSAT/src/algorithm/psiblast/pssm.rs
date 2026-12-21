@@ -1710,7 +1710,9 @@ fn refuse_receiver_names(
 
 /// LOSAT Web's check of a psiblast argv before its run (`losat_web2_validate`): the refusal of a
 /// PSSM file that the run of `args`, whose files go to `run_files`, makes before its search
-/// (`check_pssm_files`), where the run can write one (`PsiblastPssmOptions::writes_files`).
+/// (`check_pssm_files`), where the run can write one (`PsiblastPssmOptions::writes_files`). The
+/// name of a database file is refused only where that file is there, so a check without the run's
+/// files leaves it to the run.
 pub fn refuse_pssm_files(
     args: &crate::algorithm::blastp::BlastpArgs,
     run_files: &RunFiles,

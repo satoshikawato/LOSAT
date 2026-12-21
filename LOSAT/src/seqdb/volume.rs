@@ -284,15 +284,30 @@ impl Volume {
     /// The volume's file `ext`, opened in `slot` at its first read. The threads of a search that
     /// read a volume first at the same time open the file once, as NCBI's do (`m_MtxSeq`,
     /// `m_MtxHdr`): a second descriptor of it, held for a moment, would fail the search at a limit
-    /// of open files that holds each file once.
+    /// of open files that holds each file once. Inlined: every read of a block or a header comes
+    /// here, and a file already open costs its caller one load and one test; the opening is out
+    /// of line ([`Volume::open_lazy_file`]).
+    #[inline]
     fn lazy_file<'a>(
         &self,
         slot: &'a OnceLock<DbFile>,
         ext: &str,
     ) -> Result<&'a DbFile, SeqDbError> {
-        if let Some(file) = slot.get() {
-            return Ok(file);
+        match slot.get() {
+            Some(file) => Ok(file),
+            None => self.open_lazy_file(slot, ext),
         }
+    }
+
+    /// The first opening of the file `ext` of [`Volume::lazy_file`], under the volume's lock, so
+    /// that the threads that come at once open it once.
+    #[cold]
+    #[inline(never)]
+    fn open_lazy_file<'a>(
+        &self,
+        slot: &'a OnceLock<DbFile>,
+        ext: &str,
+    ) -> Result<&'a DbFile, SeqDbError> {
         let _opening = self
             .opening
             .lock()

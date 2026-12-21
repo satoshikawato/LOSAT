@@ -627,10 +627,10 @@ pub unsafe extern "C" fn losat_web2_run(
 
 /// Runs a tool of the command line with its words, `argv[0]` its name (`windowmasker`,
 /// `blast_formatter`, `makeblastdb`, `dustmasker`, `segmasker`, `convert2blastmask` or
-/// `blastdbcmd`; the other programs fail with `<name> is not available in the browser (ABI v2)`), in the run's working
-/// directory, with no standard input: its standard output on stream 11 and its standard error on
-/// stream 3 as they are written, each file that a tool other than `makeblastdb` writes (`-out`,
-/// `-logfile`) on stream 12 as it is written
+/// `blastdbcmd`; the other programs fail with `<name> is not available in the browser (ABI v2)`),
+/// in the run's working directory, with no standard input: its standard output on stream 11 and
+/// its standard error on stream 3 as they are written, each file that a tool other than
+/// `makeblastdb` writes (`-out`, `-logfile`) on stream 12 as it is written
 /// (also when the run fails; `makeblastdb` writes its files in the run's working directory), then
 /// its exit status on stream 2 as `{"status":N}` (docs/web/abi_v2.md §3, §4, §5, §9; `tool.rs`).
 /// Returns 0 for every exit status; -1 only for an argv that is not UTF-8 or a name that is not a

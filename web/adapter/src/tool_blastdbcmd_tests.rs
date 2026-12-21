@@ -245,3 +245,185 @@ fn a_blastdbcmd_batch_of_numbers_reads_a_version_4_database() {
     }
     let _ = std::fs::remove_dir_all(&folder);
 }
+
+/// The files of a blastdbcmd run come on stream 12 with the bytes that the library writes to them
+/// on the disk, the file of `-logfile` first: the sequences, `-info`, `-metadata` (its own
+/// stream), `-list`, and a run whose error goes to the log; and one file for both options.
+#[test]
+fn a_blastdbcmd_run_writes_the_command_line_s_files() {
+    let folder = folder("bdc-files");
+    let db = fixture("db_search/nz_n");
+    let listed = fixture("db_search");
+    for (words, status) in [
+        (&["-db", &db, "-entry", "all", "-out", "f.fa"][..], 0),
+        (&["-db", &db, "-info", "-out", "f.txt", "-logfile", "l"], 0),
+        (&["-db", &db, "-metadata", "-out", "f.json"], 0),
+        (&["-list", &listed, "-out", "f.txt"], 0),
+        (
+            &[
+                "-db",
+                &db,
+                "-entry",
+                "sI_nz_n,no",
+                "-out",
+                "f",
+                "-logfile",
+                "l",
+            ],
+            1,
+        ),
+        (
+            &[
+                "-db",
+                &db,
+                "-entry",
+                "sI_nz_n,no",
+                "-out",
+                "f",
+                "-logfile",
+                "f",
+            ],
+            1,
+        ),
+    ] {
+        let mut names = Vec::new();
+        let mut on_disk: Vec<String> = Vec::new();
+        for (at, &word) in words.iter().enumerate() {
+            if at > 0 && matches!(words[at - 1], "-out" | "-logfile") {
+                on_disk.push(folder.join(word).to_str().unwrap().to_string());
+                if !names.contains(&word) {
+                    names.insert(0, word);
+                }
+            } else {
+                on_disk.push(word.to_string());
+            }
+        }
+        let on_disk: Vec<&str> = on_disk.iter().map(String::as_str).collect();
+        let (ended_well, stdout, stderr) = library(&on_disk);
+        let wanted: Vec<(Vec<u8>, Vec<u8>)> = names
+            .iter()
+            .map(|name| {
+                let path = folder.join(name);
+                let bytes = std::fs::read(&path).unwrap();
+                std::fs::remove_file(&path).unwrap();
+                (name.as_bytes().to_vec(), bytes)
+            })
+            .collect();
+        assert!(!wanted.last().unwrap().1.is_empty(), "{words:?}");
+        let (got_status, got_out, got_err, got_files) = tool_run(words);
+        assert_eq!((got_out, got_err), (stdout, stderr), "{words:?}");
+        assert_eq!(got_status, status, "{words:?}");
+        assert_eq!(ended_well, status == 0, "{words:?}");
+        assert!(got_files == wanted, "{words:?}: the files");
+    }
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// LOSAT Web makes a run's files on the host, so a file of `-out` or `-logfile` that the command
+/// line's run makes and then reads is refused before the run writes anything, by the run and by
+/// the check: a missing batch file (`-entry_batch`, `-ipg_batch`, `-taxidlist`), a file of a missing
+/// database, and an index that `-list` would find; and a file of the run's directory, as the other
+/// tools refuse it. Names that the run does not read pass.
+#[test]
+fn a_blastdbcmd_run_refuses_a_file_of_its_own_that_it_reads() {
+    let db = fixture("db_search/nz_n");
+    for words in [
+        &["-db", &db, "-entry_batch", "bdc.txt"][..],
+        &["-db", &db, "-entry_batch", "./bdc.txt"],
+        &["-db", &db, "-ipg_batch", "bdc.txt"],
+        &["-db", &db, "-taxidlist", "bdc.txt"],
+        &["-db", "bdc", "-dbtype", "prot", "-info"],
+        &["-db", "bdc", "-entry", "all"],
+        &["-list", "."],
+    ] {
+        let file = match words {
+            [_, "bdc", ..] | ["-list", ..] => "bdc.pin",
+            _ => "bdc.txt",
+        };
+        for (option, kind) in [("-out", "an output"), ("-logfile", "a -logfile")] {
+            let refused = [words, &[option, file]].concat();
+            let error = validate(&[&["blastdbcmd"][..], &refused].concat()).unwrap_err();
+            assert!(
+                error.starts_with(&format!("Error: {kind} file '{file}' that is "))
+                    && error.ends_with(" is not supported by LOSAT's BLASTDBCMD"),
+                "{refused:?}: {error}"
+            );
+            let (status, stdout, stderr, files) = tool_run(&refused);
+            assert_eq!(
+                String::from_utf8_lossy(&stderr),
+                format!("{error}\n"),
+                "{refused:?}"
+            );
+            assert_eq!((status, stdout, files), (1, vec![], vec![]), "{refused:?}");
+            // The same run with a name that it does not read.
+            let passed = [&["blastdbcmd"][..], words, &[option, "bdc-other"]].concat();
+            assert_eq!(validate(&passed), Ok(()), "{passed:?}");
+        }
+    }
+    for option in ["-out", "-logfile"] {
+        let words = ["-db", &db, "-info", option, "Cargo.toml"];
+        let error = validate(&[&["blastdbcmd"][..], &words].concat()).unwrap_err();
+        assert!(
+            error.contains(" file 'Cargo.toml' that is a file of the run's directory"),
+            "{error}"
+        );
+        let (status, stdout, stderr, files) = tool_run(&words);
+        assert_eq!(String::from_utf8_lossy(&stderr), format!("{error}\n"));
+        assert_eq!((status, stdout, files), (1, vec![], vec![]));
+    }
+    assert!(!std::path::Path::new("bdc.txt").exists());
+    assert!(!std::path::Path::new("bdc.pin").exists());
+}
+
+/// The check of blastdbcmd's argv: the errors that the command line's reader gives, with its
+/// standard error; words whose error the run finds after it has opened `-out` pass (a missing
+/// database or batch, an entry not found, none asked for), and the run ends as the command line's.
+#[test]
+fn a_blastdbcmd_argv_is_checked_as_the_command_line_checks_it() {
+    let check = |words: &[&str]| validate(&[&["blastdbcmd"][..], words].concat());
+    let db = fixture("db_search/nz_n");
+    for refused in [
+        &["-nosuchoption"][..],
+        &["-db", &db, "-entry", "all", "-entry_batch", "x"],
+        &["-db", &db, "-entry", "all", "-dbtype", "dna"],
+        &["-db", &db, "-info", "-range", "1-5"],
+        &["-db", &db, "-entry", "all", "-out", "no-such-folder/x"],
+    ] {
+        emitted();
+        let Err(error) = check(refused) else {
+            panic!("{refused:?} passes; the library: {:?}", library(refused));
+        };
+        assert!(emitted().is_empty(), "{refused:?}");
+        let (ended_well, stdout, stderr) = library(refused);
+        assert!(!ended_well && stdout.is_empty(), "{refused:?}");
+        assert_eq!(
+            format!("{error}\n"),
+            String::from_utf8_lossy(&stderr),
+            "{refused:?}"
+        );
+    }
+    for (label, passed, status) in [
+        (
+            "a missing database",
+            &["-db", "bdc-missing", "-info"][..],
+            2,
+        ),
+        (
+            "a missing batch",
+            &["-db", &db, "-entry_batch", "bdc-missing"],
+            1,
+        ),
+        ("an entry not found", &["-db", &db, "-entry", "none"], 1),
+        ("no entry asked for", &["-db", &db], 1),
+        ("the version", &["-version"], 0),
+        ("the short help", &["-h"], 0),
+        ("the help", &["-help"], 0),
+    ] {
+        assert_eq!(check(passed), Ok(()), "{label}");
+        as_the_library(label, passed, status);
+    }
+    assert_eq!(check(&["-xmlhelp"]), Ok(()));
+    let (status, xml, _, _) = tool_run(&["-xmlhelp"]);
+    assert_eq!(status, 0);
+    assert!(xml.starts_with(b"<?xml"));
+}

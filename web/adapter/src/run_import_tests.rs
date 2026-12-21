@@ -781,3 +781,103 @@ fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
     }
     assert!(failed.is_empty(), "{failed:#?}");
 }
+
+/// A run whose argv gives its own inputs over the strategy's posts the import's warnings first
+/// (`Overriding database/subject in saved strategy`, `Overriding query in saved strategy`), and
+/// its archive holds them, as NCBI's does: whichever format the argv names, stream 13 is NCBI's
+/// `-outfmt 11` and stream 3 NCBI's standard error (rows `I.<program>.sub.own.f11`, the strategy
+/// of subject sequences, and `I.<program>.db.own.f11`, that of a database).
+#[test]
+fn the_archive_holds_the_warnings_of_the_strategys_overridden_inputs() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    // The test's working directory is not `LOSAT/`: a database's name is absolute in the run.
+    let relative = "\"tests/db_search/";
+    let absolute = format!("\"{root}/tests/db_search/");
+    let (mut rows, mut failed) = (0, Vec::new());
+    for line in table.lines() {
+        let cells: Vec<&str> = line.split('\t').collect();
+        if !cells[0].ends_with(".own.f11") {
+            continue;
+        }
+        rows += 1;
+        let args: Vec<&str> = cells[2].split(' ').collect();
+        assert!(args.ends_with(&["-outfmt", "11"]), "{line}");
+        let input = |option: &str| {
+            let at = args.iter().position(|&arg| arg == option);
+            at.map_or_else(Vec::new, |at| {
+                std::fs::read(format!("{root}/{}", args[at + 1])).unwrap()
+            })
+        };
+        let file = args[1].strip_prefix("{ss}/").unwrap();
+        let text = std::fs::read_to_string(format!("{}/ss/{file}", fixtures())).unwrap();
+        let database = cells[0].contains(".db.");
+        assert_eq!(text.contains(relative), database, "{file}");
+        let handle = register_strategy(file, text.replace(relative, &absolute).as_bytes());
+        let (archive, diagnostics) = (frozen(cells[4]), frozen(cells[5]));
+        // The archive's text wraps its strings, the longer name at another place.
+        let unwrapped = |bytes: &[u8]| {
+            let text = String::from_utf8_lossy(bytes).replace('\n', "");
+            text.replace(&absolute, relative)
+        };
+        for own in [&args[2..], &args[2..args.len() - 2]] {
+            let words = [&[cells[1], args[0], file][..], own].concat();
+            let streams = run_imported(&words, &input("-query"), &input("-subject"))
+                .unwrap_or_else(|error| panic!("{words:?}: {error}"));
+            let stream = |id: u32| streams.get(&id).map_or(&[][..], Vec::as_slice);
+            let saved = stream(STREAM_ARCHIVE);
+            if saved != archive && !(database && unwrapped(saved) == unwrapped(&archive)) {
+                failed.push(format!("{words:?}: stream 13 is NCBI's -outfmt 11"));
+            }
+            if stream(STREAM_DIAGNOSTICS) != diagnostics {
+                let stderr = String::from_utf8_lossy(stream(STREAM_DIAGNOSTICS));
+                failed.push(format!("{words:?}: stream 3 is NCBI's: {stderr}"));
+            }
+        }
+        files::release(handle).unwrap();
+    }
+    assert_eq!(rows, 10, "the rows I.<program>.<sub or db>.own.f11");
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The import's warnings are the first lines of stream 3, and come there once, also where the
+/// run's formats are searched in two groups (a strategy of `-max_target_seqs 1000`, whose size
+/// outfmt 0 alone keeps): each group's search posts them, and the archive of the one that writes
+/// it holds them.
+#[test]
+fn the_warnings_of_a_strategys_overridden_inputs_come_once_in_a_run_of_two_searches() {
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../LOSAT/tests/fasta/outfmt11"
+    );
+    let query = std::fs::read(format!("{root}/arch_bp_q.faa")).unwrap();
+    let subject = std::fs::read(format!("{root}/arch_bp_s.faa")).unwrap();
+    let inputs = ["-query", "q.faa", "-subject", "s.faa"];
+    let export = ["-max_target_seqs", "1000", "-export_search_strategy"];
+    let export = [&["blastp"][..], &inputs, &export, &["twice.asn"]].concat();
+    let handle = register_strategy("twice.asn", &exported(&export, &query, &subject));
+    let words = [
+        &["blastp", "-import_search_strategy", "twice.asn"][..],
+        &inputs,
+        &["-max_target_seqs", "10"],
+    ]
+    .concat();
+    let (program, command, requested) = crate::run::parse_run(&words).unwrap();
+    let searches = search_groups(&outputs(program, &requested), &command);
+    assert_eq!(searches.len(), 2, "outfmt 0 is searched apart");
+    let streams = run_imported(&words, &query, &subject).unwrap();
+    let warnings = [
+        "Warning: [blastp] Overriding database/subject in saved strategy",
+        "Warning: [blastp] Overriding query in saved strategy",
+    ];
+    let diagnostics = String::from_utf8_lossy(&streams[&STREAM_DIAGNOSTICS]);
+    let first: Vec<&str> = diagnostics.lines().take(2).collect();
+    assert_eq!(first, warnings, "{diagnostics}");
+    // The archive's text wraps its strings.
+    let archive = String::from_utf8_lossy(&streams[&STREAM_ARCHIVE]).replace('\n', "");
+    for warning in warnings {
+        assert_eq!(diagnostics.matches(warning).count(), 1, "{diagnostics}");
+        assert_eq!(archive.matches(warning).count(), 1, "{warning}");
+    }
+    files::release(handle).unwrap();
+}

@@ -29,9 +29,8 @@ const EVIDENCE = process.env['LOSAT_WEB_EVIDENCE'] || undefined;
 const FORMATS: readonly OutputFormat[] = [0, 6, 7];
 /**
  * The thread counts of V-BR (WA-RS-03). Auto (web/packages/losat/src/infra/engine-worker/policy.ts) and the Threads list
- * choose any count from 1 to 32, and a run's mark is Supported only at a count that was checked
- * (domain/verification.ts). Every case runs on the serial path and on the threaded path at 2, 4,
- * 8, 16 and 32 threads; one case of each program also runs at every other count.
+ * choose any count from 1 to 32, so every count is compared with the native engine. Every case runs on the serial path
+ * and on the threaded path at 2, 4, 8, 16 and 32 threads; one case of each program also runs at every other count.
  */
 const VBR_THREADS: readonly number[] = [1, 2, 4, 8, 16, 32];
 const OTHER_THREADS: readonly number[] = Array.from({ length: 32 }, (_, i) => i + 1).filter((n) => !VBR_THREADS.includes(n));

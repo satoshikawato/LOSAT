@@ -234,11 +234,32 @@ export function toShellCommand(argv: readonly string[], output: RunOutput, env?:
  * -outfmt 11 is the argv's own output).
  */
 export function commandWords(argv: readonly string[], output: StoredOutput, env?: CommandEnv): readonly string[] {
-  const prefix = envWords(env);
-  if (output === CUSTOM_OUTPUT) {
-    return isFilesOutput(argv, output) ? [...prefix, 'losat', ...argv, '-out', FILES_OUT] : [...prefix, 'losat', ...argv];
-  }
-  return [...prefix, 'losat', ...withoutOutfmt(argv), '-outfmt', output === ARCHIVE_STREAM ? '11' : String(output)];
+  return [...envWords(env), 'losat', ...outputArgv(argv, output)];
+}
+
+/**
+ * The words of NCBI BLAST+'s command for the search of `commandWords`: the same words without `losat`. No word is left
+ * out: the engine reads the options of BLAST+ 2.17.0's own descriptions (LOSAT/build/ncbi_args.rs), and the one value that
+ * BLAST+ refuses has no command (`refusedByNcbi`, ncbi-difference.ts). `BLASTDB` is a variable of BLAST+. BLAST+ does not
+ * read a compressed file, so an input of one stands under the name that the file has when it is decompressed (`plainNames`,
+ * `InputSnapshot.plainName`).
+ */
+export function ncbiCommandWords(
+  argv: readonly string[],
+  output: StoredOutput,
+  env?: CommandEnv,
+  plainNames: { readonly query?: string | undefined; readonly subject?: string | undefined } = {},
+): readonly string[] {
+  // buildArgv's layout: [program, '-query'|'-in_pssm'|'-in_msa', name, '-subject' | '-db', name, ...].
+  const [program, queryFlag, query, subjectFlag, subject, ...rest] = argv;
+  const plain = [program!, queryFlag!, plainNames.query ?? query!, subjectFlag!, plainNames.subject ?? subject!, ...rest];
+  return [...envWords(env), ...outputArgv(plain, output)];
+}
+
+/** An argv that writes one output of a run: `toShellCommand` says which -outfmt and -out it has. */
+function outputArgv(argv: readonly string[], output: StoredOutput): readonly string[] {
+  if (output === CUSTOM_OUTPUT) return isFilesOutput(argv, output) ? [...argv, '-out', FILES_OUT] : argv;
+  return [...withoutOutfmt(argv), '-outfmt', output === ARCHIVE_STREAM ? '11' : String(output)];
 }
 
 /**
@@ -259,7 +280,7 @@ export function madeCommandWords(
   ];
 }
 
-/** The `BLASTDB=<folders>` before `losat`, where the run has one. */
+/** The `BLASTDB=<folders>` before the program, where the run has one. */
 function envWords(env: CommandEnv | undefined): readonly string[] {
   return env?.blastdb !== undefined && env.blastdb !== '' ? [`BLASTDB=${env.blastdb}`] : [];
 }

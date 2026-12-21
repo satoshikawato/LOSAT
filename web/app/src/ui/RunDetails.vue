@@ -1,16 +1,17 @@
 <script setup lang="ts">
 // The details of a run (plan §5.2, §5.8): the approved difference from NCBI BLAST+ of a local subject's genetic code, if
 // the search has one, what was fixed when it was queued (RunSnapshot), what happened when it ran (RunRecord), the CLI
-// command of its own output, and any warnings (or where they went when -logfile took them).
+// command of its own output with NCBI BLAST+'s command for the same output under it, and any warnings (or where they went
+// when -logfile took them).
 import { computed } from 'vue';
 import { CUSTOM_OUTPUT } from 'losat/domain';
 import { runCommandEnv, type RunView } from '../application/coordinator';
 import { developmentBuildNote, searchTakesValue, type LoadedRun } from '../application/results';
-import { commandWords, shellWords, userArgv } from '../domain/argv';
+import { commandWords, ncbiCommandWords, shellWords, userArgv } from '../domain/argv';
 import { COUNTS_FILE } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
 import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts';
-import { approvedDifference } from '../domain/ncbi-difference';
+import { approvedDifference, decompressNote, refusedByNcbi } from '../domain/ncbi-difference';
 import { ownRunOutput } from '../domain/output-format';
 import { programById } from '../domain/programs';
 import { runInputRecords } from '../domain/run';
@@ -39,6 +40,13 @@ const commandEnv = computed(() => runCommandEnv(snapshot.value));
 /** The run's own output for the single command line. */
 const ownOutput = computed(() => ownRunOutput(snapshot.value.argv));
 const ownOutputTestId = computed(() => (ownOutput.value === CUSTOM_OUTPUT ? 'run-command-custom' : `run-command-${ownOutput.value}`));
+/** NCBI BLAST+'s command for that output; none for a search that BLAST+ refuses. */
+const ncbiCommand = computed(() => {
+  const { program, argv, query, subject } = snapshot.value;
+  if (refusedByNcbi(program, argv)) return undefined;
+  return ncbiCommandWords(argv, ownOutput.value, commandEnv.value, { query: query.plainName, subject: subject.plainName });
+});
+const decompress = computed(() => decompressNote([snapshot.value.query, snapshot.value.subject]));
 const threadsText = computed(() => formatThreadsDetail(snapshot.value.requestedThreads, record.value.threads));
 /** A time in ISO 8601 form, local time (S13 screen review L5: "09/10/2026" read either way). */
 const time = (ms: number | undefined) => (ms === undefined ? '' : formatDateTime(ms));
@@ -214,8 +222,14 @@ const inputs = computed(() => {
       <p class="command-line">
         <code :data-testid="ownOutputTestId"><CommandText :words="commandWords(snapshot.argv, ownOutput, commandEnv)" :takes-value="takesValue" /></code>
       </p>
+      <template v-if="ncbiCommand">
+        <p class="command-line">
+          NCBI BLAST+: <code data-testid="run-command-ncbi"><CommandText :words="ncbiCommand" :takes-value="takesValue" /></code>
+        </p>
+        <p v-if="decompress" class="muted small" data-testid="run-command-ncbi-decompress">{{ decompress }}</p>
+      </template>
       <p v-if="snapshot.database?.blastdbEnv" class="muted small" data-testid="run-database-blastdb">
-        Run it in the folder that holds
+        {{ ncbiCommand ? 'Run either command' : 'Run it' }} in the folder that holds
         <template v-if="snapshot.database.folder !== undefined"><code>{{ snapshot.database.folder }}/</code></template
         ><template v-else>the database's folders</template>.
       </p>

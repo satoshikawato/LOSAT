@@ -2105,7 +2105,10 @@ export class SearchDraft {
   private async resolveGroup(sources: readonly DraftSource[]) {
     const revisionIds = await Promise.all(sources.map((source) => this.revisionFor(source)));
     const from = fromOf(sources);
-    return from === undefined ? { name: readSources(sources)[0]!.file.name, revisionIds } : { revisionIds, from };
+    if (from !== undefined) return { revisionIds, from };
+    // The source of a compressed file has the name without the suffix (addSource).
+    const { file, name } = readSources(sources)[0]!;
+    return { name: file.name, ...(name === file.name ? {} : { plainName: name }), revisionIds };
   }
 
   // --- asynchronous work ------------------------------------------------------------------

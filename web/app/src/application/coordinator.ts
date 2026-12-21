@@ -101,6 +101,8 @@ export type SequenceInput =
       readonly dataset: {
         /** The user's file name, for the user's file as given (no `from`); a made input has none: the coordinator names it. */
         readonly name?: string;
+        /** The name that a compressed file has when it is decompressed (`InputSnapshot.plainName`). */
+        readonly plainName?: string;
         readonly revisionIds: readonly string[];
         /** What a file that LOSAT makes (pasted text, several files, a file with records left out) is made of. */
         readonly from?: readonly InputPart[];
@@ -1206,7 +1208,9 @@ export class Coordinator {
     try {
       let runInput: Promise<RunInput>;
       let revisionIds: readonly string[];
+      let plainName: string | undefined;
       if ('dataset' in input) {
+        plainName = input.dataset.plainName;
         revisionIds = Object.freeze([...input.dataset.revisionIds]);
         const key = JSON.stringify(revisionIds);
         const cached = this.runInputs.get(key);
@@ -1222,6 +1226,8 @@ export class Coordinator {
         const file = 'file' in input ? input.file : new File([input.text], name, { type: 'text/plain' });
         const source = await this.deps.data.addSource(file);
         made.sources.push(source.sourceId);
+        // The data layer decompresses a compressed file and gives the name without the suffix.
+        if (source.name !== file.name) plainName = source.name;
         const revision = await this.deps.data.indexSource(source.sourceId, reader);
         revisionIds = Object.freeze([revision.revisionId]);
         runInput = this.deps.data.buildRunInput(revisionIds);
@@ -1231,6 +1237,7 @@ export class Coordinator {
       const from = 'dataset' in input ? input.dataset.from : 'text' in input ? [{ name: 'pasted text', records: records.length, leftOut: [], leftOutCount: 0 }] : undefined;
       return Object.freeze({
         name,
+        ...(plainName === undefined ? {} : { plainName }),
         bytes,
         sha256,
         revisionIds,

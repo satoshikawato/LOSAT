@@ -972,24 +972,19 @@ fn started_command(
 
 /// The error `error` of the command line after the warnings `lines` that it wrote before
 /// (`started_command`), as the two come on its standard error: for an entry that has no stream of
-/// messages. LOSAT's own error, which has no line end, comes as the command line writes it.
+/// messages (`losat::web_adapter::after_lines`).
 fn after_lines(lines: &[u8], error: String) -> String {
-    if lines.is_empty() {
-        return error;
-    }
-    let lines = String::from_utf8_lossy(lines);
-    match error.ends_with('\n') {
-        true => format!("{lines}{error}"),
-        false => format!("{lines}Error: {error}\n"),
-    }
+    let text = losat::web_adapter::after_lines(lines, error.into_bytes());
+    String::from_utf8_lossy(&text).into_owned()
 }
 
-/// The error `error` of the inputs of a run of the arguments `command` (`store::register_inputs`,
-/// without its line end) as the command line gives it. The run of an imported strategy has written
-/// the warnings of `started_command` before it reads the subjects, and those of the options that the
-/// strategy replaces before it reads the queries (`query`:
+/// The error `error` of the inputs of a run of the arguments `command`, in the form of a run's error
+/// (with a line end where the text is NCBI's, without one where it is LOSAT's own), as the command
+/// line gives it, without its line end (`store::register_inputs`). The run of an imported strategy
+/// has written the warnings of `started_command` before it reads the subjects, and those of the
+/// options that the strategy replaces before it reads the queries (`query`:
 /// `losat::web_adapter::import_after_database`); an error that ends it before it reads the input is
-/// its error. The error as it is for other arguments.
+/// its error. For other arguments the error alone.
 pub fn input_error(command: &Commands, query: bool, error: String) -> String {
     let mut lines = Vec::new();
     let outfmt = outfmt_of(&mut command.clone()).clone();
@@ -1004,9 +999,11 @@ pub fn input_error(command: &Commands, query: bool, error: String) -> String {
     }
     let error = match read {
         Ok(()) => error,
-        Err(earlier) => format!("{earlier:#}").trim_end_matches('\n').to_string(),
+        Err(earlier) => format!("{earlier:#}"),
     };
-    format!("{}{error}", String::from_utf8_lossy(&lines))
+    after_lines(&lines, error)
+        .trim_end_matches('\n')
+        .to_string()
 }
 
 /// A receiver of the files of a run that keeps none (`validate`, which emits nothing, and the other

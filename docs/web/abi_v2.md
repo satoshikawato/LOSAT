@@ -806,5 +806,5 @@ the errors of its arguments in this order: `-query_loc`, `-outfmt` and the other
 `-subject`, the index arguments, the options; the import's warnings, and those of the steps before the error, come
 before it. A run that fails writes these warnings among its messages (stream 3, or tblastx's `-logfile` file), and its
 error is the error alone. `losat_web2_validate` and the inputs' registration, which have no stream of messages, give
-them in front of the error, in its text. Earlier modules left them out of the errors of the arguments and of the inputs,
+them in front of the error, in its text, with the command line's `Error: ` before a refusal of LOSAT's own. Earlier modules left them out of the errors of the arguments and of the inputs,
 and an empty `-subject` came before `-query_loc 9-1`. No field, stream or call changes its form.

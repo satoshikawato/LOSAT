@@ -204,6 +204,51 @@ fn an_error_of_the_subjects_comes_after_the_warnings_before_it() {
     }
 }
 
+/// LOSAT's own refusal of an input (a first line that is an accession) comes after the warnings that
+/// NCBI's program writes before it reads that input, with the command line's `Error: ` before it:
+/// the subjects', and the queries' after those of the options that the strategy replaces. The same
+/// argv without the strategy gives the refusal alone.
+#[test]
+fn a_refusal_of_the_inputs_comes_after_the_warnings_as_the_command_line_writes_it() {
+    let rows = order_rows(|name| name.ends_with(".sub.descriptions.nosubject"));
+    assert_eq!(rows.len(), 5, "a row of each program");
+    let imports = self::rows();
+    let (accession, record): (&[u8], &[u8]) = (b"NP_000001\n", b">r\nACGT\n");
+    for (name, words, expected) in rows {
+        let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+        let handle = register_strategy("refused.ss", &std::fs::read(file).unwrap());
+        let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+        words[2] = "refused.ss";
+        let plain = [&words[..1], &words[3..]].concat();
+        let error_of = |words: &[&str], query: &[u8], subject: &[u8]| {
+            crate::store::register_inputs(words, query, subject).unwrap_err()
+        };
+        let before_subjects: String = expected
+            .split_inclusive('\n')
+            .take_while(|line| line.starts_with("Warning: ["))
+            .collect();
+        let (_, _, _, replaced) = imports
+            .iter()
+            .find(|(program, ..)| program == words[0])
+            .expect("the import of the program's strategy");
+        let replaced = String::from_utf8(frozen(replaced)).unwrap();
+        for (query, subject, warnings) in [
+            (record, accession, before_subjects.clone()),
+            (accession, record, format!("{before_subjects}{replaced}")),
+        ] {
+            let alone = error_of(&plain, query, subject);
+            assert!(alone.contains("is not a defline"), "{name}: {alone}");
+            assert!(!alone.contains("Error: "), "{name}: {alone}");
+            assert_eq!(
+                error_of(&words, query, subject),
+                format!("{warnings}Error: {alone}"),
+                "{name}"
+            );
+        }
+        files::release(handle).unwrap();
+    }
+}
+
 #[test]
 fn a_registered_strategy_is_the_command_lines_import() {
     let rows = rows();

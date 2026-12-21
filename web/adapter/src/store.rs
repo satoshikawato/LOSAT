@@ -282,16 +282,13 @@ pub fn register(
     Ok((handle, response))
 }
 
-/// NCBI's `BLAST engine error: Empty CBlastQueryVector`, without the CLI's line end: the error of a
-/// subject input without records, which ends the CLI before it reads the query
-/// (`register_inputs`).
+/// NCBI's `BLAST engine error: Empty CBlastQueryVector`: the error of a subject input without
+/// records, which ends the CLI before it reads the query (`register_inputs`).
 fn empty_query_vector() -> String {
     format!(
         "{:#}",
         losat::web_adapter::engine_error("Empty CBlastQueryVector")
     )
-    .trim_end_matches('\n')
-    .to_string()
 }
 
 impl Store {
@@ -454,10 +451,10 @@ pub fn register_inputs(
             query,
             subject,
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| String::from_utf8_lossy(&error.text()).into_owned())
     };
-    // The errors of the subjects and of the queries with what the run of an imported strategy writes
-    // before them.
+    // The errors of the subjects and of the queries, each in the form of a run's error, with what
+    // the run of an imported strategy writes before them.
     let subject_error = |error| crate::run::input_error(&command, false, error);
     let query_error = |error| crate::run::input_error(&command, true, error);
     let parse_deflines = losat::web_adapter::parse_deflines_of(&command);
@@ -507,7 +504,10 @@ pub fn register_inputs(
             return Err(match read(&query[..record as usize], subject) {
                 Err(error) => subject_error(error),
                 Ok(records) => query_error(match records.query_end {
-                    QueryEnd::Error(error) => String::from_utf8_lossy(error.message()).into_owned(),
+                    QueryEnd::Error(error) => {
+                        let text = losat::web_adapter::query_error_text(&error);
+                        String::from_utf8_lossy(&text).into_owned()
+                    }
                     QueryEnd::Input | QueryEnd::BlankLines => message,
                 }),
             });

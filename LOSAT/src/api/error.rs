@@ -77,7 +77,9 @@ pub enum Error {
     /// query/options error: Query input doesn't start with a defline or comment, line N`, a NUL,
     /// a newline and `Please refer to the LOSAT user manual.` (`read_inputs`). A record whose
     /// refusal depends on the search's format is refused by the search (`Search`,
-    /// `read_input_records`).
+    /// `read_input_records`). The error of a search strategy (`Search::read_strategy`) after
+    /// warnings of its import is what the command line writes to its standard error, the warnings
+    /// first and `Error: ` before LOSAT's own refusal.
     Input(Vec<u8>),
     /// The search, its reports, the start or a tool: a search's NCBI message with its trailing
     /// newlines, LOSAT's refusal without `Error: ` and the newline, or the text of a tool's
@@ -162,11 +164,27 @@ pub(crate) fn chain_bytes(error: &anyhow::Error) -> Vec<u8> {
 }
 
 /// `bytes` without its last line feeds.
-fn without_line_feeds(mut bytes: Vec<u8>) -> Vec<u8> {
+pub(crate) fn without_line_feeds(mut bytes: Vec<u8>) -> Vec<u8> {
     while bytes.last() == Some(&b'\n') {
         bytes.pop();
     }
     bytes
+}
+
+/// The error whose text is `error` (`chain_bytes`: with a line end where the command line writes
+/// the text as it is, as NCBI's messages, and without one where it is LOSAT's own) after `lines`,
+/// the warnings that the run has written before it, as the two come on the command line's standard
+/// error: `Error: ` before LOSAT's own, and a line end after it. The error as it is without lines.
+/// The one join of the library's and LOSAT Web's errors that hold the lines before them
+/// (`web_adapter`).
+pub fn after_lines(lines: &[u8], error: Vec<u8>) -> Vec<u8> {
+    if lines.is_empty() {
+        return error;
+    }
+    match error.last() {
+        Some(b'\n') => [lines, &error].concat(),
+        _ => [lines, b"Error: ", &error, b"\n"].concat(),
+    }
 }
 
 /// [`chain_bytes`] without the last line feeds (an input's error, `Error::Input`).

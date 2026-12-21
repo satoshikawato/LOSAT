@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use super::error::Error;
+use super::error::{after_lines, chain_bytes, Error};
 use super::input::read_search_inputs;
 use super::program::Program;
 use super::search::Search;
@@ -79,10 +79,8 @@ pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, Error> {
     // The warnings that the command line posts before a failure (to its standard error) come
     // first in the error's text, as the two come on a terminal.
     let mut posted = Vec::new();
-    let command = import::apply(command, Some(bytes), &mut posted).map_err(|error| {
-        posted.extend_from_slice(format!("{error:#}").as_bytes());
-        Error::Input(posted)
-    })?;
+    let command = import::apply(command, Some(bytes), &mut posted)
+        .map_err(|error| Error::Input(after_lines(&posted, chain_bytes(&error))))?;
     let text = |held: Option<&std::sync::Arc<import::StrategyText>>| {
         held.map_or(Ok(Vec::new()), |text| text.take())
             .map_err(|error| Error::Input(format!("{error:#}").into_bytes()))
@@ -312,11 +310,9 @@ impl Search {
             &applied.queries,
             &applied.subjects,
         )
-        .map_err(|error| match (error, import_run(&applied.command)) {
-            (Error::Input(message), Some(run)) => {
-                Error::Input([run.warning_lines(), message].concat())
-            }
-            (error, _) => error,
+        .map_err(|error| match import_run(&applied.command) {
+            Some(run) => error.after(&run.warning_lines()),
+            None => error.into(),
         })?;
         Ok(Strategy {
             program: self.program(),

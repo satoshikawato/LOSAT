@@ -1051,6 +1051,13 @@ pub use crate::seqid::id_scope::IdScope;
 pub fn input_id_scope(records: &crate::api::InputRecords) -> Option<std::sync::Arc<IdScope>> {
     records.id_scope.clone()
 }
+
+/// The text of the error `error` that ends the reading of a query, as a run's error has it (as
+/// `InputError::text`, that of `read_search_inputs`' error): with its line end where the command
+/// line writes it as it is, without one where it is LOSAT's own refusal.
+pub fn query_error_text(error: &crate::api::QueryError) -> Vec<u8> {
+    crate::api::error::chain_bytes(&error.app_error())
+}
 pub use crate::blastinput::fasta_reader::{
     read_all, FastaInputSource, ParseErrorCode, ReadError, ReaderConfig, RecordSource,
 };
@@ -1087,7 +1094,9 @@ pub fn records_refused_options(program: crate::api::Program) -> &'static [&'stat
 // parsed arguments name (`api::strategy`; the same path as the command line's and the library's
 // `Search::read_strategy`). The arguments carry the warnings of the import, which the run writes
 // first (`ImportRun::post_warnings`). `import_before_inputs` and `import_after_database` give what
-// that run writes before it searches, for an error that the adapter meets outside it.
+// that run writes before it searches, for an error that the adapter meets outside it, and
+// `after_lines` puts them in front of that error.
+pub use crate::api::error::after_lines;
 pub use crate::api::strategy::{
     after_database as import_after_database, apply as import_strategy,
     before_inputs as import_before_inputs, import_name as strategy_file_name, program_of,

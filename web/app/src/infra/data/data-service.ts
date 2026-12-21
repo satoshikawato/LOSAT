@@ -166,7 +166,8 @@ interface HitLines {
 
 interface StagedToolFile {
   readonly key: string;
-  readonly name: string;
+  /** Absent until the file's `close` for a file that was opened without a name. */
+  name: string | undefined;
   readonly blockName: string;
   readonly writer: BlockWriter;
   length: number;
@@ -186,6 +187,7 @@ interface StagedToolRun {
   stdoutSize: number;
   stderrSize: number;
   readonly files: Map<string, StagedToolFile>;
+  /** The keys of the files in the order that their names came (with their `open` or their `close`). */
   readonly fileOrder: string[];
   failure: ToolFailure | undefined;
 }
@@ -938,7 +940,7 @@ export class DataService implements DataGateway {
           return;
         }
         run.files.set(cmd.key, { key: cmd.key, name: cmd.name, blockName, writer, length: 0, closed: false });
-        run.fileOrder.push(cmd.key);
+        if (cmd.name !== undefined) run.fileOrder.push(cmd.key);
         reply({ id: cmd.id, ok: true });
       } else if (cmd.op === 'write') {
         const file = requireOpenFile(cmd.key);
@@ -955,21 +957,34 @@ export class DataService implements DataGateway {
         if (file !== undefined && !file.closed) {
           file.length = await file.writer.seal();
           file.closed = true;
+          if (file.name === undefined && cmd.name !== undefined) {
+            file.name = cmd.name;
+            run.fileOrder.push(cmd.key);
+          }
         }
         reply({ id: cmd.id, ok: true });
+      } else if (cmd.op === 'drop') {
+        const file = requireOpenFile(cmd.key);
+        run.files.delete(cmd.key);
+        // Bytes that the browser does not remove now go with the run's folder: the run's own result or error stands.
+        await file.writer.discard().catch(() => undefined);
+        reply({ id: cmd.id, ok: true });
       } else if (cmd.op === 'commit') {
+        const unnamed = [...run.files.values()].find((file) => file.name === undefined);
+        if (unnamed !== undefined) throw new Error(`tool output ${unnamed.key} has no name`);
         const stdoutSize = await run.stdout.seal();
         const stderrSize = await run.stderr.seal();
         const committedFiles = new Map<string, CommittedToolFile>();
         const summaryFiles: StoredToolFile[] = [];
         for (const key of run.fileOrder) {
           const file = run.files.get(key)!;
+          const name = file.name!;
           if (!file.closed) {
             file.length = await file.writer.seal();
             file.closed = true;
           }
-          committedFiles.set(key, { key: file.key, name: file.name, size: file.length, blockName: file.blockName });
-          summaryFiles.push({ key: file.key, name: file.name, size: file.length });
+          committedFiles.set(key, { key: file.key, name, size: file.length, blockName: file.blockName });
+          summaryFiles.push({ key: file.key, name, size: file.length });
         }
         if (this.toolRuns.get(runId) !== run) {
           await removeToolBlocks();

@@ -354,10 +354,13 @@ export interface ToolOutputsSummary {
 export type ToolOutputCommand =
   | { readonly id: number; readonly op: 'stdout'; readonly bytes: Uint8Array }
   | { readonly id: number; readonly op: 'stderr'; readonly bytes: Uint8Array }
-  | { readonly id: number; readonly op: 'open'; readonly key: string; readonly name: string }
+  /** Without `name`, the file's name comes with its `close` (a file of the run's directory: losat's `ToolDirectoryFileSink`). */
+  | { readonly id: number; readonly op: 'open'; readonly key: string; readonly name?: string }
   | { readonly id: number; readonly op: 'write'; readonly key: string; readonly offset: number; readonly bytes: Uint8Array }
   | { readonly id: number; readonly op: 'truncate'; readonly key: string; readonly length: number }
-  | { readonly id: number; readonly op: 'close'; readonly key: string }
+  | { readonly id: number; readonly op: 'close'; readonly key: string; readonly name?: string }
+  /** The run removed the file: its bytes go, and it is none of the run's outputs. */
+  | { readonly id: number; readonly op: 'drop'; readonly key: string }
   | { readonly id: number; readonly op: 'commit' }
   | { readonly id: number; readonly op: 'discard' };
 

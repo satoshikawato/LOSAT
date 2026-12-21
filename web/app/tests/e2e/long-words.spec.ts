@@ -513,7 +513,7 @@ test.describe("the page's own words and its helps", () => {
   for (const font of ['Inter', 'the fallback font'] as const) {
     test(`the page's own words never break inside a word in any tab or stage, from 280 to 1280 px, in ${font}`, async ({ page }) => {
       test.setTimeout(900_000);
-      if (font === 'the fallback font') await page.route('**/fonts/inter/**', (route) => route.abort());
+      if (font === 'the fallback font') await page.route('**/assets/inter-*.woff2', (route) => route.abort());
       await openSearch(page);
       const inter = await page.evaluate(async () => {
         await document.fonts.ready;

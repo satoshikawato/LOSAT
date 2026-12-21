@@ -5,10 +5,13 @@
 //   (web/packages/losat/build/build.ts), so that the site's copies are never older than the
 //   root's. The last two cover the engine modules: the code from other projects in LOSAT's
 //   source, and the crates, the Rust standard library and wasi-libc that the modules link.
+// - THIRD_PARTY_LICENSES_FONTS.txt: the license of the site's font files (src/ui/fonts/), copied from
+//   beside them.
 // - THIRD_PARTY_LICENSES_NPM.txt: the npm packages whose code is in the site's JavaScript,
 //   with their license files, from the modules of every bundle: the main bundle and the
-//   worker bundles. Vite's own `build.license` reads the main bundle only and skips the helper
-//   code that Vite and Rolldown add as virtual modules, so it is not used.
+//   worker bundles, the service worker's (release.ts) included. Vite's own `build.license` reads
+//   the main bundle only and skips the helper code that Vite and Rolldown add as virtual modules,
+//   so it is not used.
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,11 +20,12 @@ import type { Plugin } from 'vite';
 const APP = fileURLToPath(new URL('..', import.meta.url));
 const REPOSITORY = join(APP, '..', '..');
 
-/** The files copied from the repository's root: the name there, and the name in the build. */
+/** The files copied from the repository: the path there, and the name in the build. */
 export const NOTICE_FILES = [
   { source: 'LICENSE', name: 'LICENSE.txt' },
   { source: 'THIRD_PARTY_NOTICES', name: 'THIRD_PARTY_NOTICES.txt' },
   { source: 'THIRD_PARTY_LICENSES', name: 'THIRD_PARTY_LICENSES.txt' },
+  { source: 'web/app/src/ui/fonts/inter/LICENSE.txt', name: 'THIRD_PARTY_LICENSES_FONTS.txt' },
 ] as const;
 
 /** The file in the build that lists the npm packages of the bundles and their licenses. */

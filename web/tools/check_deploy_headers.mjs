@@ -2,12 +2,17 @@
 // Post-deploy HTTP header and 304 revalidation checks for LOSAT Web on Cloudflare Workers Static Assets.
 //
 // Reads `web/app/public/_headers` as the single source of truth for expected response headers and checks:
-//   0. With `--dist` (web-deploy.yml always passes it), the checks wait until the live `/` is the build of that
-//      dist: until it loads the module script(s) of the dist's `index.html` (Vite's `/assets/index-<hash>.js`,
-//      which the host never rewrites). For a few seconds after a deploy the host may still serve the previous
+//   0. With `--dist` (web-deploy.yml always passes it), the checks wait until the live `/` is of the release of
+//      that dist: until its `<meta name="losat-release">` has the id that the dist's `index.html` has
+//      (app/build/release-list.ts). For a few seconds after a deploy the host may still serve the previous
 //      version, whose engine files have other names; a site that still serves it after every attempt fails with
-//      a message that names the expected script.
+//      a message that names the expected release.
 //   1. `GET /` returns 200 with every `/*` security/isolation header and `<div id="app">`.
+//      `/release.json` and `/sw.js` return 200 with their types and every header `_headers` gives them, and a
+//      `Cache-Control` that makes a browser ask again at every use (a browser that keeps them would learn of a
+//      new release late). `/release.json` has the id that `/` names, and the bytes of `/` are those that it
+//      lists: a browser keeps a release for offline use only when every file has its listed SHA-256, so a host
+//      that rewrites the page would leave LOSAT without that. With `--dist`, both files are those of the dist.
 //   2. Optional `--expect-noindex` confirms `X-Robots-Tag` contains `noindex` (preview URLs).
 //   3. The main `/assets/*.js` bundle returns 200 with every header `_headers` gives it (immutable
 //      `Cache-Control` included), and conditional `If-None-Match` requests on `/`, that bundle, and
@@ -23,12 +28,13 @@
 //      `--dist`, equals that of the module in the dist file of that name.
 //   5. Required public metadata and license files return 200, and an unknown path returns 404.
 
-import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
+import { releaseOfPage, sha256Hex } from '../app/build/release-list.ts';
+import { RELEASE_LIST_PATH, SERVICE_WORKER_PATH } from '../app/src/domain/release.ts';
 
 const REVALIDATION_REQUIRED_HEADERS = [
   'Cross-Origin-Opener-Policy',
@@ -43,8 +49,16 @@ const PUBLIC_FILES_TO_CHECK = [
   '/LICENSE.txt',
   '/THIRD_PARTY_NOTICES.txt',
   '/THIRD_PARTY_LICENSES.txt',
+  '/THIRD_PARTY_LICENSES_FONTS.txt',
   '/THIRD_PARTY_LICENSES_NPM.txt',
 ];
+
+/** The files that show a new release, with the types that a host may give them. */
+const RELEASE_FILES = [
+  { path: RELEASE_LIST_PATH, types: ['application/json'] },
+  { path: SERVICE_WORKER_PATH, types: ['text/javascript', 'application/javascript'] },
+];
+
 
 const ENGINE_FILENAME_RE = /engine\/losat-web-(?:serial|threads)-[0-9a-f]{16}\.wasm\.gzip/g;
 const ENGINE_PATH_RE = /^\/engine\/losat-web-(?:serial|threads)-([0-9a-f]{16})\.wasm\.gzip$/;
@@ -171,7 +185,7 @@ function discoverDistEnginePaths(distDir) {
 /** The SHA-256 of the module that gzip data `bytes` holds, or why it holds none. */
 function moduleDigest(bytes) {
   try {
-    return { digest: createHash('sha256').update(gunzipSync(bytes)).digest('hex') };
+    return { digest: sha256Hex(gunzipSync(bytes)) };
   } catch (error) {
     return { why: error instanceof Error ? error.message : String(error) };
   }
@@ -228,28 +242,27 @@ async function getUnderDeadline(fetchImpl, baseUrl, sitePath, headers, timeoutMs
   }
 }
 
-/** The live site did not serve the build of the dist at the last attempt. */
-class OtherBuildError extends Error {}
+/** The live site did not serve the release of the dist at the last attempt. */
+class OtherReleaseError extends Error {}
 
 /**
- * Waits until `GET /` returns 200 and, when `build` (`{ indexPath, scripts }`) is given, until the page loads
- * every module script of the dist's `index.html`, so that the checks see the build being deployed, not the version
- * the host served before it. Returns the answer (as `getUnderDeadline` gives it) and its HTML.
+ * Waits until `GET /` returns 200 and, when `release` (the id of the dist's release) is given, until the page is of
+ * that release, so that the checks see the build being deployed, not the version the host served before it. Returns
+ * the answer (as `getUnderDeadline` gives it) and its HTML.
  */
-async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs, build) {
+async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs, release) {
   const started = Date.now();
   let lastError;
-  let otherBuild;
+  let other;
   for (let attempt = 1; attempt <= retries; attempt += 1) {
-    otherBuild = undefined;
+    other = undefined;
     try {
       const response = await getUnderDeadline(fetchImpl, baseUrl, '/', undefined, timeoutMs);
       if (response.status === 200) {
         const html = new TextDecoder().decode(response.body);
-        const live = discoverScriptPathsFromHtml(html);
-        const missing = (build?.scripts ?? []).filter((path) => !live.includes(path));
-        if (missing.length === 0) return { response, html };
-        otherBuild = { missing, live };
+        const live = releaseOfPage(html);
+        if (release === undefined || live === release) return { response, html };
+        other = live ? `is of release ${live}` : 'names no release';
       } else {
         lastError = new Error(`GET / returned HTTP ${response.status}`);
       }
@@ -260,12 +273,9 @@ async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs,
       await new Promise((done) => setTimeout(done, retryDelayMs * attempt));
     }
   }
-  if (otherBuild) {
+  if (other) {
     const seconds = Math.round((Date.now() - started) / 1000);
-    const loads = otherBuild.live.length > 0 ? `loads ${otherBuild.live.join(', ')}` : 'loads no module script';
-    throw new OtherBuildError(
-      `the live site does not serve the build of ${build.indexPath} after ${retries} attempts over ${seconds} s: GET / ${loads}, not ${otherBuild.missing.join(', ')}`,
-    );
+    throw new OtherReleaseError(`the live site does not serve release ${release} after ${retries} attempts over ${seconds} s: GET / ${other}`);
   }
   throw lastError ?? new Error(`GET ${baseUrl}/ failed after ${retries} attempts`);
 }
@@ -307,32 +317,26 @@ export async function checkDeployedSite(baseUrl, options = {}) {
   const errors = [];
   const checkedPaths = [];
 
-  // 0. The build to check: the module script(s) of the dist's `index.html` name it.
-  let build;
+  // 0. The release to check: the dist's `index.html` names it.
+  let release;
   if (distDir) {
     const indexPath = join(distDir, 'index.html');
-    const scripts = existsSync(indexPath) ? discoverScriptPathsFromHtml(readFileSync(indexPath, 'utf8')) : [];
-    if (scripts.length === 0) {
-      return {
-        ok: false,
-        url: normalizedBase,
-        errors: [`${indexPath}: no module <script src="..."> names the build to check`],
-        checkedPaths,
-      };
+    release = existsSync(indexPath) ? releaseOfPage(readFileSync(indexPath, 'utf8')) : undefined;
+    if (!release) {
+      return { ok: false, url: normalizedBase, errors: [`${indexPath} names no release to check`], checkedPaths };
     }
-    build = { indexPath, scripts };
   }
 
-  // 1. Root document `/` of that build (200 + headers + optional noindex + 304).
+  // 1. Root document `/` of that release (200 + headers + optional noindex + 304).
   let root;
   try {
-    root = await waitForRoot(fetchImpl, normalizedBase, retries, retryDelayMs, timeoutMs, build);
+    root = await waitForRoot(fetchImpl, normalizedBase, retries, retryDelayMs, timeoutMs, release);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     return {
       ok: false,
       url: normalizedBase,
-      errors: [error instanceof OtherBuildError ? message : `root reachability failed: ${message}`],
+      errors: [error instanceof OtherReleaseError ? message : `root reachability failed: ${message}`],
       checkedPaths,
     };
   }
@@ -346,9 +350,26 @@ export async function checkDeployedSite(baseUrl, options = {}) {
   return { ok: errors.length === 0, url: normalizedBase, errors, checkedPaths };
 }
 
+/** What is wrong with the live page `/` (`page`, `html`) by the live list of the release (`list`, the body of release.json). */
+function pageErrors(list, page, html) {
+  let release;
+  try {
+    release = JSON.parse(list.toString('utf8'));
+  } catch (error) {
+    return [`${RELEASE_LIST_PATH}: not JSON (${error instanceof Error ? error.message : String(error)})`];
+  }
+  const id = releaseOfPage(html);
+  if (!id || release.id !== id) {
+    return [`${RELEASE_LIST_PATH}: is of release ${JSON.stringify(release.id)}, but / ${id ? `is of release ${id}` : 'names no release'}`];
+  }
+  const listed = release.files?.find((file) => file.path === '/')?.sha256;
+  const served = sha256Hex(page);
+  return served === listed ? [] : [`/: the page has SHA-256 ${served}, but ${RELEASE_LIST_PATH} lists ${listed}: the host changed it`];
+}
+
 /**
- * The checks after `/` answered (`root`, as waitForRoot gives it): its headers, the bundle, the engine files, the
- * public files and the 404 route. Adds what it finds to `errors`; a failed request throws (getUnderDeadline).
+ * The checks after `/` answered (`root`, as waitForRoot gives it): its headers, the release's list and service worker,
+ * the bundle, the engine files, the public files and the 404 route. Adds what it finds to `errors`; a failed request throws (getUnderDeadline).
  */
 async function checkServedBuild(context) {
   const { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, root, errors, checkedPaths } = context;
@@ -375,6 +396,27 @@ async function checkServedBuild(context) {
     errors,
     timeoutMs,
   );
+
+  // `/release.json` and `/sw.js` (200 + type + headers + asked for again at every use + the dist's bytes).
+  for (const { path, types } of RELEASE_FILES) {
+    checkedPaths.push(path);
+    const resp = await getUnderDeadline(fetchImpl, normalizedBase, path, undefined, timeoutMs);
+    if (resp.status !== 200) {
+      errors.push(`${path}: expected HTTP 200, got ${resp.status}`);
+      continue;
+    }
+    const type = resp.headers.get('Content-Type') ?? '';
+    if (!types.includes(type.split(';')[0].trim().toLowerCase())) {
+      errors.push(`${path}: expected Content-Type ${types.join(' or ')}, got ${JSON.stringify(type)}`);
+    }
+    assertHeadersMatch(path, resp.headers, pathHeaders(path, rules), errors);
+    const caching = resp.headers.get('Cache-Control') ?? '';
+    if (/\bimmutable\b/i.test(caching) || !/\b(?:no-cache|no-store|max-age=0)\b/i.test(caching)) {
+      errors.push(`${path}: a browser must ask again at every use, but Cache-Control is ${JSON.stringify(caching)}`);
+    }
+    if (distDir && !resp.body.equals(readFileSync(join(distDir, path.slice(1))))) errors.push(`${path}: the body is not the file in ${distDir}`);
+    if (path === RELEASE_LIST_PATH) errors.push(...pageErrors(resp.body, rootResponse.body, rootHtml));
+  }
 
   // 2. Main script bundle (`/assets/*.js`: 200 + headers + 304 + fallback Wasm discovery).
   const scriptPaths = discoverScriptPathsFromHtml(rootHtml);
@@ -576,5 +618,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     }
     process.exit(1);
   }
-  console.log(`OK: all headers, 304 revalidation, engine files (gzip, no Content-Encoding, module SHA-256), and 404 checks passed on ${result.url}`);
+  console.log(`OK: all headers, 304 revalidation, release files, engine files (gzip, no Content-Encoding, module SHA-256), and 404 checks passed on ${result.url}`);
 }

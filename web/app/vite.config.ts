@@ -6,6 +6,7 @@ import { readFileSync } from 'node:fs';
 import { findReactors, losatEngine } from './build/reactors.ts';
 import { losatVerification } from './build/verification.ts';
 import { losatNotices } from './build/notices.ts';
+import { losatRelease } from './build/release.ts';
 
 const headers = siteHeaders();
 const rules = parseHeadersFile(readFileSync(HEADERS_FILE, 'utf8'));
@@ -51,7 +52,14 @@ function headersOnEveryResponse(): Plugin {
 export default defineConfig({
   // The engine modules (LOSAT_WEB_REACTORS); the worker bundles read the same description.
   // The headers first, so that they reach the engine modules that losatEngine serves in dev.
-  plugins: [headersOnEveryResponse(), vue(), losatEngine({ reactors }), losatVerification(), notices.site],
+  plugins: [
+    headersOnEveryResponse(),
+    vue(),
+    losatEngine({ reactors }),
+    losatVerification(),
+    notices.site,
+    losatRelease({ workerPlugins: () => [notices.worker()] }),
+  ],
   define: { __LOSAT_TEST_HOOKS__: 'false' },
   server: { headers: devHeaders },
   preview: { headers },

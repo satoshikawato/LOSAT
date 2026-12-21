@@ -16,13 +16,21 @@
 //      `/engine/*` for good (`immutable`), and no file whose name carries no digest of its content.
 //   5. No build-machine path leaks into shipped JS, CSS, HTML, Wasm (the decompressed engine
 //      modules), or manifest files.
+//   6. `release.json` lists exactly the files of dist (but `_headers`, `sw.js` and itself), each with its
+//      SHA-256 and size, and its id is the one that these give and that `index.html` names
+//      (app/build/release-list.ts, the check that the build makes of itself); `sw.js` is one classic script.
+//   7. A file that the site loads by itself carries a digest of its content in its name, so that no page can
+//      load a file of another release under a name of its own. The exceptions are the icons and the manifest
+//      that `index.html` links.
 
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, extname, join, posix, relative, resolve } from 'node:path';
+import { dirname, extname, join, posix, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { Script } from 'node:vm';
 import { gunzipSync } from 'node:zlib';
 import { parseHeadersFile, pathHeaders } from '../app/build/headers.ts';
+import { filesUnder, OUTSIDE_THE_LIST, releaseErrors } from '../app/build/release-list.ts';
 
 export { parseHeadersFile, pathHeaders };
 
@@ -39,6 +47,8 @@ export const CLOUDFLARE_HEADERS_MAX_LINE_CHARS = 2_000;
 export const REQUIRED_DIST_FILES = [
   'index.html',
   '_headers',
+  'release.json',
+  'sw.js',
   'manifest.webmanifest',
   'favicon.svg',
   'favicon-32.png',
@@ -49,6 +59,7 @@ export const REQUIRED_DIST_FILES = [
   'LICENSE.txt',
   'THIRD_PARTY_NOTICES.txt',
   'THIRD_PARTY_LICENSES.txt',
+  'THIRD_PARTY_LICENSES_FONTS.txt',
   'THIRD_PARTY_LICENSES_NPM.txt',
 ];
 
@@ -72,18 +83,18 @@ const GENERIC_HOST_PATH_PATTERNS = [
   /(?<![A-Za-z0-9._~%-])[A-Za-z]:\\{1,2}Users\\{1,2}[A-Za-z0-9._-]+\\{1,2}/,
 ];
 
-function walkFiles(rootDir, currentDir = rootDir, out = []) {
-  const entries = readdirSync(currentDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
-    const abs = join(currentDir, entry.name);
-    if (entry.isDirectory()) {
-      walkFiles(rootDir, abs, out);
-    } else if (entry.isFile()) {
-      const rel = relative(rootDir, abs).split('\\').join(posix.sep);
-      out.push({ abs, rel, size: statSync(abs).size });
-    }
-  }
-  return out;
+/** The `<link>` relations of index.html whose files keep their names: a browser shows them, no page runs them. */
+const NAMED_LINKS = new Set(['icon', 'apple-touch-icon', 'manifest']);
+
+/** An HTML text without its links to icons and the manifest. */
+function withoutNamedLinks(html) {
+  return html.replace(/<link\b[^>]*>/gi, (tag) => (NAMED_LINKS.has(/\brel="([^"]*)"/i.exec(tag)?.[1] ?? '') ? '' : tag));
+}
+
+/** Whether `text` (HTML, CSS or JavaScript) names the file `rel` of the site. */
+function namesFile(text, rel) {
+  const name = rel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![A-Za-z0-9_.-])${name}(?![A-Za-z0-9_-])`).test(text);
 }
 
 function normalizeForbidPaths(paths) {
@@ -142,7 +153,7 @@ export function checkWebDist(distDir, options = {}) {
     };
   }
 
-  const files = walkFiles(distDir);
+  const files = filesUnder(distDir);
   if (files.length === 0) {
     errors.push(`dist directory is empty: ${distDir}`);
   }
@@ -232,6 +243,11 @@ export function checkWebDist(distDir, options = {}) {
     }
   }
 
+  // The files of public/ (the folder of the source `_headers`) keep their names, whatever those look like.
+  const publicDir = sourceHeadersPath ? dirname(sourceHeadersPath) : undefined;
+  const carriesDigest = (rel) =>
+    DIGEST_NAME_RE.test(posix.basename(rel)) && !(publicDir !== undefined && existsSync(join(publicDir, rel)));
+
   // 4. `_headers` exact match and Cloudflare limits.
   const distHeadersPath = join(distDir, '_headers');
   if (existsSync(distHeadersPath)) {
@@ -281,16 +297,14 @@ export function checkWebDist(distDir, options = {}) {
         errors.push('dist/_headers must set an immutable Cache-Control rule on /assets/*');
       }
       // A browser never asks again for a file it was told is immutable, so only a file whose URL
-      // changes with its content may be: one whose name carries its digest. The files of public/
-      // (the folder of the source `_headers`) keep their names, whatever those look like.
+      // changes with its content may be: one whose name carries its digest. `release.json` and
+      // `sw.js` must show a new release at once.
       if (rootHeaders['Cache-Control']?.includes('immutable')) {
         errors.push('dist/_headers must not mark / immutable');
       }
-      const publicDir = sourceHeadersPath ? dirname(sourceHeadersPath) : undefined;
       for (const file of files) {
         if (!pathHeaders(`/${file.rel}`, rules)['Cache-Control']?.includes('immutable')) continue;
-        const fromPublic = publicDir !== undefined && existsSync(join(publicDir, file.rel));
-        if (fromPublic || !DIGEST_NAME_RE.test(posix.basename(file.rel))) {
+        if (!carriesDigest(file.rel)) {
           errors.push(`dist/_headers marks ${file.rel} immutable, but its name carries no digest of its content`);
         }
       }
@@ -331,6 +345,32 @@ export function checkWebDist(distDir, options = {}) {
       if (match) {
         errors.push(`host path pattern leaked into ${file.rel}: ${match[0]}`);
       }
+    }
+  }
+
+  // 6. The release: its list, its id and the service worker. A missing file is an error of section 1.
+  const has = (rel) => files.some((file) => file.rel === rel);
+  if (has('release.json')) errors.push(...releaseErrors(distDir));
+  if (has('sw.js')) {
+    try {
+      // Compiled, not run: `import` and `export` are syntax errors in a classic script.
+      new Script(readFileSync(join(distDir, 'sw.js'), 'utf8'), { filename: 'sw.js' });
+    } catch (error) {
+      errors.push(`sw.js is not a classic script: ${String(error)}`);
+    }
+  }
+
+  // 7. What the site loads by itself. A `.txt` file (a license or a notice) is only linked, for the reader to open.
+  const texts = files
+    .filter((file) => /\.(?:html|css|m?js)$/.test(file.rel) && !OUTSIDE_THE_LIST.includes(file.rel))
+    .map((file) => {
+      const text = readFileSync(file.abs, 'utf8');
+      return { rel: file.rel, text: file.rel.endsWith('.html') ? withoutNamedLinks(text) : text };
+    });
+  for (const file of files) {
+    if (file.rel === 'index.html' || file.rel.endsWith('.txt') || OUTSIDE_THE_LIST.includes(file.rel) || carriesDigest(file.rel)) continue;
+    for (const { rel, text } of texts) {
+      if (namesFile(text, file.rel)) errors.push(`${rel} loads ${file.rel}, whose name carries no digest of its content`);
     }
   }
 

@@ -93,7 +93,10 @@ holds one object per HSP (`HspRecord`; `parseHitLines` reads the text). Stream 1
 (`SUBJECT_SCORES_STREAM`) holds one object per subject of a query (`SubjectScores`;
 `parseSubjectScores`), and per round of `psiblast`: the Max Score, Total Score, Query Cover, E value
 and Per. Ident of NCBI's description table, as numbers to sort by and, in `text`, as NCBI writes
-them. A host shows `text` and calculates none of them from the HSPs.
+them. A host shows `text` and calculates none of them from the HSPs. One case is not NCBI's: with
+`-sorthits` 1 to 4, copies of one record (`-db` with the record in two databases) that only the sort
+brings next to each other keep a row each, where NCBI joins them into one row (`docs/web/abi_v2.md`
+§8).
 
 `EngineInput.records`
 holds the ID and length of every record of the input. `ReactorScanner` produces them, and the

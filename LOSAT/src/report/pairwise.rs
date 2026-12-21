@@ -5632,7 +5632,7 @@ pub(super) struct SortColumnValues {
 }
 
 impl SortColumnValues {
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1538-1539,966-970
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1540-1541,966-970
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:947-954,971-973
     /// The columns of a subject whose row NCBI takes from its first Seq-align's `seq_` scores
     /// (`PairwiseConfig::table_values`): its `seq_percent_coverage` and `seq_percent_identity`,
@@ -5657,7 +5657,7 @@ impl SortColumnValues {
         })
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1538-1539
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:966-970
     /// The identity that the table shows: `percent_identity` plus 0.5, cast to `int`, 99 above 100.
     fn shown_identity(&self) -> i64 {
         let shown = (0.5 + self.percent_identity) as i64;

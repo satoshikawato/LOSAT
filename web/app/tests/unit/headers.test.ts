@@ -15,13 +15,14 @@ describe('_headers', () => {
     expect(headers['Cross-Origin-Resource-Policy']).toBe('same-origin');
   });
 
-  it('limits every fetch to the site itself and the fetch hosts (docs/web/fetch_design.md), and allows Wasm compilation', () => {
+  it('limits every fetch to the site itself, the fetch hosts (docs/web/fetch_design.md) and Google Analytics (docs/web/analytics.md), and allows Wasm compilation', () => {
     const csp = siteHeaders()['Content-Security-Policy'] ?? '';
     for (const directive of [
       "default-src 'self'",
-      "script-src 'self' 'wasm-unsafe-eval'",
+      "script-src 'self' 'wasm-unsafe-eval' https://*.googletagmanager.com;",
       "worker-src 'self'",
-      "connect-src 'self' https://eutils.ncbi.nlm.nih.gov https://ftp.ncbi.nlm.nih.gov https://www.ebi.ac.uk https://rest.uniprot.org https://ngdc.cncb.ac.cn",
+      "connect-src 'self' https://eutils.ncbi.nlm.nih.gov https://ftp.ncbi.nlm.nih.gov https://www.ebi.ac.uk https://rest.uniprot.org https://ngdc.cncb.ac.cn https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com;",
+      "img-src 'self' https://*.google-analytics.com https://*.googletagmanager.com;",
       "object-src 'none'",
       "base-uri 'none'",
       "form-action 'none'",

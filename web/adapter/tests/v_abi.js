@@ -2405,6 +2405,26 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       subject: subjIds,
       extra: ["-num_iterations", "2", "-out_ascii_pssm", "inpssm.ascii", "-save_pssm_after_last_round"],
     },
+    // A PSSM file with the name of a file that the run reads: the run's file under that name, with the bytes of the
+    // CLI's run that writes it elsewhere; the input in "/work" stays as it is. A file of the run's own database is
+    // refused (run_strategy_tests.rs); one of another database is a file like any other.
+    {
+      id: "psiblast.subject.in_pssm.same_name",
+      program: "psiblast",
+      queryFileFlag: "-in_pssm",
+      queryFile: pssmAsn,
+      subject: subjIds,
+      extra: ["-num_iterations", "2", "-out_pssm", pssmAsn, "-out_ascii_pssm", subjIds, "-save_pssm_after_last_round"],
+      inputs: [pssmAsn, subjIds],
+    },
+    {
+      id: "psiblast.db.query_name",
+      program: "psiblast",
+      query: "tests/fasta/psiblast/ps5_pk.faa",
+      db: "tests/db_search/paja",
+      extra: ["-num_iterations", "2", "-out_pssm", "tests/fasta/psiblast/ps5_pk.faa", "-out_ascii_pssm", "tests/db_search/paja_taxid.phr"],
+      inputs: ["tests/fasta/psiblast/ps5_pk.faa", "tests/db_search/paja_taxid.phr"],
+    },
     {
       id: "psiblast.subject.in_pssm.parse_deflines",
       program: "psiblast",
@@ -2435,6 +2455,9 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       ];
       // The CLI writes the argv's files in its own folder.
       const cliArgv = baseArgv.map((w, i, arr) => (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile", "-export_search_strategy"].includes(arr[i - 1]) ? path.join(cliDir, w) : w));
+      const inputs = (c.inputs ?? []).map((name) => [name, sha256(fs.readFileSync(path.join(losatDir, name)))]);
+      for (const [name] of inputs) fs.mkdirSync(path.dirname(path.join(cliDir, name)), { recursive: true });
+      const cliFiles = () => fs.readdirSync(cliDir, { recursive: true }).filter((name) => fs.statSync(path.join(cliDir, name)).isFile()).sort();
       const formats = FORMATS[c.program];
       const cliOut = new Map();
       let cliStderr = null;
@@ -2450,9 +2473,9 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         fs.rmSync(out);
         if (format === 0) {
           cliStderr = res.stderr;
-          cliPssmFiles = fs.readdirSync(cliDir).sort().map((name) => [name, fs.readFileSync(path.join(cliDir, name))]);
+          cliPssmFiles = cliFiles().map((name) => [name, fs.readFileSync(path.join(cliDir, name))]);
         }
-        for (const name of fs.readdirSync(cliDir)) fs.rmSync(path.join(cliDir, name), { force: true });
+        for (const name of cliFiles()) fs.rmSync(path.join(cliDir, name), { force: true });
       }
       // What the archive adds to stream 3 (its error where it fails alone) follows the CLI's standard error of the argv.
       const archive = nativeArchive(native, cliArgv, cliDir, { cwd: losatDir });
@@ -2526,6 +2549,9 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         assert.deepEqual(sentFiles.map(([, , option]) => option), sentFiles.map(([n]) => optionOf(n)), `${label}: stream 8 PSSM files' options`);
         for (let i = 0; i < sentFiles.length; i++) {
           assert.equal(sha256(sentFiles[i][1]), sha256(cliPssmFiles[i][1]), `${label}: PSSM file ${sentFiles[i][0]}`);
+        }
+        for (const [name, before] of inputs) {
+          assert.equal(sha256(fs.readFileSync(path.join(losatDir, name))), before, `${label}: the input ${name}`);
         }
         checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false);
         if (releasePerThread) {

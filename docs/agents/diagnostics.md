@@ -8324,8 +8324,8 @@ Scheduling (each value computed by one thread with the original function; order 
   the whole database that `TblastnDatabase::read_stores` made before the first query batch (`read_stores` is deleted;
   `common::database::read_nucleotide_stores` stays for TBLASTX; `common/x_db_stream.rs`, exactness argument in its header). The database is checked once before the first batch
   with the blocks and checks of the copy (`common::database::x_check_nucleotide_stores`: the same error fails the
-  same batch with the same text; a block of one sequence, a long one, is checked from its last 2-bit byte and its
-  ambiguity data, `SeqDb::x_nucleotide_check`) and only the lengths of its sequences are kept. The preliminary search reads a
+  same batch with the same text; since 2026-12-21 from the index and the lengths of the sequence files, without a
+  read of the sequences, `SeqDb::check_nucleotide_search_block`) and only the lengths of its sequences are kept. The preliminary search reads a
   subject when it makes the subject's plan and drops it once the plan is made (the plans of the short ones are made
   from the bytes of one block of 256 KiB per thread, without a store; a subject whose plan has no residues,
   `LOSAT_X_TBNUNITXLATE`, is read before its plan and held while its units translate it); the composition redo and the traceback of `-comp_based_stats 0` read each subject of their

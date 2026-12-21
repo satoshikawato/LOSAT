@@ -31,7 +31,7 @@ import {
   type RegistryFile,
   type SequenceKind,
 } from 'losat/domain';
-import { isFileReadError, isUnavailable, type EngineGateway, type InputCheck, type ProgramDescription, type StartInfo } from 'losat/ports';
+import { isFileReadError, isUnavailable, UnavailableError, type EngineGateway, type InputCheck, type ProgramDescription, type StartInfo } from 'losat/ports';
 import { ArgvAnswers } from './argv-answer';
 import {
   accessionLines,
@@ -99,10 +99,11 @@ import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
 import type { DataGateway, SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
-import { failureSentence, withRemedy } from './availability';
+import { answered, formQuestions, question, withRemedy, type FormAvailability, type Question } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
 import { registryName, unreadableConffile } from './conffile';
 import type { EnqueueAllResult, MadeDatabase, SearchRequest } from './coordinator';
+import { afterChange, unansweredPress } from './press-message';
 import { SourceRace, type RaceStanding } from './source-race';
 import { SourceRefs } from './source-refs';
 import { Store } from './store';
@@ -111,6 +112,8 @@ import { Store } from './store';
 export interface FormMessage {
   readonly kind: 'info' | 'error';
   readonly text: string;
+  /** The press failed for a part of LOSAT that is unavailable: the message goes once LOSAT answers the form (`afterChange`). */
+  readonly unavailable?: true;
 }
 
 export type InputMode = 'combined' | 'separate';
@@ -308,7 +311,7 @@ export interface SavedCountsFile {
   readonly origin: CountsOrigin;
 }
 
-export interface DraftState {
+export interface DraftState extends FormAvailability {
   readonly program: ProgramId;
   readonly query: RoleDraft;
   /** Whether Query searches FASTA (`-query`), a PSSM (`-in_pssm`), or an MSA (`-in_msa`). */
@@ -1611,7 +1614,12 @@ export class SearchDraft {
       try {
         result = await this.prepareAndEnqueue();
       } catch (error) {
-        result = { ok: false, message: isUnavailable(error) ? failureSentence(error) : `The search could not be started: ${failureText(error).message}` };
+        if (isUnavailable(error)) {
+          const press = unansweredPress(this.state.get(), error);
+          this.set(press);
+          return { ok: false, message: press.message.text };
+        }
+        result = { ok: false, message: `The search could not be started: ${failureText(error).message}` };
       }
       // A started search shows itself: the page moves to the run (stop-describing-ui rule 6).
       if (!result.ok) {
@@ -1673,8 +1681,9 @@ export class SearchDraft {
     const { program, threads, title, querySource, queryFile, subjectSource, database, filteringDb } = this.state.get();
     if (this.printsText()) return this.enqueuePrinting();
     for (const role of ROLES) {
-      const problem = this.inputProblem(role);
-      if (problem !== undefined) return { ok: false, message: problem };
+      const problem = this.problemOf(role);
+      if (problem?.unavailable !== undefined) throw new UnavailableError(problem.unavailable);
+      if (problem !== undefined) return { ok: false, message: problem.message };
     }
     const fileProblem = this.fileProblem();
     if (fileProblem !== undefined) return { ok: false, message: fileProblem };
@@ -1809,7 +1818,7 @@ export class SearchDraft {
         }
       }
     }
-    return this.deps.enqueueAll(requests);
+    return this.queue(requests);
   }
 
   /**
@@ -1834,6 +1843,13 @@ export class SearchDraft {
     return validation.state === 'ok' ? (start?.prints ?? null) : null;
   }
 
+  /** Queues the runs; a queue that could not check them for a part of LOSAT that is unavailable fails as every question does. */
+  private async queue(requests: readonly SearchRequest[]): Promise<EnqueueAllResult> {
+    const result = await this.deps.enqueueAll(requests);
+    if (!result.ok && result.reason === 'unavailable') throw new UnavailableError(result.problem);
+    return result;
+  }
+
   /**
    * The one run of an argv that prints the command line's help or version (`printsText`): without inputs (the
    * coordinator gives it none), with the registry file of its -conffile, which the command line reads before the help.
@@ -1848,7 +1864,7 @@ export class SearchDraft {
     }
     const state = this.state.get();
     const conffile = registryName(state.start) === undefined ? undefined : state.conffiles[program];
-    return this.deps.enqueueAll([
+    return this.queue([
       {
         program,
         query: { text: '' },
@@ -1860,11 +1876,6 @@ export class SearchDraft {
         ...(title.trim() === '' ? {} : { title }),
       },
     ]);
-  }
-
-  /** Why the role cannot be searched as it is (the full message), or undefined. */
-  private inputProblem(role: InputRole): string | undefined {
-    return this.problemOf(role)?.message;
   }
 
   /**
@@ -1967,20 +1978,20 @@ export class SearchDraft {
   }
 
   /** A box of accessions only, fetched or not yet: it is not searched. */
-  private accessionProblem(role: InputRole): string | undefined {
-    if (role === 'query' && this.state.get().querySource !== 'fasta') return undefined;
-    if (role === 'subject' && this.state.get().subjectSource === 'database') return undefined;
-    const accessions = accessionLines(this.role(role).paste);
+  private accessionProblem(role: InputRole, state: DraftState = this.state.get()): string | undefined {
+    if (role === 'query' && state.querySource !== 'fasta') return undefined;
+    if (role === 'subject' && state.subjectSource === 'database') return undefined;
+    const accessions = accessionLines(state[role].paste);
     if (accessions === undefined) return undefined;
     const title = role === 'query' ? 'query' : 'subject';
     const noun = accessions.length === 1 ? 'accession' : 'accessions';
-    const fetch = this.role(role).fetch?.state;
+    const fetch = state[role].fetch?.state;
     return fetch === 'fetching' || fetch === 'racing'
       ? `The ${title} ${noun} ${accessions.length === 1 ? 'is' : 'are'} still being fetched.`
       : `Fetch the ${title} ${noun} first.`;
   }
 
-  private problemOf(role: InputRole): { readonly message: string; readonly short: string } | undefined {
+  private problemOf(role: InputRole): { readonly message: string; readonly short: string; readonly unavailable?: string } | undefined {
     if (role === 'query' && this.state.get().querySource !== 'fasta') {
       const { querySource, queryFile } = this.state.get();
       if (queryFile.file === undefined) {
@@ -2031,8 +2042,9 @@ export class SearchDraft {
       const where = `${label} (${describeSource(source)})`;
       if (source.status === 'failed' && source.unavailable === true) {
         // LOSAT's own failure, not the input's (line WQA's sweep, D1): what the page says.
-        const message = withRemedy(source.error ?? '');
-        return { message, short: message };
+        const unavailable = source.error ?? '';
+        const message = withRemedy(unavailable);
+        return { message, short: message, unavailable };
       }
       if (source.status === 'failed') {
         return { message: `${where}: ${source.error ?? 'the input cannot be read'}`, short: `${where} cannot be read.` };
@@ -2138,11 +2150,12 @@ export class SearchDraft {
    * inputs that could not be read or checked, the validation. An engine file that failed to download is downloaded
    * again by the next call, so one network error at load left "Not read." on the options and the page's "Reload the
    * page" for the whole session, also after searches completed (the second review of line WQA's D1 and D2, M1,
-   * 2026-11-19). It is asked when the engine answers the options, an index or a check, when Run LOSAT is pressed, and
-   * before an Example is loaded (Availability.recheck). A question is pending until it answers; one that fails asks
-   * nothing again. Settles once what it asked has answered (and a validation that it asked has run), and what an
-   * earlier call asked that has not answered yet (asking), not the rest of the form's work: an Example waited for all
-   * of it, a large index or a fetch too (the fourth review, M1).
+   * 2026-11-19). It is asked when the engine answers the options, an index or a check, when Run LOSAT is pressed, when
+   * another form was answered or the engine started a run (Availability), and before an Example is loaded
+   * (Availability.recheck). A question is pending until it answers; one that fails asks nothing again. Settles once
+   * what it asked has answered (and a validation that it asked has run), and what an earlier call asked that has not
+   * answered yet (asking), not the rest of the form's work: an Example waited for all of it, a large index or a fetch
+   * too (the fourth review, M1).
    */
   askAgain(): Promise<void> {
     const state = this.state.get();
@@ -2161,7 +2174,7 @@ export class SearchDraft {
     if (validation) this.scheduleValidation();
     // The answers schedule a validation of their own; one that was unavailable has answered once none is left.
     if (asked.length > 0 || validation) this.keepAsking(Promise.allSettled(asked).then(() => (validation ? this.validationSettled() : undefined)));
-    return Promise.allSettled([...this.asking]).then(() => undefined);
+    return Promise.allSettled([...this.asking]).then(() => answered(this.state));
   }
 
   /** Keeps a question asked again among those on their way (asking) until it answers. */
@@ -2172,19 +2185,24 @@ export class SearchDraft {
     return work;
   }
 
-  /** What the engine could not answer because a part of LOSAT could not be loaded, by question (unavailableOf). */
+  /** What the form asks LOSAT: the options, the check of the argv, and the index and check of each source. */
+  private questions(state: DraftState): readonly Question[] {
+    const sources = ROLES.flatMap((role) =>
+      state[role].sources.flatMap(({ key, status, error, unavailable, check }) => {
+        // A check follows each index.
+        const checking = status === 'indexing' || (status === 'ready' && (check === undefined || check.state === 'pending'));
+        return [
+          question(`index:${role}:${key}`, status === 'indexing', status === 'failed' && unavailable === true ? error : undefined),
+          question(`check:${role}:${key}`, checking, check?.state === 'error' && check.unavailable === true ? check.message : undefined),
+        ];
+      }),
+    );
+    return [...formQuestions(state), ...sources];
+  }
+
+  /** The questions that LOSAT could not answer and that are not asked again yet. */
   private unavailableQuestions(): Set<string> {
-    const state = this.state.get();
-    const questions = new Set<string>();
-    if (state.descriptionUnavailable === true) questions.add('options');
-    if (state.validation.state === 'unavailable') questions.add('validation');
-    for (const role of ROLES) {
-      for (const source of state[role].sources) {
-        if (source.status === 'failed' && source.unavailable === true) questions.add(`index:${role}:${source.key}`);
-        if (source.check?.state === 'error' && source.check.unavailable === true) questions.add(`check:${role}:${source.key}`);
-      }
-    }
-    return questions;
+    return new Set(this.questions(this.state.get()).flatMap(({ key, unavailable }) => (unavailable === undefined ? [] : [key])));
   }
 
   /**
@@ -2743,9 +2761,13 @@ export class SearchDraft {
     for (const key of Object.keys(change) as Array<keyof DraftState>) {
       if (change[key] === undefined) delete next[key];
     }
+    const state = afterChange(this.state.get(), next as DraftState, {
+      questions: (each) => this.questions(each),
+      waits: (each) => ROLES.map((role) => this.accessionProblem(role, each)),
+    });
     // Before the listeners, which may change the state again.
-    this.holdFormSources(next as DraftState);
-    this.state.set(next as DraftState);
+    this.holdFormSources(state);
+    this.state.set(state);
   }
 
   /** Holds the sources that the form shows; one it no longer shows goes, with the draft's caches of it. */

@@ -1444,6 +1444,7 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
     struct Collector {
         received: Mutex<Vec<(Vec<u8>, Vec<u8>)>>,
         registered: Vec<Vec<u8>>,
+        queries: Vec<Vec<u8>>,
     }
 
     impl FileReceiver for Collector {
@@ -1458,11 +1459,16 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         fn registered_files(&self) -> &[Vec<u8>] {
             &self.registered
         }
+
+        fn query_files(&self) -> &[Vec<u8>] {
+            &self.queries
+        }
     }
 
     let collector = Arc::new(Collector {
         received: Mutex::new(Vec::new()),
-        registered: vec![b"existing.pssm".to_vec()],
+        registered: vec![b"existing.pssm".to_vec(), b"queries.3".to_vec()],
+        queries: vec![b"queries.3".to_vec()],
     });
     // Each case is a run of its own: the run's table gives each file once, whole, when the run's
     // files end (`RunFiles::end`; line RG item F1w-r3), in the order the run first closed each.
@@ -1568,17 +1574,44 @@ fn pssm_files_and_round_files_deliver_bytes_through_run_files_receiver() {
         Some(b"/tmp/linked.pssm".to_vec())
     );
 
-    // Collision with an existing registered file is refused by check_pssm_files.
+    // The name of a file that the run reads: the run's file of that name, as any other (the command
+    // line replaces the file, as NCBI does). A numbered file of `-save_each_pssm` that is the
+    // `-query` file is refused before the search, in any number and with any count of queries.
     let run_files = RunFiles::receiver(collector.clone());
-    let collision = PssmRequest {
-        asn_path: Some(std::path::PathBuf::from("existing.pssm")),
-        ascii_path: None,
-        save_each: false,
+    let request = |name: &str, save_each: bool| PssmRequest {
+        asn_path: None,
+        ascii_path: Some(std::path::PathBuf::from(name)),
+        save_each,
         pseudocount: 0,
         versions: Default::default(),
-        run_files,
+        run_files: run_files.clone(),
     };
-    assert!(check_pssm_files(&collision, 1, "PSIBLAST").is_err());
+    let same_name = request("existing.pssm", false);
+    check_pssm_files(&same_name, 1, "PSIBLAST").unwrap();
+    let mut files = PssmFiles::new(&same_name, "psiblast");
+    files.add(
+        0,
+        None,
+        None,
+        Some(super::super::pssm_save::InsertedText::whole(
+            b"ascii-same".to_vec(),
+        )),
+    );
+    save_all(&mut files).unwrap();
+    assert_eq!(
+        drain(&run_files),
+        vec![("existing.pssm".to_string(), b"ascii-same".to_vec())]
+    );
+    check_pssm_files(&request("existing", true), 1, "PSIBLAST").unwrap();
+    check_pssm_files(&request("queries", false), 1, "PSIBLAST").unwrap();
+    assert_eq!(
+        check_pssm_files(&request("queries", true), 1, "PSIBLAST")
+            .unwrap_err()
+            .to_string(),
+        "an -out_ascii_pssm file 'queries' with -save_each_pssm, whose file 'queries.3' is the \
+         -query file (the command line writes it while it still reads the queries from it); give \
+         another -out_ascii_pssm name"
+    );
 
     // Host name normalization helper matches RunFiles::log_host_name semantics.
     assert_eq!(

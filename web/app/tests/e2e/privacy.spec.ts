@@ -1,11 +1,13 @@
 // V-PRIV (docs/losat_web_gui_plan.md section 5.10, docs/web/losat_web_design_v0.1.md sections 13.1, 13.3 and 13.4,
 // web/AGENTS.md rule 4): nothing that the user gives the app leaves the browser, except the accession, the taxonomy ID or
-// the public file's URL of a fetch that the user asked for, to the sites of the policy's connect-src.
+// the public file's URL of a fetch that the user asked for (and, for a download that stopped, the byte from which the rest is
+// asked for), to the sites of the policy's connect-src.
 //
 // Two checks read every request of a test's context (support/network-log.ts), and neither relies on the other:
 // 1. allow-list: a request to the site is a GET or HEAD of `/` or of a file of the served build, with no query, no body and
-//    no header but the browsers' own; a request to another site is exactly an URL that the test expects. It does not
-//    depend on how a leak would be written.
+//    no header but the browsers' own; a request to another site is exactly a URL that the test expects, and any header
+//    that the app adds to it is one that the test names with its value (the Range of the rest of a WindowMasker file, no
+//    other). It does not depend on how a leak would be written.
 // 2. marker: the unusual strings that the tests give the app (support/privacy.ts, MARKER) are in no request's URL, headers
 //    or body, plain, percent-encoded, in base64 or as the reverse complement, nor in document.title, the address or history.
 // `control` sends each kind of request with a marker, and each check must report it; the test after it proves that a
@@ -21,10 +23,12 @@
 // - WebRTC, WebTransport and names looked up ahead (dns-prefetch, preconnect) are in no source: the build's code must not
 //   name them (`unseenApis`).
 //
-// The routes of section 5.10, and the file that covers each:
+// The routes of section 5.10, and the file that covers each (a test that needs the engine is skipped in a build without it):
 // - opening the page, its tabs, and a reload of the empty page: this file.
-// - a search completed, cancelled, failed; invalid input; export; reload after a run: privacy-search.spec.ts.
-// - the tools: privacy-tools.spec.ts. The fetches (accession, Example, WindowMasker counts): privacy-fetch.spec.ts.
+// - a search completed, cancelled, failed; files and options that are refused, `-remote` among them; every download; a
+//   reload after a run: privacy-search.spec.ts.
+// - the tools, their downloads, a tool run that fails, `-rid` refused, and PSI-BLAST's PSSM files: privacy-tools.spec.ts.
+// - the fetches (accession, Example, WindowMasker counts of a taxonomy ID): privacy-fetch.spec.ts.
 // - update (offline) and analytics: the app has neither. The step that adds one adds its route in privacy-update.spec.ts.
 // - notes: the app has none.
 import { expect } from '@playwright/test';

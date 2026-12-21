@@ -44,8 +44,9 @@ export function unseenApis(): string[] {
 }
 
 /**
- * The names of the headers that the three browsers put on a request of the site by themselves. Any other name fails:
- * Cookie and Referer (public/_headers: no-referrer) among them.
+ * The names of the headers that the three browsers (Playwright 1.65) put on the requests of the site by themselves: those
+ * that the tests of V-PRIV saw, no others. Any other name fails, Cookie and Referer (public/_headers: no-referrer) among
+ * them. A test's context has no HTTP cache (`watch` routes its requests), so none asks whether a file has changed.
  */
 const BROWSER_HEADERS = new Set([
   'accept',
@@ -54,17 +55,20 @@ const BROWSER_HEADERS = new Set([
   'cache-control',
   'connection',
   'host',
-  'if-modified-since',
-  'if-none-match',
   'origin',
   'pragma',
   'priority',
   'proxy-connection',
-  'te',
+  'sec-ch-ua',
+  'sec-ch-ua-mobile',
+  'sec-ch-ua-platform',
+  'sec-fetch-dest',
+  'sec-fetch-mode',
+  'sec-fetch-site',
+  'sec-fetch-user',
   'upgrade-insecure-requests',
   'user-agent',
 ]);
-const isBrowserHeader = (name: string): boolean => BROWSER_HEADERS.has(name) || /^sec-(?:ch-ua|fetch-|gpc|purpose)/.test(name);
 
 /** Where a request was read (the head of this file). */
 export type Source = 'proxy' | 'events' | 'policy';
@@ -292,7 +296,7 @@ export class NetworkLog {
     if (request.method !== 'GET' && request.method !== 'HEAD') reasons.push(`its method is ${request.method}`);
     if (request.body.length > 0) reasons.push('it has a body');
     const asks = site ? undefined : this.standIns.get(request.url)?.asks;
-    const names = request.headers.filter(([name, value]) => !isBrowserHeader(name.toLowerCase()) && asks?.[name.toLowerCase()] !== value).map(([name]) => name.toLowerCase());
+    const names = request.headers.filter(([name, value]) => !BROWSER_HEADERS.has(name.toLowerCase()) && asks?.[name.toLowerCase()] !== value).map(([name]) => name.toLowerCase());
     if (names.length > 0) reasons.push(`it has the header ${[...new Set(names)].join(', ')}`);
     return reasons.length === 0 ? [] : [{ check: 'allow-list', seenBy: request.seenBy, what: `${describe(request)}: ${reasons.join(', ')}` }];
   }

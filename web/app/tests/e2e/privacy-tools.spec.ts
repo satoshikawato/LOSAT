@@ -1,6 +1,6 @@
 // V-PRIV, the tools (the head of privacy.spec.ts): the masking tools, makeblastdb and a search of its database, WindowMasker
-// and its counts, an archive formatted again, PSI-BLAST's PSSM files, and the help that a run prints. The markers are in all
-// that the user gives, and every file that the page offers is saved.
+// and its counts, an archive formatted again, PSI-BLAST's PSSM files, the help that a run prints, and a tool run that fails.
+// The markers are in all that the user gives, and every file that the page offers is saved.
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { downloaded, MARKER, nucleotides, record, test } from './support/privacy';

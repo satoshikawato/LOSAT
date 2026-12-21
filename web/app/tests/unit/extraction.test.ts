@@ -195,8 +195,8 @@ describe('subjects of a database, and subjects found as a query', () => {
       'q2:1-20 run=3 query_record=2 length=30 unit=nt hsps=2.1 hit_strand=plus',
     ]);
     expect(residueRequests(plan).requests).toEqual([
-      { runId: 'run-a', source: 'database', position: 40_312, length: 1000, intervals: [{ from: 5, to: 24 }] },
-      { runId: 'run-a', source: 'query', position: 1, length: 30, intervals: [{ from: 1, to: 20 }] },
+      { runId: 'run-a', source: 'database', position: 40_312, id: 'chr1', length: 1000, intervals: [{ from: 5, to: 24 }] },
+      { runId: 'run-a', source: 'query', position: 1, id: 'q2', length: 30, intervals: [{ from: 1, to: 20 }] },
     ]);
     expect(alignmentHeaders(run, hsp, { query: 'q2', subject: '' }).subject).toBe('gnl|BL_ORD_ID|40312:5-24 run=3 subject_oid=40312 hsp=2.1 aligned');
   });
@@ -208,7 +208,7 @@ describe('subjects of a database, and subjects found as a query', () => {
       'q4:1-20 run=3 query_record=4 length=50 unit=nt hsps=4.1 hit_strand=plus',
     ]);
     expect(residueRequests(plan)).toEqual({
-      requests: [{ runId: 'run-a', source: 'query', position: 3, length: 50, intervals: [{ from: 1, to: 24 }] }],
+      requests: [{ runId: 'run-a', source: 'query', position: 3, id: 'q4', length: 50, intervals: [{ from: 1, to: 24 }] }],
       requestOf: [0, 0],
     });
   });

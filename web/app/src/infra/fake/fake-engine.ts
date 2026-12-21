@@ -63,6 +63,9 @@ export function fakeDatabaseLetters(oid: number, protein: boolean): string {
   return Array.from({ length: FAKE_DATABASE[oid]!.length }, (_, at) => word[(oid + at) % word.length]).join('');
 }
 
+/** The definition line of a sequence of FAKE_DATABASE, which is its title in a database without IDs of its own (made without -parse_seqids). */
+export const fakeDatabaseTitle = (oid: number): string => `${FAKE_DATABASE[oid]!.id} sequence ${oid + 1} of the FAKE database`;
+
 /** The OIDs of FAKE_DATABASE that a name of blastdbcmd's -db gives: those of its alias file, or all of a database's files; undefined where there is neither. */
 async function fakeDatabaseOids(name: string, protein: boolean, directory: readonly DirectoryFile[]): Promise<readonly number[] | undefined> {
   const alias = await directory.find((file) => file.name === `${name}.${protein ? 'pal' : 'nal'}`)?.file.text();
@@ -79,7 +82,7 @@ async function fakeDatabaseOids(name: string, protein: boolean, directory: reado
 }
 
 /**
- * What the fake's blastdbcmd writes, as NCBI's (BLAST+ 2.17.0) does: with `-entry all` a line of -outfmt (`%o`, `%l`, `%s`)
+ * What the fake's blastdbcmd writes, as NCBI's (BLAST+ 2.17.0) does: with `-entry all` a line of -outfmt (`%o`, `%l`, `%s`, `%a`, `%t`)
  * for each sequence of the names of -db, by ascending OID whatever their order, the letters cut to -range, or whole where
  * the range starts after their end; with `-entry_batch` nothing for `gnl|BL_ORD_ID|n`, which a version 5 database does not
  * find. It reads no other entry.
@@ -106,7 +109,7 @@ async function fakeBlastdbcmd(argv: readonly string[], directory: readonly Direc
   const lines = [...found].sort((a, b) => a - b).map((oid) => {
     const letters = fakeDatabaseLetters(oid, protein);
     const given = from > letters.length ? letters : letters.slice(from - 1, to || undefined);
-    return `${format.replace('%o', String(oid)).replace('%l', String(letters.length)).replace('%s', given)}\n`;
+    return `${format.replace('%o', String(oid)).replace('%l', String(letters.length)).replace('%s', given).replace('%a', `BL_ORD_ID:${oid}`).replace('%t', fakeDatabaseTitle(oid))}\n`;
   });
   return { lines: lines.join(''), errors: '', status: 0 };
 }

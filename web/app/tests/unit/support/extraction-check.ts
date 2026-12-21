@@ -14,11 +14,13 @@ import type { engineSession } from './node-engine';
 
 export type EngineSession = ReturnType<typeof engineSession>;
 
-/** An HSP's row of outfmt 6 with these fields, for the CLI's own coordinates and aligned letters. */
-const FIELDS = '6 qstart qend sstart send qframe sframe qseq sseq';
+/** An HSP's row of outfmt 6 with these fields, for the CLI's own coordinates and aligned letters, and its subject's title. */
+const FIELDS = '6 qstart qend sstart send qframe sframe qseq sseq stitle';
 interface Row {
   readonly query: Side;
   readonly subject: Side;
+  /** Empty for a record without a title. */
+  readonly title: string;
 }
 interface Side {
   readonly start: number;
@@ -27,10 +29,11 @@ interface Side {
   readonly aligned: string;
 }
 function rowOf(line: string): Row {
-  const [qstart, qend, sstart, send, qframe, sframe, qseq, sseq] = line.split('\t');
+  const [qstart, qend, sstart, send, qframe, sframe, qseq, sseq, stitle] = line.split('\t');
   return {
     query: { start: Number(qstart), end: Number(qend), frame: Number(qframe), aligned: qseq! },
     subject: { start: Number(sstart), end: Number(send), frame: Number(sframe), aligned: sseq! },
+    title: stitle === 'N/A' ? '' : stitle!,
   };
 }
 
@@ -132,6 +135,8 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
 
     const hits = await sequences(run, { role });
     expect(hits).toHaveLength(hsps.length);
+    const turnedHits = await sequences(run, { role, direction: 'hit' });
+    expect(turnedHits).toHaveLength(hsps.length);
     sides.forEach(({ start, end, frame, aligned }, i) => {
       const [from, to] = [Math.min(start, end), Math.max(start, end)];
       const got = hits[i]!.letters;
@@ -143,9 +148,20 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
       const origin = `run=${number}${round(i) === 0 ? '' : ` round=${round(i)}`}`;
       const numbered = role === 'subject' && database === true ? `subject_oid=${position(i)}` : `${role}_record=${position(i) + 1}${foundAs == null ? '' : ` found_as=query_record_${foundAs + 1}`}`;
       const size = `length=${written(i).length} unit=${program === 'blastn' || translated ? 'nt' : 'aa'}`;
-      expect(hits[i]!.header).toContain(`:${from}-${to} ${origin} ${numbered} ${size} hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} hit_strand=${minus ? 'minus' : 'plus'}`);
+      const place = `${origin} ${numbered} ${size} hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} hit_strand=${minus ? 'minus' : 'plus'}`;
+      // The subject's title is the one that the run's stitle has, which begins with the ID in a database without IDs of its
+      // own; stitle has none for a subject found as a query, and there is no such field for the query.
+      const { title } = rows[i]!;
+      const own = title === subject.id ? '' : title.startsWith(`${subject.id} `) ? title.slice(subject.id.length + 1) : title;
+      const ends = `${place}${own === '' ? '' : ` ${own}`}`;
+      const [header, turnedHeader] = [hits[i]!.header, turnedHits[i]!.header].map((each) => each.slice(each.indexOf(` ${origin}`) + 1)) as [string, string];
+      if (role === 'subject' && foundAs == null) expect(header, where(i)).toBe(ends);
+      expect(turnedHeader).toBe(header);
+      expect(hits[i]!.header).toContain(`:${from}-${to} ${place}`);
+      expect(turnedHits[i]!.header).toContain(`:${minus ? `c${to}-${from}` : `${from}-${to}`} ${place}`);
       expect(minus, where(i)).toBe(translated ? frame < 0 : program === 'blastn' && role === 'subject' && frame < 0);
       const turned = minus ? reverseComplement(got) : got;
+      same(turnedHits[i]!.letters, turned, `${where(i)} in its own direction`);
       same(translated ? translate(turned, codes[role]) : turned, aligned.replaceAll('-', ''), `${where(i)} aligned`);
       seen.strands[role].add(minus ? 'minus' : 'plus');
       if (aligned.includes('-')) seen.gaps++;
@@ -156,7 +172,7 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
       const [from, to] = [Math.min(start, end) - flanks.left, Math.max(start, end) + flanks.right];
       const { length } = written(i);
       same(flanked[i]!.letters, written(i).slice(Math.max(from, 1) - 1, to), `${where(i)} with flanks`);
-      expect(flanked[i]!.header.match(/ requested=(.*)$/)?.[1]).toBe(from < 1 || to > length ? `${from}-${to}` : undefined);
+      expect(flanked[i]!.header.match(/ requested=(\S+)/)?.[1]).toBe(from < 1 || to > length ? `${from}-${to}` : undefined);
       seen.ends[role].add(from < 1 ? (to > length ? 'both' : 'left') : to > length ? 'right' : 'none');
     });
 

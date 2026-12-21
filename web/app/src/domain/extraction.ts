@@ -2,24 +2,28 @@
 // chose, and the FASTA that the application writes from them. Two outputs, kept apart:
 //
 // - Sequences: the letters of a record as the engine's reader stores them (upper case, `U` of a nucleotide record as
-//   `T`, a `>?` gap line as `N` or `X`), in the record's own direction. A region is the HSP's interval (`hit`), that
+//   `T`, a `>?` gap line as `N` or `X`), in the record's own direction, or in that of its HSPs (`direction` 'hit'): then a
+//   nucleotide region of HSPs on the minus strand is written as its reverse complement. A region is the HSP's interval (`hit`), that
 //   interval with left and right flanks on the record's axis (`flanked`, left toward position 1), or the whole record
 //   (`whole`). Several HSPs on one record of one result list (a run's, or a PSI-BLAST round's) give one sequence each
 //   (`separate`, overlaps kept) or one interval from their smallest to their largest position (`spanning`); nothing else
 //   is merged. `whole` gives one sequence per record, listing every chosen HSP on it. Ends cut a region, and the header
 //   keeps the requested interval beside the actual one. The header (an application format, not NCBI's):
 //
-//     >{id}:{from}-{to} run={N}[ round={R}] {role}_record={K}[ found_as=query_record_{F}] length={L} unit={nt|aa} hsps={Q.R,...}[ more_hsps={M}] hit_strand={plus|minus|unknown|mixed}[ requested={a}-{b}]
+//     >{id}:{from}-{to} run={N}[ round={R}] {role}_record={K}[ found_as=query_record_{F}] length={L} unit={nt|aa} hsps={Q.R,...}[ more_hsps={M}] hit_strand={plus|minus|unknown|mixed}[ requested={a}-{b}][ {title}]
 //
-//   {from}-{to} is the extracted interval (1-based, both ends included, from <= to, whatever the strand); N the run's
-//   number; `round` only for a run with rounds; role `query` or `subject`; K the record's position in the run's input
-//   plus 1, which tells records with the same ID apart. The subject of a run of -db has `subject_oid={OID}` in place of
-//   `subject_record`. `found_as` only for a subject that the run found as a query and shows as it (losat/domain
-//   `ShownIds.subjectLengths`): its coordinates are on that query, whose letters the sequence has. L is the record's
-//   length in its unit; Q.R each HSP (query record + 1, HSP rank + 1), the first 10 of them, and M the number of the
-//   others, where a sequence has more; hit_strand the strand of all the HSPs on this record (`unknown` for a BLASTN HSP of
-//   one letter, whose record does not give it; `mixed` where they differ); `requested` only where the record's ends cut the
-//   region (a may be 0 or less, b more than L).
+//   {from}-{to} is the extracted interval (1-based, both ends included, from <= to, whatever the strand); a reverse
+//   complement has `c{to}-{from}` in its place, as in NCBI's files. Two sequences of one interval begin with the same word:
+//   the HSPs tell them apart, and no suffix is made up. N is the run's number; `round` only for a run with rounds; role
+//   `query` or `subject`; K the record's position in the run's input plus 1, which tells records with the same ID apart.
+//   The subject of a run of -db has `subject_oid={OID}` in place of `subject_record`. `found_as` only for a subject that the
+//   run found as a query and shows as it (losat/domain `ShownIds.subjectLengths`): its coordinates are on that query, whose
+//   letters and title the sequence has. L is the record's length in its unit; Q.R each HSP (query record + 1, HSP rank + 1),
+//   the first 10 of them, and M the number of the others, where a sequence has more; hit_strand the strand of all the HSPs
+//   on this record (`unknown` for a BLASTN HSP of one letter, whose record does not give it; `mixed` where they differ);
+//   `requested` only where the record's ends cut the region (a may be 0 or less, b more than L). The title is the record's
+//   definition line without its ID, at the end as in NCBI's files; where a database has several for one sequence, the one
+//   of the ID that the results show.
 //
 // - Gapped alignments: for each HSP, the query and subject rows of its HSP record (`query_aligned`, `subject_aligned`)
 //   exactly as the engine wrote them, never derived from the original letters, with the record's coordinates (start >
@@ -29,7 +33,8 @@
 //     >{sid}:{s_start}-{s_end} run={N}[ round={R}] subject_record={K}[ found_as=query_record_{F}] hsp={Q.R} aligned[ frame={f}]
 //
 //   `frame` only for a translated sequence; `found_as` as above, `found_as=unknown` where the run's queries do not tell
-//   which one it is. An HSP whose record has no aligned rows has no alignment to write.
+//   which one it is. An HSP whose record has no aligned rows has no alignment to write. No record is read for this file,
+//   so it has no titles.
 //
 // Letters are wrapped at 60 per line. `extractionFasta` writes the sequences as it reads the letters: each record is
 // read once for all its sequences, and a sequence longer than one read is written in parts, so what is held does not
@@ -136,9 +141,14 @@ export type ExtractionRegion =
 /** How several HSPs on one record of one result list become sequences. */
 export type ExtractionJoin = 'separate' | 'spanning';
 
+/** 'record': as the record has the letters; 'hit': the reverse complement for HSPs on the minus strand of a nucleotide record. */
+export type ExtractionDirection = 'record' | 'hit';
+
 export interface ExtractionOptions {
   readonly region: ExtractionRegion;
   readonly join: ExtractionJoin;
+  /** The direction of the sequences: their records' own (without it), or that of their HSPs. */
+  readonly direction?: ExtractionDirection;
 }
 
 /** One sequence to extract: an interval of one record of a run. */
@@ -148,6 +158,8 @@ export interface ExtractionPiece extends Omit<ExtractionTarget, 'span' | 'hsp'> 
   /** The labels of the HSPs that the piece is for, in the order given. */
   readonly hsps: readonly string[];
   readonly strand: Strand | 'mixed';
+  /** The sequence is the reverse complement of the interval's letters (`ExtractionDirection` 'hit'). */
+  readonly reversed?: true;
 }
 
 export interface ExtractionPlan {
@@ -175,6 +187,18 @@ export interface ResidueRequest {
  * requests on one input or database come one after another, by rising position, so that one pass over it gives them.
  */
 export type ReadResidues = (requests: readonly ResidueRequest[]) => AsyncIterable<Uint8Array>;
+
+/** A record whose letters and title an extraction reads. */
+export interface RecordRequest extends ResidueRequest {
+  /** The ID that the results show, which tells the title to take where a database has several for one sequence. */
+  readonly id: string;
+}
+
+/**
+ * Reads the titles of records: the bytes of each one's definition line after its ID, none for a record without a title,
+ * in the order of the requests, which is that of `ReadResidues`.
+ */
+export type ReadTitles = (requests: readonly RecordRequest[]) => Promise<readonly Uint8Array[]>;
 
 /** "3.2": the query record + 1 and the HSP rank + 1 (the HSP's place in the results). */
 export const hspLabel = (qIdx: number, rank: number): string => `${qIdx + 1}.${rank + 1}`;
@@ -258,17 +282,19 @@ export function planExtraction(targets: readonly ExtractionTarget[], options: Ex
       group.push(target);
     }
   }
-  const { region, join } = options;
+  const { region, join, direction = 'record' } = options;
   const cut = (wanted: Interval, length: number): ClippedInterval =>
     region.kind === 'flanked' ? flanked(wanted, region.flanks, length) : clipToRecord(wanted, length);
   const piece = (members: readonly ExtractionTarget[], interval: ClippedInterval): ExtractionPiece => {
     const { runId, runNumber, round, role, position, source, foundAs, recordId, recordLength, unit } = members[0]!;
+    const strand = commonStrand(members.map((member) => member.span));
     return {
       ...{ runId, runNumber, round, role, position, source, recordId, recordLength, unit },
       ...(foundAs === undefined ? {} : { foundAs }),
       interval,
       hsps: [...new Set(members.map((member) => member.hsp))],
-      strand: commonStrand(members.map((member) => member.span)),
+      strand,
+      ...(direction === 'hit' && unit === 'nt' && strand === 'minus' ? { reversed: true } : {}),
     };
   };
   const pieces: ExtractionPiece[] = [];
@@ -297,9 +323,9 @@ function unknownStrandNote(target: ExtractionTarget): string {
 }
 
 /** What a plan reads: one request per record, in the order in which the pieces first need them, and the request of each piece. */
-export function residueRequests(plan: ExtractionPlan): { readonly requests: readonly ResidueRequest[]; readonly requestOf: readonly number[] } {
+export function residueRequests(plan: ExtractionPlan): { readonly requests: readonly RecordRequest[]; readonly requestOf: readonly number[] } {
   const indices = new Map<string, number>();
-  const wanted: { runId: string; source: ResidueSource; position: number; length: number; intervals: Interval[] }[] = [];
+  const wanted: { runId: string; source: ResidueSource; position: number; id: string; length: number; intervals: Interval[] }[] = [];
   const requestOf = plan.pieces.map((piece) => {
     const position = piece.foundAs ?? piece.position;
     const key = JSON.stringify([piece.runId, piece.source, position]);
@@ -307,7 +333,7 @@ export function residueRequests(plan: ExtractionPlan): { readonly requests: read
     if (index === undefined) {
       index = wanted.length;
       indices.set(key, index);
-      wanted.push({ runId: piece.runId, source: piece.source, position, length: piece.recordLength, intervals: [] });
+      wanted.push({ runId: piece.runId, source: piece.source, position, id: piece.recordId, length: piece.recordLength, intervals: [] });
     }
     const request = wanted[index]!;
     if (request.length !== piece.recordLength) {
@@ -320,11 +346,12 @@ export function residueRequests(plan: ExtractionPlan): { readonly requests: read
   return { requests: wanted.map((request) => ({ ...request, intervals: covered(request.intervals) })), requestOf };
 }
 
-/** The letters of a request that later pieces need, and where each of its intervals starts in them. */
+/** The letters of a request that later pieces need, where each of its intervals starts in them, and its record's title. */
 interface HeldResidues {
   readonly intervals: readonly Interval[];
   readonly starts: Float64Array;
   readonly letters: Uint8Array;
+  readonly title?: Uint8Array;
 }
 
 const lettersOf = (request: ResidueRequest): number => request.intervals.reduce((sum, each) => sum + intervalLength(each), 0);
@@ -333,8 +360,10 @@ const lettersOf = (request: ResidueRequest): number => request.intervals.reduce(
  * The FASTA file of a plan's sequences in blocks, in the order of its pieces. `read` is asked for each record once,
  * whatever the number of pieces on it; records are read together up to EXTRACTION_READ_RESIDUES letters and
  * EXTRACTION_READ_RECORDS records. The letters that the pieces on a record need are held from its reading to its last
- * piece; a longer sequence that is its record's only one is written as it is read, and not held. `onRecords` is told how
- * many of the records to read have all their letters, 0 of them first.
+ * piece; a longer sequence that is its record's only one is written as it is read, and not held, unless it is a reverse
+ * complement, which begins with its last letter. `onRecords` is told how many of the records to read have all their
+ * letters, 0 of them first. `readTitles` is asked for the titles of the records that are read together, before their
+ * letters; without it the headers have none.
  */
 export async function* extractionFasta(
   plan: ExtractionPlan,
@@ -342,6 +371,7 @@ export async function* extractionFasta(
   maxResidues = EXTRACTION_READ_RESIDUES,
   maxRecords = EXTRACTION_READ_RECORDS,
   onRecords?: (read: number, of: number) => void,
+  readTitles?: ReadTitles,
 ): AsyncGenerator<Uint8Array, void, void> {
   if (!Number.isSafeInteger(maxResidues) || maxResidues < FASTA_LINE_WIDTH || maxResidues % FASTA_LINE_WIDTH !== 0) {
     throw new RangeError(`a read of ${maxResidues} letters is not a whole number of lines of ${FASTA_LINE_WIDTH}`);
@@ -359,9 +389,10 @@ export async function* extractionFasta(
     if (at === next) {
       let letters = lettersOf(requests[next]!);
       let end = next + 1;
-      if (letters > maxResidues && lastPiece[at] === i) {
+      if (letters > maxResidues && lastPiece[at] === i && piece.reversed !== true) {
         next = end;
-        yield* streamed(piece, read([requests[at]!]));
+        const [title] = (await readTitles?.([requests[at]!])) ?? [];
+        yield* streamed(piece, title, read([requests[at]!]));
         onRecords?.(end, requests.length);
         continue;
       }
@@ -369,7 +400,7 @@ export async function* extractionFasta(
       const batch = requests.slice(next, end);
       const before = next;
       const onRead = onRecords === undefined ? undefined : (count: number): void => onRecords(before + count, requests.length);
-      for (const [k, residues] of (await readTogether(batch, read, onRead)).entries()) held.set(before + k, residues);
+      for (const [k, residues] of (await readTogether(batch, read, readTitles, onRead)).entries()) held.set(before + k, residues);
       next = end;
     }
     yield* written(piece, held.get(at)!, maxResidues);
@@ -378,9 +409,9 @@ export async function* extractionFasta(
 }
 
 /** The FASTA of a piece as its letters arrive. */
-async function* streamed(piece: ExtractionPiece, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array, void, void> {
+async function* streamed(piece: ExtractionPiece, title: Uint8Array | undefined, chunks: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array, void, void> {
   const expected = intervalLength(piece.interval.actual);
-  yield headerLine(sequenceHeader(piece));
+  yield headerLine(sequenceHeader(piece), title);
   const lines = lineWriter();
   let count = 0;
   for await (const letters of chunks) {
@@ -406,9 +437,21 @@ function* written(piece: ExtractionPiece, held: HeldResidues, maxResidues: numbe
   }
   const start = held.starts[low]! + actual.from - held.intervals[low]!.from;
   const letters = held.letters.subarray(start, start + intervalLength(actual));
-  yield headerLine(sequenceHeader(piece));
-  for (let from = 0; from < letters.length; from += maxResidues) yield fastaLines(letters.subarray(from, from + maxResidues));
+  yield headerLine(sequenceHeader(piece), held.title);
+  for (let from = 0; from < letters.length; from += maxResidues) {
+    const to = Math.min(from + maxResidues, letters.length);
+    yield fastaLines(piece.reversed === true ? reverseComplement(letters.subarray(letters.length - to, letters.length - from)) : letters.subarray(from, to));
+  }
 }
+
+/** The complement of each letter of a nucleotide record as the reader stores it; `S`, `W`, `N` and every other byte are their own. */
+const COMPLEMENT = Uint8Array.from({ length: 256 }, (_, byte) => byte);
+for (const [a, b] of ['AT', 'CG', 'MK', 'RY', 'BV', 'DH']) {
+  COMPLEMENT[a!.charCodeAt(0)] = b!.charCodeAt(0);
+  COMPLEMENT[b!.charCodeAt(0)] = a!.charCodeAt(0);
+}
+
+const reverseComplement = (letters: Uint8Array): Uint8Array => letters.map((_, i) => COMPLEMENT[letters[letters.length - 1 - i]!]!);
 
 /** The order in which `ReadResidues` takes requests: by input, and by rising position in it. */
 function byPlace(a: ResidueRequest, b: ResidueRequest): number {
@@ -417,24 +460,33 @@ function byPlace(a: ResidueRequest, b: ResidueRequest): number {
   return a.position - b.position;
 }
 
-/** Reads the requests together and gives the letters of each. `onRead` is told how many of them have all their letters, when that changes. */
-async function readTogether(requests: readonly ResidueRequest[], read: ReadResidues, onRead?: (count: number) => void): Promise<readonly HeldResidues[]> {
-  const held = requests.map((request): HeldResidues => {
+/** Reads the requests together and gives the letters and the title of each. `onRead` is told how many of them have all their letters, when that changes. */
+async function readTogether(
+  requests: readonly RecordRequest[],
+  read: ReadResidues,
+  readTitles?: ReadTitles,
+  onRead?: (count: number) => void,
+): Promise<readonly HeldResidues[]> {
+  const order = requests.map((_, i) => i).sort((a, b) => byPlace(requests[a]!, requests[b]!));
+  const inOrder = order.map((i) => requests[i]!);
+  const titles = await readTitles?.(inOrder);
+  const titleOf = new Map(titles === undefined ? [] : order.map((i, k) => [i, titles[k]!]));
+  const held = requests.map((request, index): HeldResidues => {
     const starts = new Float64Array(request.intervals.length);
     let letters = 0;
     request.intervals.forEach((each, i) => {
       starts[i] = letters;
       letters += intervalLength(each);
     });
-    return { intervals: request.intervals, starts, letters: new Uint8Array(letters) };
+    const title = titleOf.get(index);
+    return { intervals: request.intervals, starts, letters: new Uint8Array(letters), ...(title === undefined ? {} : { title }) };
   });
   const expected = held.reduce((sum, each) => sum + each.letters.length, 0);
-  const order = requests.map((_, i) => i).sort((a, b) => byPlace(requests[a]!, requests[b]!));
   let count = 0;
   /** The requests that have all their letters, and the letters that the next one has. Every request asks for a letter. */
   let k = 0;
   let filled = 0;
-  for await (const chunk of read(order.map((i) => requests[i]!))) {
+  for await (const chunk of read(inOrder)) {
     count += chunk.length;
     if (count > expected) break;
     const before = k;
@@ -473,12 +525,12 @@ const HEADER_HSPS = 10;
 const hspsText = (hsps: readonly string[]): string =>
   `hsps=${hsps.slice(0, HEADER_HSPS).join(',')}${hsps.length > HEADER_HSPS ? ` more_hsps=${hsps.length - HEADER_HSPS}` : ''}`;
 
-/** The header line of a sequence (without `>` and the line end); see the file comment. */
+/** The header line of a sequence (without `>`, its record's title and the line end); see the file comment. */
 export function sequenceHeader(piece: ExtractionPiece): string {
   const { actual, requested } = piece.interval;
   return (
-    `${recordLabel(piece.recordId, piece)}:${intervalText(actual)} ${placeText(piece)} length=${piece.recordLength} unit=${piece.unit} ` +
-    `${hspsText(piece.hsps)} hit_strand=${piece.strand}` +
+    `${recordLabel(piece.recordId, piece)}:${piece.reversed === true ? `c${actual.to}-${actual.from}` : intervalText(actual)} ${placeText(piece)} ` +
+    `length=${piece.recordLength} unit=${piece.unit} ${hspsText(piece.hsps)} hit_strand=${piece.strand}` +
     (isClipped(piece.interval) ? ` requested=${requested.from}-${requested.to}` : '')
   );
 }
@@ -525,8 +577,14 @@ export function alignmentFasta(run: RunRef, hsp: AlignedHsp, ids: AlignedIds): U
 
 const encoder = new TextEncoder();
 const LF = 0x0a;
+const SPACE = 0x20;
+const DELETE = 0x7f;
 
-const headerLine = (header: string): Uint8Array => encoder.encode(`>${header}\n`);
+/** The bytes of a header line: a title is written as its record has it, in whatever encoding, on this one line. */
+function headerLine(header: string, title?: Uint8Array): Uint8Array {
+  if (title === undefined || title.length === 0) return encoder.encode(`>${header}\n`);
+  return joined([encoder.encode(`>${header} `), title.map((byte) => (byte < SPACE || byte === DELETE ? SPACE : byte)), Uint8Array.of(LF)]);
+}
 
 function joined(parts: readonly Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));

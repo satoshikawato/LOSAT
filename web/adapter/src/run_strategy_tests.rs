@@ -1237,11 +1237,22 @@ fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
         Some(&subject),
         conffile.clone(),
     ));
-    for (option, name) in [("-in_pssm", &in_pssm), ("-in_msa", &in_msa)] {
+    // A subject that the alignment finds: one of its own sequences.
+    let aligned = std::fs::read_to_string(&in_msa).unwrap();
+    let residues: String = aligned
+        .lines()
+        .filter_map(|line| line.strip_prefix("s1 "))
+        .flat_map(|row| row.chars().filter(char::is_ascii_uppercase))
+        .collect();
+    let msa_subject = format!(">s1\n{residues}\n").into_bytes();
+    for (option, name, subject) in [
+        ("-in_pssm", &in_pssm, &subject),
+        ("-in_msa", &in_msa, &msa_subject),
+    ] {
         cases.push((
             of(&[&[option, name][..], &subjects].concat(), &rounds),
             None,
-            Some(&subject),
+            Some(subject),
             name.clone(),
         ));
     }
@@ -1267,7 +1278,9 @@ fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
                 panic!("{argv:?} {option}: {} files", other_files.len());
             };
             assert_eq!(other_name, "other.pssm");
-            assert!(!pssm.is_empty() && !same[&6].is_empty(), "{argv:?}");
+            // The searches find hits, so their outputs depend on the inputs.
+            let has_hits = other.get(&6).is_some_and(|rows| !rows.is_empty());
+            assert!(!pssm.is_empty() && has_hits, "{argv:?}: no hits");
             let plain = name.rsplit("./").next().unwrap();
             assert!(
                 same_files == [(plain.to_string(), pssm.clone())],

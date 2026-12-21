@@ -2273,7 +2273,8 @@ fn a_pssm_file_of_a_standard_stream_is_the_run_s_file_of_the_stream() {
     );
 }
 
-/// A receiver of a search of LOSAT Web whose queries are the file `query`, with a list file.
+/// A receiver of a search of LOSAT Web whose queries are the file `query`, with a subject and a
+/// list file in the folder `in`.
 struct Queries {
     registered: Vec<Vec<u8>>,
     read: Vec<Vec<u8>>,
@@ -2282,7 +2283,7 @@ struct Queries {
 impl Queries {
     fn run_files(query: &str) -> RunFiles {
         RunFiles::receiver(Arc::new(Queries {
-            registered: vec![query.into()],
+            registered: vec![query.into(), b"in/s.fa".to_vec()],
             read: vec![b"in/ids.txt".to_vec()],
         }))
     }
@@ -2302,7 +2303,7 @@ impl FileReceiver for Queries {
     }
 
     fn query_files(&self) -> &[Vec<u8>] {
-        &self.registered
+        &self.registered[..1]
     }
 }
 
@@ -2318,7 +2319,7 @@ fn a_pssm_file_takes_the_name_of_a_file_that_the_run_reads() {
         ("./q.fa", "q.fa"),
         ("in/../q.fa", "q.fa"),
         ("/proc/self/cwd/q.fa", "q.fa"),
-        ("in/ids.txt", "in/ids.txt"),
+        ("in/s.fa", "in/s.fa"),
     ] {
         let target = pssm_file(&files, name);
         assert_eq!(target.name(), file.as_bytes(), "{name}");
@@ -2340,6 +2341,16 @@ fn a_pssm_file_takes_the_name_of_a_file_that_the_run_reads() {
             "{name}"
         );
     }
+    // A list of the database's sequences, a file of the run's directory (`read_files`).
+    assert_eq!(pssm_file(&files, "in/ids.txt").name(), b"in/ids.txt");
+    assert_eq!(
+        files.pssm_refusal(RunFileOption::OutPssm, Path::new("in/ids.txt"), false),
+        None
+    );
+    assert_eq!(
+        files.strategy_target(OsStr::new("in/ids.txt"), &[]),
+        StrategyTarget::Existing
+    );
 }
 
 /// The PSSM names that LOSAT Web refuses (`RunFiles::pssm_refusal`): with `-save_each_pssm` one

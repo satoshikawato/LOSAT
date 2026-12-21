@@ -146,7 +146,7 @@ export function formQuestions(
  */
 export function unavailableAfter(before: Unavailable | undefined, questions: readonly Question[]): Unavailable | undefined {
   const found = questions.flatMap(({ key, asked, unavailable }) => {
-    const message = unavailable ?? (asked ? before?.[key]?.message : undefined);
+    const message = unavailable;
     return message === undefined ? [] : [[key, { message, asked }] as const];
   });
   return found.length === 0 ? undefined : Object.fromEntries(found);

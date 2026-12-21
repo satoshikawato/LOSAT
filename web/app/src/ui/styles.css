@@ -2278,6 +2278,64 @@ label.inline {
   padding-left: 12px;
 }
 
+/* The candidates: the mark, #, subject and query, subject range, strand, E value, run and mode, note, buttons. */
+.candidate-grid {
+  display: grid;
+  gap: 6px;
+  align-items: center;
+  grid-template-columns: 24px 4ch minmax(16ch, 1fr) 17ch 7ch 9.5ch 8ch minmax(12ch, 22ch) 312px;
+}
+
+/* A second line under a value. */
+.candidate-id,
+.candidate-more {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.candidate-grid > [data-field='note'],
+.candidate-grid > [data-field='actions'] {
+  overflow: visible;
+}
+
+.candidate-grid > [data-field='note'] input {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.candidate-grid > [data-field='actions'] {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.candidate-grid > [data-field='actions'] button {
+  padding: 4px 8px;
+  font-size: 1em;
+}
+
+.extract,
+.candidate-origins {
+  margin-top: 18px;
+}
+
+.extract-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 24px;
+  margin: 6px 0 10px;
+}
+
+.extract-flanks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  margin: 2px 0 4px 24px;
+}
+
 /* #, Bit score, E value, Identity, Length, Mismatches, Gap opens, Query, Subject, [Frames],
    Orientation, outfmt 0. The columns are 5 px apart (W4b). Identity holds "100.000" and
    Orientation "Not in the record" (13.3ch in Inter's italic) whole; the ranges give them the room
@@ -2665,6 +2723,64 @@ pre.range-text > .output-chunk {
   .subject-grid > [data-col='description'],
   .subject-grid > [data-field='description'] {
     order: 6;
+  }
+
+  /* A candidate is a card: the mark, # and subject with its query; range, strand and E value; run; note; buttons. */
+  .candidate-grid.table-row {
+    grid-template-columns: 24px 3ch auto auto minmax(0, 1fr);
+    grid-template-rows: 58px 20px 18px 40px 36px;
+    gap: 2px 8px;
+    align-items: center;
+    padding: 4px 8px 4px 0;
+  }
+
+  .candidate-grid > [data-field='mark'],
+  .candidate-grid > [data-field='n'] {
+    align-self: start;
+    line-height: 24px;
+  }
+
+  .candidate-grid > [data-field='subject'] {
+    grid-column: 3 / -1;
+    align-self: start;
+  }
+
+  /* An ID takes a second line, broken after _ . | or : (a <wbr>), rather than ending in an ellipsis. */
+  .candidate-id {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    font-weight: 600;
+    white-space: normal;
+    line-height: 19px;
+  }
+
+  .candidate-grid > [data-field='range'] {
+    grid-column: 3;
+  }
+
+  .candidate-grid > [data-field='evalue'] {
+    text-align: left;
+  }
+
+  .candidate-grid > [data-field='run'],
+  .candidate-grid > [data-field='note'] {
+    grid-column: 3 / -1;
+  }
+
+  .candidate-more {
+    display: inline;
+  }
+
+  .candidate-grid > [data-field='actions'] {
+    grid-column: 1 / -1;
+    padding-left: 8px;
+    justify-content: space-between;
+  }
+
+  .candidate-grid > [data-field='actions'] button {
+    min-height: 36px;
   }
 
   /* HSPs: #, Bit score, E value, [Frames], Query, Subject, Orientation, Identity, Length,

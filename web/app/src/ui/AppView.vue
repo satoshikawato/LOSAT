@@ -27,8 +27,9 @@ import type { SubjectDatabase } from '../application/subject-database';
 import type { ExampleLoader } from '../application/examples';
 import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
 import type { MaskingDraft } from '../application/masking-draft';
-import type { ResultsBrowser } from '../application/results';
+import type { HspId, ResultsBrowser } from '../application/results';
 import type { ToolDraft } from '../application/tool-draft';
+import { formatCount } from './format';
 import { fastaFiles } from './fasta-files';
 import { NO_MARKS, type SubjectMarks } from './subject-marks';
 import { useStore } from './useStore';
@@ -63,11 +64,12 @@ const props = defineProps<{
   availability: Availability;
   usesFakeEngine: boolean;
 }>();
-/** Search, Results, and Tools (with sub-tabs for WindowMasker, Masking, makeblastdb, and Format Archive): tabs, each with its panel (WA2-AX-12). */
+/** Search, Results, Candidates (with their number), and Tools (with sub-tabs for WindowMasker, Masking, makeblastdb, and Format Archive): tabs, each with its panel (WA2-AX-12). */
 const ids = useId();
 const MAIN_TABS = [
   { value: 'search', label: 'Search', testid: 'tab-search', id: `${ids}-search-tab`, panel: `${ids}-search` },
   { value: 'results', label: 'Results', testid: 'tab-results', id: `${ids}-results-tab`, panel: `${ids}-results` },
+  { value: 'candidates', label: 'Candidates', testid: 'tab-candidates', id: `${ids}-candidates-tab`, panel: `${ids}-candidates` },
   { value: 'tools', label: 'Tools', testid: 'tab-tools', id: `${ids}-tools-tab`, panel: `${ids}-tools` },
 ] as const;
 const TOOL_TABS = [
@@ -112,12 +114,17 @@ function lazyPanel<T extends Component>(tab: MainTab, loader: () => Promise<{ de
 }
 const resultsLazy = lazyPanel('results', () => import('./ResultsPanel.vue'));
 const ResultsPanel = resultsLazy.component;
+const CandidatesPanel = lazyPanel('candidates', () => import('./CandidatesPanel.vue')).component;
 const WindowMaskerPanel = lazyPanel('windowmasker', () => import('./WindowMaskerPanel.vue')).component;
 const MaskingPanel = lazyPanel('masking', () => import('./MaskingPanel.vue')).component;
 const makeblastdbLazy = lazyPanel('makeblastdb', () => import('./MakeblastdbPanel.vue'));
 const MakeblastdbPanel = makeblastdbLazy.component;
 const FormatArchivePanel = lazyPanel('blast_formatter', () => import('./FormatArchivePanel.vue')).component;
 const state = useStore(props.coordinator.state);
+const candidatesState = useStore(props.candidates.state);
+const mainTabItems = computed(() =>
+  MAIN_TABS.map((each) => (each.value === 'candidates' ? { ...each, label: `Candidates (${formatCount(candidatesState.value.candidates.length)})` } : each)),
+);
 const attentionState = useStore(props.attention.state);
 const availabilityState = useStore(props.availability.state);
 /**
@@ -130,10 +137,10 @@ const unavailable = computed(() => {
   const message = problem ?? missingPart;
   return message === undefined ? undefined : withRemedy(message, state.value.runs.some(holdsResults));
 });
-type ToolTab = Exclude<MainTab, 'search' | 'results'>;
-type TopTab = 'search' | 'results' | 'tools';
+type TopTab = 'search' | 'results' | 'candidates' | 'tools';
+type ToolTab = Exclude<MainTab, TopTab>;
 function isToolTab(value: MainTab): value is ToolTab {
-  return value !== 'search' && value !== 'results';
+  return value !== 'search' && value !== 'results' && value !== 'candidates';
 }
 /** The tab shown. Choosing one goes through the page's history, so Back on the results returns to the form (tab-history.ts). */
 const shown = ref<MainTab>('search');
@@ -142,6 +149,7 @@ const lastTool = ref<ToolTab>('windowmasker');
 const navigation = tabNavigation(window.history);
 /** How far each form tab was scrolled, and what had the focus, when it was left: Back returns there, as between pages. */
 const forms = {
+  candidates: { scroll: 0, focus: null as Element | null },
   search: { scroll: 0, focus: null as Element | null },
   windowmasker: { scroll: 0, focus: null as Element | null },
   masking: { scroll: 0, focus: null as Element | null },
@@ -182,10 +190,13 @@ const storageNoticeVisible = computed(() => hasStorageNotice(state.value.storage
  * and say their messages as they change.
  */
 const toolPanelsMounted = ref(false);
+/** Whether the Candidates' panel is in the page: from its first visit, with its choices for the files then kept. */
+const candidatesMounted = ref(false);
 // Load tool `-xmlhelp` descriptions (and saved counts) lazily on the first visit to each tool tab
 // so startup on Search does not issue extra worker calls.
 watchEffect(() => {
   if (isToolTab(shown.value)) toolPanelsMounted.value = true;
+  if (shown.value === 'candidates') candidatesMounted.value = true;
   if (shown.value === 'windowmasker') {
     props.toolDraft.ensureLoaded();
     props.counts.refreshList();
@@ -256,7 +267,7 @@ useRunAnnouncements(state, useStore(props.results.state));
 const resultsView = ref<ResultsView>('hits');
 /** The subjects marked in the Descriptions, and the FASTA files asked there and in the Candidates tab: kept while another tab is shown. */
 const marks = shallowRef<SubjectMarks>(NO_MARKS);
-const files = fastaFiles(props.candidates, useStore(props.candidates.state), state);
+const files = fastaFiles(props.candidates, candidatesState, state);
 
 /**
  * Opens a run's results: "Run LOSAT" goes straight to the results page of the run it started, as
@@ -268,6 +279,19 @@ async function openResults(runId: string): Promise<void> {
   void props.results.open(runId);
   const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsLazy.failed);
   panel?.showHeading();
+}
+
+/** "Show in results" of a candidate: its run's results, with its Range in view. */
+async function showCandidate(id: HspId): Promise<void> {
+  tab.value = 'results';
+  const { runId, phase } = props.results.state.get();
+  if (runId !== id.runId || phase !== 'ready') await props.results.open(id.runId);
+  const panel = await whenRefReady(resultsPanel, hasShowHeading, () => shown.value === 'results', resultsLazy.failed);
+  const now = props.results.state.get();
+  if (now.runId !== id.runId) return;
+  // Results that cannot be read say why under the heading.
+  if (now.phase === 'ready') await panel?.showHsp(id);
+  else panel?.showHeading();
 }
 
 /**
@@ -477,7 +501,7 @@ onUnmounted(() => {
   </div>
   <!-- The tabs stay in the page's navigation landmark, which they were before they were tabs (WA2-AX-12). -->
   <nav aria-label="Main">
-    <TabList ref="mainTabs" v-model="topTab" class="main-tabs" label="Main" :tabs="MAIN_TABS" />
+    <TabList ref="mainTabs" v-model="topTab" class="main-tabs" label="Main" :tabs="mainTabItems" />
   </nav>
   <!-- data-losat: whether LOSAT works now, also while a press keeps the alert above as it was (the E2E tests wait for it). -->
   <main ref="mainArea" class="layout" :data-losat="unavailable === undefined ? 'available' : 'unavailable'">
@@ -521,11 +545,23 @@ onUnmounted(() => {
         @use-as-repeats-database="useAsRepeatsDatabase"
         @use-as-mask-data="useAsMaskData"
       />
-      <div
-        v-show="topTab === 'tools'"
+      <CandidatesPanel
+        v-if="candidatesMounted"
+        v-show="tab === 'candidates'"
         :id="MAIN_TABS[2].panel"
         role="tabpanel"
         :aria-labelledby="MAIN_TABS[2].id"
+        :candidates="candidates"
+        :state="candidatesState"
+        :files="files"
+        :runs="state.runs"
+        @reveal="showCandidate"
+      />
+      <div
+        v-show="topTab === 'tools'"
+        :id="MAIN_TABS[3].panel"
+        role="tabpanel"
+        :aria-labelledby="MAIN_TABS[3].id"
         class="tools-panel"
         data-testid="tools-panel"
       >

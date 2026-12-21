@@ -7,7 +7,7 @@
 // engine's values; ties keep the engine's order. A check box marks a subject, as NCBI's, for the band's "Download" (the
 // subjects' sequences as FASTA) and "Add to candidates"; both take every HSP of a marked subject that the table lists,
 // also those that a view filter hides.
-import { computed, onMounted, ref, useId, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
 import { candidateKey, type Candidates, type CandidatesState } from '../application/candidates';
 import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
@@ -60,11 +60,13 @@ function mark(sIdxs: readonly number[], on: boolean): void {
   }
   marks.value = { list: list.value, sIdxs: next };
 }
-function markAll(on: boolean): void {
+async function markAll(on: boolean): Promise<void> {
   mark(
     props.state.subjects.map((subject) => subject.sIdx),
     on,
   );
+  // The main view has the marks: the count follows once it has given them back.
+  await nextTick();
   announce(markedText.value);
 }
 

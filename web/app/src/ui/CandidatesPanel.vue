@@ -1,0 +1,366 @@
+<script setup lang="ts">
+// The candidates (application/candidates.ts, REQ-14): the HSPs collected from the results of completed runs, in the
+// user's order, each with a note and the way back to its Range; under them the files made of the selected ones (their
+// sequences, and their gapped alignments), and the runs that they come from. A window for phones shows a card for each.
+import { computed, nextTick, ref, watch } from 'vue';
+import { sequencesNotWritten, type Candidate, type CandidateOrder, type Candidates, type CandidatesState } from '../application/candidates';
+import type { AnyRunView } from '../application/coordinator';
+import type { HspId } from '../application/results';
+import type { InputRole } from 'losat/domain';
+import { interval, spanOn } from '../domain/coordinates';
+import { hspLabel, recordLabel, type ExtractionJoin, type ExtractionRegion } from '../domain/extraction';
+import { inputLabel } from '../domain/input-parts';
+import { programById } from '../domain/programs';
+import { announce } from './announcer';
+import CommandText from './CommandText.vue';
+import { CANDIDATES_PLACE, type FastaFiles } from './fasta-files';
+import FastaFileStatus from './FastaFileStatus.vue';
+import { breakParts, formatCount, formatCounted, formatDateTime } from './format';
+import { useNarrow } from './useNarrow';
+import VirtualRows from './VirtualRows.vue';
+
+const props = defineProps<{ candidates: Candidates; state: CandidatesState; files: FastaFiles; runs: readonly AnyRunView[] }>();
+/** "Show in results" of a candidate. */
+const emit = defineEmits<{ reveal: [id: HspId] }>();
+
+const narrow = useNarrow();
+/** A phone shows three cards and half of the fourth: the cut one says that the list scrolls. */
+const ROWS = computed(() => (narrow.value ? { px: 192, max: 3.5 } : { px: 46, max: 10 }));
+const heading = ref<HTMLElement>();
+const list = ref<InstanceType<typeof VirtualRows>>();
+const gutter = ref(0);
+
+const count = computed(() => props.state.candidates.length);
+const chosen = computed(() => props.state.candidates.filter((candidate) => props.state.selected.has(candidate.key)));
+const selectedText = computed(() => `${formatCount(chosen.value.length)} of ${formatCounted(count.value, 'candidate')} selected`);
+
+const nameOf = (candidate: Candidate, role: InputRole) => {
+  const { id, position } = candidate[role];
+  return recordLabel(id, { role, position, source: role === 'subject' && candidate.run.database === true ? 'database' : role });
+};
+function rangeOf({ coordinates }: Candidate): string {
+  const { from, to } = interval(coordinates.s_start, coordinates.s_end);
+  return `${from} to ${to}`;
+}
+/** The strand of the subject; none for a protein. */
+const strandOf = ({ coordinates, subject }: Candidate) => (subject.unit === 'aa' ? '' : spanOn(coordinates, 'subject', 'nucleotide').strand);
+const modeOf = (candidate: Candidate) => programById(candidate.run.program).label;
+const hspOf = ({ id }: Candidate) => `HSP ${hspLabel(id.qIdx, id.rank)}${id.round === 0 ? '' : `, round ${id.round}`}`;
+const LOST = { removed: 'the browser removed the results', unreadable: 'the results cannot be read' } as const;
+const lostOf = (candidate: Candidate): string | undefined => {
+  const lost = props.state.lost.get(candidate.run.runId);
+  return lost === undefined ? undefined : LOST[lost];
+};
+
+/** The order applied last; 'moved' after Up or Down, or when candidates came after a sort. */
+const order = ref<CandidateOrder | 'moved'>('added');
+/** Counts the sorts: the list shows its first rows after each, and stays where it is after a move. */
+const sorts = ref(0);
+const ORDERS: readonly { readonly value: CandidateOrder; readonly label: string }[] = [
+  { value: 'added', label: 'Order added' },
+  { value: 'run', label: 'Run' },
+  { value: 'subject', label: 'Subject' },
+];
+watch(count, (now, before) => {
+  if (now === 0) order.value = 'added';
+  else if (now > before && order.value !== 'added') order.value = 'moved';
+});
+function sort(event: Event): void {
+  const wanted = ORDERS.find((item) => item.value === (event.target as HTMLSelectElement).value)?.value;
+  if (wanted === undefined) return;
+  props.candidates.sortBy(wanted);
+  order.value = wanted;
+  sorts.value++;
+}
+/** Up and Down: the focus goes with the candidate, on the same button. */
+async function move(position: number, by: -1 | 1): Promise<void> {
+  const to = position + by;
+  if (to < 0 || to >= count.value) return;
+  props.candidates.move(props.state.candidates[position]!.key, to);
+  order.value = 'moved';
+  await nextTick();
+  await list.value?.focusRow(to, by < 0 ? 'up' : 'down');
+}
+/** The candidate that takes the place of the one removed gets the focus, else the one before it, else the heading. */
+async function remove(position: number): Promise<void> {
+  props.candidates.remove([props.state.candidates[position]!.key]);
+  await nextTick();
+  if (count.value === 0) heading.value?.focus();
+  else await list.value?.focusRow(Math.min(position, count.value - 1), 'remove');
+}
+async function removeSelected(): Promise<void> {
+  if (chosen.value.length === 0) return;
+  props.candidates.remove(chosen.value.map((candidate) => candidate.key));
+  await nextTick();
+  if (count.value === 0) heading.value?.focus();
+}
+async function selectAll(event: Event): Promise<void> {
+  props.candidates.selectAll((event.target as HTMLInputElement).checked);
+  await nextTick();
+  announce(selectedText.value);
+}
+const toggle = (candidate: Candidate) => props.candidates.select([candidate.key], !props.state.selected.has(candidate.key));
+
+const role = ref<InputRole>('subject');
+const whole = ref(false);
+const flanks = ref({ left: '0', right: '0' });
+const join = ref<ExtractionJoin>('separate');
+/** A flank is a whole number of letters, 0 or more. */
+const flank = (text: string): number | undefined => (/^\d{1,9}$/.test(text.trim()) ? Number(text.trim()) : undefined);
+const region = computed<ExtractionRegion | undefined>(() => {
+  if (whole.value) return { kind: 'whole' };
+  const left = flank(flanks.value.left);
+  const right = flank(flanks.value.right);
+  if (left === undefined || right === undefined) return undefined;
+  return left === 0 && right === 0 ? { kind: 'hit' } : { kind: 'flanked', flanks: { left, right } };
+});
+const flankUnit = computed(() => {
+  const units = new Set(chosen.value.map((candidate) => candidate[role.value].unit));
+  return units.size === 1 ? [...units][0]! : 'nt or aa';
+});
+/** The candidates whose sequences cannot be written, and why, before a file is asked. */
+const notWritten = computed(() => sequencesNotWritten(chosen.value, role.value));
+const noSequences = computed(() => notWritten.value.reduce((sum, entry) => sum + entry.hsps.length, 0) === chosen.value.length);
+const ready = computed(() => chosen.value.length > 0 && props.state.busy === undefined);
+const sequencesReady = computed(() => ready.value && region.value !== undefined && !noSequences.value);
+const downloadButton = ref<HTMLButtonElement>();
+function downloadSequences(): void {
+  if (!sequencesReady.value) return;
+  props.files.extract(CANDIDATES_PLACE, { role: role.value, region: region.value!, join: whole.value ? 'separate' : join.value });
+}
+function downloadAlignments(): void {
+  if (ready.value) props.files.exportAlignments(CANDIDATES_PLACE);
+}
+
+const origins = computed(() => {
+  void props.state.candidates;
+  void props.runs;
+  return props.candidates.origins();
+});
+</script>
+
+<template>
+  <section class="candidates" data-testid="candidates">
+    <h2 ref="heading" tabindex="-1">Candidates</h2>
+    <p v-if="count === 0" class="muted" data-testid="candidates-empty">No candidates</p>
+    <template v-else>
+      <div class="result-table candidate-table">
+        <div class="tool-band">
+          <div class="band-tools">
+            <label class="check">
+              <input
+                type="checkbox"
+                :checked="chosen.length === count"
+                :indeterminate="chosen.length > 0 && chosen.length < count"
+                data-testid="candidates-select-all"
+                @change="selectAll"
+              />
+              select all
+            </label>
+            <span class="muted" data-testid="candidates-selected">{{ selectedText }}</span>
+            <label class="check">
+              Sort by
+              <select :value="order" data-testid="candidates-sort" @change="sort">
+                <option v-if="order === 'moved'" value="moved" disabled>Moved by hand</option>
+                <option v-for="item in ORDERS" :key="item.value" :value="item.value">{{ item.label }}</option>
+              </select>
+            </label>
+            <button type="button" :aria-disabled="chosen.length === 0 || undefined" data-testid="candidates-remove-selected" @click="removeSelected">
+              Remove selected
+            </button>
+          </div>
+        </div>
+        <div class="table-scroll" role="grid" aria-label="Candidates" :aria-rowcount="count + 1" :style="{ '--row-gutter': `${gutter}px` }">
+          <div class="table-head candidate-grid" :class="{ 'visually-hidden': narrow }" role="row" aria-rowindex="1">
+            <span role="columnheader"><span class="visually-hidden">Select</span></span>
+            <span class="num-head" role="columnheader">#</span>
+            <span role="columnheader">Subject and query</span>
+            <span role="columnheader">Subject range</span>
+            <span role="columnheader">Strand</span>
+            <span class="num-head" role="columnheader">E value</span>
+            <span role="columnheader">Run</span>
+            <span role="columnheader">Note</span>
+            <span role="columnheader"><span class="visually-hidden">Actions</span></span>
+          </div>
+          <VirtualRows
+            ref="list"
+            :count="count"
+            :row-px="ROWS.px"
+            :max-rows="ROWS.max"
+            :order-key="String(sorts)"
+            kind="grid"
+            testid="candidate-list"
+            @gutter="gutter = $event"
+          >
+            <template #row="{ position, tabindex }">
+              <div
+                v-for="candidate in [state.candidates[position]!]"
+                :key="candidate.key"
+                role="row"
+                :aria-rowindex="position + 2"
+                :aria-selected="state.selected.has(candidate.key)"
+                :tabindex="tabindex"
+                class="table-row candidate-grid"
+                :data-testid="`candidate-${position + 1}`"
+                :data-key="candidate.key"
+                @click.self="toggle(candidate)"
+              >
+                <span role="gridcell" data-field="mark">
+                  <label class="row-mark">
+                    <input
+                      type="checkbox"
+                      :checked="state.selected.has(candidate.key)"
+                      :tabindex="tabindex"
+                      :aria-label="`Select candidate ${position + 1}`"
+                      data-row-control="mark"
+                      :data-testid="`candidate-mark-${position + 1}`"
+                      @change="toggle(candidate)"
+                    />
+                  </label>
+                </span>
+                <span role="gridcell" class="num" data-field="n">{{ position + 1 }}</span>
+                <span role="gridcell" data-field="subject">
+                  <span class="candidate-id" :title="nameOf(candidate, 'subject')"
+                    ><template v-for="(part, i) in breakParts(nameOf(candidate, 'subject'))" :key="i">{{ part }}<wbr /></template
+                  ></span>
+                  <span class="candidate-more muted small" :title="`query ${nameOf(candidate, 'query')}`" data-field="query"
+                    >{{ hspOf(candidate) }}, query {{ nameOf(candidate, 'query') }}</span
+                  >
+                </span>
+                <span role="gridcell" data-field="range" :title="`${rangeOf(candidate)} of ${formatCount(candidate.subject.length)} ${candidate.subject.unit}`">{{
+                  rangeOf(candidate)
+                }}</span>
+                <span role="gridcell" data-field="strand">{{ strandOf(candidate) }}</span>
+                <span role="gridcell" class="num" data-field="evalue"><span v-if="narrow" class="muted">E value </span>{{ candidate.row.evalue }}</span>
+                <span role="gridcell" data-field="run" :title="candidate.run.title">
+                  <span>Run {{ candidate.run.number }}</span
+                  >&#32;<span class="candidate-more muted small" :class="{ error: lostOf(candidate) }">{{ lostOf(candidate) ?? modeOf(candidate) }}</span>
+                </span>
+                <span role="gridcell" data-field="note">
+                  <input
+                    type="text"
+                    :value="candidate.note"
+                    :tabindex="tabindex"
+                    placeholder="Note"
+                    :aria-label="`Note of candidate ${position + 1}`"
+                    :data-testid="`candidate-note-${position + 1}`"
+                    @input="candidates.setNote(candidate.key, ($event.target as HTMLInputElement).value)"
+                  />
+                </span>
+                <span role="gridcell" data-field="actions">
+                  <button
+                    type="button"
+                    :tabindex="tabindex"
+                    :aria-disabled="position === 0 || undefined"
+                    :aria-label="`Up: candidate ${position + 1}`"
+                    data-row-control="up"
+                    :data-testid="`candidate-up-${position + 1}`"
+                    @click="move(position, -1)"
+                  >
+                    Up
+                  </button>
+                  <button
+                    type="button"
+                    :tabindex="tabindex"
+                    :aria-disabled="position === count - 1 || undefined"
+                    :aria-label="`Down: candidate ${position + 1}`"
+                    data-row-control="down"
+                    :data-testid="`candidate-down-${position + 1}`"
+                    @click="move(position, 1)"
+                  >
+                    Down
+                  </button>
+                  <button
+                    type="button"
+                    :tabindex="tabindex"
+                    :aria-disabled="lostOf(candidate) !== undefined || undefined"
+                    :aria-label="`Show in results: candidate ${position + 1}`"
+                    data-row-control="reveal"
+                    :data-testid="`candidate-reveal-${position + 1}`"
+                    @click="lostOf(candidate) === undefined && emit('reveal', candidate.id)"
+                  >
+                    Show in results
+                  </button>
+                  <button
+                    type="button"
+                    :tabindex="tabindex"
+                    :aria-label="`Remove: candidate ${position + 1}`"
+                    data-row-control="remove"
+                    :data-testid="`candidate-remove-${position + 1}`"
+                    @click="remove(position)"
+                  >
+                    Remove
+                  </button>
+                </span>
+              </div>
+            </template>
+          </VirtualRows>
+        </div>
+      </div>
+
+      <section class="extract" data-testid="extract-form">
+        <h3>Download the selected candidates</h3>
+        <div class="extract-options">
+          <fieldset class="radios">
+            <legend>Sequence</legend>
+            <label class="radio"><input v-model="role" type="radio" value="subject" data-testid="extract-role-subject" /> Subject</label>
+            <label class="radio"><input v-model="role" type="radio" value="query" data-testid="extract-role-query" /> Query</label>
+          </fieldset>
+          <fieldset class="radios">
+            <legend>Region</legend>
+            <label class="radio"><input v-model="whole" type="radio" :value="false" data-testid="extract-region-hit" /> Hit range</label>
+            <div class="extract-flanks">
+              <span>with flanks:</span>
+              <label>Left <input v-model="flanks.left" type="text" inputmode="numeric" size="7" :disabled="whole" data-testid="extract-flank-left" /></label>
+              <label>Right <input v-model="flanks.right" type="text" inputmode="numeric" size="7" :disabled="whole" data-testid="extract-flank-right" /></label>
+              <span class="muted">{{ flankUnit }}</span>
+            </div>
+            <p v-if="region === undefined" class="error" data-testid="extract-flank-error">A flank is a whole number, 0 or more.</p>
+            <label class="radio"><input v-model="whole" type="radio" :value="true" data-testid="extract-region-whole" /> Complete sequence</label>
+          </fieldset>
+          <fieldset class="radios" :disabled="whole">
+            <legend>HSPs on the same sequence</legend>
+            <label class="radio"><input v-model="join" type="radio" value="separate" data-testid="extract-join-separate" /> Separate sequences</label>
+            <label class="radio"><input v-model="join" type="radio" value="spanning" data-testid="extract-join-spanning" /> One region spanning them</label>
+          </fieldset>
+        </div>
+        <p v-for="(entry, i) in notWritten.slice(0, 5)" :key="i" class="notice" data-testid="extract-not-written">
+          Run {{ entry.runNumber }}, {{ formatCounted(entry.hsps.length, 'candidate') }}: {{ entry.reason }}
+        </p>
+        <div class="band-buttons">
+          <button ref="downloadButton" type="button" :aria-disabled="!sequencesReady || undefined" data-testid="extract-download" @click="downloadSequences">
+            Download FASTA
+          </button>
+          <button type="button" :aria-disabled="!ready || undefined" data-testid="extract-aligned" @click="downloadAlignments">
+            Download gapped alignments (FASTA)
+          </button>
+        </div>
+        <FastaFileStatus :files="files" :state="state" :place="CANDIDATES_PLACE" @focus-lost="downloadButton?.focus()" />
+      </section>
+
+      <section class="candidate-origins" data-testid="candidate-origins">
+        <h3>Runs of the candidates</h3>
+        <template v-for="{ run, candidates: own } in origins" :key="run.snapshot.runId">
+          <h4>
+            Run {{ run.snapshot.number }}<template v-if="run.snapshot.title">: {{ run.snapshot.title }}</template>
+            <span class="muted small">{{ formatCounted(own, 'candidate') }}</span>
+          </h4>
+          <dl class="details-list" :data-testid="`candidate-origin-${run.snapshot.number}`">
+            <dt>Mode</dt>
+            <dd>{{ programById(run.snapshot.program).label }}</dd>
+            <dt>Options</dt>
+            <dd><CommandText v-if="run.snapshot.argv.length > 5" :words="run.snapshot.argv.slice(5)" /><template v-else>defaults</template></dd>
+            <dt>Query</dt>
+            <dd>{{ run.snapshot.queryFile?.name ?? inputLabel(run.snapshot.query) }}</dd>
+            <dt>{{ run.snapshot.database ? 'Database' : 'Subject' }}</dt>
+            <dd>{{ run.snapshot.database?.name ?? inputLabel(run.snapshot.subject) }}</dd>
+            <dt>Build</dt>
+            <dd>{{ run.record.engineBuild }}</dd>
+            <dt>Submitted</dt>
+            <dd>{{ formatDateTime(run.snapshot.queuedAt) }}</dd>
+          </dl>
+        </template>
+      </section>
+    </template>
+  </section>
+</template>

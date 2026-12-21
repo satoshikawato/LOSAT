@@ -14,7 +14,7 @@ import type { CountsLoader } from '../application/counts';
 import { candidateKey, type Candidates } from '../application/candidates';
 import { downloadFormats } from '../application/format-choices';
 import { OutputSaver } from '../application/outputs';
-import type { HspId, ResultsBrowser } from '../application/results';
+import { sameHsp, type HspId, type ResultsBrowser } from '../application/results';
 import { archiveOf, isToolRun, keptOutputOf, keptOutputsWritten } from '../application/run-kept';
 import { shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
@@ -28,6 +28,7 @@ import type { FastaFiles } from './fasta-files';
 import type { SubjectMarks } from './subject-marks';
 import { useOpenList } from './useOpenList';
 import { useStore } from './useStore';
+import { announce } from './announcer';
 import AlignmentsView from './AlignmentsView.vue';
 import CommandText from './CommandText.vue';
 import DotPlot from './DotPlot.vue';
@@ -243,7 +244,25 @@ function showHeading(): void {
   heading.value?.scrollIntoView({ block: 'start' });
   heading.value?.focus({ preventScroll: true });
 }
-defineExpose({ showHeading });
+
+/** The view filters hid the HSP that a candidate's "Show in results" asked for, and were cleared. */
+const filtersCleared = ref(false);
+/** Selects an HSP of the run shown and brings its Range into view, whatever the filters hide. */
+async function showHsp(id: HspId): Promise<void> {
+  view.value = 'hits';
+  props.results.selectHsp(id);
+  const hidden = !state.value.ranges.some((range) => sameHsp(range.id, id));
+  if (hidden) {
+    clearFilters();
+    props.results.selectHsp(id);
+  }
+  await toAlignments(id);
+  filtersCleared.value = hidden;
+  if (hidden) announce(FILTERS_CLEARED);
+}
+const FILTERS_CLEARED = 'The filters hid the candidate and were cleared.';
+watch([() => state.value.runId, () => state.value.filters], () => (filtersCleared.value = false));
+defineExpose({ showHeading, showHsp });
 
 /** Every run of the working session, newest first: a run without results says why. */
 const choices = computed(() => [...props.runs].reverse());
@@ -569,6 +588,7 @@ function clearFilters(): void {
         <!-- A dry run (-dryrun), and a run that printed the command line's help or version, searched no query: its notice says so. -->
         <QueryPicker v-if="multiQuery && !loaded.run.snapshot.dryRun && !loaded.run.snapshot.prints" :results="results" :state="state" />
         <ResultNotices :state="state" @clear="clearFilters" />
+        <p v-if="filtersCleared" class="notice" data-testid="results-filters-cleared">{{ FILTERS_CLEARED }}</p>
 
         <TabList v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 

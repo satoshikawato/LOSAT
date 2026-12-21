@@ -40,7 +40,7 @@ export interface FastaFiles {
 /** "Saved losat-candidates.fa: 3 sequences, 1.2 kB". */
 export function savedText(summary: FileSummary): string {
   const count = summary.output === 'sequences' ? formatCounted(summary.sequences, 'sequence') : formatCounted(summary.alignments, 'alignment');
-  return `Saved ${summary.fileName}: ${count}, ${formatBytes(summary.bytes)}`;
+  return `Saved ${summary.fileName}: ${count.replace(' ', '\u00a0')}, ${formatBytes(summary.bytes)}`;
 }
 
 export function fastaFiles(candidates: Candidates, state: Readonly<ShallowRef<CandidatesState>>, app: Readonly<ShallowRef<AppState>>): FastaFiles {

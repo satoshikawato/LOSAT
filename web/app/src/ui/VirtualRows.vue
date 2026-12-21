@@ -26,7 +26,7 @@ const props = withDefaults(
   defineProps<{
     count: number;
     rowPx: number;
-    /** Rows shown at most before the list scrolls. */
+    /** Rows shown at most before the list scrolls; 3.5 cuts the fourth in half. */
     maxRows?: number;
     /** Position of the selected row, brought into view when the selection or the count changes. */
     reveal?: number | undefined;
@@ -178,7 +178,7 @@ function onKeydown(event: KeyboardEvent): void {
   const row = event.target as HTMLElement;
   const control = row === rowElement(from) ? undefined : row.dataset['rowControl'];
   if (row !== rowElement(from) && control === undefined) return;
-  const page = Math.max(1, Math.min(props.count, props.maxRows) - 1);
+  const page = Math.max(1, Math.floor(Math.min(props.count, props.maxRows)) - 1);
   let to: number;
   switch (event.key) {
     case 'ArrowDown':

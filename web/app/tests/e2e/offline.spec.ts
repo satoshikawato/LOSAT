@@ -3,8 +3,9 @@
 // is read from Cache Storage and from the page's own release id.
 //
 // The other specs run without a service worker (playwright.config.ts); this one tests it, in a profile on disk as a user
-// has it (support/profile.ts). In WebKit's default context, which is a private window, a service worker that takes over
-// from an older one finds an empty Cache Storage, and every visit then opens the site's newest release from the network.
+// has it (support/profile.ts). In WebKit's default context, which is a private window, once a new service worker has taken
+// over from an older one, no visit is answered from what the browser keeps: each opens the site's newest release from the
+// network (a probe, 2026-12-21; in a profile on disk the kept release opens).
 import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';

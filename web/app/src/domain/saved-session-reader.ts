@@ -256,7 +256,7 @@ function parseJson(parts: readonly Uint8Array[], name: string): unknown {
   try {
     return JSON.parse(text) as unknown;
   } catch (error) {
-    throw new SessionFileError(`${DAMAGED}: block "${name}" is not JSON (${failureText(error)}).`);
+    throw new SessionFileError(`${DAMAGED}: block "${name}" is not JSON (${failureText(error).message}).`);
   }
 }
 

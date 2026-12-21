@@ -10,6 +10,8 @@ import type { HspRecord, InputCheck, RunOutputSink } from 'losat/ports';
 import type { Interval } from '../domain/coordinates';
 import type { DatasetRevision } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
+import type { HspRecordBounds } from '../domain/saved-hsp-records';
+import type { SessionBlocks, SessionStream } from '../domain/saved-session';
 import { withUnit } from '../domain/units';
 
 export interface SourceRef {
@@ -233,6 +235,47 @@ export interface RunStore {
   checkStoredResults(): Promise<StoredResultsCheck>;
 }
 
+/** A run of a session file to load: its new ID in this session, and the lengths of its blocks, as the checked manifest gives them. */
+export interface SavedRunBlocks {
+  readonly runId: string;
+  readonly blocks: SessionBlocks;
+}
+
+/**
+ * The stored streams of runs for session files (docs/web/session_file.md), named as the file's blocks are. A run is
+ * saved with `savedStreams` and `readSavedStream`. The runs of a file are loaded all or none: `openSavedRuns`, then for
+ * each run its blocks (`appendSavedRun`) and their check (`checkSavedRun`), and `takeSavedRuns` once every run has passed;
+ * until then no other method reads one, and `discardSavedRuns` drops them. A call that fails drops the blocks of its run.
+ */
+export interface SavedRunStore {
+  /** The bytes of each stored stream of a committed run. */
+  savedStreams(runId: string): Promise<SessionBlocks>;
+  /** Bytes [start, end) of a stored stream of a committed run. */
+  readSavedStream(runId: string, stream: SessionStream, start: number, end: number): Promise<Uint8Array>;
+  /**
+   * Begins the loading of runs. Rejects with a StorageFullError, before anything is stored, where their blocks take more
+   * than the storage has free, as far as the browser tells. A run ID that is in use is refused.
+   */
+  openSavedRuns(runs: readonly SavedRunBlocks[]): Promise<void>;
+  /**
+   * Stores the next bytes of a run that is being loaded: the bytes of each block in order, and the blocks in the order of
+   * SESSION_STREAMS. Bytes of another block, and more bytes than the block has, are refused. The caller waits for each
+   * call, so that no more than its `bytes` is on the way. Every call is a message to the Data worker, and a view of a
+   * larger buffer is copied with all of it: give whole buffers of about 1 MiB (SESSION_READ_BYTES), which are moved.
+   */
+  appendSavedRun(runId: string, stream: SessionStream, bytes: Uint8Array): Promise<void>;
+  /**
+   * After the last bytes of a run: checks that each of its blocks is whole, then its HSP records, one by one as the JSON
+   * of their lines, before anything makes typed arrays of them (domain/saved-hsp-records.ts). Resolves to why they are
+   * not records that the run can have, and the run is then dropped, or to undefined.
+   */
+  checkSavedRun(runId: string, bounds: HspRecordBounds): Promise<string | undefined>;
+  /** Commits the loaded runs `runIds`, all in one step; rejects, and commits none, unless every one has passed `checkSavedRun`. */
+  takeSavedRuns(runIds: readonly string[]): Promise<void>;
+  /** Drops the runs of `runIds` that are still being loaded, those that passed the check too. Others are left alone. */
+  discardSavedRuns(runIds: readonly string[]): Promise<void>;
+}
+
 export type StorageBackend = 'opfs' | 'memory';
 
 /**
@@ -341,6 +384,6 @@ export interface ToolRunStore {
   dropSessionFile(token: string): Promise<void>;
 }
 
-export interface DataGateway extends DatasetStore, RunStore, ToolRunStore {
+export interface DataGateway extends DatasetStore, RunStore, SavedRunStore, ToolRunStore {
   storageInfo(): Promise<StorageInfo>;
 }

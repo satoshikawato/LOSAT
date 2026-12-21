@@ -188,6 +188,12 @@ describe('a container that is refused', () => {
     expect(() => readAll(bytes, 100, limited({ candidatesBytes: candidates - 1 }))).toThrow('block "candidates" has');
   });
 
+  it('a manifest that is not UTF-8 text or not JSON, with what the browser found', () => {
+    const start = bytesOf('LOSAT-WEB-SESSION 1\nmanifest 2\n');
+    expect(() => readAll(new Uint8Array([...start, 0xff, 0x7d, 0x0a]))).toThrow('The session file is damaged: block "manifest" is not UTF-8 text.');
+    expect(() => readAll(new Uint8Array([...start, ...bytesOf('{x\n')]))).toThrow(/^The session file is damaged: block "manifest" is not JSON \([^[].*JSON.*\)\.$/);
+  });
+
   it('takes nothing after a refusal', () => {
     const reader = new SessionFileReader();
     expect(() => reader.push(bytesOf('x\n'))).toThrow();

@@ -335,6 +335,13 @@ describe('the Data worker while the storage opens', () => {
       readHitTable: ['run-0'],
       readDiagnostics: ['run-0'],
       deleteRun: ['run-0'],
+      savedStreams: ['run-0'],
+      readSavedStream: ['run-0', 'hits', 0, 1],
+      openSavedRuns: [[]],
+      appendSavedRun: ['run-0', 'hits', new Uint8Array(1)],
+      checkSavedRun: ['run-0', { count: 0, queries: 1, out0: 0, out6: 0 }],
+      takeSavedRuns: [['run-0']],
+      discardSavedRuns: [['run-0']],
       storageInfo: [],
       checkStoredResults: [],
       openToolRun: ['tool-0'],
@@ -376,7 +383,8 @@ describe('the Data worker while the storage opens', () => {
     // saved Example sets and counts; the rest keep nothing in the storage), not read from the table under test.
     const usesStorage = new Set<string>([
       'openRun', 'commitRun', 'discardRun', 'keepFailedRun', 'readOutput', 'getOutputFile', 'readOutputRange', 'readHits', 'readHspRecords', 'readHitTable',
-      'readDiagnostics', 'deleteRun', 'storageInfo', 'checkStoredResults', 'openToolRun', 'toolOutput',
+      'readDiagnostics', 'deleteRun', 'savedStreams', 'readSavedStream', 'openSavedRuns', 'appendSavedRun', 'checkSavedRun', 'takeSavedRuns',
+      'discardSavedRuns', 'storageInfo', 'checkStoredResults', 'openToolRun', 'toolOutput',
       'readToolOutputRange', 'getToolOutputFile', 'inflateToSessionFile', 'dropSessionFile',
     ]);
     const expected = (method: (typeof DATA_WORKER_METHODS)[number]): DataWorkerNeed =>

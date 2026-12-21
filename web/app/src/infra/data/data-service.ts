@@ -4,8 +4,8 @@
 // - the record tables (dataset revisions), built with the index scan port;
 //   both until `dropSource` (the application's SourceRefs says when no one uses a source);
 // - the run registry: staged runs, whose outputs arrive from the engine (openRun's sink, or
-//   postRunOutput in the Data worker), and committed runs. Staged and committed runs use the same blocks; the
-//   registry, not a move of files, says which runs are committed (plan §2.3).
+//   postRunOutput in the Data worker), the runs of a session file while they are loaded (openSavedRuns), and committed
+//   runs. All use the same blocks; the registry, not a move of files, says which runs are committed (plan §2.3).
 // The sources and the record tables need no storage, and are used while the session's storage is still opening; the
 // runs keep their blocks in that storage once it has opened (DataServiceDeps.session).
 import { RunOutputReceiver } from 'losat';
@@ -37,7 +37,11 @@ import { includedRecords, normalizeExclusion, recordKey, type DatasetRecord, typ
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
 import { hspTable, type HspTable } from '../../domain/hsp-table';
+import { HspRecordCheck, type HspRecordBounds } from '../../domain/saved-hsp-records';
+import { SESSION_STREAMS, storedBytesOf, type SessionBlocks, type SessionStream } from '../../domain/saved-session';
+import { withUnit } from '../../domain/units';
 import type { RecordLetterReader } from '../../ports/letters';
+import { MEMORY_RESULTS_CAPACITY } from '../../ports/data';
 import type {
   ArchiveLoss,
   CleanupState,
@@ -46,6 +50,7 @@ import type {
   ResidueRead,
   ResultSetRef,
   RunInput,
+  SavedRunBlocks,
   SessionFileRef,
   SourceRef,
   StorageInfo,
@@ -56,7 +61,7 @@ import type {
   ToolOutputsSummary,
 } from '../../ports/data';
 import { concatBytes } from '../bytes';
-import { asStorageFull, isStorageFull, isStorageRemoved, type BlockStore, type BlockWriter } from './block-store';
+import { asStorageFull, isStorageFull, isStorageRemoved, StorageFullError, type BlockStore, type BlockWriter } from './block-store';
 import { inflateFile, inflateToWriter } from './inflate';
 import { hasEntryBytes } from './zip-entries';
 
@@ -95,8 +100,8 @@ export interface DataServiceDeps {
   readonly readChunkBytes?: number;
 }
 
-/** Block names of a run; tmp/<session-token>/runs/<run-token>/<name> in OPFS. */
-const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
+/** Block names of a run, tmp/<session-token>/runs/<run-token>/<name> in OPFS; a session file names them so too. */
+const BLOCK_NAMES: Readonly<Record<OutputStream, SessionStream>> = {
   0: 'out0',
   6: 'out6',
   7: 'out7',
@@ -105,6 +110,12 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
   [HITS_STREAM]: 'hits',
   [DIAGNOSTICS_STREAM]: 'diagnostics',
 };
+/** The stream of each block of a session file. */
+const STREAM_OF = Object.fromEntries(
+  Object.entries(BLOCK_NAMES).map(([stream, name]) => [name, Number(stream)]),
+) as unknown as Readonly<Record<SessionStream, OutputStream>>;
+/** The longest line of the HSP records of a session file that is read: the longest text that Chromium's engine can hold (2^29 - 24 characters). */
+export const MOST_HIT_LINE_BYTES = 2 ** 29 - 24;
 /** The letters that `nextResidues` gives at a time, about: it gives what it has once it has this many. */
 const RESIDUES_PART = 1024 * 1024;
 /** The most bytes between two wanted HSP records that `readHspRecords` reads over rather than read twice. */
@@ -151,10 +162,27 @@ interface CommittedRun {
   hitLines?: Promise<HitLines>;
 }
 
+/** A run of a session file whose blocks arrive (`openSavedRuns`), until `takeSavedRuns` commits it. */
+interface LoadingRun {
+  readonly state: 'loading';
+  readonly token: string;
+  readonly blocks: SessionBlocks;
+  /** The blocks that the run has, in the order in which they arrive, and which of them the next bytes belong to. */
+  readonly streams: readonly SessionStream[];
+  next: number;
+  /** That block once it has bytes, and how many it has. */
+  writer: BlockWriter | undefined;
+  written: number;
+  /** Settles when the calls so far have ended: a later call, and the removal of the blocks, wait for it. */
+  chain: Promise<unknown>;
+  /** The run has every block, and its HSP records passed the check. */
+  checked: boolean;
+}
+
 /** The lines of stream 1 that are not blank: the bytes [starts[i], ends[i]) of line i. */
 interface HitLines {
-  readonly starts: Float64Array;
-  readonly ends: Float64Array;
+  readonly starts: ArrayLike<number>;
+  readonly ends: ArrayLike<number>;
   /** The line of each HSP index, where the records are not in the order of their index. */
   lineOf?: ReadonlyMap<number, number>;
 }
@@ -203,7 +231,7 @@ const TOOL_FILE_KEY = /^file:(\d+)$/;
 export class DataService implements DataGateway {
   private readonly sources = new Map<string, File>();
   private readonly revisions = new Map<string, DatasetRevision>();
-  private readonly runs = new Map<string, StagedRun | CommittedRun>();
+  private readonly runs = new Map<string, StagedRun | CommittedRun | LoadingRun>();
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
   /** The readings of records in progress (`openResidues`). */
   private readonly readings = new Map<string, AsyncGenerator<Uint8Array, void, void>>();
@@ -597,12 +625,17 @@ export class DataService implements DataGateway {
   }
 
   async readOutputRange(runId: string, format: RunOutput, start: number, end: number): Promise<Uint8Array> {
-    const length = this.committed(runId, format);
+    return this.readStreamRange(runId, format, `outfmt ${format}`, start, end);
+  }
+
+  /** Bytes [start, end) of a stream of a committed run; `what` names it in an error. */
+  private async readStreamRange(runId: string, stream: OutputStream, what: string, start: number, end: number): Promise<Uint8Array> {
+    const length = this.committed(runId, stream);
     const run = this.runs.get(runId)!;
     if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start || end > length) {
-      throw new RangeError(`bytes [${start}, ${end}) are not in outfmt ${format} of run ${runId} (${length} bytes)`);
+      throw new RangeError(`bytes [${start}, ${end}) are not in ${what} of run ${runId} (${length} bytes)`);
     }
-    return this.storage.store.read(blockPath(run.token, format), start, end - start);
+    return this.storage.store.read(blockPath(run.token, stream), start, end - start);
   }
 
   async readHits(runId: string): Promise<readonly HspRecord[]> {
@@ -636,10 +669,23 @@ export class DataService implements DataGateway {
     return Object.freeze(records);
   }
 
-  /** Finds the lines of stream 1 that are not blank, as `parseHitLines` reads them, in ranges of `readChunkBytes`. */
+  /** Finds the lines of stream 1 that are not blank. */
   private async findHitLines(path: string, length: number): Promise<HitLines> {
     const starts: number[] = [];
     const ends: number[] = [];
+    for await (const lines of this.hitLineRanges(path, length)) {
+      for (let i = 0; i < lines.starts.length; i++) {
+        starts.push(lines.starts[i]!);
+        ends.push(lines.ends[i]!);
+      }
+    }
+    return { starts: Float64Array.from(starts), ends: Float64Array.from(ends) };
+  }
+
+  /** The lines of stream 1 that are not blank, as `parseHitLines` reads them: those that end in each range of `readChunkBytes`, in order. */
+  private async *hitLineRanges(path: string, length: number): AsyncGenerator<HitLines, void, void> {
+    let starts: number[] = [];
+    let ends: number[] = [];
     let start = 0;
     let open = false;
     const close = (end: number) => {
@@ -657,21 +703,35 @@ export class DataService implements DataGateway {
         if (byte === LF) close(offset + i);
         else if (byte !== 0x20 && byte !== 0x09 && byte !== CR) open = true;
       }
+      if (starts.length > 0) {
+        yield { starts, ends };
+        starts = [];
+        ends = [];
+      }
     }
     close(length);
-    return { starts: Float64Array.from(starts), ends: Float64Array.from(ends) };
+    if (starts.length > 0) yield { starts, ends };
+  }
+
+  /** The records on lines `wanted` of stream 1, in that order. */
+  private async readHitLines(path: string, lines: HitLines, wanted: readonly number[]): Promise<HspRecord[]> {
+    const records = new Array<HspRecord>(wanted.length);
+    const decoder = new TextDecoder();
+    await this.eachHitLine(path, lines, wanted, (k, bytes) => {
+      records[k] = JSON.parse(decoder.decode(bytes)) as HspRecord;
+    });
+    return records;
   }
 
   /**
-   * The records on lines `wanted` of stream 1, in that order. Lines close together are read with one read of at most
-   * `readChunkBytes` (a longer line alone): one read of the store costs about as much as reading a thousand short lines.
+   * Gives `take` the bytes of each line `wanted[k]` of stream 1, in the order of the lines. Lines close together are read
+   * with one read of at most `readChunkBytes` (a longer line alone): one read of the store costs about as much as reading
+   * a thousand short lines.
    */
-  private async readHitLines(path: string, lines: HitLines, wanted: readonly number[]): Promise<HspRecord[]> {
+  private async eachHitLine(path: string, lines: HitLines, wanted: readonly number[], take: (k: number, bytes: Uint8Array) => void): Promise<void> {
     const { starts, ends } = lines;
     const order = wanted.map((_, k) => k).sort((a, b) => wanted[a]! - wanted[b]!);
     const lineAt = (k: number): number => wanted[order[k]!]!;
-    const records = new Array<HspRecord>(wanted.length);
-    const decoder = new TextDecoder();
     for (let first = 0; first < order.length; ) {
       const start = starts[lineAt(first)]!;
       let end = first + 1;
@@ -679,10 +739,9 @@ export class DataService implements DataGateway {
       const bytes = await this.storage.store.read(path, start, ends[lineAt(end - 1)]! - start);
       for (; first < end; first++) {
         const line = lineAt(first);
-        records[order[first]!] = JSON.parse(decoder.decode(bytes.subarray(starts[line]! - start, ends[line]! - start))) as HspRecord;
+        take(order[first]!, bytes.subarray(starts[line]! - start, ends[line]! - start));
       }
     }
-    return records;
   }
 
   async readHitTable(runId: string): Promise<HspTable> {
@@ -698,6 +757,183 @@ export class DataService implements DataGateway {
     if (run !== undefined) await this.drop(runId, run);
     const tool = this.toolRuns.get(runId);
     if (tool !== undefined) await this.dropTool(runId, tool);
+  }
+
+  // --- the runs of session files (docs/web/session_file.md) ------------------------------
+
+  async savedStreams(runId: string): Promise<SessionBlocks> {
+    // Every run has the five required ones (`openRun`, `openSavedRuns`).
+    this.committed(runId, HITS_STREAM);
+    const { lengths } = this.runs.get(runId) as CommittedRun;
+    return Object.fromEntries(
+      SESSION_STREAMS.flatMap((stream) => {
+        const length = lengths[STREAM_OF[stream]];
+        return length === undefined ? [] : [[stream, length] as const];
+      }),
+    ) as unknown as SessionBlocks;
+  }
+
+  async readSavedStream(runId: string, stream: SessionStream, start: number, end: number): Promise<Uint8Array> {
+    return this.readStreamRange(runId, STREAM_OF[stream], `block ${stream}`, start, end);
+  }
+
+  async openSavedRuns(runs: readonly SavedRunBlocks[]): Promise<void> {
+    const needed = runs.reduce((sum, run) => sum + storedBytesOf(run), 0);
+    const { store } = this.storage;
+    const free = store.capacityBytes === undefined ? await this.freeInBrowser() : store.capacityBytes() - store.usage();
+    if (free !== undefined && needed > free) {
+      const kept = store.capacityBytes === undefined ? `the browser has ${megabytes(Math.floor, free)} left for this site` : MEMORY_KEPT;
+      throw new StorageFullError(`${LOAD_FULL}: they take ${megabytes(Math.ceil, needed)}, and ${kept}.`);
+    }
+    // Every ID is looked up before one is registered: nothing is loading where one is in use.
+    const ids = new Set<string>();
+    for (const { runId } of runs) {
+      if (this.runs.has(runId) || this.toolRuns.has(runId) || ids.has(runId)) throw new Error(`run ${runId} already exists`);
+      ids.add(runId);
+    }
+    // No block is made yet: a thousand runs would keep thousands of files open.
+    for (const { runId, blocks } of runs) {
+      this.runs.set(runId, {
+        state: 'loading',
+        token: this.deps.newToken(),
+        blocks,
+        streams: SESSION_STREAMS.filter((stream) => blocks[stream] !== undefined),
+        next: 0,
+        writer: undefined,
+        written: 0,
+        chain: Promise.resolve(),
+        checked: false,
+      });
+    }
+  }
+
+  /** The bytes that the browser says it has left for the site, or undefined where it does not say. */
+  private async freeInBrowser(): Promise<number | undefined> {
+    const estimate = await this.deps.estimate?.().catch(() => undefined);
+    return estimate === undefined ? undefined : Math.max(0, estimate.quota - estimate.usage);
+  }
+
+  appendSavedRun(runId: string, stream: SessionStream, bytes: Uint8Array): Promise<void> {
+    return this.loadStep(runId, async (run) => {
+      if (bytes.length === 0) return;
+      // The blocks before this one that have no bytes.
+      while (run.streams[run.next] !== stream) {
+        const current = run.streams[run.next];
+        if (current === undefined) throw new Error(`bytes of block ${stream} of run ${runId} came after its last block`);
+        if (run.blocks[current] !== 0) throw new Error(`bytes of block ${stream} of run ${runId} came where block ${current} belongs`);
+        await this.sealLoaded(run, current);
+      }
+      const length = run.blocks[stream]!;
+      if (run.written + bytes.length > length) throw new Error(`block ${stream} of run ${runId} is longer than its ${length} bytes`);
+      run.writer ??= await this.storage.store.create(blockPath(run.token, STREAM_OF[stream]));
+      run.writer.append(bytes);
+      run.written += bytes.length;
+      if (run.written === length) await this.sealLoaded(run, stream);
+    });
+  }
+
+  /** Ends the block that the next bytes of a loading run belong to, which has all its bytes (it is made here where it has none). */
+  private async sealLoaded(run: LoadingRun, stream: SessionStream): Promise<void> {
+    const writer = run.writer ?? (await this.storage.store.create(blockPath(run.token, STREAM_OF[stream])));
+    await writer.seal();
+    run.writer = undefined;
+    run.written = 0;
+    run.next++;
+  }
+
+  async checkSavedRun(runId: string, bounds: HspRecordBounds): Promise<string | undefined> {
+    const problem = await this.loadStep(runId, async (run) => {
+      for (let stream = run.streams[run.next]; stream !== undefined; stream = run.streams[run.next]) {
+        if (run.blocks[stream] !== 0) throw new Error(`block ${stream} of run ${runId} has ${run.written} of its ${run.blocks[stream]} bytes`);
+        await this.sealLoaded(run, stream);
+      }
+      const found = await this.hitProblem(blockPath(run.token, HITS_STREAM), run.blocks.hits, bounds, () => this.loading(runId, run));
+      run.checked = found === undefined;
+      return found;
+    });
+    if (problem !== undefined) await this.discardSavedRuns([runId]).catch(() => undefined);
+    return problem;
+  }
+
+  /**
+   * Why the lines of stream 1 are not HSP records that a run with `bounds` can have, or undefined: each line through
+   * JSON.parse and HspRecordCheck, up to the first that is not. The lines are read in ranges of `readChunkBytes`, a longer
+   * line alone. `live` throws once the run is dropped.
+   */
+  private async hitProblem(path: string, length: number, bounds: HspRecordBounds, live: () => void): Promise<string | undefined> {
+    const check = new HspRecordCheck(bounds);
+    // A byte order mark is part of the line, as `parseHitLines` reads it on every line but the first.
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    let problem: string | undefined;
+    let before = 0;
+    for await (const lines of this.hitLineRanges(path, length)) {
+      live();
+      const count = lines.starts.length;
+      for (let i = 0; i < count; i++) {
+        const bytes = lines.ends[i]! - lines.starts[i]!;
+        if (bytes > MOST_HIT_LINE_BYTES) return `HSP record ${before + i + 1} has ${bytes} bytes, more than the ${MOST_HIT_LINE_BYTES} that LOSAT Web reads`;
+      }
+      await this.eachHitLine(path, lines, Array.from({ length: count }, (_, k) => k), (k, bytes) => {
+        if (problem !== undefined) return;
+        let record: unknown;
+        try {
+          record = JSON.parse(decoder.decode(bytes)) as unknown;
+        } catch (error) {
+          problem = `HSP record ${before + k + 1} is not JSON (${failureText(error).message})`;
+          return;
+        }
+        problem = check.next(record);
+      });
+      if (problem !== undefined) return problem;
+      before += count;
+    }
+    return check.finish();
+  }
+
+  async takeSavedRuns(runIds: readonly string[]): Promise<void> {
+    const taken = runIds.map((runId) => {
+      const run = this.runs.get(runId);
+      if (run?.state !== 'loading' || !run.checked) throw new Error(`run ${runId} is not loaded`);
+      return [runId, run] as const;
+    });
+    for (const [runId, { token, blocks }] of taken) {
+      const lengths = SESSION_STREAMS.flatMap((stream) => (blocks[stream] === undefined ? [] : [[STREAM_OF[stream], blocks[stream]] as const]));
+      this.runs.set(runId, { state: 'committed', token, lengths: Object.freeze(Object.fromEntries(lengths) as Lengths) });
+    }
+  }
+
+  async discardSavedRuns(runIds: readonly string[]): Promise<void> {
+    const loading = runIds.flatMap((runId) => {
+      const run = this.runs.get(runId);
+      return run?.state === 'loading' ? [[runId, run] as const] : [];
+    });
+    // Each is out of the registry before the first removal, so that no call stores more.
+    for (const [runId] of loading) this.runs.delete(runId);
+    // A removal that fails does not keep the blocks of the other runs.
+    let failure: { readonly error: unknown } | undefined;
+    for (const [runId, run] of loading) await this.drop(runId, run).catch((error: unknown) => (failure ??= { error }));
+    if (failure !== undefined) throw toError(failure.error);
+  }
+
+  /** Runs `step` on a loading run after its earlier calls. A step that fails drops the run's blocks, and the later calls reject. */
+  private loadStep<T>(runId: string, step: (run: LoadingRun) => Promise<T>): Promise<T> {
+    const run = this.runs.get(runId);
+    if (run?.state !== 'loading') return Promise.reject(new Error(`run ${runId} is not being loaded`));
+    const done = run.chain.then(() => {
+      this.loading(runId, run);
+      return step(run);
+    });
+    const ended = () => undefined;
+    run.chain = done.then(ended, ended);
+    return done.catch(async (error: unknown) => {
+      if (this.runs.get(runId) === run) await this.drop(runId, run).catch(() => undefined);
+      throw isStorageFull(error) ? new StorageFullError(`${LOAD_FULL}.`, error) : error;
+    });
+  }
+
+  /** Throws unless `run` is still the loading run `runId`. */
+  private loading(runId: string, run: LoadingRun): void {
+    if (this.runs.get(runId) !== run) throw new Error(`run ${runId} is not being loaded`);
   }
 
   // --- tool runs and OPFS-backed session files (WW3b) -----------------------------------
@@ -785,7 +1021,7 @@ export class DataService implements DataGateway {
 
   async checkStoredResults(): Promise<StoredResultsCheck> {
     type Entry =
-      | { readonly kind: 'search'; readonly runId: string; readonly run: StagedRun | CommittedRun }
+      | { readonly kind: 'search'; readonly runId: string; readonly run: StagedRun | CommittedRun | LoadingRun }
       | { readonly kind: 'tool'; readonly runId: string; readonly run: StagedToolRun | CommittedToolRun };
     const entries: Entry[] = [
       ...[...this.runs].map(([runId, run]): Entry => ({ kind: 'search', runId, run })),
@@ -814,7 +1050,7 @@ export class DataService implements DataGateway {
    * first byte (none of an empty block). The other blocks of the run are in the same directory, which the
    * application removes only as a whole.
    */
-  private async checkStored(runId: string, run: StagedRun | CommittedRun): Promise<StoredOutcome> {
+  private async checkStored(runId: string, run: StagedRun | CommittedRun | LoadingRun): Promise<StoredOutcome> {
     if (run.state !== 'committed') return 'kept';
     let failure: { readonly error: unknown } | undefined;
     try {
@@ -1116,9 +1352,11 @@ export class DataService implements DataGateway {
     return length;
   }
 
-  private async drop(runId: string, run: StagedRun | CommittedRun): Promise<void> {
+  private async drop(runId: string, run: StagedRun | CommittedRun | LoadingRun): Promise<void> {
     this.runs.delete(runId);
     if (run.state === 'staged') run.receiver.close();
+    // A call in progress can make a block: the removal comes after it, and later calls find the run gone.
+    if (run.state === 'loading') await run.chain;
     // The outputs made from its archive are blocks of its directory.
     for (const [id, made] of [...this.toolRuns]) if (made.madeFrom === runId) this.toolRuns.delete(id);
     await this.storage.store.removeAll(runPrefix(run.token));
@@ -1142,6 +1380,12 @@ export class DataService implements DataGateway {
     return revision;
   }
 }
+
+/** Why the runs of a session file cannot be stored, in LOSAT's words. */
+const LOAD_FULL = 'Not enough temporary storage for the runs of this session file';
+const MEMORY_KEPT = `this browser keeps results in memory, at most ${MEMORY_RESULTS_CAPACITY} in a tab`;
+const megabytes = (round: (value: number) => number, bytes: number): string =>
+  withUnit(round(bytes / (1024 * 1024)).toLocaleString('en-US'), 'MB');
 
 /** Decodes the HSP records of ABI stream 1 (JSON Lines, docs/web/abi_v2.md §8). */
 export function parseHitLines(text: string): readonly HspRecord[] {

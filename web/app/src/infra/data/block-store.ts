@@ -54,6 +54,8 @@ export interface BlockStore {
   removeAll(prefix: string): Promise<void>;
   /** Bytes held in blocks, sealed or not. */
   usage(): number;
+  /** The most bytes that the blocks may hold together; absent where the browser decides (OPFS). */
+  capacityBytes?(): number;
 }
 
 export const STORAGE_FULL_MESSAGE =

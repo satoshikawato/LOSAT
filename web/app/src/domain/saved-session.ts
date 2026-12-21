@@ -375,7 +375,7 @@ export function* manifestSteps(value: unknown, limits: SessionLimits): Steps<Ses
 }
 
 /** The bytes that a run's stored streams take, for the check of the free storage before a load. */
-export const storedBytesOf = (run: SessionRun): number => SESSION_STREAMS.reduce((sum, stream) => sum + (run.blocks[stream] ?? 0), 0);
+export const storedBytesOf = (run: Pick<SessionRun, 'blocks'>): number => SESSION_STREAMS.reduce((sum, stream) => sum + (run.blocks[stream] ?? 0), 0);
 
 function* checkRun(f: Fields, value: unknown, where: string): Steps<SessionRun> {
   const { limits } = f;

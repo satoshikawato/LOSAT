@@ -35,9 +35,9 @@ use std::{
 // The NCBI-style exit error is shared with the other programs' command lines.
 pub use crate::cli::{exit_on_native_error, NativeError};
 
-// Parts of `run_inner` (the set-up of the options, the read of the `-subject` file, the open of
-// `-db`, the archive of a query batch): a child module, so that it calls the private functions of
-// this file.
+// Parts of `run_inner` (the handlers of the query and formatting options, the set-up of the
+// options, the read of the `-subject` file, the open of `-db`, the archive of a query batch): a
+// child module, so that it calls the private functions of this file.
 mod run_parts;
 use run_parts::{
     open_database, read_subjects, ArchiveBatch, OptionHandlers, RunSetup, SubjectRead,

@@ -1875,19 +1875,6 @@ fn search(
     settings: &ApplicationSettings,
     diagnostics: &mut (dyn std::io::Write + Send),
 ) -> Result<Searched, Failed> {
-    // An imported strategy's warnings (`RecoverSearchStrategy`, `x_IssueWarningsForIgnoredOptions`)
-    // come first, before the program's own, as the CLI posts them at its start.
-    let warnings = losat::web_adapter::take_strategy_warnings(&mut command);
-    if let Err(error) = diagnostics.write_all(&warnings) {
-        let message = format!("the diagnostics could not be written: {error}");
-        return Err(Failed {
-            cli_stderr: message.clone().into_bytes(),
-            message,
-            native: None,
-            fault: true,
-            kept: Vec::new(),
-        });
-    }
     let RunInputs {
         query,
         query_end,

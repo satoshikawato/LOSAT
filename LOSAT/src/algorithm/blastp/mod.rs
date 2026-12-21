@@ -44,12 +44,18 @@ mod x_query_blocks;
 mod x_redo_fit;
 // EXPERIMENT (LOSAT_X_BPREDOPAR): the composition-based redo with jobs
 // of up to four matches on the pool, replayed in stream order. Built where the parallel redo paths
-// are.
+// are. psiblast's PSSM redo (`pssm_search::redo1::windows`) runs its windows' jobs with its
+// `x_lpt_order` and `x_compute_window_lpt`.
 #[cfg(all(
     feature = "parallel",
     any(not(target_arch = "wasm32"), feature = "wasm-threads")
 ))]
 mod x_redo_par;
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) use x_redo_par::{x_compute_window_lpt, x_lpt_order};
 // The redo of a `-db` search reads each match's subject from the database.
 pub(crate) mod x_redo_subjects;
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:102-3691

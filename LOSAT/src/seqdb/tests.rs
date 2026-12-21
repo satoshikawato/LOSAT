@@ -2316,13 +2316,14 @@ fn one_name_is_not_a_list() {
         assert!(SeqDb::open(&path, SeqType::Protein).is_err(), "{name}");
         let db = SeqDb::open_one_name(&path, SeqType::Protein).unwrap();
         assert_eq!(db.num_seqs(), 10, "{name}");
-        let (volumes, alias_files) = super::alias::find_volume_paths(
+        let (_, listed) = super::alias::find_volume_paths(
             path.as_bytes(),
             SeqType::Protein,
             &SearchPath::current_dir,
+            |_| (),
         )
-        .unwrap()
         .expect("the database is there");
+        let (volumes, alias_files) = listed.unwrap();
         assert_eq!(
             (volumes, alias_files),
             (vec![path.into_bytes()], Vec::new()),
@@ -2368,13 +2369,14 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
         [path(&here, "db.00"), path(&sub, "db.01")].map(String::into_bytes)
     );
 
-    let (volumes, alias_files) = super::alias::find_volume_paths(
+    let (_, listed) = super::alias::find_volume_paths(
         name.as_bytes(),
         SeqType::Protein,
         &SearchPath::current_dir,
+        |_| (),
     )
-    .unwrap()
     .expect("the database is there");
+    let (volumes, alias_files) = listed.unwrap();
     assert_eq!(
         volumes,
         [path(&sub, "db.00"), path(&sub, "db.01")].map(String::into_bytes)
@@ -2384,12 +2386,14 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     // A volume that is missing beside the alias file is not looked for
     // elsewhere: the database cannot be listed, and nothing is removed.
     std::fs::remove_file(sub.join("db.00.pin")).unwrap();
-    let error = super::alias::find_volume_paths(
+    let (_, listed) = super::alias::find_volume_paths(
         name.as_bytes(),
         SeqType::Protein,
         &SearchPath::current_dir,
+        |_| (),
     )
-    .unwrap_err();
+    .expect("the alias file is there");
+    let error = listed.unwrap_err();
     assert!(
         matches!(&error, SeqDbError::NotFound(message) if message
             == format!("Could not find volume or alias file (db.00) referenced in alias file ({name}).").as_bytes()),
@@ -2562,83 +2566,99 @@ fn ambiguity_data_that_do_not_fit_the_sequence() {
     );
 }
 
-/// `SeqDb::x_nucleotide_check` of a block of one sequence and
-/// `read_block` of the same block give the same length and ambiguity runs, or the same errors.
-/// Returns whether they failed.
-fn check_as_read_block(db: &SeqDb, range: BlockRange, what: &str) -> bool {
-    let text = |error: SeqDbError| error.to_string();
-    let read = db.read_block(range).map_err(text);
-    let check = db.x_nucleotide_check(range).map_err(text);
-    match (read, check) {
-        (Ok(block), Ok((length, ambiguity))) => {
-            assert_eq!(Ok(length), block.nucleotide_len(0).map_err(text), "{what}");
-            let runs = block
-                .ambiguity_runs(0, RebuildDna::Na8, length)
-                .map_err(text);
+/// `SeqDb::check_nucleotide_search_block` of `range` gives what the search's read of the block
+/// (`read_nucleotide_search_block`) and the lengths of its sequences (`nucleotide_len`) give: the
+/// number of sequences, whether the scan stops, and the longest length and the sum of all, each
+/// length at most 3 bases above the stored one, or the same error. Returns that number and that
+/// stop, or `None` where they failed.
+fn check_as_search_block(db: &SeqDb, range: BlockRange, what: &str) -> Option<(usize, bool)> {
+    let read = db.read_nucleotide_search_block(range).and_then(|block| {
+        let lengths: Result<Vec<usize>, _> =
+            (0..block.len()).map(|i| block.nucleotide_len(i)).collect();
+        Ok((lengths?, block.stopped_at_negative()))
+    });
+    let check = db.check_nucleotide_search_block(range);
+    let (lengths, stopped, check) = match (read, check) {
+        (Ok((lengths, stopped)), Ok(check)) => (lengths, stopped, check),
+        (read, check) => {
             assert_eq!(
-                ambiguity
-                    .ambiguity_runs(0, RebuildDna::Na8, length)
-                    .map_err(text),
-                runs,
+                read.map(|_| ()).map_err(|error| error.to_string()),
+                check.map(|_| ()).map_err(|error| error.to_string()),
                 "{what}"
             );
-            runs.is_err()
+            return None;
         }
-        (read, check) => {
-            assert_eq!(read.map(|_| ()), check.map(|_| ()), "{what}");
-            true
-        }
-    }
+    };
+    assert_eq!(
+        (check.count, check.stopped),
+        (lengths.len(), stopped),
+        "{what}"
+    );
+    let longest = lengths.iter().copied().max().unwrap_or(0) as u64;
+    let total: u64 = lengths.iter().map(|&length| length as u64).sum();
+    let above = |checked: u64, stored: u64, most: u64| {
+        assert!(
+            (stored..=stored + most).contains(&checked),
+            "{what}: {checked} for {stored}"
+        );
+    };
+    above(check.longest, longest, 3);
+    above(check.total, total, 3 * check.count as u64);
+    Some((check.count, check.stopped))
 }
 
+/// `check_as_search_block` of every block of `db` of at most `max_bytes`, as the search takes them
+/// (up to the scan's stop): the number of sequences before the stop, or `None` where a block fails.
+fn check_as_search_blocks(db: &SeqDb, max_bytes: u64, what: &str) -> Option<usize> {
+    let mut count = 0;
+    let mut next = 0;
+    while let Some(range) = db.next_block(next, max_bytes) {
+        let what = format!("{what}, block of {max_bytes} at {next}");
+        let (sequences, stopped) = check_as_search_block(db, range, &what)?;
+        count += sequences;
+        if stopped {
+            break;
+        }
+        next = range.end_ordinal();
+    }
+    Some(count)
+}
+
+/// Blocks of one sequence, of a few and of a whole volume.
+const CHECKED_BLOCKS: [u64; 3] = [0, 64, u64::MAX];
+
 #[test]
-fn x_nucleotide_check_reads_what_read_block_gives_one_sequence() {
-    // Every sequence of the nucleotide fixtures, a block of its own: both ambiguity formats, the
-    // count zero, one base, version 4 and 5 volumes.
+fn the_check_of_a_block_gives_what_its_read_gives() {
+    // The nucleotide fixtures: both ambiguity formats, the count zero, one base, version 4 and 5
+    // volumes.
     for name in ["nucl_v4", "nucl_v5", "nucl_mv"] {
         let db = SeqDb::open(&db_name(name), SeqType::Nucleotide).unwrap();
-        for ordinal in 0..db.num_seqs() {
-            let range = db.next_block(ordinal, 0).unwrap();
-            assert_eq!(range.len(), 1);
-            assert!(!check_as_read_block(
-                &db,
-                range,
-                &format!("{name} {ordinal}")
-            ));
+        for max_bytes in CHECKED_BLOCKS {
+            assert_eq!(
+                check_as_search_blocks(&db, max_bytes, name),
+                Some(db.num_seqs() as usize)
+            );
         }
     }
-    // n05 of nucl_v4 (74 bases, ambiguity data at 64..80 of the sequence file; see
-    // `ambiguity_data_that_do_not_fit_the_sequence`) damaged, and the sequence file cut inside
-    // its 2-bit data, inside its ambiguity data and before it.
+    // The sequence file cut inside the 2-bit data of n05 of nucl_v4 (its ambiguity data are at
+    // 64..80 of the file), inside its ambiguity data and before it: the file stays in its first
+    // 4 KiB page, whose rest NCBI reads as zeros.
     let dir = temp_dir("x-check");
     copy_database("nucl_v4", &["nin", "nsq", "nhr"], &dir);
     let name = dir.join("nucl_v4").to_str().unwrap().to_string();
     let path = dir.join("nucl_v4.nsq");
     let original = std::fs::read(&path).unwrap();
-    let mut long_count = original.clone();
-    long_count[64..68].copy_from_slice(&[0, 0, 0, 9]);
-    let mut remainder = original.clone();
-    remainder[63] ^= 1;
-    for (what, bytes, expect_fail) in [
-        ("count past the end", long_count, true),
-        ("remainder", remainder, false),
-        // All three cuts of the 100-byte `.nsq` remain within the first 4 KiB page, so both
-        // `read_block` and `x_nucleotide_check` read zero-filled trailing bytes as NCBI does.
-        ("cut in the 2-bit data", original[..50].to_vec(), false),
-        ("cut in the ambiguity data", original[..70].to_vec(), false),
-        ("cut before the sequence", original[..40].to_vec(), false),
-    ] {
-        std::fs::write(&path, bytes).unwrap();
+    for cut in [70, 50, 40] {
+        std::fs::write(&path, &original[..cut]).unwrap();
         let db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
-        for ordinal in 0..db.num_seqs() {
-            let range = db.next_block(ordinal, 0).unwrap();
-            let failed = check_as_read_block(&db, range, &format!("{what} {ordinal}"));
-            if ordinal == 4 {
-                assert_eq!(failed, expect_fail, "{what}");
-            }
+        for max_bytes in CHECKED_BLOCKS {
+            assert_eq!(
+                check_as_search_blocks(&db, max_bytes, &format!("cut at {cut}")),
+                Some(db.num_seqs() as usize)
+            );
         }
     }
-    // A sequence whose stored offset passes the mapped 4 KiB page still fails identically in both.
+    // A sequence whose stored end passes that page.
     std::fs::write(&path, &original).unwrap();
     let nin_path = dir.join("nucl_v4.nin");
     let mut nin = std::fs::read(&nin_path).unwrap();
@@ -2649,18 +2669,23 @@ fn x_nucleotide_check_reads_what_read_block_gives_one_sequence() {
     nin[seq_end_4..seq_end_4 + 4].copy_from_slice(&8192u32.to_be_bytes());
     std::fs::write(&nin_path, &nin).unwrap();
     let db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
+    for max_bytes in CHECKED_BLOCKS {
+        assert_eq!(
+            check_as_search_blocks(&db, max_bytes, "past the page"),
+            None
+        );
+    }
     let range = db.next_block(4, 0).unwrap();
-    assert!(check_as_read_block(&db, range, "past 4 KiB page 4"));
+    assert_eq!(check_as_search_block(&db, range, "past the page"), None);
 }
 
-/// `SeqDb::x_nucleotide_search_check` of a block of one sequence gives what the search's read
-/// of the block (`read_nucleotide_search_block`) gives: the same length and ambiguity runs, or
-/// the same errors, and `None` where the search's scan stops at the sequence. With
+/// Ambiguity offsets outside their sequence, in blocks of one sequence and of several. With
 /// `mt_stop_at_negative` (NCBI's multithreaded scan) a negative length (the ambiguity offset at
 /// or below the start) stops the scan; without it the sequence has no bases. An ambiguity offset
-/// past the next sequence is NCBI's error of the ambiguity data, with or without the stop.
+/// past the next sequence is no error of the check: the search reads the 2-bit data, and the fetch
+/// of the letters fails.
 #[test]
-fn x_nucleotide_search_check_reads_what_the_search_block_gives() {
+fn the_check_of_a_block_stops_where_its_read_stops() {
     let dir = temp_dir("x-search-check");
     copy_database("nucl_v4", &["nin", "nsq", "nhr"], &dir);
     let name = dir.join("nucl_v4").to_str().unwrap().to_string();
@@ -2672,7 +2697,6 @@ fn x_nucleotide_search_check_reads_what_the_search_block_gives() {
     let word = |at: usize| u32::from_be_bytes(original[at..at + 4].try_into().unwrap());
     let seq_at = |ordinal: usize| original.len() - 2 * stride + 4 * ordinal;
     let amb_at = |ordinal: usize| original.len() - stride + 4 * ordinal;
-    let text = |error: SeqDbError| error.to_string();
     // Sequence 3 has no ambiguity data, the last one has some.
     for ordinal in [3, count - 1] {
         let start = word(seq_at(ordinal));
@@ -2688,39 +2712,24 @@ fn x_nucleotide_search_check_reads_what_the_search_block_gives() {
                 nin[amb_at(ordinal)..amb_at(ordinal) + 4].copy_from_slice(&amb.to_be_bytes());
             }
             std::fs::write(&nin_path, &nin).unwrap();
+            let negative = amb.is_some_and(|amb| amb <= start);
             for stop in [false, true] {
                 let what = format!("{what} at {ordinal}, stop {stop}");
                 let mut db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
                 db.set_mt_stop_at_negative(stop);
+                let expected = if stop && negative { ordinal } else { count };
+                for max_bytes in CHECKED_BLOCKS {
+                    assert_eq!(
+                        check_as_search_blocks(&db, max_bytes, &what),
+                        Some(expected),
+                        "{what}"
+                    );
+                }
                 let range = db.next_block(ordinal as u32, 0).unwrap();
                 assert_eq!(range.len(), 1, "{what}");
-                let search = db.read_nucleotide_search_block(range).unwrap();
-                let check = db.x_nucleotide_search_check(range).unwrap();
-                let negative = amb.is_some_and(|amb| amb <= start);
-                assert_eq!(check.is_none(), stop && negative, "{what}");
-                assert_eq!(search.stopped_at_negative(), check.is_none(), "{what}");
-                let Some((length, ambiguity)) = check else {
-                    continue;
-                };
-                assert_eq!(Ok(length), search.nucleotide_len(0).map_err(text), "{what}");
-                if negative {
-                    assert_eq!(length, 0, "{what}");
-                }
-                let runs = search
-                    .ambiguity_runs(0, RebuildDna::Na8, length)
-                    .map_err(text);
-                assert_eq!(
-                    ambiguity
-                        .ambiguity_runs(0, RebuildDna::Na8, length)
-                        .map_err(text),
-                    runs,
-                    "{what}"
-                );
-                assert_eq!(
-                    runs.is_err(),
-                    amb.is_some_and(|amb| amb > next),
-                    "{what}: {runs:?}"
-                );
+                let check = db.check_nucleotide_search_block(range).unwrap();
+                assert_eq!(check.stopped, stop && negative, "{what}");
+                assert_eq!(check.longest == 0, negative, "{what}");
             }
         }
     }
@@ -2735,35 +2744,62 @@ fn x_nucleotide_search_check_reads_what_the_search_block_gives() {
     for stop in [false, true] {
         let mut db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
         db.set_mt_stop_at_negative(stop);
-        for ordinal in [0, 1] {
-            let what = format!("empty file at {ordinal}, stop {stop}");
+        let one = |ordinal| {
             let range = db.next_block(ordinal, 0).unwrap();
-            let search = db.read_nucleotide_search_block(range).map_err(text);
-            let check = db.x_nucleotide_search_check(range).map_err(text);
-            assert_eq!(
-                check.is_ok(),
-                ordinal == 0,
-                "{what}: {:?}",
-                check.as_ref().err()
-            );
-            match (search, check) {
-                (Ok(block), Ok(check)) => {
-                    assert_eq!(block.stopped_at_negative(), stop, "{what}");
-                    assert_eq!(check.is_none(), stop, "{what}");
-                    if let Some((length, _)) = check {
-                        assert_eq!(
-                            (length, block.nucleotide_len(0).ok()),
-                            (0, Some(0)),
-                            "{what}"
-                        );
-                    }
+            check_as_search_block(&db, range, &format!("empty file at {ordinal}, stop {stop}"))
+        };
+        assert_eq!(one(0), Some((usize::from(!stop), stop)));
+        assert_eq!(one(1), None);
+        let all = check_as_search_blocks(&db, u64::MAX, &format!("empty file, stop {stop}"));
+        assert_eq!(all, stop.then_some(0));
+    }
+}
+
+/// The check refuses a sequence past 2^31 - 1 bases as the read of its length does, from its
+/// whole bytes alone: 2^29 of them, whatever the count of the last byte. The sequence file is
+/// sparse, and only the check reads the block (not its half gigabyte).
+#[test]
+fn the_check_of_a_block_refuses_a_sequence_past_32_bits() {
+    let dir = temp_dir("x-check-long");
+    copy_database("nucl_v4", &["nin", "nsq", "nhr"], &dir);
+    let name = dir.join("nucl_v4").to_str().unwrap().to_string();
+    let nin_path = dir.join("nucl_v4.nin");
+    let mut nin = std::fs::read(&nin_path).unwrap();
+    let count = SeqDb::open(&name, SeqType::Nucleotide).unwrap().num_seqs() as usize;
+    let stride = 4 * (count + 1);
+    let (seq, amb) = (nin.len() - 2 * stride, nin.len() - stride);
+    let last = count - 1;
+    let start = u32::from_be_bytes(nin[seq + 4 * last..][..4].try_into().unwrap());
+    for (whole, fits) in [((1u32 << 29) - 1, true), (1 << 29, false)] {
+        let end = start + whole + 1;
+        nin[amb + 4 * last..][..4].copy_from_slice(&end.to_be_bytes());
+        nin[seq + 4 * count..][..4].copy_from_slice(&end.to_be_bytes());
+        std::fs::write(&nin_path, &nin).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join("nucl_v4.nsq"))
+            .unwrap();
+        file.set_len(u64::from(end)).unwrap();
+        let db = SeqDb::open(&name, SeqType::Nucleotide).unwrap();
+        for first in [0, last as u32] {
+            let range = db.next_block(first, u64::MAX).unwrap();
+            let check = db.check_nucleotide_search_block(range);
+            // The refusal of the letters' readers, from the last byte only.
+            let read = db.nucleotide_length(last as u32);
+            assert_eq!(check.is_ok(), fits, "{whole} whole bytes from {first}");
+            match (check, read) {
+                (Ok(check), Ok(length)) => {
+                    assert_eq!(length as u64, 4 * u64::from(whole));
+                    assert_eq!(check.longest, i32::MAX as u64);
                 }
-                (search, check) => {
-                    assert_eq!(search.map(|_| ()), check.map(|_| ()), "{what}")
-                }
+                (check, read) => assert_eq!(
+                    check.unwrap_err().to_string(),
+                    read.unwrap_err().to_string()
+                ),
             }
         }
     }
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

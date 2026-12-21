@@ -3,7 +3,7 @@
 // results screen's Outputs view shows them.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { describeBrowserThreads } from './browser-threads';
 import { REPOSITORY } from './harness-server';
 import { navigate } from './navigate';
@@ -78,8 +78,8 @@ export async function checked(page: Page, panel: CheckedPanel, answer: CheckAnsw
 }
 
 /** Opens the application at its search form, once the form no longer moves (`described`). */
-export async function openSearch(page: Page): Promise<void> {
-  await navigate(page, '/');
+export async function openSearch(page: Page, waitUntil?: 'load' | 'domcontentloaded'): Promise<void> {
+  await navigate(page, '/', waitUntil);
   await described(page);
 }
 
@@ -128,6 +128,17 @@ export async function openFiles(
     files.map((file) => ({ name: file.name, mimeType: 'text/plain', buffer: Buffer.from(file.text) })),
   );
   for (let i = 0; i < files.length; i++) await settled(page, role, before + i);
+}
+
+/**
+ * Opens FASTA files in WindowMasker (`wm`) or Masking (`ms`), and waits until all of the form are read: until then Run LOSAT
+ * can start no run and say "Wait until the opened files finish reading." (application/fasta-tool-draft.ts, `runInputs`).
+ */
+export async function openToolFasta(page: Page, prefix: 'wm' | 'ms', files: Parameters<Locator['setInputFiles']>[0]): Promise<void> {
+  await page.getByTestId(`${prefix}-fasta-files`).setInputFiles(files);
+  const items = page.getByTestId(`${prefix}-fasta-list`).locator('[data-status]');
+  await expect(items).not.toHaveCount(0);
+  await expect(items.and(page.locator(':not([data-status="ready"])'))).toHaveCount(0, { timeout: 60_000 });
 }
 
 /** Opens the record list of a source (it starts closed). */
@@ -224,7 +235,7 @@ export async function chooseRun(page: Page, run: number): Promise<void> {
 export async function showOutput(page: Page, run: number, format: 0 | 6 | 7, choose = true): Promise<void> {
   if (choose) await chooseRun(page, run);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId(`format-${format}`).click();
+  await page.getByTestId('output-format').selectOption(String(format));
   await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `${run}:${format}`);
 }
 

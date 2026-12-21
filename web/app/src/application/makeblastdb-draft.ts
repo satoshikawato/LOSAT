@@ -13,7 +13,7 @@ import { duplicateRunFileMessage, normalizeRunPath } from '../domain/blast-db';
 import type { FieldValue, FormValues } from '../domain/parameters';
 import type { ToolFileOrigin } from '../domain/run';
 import { listNameRefusal, seqdbNameList } from '../domain/list-flags';
-import { buildMakeblastdbArgv, fileListNames, namesOption, runFileNames } from '../domain/tool-argv';
+import { buildMakeblastdbArgv, fileListNames, namesOption, runFileNames, toolOptionsSet } from '../domain/tool-argv';
 import { makeblastdbInputType, makeblastdbOptionParameters, type MakeblastdbInputType } from '../domain/tools';
 import type { ToolDirectoryFile, ToolRequest } from './coordinator';
 import {
@@ -72,7 +72,7 @@ export class MakeblastdbDraft extends ToolDraftCore<MakeblastdbDraftState> {
 
   setField(flag: string, value: FieldValue): void {
     const next: Record<string, FieldValue> = { ...this.state.get().values };
-    if (value === undefined || value === '' || value === false) delete next[flag];
+    if (value === undefined || value === false) delete next[flag];
     else next[flag] = value;
     this.set({ values: Object.freeze(next), message: undefined });
     this.scheduleValidation();
@@ -230,6 +230,10 @@ export class MakeblastdbDraft extends ToolDraftCore<MakeblastdbDraftState> {
 
   holdsInputs(state: MakeblastdbDraftState = this.state.get()): boolean {
     return state.fastaPaste.trim() !== '' || state.inputFiles.length > 0 || state.runFiles.length > 0;
+  }
+
+  holdsOptions({ dbIn, dbInEdited, values, extra, description }: MakeblastdbDraftState = this.state.get()): boolean {
+    return (dbInEdited && dbIn.trim() !== '') || toolOptionsSet(values, extra, description);
   }
 
   // --- what the core asks -------------------------------------------------------------------

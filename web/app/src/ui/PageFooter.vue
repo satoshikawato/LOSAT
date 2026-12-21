@@ -38,7 +38,8 @@ watch(
     trying.value = false;
     const focused = button.value !== undefined && button.value === document.activeElement;
     await nextTick();
-    if (focused && button.value === undefined) state.value?.focus();
+    // Vue makes the ref null when the button leaves the page.
+    if (focused && !button.value) state.value?.focus();
   },
 );
 </script>
@@ -56,6 +57,7 @@ watch(
         Try again
       </button>
     </p>
+    <!-- What else the page has here ("Usage statistics", "Test this browser"). -->
     <slot />
     <details data-testid="licenses">
       <summary>Licenses</summary>

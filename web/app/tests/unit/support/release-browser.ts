@@ -3,8 +3,6 @@
 import { createHash } from 'node:crypto';
 import { RELEASE_FORMAT, type Release } from '../../../src/domain/release';
 import { ReleaseStore, type ReleaseLocks, type WorkerContainer } from '../../../src/infra/browser/release-store';
-import { PIN_PATH, type CacheReader } from '../../../src/infra/service-worker/release-caches';
-import { keptAnswer, ruleOf } from '../../../src/infra/service-worker/rules';
 
 export const ORIGIN = 'https://losat.example';
 
@@ -24,6 +22,19 @@ export class FakeCaches {
   private deletedBytes = 0;
   /** What every call is refused with. */
   refusal: DOMException | undefined;
+  /** The paths that a cache had when the browser emptied it (`empty`). */
+  private readonly lost = new WeakMap<Map<string, StoredFile>, Set<string>>();
+
+  /**
+   * As a private window of WebKit does some seconds after the site's last tab is closed: every cache is still there and has
+   * no files, and it drops what is stored under a path that it had, until that path or the cache is deleted.
+   */
+  empty(): void {
+    for (const files of this.stored.values()) {
+      this.lost.set(files, new Set(files.keys()));
+      files.clear();
+    }
+  }
 
   private check(): void {
     if (this.refusal !== undefined) throw this.refusal;
@@ -42,11 +53,16 @@ export class FakeCaches {
       put: async (path: string, response: Response) => {
         const bytes = await response.arrayBuffer();
         if (this.used + bytes.byteLength > this.quota) throw new DOMException('no space', 'QuotaExceededError');
+        if (this.lost.get(files)?.has(path) === true) return;
         // Into this cache, also when it was deleted meanwhile: then nobody finds the file, as in a browser.
         files.set(path, { bytes, headers: [...response.headers] });
       },
       keys: () => Promise.resolve([...files.keys()].map((path) => ({ url: ORIGIN + path }))),
-      delete: (file: string | { readonly url: string }) => Promise.resolve(files.delete(typeof file === 'string' ? file : new URL(file.url).pathname)),
+      delete: (file: string | { readonly url: string }) => {
+        const path = typeof file === 'string' ? file : new URL(file.url).pathname;
+        this.lost.get(files)?.delete(path);
+        return Promise.resolve(files.delete(path));
+      },
     };
     return cache as unknown as Cache;
   }
@@ -144,8 +160,6 @@ export class FakeLocks {
 /** `navigator.serviceWorker`: how a registration goes. */
 export class FakeWorkers implements WorkerContainer {
   registered = 0;
-  /** What answers a page: the worker, once it runs; null as in a page that was opened past it. */
-  controller: object | null = null;
   private started: () => void = () => undefined;
   readonly ready = new Promise<void>((resolve) => (this.started = resolve));
 
@@ -162,7 +176,6 @@ export class FakeWorkers implements WorkerContainer {
     if (this.behaviour === 'replaced') return Promise.resolve(undefined);
     if (this.behaviour === 'works') {
       this.registered += 1;
-      this.controller = {};
       setTimeout(this.started);
     }
     return Promise.resolve({ active: null });
@@ -247,8 +260,6 @@ export class FakeBrowser {
   readonly locks = new FakeLocks();
   readonly workers = new FakeWorkers();
   readonly site = new FakeSite();
-  /** What the service worker reads: the browser's caches, unless a test sets others. */
-  workerCaches: CacheReader = this.caches as unknown as CacheStorage;
   /** The browser's clock. */
   now = Date.UTC(2026, 11, 21);
 
@@ -256,12 +267,7 @@ export class FakeBrowser {
   tab(own: string | undefined, limits: { readonly stalledMs?: number; readonly workerStartMs?: number } = {}): { readonly store: ReleaseStore; close(): void } {
     const { locks, close } = this.locks.tab();
     const browser = { caches: this.caches as unknown as CacheStorage, locks, workers: this.workers };
-    // Of what a page asks through its worker, only the question for the pin: the others are asked of the site.
-    const fetch = async (path: string, init: RequestInit) =>
-      (path === PIN_PATH && this.workers.controller !== null
-        ? await keptAnswer(ruleOf({ method: 'GET', url: ORIGIN + path, mode: 'cors', cache: init.cache ?? 'default' }, ORIGIN), this.workerCaches)
-        : undefined) ?? this.site.fetch(path, init);
-    return { store: new ReleaseStore({ own, browser, fetch, now: () => this.now, ...limits }), close };
+    return { store: new ReleaseStore({ own, browser, fetch: this.site.fetch, now: () => this.now, ...limits }), close };
   }
 
   /** The paths stored under a cache name; undefined when there is no such cache. */

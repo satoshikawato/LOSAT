@@ -83,6 +83,8 @@ export class DeployedSite {
   readonly asked: string[] = [];
   /** The paths whose transfer breaks off in the middle. */
   readonly cut = new Set<string>();
+  /** The paths whose transfer stands still in the middle, until the browser ends it. */
+  readonly stalled = new Set<string>();
   /** What the site answers instead of a file: undefined for "not found". */
   readonly instead = new Map<string, { readonly type: string; readonly body: string } | undefined>();
   /** What was posted, in order. */
@@ -157,6 +159,7 @@ export class DeployedSite {
     headers['Content-Length'] = String(body.length);
     response.writeHead(200, headers);
     if (this.cut.has(path)) response.write(body.subarray(0, body.length / 2), () => response.destroy());
+    else if (this.stalled.has(path)) response.write(body.subarray(0, body.length / 2));
     else response.end(body);
   }
 }

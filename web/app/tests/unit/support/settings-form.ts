@@ -71,6 +71,7 @@ export function settingsForm(options: SettingsFormOptions = {}) {
     engine,
     data,
     enqueueAll: (requests) => coordinator.enqueueAll(requests),
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
     fetcher: new FakeAccessionFetcher(),
     databaseMemory,
     now: () => 0,

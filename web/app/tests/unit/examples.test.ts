@@ -67,6 +67,7 @@ function setup(
     engine: { describe: fake.describe.bind(fake), start: fake.start.bind(fake), validate: async () => ({ ok: true, dataLoaders: true, parseDeflines: false }), prepare: () => undefined },
     data,
     enqueueAll: async (batch) => ({ ok: true, runIds: batch.map((_, i) => `r${i}`) }),
+    runInput: (revisionIds) => data.buildRunInput(revisionIds),
     fetcher: new FakeAccessionFetcher(),
     now: () => 0,
     debounceMs: 0,

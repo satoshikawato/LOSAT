@@ -105,6 +105,7 @@ function draftSetup() {
       requests.push(...batch);
       return coordinator.enqueueAll(batch);
     },
+    runInput: (revisionIds) => coordinator.runInput(revisionIds),
     fetcher: new FakeAccessionFetcher(),
     now: () => 0,
     debounceMs: 0,

@@ -310,7 +310,7 @@ test('Edit Search of a -db run asks for the database that the form no longer has
   await waitStatus(page, 2, 'completed');
 });
 
-test('Edit Search gives each run its own query where the file in the form was changed on the disk after it was opened', async ({ page, browserName }, testInfo) => {
+test('Edit Search gives each run its own query where the file in the form was changed on the disk after it was opened', async ({ page }, testInfo) => {
   // Two texts and a third one with the same name, IDs and size, so that the page has to read the file to tell them apart.
   const [first, second] = QUERY.split('>').slice(1).map((record) => record.split('\n')) as [string[], string[]];
   const texts = [QUERY, `>${first[0]}\n${second[1]}\n>${second[0]}\n${first[1]}\n`];
@@ -362,12 +362,14 @@ test('Edit Search gives each run its own query where the file in the form was ch
   // The form has the file that Run 2 read. It was searched, so there is nothing to ask.
   changeOnDisk('q.fasta');
   await givesBack(1, outputs[0]);
-  // The file that the run itself read. Firefox does not refuse to read a file that changed: it gives the text of now.
-  if (browserName !== 'firefox') {
-    expect(await search(texts[1]!)).toBe(outputs[1]);
-    changeOnDisk('q.fasta');
-    await givesBack(4, outputs[1]);
-  }
+  // The edit is undone. Firefox does not refuse to read a file that changed: it gives the text of now, here that of Run 1.
+  expect(await search(texts[1]!)).toBe(outputs[1]);
+  write('q.fasta', texts[0]!);
+  await givesBack(1, outputs[0]);
+  // The file that the run itself read.
+  expect(await search(texts[1]!)).toBe(outputs[1]);
+  changeOnDisk('q.fasta');
+  await givesBack(6, outputs[1]);
 
   // One that no run has searched is asked about by its name.
   await open('other.fasta', notSearched);

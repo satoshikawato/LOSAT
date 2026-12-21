@@ -68,6 +68,9 @@ event gets the 404 of a path that is no file, and nothing is counted.
   nothing more is sent. A new consent makes a new client ID.
 - When the browser cannot store the choice (storage disabled or full, some private windows), nothing is
   sent, the footer says so, and the next visit asks again.
+- The choice holds without a network and after an update to another release. The visits without a network are
+  not counted, also not later; after an "Allow" given without one, the first visit counted is the next page load
+  with a network. A browser whose release did not ask yet gets the question after its update.
 
 ## How long the data are kept
 

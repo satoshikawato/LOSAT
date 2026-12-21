@@ -9,6 +9,8 @@ export const RELEASE_LIST_PATH = '/release.json';
 export const SERVICE_WORKER_PATH = '/sw.js';
 /** The name of index.html's `<meta>` that holds the id of its release; empty in a page of no release (`vite dev`). */
 export const RELEASE_META = 'losat-release';
+/** The id of a release: 16 hex digits (`Release.id`). */
+export const RELEASE_ID_PATTERN = /^[0-9a-f]{16}$/;
 /** The format of release.json. */
 export const RELEASE_FORMAT = 1;
 

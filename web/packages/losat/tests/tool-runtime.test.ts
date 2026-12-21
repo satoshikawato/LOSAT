@@ -266,6 +266,52 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     expect(Buffer.from((older[4]!.file as MemoryBlob).data).equals(Buffer.from(corpus('ndbp.nog')))).toBe(true);
   });
 
+  it.each(['5', '4'])('gives the letters of one sequence of a database made here (version %s, several volumes), by its number, with blastdbcmd', async (version) => {
+    const worker = runtime();
+    const text = Buffer.from(corpus('ns.fna')).toString();
+    // The input has lines of upper-case letters only, ambiguity codes among them, so its letters are the lines joined.
+    const sequences = text.split('>').slice(1).map((record) => record.split('\n').slice(1).join(''));
+    expect(sequences.every((letters) => /^[ACGTRYKMSWBDHVN]+$/.test(letters))).toBe(true);
+    const made = posts();
+    const make = ['makeblastdb', '-in', 'ns.fna', '-dbtype', 'nucl', '-blastdb_version', version, '-max_file_sz', '4000', '-out', 'db'];
+    expect((await worker.tool(toolOf(make, [memoryFile('ns.fna', corpus('ns.fna'))]), made)).status).toBe(0);
+    const database = filesOf(made.frames).map((file) => memoryFile(file.name, new Uint8Array(file.bytes)));
+    expect(database.some((file) => file.name === 'db.01.nsq')).toBe(true);
+    const read = async (oid: number, words: string[]) => {
+      const alias = memoryFile('one.nal', `TITLE one\nDBLIST db\nFIRST_OID ${oid + 1}\nLAST_OID ${oid + 1}\n`);
+      const run = posts();
+      const done = await worker.tool(toolOf(['blastdbcmd', '-db', 'one', '-dbtype', 'nucl', '-entry', 'all', ...words, '-outfmt', '%s'], [...database, alias]), run);
+      expect([done.status, joined(run.stderr).toString(), run.frames]).toEqual([0, '', []]);
+      return joined(run.stdout).toString();
+    };
+    const minus = (letters: string) => [...letters].reverse().map((letter) => 'TGCAYRMKSWVHDBN'['ACGTRYKMSWBDHVN'.indexOf(letter)]).join('');
+    for (const [oid, letters] of sequences.entries()) {
+      expect(await read(oid, [])).toBe(`${letters}\n`);
+      expect(await read(oid, ['-range', '11-40', '-strand', 'plus'])).toBe(`${letters.slice(10, 40)}\n`);
+      expect(await read(oid, ['-range', '11-40', '-strand', 'minus'])).toBe(`${minus(letters.slice(10, 40))}\n`);
+      expect(await read(oid, ['-strand', 'minus'])).toBe(`${minus(letters)}\n`);
+    }
+  });
+
+  it("refuses blastdbcmd's -out and -logfile that name a file which the run reads", async () => {
+    const worker = runtime();
+    const files = [memoryFile('q.fa', '>a\nACGT\n')];
+    for (const words of [['-db', 'db', '-entry_batch', 'ids.txt'], ['-db', 'db', '-entry_batch', './ids.txt'], ['-db', 'db', '-taxidlist', 'ids.txt'], ['-db', 'ids', '-dbtype', 'prot', '-info'], ['-list', '.']]) {
+      const own = words[0] === '-list' || words[1] === 'ids' ? 'ids.pin' : 'ids.txt';
+      for (const [option, kind] of [['-out', 'an output'], ['-logfile', 'a -logfile']] as const) {
+        const argv = ['blastdbcmd', ...words, option, own];
+        const run = posts();
+        const done = await worker.tool(toolOf(argv, files), run);
+        const error = joined(run.stderr).toString();
+        expect(error).toMatch(new RegExp(`^Error: ${kind} file '${own}' that is .* is not supported by LOSAT's BLASTDBCMD\\n$`));
+        expect([done.status, joined(run.stdout).length, run.frames]).toEqual([1, 0, []]);
+        expect(await worker.validateTool(validateOf(argv, files))).toEqual({ ok: false, message: error.trimEnd() });
+        // A name that the run does not read passes the check.
+        expect(await worker.validateTool(validateOf(['blastdbcmd', ...words, option, 'other.txt'], files))).toEqual({ ok: true });
+      }
+    }
+  });
+
   it("writes makeblastdb's -logfile where the command line writes it: a file outside the directory comes first, by its path, and /dev/stdout is the standard output", async () => {
     // Line NP WW4b1 R2, finding 1, 2026-11-28 (abi_v2.md §4): the file outside is a file of stream 12, numbered before
     // the files that the run left in its directory.

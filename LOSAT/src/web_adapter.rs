@@ -740,6 +740,41 @@ pub fn convert2blastmask_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8
     crate::convert2blastmask::read_files(words)
 }
 
+/// Runs `blastdbcmd` with `words` (the command line after `losat blastdbcmd`) as the command line
+/// runs it in its working directory, and its exit status (the tool runs of ABI v2,
+/// `losat_web2_tool`; line WPUB item S14, 2026-12-21): as `run_windowmasker`, the files of its
+/// database and its batch files are opened by name in the run's working directory, `input` is its
+/// standard input, `out` and `err` its standard output and error, and its files (`-out FILE`,
+/// `-logfile FILE`) go to `run_files` (`blastdbcmd::run_in`).
+pub fn run_blastdbcmd(
+    words: &[&str],
+    run_files: &RunFiles,
+    input: &mut dyn std::io::Read,
+    out: &mut dyn std::io::Write,
+    err: &mut dyn std::io::Write,
+) -> i32 {
+    let words: Vec<OsString> = words.iter().map(OsString::from).collect();
+    crate::blastdbcmd::run_in(&words, run_files, input, out, err)
+}
+
+/// Checks `words` (the command line after `blastdbcmd`) as the command line reads them, up to
+/// `blastdbcmd`'s opening of `-out`, before the database (`blastdbcmd::check_in`). `Err` with what
+/// the command line writes for the words that it refuses: its standard error, then the file of
+/// `-logfile`, without the last line end.
+pub fn check_blastdbcmd(words: &[&str]) -> Result<(), String> {
+    check_tool_in(
+        words,
+        crate::blastdbcmd::read_files,
+        crate::blastdbcmd::check_in,
+    )
+}
+
+/// Which of the files that a `blastdbcmd` run with `words` makes it then reads
+/// (`blastdbcmd::read_files`): `(for_logfile, for_out)`.
+pub fn blastdbcmd_read_files(words: &[&str]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    crate::blastdbcmd::read_files(words)
+}
+
 /// Runs `makeblastdb` with `words` (the command line after `losat makeblastdb`) as the command
 /// line runs it in its working directory, and its exit status (the tool runs of ABI v2,
 /// `losat_web2_tool`; line NP WW4b1, D-WW4b-1, 2026-11-27): it reads and writes its files by name
@@ -831,8 +866,8 @@ pub fn check_makeblastdb(words: &[&str]) -> Result<(), String> {
 }
 
 /// What a run of the tool `program` (`windowmasker`, `blast_formatter`, `makeblastdb`,
-/// `dustmasker`, `segmasker` or `convert2blastmask`) with `words` (the command line after the
-/// tool's name) prints in place of its run, on its standard output (`ncbi_app::prints`):
+/// `dustmasker`, `segmasker`, `convert2blastmask` or `blastdbcmd`) with `words` (the command line
+/// after the tool's name) prints in place of its run, on its standard output (`ncbi_app::prints`):
 /// `"version"` or `"help"`; `None` for words that run or that the reader refuses, and for a program
 /// that is not one of these tools. Read from the words alone: the start cannot see the run's files,
 /// and a run whose configuration fails to load (a `-conffile` that it does not find or cannot read)
@@ -846,6 +881,7 @@ pub fn tool_prints(program: &str, words: &[&str]) -> Option<&'static str> {
         "dustmasker" => &crate::dustmasker::TOOL,
         "segmasker" => &crate::segmasker::TOOL,
         "convert2blastmask" => &crate::convert2blastmask::TOOL,
+        "blastdbcmd" => &crate::blastdbcmd::TOOL,
         _ => return None,
     };
     let words: Vec<OsString> = words.iter().map(OsString::from).collect();

@@ -24,13 +24,16 @@ describe('waitingFor', () => {
   const run = (number: number, status: RunStatus) => ({ snapshot: { number }, status }) as unknown as AnyRunView;
   it('names the output being made, else the run that has the engine', () => {
     const runs = [run(1, 'completed'), run(2, 'running'), run(3, 'queued')];
-    expect(waitingFor(runs, undefined)).toBe('Waiting for run 2');
-    expect(waitingFor(runs, [{ runId: 'r1', runNumber: 1, value: '5' }])).toBe('Waiting for run 2');
+    expect(waitingFor(runs, undefined, undefined)).toBe('Waiting for run 2');
+    expect(waitingFor(runs, [{ runId: 'r1', runNumber: 1, value: '5' }], undefined)).toBe('Waiting for run 2');
     const making = [{ runId: 'r1', runNumber: 1, value: '6 qseqid', startedAt: 10 }, { runId: 'r1', runNumber: 1, value: '5' }];
-    expect(waitingFor([run(1, 'completed'), run(3, 'queued')], making)).toBe('Waiting for outfmt 6 qseqid of run 1');
+    expect(waitingFor([run(1, 'completed'), run(3, 'queued')], making, [{ runId: 'r1', runNumber: 1, startedAt: 5 }])).toBe('Waiting for outfmt 6 qseqid of run 1');
   });
   it('is undefined while nothing has the engine', () => {
-    expect(waitingFor([run(1, 'completed'), run(2, 'queued')], [{ runId: 'r1', runNumber: 1, value: '5' }])).toBeUndefined();
-    expect(waitingFor([], [])).toBeUndefined();
+    expect(waitingFor([run(1, 'completed'), run(2, 'queued')], [{ runId: 'r1', runNumber: 1, value: '5' }], undefined)).toBeUndefined();
+    expect(waitingFor([], [], [])).toBeUndefined();
+    // The letters read from a run's database have the engine too; a reading that waits for it does not.
+    expect(waitingFor([run(1, 'completed'), run(2, 'queued')], undefined, [{ runId: 'r1', runNumber: 1, startedAt: 5 }])).toBe('Waiting for the sequences of run 1');
+    expect(waitingFor([run(1, 'completed'), run(2, 'running')], undefined, [{ runId: 'r1', runNumber: 1 }])).toBe('Waiting for run 2');
   });
 });

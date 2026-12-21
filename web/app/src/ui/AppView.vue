@@ -18,6 +18,7 @@ import {
 } from 'vue';
 import { holdsResults, type Attention } from '../application/attention';
 import { withRemedy, type Availability, type PagePart } from '../application/availability';
+import type { Candidates } from '../application/candidates';
 import type { BlastFormatterDraft } from '../application/blast-formatter-draft';
 import type { Coordinator, MadeDatabase, MaskDataHandover, SessionArchiveEntry, SessionCountsEntry } from '../application/coordinator';
 import type { SearchDraft } from '../application/draft';
@@ -28,6 +29,8 @@ import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
 import type { MaskingDraft } from '../application/masking-draft';
 import type { ResultsBrowser } from '../application/results';
 import type { ToolDraft } from '../application/tool-draft';
+import { fastaFiles } from './fasta-files';
+import { NO_MARKS, type SubjectMarks } from './subject-marks';
 import { useStore } from './useStore';
 import LiveAnnouncer from './LiveAnnouncer.vue';
 import LosatLoader from './LosatLoader.vue';
@@ -55,6 +58,7 @@ const props = defineProps<{
   counts: CountsLoader;
   subjectDatabase: SubjectDatabase;
   results: ResultsBrowser;
+  candidates: Candidates;
   attention: Attention;
   availability: Availability;
   usesFakeEngine: boolean;
@@ -250,6 +254,9 @@ const toolTabs = ref<{ focus: (options?: FocusOptions) => void }>();
 useRunAnnouncements(state, useStore(props.results.state));
 /** The results tab's view, kept while the search tab is shown and when another run opens. */
 const resultsView = ref<ResultsView>('hits');
+/** The subjects marked in the Descriptions, and the FASTA files asked there and in the Candidates tab: kept while another tab is shown. */
+const marks = shallowRef<SubjectMarks>(NO_MARKS);
+const files = fastaFiles(props.candidates, useStore(props.candidates.state), state);
 
 /**
  * Opens a run's results: "Run LOSAT" goes straight to the results page of the run it started, as
@@ -498,8 +505,11 @@ onUnmounted(() => {
         :aria-labelledby="MAIN_TABS[1].id"
         ref="resultsPanel"
         v-model:view="resultsView"
+        v-model:marks="marks"
         :coordinator="coordinator"
         :results="results"
+        :candidates="candidates"
+        :files="files"
         :runs="state.runs"
         :counts="counts"
         @search="showSearch"

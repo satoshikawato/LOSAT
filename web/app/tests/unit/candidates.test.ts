@@ -178,10 +178,16 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
       if (fail.letters !== undefined) throw new Error(fail.letters);
     }
   };
+  /** The signal of each file's reading, and of each that was closed. */
+  const signals: AbortSignal[] = [];
+  const closed: AbortSignal[] = [];
   let clock = 5000;
   const candidates = new Candidates({
     runs,
-    read,
+    residues: (signal) => {
+      signals.push(signal);
+      return { read, close: () => void closed.push(signal) };
+    },
     data: {
       readHspRecords: async (runId, indices) => {
         hspReads.push([runId, indices]);

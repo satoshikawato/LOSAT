@@ -8,6 +8,7 @@ import {
   OUTPUT_FORMATS,
   parseToolDescription,
   recordMismatch,
+  type DirectoryFile,
   type PrintedKind,
   type ProgramId,
   type RecordKey,
@@ -62,20 +63,52 @@ export function fakeDatabaseLetters(oid: number, protein: boolean): string {
   return Array.from({ length: FAKE_DATABASE[oid]!.length }, (_, at) => word[(oid + at) % word.length]).join('');
 }
 
-const batchText = async (argv: readonly string[], directory: ToolRunOptions['directory']): Promise<string> =>
-  (await directory?.find((file) => file.name === toolOptionValue(argv, '-entry_batch'))?.file.text()) ?? '';
-
-/** What the fake's blastdbcmd writes for `-entry_batch` lines `gnl|BL_ORD_ID|<oid> <from>-<to>` with `-outfmt '%l %s'`, the only ones it reads. */
-function fakeDatabaseLines(argv: readonly string[], batch: string): { readonly lines: string; readonly errors: string } {
-  let lines = '';
-  let errors = '';
-  for (const line of batch.split('\n').filter((each) => each !== '')) {
-    const [, oid, from, to] = /^gnl\|BL_ORD_ID\|(\d+) (\d+)-(\d+)$/.exec(line) ?? [];
-    const record = oid === undefined ? undefined : FAKE_DATABASE[Number(oid)];
-    if (record === undefined) errors += `Error: [blastdbcmd] Skipped ${line.split(' ')[0]}\n`;
-    else lines += `${record.length} ${fakeDatabaseLetters(Number(oid), toolOptionValue(argv, '-dbtype') === 'prot').slice(Number(from) - 1, Number(to))}\n`;
+/** The OIDs of FAKE_DATABASE that a name of blastdbcmd's -db gives: those of its alias file, or all of a database's files; undefined where there is neither. */
+async function fakeDatabaseOids(name: string, protein: boolean, directory: readonly DirectoryFile[]): Promise<readonly number[] | undefined> {
+  const alias = await directory.find((file) => file.name === `${name}.${protein ? 'pal' : 'nal'}`)?.file.text();
+  const all = [...FAKE_DATABASE.keys()];
+  if (alias === undefined) return directory.some((file) => file.name.startsWith(`${name}.${protein ? 'p' : 'n'}`)) ? all : undefined;
+  const words = new Map(alias.split('\n').map((line) => [line.split(' ', 1)[0]!, line.slice(line.indexOf(' ') + 1)] as const));
+  const folder = name.slice(0, name.lastIndexOf('/') + 1);
+  const oids = new Set<number>();
+  for (const each of seqdbNames(words.get('DBLIST') ?? '')) {
+    for (const oid of (await fakeDatabaseOids(folder + each, protein, directory)) ?? [NaN]) oids.add(oid);
   }
-  return { lines, errors };
+  // The two count from 1, both ends included.
+  return oids.has(NaN) ? undefined : [...oids].filter((oid) => oid + 1 >= Number(words.get('FIRST_OID') ?? 1) && oid + 1 <= Number(words.get('LAST_OID') ?? Infinity));
+}
+
+/**
+ * What the fake's blastdbcmd writes, as NCBI's (BLAST+ 2.17.0) does: with `-entry all` a line of -outfmt (`%o`, `%l`, `%s`)
+ * for each sequence of the names of -db, by ascending OID whatever their order, the letters cut to -range, or whole where
+ * the range starts after their end; with `-entry_batch` nothing for `gnl|BL_ORD_ID|n`, which a version 5 database does not
+ * find. It reads no other entry.
+ */
+async function fakeBlastdbcmd(argv: readonly string[], directory: readonly DirectoryFile[] = []): Promise<{ readonly lines: string; readonly errors: string; readonly status: number }> {
+  const batch = toolOptionValue(argv, '-entry_batch');
+  if (batch !== undefined) {
+    const entries = ((await directory.find((file) => file.name === batch)?.file.text()) ?? '').split('\n').filter((line) => line !== '');
+    const errors = entries.map((line) => `Error: [blastdbcmd] Skipped ${line.split(' ')[0]!.replace(/^gnl\|(.*)\|(.*)$/, '$1:$2')}\n`).join('');
+    return { lines: '', errors, status: 1 };
+  }
+  if (toolOptionValue(argv, '-entry') !== 'all') return { lines: '', errors: `Error: ${FAKE_MARKER}: blastdbcmd reads -entry all\n`, status: 1 };
+  const protein = toolOptionValue(argv, '-dbtype') === 'prot';
+  const found = new Set<number>();
+  for (const name of seqdbNames(toolOptionValue(argv, '-db') ?? '')) {
+    const oids = await fakeDatabaseOids(name, protein, directory);
+    if (oids === undefined) {
+      return { lines: '', errors: `BLAST Database error: No alias or index file found for ${protein ? 'protein' : 'nucleotide'} database [${name}]\n`, status: 2 };
+    }
+    for (const oid of oids) found.add(oid);
+  }
+  const [from, to] = (toolOptionValue(argv, '-range') ?? '1-').split('-').map(Number) as [number, number];
+  const format = toolOptionValue(argv, '-outfmt') ?? '%f';
+  const lines = [...found].sort((a, b) => a - b).map((oid) => {
+    const letters = fakeDatabaseLetters(oid, protein);
+    const given = from > letters.length ? letters : letters.slice(from - 1, to || undefined);
+    return `${format.replace('%o', String(oid)).replace('%l', String(letters.length)).replace('%s', given)}\n`;
+  });
+  return { lines: lines.join(''), errors: '', status: 0 };
 }
 
 /**
@@ -307,10 +340,10 @@ export class FakeEngine implements EngineGateway, ToolEngine {
       else stderrParts.push(bytes);
     };
     if (argv[0] === 'blastdbcmd') {
-      const { lines, errors } = fakeDatabaseLines(argv, await batchText(argv, options.directory));
-      await writeStdout(lines);
+      const { lines, errors, status } = await fakeBlastdbcmd(argv, options.directory);
+      if (lines !== '') await writeStdout(lines);
       if (errors !== '') await writeStderr(errors);
-      return finish(errors === '' ? 0 : 1);
+      return finish(status);
     }
 
     const verdict = await this.validateTool(argv);

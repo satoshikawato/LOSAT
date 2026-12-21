@@ -1,51 +1,66 @@
 // The letters of the records of this session's runs, for the extraction of sequences (`ReadResidues`, domain/extraction.ts):
 // a query or a subject from the FASTA that the run keeps (`InputSnapshot.bytes`), read by the engine's reader in the Data
-// worker; a subject of a `-db` run from the files of its database, read by blastdbcmd (`Coordinator.databaseLetters`).
+// worker; a subject of a `-db` run from the files of its database, read by blastdbcmd (`Coordinator.lettersTurn`).
 import type { InputRole, RecordKey } from 'losat/domain';
-import { DatabaseLetters, databaseLettersSize, type DatabaseRead } from '../domain/database-letters';
+import { intervalLength } from '../domain/coordinates';
+import { databaseRuns } from '../domain/database-letters';
 import type { ReadResidues, ResidueRequest } from '../domain/extraction';
 import { recordReading, type RecordReading } from '../domain/record-reading';
 import type { InputSnapshot, RunRecord, RunSnapshot } from '../domain/run';
 import { residues, type DataGateway, type ResidueRead } from '../ports/data';
+import type { LettersTurn } from './coordinator';
 
 /** Records of an input are given to the Data worker together up to this many bytes, so that one record at most is copied beyond it. */
 const READ_BYTES = 8 << 20;
-/** Bytes of blastdbcmd's output read at a time. */
-const OUTPUT_PART = 1 << 20;
 
 export interface ResidueSources {
   /** A search run of this session. */
   readonly run: (runId: string) => { readonly snapshot: RunSnapshot; readonly record: RunRecord } | undefined;
-  /** `Coordinator.databaseLetters`. */
-  readonly databaseLetters: (runId: string, reads: readonly DatabaseRead[], signal?: AbortSignal) => Promise<string>;
-  readonly data: Pick<DataGateway, 'openResidues' | 'nextResidues' | 'closeResidues' | 'readToolOutputRange' | 'deleteRun'>;
+  /** `Coordinator.lettersTurn`. */
+  readonly lettersTurn: (runId: string, signal?: AbortSignal) => Promise<LettersTurn>;
+  readonly data: Pick<DataGateway, 'openResidues' | 'nextResidues' | 'closeResidues'>;
+}
+
+/** The letters of this session's runs for one file. */
+export interface RunResidues {
+  readonly read: ReadResidues;
+  /** Ends the reading, and gives the engine back; whoever made it calls it when the file is written or has failed. */
+  close(): void;
 }
 
 /**
- * The `ReadResidues` of this session's runs. The subjects of one database that the requests name are read by one
- * blastdbcmd, when the first of them comes; it waits for a run that has the engine. `signal` ends the reading, that wait
- * too, with the signal's reason. What was read is let go when the reading ends, however it ends.
+ * The letters of this session's runs for one file. The first subject of a database takes the engine, after a run that has
+ * it, and keeps it until `close`: the file does not wait again for the runs in the queue. The subjects that one call names
+ * of one database are read together (`databaseRuns`), also where those of another run's database are between them. `signal`
+ * ends the reading, and the wait for the engine too, with the signal's reason.
  */
-export function readRunResidues(sources: ResidueSources, signal?: AbortSignal): ReadResidues {
-  return async function* (requests) {
-    /** The databases' readings that this call has asked for, by run. */
-    const databases = new Map<string, DatabaseReading>();
-    /** The inputs that are read whole, each given as one Blob, whatever the number of its records. */
-    const whole = new Map<Uint8Array, Blob>();
-    try {
+export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): RunResidues {
+  let turn: Promise<LettersTurn> | undefined;
+  /** The letters of a run's database for all of `requests` that name it, in their order; no part has those of two requests. */
+  async function* databaseLetters(runId: string, requests: readonly ResidueRequest[]): AsyncGenerator<Uint8Array, void, void> {
+    const reads = requests.filter((request) => request.source === 'database' && request.runId === runId).map(({ position, length, intervals }) => ({ oid: position, length, intervals }));
+    for (const run of databaseRuns(reads)) yield* await (await (turn ??= sources.lettersTurn(runId, signal))).read(runId, run);
+  }
+  return {
+    async *read(requests) {
+      /** The databases' letters that this call reads, by run. */
+      const databases = new Map<string, AsyncGenerator<Uint8Array, void, void>>();
+      /** The inputs that are read whole, each given as one Blob, whatever the number of its records. */
+      const whole = new Map<Uint8Array, Blob>();
       for (let at = 0; at < requests.length; ) {
         signal?.throwIfAborted();
-        const { runId, source } = requests[at]!;
+        const { runId, source, intervals } = requests[at]!;
         let end = at + 1;
         if (source === 'database') {
-          while (end < requests.length && requests[end]!.source === 'database' && requests[end]!.runId === runId) end++;
-          let reading = databases.get(runId);
-          if (reading === undefined) {
-            const all = requests.filter((request) => request.source === 'database' && request.runId === runId).map(databaseRead);
-            reading = { id: await sources.databaseLetters(runId, all, signal), at: 0 };
-            databases.set(runId, reading);
+          let database = databases.get(runId);
+          if (database === undefined) databases.set(runId, (database = databaseLetters(runId, requests)));
+          for (let left = intervals.reduce((sum, each) => sum + intervalLength(each), 0); left > 0; ) {
+            const { value: letters } = await database.next();
+            if (letters === undefined) throw new Error(`the database of a sequence to extract gave ${left} letters too few`);
+            signal?.throwIfAborted();
+            yield letters;
+            left -= letters.length;
           }
-          yield* databaseLetters(sources.data, reading, requests.slice(at, end).map(databaseRead), signal);
         } else {
           const reads: ResidueRead[] = [];
           end = at;
@@ -61,31 +76,12 @@ export function readRunResidues(sources: ResidueSources, signal?: AbortSignal): 
         }
         at = end;
       }
-    } finally {
-      for (const { id } of databases.values()) void sources.data.deleteRun(id).catch(() => undefined);
-    }
+    },
+    close() {
+      // A turn that is still waited for is ended by the signal, or here when it comes.
+      void turn?.then((given) => given.end()).catch(() => undefined);
+    },
   };
-}
-
-/** The standard output of a run's blastdbcmd, and the first byte of it that has not been read. */
-interface DatabaseReading {
-  readonly id: string;
-  at: number;
-}
-
-const databaseRead = ({ position, length, intervals }: ResidueRequest): DatabaseRead => ({ oid: position, length, intervals });
-
-/** The letters of the next `reads` of a run's blastdbcmd, from its stored standard output. */
-async function* databaseLetters(data: ResidueSources['data'], output: DatabaseReading, reads: readonly DatabaseRead[], signal?: AbortSignal): AsyncGenerator<Uint8Array, void, void> {
-  const lines = new DatabaseLetters(reads);
-  const end = output.at + databaseLettersSize(reads);
-  while (output.at < end) {
-    signal?.throwIfAborted();
-    const to = Math.min(end, output.at + OUTPUT_PART);
-    const bytes = await data.readToolOutputRange(output.id, 'stdout', output.at, to);
-    output.at = to;
-    yield* lines.cut(bytes);
-  }
 }
 
 /**

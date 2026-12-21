@@ -328,13 +328,15 @@ const lettersOf = (request: ResidueRequest): number => request.intervals.reduce(
  * The FASTA file of a plan's sequences in blocks, in the order of its pieces. `read` is asked for each record once,
  * whatever the number of pieces on it; records are read together up to EXTRACTION_READ_RESIDUES letters and
  * EXTRACTION_READ_RECORDS records. The letters that the pieces on a record need are held from its reading to its last
- * piece; a longer sequence that is its record's only one is written as it is read, and not held.
+ * piece; a longer sequence that is its record's only one is written as it is read, and not held. `onRecords` is told how
+ * many of the records to read have all their letters, 0 of them first.
  */
 export async function* extractionFasta(
   plan: ExtractionPlan,
   read: ReadResidues,
   maxResidues = EXTRACTION_READ_RESIDUES,
   maxRecords = EXTRACTION_READ_RECORDS,
+  onRecords?: (read: number, of: number) => void,
 ): AsyncGenerator<Uint8Array, void, void> {
   if (!Number.isSafeInteger(maxResidues) || maxResidues < FASTA_LINE_WIDTH || maxResidues % FASTA_LINE_WIDTH !== 0) {
     throw new RangeError(`a read of ${maxResidues} letters is not a whole number of lines of ${FASTA_LINE_WIDTH}`);
@@ -343,6 +345,7 @@ export async function* extractionFasta(
   const lastPiece = new Int32Array(requests.length);
   requestOf.forEach((request, piece) => (lastPiece[request] = piece));
   const held = new Map<number, HeldResidues>();
+  onRecords?.(0, requests.length);
   /** The first request that has not been read: the next one that a piece needs, as they are in the order of first need. */
   let next = 0;
   for (let i = 0; i < plan.pieces.length; i++) {
@@ -354,11 +357,14 @@ export async function* extractionFasta(
       if (letters > maxResidues && lastPiece[at] === i) {
         next = end;
         yield* streamed(piece, read([requests[at]!]));
+        onRecords?.(end, requests.length);
         continue;
       }
       while (end < requests.length && end - next < maxRecords && (letters += lettersOf(requests[end]!)) <= maxResidues) end++;
       const batch = requests.slice(next, end);
-      for (const [k, residues] of (await readTogether(batch, read)).entries()) held.set(next + k, residues);
+      const before = next;
+      const onRead = onRecords === undefined ? undefined : (count: number): void => onRecords(before + count, requests.length);
+      for (const [k, residues] of (await readTogether(batch, read, onRead)).entries()) held.set(before + k, residues);
       next = end;
     }
     yield* written(piece, held.get(at)!, maxResidues);
@@ -399,8 +405,8 @@ function* written(piece: ExtractionPiece, held: HeldResidues, maxResidues: numbe
   for (let from = 0; from < letters.length; from += maxResidues) yield fastaLines(letters.subarray(from, from + maxResidues));
 }
 
-/** Reads the requests together and gives the letters of each. */
-async function readTogether(requests: readonly ResidueRequest[], read: ReadResidues): Promise<readonly HeldResidues[]> {
+/** Reads the requests together and gives the letters of each. `onRead` is told how many of them have all their letters, when that changes. */
+async function readTogether(requests: readonly ResidueRequest[], read: ReadResidues, onRead?: (count: number) => void): Promise<readonly HeldResidues[]> {
   const held = requests.map((request): HeldResidues => {
     const starts = new Float64Array(request.intervals.length);
     let letters = 0;
@@ -412,22 +418,25 @@ async function readTogether(requests: readonly ResidueRequest[], read: ReadResid
   });
   const expected = held.reduce((sum, each) => sum + each.letters.length, 0);
   let count = 0;
+  /** The requests that have all their letters, and the letters that the next one has. Every request asks for a letter. */
   let k = 0;
   let filled = 0;
   for await (const chunk of read(requests)) {
     count += chunk.length;
     if (count > expected) break;
+    const before = k;
     for (let from = 0; from < chunk.length; ) {
-      while (filled === held[k]!.letters.length) {
-        k++;
-        filled = 0;
-      }
       const { letters } = held[k]!;
       const part = chunk.subarray(from, from + letters.length - filled);
       letters.set(part, filled);
       filled += part.length;
       from += part.length;
+      if (filled === letters.length) {
+        k++;
+        filled = 0;
+      }
     }
+    if (k > before) onRead?.(k);
   }
   checkCount(count, expected);
   return held;

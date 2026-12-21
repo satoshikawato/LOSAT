@@ -1,13 +1,13 @@
 // The letters of the records of this session's runs (application/residues.ts): of an input, from the FASTA that the run
-// keeps, and of a database's subjects, through the coordinator's queue and blastdbcmd (`Coordinator.databaseLetters`).
+// keeps, and of a database's subjects, through the coordinator's queue and blastdbcmd (`Coordinator.lettersTurn`).
 // The engine is the fake: its database has two sequences, whose letters `fakeDatabaseLetters` gives.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from 'losat';
 import type { DirectoryFile } from 'losat/domain';
 import { RunCancelledError, type EnginePhase, type EngineRunRequest, type RunOutputSink, type ToolRunOptions, type ToolRunResult } from 'losat/ports';
 import { Coordinator, type SearchRequest, type SearchRunView } from '../../src/application/coordinator';
-import { readRunResidues } from '../../src/application/residues';
-import { extractionFasta, extractionTarget, planExtraction, type ResidueRequest } from '../../src/domain/extraction';
+import { openRunResidues } from '../../src/application/residues';
+import { extractionFasta, extractionTarget, planExtraction, type ReadResidues, type ResidueRequest } from '../../src/domain/extraction';
 import type { DatabaseSnapshot, RunStatus } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
@@ -20,7 +20,7 @@ import { until } from './support/wait';
 
 /** The FakeEngine with its searches and tool runs recorded, each held until the test releases it where `hold` says so. */
 class Engine extends FakeEngine {
-  readonly tools: Array<{ readonly argv: readonly string[]; readonly files: readonly string[]; readonly batch: string; readonly blastdb?: string }> = [];
+  readonly tools: Array<{ readonly argv: readonly string[]; readonly files: readonly string[]; readonly aliases: Readonly<Record<string, string>>; readonly blastdb?: string }> = [];
   /** What took the engine, in order. */
   readonly order: string[] = [];
   holdSearches = false;
@@ -41,12 +41,12 @@ class Engine extends FakeEngine {
 
   override async runTool(argv: readonly string[], options: ToolRunOptions = {}): Promise<ToolRunResult> {
     const files = options.directory ?? [];
-    const batch = argv[argv.indexOf('-entry_batch') + 1];
+    const aliases = files.filter((file) => /\.[np]al$/.test(file.name));
     this.order.push(argv[0]!);
     this.tools.push({
       argv,
       files: files.map((file) => file.name),
-      batch: (await files.find((file) => file.name === batch)?.file.text()) ?? '',
+      aliases: Object.fromEntries(await Promise.all(aliases.map(async ({ name, file }) => [name, await file.text()]))),
       ...(options.blastdb === undefined ? {} : { blastdb: options.blastdb }),
     });
     if (this.holdTools) {
@@ -98,9 +98,19 @@ function setup() {
     newRunId: () => `run-${++id}`,
     digest: sha256Hex,
   });
-  const read = (signal?: AbortSignal) =>
-    readRunResidues({ run: (runId) => find(coordinator, runId), databaseLetters: (...args) => coordinator.databaseLetters(...args), data }, signal);
-  return { engine, reader, data, coordinator, read };
+  const open = (signal?: AbortSignal) =>
+    openRunResidues({ run: (runId) => find(coordinator, runId), lettersTurn: (...args) => coordinator.lettersTurn(...args), data }, signal);
+  /** The reading of a file that asks once, with its end. */
+  const read = (signal?: AbortSignal): ReadResidues =>
+    async function* (requests) {
+      const file = open(signal);
+      try {
+        yield* file.read(requests);
+      } finally {
+        file.close();
+      }
+    };
+  return { engine, reader, data, coordinator, open, read };
 }
 
 const find = (coordinator: Coordinator, runId: string) =>
@@ -279,35 +289,64 @@ describe('the letters of the records of a run\'s inputs', () => {
 });
 
 describe('the letters of the subjects of a -db run', () => {
-  it('asks one blastdbcmd for all of them, on the run\'s files, and gives them in the order of the requests', async () => {
+  /** The alias file of a sequence of the database of `databaseSearch`. */
+  const alias = (oid: number) => ({ [`sequence_${oid}.pal`]: `TITLE sequence_${oid}\nDBLIST "my dbs/nr"\nFIRST_OID ${oid + 1}\nLAST_OID ${oid + 1}\n` });
+
+  it('asks one blastdbcmd for all of them, on the run\'s files and an alias file for each, and gives them in the order of the requests', async () => {
     const { coordinator, engine, read, data } = setup();
     const runId = await search(coordinator, databaseSearch);
     const letters = await text(read()([subject(runId, 1, [5, 9], [300, 320]), query(runId, 0, 10, 2, 4), subject(runId, 0, [1, 500])]));
     expect(letters).toBe(PROTEIN[1].slice(4, 9) + PROTEIN[1].slice(299, 320) + 'KVL' + PROTEIN[0]);
     expect(engine.tools).toEqual([{
-      argv: ['blastdbcmd', '-db', '"my dbs/nr"', '-dbtype', 'prot', '-entry_batch', 'entries.txt', '-outfmt', '%l %s'],
-      files: ['my dbs/nr.pin', 'my dbs/nr.phr', 'my dbs/nr.psq', 'entries.txt'],
-      batch: 'gnl|BL_ORD_ID|1 5-9\ngnl|BL_ORD_ID|1 300-320\ngnl|BL_ORD_ID|0 1-500\n',
+      argv: ['blastdbcmd', '-db', 'sequence_0 sequence_1', '-dbtype', 'prot', '-entry', 'all', '-outfmt', '%o %l %s'],
+      files: ['my dbs/nr.pin', 'my dbs/nr.phr', 'my dbs/nr.psq', 'sequence_0.pal', 'sequence_1.pal'],
+      aliases: { ...alias(0), ...alias(1) },
       blastdb: 'my dbs',
     }]);
     await vi.waitFor(() => expect(toolRuns(data).size).toBe(0));
-    expect(coordinator.state.get().letters).toEqual([]);
+    await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([]));
   });
 
-  it('reads each run\'s database once, in parts of its output, where the requests go from one run to another', async () => {
-    const { coordinator, engine, read, data } = setup();
+  it('reads the database of each run together, where the requests go from one run to another, in one turn of the engine', async () => {
+    const { coordinator, engine, read } = setup();
     const runs = [await search(coordinator, databaseSearch), await search(coordinator, databaseSearch)] as const;
-    const parts = vi.spyOn(data, 'readToolOutputRange');
-    const many = Array.from({ length: 2500 }, () => [1, 500] as const);
-    const letters = await text(read()([subject(runs[0], 0, ...many), subject(runs[0], 1, [2, 5]), subject(runs[1], 0, [2, 3]), subject(runs[0], 1, [7, 9]), subject(runs[1], 1, [1, 4])]));
-    expect(letters).toBe(PROTEIN[0].repeat(2500) + PROTEIN[1].slice(1, 5) + PROTEIN[0].slice(1, 3) + PROTEIN[1].slice(6, 9) + PROTEIN[1].slice(0, 4));
-    expect(engine.tools.map(({ batch }) => batch.split('\n').slice(-3, -1))).toEqual([
-      ['gnl|BL_ORD_ID|1 2-5', 'gnl|BL_ORD_ID|1 7-9'],
-      ['gnl|BL_ORD_ID|0 2-3', 'gnl|BL_ORD_ID|1 1-4'],
-    ]);
-    // 2,500 lines of 505 bytes are two parts of 1 MiB at most; each other stretch of one run's requests is one part.
-    const sizes = parts.mock.calls.filter(([, key]) => key === 'stdout').map(([, , from, to]) => to - from);
-    expect(sizes).toEqual([1 << 20, 2500 * 505 + 9 - (1 << 20), 7, 8, 9]);
+    const shown: unknown[] = [];
+    coordinator.state.subscribe(() => shown.push(coordinator.state.get().letters));
+    engine.order.length = 0;
+    const letters = await text(read()([subject(runs[0], 0, [1, 500]), subject(runs[1], 0, [2, 3]), subject(runs[0], 1, [7, 9]), subject(runs[1], 1, [1, 4])]));
+    expect(letters).toBe(PROTEIN[0] + PROTEIN[0].slice(1, 3) + PROTEIN[1].slice(6, 9) + PROTEIN[1].slice(0, 4));
+    expect(engine.order).toEqual(['blastdbcmd', 'blastdbcmd']);
+    await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([]));
+    const turns = [...new Set(shown.map((each) => JSON.stringify(each)))];
+    expect(turns).toEqual([[{ runId: runs[0], runNumber: 1 }], [{ runId: runs[0], runNumber: 1, startedAt: 1000 }], [{ runId: runs[1], runNumber: 2, startedAt: 1000 }], []].map((each) => JSON.stringify(each)));
+  });
+
+  it('keeps the engine from one reading of a file to the next, and gives it back at the end of the file', async () => {
+    const { coordinator, engine, open } = setup();
+    const runId = await search(coordinator, databaseSearch);
+    engine.order.length = 0;
+    const file = open();
+    expect(await text(file.read([subject(runId, 0, [1, 4])]))).toBe('FAKE');
+    const next = await search(coordinator, databaseSearch, 'queued');
+    expect(await text(file.read([subject(runId, 1, [1, 4])]))).toBe('AKEF');
+    expect(engine.order).toEqual(['blastdbcmd', 'blastdbcmd']);
+    expect(coordinator.state.get().letters).toEqual([{ runId, runNumber: 1, startedAt: 1000 }]);
+    file.close();
+    file.close();
+    await reached(coordinator, next, 'completed');
+    expect(coordinator.state.get().letters).toEqual([]);
+    await expect(text(file.read([subject(runId, 1, [1, 4])]))).rejects.toThrow('the turn of the engine has ended');
+    expect(engine.order).toEqual(['blastdbcmd', 'blastdbcmd', next]);
+  });
+
+  it('takes no turn of the engine for a file that reads no database', async () => {
+    const { coordinator, open } = setup();
+    const runId = await search(coordinator, databaseSearch);
+    const turn = vi.spyOn(coordinator, 'lettersTurn');
+    const file = open();
+    expect(await text(file.read([query(runId, 1, 4, 1, 4)]))).toBe('MKKK');
+    file.close();
+    expect(turn).not.toHaveBeenCalled();
   });
 
   it('writes the FASTA of a plan on a database', async () => {
@@ -367,14 +406,43 @@ describe('the letters of the subjects of a -db run', () => {
     await expect(text(read(AbortSignal.abort(new Error('before')))([subject(runId, 0, [1, 4])]))).rejects.toThrow('before');
   });
 
+  it('is ended by its signal between two readings', async () => {
+    const { coordinator, open } = setup();
+    const runId = await search(coordinator, databaseSearch);
+    const stop = new AbortController();
+    const file = open(stop.signal);
+    expect(await text(file.read([subject(runId, 0, [1, 4])]))).toBe('FAKE');
+    const next = await search(coordinator, databaseSearch, 'queued');
+    stop.abort(new Error('not wanted'));
+    await reached(coordinator, next, 'completed');
+    await expect(text(file.read([subject(runId, 0, [1, 4])]))).rejects.toThrow('not wanted');
+  });
+
+  it('gives the engine to the next run only when its stopped blastdbcmd has ended, so that this run can be cancelled', async () => {
+    const { coordinator, engine, read } = setup();
+    const runId = await search(coordinator, databaseSearch);
+    engine.holdTools = true;
+    const stop = new AbortController();
+    const reading = text(read(stop.signal)([subject(runId, 0, [1, 4])]));
+    await vi.waitFor(() => expect(engine.tools).toHaveLength(1));
+    engine.holdSearches = true;
+    const next = await search(coordinator, databaseSearch, 'queued');
+    stop.abort(new Error('not wanted'));
+    await expect(reading).rejects.toThrow('not wanted');
+    await reached(coordinator, next, 'preparing');
+    await coordinator.cancel(next);
+    await reached(coordinator, next, 'cancelled');
+    expect(coordinator.state.get().letters).toEqual([]);
+  });
+
   it('lets the output go where the reading is left early', async () => {
     const { coordinator, read, data } = setup();
     const runId = await search(coordinator, databaseSearch);
     for await (const chunk of read()([subject(runId, 0, [1, 500]), subject(runId, 1, [1, 320])])) {
-      expect(chunk.length).toBeGreaterThan(0);
-      expect(toolRuns(data).size).toBe(1);
+      expect(chunk.length).toBe(500);
       break;
     }
+    await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([]));
     await vi.waitFor(() => expect(toolRuns(data).size).toBe(0));
   });
 
@@ -391,16 +459,61 @@ describe('the letters of the subjects of a -db run', () => {
     await expect(text(read()([subject(failed, 0, [1, 4])]))).rejects.toThrow('the files of the database that the run searched are not kept');
   });
 
-  it('gives blastdbcmd\'s words for a sequence that it does not find, and refuses another length', async () => {
+  it('gives no letters, but the reason, where blastdbcmd does not give what was asked for', async () => {
     const { coordinator, engine, read, data } = setup();
     const runId = await search(coordinator, databaseSearch);
-    await expect(text(read()([{ ...subject(runId, 0, [1, 4]), position: 9 }]))).rejects.toThrow('Error: [blastdbcmd] Skipped gnl|BL_ORD_ID|9');
     // Of as many digits, so that the output has the size expected.
-    await expect(text(read()([{ ...subject(runId, 0, [1, 4]), length: 501 }]))).rejects.toThrow('the database is not the one that was searched');
-    engine.output = { stdout: '500 FAKEF\n', stderr: '', status: 0 };
-    await expect(text(read()([subject(runId, 0, [1, 4])]))).rejects.toThrow('blastdbcmd gave 10 bytes, not the 9 of the sequences asked for');
-    engine.output = { stdout: '', stderr: '', status: 3 };
-    await expect(text(read()([subject(runId, 0, [1, 4])]))).rejects.toThrow('blastdbcmd ended with exit status 3');
+    await expect(text(read()([{ ...subject(runId, 0, [1, 4]), length: 501 }]))).rejects.toThrow('blastdbcmd gave 507 bytes, not the 508 of the sequences asked for: the database is not the one that was searched');
+    const output = async (stdout: string, stderr = '', status = 0) => {
+      engine.output = { stdout, stderr, status };
+      return text(read()([subject(runId, 0, [1, 4])]));
+    };
+    await expect(output(`1 500 ${PROTEIN[0]}\n`)).rejects.toThrow('blastdbcmd did not give the sequence of OID 0 with its 500 letters: the database is not the one that was searched');
+    await expect(output(`0 320 ${PROTEIN[0]}\n`)).rejects.toThrow('blastdbcmd did not give the sequence of OID 0 with its 500 letters');
+    await expect(output('')).rejects.toThrow('blastdbcmd gave 0 bytes, not the 507');
+    await expect(output(`0 500 ${PROTEIN[0]}\n`, 'Error: [blastdbcmd] a word\n', 1)).rejects.toThrow(/^Error: \[blastdbcmd\] a word$/);
+    await expect(output('', '', 3)).rejects.toThrow('blastdbcmd ended with exit status 3');
+    expect(await output(`0 500 ${PROTEIN[0]}\n`)).toBe('FAKE');
     await vi.waitFor(() => expect(toolRuns(data).size).toBe(0));
+  });
+});
+
+describe('the fake\'s blastdbcmd, as NCBI\'s answers', () => {
+  const file = (name: string, text = '') => ({ name, file: new File([text], name) });
+  const one = (oid: number, extra = 0) => file(`a${oid}.nal`, `TITLE a\nDBLIST "my dbs/nt"\nFIRST_OID ${oid + 1 + extra}\nLAST_OID ${oid + 1 + extra}\n`);
+  const DNA = [fakeDatabaseLetters(0, false), fakeDatabaseLetters(1, false)] as const;
+  const run = async (argv: readonly string[], files = [file('my dbs/nt.nin'), one(0), one(1)]) => {
+    let stdout = '';
+    let stderr = '';
+    const add = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
+    const { status } = await new FakeEngine().runTool(['blastdbcmd', '-dbtype', 'nucl', ...argv], {
+      directory: files, sinks: { onStdout: async (bytes) => void (stdout += add(bytes)), onStderr: async (bytes) => void (stderr += add(bytes)) },
+    } as ToolRunOptions);
+    return { stdout, stderr, status };
+  };
+  const all = ['-entry', 'all', '-outfmt', '%o %l %s'];
+
+  it('gives one line for each sequence of the alias files, by ascending OID', async () => {
+    expect(await run(['-db', 'a1 a0 a1', ...all])).toEqual({ stdout: `0 500 ${DNA[0]}\n1 320 ${DNA[1]}\n`, stderr: '', status: 0 });
+    expect(await run(['-db', '"my dbs/nt"', ...all])).toEqual({ stdout: `0 500 ${DNA[0]}\n1 320 ${DNA[1]}\n`, stderr: '', status: 0 });
+    // A FIRST_OID and LAST_OID counted from 0 would give the sequence before.
+    expect((await run(['-db', 'a1', ...all], [file('my dbs/nt.nin'), one(1, -1)])).stdout).toBe(`0 500 ${DNA[0]}\n`);
+  });
+
+  it('cuts a range at the end of a sequence, and gives the whole of one that ends before it', async () => {
+    expect((await run(['-db', 'a0 a1', '-range', '310-330', ...all])).stdout).toBe(`0 500 ${DNA[0].slice(309, 330)}\n1 320 ${DNA[1].slice(309)}\n`);
+    expect((await run(['-db', 'a0 a1', '-range', '321-322', ...all])).stdout).toBe(`0 500 ${DNA[0].slice(320, 322)}\n1 320 ${DNA[1]}\n`);
+  });
+
+  it('finds no gnl|BL_ORD_ID in an -entry_batch, and no database whose files are not there', async () => {
+    const batch = file('b.txt', 'gnl|BL_ORD_ID|1 1-1\ngnl|BL_ORD_ID|0\n');
+    expect(await run(['-db', '"my dbs/nt"', '-entry_batch', 'b.txt', '-outfmt', '%l %s'], [file('my dbs/nt.nin'), batch])).toEqual({
+      stdout: '', stderr: 'Error: [blastdbcmd] Skipped BL_ORD_ID:1\nError: [blastdbcmd] Skipped BL_ORD_ID:0\n', status: 1,
+    });
+    for (const files of [[one(0)], [file('my dbs/nt.nin')], [file('my dbs/nt.pin'), one(0)]]) {
+      const { stdout, stderr, status } = await run(['-db', 'a0', ...all], files);
+      expect([stdout, status]).toEqual(['', 2]);
+      expect(stderr).toContain('No alias or index file found for nucleotide database [a0]');
+    }
   });
 });

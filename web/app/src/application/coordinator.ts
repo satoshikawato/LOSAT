@@ -75,7 +75,7 @@ import {
   type ToolRunSnapshot,
 } from '../domain/run';
 import { primaryBlastDb } from '../domain/blast-db';
-import { databaseLettersArgv, databaseLettersSize, entryBatch, entryBatchName, type DatabaseRead } from '../domain/database-letters';
+import { databaseAliases, databaseAliasPrefix, databaseLetters, databaseLettersArgv, databaseOutputSize, NOT_THE_DATABASE, type DatabaseRun } from '../domain/database-letters';
 import { tarArchive } from '../domain/tar';
 import { handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
@@ -300,13 +300,24 @@ export interface FormatJobView {
 }
 
 /**
- * A reading of the letters of a run's database (`Coordinator.databaseLetters`), waiting for the engine or running: the
- * run, and when it got the engine (`startedAt`).
+ * A turn of the engine for the letters of runs' databases (`Coordinator.lettersTurn`), waiting for the engine or having
+ * it: the run whose database is read, and when it got the engine (`startedAt`).
  */
 export interface LettersJobView {
   readonly runId: string;
   readonly runNumber: number;
   readonly startedAt?: number;
+}
+
+/** The engine, kept for the letters of runs' databases (`Coordinator.lettersTurn`). */
+export interface LettersTurn {
+  /**
+   * Runs one blastdbcmd (domain/database-letters.ts) on the database of the completed `-db` run `runId`, which may be another
+   * one each time, and gives the letters of the run's `wanted`, one part for each. One reading at a time.
+   */
+  read(runId: string, run: DatabaseRun): Promise<readonly Uint8Array[]>;
+  /** Gives the engine back to the queue, once a blastdbcmd that runs is stopped. */
+  end(): void;
 }
 
 /** What `Coordinator.formatted` knows of -outfmt `value` of a run without making it: served, refused, or not made yet. */
@@ -318,7 +329,7 @@ export interface AppState {
   readonly storage?: StorageInfo;
   /** The outputs being made from runs' archives (`format`), in the order of the queue; none when nothing is made. */
   readonly formats?: readonly FormatJobView[];
-  /** The readings of letters from runs' databases (`databaseLetters`), in the order they were asked; none when nothing is read. */
+  /** The turns of the engine for letters from runs' databases (`lettersTurn`), in the order they were asked; none when nothing is read. */
   readonly letters?: readonly LettersJobView[];
   /**
    * What the engine's *describe* of each program says of its -outfmt (`ProgramOutfmts`: its numbers, its columns, whether
@@ -391,7 +402,7 @@ export class Coordinator {
   /**
    * Read-only directory files of search runs (`-db`, filter lists, `-filtering_db`): held while a run is queued or running,
    * and kept with a completed run that keeps its archive for the outputs made from it (`format`; WUX-3 design §5.2),
-   * which read the database, and with every completed `-db` run for the letters of its subjects (`databaseLetters`). They
+   * which read the database, and with every completed `-db` run for the letters of its subjects (`lettersTurn`). They
    * are `File` references, not copies; any other run lets them go when it ends.
    */
   private readonly runDirectories = new Map<string, readonly DirectoryFile[]>();
@@ -399,7 +410,7 @@ export class Coordinator {
   private readonly made = new Map<string, MadeJob>();
   /** The jobs of `made` in the queue or running, by their id in the queue (`queue`, `active`). */
   private readonly formatJobs = new Map<string, MadeJob>();
-  /** The readings of letters from runs' databases (`databaseLetters`) in the queue or running, by their id in the queue. */
+  /** The turns for letters from runs' databases (`lettersTurn`) in the queue or having the engine, by their id in the queue. */
   private readonly lettersJobs = new Map<string, LettersJob>();
   /** blast_formatter's description, once read (`formatterDescription`): its options' order and defaults. */
   private formatterDescribed: Promise<ToolDescription> | undefined;
@@ -1094,56 +1105,64 @@ export class Coordinator {
   }
 
   /**
-   * Reads letters of sequences of a completed `-db` run's database, for the extraction of its subjects
-   * (application/residues.ts): blastdbcmd on the run's database files (`databaseLettersArgv`), in the queue of the runs,
-   * before the runs and formats that wait in it, since a file is being written from what it reads and it takes the engine
-   * for the reading alone. Resolves with the id of the tool run whose standard output has the lines of `reads`
-   * (`DatabaseLetters`), of that many bytes; the caller deletes it (`DataGateway.deleteRun`). It needs neither the
-   * run's stored results nor its archive. `signal` ends it, queued or running: it rejects with the signal's reason.
+   * Takes the engine for the letters of the subjects of completed `-db` runs, for the extraction of sequences
+   * (application/residues.ts): resolves when it has the engine, and keeps it over any number of readings, until its `end`.
+   * It stands in the queue of the runs, before the runs and formats that wait in it, since a file is being written from
+   * what it reads; one turn serves the whole file, so that the file does not wait again for a run between two readings.
+   * `signal`, the run's database (`runId`, which the screen shows until the first reading) and the engine are all it needs:
+   * neither the run's stored results nor its archive. An abort of `signal` ends the turn, in the queue or with the engine:
+   * the wait or the reading rejects with the signal's reason.
    */
-  databaseLetters(runId: string, reads: readonly DatabaseRead[], signal?: AbortSignal): Promise<string> {
+  lettersTurn(runId: string, signal?: AbortSignal): Promise<LettersTurn> {
     if (signal?.aborted) return Promise.reject(signal.reason);
     const id = this.deps.newRunId();
     return new Promise((resolve, reject) => {
-      const stop = (): void => this.stopLetters(id, signal!.reason);
-      const settle = (): void => signal?.removeEventListener('abort', stop);
-      this.lettersJobs.set(id, {
+      let over!: () => void;
+      const ended = new Promise<void>((done) => (over = done));
+      let open = true;
+      const end = (): void => {
+        if (!open) return;
+        open = false;
+        signal?.removeEventListener('abort', end);
+        const queued = this.queue.indexOf(id);
+        if (queued >= 0) {
+          this.queue.splice(queued, 1);
+          this.lettersJobs.delete(id);
+          this.publishLetters();
+          reject(signal?.reason);
+          return;
+        }
+        this.toolAbort?.abort();
+        this.stopActive?.(new RunCancelledError(id));
+        over();
+      };
+      const job: LettersJob = {
         id,
         runId,
-        reads,
         startedAt: undefined,
-        resolve: () => {
-          settle();
-          resolve(id);
+        reading: undefined,
+        ended,
+        start: () => {
+          const read = async (from: string, run: DatabaseRun): Promise<readonly Uint8Array[]> => {
+            if (!open) throw signal?.aborted ? signal.reason : new Error('the turn of the engine has ended');
+            const reading = this.readDatabase(job, from, run);
+            job.reading = reading;
+            const letters = await reading.catch((error: unknown) => {
+              throw signal?.aborted ? signal.reason : error;
+            });
+            signal?.throwIfAborted();
+            return letters;
+          };
+          resolve({ read, end });
         },
-        reject: (error) => {
-          settle();
-          reject(signal?.aborted ? signal.reason : error);
-        },
-      });
-      signal?.addEventListener('abort', stop);
+      };
+      this.lettersJobs.set(id, job);
+      signal?.addEventListener('abort', end);
       const waiting = this.queue.findIndex((other) => !this.lettersJobs.has(other));
       this.queue.splice(waiting < 0 ? this.queue.length : waiting, 0, id);
       this.publishLetters();
       this.pump();
     });
-  }
-
-  /** Ends a reading of `databaseLetters`, queued or running. */
-  private stopLetters(id: string, reason: unknown): void {
-    const job = this.lettersJobs.get(id);
-    if (job === undefined) return;
-    const queued = this.queue.indexOf(id);
-    if (queued >= 0) {
-      this.queue.splice(queued, 1);
-      this.lettersJobs.delete(id);
-      job.reject(reason);
-      this.publishLetters();
-      return;
-    }
-    this.cancelRequested.add(id);
-    this.toolAbort?.abort();
-    this.stopActive?.(new RunCancelledError(id));
   }
 
   /**
@@ -1480,7 +1499,7 @@ export class Coordinator {
       // archive (`format`; WUX-3 design §5.2), whose blast_formatter reads the registry as the search did; any other run
       // lets them go: one that does not complete, and one from which nothing is made (`archiveOf`: no archive, as a dry
       // run, or a lost one). The snapshot keeps the registry's name, size and SHA-256. A completed run keeps its database's
-      // files whatever its archive, for the letters of its subjects (`databaseLetters`).
+      // files whatever its archive, for the letters of its subjects (`lettersTurn`).
       const ended = this.findSearch(runId);
       const archive = ended === undefined ? undefined : archiveOf(ended);
       if (archive === undefined || 'lost' in archive) {
@@ -1611,47 +1630,53 @@ export class Coordinator {
     }
   }
 
-  /**
-   * Runs blastdbcmd for `databaseLetters` on the files of the run's directory and the entries asked for (`entryBatch`),
-   * through the tool path of Tools (`runStagedTool`). Its outputs are a tool run of their own, not among the search run's:
-   * they are read once, and the search run's results may be gone.
-   */
+  /** Gives a turn (`lettersTurn`) the engine, until it ends and its last blastdbcmd has stopped. */
   private async executeLetters(job: LettersJob): Promise<void> {
-    let staged = false;
-    try {
-      const snapshot = this.findSearch(job.runId)?.snapshot;
-      const files = this.runDirectories.get(job.runId);
-      if (snapshot?.database === undefined || files === undefined) throw new Error('the files of the database that the run searched are not kept');
-      job.startedAt = this.deps.now();
+    job.startedAt = this.deps.now();
+    this.publishLetters();
+    job.start();
+    await job.ended;
+    // Its stop is this turn's (`stopActive`), not that of the run that comes next.
+    await job.reading?.catch(() => undefined);
+    this.lettersJobs.delete(job.id);
+    this.active = undefined;
+    this.publishLetters();
+    void this.refreshStorage();
+    this.pump();
+  }
+
+  /**
+   * Runs one blastdbcmd of a turn on the files of a run's directory and the alias files of the sequences asked for
+   * (`databaseAliases`), through the tool path of Tools (`runStagedTool`), and gives their letters. Its outputs are a tool run
+   * of their own, not among the search run's, whose results may be gone: they are read once and deleted.
+   */
+  private async readDatabase(job: LettersJob, runId: string, run: DatabaseRun): Promise<readonly Uint8Array[]> {
+    const snapshot = this.findSearch(runId)?.snapshot;
+    const files = this.runDirectories.get(runId);
+    if (snapshot?.database === undefined || files === undefined) throw new Error('the files of the database that the run searched are not kept');
+    if (job.runId !== runId) {
+      job.runId = runId;
       this.publishLetters();
-      const batch = entryBatchName(files);
-      const directory = [...files, { name: batch, file: new Blob([entryBatch(job.reads)]) }];
-      const argv = databaseLettersArgv(snapshot.database, batch);
-      const { status, summary } = await this.runStagedTool(job.id, argv, directory, undefined, () => undefined, runCommandEnv(snapshot)?.blastdb);
-      staged = true;
+    }
+    const prefix = databaseAliasPrefix(files);
+    const directory = [...files, ...databaseAliases(snapshot.database, run, prefix).map(({ name, text }) => ({ name, file: new Blob([text]) }))];
+    const id = this.deps.newRunId();
+    const { status, summary } = await this.runStagedTool(id, databaseLettersArgv(snapshot.database, run, prefix), directory, undefined, () => undefined, runCommandEnv(snapshot)?.blastdb);
+    try {
       if (status !== 0) {
-        const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(job.id, 'stderr', 0, summary.stderrSize)).trim();
+        const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(id, 'stderr', 0, summary.stderrSize)).trim();
         throw new Error(words === '' ? `blastdbcmd ended with exit status ${status}` : words);
       }
-      const size = databaseLettersSize(job.reads);
-      if (summary.stdoutSize !== size) {
-        throw new Error(`blastdbcmd gave ${summary.stdoutSize} bytes, not the ${size} of the sequences asked for: the database is not the one that was searched`);
-      }
-      job.resolve();
-    } catch (error) {
-      if (staged) void this.deps.data.deleteRun(job.id).catch(() => undefined);
-      job.reject(error);
+      // Of the size expected, so that no larger output is read into memory; then line by line.
+      const size = databaseOutputSize(run);
+      if (summary.stdoutSize !== size) throw new Error(`blastdbcmd gave ${summary.stdoutSize} bytes, not the ${size} of the sequences asked for: ${NOT_THE_DATABASE}`);
+      return databaseLetters(run, await this.deps.data.readToolOutputRange(id, 'stdout', 0, size));
     } finally {
-      this.lettersJobs.delete(job.id);
-      this.cancelRequested.delete(job.id);
-      this.active = undefined;
-      this.publishLetters();
-      void this.refreshStorage();
-      this.pump();
+      void this.deps.data.deleteRun(id).catch(() => undefined);
     }
   }
 
-  /** Shows the readings of `databaseLetters` (`AppState.letters`): those of `lettersJobs`, the one that has the engine with its start. */
+  /** Shows the turns of `lettersTurn` (`AppState.letters`): those of `lettersJobs`, the one that has the engine with its start. */
   private publishLetters(): void {
     const letters = [...this.lettersJobs.values()].map((job): LettersJobView => ({
       runId: job.runId,
@@ -1809,14 +1834,18 @@ export class Coordinator {
   }
 }
 
-/** A reading of letters from a run's database (`Coordinator.databaseLetters`). */
+/** A turn of the engine for letters of runs' databases (`Coordinator.lettersTurn`). */
 interface LettersJob {
-  /** Its id in the queue and in the data layer (the tool run of its outputs). */
+  /** Its id in the queue. */
   readonly id: string;
-  readonly runId: string;
-  readonly reads: readonly DatabaseRead[];
-  readonly resolve: () => void;
-  readonly reject: (error: unknown) => void;
+  /** The run whose database is read; until the first reading, the run that the turn was asked for. */
+  runId: string;
+  /** Gives the turn to the file that waits for it. */
+  readonly start: () => void;
+  /** Settles when the file, or its signal, has ended the turn. */
+  readonly ended: Promise<void>;
+  /** The turn's last blastdbcmd, which runs or has ended. */
+  reading: Promise<unknown> | undefined;
   /** When it got the engine; undefined while it is queued. */
   startedAt: number | undefined;
 }

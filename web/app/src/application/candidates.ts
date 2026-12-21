@@ -1,7 +1,7 @@
 // The candidates (plan §5.7, design §11.4, REQ-14): HSPs that the user collects from the results of several runs. Each is
 // held by its identity (run, query record, round, rank) with the values that the list shows, a note and when it was
 // added; the list has an order that the user changes, and a selection. Two files are made of candidates, kept apart:
-// the letters of their records (domain/extraction.ts plans the intervals, `read` gives the letters), one sequence for
+// the letters of their records (domain/extraction.ts plans the intervals, `residues` gives the letters), one sequence for
 // each HSP or one from the smallest to the largest position on each record; and their gapped alignments, the aligned rows
 // of their HSP records. What cannot be written is listed with its reason (`notWritten`), and the rest is written.
 //
@@ -24,7 +24,6 @@ import {
   type ExtractedHsp,
   type ExtractionJoin,
   type ExtractionRegion,
-  type ReadResidues,
   type ResidueSource,
   type RunRef,
 } from '../domain/extraction';
@@ -35,6 +34,7 @@ import type { RunStore, StoredResultsCheck } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import type { AppState, RunView } from './coordinator';
 import { writeFile } from './export-writer';
+import type { RunResidues } from './residues';
 import { unavailableMessage, unreadableResults, type HspId } from './results';
 import { isToolRun } from './run-kept';
 import { Store } from './store';
@@ -166,7 +166,8 @@ export interface AlignmentsSummary {
   readonly notWritten: readonly NotWritten[];
 }
 
-export type OutputResult<S> = { readonly ok: true; readonly summary: S } | { readonly ok: false; readonly message: string };
+/** `cancelled`: the user ended it (`cancel`), and no message is shown. */
+export type OutputResult<S> = { readonly ok: true; readonly summary: S } | { readonly ok: false; readonly message: string; readonly cancelled?: true };
 export type AddResult =
   | { readonly ok: true; readonly added: number; /** In the list before, or given twice. */ readonly already: number }
   | { readonly ok: false; readonly message: string };
@@ -180,6 +181,11 @@ export interface CandidatesState {
   readonly lost: ReadonlyMap<string, 'removed' | 'unreadable'>;
   /** The file being written; another waits until it ends. */
   readonly busy?: 'sequences' | 'alignments';
+  /**
+   * How far the file being written is: of the records whose letters it needs, each once (`records`), those that have been
+   * read, or of the HSPs of the alignments. None until that is known.
+   */
+  readonly progress?: { readonly read: number; readonly records: number };
   /** Why the last addition or file was refused or failed. */
   readonly message?: string;
   /** The last file written. */
@@ -211,8 +217,8 @@ export interface ExtractOptions extends AlignmentOptions {
 export interface CandidatesDeps {
   /** The coordinator's state: which runs completed. */
   readonly runs: Store<AppState>;
-  /** The letters of the runs' records and of their databases. */
-  readonly read: ReadResidues;
+  /** The letters of the runs' records and of their databases, for one file: `openRunResidues`. */
+  readonly residues: (signal: AbortSignal) => RunResidues;
   readonly data: Pick<RunStore, 'readHspRecords'>;
   readonly downloader: Pick<Downloader, 'open'>;
   readonly now: () => number;
@@ -273,6 +279,8 @@ const INITIAL: CandidatesState = Object.freeze<CandidatesState>({ candidates: Ob
 export class Candidates {
   readonly state = new Store<CandidatesState>(INITIAL);
   private serial = 0;
+  /** Ends the writing of the file being written (`cancel`). */
+  private writing: AbortController | undefined;
 
   constructor(private readonly deps: CandidatesDeps) {}
 
@@ -372,7 +380,7 @@ export class Candidates {
    */
   async extract(options: ExtractOptions = {}): Promise<OutputResult<SequencesSummary>> {
     const { role = 'subject', region = { kind: 'hit' }, join = 'separate', fileName = SEQUENCES_FILE } = options;
-    return this.write('sequences', options.sources, async (chosen) => {
+    return this.write('sequences', options.sources, async (chosen, signal) => {
       const notWritten = sequencesNotWritten(chosen, role);
       const targets = chosen
         .filter((source) => noSequence(source, role) === undefined)
@@ -383,7 +391,16 @@ export class Candidates {
       if (targets.length === 0) throw new Error(reasonsOf(notWritten));
       const plan = planExtraction(targets, { region, join });
       const bytes = await writeFile(this.deps.downloader, fileName, FASTA_MIME, async (writer) => {
-        for await (const block of extractionFasta(plan, this.deps.read, this.deps.readResidueLimit ?? EXTRACTION_READ_RESIDUES)) await writer.bytes(block);
+        const { read, close } = this.deps.residues(signal);
+        try {
+          const onRecords = (done: number, records: number): void => this.set({ progress: { read: done, records } });
+          for await (const block of extractionFasta(plan, read, this.deps.readResidueLimit ?? EXTRACTION_READ_RESIDUES, undefined, onRecords)) {
+            signal.throwIfAborted();
+            await writer.bytes(block);
+          }
+        } finally {
+          close();
+        }
       });
       return {
         ...{ output: 'sequences', fileName, role, candidates: chosen.length, sequences: plan.pieces.length, bytes, notWritten },
@@ -407,13 +424,17 @@ export class Candidates {
    */
   async exportAlignments(options: AlignmentOptions = {}): Promise<OutputResult<AlignmentsSummary>> {
     const { fileName = ALIGNMENTS_FILE } = options;
-    return this.write('alignments', options.sources, async (chosen) => {
+    return this.write('alignments', options.sources, async (chosen, signal) => {
       const notWritten = new NotWrittenList();
       const unreadable = new Map<string, string>();
       let alignments = 0;
+      let read = 0;
       const bytes = await writeFile(this.deps.downloader, fileName, FASTA_MIME, async (writer) => {
         for (const batch of this.batches(chosen)) {
+          this.set({ progress: { read, records: chosen.length } });
           const records = await this.hspRecords(batch, unreadable);
+          signal.throwIfAborted();
+          read += batch.length;
           for (const source of batch) {
             const record = records.get(source);
             const { query, subject } = source;
@@ -424,6 +445,7 @@ export class Candidates {
             } else {
               alignments++;
               await writer.bytes(fasta);
+              signal.throwIfAborted();
             }
           }
         }
@@ -433,11 +455,16 @@ export class Candidates {
     });
   }
 
+  /** Ends the writing of the file being written, if one is: nothing is saved, and the candidates stay as they are. */
+  cancel(): void {
+    this.writing?.abort(new Error('cancelled'));
+  }
+
   /** Writes one file at a time of the HSPs given or, without them, of the selected candidates. */
   private async write<S extends SequencesSummary | AlignmentsSummary>(
     output: S['output'],
     sources: readonly CandidateSource[] | undefined,
-    write: (chosen: readonly CandidateSource[]) => Promise<S>,
+    write: (chosen: readonly CandidateSource[], signal: AbortSignal) => Promise<S>,
   ): Promise<OutputResult<S>> {
     const state = this.state.get();
     if (state.busy !== undefined) return this.refuse('Another FASTA file is being written. Wait until it ends.');
@@ -446,14 +473,22 @@ export class Candidates {
     const refused = this.refusal(chosen);
     if (refused !== undefined) return this.refuse(refused);
     this.set({ busy: output, message: undefined });
+    const { signal } = (this.writing = new AbortController());
+    const ended = { busy: undefined, progress: undefined };
     try {
-      const summary = await write(chosen);
-      this.set({ busy: undefined, last: summary });
+      const summary = await write(chosen, signal);
+      this.set({ ...ended, last: summary });
       return { ok: true, summary };
     } catch (error) {
+      if (signal.aborted) {
+        this.set(ended);
+        return { ok: false, cancelled: true, message: `The ${output} were not written: cancelled.` };
+      }
       const message = `The ${output} could not be written: ${failureText(error).message}`;
-      this.set({ busy: undefined, message });
+      this.set({ ...ended, message });
       return { ok: false, message };
+    } finally {
+      this.writing = undefined;
     }
   }
 

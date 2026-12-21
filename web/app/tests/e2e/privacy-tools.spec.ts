@@ -35,7 +35,10 @@ const file = (extension: string, text: string) => ({
   buffer: Buffer.from(text, 'latin1'),
 });
 
-/** Opens a FASTA file in WindowMasker or Masking, and waits until it is read: Run LOSAT refuses a file still being read. */
+/**
+ * Opens a FASTA file in WindowMasker or Masking, and waits until it is read: until then Run LOSAT starts no run and says
+ * "Wait until the opened files finish reading." (application/fasta-tool-draft.ts, `runInputs`).
+ */
 async function openFasta(page: Page, prefix: 'wm' | 'ms', fasta: ReturnType<typeof file>): Promise<void> {
   await page.getByTestId(`${prefix}-fasta-files`).setInputFiles(fasta);
   await expect(page.getByTestId(`${prefix}-fasta-list`).getByRole('listitem')).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });

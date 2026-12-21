@@ -141,9 +141,12 @@ jobs:
       options: --ipc=host --init --security-opt seccomp=unconfined
       # The `.bz2` E2E test packs its file with the bzip2 command (Node has no bzip2 encoder),
       # which the image lacks; the runner's own (same Ubuntu 24.04) is mounted, not installed
-      # with apt.
+      # with apt. So are the time zones' rules (tzdata), which the native `losat` reads where a test
+      # runs it in the browser's zone (`TZ`): the image lacks them from v1.66.0 on, and makeblastdb
+      # then writes its times in UTC.
       volumes:
         - /usr/bin/bzip2:/usr/local/bin/bzip2:ro
+        - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
     env:
       # Firefox refuses a HOME that root does not own, and the runner sets /github/home in a container.
       HOME: /root

@@ -222,8 +222,15 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
     expect(both.at(-1)).toBe(100);
     expect(both.filter((percent) => percent > 80 && percent < 100).length).toBeGreaterThan(1);
     expect((await share(['dustmasker', '-in', 'a.fa', '-out', 'm'], ['a.fa'])).at(-1)).toBe(100);
-    // None is told of a run that does not ask.
+    // None is told of a run that names no input, nor of one that does not ask, whatever the run before it asked.
     expect(await share(makeblastdb('a.fa'), [])).toEqual([]);
+    const asked = posts();
+    expect((await worker.tool({ ...toolOf(makeblastdb('a.fa'), files), input: ['a.fa'] }, asked)).status).toBe(0);
+    const before = asked.percents.length;
+    const unasked = posts();
+    expect((await worker.tool(toolOf(makeblastdb('a.fa'), files), unasked)).status).toBe(0);
+    expect(unasked.percents).toEqual([]);
+    expect(asked.percents.length).toBe(before);
   });
 
   it('posts a database file larger than a chunk in frames one after another, each at its offset (their buffers transferred)', async () => {

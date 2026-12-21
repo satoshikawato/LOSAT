@@ -478,15 +478,16 @@ export interface ToolFile {
 /** The share of a tool run's input that the run has read (`ToolRunOptions.input`). */
 export interface ToolInputShare {
   /**
-   * The names of the files of `directory` that are the input. The share is true for files that the tool reads once, from
-   * the start to the end (the `-in` of `makeblastdb` for FASTA): name none that it reads in parts (a BLAST database) or
+   * The names of the files of `directory` that are the input. The share says how far the run is for files that the tool
+   * works through once, from the start to the end (the `-in` of `makeblastdb` for FASTA, which looks at the start of each
+   * file before that; bytes read again count once): name none that it reads in parts (a BLAST database) or works through
    * several times (`windowmasker -mk_counts`), whose share would stand still or be whole after the first time.
    */
   readonly names: readonly string[];
   /**
-   * Called when the whole percent of the bytes read, of all these files together, changes: 0 with the first read, never
-   * less than before, and 100 once every byte has been read, which is before the run ends. A compressed file counts in its
-   * own bytes.
+   * Called when the whole percent of the bytes read, of all these files together, changes: first with the percent of the
+   * first read, then with a greater one each time (not with every number), and with 100 once every byte has been read, which
+   * is before the run ends. A compressed file counts in its own bytes.
    */
   readonly onRead: (percent: number) => void;
 }

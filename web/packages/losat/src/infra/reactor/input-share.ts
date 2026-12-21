@@ -15,7 +15,7 @@ export class InputShare {
 
   /**
    * `names`: the files of `files` (the run's list) that are the input, by name. `tell` is given each new whole percent of
-   * their bytes: 0 with the first read, 100 only once every byte has been read.
+   * their bytes, the first with the first read, and 100 only once every byte has been read.
    */
   constructor(
     files: readonly DirectoryFile[],

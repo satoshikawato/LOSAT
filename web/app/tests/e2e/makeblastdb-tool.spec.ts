@@ -17,7 +17,7 @@
 // windowmasker and makeblastdb make on the same files.
 //
 // LOSAT_E2E_SCREENSHOT_DIR=<dir> saves the screens (empty tab, filled form, finished run, Search after "Use as Database
-// (-db)" in BLASTN and in TBLASTN; the run that reads its input) at 1280 and 390 px, in the light and the dark colour scheme.
+// (-db)" in BLASTN and in TBLASTN) at 1280 and 390 px, in the light and the dark colour scheme.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

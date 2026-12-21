@@ -6,7 +6,7 @@ REQ-04	§2.1 選択	配列種別とprogramは手動で選ぶ。BLASTNのtask選�
 REQ-05	§2.1 入力検証	元ヘッダーと大文字小文字を保持。重複IDは内部IDで区別。不正レコードは明示的に除外	initial	W2 W3	V-APP
 REQ-06	§2.1 入力検証	領域は座標入力とプレビュー選択で指定する。その役割のレコードが1つのときだけ指定でき、-query_loc / -subject_loc になる（計画 DW-9）。BLASTXも同じ（計画 DW-11、DW-39 で実施）	initial	E2d SX W3	V-NAT V-APP
 REQ-07	§2.1 反復検索	Subjectを標準で保持し、入力参照・パース・初期化済みエンジンを再利用する。エンコード・翻訳などの前処理の再利用は、前処理がwarm実行時間の20%以上を占めるprogramだけ（計画 DW-8）	initial	E1d W1 R2	V-ABI V-BR V-PERF
-REQ-08	§2.1 実行	1つの実行中の検索と、順に走る待ち（キューの画面は無い、計画 DW-29）。次のジョブは編集中でもよい。Auto／手動のスレッド指定、進捗（段階と経過時間）、取消、診断	initial	W0 W1 W3	V-APP V-BR
+REQ-08	§2.1 実行	1つの実行中の検索と、順に走る待ち（キューの画面は無い、計画 DW-29）。次のジョブは編集中でもよい。Auto／手動のスレッド指定、進捗（段階と経過時間、道具の run では入力を読んだ割合）、取消、診断	initial	W0 W1 W3	V-APP V-BR
 REQ-09	§2.1 途中結果	完了したqueryの結果の仮表示、完了query数の表示	withdrawn (DW-5)	-	-
 REQ-10	§2.1 途中結果	抽出・候補登録・出力は、その実行が正常に完了した後だけ。取消した実行の結果は破棄する	initial	W0 W5 W6	V-APP
 REQ-11	§2.1 基本結果画面	query切替 → Subject一覧 → HSP・詳細。表・図・詳細・抽出の対象が連動する	initial	W4	V-APP

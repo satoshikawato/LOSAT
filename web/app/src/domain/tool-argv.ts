@@ -451,9 +451,10 @@ export function toolOptionValue(argv: readonly string[], flag: string): string |
 
 /**
  * The files of the run's directory (`fileNames`) that are a tool run's `-in`, when the share of their bytes that the run
- * has read says how far it is (`ToolRunOptions.input`): files that the tool reads once, from the start to the end. None
- * otherwise: `windowmasker -mk_counts` reads its input several times, a BLAST database is read in parts, a file named
- * twice is read twice, and a name that is no file of the directory (`-`, `./a.fa`) is not looked up.
+ * has read says how far it is (`ToolRunOptions.input`): files that the tool works through once, from the start to the end
+ * (a look at a file's start before that counts once). None otherwise: `windowmasker -mk_counts` works through its input
+ * several times, a BLAST database is read in parts, a file named twice is worked through twice, and a name that is no file
+ * of the directory (`-`, `./a.fa`) is not looked up.
  */
 export function toolInputNames(argv: readonly string[], fileNames: ReadonlySet<string>): readonly string[] {
   const value = toolOptionValue(argv, '-in');

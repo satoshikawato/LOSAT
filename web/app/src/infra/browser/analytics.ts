@@ -10,7 +10,8 @@ export function pageMeasurementId(): string | undefined {
 
 /**
  * Loads Google's tag, which counts the visit. LOSAT hands it nothing but the ID, and waits for nothing: without a network,
- * or where the tag is blocked, the script does not load and the page works the same.
+ * or where the tag is blocked, the script does not load and the page works the same. The script is asked for once the page
+ * itself has loaded (`main.ts` runs before that), so that the browser does not show the page as loading until Google answers.
  */
 export function startGoogleTag(id: string): void {
   const dataLayer = ((window as Window & { dataLayer?: unknown[] }).dataLayer ??= []);
@@ -24,5 +25,5 @@ export function startGoogleTag(id: string): void {
   const script = document.createElement('script');
   script.async = true;
   script.src = `https://www.googletagmanager.com/gtag/js?id=${id}`;
-  document.head.append(script);
+  window.addEventListener('load', () => document.head.append(script), { once: true });
 }

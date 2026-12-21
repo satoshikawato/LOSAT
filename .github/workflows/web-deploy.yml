@@ -26,6 +26,9 @@ name: Web deploy
 #   - `LOSAT_WEB_WORKERS_DEV` (`true` to keep `workers.dev` active alongside custom domains)
 #   - `LOSAT_WEB_WORKERS_DEV_URL` (production `https://<worker>.<subdomain>.workers.dev` URL
 #     used for post-deploy checks when `LOSAT_WEB_DOMAINS` is unset; `cf deploy` writes no JSON)
+#   - `LOSAT_WEB_GA_MEASUREMENT_ID` (`G-...`, the Google Analytics 4 web data stream that counts the
+#     visits of the production site, docs/web/analytics.md; unset: the site loads nothing from
+#     Google; a preview never gets it)
 
 on:
   pull_request:
@@ -35,9 +38,11 @@ on:
       - "web/tools/check_web_dist.mjs"
       - "web/tools/check_deploy_headers.mjs"
       - "web/tools/test_web_deploy_tools.js"
+      - "web/app/build/analytics.ts"
       - "web/app/build/headers.ts"
       - "web/app/build/reactors.ts"
       - "web/app/build/release-list.ts"
+      - "web/app/src/domain/analytics.ts"
       - "web/app/src/domain/release.ts"
       - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
@@ -49,9 +54,11 @@ on:
       - "web/tools/check_web_dist.mjs"
       - "web/tools/check_deploy_headers.mjs"
       - "web/tools/test_web_deploy_tools.js"
+      - "web/app/build/analytics.ts"
       - "web/app/build/headers.ts"
       - "web/app/build/reactors.ts"
       - "web/app/build/release-list.ts"
+      - "web/app/src/domain/analytics.ts"
       - "web/app/src/domain/release.ts"
       - "web/packages/losat/build/reactors.ts"
       - "web/app/public/_headers"
@@ -142,6 +149,8 @@ jobs:
 
       - name: Build LOSAT Web static assets
         working-directory: web
+        env:
+          LOSAT_WEB_GA_MEASUREMENT_ID: ${{ inputs.target != 'preview' && vars.LOSAT_WEB_GA_MEASUREMENT_ID || '' }}
         run: |
           set -euo pipefail
           npm ci

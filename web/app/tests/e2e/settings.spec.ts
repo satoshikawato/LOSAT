@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { expect, type Page, type TestInfo } from '@playwright/test';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { COUNTS, stubCountsSite } from './support/counts-site';
 import { REPOSITORY } from './support/harness-server';
 import { described, openFiles, openParameters, openSearch, paste, pickRun, program, result, settled, submit, task, waitStatus } from './support/search';
 import { test } from './support/test';
@@ -38,8 +39,7 @@ const TAXID_LIST = taxidList(9606);
 /** What blastp finds of `q.faa` in the sequences of each list's taxon. */
 const TAXON_HITS = { 9606: ['P69905.2', 'P09105.2', 'P02008.2'], 9598: ['P01935.1'] } as const;
 
-/** WindowMasker counts of taxonomy ID 562, and the same with other thresholds: as many bytes, and the search below finds more. */
-const COUNTS = readFileSync(join(REPOSITORY, 'LOSAT/tests/winmask/counts/mg1655_u9.obinary'));
+/** WindowMasker counts with other thresholds than those of taxonomy ID 562: as many bytes, and the search below finds more. */
 const OTHER_COUNTS = Buffer.from(COUNTS);
 const THRESHOLDS = 4151;
 for (let i = 0; i < 4; i++) OTHER_COUNTS.writeUInt32LE(5000 + i, THRESHOLDS + 4 * i);
@@ -654,19 +654,7 @@ test('Edit Search asks for the WindowMasker counts file of the run where it was 
 });
 
 test('Edit Search says that the WindowMasker counts of the run are no longer kept where those of its taxonomy ID were downloaded anew', async ({ page }) => {
-  let site = { body: COUNTS, modified: 'Thu, 01 Oct 2026 08:00:00 GMT' };
-  await page.route('https://ftp.ncbi.nlm.nih.gov/**', (route) =>
-    route.fulfill({
-      headers: {
-        'Access-Control-Allow-Origin': '*',
-        'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Last-Modified',
-        'Content-Type': 'application/octet-stream',
-        'Content-Length': String(site.body.length),
-        'Last-Modified': site.modified,
-      },
-      body: site.body,
-    }),
-  );
+  const site = await stubCountsSite(page);
   const taxid = page.getByTestId('param-window_masker_db-taxid');
   const download = async () => {
     await page.getByTestId('counts-download').click();
@@ -684,7 +672,8 @@ test('Edit Search says that the WindowMasker counts of the run are no longer kep
   await expect(message(page)).toHaveCount(0);
 
   await page.getByTestId('counts-delete').click();
-  site = { body: OTHER_COUNTS, modified: 'Fri, 11 Dec 2026 08:00:00 GMT' };
+  site.file = OTHER_COUNTS;
+  site.lastModified = 'Fri, 11 Dec 2026 08:00:00 GMT';
   await download();
   const other = await hitsOf(page, 2, 'December');
   if (BUILD_HAS_ENGINE) expect(other).not.toBe(output);
@@ -705,6 +694,74 @@ test('Edit Search says that the WindowMasker counts of the run are no longer kep
   await expect(message(page)).toHaveCount(0);
   await expect(page.getByTestId('counts-delete')).toBeVisible();
   expect(await hitsOf(page, 3, 'December again')).toBe(other);
+});
+
+test("Edit Search leaves a download of the counts of the run's taxonomy ID running", async ({ page }) => {
+  const site = await stubCountsSite(page);
+  const taxid = page.getByTestId('param-window_masker_db-taxid');
+  const remove = page.getByTestId('counts-delete');
+  const cancel = page.getByTestId('counts-cancel');
+  await openCountsSearch(page);
+  await taxid.fill('562');
+  await page.getByTestId('counts-download').click();
+  await expect(remove).toBeVisible();
+  const output = await hitsOf(page, 1, 'first');
+
+  await page.getByTestId('tab-search').click();
+  await remove.click();
+  const open = site.hold();
+  await page.getByTestId('counts-download').click();
+  await expect(cancel).toBeVisible();
+  await expect.poll(() => site.ranges.length).toBe(2);
+  await editSearch(page, 1);
+  await expect(page.getByTestId('job-title')).toHaveValue('first');
+  await expect(message(page)).toHaveAttribute('data-kind', 'partial');
+  await expect(message(page)).not.toContainText('stopped');
+  await expect(taxid).toHaveValue('562');
+  await expect(cancel).toBeVisible();
+  open();
+  await expect(remove).toBeVisible();
+  // Asked once more, from its first byte: the download of before "Edit Search" is the one that ended.
+  expect(site.ranges).toEqual([undefined, undefined]);
+  expect(await hitsOf(page, 2, 'second')).toBe(output);
+});
+
+test('Edit Search says that it stopped the download of the counts of another taxonomy ID, and Continue asks for the rest', async ({ page }) => {
+  const site = await stubCountsSite(page, [562, 9606]);
+  const taxid = page.getByTestId('param-window_masker_db-taxid');
+  const download = page.getByTestId('counts-download');
+  const rest = page.getByTestId('counts-continue');
+  await openCountsSearch(page);
+  // Where the browser keeps nothing across sessions, a download that stopped leaves no part to continue.
+  const keeps = (await page.getByTestId('storage-status').getAttribute('data-backend')) === 'opfs';
+  await taxid.fill('562');
+  await download.click();
+  await expect(page.getByTestId('counts-delete')).toBeVisible();
+  await hitsOf(page, 1, 'first');
+
+  await page.getByTestId('tab-search').click();
+  await taxid.fill('9606');
+  site.cutAt = 200_000;
+  await download.click();
+  await expect(page.getByTestId('counts-error')).toContainText('ftp.ncbi.nlm.nih.gov could not be reached');
+  const again = keeps ? rest : download;
+  const open = site.hold();
+  await again.click();
+  await expect(page.getByTestId('counts-cancel')).toBeVisible();
+  await expect.poll(() => site.ranges.length).toBe(3);
+  await editSearch(page, 1);
+  open();
+  await expect(taxid).toHaveValue('562');
+  await expect(message(page)).toHaveAttribute('data-kind', 'info');
+  await expect(message(page)).toHaveText(`Loaded Run 1. The download of the counts for 9606 was stopped.${keeps ? ' What was saved stays for Continue.' : ''}`);
+  await look(page, 'counts-stopped', 'settings-message');
+
+  await taxid.fill('9606');
+  await again.click();
+  await expect(page.getByTestId('counts-note')).toHaveText(/ \(2026-10-01, 568\.6\u00a0kB\)$/);
+  expect(site.ranges).toHaveLength(4);
+  if (keeps) expect(site.ranges[3]).toMatch(/^bytes=[1-9]\d*-$/);
+  else expect(site.ranges[3]).toBeUndefined();
 });
 
 test('Edit Search of a PSI-BLAST run from an alignment asks for the alignment that the form no longer has', async ({ page }) => {

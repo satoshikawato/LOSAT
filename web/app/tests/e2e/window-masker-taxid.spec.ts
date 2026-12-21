@@ -15,20 +15,18 @@ import { join } from 'node:path';
 import { expect, type Locator, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { COUNTS, COUNTS_PATH, countsUrl, stubCountsSite, type CountsSite } from './support/counts-site';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
-import { E2E_ORIGIN } from './support/origin';
 import { bandBelow, deletes, holdDeletes, narrowUntilBelow, sentenceBelow } from './support/delete-gate';
 import { reload } from './support/navigate';
 import { chooseRun, described, openFiles, openParameters, openSearch, program, storedOutputs, submit, task, waitStatus } from './support/search';
 
-const COUNTS_PATH = 'LOSAT/tests/winmask/counts/mg1655_u9.obinary';
 const QUERY = 'LOSAT/tests/fixtures/blastn_regression/inputs/wm_query.fa';
 const SUBJECT = 'LOSAT/tests/fixtures/blastn_regression/inputs/s60k.fa';
 const FLAG = 'window_masker_db';
 const TAXID = 562;
-const URL = `https://ftp.ncbi.nlm.nih.gov/blast/windowmasker_files/${TAXID}/wmasker.obinary`;
-const LAST_MODIFIED = 'Thu, 01 Oct 2026 08:00:00 GMT';
+const URL = countsUrl(TAXID);
 const SCREENS = process.env['LOSAT_WEB_SCREENS'] || undefined;
 
 test.setTimeout(300_000);
@@ -36,70 +34,11 @@ test.setTimeout(300_000);
 const read = (path: string): Buffer => readFileSync(join(REPOSITORY, path));
 const baseName = (path: string): string => path.slice(path.lastIndexOf('/') + 1);
 const sha256 = (bytes: Uint8Array | string): string => createHash('sha256').update(bytes).digest('hex');
-const COUNTS = read(COUNTS_PATH);
 
 async function shoot(target: Locator | Page, name: string, browserName: string): Promise<void> {
   if (SCREENS === undefined) return;
   mkdirSync(join(SCREENS, browserName), { recursive: true });
   await target.screenshot({ path: join(SCREENS, browserName, `${name}.png`) });
-}
-
-/** The file the stub serves, and how it answers: a cut ends the body after that many bytes; a gate holds the answer. */
-interface Site {
-  file: Buffer;
-  lastModified: string;
-  /** Ends the next answer's body early (the Content-Length says more than comes). */
-  cutAt: number | undefined;
-  /** The status the next answer has instead of the file. */
-  status: number | undefined;
-  /** Holds the next answer until it is opened. */
-  gate: Promise<void> | undefined;
-  /** The Range header of each request that reached the site. */
-  readonly ranges: Array<string | undefined>;
-  /** Every request that left the application's origin. */
-  readonly away: string[];
-}
-
-/** Stubs the site of the counts at its real address (a Range is answered as NCBI's FTP does). */
-async function stubSite(page: Page, options: Partial<Pick<Site, 'file' | 'lastModified'>> = {}): Promise<Site> {
-  const site: Site = { file: options.file ?? COUNTS, lastModified: options.lastModified ?? LAST_MODIFIED, cutAt: undefined, status: undefined, gate: undefined, ranges: [], away: [] };
-  page.on('request', (request) => {
-    const url = request.url();
-    if (/^https?:/.test(url) && !url.startsWith(E2E_ORIGIN)) site.away.push(url);
-  });
-  await page.route(/^https:\/\/ftp\.ncbi\.nlm\.nih\.gov\//, async (route) => {
-    const request = route.request();
-    const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Last-Modified' };
-    if (request.url() !== URL) {
-      await route.fulfill({ status: 404, headers: cors, body: 'Not Found' });
-      return;
-    }
-    const range = request.headers()['range'];
-    site.ranges.push(range);
-    const gate = site.gate;
-    site.gate = undefined;
-    await gate;
-    const status = site.status;
-    site.status = undefined;
-    if (status !== undefined) {
-      await route.fulfill({ status, headers: cors, body: 'Error' });
-      return;
-    }
-    const match = range === undefined ? null : /^bytes=(\d+)-$/.exec(range);
-    const from = match === null ? 0 : Number(match[1]);
-    const rest = site.file.subarray(from);
-    const cut = site.cutAt;
-    site.cutAt = undefined;
-    const headers: Record<string, string> = {
-      ...cors,
-      'Content-Type': 'application/octet-stream',
-      'Content-Length': String(rest.length),
-      'Last-Modified': site.lastModified,
-    };
-    if (match !== null) headers['Content-Range'] = `bytes ${from}-${site.file.length - 1}/${site.file.length}`;
-    await route.fulfill({ status: match === null ? 200 : 206, headers, body: cut === undefined ? rest : rest.subarray(0, cut) });
-  });
-  return site;
 }
 
 /** Checks "Species-specific repeats filter for:" (the taxonomy ID is the default) and types the ID. */
@@ -211,7 +150,7 @@ async function openBlastn(page: Page): Promise<void> {
 }
 
 test('the row: a taxonomy ID by default, a select for a counts file, no request before Download, and the option refused in Additional options', async ({ page, browserName }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
   const checkbox = page.getByTestId(`param-${FLAG}`);
@@ -342,7 +281,7 @@ test('the row: a taxonomy ID by default, a select for a counts file, no request 
 });
 
 test('Download keeps the counts in this browser; a search reads them; they load again without a request; Delete removes them', async ({ page, browserName }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
   const backend = await storageOpened(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
@@ -426,7 +365,7 @@ test('Download keeps the counts in this browser; a search reads them; they load 
 });
 
 /** Cuts the first download after `bytes` bytes of the body: the connection ended early. */
-async function cutFirstDownload(page: Page, site: Site, bytes: number): Promise<void> {
+async function cutFirstDownload(page: Page, site: CountsSite, bytes: number): Promise<void> {
   await typeTaxid(page);
   site.cutAt = bytes;
   await page.getByTestId('counts-download').click();
@@ -441,7 +380,7 @@ async function expectNothingKept(page: Page): Promise<void> {
 }
 
 test('a download that stopped keeps what came; Continue asks for the rest with a Range and the file is the same', async ({ page, browserName }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
   const backend = await storageOpened(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
@@ -468,8 +407,7 @@ test('a download that stopped keeps what came; Continue asks for the rest with a
   // Continue: held, to show the progress; then the rest comes by Range from the saved byte. The part is known to be
   // saved, so the line says that it opens it first.
   const saved = Number(/^Downloaded ([\d.]+)\u00a0kB/.exec(partial!)![1]) * 1000;
-  let open!: () => void;
-  site.gate = new Promise<void>((resolve) => (open = resolve));
+  const open = site.hold();
   await page.evaluate(recordLine);
   await page.getByTestId('counts-continue').click();
   await expect(note(page)).toHaveText(/^Downloading \d+\.\d\u00a0kB of 568\.6\u00a0kB from ftp\.ncbi\.nlm\.nih\.gov…$/);
@@ -543,7 +481,7 @@ const notesSeen = (page: Page): Promise<string[]> =>
 // machine, load 28-52: a median of 1.4 s, up to 18 s). Typed before the storage opens, the ID's line says that it looks
 // for saved counts, offers no button, and then shows what is saved, with no wrong sentence in between.
 test('an ID typed before the storage opens: the line looks for saved counts, and never shows a saved copy as missing', async ({ page, browserName }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
   const backend = await storageOpened(page);
   const section = page.getByRole('group', { name: 'Filters and Masking' });
@@ -595,7 +533,7 @@ test('an ID typed before the storage opens: the line looks for saved counts, and
 const WIDEST = 'the widest page where its sentence is under its button';
 for (const where of ['390 px', '412 px', WIDEST]) {
   test(`Cancel stops the download and keeps what came; Delete removes it, and nothing opens it meanwhile (${where})`, async ({ page }) => {
-    const site = await stubSite(page);
+    const site = await stubCountsSite(page);
     await holdDeletes(page);
     await openBlastn(page);
     const backend = await storageOpened(page);
@@ -606,8 +544,7 @@ for (const where of ['390 px', '412 px', WIDEST]) {
     const line = page.getByTestId('counts-line');
     const width = where === WIDEST ? await narrowUntilBelow(page, line) : parseInt(where, 10);
     await page.setViewportSize({ width, height: 844 });
-    let open!: () => void;
-    site.gate = new Promise<void>((resolve) => (open = resolve));
+    const open = site.hold();
     await page.getByTestId('counts-continue').click();
     await page.getByTestId('counts-cancel').click();
     await page.evaluate(recordLine);
@@ -649,7 +586,7 @@ for (const where of ['390 px', '412 px', WIDEST]) {
 }
 
 test('a file that changed on the site (another Last-Modified) is downloaded again from its first byte', async ({ page }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
   const backend = await storageOpened(page);
   await cutFirstDownload(page, site, 200_000);
@@ -675,7 +612,7 @@ test('a file that changed on the site (another Last-Modified) is downloaded agai
 });
 
 test('a site with no counts for the ID, and one that fails, are named and leave the form as it was', async ({ page }) => {
-  const site = await stubSite(page);
+  const site = await stubCountsSite(page);
   await openBlastn(page);
   await storageOpened(page);
   await typeTaxid(page, 12345);
@@ -719,7 +656,7 @@ test.describe('the engine and the native CLI', () => {
       { WINDOW_MASKER_PATH: join(directory, 'wm') },
     );
 
-    const site = await stubSite(page);
+    const site = await stubCountsSite(page);
     await openBlastn(page);
     const backend = await storageOpened(page);
     // A download that stopped and was continued (where the browser keeps it), or one download.

@@ -18,7 +18,7 @@ import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { E2E_ORIGIN } from './support/origin';
-import { bandBelow, deletes, holdDeletes } from './support/delete-gate';
+import { bandBelow, deletes, holdDeletes, narrowUntilBelow, sentenceBelow } from './support/delete-gate';
 import { reload } from './support/navigate';
 import { chooseRun, described, openFiles, openParameters, openSearch, program, storedOutputs, submit, task, waitStatus } from './support/search';
 
@@ -588,10 +588,13 @@ test('an ID typed before the storage opens: the line looks for saved counts, and
 });
 
 // Two phone widths: "Deleting the saved counts…" fits beside Continue at 412 px in Chromium and Firefox, and at 390 px in
-// Firefox 162 only (by 0.2 px of its 308 px line; in Chromium it is 1.2 px too wide). It went up there from the part's own
-// row.
-for (const width of [390, 412]) {
-  test(`Cancel stops the download and keeps what came; Delete removes it, and nothing opens it meanwhile (${width} px)`, async ({ page }) => {
+// Firefox 162 only (by 0.2 px of its 308 px line; in Chromium it is 1.2 px too wide; on Windows and macOS, which draw the
+// button and the gap about 2 px narrower than Linux, it fitted in Chromium 159 too). It went up there from the part's own
+// row. The third case is the widest page where the part's sentence is under Continue: the Delete's has the most room
+// beside it there, however the system draws the font.
+const WIDEST = 'the widest page where its sentence is under its button';
+for (const where of ['390 px', '412 px', WIDEST]) {
+  test(`Cancel stops the download and keeps what came; Delete removes it, and nothing opens it meanwhile (${where})`, async ({ page }) => {
     const site = await stubSite(page);
     await holdDeletes(page);
     await openBlastn(page);
@@ -599,12 +602,14 @@ for (const width of [390, 412]) {
     await cutFirstDownload(page, site, 200_000);
     if (backend !== 'opfs') return expectNothingKept(page);
     await expect(page.getByTestId('counts-continue')).toBeVisible();
+    // The part's line is two rows: Continue, then its sentence with Delete.
+    const line = page.getByTestId('counts-line');
+    const width = where === WIDEST ? await narrowUntilBelow(page, line) : parseInt(where, 10);
+    await page.setViewportSize({ width, height: 844 });
     let open!: () => void;
     site.gate = new Promise<void>((resolve) => (open = resolve));
     await page.getByTestId('counts-continue').click();
     await page.getByTestId('counts-cancel').click();
-    // The part's line is two rows: Continue, then its sentence with Delete.
-    await page.setViewportSize({ width, height: 844 });
     await page.evaluate(recordLine);
     open();
     await expect(note(page)).toHaveText(/^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/);
@@ -613,7 +618,7 @@ for (const width of [390, 412]) {
     // hidden, and a press of it does nothing. Dev said "Opening the saved counts…" of the part being removed (review r3 L2
     // of #2023).
     const asked = site.ranges.length;
-    const line = page.getByTestId('counts-line');
+    expect(await sentenceBelow(line)).toBe(true);
     const answer = (await line.boundingBox())!.height;
     await deletes(page, 'hold', '562');
     await page.getByTestId('counts-delete').click();
@@ -629,11 +634,13 @@ for (const width of [390, 412]) {
     expect(states.map((state) => state.text)).not.toContain('Opening the saved counts…');
     expectSteady(states.slice(deleting - 1));
     // The kept height holds at the width it was taken at (review r4 L2 of #2023): turned to 1280 px, the line is one row
-    // with no blank band under it; back at the phone's width it keeps the part's height.
+    // with no blank band under it; back at the first width it keeps the part's height and rows.
     await page.setViewportSize({ width: 1280, height: 844 });
+    await expect.poll(() => sentenceBelow(line)).toBe(false);
     await expect.poll(() => bandBelow(line), { message: 'the blank band under the line at 1280 px' }).toBeLessThan(1);
     await page.setViewportSize({ width, height: 844 });
     await expect.poll(async () => Math.abs((await line.boundingBox())!.height - answer)).toBeLessThan(1);
+    await expect.poll(() => sentenceBelow(line)).toBe(true);
     await deletes(page, 'release', '562');
     await expect(note(page)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
     expect(site.ranges).toHaveLength(asked);

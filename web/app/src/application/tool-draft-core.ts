@@ -571,8 +571,9 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     void asked.then(
       () => {
         const now = this.state.get();
-        // The count of runs (`runCount`) and the argv shown read it: a new state for the same words, as the answer is no part of it.
-        if (JSON.stringify(this.printsArgv(now, this.wordsOf(now))) === JSON.stringify(argv)) this.state.set({ ...now });
+        // The count of runs (`runCount`), the argv shown and what the form asks LOSAT read it: a new state for the same words, as
+        // the answer is no part of it.
+        if (JSON.stringify(this.printsArgv(now, this.wordsOf(now))) === JSON.stringify(argv)) this.patch({});
       },
       // A part of LOSAT that could not be loaded answers nothing: the check and the press ask again and say why.
       () => undefined,

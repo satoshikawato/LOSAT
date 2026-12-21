@@ -332,31 +332,48 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
   }
 
   protected override inputQuestions(state: S): readonly Question[] {
-    if (!this.usesFastaBox(state)) return [];
+    if (!this.readsList(state)) return [];
     return state.fastaFiles.map(({ key, status, error, unavailable }) =>
       question(`input:${key}`, status === 'inflating', status === 'failed' && unavailable === true ? error : undefined),
     );
   }
 
   protected override inputsReading(state: S): string | undefined {
-    const reading = this.usesFastaBox(state) && state.fastaFiles.some((entry) => entry.status === 'inflating');
+    const reading = this.readsList(state) && state.fastaFiles.some((entry) => entry.status === 'inflating');
     return reading ? 'Wait until the opened files finish reading.' : undefined;
   }
 
   protected override async readInputsAgain(): Promise<void> {
     const state = this.state.get();
-    // A run that reads no file of the list waits for none (Convert, a BLAST database, a help word).
-    if (!this.usesFastaBox(state)) return;
-    const missed = state.fastaFiles.filter((entry) => entry.status === 'failed' && entry.unavailable === true);
-    await Promise.all(
-      missed.map(({ key, name, size, file }) => {
-        this.replaceFastaEntry(key, { key, name, size, file, status: 'inflating' });
-        return this.inflateFastaEntry(key, file);
-      }),
-    );
+    if (!this.readsList(state)) return;
+    const missed = state.fastaFiles.filter(unread);
+    for (const entry of missed) this.replaceFastaEntry(entry.key, readAgain(entry));
+    await Promise.all(missed.map(({ key, file }) => this.inflateFastaEntry(key, file)));
+  }
+
+  /**
+   * Changes the state. After a change from which on the run reads the files of the list (back from Convert, a help word
+   * taken out), those that LOSAT could not read are read again: until then they were no question of the form (`readsList`),
+   * so nothing asked again for them, and LOSAT may have worked meanwhile.
+   */
+  protected override set(change: StatePatch<S>): void {
+    const before = this.state.get();
+    const next = { ...before, ...change } as S;
+    const missed = !this.readsList(before) && this.readsList(next) ? next.fastaFiles.filter(unread) : [];
+    if (missed.length === 0) return super.set(change);
+    super.set({ ...change, fastaFiles: Object.freeze(next.fastaFiles.map((entry) => (missed.includes(entry) ? readAgain(entry) : entry))) });
+    for (const { key, file } of missed) void this.inflateFastaEntry(key, file);
   }
 
   // --- internals --------------------------------------------------------------------------------
+
+  /**
+   * Whether the run of `state` reads the files of the list: not one whose input is no FASTA (`usesFastaBox`: Convert, a BLAST
+   * database), nor one that prints help or the version (`printsKindOf`). A press of one that does not waits for none of them.
+   */
+  private readsList(state: S): boolean {
+    return this.usesFastaBox(state) && this.printsKindOf(state, this.wordsOf(state)) === null;
+  }
 
   /** Whether the words of Additional options name `-in` themselves (`namesOption`): they give the input. */
   protected wordsNameIn(state: S): boolean {
@@ -443,6 +460,16 @@ async function combineFastaFiles(parts: readonly ToolDirectoryFile[]): Promise<F
     }
   }
   return new File(blobs, COMBINED_NAME, { type: 'text/plain' });
+}
+
+/** Whether an opened file could not be read because a part of LOSAT is unavailable. */
+function unread(entry: ToolInputFile): boolean {
+  return entry.status === 'failed' && entry.unavailable === true;
+}
+
+/** `entry` as an opened file that is being read, without what its reading before found. */
+function readAgain({ key, name, size, file }: ToolInputFile): ToolInputFile {
+  return { key, name, size, file, status: 'inflating' };
 }
 
 /** Whether the Input name was typed and is not blank (a blank one is none: the files of the run name `-in` then). */

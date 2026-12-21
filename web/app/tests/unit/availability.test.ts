@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex, UnavailableError } from 'losat';
 import { isFileReadError, isUnavailable, type ProgramDescription, type StartResult } from 'losat/ports';
-import { Availability, failureSentence, SUPPORT_STATUS, unavailableOf, withRemedy } from '../../src/application/availability';
+import { Availability, failureSentence, question, SUPPORT_STATUS, unavailableAfter, unavailableOf, withRemedy } from '../../src/application/availability';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
 import { SearchDraft, type DraftSource } from '../../src/application/draft';
 import { ExampleLoader } from '../../src/application/examples';
@@ -560,8 +560,10 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     expect(availability.state.get()).toEqual({});
   });
 
-  it('while LOSAT stays unavailable, what a form is asked for another asks no form again', async () => {
-    // The options are read, and each check fails: every form's answer comes after its question was no longer a failure.
+  // A form that is asked again keeps its problem until it is answered; if it did not, each form asked again would read as one
+  // that works, and the forms would ask each other without end.
+  it('while LOSAT stays unavailable, a form that asks again makes no other form ask, and the page goes on saying to reload', async () => {
+    // The options are read, and each check fails.
     const fail = { validate: false, tools: false };
     const { draft, tools, asked, availability } = forms(fail);
     for (const tool of tools) tool.ensureLoaded();
@@ -575,11 +577,34 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     await later(20);
     expect(availability.state.get()).toEqual({ problem: SERIAL });
     const before = { ...asked };
+    const said: unknown[] = [];
+    availability.state.subscribe((state) => said.push(state));
     expect(await tools[1].submit()).toEqual({ ok: false, message: withRemedy(SERIAL) });
+    tools[1].setField('-window', '10');
     await later(50);
-    expect(asked.windowmasker - before.windowmasker).toBeLessThanOrEqual(1);
-    expect(asked.masking - before.masking).toBeLessThanOrEqual(1);
-    expect(availability.state.get()).toEqual({ problem: SERIAL });
+    // The press's check and the change's.
+    expect(asked.masking - before.masking).toBe(2);
+    expect(asked.windowmasker - before.windowmasker).toBe(0);
+    expect(said).toEqual([]);
+
+    // An Example asks every form: each once.
+    expect(await availability.recheck()).toBe(SERIAL);
+    await later(50);
+    expect(asked.masking - before.masking).toBe(3);
+    expect(asked.windowmasker - before.windowmasker).toBe(1);
+    expect(said).toEqual([]);
+  });
+
+  it('a question that LOSAT could not answer keeps its reason while it is asked again, until it is answered or no longer asked', () => {
+    const failed = unavailableAfter(undefined, [question('options', false), question('check', false, SERIAL)]);
+    expect(failed).toEqual({ check: { message: SERIAL, asked: false } });
+    expect(unavailableOf({ unavailable: failed })).toBe(SERIAL);
+    const asked = unavailableAfter(failed, [question('options', true), question('check', true)]);
+    expect(asked).toEqual({ check: { message: SERIAL, asked: true } });
+    // Another reason than before is the one that stands.
+    expect(unavailableAfter(asked, [question('check', false, 'HTTP 503')])).toEqual({ check: { message: 'HTTP 503', asked: false } });
+    expect(unavailableAfter(asked, [question('check', false)])).toBeUndefined();
+    expect(unavailableAfter(asked, [question('options', true)])).toBeUndefined();
   });
 
   it('a Data worker that ended is not asked again', async () => {

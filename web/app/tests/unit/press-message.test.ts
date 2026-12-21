@@ -2,12 +2,13 @@
 // not be loaded) goes when that ends, in every form (application/press-message.ts); before, only the user's next change or
 // press removed it, so WindowMasker and Masking said "Wait until the opened files finish reading." of files that were read.
 // The tool forms also ask again what such a failure left unanswered: they kept it as the check's refusal, and refused
-// every later press without asking.
+// every later press without asking. "Reload the page" stays while LOSAT is asked again, until it answers: a reload loses the
+// results of the session, and the reason still holds (review of 2026-12-21).
 import { describe, expect, it } from 'vitest';
 import { sha256Hex, UnavailableError } from 'losat';
 import type { ToolId } from '../../src/domain/tools';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
-import { withRemedy } from '../../src/application/availability';
+import { unavailableOf, withRemedy } from '../../src/application/availability';
 import { SearchDraft } from '../../src/application/draft';
 import { MakeblastdbDraft } from '../../src/application/makeblastdb-draft';
 import { MaskingDraft } from '../../src/application/masking-draft';
@@ -24,6 +25,8 @@ import { settle, until } from './support/wait';
 const READING = 'Wait until the opened files finish reading.';
 const ENGINE_FILE = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (network error)';
 const RELOAD = withRemedy(ENGINE_FILE);
+/** Another reason for which a part of LOSAT is unavailable, in other words. */
+const OTHER = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (HTTP 503)';
 const file = (name: string) => new File(['>a\nACGT\n'], name);
 
 function dataService(): DataService {
@@ -40,19 +43,20 @@ function dataService(): DataService {
 
 /**
  * What the tool forms ask: `reads` holds each reading of a file until the test ends it; with `down`, the check of the
- * options and that of the queue fail as while the engine file cannot be downloaded.
+ * options and that of the queue fail as while the engine file cannot be downloaded, with `checkDown` or `queueDown` only
+ * one of them. `onQueued` runs when the queue takes a press.
  */
 function toolDeps() {
   const fake = new FakeEngine();
   const reads: Array<{ readonly name: string; readonly read: () => void; readonly fail: (error: Error) => void }> = [];
-  const world = { down: false, busy: false, queued: 0, checks: 0 };
+  const world = { down: false, checkDown: false, queueDown: false, busy: false, queued: 0, checks: 0, onQueued: (): void => undefined };
   const deps = {
     engine: {
       describeTool: (tool: ToolId) => fake.describeTool(tool),
       start: (argv: readonly string[]) => fake.start(argv),
       validateTool: async (argv: readonly string[]) => {
         world.checks++;
-        if (world.down) throw new UnavailableError(ENGINE_FILE);
+        if (world.down || world.checkDown) throw new UnavailableError(ENGINE_FILE);
         return fake.validateTool(argv);
       },
     },
@@ -65,14 +69,22 @@ function toolDeps() {
       getToolOutputFile: () => Promise.reject(new Error('no run here')),
     },
     enqueueToolAll: async (): Promise<EnqueueAllResult> => {
-      if (world.down) return { ok: false, reason: 'unavailable', message: RELOAD, problem: ENGINE_FILE };
+      if (world.down || world.queueDown) return { ok: false, reason: 'unavailable', message: RELOAD, problem: ENGINE_FILE };
       world.queued++;
+      world.onQueued();
       return { ok: true, runIds: ['run'] };
     },
     isBusy: () => world.busy,
     debounceMs: 0,
   };
   return { deps, reads, world, fake };
+}
+
+/** What a form says of LOSAT at each change from now on: its message, and what the page says for it. */
+function follow(form: { readonly state: { get(): PressState; subscribe(listener: () => void): unknown } }, unavailable: () => string | undefined) {
+  const said: Array<{ readonly message: string | undefined; readonly page: string | undefined }> = [];
+  form.state.subscribe(() => said.push({ message: form.state.get().message?.text, page: unavailable() }));
+  return said;
 }
 
 for (const [tab, make] of [
@@ -169,8 +181,141 @@ for (const [tab, make] of [
       expect(await pressed).toEqual({ ok: true, runIds: ['run'] });
       expect(world.queued).toBe(1);
     });
+
+    it('goes on saying to reload while a file is read again, and after that failed too', async () => {
+      const { deps, reads } = toolDeps();
+      const draft = make(deps);
+      draft.addFastaFiles([file('a.fa.gz')]);
+      reads[0]!.fail(new UnavailableError(ENGINE_FILE));
+      await settle();
+      const pressed = draft.submit();
+      await until(() => reads.length === 2);
+      reads[1]!.fail(new UnavailableError(ENGINE_FILE));
+      expect(await pressed).toEqual({ ok: false, message: RELOAD });
+
+      const said = follow(draft, () => draft.unavailable());
+      const again = draft.askAgain();
+      await until(() => reads.length === 3);
+      expect(draft.state.get().fastaFiles[0]!.status).toBe('inflating');
+      reads[2]!.fail(new UnavailableError(ENGINE_FILE));
+      await again;
+      expect(draft.state.get().fastaFiles[0]!.status).toBe('failed');
+      expect(said.length).toBeGreaterThanOrEqual(2);
+      expect(said.filter(({ message, page }) => message !== RELOAD || page !== ENGINE_FILE)).toEqual([]);
+    });
+
+    it('names every file that was left out, the first of many', () => {
+      const { deps } = toolDeps();
+      const draft = make(deps);
+      const add = (...names: readonly string[]) => {
+        draft.addFastaFiles(names.map(file));
+        return draft.state.get().message?.text;
+      };
+      expect(add('a.fa', 'b.fa')).toBeUndefined();
+      expect(add('a.fa', 'c.fa', 'b.fa')).toBe('Files named "a.fa" and "b.fa" are already added.');
+      expect(add('..', 'd.fa', 'a.fa')).toBe('Invalid file name: "..". A file named "a.fa" is already added.');
+      expect(add('..', '../e.fa')).toBe('Invalid file names: ".." and "../e.fa".');
+      expect(add('a.fa', 'b.fa', 'c.fa', 'd.fa', 'e.fa')).toBe('Files named "a.fa", "b.fa", "c.fa" and 1 more are already added.');
+      expect(draft.state.get().fastaFiles.map((entry) => entry.name)).toEqual(['a.fa', 'b.fa', 'c.fa', 'd.fa', 'e.fa']);
+    });
   });
 }
+
+/** A form whose run reads no file of its FASTA list: how it comes to that, and how it reads the list again. */
+const LIST_NOT_READ = [
+  [
+    "WindowMasker's Convert",
+    (deps: ReturnType<typeof toolDeps>['deps']) => {
+      const draft = new ToolDraft(deps);
+      draft.setConvertFile(file('c.counts'));
+      return { draft, leave: () => draft.setStage('convert'), back: () => draft.setStage('mk_counts') };
+    },
+  ],
+  [
+    'a BLAST database as the input (Masking)',
+    (deps: ReturnType<typeof toolDeps>['deps']) => {
+      const draft = new MaskingDraft(deps);
+      draft.setBlastDbIn('db');
+      return { draft, leave: () => draft.setField('-infmt', 'blastdb'), back: () => draft.setField('-infmt', '') };
+    },
+  ],
+  [
+    'a help word (WindowMasker)',
+    (deps: ReturnType<typeof toolDeps>['deps']) => {
+      const draft = new ToolDraft(deps);
+      return { draft, leave: () => draft.setExtra('-help'), back: () => draft.setExtra('') };
+    },
+  ],
+  [
+    'a help word (Masking)',
+    (deps: ReturnType<typeof toolDeps>['deps']) => {
+      const draft = new MaskingDraft(deps);
+      return { draft, leave: () => draft.setExtra('-help'), back: () => draft.setExtra('') };
+    },
+  ],
+] as const;
+
+for (const [what, make] of LIST_NOT_READ) {
+  describe(`the opened files, with ${what}`, () => {
+    it('are not waited for: a press runs while they are read', async () => {
+      const { deps, reads, world } = toolDeps();
+      const { draft, leave } = make(deps);
+      draft.addFastaFiles([file('a.fa')]);
+      leave();
+      expect(await draft.submit()).toEqual({ ok: true, runIds: ['run'] });
+      expect(world.queued).toBe(1);
+      expect(draft.state.get().fastaFiles[0]!.status).toBe('inflating');
+      expect(reads.length).toBe(1);
+    });
+
+    it('do not make the page say to reload, nor are they read again, until the run reads them', async () => {
+      const { deps, reads, world } = toolDeps();
+      const { draft, leave, back } = make(deps);
+      draft.addFastaFiles([file('a.fa.gz')]);
+      reads[0]!.fail(new UnavailableError(ENGINE_FILE));
+      await settle();
+      expect(draft.unavailable()).toBe(ENGINE_FILE);
+      leave();
+      await until(() => draft.unavailable() === undefined);
+      void draft.submit();
+      await until(() => world.queued === 1);
+      expect(reads.length).toBe(1);
+      expect(draft.state.get().message).toBeUndefined();
+
+      // The run showed that LOSAT works, so the file is read again as soon as the form's run reads it.
+      back();
+      await until(() => reads.length === 2);
+      reads[1]!.read();
+      await until(() => draft.state.get().fastaFiles[0]!.status === 'ready');
+      expect(draft.unavailable()).toBeUndefined();
+    });
+  });
+}
+
+describe('a press of WindowMasker that reads the saved counts', () => {
+  it('leaves no message to wait for files that were read meanwhile', async () => {
+    const { deps, reads, world } = toolDeps();
+    let give = (): void => undefined;
+    const draft = new ToolDraft({ ...deps, readSavedCounts: () => new Promise<File>((resolve) => (give = () => resolve(file('9606.counts')))) });
+    draft.setStage('mask');
+    draft.setUstatSaved(9606, 3);
+    draft.addFastaFiles([file('a.fa')]);
+    const pressed = draft.submit();
+    await settle();
+    reads[0]!.read();
+    await settle();
+    expect(draft.state.get().fastaFiles[0]!.status).toBe('ready');
+    give();
+    expect(await pressed).toEqual({ ok: false, message: READING });
+    expect(draft.state.get().message).toBeUndefined();
+
+    const again = draft.submit();
+    await settle();
+    give();
+    expect(await again).toEqual({ ok: true, runIds: ['run'] });
+    expect(world.queued).toBe(1);
+  });
+});
 
 describe('a tool refused while a part of LOSAT is unavailable', () => {
   /** makeblastdb's form, refused while the engine file cannot be downloaded. */
@@ -205,31 +350,151 @@ describe('a tool refused while a part of LOSAT is unavailable', () => {
     expect(draft.state.get().validation).toEqual({ state: 'ok' });
     expect(draft.state.get().message).toBeUndefined();
   });
+
+  it('goes on saying to reload while LOSAT is asked again and still does not answer', async () => {
+    const { draft, world } = await refused();
+    world.down = true;
+    const checks = world.checks;
+    const states: string[] = [];
+    draft.state.subscribe((state) => states.push(state.validation.state));
+    const said = follow(draft, () => draft.unavailable());
+    await draft.askAgain();
+    expect(world.checks).toBe(checks + 1);
+    expect(states).toContain('checking');
+    expect(draft.state.get().validation.state).toBe('unavailable');
+    expect(said.filter(({ message, page }) => message !== RELOAD || page !== ENGINE_FILE)).toEqual([]);
+  });
+
+  it('by the queue alone, says so on the page too, and no longer once LOSAT was asked again and works', async () => {
+    const { deps, world } = toolDeps();
+    const draft = new MaskingDraft(deps);
+    draft.setFastaPaste('>a\nACGT\n');
+    await until(() => draft.state.get().validation.state === 'ok');
+    world.queueDown = true;
+    expect(await draft.submit()).toEqual({ ok: false, message: RELOAD });
+    expect(draft.state.get().message?.text).toBe(RELOAD);
+    expect(draft.state.get().validation).toEqual({ state: 'unavailable', message: ENGINE_FILE });
+    expect(draft.unavailable()).toBe(ENGINE_FILE);
+    world.queueDown = false;
+    await draft.askAgain();
+    expect(draft.state.get().validation).toEqual({ state: 'ok' });
+    expect(draft.unavailable()).toBeUndefined();
+    expect(draft.state.get().message).toBeUndefined();
+  });
+
+  it('for two reasons at once, no longer says the one or the other once LOSAT answered both questions', async () => {
+    const { deps, reads, world } = toolDeps();
+    const draft = new MaskingDraft(deps);
+    world.down = true;
+    draft.setFastaPaste('>q\nACGT\n');
+    draft.addFastaFiles([file('a.fa.gz')]);
+    await until(() => draft.state.get().validation.state === 'unavailable');
+    reads[0]!.fail(new UnavailableError(OTHER));
+    await settle();
+    const pressed = draft.submit();
+    await until(() => reads.length === 2);
+    reads[1]!.fail(new UnavailableError(OTHER));
+    const refusal = await pressed;
+    expect([RELOAD, withRemedy(OTHER)]).toContain(refusal.ok ? undefined : refusal.message);
+    expect(draft.state.get().message?.text).toBe(refusal.ok ? undefined : refusal.message);
+
+    // The check is answered, the file is not read yet: LOSAT is not known to work.
+    world.down = false;
+    const again = draft.askAgain();
+    await until(() => draft.state.get().validation.state === 'ok');
+    expect(draft.unavailable()).toBe(OTHER);
+    expect(draft.state.get().message?.text).toBe(refusal.ok ? undefined : refusal.message);
+    reads[2]!.read();
+    await again;
+    expect(draft.unavailable()).toBeUndefined();
+    expect(draft.state.get().message).toBeUndefined();
+  });
+
+  it('keeps a message that names something else when LOSAT works again', async () => {
+    const { deps, reads } = toolDeps();
+    const draft = new MaskingDraft(deps);
+    draft.addFastaFiles([file('a.fa.gz')]);
+    reads[0]!.fail(new UnavailableError(ENGINE_FILE));
+    await settle();
+    draft.addFastaFiles([file('a.fa.gz')]);
+    const again = draft.askAgain();
+    await until(() => reads.length === 2);
+    reads[1]!.read();
+    await again;
+    expect(draft.unavailable()).toBeUndefined();
+    expect(draft.state.get().message?.text).toBe('A file named "a.fa.gz" is already added.');
+  });
+
+  for (const [when, busy] of [
+    ['the engine runs nothing else', false],
+    ['the engine runs another job', true],
+  ] as const) {
+    it(`asks again once the queue took a press that the form could not check, while ${when}, and waits for no answer to say so`, async () => {
+      const { deps, world, fake } = toolDeps();
+      const draft = new MaskingDraft(deps);
+      world.checkDown = true;
+      draft.setFastaPaste('>a\nACGT\n');
+      await until(() => draft.state.get().validation.state === 'unavailable');
+      // The connection comes back before the queue's own check. The run then holds the Engine worker, which answers the
+      // form's check after it.
+      let runEnds = (): void => undefined;
+      world.onQueued = () => {
+        world.busy = true;
+        deps.engine.validateTool = (argv) => new Promise<void>((resolve) => (runEnds = resolve)).then(() => fake.validateTool(argv));
+      };
+      world.busy = busy;
+      expect(await draft.submit()).toEqual({ ok: true, runIds: ['run'] });
+      await until(() => draft.state.get().validation.state === 'checking');
+      // The run is on its way: "Reload the page", which loses its results, does not stand until it ends.
+      expect(draft.unavailable()).toBeUndefined();
+      expect(draft.state.get().message).toBeUndefined();
+      runEnds();
+      await until(() => draft.state.get().validation.state === 'ok');
+      expect(draft.unavailable()).toBeUndefined();
+    });
+  }
 });
 
 describe('the message of a press, on the Search tab', () => {
-  function setup(options: { readonly fetcher?: FakeAccessionFetcher; readonly down?: () => boolean } = {}) {
+  /** With `down` the check of the options and that of the queue fail as while the engine file cannot be downloaded; with the others only what they name. */
+  function setup(fetcher = new FakeAccessionFetcher()) {
+    const world = { down: false, checkDown: false, queueDown: false, indexDown: false, onQueued: (): void => undefined };
     const refused: EnqueueAllResult = { ok: false, reason: 'unavailable', message: RELOAD, problem: ENGINE_FILE };
     const fake = new FakeEngine();
-    const guarded = <T>(answer: () => Promise<T>) => (options.down?.() === true ? Promise.reject(new UnavailableError(ENGINE_FILE)) : answer());
-    return new SearchDraft({
+    const data = dataService();
+    const indexSource = data.indexSource.bind(data);
+    data.indexSource = (...args) => (world.indexDown ? Promise.reject(new UnavailableError(OTHER)) : indexSource(...args));
+    const guarded = <T>(answer: () => Promise<T>) =>
+      world.down || world.checkDown ? Promise.reject(new UnavailableError(ENGINE_FILE)) : answer();
+    const draft = new SearchDraft({
       engine: {
         describe: (program) => fake.describe(program),
         start: (argv) => guarded(() => fake.start(argv)),
         validate: (argv) => guarded(() => fake.validate(argv)),
         prepare: () => undefined,
       },
-      data: dataService(),
-      enqueueAll: async (): Promise<EnqueueAllResult> => (options.down?.() === true ? refused : { ok: true, runIds: ['run'] }),
-      fetcher: options.fetcher ?? new FakeAccessionFetcher(),
+      data,
+      enqueueAll: async (): Promise<EnqueueAllResult> => {
+        if (world.down || world.queueDown) return refused;
+        world.onQueued();
+        return { ok: true, runIds: ['run'] };
+      },
+      fetcher,
       now: () => 0,
       debounceMs: 0,
     });
+    /** Both inputs pasted, and all that the form asks for them answered or failed. */
+    const paste = async () => {
+      draft.setPaste('query', '>q\nACGT\n');
+      draft.setPaste('subject', '>s\nACGT\n');
+      await draft.idle();
+    };
+    return { draft, world, paste, page: () => unavailableOf(draft.state.get()) };
   }
 
   it('says that accessions are to be fetched until the fetch starts, and that they are being fetched until it ends', async () => {
     const fetcher = new FakeAccessionFetcher();
-    const draft = setup({ fetcher });
+    const { draft } = setup(fetcher);
     draft.setFetchSource('ncbi');
     draft.setPaste('query', 'NR_074540.1');
     draft.setPaste('subject', '>s\nACGT\n');
@@ -248,18 +513,75 @@ describe('the message of a press, on the Search tab', () => {
   });
 
   it('no longer says to reload once LOSAT was asked again and works', async () => {
-    let down = true;
-    const draft = setup({ down: () => down });
-    draft.setPaste('query', '>q\nACGT\n');
-    draft.setPaste('subject', '>s\nACGT\n');
-    await draft.idle();
+    const { draft, world, paste } = setup();
+    world.down = true;
+    await paste();
     expect(await draft.submit()).toEqual({ ok: false, message: RELOAD });
     expect(draft.state.get().message?.text).toBe(RELOAD);
-    down = false;
+    world.down = false;
     await draft.askAgain();
     await draft.idle();
     expect(draft.state.get().validation).toEqual({ state: 'ok' });
     expect(draft.state.get().message).toBeUndefined();
+  });
+
+  it('goes on saying to reload while LOSAT is asked again and still does not answer', async () => {
+    const { draft, world, paste, page } = setup();
+    world.down = world.indexDown = true;
+    await paste();
+    const refusal = await draft.submit();
+    const text = refusal.ok ? undefined : refusal.message;
+    expect([RELOAD, withRemedy(OTHER)]).toContain(text);
+    const states: string[] = [];
+    draft.state.subscribe(({ validation, query }) => states.push(validation.state, query.sources[0]!.status));
+    const said = follow(draft, page);
+    await draft.askAgain();
+    await draft.idle();
+    expect(states).toEqual(expect.arrayContaining(['checking', 'indexing']));
+    // What the page names is one of the reasons, while there is one.
+    expect(said.filter((each) => each.message !== text || (each.page !== ENGINE_FILE && each.page !== OTHER))).toEqual([]);
+
+    // The options are checked, the inputs are not read yet: LOSAT is not known to work.
+    world.down = false;
+    await draft.askAgain();
+    await draft.idle();
+    expect(page()).toBe(OTHER);
+    expect(draft.state.get().message?.text).toBe(text);
+    world.indexDown = false;
+    await draft.askAgain();
+    await draft.idle();
+    expect(page()).toBeUndefined();
+    expect(draft.state.get().message).toBeUndefined();
+  });
+
+  it('refused by the queue alone, says so on the page too, and no longer once LOSAT was asked again and works', async () => {
+    const { draft, world, paste, page } = setup();
+    await paste();
+    expect(draft.state.get().validation).toEqual({ state: 'ok' });
+    world.queueDown = true;
+    expect(await draft.submit()).toEqual({ ok: false, message: RELOAD });
+    expect(draft.state.get().message?.text).toBe(RELOAD);
+    expect(page()).toBe(ENGINE_FILE);
+    world.queueDown = false;
+    await draft.askAgain();
+    await draft.idle();
+    expect(page()).toBeUndefined();
+    expect(draft.state.get().message).toBeUndefined();
+  });
+
+  it('asks again once the queue took a press that the form could not check', async () => {
+    const { draft, world, paste, page } = setup();
+    world.checkDown = true;
+    await paste();
+    expect(page()).toBe(ENGINE_FILE);
+    // The connection comes back before the queue's own check.
+    world.onQueued = () => {
+      world.checkDown = false;
+    };
+    expect(await draft.submit()).toEqual({ ok: true, runIds: ['run'] });
+    await draft.idle();
+    expect(draft.state.get().validation).toEqual({ state: 'ok' });
+    expect(page()).toBeUndefined();
   });
 });
 

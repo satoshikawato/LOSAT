@@ -234,9 +234,9 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
   it.each(['5', '4'])('gives the letters of one sequence of a database made here (version %s, several volumes), by its number, with blastdbcmd', async (version) => {
     const worker = runtime();
     const text = Buffer.from(corpus('ns.fna')).toString();
-    // The input has plain lines of ACGT only, so its letters are the lines joined.
+    // The input has lines of upper-case letters only, ambiguity codes among them, so its letters are the lines joined.
     const sequences = text.split('>').slice(1).map((record) => record.split('\n').slice(1).join(''));
-    expect(sequences.every((letters) => /^[ACGT]+$/.test(letters))).toBe(true);
+    expect(sequences.every((letters) => /^[ACGTRYKMSWBDHVN]+$/.test(letters))).toBe(true);
     const made = posts();
     const make = ['makeblastdb', '-in', 'ns.fna', '-dbtype', 'nucl', '-blastdb_version', version, '-max_file_sz', '4000', '-out', 'db'];
     expect((await worker.tool(toolOf(make, [memoryFile('ns.fna', corpus('ns.fna'))]), made)).status).toBe(0);
@@ -249,11 +249,12 @@ describe.skipIf(REACTORS === undefined)('the Engine worker runtime and tools, on
       expect([done.status, joined(run.stderr).toString(), run.frames]).toEqual([0, '', []]);
       return joined(run.stdout).toString();
     };
-    const complement: Record<string, string> = { A: 'T', C: 'G', G: 'C', T: 'A' };
+    const minus = (letters: string) => [...letters].reverse().map((letter) => 'TGCAYRMKSWVHDBN'['ACGTRYKMSWBDHVN'.indexOf(letter)]).join('');
     for (const [oid, letters] of sequences.entries()) {
       expect(await read(oid, [])).toBe(`${letters}\n`);
       expect(await read(oid, ['-range', '11-40', '-strand', 'plus'])).toBe(`${letters.slice(10, 40)}\n`);
-      expect(await read(oid, ['-range', '11-40', '-strand', 'minus'])).toBe(`${[...letters.slice(10, 40)].reverse().map((letter) => complement[letter]).join('')}\n`);
+      expect(await read(oid, ['-range', '11-40', '-strand', 'minus'])).toBe(`${minus(letters.slice(10, 40))}\n`);
+      expect(await read(oid, ['-strand', 'minus'])).toBe(`${minus(letters)}\n`);
     }
   });
 

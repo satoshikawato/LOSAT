@@ -237,6 +237,44 @@ fn tblastxs_logfile_holds_an_error_of_the_query_range_after_an_import() {
     files::release(handle).unwrap();
 }
 
+/// The thread count, which the command line checks before `-query_loc` (`threads_refused` in
+/// `started_command`): a build without the engine's parallel search, as this crate's tests and the
+/// serial module, refuses 4 threads in LOSAT's own words, which end the run before its search, with
+/// nothing in the file of `-logfile`; with 1 thread the search meets the error of `-query_loc` and
+/// writes it to the file. NCBI BLAST+ 2.17.0 searches with 1 or 4 threads: the file holds that
+/// error (95 bytes), exit status 3.
+#[cfg(not(feature = "threads"))]
+#[test]
+fn a_refused_thread_count_ends_a_run_of_an_import_before_its_query_range() {
+    let file = format!("{}/ss/tblastx.sub.ss", fixtures());
+    let handle = register_strategy("threads.ss", &std::fs::read(file).unwrap());
+    let range = losat::web_adapter::losat_text(
+        "BLAST engine error: Invalid specification of query location (start cannot be larger than stop)\n",
+    );
+    let refused = "unsupported num_threads=4: this build does not support parallel search";
+    for (threads, error, log) in [("1", &*range, &*range), ("4", refused, "")] {
+        let words = [
+            "tblastx",
+            "-import_search_strategy",
+            "threads.ss",
+            "-query_loc",
+            "9-1",
+            "-num_threads",
+            threads,
+            "-logfile",
+            "run.log",
+        ];
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]);
+        assert_eq!(run.unwrap_err(), error, "{threads}");
+        assert_eq!(emitted_of(STREAM_DIAGNOSTICS), b"", "{threads}");
+        let written = crate::zip::read(&emitted_of(STREAM_RUN_FILES));
+        let file = vec![(b"run.log".to_vec(), log.as_bytes().to_vec())];
+        assert_eq!(written, file, "{threads}");
+    }
+    files::release(handle).unwrap();
+}
+
 /// The error of a subject input without records comes after the warnings that NCBI's program writes
 /// before it reads the subjects: those of the rows whose `-subject` is a missing file.
 #[test]

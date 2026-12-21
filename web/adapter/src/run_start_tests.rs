@@ -2370,24 +2370,36 @@ fn tblastx_writes_its_run_and_its_error_to_the_logfile() {
     );
 }
 
-// NCBI BLAST+ 2.17.0 and LOSAT's command line (review 4 of line WPUB's strategy errors, S-a): an
-// error that ends TBLASTX's run before its search is in the file of `-logfile` too, with nothing on
-// the standard error: `-outfmt 99` (exit status 255) and a file of `-export_search_strategy` that
-// cannot be made (exit status 1). In LOSAT Web the file was empty.
+// NCBI BLAST+ 2.17.0 and LOSAT's command line (review 4 of line WPUB's strategy errors, S-a; review
+// 5, nit d): an error that ends TBLASTX's run before its search is in the file of `-logfile` too,
+// with nothing on the standard error: `-outfmt 99` (exit status 255), and with exit status 1 a file
+// of `-export_search_strategy` that cannot be made, an argv without `-subject` and `-db`
+// (`missing_subject_error`, which `read_outfmt` gives) and a format that the formatting handler
+// refuses without an import (`-outfmt 19`; after an import, an error of `-query_loc` comes first:
+// `tblastxs_logfile_holds_an_error_of_the_query_range_after_an_import`). The last two are NCBI's
+// files, in LOSAT's words. In LOSAT Web the file was empty.
 #[test]
 fn tblastx_writes_an_error_before_its_search_to_the_logfile() {
     let missing = "Command line argument error: Argument \"export_search_strategy\". File is not accessible:  `/nosuch/dir/x'\n";
+    let no_subjects = losat::web_adapter::losat_text(
+        "BLAST query/options error: Either a BLAST database or subject sequence(s) must be specified\nPlease refer to the BLAST+ user manual.\n",
+    );
+    let airr = losat::web_adapter::losat_text(
+        "BLAST query/options error: AIRR rearrangement format is only applicable to igblastn\nPlease refer to the BLAST+ user manual.\n",
+    );
     for (words, error) in [
         (
-            ["-outfmt", "99"],
+            argv("tblastx", &["-outfmt", "99"]),
             "Error: Formatting choice is out of range\n",
         ),
-        (["-export_search_strategy", "/nosuch/dir/x"], missing),
+        (
+            argv("tblastx", &["-export_search_strategy", "/nosuch/dir/x"]),
+            missing,
+        ),
+        (vec!["tblastx", "-query", "arch_tbx_q.fna"], &*no_subjects),
+        (argv("tblastx", &["-outfmt", "19"]), &*airr),
     ] {
-        let failed = argv(
-            "tblastx",
-            &[&["-logfile", "run.log"][..], &words[..]].concat(),
-        );
+        let failed = [&words[..], &["-logfile", "run.log"][..]].concat();
         let (result, streams) = run_of(&failed);
         assert_eq!(result.unwrap_err(), error, "{words:?}");
         assert_eq!(stream_text(&streams, STREAM_DIAGNOSTICS), "", "{words:?}");

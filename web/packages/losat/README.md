@@ -98,8 +98,8 @@ them: do not pass them after another input's records.
 A subject with such a record is refused when it is registered, as the command line reads every
 subject before its first query.
 
-`ReactorLetterReader` gives the letters of one record as the search reads them, for a host that
-writes sequences out. `recordReading` says which bytes of the input to give it.
+`ReactorLetterReader` gives the letters of records as the search reads them, for a host that
+writes sequences out. `recordReadings` says which bytes of the input to give it.
 
 The engine tells the host which outputs a run could not write, and where their errors are: for
 each, it sends stream 9 (`DISCARD_STREAM`), whose 8 bytes are that output's stream number and then
@@ -241,10 +241,10 @@ abi.release(subject.handle);
 The package's tests run this example on one of the repository's fixtures (`tests/package.test.ts`):
 its outfmt 6 is byte for byte what NCBI BLAST+ 2.17.0 writes for the same search.
 
-## Running CLI tools (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker`, `convert2blastmask`)
+## Running CLI tools (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker`, `convert2blastmask`, `blastdbcmd`)
 
 `engine.runTool(argv, options)` runs the command line's browser-supported tools (`windowmasker`, `blast_formatter`,
-`dustmasker`, `segmasker` and `convert2blastmask` here; `makeblastdb`, which writes its database into the run's directory, in "Running makeblastdb" below) on the user's
+`dustmasker`, `segmasker`, `convert2blastmask` and `blastdbcmd` here; `makeblastdb`, which writes its database into the run's directory, in "Running makeblastdb" below) on the user's
 files, as the command line runs them in a folder that holds them:
 
 - `windowmasker` (`losat windowmasker`: `-mk_counts` in each `-sformat`, `-convert`, and the masking of `-ustat` in each
@@ -259,10 +259,13 @@ files, as the command line runs them in a folder that holds them:
   of `-infmt blastdb`) and `-conffile` from `options.directory`.
 - `convert2blastmask` (`losat convert2blastmask`: the lower-case masks of FASTA as masking information in each `-outfmt`,
   with its options, help and version), reading `-in` and `-conffile` from `options.directory`.
+- `blastdbcmd` (`losat blastdbcmd`: the sequences of a BLAST database and what is known of them, with its options, help and
+  version), reading the database of `-db`, `-entry_batch`, `-ipg_batch`, `-taxidlist`, the folder of `-list` and `-conffile`
+  from `options.directory`. The engine keeps the memory that it took: for a long sequence, ask for ranges (`-range`).
 
 The outputs of `-outfmt maskinfo_asn1_bin` and `maskinfo_asn1_text` are the files that `makeblastdb -mask_data` reads.
 
-`argv[0]` is the tool name (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker` or `convert2blastmask`), then the command line's words. `options.directory` holds
+`argv[0]` is the tool name (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker`, `convert2blastmask` or `blastdbcmd`), then the command line's words. `options.directory` holds
 the files that the words name, each a `DirectoryFile` that the engine reads in place, as for a search of `-db` (above). A
 folder of the directory opens as it does on Linux, and a read of it fails: `-in <folder>` ends as the command line does,
 with "Is a directory". The promise resolves with the command line's

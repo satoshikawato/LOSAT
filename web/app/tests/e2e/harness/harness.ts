@@ -14,7 +14,7 @@ import * as engine from './engine';
 import type { StorageBackend } from '../../../src/ports/data';
 import { resultLine, runCases, type CaseResult } from '../../contract/contract';
 import { RUN_OUTPUT_CASES, type RemoteWriter } from '../../contract/run-output.contract';
-import { pageUnavailable, type BlockStorePageMessage, type BlockStoreWorkerMessage, type EngineDoubleCommand, type EngineDoubleReply } from './protocol';
+import { FULL_QUOTA, pageUnavailable, type BlockStorePageMessage, type BlockStoreWorkerMessage, type EngineDoubleCommand, type EngineDoubleReply } from './protocol';
 
 export interface Harness {
   blockStore(backend: 'opfs' | 'memory'): Promise<CaseResult[]>;
@@ -33,13 +33,9 @@ declare global {
   }
 }
 
-/**
- * Makes the origin's storage refuse more data. The quota is set to zero rather than to
- * the current usage, because `navigator.storage.estimate()` can lag behind the usage that
- * Chromium checks, which would leave room for more data.
- */
+/** Makes the origin's storage refuse more data. */
 async function exhaust(): Promise<void> {
-  await window.setStorageQuota!(0);
+  await window.setStorageQuota!(FULL_QUOTA);
 }
 
 function logResult(label: string, result: CaseResult): void {

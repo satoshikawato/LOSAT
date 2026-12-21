@@ -67,17 +67,18 @@ const offered = computed<Offer | undefined>(() => {
   return partial.value ? 'continue' : 'download';
 });
 /**
- * The box of the line's last drawn answer: the button before its sentence, the sentence's row and the line's height. While the line waits for
- * its next answer (the next ID looked up, as each digit typed is an ID of its own, or a Delete), it keeps that box: the
- * button's place, hidden, and the sentence's own row under it, so that the sentence stays where it was, and the height, so that the form below it
- * does not rise and fall (at 390 px "Downloads wmasker.obinary for 96 from" and "ftp.ncbi.nlm.nih.gov" are two rows, the
- * look-up's words one; round 3 of #2023). A line whose last answer had no button there (a saved copy, a download) keeps
- * none, and a new line, which has drawn no answer (after a page load, or the first digit in an empty box), keeps nothing:
- * the button the answer brings then appears once (review r2 N2 of #2023). The box is taken when the line leaves its
- * answer, before the line is drawn again (a watch runs before its component's render): the page still holds the answer,
- * however soon the next keystroke comes after it (review r3 L1 of #2023). The row and the height hold at the page
- * width they were taken at: a page resized while the line waits (a Delete can take seconds) gives the line its own rows,
- * and the button keeps its place (answer-box.ts, heldBox; review r4 L2 of #2023).
+ * The box of the line's last drawn answer: the button before its sentence, the sentence's row and the line's height.
+ * While the line waits for its next answer (the next ID looked up, as each digit typed is an ID of its own, or a
+ * Delete), it keeps that box: the button's place, hidden, and the sentence's own row under it, so that the sentence stays
+ * where it was, and the height, so that the form below it does not rise and fall (at 390 px "Downloads wmasker.obinary
+ * for 96 from" and "ftp.ncbi.nlm.nih.gov" are two rows, the look-up's words one; round 3 of #2023). A line whose last
+ * answer had no button there (a saved copy, a download) keeps none, and a new line, which has drawn no answer (after a
+ * page load, or the first digit in an empty box), keeps nothing: the button the answer brings then appears once (review
+ * r2 N2 of #2023). The box is taken when the line leaves its answer, before the line is drawn again (a watch runs
+ * before its component's render): the page still holds the answer, however soon the next keystroke comes after it
+ * (review r3 L1 of #2023). The row and the height hold at the page width they were taken at: a page resized while the
+ * line waits (a Delete can take seconds) gives the line its own rows, and the button keeps its place (answer-box.ts,
+ * heldBox; review r4 L2 of #2023).
  */
 const kept = ref<{ readonly button: Offer | undefined; readonly box: AnswerBox } | undefined>(undefined);
 watch([answered, offered], ([now], [was, before]) => {

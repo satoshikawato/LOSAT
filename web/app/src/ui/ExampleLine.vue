@@ -134,12 +134,12 @@ const busy = (set: ExampleSet) => {
 const copying = (set: ExampleSet) => state.value.copying === set.id || undefined;
 
 /**
- * The box of each set's last drawn answer, kept while its Delete runs (the row's least height, and the sentence's own row
- * under the button), as the counts line keeps its box (CountsLine.vue, kept): at 390 px a saved set's row ("Saved in this browser (…)", Save to folder…, Delete)
- * wraps to two or three rows and "Deleting the saved copy…" takes one, so the rows below rose at the Delete and fell back
- * at its answer. Taken as the row leaves its answer, before it is drawn again: the page still holds the answer. The box
- * holds at the page width it was taken at: a page resized while the Delete runs gives the row its own (answer-box.ts,
- * heldBox; review r4 L2 of #2023).
+ * The box of each set's last drawn answer, kept while its Delete runs (the row's least height, and the sentence's own
+ * row under the button), as the counts line keeps its box (CountsLine.vue, kept): at 390 px a saved set's row ("Saved
+ * in this browser (…)", Save to folder…, Delete) wraps to two or three rows and "Deleting the saved copy…" takes one,
+ * so the rows below rose at the Delete and fell back at its answer. Taken as the row leaves its answer, before it is
+ * drawn again: the page still holds the answer. The box holds at the page width it was taken at: a page resized while
+ * the Delete runs gives the row its own (answer-box.ts, heldBox; review r4 L2 of #2023).
  */
 const rows: Partial<Record<ExampleId, HTMLElement>> = {};
 function keepRow(id: ExampleId, element: unknown): void {

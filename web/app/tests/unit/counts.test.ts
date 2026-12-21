@@ -14,6 +14,7 @@ import { buildArgv } from '../../src/domain/argv';
 import { COUNTS_FILE, COUNTS_HOST, countsEntryOf, countsName, countsTaxid, countsUrl, parseTaxid, type CountsMadeMeta, type CountsOrigin } from '../../src/domain/counts';
 import { changedFields, formControlOf, formParameters, setFields, type EngineOption } from '../../src/domain/parameters';
 import { programById } from '../../src/domain/programs';
+import { Sha256 } from '../../src/domain/sha256';
 import { BrowserCountsDownloader } from '../../src/infra/browser/counts-downloader';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore } from '../../src/infra/data/counts-store';
@@ -527,6 +528,53 @@ describe('BrowserCountsDownloader', () => {
     if (result.ok) expect(new Uint8Array(await result.file.arrayBuffer())).toEqual(COUNTS.bytes);
   });
 
+  it('takes the SHA-256 of the file as its bytes arrive, keeps its state with a saved part, and goes on with it at Continue', async () => {
+    const s = site({ cutAt: 2500 });
+    const { downloader, store } = make(s.fetchImpl);
+    await run(downloader);
+    const partial = (await store.readCounts(HUMAN))!.copy;
+    expect(partial.hashState).toBe(new Sha256().update(COUNTS.bytes.subarray(0, 2500)).state());
+    expect(partial.sha256).toBeUndefined();
+    const { result } = await run(downloader, request(partial));
+    expect(s.calls[1]!.headers).toEqual({ Range: 'bytes=2500-' });
+    const whole = await sha256Hex(COUNTS.bytes);
+    expect(result).toMatchObject({ ok: true, kept: true, copy: { complete: true, sha256: whole } });
+    expect((await store.readCounts(HUMAN))!.copy).toMatchObject({ sha256: whole });
+    expect((await store.readCounts(HUMAN))!.copy.hashState).toBeUndefined();
+
+    // In one go, and in a tab that keeps nothing.
+    const once = await run(make(site().fetchImpl).downloader);
+    expect(once.result).toMatchObject({ ok: true, kept: true, copy: { sha256: whole } });
+    const inTab = await run(make(site().fetchImpl, new MemoryCountsStore({ persistent: false })).downloader);
+    expect(inTab.result).toMatchObject({ ok: true, kept: false, copy: { sha256: whole } });
+  });
+
+  it('gives no SHA-256 when a Continue has no state for the saved bytes: a part saved before LOSAT took it, or a state of other bytes', async () => {
+    for (const hashState of [undefined, 'not a state', new Sha256().update(COUNTS.bytes.subarray(0, 2000)).state()]) {
+      const s = site({ cutAt: 2500 });
+      const { downloader, store } = make(s.fetchImpl);
+      await run(downloader);
+      const partial: Record<string, unknown> = { ...(await store.readCounts(HUMAN))!.copy };
+      if (hashState === undefined) delete partial['hashState'];
+      else partial['hashState'] = hashState;
+      const { result } = await run(downloader, request(partial as unknown as CountsCopy));
+      expect(s.calls[1]!.headers, String(hashState)).toEqual({ Range: 'bytes=2500-' });
+      expect(result, String(hashState)).toMatchObject({ ok: true, copy: { complete: true, size: 5000 } });
+      if (result.ok) expect(result.copy.sha256, String(hashState)).toBeUndefined();
+      expect((await store.readCounts(HUMAN))!.copy.sha256, String(hashState)).toBeUndefined();
+    }
+  });
+
+  it('takes the SHA-256 from the first byte when the file is asked again from its start', async () => {
+    const s = site({ cutAt: 2500, ignoreRange: true });
+    const { downloader, store } = make(s.fetchImpl);
+    await run(downloader);
+    const partial = (await store.readCounts(HUMAN))!.copy;
+    // A state that does not belong to the bytes: the answer from the first byte does not take it up.
+    const { result } = await run(downloader, request({ ...partial, hashState: new Sha256().update(bytesOf(2500, 3)).state() }));
+    expect(result).toMatchObject({ ok: true, copy: { sha256: await sha256Hex(COUNTS.bytes) } });
+  });
+
   it('reports another tab that writes the file, and a storage that refuses a part', async () => {
     const store = new MemoryCountsStore();
     const first = await store.beginCounts(HUMAN, { url: countsUrl(HUMAN), lastModified: LAST_MODIFIED, size: 5000, from: 0 });
@@ -685,6 +733,28 @@ describe('CountsLoader', () => {
       message: 'Not saved: another tab is saving or downloading the counts for 9606. Save again when it has ended.',
     });
     await store.closeCounts(lock);
+  });
+
+  it('takes the SHA-256 of a made copy as it saves its parts, and the run records it; also in a tab that keeps nothing', async () => {
+    const { loader, draftState, store } = setup();
+    const states: Array<string | undefined> = [];
+    const origAppend = store.appendCounts.bind(store);
+    store.appendCounts = (token, bytes, hashState) => {
+      states.push(hashState);
+      return origAppend(token, bytes, hashState);
+    };
+    const madeBytes = bytesOf(9 * 1024 * 1024 + 7, 4);
+    const whole = await sha256Hex(madeBytes);
+    const result = await loader.saveMade(562, new File([madeBytes], 'custom.obinary'), madeMeta(4));
+    expect(result).toMatchObject({ ok: true, kept: true, copy: { sha256: whole } });
+    expect(states).toEqual([new Sha256().update(madeBytes.subarray(0, 8 * 1024 * 1024)).state(), new Sha256().update(madeBytes).state()]);
+    expect((await store.readCounts(562))!.copy.sha256).toBe(whole);
+    expect(draftState.get(562)).toMatchObject({ origin: { kind: 'made', taxid: 562, sha256: whole } });
+
+    const tab = setup({ persistent: false });
+    const small = bytesOf(400, 1);
+    expect(await tab.loader.saveMade(562, new File([small], 'a.obinary'), madeMeta(1))).toMatchObject({ ok: true, kept: false, copy: { sha256: await sha256Hex(small) } });
+    expect(tab.draftState.get(562)).toMatchObject({ origin: { kind: 'made', sha256: await sha256Hex(small) } });
   });
 
   it('holds a made copy in this tab when the browser keeps nothing, and supports Replace and Delete', async () => {
@@ -1640,6 +1710,70 @@ describe('OpfsCountsStore', () => {
     expect(new Uint8Array(await saved.file!.arrayBuffer())).toEqual(COUNTS.bytes);
     expect(opfs.read(['9606', 'wmasker.obinary'])).toEqual(COUNTS.bytes);
     expect(meta().complete).toBe(true);
+  });
+
+  it('keeps the state of the SHA-256 with a saved part and the SHA-256 of a whole file in meta.json, and reads them back', async () => {
+    const { opfs, store } = await make();
+    const meta = () => JSON.parse(new TextDecoder().decode(opfs.read(['9606', 'meta.json'])));
+    const state = new Sha256().update(COUNTS.bytes.subarray(0, 3000)).state();
+    const token = (await store.beginCounts(HUMAN, start()))!;
+    await store.appendCounts(token, COUNTS.bytes.slice(0, 3000), state);
+    expect(meta()).toMatchObject({ savedBytes: 3000, complete: false, hashState: state });
+    expect((await store.readCounts(HUMAN))!.copy).toMatchObject({ savedBytes: 3000, hashState: state });
+    await store.closeCounts(token);
+    const rest = (await store.beginCounts(HUMAN, start(3000)))!;
+    await store.appendCounts(rest, COUNTS.bytes.slice(3000));
+    // A part without a state leaves none for Continue.
+    expect(meta().hashState).toBeUndefined();
+    const whole = await sha256Hex(COUNTS.bytes);
+    expect((await store.finishCounts(rest, whole)).copy).toMatchObject({ complete: true, sha256: whole });
+    expect(meta()).toMatchObject({ complete: true, sha256: whole });
+    expect(meta().hashState).toBeUndefined();
+    expect((await store.readCounts(HUMAN))!.copy.sha256).toBe(whole);
+    // A whole file without a SHA-256 keeps none.
+    const again = (await store.beginCounts(HUMAN, start()))!;
+    await store.appendCounts(again, COUNTS.bytes.slice(), state);
+    await store.finishCounts(again);
+    expect(meta().sha256).toBeUndefined();
+    expect((await store.readCounts(HUMAN))!.copy.sha256).toBeUndefined();
+  });
+
+  it('reads a digest that is not one in meta.json as not known, and the copy as it is', async () => {
+    const { opfs, store } = await make();
+    const dir = await opfs.root.getDirectoryHandle('9606', { create: true });
+    const write = (fields: Record<string, unknown>) => {
+      const text = new TextEncoder().encode(JSON.stringify({ taxid: HUMAN, url: countsUrl(HUMAN), lastModified: LAST_MODIFIED, size: 5000, savedAt: 1, ...fields }));
+      return dir.getFileHandle('meta.json', { create: true }).then(async (file) => {
+        const handle = await file.createSyncAccessHandle();
+        handle.truncate(0);
+        handle.write(text, { at: 0 });
+        handle.close();
+      });
+    };
+    const data = await (await dir.getFileHandle('wmasker.obinary', { create: true })).createSyncAccessHandle();
+    data.write(COUNTS.bytes, { at: 0 });
+    data.close();
+    const whole = await sha256Hex(COUNTS.bytes);
+    const state = new Sha256().update(COUNTS.bytes.subarray(0, 3000)).state();
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ['a SHA-256 in upper case', { savedBytes: 5000, complete: true, sha256: whole.toUpperCase() }],
+      ['a SHA-256 of 63 digits', { savedBytes: 5000, complete: true, sha256: whole.slice(1) }],
+      ['a SHA-256 that is a number', { savedBytes: 5000, complete: true, sha256: 12 }],
+      ['a SHA-256 of a part', { savedBytes: 3000, complete: false, sha256: whole }],
+      ['a state of a whole file', { savedBytes: 5000, complete: true, hashState: state }],
+      ['a state that is a number', { savedBytes: 3000, complete: false, hashState: 12 }],
+    ];
+    for (const [what, fields] of cases) {
+      await write(fields);
+      const saved = await store.readCounts(HUMAN);
+      expect(saved?.copy, what).toMatchObject({ taxid: HUMAN, savedBytes: fields['savedBytes'], complete: fields['complete'] });
+      expect(saved!.copy.sha256, what).toBeUndefined();
+      expect(saved!.copy.hashState, what).toBeUndefined();
+    }
+    await write({ savedBytes: 5000, complete: true, sha256: whole });
+    expect((await store.readCounts(HUMAN))!.copy.sha256).toBe(whole);
+    await write({ savedBytes: 3000, complete: false, hashState: state });
+    expect((await store.readCounts(HUMAN))!.copy.hashState).toBe(state);
   });
 
   it('opens the file and meta.json once per writing, however many parts, and closes both at its end', async () => {

@@ -206,6 +206,12 @@ The limits are the browser's: a search must fit in WebAssembly's 4 GiB of memory
 no access to the user's files across a reload, so the user gives them again. `-remote` and
 `-entrez_query` are refused, as on the command line.
 
+A file that the page read before the run can be another one on the disk when the engine reads it: give the run what the
+page read as `DirectoryFile.blocks`, the digest (`blockDigest`) of each block of `blockBytes` bytes, the last block being
+what is left. The run then reads that file in whole blocks, of which each thread keeps the last, and `run`, `runTool` and
+`validateTool` reject with a `RunFileChangedError`, which names the file (`fileName`), in place of a result when a block
+that the run reads has other bytes or cannot be read.
+
 In Node, `instantiateSerial(module, directory)` takes a `RunDirectory`; give it a function that reads a
 `Blob`'s bytes synchronously, since Node has no `FileReaderSync` (the package's tests read each Blob's
 file with `fs.readSync`, `tests/database.test.ts`). For a tool's run (`abi.tool`), open the directory with

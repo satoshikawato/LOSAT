@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["build/**/*.ts", "tests/**/*.ts", "vitest.config.ts"]
+  "include": ["build/**/*.ts", "tests/**/*.ts", "vitest.config.ts", "src/test-hooks.d.ts"]
 }

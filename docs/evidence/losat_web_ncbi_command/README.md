@@ -13,15 +13,17 @@ the check of both lines against the official NCBI BLAST+ 2.17.0 binaries.
 What it shows
 
 Run on 2026-12-22 with the official NCBI BLAST+ 2.17.0 and a release build of LOSAT from this branch (its SHA-256 is the
-second line of `results.tsv`): 48 commands of 24 searches, 0 unexpected.
+second line of `results.tsv`): 54 commands of 27 searches, 0 unexpected.
 
 - Options: BLAST+ 2.17.0 has every option that the page knows (blastn 60, blastp 54, blastx 58, tblastn 56, tblastx 49,
   psiblast 62), so no option is left out of the NCBI command.
-- 21 searches: BLAST+ accepts the command with the run's own output and writes the same files (the first file of results in
-  files included), and its `-outfmt 6` lines are LOSAT's byte for byte. Among them: names with a space and a quote, a
-  compressed query (under its plain name), a compressed query whose plain name is the subject's or the value of a
-  `-flag=value` word (under a name of its own), a query and a subject that are two files of one name (the subject under a name
-  of its own in both commands), a query named `results` with `-outfmt 13 -out results` (as given and compressed),
+- 24 searches: BLAST+ accepts the command with the run's own output and writes the same files (the first file of results in
+  files included), neither command writes over a file that it reads, and its `-outfmt 6` lines are LOSAT's byte for byte.
+  Among them: names with a space and a quote, a compressed query (under its plain name), a compressed query whose plain name
+  is the subject's or the value of a `-flag=value` word or of `-export_search_strategy ./x_1.fa` (under a name of its own),
+  a query and a subject that are two files of one name (the subject under a name of its own in both commands), a query named
+  `results` with `-outfmt 13 -out results` (as given and compressed), a compressed query `results.gz` with a subject named
+  `results` (one name for each file, the same in both commands), a query named as the first report, `results_1.json`,
   SAM output, results in files (`-outfmt 13 -out`), WindowMasker counts by file and by taxonomy ID, taxonomy ID lists, a
   database in a folder with a space on `BLASTDB`, a PSSM and an MSA.
 - `tblastn -db_gencode 4` and `tblastx -db_gencode 5` with a local subject: BLAST+ accepts both commands and gives other lines.
@@ -38,8 +40,12 @@ What the page says beside the command, and why
   (`x_1.fa`): under one name, BLAST+ would search one of the two files twice. For the same reason, where the query and the
   subject are two files of one name (`x.fa` from two folders, with other sequences), the subject gets another name in both
   commands and the sentence says to copy it there; one file given twice keeps its name. Where a command writes a file of an
-  input's name (`-outfmt 13 -out results` with a query named `results`), the input gets another name in both commands:
-  BLAST+ 2.17.0 and LOSAT open `-out` first, and the query would then be empty.
+  input's name (`-outfmt 13 -out results` with a query named `results`, or `results_1.json`: BLAST+ 2.17.0 writes one report
+  `results_<n>.json` for each query, `.xml` with `-outfmt 14`), the input gets another name in both commands: BLAST+ 2.17.0
+  and LOSAT open `-out` first, and the query would then be empty or written over. A name is free where no word of either
+  command has it, also spelt another way (`./x_1.fa` is `x_1.fa`), and no command writes it. The names are chosen once for
+  both commands: the sentence says to make the files of both, in one folder, and the check makes them so (each folder gets
+  every file of the line, in its order).
 - `tblastn -db_gencode 32` ([PD-TLOSAN-LOCAL-GENCODE-32](../../product_decisions/PD-TLOSAN-LOCAL-GENCODE-32.md)): BLAST+ ends
   with an argument error, so there is no command.
 - `-window_masker_taxid <n>`: BLAST+ and LOSAT read `<n>/wmasker.obinary` in the folder of `WINDOW_MASKER_PATH`, or in the

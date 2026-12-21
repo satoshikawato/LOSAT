@@ -1363,6 +1363,9 @@ struct RecordedPart {
     /// True database OIDs indexed by each hit's compact `s_idx` in `-db` searches
     /// (`FormatObserver::database_subjects`), `None` for `-subject` searches.
     database_oids: Option<Vec<u32>>,
+    /// Whether the command line's list restricted the database of a `-db` search
+    /// (`FormatObserver::database_subjects`' `listed`), with `database_oids`.
+    database_listed: bool,
     /// The subjects of the hit list that the engine found as queries, whose ids its outputs show
     /// for them (`FormatObserver::found_subjects`; decision D-53-1).
     found: Vec<losat::web_adapter::FoundSubject>,
@@ -1377,6 +1380,7 @@ impl RecordedPart {
             query,
             round,
             database_oids: None,
+            database_listed: false,
             found: Vec::new(),
             out6: Vec::new(),
             out0: Vec::new(),
@@ -1495,8 +1499,14 @@ impl FormatObserver for RangeRecorder {
         self.subject = None;
     }
 
-    fn database_subjects(&mut self, subjects: Vec<losat::web_adapter::ReportedSubject>) {
-        self.current_mut().database_oids = Some(subjects.into_iter().map(|s| s.oid).collect());
+    fn database_subjects(
+        &mut self,
+        subjects: Vec<losat::web_adapter::ReportedSubject>,
+        listed: bool,
+    ) {
+        let part = self.current_mut();
+        part.database_oids = Some(subjects.into_iter().map(|s| s.oid).collect());
+        part.database_listed = listed;
     }
 
     fn found_subjects(&mut self, subjects: Vec<losat::web_adapter::FoundSubject>) {
@@ -2705,6 +2715,7 @@ fn run_started(
         mut writers,
         records,
         found,
+        database,
     } = match searched {
         Ok(done) => done,
         Err(message) => {
@@ -2721,9 +2732,13 @@ fn run_started(
     if let Some((hits, recorder, ordinals)) = records {
         emit_hit_records(&hits, &recorder, ordinals.as_deref());
     }
-    // Last, the subjects that the run found as queries (*found*, §9; decision D-53-1).
+    // Last, the subjects that the run found as queries (*found*, §9; decision D-53-1), or, for a
+    // run of `-db`, whether its list restricted the database (*database*, §9).
     if let Some(found) = found {
         emit(STREAM_RESPONSE, found.as_bytes());
+    }
+    if let Some(database) = database {
+        emit(STREAM_RESPONSE, database.as_bytes());
     }
     Ok(())
 }
@@ -2743,6 +2758,8 @@ struct Done {
     records: Option<HitRecords>,
     /// The *found* response (`found_response`), or `None` where the run found no subject as a query.
     found: Option<String>,
+    /// The *database* response (`database_response`), or `None` for a run without a database.
+    database: Option<String>,
 }
 
 /// The searches of a run of the parsed argv `parsed` (`run`), whose file of
@@ -2955,6 +2972,12 @@ fn search_all(
             .filter_map(|pos| completed[pos].as_ref())
             .map(|searched| &searched.recorder),
     );
+    let database = database_response(
+        completed
+            .iter()
+            .flatten()
+            .map(|searched| &searched.recorder),
+    );
     let mut writers = Vec::new();
     let mut records = None;
     if let Some(mut tabular) = tabular_group.and_then(|pos| completed[pos].take()) {
@@ -2983,6 +3006,7 @@ fn search_all(
         writers,
         records,
         found,
+        database,
     })
 }
 
@@ -3019,6 +3043,21 @@ fn found_response<'r>(recorders: impl Iterator<Item = &'r RangeRecorder>) -> Opt
     }
     response.push_str("]}");
     Some(response)
+}
+
+// NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbvol.hpp:943-962
+/// The *database* response of a run (docs/web/abi_v2.md §9): whether the command line's list
+/// restricted the database of its `-db` search (`FormatObserver::database_subjects`' `listed`:
+/// the engine's `DbFilterArgs::resolve` gave a list, which the search applied), which decides the
+/// definition line whose title the database shows for a sequence. Every search of a run reads
+/// one database with one list, so the first that reported its sequences tells. `None` where no
+/// search reported a database's sequences (a run of `-subject`).
+fn database_response<'r>(recorders: impl Iterator<Item = &'r RangeRecorder>) -> Option<String> {
+    let listed = recorders
+        .flat_map(|recorder| &recorder.parts)
+        .find(|part| part.database_oids.is_some())?
+        .database_listed;
+    Some(format!("{{\"list_applied\":{listed}}}"))
 }
 
 /// The outputs of a run that fails (line WQA's sweep, D15, 2026-11-20; docs/web/abi_v2.md §5): the

@@ -1103,10 +1103,18 @@ pub trait FormatObserver {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // NCBI's reports read a subject's ids and length by the Seq-align's id; a database search's
     // hit list names its sequences by rank, and this event tells what the ranks are.
+    // NCBI reference (598d8ae6): c++/include/objtools/blast/seqdb_reader/impl/seqdbvol.hpp:943-962
+    // A database opened with a list keeps, of an included OID, the definition lines that pass the
+    // list (`seqdb::filter::DeflineRule`; a line without a Seq-id is erased under any list), and
+    // the reports show the first kept line's title; one opened without a list keeps them all.
     /// The sequences that `Hit::s_idx` of a database search's final hit list (`ReportOutputs::hits`)
-    /// names, by that index. The call comes once, with `ReportOutputs::hits` only (the program
-    /// does not make these values otherwise).
-    fn database_subjects(&mut self, _subjects: Vec<ReportedSubject>) {}
+    /// names, by that index, and whether the command line's list restricted the database
+    /// (`listed`: `DbFilterArgs::resolve` gave a list, which the search applied,
+    /// `SeqDb::is_restricted`; `false` without a list option and for a list that resolved to none,
+    /// as an empty list file or `-taxids` without the taxonomy file, where NCBI searches the whole
+    /// database). The call comes once, with `ReportOutputs::hits` only (the program does not make
+    /// these values otherwise).
+    fn database_subjects(&mut self, _subjects: Vec<ReportedSubject>, _listed: bool) {}
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // NCBI's tables read a subject's id and length from the Bioseq that the scope finds for the
@@ -1423,8 +1431,8 @@ impl FormatObserver for PlacedObserver<'_> {
         self.observer.batch_extensions(extensions);
     }
 
-    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
-        self.observer.database_subjects(subjects);
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>, listed: bool) {
+        self.observer.database_subjects(subjects, listed);
     }
 
     fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {

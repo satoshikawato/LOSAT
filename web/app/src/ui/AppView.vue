@@ -582,6 +582,7 @@ onUnmounted(() => {
         :state="candidatesState"
         :files="files"
         :runs="state.runs"
+        :shown="tab === 'candidates'"
         @reveal="showCandidate"
       />
       <div

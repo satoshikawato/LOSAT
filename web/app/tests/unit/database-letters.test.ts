@@ -18,7 +18,14 @@ import { between, randomLetters, seeded } from './support/fasta-writer';
 const bytes = (text: string) => new TextEncoder().encode(text);
 
 /** What `databaseLetters` gives of an output, as text. */
-const reading = (run: DatabaseRun, output: string) => databaseLetters(run, bytes(output)).map((part) => new TextDecoder().decode(part));
+const reading = (run: DatabaseRun, output: string) => parts(run, databaseLetters(run, bytes(output))).map((part) => new TextDecoder().decode(part));
+/** The letters of each of `wanted`, which follow one another. */
+function parts(run: DatabaseRun, letters: Uint8Array): readonly Uint8Array[] {
+  let at = 0;
+  const cut = run.wanted.map(({ interval }) => letters.subarray(at, (at += interval.to - interval.from + 1)));
+  expect(at).toBe(letters.length);
+  return cut;
+}
 
 describe('the runs of blastdbcmd for the letters of a database', () => {
   it('reads the sequences that fit whole, several together, each run by ascending OID', () => {
@@ -143,9 +150,9 @@ describe('the letters in the output of blastdbcmd', () => {
   const LINES = '0 4 M\xff\xffK\n7 6 \xffKLVAX\n';
 
   it('takes a protein\'s stops and gaps from the FASTA of the same run', () => {
-    expect(databaseLetters(whole, latin1(LINES)).map((part) => hasStopOrGap([part]))).toEqual([true, false, true]);
+    expect(parts(whole, databaseLetters(whole, latin1(LINES))).map(hasStopOrGap)).toEqual([true, false, true]);
     const given = withStopsAndGaps(whole, latin1(LINES), bytes('>a one >b two\nM*-K\n>c\n*KLVAX\n'));
-    expect(databaseLetters(whole, given).map((part) => new TextDecoder().decode(part))).toEqual(['*K', 'X', '*-K']);
+    expect(parts(whole, databaseLetters(whole, given)).map((part) => new TextDecoder().decode(part))).toEqual(['*K', 'X', '*-K']);
     const lines = latin1('3 1000 AC\xffTTG\n');
     expect(new TextDecoder().decode(withStopsAndGaps(range, lines, bytes('>:101-106 d\nAC-TTG\n')))).toBe('3 1000 AC-TTG\n');
   });

@@ -56,10 +56,9 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
         if (source === 'database') {
           if (readings.length > 0) yield* given();
           for (const run of databaseRuns(together.map(({ position, length, intervals }) => ({ oid: position, length, intervals })))) {
-            for (const letters of await (await (turn ??= sources.lettersTurn(runId, signal))).read(runId, run)) {
-              signal?.throwIfAborted();
-              yield letters;
-            }
+            const letters = await (await (turn ??= sources.lettersTurn(runId, signal))).read(runId, run);
+            signal?.throwIfAborted();
+            yield letters;
           }
         } else {
           for await (const reading of inputReadings(sources, together, whole, signal)) {

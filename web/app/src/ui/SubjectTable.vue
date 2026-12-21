@@ -14,7 +14,7 @@ import { headingTitle } from '../domain/outfmt0';
 import type { ExtractionRegion } from '../domain/extraction';
 import { exportPrefix } from '../domain/output-format';
 import type { SubjectSortKey } from '../domain/result-index';
-import { addToCandidates, allInCandidates } from './add-to-candidates';
+import { allInCandidates, useAddToCandidates } from './add-to-candidates';
 import { announce } from './announcer';
 import type { FastaFiles } from './fasta-files';
 import FastaFileStatus from './FastaFileStatus.vue';
@@ -74,12 +74,9 @@ async function markAll(on: boolean): Promise<void> {
 /** Every HSP of the marked subjects. */
 const markedHsps = computed(() => props.results.hspIdsOfSubjects(marked.value.map((subject) => subject.sIdx)));
 const allAdded = computed(() => allInCandidates(props.inCandidates, markedHsps.value));
-/** Why the candidates did not take the HSPs, until the marks change. */
-const addProblem = ref<string>();
-watch(marked, () => (addProblem.value = undefined));
+const { add, refusedAt } = useAddToCandidates(props, marked);
 function addMarked(): void {
-  if (marked.value.length === 0 || allAdded.value) return;
-  addProblem.value = addToCandidates(props.candidates, props.results, markedHsps.value);
+  if (marked.value.length > 0 && !allAdded.value) add(markedHsps.value);
 }
 
 /** NCBI's items of "Download" above its Descriptions. */
@@ -202,7 +199,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
           </li>
         </ul>
       </div>
-      <p v-if="addProblem" class="error" data-testid="subject-add-problem">{{ addProblem }}</p>
+      <p v-if="refusedAt()" class="error" data-testid="subject-add-problem">{{ refusedAt() }}</p>
       <FastaFileStatus :files="files" :state="candidatesState" :place="list" @focus-lost="downloadButton?.focus()" />
     </div>
     <div

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // The candidates (application/candidates.ts, REQ-14): the HSPs collected from the results of completed runs, in the
 // user's order, each with a note and the way back to its Range; under them the files made of the selected ones (their
-// sequences, and their gapped alignments), and the runs that they come from. A window for phones shows a card for each.
-import { computed, nextTick, ref, watch } from 'vue';
+// sequences, and their gapped alignments), and the runs that they come from. A window for phones shows a card for each, and
+// one that the table is too wide for shows its rows in two lines.
+import { computed, nextTick, ref, useId, watch } from 'vue';
 import { sequencesNotWritten, type Candidate, type CandidateOrder, type Candidates, type CandidatesState } from '../application/candidates';
 import type { AnyRunView } from '../application/coordinator';
 import type { HspId } from '../application/results';
@@ -16,22 +17,37 @@ import CommandText from './CommandText.vue';
 import { CANDIDATES_PLACE, type FastaFiles } from './fasta-files';
 import FastaFileStatus from './FastaFileStatus.vue';
 import { breakParts, formatCount, formatCounted, formatDateTime } from './format';
+import { refusedMark } from './refusal';
+import ReplaceDialog from './ReplaceDialog.vue';
 import { useNarrow } from './useNarrow';
 import VirtualRows from './VirtualRows.vue';
 
-const props = defineProps<{ candidates: Candidates; state: CandidatesState; files: FastaFiles; runs: readonly AnyRunView[] }>();
+const props = defineProps<{
+  candidates: Candidates;
+  state: CandidatesState;
+  files: FastaFiles;
+  runs: readonly AnyRunView[];
+  /** The tab is the one shown. */
+  shown: boolean;
+}>();
 /** "Show in results" of a candidate. */
 const emit = defineEmits<{ reveal: [id: HspId] }>();
 
 const narrow = useNarrow();
+/** The rows have two lines (styles.css, "The candidates"): the note and the buttons stand under the values. */
+const twoLines = useNarrow(1199);
 /** A phone shows two cards and half of the third, which is less than its window: the cut one says that the list scrolls. */
-const ROWS = computed(() => (narrow.value ? { px: 212, max: 2.5 } : { px: 46, max: 10 }));
+const ROWS = computed(() => (narrow.value ? { px: 212, max: 2.5 } : twoLines.value ? { px: 88, max: 6 } : { px: 46, max: 10 }));
 const heading = ref<HTMLElement>();
 const list = ref<InstanceType<typeof VirtualRows>>();
 const gutter = ref(0);
 
-const count = computed(() => props.state.candidates.length);
-const chosen = computed(() => props.state.candidates.filter((candidate) => props.state.selected.has(candidate.key)));
+// The list and the selection by themselves: what is worked out over all candidates is not worked out again while a file is
+// written, when only its progress changes.
+const all = computed(() => props.state.candidates);
+const selected = computed(() => props.state.selected);
+const count = computed(() => all.value.length);
+const chosen = computed(() => all.value.filter((candidate) => selected.value.has(candidate.key)));
 const selectedText = computed(() => `${formatCount(chosen.value.length)} of ${formatCounted(count.value, 'candidate')} selected`);
 
 const nameOf = (candidate: Candidate, role: InputRole) => {
@@ -85,38 +101,74 @@ async function move(position: number, by: -1 | 1): Promise<void> {
   await nextTick();
   await list.value?.focusRow(to, by < 0 ? 'up' : 'down');
 }
-/** The candidate that takes the place of the one removed gets the focus, else the one before it, else the heading. */
-async function remove(position: number): Promise<void> {
-  props.candidates.remove([props.state.candidates[position]!.key]);
+/** Candidates to remove: that of a row, by its position, or the selected ones. */
+interface Removal {
+  readonly candidates: readonly Candidate[];
+  readonly position?: number;
+}
+/** The removal that waits for an answer, as notes would be lost with it, which cannot be got back. */
+const asked = ref<Removal & { readonly notes: number }>();
+const removeButton = ref<HTMLButtonElement>();
+const remove = (position: number): Promise<void> => askToRemove({ candidates: [all.value[position]!], position });
+const removeSelected = (): Promise<void> => askToRemove({ candidates: chosen.value });
+async function askToRemove(removal: Removal): Promise<void> {
+  const notes = removal.candidates.filter(({ note }) => note.trim() !== '').length;
+  if (notes > 0) asked.value = { ...removal, notes };
+  else if (removal.candidates.length > 0) await removeNow(removal);
+}
+/** The focus: the candidate that takes the place of the one removed, else the one before it; none left, the heading. */
+async function removeNow({ candidates, position }: Removal): Promise<void> {
+  asked.value = undefined;
+  props.candidates.remove(candidates.map(({ key }) => key));
   await nextTick();
   if (count.value === 0) heading.value?.focus();
+  else if (position === undefined) removeButton.value?.focus();
   else await list.value?.focusRow(Math.min(position, count.value - 1), 'remove');
 }
-async function removeSelected(): Promise<void> {
-  if (chosen.value.length === 0) return;
-  props.candidates.remove(chosen.value.map((candidate) => candidate.key));
+async function keepAsked(): Promise<void> {
+  const position = asked.value?.position;
+  asked.value = undefined;
   await nextTick();
-  if (count.value === 0) heading.value?.focus();
+  if (position === undefined) removeButton.value?.focus();
+  else await list.value?.focusRow(position, 'remove');
 }
+// The browser's Back shows another tab: a question left open in a hidden one would keep the whole page from being used.
+watch(
+  () => props.shown,
+  (now) => {
+    if (!now) asked.value = undefined;
+  },
+);
 async function selectAll(event: Event): Promise<void> {
   props.candidates.selectAll((event.target as HTMLInputElement).checked);
   await nextTick();
   announce(selectedText.value);
 }
-const toggle = (candidate: Candidate) => props.candidates.select([candidate.key], !props.state.selected.has(candidate.key));
+const toggle = (candidate: Candidate) => props.candidates.select([candidate.key], !selected.value.has(candidate.key));
 
 const role = ref<InputRole>('subject');
 const whole = ref(false);
 const flanks = ref({ left: '0', right: '0' });
 const join = ref<ExtractionJoin>('separate');
-/** A flank is a whole number of letters, 0 or more. */
-const flank = (text: string): number | undefined => (/^\d{1,9}$/.test(text.trim()) ? Number(text.trim()) : undefined);
+/** The longest flank: longer than any sequence, and the ends of a region with it are still counted exactly. */
+const MAX_FLANK = 1e15;
+/** The letters that a flank's box asks for, none where it is empty, or what is wrong with it. */
+function flankOf(text: string): number | string {
+  if (!/^\s*\d*\s*$/.test(text)) return 'A flank is a whole number, 0 or more.';
+  return Number(text) <= MAX_FLANK ? Number(text) : `A flank is at most ${formatCount(MAX_FLANK)}.`;
+}
+const flankErrorId = useId();
+const left = computed(() => flankOf(flanks.value.left));
+const right = computed(() => flankOf(flanks.value.right));
+const flankError = computed(() => (whole.value ? undefined : [left.value, right.value].find((flank) => typeof flank === 'string')));
+const flankMark = (flank: number | string) => refusedMark(!whole.value && typeof flank === 'string', flankErrorId);
+watch(flankError, (now) => {
+  if (now !== undefined) announce(now, 'alert');
+});
 const region = computed<ExtractionRegion | undefined>(() => {
   if (whole.value) return { kind: 'whole' };
-  const left = flank(flanks.value.left);
-  const right = flank(flanks.value.right);
-  if (left === undefined || right === undefined) return undefined;
-  return left === 0 && right === 0 ? { kind: 'hit' } : { kind: 'flanked', flanks: { left, right } };
+  if (typeof left.value === 'string' || typeof right.value === 'string') return undefined;
+  return left.value === 0 && right.value === 0 ? { kind: 'hit' } : { kind: 'flanked', flanks: { left: left.value, right: right.value } };
 });
 const flankUnit = computed(() => {
   const units = new Set(chosen.value.map((candidate) => candidate[role.value].unit));
@@ -137,7 +189,7 @@ function downloadAlignments(): void {
 }
 
 const origins = computed(() => {
-  void props.state.candidates;
+  void all.value;
   void props.runs;
   return props.candidates.origins();
 });
@@ -169,12 +221,18 @@ const origins = computed(() => {
                 <option v-for="item in ORDERS" :key="item.value" :value="item.value">{{ item.label }}</option>
               </select>
             </label>
-            <button type="button" :aria-disabled="chosen.length === 0 || undefined" data-testid="candidates-remove-selected" @click="removeSelected">
+            <button
+              ref="removeButton"
+              type="button"
+              :aria-disabled="chosen.length === 0 || undefined"
+              data-testid="candidates-remove-selected"
+              @click="removeSelected"
+            >
               Remove selected
             </button>
           </div>
         </div>
-        <div class="table-scroll" role="grid" aria-label="Candidates" :aria-rowcount="count + 1" :style="{ '--row-gutter': `${gutter}px` }">
+        <div class="table-scroll" role="grid" aria-label="Candidates" :aria-rowcount="count + 1" :style="{ '--row-gutter': `${gutter}px`, '--n-digits': String(count).length }">
           <div class="table-head candidate-grid" :class="{ 'visually-hidden': narrow }" role="row" aria-rowindex="1">
             <span role="columnheader"><span class="visually-hidden">Select</span></span>
             <span class="num-head" role="columnheader">#</span>
@@ -184,8 +242,8 @@ const origins = computed(() => {
             <span class="num-head" role="columnheader">Bit score</span>
             <span class="num-head" role="columnheader">E value</span>
             <span role="columnheader">Run</span>
-            <span role="columnheader">Note</span>
-            <span role="columnheader"><span class="visually-hidden">Actions</span></span>
+            <span role="columnheader" :class="{ 'visually-hidden': twoLines }">Note</span>
+            <span role="columnheader" :class="{ 'visually-hidden': twoLines }"><span class="visually-hidden">Actions</span></span>
           </div>
           <VirtualRows
             ref="list"
@@ -203,7 +261,7 @@ const origins = computed(() => {
                 :key="candidate.key"
                 role="row"
                 :aria-rowindex="position + 2"
-                :aria-selected="state.selected.has(candidate.key)"
+                :aria-selected="selected.has(candidate.key)"
                 :tabindex="tabindex"
                 class="table-row candidate-grid"
                 :data-testid="`candidate-${position + 1}`"
@@ -214,7 +272,7 @@ const origins = computed(() => {
                   <label class="row-mark">
                     <input
                       type="checkbox"
-                      :checked="state.selected.has(candidate.key)"
+                      :checked="selected.has(candidate.key)"
                       :tabindex="tabindex"
                       :aria-label="`Select candidate ${position + 1}`"
                       data-row-control="mark"
@@ -318,11 +376,11 @@ const origins = computed(() => {
             <label class="radio"><input v-model="whole" type="radio" :value="false" data-testid="extract-region-hit" /> Hit range</label>
             <div class="extract-flanks">
               <span>with flanks:</span>
-              <label>Left <input v-model="flanks.left" type="text" inputmode="numeric" size="7" :disabled="whole" data-testid="extract-flank-left" /></label>
-              <label>Right <input v-model="flanks.right" type="text" inputmode="numeric" size="7" :disabled="whole" data-testid="extract-flank-right" /></label>
+              <label>Left <input v-model="flanks.left" type="text" inputmode="numeric" size="7" :disabled="whole" v-bind="flankMark(left)" data-testid="extract-flank-left" /></label>
+              <label>Right <input v-model="flanks.right" type="text" inputmode="numeric" size="7" :disabled="whole" v-bind="flankMark(right)" data-testid="extract-flank-right" /></label>
               <span class="muted">{{ flankUnit }}</span>
             </div>
-            <p v-if="region === undefined" class="error" data-testid="extract-flank-error">A flank is a whole number, 0 or more.</p>
+            <p v-if="flankError" :id="flankErrorId" class="error" data-testid="extract-flank-error">{{ flankError }}</p>
             <label class="radio"><input v-model="whole" type="radio" :value="true" data-testid="extract-region-whole" /> Complete sequence</label>
           </fieldset>
           <fieldset class="radios" :disabled="whole">
@@ -369,5 +427,14 @@ const origins = computed(() => {
         </template>
       </section>
     </template>
+    <ReplaceDialog
+      name="remove-candidates"
+      :open="asked !== undefined"
+      :title="`Remove ${formatCounted(asked?.candidates.length ?? 0, 'candidate')}?`"
+      :question="`${formatCounted(asked?.notes ?? 0, 'note')} will be lost.`"
+      action="Remove"
+      @confirm="asked && removeNow(asked)"
+      @cancel="keepAsked"
+    />
   </section>
 </template>

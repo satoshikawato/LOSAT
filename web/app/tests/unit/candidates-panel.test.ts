@@ -90,7 +90,7 @@ function tab(runs: readonly RunSpec[], ...added: readonly CandidateSource[]) {
   const extract = vi.fn<FastaFiles['extract']>();
   const exportAlignments = vi.fn<FastaFiles['exportAlignments']>();
   const files: FastaFiles = { asked: shallowRef(), phase: computed(() => undefined), extract, exportAlignments, cancel: () => {} };
-  const props = () => ({ candidates, state: state.value, files, runs: views });
+  const props = () => ({ candidates, state: state.value, files, runs: views, shown: true });
   return { candidates, state, extract, exportAlignments, props, html: () => renderHtml(CandidatesPanel, props()) };
 }
 const three = () => tab([RUN], ...[0, 1, 2].map((rank) => hsp(RUN, { rank })));

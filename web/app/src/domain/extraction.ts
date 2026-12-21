@@ -9,16 +9,17 @@
 //   is merged. `whole` gives one sequence per record, listing every chosen HSP on it. Ends cut a region, and the header
 //   keeps the requested interval beside the actual one. The header (an application format, not NCBI's):
 //
-//     >{id}:{from}-{to} run={N}[ round={R}] {role}_record={K}[ found_as=query_record_{F}] length={L} unit={nt|aa} hsps={Q.R,...} hit_strand={plus|minus|unknown|mixed}[ requested={a}-{b}]
+//     >{id}:{from}-{to} run={N}[ round={R}] {role}_record={K}[ found_as=query_record_{F}] length={L} unit={nt|aa} hsps={Q.R,...}[ more_hsps={M}] hit_strand={plus|minus|unknown|mixed}[ requested={a}-{b}]
 //
 //   {from}-{to} is the extracted interval (1-based, both ends included, from <= to, whatever the strand); N the run's
 //   number; `round` only for a run with rounds; role `query` or `subject`; K the record's position in the run's input
 //   plus 1, which tells records with the same ID apart. The subject of a run of -db has `subject_oid={OID}` in place of
 //   `subject_record`. `found_as` only for a subject that the run found as a query and shows as it (losat/domain
 //   `ShownIds.subjectLengths`): its coordinates are on that query, whose letters the sequence has. L is the record's
-//   length in its unit; Q.R each HSP (query record + 1, HSP rank + 1); hit_strand the strand of the HSPs on this record
-//   (`unknown` for a BLASTN HSP of one letter, whose record does not give it; `mixed` where they differ); `requested`
-//   only where the record's ends cut the region (a may be 0 or less, b more than L).
+//   length in its unit; Q.R each HSP (query record + 1, HSP rank + 1), the first 10 of them, and M the number of the
+//   others, where a sequence has more; hit_strand the strand of all the HSPs on this record (`unknown` for a BLASTN HSP of
+//   one letter, whose record does not give it; `mixed` where they differ); `requested` only where the record's ends cut the
+//   region (a may be 0 or less, b more than L).
 //
 // - Gapped alignments: for each HSP, the query and subject rows of its HSP record (`query_aligned`, `subject_aligned`)
 //   exactly as the engine wrote them, never derived from the original letters, with the record's coordinates (start >
@@ -467,12 +468,17 @@ function placeText(piece: Pick<ExtractionPiece, 'runNumber' | 'round' | 'role' |
   return `run=${piece.runNumber}${piece.round === 0 ? '' : ` round=${piece.round}`} ${record}${foundAsText(piece.foundAs)}`;
 }
 
+/** The HSPs that a header names; it counts the others, since a sequence can have every HSP of a run. */
+const HEADER_HSPS = 10;
+const hspsText = (hsps: readonly string[]): string =>
+  `hsps=${hsps.slice(0, HEADER_HSPS).join(',')}${hsps.length > HEADER_HSPS ? ` more_hsps=${hsps.length - HEADER_HSPS}` : ''}`;
+
 /** The header line of a sequence (without `>` and the line end); see the file comment. */
 export function sequenceHeader(piece: ExtractionPiece): string {
   const { actual, requested } = piece.interval;
   return (
     `${recordLabel(piece.recordId, piece)}:${intervalText(actual)} ${placeText(piece)} length=${piece.recordLength} unit=${piece.unit} ` +
-    `hsps=${piece.hsps.join(',')} hit_strand=${piece.strand}` +
+    `${hspsText(piece.hsps)} hit_strand=${piece.strand}` +
     (isClipped(piece.interval) ? ` requested=${requested.from}-${requested.to}` : '')
   );
 }

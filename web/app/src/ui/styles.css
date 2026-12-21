@@ -2325,12 +2325,41 @@ label.inline {
   padding-left: 12px;
 }
 
-/* The candidates: the mark, #, subject and query, subject range, strand, bit score, E value, run and mode, note, buttons. */
+/* The candidates: the mark, #, subject and query, subject range, strand, bit score, E value, run and mode, note, buttons.
+   The values have the widths of the other tables; the range holds "123456789 to 234567890" whole, and # the number of the
+   last candidate (--n-digits, by CandidatesPanel). */
 .candidate-grid {
+  --n-width: max(4ch, var(--n-digits, 1) * 1.1ch);
   display: grid;
   gap: 6px;
   align-items: center;
-  grid-template-columns: 24px 4ch minmax(16ch, 1fr) 16ch 6ch 7.5ch 9ch 13ch minmax(12ch, 18ch) 312px;
+  grid-template-columns: 24px var(--n-width) minmax(16ch, 1fr) 22ch 6ch 9ch 9.5ch 13ch minmax(12ch, 18ch) 296px;
+}
+
+.candidate-grid > [data-field='range'] {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Where the table is wider than the window, the note and the buttons are a second line of the row (CandidatesPanel's
+   useNarrow has the same width), so that nothing lies outside it. */
+@media (min-width: 801px) and (max-width: 1199px) {
+  .candidate-grid {
+    grid-template-columns: 24px var(--n-width) minmax(16ch, 1fr) 22ch 6ch 9ch 9.5ch 13ch;
+  }
+
+  .candidate-grid.table-row {
+    grid-template-rows: 40px 36px;
+    gap: 2px 6px;
+    align-content: center;
+  }
+
+  .candidate-grid > [data-field='note'] {
+    grid-column: 3 / span 2;
+  }
+
+  .candidate-grid > [data-field='actions'] {
+    grid-column: 5 / -1;
+  }
 }
 
 .candidate-grid > [data-field='run'],

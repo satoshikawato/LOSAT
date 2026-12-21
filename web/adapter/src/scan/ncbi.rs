@@ -12,10 +12,12 @@
 //! The scan takes the input in chunks of any size and holds only a header's first word, the
 //! first line of an input whose first line may be a Seq-id (with the data loaders on), the line
 //! of a `>?` gap line, at most 70 bytes of a record's first data line and at most 257 bytes whose
-//! loss is not yet decided. It writes no messages. Each record is reported with every record that
-//! the reader returns (records without residues too): the ID is the title up to its first space
-//! (empty without a title), the length is the number of letters that the reader stores (a gap
-//! line's letters too, counted by the reader's own parser of gap lines,
+//! loss is not yet decided. The line reader hands the record reader the bytes of a line in runs, as
+//! long as the chunk and the line give them (`Lines::feed`), so that a line's letters are counted
+//! together and not a byte at a time. It writes no messages. Each record is reported with every
+//! record that the reader returns (records without residues too): the ID is the title up to its
+//! first space (empty without a title), the length is the number of letters that the reader stores
+//! (a gap line's letters too, counted by the reader's own parser of gap lines,
 //! `losat::web_adapter::gap_line_letters`), and `residue_counts` counts them upper-cased (`U` is
 //! `T` for kind 1, as the reader stores it; a gap's letters are `N` for kind 1, `X` for kind 2).
 //!
@@ -48,23 +50,30 @@ const STEP_BACK_MAX: usize = (MIN_BUF_SIZE >> 4) as usize;
 /// `CheckDataLine`'s window.
 const CHECK_WINDOW: usize = 70;
 
-/// Sentinel values in the per-byte residue mapping tables (`residue_table`): non-residue bytes
-/// map to `BYTE_OTHER` (`0`), `;` maps to `BYTE_COMMENT` (`1`), and every valid residue maps
-/// directly to its stored upper-case ASCII byte (`b'A'..=b'Z'` or `b'*'`, all `> 1`).
-const BYTE_OTHER: u8 = 0;
-const BYTE_COMMENT: u8 = 1;
+/// The letter that the reader stores for each byte of a record's data, upper-case (`A` to `Z` or
+/// `*`), and 0 for a byte that it does not store.
+pub struct Residues([u8; 256]);
+
+impl Residues {
+    /// The letter stored for `byte`, if any.
+    #[inline]
+    pub fn stored(&self, byte: u8) -> Option<u8> {
+        let letter = self.0[byte as usize];
+        (letter != 0).then_some(letter)
+    }
+}
 
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:854-935
 // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1444-1448
 // NCBI reference (598d8ae6): c++/src/util/sequtil/sequtil_tables.cpp:392-457
 // `bIsNuc` is `fAssumeNuc`; `bAllowLetterGaps` is false (no `fParseGaps`); `-`, white space
-// and bad bytes are not stored (`fHyphensIgnoreAndWarn`), so they map to `BYTE_OTHER`.
+// and bad bytes are not stored (`fHyphensIgnoreAndWarn`), and `;` ends a line's data.
 // When `program_protein` is false: `U`/`u` maps to `b'T'`, and if `parse_protein` is true
 // (`CFastaReader::xSetSeqMol` named protein), non-IUPACna protein letters map to `b'N'`
 // (`pack_protein_read_nucleotide`). When `program_protein` is true, kept letters are stored
 // upper-cased (`U` stays `b'U'`).
-const fn residue_table(parse_protein: bool, program_protein: bool) -> [u8; 256] {
-    let mut table = [BYTE_OTHER; 256];
+const fn residue_table(parse_protein: bool, program_protein: bool) -> Residues {
+    let mut table = [0; 256];
     let nucleotide = b"ABCDGHKMRSTUVWYN";
     let mut index = 0;
     while index < nucleotide.len() {
@@ -90,17 +99,15 @@ const fn residue_table(parse_protein: bool, program_protein: bool) -> [u8; 256] 
         }
         table[b'*' as usize] = if program_protein { b'*' } else { b'N' };
     }
-    table[b';' as usize] = BYTE_COMMENT;
-    table
+    Residues(table)
 }
 
-const NUC_FOR_NUC: [u8; 256] = residue_table(false, false);
-const PROT_FOR_NUC: [u8; 256] = residue_table(true, false);
-const NUC_FOR_PROT: [u8; 256] = residue_table(false, true);
-const PROT_FOR_PROT: [u8; 256] = residue_table(true, true);
+static NUC_FOR_NUC: Residues = residue_table(false, false);
+static PROT_FOR_NUC: Residues = residue_table(true, false);
+static NUC_FOR_PROT: Residues = residue_table(false, true);
+static PROT_FOR_PROT: Residues = residue_table(true, true);
 
-#[inline]
-const fn select_residue_table(parse_protein: bool, program_protein: bool) -> &'static [u8; 256] {
+fn select_residue_table(parse_protein: bool, program_protein: bool) -> &'static Residues {
     match (parse_protein, program_protein) {
         (false, false) => &NUC_FOR_NUC,
         (true, false) => &PROT_FOR_NUC,
@@ -113,21 +120,6 @@ const fn select_residue_table(parse_protein: bool, program_protein: bool) -> &'s
 /// reach a line's content.
 const fn space(byte: u8) -> bool {
     matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
-}
-
-/// What a byte of the input is to NCBI's line reader.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Role {
-    /// A byte of a line.
-    Content,
-    /// A byte of a line's end of line.
-    Delimiter,
-    /// An end-of-line byte that the line reader consumes without ending a line (the LF
-    /// after a CR that it pushed back, the CR after an LF that it pushed back).
-    Dropped,
-    /// A byte that the line reader never returns (the tail lost to the pushback's
-    /// end-of-file state).
-    Lost,
 }
 
 // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:167-173
@@ -149,11 +141,14 @@ struct FirstPush {
     lf: Option<u64>,
 }
 
-/// NCBI's `CStreamLineReader` over the bytes of a file, pushed in chunks: each byte goes to
-/// the record reader with its role, in the order of the input. The line reader's states
-/// are those of `FastaStream` and `LineReader` in the engine; a pushed-back tail is read
-/// again in the input's order, so the pushback is the end-of-line byte that it skips
-/// (`Role::Dropped`) and the style that reads the tail.
+/// NCBI's `CStreamLineReader` over the bytes of a file, pushed in chunks: the bytes of the lines
+/// (`Records::content`) and their ends of line (`Records::delimiter`, `Records::line_end`) go to
+/// the record reader in the order of the input. The line reader's states are those of
+/// `FastaStream` and `LineReader` in the engine; a pushed-back tail is read again in the input's
+/// order, so the pushback is the end-of-line byte that it skips and the style that reads the tail.
+/// The bytes that end no line and are in none do not reach the record reader: the end-of-line byte
+/// that the line reader consumes without ending a line (the LF after a CR that it pushed back, the
+/// CR after an LF that it pushed back), and the tail lost to the pushback's end-of-file state.
 struct Lines {
     eol: Eol,
     /// Offset of the next byte.
@@ -184,6 +179,28 @@ impl Lines {
         }
     }
 
+    /// Reads the next chunk of the input, until the record reader needs no more of it.
+    fn feed<S: Sink>(&mut self, mut chunk: &[u8], records: &mut Records<S>) {
+        while !chunk.is_empty() && !records.halted() {
+            // The bytes before the next CR or LF are the line's, whatever the style, unless a CR
+            // before them is still to be judged or they may be lost.
+            let run = if self.cr_end || self.lf_cr || self.held.is_some() {
+                0
+            } else {
+                before(chunk, |byte| (byte == b'\n') | (byte == b'\r'))
+            };
+            if run > 0 {
+                records.content(&chunk[..run], self.offset);
+                self.offset += run as u64;
+                chunk = &chunk[run..];
+            } else {
+                self.byte(chunk[0], records);
+                chunk = &chunk[1..];
+            }
+        }
+    }
+
+    /// The next byte of the input.
     fn byte<S: Sink>(&mut self, byte: u8, records: &mut Records<S>) {
         let offset = self.offset;
         self.offset += 1;
@@ -227,12 +244,10 @@ impl Lines {
             if let Some(push) = self.first_push.as_mut() {
                 push.lf = Some(offset);
             }
-            records.byte(byte, offset, Role::Dropped);
             return;
         }
         if byte == b'\r' && self.drop_cr {
             self.drop_cr = false;
-            records.byte(byte, offset, Role::Dropped);
             return;
         }
         if std::mem::take(&mut self.cr_end) {
@@ -240,7 +255,7 @@ impl Lines {
                 self.eol = if byte == b'\n' { Eol::CrLf } else { Eol::Cr };
             }
             if byte == b'\n' {
-                records.byte(byte, offset, Role::Delimiter);
+                records.delimiter(offset);
                 records.line_end();
                 return;
             }
@@ -249,7 +264,7 @@ impl Lines {
         if std::mem::take(&mut self.lf_cr) {
             if byte == b'\n' {
                 // CR LF: the style does not change.
-                records.byte(byte, offset, Role::Delimiter);
+                records.delimiter(offset);
                 records.line_end();
                 return;
             }
@@ -268,11 +283,11 @@ impl Lines {
         }
         match (self.eol, byte) {
             (Eol::Unknown | Eol::Mixed | Eol::Cr, b'\r') => {
-                records.byte(byte, offset, Role::Delimiter);
+                records.delimiter(offset);
                 self.cr_end = true;
             }
             (Eol::Unknown | Eol::Mixed, b'\n') => {
-                records.byte(byte, offset, Role::Delimiter);
+                records.delimiter(offset);
                 records.line_end();
                 if self.eol == Eol::Unknown {
                     self.eol = Eol::CrLf;
@@ -280,7 +295,7 @@ impl Lines {
             }
             (Eol::Cr, b'\n') => {
                 // The first LF of a CR-style line.
-                records.byte(byte, offset, Role::Delimiter);
+                records.delimiter(offset);
                 records.line_end();
                 self.eol = Eol::Mixed;
                 self.drop_cr = true;
@@ -291,17 +306,17 @@ impl Lines {
                 }
             }
             (Eol::Lf | Eol::CrLf, b'\r') => {
-                records.byte(byte, offset, Role::Delimiter);
+                records.delimiter(offset);
                 self.lf_cr = true;
             }
             (Eol::Lf | Eol::CrLf, b'\n') => {
-                records.byte(byte, offset, Role::Delimiter);
+                records.delimiter(offset);
                 records.line_end();
                 if self.eol == Eol::CrLf {
                     self.eol = Eol::Lf;
                 }
             }
-            _ => records.byte(byte, offset, Role::Content),
+            _ => records.content(&[byte], offset),
         }
     }
 
@@ -323,11 +338,7 @@ impl Lines {
                 }
                 _ => false,
             };
-            if lost {
-                for (index, &byte) in held.iter().enumerate() {
-                    records.byte(byte, start + index as u64, Role::Lost);
-                }
-            } else {
+            if !lost {
                 self.held = Some((start, held));
                 self.release(records);
             }
@@ -338,6 +349,27 @@ impl Lines {
         self.lf_cr = false;
         records.line_end();
     }
+}
+
+/// The number of bytes of `bytes` before the first one that is an end (all of them without one),
+/// looked for in blocks that the compiler compares at once.
+#[inline]
+fn before(bytes: &[u8], ends: impl Fn(u8) -> bool) -> usize {
+    const BLOCK: usize = 16;
+    let mut blocks = bytes.chunks_exact(BLOCK);
+    let mut passed = 0;
+    for block in &mut blocks {
+        if block.iter().fold(false, |found, &byte| found | ends(byte)) {
+            break;
+        }
+        passed += BLOCK;
+    }
+    let rest = &bytes[passed..];
+    passed
+        + rest
+            .iter()
+            .position(|&byte| ends(byte))
+            .unwrap_or(rest.len())
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/stream_utils.cpp:224-236
@@ -435,26 +467,23 @@ impl Prefix {
 #[derive(Default)]
 struct Title {
     started: bool,
+    /// The first word ended, at a space or with the title, which a control byte ends.
     word_done: bool,
-    title_done: bool,
 }
 
 impl Title {
-    fn byte(&mut self, byte: u8, id: &mut Vec<u8>) {
-        if self.title_done {
-            return;
-        }
-        if !self.started {
-            if !space(byte) {
-                self.started = true;
-                id.push(byte);
+    /// The next bytes of the defline: those of the first word go to `id`.
+    fn bytes(&mut self, bytes: &[u8], id: &mut Vec<u8>) {
+        for &byte in bytes {
+            if self.word_done {
+                return;
             }
-            return;
-        }
-        if byte < b' ' {
-            self.title_done = true;
-        } else if !self.word_done {
-            if byte == b' ' {
+            if !self.started {
+                if !space(byte) {
+                    self.started = true;
+                    id.push(byte);
+                }
+            } else if byte <= b' ' {
                 self.word_done = true;
             } else {
                 id.push(byte);
@@ -486,15 +515,15 @@ impl Check {
         }
     }
 
-    fn byte(&mut self, byte: u8) {
-        let index = self.len;
-        if index < CHECK_WINDOW {
-            self.bytes[index] = byte;
-            self.len += 1;
-            if !space(byte) {
-                self.end = index + 1;
-            }
-        } else if !space(byte) {
+    /// The next bytes of the line.
+    fn bytes(&mut self, bytes: &[u8]) {
+        let (window, past) = bytes.split_at(bytes.len().min(CHECK_WINDOW - self.len));
+        self.bytes[self.len..self.len + window.len()].copy_from_slice(window);
+        if let Some(last) = window.iter().rposition(|&byte| !space(byte)) {
+            self.end = self.len + last + 1;
+        }
+        self.len += window.len();
+        if self.end <= CHECK_WINDOW && past.iter().any(|&byte| !space(byte)) {
             self.end = CHECK_WINDOW + 1;
         }
     }
@@ -548,11 +577,14 @@ struct Builder {
     /// Whether the record starts with a defline (`>`), not the input's first record without one.
     defline: bool,
     sequence_offset: u64,
-    /// The letters that the reader stores, a gap line's letters too.
-    length: u64,
-    /// The residues of the data lines (the reader's `m_SeqData`, without the gaps): while there
-    /// is none, a data line gets `CheckDataLine`.
-    residues: u64,
+    /// The letters of the gap lines.
+    gaps: u64,
+    /// The bytes of the data lines before a `;` (`Tally`): the reader stores no more letters than
+    /// these from them.
+    data: u64,
+    /// Whether a data line stored a residue (the reader's `m_SeqData` is not empty): until then, a
+    /// data line gets `CheckDataLine`.
+    residues: bool,
 }
 
 impl Builder {
@@ -562,71 +594,89 @@ impl Builder {
             header_offset,
             defline,
             sequence_offset,
-            length: 0,
-            residues: 0,
+            gaps: 0,
+            data: 0,
+            residues: false,
         }
     }
 
-    /// Stores a residue of a data line.
-    fn store(&mut self) {
-        self.residues += 1;
-        self.length += 1;
-    }
-
-    /// Stores the `letters` of a gap line.
-    fn gap(&mut self, letters: u32) {
-        self.length += u64::from(letters);
-    }
-
+    /// The record with the counts of the letters that the reader stores, a gap line's too.
     fn finish(self, end_offset: u64, residue_counts: ResidueCounts) -> ScanRecord {
         ScanRecord {
             id: String::from_utf8_lossy(&self.id).into_owned(),
             header_offset: self.header_offset,
             sequence_offset: self.sequence_offset,
             end_offset,
-            length: self.length,
+            length: residue_counts.iter().map(|(_, count)| count).sum(),
             residue_counts,
         }
     }
 }
 
-/// The letters of the record being read, counted in one table that every record of the scan
-/// reuses: a record keeps only the counts of the letters it has (`ResidueCounts`).
-struct Tally {
-    counts: Box<[u64; 256]>,
-    /// The letters whose count is not 0, in the order first counted.
-    present: Vec<u8>,
-}
+/// The bytes that the reader can store as letters (`Residues`).
+const LETTERS: [u8; 53] = *b"*ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+
+/// The bytes of a record's data, counted as they are in the input, in tables that every record of
+/// the scan reuses: `take` gives the counts of the letters that the reader stores for them. Four
+/// tables share the bytes in turn, so that in a run of one letter an addition does not wait for the
+/// one before.
+pub(crate) struct Tally(Box<[[u64; 256]; 4]>);
 
 impl Tally {
-    fn new() -> Self {
-        Self {
-            counts: Box::new([0; 256]),
-            present: Vec::new(),
+    pub fn new() -> Self {
+        Self(Box::new([[0; 256]; 4]))
+    }
+
+    /// Counts `bytes`.
+    pub fn add(&mut self, bytes: &[u8]) {
+        let [first, second, third, fourth] = &mut *self.0;
+        let mut fours = bytes.chunks_exact(4);
+        for four in &mut fours {
+            first[four[0] as usize] += 1;
+            second[four[1] as usize] += 1;
+            third[four[2] as usize] += 1;
+            fourth[four[3] as usize] += 1;
+        }
+        for &byte in fours.remainder() {
+            first[byte as usize] += 1;
         }
     }
 
-    fn add(&mut self, letter: u8, count: u64) {
-        if count == 0 {
-            return;
-        }
-        let slot = &mut self.counts[letter as usize];
-        if *slot == 0 {
-            self.present.push(letter);
-        }
-        *slot += count;
-    }
-
-    /// The counts of the record, which leave the table empty for the next one.
-    fn take(&mut self) -> ResidueCounts {
-        self.present.sort_unstable();
-        let counts = self
-            .present
+    /// How many letters the reader stores for the bytes.
+    fn stored(&self, residues: &Residues) -> u64 {
+        LETTERS
             .iter()
-            .map(|&letter| (letter, std::mem::take(&mut self.counts[letter as usize])))
-            .collect();
-        self.present.clear();
-        ResidueCounts(counts)
+            .filter(|&&byte| residues.stored(byte).is_some())
+            .flat_map(|&byte| self.0.iter().map(move |table| table[byte as usize]))
+            .sum()
+    }
+
+    /// The counts of the letters that the reader stores for the bytes, and of `more` letters
+    /// `letter`; the next record's bytes are counted from 0.
+    fn take(&mut self, residues: &Residues, letter: u8, more: u64) -> ResidueCounts {
+        // The letters from `*` to `Z`, in byte order.
+        const FIRST: u8 = b'*';
+        let mut counts = [0u64; (b'Z' - FIRST) as usize + 1];
+        counts[(letter - FIRST) as usize] = more;
+        for byte in LETTERS {
+            // The counts of the other bytes are never read.
+            let tables = self.0.iter_mut();
+            let count: u64 = tables
+                .map(|table| std::mem::take(&mut table[byte as usize]))
+                .sum();
+            if let Some(stored) = residues.stored(byte) {
+                counts[(stored - FIRST) as usize] += count;
+            }
+        }
+        let mut letters = Vec::with_capacity(counts.iter().filter(|&&count| count != 0).count());
+        letters.extend((FIRST..).zip(counts).filter(|&(_, count)| count != 0));
+        ResidueCounts(letters.into_boxed_slice())
+    }
+
+    /// The counts of the letters of `bytes`, upper-cased.
+    pub fn letters(&mut self, bytes: &[u8]) -> ResidueCounts {
+        self.add(bytes);
+        self.take(&PROT_FOR_PROT, b'*', 0)
     }
 }
 
@@ -634,6 +684,9 @@ impl Tally {
 /// scan keeps every record and no letter (`Vec<ScanRecord>`), the reading of records' letters
 /// (`letters.rs`) keeps the wanted records' letters and no record.
 pub trait Sink {
+    /// The next bytes of the data of the record being read: the reader stores the letters that
+    /// `residues` gives for them.
+    fn data(&mut self, bytes: &[u8], residues: &Residues);
     /// `count` letters `letter`, the next that the reader stores in the record being read.
     fn letters(&mut self, letter: u8, count: u32);
     /// The record being read ended.
@@ -643,6 +696,9 @@ pub trait Sink {
 }
 
 impl Sink for Vec<ScanRecord> {
+    #[inline]
+    fn data(&mut self, _bytes: &[u8], _residues: &Residues) {}
+
     #[inline]
     fn letters(&mut self, _letter: u8, _count: u32) {}
 
@@ -663,7 +719,7 @@ struct Records<S> {
     config: ReaderConfig,
     /// Residue mapping table for the current record, decided once at `Records::new` for the
     /// default path and updated once per record at defline end when `-parse_deflines` is active.
-    residues: &'static [u8; 256],
+    residues: &'static Residues,
     line_number: u64,
     in_line: bool,
     line_start: u64,
@@ -674,7 +730,7 @@ struct Records<S> {
     /// No record has started (`need_defline` of the first `ReadOneSeq`).
     need_defline: bool,
     current: Option<Builder>,
-    /// The letters of the current record.
+    /// The bytes of the current record's data lines.
     tally: Tally,
     /// The current record's `sequence_offset` is the next byte that the line reader
     /// reads after its defline.
@@ -732,37 +788,78 @@ impl<S: Sink> Records<S> {
         }
     }
 
-    /// One byte of the input, in the input's order, with its role.
-    fn byte(&mut self, byte: u8, offset: u64, role: Role) {
-        if self.halted() {
-            return;
-        }
-        if matches!(role, Role::Content | Role::Delimiter) {
-            if std::mem::take(&mut self.awaiting_sequence) {
-                if let Some(current) = self.current.as_mut() {
-                    current.sequence_offset = offset;
-                }
-            }
-            if !self.in_line {
-                // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:154-161
-                self.in_line = true;
-                self.line_number += 1;
-                self.line_start = offset;
-                self.state = LineState::Fresh;
+    /// The line reader reads the byte at `offset`: the first one of a line starts the line.
+    fn read(&mut self, offset: u64) {
+        if std::mem::take(&mut self.awaiting_sequence) {
+            if let Some(current) = self.current.as_mut() {
+                current.sequence_offset = offset;
             }
         }
-        if role == Role::Content {
-            self.content(byte);
+        if !self.in_line {
+            // NCBI reference (598d8ae6): c++/src/util/line_reader.cpp:154-161
+            self.in_line = true;
+            self.line_number += 1;
+            self.line_start = offset;
+            self.state = LineState::Fresh;
+        }
+    }
+
+    /// The byte at `offset` is one of the current line's end of line.
+    fn delimiter(&mut self, offset: u64) {
+        if !self.halted() {
+            self.read(offset);
         }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:339-340
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:376-389
-    /// A byte of the current line.
-    fn content(&mut self, byte: u8) {
-        if let Some(line) = self.first_line.as_mut() {
-            line.push(byte);
+    /// The next bytes of the current line, the first at `offset`: the bytes that tell what the line
+    /// is one at a time, the bytes after them at once.
+    fn content(&mut self, bytes: &[u8], offset: u64) {
+        if self.halted() {
+            return;
         }
+        self.read(offset);
+        let mut rest = bytes;
+        while let Some(&byte) = rest.first() {
+            let told = !matches!(
+                self.state,
+                LineState::Fresh
+                    | LineState::Leading
+                    | LineState::Angle(_)
+                    | LineState::DataAngle(..)
+            );
+            let (now, later) = rest.split_at(if told { rest.len() } else { 1 });
+            if let Some(line) = self.first_line.as_mut() {
+                line.extend_from_slice(now);
+            }
+            match &mut self.state {
+                LineState::Title(title) => {
+                    if let Some(current) = self.current.as_mut() {
+                        title.bytes(now, &mut current.id);
+                    }
+                }
+                LineState::Data { check, .. } => {
+                    if let Some(check) = check {
+                        check.bytes(now);
+                    }
+                    self.data(now);
+                }
+                LineState::Gap(line) => line.extend_from_slice(now),
+                LineState::Skip => {}
+                _ => {
+                    self.start_of_line(byte);
+                    if self.halted() {
+                        return;
+                    }
+                }
+            }
+            rest = later;
+        }
+    }
+
+    /// A byte of the current line while it is not known what the line is.
+    fn start_of_line(&mut self, byte: u8) {
         match std::mem::replace(&mut self.state, LineState::Skip) {
             LineState::Fresh if byte == b'>' => self.state = LineState::Angle(Prefix::new(byte)),
             LineState::Fresh | LineState::Leading => self.leading(byte),
@@ -770,31 +867,11 @@ impl<S: Sink> Records<S> {
                 prefix.push(byte);
                 self.angle(prefix, false);
             }
-            LineState::Title(mut title) => {
-                if let Some(current) = self.current.as_mut() {
-                    title.byte(byte, &mut current.id);
-                }
-                self.state = LineState::Title(title);
-            }
             LineState::DataAngle(mut prefix, check) => {
                 prefix.push(byte);
                 self.data_angle(prefix, check, false);
             }
-            LineState::Data { semicolon, check } => {
-                self.state = LineState::Data { semicolon, check };
-                if let LineState::Data {
-                    check: Some(check), ..
-                } = &mut self.state
-                {
-                    check.byte(byte);
-                }
-                self.residue(byte);
-            }
-            LineState::Gap(mut line) => {
-                line.push(byte);
-                self.state = LineState::Gap(line);
-            }
-            LineState::Skip => {}
+            told => self.state = told,
         }
     }
 
@@ -816,7 +893,7 @@ impl<S: Sink> Records<S> {
         let check = self
             .current
             .as_ref()
-            .is_some_and(|current| current.residues == 0)
+            .is_some_and(|current| !current.residues)
             .then(Check::new);
         if byte == b'>' {
             self.state = LineState::DataAngle(Prefix::new(byte), check);
@@ -824,13 +901,13 @@ impl<S: Sink> Records<S> {
         }
         let mut check = check;
         if let Some(check) = check.as_mut() {
-            check.byte(byte);
+            check.bytes(&[byte]);
         }
         self.state = LineState::Data {
             semicolon: false,
             check,
         };
-        self.residue(byte);
+        self.data(&[byte]);
     }
 
     /// A data line that comes before any defline: the reader parses an empty defline there
@@ -859,9 +936,7 @@ impl<S: Sink> Records<S> {
                 self.need_defline = false;
                 let mut current = Builder::new(self.line_start, self.line_start, true);
                 let mut title = Title::default();
-                for &byte in prefix.after(skip) {
-                    title.byte(byte, &mut current.id);
-                }
+                title.bytes(prefix.after(skip), &mut current.id);
                 self.current = Some(current);
                 self.state = LineState::Title(title);
             }
@@ -876,10 +951,8 @@ impl<S: Sink> Records<S> {
             Some(Some(skip)) => {
                 let mut check = check;
                 if let Some(check) = check.as_mut() {
-                    check.byte(prefix.bytes[0]);
-                    for &byte in prefix.after(skip) {
-                        check.byte(byte);
-                    }
+                    check.bytes(&prefix.bytes[..1]);
+                    check.bytes(prefix.after(skip));
                 }
                 self.state = LineState::Data {
                     semicolon: false,
@@ -888,7 +961,7 @@ impl<S: Sink> Records<S> {
                 // `>`, `?` and `_` are not residues: only the line's last byte, when this
                 // byte decided the kind, can be one.
                 match (at_end, prefix.len) {
-                    (false, len) if len > 1 => self.residue(prefix.bytes[len - 1]),
+                    (false, len) if len > 1 => self.data(&prefix.bytes[len - 1..len]),
                     _ => {}
                 }
             }
@@ -899,28 +972,27 @@ impl<S: Sink> Records<S> {
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:938-950
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:970-973
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1444-1448
-    /// A byte of a data line's data: looked up once in the current record's precomputed
-    /// `self.residues` table (which encodes the record's alphabet, upper-casing, `U`→`T`, and
-    /// nucleotide packing for protein-named records); `;` ends the data.
-    #[inline]
-    fn residue(&mut self, byte: u8) {
+    /// The next bytes of a data line's data, whose letters the current record's `self.residues`
+    /// table tells (the record's alphabet, upper-casing, `U`→`T`, and nucleotide packing for
+    /// protein-named records); `;` ends the data.
+    fn data(&mut self, bytes: &[u8]) {
         let LineState::Data { semicolon, .. } = &mut self.state else {
             return;
         };
         if *semicolon {
             return;
         }
-        let mapped = self.residues[byte as usize];
-        if mapped <= BYTE_COMMENT {
-            if mapped == BYTE_COMMENT {
-                *semicolon = true;
-            }
-            return;
-        }
+        let end = before(bytes, |byte| byte == b';');
+        *semicolon = end < bytes.len();
+        let bytes = &bytes[..end];
         if let Some(current) = self.current.as_mut() {
-            current.store();
-            self.tally.add(mapped, 1);
-            self.sink.letters(mapped, 1);
+            current.residues = current.residues
+                || bytes
+                    .iter()
+                    .any(|&byte| self.residues.stored(byte).is_some());
+            current.data += bytes.len() as u64;
+            self.tally.add(bytes);
+            self.sink.data(bytes, self.residues);
         }
     }
 
@@ -937,11 +1009,18 @@ impl<S: Sink> Records<S> {
     /// the record's first.
     fn gap(&mut self, line: &[u8]) {
         let letters = gap_line_letters(line).expect("a gap line starts with >?");
-        let gap = if self.config.protein { b'X' } else { b'N' };
         if let Some(current) = self.current.as_mut() {
-            current.gap(letters);
-            self.tally.add(gap, u64::from(letters));
-            self.sink.letters(gap, letters);
+            current.gaps += u64::from(letters);
+            self.sink.letters(self.gap_letter(), letters);
+        }
+    }
+
+    /// The letter of a gap line's letters.
+    fn gap_letter(&self) -> u8 {
+        if self.config.protein {
+            b'X'
+        } else {
+            b'N'
         }
     }
 
@@ -998,12 +1077,12 @@ impl<S: Sink> Records<S> {
             _ => {}
         }
         // The reader checks the record's length after each data line and gap line, after
-        // `CheckDataLine` (`FastaReader::check_length`).
-        if let Some(current) = self
-            .current
-            .as_ref()
-            .filter(|current| current.length > MAX_RECORD_LETTERS)
-        {
+        // `CheckDataLine` (`FastaReader::check_length`). The letters are counted only where the bytes
+        // read are more than a record's letters can be.
+        if let Some(current) = self.current.as_ref().filter(|current| {
+            current.gaps + current.data > MAX_RECORD_LETTERS
+                && current.gaps + self.tally.stored(self.residues) > MAX_RECORD_LETTERS
+        }) {
             let record = current.header_offset;
             self.fail(ScanError::Refused {
                 message: reader_error(record_too_long(&self.config)),
@@ -1013,7 +1092,9 @@ impl<S: Sink> Records<S> {
     }
 
     fn close(&mut self, current: Builder, end_offset: u64) {
-        let record = current.finish(end_offset, self.tally.take());
+        let gaps = current.gaps;
+        let counts = self.tally.take(self.residues, self.gap_letter(), gaps);
+        let record = current.finish(end_offset, counts);
         self.sink.record(record);
     }
 
@@ -1129,12 +1210,7 @@ impl<S: Sink> NcbiScanner<S> {
 
     /// Scans the next chunk of the input.
     pub fn feed(&mut self, chunk: &[u8]) {
-        for &byte in chunk {
-            if self.records.halted() {
-                return;
-            }
-            self.lines.byte(byte, &mut self.records);
-        }
+        self.lines.feed(chunk, &mut self.records);
     }
 
     /// The sink, while the input is read.

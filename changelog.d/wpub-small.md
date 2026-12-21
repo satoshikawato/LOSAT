@@ -10,3 +10,5 @@
 - LOSAT Web: opening FASTA files on the WindowMasker or Masking tab under names that are already in
   the list now says which files were left out. With several files opened at once, they were left out
   without a word.
+- LOSAT Web: a run of a tool tab says "Preparing" while the engine file is still being downloaded.
+  Before, it said "Running" from the start.

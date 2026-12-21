@@ -102,8 +102,11 @@ const phaseTimes = computed(() => {
     <p class="run-status-line">
       <span class="muted">Status:</span>
       <span class="phase" data-testid="run-status-phase"><LosatLoader v-if="!isTerminal(run.status)" />{{ phase }}</span>
-      <span v-if="elapsed" class="elapsed muted" data-testid="run-status-elapsed">{{ elapsed }}</span>
-      <span v-if="inputRead" class="elapsed muted" data-testid="run-status-input">· {{ inputRead }}</span>
+      <!-- One item of the line, so that a narrow screen never starts a line with the "·". -->
+      <span v-if="elapsed" class="elapsed muted">
+        <span data-testid="run-status-elapsed">{{ elapsed }}</span>
+        <template v-if="inputRead"> · <span data-testid="run-status-input">{{ inputRead }}</span></template>
+      </span>
       <span class="run-status-actions">
         <button v-if="groupCancellable" type="button" class="link" data-testid="run-status-cancel-group" @click="coordinator.cancelGroup(run.snapshot.group!.groupId)">
           Cancel the group

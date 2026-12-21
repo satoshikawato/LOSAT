@@ -317,8 +317,8 @@ test('makeblastdb run: the status says how much of the input the run has read, w
   await waitStatus(page, 1, 'completed');
   await expect(page.getByTestId('run-status-input')).toHaveCount(0);
   const { share, told } = await page.evaluate(() => (window as unknown as { seen: { share: string[]; told: string[] } }).seen);
-  expect(share.at(-1)).toBe('· all of the input read');
-  const percents = share.slice(0, -1).map((text) => Number(/^· (\d+)% of the input read$/.exec(text)?.[1]));
+  expect(share.at(-1)).toBe('all of the input read');
+  const percents = share.slice(0, -1).map((text) => Number(/^(\d+)% of the input read$/.exec(text)?.[1]));
   expect(percents.length).toBeGreaterThan(BUILD_HAS_ENGINE ? 5 : 0);
   expect(percents).toEqual([...new Set(percents)].filter((percent) => percent < 100).sort((a, b) => a - b));
   expect(told.some((text) => text.includes('Status: Running'))).toBe(true);

@@ -1,0 +1,96 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastp",
+          data int 2
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 526
+        },
+        {
+          id str "blast_score",
+          value int 526
+        },
+        {
+          id str "e_value",
+          value real { 267499943265477, 10, -88 }
+        },
+        {
+          id str "bit_score",
+          value real { 207223209212572, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 96
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 96
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 605, 10, -1 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          genbank {
+            name "KCNAMEE"
+          },
+          genbank {
+            name "KCNAMEE",
+            accession "KCW91005",
+            version 1
+          }
+        },
+        starts {
+          4,
+          4
+        },
+        lens {
+          96
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    }
+  }
+}

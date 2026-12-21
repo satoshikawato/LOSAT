@@ -85,6 +85,13 @@ fn data_name_for(index_name: &[u8]) -> Vec<u8> {
     data_name
 }
 
+/// Whether the file of the path `path` is one of the taxonomy database by its name (`taxdb.bti`,
+/// `taxdb.btd`).
+pub(crate) fn is_taxdb_file(path: &[u8]) -> bool {
+    let name = path.rsplit(|&byte| byte == b'/').next().unwrap_or(path);
+    name == INDEX_FILE.as_bytes() || name == data_name_for(INDEX_FILE.as_bytes())
+}
+
 // No NCBI counterpart: `-logfile` must not name a file that the run reads (line WQA D23,
 // `Q-D23=A`). The command line (`report::log_inputs`) and LOSAT Web's receiver
 // (`web_adapter::search_database_read_files`, `report::log_inputs::tool_read_files` and

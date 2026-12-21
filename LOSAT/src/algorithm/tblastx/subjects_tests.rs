@@ -235,7 +235,11 @@ fn streamed_sequences_give_the_frames_of_the_copy() {
                 .x_regrid(max_bytes);
             let (streamed, stored) = (Subjects::Stream(&stream), Subjects::Stored(&copy));
             assert_eq!(streamed.count(), stored.count(), "{name}");
-            assert_eq!(streamed.longest_and_total(), stored.longest_and_total());
+            // The stream's are the index's: 0 to 3 bases above the stored one for each sequence.
+            let ((longest, total), (stored_longest, stored_total)) =
+                (streamed.longest_and_total(), stored.longest_and_total());
+            assert!((stored_longest..=stored_longest + 3).contains(&longest));
+            assert!((stored_total..=stored_total + 3 * copy.len() as u64).contains(&total));
             for id in [1, 2, 4, 11] {
                 let table = GeneticCode::from_id(id);
                 check(streamed, &table);

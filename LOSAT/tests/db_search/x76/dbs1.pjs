@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "dbs1",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "dbs1.faa",
+  "number-of-letters": 91,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-09T12:13:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49578,
+  "bytes-to-cache": 198,
+  "files": [
+    "dbs1.pdb",
+    "dbs1.phr",
+    "dbs1.pin",
+    "dbs1.pog",
+    "dbs1.pos",
+    "dbs1.pot",
+    "dbs1.psq",
+    "dbs1.ptf",
+    "dbs1.pto"
+  ]
+}

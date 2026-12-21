@@ -566,8 +566,10 @@ pub(crate) fn no_value(name: &str) -> ArgException {
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:239-249
 /// The exception of a value asked of the argument `name` that a given argument excludes
-/// (`CArg_ExcludedValue`): blastdb_aliastool's default `-dbtype` beside `-seqid_file_out`.
-fn excluded_value(name: &str) -> ArgException {
+/// (`CArg_ExcludedValue`): blastdb_aliastool's default `-dbtype` beside `-seqid_file_out`, and
+/// `-no_taxid_expansion` that a taxid list of `blastn` reads beside `-window_masker_taxid`
+/// (`blastinput::db_filter`).
+pub(crate) fn excluded_value(name: &str) -> ArgException {
     ArgException::new(
         "eExcludedValue",
         arg_message(name, "The value is excluded by other arguments.", b""),
@@ -692,6 +694,13 @@ impl Args {
         self.given(name)
     }
 
+    // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:3279-3283
+    /// Whether a given argument excludes the argument `name`, which is not given
+    /// (`CArg_ExcludedValue`): a read of its value inside `Run` is [`excluded_value`].
+    pub(crate) fn is_excluded(&self, name: &str) -> bool {
+        self.excluded.contains(&name)
+    }
+
     // No NCBI counterpart: NCBI's programs read `CArgs` where their option handles take each
     // value; LOSAT's ten programs on their own option types (`BlastnArgs`, ...) read them once,
     // in each type's `from_args` (line RG DECISIONS K4i-3-1).
@@ -760,7 +769,7 @@ impl Args {
     /// An argument that a given one excludes throws `eExcludedValue` instead
     /// (`CArg_ExcludedValue`). Read as text as [`Args::value`] reads it.
     pub(crate) fn as_string(&self, name: &str) -> Result<&str, ArgException> {
-        if self.excluded.contains(&name) {
+        if self.is_excluded(name) {
             return Err(excluded_value(name));
         }
         self.value(name).ok_or_else(|| no_value(name))
@@ -770,7 +779,7 @@ impl Args {
     /// whose value is not constrained to ASCII): returns `eExcludedValue` if excluded, or
     /// `eNoValue` if missing.
     pub(crate) fn as_bytes(&self, name: &str) -> Result<std::borrow::Cow<'_, [u8]>, ArgException> {
-        if self.excluded.contains(&name) {
+        if self.is_excluded(name) {
             return Err(excluded_value(name));
         }
         self.bytes(name).ok_or_else(|| no_value(name))

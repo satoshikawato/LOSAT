@@ -775,6 +775,63 @@ pub(crate) fn tool_read_files<S: AsRef<OsStr> + Clone>(
     (for_log, for_out)
 }
 
+// No NCBI counterpart: LOSAT Web's run makes its files on the host, not in the run's directory
+// (line WPUB item S14, 2026-12-21).
+/// Which of the two files that the run of `program` with `words` makes it then reads:
+/// `(for_logfile, for_out)`, the name of `-logfile` and the name of `-out` where it does, else
+/// none (`FileReceiver::read_files` and `output_read_files`), for a program that opens `-out`
+/// before its inputs (blastdbcmd). The command line's check of `-logfile` decides both
+/// ([`matches_any_input`]); the registry files, read before `-out` is opened, count for `-logfile`
+/// alone. A file that the walk of a directory would find ([`DirWalk::lists_one_of`]) counts too:
+/// the command line's run lists the database that it is.
+pub(crate) fn outputs_read_back<S: AsRef<OsStr> + Clone>(
+    program: &str,
+    words: &[S],
+) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    let log = disk_log_name(crate::blastinput::ncbi_environment::log_file(words));
+    let mut out = None;
+    scan_argv_kinds(program, words, |name, _, value| {
+        if name == "out" {
+            out = value
+                .filter(|value| !value.is_empty() && *value != "-")
+                .map(OsStr::to_os_string);
+        }
+    });
+    if log.is_none() && out.is_none() {
+        return (Vec::new(), Vec::new());
+    }
+    let start = ApplicationStart::of_process(program, words);
+    let mut inputs = collect_run_inputs(
+        program,
+        words,
+        Supplied::default(),
+        &start,
+        &OpenFiles::disk(),
+    );
+    let read = |inputs: &RunInputs, name: &OsStr, paths: Vec<PathBuf>| -> Vec<Vec<u8>> {
+        let candidates: Vec<LogTarget> = paths.iter().cloned().map(LogTarget::new).collect();
+        let reads = !candidates.is_empty()
+            && (matches_any_input(program, &candidates, inputs, &start, &mut None)
+                || inputs
+                    .walk
+                    .as_ref()
+                    .is_some_and(|walk| walk.lists_one_of(&paths)));
+        reads
+            .then(|| name.as_encoded_bytes().to_vec())
+            .into_iter()
+            .collect()
+    };
+    let for_log = log.map_or_else(Vec::new, |name| {
+        read(&inputs, name, disk_log_candidates(program, name))
+    });
+    let registry = start.registry_inputs();
+    inputs.files.retain(|file| !registry.contains(file));
+    let for_out = out.map_or_else(Vec::new, |name| {
+        read(&inputs, &name, vec![PathBuf::from(&name)])
+    });
+    (for_log, for_out)
+}
+
 /// The `BLASTDB` setting of the run of `program` with `words` (its registry), along which its
 /// databases are looked for.
 fn run_blastdb<S: AsRef<OsStr> + Clone>(program: &str, words: &[S]) -> Option<Vec<u8>> {
@@ -1091,6 +1148,13 @@ fn dir_walk(program: &str, args: &Args) -> Option<DirWalk> {
 }
 
 impl DirWalk {
+    /// Whether the walk finds a database of one of the files `created`, which the run makes before
+    /// it.
+    fn lists_one_of(&self, created: &[PathBuf]) -> bool {
+        let found = find(&self.dir, &self.dbtype, self.recursive, created);
+        found.walk(false, created).dbs.len() > found.walk(false, &[]).dbs.len()
+    }
+
     /// Whether the walk reads a file that one of `candidates` (the files of `-logfile`) names:
     /// an alias file of `-remove_redundant_dbs`, or a file of a database that it finds, of the
     /// `dbtype` of the run, read as the run's use `db_use` walked ([`DbUse::walked`]) says, along
@@ -1277,7 +1341,7 @@ fn run_index(
     if template {
         return None;
     }
-    request.run_index(forced).ok().flatten()
+    request.run_index(forced)
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:843-879

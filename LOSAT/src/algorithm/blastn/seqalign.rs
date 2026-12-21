@@ -25,7 +25,7 @@ use anyhow::Result;
 
 use super::hsp::BlastnHitList;
 use crate::blastinput::app::Program;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
 use crate::report::serial::{write_hit_list_seqaligns, SerialFormat};
@@ -40,7 +40,7 @@ pub(crate) fn write_blastn_seqalign(
     hit_lists: &[Option<BlastnHitList>],
     queries: &QueryNames<'_>,
     subjects: SubjectNames<'_>,
-    subject_placements: &Placements,
+    (subject_placements, subject_kept): (&Placements, &KeptSearched),
     writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: &mut QueryWarnings<'_>,
     app: &str,
@@ -59,11 +59,12 @@ pub(crate) fn write_blastn_seqalign(
         queries,
         writer,
         warnings,
-        |_, hit_list, subject_records, hsp_records| {
+        |q_idx, hit_list, subject_records, hsp_records| {
             query_records(
                 hit_list,
+                q_idx,
                 &subjects,
-                subject_placements,
+                (subject_placements, subject_kept),
                 subject_records,
                 hsp_records,
             );
@@ -75,8 +76,9 @@ pub(crate) fn write_blastn_seqalign(
 /// write), replacing the contents of `subject_records` and `hsp_records`.
 pub(crate) fn query_records<'a>(
     hit_list: &'a BlastnHitList,
+    q_idx: usize,
     subjects: &SubjectNames<'a>,
-    subject_placements: &Placements,
+    (subject_placements, subject_kept): (&Placements, &KeptSearched),
     subject_records: &mut Vec<SubjectRecord<'a>>,
     hsp_records: &mut Vec<HspRecord<'a>>,
 ) {
@@ -90,7 +92,13 @@ pub(crate) fn query_records<'a>(
         let subject = subject_records.len() as u32;
         // A database sequence's length is not read: BLASTN's subject row is the plus
         // strand (`s_GetAlignmentStart`).
-        subject_records.push(subjects.record(s_idx, subject_placements.offset(s_idx), 0));
+        // The start of the subject's interval, by which the remap moves the Seq-align, unless it
+        // keeps the pair at the searched coordinates (line WUX item D-59-3).
+        subject_records.push(subjects.record(
+            s_idx,
+            subject_placements.remap_offset(subject_kept, q_idx, s_idx),
+            0,
+        ));
         for hsp in &hsp_list.hsps {
             debug_assert_eq!(hsp.s_idx as usize, s_idx, "one subject per HSP list");
             hsp_records.push(HspRecord {

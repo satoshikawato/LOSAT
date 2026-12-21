@@ -117,3 +117,41 @@ test('Several Subject FASTA inputs: one button under the cards in Combined, none
   await page.getByTestId('subject-make-db-button').click();
   await expectMadeDatabaseSelected(page, 'run1/subject.fa');
 });
+
+/** The help that a "?" opens, measured against the row that holds the "?". */
+async function helpUnderRow(page: Page, id: string, row: string): Promise<{ top: number; left: number; inWindow: boolean }> {
+  await page.getByTestId(`${id}-help-toggle`).click();
+  const help = page.getByTestId(`${id}-help`);
+  await expect(help).toBeVisible();
+  const place = await help.evaluate((element, rowSelector) => {
+    const box = element.getBoundingClientRect();
+    const line = element.closest(rowSelector)!.getBoundingClientRect();
+    return { top: box.top - line.bottom, left: box.left - line.left, inWindow: box.left >= 0 && box.right <= document.documentElement.clientWidth };
+  }, row);
+  await page.keyboard.press('Escape');
+  await expect(help).toHaveCount(0);
+  return place;
+}
+
+// The "?" of "Make database" and of the PSI-BLAST query file opened its help at the top left of the
+// panel, far from the "?": their rows now hold the help, which opens 4 px under the row.
+test('the help of the "?" of Make database and of the PSI-BLAST query file opens under its row', async ({ page }) => {
+  await openSearch(page);
+  await program(page, 'blastx');
+  await openFiles(page, 'subject', [{ name: 'prots.faa', text: PROTEIN_3 }]);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    const place = await helpUnderRow(page, 'subject-source-0-make-db', '.make-db-line');
+    expect(place.top, `Make database at ${width} px`).toBeCloseTo(4, 0);
+    expect(place.inWindow, `Make database at ${width} px`).toBe(true);
+    // Where the row leaves room for it, the help starts at the row's left (HelpTip moves it left so
+    // that it stays in a narrow window).
+    if (width === 1280) expect(place.left, `Make database at ${width} px`).toBeCloseTo(0, 0);
+  }
+  await page.setViewportSize({ width: 1280, height: 844 });
+  await program(page, 'psiblast');
+  await page.getByTestId('query-source-msa').check();
+  const place = await helpUnderRow(page, 'query-file-msa', '.entry-label');
+  expect(place.top).toBeCloseTo(4, 0);
+  expect(place.left).toBeCloseTo(0, 0);
+});

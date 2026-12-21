@@ -156,13 +156,11 @@ pub mod web_adapter;
 mod wasm_guard_cells {
     use core::sync::atomic::AtomicU32;
 
-    const ZERO_CELL: AtomicU32 = AtomicU32::new(0);
-
     #[repr(C, align(64))]
     pub struct WasmSharedMemoryGuardCells([AtomicU32; 144]);
 
     #[no_mangle]
     #[used]
     pub static __losat_wasm_guard_cells: WasmSharedMemoryGuardCells =
-        WasmSharedMemoryGuardCells([ZERO_CELL; 144]);
+        WasmSharedMemoryGuardCells([const { AtomicU32::new(0) }; 144]);
 }

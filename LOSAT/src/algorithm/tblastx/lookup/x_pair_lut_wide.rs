@@ -1102,7 +1102,7 @@ impl XPairLutQuery {
         // 3 (b). Each table: its size and layout (BlastAaLookupFinalize's rule, compacted where
         // the branch-free scan takes the table: `x_scan_bf_takes`, as `x_build_group` decides),
         // and its parts of the stripes, cells ascending.
-        let pv_size = (backbone_size >> PV_ARRAY_BTS) + 1;
+        let pv_size = x_pv_words(backbone_size, compute_mask(word_length, charsize));
         let mut built: Vec<XWideTable> = (0..groups)
             .map(|t| {
                 let (mut overflow_size, mut used, mut longest) = (0usize, 0usize, 0u32);
@@ -1161,9 +1161,12 @@ impl XPairLutQuery {
                 cursor_base += stripe[t].overflow;
             }
             debug_assert!(cells_left.is_empty() && overflow_left.is_empty());
-            // The backbone's cells are 28 more than a multiple of 32 at 1 to 4 letters, so the last
-            // stripe takes the extra word (`pv_size`); none is left past 32 cells either way.
-            debug_assert!(pv_left.len() <= 1);
+            // The stripes take the words of the backbone's cells; the words left are those past
+            // them (`x_pv_words`), whose bits stay clear.
+            debug_assert_eq!(
+                pv_left.len(),
+                pv_size - backbone_size.div_ceil(1 << PV_ARRAY_BTS)
+            );
         }
 
         // 3 (c). Each stripe: its cells and each cell's first position (from its counts), then the

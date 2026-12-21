@@ -1105,3 +1105,19 @@ fn read_paths_are_the_places_that_the_run_looks_at_up_to_the_one_found() {
         vec![at(&cwd, "taxdb.bti"), at(&cwd, "taxdb.btd")]
     );
 }
+
+#[test]
+fn is_taxdb_file_takes_the_index_and_its_data_in_any_folder() {
+    for (file, expected) in [
+        ("taxdb.bti", true),
+        ("taxdb.btd", true),
+        ("/data/dbs/taxdb.btd", true),
+        ("taxdb", false),
+        ("taxdb.bti.1", false),
+        ("mytaxdb.bti", false),
+        ("taxdb.bti/x", false),
+        ("taxonomy4blast.sqlite3", false),
+    ] {
+        assert_eq!(super::is_taxdb_file(file.as_bytes()), expected, "{file}");
+    }
+}

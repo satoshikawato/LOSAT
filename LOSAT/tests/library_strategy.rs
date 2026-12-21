@@ -15,6 +15,12 @@ use losat::api::{run, run_collect, validate, Error, Inputs, Program};
 /// command line's options).
 const C_ROWS: usize = 51;
 
+/// The rows `Y.<program>.imp.*`: strategies whose `HitlistSize` (600) the formatting handler keeps.
+const Y_ROWS: usize = 33;
+
+/// The rows `I.*.f11` and `B.*.f11` whose options give no input.
+const F11_ROWS: usize = 22;
+
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/strategy/import")
 }
@@ -154,6 +160,43 @@ fn a_strategy_of_another_program_runs_as_on_the_command_line() {
     let rows = rows_named(|name| name.starts_with("C.") && name.contains(".from."));
     assert_eq!(rows.len(), C_ROWS, "the rows C.*.from.*");
     assert!(rows.iter().any(|row| !row.options.is_empty()));
+    let failed = differing(&rows, &[]);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The formatting handler's early return for a hit list size that it keeps
+/// (`report_counts::kept_hitlist_counts`) is the rule of each output format: the library's call of
+/// one format takes it for that format, though the options are read without `-outfmt` (probes
+/// `Y.*.imp.*`). Formats up to 4 leave `-line_length`, `-sorthits` and `-sorthsps` unread and post
+/// no warning; format 6 posts that of the option it does not take.
+#[test]
+fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
+    let rows = rows_named(|name| name.starts_with("Y."));
+    assert_eq!(rows.len(), Y_ROWS, "the rows Y.*");
+    for name in ["Y.blastn.imp.f6.ll", "Y.blastp.imp.f6.sorthsps1"] {
+        assert!(rows.iter().any(|row| row.name == name), "{name}");
+    }
+    let failed = differing(&rows, &[]);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The archive (outfmt 11) of an imported run holds the run's messages, the import's own among
+/// them: `-use_index` over a strategy posts `Overriding megablast BLAST DB indexed options in
+/// saved strategy`, the one such warning of a library call (its queries and subjects are its
+/// [`Inputs`], not options of the argv).
+#[test]
+fn the_archive_of_an_imported_run_holds_its_warnings() {
+    let rows: Vec<Row> = rows_named(|name| name.starts_with("I.") || name.starts_with("B."))
+        .into_iter()
+        .filter(|row| {
+            let has = |option: &str| row.options.iter().any(|word| word == option);
+            row.name.ends_with(".f11") && !has("-query") && !has("-subject") && !has("-db")
+        })
+        .collect();
+    assert_eq!(rows.len(), F11_ROWS, "the rows I.*.f11 and B.*.f11");
+    for name in ["I.blastp.sub.f11", "B.blastn.db.useidx_name.f11"] {
+        assert!(rows.iter().any(|row| row.name == name), "{name}");
+    }
     let failed = differing(&rows, &[]);
     assert!(failed.is_empty(), "{failed:#?}");
 }

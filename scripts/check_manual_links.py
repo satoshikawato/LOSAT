@@ -59,7 +59,7 @@ HTML_BLOCK_START = re.compile(
     r"|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?:[\s/>]|/?>|$))",
     re.IGNORECASE,
 )
-DELIMITER_ROW = re.compile(r"^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
+DELIMITER_ROW = re.compile(r"^[ \t]*(?:\|[ \t]*)?:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*(?:\|[ \t]*)?$")
 UNESCAPED_PIPE = re.compile(r"(?<!\\)\|")
 ATTR_URL = re.compile(r"""(?:src|srcset|href)=["'][^"']*["']""", re.IGNORECASE)
 FORBIDDEN = re.compile(r"\b(verif(?:y|ied|ies|ication|ying)|certif(?:ied|ication|y))\b", re.IGNORECASE)
@@ -80,12 +80,13 @@ def heading_id(text: str) -> str:
 
 
 def prose_lines(text: str):
-    """(line number, line) of the lines outside fenced code blocks. A fence may open after
-    list markers on its line; it then also ends with that list item, at a line with text
-    indented less than the opening run. A run of backticks does not open a fence where the rest of its
-    line holds a backtick (CommonMark: that line is text). A fence closes at a line of its own character, at least as long as the opening
-    run, with nothing after it, indented less than the opening line's indent + 4 (a line
-    indented further is code; tabs count to the next multiple of 4)."""
+    """(line number, line) of the lines outside fenced code blocks. A fence may open after list
+    markers on its line; it then also ends with that list item, at a line with text
+    indented less than the opening run. A run of backticks does not open a fence where
+    the rest of its line holds a backtick (CommonMark: that line is text). A fence
+    closes at a line of its own character, at least as long as the opening run, with
+    nothing after it, indented less than the opening line's indent + 4 (a line indented
+    further is code; tabs count to the next multiple of 4)."""
     fence = None
     opened_at = 0
     item_column = 0
@@ -206,14 +207,16 @@ def table_rows(text: str) -> set[int]:
     """Line numbers of the rows of GFM tables (header and body rows), outside fenced code.
 
     A table starts where a line is followed by a delimiter row with the same number of
-    cells, both at the same block-quote depth. The header may follow list markers on its
-    line. It is read with and without them (GitHub keeps a marker that cannot start a list
-    item as header text), and either reading makes a header if it is not empty, is not a
-    heading or thematic break, and has the delimiter row's number of cells. A delimiter of
-    `-` only with no `|` is a setext underline. Tabs count as indentation. The body runs to
-    a blank line, a fence, a change of block-quote depth, or a line that starts a heading,
-    thematic break, list item or HTML block of types 1 to 6 at an indent of 3 or less, as
-    GitHub reads them: `<search>` and `<!` with a lower-case letter start no block there.
+    cells, at the same block-quote depth or deeper (GitHub takes a line that continues a
+    quoted paragraph without its `>` as the header). The body is at the delimiter row's
+    depth. The header may follow list markers on its line. It is read with and without
+    them (GitHub keeps a marker that cannot start a list item as header text), and
+    either reading makes a header if it is not empty, is not a heading or thematic
+    break, and has the delimiter row's number of cells. A delimiter of `-` only with no
+    `|` is a setext underline. Tabs count as indentation. The body runs to a blank line,
+    a fence, a change of block-quote depth, or a line that starts a heading, thematic
+    break, list item or HTML block of types 1 to 6 at an indent of 3 or less, as GitHub
+    reads them: `<search>` and `<!` with a lower-case letter start no block there.
     GitHub's type-6 list also has `source`; it is left out on purpose, the safe side:
     mdBook keeps a `<source>` line as a row and breaks the row after it.
 
@@ -229,14 +232,17 @@ def table_rows(text: str) -> set[int]:
     quote in a list item; the first finds a header where GitHub keeps an indented `>` as text
     (`Text` / `    > | A | B |` / a delimiter row of 3 cells).
 
-    Not followed, so rows there are missed:
+    Known cases that it does not follow, so rows there are missed:
     - Fence lines that prose_lines reads otherwise than GFM, so that it hides lines GFM
       shows: one inside an HTML block, one in indented code, one after a list marker that
       starts no list item (`2.` after a paragraph line), an unclosed one on a later line of
-      a list item, which GFM closes with the item, and a closing line that GFM keeps as code because
-      the opening fence was indented 1 to 3 past its container's column (it is indented 4
-      or more past that column, but less than the opening's indent + 4; GFM's real closing
-      line then opens a fence for prose_lines)."""
+      a list item, which GFM closes with the item, and a closing line that GFM keeps as code
+      because the opening fence was indented 1 to 3 past its container's column (it is
+      indented 4 or more past that column, but less than the opening's indent + 4; GFM's
+      real closing line then opens a fence for prose_lines).
+    - Two that only GitHub breaks: a header with an indented `>` kept as text inside a quote
+      in a list item, and a header in a list item indented less than its delimiter row, to
+      which GitHub adds an empty cell."""
     lines = list(prose_lines(text))
     return _table_rows(lines, QUOTE_MARKERS) | _table_rows(lines, QUOTE_MARKERS_IN_LISTS)
 
@@ -255,7 +261,7 @@ def _table_rows(lines: list[tuple[int, str]], quote_markers: re.Pattern[str]) ->
             next_quote = quote_markers.match(next_line).group(0)
             delimiter = next_line[len(next_quote) :]
             if (
-                next_quote.count(">") == depth
+                next_quote.count(">") >= depth
                 and DELIMITER_ROW.match(delimiter)
                 and not ("|" not in delimiter and SETEXT_UNDERLINE.match(delimiter))
                 and any(
@@ -267,6 +273,7 @@ def _table_rows(lines: list[tuple[int, str]], quote_markers: re.Pattern[str]) ->
             ):
                 found.update((number, lines[k + 1][0]))
                 last = lines[k + 1][0]
+                depth = next_quote.count(">")
                 k += 2
                 while k < len(lines) and lines[k][0] == last + 1:
                     row_number, row = lines[k]

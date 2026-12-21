@@ -206,10 +206,14 @@ class CheckManualLinks(unittest.TestCase):
         # A heading or a thematic break is not a header.
         self.assertEqual(rows("# A | B\n|---|---|\n| `a|b` | x |\n"), set())
         self.assertEqual(rows("***\n|---|\n| `a|b` |\n"), set())
-        # Header and delimiter row: adjacent (a fence between them breaks the table) and at
-        # the same block-quote depth.
+        # Header and delimiter row: adjacent (a fence between them breaks the table), the
+        # delimiter row at the header's block-quote depth or deeper.
         self.assertEqual(rows("| A | B |\n```\nx\n```\n|---|---|\n| `a|b` | x |\n"), set())
-        self.assertEqual(rows("| A |\n> |---|\n> | x |\n"), set())
+        self.assertEqual(rows("> | A |\n|---|\n| x |\n"), set())
+        # GitHub: a header that continues a quoted paragraph without its `>`. With no quote
+        # above it the same lines are no table: the safe side.
+        self.assertEqual(rows("> Text\n| A | B |\n> |---|---|\n> | `a|b` | x |\n"), {2, 3, 4})
+        self.assertEqual(rows("| A |\n> |---|\n> | x |\n| y |\n"), {1, 2, 3})
         # A fence closes only at a line of its own character, at least as long (a longer run
         # closes it too), with nothing after it but spaces or a tab.
         fences = ("~~~\n```\n~~~\n", "````\n```\n````\n", "```\n```python\n```\n", "~~~~\n~~~\n~~~~\n")
@@ -238,6 +242,7 @@ class CheckManualLinks(unittest.TestCase):
         self.assertEqual(rows("```\n- ```\n```\n" + table), {4, 5, 6})
         # ... and that ends with its list item: at a line with text indented less than it.
         self.assertEqual(rows("- ```\n  x\n\n" + table), {4, 5, 6})
+        self.assertEqual(rows("- ```\n | A | B |\n |---|---|\n | `a|b` | x |\n"), {2, 3, 4})
         self.assertEqual(rows("- ```\n  x\n- ```\n  y\n\n  ```\n" + table), {7, 8, 9})
         self.assertEqual(rows("- ```\n\n\t| A |\n  |---|\n  | `a|b` |\n  ```\n"), set())
         # A fence with no list marker on its line does not end at such a line.

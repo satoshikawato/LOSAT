@@ -570,6 +570,9 @@ jobs:
   # installed on the Windows runner (playwright.config.ts has that project on Windows only); the other
   # browsers are Playwright's builds. Playwright cannot drive the installed Safari: `webkit` is
   # Playwright's own build of WebKit for macOS.
+  # One test at a time on macOS (`workers`; elsewhere the two of playwright.config.ts): that runner has
+  # 3 processors, and with two browsers on it the pages of both stood still for seconds at a time
+  # (run 50722562769: a search was over before its test could cancel it).
   # Every test runs here, whatever fails, and the results of all of them are kept: results.json has
   # each test's result and its annotations, among them the facts of environment.spec.ts (the
   # browser's version, the threads of a search, where the results are kept).
@@ -581,15 +584,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: chromium, browsers: chromium, shard: 1/2}
-          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: chromium, browsers: chromium, shard: 2/2}
-          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: firefox, browsers: chromium firefox, shard: 1/2}
-          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: firefox, browsers: chromium firefox, shard: 2/2}
-          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: msedge, browsers: chromium, shard: 1/2}
-          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: msedge, browsers: chromium, shard: 2/2}
-          - {id: macos-arm64, runner: macos-15, binary: losat, project: webkit, browsers: chromium webkit, shard: 1/2}
-          - {id: macos-arm64, runner: macos-15, binary: losat, project: webkit, browsers: chromium webkit, shard: 2/2}
-          - {id: macos-arm64, runner: macos-15, binary: losat, project: chromium, browsers: chromium, shard: 1/1}
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: chromium, browsers: chromium, shard: 1/2, workers: 2}
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: chromium, browsers: chromium, shard: 2/2, workers: 2}
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: firefox, browsers: chromium firefox, shard: 1/2, workers: 2}
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: firefox, browsers: chromium firefox, shard: 2/2, workers: 2}
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: msedge, browsers: chromium, shard: 1/2, workers: 2}
+          - {id: windows-x64, runner: windows-2025, binary: losat.exe, project: msedge, browsers: chromium, shard: 2/2, workers: 2}
+          - {id: macos-arm64, runner: macos-15, binary: losat, project: webkit, browsers: chromium webkit, shard: 1/2, workers: 1}
+          - {id: macos-arm64, runner: macos-15, binary: losat, project: webkit, browsers: chromium webkit, shard: 2/2, workers: 1}
+          - {id: macos-arm64, runner: macos-15, binary: losat, project: chromium, browsers: chromium, shard: 1/1, workers: 1}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     defaults:
@@ -637,7 +640,7 @@ jobs:
         timeout-minutes: 100
         env:
           PLAYWRIGHT_JSON_OUTPUT_FILE: platform-results/results.json
-        run: npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }} --reporter=list,github,json
+        run: npx playwright test --project=${{ matrix.project }} --shard=${{ matrix.shard }} --workers=${{ matrix.workers }} --reporter=list,github,json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

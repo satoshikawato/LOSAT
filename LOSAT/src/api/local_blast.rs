@@ -403,7 +403,7 @@ impl OutFile {
 
     /// Makes the file as the command line makes `-out` (`cli::create_out_file`), once, behind the
     /// command line's `-out` stream of the format (`ReportStream::of_library_file`).
-    fn make(&mut self) -> anyhow::Result<()> {
+    pub(crate) fn make(&mut self) -> anyhow::Result<()> {
         match self.state {
             OutState::Unmade => match crate::cli::create_out_file(&self.path) {
                 Ok(file) => {

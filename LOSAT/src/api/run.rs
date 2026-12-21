@@ -1209,29 +1209,53 @@ fn subject_find<'a>(program: Program, inputs: Inputs<'a>) -> Option<&'a crate::s
 /// any search; the command line's error of a value goes to tblastx's `-logfile` file, as there
 /// (`RunLog::post`). The records are checked for the formats after their values, as the command
 /// line reads its records after its arguments (`check_inputs`).
+///
+/// A search of an imported strategy that ends here writes first what the command line's run writes
+/// before its inputs (`strategy::before_inputs`): the import's warnings, to `diagnostics`, and the
+/// errors that come before the refusal here (`-query_loc`'s, the `-out` file's, which `open`
+/// makes, and an earlier format's), which are then the call's. A search that goes on writes them in
+/// its run.
 fn searches(
     search: &Search,
     inputs: Inputs<'_>,
     formats: &[&str],
     start: &CallStart,
     log: &mut RunLog,
+    diagnostics: &mut (dyn Write + Send),
+    open: impl FnOnce() -> anyhow::Result<()>,
 ) -> Result<(Vec<Vec<usize>>, usize, Vec<i32>), Error> {
+    use super::error::chain_bytes;
     use crate::blastinput::app::parse_formatting_string;
     if formats.is_empty() {
         return Err(Error::Argv("no output format was requested".into()));
     }
-    let numbers: Vec<i32> = formats
+    let before_inputs = |log: &mut RunLog| {
+        let outfmts: Vec<&[u8]> = formats.iter().map(|outfmt| outfmt.as_bytes()).collect();
+        let mut sink = log.sink(diagnostics, true);
+        super::strategy::before_inputs(start.command_ref(), &outfmts, &mut sink, open)
+    };
+    let numbers: anyhow::Result<Vec<i32>> = formats
         .iter()
-        .map(|outfmt| {
-            parse_formatting_string(outfmt)
-                .map(|choice| choice.number)
-                .map_err(|error| {
-                    log.post(&error);
-                    Error::Argv(super::error::chain_bytes(&error))
-                })
-        })
-        .collect::<Result<_, _>>()?;
-    check_inputs(search, inputs, &numbers)?;
+        .map(|outfmt| parse_formatting_string(outfmt).map(|choice| choice.number))
+        .collect();
+    let numbers = match numbers {
+        Ok(numbers) => numbers,
+        Err(refusal) => {
+            return Err(match before_inputs(log) {
+                // An error that comes before the value's.
+                Err(error) if chain_bytes(&error) != chain_bytes(&refusal) => log.failed(&error),
+                // The value's own, which the import's run gives too.
+                Ok(()) | Err(_) => {
+                    log.post(&refusal);
+                    Error::Argv(chain_bytes(&refusal))
+                }
+            });
+        }
+    };
+    if let Err(refusal) = check_inputs(search, inputs, &numbers) {
+        before_inputs(log).map_err(|error| log.failed(&error))?;
+        return Err(refusal);
+    }
     let command = start.command_ref();
     let groups = search_groups(command, &numbers);
     if groups.len() > 1 {
@@ -1286,7 +1310,15 @@ pub fn run(
     }
     let mut log = start.take_log();
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
-    let (groups, threads, numbers) = searches(search, inputs, &formats, &start, &mut log)?;
+    let (groups, threads, numbers) = searches(
+        search,
+        inputs,
+        &formats,
+        &start,
+        &mut log,
+        &mut *diagnostics,
+        || Ok(()),
+    )?;
     let mut writers: Vec<Option<&mut (dyn Write + Send)>> = reports
         .iter_mut()
         .map(|(_, writer)| Some(&mut **writer))
@@ -1492,13 +1524,18 @@ pub fn run_to_file(
     // tblastx writes the errors of an `-outfmt` value and of an `-out` it cannot make to its
     // `-logfile` file, as its other errors (`RunLog::failed`).
     let mut log = start.take_log();
-    let threads = {
-        let formats = [outfmt];
-        searches(search, inputs, &formats, &start, &mut log)?.1
-    };
-    let command = start.command();
     let app = search.program().name();
     let mut file = OutFile::new(path, app, outfmt);
+    let (_, threads, _) = searches(
+        search,
+        inputs,
+        &[outfmt],
+        &start,
+        &mut log,
+        &mut *diagnostics,
+        || file.make(),
+    )?;
+    let command = start.command();
     let posts = file.posts();
     with_run_pool(threads, app, || -> Result<(), Error> {
         let mut sink = log.sink(&mut *diagnostics, true);
@@ -1799,7 +1836,15 @@ pub fn run_collect(
         });
     }
     let mut log = start.take_log();
-    let (groups, threads, numbers) = searches(search, inputs, formats, &start, &mut log)?;
+    let (groups, threads, numbers) = searches(
+        search,
+        inputs,
+        formats,
+        &start,
+        &mut log,
+        &mut diagnostics,
+        || Ok(()),
+    )?;
     let mut searched: Vec<Searched> = Vec::new();
     // The searches of one call share one thread pool (`with_run_pool`), as the command line's
     // one search has one.

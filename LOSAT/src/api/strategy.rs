@@ -117,19 +117,21 @@ pub fn program_of(command: &Commands) -> Option<Program> {
 /// writes to `diagnostics` before it reads its inputs, and the error that ends it there: the
 /// import's warnings, LOSAT's check of the thread count, `-query_loc` and the formatting handler
 /// (`import::before_inputs`). An error of the run's inputs or database comes after these lines.
-/// Nothing for arguments without an import.
+/// `open` makes the run's `-out` file, where the command line makes it: between the error of
+/// `-query_loc` and those of the formats. Nothing, and no file, for arguments without an import.
 pub fn before_inputs(
     command: &Commands,
     outfmts: &[&[u8]],
     diagnostics: &mut dyn std::io::Write,
+    open: impl FnOnce() -> anyhow::Result<()>,
 ) -> anyhow::Result<()> {
     use crate::report::archive::read::import;
     match command {
-        Commands::Blastp(args) => import::before_inputs(args, outfmts, diagnostics),
-        Commands::Tblastn(args) => import::before_inputs(args, outfmts, diagnostics),
-        Commands::Blastn(args) => import::before_inputs(args, outfmts, diagnostics),
-        Commands::Tblastx(args) => import::before_inputs(args, outfmts, diagnostics),
-        Commands::Blastx(args) => import::before_inputs(args, outfmts, diagnostics),
+        Commands::Blastp(args) => import::before_inputs(args, outfmts, diagnostics, open),
+        Commands::Tblastn(args) => import::before_inputs(args, outfmts, diagnostics, open),
+        Commands::Blastn(args) => import::before_inputs(args, outfmts, diagnostics, open),
+        Commands::Tblastx(args) => import::before_inputs(args, outfmts, diagnostics, open),
+        Commands::Blastx(args) => import::before_inputs(args, outfmts, diagnostics, open),
         _ => Ok(()),
     }
 }

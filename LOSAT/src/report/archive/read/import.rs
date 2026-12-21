@@ -1541,14 +1541,15 @@ pub(crate) fn before_database_of_records<A: StrategyArgs>(
     })
 }
 
-/// [`handlers_before_database`] of a run of the output formats `outfmts` whose files the caller
-/// opens itself, before its inputs are read (LOSAT Web), with what comes before it in the run:
-/// `RecoverSearchStrategy`'s warnings and LOSAT's check of the thread count, in the order of the
-/// command line. Nothing for arguments without an import.
+/// [`handlers_before_database`] of a run of the output formats `outfmts` that ends before its
+/// program's entry (LOSAT Web's inputs, a library call's refusals), with what comes before it in
+/// the run: `RecoverSearchStrategy`'s warnings and LOSAT's check of the thread count, in the order
+/// of the command line. `open` makes the caller's `-out`. Nothing for arguments without an import.
 pub(crate) fn before_inputs<A: StrategyArgs>(
     args: &A,
     outfmts: &[&[u8]],
     diagnostics: &mut dyn std::io::Write,
+    open: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     let early = args.early();
     let Some(run) = early.import else {
@@ -1556,7 +1557,7 @@ pub(crate) fn before_inputs<A: StrategyArgs>(
     };
     ImportRun::post_warnings(Some(run), diagnostics)?;
     crate::utils::threading::validate_threads(early.num_threads)?;
-    handlers_before_database(args, run, outfmts, diagnostics, None, || Ok(()))
+    handlers_before_database(args, run, outfmts, diagnostics, None, open)
 }
 
 /// The arguments that the import keeps from the running program's command line: the classes

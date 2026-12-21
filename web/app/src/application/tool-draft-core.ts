@@ -674,7 +674,7 @@ export abstract class ToolDraftCore<S extends ToolFormState> implements ToolForm
     for (const task of asked) this.trackAsking(task);
     if (check && state.validation.state === 'unavailable') {
       // Asked from now on. Its answer is waited for by the state (`answered`, `settleValidation`), not by the call: behind a run
-      // it comes at the run's end, and leaves nothing open meanwhile (`questions`).
+      // it comes at the run's end, and leaves nothing open once the engine has started that run (`questions`).
       this.patch({ validation: { state: 'checking' } });
       void this.runValidationNow();
     } else if (check && state.validation.state === 'checking') {

@@ -2141,7 +2141,7 @@ export class SearchDraft {
    * again by the next call, so one network error at load left "Not read." on the options and the page's "Reload the
    * page" for the whole session, also after searches completed (the second review of line WQA's D1 and D2, M1,
    * 2026-11-19). It is asked when the engine answers the options, an index or a check, when Run LOSAT is pressed, when
-   * another form was answered or the queue took a run (Availability), and before an Example is loaded
+   * another form was answered or the engine started a run (Availability), and before an Example is loaded
    * (Availability.recheck). A question is pending until it answers; one that fails asks nothing again. Settles once
    * what it asked has answered (and a validation that it asked has run), and what an earlier call asked that has not
    * answered yet (asking), not the rest of the form's work: an Example waited for all of it, a large index or a fetch

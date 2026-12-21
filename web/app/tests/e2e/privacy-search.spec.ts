@@ -35,7 +35,10 @@ const SUBJECTS = [
   { name: `${MARKER.word}-subject-2.fa`, text: record('s2', nucleotide(0)) },
 ];
 
-/** The reader takes the line after a byte order mark as residues, and refuses it for its digits. */
+/**
+ * A byte order mark before the first defline: the reader takes that line as residues, and stops at its digits. As a query it
+ * starts a run that fails, as the command line does; as a subject the form refuses it.
+ */
 const UNREADABLE = `\uFEFF>${MARKER.word}_0123456789\n${MARKER.nucleotide}\n${QUERY}`;
 
 const jobTitle = (page: Page) => page.getByTestId('job-title').fill(`${MARKER.word} job`);

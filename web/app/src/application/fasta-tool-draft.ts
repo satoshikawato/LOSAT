@@ -6,12 +6,13 @@
 // byte of each file so page JS heap never holds the sequences) or one run each, and, for an input
 // that is not FASTA (`-infmt blastdb`), the `-in` name with the files of the run that it names: typed, or
 // worked out from the files of the run, written as SeqDB reads it and refused when it cannot be (WW4d).
-import type { DirectoryFile } from 'losat/domain';
-import { isUnavailable } from 'losat/ports';
+import { failureText, type DirectoryFile } from 'losat/domain';
+import { isUnavailable, UnavailableError } from 'losat/ports';
 import { normalizeRunPath } from '../domain/blast-db';
+import { leftOutIds } from '../domain/input-parts';
 import type { ToolId } from '../domain/tools';
 import type { DataGateway } from '../ports/data';
-import { failureSentence } from './availability';
+import { question, type Question } from './availability';
 import type { ToolDirectoryFile } from './coordinator';
 import type { InputMode } from './draft';
 import { SessionFiles } from './session-files';
@@ -95,6 +96,8 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
   private readonly fastaData: FastaToolDraftDeps['data'];
   /** The file of the pasted FASTA (`input.fa`), made once for each text. */
   private pasted: { readonly text: string; readonly file: File } | undefined;
+  /** The files of the list that are being read, by key: one that is removed stops being read. */
+  private readonly reads = new Map<string, AbortController>();
 
   protected constructor(tool: ToolId, deps: FastaToolDraftDeps, initial: S) {
     const sessionFiles =
@@ -130,24 +133,30 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     if (files.length === 0) return;
     const existing = new Set(this.state.get().fastaFiles.map((entry) => entry.name));
     const added: ToolInputFile[] = [];
+    const invalid: string[] = [];
+    const taken: string[] = [];
     for (const file of files) {
       const entryName = normalizeRunPath(file.name);
       if (entryName === undefined) {
-        this.reportError(`Invalid file name: "${file.name}".`);
+        invalid.push(`"${file.name}"`);
         continue;
       }
       if (existing.has(entryName)) {
-        this.reportError(`A file named "${entryName}" is already added.`);
+        taken.push(`"${entryName}"`);
         continue;
       }
       existing.add(entryName);
       const key = `fa-${this.nextKey++}`;
       added.push({ key, name: entryName, size: file.size, file, status: 'inflating' });
     }
-    if (added.length === 0) return;
+    // Each file left out is named, the first of many (`leftOutIds`).
+    const refusal = [
+      ...(invalid.length === 0 ? [] : [`Invalid file ${invalid.length === 1 ? 'name' : 'names'}: ${leftOutIds(invalid)}.`]),
+      ...(taken.length === 0 ? [] : [taken.length === 1 ? `A file named ${taken[0]} is already added.` : `Files named ${leftOutIds(taken)} are already added.`]),
+    ].join(' ');
     this.setInput({
       fastaFiles: Object.freeze([...this.state.get().fastaFiles, ...added]),
-      message: undefined,
+      message: refusal === '' ? undefined : { kind: 'error', text: refusal },
     });
     for (const entry of added) void this.inflateFastaEntry(entry.key, entry.file);
   }
@@ -156,6 +165,7 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     const target = this.state.get().fastaFiles.find((entry) => entry.key === key);
     if (target === undefined) return;
     this.sessionFiles.release(this.holder('form', key));
+    this.reads.get(key)?.abort();
     this.setInput({
       fastaFiles: Object.freeze(this.state.get().fastaFiles.filter((entry) => entry.key !== key)),
       message: undefined,
@@ -257,6 +267,11 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     return state.fastaPaste.trim() !== '' || state.fastaFiles.length > 0 || state.runFiles.length > 0;
   }
 
+  /** Whether the Input name was typed, for an input that is not FASTA. */
+  protected holdsInputName(state: S): boolean {
+    return typedName(state);
+  }
+
   /**
    * The inputs of the runs of a submit: the `-in` name (a BLAST database, whose files are files of
    * the run), or the FASTA inputs: one, one for each (Separate), or `combined_input.fa` (Combined).
@@ -276,11 +291,10 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
       return [{ name, sessionTokens: [] }];
     }
 
-    if (state.fastaFiles.some((entry) => entry.status === 'inflating')) {
-      throw new Error('Wait until the opened files finish reading.');
-    }
     const failed = state.fastaFiles.find((entry) => entry.status === 'failed');
     if (failed !== undefined) {
+      // LOSAT's own failure, not the input's: what the page says, as Search does.
+      if (failed.unavailable === true) throw new UnavailableError(failed.error ?? '');
       throw new Error(`${failed.name}: ${failed.error ?? 'could not be read'}`);
     }
 
@@ -325,14 +339,49 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     return state.fastaFiles.flatMap((entry) => (entry.sessionToken === undefined ? [] : [entry.sessionToken]));
   }
 
-  protected override inputsUnavailable(state: S): string | undefined {
-    for (const file of state.fastaFiles) {
-      if (file.status === 'failed' && file.unavailable === true && file.error !== undefined) return file.error;
-    }
-    return undefined;
+  protected override inputQuestions(state: S): readonly Question[] {
+    if (!this.readsList(state)) return [];
+    return state.fastaFiles.map(({ key, status, error, unavailable }) =>
+      question(`input:${key}`, status === 'inflating', status === 'failed' && unavailable === true ? error : undefined),
+    );
+  }
+
+  protected override inputsReading(state: S): string | undefined {
+    const reading = this.readsList(state) && state.fastaFiles.some((entry) => entry.status === 'inflating');
+    return reading ? 'Wait until the opened files finish reading.' : undefined;
+  }
+
+  protected override async readInputsAgain(): Promise<void> {
+    const state = this.state.get();
+    if (!this.readsList(state)) return;
+    const missed = state.fastaFiles.filter(unread);
+    for (const entry of missed) this.replaceFastaEntry(entry.key, readAgain(entry));
+    await Promise.all(missed.map(({ key, file }) => this.inflateFastaEntry(key, file)));
+  }
+
+  /**
+   * Changes the state. After a change from which on the run reads the files of the list (back from Convert, a help word
+   * taken out), those that LOSAT could not read are read again: until then they were no question of the form (`readsList`),
+   * so nothing asked again for them, and LOSAT may have worked meanwhile.
+   */
+  protected override set(change: StatePatch<S>): void {
+    const before = this.state.get();
+    const next = { ...before, ...change } as S;
+    const missed = !this.readsList(before) && this.readsList(next) ? next.fastaFiles.filter(unread) : [];
+    if (missed.length === 0) return super.set(change);
+    super.set({ ...change, fastaFiles: Object.freeze(next.fastaFiles.map((entry) => (missed.includes(entry) ? readAgain(entry) : entry))) });
+    for (const { key, file } of missed) void this.inflateFastaEntry(key, file);
   }
 
   // --- internals --------------------------------------------------------------------------------
+
+  /**
+   * Whether the run of `state` reads the files of the list: not one whose input is no FASTA (`usesFastaBox`: Convert, a BLAST
+   * database), nor one that prints help or the version (`printsKindOf`). A press of one that does not waits for none of them.
+   */
+  private readsList(state: S): boolean {
+    return this.usesFastaBox(state) && this.printsKindOf(state, this.wordsOf(state)) === null;
+  }
 
   /** Whether the words of Additional options name `-in` themselves (`namesOption`): they give the input. */
   protected wordsNameIn(state: S): boolean {
@@ -361,8 +410,10 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
   }
 
   private async inflateFastaEntry(key: string, file: File): Promise<void> {
+    const stop = new AbortController();
+    this.reads.set(key, stop);
     try {
-      const ref = await this.fastaData.inflateToSessionFile(file);
+      const ref = await this.fastaData.inflateToSessionFile(file, stop.signal);
       const current = this.state.get().fastaFiles;
       const stillPresent = current.some((entry) => entry.key === key);
       if (!stillPresent) {
@@ -388,18 +439,21 @@ export abstract class FastaToolDraft<S extends FastaInputState> extends ToolDraf
     } catch (error) {
       this.updateFastaEntry(key, {
         status: 'failed',
-        error: failureSentence(error),
+        error: failureText(error).message,
         ...(isUnavailable(error) ? { unavailable: true as const } : {}),
       });
+    } finally {
+      if (this.reads.get(key) === stop) this.reads.delete(key);
     }
   }
 
   private updateFastaEntry(key: string, patch: Partial<ToolInputFile>): void {
-    this.setInput({
-      fastaFiles: Object.freeze(
-        this.state.get().fastaFiles.map((entry) => (entry.key === key ? { ...entry, ...patch } : entry)),
-      ),
-    });
+    const entry = this.state.get().fastaFiles.find((each) => each.key === key);
+    if (entry !== undefined) this.replaceFastaEntry(key, { ...entry, ...patch });
+  }
+
+  private replaceFastaEntry(key: string, next: ToolInputFile): void {
+    this.setInput({ fastaFiles: Object.freeze(this.state.get().fastaFiles.map((entry) => (entry.key === key ? next : entry))) });
   }
 }
 
@@ -418,6 +472,16 @@ async function combineFastaFiles(parts: readonly ToolDirectoryFile[]): Promise<F
     }
   }
   return new File(blobs, COMBINED_NAME, { type: 'text/plain' });
+}
+
+/** Whether an opened file could not be read because a part of LOSAT is unavailable. */
+function unread(entry: ToolInputFile): boolean {
+  return entry.status === 'failed' && entry.unavailable === true;
+}
+
+/** `entry` as an opened file that is being read, without what its reading before found. */
+function readAgain({ key, name, size, file }: ToolInputFile): ToolInputFile {
+  return { key, name, size, file, status: 'inflating' };
 }
 
 /** Whether the Input name was typed and is not blank (a blank one is none: the files of the run name `-in` then). */

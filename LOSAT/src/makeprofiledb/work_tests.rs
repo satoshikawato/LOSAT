@@ -66,6 +66,7 @@ fn post_asn_posts_suppresses_utf8_warning_and_writes_errors() {
                 byte: 0x01,
                 position: StreamPosition::Byte(20),
                 string: b"a\x01b".as_slice().into(),
+                fixed: 0,
             }),
         ],
     )

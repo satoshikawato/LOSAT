@@ -3,7 +3,7 @@
 // engine's values, the limits that a query may have reached, and the orientation of an
 // HSP. Nothing here computes or formats a BLAST value.
 import type { ResolvedDefault, SequenceKind } from 'losat/domain';
-import { optionValue, runTask } from './argv';
+import { optionValue } from './argv';
 import type { HspTable } from './hsp-table';
 import { taskDefault } from './parameters';
 
@@ -282,7 +282,10 @@ export const flagGiven = (argv: readonly string[], flag: string): boolean =>
 /**
  * The hit limits of a run from its argv (read as the engine reads it, `optionValue`); where the argv
  * does not set -max_target_seqs, from the default that the engine describes for the run's task
- * (`runTask`, `taskDefault`). A limit that cannot be read is left out, so nothing is claimed about it.
+ * (`RunSnapshot.task`, resolved once when the run was queued, the one task of the run's names and
+ * label; `taskDefault`). A limit that cannot be read is left out, so nothing is claimed about it:
+ * also a default by task of a run whose task is not known (the engine could not describe the
+ * program when the run was queued).
  *
  * The sizes follow BLAST+ (`blast_args.cpp:2894-2973`; the adapter searches once for each
  * distinct hit list size, abi_v2.md §7): the tabular formats keep -max_target_seqs, else
@@ -291,20 +294,20 @@ export const flagGiven = (argv: readonly string[], flag: string): boolean =>
  * -num_descriptions (500) and -num_alignments (250) where either is given, and shows the
  * alignments of the first -num_alignments subjects.
  */
-export function hitLimits(argv: readonly string[], described: readonly DescribedOption[]): HitLimits {
-  // The run's task ('' for a program without -task, as `defaults` keys it).
-  const task = runTask(argv, described) ?? '';
+export function hitLimits(argv: readonly string[], described: readonly DescribedOption[], task: string | undefined): HitLimits {
+  // The run's task as `defaults` keys it ('' for a program without -task).
+  const taskKey = task ?? '';
   const alignmentsGiven = flagGiven(argv, '-num_alignments') || flagGiven(argv, '-num_descriptions');
   const maxTargetSeqs = countOf(optionValue(argv, '-max_target_seqs'));
   const numAlignments = countOf(optionValue(argv, '-num_alignments'));
   const numDescriptions = countOf(optionValue(argv, '-num_descriptions'));
   const byAlignments = maxTargetSeqs === undefined && numAlignments !== undefined;
-  const tabular = maxTargetSeqs ?? numAlignments ?? describedDefaultOf(described, '-max_target_seqs', task);
+  const tabular = maxTargetSeqs ?? numAlignments ?? describedDefaultOf(described, '-max_target_seqs', taskKey);
   const maxHsps = countOf(optionValue(argv, '-max_hsps'));
   let outfmt0: HitLimits['outfmt0'];
   if (alignmentsGiven && maxTargetSeqs === undefined) {
-    const descriptions = numDescriptions ?? describedDefaultOf(described, '-num_descriptions', task);
-    const alignments = numAlignments ?? describedDefaultOf(described, '-num_alignments', task);
+    const descriptions = numDescriptions ?? describedDefaultOf(described, '-num_descriptions', taskKey);
+    const alignments = numAlignments ?? describedDefaultOf(described, '-num_alignments', taskKey);
     const hitList = descriptions === undefined || alignments === undefined ? undefined : Math.max(descriptions, alignments);
     outfmt0 = {
       ...(alignments === undefined ? {} : { alignments }),

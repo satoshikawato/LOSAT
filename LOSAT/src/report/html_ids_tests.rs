@@ -381,7 +381,7 @@ TI:12345</a><a name=TI:12345></a> trace subject\n"
             rank: 1,
             posts: &posts,
         };
-        html.unparsed_start(&mut out).unwrap();
+        html.unparsed_start(None, &mut out).unwrap();
         // The heading's one id link calls `InitConfig` once.
         assert_eq!(html.take_posts(), [HtmlPost::InitConfig]);
         text(out)
@@ -435,9 +435,9 @@ fn a_registry_that_throws_skips_the_heading() {
             .unwrap_err(),
         b"XP_000101"
     );
-    let error = html.unparsed_start(&mut Vec::new()).unwrap_err();
+    let error = html.unparsed_start(None, &mut Vec::new()).unwrap_err();
     assert_eq!(
-        HtmlHeading::skips(error, || html.unparsed_skipped_id()).unwrap(),
+        HtmlHeading::skips(error, || html.unparsed_skipped_id(None)).unwrap(),
         b"Subject_1"
     );
     let other = io::Error::other("write failed");

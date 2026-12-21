@@ -32,6 +32,9 @@ pub struct QueryWarnings<'a> {
     /// The posts of each query whose later lines (`Posts::later`) this format's reports write,
     /// and the format's receiver of them (`with_later`).
     later: Option<(&'a [Posts], &'a mut Vec<u8>)>,
+    /// The format's receiver of the posts that the BLAST archive's writer makes while it writes
+    /// the archive (`with_archive_posts`), `None`: `sink`.
+    archive_posts: Option<&'a mut Vec<u8>>,
     /// Where a `-html` report's own posts go apart from `sink` (`with_html_posts`), `None`: to
     /// `sink`.
     html_posts: Option<&'a mut dyn Write>,
@@ -59,12 +62,19 @@ pub struct QueryWarnings<'a> {
 /// posts: the reports of a database without such a title hold one pointer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[allow(clippy::box_collection)] // the box keeps the field one pointer in every moved report
-pub struct TitleDecodes(Option<Box<std::collections::HashMap<u32, Vec<u8>>>>);
+pub struct TitleDecodes(
+    Option<Box<std::collections::HashMap<u32, crate::report::serial::encoder::ReplacedPosts>>>,
+);
 
 impl TitleDecodes {
-    /// Sets the posts `text` of one read of the subject `key`.
-    pub(crate) fn insert(&mut self, key: u32, text: Vec<u8>) {
-        self.0.get_or_insert_with(Box::default).insert(key, text);
+    /// Sets the posts `posts` of one read of the subject `key` (their texts are made where they
+    /// are written).
+    pub(crate) fn insert(
+        &mut self,
+        key: u32,
+        posts: crate::report::serial::encoder::ReplacedPosts,
+    ) {
+        self.0.get_or_insert_with(Box::default).insert(key, posts);
     }
 
     /// Whether no subject's read posts.
@@ -72,12 +82,12 @@ impl TitleDecodes {
         self.0.as_ref().is_none_or(|decodes| decodes.is_empty())
     }
 
-    /// The posts of one read of the subject `key` (empty where it posts nothing).
-    pub fn of(&self, key: u32) -> &[u8] {
+    /// The posts of one read of the subject `key` (`None` where it posts nothing).
+    pub fn of(&self, key: u32) -> Option<&crate::report::serial::encoder::ReplacedPosts> {
         self.0
             .as_ref()
             .and_then(|decodes| decodes.get(&key))
-            .map_or(&[][..], Vec::as_slice)
+            .filter(|posts| !posts.is_empty())
     }
 
     /// Writes the posts of one read of the subject `key` to `sink`, after the report written so
@@ -88,12 +98,11 @@ impl TitleDecodes {
         report: &mut dyn Write,
         sink: &mut dyn Write,
     ) -> io::Result<()> {
-        let text = self.of(key);
-        if text.is_empty() {
+        let Some(posts) = self.of(key) else {
             return Ok(());
-        }
+        };
         report.flush()?;
-        sink.write_all(text)?;
+        posts.write_to(sink)?;
         sink.flush()
     }
 }
@@ -998,7 +1007,9 @@ impl HitPosts {
 #[cold]
 #[inline(never)]
 fn push_title_posts(texts: &mut Vec<u8>, titles: &TitleDecodes, subject: u32) {
-    texts.extend_from_slice(titles.of(subject));
+    if let Some(posts) = titles.of(subject) {
+        posts.extend_text(texts);
+    }
 }
 
 /// Writes `report`, a part of a structured document that holds no `Hit` of its own (the end of the
@@ -1455,6 +1466,7 @@ impl<'a> QueryWarnings<'a> {
             reads: None,
             held: &[],
             later: None,
+            archive_posts: None,
             html_posts: None,
             report: 0,
             phi_batch: false,
@@ -1490,7 +1502,7 @@ impl<'a> QueryWarnings<'a> {
     /// before `title_read` only then.
     pub fn title_posts(&self, subject: u32) -> bool {
         self.titles
-            .is_some_and(|titles| !titles.of(subject).is_empty())
+            .is_some_and(|titles| titles.of(subject).is_some())
     }
 
     /// The report's formatter reads the definition line of the subject `subject` (the key of its
@@ -1561,6 +1573,24 @@ impl<'a> QueryWarnings<'a> {
     pub fn with_later(mut self, posts: &'a [Posts], receiver: Option<&'a mut Vec<u8>>) -> Self {
         self.later = receiver.map(|receiver| (posts, receiver));
         self
+    }
+
+    /// These warnings for the BLAST archive (outfmt 11) after the call's first format, whose
+    /// writer's posts go to `receiver`, the caller's for this format
+    /// (`api::local_blast::later_receivers`), not to `sink`. Nothing changes without a receiver.
+    pub(crate) fn with_archive_posts(mut self, receiver: Option<&'a mut Vec<u8>>) -> Self {
+        self.archive_posts = receiver;
+        self
+    }
+
+    /// Where the BLAST archive's writer posts while it writes the archive
+    /// (`report::archive::write_archive`'s diagnostics): the format's receiver
+    /// (`with_archive_posts`), else `sink`.
+    pub(crate) fn archive_post_sink(&mut self) -> &mut dyn Write {
+        match self.archive_posts.as_deref_mut() {
+            Some(receiver) => receiver,
+            None => &mut *self.sink,
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:304-308 and 562
@@ -1809,14 +1839,19 @@ fn before_report(
 /// they are not the first format's own, and are held for the archive like the reader's
 /// (`ArchiveHandle::at_query`). (The posts of a prefetch's loads that they carry,
 /// `TitleReads::Prefetched`, are of a call of one format only.)
-/// The prefetch's posts and, of every query, the bytes of its lines after `reader(query)` (its
-/// result warnings, the texts of the first format's reads one by one) are the first format's own
-/// (`Posts::first_format`): a run of the BLAST archive alone makes none of them.
+/// Of every query, the bytes of its lines after `reader(query)` (its result warnings, the texts
+/// of the first format's reads one by one) are the first format's own (`Posts::first_format`): a
+/// run of the BLAST archive alone makes none of them. So are the prefetch's posts, but where a run
+/// of the archive alone prefetches too (`archive_prefetches`: psiblast's at `INT_MAX`,
+/// `PrefetchFormat::reads_at`), which makes them at the same place: then they are held for the
+/// archive like the reader's (`ArchiveHandle::at_query`).
+#[allow(clippy::too_many_arguments)]
 pub fn query_posts(
     lines: Vec<Vec<u8>>,
     requests: Vec<(usize, Posts)>,
     titles: Vec<(usize, Posts)>,
     prefetches: Vec<(usize, Posts)>,
+    archive_prefetches: bool,
     reader: impl Fn(usize) -> usize,
     header_read: Option<(usize, Posts)>,
     search_start: Option<(usize, Posts)>,
@@ -1830,6 +1865,9 @@ pub fn query_posts(
         .chain(header_read)
         .chain(titles)
         .chain(prefetches.into_iter().map(|(first, prefetch)| {
+            if archive_prefetches {
+                return (first, prefetch);
+            }
             let mut posts = Posts::new();
             posts.first_format(&prefetch);
             (first, posts)

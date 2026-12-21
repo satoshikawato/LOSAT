@@ -14,7 +14,7 @@
 
 use std::path::Path;
 
-use super::error::{chain_bytes, input_after_lines, Error};
+use super::error::{after_lines, chain_bytes, input_after_lines, Error};
 use super::input::read_search_inputs;
 use super::program::Program;
 use super::search::Search;
@@ -35,6 +35,34 @@ pub struct Applied {
     pub subjects: Vec<u8>,
     /// The strategy's database name, when its subject is one.
     pub database: Option<String>,
+}
+
+/// An import that failed (`apply`): the warnings that the command line has written to its
+/// standard error before the error, and the error's text (`chain_bytes`: with a line end where the
+/// command line writes NCBI's message as it is, without one where it writes `Error: ` before
+/// LOSAT's own refusal), held apart. The two come together only in `after_lines`: LOSAT Web's text
+/// of the failure (`text`) and the library's error (`into_error`).
+#[derive(Debug)]
+pub struct ImportError {
+    /// The warnings that the command line has written before the error.
+    pub lines: Vec<u8>,
+    /// The error's text, as a run's error has it.
+    pub error: Vec<u8>,
+}
+
+impl ImportError {
+    /// The command line's standard error of the failed import (`after_lines`): the warnings, then
+    /// the error, with `Error: ` and a line end where LOSAT's own refusal comes after them; the
+    /// error alone without warnings.
+    pub fn text(&self) -> Vec<u8> {
+        after_lines(&self.lines, self.error.clone())
+    }
+
+    /// The library's error of the failed import (`Error::Input`): its text without its last line
+    /// end, as every `Error::Input` (`input_after_lines`).
+    pub(crate) fn into_error(self) -> Error {
+        input_after_lines(&self.lines, self.error)
+    }
 }
 
 /// The file that the argv's `-import_search_strategy` names, as the parser kept it.
@@ -64,26 +92,34 @@ pub fn import_name(command: &Commands) -> Option<&Path> {
 /// The strategy's queries and subjects move out of the arguments into `Applied`: the search
 /// reads them as records and the arguments keep no copy.
 ///
-/// Errors are the command line's messages (after the warnings it posts before them): a file
-/// that is not a strategy is NCBI's error that the strategy cannot be read, and a strategy of
-/// another program that the command line does not run or with a PSSM query is refused as there.
-pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, Error> {
+/// Errors are the command line's messages, apart from the warnings it posts before them
+/// (`ImportError`): a file that is not a strategy is NCBI's error that the strategy cannot be
+/// read, and a strategy of another program that the command line does not run or with a PSSM query
+/// is refused as there.
+pub fn apply(command: Commands, bytes: &[u8]) -> Result<Applied, ImportError> {
     use crate::report::archive::read::import;
     #[cfg(test)]
     tests::APPLIED.with(|count| count.set(count.get() + 1));
+    let alone = |error: Vec<u8>| ImportError {
+        lines: Vec::new(),
+        error,
+    };
     if !import::imports(&command) {
-        return Err(Error::Input(
+        return Err(alone(
             b"-import_search_strategy is not supported by this program of LOSAT".to_vec(),
         ));
     }
     // The warnings that the command line posts before a failure (to its standard error) come
-    // first in the error's text, as the two come on a terminal.
+    // before the error, as the two come on a terminal.
     let mut posted = Vec::new();
-    let command = import::apply(command, Some(bytes), &mut posted)
-        .map_err(|error| input_after_lines(&posted, chain_bytes(&error)))?;
+    let command =
+        import::apply(command, Some(bytes), &mut posted).map_err(|error| ImportError {
+            lines: posted,
+            error: chain_bytes(&error),
+        })?;
     let text = |held: Option<&std::sync::Arc<import::StrategyText>>| {
         held.map_or(Ok(Vec::new()), |text| text.take())
-            .map_err(|error| Error::Input(format!("{error:#}").into_bytes()))
+            .map_err(|error| alone(chain_bytes(&error)))
     };
     let run = import_run(&command);
     let queries = text(run.and_then(|run| run.queries.as_ref()))?;
@@ -315,7 +351,7 @@ impl Search {
         // No call has started (`validate` reads its argv so too): the posts of an argument error
         // are the error's.
         let command = self.strategy_command()?;
-        let applied = apply(command, strategy)?;
+        let applied = apply(command, strategy).map_err(ImportError::into_error)?;
         let records = read_search_inputs(
             program_of(&applied.command).unwrap_or(self.program()),
             &applied.command,

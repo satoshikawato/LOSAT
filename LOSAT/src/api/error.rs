@@ -195,7 +195,8 @@ pub fn after_lines(lines: &[u8], error: Vec<u8>) -> Vec<u8> {
 /// The input's error (`Error::Input`) whose text `error` (`chain_bytes`) comes after `lines`, the
 /// warnings that the command line has written before it (`after_lines`), without its last line
 /// feeds as every `Error::Input`: the one form of `Search::read_strategy`'s errors, those of the
-/// strategy's import (`strategy::apply`) and of the reading of its sequences (`InputError::after`).
+/// strategy's import (`strategy::ImportError::into_error`) and of the reading of its sequences
+/// (`InputError::after`).
 pub(crate) fn input_after_lines(lines: &[u8], error: Vec<u8>) -> Error {
     Error::Input(without_line_feeds(after_lines(lines, error)))
 }

@@ -28,7 +28,7 @@ import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
-import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
+import { archiveLostParts, NO_WARNINGS, placeParts, placeText, sentenceParts, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
 import { optionText, renderHtml } from './support/ssr';
 
@@ -332,6 +332,17 @@ describe('approvedDifference', () => {
     expect(refusedByNcbi('tblastn', ['tblastn', '-subject', 's.fa', '-db_gencode', '33'])).toBe(false);
     expect(refusedByNcbi('tblastn', ['tblastn', '-subject', 's.fa'])).toBe(false);
     expect(refusedByNcbi('tblastx', ['tblastx', '-subject', 's.fa', '-query_gencode', '32'])).toBe(false);
+  });
+
+  // The page shows each option name of the line unbroken (`option-name`): at 390 px "-db_gencode" broke after its hyphen.
+  it('gives its option names as parts of their own, and the values that start with a hyphen as words', () => {
+    const options = (text: string) => sentenceParts(text).filter((part) => part.option === true).map((part) => part.text);
+    for (const argv of [['tblastn', '-subject', 's.fa', '-db_gencode', '32'], ['tblastx', '-subject', 's.fa', '-db_gencode', '11']]) {
+      const text = approvedDifference(argv[0] as 'tblastn' | 'tblastx', argv)!;
+      expect(sentenceParts(text).map((part) => part.text).join('')).toBe(text);
+      expect(options(text)).toEqual(argv[0] === 'tblastn' ? ['-db_gencode'] : ['-db_gencode', '-db_gencode', '-subject']);
+    }
+    expect(options('-penalty -3 (-reward), a non-default code; -db_gencode.')).toEqual(['-penalty', '-db_gencode']);
   });
 });
 

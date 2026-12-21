@@ -477,6 +477,7 @@ test("the options form: the engine's defaults are not written; tasks, templates 
   if (BUILD_HAS_ENGINE) {
     await page.getByTestId('results-view-details').click();
     await expect(page.getByTestId('approved-difference')).toContainText('-db_gencode 11');
+    await expect(page.getByTestId('approved-difference').locator('.option-name')).toHaveText(['-db_gencode', '-db_gencode', '-subject']);
   } else {
     await expect(page.getByTestId('results-summary').getByTestId('development-build')).toHaveText('Development build');
   }
@@ -737,8 +738,11 @@ test('a TBLASTN search with the genetic code 32 shows no NCBI BLAST+ command and
   await expect(page.getByTestId('run-command-0')).toContainText(' -db_gencode 32 -outfmt 0');
   await expect(page.getByTestId('run-command-ncbi')).toHaveCount(0);
   const difference = page.getByTestId('approved-difference');
-  if (BUILD_HAS_ENGINE) await expect(difference).toHaveText(/NCBI BLAST\+ refuses this genetic code, so it has no command for this search\.$/);
-  else await expect(difference).toHaveCount(0);
+  if (BUILD_HAS_ENGINE) {
+    await expect(difference).toHaveText(/NCBI BLAST\+ refuses this genetic code, so it has no command for this search\.$/);
+    // Its option name is shown unbroken: at 390 px it broke after its hyphen.
+    await expect(difference.locator('.option-name')).toHaveText(['-db_gencode']);
+  } else await expect(difference).toHaveCount(0);
 });
 
 // The index scan reads with the program's reader (SURVEY #3): NCBI's nucleotide reader stores 19 of

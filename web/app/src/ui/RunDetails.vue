@@ -18,7 +18,7 @@ import { runInputRecords } from '../domain/run';
 import CommandText from './CommandText.vue';
 import DevelopmentBuild from './DevelopmentBuild.vue';
 import { formatBytes, formatCount, formatDateTime, formatDuration, formatThreadsDetail } from './format';
-import { NO_WARNINGS, warningsPlaceParts } from './message-place-text';
+import { NO_WARNINGS, sentenceParts, warningsPlaceParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
 
@@ -31,10 +31,14 @@ const record = computed(() => props.run.record);
  * 2026-11-23).
  */
 const searched = computed(() => props.run.snapshot.prints === undefined);
-/** The approved difference from NCBI BLAST+ of a local subject's genetic code; none for outputs that no engine wrote. */
-const difference = computed(() =>
-  searched.value && developmentBuildNote(props.run) === undefined ? approvedDifference(snapshot.value.program, snapshot.value.argv) : undefined,
-);
+/**
+ * The approved difference from NCBI BLAST+ of a local subject's genetic code, in parts with its option names
+ * (`sentenceParts`); none for outputs that no engine wrote.
+ */
+const difference = computed(() => {
+  const text = searched.value && developmentBuildNote(props.run) === undefined ? approvedDifference(snapshot.value.program, snapshot.value.argv) : undefined;
+  return text === undefined ? undefined : sentenceParts(text);
+});
 const takesValue = computed(() => searchTakesValue(props.loaded.description));
 const commandEnv = computed(() => runCommandEnv(snapshot.value));
 /** The run's own output for the single command line. */
@@ -97,7 +101,7 @@ const inputs = computed(() => {
 <template>
   <div class="run-details" data-testid="run-details">
     <DevelopmentBuild :run="run" />
-    <p v-if="difference" class="notice" data-testid="approved-difference">{{ difference }}</p>
+    <p v-if="difference" class="notice" data-testid="approved-difference"><PlaceWords :parts="difference" /></p>
 
     <div class="details-grid">
       <!-- A printed run is a command, not a search (line WQA's D20, 2026-11-23). -->

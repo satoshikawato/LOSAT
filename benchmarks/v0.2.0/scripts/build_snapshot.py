@@ -1379,7 +1379,8 @@ def _experiment_id(r: dict[str, object]) -> tuple[object, ...]:
 
 
 def _mark_dist_eligible(rows: list[dict[str, object]]) -> None:
-    """Fig 7: per case, the warm mt_mode 0 row with both arms ok whose threads are closest to 16; then one row per
+    """Fig 7: per case, the warm mt_mode 0 row with both arms ok whose threads are closest to 16, but no -subject row with
+    more than one thread (AGENTS.md: BLAST+ runs those on one thread, so its time is no multithreaded one); then one row per
     experiment (cases that ran the same mode, form, query, DB and threads with the same outputs): the Suite A
     representative, else the first case in suite order; the others get dist_note same_experiment_as_<case>."""
     best: dict[str, dict[str, object]] = {}
@@ -1388,6 +1389,8 @@ def _mark_dist_eligible(rows: list[dict[str, object]]) -> None:
             note = "cold_cache"
         elif r["mt_mode"] != 0:
             note = "mt_mode_1"
+        elif r["form"] == "subject" and int(r["threads"]) > 1:
+            note = "subject_one_thread"
         elif r["suite"] in DIST_EXCLUDED_SUITES:
             note = "suite_excluded"
         elif r["meta_source"] == "none_v20_inputs":

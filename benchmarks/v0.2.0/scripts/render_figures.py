@@ -2527,6 +2527,7 @@ QLEN_ORDER = ["ultra-short", "short", "long-read", "transcript", "protein", "con
 DIST_NOTE_WORDS = {
     "cold_cache": "cold cache",
     "mt_mode_1": "-mt_mode 1",
+    "subject_one_thread": "BLAST+ runs -subject on one thread",
     "suite_excluded": "thread, Wasm and utility suites",
     "v20_inputs_changed": "v2.0 rows whose inputs changed later",
     "arm_not_ok": NO_RESULT_WORDS,

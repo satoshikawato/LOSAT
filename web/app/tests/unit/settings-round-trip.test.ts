@@ -3,8 +3,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ProgramId } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
-import { describedSections, knownDefault, writtenValue, type ParameterField } from '../../src/domain/parameters';
-import { PROGRAMS, programById, sequenceKind } from '../../src/domain/programs';
+import { describedSections, knownDefault, writtenValue } from '../../src/domain/parameters';
+import { PROGRAMS, programById, sequenceKind, type ParameterField } from '../../src/domain/programs';
 import { fasta, folderFile, settingsForm, type SettingsForm } from './support/settings-form';
 
 const DNA = '>r1\nACGTACGTACGTACGTACGTACGTACGTACGTACGTACGT\n';

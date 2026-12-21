@@ -92,7 +92,7 @@ export function settingsForm(options: SettingsFormOptions = {}) {
   /** "Run LOSAT": the snapshots of the runs that it starts, once they have ended. */
   const search = async (): Promise<readonly RunSnapshot[]> => {
     const submitted = await draft.submit();
-    expect(submitted.message).toBeUndefined();
+    if (!submitted.ok) throw new Error(submitted.message);
     const runs: RunSnapshot[] = [];
     for (const runId of submitted.runIds!) {
       const run = await runEnd(coordinator, runId);

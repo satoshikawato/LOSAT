@@ -295,6 +295,9 @@ describe('what the results give the candidates', () => {
     expect(results.state.get().subjects).toEqual([]);
     expect(results.hspIdsOfSubject(2).map((id) => id.rank)).toEqual([0, 1]);
     expect(results.hspIdsOfSubject(9)).toEqual([]);
+    // Several subjects: in the order given, the HSPs of each in the engine's order; one without HSPs gives none.
+    const others = results.state.get().subjects.map((subject) => subject.sIdx).reverse();
+    expect(results.hspIdsOfSubjects([...others, 9])).toEqual(others.flatMap((sIdx) => results.hspIdsOfSubject(sIdx)));
     const rounds = await open('psi');
     rounds.selectRound(1);
     expect(rounds.hspIdsOfSubject(2)).toEqual([{ runId: 'psi', qIdx: 0, round: 1, rank: 0 }, { runId: 'psi', qIdx: 0, round: 1, rank: 1 }]);

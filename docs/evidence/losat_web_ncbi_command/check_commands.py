@@ -3,7 +3,9 @@
 
 The commands are those of the fixed searches of web/app/tests/unit/ncbi-command.test.ts, which writes them as the page does
 (`commandWords` and `ncbiCommandWords`, web/app/src/domain/argv.ts). Each command runs with `bash -c` in a folder of its own
-that holds the small files named in FILES under the names of the command.
+that holds the small files named in FILES as the user has them (a `.gz` one compressed); in BLAST+'s folder, each file that its
+command reads under a name of its own (`named`, `ncbiInputs` of argv.ts) is then made under that name as the page says it:
+decompressed, or copied.
 
 1. Options: every option that the engine describes to the page (web/app/src/infra/fake/describe.json, the engine's answer) is
    in `<program> -xmlhelp` of NCBI BLAST+ 2.17.0, so that no option of the page has to be left out of its command.
@@ -53,6 +55,7 @@ FILES: dict[str, dict[str, str]] = {
     'blastn.default': {'my query.fa': MULTI[0], "it's.fa": MULTI[1]},
     'blastn.options': {f'{MADE}.query.fa': MULTI[0], f'{MADE}.subject.fa': MULTI[1]},
     'blastn.compressed': {'q.fa.gz': MULTI[0], 's.fa': MULTI[1]},
+    'blastn.clash': {'x.fa.gz': MULTI[0], 'x.fa': MULTI[1]},
     'blastn.sam': {'q.fa': MULTI[0], 's.fa': MULTI[1]},
     'blastn.window_masker_db': {**MASKED, 'my counts.obinary': 'winmask/counts/mg1655_u9.obinary'},
     'blastn.window_masker_taxid': {**MASKED, '562/wmasker.obinary': 'winmask/counts/mg1655_u9.obinary'},
@@ -83,8 +86,8 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def stage(case: str, folder: Path, decompressed: bool) -> None:
-    """Puts the case's files in the folder; a compressed one as the user has it, or decompressed as the page says for BLAST+."""
+def stage(case: str, folder: Path, named: list[dict]) -> None:
+    """Puts the case's files in the folder as the user has them, then makes each file of `named` under its name, as the page says."""
     for name, file in FILES[case].items():
         sources = sorted(TESTS.glob(file))
         if not sources:
@@ -92,12 +95,13 @@ def stage(case: str, folder: Path, decompressed: bool) -> None:
         for source in sources:
             target = folder / (name if len(sources) == 1 else str(Path(name).parent / source.name))
             target.parent.mkdir(parents=True, exist_ok=True)
-            if not name.endswith('.gz'):
-                shutil.copyfile(source, target)
-            elif decompressed:
-                shutil.copyfile(source, target.with_suffix(''))
-            else:
+            if name.endswith('.gz'):
                 target.write_bytes(gzip.compress(source.read_bytes(), mtime=0))
+            else:
+                shutil.copyfile(source, target)
+    for file in named:
+        given = (folder / file['name']).read_bytes()
+        (folder / file['to']).write_bytes(gzip.decompress(given) if file['decompress'] else given)
 
 
 def run(command: str, folder: Path, path: str) -> tuple[int, bytes, bytes, list[str]]:
@@ -117,8 +121,8 @@ def last_line(text: bytes) -> str:
 def check(case: dict, output: str, work: Path, path: str) -> dict:
     commands = case[output]
     folders = {program: work / case['id'] / output / program for program in ('losat', 'ncbi', 'ncbi_as_given')}
-    stage(case['id'], folders['losat'], False)
-    stage(case['id'], folders['ncbi'], True)
+    stage(case['id'], folders['losat'], [])
+    stage(case['id'], folders['ncbi'], case['named'])
     losat = run(commands['losat'], folders['losat'], path)
     ncbi = run(commands['ncbi'], folders['ncbi'], path)
     tabular = output == 'tabular' or '-outfmt \'6 ' in commands['ncbi']
@@ -139,7 +143,7 @@ def check(case: dict, output: str, work: Path, path: str) -> dict:
         status = 'accepted'
     if case['id'] == 'blastn.compressed':
         # What the page says of the file: BLAST+ does not read it as it is.
-        stage(case['id'], folders['ncbi_as_given'], False)
+        stage(case['id'], folders['ncbi_as_given'], [])
         given = run(commands['losat'].replace('losat ', '', 1), folders['ncbi_as_given'], path)
         detail = f'the compressed file as given: NCBI exit status {given[0]}'
         if given[0] == 0 and given[1] == ncbi[1]:

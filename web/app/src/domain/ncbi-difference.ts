@@ -1,5 +1,5 @@
 import type { ProgramId } from 'losat/domain';
-import { decompressions, optionValue, type PlainNames } from './argv';
+import { ncbiInputs, optionValue, type CommandInputs, type NcbiInput } from './argv';
 
 /**
  * Whether NCBI BLAST+ refuses the argv of a search that LOSAT runs, so that no command of BLAST+ can be shown for it: the
@@ -11,14 +11,24 @@ export function refusedByNcbi(program: ProgramId, argv: readonly string[]): bool
 }
 
 /**
- * What Run details say under BLAST+'s command of a search whose files are compressed: which file to decompress to which
- * name, the names that the command reads (`decompressions`); undefined for a search without such a file. A file that is
- * both query and subject is named once.
+ * What Run details say under BLAST+'s command of a search that it reads a file of under a name of its own (`ncbiInputs`):
+ * which file to decompress, or to copy, to which name; undefined for every other search. A file that is both query and
+ * subject is named once; where two files of the search have one name, the role says which.
  */
-export function decompressNote(argv: readonly string[], plainNames: PlainNames): string | undefined {
-  const pairs = new Map(decompressions(argv, plainNames).map(({ name, to }) => [name, to]));
-  const said = [...pairs].map(([name, to]) => `${name} to ${to}`);
-  return said.length === 0 ? undefined : `NCBI BLAST+ does not read compressed files: decompress ${said.join(' and ')} first.`;
+export function ncbiInputsNote(argv: readonly string[], inputs: CommandInputs): string | undefined {
+  const named = ncbiInputs(argv, inputs).filter(
+    (input, index, all) => all.findIndex((other) => other.name === input.name && other.to === input.to) === index,
+  );
+  const said = (input: NcbiInput) => {
+    const which = named.some((other) => other !== input && other.name === input.name) ? `the ${input.role} ` : '';
+    return `${which}${input.name} to ${input.to}`;
+  };
+  const decompressed = named.filter((input) => input.decompress).map(said);
+  const sentences = decompressed.length === 0 ? [] : [`NCBI BLAST+ does not read compressed files: decompress ${decompressed.join(' and ')} first.`];
+  for (const { name, to } of named.filter((input) => !input.decompress)) {
+    sentences.push(`The query and the subject are two files of one name: copy the subject ${name} to ${to} first.`);
+  }
+  return sentences.length === 0 ? undefined : sentences.join(' ');
 }
 
 /**

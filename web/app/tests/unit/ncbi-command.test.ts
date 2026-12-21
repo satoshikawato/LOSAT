@@ -3,7 +3,7 @@
 // the native LOSAT and with NCBI BLAST+ 2.17.0. With LOSAT_WEB_COMMANDS_OUT=<file>, the commands are written there for it.
 import { writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { buildArgv, commandWords, ncbiCommandWords, shellWords, type ArgvInput, type CommandEnv } from '../../src/domain/argv';
+import { buildArgv, commandWords, ncbiCommandWords, ncbiInputs, shellWords, type ArgvInput, type CommandEnv, type CommandInputs } from '../../src/domain/argv';
 import { refusedByNcbi } from '../../src/domain/ncbi-difference';
 import { ownRunOutput } from '../../src/domain/output-format';
 
@@ -11,7 +11,8 @@ interface FixedCase {
   readonly id: string;
   readonly input: ArgvInput;
   readonly env?: CommandEnv;
-  readonly plainNames?: { readonly query?: string; readonly subject?: string };
+  /** The inputs as the commands know them (`InputSnapshot`): the names of compressed ones once decompressed. */
+  readonly inputs?: CommandInputs;
   /** NCBI BLAST+'s command of the run's own output; undefined where BLAST+ refuses the search. */
   readonly ncbi: string | undefined;
 }
@@ -37,8 +38,15 @@ const FIXED_CASES: readonly FixedCase[] = [
   {
     id: 'blastn.compressed',
     input: { program: 'blastn', queryName: 'q.fa.gz', subjectName: 's.fa', parameters: [], extra: ['-outfmt', '7 std qcovs'] },
-    plainNames: { query: 'q.fa' },
+    inputs: { query: { plainName: 'q.fa' } },
     ncbi: "blastn -query q.fa -subject s.fa -outfmt '7 std qcovs'",
+  },
+  {
+    // REV-NCBICMD1 S1: two files, and the query once decompressed would have the subject's name.
+    id: 'blastn.clash',
+    input: { program: 'blastn', queryName: 'x.fa.gz', subjectName: 'x.fa', parameters: [] },
+    inputs: { query: { plainName: 'x.fa' } },
+    ncbi: 'blastn -query x_1.fa -subject x.fa -outfmt 0',
   },
   {
     id: 'blastn.sam',
@@ -131,15 +139,17 @@ const FIXED_CASES: readonly FixedCase[] = [
 ];
 
 describe("NCBI BLAST+'s command of fixed searches", () => {
-  const cases = FIXED_CASES.map(({ id, input, env, plainNames, ncbi }) => {
+  const cases = FIXED_CASES.map(({ id, input, env, inputs = {}, ncbi }) => {
     const argv = buildArgv(input);
     const refused = refusedByNcbi(input.program, argv);
     const own = ownRunOutput(argv);
     const pair = (output: typeof own) => ({
       losat: shellWords(commandWords(argv, output, env)),
-      ncbi: shellWords(ncbiCommandWords(argv, output, env, plainNames)),
+      ncbi: shellWords(ncbiCommandWords(argv, output, env, inputs)),
     });
-    return { id, program: input.program, expected: ncbi, refused, own: pair(own), tabular: pair(6) };
+    // The files that BLAST+'s command reads under a name of their own, which check_commands.py makes as the page says.
+    const named = ncbiInputs(argv, inputs).map(({ name, to, decompress }) => ({ name, to, decompress }));
+    return { id, program: input.program, expected: ncbi, refused, named, own: pair(own), tabular: pair(6) };
   });
 
   it.each(cases)('$id', ({ expected, refused, own }) => {
@@ -149,6 +159,6 @@ describe("NCBI BLAST+'s command of fixed searches", () => {
 
   const out = process.env['LOSAT_WEB_COMMANDS_OUT'];
   it.skipIf(out === undefined)('writes the commands for check_commands.py', () => {
-    writeFileSync(out!, `${JSON.stringify(cases.map(({ id, program, refused, own, tabular }) => ({ id, program, refused, own, tabular })), null, 1)}\n`);
+    writeFileSync(out!, `${JSON.stringify(cases.map(({ id, program, refused, named, own, tabular }) => ({ id, program, refused, named, own, tabular })), null, 1)}\n`);
   });
 });

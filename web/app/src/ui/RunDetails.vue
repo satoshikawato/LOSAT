@@ -11,7 +11,7 @@ import { commandWords, ncbiCommandWords, optionValue, shellWords, userArgv } fro
 import { COUNTS_FILE, countsPath, parseTaxid } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
 import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts';
-import { approvedDifference, decompressNote, refusedByNcbi } from '../domain/ncbi-difference';
+import { approvedDifference, ncbiInputsNote, refusedByNcbi } from '../domain/ncbi-difference';
 import { ownRunOutput } from '../domain/output-format';
 import { programById } from '../domain/programs';
 import { runInputRecords } from '../domain/run';
@@ -44,20 +44,20 @@ const commandEnv = computed(() => runCommandEnv(snapshot.value));
 /** The run's own output for the single command line. */
 const ownOutput = computed(() => ownRunOutput(snapshot.value.argv));
 const ownOutputTestId = computed(() => (ownOutput.value === CUSTOM_OUTPUT ? 'run-command-custom' : `run-command-${ownOutput.value}`));
-/** The names that the run's compressed inputs have once decompressed. */
-const plainNames = computed(() => ({ query: snapshot.value.query.plainName, subject: snapshot.value.subject.plainName }));
+/** The run's inputs as its commands know them: the names of compressed ones once decompressed, and what each holds. */
+const commandInputs = computed(() => ({ query: snapshot.value.query, subject: snapshot.value.subject }));
 /** NCBI BLAST+'s command for that output; none for a search that BLAST+ refuses. */
 const ncbiCommand = computed(() => {
   const { program, argv } = snapshot.value;
   if (refusedByNcbi(program, argv)) return undefined;
-  return ncbiCommandWords(argv, ownOutput.value, commandEnv.value, plainNames.value);
+  return ncbiCommandWords(argv, ownOutput.value, commandEnv.value, commandInputs.value);
 });
 /** Where both commands read the counts of a taxonomy ID, which the page keeps in the browser. */
 const commandCounts = computed(() => {
   const taxid = parseTaxid(optionValue(snapshot.value.argv, WINDOW_MASKER_TAXID_FLAG) ?? '');
   return taxid === undefined ? undefined : countsPath(taxid);
 });
-const decompress = computed(() => decompressNote(snapshot.value.argv, plainNames.value));
+const ncbiNames = computed(() => ncbiInputsNote(snapshot.value.argv, commandInputs.value));
 const threadsText = computed(() => formatThreadsDetail(snapshot.value.requestedThreads, record.value.threads));
 /** A time in ISO 8601 form, local time (S13 screen review L5: "09/10/2026" read either way). */
 const time = (ms: number | undefined) => (ms === undefined ? '' : formatDateTime(ms));
@@ -237,7 +237,7 @@ const inputs = computed(() => {
         <p class="command-line">
           NCBI BLAST+: <code data-testid="run-command-ncbi"><CommandText :words="ncbiCommand" :takes-value="takesValue" /></code>
         </p>
-        <p v-if="decompress" class="muted small" data-testid="run-command-ncbi-decompress">{{ decompress }}</p>
+        <p v-if="ncbiNames" class="muted small" data-testid="run-command-ncbi-decompress">{{ ncbiNames }}</p>
       </template>
       <p v-if="snapshot.database?.blastdbEnv" class="muted small" data-testid="run-database-blastdb">
         {{ ncbiCommand ? 'Run either command' : 'Run it' }} in the folder that holds

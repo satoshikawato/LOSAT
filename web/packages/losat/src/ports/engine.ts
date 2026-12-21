@@ -7,7 +7,7 @@ import type { OutputFormat } from '../domain/output-format.js';
 import type { ResolvedDefault } from '../domain/parameters.js';
 import type { ProgramId } from '../domain/programs.js';
 import type { CountsFile, CountsUse } from '../domain/counts.js';
-import type { DirectoryFile, MessagePlace, PrintedKind, RegistryFile, RunFile } from '../domain/run-files.js';
+import type { DirectoryFile, MessagePlace, PrintedKind, RegistryFile, RunFile, StrategyFile } from '../domain/run-files.js';
 import type { ToolDescription } from '../domain/tool-description.js';
 import type { RunOutputSink } from './run-output.js';
 
@@ -262,6 +262,8 @@ export interface EngineRunRequest {
   readonly windowMasker?: CountsFile;
   /** The registry file of `-conffile`, under the name that the engine's start reads of the argv (`StartInfo.conffile`). */
   readonly conffile?: RegistryFile;
+  /** The search strategy file of `-import_search_strategy`, under the name that the argv gives. */
+  readonly strategy?: StrategyFile;
 }
 
 /** Thrown (as a rejection) by `run` when `register` read other records than the record table. */
@@ -277,7 +279,7 @@ export class InputMismatchError extends Error {
 
 /**
  * Thrown (as a rejection) by `validate` or `run` when the file given with it (the registry file of
- * `-conffile`, a WindowMasker counts file) could not be read, as a browser refuses a file chosen from the
+ * `-conffile`, the strategy of `-import_search_strategy`, a WindowMasker counts file) could not be read, as a browser refuses a file chosen from the
  * disk that changed after it was chosen: the message is the browser's. An error that crosses a worker
  * keeps its name only (`isFileReadError`).
  */
@@ -362,9 +364,10 @@ export interface EngineGateway {
   /**
    * Checks an argv as the command line does. `registry` is the file of the argv's `-conffile`
    * (`StartInfo.conffile`), which the check reads; it is given to the engine for this check only.
-   * Without it, an argv with `-conffile` gets the CLI's error for a file that is not there.
+   * Without it, an argv with `-conffile` gets the CLI's error for a file that is not there. `strategy` is the
+   * file of the argv's `-import_search_strategy`, given in the same way.
    */
-  validate(argv: readonly string[], registry?: RegistryFile): Promise<ValidationResult>;
+  validate(argv: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult>;
   /**
    * Runs one search and sends its outputs to `output` (ports/run-output.ts): the chunks of
    * every stream, then `end`, all posted before the promise resolves. `output` comes from

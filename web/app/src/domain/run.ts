@@ -76,13 +76,13 @@ export interface CountsRecord extends CountsUse {
 }
 
 /**
- * The registry file of `-conffile` (Additional options; line RG E1w-3b), read when the run was
- * submitted: the run registers its bytes under the name that the argv gives, whatever the chosen
- * file is called. The coordinator holds the bytes until the run ends; the snapshot keeps what tells
+ * The registry file of `-conffile` (line RG E1w-3b) or the search strategy file of `-import_search_strategy` (Additional
+ * options), read when the run was submitted: the run registers its bytes under the name that the argv gives, whatever the
+ * chosen file is called. The coordinator holds the bytes until the run ends; the snapshot keeps what tells
  * the file: its names, its size and its SHA-256.
  */
-export interface ConffileSnapshot {
-  /** The name that the argv's `-conffile` gives (the engine's start reads it). */
+export interface NamedFileSnapshot {
+  /** The name that the argv's option gives. */
   readonly name: string;
   /** The name of the file that the user chose. */
   readonly fileName: string;
@@ -160,7 +160,9 @@ export interface RunSnapshot {
   /** The counts file of `-window_masker_db`; absent without the option (BLASTN only). */
   readonly windowMasker?: CountsSnapshot;
   /** The registry file of the argv's `-conffile`, when one was chosen. */
-  readonly conffile?: ConffileSnapshot;
+  readonly conffile?: NamedFileSnapshot;
+  /** The search strategy file of the argv's `-import_search_strategy`, when one was chosen: the search's options, and its task, are the file's. */
+  readonly strategy?: NamedFileSnapshot;
   /** The argv has `-dryrun` (the engine's start says so): the run reads the arguments and the settings and searches nothing. */
   readonly dryRun?: true;
   /**

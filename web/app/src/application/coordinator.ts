@@ -61,10 +61,10 @@ import {
 } from '../domain/output-format';
 import {
   isTerminal,
-  type ConffileSnapshot,
   type DatabaseSnapshot,
   type InputPart,
   type InputSnapshot,
+  type NamedFileSnapshot,
   type QueryFileSnapshot,
   type RunRecord,
   type RunSnapshot,
@@ -82,7 +82,7 @@ import type { CountsLocks } from '../ports/counts';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
-import { registryName, unreadableConffile } from './conffile';
+import { CONFFILE_FLAG, registryName, STRATEGY_FLAG, strategyName, unreadableFile } from './conffile';
 import { archiveOf, isToolRun, keptOutputOf } from './run-kept';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
@@ -141,6 +141,8 @@ export interface SearchRequest {
    * the name that the engine's start reads of the argv. Not used by an argv without `-conffile`.
    */
   readonly conffile?: File;
+  /** The file chosen for the argv's `-import_search_strategy`, read in the same way under the name that the argv gives. */
+  readonly strategy?: File;
 }
 
 export interface ToolDirectoryFile {
@@ -375,6 +377,8 @@ export class Coordinator {
    * name, the size and the SHA-256.
    */
   private readonly conffiles = new Map<string, Blob>();
+  /** The bytes of the search strategy file of each queued or running run whose argv has `-import_search_strategy`, by run. */
+  private readonly strategies = new Map<string, Blob>();
   /**
    * Read-only directory files of search runs (`-db`, filter lists, `-filtering_db`): held while a run is queued or running,
    * and kept with a completed run that keeps its archive for the outputs made from it (`format`; WUX-3 design §5.2),
@@ -522,7 +526,7 @@ export class Coordinator {
     const queuedAt = this.deps.now();
     // The engine's description of a program, asked once for the requests of this press (a group has one program).
     const descriptions = new Map<ProgramId, Promise<ProgramDescription | undefined>>();
-    // Each registry file read once, with its SHA-256, for the requests of a group that share it.
+    // Each registry or search strategy file read once, with its SHA-256, for the requests of a group that share it.
     const reads = new Map<File, Promise<{ readonly file: Blob; readonly sha256: string }>>();
     for (const [index, request] of requests.entries()) {
       // The number that the run will have (numbers are given on success only, so that a request that fails leaves no gap) and its time.
@@ -543,7 +547,8 @@ export class Coordinator {
           parameters: request.parameters,
           extra: request.extra ?? [],
         });
-        task = await this.taskOfArgv(request.program, probe, descriptions);
+        // A search strategy file gives the search its task: the argv's does not count, and the run has none to say.
+        task = strategyName(probe) === undefined ? await this.taskOfArgv(request.program, probe, descriptions) : undefined;
         const run = { number, program: request.program, ...(task === undefined ? {} : { task }), queuedAt };
         if (request.queryFile !== undefined) {
           queryName = request.queryFile.name;
@@ -578,24 +583,30 @@ export class Coordinator {
         return { ok: false, reason: 'argv', message: uncheckedOptions(error) };
       }
       if (!start.ok) return { ok: false, reason: 'argv', message: start.message };
-      let conffile: Prepared['conffile'];
+      let conffile: NamedFile | undefined;
+      let strategy: NamedFile | undefined;
       const { dryRun, prints } = start.start;
       // The file chosen for the argv's -conffile, under its name (`registryName`: none for `-conffile=`).
-      const conffileName = registryName(start.start);
-      if (conffileName !== undefined && request.conffile !== undefined) {
-        const chosen = request.conffile;
-        let read = reads.get(chosen);
-        if (read === undefined) reads.set(chosen, (read = this.readConffile(chosen)));
+      const read = async (flag: string, name: string | undefined, chosen: File | undefined): Promise<NamedFile | undefined> => {
+        if (name === undefined || chosen === undefined) return undefined;
+        let bytes = reads.get(chosen);
+        if (bytes === undefined) reads.set(chosen, (bytes = this.readNamedFile(chosen)));
         try {
-          const { file, sha256 } = await read;
-          conffile = { snapshot: Object.freeze({ name: conffileName, fileName: chosen.name, size: file.size, sha256 }), file };
+          const { file, sha256 } = await bytes;
+          return { snapshot: Object.freeze({ name, fileName: chosen.name, size: file.size, sha256 }), file };
         } catch (error) {
-          return { ok: false, reason: 'argv', message: unreadableConffile(conffileName, chosen.name, error) };
+          throw new Error(unreadableFile(flag, name, chosen.name, error));
         }
+      };
+      try {
+        conffile = await read(CONFFILE_FLAG, registryName(start.start), request.conffile);
+        strategy = await read(STRATEGY_FLAG, strategyName(argv), request.strategy);
+      } catch (error) {
+        return { ok: false, reason: 'argv', message: failureText(error).message };
       }
       let validation: ValidationResult;
       try {
-        validation = await this.deps.engine.validate(argv, conffile === undefined ? undefined : { name: conffile.snapshot.name, file: conffile.file });
+        validation = await this.deps.engine.validate(argv, givenFile(conffile), givenFile(strategy));
       } catch (error) {
         return { ok: false, reason: 'argv', message: uncheckedOptions(error) };
       }
@@ -609,6 +620,7 @@ export class Coordinator {
         queryName,
         subjectName,
         conffile,
+        strategy,
         dryRun,
         prints,
         dataLoaders: validation.dataLoaders,
@@ -631,10 +643,8 @@ export class Coordinator {
 
   private async freeze(prepared: readonly Prepared[], made: Made): Promise<EnqueueAllResult> {
     const snapshots: RunSnapshot[] = [];
-    /** The bytes of the registry file of each snapshot, in their order. */
-    const conffiles: Array<Blob | undefined> = [];
     const groupId = prepared.length > 1 ? this.deps.newRunId() : undefined;
-    for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
+    for (const [index, { request, number, queuedAt, task, argv, queryName, subjectName, conffile, strategy, dryRun, prints, dataLoaders, parseDeflines }] of prepared.entries()) {
       let query: InputSnapshot;
       let subject: InputSnapshot;
       // The engine's readers of the run's inputs, with its registry data loaders and `-parse_deflines` (line WQA's D16; line RG-XT item X7-5).
@@ -684,13 +694,13 @@ export class Coordinator {
           requestedThreads: request.requestedThreads,
           ...(windowMasker === undefined ? {} : { windowMasker }),
           ...(conffile === undefined ? {} : { conffile: conffile.snapshot }),
+          ...(strategy === undefined ? {} : { strategy: strategy.snapshot }),
           ...(dryRun ? { dryRun: true as const } : {}),
           ...(prints === null ? {} : { prints }),
           queuedAt,
           ...(groupId === undefined ? {} : { group: Object.freeze({ groupId, position: index + 1, size: prepared.length }) }),
         }),
       );
-      conffiles.push(conffile?.file);
     }
     const refused = await this.holdCounts(
       snapshots.flatMap((snapshot, index) => {
@@ -708,8 +718,9 @@ export class Coordinator {
       ...numbered.map((snapshot): RunView => ({ snapshot, status: 'queued', record: {} })),
     ]);
     for (const [index, snapshot] of numbered.entries()) {
-      const file = conffiles[index];
-      if (file !== undefined) this.conffiles.set(snapshot.runId, file);
+      const { conffile, strategy } = prepared[index]!;
+      if (conffile !== undefined) this.conffiles.set(snapshot.runId, conffile.file);
+      if (strategy !== undefined) this.strategies.set(snapshot.runId, strategy.file);
       const directory = prepared[index]!.request.files;
       if (directory !== undefined && directory.length > 0) this.runDirectories.set(snapshot.runId, directory);
       this.queue.push(snapshot.runId);
@@ -737,6 +748,7 @@ export class Coordinator {
     if (queuedIndex >= 0) {
       this.queue.splice(queuedIndex, 1);
       this.conffiles.delete(runId);
+      this.strategies.delete(runId);
       this.runDirectories.delete(runId);
       this.toolDirectories.delete(runId);
       this.deps.sessionFiles?.release(`run:${runId}`);
@@ -1108,10 +1120,10 @@ export class Coordinator {
   }
 
   /**
-   * Reads the file chosen for `-conffile` once: its bytes as a Blob (a copy that the file's later
+   * Reads the file chosen for `-conffile` or `-import_search_strategy` once: its bytes as a Blob (a copy that the file's later
    * changes do not reach), the run's input, and their SHA-256.
    */
-  private async readConffile(chosen: File): Promise<{ readonly file: Blob; readonly sha256: string }> {
+  private async readNamedFile(chosen: File): Promise<{ readonly file: Blob; readonly sha256: string }> {
     const bytes = new Uint8Array(await chosen.arrayBuffer());
     return { file: new Blob([bytes]), sha256: await this.deps.digest(bytes) };
   }
@@ -1296,6 +1308,7 @@ export class Coordinator {
     }
     const { snapshot } = view;
     const conffile = this.conffiles.get(runId);
+    const strategy = this.strategies.get(runId);
     const files = this.runDirectories.get(runId);
     let staged = false;
     const startedAt = this.deps.now();
@@ -1332,6 +1345,7 @@ export class Coordinator {
           requestedThreads: snapshot.requestedThreads,
           ...(snapshot.windowMasker === undefined ? {} : { windowMasker: snapshot.windowMasker }),
           ...(snapshot.conffile === undefined || conffile === undefined ? {} : { conffile: { name: snapshot.conffile.name, file: conffile } }),
+          ...(snapshot.strategy === undefined || strategy === undefined ? {} : { strategy: { name: snapshot.strategy.name, file: strategy } }),
         },
         output,
         (phase) => this.onPhase(runId, phase),
@@ -1403,6 +1417,7 @@ export class Coordinator {
       // archive (`format`; WUX-3 design §5.2), whose blast_formatter reads the registry as the search did; any other run
       // lets them go: one that does not complete, and one from which nothing is made (`archiveOf`: no archive, as a dry
       // run, or a lost one). The snapshot keeps the registry's name, size and SHA-256.
+      this.strategies.delete(runId);
       const ended = this.findSearch(runId);
       const archive = ended === undefined ? undefined : archiveOf(ended);
       if (archive === undefined || 'lost' in archive) {
@@ -1731,6 +1746,17 @@ function madeKey(runId: string, value: string): string {
   return `${runId}\n${value}`;
 }
 
+/** A file that an option of the argv names, read from the file chosen for it: what the snapshot keeps of it, and its bytes. */
+interface NamedFile {
+  readonly snapshot: NamedFileSnapshot;
+  readonly file: Blob;
+}
+
+/** The file as the engine takes it, under the argv's name. */
+function givenFile(named: NamedFile | undefined): { readonly name: string; readonly file: Blob } | undefined {
+  return named === undefined ? undefined : { name: named.snapshot.name, file: named.file };
+}
+
 /** A request that the engine validated, with its argv, the names of its inputs, and what the engine's start read of it. */
 interface Prepared {
   readonly request: SearchRequest;
@@ -1742,8 +1768,10 @@ interface Prepared {
   readonly argv: readonly string[];
   readonly queryName: string;
   readonly subjectName: string;
-  /** The registry file of the argv's `-conffile`, read from the chosen file: what the snapshot keeps of it, and its bytes. */
-  readonly conffile: { readonly snapshot: ConffileSnapshot; readonly file: Blob } | undefined;
+  /** The registry file of the argv's `-conffile`. */
+  readonly conffile: NamedFile | undefined;
+  /** The search strategy file of the argv's `-import_search_strategy`, in the same way. */
+  readonly strategy: NamedFile | undefined;
   readonly dryRun: boolean;
   /** What the run prints in place of a search, as the engine's start says; null for a search. */
   readonly prints: PrintedKind | null;

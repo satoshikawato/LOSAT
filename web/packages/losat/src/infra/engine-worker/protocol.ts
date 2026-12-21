@@ -5,7 +5,7 @@
 // thread drops messages of an older one.
 import type { RecordKey, ShownIds } from '../../domain/dataset.js';
 import type { CountsUse } from '../../domain/counts.js';
-import type { DirectoryFile, MessagePlace, RegistryFile, RunFile } from '../../domain/run-files.js';
+import type { DirectoryFile, MessagePlace, RegistryFile, RunFile, StrategyFile } from '../../domain/run-files.js';
 import type { ToolFrame } from '../../domain/tool-frames.js';
 import type { EnginePhase, ToolValidation } from '../../ports/engine.js';
 import type { OutputStream, RunOutputMessage } from '../../ports/run-output.js';
@@ -118,6 +118,8 @@ export interface WorkerRun {
    * validated and released after the run; no later search of the instance reads it.
    */
   readonly conffile?: RegistryFile;
+  /** The search strategy file of `-import_search_strategy` (EngineRunRequest.strategy): held as the registry file is. */
+  readonly strategy?: StrategyFile;
 }
 
 /**

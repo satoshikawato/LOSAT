@@ -1,13 +1,13 @@
 <script setup lang="ts">
 // Parameter sections driven by a `FormModel` (Search's "Algorithm parameters" and tool forms'
 // option sections): rows share one label column via CSS subgrid, with optional pair selects,
-// "Additional options" and a `-conffile` picker at the end of the last section.
-import { computed, ref } from 'vue';
+// "Additional options" and the pickers of the files that they name at the end of the last section.
+import { computed } from 'vue';
 import { fieldRows, type PairRow } from '../domain/parameters';
 import type { ParameterField as Field } from '../domain/programs';
-import { formatBytes } from './format';
 import type { FormModel } from './form-model';
 import HelpTip from './HelpTip.vue';
+import NamedFileRow from './NamedFileRow.vue';
 import ParameterField from './ParameterField.vue';
 import ParameterPair from './ParameterPair.vue';
 import { REFUSAL_ID, refusedMark } from './refusal';
@@ -24,17 +24,6 @@ const extraChanged = computed(() => extra.value.trim() !== '');
 /** A refusal of a word typed there, or of its text, marks the row's text box (WA2-AX-05). */
 const extraRefused = computed(() => props.model.refusal?.extra === true);
 const refusalId = computed(() => props.model.refusalId ?? REFUSAL_ID);
-const conffileName = computed(() => props.model.conffileName);
-const conffile = computed(() => props.model.conffile);
-const conffileInput = ref<HTMLInputElement | null>(null);
-
-function onConffile(event: Event): void {
-  const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (file !== undefined) props.model.setConffile?.(file);
-  // The same file can be chosen again after it is removed.
-  input.value = '';
-}
 </script>
 
 <template>
@@ -113,49 +102,10 @@ function onConffile(event: Event): void {
           </span>
         </div>
       </div>
-      <!-- The file that -conffile names, chosen as the counts file of a row is (ParameterField): the search reads it under that name. -->
-      <div
-        v-if="index === sections.length - 1 && conffileName !== undefined && model.setConffile"
-        class="param-row"
-        :class="{ changed: conffile !== undefined }"
-        data-kind="conffile"
-        :data-testid="`${prefix}-conffile`"
-      >
-        <span :id="`${prefix}-conffile-label`" class="param-label">
-          <span v-if="conffile" class="changed-mark" aria-hidden="true">♦</span>
-          <span class="flag">-conffile</span> <span :data-testid="`${prefix}-conffile-argv`">{{ conffileName }}</span>
-        </span>
-        <div class="param-control">
-          <span class="file-pick">
-            <button type="button" :aria-describedby="`${prefix}-conffile-label`" :data-testid="`${prefix}-conffile-choose`" @click="conffileInput?.click()">
-              {{ conffile ? 'Change file…' : 'Choose file…' }}
-            </button>
-            <!-- Opened by the button: out of the accessibility tree, as the inputs' file field (WA2-AX-13). -->
-            <input
-              ref="conffileInput"
-              class="visually-hidden"
-              type="file"
-              tabindex="-1"
-              aria-hidden="true"
-              aria-label="The file of -conffile"
-              :data-testid="`${prefix}-conffile-file`"
-              @change="onConffile"
-            />
-            <span class="hint-line">
-              <template v-if="conffile">
-                <span class="file-name" :data-testid="`${prefix}-conffile-name`">{{ conffile.name }} ({{ formatBytes(conffile.size) }})</span><wbr />
-                <button type="button" class="link" :data-testid="`${prefix}-conffile-remove`" @click="model.setConffile(undefined)">Remove</button>
-              </template>
-              <span v-else class="file-missing" role="status" :data-testid="`${prefix}-conffile-missing`">Choose the file that the search reads as {{ conffileName }}.</span>
-              <HelpTip
-                :id="`${prefix}-conffile`"
-                label="About -conffile"
-                text="The settings file that the losat command line reads with -conffile, in place of the program's .ini file: the search reads the file chosen here under the name in Additional options."
-              />
-            </span>
-          </span>
-        </div>
-      </div>
+      <!-- The files that Additional options name. -->
+      <template v-if="index === sections.length - 1">
+        <NamedFileRow v-for="file in model.namedFiles" :key="file.key" :field="file" :prefix="prefix" />
+      </template>
     </div>
   </div>
 </template>

@@ -4,7 +4,7 @@
 import type { ToolParameterDescription } from 'losat/domain';
 import type { ParameterDescription } from 'losat/ports';
 import type { BlastFormatterDraft, BlastFormatterDraftState } from '../application/blast-formatter-draft';
-import { registryName } from '../application/conffile';
+import { CONFFILE_FLAG, registryName, STRATEGY_FLAG, strategyNameOf } from '../application/conffile';
 import type { CountsLoader } from '../application/counts';
 import type { DatabasePickDraft, DraftState, SearchDraft } from '../application/draft';
 import type { MakeblastdbDraft, MakeblastdbDraftState } from '../application/makeblastdb-draft';
@@ -48,6 +48,19 @@ export interface FormRefusal {
   readonly flags: ReadonlySet<string>;
 }
 
+/** A file that an option of "Additional options" names, and the one chosen for it. */
+export interface NamedFileField {
+  readonly key: 'conffile' | 'strategy';
+  readonly flag: string;
+  /** The name that the option gives. */
+  readonly name: string;
+  readonly file: File | undefined;
+  readonly help: string;
+  /** What the search does with the form once the file is chosen. */
+  readonly note?: string;
+  setFile(file: File | undefined): void;
+}
+
 export interface FormModel {
   /** Identifies the form's current mode/stage so Vue keys controls separately across switches. */
   readonly key: string;
@@ -71,9 +84,8 @@ export interface FormModel {
   readonly extra?: string;
   readonly extraHelp?: string;
   setExtra?(text: string): void;
-  readonly conffileName?: string;
-  readonly conffile?: File;
-  setConffile?(file: File | undefined): void;
+  /** The files that Additional options name (`-conffile`, `-import_search_strategy`), a row for each. */
+  readonly namedFiles?: readonly NamedFileField[];
   readonly queryGencodes?: readonly number[];
   readonly subjectGencodes?: readonly number[];
   taxidFieldOf?(flag: string): ParameterField | undefined;
@@ -119,6 +131,39 @@ function draftActions(draft: { setField(flag: string, value: FieldValue): void; 
   };
 }
 
+/** The files that the search's Additional options name: of `-conffile` as the engine's start read it, and of `-import_search_strategy` for a program that has it. */
+function namedFiles(draft: SearchDraft, state: DraftState): readonly NamedFileField[] {
+  const conffile = registryName(state.start);
+  const strategy = state.description?.parameters.some((option) => option.flag === STRATEGY_FLAG) === true ? strategyNameOf(state.extra[state.program]) : undefined;
+  return [
+    ...(conffile === undefined
+      ? []
+      : [
+          {
+            key: 'conffile' as const,
+            flag: CONFFILE_FLAG,
+            name: conffile,
+            file: state.conffiles[state.program],
+            help: "The settings file that the losat command line reads with -conffile, in place of the program's .ini file: the search reads the file chosen here under the name in Additional options.",
+            setFile: (file: File | undefined) => draft.setConffile(file),
+          },
+        ]),
+    ...(strategy === undefined
+      ? []
+      : [
+          {
+            key: 'strategy' as const,
+            flag: STRATEGY_FLAG,
+            name: strategy,
+            file: state.strategies[state.program],
+            help: 'A search strategy, as a search with -export_search_strategy writes it: the search reads the file chosen here under the name in Additional options.',
+            note: "The search takes its options from this file. The Query and the Subject are the form's, not the file's. A warning in the results names each option of the form that the file overrides.",
+            setFile: (file: File | undefined) => draft.setStrategy(file),
+          },
+        ]),
+  ];
+}
+
 /** Adapts `SearchDraft` + `DraftState` into a `FormModel` for ParameterField / ParameterForm / ParameterPair. */
 export function searchFormModel(draft: SearchDraft, state: DraftState, extras: SearchFormModelOptions = {}): FormModel {
   const program = programById(state.program);
@@ -129,8 +174,6 @@ export function searchFormModel(draft: SearchDraft, state: DraftState, extras: S
     state.descriptionUnavailable === true
       ? []
       : sectionsAt(program, options, 'algorithm').filter((section) => sectionShown(section, values, options));
-  const conffileName = registryName(state.start);
-  const conffile = state.conffiles[state.program];
   const currentRefusal = refusal(state);
 
   return {
@@ -149,9 +192,7 @@ export function searchFormModel(draft: SearchDraft, state: DraftState, extras: S
     sections,
     extra: state.extra[state.program],
     extraHelp: SEARCH_EXTRA_HELP,
-    ...(conffileName === undefined ? {} : { conffileName }),
-    ...(conffile === undefined ? {} : { conffile }),
-    setConffile: (file) => draft.setConffile(file),
+    namedFiles: namedFiles(draft, state),
     ...(state.description?.queryGencodes === undefined ? {} : { queryGencodes: state.description.queryGencodes }),
     ...(state.description?.subjectGencodes === undefined ? {} : { subjectGencodes: state.description.subjectGencodes }),
     taxidFieldOf: (flag) =>

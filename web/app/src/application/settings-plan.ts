@@ -17,16 +17,16 @@ import { seqdbNames } from '../domain/list-flags';
 import { describedSections, type FieldValue, type FormValues } from '../domain/parameters';
 import { programById, querySourcesOf, sequenceKind } from '../domain/programs';
 import type { RegionText } from '../domain/region';
-import type { DatabaseSnapshot, RunSnapshot } from '../domain/run';
+import type { DatabaseSnapshot, NamedFileSnapshot, RunSnapshot } from '../domain/run';
 import { readOptions, type ArgvOption, type SearchSettings } from '../domain/settings-file';
+import { CONFFILE_FLAG, STRATEGY_FLAG } from './conffile';
 import type { DraftState, QuerySource, SubjectSource } from './draft';
 
-const CONFFILE = '-conffile';
 const FILE_QUERY: Readonly<Record<string, Exclude<QuerySource, 'fasta'>>> = { '-in_pssm': 'pssm', '-in_msa': 'msa' };
 const MSA_MASTER = '-msa_master_idx';
 const MSA_IGNORE = '-ignore_msa_master';
 /** The options that every program reads and the engine's `describe` does not list, and whether they take a value. */
-const UNDESCRIBED: Readonly<Record<string, boolean>> = { '-outfmt': true, '-logfile': true, [CONFFILE]: true, '-dryrun': false };
+const UNDESCRIBED: Readonly<Record<string, boolean>> = { '-outfmt': true, '-logfile': true, [CONFFILE_FLAG]: true, '-dryrun': false };
 
 export interface SettingsPlan {
   /** The form's values of the program; an option that is not among them has its default. */
@@ -35,6 +35,8 @@ export interface SettingsPlan {
   readonly extra: string;
   /** `extra` has a `-conffile` whose registry file the form does not hold: one chosen for another goes. */
   readonly asksConffile: boolean;
+  /** The same of `-import_search_strategy` and its search strategy file. */
+  readonly asksStrategy: boolean;
   readonly threads: number | 'auto';
   /** The Query's and the Subject's source that the options need; undefined: any that the form has. */
   readonly querySource?: QuerySource;
@@ -84,6 +86,7 @@ export function planSettings(
   let msaMasterIdx = '';
   let ignoreMsaMaster = false;
   let asksConffile = false;
+  let asksStrategy = false;
 
   /** Puts one option into the form; the reason why it was not applied, or undefined. */
   const apply = ({ flag, value, words }: ArgvOption): string | undefined => {
@@ -157,10 +160,15 @@ export function planSettings(
       } else values[flag] = text;
       return undefined;
     }
-    if (flag === CONFFILE && !holdsConffile(state, text, run)) {
-      // The option stays: the form asks for the file of a -conffile that its words name.
+    // The option stays: the form asks for the file that its words name.
+    if (flag === CONFFILE_FLAG && !holdsNamedFile(state, flag, state.conffiles[state.program], text, run, run?.conffile)) {
       extra.push(...words);
       asksConffile = true;
+      return 'choose the file';
+    }
+    if (flag === STRATEGY_FLAG && grammar.has(flag) && !holdsNamedFile(state, flag, state.strategies[state.program], text, run, run?.strategy)) {
+      extra.push(...words);
+      asksStrategy = true;
       return 'choose the file';
     }
     if (run === undefined) {
@@ -192,6 +200,7 @@ export function planSettings(
     files: Object.freeze(files),
     extra: shellWords(extra),
     asksConffile,
+    asksStrategy,
     threads,
     ...(querySource === undefined ? {} : { querySource }),
     msaMasterIdx,
@@ -221,13 +230,19 @@ function holdsDatabase(discovery: BlastDbDiscovery | undefined, name: string, ki
   );
 }
 
-/** Whether the form holds the registry file of `-conffile <name>`: the run's own, or the one chosen for the same name. */
-function holdsConffile(state: DraftState, name: string, run: RunSnapshot | undefined): boolean {
-  const file = state.conffiles[state.program];
+/** Whether `file` of the form is the one of `flag name`: the run's own (`of`), or the one chosen for the same name. */
+function holdsNamedFile(
+  state: DraftState,
+  flag: string,
+  file: File | undefined,
+  name: string,
+  run: RunSnapshot | undefined,
+  of: NamedFileSnapshot | undefined,
+): boolean {
   if (file === undefined) return false;
-  if (run !== undefined) return run.conffile !== undefined && file.name === run.conffile.fileName && file.size === run.conffile.size;
+  if (run !== undefined) return of !== undefined && file.name === of.fileName && file.size === of.size;
   try {
-    return optionValue(splitOptions(state.extra[state.program]), CONFFILE) === name;
+    return optionValue(splitOptions(state.extra[state.program]), flag) === name;
   } catch {
     return false;
   }

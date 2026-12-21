@@ -101,7 +101,7 @@ import type { DataGateway, SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
 import { failureSentence, withRemedy } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
-import { registryName, unreadableConffile } from './conffile';
+import { CONFFILE_FLAG, registryName, STRATEGY_FLAG, strategyNameOf, unreadableFile } from './conffile';
 import type { EnqueueAllResult, MadeDatabase, SearchRequest } from './coordinator';
 import { planSettings } from './settings-plan';
 import { SourceRace, type RaceStanding } from './source-race';
@@ -353,6 +353,8 @@ export interface DraftState {
    * working session, as the sources do.
    */
   readonly conffiles: Readonly<Partial<Record<ProgramId, File>>>;
+  /** The search strategy file chosen for the `-import_search_strategy` of each program's Additional options, held as `conffiles` are. */
+  readonly strategies: Readonly<Partial<Record<ProgramId, File>>>;
   /** The Job Title of the next runs, as typed ('' for none); never part of the argv. */
   readonly title: string;
   readonly threads: number | 'auto';
@@ -512,6 +514,7 @@ export class SearchDraft {
       counts: Object.freeze({}),
       extra: Object.fromEntries(PROGRAMS.map((program) => [program.id, ''])) as Record<ProgramId, string>,
       conffiles: Object.freeze({}),
+      strategies: Object.freeze({}),
       title: '',
       threads: 'auto',
       fetchSource: 'fastest',
@@ -1036,11 +1039,20 @@ export class SearchDraft {
    * own, and "Run LOSAT" reads it once for the runs (Coordinator.enqueueAll).
    */
   setConffile(file: File | undefined): void {
-    const { program, conffiles } = this.state.get();
-    const next = { ...conffiles };
+    this.setNamedFile('conffiles', file);
+  }
+
+  /** Chooses the file of the `-import_search_strategy` that the program's Additional options give, as `setConffile` does. */
+  setStrategy(file: File | undefined): void {
+    this.setNamedFile('strategies', file);
+  }
+
+  private setNamedFile(of: 'conffiles' | 'strategies', file: File | undefined): void {
+    const { program, [of]: chosen } = this.state.get();
+    const next = { ...chosen };
     if (file === undefined) delete next[program];
     else next[program] = file;
-    this.set({ conffiles: Object.freeze(next), message: undefined });
+    this.set({ [of]: Object.freeze(next), message: undefined });
     this.scheduleValidation();
   }
 
@@ -1659,6 +1671,7 @@ export class SearchDraft {
     if (plan.missing.includes('query')) this.setQueryFile(undefined);
     if (run?.database !== undefined && plan.missing.includes('subject')) this.askForDatabase(run.database);
     if (plan.asksConffile) this.setConffile(undefined);
+    if (plan.asksStrategy) this.setStrategy(undefined);
     const { values, files, extra, queryFile, subjectSource, database } = this.state.get();
     this.set({
       values: { ...values, [program]: plan.values },
@@ -1863,6 +1876,7 @@ export class SearchDraft {
     // The file of the argv's -conffile, which the engine's start named at the validation (idle).
     const state = this.state.get();
     const conffile = registryName(state.start) === undefined ? undefined : state.conffiles[program];
+    const strategy = this.strategyFile(program)?.file;
 
     // Assemble local BLAST database metadata and read-only run directory files (WQA D12b + RG-D4 W2).
     const activeFilterFiles = this.activeDatabaseFilterFiles(state);
@@ -1931,6 +1945,7 @@ export class SearchDraft {
       ...(windowMasker === undefined ? {} : { windowMasker }),
       ...(kept === undefined ? {} : { windowMaskerOrigin: kept.origin }),
       ...(conffile === undefined ? {} : { conffile }),
+      ...(strategy === undefined ? {} : { strategy }),
       ...(title.trim() === '' ? {} : { title }),
     };
 
@@ -1998,6 +2013,7 @@ export class SearchDraft {
     }
     const state = this.state.get();
     const conffile = registryName(state.start) === undefined ? undefined : state.conffiles[program];
+    const strategy = this.strategyFile(program)?.file;
     return this.deps.enqueueAll([
       {
         program,
@@ -2007,6 +2023,7 @@ export class SearchDraft {
         ...(extra.length === 0 ? {} : { extra }),
         requestedThreads: threads,
         ...(conffile === undefined ? {} : { conffile }),
+      ...(strategy === undefined ? {} : { strategy }),
         ...(title.trim() === '' ? {} : { title }),
       },
     ]);
@@ -2746,7 +2763,8 @@ export class SearchDraft {
     this.set({ validation: { state: 'checking' } });
     let validation: Validation;
     let start: StartInfo | undefined;
-    let registry: ChosenRegistryFile | undefined;
+    let registry: ChosenFile | undefined;
+    let strategy: ChosenFile | undefined;
     // The reader settings of the argv's run, where the engine read them.
     let dataLoaders: boolean | undefined;
     let parseDeflines: boolean | undefined;
@@ -2769,7 +2787,8 @@ export class SearchDraft {
       } else {
         start = started.start;
         registry = this.registryFile(program, start);
-        const result = await this.deps.engine.validate(argv, registry);
+        strategy = this.strategyFile(program);
+        const result = await this.deps.engine.validate(argv, registry, strategy);
         validation = result.ok ? { state: 'ok' } : { state: 'invalid', message: result.message };
         // Also from a refused argv whose registry the engine read (line WQA's D13 round 3, L1): the setting does not depend
         // on the option that it refuses.
@@ -2777,9 +2796,8 @@ export class SearchDraft {
         if (result.parseDeflines !== undefined) parseDeflines = result.parseDeflines;
       }
     } catch (error) {
-      // The chosen file changed or went after it was chosen: the browser no longer reads it.
-      const message =
-        registry !== undefined && isFileReadError(error) ? unreadableConffile(registry.name, registry.file.name, error) : failureText(error).message;
+      // The chosen file changed or went after it was chosen: the browser no longer reads it. Of two, the one that it refuses is named.
+      const message = isFileReadError(error) ? await this.unreadable(registry, strategy, error) : failureText(error).message;
       // A part of LOSAT that could not be loaded is not a refusal of the options (line WQA's sweep, D1).
       validation = isUnavailable(error) ? { state: 'unavailable', message } : { state: 'invalid', message };
     }
@@ -2792,10 +2810,26 @@ export class SearchDraft {
   }
 
   /** The registry file of the argv's `-conffile`: the chosen file under the argv's name (`registryName`); undefined without either. */
-  private registryFile(program: ProgramId, start: StartInfo): ChosenRegistryFile | undefined {
+  private registryFile(program: ProgramId, start: StartInfo): ChosenFile | undefined {
     const name = registryName(start);
     const file = this.state.get().conffiles[program];
     return name === undefined || file === undefined ? undefined : { name, file };
+  }
+
+  /** The search strategy file of the words' `-import_search_strategy`: the chosen file under the name that they give; undefined without either. */
+  private strategyFile(program: ProgramId): ChosenFile | undefined {
+    const name = strategyNameOf(this.state.get().extra[program]);
+    const file = this.state.get().strategies[program];
+    return name === undefined || file === undefined ? undefined : { name, file };
+  }
+
+  /** What to say of the file, of the two that a validation was given, that the browser no longer reads. */
+  private async unreadable(registry: ChosenFile | undefined, strategy: ChosenFile | undefined, error: unknown): Promise<string> {
+    const reads = async (file: File): Promise<boolean> => file.slice(0, 1).arrayBuffer().then(() => true, () => false);
+    if (registry !== undefined && (strategy === undefined || !(await reads(registry.file)))) {
+      return unreadableFile(CONFFILE_FLAG, registry.name, registry.file.name, error);
+    }
+    return strategy === undefined ? failureText(error).message : unreadableFile(STRATEGY_FLAG, strategy.name, strategy.file.name, error);
   }
 
   /**
@@ -2969,8 +3003,8 @@ function fetchProblem(result: Exclude<FetchResult, { ok: true }>, source: FetchS
   }
 }
 
-/** The registry file of a validation: the File chosen for `-conffile`, under the argv's name. */
-interface ChosenRegistryFile extends RegistryFile {
+/** A named file of a validation: the File chosen for `-conffile` or `-import_search_strategy`, under the argv's name. */
+interface ChosenFile extends RegistryFile {
   readonly file: File;
 }
 

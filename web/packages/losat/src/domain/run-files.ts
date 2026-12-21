@@ -1,6 +1,6 @@
 // The files of NCBI's application start and end that are not inputs or outputs of a search (line RG
 // item E1w-3b; docs/web/abi_v2.md §4, §5): the registry file of `-conffile`, which a host gives the
-// engine (`file_begin` kind 2), and the files that a run makes besides its outputs (stream 8: the file
+// engine (`file_begin` kind 2), the search strategy file of `-import_search_strategy` (kind 3), and the files that a run makes besides its outputs (stream 8: the file
 // of `-logfile NAME` and, line RG item F1w, the search strategy file of `-export_search_strategy NAME`),
 // which the engine sends after the run as a ZIP archive of stored entries.
 
@@ -9,6 +9,15 @@
  * *start*). A Blob crosses to a worker without a copy of its bytes; the engine reads it in chunks.
  */
 export interface RegistryFile {
+  readonly name: string;
+  readonly file: Blob;
+}
+
+/**
+ * The search strategy file of `-import_search_strategy` (`file_begin` kind 3): the file, under the name that the argv
+ * gives. The engine's import reads it in each `validate`, `register_inputs` and `run` of the argv, as the command line does.
+ */
+export interface StrategyFile {
   readonly name: string;
   readonly file: Blob;
 }

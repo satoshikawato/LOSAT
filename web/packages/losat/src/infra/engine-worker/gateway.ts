@@ -23,7 +23,7 @@
 // giveThreads; line NP WW4k).
 import type { CountsFile } from '../../domain/counts.js';
 import { toError } from '../../domain/failure.js';
-import type { DirectoryFile, RegistryFile } from '../../domain/run-files.js';
+import type { DirectoryFile, RegistryFile, StrategyFile } from '../../domain/run-files.js';
 import { parseToolDescription, type ToolDescription } from '../../domain/tool-description.js';
 import {
   InputMismatchError,
@@ -224,8 +224,8 @@ export class WasmEngine implements EngineGateway, ToolEngine {
     return this.options.control.start(argv);
   }
 
-  validate(argv: readonly string[], registry?: RegistryFile): Promise<ValidationResult> {
-    return this.options.control.validate(argv, registry);
+  validate(argv: readonly string[], registry?: RegistryFile, strategy?: StrategyFile): Promise<ValidationResult> {
+    return this.options.control.validate(argv, registry, strategy);
   }
 
   run(request: EngineRunRequest, output: RunOutputSink, onPhase: (phase: EnginePhase) => void): Promise<RuntimeInfo> {
@@ -470,6 +470,7 @@ export class WasmEngine implements EngineGateway, ToolEngine {
       ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
       ...(request.windowMasker === undefined ? {} : { windowMasker: workerCounts(request.windowMasker) }),
       ...(request.conffile === undefined ? {} : { conffile: request.conffile }),
+      ...(request.strategy === undefined ? {} : { strategy: request.strategy }),
     };
     generation.worker.postMessage(command);
   }

@@ -10,7 +10,7 @@
 // failed (stream 9: the Data worker drops what it received of that output). A BLASTN search
 // with -window_masker_db also gives the engine the counts file, which the instance holds for
 // later BLASTN searches. A search with -conffile gives the engine the registry file for that
-// search only, and the files that a run makes besides its outputs (stream 8: the file of
+// search only, and one with -import_search_strategy the search strategy file; the files that a run makes besides its outputs (stream 8: the file of
 // -logfile) come back with its result, or with its error when it fails (line RG E1w-3b); they
 // never go to the Data worker. Where the run's messages go (stream 10: the diagnostics, the file of
 // -logfile, or nowhere) comes back with its result too (line WQA's sweep, D7, 2026-11-20), and so does
@@ -33,6 +33,7 @@ import {
   DISCARD_STREAM,
   EngineCallError,
   FILE_REGISTRY,
+  FILE_SEARCH_STRATEGY,
   FILE_WINDOW_MASKER_COUNTS,
   loadFile,
   MESSAGES_STREAM,
@@ -180,7 +181,7 @@ export class EngineRuntime {
     // successor. Its calls into the instance are uses of their own, with the file's chunks read
     // between them.
     let windowMasker: CountsUse | undefined;
-    let registry: number | undefined;
+    const named: number[] = [];
     try {
       windowMasker = await this.counts(loaded, request, use);
       // The registry file of -conffile, which the start of `validate` and `run` reads (ABI v2 §4),
@@ -189,18 +190,25 @@ export class EngineRuntime {
       // file, whose name it cannot take while the instance holds that file.
       if (request.conffile !== undefined) {
         const { name, file } = request.conffile;
-        registry = (await loadFile(loaded.instance.abi, FILE_REGISTRY, name, file, (body) => inUse(use, body))).handle;
+        named.push((await loadFile(loaded.instance.abi, FILE_REGISTRY, name, file, (body) => inUse(use, body))).handle);
+      }
+      // The search strategy of -import_search_strategy, which `validate`, `register_inputs` and `run` read: in the same way.
+      if (request.strategy !== undefined) {
+        const { name, file } = request.strategy;
+        named.push((await loadFile(loaded.instance.abi, FILE_SEARCH_STRATEGY, name, file, (body) => inUse(use, body))).handle);
       }
     } catch (error) {
       // A trap while a file was given to the engine: the next search loads the module again
       // (a stopped threaded instance is ended by the Gateway, as in `search`).
-      if (loaded.instance.abi.stoppedBy !== undefined && loaded.path === 'serial') this.dispose();
+      const { abi } = loaded.instance;
+      if (abi.stoppedBy === undefined && named.length > 0) inUse(use, () => named.forEach((handle) => abi.fileRelease(handle)));
+      if (abi.stoppedBy !== undefined && loaded.path === 'serial') this.dispose();
       throw error;
     }
     if (use !== undefined && !use.enter()) throw new Error(ENDING);
     try {
       if (use !== undefined) this.options.onUse?.();
-      return this.search(loaded, request, output, fallbackReason, phase, windowMasker, registry);
+      return this.search(loaded, request, output, fallbackReason, phase, windowMasker, named);
     } finally {
       use?.leave();
     }
@@ -291,7 +299,7 @@ export class EngineRuntime {
     }
   }
 
-  /** The search of `run` on the instance that `run` chose, with the handle of the registry file that `run` gave the engine. */
+  /** The search of `run` on the instance that `run` chose, with the handles of the named files (registry, search strategy) that `run` gave the engine. */
   private search(
     loaded: Loaded,
     request: WorkerRun,
@@ -299,15 +307,14 @@ export class EngineRuntime {
     fallbackReason: string | undefined,
     phase: (phase: EnginePhase) => void,
     windowMasker: CountsUse | undefined,
-    registryHandle: number | undefined,
+    named: number[],
   ): WorkerRunResult {
     const threads = loaded.path === 'threaded' ? request.threads : 1;
     const argv = [...request.argv, '-num_threads', String(threads)];
     const abi = loaded.instance.abi;
-    // What the engine holds for this search alone: the registry file of -conffile, the query, and the
+    // What the engine holds for this search alone: the files of -conffile and -import_search_strategy, the query, and the
     // subject of inputs read together for this argv (`registerInputs`). Each is released once, before
     // `end` or when the search fails, unless the instance stopped.
-    let registry = registryHandle;
     let query: number | undefined;
     let ownSubject: number | undefined;
     const release = () => {
@@ -322,11 +329,7 @@ export class EngineRuntime {
         ownSubject = undefined;
         abi.release(handle);
       }
-      if (registry !== undefined) {
-        const handle = registry;
-        registry = undefined;
-        abi.fileRelease(handle);
-      }
+      for (const handle of named.splice(0)) abi.fileRelease(handle);
     };
     try {
       // The files that the argv names, opened by the engine from here on (validate checks some of them, as the CLI does),

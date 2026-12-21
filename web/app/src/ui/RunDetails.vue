@@ -153,6 +153,13 @@ const inputs = computed(() => {
             <span data-testid="run-conffile">{{ snapshot.conffile.name }}: {{ snapshot.conffile.fileName }}, {{ formatBytes(snapshot.conffile.size) }}</span>
           </dd>
         </template>
+        <template v-if="snapshot.strategy">
+          <!-- The search strategy file of -import_search_strategy, in the same way: the search's options are the file's. -->
+          <dt>-import_search_strategy</dt>
+          <dd>
+            <span data-testid="run-strategy">{{ snapshot.strategy.name }}: {{ snapshot.strategy.fileName }}, {{ formatBytes(snapshot.strategy.size) }}</span>
+          </dd>
+        </template>
         <template v-if="snapshot.dryRun">
           <dt>-dryrun</dt>
           <dd data-testid="run-dry-run">a dry run: no search</dd>

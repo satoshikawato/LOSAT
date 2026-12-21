@@ -338,7 +338,8 @@ export class ResultsBrowser {
       if (messages === undefined) throw new Error('the record of the run does not say where its messages went');
       const program = programById(run.snapshot.program);
       const kinds = { query: program.query, subject: program.subject };
-      const limits = hitLimits(run.snapshot.argv, description.parameters, run.snapshot.task);
+      // The options of a search strategy file, not the argv's, limited the hits: nothing is claimed of them.
+      const limits = run.snapshot.strategy === undefined ? hitLimits(run.snapshot.argv, description.parameters, run.snapshot.task) : {};
       const loaded: LoadedRun = {
         run,
         index: buildResultIndex(table),

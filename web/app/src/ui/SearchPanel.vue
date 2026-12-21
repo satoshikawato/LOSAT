@@ -222,8 +222,9 @@ watch(
 function restoreDefaults(): void {
   props.draft.resetFields(placementFlags(program.value, 'algorithm'));
   props.draft.setExtra('');
-  // The file of a -conffile that Additional options gave goes with them (line RG E1w-3b).
+  // The files that Additional options named go with them (line RG E1w-3b).
   props.draft.setConffile(undefined);
+  props.draft.setStrategy(undefined);
   // What was said of a settings file was about the values that go.
   if (settingsMessage('file') !== undefined) props.settings.dismiss();
 }

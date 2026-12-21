@@ -2689,6 +2689,12 @@ def spread_labels(vals: list[float], gap: float, lo: float, hi: float) -> list[f
     return out
 
 
+def fig6_mem_share(losat_mib: float, v010_mib: float, compact: bool = False) -> str:
+    """fmt_mem_share with the fraction to one decimal, as Fig 6 writes its ratios (`1/31.7`; `1/32` in the other figures)."""
+    ratio = v010_mib / losat_mib
+    return fmt_mem_share(losat_mib, v010_mib, compact).replace(fmt_frac(ratio), fmt_frac(ratio, True))
+
+
 def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> Path:
     rows, bad = fig6_rows(snap)
     if bad:
@@ -2705,11 +2711,9 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
 
     max_sp_v = max(num(r, "v010_wall_s") / num(r, "losat_wall_s") for r in rows)
     min_mem_r = min(rows, key=lambda r: num(r, "losat_rss_mib") / num(r, "v010_rss_mib"))
-    min_mem_pct = 100.0 * num(min_mem_r, "losat_rss_mib") / num(min_mem_r, "v010_rss_mib")
-    max_rm_v = num(min_mem_r, "v010_rss_mib") / num(min_mem_r, "losat_rss_mib")
+    min_mem = (num(min_mem_r, "losat_rss_mib"), num(min_mem_r, "v010_rss_mib"))
     speed_txt = f"up to {max_sp_v:.1f}\u00d7 faster" if max_sp_v >= 1.0 else f"at least {1.0 / max_sp_v:.1f}\u00d7 slower"
-    mem_txt = (f"down to {fmt_pct(min_mem_pct)} ({fmt_frac(max_rm_v, True)}) of v0.1.0 memory" if min_mem_pct < 100.0
-               else f"at least {fmt_pct(min_mem_pct)} of v0.1.0 memory")
+    mem_txt = f"{'down to' if min_mem[0] < min_mem[1] else 'at least'} {fig6_mem_share(*min_mem)} of v0.1.0 memory"
     n_below = sum(1 for r in rows if num(r, "losat_wall_s") < num(r, "ncbi_wall_s") and num(r, "losat_rss_mib") < num(r, "ncbi_rss_mib"))
     below_txt = f"below NCBI BLAST+ in all {n} modes" if n_below == n else f"below NCBI BLAST+ in time and memory in {n_below} of {n} modes"
     more_txt = f"expands from {FIG6_PROGRAMS['0.1.0']} to {FIG6_PROGRAMS[losat_v]} programs and " if losat_v in FIG6_PROGRAMS else ""
@@ -2748,7 +2752,7 @@ def render_fig6(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
             ax.plot(xs, [y0, yn, yl], color=col, lw=2.3, alpha=0.90, zorder=3)
             ax.scatter(xs, [y0, yn, yl], marker=mk, s=[48, 42, 62], color=col, edgecolors=theme["surface"], linewidths=0.8, zorder=5)
             ax.text(-0.07, 10.0 ** yp_l, f"{v010_lbl[r['mode_label']]}\n{fmt_fn(y0)}", ha="right", va="center", fontsize=7.4, fontweight="semibold", color=col)
-            ratio_lbl = fmt_frac(y0 / yl, True) if is_mem else fmt_fold(y0 / yl, True)
+            ratio_lbl = fig6_mem_share(yl, y0, compact=True) if is_mem else fmt_fold(y0 / yl, True)
             # The leader ends at its label's left middle (relpos), not at the text centre: every anchor is at x = 2.0 and
             # every label starts at x = 2.14, so each leader stays left of every label, whatever spread_labels moves.
             ax.annotate(

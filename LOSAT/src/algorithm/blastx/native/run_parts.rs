@@ -68,8 +68,9 @@ impl RunSetup {
         // write is rejected there too. The custom tabular fields are read as NCBI reads them
         // (`ResolvedOptions::tabular`).
         // `GetExportSearchStrategyStream` comes first: it creates the search strategy file
-        // (`strategy::open_strategy_file`), which an error after it leaves empty; with it a value
-        // that does not parse is left to the formatting handler (`app::early_format_choice`).
+        // (`strategy::open_strategy_file`), which an error after it leaves empty; with it, or with
+        // an imported strategy, a value that does not parse is left to the formatting handler
+        // (`app::early_format_choice`).
         let strategy_file = crate::report::archive::strategy::open_strategy_file(
             args.export_search_strategy.as_deref(),
             program.refusal,

@@ -405,9 +405,10 @@ impl FormatChoice {
 pub enum EarlyFormat {
     /// A value that NCBI's `ParseFormattingString` read.
     Parsed(FormatChoice),
-    /// A value that does not parse, of a run that writes a search strategy file: NCBI reads no
-    /// `-outfmt` before its option handlers, and the program's formatting handler reads the
-    /// value again and stops with its error (`at_formatting_handler`).
+    /// A value that does not parse, of a run that writes or reads a search strategy file: NCBI
+    /// reads no `-outfmt` before its option handlers, and the program's formatting handler reads
+    /// the value again and stops with its error (`at_formatting_handler`; for an imported strategy
+    /// `report::archive::read::import::before_database`).
     Deferred,
 }
 
@@ -1092,8 +1093,10 @@ pub fn ncbi_refuses_format(choice: &FormatChoice, program: Program, out: Option<
 /// The early reading of the `-outfmt` value `outfmt` that every program's `run` makes before its
 /// option handlers (NCBI's `ArchiveFormatRequested`), with NCBI's errors: the choice, or
 /// `EarlyFormat::Deferred` where the value does not parse and the run writes a search strategy
-/// file (`strategy`). NCBI then reads no `-outfmt` before its option handlers: the strategy file
-/// is created first and the early read is skipped (the `||` of that reference), so the value's error comes
+/// file or imports one (`strategy`). NCBI then reads no `-outfmt` before its option handlers: with
+/// `-export_search_strategy` the strategy file is created first and the early read is skipped (the
+/// `||` of that reference), and `-import_search_strategy` leaves `SetOptions`, which holds that
+/// read, for `SetOptionsForSavedStrategy`. So the value's error comes
 /// from the formatting handler, the last of the handlers, after the arguments' own errors in
 /// their order (`-subject` opened and `-subject_loc` read, `-query` opened, `-out` created,
 /// `-query_loc` read; line RG F/d36 review 2c B1). The program's own formatting handler reads the

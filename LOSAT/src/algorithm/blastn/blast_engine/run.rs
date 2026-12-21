@@ -6569,8 +6569,8 @@ pub fn run(
     // option handlers run; a format that NCBI runs and LOSAT does not write is rejected
     // there too (`output_formats_of`). `GetExportSearchStrategyStream` comes first: it creates
     // the search strategy file (`strategy::open_strategy_file`), which an error after it
-    // leaves empty, and with it a value that does not parse is left to the formatting handler
-    // (`app::early_format_choice`).
+    // leaves empty, and with it, or with an imported strategy, a value that does not parse is
+    // left to the formatting handler (`app::early_format_choice`).
     let strategy_file = crate::report::archive::strategy::open_strategy_file(
         args.export_search_strategy.as_deref(),
         args.app().name(),

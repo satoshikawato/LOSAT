@@ -325,9 +325,9 @@ impl TblastnArgs {
         // `ArchiveFormatRequested` parses `-outfmt` (blast_args.cpp:2745-2748) before the
         // option handlers run; a format that NCBI runs and LOSAT does not write is rejected
         // there too. `GetExportSearchStrategyStream` comes first: it creates the search strategy
-        // file (`strategy::open_strategy_file`), which an error after it leaves empty; with it a
-        // value that does not parse is left to the formatting handler
-        // (`app::early_format_choice`).
+        // file (`strategy::open_strategy_file`), which an error after it leaves empty; with it,
+        // or with an imported strategy, a value that does not parse is left to the formatting
+        // handler (`app::early_format_choice`).
         let strategy_file = crate::report::archive::strategy::open_strategy_file(
             args.export_search_strategy.as_deref(),
             "TBLASTN",

@@ -6,7 +6,9 @@
 //! (a pull-based model of NCBI's line reader over the same bytes, itself checked against the
 //! reader's records); scanning in chunks of any size gives the same result as scanning at
 //! once; and the *scan* JSON is byte for byte the one written from a 256-entry count array per
-//! record, while a record keeps one count per letter it has.
+//! record, while a record keeps one count per letter it has. The letters of every record
+//! (`LetterReading`) are those of the engine's reader of the whole input, read from the record's
+//! bytes alone where the host gives those, `-parse_deflines` on and off.
 //!
 //! Inputs cover LF, CRLF, CR only and mixed line ends (a CR inside an LF file, an LF
 //! inside a CR file, the tail that a file loses after a second pushback), no final line
@@ -16,6 +18,8 @@
 
 use losat::api::FastaRecord;
 use losat::web_adapter::{FastaInputSource, ParseErrorCode, ReadError, ReaderConfig};
+use losat_web_adapter::emit::{EMITTED, STREAM_LETTERS};
+use losat_web_adapter::letters::LetterReading;
 use losat_web_adapter::scan::{
     scan_ncbi, to_json, NcbiScanner, ReaderStop, ScanError, ScanRecord, Scanned,
 };
@@ -926,6 +930,15 @@ const TITLES: [&[u8]; 14] = [
     b"q;semi",
     b"\xef\xbb\xbfbom",
 ];
+/// Titles with a Seq-id that names a molecule under `-parse_deflines` (protein, nucleotide, none).
+const ID_TITLES: [&[u8]; 6] = [
+    b"sp|P99995.1|NAME_W protein",
+    b"gnl|TI|12345 trace",
+    b"ref|NC_000001.11| nucleotide",
+    b"ref|NP_000001.1| protein",
+    b"local1 words",
+    b"?_sp|P99996.1|NAME_X",
+];
 const NUCLEOTIDES: &[u8] = b"ACGTACGTACGTNacgtnRYKMSWBDHVuU";
 const PROTEINS: &[u8] = b"ACDEFGHIKLMNPQRSTVWYXacdefghiklmnpqrstvwy*UOBZJ";
 const NOISE: &[&[u8]] = &[
@@ -989,6 +1002,10 @@ fn eol(style: Style, random: &mut Random) -> &'static [u8] {
 }
 
 fn generate(random: &mut Random) -> Vec<u8> {
+    generate_with(random, &TITLES)
+}
+
+fn generate_with(random: &mut Random, titles: &[&'static [u8]]) -> Vec<u8> {
     let style = *random.pick(&[Style::Lf, Style::Lf, Style::CrLf, Style::Cr, Style::Mixed]);
     let protein_letters = random.chance(40);
     let letters = if protein_letters {
@@ -1019,7 +1036,7 @@ fn generate(random: &mut Random) -> Vec<u8> {
             if random.chance(3) {
                 text.extend_from_slice(b"?_");
             }
-            text.extend_from_slice(random.bytes(&TITLES));
+            text.extend_from_slice(random.bytes(titles));
             text.extend_from_slice(eol(style, random));
         }
         let length = match random.below(12) {
@@ -1173,10 +1190,7 @@ fn ncbi_scan_agrees_with_the_reader_on_generated_inputs() {
     );
 }
 
-#[test]
-fn ncbi_scan_agrees_with_the_reader_on_edge_cases() {
-    let mut random = Random(9);
-    let mut coverage = Coverage::default();
+fn edge_cases() -> Vec<Vec<u8>> {
     let mut cases: Vec<Vec<u8>> = [
         &b""[..],
         b"\n",
@@ -1259,11 +1273,135 @@ fn ncbi_scan_agrees_with_the_reader_on_edge_cases() {
         long.extend_from_slice(b"\r\n");
     }
     cases.push(long);
-    for (index, input) in cases.iter().enumerate() {
+    cases
+}
+
+#[test]
+fn ncbi_scan_agrees_with_the_reader_on_edge_cases() {
+    let mut random = Random(9);
+    let mut coverage = Coverage::default();
+    for (index, input) in edge_cases().iter().enumerate() {
         note(input, &mut coverage);
         check(input, &mut random, &format!("edge {index}"), &mut coverage);
     }
     eprintln!("{coverage:?}");
+}
+
+/// What the checks of the letters exercised.
+#[derive(Default, Debug)]
+struct LetterCoverage {
+    records: usize,
+    /// Records read from their own bytes.
+    alone: usize,
+    /// Records of an input with a CR without its LF and an LF, read from the whole input.
+    whole: usize,
+    /// Of those, the records whose own bytes give other letters.
+    joined: usize,
+    /// Records with a gap line in their bytes.
+    gap: usize,
+    /// Records whose Seq-id names the other molecule than the program's input.
+    other_molecule: usize,
+}
+
+/// Whether the input has a CR that no LF follows and an LF: the host then gives the reader the
+/// whole input (`recordReading` of web/packages/losat states the same rule).
+fn mixes_line_ends(input: &[u8]) -> bool {
+    let lone_cr =
+        (0..input.len()).any(|at| input[at] == b'\r' && input.get(at + 1) != Some(&b'\n'));
+    lone_cr && input.contains(&b'\n')
+}
+
+/// The letters of record `record` of `input`, given in pieces of up to `piece` bytes until the
+/// record has ended.
+fn letters_of(
+    input: &[u8],
+    config: ReaderConfig,
+    record: usize,
+    piece: usize,
+) -> Result<Vec<u8>, String> {
+    EMITTED.with(|emitted| emitted.borrow_mut().clear());
+    let mut reading = LetterReading::begin(config, record as u32);
+    for piece in input.chunks(piece) {
+        if reading.chunk(piece)? {
+            break;
+        }
+    }
+    let length = reading.end()?;
+    let mut letters = Vec::new();
+    for (stream, chunk) in EMITTED.with(|emitted| std::mem::take(&mut *emitted.borrow_mut())) {
+        assert_eq!(stream, STREAM_LETTERS);
+        letters.extend_from_slice(&chunk);
+    }
+    assert_eq!(length, letters.len() as u64);
+    Ok(letters)
+}
+
+/// The letters of every record of `input` are those that the engine's reader of the whole input
+/// stores, as a search of the input sees them.
+fn check_letters(input: &[u8], random: &mut Random, context: &str, coverage: &mut LetterCoverage) {
+    let whole = mixes_line_ends(input);
+    for (protein, parse_deflines) in [(false, false), (true, false), (false, true), (true, true)] {
+        let context = format!("{context} protein {protein} -parse_deflines {parse_deflines}");
+        let config = config(protein, false).with_parse_deflines(parse_deflines);
+        let (records, _) = engine(input, config);
+        let scanned = scan_ncbi(input, config).unwrap().records;
+        assert!(scanned.len() >= records.len(), "{context}");
+        for (index, (record, place)) in records.iter().zip(&scanned).enumerate() {
+            let context = format!("{context} record {index}");
+            let own = &input[place.header_offset as usize..place.end_offset as usize];
+            let piece = 1 + random.below(9000) as usize;
+            let want = record.sequence.to_ascii_uppercase();
+            assert_eq!(place.length, want.len() as u64, "{context}: length");
+            let alone = letters_of(own, config, 0, piece);
+            if whole {
+                let got = letters_of(input, config, index, piece).unwrap();
+                assert!(got == want, "{context}: letters from the whole input");
+                coverage.whole += 1;
+                coverage.joined += usize::from(alone.as_ref() != Ok(&want));
+            } else {
+                assert!(alone == Ok(want), "{context}: letters from its own bytes");
+                coverage.alone += 1;
+            }
+            coverage.records += 1;
+            coverage.gap += usize::from(own.windows(2).any(|pair| pair == b">?"));
+            let plain = config_letters(own, protein);
+            coverage.other_molecule += usize::from(parse_deflines && plain != place.length);
+        }
+    }
+}
+
+/// The number of letters of the record of `own` without `-parse_deflines` (0 when it is refused).
+fn config_letters(own: &[u8], protein: bool) -> u64 {
+    letters_of(own, config(protein, false), 0, own.len().max(1))
+        .map_or(0, |letters| letters.len() as u64)
+}
+
+#[test]
+fn letters_are_those_of_the_reader_of_the_whole_input() {
+    let mut random = Random(0x5eed_2026_1221_0014);
+    let mut coverage = LetterCoverage::default();
+    let cases = std::env::var("SCAN_NCBI_CASES")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(1500);
+    for case in 0..cases {
+        let titles: &[&[u8]] = if case % 2 == 0 { &TITLES } else { &ID_TITLES };
+        let input = generate_with(&mut random, titles);
+        check_letters(&input, &mut random, &format!("case {case}"), &mut coverage);
+    }
+    for (index, input) in edge_cases().iter().enumerate() {
+        check_letters(input, &mut random, &format!("edge {index}"), &mut coverage);
+    }
+    eprintln!("{coverage:?}");
+    assert!(
+        coverage.records >= 3000
+            && coverage.alone >= 1000
+            && coverage.whole >= 1000
+            && coverage.joined >= 50
+            && coverage.gap >= 100
+            && coverage.other_molecule >= 100,
+        "{coverage:?}"
+    );
 }
 
 // A record longer than LOSAT reads (2,147,483,647 letters, gaps included) is refused in the CLI's

@@ -184,7 +184,7 @@ impl Lines {
         }
     }
 
-    fn byte(&mut self, byte: u8, records: &mut Records) {
+    fn byte<S: Sink>(&mut self, byte: u8, records: &mut Records<S>) {
         let offset = self.offset;
         self.offset += 1;
         if let Some((_, held)) = self.held.as_mut() {
@@ -203,7 +203,7 @@ impl Lines {
         self.visible(byte, offset, records);
     }
 
-    fn release(&mut self, records: &mut Records) {
+    fn release<S: Sink>(&mut self, records: &mut Records<S>) {
         if let Some((start, held)) = self.held.take() {
             for (index, &byte) in held.iter().enumerate() {
                 self.visible(byte, start + index as u64, records);
@@ -221,7 +221,7 @@ impl Lines {
     /// read in the mixed style (from LF) or in the CR style (from CRLF). An LF inside a
     /// CR-style line ends the line and pushes the rest back: the CR that ended the read was
     /// consumed (`drop_cr`), and the rest is read in the mixed style.
-    fn visible(&mut self, byte: u8, offset: u64, records: &mut Records) {
+    fn visible<S: Sink>(&mut self, byte: u8, offset: u64, records: &mut Records<S>) {
         if byte == b'\n' && self.drop_lf {
             self.drop_lf = false;
             if let Some(push) = self.first_push.as_mut() {
@@ -311,7 +311,7 @@ impl Lines {
     /// ended there) whose bytes all step back into the current pushback buffer keeps the
     /// stream's end-of-file state: `AtEOF` is true and those bytes are lost. A new buffer
     /// (more than 256 bytes, or more than the buffer has read) clears the state.
-    fn finish(&mut self, records: &mut Records) {
+    fn finish<S: Sink>(&mut self, records: &mut Records<S>) {
         if let Some((start, held)) = self.held.take() {
             let lost = match &self.first_push {
                 Some(FirstPush {
@@ -630,9 +630,35 @@ impl Tally {
     }
 }
 
+/// What takes the records that the record reader closes and the letters that it stores: the index
+/// scan keeps every record and no letter (`Vec<ScanRecord>`), the reading of one record's letters
+/// (`letters.rs`) keeps that record's letters and no other record.
+pub trait Sink {
+    /// `count` letters `letter`, the next that the reader stores in the record being read.
+    fn letters(&mut self, letter: u8, count: u32);
+    /// The record being read ended.
+    fn record(&mut self, record: ScanRecord);
+    /// Whether the sink needs nothing more of the input, which ends the reading.
+    fn done(&self) -> bool;
+}
+
+impl Sink for Vec<ScanRecord> {
+    #[inline]
+    fn letters(&mut self, _letter: u8, _count: u32) {}
+
+    fn record(&mut self, record: ScanRecord) {
+        self.push(record);
+    }
+
+    #[inline]
+    fn done(&self) -> bool {
+        false
+    }
+}
+
 /// The record reader (`CFastaReader::ReadOneSeq` as `CBlastInputReader` calls it), fed
 /// with the line reader's bytes.
-struct Records {
+struct Records<S> {
     /// The reader of the program's input whose records these are.
     config: ReaderConfig,
     /// Residue mapping table for the current record, decided once at `Records::new` for the
@@ -653,14 +679,14 @@ struct Records {
     /// The current record's `sequence_offset` is the next byte that the line reader
     /// reads after its defline.
     awaiting_sequence: bool,
-    records: Vec<ScanRecord>,
+    sink: S,
     error: Option<ScanError>,
     /// The reader's own error that ended the records.
     stop: Option<ReaderStop>,
 }
 
-impl Records {
-    fn new(config: ReaderConfig) -> Self {
+impl<S: Sink> Records<S> {
+    fn new(config: ReaderConfig, sink: S) -> Self {
         Self {
             config,
             residues: select_residue_table(config.protein, config.protein),
@@ -673,15 +699,16 @@ impl Records {
             current: None,
             tally: Tally::new(),
             awaiting_sequence: false,
-            records: Vec::new(),
+            sink,
             error: None,
             stop: None,
         }
     }
 
-    /// Whether the scan has ended: at a refusal, or at the reader's error.
+    /// Whether the scan has ended: at a refusal, at the reader's error, or where the sink needs no
+    /// more.
     fn halted(&self) -> bool {
-        self.error.is_some() || self.stop.is_some()
+        self.error.is_some() || self.stop.is_some() || self.sink.done()
     }
 
     fn fail(&mut self, error: ScanError) {
@@ -893,6 +920,7 @@ impl Records {
         if let Some(current) = self.current.as_mut() {
             current.store();
             self.tally.add(mapped, 1);
+            self.sink.letters(mapped, 1);
         }
     }
 
@@ -913,6 +941,7 @@ impl Records {
         if let Some(current) = self.current.as_mut() {
             current.gap(letters);
             self.tally.add(gap, u64::from(letters));
+            self.sink.letters(gap, letters);
         }
     }
 
@@ -985,7 +1014,7 @@ impl Records {
 
     fn close(&mut self, current: Builder, end_offset: u64) {
         let record = current.finish(end_offset, self.tally.take());
-        self.records.push(record);
+        self.sink.record(record);
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:428-432
@@ -993,7 +1022,7 @@ impl Records {
     /// The end of the input (`total` bytes): the current record ends there; an input with
     /// only white space and comment lines has no record. The reader's own error ends the records
     /// before it (`ReaderStop`); the reader's refusals fail the scan.
-    fn finish(mut self, total: u64) -> Result<Scanned, ScanError> {
+    fn finish(mut self, total: u64) -> Result<(S, Option<ReaderStop>), ScanError> {
         if !self.halted() {
             if let Some(mut current) = self.current.take() {
                 if self.awaiting_sequence {
@@ -1004,10 +1033,7 @@ impl Records {
         }
         match self.error {
             Some(error) => Err(error),
-            None => Ok(Scanned {
-                records: self.records,
-                stop: self.stop,
-            }),
+            None => Ok((self.sink, self.stop)),
         }
     }
 }
@@ -1072,17 +1098,32 @@ pub struct ReaderStop {
 }
 
 /// A streaming scan with the reader of a program's input (`config`: kind 1 for nucleotide
-/// input, 2 for protein input, NCBI's data loaders on or off).
-pub struct NcbiScanner {
+/// input, 2 for protein input, NCBI's data loaders on or off), whose records and letters go to a
+/// sink (`Sink`; the index scan's is the list of the records).
+pub struct NcbiScanner<S = Vec<ScanRecord>> {
     lines: Lines,
-    records: Records,
+    records: Records<S>,
 }
 
 impl NcbiScanner {
     pub fn new(config: ReaderConfig) -> Self {
+        Self::with_sink(config, Vec::new())
+    }
+
+    /// Ends the input and returns the records and the reader's error that ended them, or the
+    /// reader's refusal.
+    pub fn finish(self) -> Result<Scanned, ScanError> {
+        let (records, stop) = self.end()?;
+        Ok(Scanned { records, stop })
+    }
+}
+
+impl<S: Sink> NcbiScanner<S> {
+    /// A scan whose records and letters go to `sink`.
+    pub fn with_sink(config: ReaderConfig, sink: S) -> Self {
         Self {
             lines: Lines::new(),
-            records: Records::new(config),
+            records: Records::new(config, sink),
         }
     }
 
@@ -1096,9 +1137,20 @@ impl NcbiScanner {
         }
     }
 
-    /// Ends the input and returns the records and the reader's error that ended them, or the
+    /// The sink, while the input is read.
+    pub fn sink(&self) -> &S {
+        &self.records.sink
+    }
+
+    /// The message of the reader's refusal of the input or of its error, once it met one.
+    pub fn failure(&self) -> Option<&str> {
+        let refusal = self.records.error.as_ref().map(ScanError::message);
+        refusal.or(self.records.stop.as_ref().map(|stop| stop.message.as_str()))
+    }
+
+    /// Ends the input and returns the sink and the reader's error that ended the records, or the
     /// reader's refusal.
-    pub fn finish(mut self) -> Result<Scanned, ScanError> {
+    pub fn end(mut self) -> Result<(S, Option<ReaderStop>), ScanError> {
         if !self.records.halted() {
             self.lines.finish(&mut self.records);
         }

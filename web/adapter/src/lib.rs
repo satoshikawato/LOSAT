@@ -13,6 +13,7 @@ pub mod files;
 pub mod imported;
 pub mod inflate;
 pub mod json;
+pub mod letters;
 pub mod run;
 pub mod scan;
 pub mod store;
@@ -76,7 +77,10 @@ fn words(argv: &str) -> Vec<&str> {
     words
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 20 since a run gives the values of NCBI's
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 21 since `losat_web2_letters_begin`, `_chunk` and
+/// `_end`, which give the letters of one record of a FASTA input on stream 14
+/// (`emit::STREAM_LETTERS`; line WPUB-SEQDL, 2026-12-22; dev's version 20 of line WPUB item S14,
+/// without `blastdbcmd`); 20 since a run gives the values of NCBI's
 /// description table of each subject of its HSP records on stream 15
 /// (`emit::STREAM_SUBJECT_SCORES`; line WPUB, 2026-12-21); 19 since every run that searches writes its
 /// BLAST archive (the command line's `-outfmt 11`) on stream 13 (`emit::STREAM_ARCHIVE`), unless its
@@ -125,7 +129,7 @@ fn words(argv: &str) -> Vec<&str> {
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    20
+    21
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {
@@ -339,6 +343,21 @@ pub extern "C" fn losat_web2_file_release(file: u32) -> i32 {
     guarded(|| files::release(file).map(|()| 0))
 }
 
+/// The reader of `program`'s input of `role`, from the arguments of `scan_begin` and
+/// `letters_begin`.
+fn input_reader(
+    program: &str,
+    role: u32,
+    data_loaders: u32,
+    parse_deflines: u32,
+) -> Result<losat::web_adapter::ReaderConfig, String> {
+    let program = run::Program::parse(program)?;
+    store::role_name(role)?;
+    let data_loaders = flag(data_loaders, "data_loaders")?;
+    let parse_deflines = flag(parse_deflines, "parse_deflines")?;
+    Ok(store::reader_config(program, role, data_loaders).with_parse_deflines(parse_deflines))
+}
+
 fn scanners() -> &'static Mutex<(u32, HashMap<u32, scan::Scanner>)> {
     static SCANNERS: OnceLock<Mutex<(u32, HashMap<u32, scan::Scanner>)>> = OnceLock::new();
     SCANNERS.get_or_init(Mutex::default)
@@ -361,13 +380,9 @@ pub unsafe extern "C" fn losat_web2_scan_begin(
     parse_deflines: u32,
 ) -> i32 {
     guarded(|| {
-        let program = run::Program::parse(text(program_ptr, program_len, "program")?)?;
-        store::role_name(role)?;
-        let data_loaders = flag(data_loaders, "data_loaders")?;
-        let parse_deflines = flag(parse_deflines, "parse_deflines")?;
-        let scanner = scan::Scanner::new(
-            store::reader_config(program, role, data_loaders).with_parse_deflines(parse_deflines),
-        );
+        let program = text(program_ptr, program_len, "program")?;
+        let scanner =
+            scan::Scanner::new(input_reader(program, role, data_loaders, parse_deflines)?);
         let mut scanners = scanners().lock().expect("scanners");
         scanners.0 = scanners
             .0
@@ -407,6 +422,92 @@ pub extern "C" fn losat_web2_scan_end(scanner: u32) -> i32 {
             .finish()
             .map_err(|error| error.message().to_string())?;
         emit(STREAM_RESPONSE, scan::to_json(&scanned).as_bytes());
+        Ok(0)
+    })
+}
+
+fn letter_readings() -> &'static Mutex<(u32, HashMap<u32, letters::LetterReading>)> {
+    static READINGS: OnceLock<Mutex<(u32, HashMap<u32, letters::LetterReading>)>> = OnceLock::new();
+    READINGS.get_or_init(Mutex::default)
+}
+
+/// Starts the reading of the letters of one record of `program`'s input of `role`, with the reader
+/// that `losat_web2_scan_begin` takes with the same arguments: record `record` (0-based) of the
+/// bytes that the host gives next (docs/web/abi_v2.md §9 says which bytes). Returns its handle.
+///
+/// # Safety
+/// The pointer arguments must describe readable buffers of the given lengths.
+#[no_mangle]
+pub unsafe extern "C" fn losat_web2_letters_begin(
+    program_ptr: *const u8,
+    program_len: usize,
+    role: u32,
+    data_loaders: u32,
+    parse_deflines: u32,
+    record: u32,
+) -> i32 {
+    guarded(|| {
+        let program = text(program_ptr, program_len, "program")?;
+        let config = input_reader(program, role, data_loaders, parse_deflines)?;
+        let mut readings = letter_readings().lock().expect("letter readings");
+        let id = readings
+            .0
+            .checked_add(1)
+            .filter(|id| i32::try_from(*id).is_ok())
+            .ok_or_else(|| "letter reading handle space exhausted".to_string())?;
+        readings.0 = id;
+        readings
+            .1
+            .insert(id, letters::LetterReading::begin(config, record));
+        Ok(id as i32)
+    })
+}
+
+/// Reads the next bytes of the input; the record's letters go out on stream 14. Returns `1` once
+/// the record has ended (the host needs to give no more bytes), else `0`. An input that the reader
+/// refuses, or whose record it fails on, fails with the reader's words, and its handle is dropped:
+/// the host drops the letters that it received.
+///
+/// # Safety
+/// The pointer arguments must describe readable buffers of the given lengths.
+#[no_mangle]
+pub unsafe extern "C" fn losat_web2_letters_chunk(handle: u32, ptr: *const u8, len: usize) -> i32 {
+    guarded(|| {
+        // The reading leaves the map while it runs, as in `losat_web2_inflate_chunk`.
+        let mut reading = letter_readings()
+            .lock()
+            .expect("letter readings")
+            .1
+            .remove(&handle)
+            .ok_or_else(|| format!("unknown letter reading {handle}"))?;
+        let done = reading.chunk(bytes(ptr, len))?;
+        letter_readings()
+            .lock()
+            .expect("letter readings")
+            .1
+            .insert(handle, reading);
+        Ok(i32::from(done))
+    })
+}
+
+/// Ends the input: the letters that are left go out on stream 14, then the *letters* JSON
+/// (`{"length":N}`, the number of letters sent) on stream 2; or the call fails with the reader's
+/// words, or because the input has no such record. The handle is dropped either way; a host that
+/// stops before the record's end calls this and ignores the result.
+#[no_mangle]
+pub extern "C" fn losat_web2_letters_end(handle: u32) -> i32 {
+    guarded(|| {
+        let reading = letter_readings()
+            .lock()
+            .expect("letter readings")
+            .1
+            .remove(&handle)
+            .ok_or_else(|| format!("unknown letter reading {handle}"))?;
+        let length = reading.end()?;
+        emit(
+            STREAM_RESPONSE,
+            format!("{{\"length\":{length}}}").as_bytes(),
+        );
         Ok(0)
     })
 }

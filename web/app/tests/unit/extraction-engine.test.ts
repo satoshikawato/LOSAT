@@ -283,14 +283,14 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
         'tblastx',
         {
           query: fasta(1, [['long', longCoding(random, encoded, query)], ['short', shortCoding(random, encoded[4]!, query, -2)]], NOISY),
-          subject: fasta(1, FRAMES.map((_, j) => [`s${j}`, longCoding(random, encoded, subject, (i) => FRAMES[(i + j) % 6]!)] as const), NOISY, 2),
+          subject: fasta(1, [...FRAMES.map((_, j) => [`s${j}`, longCoding(random, encoded, subject, (i) => FRAMES[(i + j) % 6]!)] as const), ['short', shortCoding(random, encoded[2]!, subject, 3)]], NOISY, 2),
         },
         [['-seg', 'no'], ['-query_gencode', String(query)], ['-db_gencode', String(subject)]],
       );
       const seen = await check(run);
       for (const q of FRAMES) for (const s of FRAMES) expect(seen.frames).toContain(`${q}/${s}`);
       expect(seen.ends.query).toEqual(new Set(['none', 'left', 'right', 'both']));
-      expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right']));
+      expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right', 'both']));
     });
   }
 

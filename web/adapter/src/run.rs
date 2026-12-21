@@ -225,7 +225,7 @@ pub fn parse(words: &[&str]) -> Result<(Program, Commands), String> {
 /// the argv's own format.
 pub fn parse_run(words: &[&str]) -> Result<(Program, Commands, Requested), String> {
     let (program, command, supplied) = parse_imported(words)?;
-    read_outfmt(words, program, command, supplied.is_some())
+    read_outfmt(words, program, command, supplied.is_some()).map_err(|error| error.message)
 }
 
 /// The first part of `parse_run`: the adapter's own rules and the engine's CLI parser, without the
@@ -354,27 +354,27 @@ fn names_subjects(command: &Commands) -> bool {
 /// CLI's early reading (`losat::web_adapter::early_format_choice`), with the search strategy file
 /// that the argv names (`-export_search_strategy`, which the run makes before it reads `-outfmt`,
 /// `started_command`): with one, a value that does not parse is left to the formatting handler
-/// (`Requested`).
+/// (`Requested`). Its errors keep NCBI's message (`StartError`).
 fn read_outfmt(
     words: &[&str],
     program: Program,
     mut command: Commands,
     imported: bool,
-) -> Result<(Program, Commands, Requested), String> {
+) -> Result<(Program, Commands, Requested), StartError> {
     use losat::web_adapter::EarlyFormat;
     let strategy = losat::web_adapter::export_search_strategy_of(&command).is_some();
     let outfmt = std::mem::replace(outfmt_of(&mut command), std::ffi::OsString::from("0"))
         .into_string()
         .map_err(|_| "invalid UTF-8 in -outfmt".to_string())?;
     let early = losat::web_adapter::early_format_choice(&outfmt, strategy)
-        .map_err(|error| format!("{error:#}"))?;
+        .map_err(|error| StartError::of(&error))?;
     // NCBI's error for an argv without `-subject` (and without `-db`), which the command line
     // raises after it read `-outfmt`'s number and before its other checks, as it does where the
     // run has inputs (the registered records are the files of `-query` and `-subject`; line
     // WQA's D14, 2026-11-21: `blastp -query -h`, whose `-h` is the query's name). A search strategy
     // gives the subjects or the database itself (its import has refused one that gives none).
     if !imported && !names_subjects(&command) {
-        return Err(format!("{:#}", losat::web_adapter::missing_subject_error()));
+        return Err(StartError::of(&losat::web_adapter::missing_subject_error()));
     }
     let choice = match early {
         EarlyFormat::Parsed(choice) => choice,
@@ -412,14 +412,14 @@ fn read_outfmt(
     let engine = engine_program(program);
     if program == Program::Psiblast {
         losat::web_adapter::check_psiblast_outfmt(&outfmt, strategy)
-            .map_err(|error| format!("{error:#}"))?;
+            .map_err(|error| StartError::of(&error))?;
     }
     losat::web_adapter::report_format(&choice, engine, Some(std::path::Path::new("out")))
         .and_then(|format| match format {
             Some(_) => Ok(()),
             None => losat::web_adapter::formatting_handler_check(&choice, engine),
         })
-        .map_err(|error| format!("{error:#}"))?;
+        .map_err(|error| StartError::of(&error))?;
     // NCBI's white space around the value (`NStr::TruncateSpaces`), as `parse_formatting_string`
     // reads it: a space inside is followed by words.
     let words_follow = outfmt
@@ -931,7 +931,8 @@ enum Next {
 /// `-query_loc`, the formatting handler's errors of `-outfmt` and its warnings, before the database
 /// arguments. `lines` gets the warnings, which the command line has written before any error from
 /// there on: a run that goes on writes them itself, a run that ends here writes them to its messages
-/// (`run_started`), and `validate` puts them in front of its error (`after_lines`). `run` ends here
+/// and posts NCBI's error after them (`run_started`, `StartError`), and `validate` puts them in
+/// front of its error (`after_lines`). `run` ends here
 /// only for an error of the thread count or one before a refusal of `-outfmt`: its search meets the
 /// others of the import where the command line does, with what it writes for them.
 fn started_command(
@@ -940,7 +941,7 @@ fn started_command(
     run_files: &RunFiles,
     to_log: bool,
     lines: &mut Vec<u8>,
-) -> Result<Next, String> {
+) -> Result<Next, StartError> {
     if let Some(text) = started.version() {
         return Ok(Next::Prints(text.to_string()));
     }
@@ -949,7 +950,7 @@ fn started_command(
         Parsed::Prints(text) => return Ok(Next::Prints(text)),
         Parsed::Command(program, command, supplied) => (program, *command, supplied.is_some()),
     };
-    started.settings()?;
+    started.settings().map_err(String::from)?;
     if started.dry_run() {
         return Ok(Next::Ends);
     }
@@ -957,7 +958,7 @@ fn started_command(
     // `strategy::open_strategy_file`): the file is made before `-outfmt` is read; an error after it
     // leaves it empty (the receiver gets the file when it is dropped).
     let strategy = losat::web_adapter::open_strategy_file(&command, run_files)
-        .map_err(|error| format!("{error:#}"))?;
+        .map_err(|error| StartError::of(&error))?;
     let early = match imported {
         true => {
             let outfmt = outfmt_of(&mut command).clone();
@@ -983,8 +984,57 @@ fn started_command(
         (Err(_), Ok(parsed)) if to_log && !threads_refused => {
             Ok(Next::Search(Box::new(parsed), strategy))
         }
-        (Err(error), _) => Err(format!("{error:#}")),
+        (Err(error), _) => Err(StartError::of(&error)),
     }
+}
+
+/// The error that ends a run at its start (`started_command`): the run's error, as the command line
+/// gives it, and NCBI's message where the error is one (`native_text`), which the command line also
+/// writes to the file of `-logfile` when the run's messages go there, as for an error of its search
+/// (`run_started`, `CallerStart::post`; review 4 of line WPUB's strategy errors, S-a: an error of
+/// `-outfmt`, of `-export_search_strategy` or of an import's `-query_loc` left TBLASTX's file
+/// empty). `None` for LOSAT's own errors, which the command line writes to its standard error
+/// whatever `-logfile` is, and for the parser's errors, whose posts went there already
+/// (`parse_printing`).
+struct StartError {
+    message: String,
+    native: Option<Vec<u8>>,
+}
+
+impl StartError {
+    /// The engine's error `error`, an `anyhow::Error`, which this crate does not name.
+    fn of<E>(error: &E) -> Self
+    where
+        E: std::ops::Deref<Target = dyn std::error::Error + Send + Sync + 'static>
+            + std::fmt::Display,
+    {
+        Self {
+            message: format!("{error:#}"),
+            native: native_text(error),
+        }
+    }
+}
+
+impl From<String> for StartError {
+    /// LOSAT's own error, or the parser's.
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            native: None,
+        }
+    }
+}
+
+/// NCBI's message of the engine's error `error` (a `NativeError`), in LOSAT's words
+/// (`NativeError::text`), as the command line writes it to its standard error and to the file of
+/// `-logfile`; `None` for LOSAT's own errors.
+fn native_text<E>(error: &E) -> Option<Vec<u8>>
+where
+    E: std::ops::Deref<Target = dyn std::error::Error + Send + Sync + 'static>,
+{
+    error
+        .downcast_ref::<losat::web_adapter::NativeError>()
+        .map(|native| native.text().into_owned())
 }
 
 /// The error `error` of the command line after the warnings `lines` that it wrote before
@@ -1239,7 +1289,7 @@ pub fn validate_with(
     }
     let mut lines = Vec::new();
     let next = started_command(words, &mut started, &no_files, false, &mut lines)
-        .map_err(|error| after_lines(&lines, error))?;
+        .map_err(|error| after_lines(&lines, error.message))?;
     let parsed = match next {
         Next::Search(parsed, _) => *parsed,
         // A run that prints reads no input; the command line prints before it refuses settings.
@@ -1871,9 +1921,7 @@ impl Failed {
     {
         // The engine's report as the command line writes it: in LOSAT's words
         // (`NativeError::text`), on stream 3, in the file of `-logfile` and in `message`.
-        let native = error
-            .downcast_ref::<losat::web_adapter::NativeError>()
-            .map(|native| native.text().into_owned());
+        let native = native_text(error);
         let cli_stderr = match &native {
             Some(native) => native.clone(),
             None => format!("Error: {error:?}\n").into_bytes(),
@@ -2774,10 +2822,14 @@ fn run_started(
     let mut lines = Vec::new();
     let next = match started_command(words, started, run_files, true, &mut lines) {
         Ok(next) => next,
-        // The warnings that the command line's run of an import wrote before the error.
+        // The warnings that the command line's run of an import wrote before the error, then
+        // NCBI's error, as after an error of the search (below).
         Err(error) => {
             let _ = std::io::Write::write_all(&mut started.sink(diagnostics), &lines);
-            return Err(error);
+            if let Some(native) = &error.native {
+                started.post(native);
+            }
+            return Err(error.message);
         }
     };
     let (parsed, strategy) = match next {

@@ -34,6 +34,22 @@ const recheck = async (data: DataService, revisionIds: readonly string[]): Promi
 /** `Make database`: at the press, then beside the run. */
 const given = async (data: DataService, sourceId: string): Promise<void> => data.checkFiles([await data.givenFile(sourceId)]);
 
+/** Counts the readings of `file`'s bytes: of the whole file, of a part of it, as a stream or at once. */
+function readsOf(file: DiskFile): { n: number } {
+  const reads = { n: 0 };
+  const counted = (blob: Blob): Blob => {
+    const whole = blob.arrayBuffer.bind(blob);
+    const stream = blob.stream.bind(blob);
+    blob.arrayBuffer = () => (reads.n++, whole());
+    blob.stream = () => (reads.n++, stream());
+    return blob;
+  };
+  const slice = file.slice.bind(file);
+  counted(file);
+  file.slice = (start, end) => counted(slice(start, end));
+  return reads;
+}
+
 const OLD = '>a\nACGTACGT\n>b\nGGCC\n>c\nTTTT\n';
 const CHANGES = {
   'the same names and lengths': '>a\nTTTTACGT\n>b\nGGCC\n>c\nTTTT\n',
@@ -46,7 +62,7 @@ describe.each([
   ['a file of one block', undefined],
   ['a file of several blocks', 5],
 ] as const)('a chosen file that changes on the disk: %s', (_, blockBytes) => {
-  it.each(Object.entries(CHANGES))('is not searched, checked or read again: %s', async (_name, text) => {
+  it.each(Object.entries(CHANGES))('is not searched, checked or read again, also once the edit is undone, until it is chosen again: %s', async (_name, text) => {
     const data = service(blockBytes);
     const file = new DiskFile(OLD, 'q.fa');
     const { sourceId } = await data.addSource(file);
@@ -62,22 +78,32 @@ describe.each([
     await expect(data.checkFiles([before])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
     await expect(data.buildRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
     await expect(data.checkInput(NUCLEOTIDE, [revisionId])).rejects.toBeInstanceOf(ChangedFileError);
-    // A browser cuts the blocks of a longer file at the size that it had: its record table is then the one before.
-    if (blockBytes === undefined || !text.startsWith(OLD)) await expect(data.indexSource(sourceId, PARSED)).rejects.toBeInstanceOf(ChangedFileError);
-    // The edit undone: the file is the one that was read.
+    await expect(data.indexSource(sourceId, PARSED)).rejects.toBeInstanceOf(ChangedFileError);
+    // The edit undone: the file found changed is still refused, as Chromium and WebKit refuse it by its time.
     file.now = OLD;
-    expect(decoder.decode((await data.buildRunInput([revisionId])).bytes)).toBe(OLD);
-    await recheck(data, [revisionId]);
-    await given(data, sourceId);
+    await expect(data.buildRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    await expect(recheck(data, [revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    await expect(given(data, sourceId)).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    await expect(data.indexSource(sourceId, PARSED)).rejects.toBeInstanceOf(ChangedFileError);
+    // Chosen again: a new source of it.
+    const again = await data.addSource(file);
+    const chosen = await data.indexSource(again.sourceId, NUCLEOTIDE);
+    expect(decoder.decode((await data.buildRunInput([chosen.revisionId])).bytes)).toBe(OLD);
+    await recheck(data, [chosen.revisionId]);
+    await given(data, again.sourceId);
   });
 
   it('is checked at the press by its first block, whole where that is all of it', async () => {
     const data = service(blockBytes);
-    const file = new DiskFile(OLD, 'q.fa');
-    const { sourceId } = await data.addSource(file);
-    const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
     const blocks = (bytes: number) => Array.from({ length: Math.ceil(OLD.length / bytes) }, (_, i) => blockDigest(new TextEncoder().encode(OLD.slice(i * bytes, (i + 1) * bytes))));
-    const read = { file, blocks: { blockBytes: blockBytes ?? 8 * 1024 * 1024, digests: blocks(blockBytes ?? OLD.length) } };
+    const chosen = async () => {
+      const file = new DiskFile(OLD, 'q.fa');
+      const { sourceId } = await data.addSource(file);
+      const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
+      return { file, sourceId, revisionId };
+    };
+    const { file, sourceId, revisionId } = await chosen();
+    const read = { file, sourceId, blocks: { blockBytes: blockBytes ?? 8 * 1024 * 1024, digests: blocks(blockBytes ?? OLD.length) } };
     expect(await data.givenFile(sourceId)).toEqual(read);
     expect(await data.checkRunInput([revisionId])).toEqual(blockBytes === undefined ? [] : [read]);
     for (const [name, text, seen] of [
@@ -85,10 +111,13 @@ describe.each([
       ['after it', OLD.replace('TTTT', 'AAAA'), blockBytes === undefined],
       ['longer', `${OLD}>d\nACGT\n`, blockBytes === undefined],
     ] as const) {
-      file.now = text;
-      for (const press of [data.checkRunInput([revisionId]), data.givenFile(sourceId)]) {
-        if (seen) await expect(press, name).rejects.toThrow(changedFileMessage('q.fa', 'card'));
-        else await press;
+      // Each case on a file of its own: one found changed is not read again.
+      for (const press of ['run', 'make'] as const) {
+        const { file, sourceId, revisionId } = await chosen();
+        file.now = text;
+        const pressed = press === 'run' ? data.checkRunInput([revisionId]) : data.givenFile(sourceId);
+        if (seen) await expect(pressed, `${name}: ${press}`).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+        else await pressed;
       }
     }
   });
@@ -98,7 +127,7 @@ describe.each([
     const file = new DiskFile(OLD, 'q.fa');
     const { sourceId } = await data.addSource(file);
     const { blocks } = await data.givenFile(sourceId);
-    expect(blocks.digests).toHaveLength(Math.ceil(OLD.length / blocks.blockBytes));
+    expect(blocks!.digests).toHaveLength(Math.ceil(OLD.length / blocks!.blockBytes));
     await data.indexSource(sourceId, NUCLEOTIDE);
     expect((await data.givenFile(sourceId)).blocks).toEqual(blocks);
     file.now = CHANGES['the same names and lengths'];
@@ -161,22 +190,44 @@ describe.each([
     await expect(recheck(data, [kept.revisionId])).rejects.toBeInstanceOf(ChangedFileError);
   });
 
-  it('checks the records that are kept again by the blocks that hold them, as a run input reads them', async () => {
+  it('with records left out, is read whole beside the run, which another record left out that changed fails', async () => {
     const data = service(blockBytes);
     const file = new DiskFile(OLD, 'q.fa');
     const { sourceId } = await data.addSource(file);
     const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
     const kept = await data.reviseDataset(revisionId, [1, 2]);
-    // Another last record: in blocks of 5 bytes, none of those that hold the first record.
+    // Another last record: in blocks of 5 bytes, none of those that hold the first record, which the run reads.
     file.now = OLD.replace('TTTT', 'AAAA');
-    const read = async (): Promise<string> => decoder.decode((await data.buildRunInput([kept.revisionId])).bytes);
     if (blockBytes === undefined) {
-      await expect(read()).rejects.toBeInstanceOf(ChangedFileError);
-      await expect(recheck(data, [kept.revisionId])).rejects.toBeInstanceOf(ChangedFileError);
+      await expect(data.buildRunInput([kept.revisionId])).rejects.toBeInstanceOf(ChangedFileError);
     } else {
-      expect(await read()).toBe('>a\nACGTACGT\n');
-      await recheck(data, [kept.revisionId]);
+      const { bytes, toCheck } = await data.buildRunInput([kept.revisionId]);
+      expect(decoder.decode(bytes)).toBe('>a\nACGTACGT\n');
+      await expect(data.checkFiles(toCheck ?? [])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
     }
+    await expect(recheck(data, [kept.revisionId])).rejects.toBeInstanceOf(ChangedFileError);
+  });
+
+  it('is not read again once the check beside a run found it changed, until it is chosen again', async () => {
+    const data = service(blockBytes);
+    const file = new DiskFile(OLD, 'q.fa');
+    const reads = readsOf(file);
+    const { sourceId } = await data.addSource(file);
+    await data.indexSource(sourceId, NUCLEOTIDE);
+    const asRead = await data.givenFile(sourceId);
+    file.now = `${OLD}>d\nACGT\n`;
+    // In blocks of 5 bytes, "Make database" at the press reads the first block, which is the same.
+    if (blockBytes !== undefined) await data.givenFile(sourceId);
+    await expect(data.checkFiles([asRead])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    // The edit undone: the next press is refused at once, without a reading.
+    file.now = OLD;
+    reads.n = 0;
+    await expect(data.givenFile(sourceId)).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    await expect(data.checkFiles([asRead])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    expect(reads.n).toBe(0);
+    const again = await data.addSource(file);
+    await data.indexSource(again.sourceId, NUCLEOTIDE);
+    await given(data, again.sourceId);
   });
 
   it('is still checked beside the run once its card is gone', async () => {
@@ -191,7 +242,7 @@ describe.each([
     await expect(data.checkFiles([asRead])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
   });
 
-  it('a .gz is searched as it was when it was unpacked, and given to makeblastdb only while it is that file', async () => {
+  it('a .gz is searched as it was when it was unpacked, while it is that file, as makeblastdb is given it', async () => {
     const data = service(blockBytes);
     const file = new DiskFile(gzipSync(OLD), 'q.fa.gz');
     const { sourceId, name } = await data.addSource(file);
@@ -200,9 +251,19 @@ describe.each([
     const asRead = await data.givenFile(sourceId);
     expect(asRead.file).toBe(file);
     await data.checkFiles([asRead]);
+    // The search reads what was unpacked, and the .gz again: its first block at the press (the whole of it, where that is all of
+    // it), the whole of it beside the run.
+    const rest = blockBytes === undefined ? [] : [asRead];
+    const first = await data.buildRunInput([revisionId]);
+    expect([decoder.decode(first.bytes), first.toCheck ?? []]).toEqual([OLD, rest]);
+    expect(await data.checkRunInput([revisionId])).toEqual(rest);
+    await data.checkFiles(rest);
     file.now = gzipSync(CHANGES.longer);
-    expect(decoder.decode((await data.buildRunInput([revisionId])).bytes)).toBe(OLD);
-    expect(await data.checkRunInput([revisionId])).toEqual([]);
+    // The gzip header (bytes 0 to 9) is the same: in blocks of 5 bytes the press passes, and the check beside the run fails.
+    const press = data.buildRunInput([revisionId]);
+    if (blockBytes === undefined) await expect(press).rejects.toThrow(changedFileMessage('q.fa.gz', 'card'));
+    else await expect(press.then(({ toCheck }) => data.checkFiles(toCheck!))).rejects.toThrow(changedFileMessage('q.fa.gz', 'card'));
+    await expect(recheck(data, [revisionId])).rejects.toThrow(changedFileMessage('q.fa.gz', 'card'));
     await expect(given(data, sourceId)).rejects.toThrow(changedFileMessage('q.fa.gz', 'card'));
   });
 });
@@ -274,7 +335,10 @@ it('many .gz files given at once, unpacked a few at a time with their scan, go t
     revisions.push(revisionId);
     if (i === 9) {
       await expect(given(data, sourceId)).rejects.toThrow(changedFileMessage('s9.fa.gz', 'card'));
+      // Undone, it stays refused until it is chosen again.
       files[9]!.now = s9;
+      await expect(data.givenFile(sourceId)).rejects.toThrow(changedFileMessage('s9.fa.gz', 'card'));
+      continue;
     }
     const bytes = files[i]!.now as Uint8Array;
     const digests = Array.from({ length: Math.ceil(bytes.length / 5) }, (_, b) => blockDigest(bytes.subarray(b * 5, (b + 1) * 5)));
@@ -287,12 +351,13 @@ it('many .gz files given at once, unpacked a few at a time with their scan, go t
   files[4]!.now = gzipSync(`>s4\n${'TTTT'.repeat(5)}\n`);
   files[7]!.refuse = 'all';
   for (const [i, { sourceId }] of sources.entries()) {
-    if (i === 4) await expect(given(data, sourceId)).rejects.toThrow(changedFileMessage('s4.fa.gz', 'card'));
+    if (i === 4 || i === 9) await expect(given(data, sourceId)).rejects.toThrow(changedFileMessage(`s${i}.fa.gz`, 'card'));
     else if (i === 7) await expect(data.givenFile(sourceId)).rejects.toThrow(changedFileMessage('s7.fa.gz', 'card'));
     else await given(data, sourceId);
   }
-  // Their searches read what was unpacked.
-  expect(decoder.decode((await data.buildRunInput([revisions[4]!, revisions[7]!])).bytes)).toBe(texts[4]! + texts[7]!);
+  // Their searches read what was unpacked, while the .gz is the file that was read, as "Make database" does.
+  expect(decoder.decode((await data.buildRunInput([revisions[3]!, revisions[5]!])).bytes)).toBe(texts[3]! + texts[5]!);
+  for (const i of [4, 7, 9]) await expect(data.buildRunInput([revisions[i]!]), `s${i}`).rejects.toThrow(changedFileMessage(`s${i}.fa.gz`, 'card'));
 });
 
 it('the sentence for a changed file says what to do where the form keeps it', () => {
@@ -346,14 +411,25 @@ describe('the records that are kept of a file (record a: bytes 0 to 11, b: 12 to
     return { data, file, revisionId: (await data.reviseDataset(revisionId, excluded)).revisionId };
   }
 
-  it('are checked at the press by the first block that holds them (blocks of 5 bytes)', async () => {
-    const { data, file, revisionId } = await kept([0]);
-    // The first block holds only record a, which the run input does not hold.
-    file.now = OLD.replace('>a', '>x');
-    await recheck(data, [revisionId]);
+  it('are checked at the press by the first block that holds them (blocks of 5 bytes), and the whole file beside the run', async () => {
+    const left = await kept([0]);
+    // The first block holds only record a, which the run input does not hold: the press passes, the check beside the run fails.
+    left.file.now = OLD.replace('>a', '>x');
+    const rest = await left.data.checkRunInput([left.revisionId]);
+    await expect(left.data.checkFiles(rest)).rejects.toThrow(changedFileMessage('q.fa', 'card'));
     // Record b starts in the third block.
-    file.now = OLD.replace('>b', '>x');
-    await expect(data.checkRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    const read = await kept([0]);
+    read.file.now = OLD.replace('>b', '>x');
+    await expect(read.data.checkRunInput([read.revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+  });
+
+  it('are read whole beside the run at the first press too, which tells a file that grew apart (Firefox cuts its blocks)', async () => {
+    const { data, file, revisionId } = await kept([1]);
+    file.now = `${OLD}>d\nACGT\n`;
+    const { bytes, toCheck } = await data.buildRunInput([revisionId]);
+    expect(decoder.decode(bytes)).toBe('>a\nACGTACGT\n>c\nTTTT\n');
+    await expect(data.checkFiles(toCheck ?? [])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
+    await expect(data.buildRunInput([revisionId])).rejects.toThrow(changedFileMessage('q.fa', 'card'));
   });
 
   it('where none is kept, the file is not read', async () => {
@@ -379,8 +455,9 @@ describe('the records that are kept of a file (record a: bytes 0 to 11, b: 12 to
     const [input, built] = await counted(() => data.buildRunInput([revisionId]));
     expect([decoder.decode(input.bytes), built]).toEqual(['>b\nGGCC\n>c\nTTTT\n', 3]);
     const [rest, pressed] = await counted(() => data.checkRunInput([revisionId]));
-    expect(pressed).toBe(1);
-    expect((await counted(() => data.checkFiles(rest)))[1]).toBe(3);
+    expect([pressed, rest]).toEqual([1, input.toCheck]);
+    // Beside the run, the whole file as one stream: no part of it.
+    expect((await counted(() => data.checkFiles(rest)))[1]).toBe(0);
   });
 });
 
@@ -390,12 +467,27 @@ it('is changed where it now ends at the end of a block', async () => {
   const { sourceId } = await data.addSource(file);
   await data.indexSource(sourceId, NUCLEOTIDE);
   const asRead = await data.givenFile(sourceId);
+  // Its card gone, each check reads the file anew (a kept source's file found changed is not read again).
+  await data.dropSource(sourceId);
   for (const cut of [0, 5, 10, 25]) {
     file.now = OLD.slice(0, cut);
     await expect(data.checkFiles([asRead]), `${cut} bytes`).rejects.toThrow(changedFileMessage('q.fa', 'card'));
   }
   file.now = OLD;
   await data.checkFiles([asRead]);
+});
+
+it('is checked beside the run by its length alone where the page read none of it (a file too large to search)', async () => {
+  const data = service(5);
+  const file = new DiskFile(OLD, 'big.fa');
+  await data.checkFiles([{ file }]);
+  // The engine reads it as the browser gives it: the bytes of the same length are its input.
+  file.now = OLD.replace('>a', '>x');
+  await data.checkFiles([{ file }]);
+  for (const now of [`${OLD}>d\nACGT\n`, OLD.slice(0, 20), '']) {
+    file.now = now;
+    await expect(data.checkFiles([{ file }]), `${now.length} bytes`).rejects.toThrow(changedFileMessage('big.fa', 'card'));
+  }
 });
 
 it('reads the file again beside a run into a buffer that the stream hands back, not a new one for each part', async () => {
@@ -405,12 +497,13 @@ it('reads the file again beside a run into a buffer that the stream hands back, 
   const { sourceId } = await data.addSource(file);
   const { revisionId } = await data.indexSource(sourceId, NUCLEOTIDE);
   const kept = (await data.reviseDataset(revisionId, [0])).revisionId;
+  // "Make database" of the file, and a search of records b and c of it.
   const asRead = [await data.givenFile(sourceId), ...(await data.checkRunInput([kept]))];
-  expect(asRead.map(({ ranges }) => ranges)).toEqual([undefined, [[12, 20], [20, 28]]]);
+  expect(asRead).toHaveLength(2);
   file.buffers.given = file.buffers.none = 0;
   await data.checkFiles(asRead);
-  // The whole file: 4 parts of 7 bytes and its end; the 4 blocks that hold records b and c (bytes 10 to 28): a part and its end each.
-  expect(file.buffers).toEqual({ given: 4 + 1 + 4 * 2, none: 0 });
+  // The whole file each time: 4 parts of 7 bytes and its end.
+  expect(file.buffers).toEqual({ given: 2 * (4 + 1), none: 0 });
 });
 
 it('stops reading the file as a stream at the first block that changed', async () => {

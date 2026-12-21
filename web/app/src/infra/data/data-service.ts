@@ -212,7 +212,11 @@ interface Source {
 
 /** What a run input takes of the source of one of its revisions. */
 interface InputPart {
+  /** What the run input reads: the user's file, or what LOSAT inflated of it. */
   readonly file: SourceFile;
+  /** The user's file (`addSource`), which is `file` unless that is inflated. */
+  readonly given: SourceFile;
+  readonly sourceId: string;
   readonly included: readonly DatasetRecord[];
   /** The ranges of the file; absent for the whole file. */
   readonly ranges?: ReadonlyArray<readonly [number, number]>;
@@ -337,21 +341,37 @@ export class DataService implements DataGateway {
 
   async buildRunInput(revisionIds: readonly string[]): Promise<RunInput> {
     const { bytes, records, assembled } = await this.assembleRunInput(revisionIds);
+    const toCheck = await this.toCheck(revisionIds, false);
     return {
       bytes,
       sha256: await this.deps.digest(bytes),
       records,
       ...(assembled ? { assembled: true } : {}),
+      ...(toCheck.length === 0 ? {} : { toCheck }),
     };
   }
 
   async checkRunInput(revisionIds: readonly string[]): Promise<readonly FileAsRead[]> {
-    const rest: FileAsRead[] = [];
-    for (const { file, ranges } of this.inputParts(revisionIds)) {
-      const left = await file.checkStart(ranges);
-      if (left !== undefined) rest.push(left);
+    return this.toCheck(revisionIds, true);
+  }
+
+  /**
+   * The user's files of the run input of the revisions that are left to read whole beside the run (`checkFiles`), each after
+   * its first block that the input uses is read again: every file but one that `buildRunInput` read whole just now (`again`
+   * false), which also told a longer file apart (`SourceFile.whole`). That is also a file of which the input uses some records
+   * (`SourceFile.rest`), and the .gz of an inflated file, of which the input reads nothing. A file of which no record is used
+   * is not read.
+   */
+  private async toCheck(revisionIds: readonly string[], again: boolean): Promise<FileAsRead[]> {
+    const files: FileAsRead[] = [];
+    for (const { file, given, sourceId, ranges } of this.inputParts(revisionIds)) {
+      // What `buildRunInput` read just now of the user's file: all of it, or the blocks of its records.
+      const readNow = !again && given === file;
+      if (ranges?.length === 0 || (readNow && ranges === undefined)) continue;
+      const rest = readNow ? await given.rest() : await given.checkStart(given === file ? ranges?.[0]![0] : 0);
+      if (rest !== undefined) files.push({ ...rest, sourceId });
     }
-    return rest;
+    return files;
   }
 
   /**
@@ -363,14 +383,15 @@ export class DataService implements DataGateway {
   private *inputParts(revisionIds: readonly string[]): Generator<InputPart> {
     for (const revisionId of revisionIds) {
       const revision = this.revision(revisionId);
-      const file = this.source(revision.sourceId).read;
+      const { sourceId } = revision;
+      const { read: file, given } = this.source(sourceId);
       const included = includedRecords(revision);
       const stop = revision.readerError?.offset;
       if (revision.excluded.length === 0) {
-        yield { file, included };
+        yield { file, given, sourceId, included };
       } else {
         const records = included.map((record) => [record.header_offset, record.end_offset] as const);
-        yield { file, included, ranges: stop === undefined ? records : [...records, [stop, file.size]] };
+        yield { file, given, sourceId, included, ranges: stop === undefined ? records : [...records, [stop, file.size]] };
       }
       if (stop !== undefined) return;
     }
@@ -449,11 +470,15 @@ export class DataService implements DataGateway {
   async givenFile(sourceId: string): Promise<FileAsRead> {
     const { given } = this.source(sourceId);
     await given.checkStart();
-    return given.asRead();
+    return { ...(await given.asRead()), sourceId };
   }
 
   async checkFiles(files: readonly FileAsRead[]): Promise<void> {
-    for (const file of files) await SourceFile.of(file).unchanged(file.ranges);
+    for (const file of files) {
+      // The source's own reader, while it is kept, so that a file found changed is not read again (SourceFile).
+      const own = file.sourceId === undefined ? undefined : this.sources.get(file.sourceId)?.given;
+      await (own ?? SourceFile.of(file)).unchanged();
+    }
   }
 
   async previewFile(file: File, maxBytes: number): Promise<Uint8Array> {

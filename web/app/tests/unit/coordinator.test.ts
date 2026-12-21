@@ -1461,28 +1461,37 @@ describe('Coordinator', () => {
       };
       return gateway;
     });
-    const file = new DiskFile('>s1\nACGT\n>s2\nGGCC\n', 's.fa');
-    const source = await data.addSource(file);
-    const subject = (await data.indexSource(source.sourceId, { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false })).revisionId;
     const query = await addIndexed(data, 'q.fa', '>q\nACGT\n');
-    const one: SearchRequest = { ...request, query: { dataset: { name: 'q.fa', revisionIds: [query] } }, subject: { dataset: { name: 's.fa', revisionIds: [subject] } } };
+    const FASTA = '>s1\nACGT\n>s2\nGGCC\n';
+    /** A search of the subject file, chosen anew. */
+    const chosen = async () => {
+      const file = new DiskFile(FASTA, 's.fa');
+      const source = await data.addSource(file);
+      const subject = (await data.indexSource(source.sourceId, { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false })).revisionId;
+      const one: SearchRequest = { ...request, query: { dataset: { name: 'q.fa', revisionIds: [query] } }, subject: { dataset: { name: 's.fa', revisionIds: [subject] } } };
+      return { file, subject, one };
+    };
+    const { subject, one } = await chosen();
     // Two searches of one press: the files were read just now.
     expect((await coordinator.enqueueAll([one, one])).ok).toBe(true);
     expect(checked).toEqual([]);
     expect((await coordinator.enqueueAll([one, one])).ok).toBe(true);
     expect(checked).toEqual([[query], [subject]]);
-    for (const text of ['>s1\nTTTT\n>s2\nGGCC\n', `${String(file.now)}>s3\nTTTT\n`]) {
-      const before = file.now;
+    for (const text of ['>s1\nTTTT\n>s2\nGGCC\n', `${FASTA}>s3\nTTTT\n`]) {
+      // Each change on a file of its own, searched once before it.
+      const { file, one } = await chosen();
+      expect((await coordinator.enqueue(one)).ok).toBe(true);
       file.now = text;
       for (let press = 0; press < 2; press++) {
         const refused = await coordinator.enqueue(one);
         expect(refused).toMatchObject({ ok: false, message: `Subject FASTA: ${changedFileMessage('s.fa', 'card')}` });
       }
-      // The edit undone.
-      file.now = before;
-      expect((await coordinator.enqueue(one)).ok).toBe(true);
+      // The edit undone: refused still, until the file is chosen again.
+      file.now = FASTA;
+      expect(await coordinator.enqueue(one)).toMatchObject({ ok: false, message: `Subject FASTA: ${changedFileMessage('s.fa', 'card')}` });
+      expect((await coordinator.enqueue((await chosen()).one)).ok).toBe(true);
     }
-    expect(coordinator.state.get().runs).toHaveLength(6);
+    expect(coordinator.state.get().runs).toHaveLength(8);
   });
 
   it('records engine readRecords on RunRecord when an assembled input reads differently at register (D17)', async () => {
@@ -2147,6 +2156,8 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
   /** Searches of a subject file of several blocks, whose first search has read it. `gate`, once set, holds the check of the rest. */
   async function searched(engine = new ManualEngine()) {
     const checks: (readonly FileAsRead[])[] = [];
+    /** The checks in `checks` that have ended. */
+    const ended = { n: 0 };
     const held: { gate?: Promise<void> } = {};
     const { coordinator, data } = setup(
       engine,
@@ -2154,8 +2165,12 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
         const gateway = Object.create(d) as DataGateway;
         gateway.checkFiles = async (files) => {
           checks.push(files);
-          await held.gate;
-          return d.checkFiles(files);
+          try {
+            await held.gate;
+            return await d.checkFiles(files);
+          } finally {
+            ended.n++;
+          }
         };
         return gateway;
       },
@@ -2167,16 +2182,22 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
     const { sourceId } = await data.addSource(file);
     const subject = (await data.indexSource(sourceId, { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false })).revisionId;
     const one: SearchRequest = { ...request, subject: { dataset: { name: 's.fa', revisionIds: [subject] } } };
-    const run = async (): Promise<string> => {
-      const runId = (await coordinator.enqueue(one)).runId!;
+    const run = async (search = one): Promise<string> => {
+      const runId = (await coordinator.enqueue(search)).runId!;
       await until(() => engine.started.includes(runId));
       return runId;
+    };
+    /** The search of the file chosen again (a new card): one found changed is refused until then. */
+    const chosenAgain = async (): Promise<SearchRequest> => {
+      const again = await data.addSource(new DiskFile(FASTA, 's.fa'));
+      const revisionId = (await data.indexSource(again.sourceId, { program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false })).revisionId;
+      return { ...request, subject: { dataset: { name: 's.fa', revisionIds: [revisionId] } } };
     };
     const first = await run();
     engine.finish(first);
     await waitFor(coordinator, first, 'completed');
     expect(checks).toEqual([]);
-    return { coordinator, data, engine, file, sourceId, subject, one, run, checks, held };
+    return { coordinator, data, engine, file, sourceId, subject, one, run, chosenAgain, checks, ended, held };
   }
   const gate = () => {
     let open!: () => void;
@@ -2188,7 +2209,7 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
     const { closed, open } = gate();
     held.gate = closed;
     const runId = await run();
-    expect(checks.map((files) => files.map(({ file, blocks }) => [file.name, blocks.digests.length]))).toEqual([[['s.fa', 3]]]);
+    expect(checks.map((files) => files.map(({ file, blocks }) => [file.name, blocks!.digests.length]))).toEqual([[['s.fa', 3]]]);
     // The card may go meanwhile.
     await data.dropSource(sourceId);
     engine.finish(runId, [logFile('log')]);
@@ -2203,8 +2224,8 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
   });
 
   it('fails with the sentence, and at once, when the file changed after its first block; the next one is refused in the form', async () => {
-    const { coordinator, engine, file, one, run } = await searched();
     for (const text of [`${FASTA}>s3\nTTTT\n`, FASTA.replace('GGCC', 'TTTT')]) {
+      const { coordinator, engine, file, one, run, chosenAgain } = await searched();
       file.now = text;
       const runId = (await coordinator.enqueue(one)).runId!;
       // The search goes on until it is stopped: nothing ends it here.
@@ -2213,33 +2234,33 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
       expect(viewOf(coordinator, runId)!.result).toBeUndefined();
       expect(engine.cancelled).toContain(runId);
       expect(await coordinator.enqueue(one)).toMatchObject({ ok: false, message: `Subject FASTA: ${CHANGED}` });
-      // The edit undone: the file is read whole for this search.
+      // The edit undone: refused still, until the file is chosen again.
       file.now = FASTA;
-      const again = await run();
+      expect(await coordinator.enqueue(one)).toMatchObject({ ok: false, message: `Subject FASTA: ${CHANGED}` });
+      const again = await run(await chosenAgain());
       engine.finish(again);
       await waitFor(coordinator, again, 'completed');
     }
   });
 
   it('lets go of the input that it kept when the first block of its file changed', async () => {
-    const { coordinator, data, engine, file, subject, one, run } = await searched();
+    const { coordinator, data, file, subject, one } = await searched();
     const spy = vi.spyOn(data, 'buildRunInput');
     // The query is pasted text, whose input is built for each search.
     const built = () => spy.mock.calls.filter(([revisionIds]) => revisionIds.join() === subject).length;
     file.now = FASTA.replace('>s1', '>x1');
     expect(await coordinator.enqueue(one)).toMatchObject({ ok: false, message: `Subject FASTA: ${CHANGED}` });
     expect(built()).toBe(0);
-    // The edit undone: the input is built again of the file.
+    // The edit undone: the input is built again of the file, which is refused until it is chosen again.
     file.now = FASTA;
-    const again = await run();
+    expect(await coordinator.enqueue(one)).toMatchObject({ ok: false, message: `Subject FASTA: ${CHANGED}` });
     expect(built()).toBe(1);
-    engine.finish(again);
-    await waitFor(coordinator, again, 'completed');
+    expect(coordinator.state.get().runs).toHaveLength(1);
   });
 
   it('keeps nothing that the search made or left when the file turns out changed after the search ended', async () => {
-    const { coordinator, data, engine, file, run, held } = await searched();
     for (const end of ['finished', 'failed'] as const) {
+      const { coordinator, data, engine, file, run, chosenAgain, held } = await searched();
       const { closed, open } = gate();
       held.gate = closed;
       const runId = await run();
@@ -2254,11 +2275,29 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
       expect(view.record.error).toBe(CHANGED);
       expect([view.result, view.record.runFiles, view.record.diagnostics]).toEqual([undefined, undefined, undefined]);
       await expect(data.readOutput(runId, 6)).rejects.toThrow();
-      file.now = FASTA;
-      const again = await run();
+      const again = await run(await chosenAgain());
       engine.finish(again);
       await waitFor(coordinator, again, 'completed');
     }
+  });
+
+  it('searches the bytes of a queued press that its check found the same, though the file changes before its turn', async () => {
+    const { coordinator, engine, file, one, run, checks, ended } = await searched();
+    const running = await run();
+    const queued = (await coordinator.enqueue(one)).runId!;
+    expect(statusOf(coordinator, queued)).toBe('queued');
+    // The checks that have started (at the press) end before the edit.
+    await until(() => ended.n === checks.length);
+    file.now = FASTA.replace('>s1', '>x1');
+    engine.finish(running);
+    await waitFor(coordinator, running, 'completed');
+    await until(() => engine.started.includes(queued) || statusOf(coordinator, queued) === 'failed');
+    engine.finish(queued);
+    await until(() => ['completed', 'failed'].includes(statusOf(coordinator, queued)!));
+    expect(viewOf(coordinator, queued)!.record.error).toBeUndefined();
+    expect(statusOf(coordinator, queued)).toBe('completed');
+    // The next press reads the file again, and is refused.
+    expect(await coordinator.enqueue(one)).toMatchObject({ ok: false, message: `Subject FASTA: ${CHANGED}` });
   });
 
   it('keeps what a failed search left once the file is known to be the same', async () => {
@@ -2340,7 +2379,7 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
         directory: [{ name: 's.fa', file: asRead.file, asRead, origin: { kind: 'picked' } }],
       });
       const view = () => coordinator.state.get().runs.find((run) => run.snapshot.runId === queued.runId)!;
-      return { coordinator, file, asRead, queued, view, given, open, ended: () => end, signal: () => signal };
+      return { coordinator, data, sourceId, file, asRead, queued, view, given, open, ended: () => end, signal: () => signal };
     }
 
     it('gives the engine what the page read of the file, and has no result before the whole file is read again', async () => {
@@ -2382,12 +2421,21 @@ describe('Coordinator: a file of a run that is read again beside it', () => {
       expect(signal()?.aborted).toBe(true);
     });
 
-    it("says the sentence for the engine's refusal of a block, at its start and in its run", async () => {
+    it("says the sentence for the engine's refusal of a block, at its start and in its run, once the page's reading found it", async () => {
       const run = await made();
       await waitFor(run.coordinator, run.queued.runId!, 'running');
+      run.file.now = FASTA.replace('GGCC', 'TTTT');
       run.ended().reject(new RunFileChangedError('s.fa'));
+      await tick();
+      await tick();
+      // The run ends when the page's own reading of the file has ended, which keeps that it changed.
+      expect(run.view().status).toBe('running');
+      run.open();
       await waitFor(run.coordinator, run.queued.runId!, 'failed');
       expect(run.view().record).toMatchObject({ error: CHANGED });
+      // The next "Make database" of the card is refused at the press, without a reading, the edit undone or not.
+      run.file.now = FASTA;
+      await expect(run.data.givenFile(run.sourceId)).rejects.toThrow(CHANGED);
       const refused = await made(() => Promise.reject(new RunFileChangedError('s.fa')));
       expect(refused.queued).toMatchObject({ ok: false, message: CHANGED });
     });

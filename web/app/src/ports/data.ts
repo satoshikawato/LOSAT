@@ -33,6 +33,11 @@ export interface RunInput {
    * left out; line WQA's D17). Absent for a single unmodified source.
    */
   readonly assembled?: boolean;
+  /**
+   * The user's files of which `bytes` were read, for the check of each whole file beside the run (`checkFiles`): the reading
+   * did not read them whole (records left out, an inflated .gz). Absent where none is left.
+   */
+  readonly toCheck?: readonly FileAsRead[];
 }
 
 const INPUT_TOO_LARGE = 'InputTooLargeError';
@@ -102,8 +107,9 @@ export interface DatasetStore {
    */
   buildRunInput(revisionIds: readonly string[]): Promise<RunInput>;
   /**
-   * For a run input that was built before and is used again: reads again the first block of what `buildRunInput` of the
-   * revisions reads of each file, and rejects as it would. Gives the files of which there is more to check (`checkFiles`).
+   * For a run input that was built before and is used again: reads again the first block that the input uses of each user's
+   * file (of a .gz, its own first block), and rejects as `buildRunInput` would. Gives the files to read whole beside the run
+   * (`checkFiles`).
    */
   checkRunInput(revisionIds: readonly string[]): Promise<readonly FileAsRead[]>;
   /**
@@ -125,8 +131,9 @@ export interface DatasetStore {
    */
   givenFile(sourceId: string): Promise<FileAsRead>;
   /**
-   * Reads the files again, a block at a time, and rejects unless they still are what was read, also where a file only grew
-   * (which a reader of its blocks does not see in Firefox). The files' sources may be dropped before.
+   * Reads each file again whole, as a stream, and rejects unless it still is what was read, also where it only grew (which a
+   * reader of its blocks does not see in Firefox); of one without `blocks`, only its length. The files' sources may be dropped
+   * before; while a source is kept, its file found changed is not read again (`ChangedFileError` at once).
    */
   checkFiles(files: readonly FileAsRead[]): Promise<void>;
   /**

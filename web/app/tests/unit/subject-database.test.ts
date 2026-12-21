@@ -37,7 +37,7 @@ class FailingMakeblastdb extends FakeEngine {
   }
 }
 
-function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number) {
+function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number, readChunkBytes?: number) {
   let token = 0;
   const data = new DataService({
     session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
@@ -47,6 +47,7 @@ function setup(engine: FakeEngine = new FakeEngine(), maxInputBytes?: number) {
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
     ...(maxInputBytes === undefined ? {} : { maxInputBytes }),
+    ...(readChunkBytes === undefined ? {} : { readChunkBytes }),
   });
   let id = 0;
   const coordinator = new Coordinator({
@@ -163,7 +164,7 @@ describe('Make database: the makeblastdb request', () => {
     await subjectOf(ctx, 'blastp', [plain]);
     await ctx.service.make();
     expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', 'pdbaa', '-dbtype', 'prot']);
-    expect(ctx.requests[0]!.directory).toEqual([{ name: 'pdbaa', file: plain, asRead: { file: plain, blocks: expect.anything() }, origin: { kind: 'picked' } }]);
+    expect(ctx.requests[0]!.directory).toEqual([{ name: 'pdbaa', file: plain, asRead: { file: plain, sourceId: expect.any(String), blocks: expect.anything() }, origin: { kind: 'picked' } }]);
     expect(await textOf(ctx.requests[0]!.directory[0]!.file)).toBe(PROTEIN);
 
     const gz = new File([gzipSync(PROTEIN)], 'prot.fa.gz');
@@ -193,7 +194,8 @@ describe('Make database: the makeblastdb request', () => {
       expect(offerOf(ctx)).toEqual({ kind: 'protein', sources: [{ key: 'file-1', excluded: [] }] });
       expect(await ctx.service.make()).toBe(true);
       expect(ctx.requests[0]!.argv).toEqual(['makeblastdb', '-in', given.name, '-dbtype', 'prot']);
-      expect(ctx.requests[0]!.directory).toEqual([{ name: given.name, file: given, origin: { kind: 'picked' } }]);
+      // The page read none of it: beside the run, it reads it again for its length only (Firefox cuts its parts at the size of the choice).
+      expect(ctx.requests[0]!.directory).toEqual([{ name: given.name, file: given, asRead: { file: given }, origin: { kind: 'picked' } }]);
       expect(ctx.draft.state.get().subjectSource).toBe('database');
       expectNoSubs(ctx);
       // Not beside another input: one database is not made of both.
@@ -511,6 +513,37 @@ describe('Make database: a failed run', () => {
     await subjectOf(ctx, 'blastp', [file]);
     ctx.hooks.onEnqueue = () => (file.now = `${PROTEIN}>p4\nMKVLAAG\n`);
     expect(await ctx.service.make()).toBe(false);
+    expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('prots.fa', 'card') });
+    expect(runOf(ctx, lastRunId(ctx))).toMatchObject({ status: 'failed', record: { error: changedFileMessage('prots.fa', 'card') } });
+    expectFasta(ctx);
+    expectNoSubs(ctx);
+  });
+
+  it('makes none of a file too large to search that grows while its run waits (Firefox), and says so on the card', async () => {
+    const ctx = setup(new FakeEngine(), PROTEIN.length - 1);
+    const file = new DiskFile(PROTEIN, 'prots.fa');
+    ctx.draft.setProgram('blastp');
+    ctx.draft.addFiles('subject', [file]);
+    await ctx.draft.idle();
+    expect(ctx.draft.state.get().subject.sources[0]).toMatchObject({ tooLarge: true });
+    ctx.hooks.onEnqueue = () => (file.now = `${PROTEIN}>p4\nMKVLAAG\n`);
+    expect(await ctx.service.make()).toBe(false);
+    expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('prots.fa', 'card') });
+    expect(runOf(ctx, lastRunId(ctx))).toMatchObject({ status: 'failed', record: { error: changedFileMessage('prots.fa', 'card') } });
+    expectFasta(ctx);
+    expectNoSubs(ctx);
+  });
+
+  it('makes none of a file with a record left out that grew on the disk (Firefox cuts its blocks at the size of the choice)', async () => {
+    const ctx = setup(new FakeEngine(), undefined, 16);
+    const file = new DiskFile(PROTEIN, 'prots.fa');
+    await subjectOf(ctx, 'blastp', [file]);
+    ctx.draft.setIncluded('subject', ctx.draft.state.get().subject.sources[0]!.key, [1], false);
+    await ctx.draft.idle();
+    file.now = `${PROTEIN}>p4\nMKVLAAG\n`;
+    expect(await ctx.service.make()).toBe(false);
+    // subject.fa holds the records that were read, and the file is read whole beside the run.
+    expect(await textOf(ctx.requests[0]!.directory[0]!.file)).toBe('>p1 first\nMKVLAAGIVGLLLAAACSSQ\n>p3 third\nMADEEKLPPGWEKRMSRSSG\n');
     expect(ctx.service.state.get()).toMatchObject({ status: 'failed', message: changedFileMessage('prots.fa', 'card') });
     expect(runOf(ctx, lastRunId(ctx))).toMatchObject({ status: 'failed', record: { error: changedFileMessage('prots.fa', 'card') } });
     expectFasta(ctx);

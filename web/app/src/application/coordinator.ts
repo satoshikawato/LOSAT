@@ -153,9 +153,12 @@ export interface ToolDirectoryFile {
   readonly file: Blob;
   /**
    * The user's `file` as the page read it, for a run that must be one of those bytes: a file that changed fails the run
-   * (domain/chosen-file.ts). Absent for a file that the engine reads as the browser gives it.
+   * (domain/chosen-file.ts). Without its `blocks` (the page read none of it), the engine reads it as the browser gives it, and
+   * only its length is checked. Absent for a file that the engine reads as the browser gives it.
    */
   readonly asRead?: FileAsRead;
+  /** The user's files that `file`'s bytes were read of (`RunInput.toCheck`), which a run that changed fails as `asRead`. */
+  readonly readFrom?: readonly FileAsRead[];
   readonly origin: ToolFileOrigin;
 }
 
@@ -408,7 +411,8 @@ export class Coordinator {
   private readonly toolDirectories = new Map<string, readonly DirectoryFile[]>();
   /**
    * The checks of each queued or running run that uses files read before (domain/chosen-file.ts): that they still are what was
-   * read. They start at the run's turn (`checkFilesOf`), and run beside it.
+   * read. They start at the press, when the run takes its bytes, and run beside the queue and the run (`checkFilesOf`): a file
+   * changed after the press is not one of a run that has its bytes.
    */
   private readonly fileChecks = new Map<string, readonly FileCheck[]>();
   /** The database of each completed makeblastdb run handed over (`madeDatabase`), by run: its Files, read once. */
@@ -488,7 +492,7 @@ export class Coordinator {
     // the new run enters the shared queue (`Waiting for run N`) instead of blocking on the worker.
     const validateNow = this.active === undefined;
     for (const request of requests) {
-      const directory: DirectoryFile[] = request.directory.map(({ name, file, asRead }) => ({ name, file, ...(asRead === undefined ? {} : { blocks: asRead.blocks }) }));
+      const directory: DirectoryFile[] = request.directory.map(({ name, file, asRead }) => ({ name, file, ...(asRead?.blocks === undefined ? {} : { blocks: asRead.blocks }) }));
       if (validateNow) {
         let verdict: ToolValidation;
         try {
@@ -539,8 +543,8 @@ export class Coordinator {
       const tokens = requests[index]!.sessionTokens;
       if (tokens !== undefined && tokens.length > 0) this.deps.sessionFiles?.set(`run:${snapshot.runId}`, tokens);
       this.toolDirectories.set(snapshot.runId, directories[index]!);
-      const read = requests[index]!.directory.flatMap(({ asRead }) => asRead ?? []);
-      if (read.length > 0) this.fileChecks.set(snapshot.runId, [() => this.deps.data.checkFiles(read)]);
+      const read = requests[index]!.directory.flatMap(({ asRead, readFrom }) => [...(asRead === undefined ? [] : [asRead]), ...(readFrom ?? [])]);
+      if (read.length > 0) this.fileChecks.set(snapshot.runId, [this.checkFiles(read)]);
       this.queue.push(snapshot.runId);
     }
     this.pump();
@@ -809,15 +813,28 @@ export class Coordinator {
   }
 
   /**
-   * Starts the checks of the files of the active run `runId` (`fileChecks`) and gives their end, which the run waits for before
-   * it keeps what it made: a file that is no longer the one that was read fails the run at once.
+   * The end of the checks of the files of the active run `runId` (`fileChecks`), which the run waits for before it keeps what it
+   * made: a file that is no longer the one that was read fails the run at once.
    */
   private checkFilesOf(runId: string): Promise<unknown> {
-    const checked = Promise.all((this.fileChecks.get(runId) ?? []).map((check) => check()));
+    const checked = Promise.all(this.fileChecks.get(runId) ?? []);
     checked.catch((error: unknown) => {
       if (this.active === runId) this.failActive(runId, toError(error));
     });
     return checked;
+  }
+
+  /**
+   * Starts the check of `files` beside the runs that use them (`fileChecks`), which meet its end at their turn; `failed` is
+   * called when it fails.
+   */
+  private checkFiles(files: readonly FileAsRead[], failed?: () => void): FileCheck {
+    const check = this.deps.data.checkFiles(files).catch((error: unknown) => {
+      failed?.();
+      throw error;
+    });
+    check.catch(() => undefined);
+    return check;
   }
 
   /**
@@ -1231,9 +1248,9 @@ export class Coordinator {
    * and files first become a source with a record table, which `made` lists to be dropped. The
    * run input of the same dataset revisions is built once and shared by the snapshots that
    * use it (a subject kept for many searches is held once), as long as the files on the disk
-   * are the ones that it was built of: the first block of each is read again now
-   * (`checkRunInput`), and what is left to read goes into `checks`, for the run (`fileChecks`).
-   * The revisions of text and files are never used again.
+   * are the ones that it was built of (`runInputOf`); the check of what is left to read of them
+   * goes into `checks`, for the run (`fileChecks`). The revisions of text and files are never
+   * used again.
    */
   private async snapshotInput(
     role: string,
@@ -1244,35 +1261,26 @@ export class Coordinator {
     checks: FileCheck[],
   ): Promise<InputSnapshot> {
     try {
-      let runInput: Promise<RunInput>;
+      let runInput: RunInput;
       let revisionIds: readonly string[];
       if ('dataset' in input) {
         revisionIds = Object.freeze([...input.dataset.revisionIds]);
         const key = JSON.stringify(revisionIds);
-        const cached = this.runInputs.get(key);
-        if (cached === undefined) {
-          runInput = this.deps.data.buildRunInput(revisionIds);
-          this.runInputs.set(key, runInput);
-          made.runInputs.push(key);
-          runInput.catch(() => this.runInputs.delete(key));
-        } else {
-          runInput = cached;
-          // Its file can have changed since an earlier "Run LOSAT" read it; what this one read is read once.
-          if (!made.runInputs.includes(key)) {
-            if (!made.checked.has(key)) made.checked.set(key, this.recheck(key, revisionIds));
-            const rest = await made.checked.get(key);
-            if (rest !== undefined) checks.push(rest);
-          }
-        }
+        // The searches of one press share it.
+        if (!made.checked.has(key)) made.checked.set(key, this.runInputOf(key, revisionIds, made));
+        const { input: built, check } = await made.checked.get(key)!;
+        runInput = built;
+        if (check !== undefined) checks.push(check);
       } else {
         const file = 'file' in input ? input.file : new File([input.text], name, { type: 'text/plain' });
         const source = await this.deps.data.addSource(file);
         made.sources.push(source.sourceId);
         const revision = await this.deps.data.indexSource(source.sourceId, reader);
         revisionIds = Object.freeze([revision.revisionId]);
-        runInput = this.deps.data.buildRunInput(revisionIds);
+        // The file was read whole just now (a .gz too, as it was inflated): nothing is left to check of it.
+        runInput = await this.deps.data.buildRunInput(revisionIds);
       }
-      const { bytes, sha256, records, assembled } = await runInput;
+      const { bytes, sha256, records, assembled } = runInput;
       // Pasted text is a file that LOSAT made, named by the run (`inputName`): the page offers it with the run (line WQA's D22, DECISIONS 44).
       const from = 'dataset' in input ? input.dataset.from : 'text' in input ? [{ name: 'pasted text', records: records.length, leftOut: [], leftOutCount: 0 }] : undefined;
       return Object.freeze({
@@ -1292,11 +1300,12 @@ export class Coordinator {
   }
 
   /**
-   * Reads the first block of each file of the kept run input `key` again, and gives the check of the rest, which the runs of one
-   * "Run LOSAT" share (it starts with the first of them); undefined where nothing is left. A run input whose file changed is not
-   * kept: the next "Run LOSAT" reads the file, and says so in the form.
+   * The run input `key` of the revisions, built now or kept from an earlier "Run LOSAT" (`runInputs`), and the check of what is
+   * left to read of its files, started now (undefined where nothing is left). A kept one is used while its files are the ones that
+   * it was built of: the first block that it uses of each is read again now (`checkRunInput`). A run input whose file changed
+   * is not kept: the next "Run LOSAT" reads the file, and says so in the form.
    */
-  private async recheck(key: string, revisionIds: readonly string[]): Promise<FileCheck | undefined> {
+  private async runInputOf(key: string, revisionIds: readonly string[], made: Made): Promise<{ readonly input: RunInput; readonly check?: FileCheck }> {
     const orForget = async <T>(check: Promise<T>): Promise<T> => {
       try {
         return await check;
@@ -1305,9 +1314,20 @@ export class Coordinator {
         throw error;
       }
     };
-    const files = await orForget(this.deps.data.checkRunInput(revisionIds));
-    let rest: Promise<void> | undefined;
-    return files.length === 0 ? undefined : () => (rest ??= orForget(this.deps.data.checkFiles(files)));
+    const kept = this.runInputs.get(key);
+    let input: RunInput;
+    let files: readonly FileAsRead[];
+    if (kept === undefined) {
+      const built = this.deps.data.buildRunInput(revisionIds);
+      this.runInputs.set(key, built);
+      made.runInputs.push(key);
+      input = await orForget(built);
+      files = input.toCheck ?? [];
+    } else {
+      files = await orForget(this.deps.data.checkRunInput(revisionIds));
+      input = await kept;
+    }
+    return files.length === 0 ? { input } : { input, check: this.checkFiles(files, () => this.runInputs.delete(key)) };
   }
 
   /**
@@ -1692,7 +1712,11 @@ export class Coordinator {
         sinks: sink.sinks,
         signal: controller.signal,
       });
-      const result = await Promise.race([runPromise, stopped]);
+      const result = await Promise.race([runPromise, stopped]).catch(async (error: unknown) => {
+        // The engine's refusal of a block: the page's own reading of the file ends too, which keeps that it changed (DataGateway.checkFiles).
+        if (error instanceof RunFileChangedError) await Promise.race([checked, stopped]).catch(() => undefined);
+        throw error;
+      });
       await Promise.race([checked, stopped]);
       if (stop !== undefined) throw stop;
       phase('finalizing');
@@ -1849,15 +1873,15 @@ interface Prepared {
   readonly parseDeflines: boolean;
 }
 
-/** Reads files again and rejects unless they are what was read of them (`DataGateway.checkFiles`). */
-type FileCheck = () => Promise<void>;
+/** The reading of files again, which rejects unless they are what was read of them (`DataGateway.checkFiles`). */
+type FileCheck = Promise<void>;
 
 /** What one enqueueAll made: sources of text and files, and the cached run inputs of dataset revisions. */
 interface Made {
   readonly sources: string[];
   readonly runInputs: string[];
-  /** The run inputs of earlier ones that it uses, each with the check that its files are the same still (`recheck`). */
-  readonly checked: Map<string, Promise<FileCheck | undefined>>;
+  /** The run inputs that it uses, each with the check of what is left to read of its files (`runInputOf`). */
+  readonly checked: Map<string, Promise<{ readonly input: RunInput; readonly check?: FileCheck }>>;
 }
 
 /**

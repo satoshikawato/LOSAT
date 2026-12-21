@@ -2,13 +2,15 @@
 // it is used. Chromium and WebKit then refuse to read it; Firefox reads the file as it is now, a part of it cut at the size
 // that it had when it was chosen. The rule for a search's FASTA inputs, its lists, PSSM and alignment, and for "Make database" is
 // the same in each browser: they use what the page read of the file, or the whole file as it is now where the page read none of
-// it, else they stop with `changedFileMessage`. The files of a database (`-db`), a FASTA file too large to search that "Make
-// database" reads (`DraftSource.tooLarge`: the page keeps none of its bytes), a counts file of WindowMasker and the files of the
-// Tools pages are given to the engine as the browser gives them.
+// it, else they stop with `changedFileMessage`. A FASTA file too large to search, which "Make database" reads (`DraftSource.tooLarge`:
+// the page reads none of it), is read whole beside the run for its length only (Firefox gives its parts cut at the size of the
+// choice). The files of a database (`-db`), a counts file of WindowMasker and the files of the Tools pages are given to the
+// engine as the browser gives them.
 //
-// A FASTA file is told apart by the digests of its blocks (`FileAsRead`). When "Run LOSAT" or "Make database" uses it again, the
-// form reads its first block, and the rest is read beside the run, whose results are kept only after that (coordinator.ts):
-// a large file does not hold up the form.
+// A FASTA file is told apart by the digests of its blocks (`FileAsRead`). When "Run LOSAT" or "Make database" uses it, the form
+// reads what the run takes of it, or only its first block where the run takes bytes read before (the .gz of an inflated file:
+// none), and the whole file is read again beside the run, whose results are kept only after that (coordinator.ts): a large file
+// does not hold up the form. A file found changed is not read again until it is chosen again (infra/data/source-file.ts).
 import { failureText, type FileBlocks } from 'losat/domain';
 import { formatBytes } from './units';
 
@@ -37,9 +39,10 @@ export class ChangedFileError extends Error {
 /** A chosen file with what the page read of it: the digests of its blocks, by which a later reader tells that it changed. */
 export interface FileAsRead {
   readonly file: File;
-  readonly blocks: FileBlocks;
-  /** The ranges of the file that are used, in its order; absent for the whole file. */
-  readonly ranges?: ReadonlyArray<readonly [number, number]>;
+  /** Absent where the page read none of the file: a later reader tells only a file of another length apart. */
+  readonly blocks?: FileBlocks;
+  /** The source of the Data worker whose file it is (`DataGateway.addSource`), if it is one. */
+  readonly sourceId?: string;
 }
 
 /**

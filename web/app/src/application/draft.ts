@@ -178,6 +178,8 @@ export interface SubjectDatabaseInput {
   readonly file: Blob;
   /** The user's file as the page read it (`ToolDirectoryFile.asRead`). */
   readonly asRead?: FileAsRead;
+  /** The user's files that the bytes of `file` were read of (`ToolDirectoryFile.readFrom`). */
+  readonly readFrom?: readonly FileAsRead[];
   readonly origin: ToolFileOrigin;
 }
 
@@ -766,8 +768,10 @@ export class SearchDraft {
   /**
    * The file that makeblastdb reads for `Make database` (SubjectDatabaseInput), for the subject that `subjectForDatabase` gave:
    * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed whole, under its own name (a
-   * .gz too, which makeblastdb reads as the command line does), with what the page read of it (`givenFile`); pasted text, several files and a file with records left out are
-   * the bytes that the search's `-subject` reads (`buildRunInput`), as `subject.fa`. Refused when the subject is no longer that
+   * .gz too, which makeblastdb reads as the command line does), with what the page read of it (`givenFile`); a file too large to
+   * search, of which the page read nothing, with its length only; pasted text, several files and a file with records left out are
+   * the bytes that the search's `-subject` reads (`buildRunInput`), as `subject.fa`, with the files read whole beside the run
+   * (`RunInput.toCheck`). Refused when the subject is no longer that
    * one, when its file changed on the disk, and when several files hold more together than one input may (MAX_FASTA_BYTES), with
    * where their database is made. The sources stay held while their bytes are read, also when the form lets them go meanwhile.
    */
@@ -775,7 +779,7 @@ export class SearchDraft {
     const now = subjectForDatabase(this.state.get());
     const same = now !== undefined && sameSubject(now, subject);
     const large = this.role('subject').sources.find((source) => source.tooLarge === true);
-    if (same && large !== undefined) return { name: large.file.name, file: large.file, origin: { kind: 'picked' } };
+    if (same && large !== undefined) return { name: large.file.name, file: large.file, asRead: { file: large.file }, origin: { kind: 'picked' } };
     const sources = same ? this.inputGroups('subject') : [];
     if (sources.length !== 1) throw new Error('the subject changed');
     const group = sources[0]!;
@@ -790,7 +794,7 @@ export class SearchDraft {
         return { name: asRead.file.name, file: asRead.file, asRead, origin: { kind: 'picked' } };
       }
       const revisionIds = await Promise.all(group.map((source) => this.revisionFor(source)));
-      const { bytes } = await this.deps.data.buildRunInput(revisionIds).catch((error: unknown) => {
+      const { bytes, toCheck } = await this.deps.data.buildRunInput(revisionIds).catch((error: unknown) => {
         throw isInputTooLarge(error) ? new Error(`${INPUTS_TOO_LARGE} ${MAKE_IN_TOOLS}`) : error;
       });
       const parts = fromOf(group) ?? [];
@@ -799,6 +803,7 @@ export class SearchDraft {
         name: PASTED_NAMES.subject,
         // The data layer gives the bytes in an ArrayBuffer of their own (never a shared one): no copy.
         file: new Blob([bytes as Uint8Array<ArrayBuffer>]),
+        ...(toCheck === undefined ? {} : { readFrom: toCheck }),
         origin: pastedAlone ? { kind: 'pasted' } : { kind: 'combined', parts: parts.map(partText) },
       };
     } finally {

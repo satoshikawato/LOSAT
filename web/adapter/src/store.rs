@@ -372,9 +372,8 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
 /// inputs of a search (`read_search_inputs`, which the library API's `read_inputs` reads with):
 /// with `-parse_deflines` the ids of the deflines, read in one scope of ids, the subjects first,
 /// and the query's `-strand`; and as the argv's reader, which refuses a ranged id as it reads it
-/// when the argv writes the BLAST archive or a search strategy, and reads two subject records of
-/// one weak id family only for the archive; the records keep the deflines for the archive that
-/// every run writes (stream 13) too (`run::record_files`). The records are checked
+/// when the argv writes the BLAST archive or a search strategy; the records keep the deflines for
+/// the archive that every run writes (stream 13) too (`run::record_files`). The records are checked
 /// against the index scans of the same bytes, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
 /// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* response of each, with
@@ -1597,22 +1596,15 @@ mod tests {
     }
 
     // Two subject records of one name with and without an accession, or of one accession with
-    // and without a version, are read only by a run that writes the BLAST archive (outfmt 11),
-    // whose list of the `-subject` records answers them (`believed::duplicate_id`). A run that
-    // writes a search strategy keeps the deflines too, but its reports list only the first record
-    // in NCBI BLAST+ (outfmt 0 and 5): the reader refuses the family there, as the CLI's reader
-    // does (review 2 of line DBID item s7wk-a11, B1, 2026-12-05).
+    // and without a version, are read by every run: each report of NCBI BLAST+ shows each record
+    // as its scope reads it, which LOSAT's reports model, the archive's list
+    // (`report::db_subject::archive_listed`) and outfmt 0 and 5 among them (line DBID items
+    // s7wk-a11 and s7v, 2026-12-05; the Web writes outfmt 0, 6 and 7 with every run).
     #[test]
-    fn a_weak_id_family_is_read_only_for_the_archive() {
+    fn a_weak_id_family_is_read_by_every_run() {
         let families = [
-            (
-                ["gb|AB000001.1|LOCN record 0", "gb||LOCN record 2"],
-                "with and without an accession",
-            ),
-            (
-                ["gb|LOCUSV.1| first", "gb|LOCUSV| no version"],
-                "with and without a version",
-            ),
+            ["gb|AB000001.1|LOCN record 0", "gb||LOCN record 2"],
+            ["gb|LOCUSV.1| first", "gb|LOCUSV| no version"],
         ];
         let strategy = ["-export_search_strategy", "s.asn"];
         let protein = "MKVLAAGIVA";
@@ -1624,7 +1616,7 @@ mod tests {
         ] {
             let base = [program, "-query", "q", "-subject", "s", "-parse_deflines"];
             let query = format!(">q\n{query}\n");
-            for (deflines, family) in families {
+            for deflines in families {
                 let subject = deflines
                     .map(|defline| format!(">{defline}\n{letters}\n"))
                     .concat();
@@ -1633,15 +1625,7 @@ mod tests {
                     &[][..],
                     &strategy,
                     &[&strategy[..], &["-outfmt", "5"]].concat(),
-                ] {
-                    let words = [&base[..], extra].concat();
-                    match register_inputs(&words, query, subject) {
-                        Err(error) => assert!(error.contains(family), "{words:?}: {error}"),
-                        Ok(read) => panic!("{words:?} read the family: {read:?}"),
-                    }
-                }
-                for extra in [
-                    &["-outfmt", "11"][..],
+                    &["-outfmt", "11"],
                     &[&strategy[..], &["-outfmt", "11"]].concat(),
                 ] {
                     let words = [&base[..], extra].concat();
@@ -1653,36 +1637,5 @@ mod tests {
                 }
             }
         }
-    }
-
-    // The archive that every run of a search writes besides its outputs (stream 13, line WUX's
-    // WUX-3 W1) is not the argv's own `-outfmt 11`: the reader keeps dev's reading
-    // (`run::record_files`), so a run of LOSAT Web's outputs (0, 6, 7, no `-outfmt`) refuses the
-    // weak id family with dev's error before any search, and none of its outputs, the archive
-    // included, is written. The argv's own 11 reads it, and its archive is its output (stream 4).
-    #[test]
-    fn the_web_s_archive_does_not_read_a_weak_id_family() {
-        let base = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
-        let query = b">q\nMKVLAAGIVA\n";
-        let subject = b">gb|AB000001.1|LOCN record 0\nMKVLAAGIVA\n>gb||LOCN record 2\nMKVLAAGIVA\n";
-        let streams = |words: &[&str]| -> Vec<u32> {
-            let (program, _, requested) = crate::run::parse_run(words).unwrap();
-            crate::run::outputs(program, &requested)
-                .iter()
-                .map(|output| output.stream)
-                .collect()
-        };
-        assert_eq!(streams(&base), [0, 6, 7, crate::emit::STREAM_ARCHIVE]);
-        assert!(!crate::run::record_files(&base).archive);
-        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
-        let error = register_inputs(&base, query, subject).unwrap_err();
-        assert!(error.contains("with and without an accession"), "{error}");
-        assert!(crate::emit::EMITTED.with(|emitted| emitted.borrow().is_empty()));
-        let own = [&base[..], &["-outfmt", "11"]].concat();
-        assert_eq!(streams(&own), [crate::emit::STREAM_CUSTOM, 0, 6, 7]);
-        assert!(crate::run::record_files(&own).archive);
-        let (query, subject, _) = register_inputs(&own, query, subject).unwrap();
-        release(query).unwrap();
-        release(subject).unwrap();
     }
 }

@@ -9720,10 +9720,10 @@ fn the_archive_lists_the_earlier_record_that_a_records_id_finds_weakly() {
         error.ends_with("not supported by LOSAT's blastp"),
         "{error}"
     );
-    // A name with and without an accession (fix round 1 of s7wk-a11, `R/ad72/a11/fix1/probe/`):
-    // the name without one finds every read record of the name, and a record of the name with an
-    // accession finds the read one without; of several, the highest version in one tree (nd), and
-    // LOSAT refuses equal versions (ne) and two trees (nt).
+    // A name with and without an accession (fix round 1 of s7wk-a11; rows db.x7.s7.bp.nv.f11 and
+    // .bp.nr.f11): the name without one finds every read record of the name, and a record of the
+    // name with an accession finds the read one without; of several, the highest version in one
+    // tree (nd), and LOSAT refuses equal versions (ne) and two trees (nt).
     let locn = |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId,
                 accession: Option<&str>,
                 version: Option<i32>| {

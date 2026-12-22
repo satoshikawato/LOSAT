@@ -17,7 +17,7 @@ use std::sync::Arc;
 use super::archive_rerun::{self, ArchiveEnd};
 use super::error::Error;
 use super::id::Id;
-use super::input::{check_archive_inputs, check_subject_id_families, is_protein, Inputs, Role};
+use super::input::{check_archive_inputs, is_protein, Inputs, Role};
 use super::local_blast::{
     run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
     run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
@@ -1089,8 +1089,7 @@ fn psiblast_args(
 /// (the reports would show the local ids of a search without the option), and so is what the
 /// command line's reader of those formats refuses as it reads it, which the reader of
 /// `read_inputs` leaves to the search, not knowing the formats: an id with a range of a search
-/// that writes the archive (`check_archive_inputs`), and two subject records of one weak id family
-/// of a search that writes another format (`check_subject_id_families`), both `Error::Search`.
+/// that writes the archive (`check_archive_inputs`, `Error::Search`).
 /// The reading of `read_input_records` goes on where the command line's reader of the format
 /// stops, so a reader error of a later subject record (with `read_inputs`, of any query record) is
 /// what it returns (`Error::Input`), where the command line gives this refusal: both refuse the
@@ -1119,18 +1118,13 @@ pub(super) fn check_inputs(
         ));
     }
     // The command line reads the subjects before the queries: the refusals of the subjects come
-    // first, those of the archive's reader (a range) and of the reader of another format (two
-    // records of one weak id family), then those of the queries.
+    // first (the archive's reader refuses a range), then those of the queries.
     let archived = match numbers.contains(&ARCHIVE_FORMAT) {
         true => check_archive_inputs(search.program(), inputs).err(),
         false => None,
     };
     if let Some((refusal, Role::Subject)) = archived {
         return Err((refusal, Some(Role::Subject)));
-    }
-    if numbers.iter().any(|&number| number != ARCHIVE_FORMAT) {
-        check_subject_id_families(search.program(), inputs)
-            .map_err(|refusal| (refusal, Some(Role::Subject)))?;
     }
     // Records that left the ids of their reading (`Inputs::new` from the fields of
     // `InputRecords`, or from the records of two readings, one of the queries and one of the

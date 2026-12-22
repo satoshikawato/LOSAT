@@ -236,23 +236,27 @@ fn the_held_reads_are_those_of_the_first_formats_walk() {
 // records read with `-parse_deflines` (`records_joined_cut`) counts a following record whose
 // Seq-align id matches the one before it as the same subject, as NCBI BLAST+ 2.17.0 does (row
 // `db.x7.s7.v.ps.u.mts1`: `emb||LOCUSZ` after `gb||LOCUSZ` at `-max_target_seqs 1`, both
-// records' rows); an unrelated record that follows is cut.
+// records' rows; line DBID item s7v, row `db.x7.s7.v.ps.mts1`: `gb|AAA00001.1|` after
+// `gb|AAA00001|`); an unrelated record that follows is cut.
 #[test]
 fn psiblast_cut_counts_following_matching_subject_records_as_one() {
     use crate::algorithm::blastp::hsp::BlastpHspList;
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    // The records as `prefetch_call` gives them to `report_values` (`records_parsed`), by subject
-    // index: s_u.fa's two names (one name under two types), then an unrelated record.
-    let fasta = b">gb||LOCUSZ X\nACDE\n>emb||LOCUSZ Y\nACDE\n>lcl|rnd Z\nACDE\n";
-    let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
-    let mut source = FastaInputSource::from_bytes(&fasta[..], config);
-    let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
-    let parsed = crate::report::db_subject::parsed_records(
-        records
-            .iter()
-            .map(|record| (record.believed(), record.title.as_slice())),
-        false,
-    );
+    // The records of `fasta` as `prefetch_call` gives them to `report_values` (`records_parsed`),
+    // by subject index.
+    let parsed_of = |fasta: &[u8]| {
+        let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        crate::report::db_subject::parsed_records(
+            records
+                .iter()
+                .map(|record| (record.believed(), record.title.as_slice())),
+            false,
+        )
+    };
+    // s_u.fa's two names (one name under two types), then an unrelated record.
+    let parsed = parsed_of(b">gb||LOCUSZ X\nACDE\n>emb||LOCUSZ Y\nACDE\n>lcl|rnd Z\nACDE\n");
     assert_eq!(parsed.len(), 3);
     // A query's hit list of the subjects `oids`, in that order.
     let hit_list = |oids: &[u32]| {
@@ -285,4 +289,10 @@ fn psiblast_cut_counts_following_matching_subject_records_as_one() {
         records_joined_cut(&[hit_list(&[0, 1])], &[None, None], 1),
         [1]
     );
+    // One accession without and with a version (v_s1.fa's ids), then an unrelated record: one
+    // subject too, whose two records NCBI keeps at -max_target_seqs 1.
+    let parsed = parsed_of(b">gb|AAA00001| A\nACDE\n>gb|AAA00001.1| B\nACDE\n>lcl|rnd C\nACDE\n");
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 1), [2]);
+    assert_eq!(records_joined_cut(&[hit_list(&[0, 2, 1])], &parsed, 1), [1]);
 }

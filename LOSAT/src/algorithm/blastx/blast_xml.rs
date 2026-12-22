@@ -1856,14 +1856,15 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
             // and the taxonomy database's messages.
             let mut posts = crate::report::query_warnings::HitPosts::new(reads.is_some());
             let written = document.query(&run, &xml_query, &mut buf, |sink| {
-                // A subject that follows another whose `Hit` shows it (`joins_in_hit`).
+                // A subject whose HSPs the `Hit` of an earlier one shows (`hit_ranges`:
+                // `joins_in_hit` of the `Hit`'s first subject).
                 let hits = hit_ranges(
                     lists,
                     |list| reported(list, options.gapped).then_some(list.oid),
-                    |previous, oid| {
+                    |first, oid| {
                         crate::report::db_subject::rank_joins_in_hit(
                             shown.parsed_subjects(),
-                            previous,
+                            first,
                             oid,
                         )
                     },

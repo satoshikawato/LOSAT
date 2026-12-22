@@ -3697,6 +3697,39 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `PRE_FETCH_SEQS_LIMIT=1` both records are held from earlier batches when `qf`'s batch (prefetch off) reads them, and
   NCBI joins them in `qf`'s hit as at the default prefetch (`db.x7.s7.bp.held2.f7`, outfmt 7 with `qcovs`; probe `hb7`
   in `R/ad70/fix1/probe/`).
+- `v_q.fa` (`qry`, 290 letters = part A (150) + part B (140)), `v_q2r.fa` (`qb` = part B, then `qry`), `v_s1.fa`
+  (`gb|AAA00001| part A`, then `gb|AAA00001.1| part B`: one accession without and with a version), `v_sn3.fa`
+  (`gb||LOCN part A`, then `gb|AAA00001.1|LOCN part B`: one name alone and with an accession); `v_nq.fa`, `v_ns1.fa`,
+  `v_nsn3.fa` are their nucleotide forms (`nqry` 870 letters, `gb|AB000001|`, `gb|AB000001.1|`, `gb||LOCN`,
+  `gb|AB000001.1|LOCN`; line DBID item s7v, rows `db.x7.s7.v.*`): NCBI writes each record's own rows in the tables
+  (outfmt 6, 7, 10) and shows them as one hit in the pairwise report and BLAST XML (`db.x7.s7.v.bp.f0`, `.bp.f5`)
+  and one Seq-align per record with its own id in the ASN.1 Seq-align set (`db.x7.s7.v.bp.f8`);
+  psiblast's `-max_target_seqs 1` keeps both records' rows (`db.x7.s7.v.ps.mts1`).
+  With `PRE_FETCH_SEQS_LIMIT=0` (each subject of the report read by its id) psiblast and deltablast still write
+  `v_s1.fa`'s own rows (`db.x7.s7.v.ps.pf0`, `.dl.pf0`), while `v_sn3.fa`'s second record is read by its name and
+  NCBI shows `gb||LOCN` in its place, which LOSAT refuses (`db.x7.s7.v.ps.sn3.pf0.reject`, `.dl.sn3.pf0.reject`).
+  `v_s1r.fa` is `v_s1.fa` with its ids swapped (`gb|AAA00001.1| part A`, then `gb|AAA00001| part B`): with
+  `PRE_FETCH_SEQS_LIMIT=0` the report reads `gb|AAA00001|` after `gb|AAA00001.1|`, which NCBI's scope finds for it
+  (an accession without a version finds one with a version, not the other way round), and NCBI shows
+  `gb|AAA00001.1|` in part B's place, which LOSAT refuses (`db.x7.s7.v.ps.s1r.pf0.reject`, `.bp.s1r.pf0.reject`;
+  review 3 S1, cells of the line's open item s7-subj-refuse).
+- `v_t2.fa` (`gb|AAA00001|` part A, `gb|AAA00001.2|` part B, `gb|AAA00001.1|` = the last 75 letters of part A and the
+  first 60 of part B), `v_t3.fa` (`gb|AAA00001.1|LOCN` part A, `gb||LOCN` part B, `gb|AAA00001|` the same 135 letters),
+  `v_nt2.fa`, `v_nt3.fa` their nucleotide forms (line DBID item s7v, review 1 B1; rows `db.x7.s7.v.bp.t2.cov`,
+  `.bp.t3.cov`, `.bn.t2.cov`, `.bn.t3.cov`): the third record matches the first but not the second, and NCBI's `qcovs`
+  and `qcovus` group follows the hit's first id, so the three records are one group and the later rows show `N/A`.
+  BLAST XML groups by the hit's first id too (one `<Hit>`: `db.x7.s7.v.bp.t2.f5`, TBLASTX's writer
+  `db.x7.s7.v.tx.t2.f5`), the pairwise report by the previous id (two hits, `AAA00001 A` and `AAA00001.1 M`:
+  `db.x7.s7.v.bp.t2.f0`; review 3 S2).
+- `v_t1.fa` (`gb|AAA00001.1|` part A, `gb|AAA00001.2|` part B, `gb|AAA00001|` the 135 letters of `v_t2.fa`'s third),
+  `v_t4.fa` (`gb|AAA00001|` part A, `lcl|rnd` part B, `gb|AAA00001.1|` the same 135; line DBID item s7v,
+  fix round 1 after review 1, S1): `db.x7.s7.v.dl.t1.it2.f0`, deltablast `-num_iterations 2`, whose round-2 table
+  shows `gb|AAA00001|` on a line of its own in the new part though its HSP joins part A's hit in the alignments
+  (NCBI's description table groups each part by its own Seq-aligns); `db.x7.s7.v.bp.t4.f0`, the pairwise report of
+  two family records that are not adjacent in the hit list (three hits, each record as itself). With
+  `PRE_FETCH_SEQS_LIMIT=0` the report reads `v_t1.fa`'s `gb|AAA00001|` after the other two, and NCBI shows the highest
+  version that its scope holds, `gb|AAA00001.2|`, in its place, which LOSAT refuses (`db.x7.s7.v.ps.t1.pf0.reject`,
+  `.dl.t1.pf0.reject`; review 3 S1, cells of the line's open item s7-subj-refuse).
 - `q_cut.fa` (`qry` = `lcl|rnd`'s letters followed by `emb||LOCUSZ`'s, then `qxrr` = `gb||LOCUSZ`'s followed by
   `lcl|rnd`'s twice) and `q_w.fa` (`qe` = `emb||LOCUSZ`'s letters, then `qrg` = `lcl|rnd`'s followed by `gb||LOCUSZ`'s
   first 60), against `s_ur.fa` with `-max_target_seqs 1`: PSIBLAST's prefetch counts and loads the subjects of all of a

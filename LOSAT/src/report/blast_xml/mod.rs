@@ -14,7 +14,9 @@ pub mod subjects;
 pub mod writer;
 
 pub use records::{HitTaxonomy, QueryMask, ResultSet, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
-pub use subjects::{hit_ranges, FoundHits, MadeNames, SubjectNameCache, XmlSubjects, XmlTitles};
+pub use subjects::{
+    hit_ranges, try_hit_ranges, FoundHits, MadeNames, SubjectNameCache, XmlSubjects, XmlTitles,
+};
 pub use writer::{written_queries, BlastXmlWriter, BufferSizes, DocumentPosts, StructuredXml};
 
 /// An exception of NCBI's formatters raised while one query's structured report is made, which

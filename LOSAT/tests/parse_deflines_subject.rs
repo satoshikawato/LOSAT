@@ -159,15 +159,36 @@ fn two_subjects_with_one_id_are_refused() {
     );
 }
 
+// Two subjects of one accession with and without a version: every report of NCBI BLAST+ shows
+// each as its scope reads it, the pairwise report among them (line DBID item s7v; NCBI's bytes in
+// rows `db.x7.s7.v.*`).
 #[test]
-fn two_subjects_with_one_accession_with_and_without_a_version_are_refused() {
-    refused(
-        "dupver",
-        &["q1 a"],
-        &["NP_000001 x", "NP_000001.1 y"],
-        "6",
-        "with and without a version",
-    );
+fn two_subjects_with_one_accession_with_and_without_a_version_are_read() {
+    for (program, query_letters, subject_letters) in PROGRAMS {
+        let (status, stdout, stderr) = run(
+            "dupver",
+            program,
+            query_letters,
+            subject_letters,
+            &["q1 a"],
+            &["NP_000001 x", "NP_000001.1 y"],
+            "0",
+        );
+        assert_eq!(status, 0, "{program}: {stderr}");
+        assert!(
+            !stderr.contains("not supported by LOSAT"),
+            "{program}: {stderr}"
+        );
+        let stdout = String::from_utf8_lossy(&stdout);
+        assert!(stdout.contains("Query= q1"), "{program}");
+        // NCBI's one hit: the two records' HSPs under one `>` heading in each program (probes of
+        // review 3 of line DBID item s7v, `blastdb-ids-20261021/R/ad122/s7v/rv3b/work/probe/pds/`).
+        assert_eq!(
+            stdout.lines().filter(|line| line.starts_with('>')).count(),
+            1,
+            "{program}: {stdout}"
+        );
+    }
 }
 
 // BLASTN, BLASTP and TBLASTX write a `-subject` record that NCBI's scope finds as a query, as

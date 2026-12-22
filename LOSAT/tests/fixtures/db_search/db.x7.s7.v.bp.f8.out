@@ -1,0 +1,152 @@
+Seq-annot ::= {
+  desc {
+    user {
+      type str "Hist Seqalign",
+      data {
+        {
+          label str "Hist Seqalign",
+          data bool TRUE
+        }
+      }
+    },
+    user {
+      type str "Blast Type",
+      data {
+        {
+          label str "blastp",
+          data int 2
+        }
+      }
+    },
+    user {
+      type str "Blast Database Title",
+      data {
+        {
+          label str "n/a",
+          data bool FALSE
+        }
+      }
+    }
+  },
+  data align {
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 813
+        },
+        {
+          id str "blast_score",
+          value int 813
+        },
+        {
+          id str "e_value",
+          value real { 911951785405993, 10, -130 }
+        },
+        {
+          id str "bit_score",
+          value real { 317775487500852, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 150
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 150
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 522241379310345, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "qry",
+          genbank {
+            accession "AAA00001"
+          }
+        },
+        starts {
+          0,
+          0
+        },
+        lens {
+          150
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    },
+    {
+      type partial,
+      dim 2,
+      score {
+        {
+          id str "score",
+          value int 751
+        },
+        {
+          id str "blast_score",
+          value int 751
+        },
+        {
+          id str "e_value",
+          value real { 13549660100203, 10, -119 }
+        },
+        {
+          id str "bit_score",
+          value real { 293893113793976, 10, -12 }
+        },
+        {
+          id str "num_ident",
+          value int 140
+        },
+        {
+          id str "comp_adjustment_method",
+          value int 2
+        },
+        {
+          id str "num_positives",
+          value int 140
+        },
+        {
+          id str "hsp_percent_coverage",
+          value real { 487758620689655, 10, -13 }
+        }
+      },
+      segs denseg {
+        dim 2,
+        numseg 1,
+        ids {
+          local str "qry",
+          genbank {
+            accession "AAA00001",
+            version 1
+          }
+        },
+        starts {
+          150,
+          0
+        },
+        lens {
+          140
+        },
+        strands {
+          plus,
+          plus
+        }
+      }
+    }
+  }
+}

@@ -368,17 +368,20 @@ impl<'h> QueryGroup<'h> {
     }
 
     /// The subjects whose description lines the group's report shows, in the order of the lines
-    /// (`described_subjects` of the group's subjects and their HSPs' own subjects).
+    /// (`described_subjects` of the group's subjects and their HSPs' own subjects; `joins` as
+    /// [`Self::new`] groups them).
     pub(crate) fn described_subjects(
         &self,
         num_descriptions: usize,
         found_before: Option<&[bool]>,
+        joins: impl Fn(u32, u32) -> bool,
     ) -> Vec<u32> {
         described_subjects(
             &self.subject_order,
             |shown| self.subject_hits[&shown].iter().map(|hit| hit.hit.s_idx),
             num_descriptions,
             found_before,
+            joins,
         )
     }
 
@@ -447,9 +450,10 @@ impl<'h> QueryGroup<'h> {
     /// order of `-sorthits` and `-sorthsps` (`reading.sort`, TBLASTX's `tblastx`) as
     /// [`Self::sort`] puts them, by the same `sort_query_hits` of the HSPs' values (`scores`, read
     /// only where the sort sorts: the row's `HspScores::of`); of those hits, the description
-    /// lines show those of `described_subjects` (the counts of `reading.shown`; `found_before`:
-    /// psiblast's previous round's set, its two-part table), the alignments the first ones
-    /// (`aligned`): the writer's own answers on the same groups.
+    /// lines show those that show the subjects of `described_subjects` (`described_hits`; the
+    /// counts of `reading.shown`; `found_before`: psiblast's previous round's set, its two-part
+    /// table), the alignments the first ones (`aligned`): the writer's own answers on the same
+    /// groups.
     pub(crate) fn read_order<T>(
         hits: impl IntoIterator<Item = (u32, T)>,
         scores: impl Fn(&T) -> super::hit_sort::HspScores,
@@ -459,12 +463,13 @@ impl<'h> QueryGroup<'h> {
         found_before: Option<&[bool]>,
     ) -> super::db_subject::PairwiseReads {
         let hits: Vec<(u32, T)> = hits.into_iter().collect();
-        let shown = shown_subjects(hits.iter().map(|&(s_idx, _)| s_idx), joins);
+        let shown = shown_subjects(hits.iter().map(|&(s_idx, _)| s_idx), &joins);
         let mut order: Vec<u32> = Vec::new();
         // Each group's HSPs, with their own subjects, and its subjects, each once.
         let mut grouped: HashMap<u32, Vec<(u32, &T)>> = HashMap::new();
         let mut members: HashMap<u32, Vec<usize>> = HashMap::new();
-        let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        // The subject whose hit shows each subject (`shown_subjects` gives one to each).
+        let mut shown_in: HashMap<u32, u32> = HashMap::new();
         for ((s_idx, hit), shown) in hits.iter().zip(shown) {
             grouped
                 .entry(shown)
@@ -473,7 +478,8 @@ impl<'h> QueryGroup<'h> {
                     Vec::new()
                 })
                 .push((*s_idx, hit));
-            if seen.insert(*s_idx) {
+            if let std::collections::hash_map::Entry::Vacant(entry) = shown_in.entry(*s_idx) {
+                entry.insert(shown);
                 members.entry(shown).or_default().push(*s_idx as usize);
             }
         }
@@ -496,6 +502,7 @@ impl<'h> QueryGroup<'h> {
             |shown| grouped[&shown].iter().map(|&(own, _)| own),
             reading.shown.descriptions,
             found_before,
+            joins,
         );
         let position: HashMap<u32, usize> = order
             .iter()
@@ -503,7 +510,7 @@ impl<'h> QueryGroup<'h> {
             .map(|(hit, &shown)| (shown, hit))
             .collect();
         super::db_subject::PairwiseReads {
-            described: described.iter().map(|shown| position[shown]).collect(),
+            described: described_hits(&described, order.len(), |own| position[&shown_in[&own]]),
             aligned: first(&order, reading.shown.alignments).len(),
             hits: order
                 .iter()
@@ -534,7 +541,8 @@ pub(crate) fn writer_reads(
 ) -> super::db_subject::PairwiseReads {
     let query_hits: Vec<(HspIndex, &PairwiseHit)> = rows.iter().enumerate().collect();
     let titles: Vec<Arc<[u8]>> = Vec::new();
-    let Some(group) = QueryGroup::sorted(&query_hits, &titles, joins, reading.sort, (tblastx, &[]))
+    let Some(group) =
+        QueryGroup::sorted(&query_hits, &titles, &joins, reading.sort, (tblastx, &[]))
     else {
         return Default::default();
     };
@@ -556,13 +564,30 @@ pub(crate) fn writer_reads(
             .iter()
             .map(|shown| members.remove(shown).unwrap_or_default())
             .collect(),
-        described: group
-            .described_subjects(reading.shown.descriptions, found_before)
-            .iter()
-            .map(position)
-            .collect(),
+        described: described_hits(
+            &group.described_subjects(reading.shown.descriptions, found_before, joins),
+            group.subject_order.len(),
+            |own| position(&shown_in[&own]),
+        ),
         aligned: group.aligned(reading.shown.alignments).len(),
     }
+}
+
+/// The hits of the description lines whose subjects are `described` (`described_subjects`; a
+/// line of psiblast's two-part table may show a subject shown in another subject's hit), `hit_of`
+/// the index of the hit that shows each subject, of the group's `hit_count` hits: each hit once,
+/// in the order of its first line (`db_subject::PairwiseReads::described`).
+fn described_hits(
+    described: &[u32],
+    hit_count: usize,
+    hit_of: impl Fn(u32) -> usize,
+) -> Vec<usize> {
+    let mut listed = vec![false; hit_count];
+    described
+        .iter()
+        .map(|&own| hit_of(own))
+        .filter(|&hit| !std::mem::replace(&mut listed[hit], true))
+        .collect()
 }
 
 /// The first `count` subjects of `order` (`-num_descriptions`, `-num_alignments`).
@@ -577,25 +602,37 @@ fn first(order: &[u32], count: usize) -> &[u32] {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:578-602
 // `x_DisplayDeflines` then shows the part of the subjects found before, a blank line, and the new
 // part, each a description table of its own.
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:697-725
+// Each table makes a line of its first Seq-align and of each whose subject id does not Match the
+// id of the Seq-align before it in that table (`previous_id`), so a subject that joins the hit of
+// another in the whole list starts a line of its own where its part does not hold that other.
 /// psiblast's two-part description table of one query after the first round (`x_SplitSeqAlign`):
-/// of the query's HSPs `hsps` (Seq-aligns, in the report's order, each with the subject whose hit
-/// shows it), the first `num_descriptions`, counted after an HSP is put in its part (so the count
-/// is of HSPs, not hits, and `-num_descriptions 0` keeps the first), each in the part of the
-/// subjects found before where `found_before` holds for it, else in the new part. The lines of a
-/// part are its HSPs of one shown subject that follow each other in it, each line the subject and
-/// those HSPs. Returns the part of the subjects found before, then the new part: the table shows
-/// them in that order (`psiblast_round`).
+/// of the query's HSPs `hsps` (Seq-aligns, in the report's order; `own` the subject of each), the
+/// first `num_descriptions`, counted after an HSP is put in its part (so the count is of HSPs, not
+/// hits, and `-num_descriptions 0` keeps the first), each in the part of the subjects found before
+/// where `found_before` holds for its subject, else in the new part. A part's line is an HSP and
+/// those after it in the part whose subject is the subject of the HSP before it in the part or
+/// that `joins(previous, s_idx)` shows in that subject's hit (`QuerySections::joins`), each line
+/// its first HSP's subject and those HSPs. Returns the part of the subjects found before, then the
+/// new part: the table shows them in that order (`psiblast_round`).
 pub(crate) fn two_part_lines<T>(
-    hsps: impl IntoIterator<Item = (u32, T)>,
+    hsps: impl IntoIterator<Item = T>,
     num_descriptions: usize,
-    found_before: impl Fn(&T) -> bool,
+    own: impl Fn(&T) -> u32,
+    found_before: impl Fn(u32) -> bool,
+    joins: impl Fn(u32, u32) -> bool,
 ) -> [Vec<(u32, Vec<T>)>; 2] {
     let mut parts: [Vec<(u32, Vec<T>)>; 2] = [Vec::new(), Vec::new()];
-    for (shown, hsp) in hsps.into_iter().take(num_descriptions.max(1)) {
-        let part = &mut parts[usize::from(!found_before(&hsp))];
-        match part.last_mut() {
-            Some((last, hsps)) if *last == shown => hsps.push(hsp),
-            _ => part.push((shown, vec![hsp])),
+    // The subject of each part's last HSP (`previous_id` of the part's table).
+    let mut previous: [Option<u32>; 2] = [None, None];
+    for hsp in hsps.into_iter().take(num_descriptions.max(1)) {
+        let s_idx = own(&hsp);
+        let at = usize::from(!found_before(s_idx));
+        let joined = previous[at].is_some_and(|last| last == s_idx || joins(last, s_idx));
+        previous[at] = Some(s_idx);
+        match parts[at].last_mut() {
+            Some((_, hsps)) if joined => hsps.push(hsp),
+            _ => parts[at].push((s_idx, vec![hsp])),
         }
     }
     parts
@@ -609,25 +646,27 @@ pub(crate) fn two_part_lines<T>(
 /// its HSPs, `hsps(shown)` the own subjects of those HSPs in the hit's order), the first
 /// `num_descriptions` (`QueryGroup::described`), or after psiblast's first round (`found_before`:
 /// whether each subject, by subject index, is in the previous round's inclusion set) those of the
-/// lines of its two-part table (`two_part_lines`, which count HSPs). The one answer of which
-/// subjects a report's description lines show: for its writer (`psiblast_round`), for the
-/// refusals decided before it (`pairwise::blastp_described_subjects`) and for the models of its
-/// loads (`QueryGroup::read_order`).
+/// lines of its two-part table (each line's first HSP's own subject, `two_part_lines`, which
+/// count HSPs and group a part's lines by `joins`). The one answer of which subjects a
+/// report's description lines show: for its writer (`psiblast_round`), for the refusals decided
+/// before it (`pairwise::blastp_described_subjects`) and for the models of its loads
+/// (`QueryGroup::read_order`, by hit: `described_hits`).
 pub(crate) fn described_subjects<I: IntoIterator<Item = u32>>(
     order: &[u32],
     hsps: impl Fn(u32) -> I,
     num_descriptions: usize,
     found_before: Option<&[bool]>,
+    joins: impl Fn(u32, u32) -> bool,
 ) -> Vec<u32> {
     let Some(found_before) = found_before else {
         return first(order, num_descriptions).to_vec();
     };
     let parts = two_part_lines(
-        order
-            .iter()
-            .flat_map(|&shown| hsps(shown).into_iter().map(move |own| (shown, own))),
+        order.iter().flat_map(|&shown| hsps(shown)),
         num_descriptions,
-        |&own| found_before.get(own as usize).copied().unwrap_or(false),
+        |&own| own,
+        |own| found_before.get(own as usize).copied().unwrap_or(false),
+        joins,
     );
     let mut described: Vec<u32> = Vec::new();
     for (shown, _) in parts.iter().flatten() {

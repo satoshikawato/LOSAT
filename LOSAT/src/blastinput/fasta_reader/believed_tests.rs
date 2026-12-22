@@ -127,17 +127,31 @@ fn one_scope(fasta: &[u8], program: &'static str) -> Result<(), String> {
 // second reads past its earlier record's letters, `follows_repeats`), two batches do not (NCBI
 // empties its scope after a batch) but with `-subject` and outfmt 5 (`QueryScopeSpan::Run`).
 // Where NCBI's search goes on (BLASTP, the second read within the earlier record's letters), the
-// batch is searched (`RepeatQuery`, line RG-KB item 7d).
+// batch is searched (`RepeatQuery`, line RG-KB item 7d). The subject reader refuses two records
+// of one id; one name with and without an accession is a weak family, which it reads
+// (`subjects_of_a_weak_family_are_left_to_the_report`).
 #[test]
 fn two_records_with_one_id_are_refused_in_one_scope() {
     one_scope(b">dup1 a\nACGT\n>dup1 b\nACGT\n", "BLASTP").unwrap();
-    for fasta in [
-        &b">dup1 a\nACGT\n>dup1 b\nACGTACGT\n"[..],
-        b">abc a\nACGT\n>ABC b\nACGTACGT\n",
-        b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGTACGT\n",
-        b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGTACGT\n",
-        b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGTACGT\n",
-        b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGTACGT\n",
+    for (fasta, weak) in [
+        (&b">dup1 a\nACGT\n>dup1 b\nACGTACGT\n"[..], false),
+        (b">abc a\nACGT\n>ABC b\nACGTACGT\n", false),
+        (
+            b">gb|AB000001.1| a\nACGT\n>emb|AB000001.1| b\nACGTACGT\n",
+            false,
+        ),
+        (
+            b">gi|5|ref|NM_000001.1| a\nACGT\n>gi|5 b\nACGTACGT\n",
+            false,
+        ),
+        (
+            b">gb|AAA00007.1|NAMEA a\nACGT\n>gb||NAMEA b\nACGTACGT\n",
+            true,
+        ),
+        (
+            b">gb||NAMEA a\nACGT\n>gb|AAA00007.1|NAMEA b\nACGTACGT\n",
+            true,
+        ),
     ] {
         let records = read(fasta, false).unwrap();
         let error = one_scope(fasta, "PSIBLAST").unwrap_err();
@@ -155,10 +169,10 @@ fn two_records_with_one_id_are_refused_in_one_scope() {
         assert!(error.contains("two query records"), "{error}");
         let config = ReaderConfig::subject("BLASTN", false, false).with_parse_deflines(true);
         let mut source = FastaInputSource::from_bytes(fasta, config);
-        let error = read_all(&mut source, &mut |_| Ok(()))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("two subject records"), "{error}");
+        match read_all(&mut source, &mut |_| Ok(())) {
+            Ok(records) => assert!(weak && records.len() == 2, "{fasta:?}"),
+            Err(error) => assert!(!weak && error.to_string().contains("two subject records")),
+        }
     }
 }
 
@@ -184,39 +198,24 @@ fn an_accession_with_and_without_a_version_is_refused_by_blastn_only() {
     one_scope(fasta, "TBLASTX").unwrap();
 }
 
-// Line DBID item s7wk-a11 (probes `blastdb-ids-20261021/R/ad70/a11/i2/probe/`, s_v2 to s_v4 and
-// n_v4; of its fix round 1, `R/ad72/a11/fix1/probe/` nd to n2): two subjects of one accession with
-// and without a version, or of one name with and without an accession (either order), are
-// refused, but in a run that writes the archive, whose list answers them
-// (`report::db_subject::archive_listed`), BLASTN's too.
+// Line DBID items s7wk-a11 (NCBI BLAST+ 2.17.0's archives: rows db.x7.s7.bp.v3.f11, .bp.v4.f11,
+// .bn.v4.f11, .bp.nv.f11, .bp.nr.f11) and s7v (its tables: rows db.x7.s7.v.*, such as
+// db.x7.s7.v.bp.sn3.f7 and .tn.sn3.f6): two subjects of one accession with and without a
+// version, or of one name with and without an accession (either order), are read, BLASTN's too:
+// every report shows each as NCBI's scope reads it.
 #[test]
-fn subjects_of_a_weak_family_are_left_to_the_archive() {
-    for (fasta, refusal) in [
-        (
-            &b">gb|LOCUSV.1| a\nACGT\n>gb|LOCUSV| b\nACGT\n"[..],
-            "with and without a version",
-        ),
-        (
-            b">gb|AB000001.1|LOCN a\nACGT\n>gb||LOCN b\nACGT\n",
-            "with and without an accession",
-        ),
-        (
-            b">gb||LOCN a\nACGT\n>gb|AB000001.1|LOCN b\nACGT\n",
-            "with and without an accession",
-        ),
+fn subjects_of_a_weak_family_are_left_to_the_report() {
+    for fasta in [
+        &b">gb|LOCUSV.1| a\nACGT\n>gb|LOCUSV| b\nACGT\n"[..],
+        b">gb|AAA00001| a\nACGT\n>gb|AAA00001.1| b\nACGT\n",
+        b">gb|AB000001.1|LOCN a\nACGT\n>gb||LOCN b\nACGT\n",
+        b">gb||LOCN a\nACGT\n>gb|AB000001.1|LOCN b\nACGT\n",
     ] {
         for program in ["BLASTP", "BLASTN"] {
-            let read = |archive: bool| {
-                let config = ReaderConfig::subject(program, program == "BLASTP", false)
-                    .with_parse_deflines(true)
-                    .with_defline(archive)
-                    .with_archive(archive);
-                let mut source = FastaInputSource::from_bytes(fasta, config);
-                read_all(&mut source, &mut |_| Ok(())).map_err(|error| error.to_string())
-            };
-            let error = read(false).unwrap_err();
-            assert!(error.contains(refusal), "{error}");
-            assert_eq!(read(true).unwrap().len(), 2);
+            let config = ReaderConfig::subject(program, program == "BLASTP", false)
+                .with_parse_deflines(true);
+            let mut source = FastaInputSource::from_bytes(fasta, config);
+            assert_eq!(read_all(&mut source, &mut |_| Ok(())).unwrap().len(), 2);
         }
     }
 }

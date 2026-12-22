@@ -5720,8 +5720,8 @@ pub(super) fn format_report_rows(
 /// Seq-align id matches the one before it counts as the same subject (`pruned_kept`, the one count
 /// of that cut), as the reports show the two in one hit (`db_subject::rank_joins_in_hit`). Line
 /// DBID item s7v-mts: `emb||X` after `gb||X`, where NCBI keeps one more record (row
-/// `db.x7.s7.v.ps.u.mts1`). A database's lists: `ListedTitles::joined_cut`; the frame of both:
-/// `database::lists_kept`.
+/// `db.x7.s7.v.ps.u.mts1`; line DBID item s7v: `gb|X.1|` after `gb|X|`, row `db.x7.s7.v.ps.mts1`).
+/// A database's lists: `ListedTitles::joined_cut`; the frame of both: `database::lists_kept`.
 fn records_joined_cut(
     hit_lists: &[Option<BlastpHitList>],
     records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],

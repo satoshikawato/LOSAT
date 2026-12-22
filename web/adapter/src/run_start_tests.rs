@@ -2969,6 +2969,39 @@ fn the_archive_of_a_run_is_the_cli_s_outfmt_11_of_its_argv() {
     archive_is_the_cli_s(&one_round, &query, &subject);
 }
 
+// Line DBID item s7v: a run of LOSAT Web's outputs (0, 6, 7 and the archive, stream 13) reads the
+// subject records of one weak id family (`x7s7/s_v3.fa`: gb|LOCUSV.1|, gb|LOCUSV.2| and
+// gb|LOCUSV|) as the argv's own `-outfmt 11` reads them, where dev refused them before any search:
+// every output is written, and the archive is the CLI's `-outfmt 11` of the argv, NCBI BLAST+
+// 2.17.0's bytes in row db.x7.s7.bp.v3.f11. The inputs are registered as a host registers them
+// for an argv of `-parse_deflines` (`store::register_inputs`, `registered_streams`); each run
+// registers them: the store's `a_weak_id_family_is_read_by_every_run`.
+#[test]
+fn a_weak_id_family_is_in_every_output_of_a_run() {
+    use super::tests::registered_streams;
+    let (query, subject) = (
+        read("tests/db_search/x7s7/q.fa"),
+        read("tests/db_search/x7s7/s_v3.fa"),
+    );
+    let words = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
+    let streams = registered_streams(&words, &query, &subject);
+    let own_11 = [&words[..], &["-outfmt", "11"]].concat();
+    let cli = registered_streams(&own_11, &query, &subject);
+    let archive = streams.get(&STREAM_ARCHIVE).cloned().unwrap_or_default();
+    assert!(cli.get(&4) == Some(&archive), "{}", text(&archive));
+    let ncbi = losat::web_adapter::losat_output_bytes(&read(
+        "tests/fixtures/db_search/db.x7.s7.bp.v3.f11.out",
+    ))
+    .into_owned();
+    assert!(archive == ncbi, "{}", text(&archive));
+    for stream in [0, 6, 7] {
+        assert!(
+            streams.get(&stream).is_some_and(|bytes| !bytes.is_empty()),
+            "{words:?}: stream {stream}"
+        );
+    }
+}
+
 /// The subjects of a psiblast run of the library (`library_pssm`): records, or the BLAST database
 /// of `-db`.
 enum Target<'a> {

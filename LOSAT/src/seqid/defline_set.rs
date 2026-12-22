@@ -655,18 +655,16 @@ fn match_key_values(id: &ParsedSeqId, mut key: impl FnMut(&[&[u8]], KeyFields<'_
 /// accession nor a name, which `compare` finds the same as no id) finds none, as the scan does.
 #[derive(Default)]
 pub(crate) struct MatchIndex {
-    /// Each key's first and last node (`nodes`).
-    chains: rustc_hash::FxHashMap<u64, (usize, usize)>,
-    /// Each entry under one of its keys: the entry and the key's next node ([`NO_NODE`]: none).
+    /// Each key's last node (`nodes`).
+    chains: rustc_hash::FxHashMap<u64, usize>,
+    /// Each entry under one of its keys: the entry and the key's next node, a ring (after the
+    /// key's last node its first).
     nodes: Vec<(usize, usize)>,
 }
 
-/// [`MatchIndex::nodes`]' next node after a key's last.
-const NO_NODE: usize = usize::MAX;
-
 /// What a [`MatchIndex`] key adds of a [`KeyFields`] part beyond the hash of its values
 /// ([`MatchIndex::parts`]): a word of each field, made once for both the entry's keys and the
-/// lookup's ([`MatchIndex::variants`]).
+/// lookup's ([`PartKeys::of`]).
 #[derive(Clone, Copy)]
 struct FieldWords {
     /// Of a name key: whether its id has an accession.
@@ -701,33 +699,84 @@ impl FieldWords {
         };
         FieldWords {
             accession: fields.accession,
-            optional: fields.optional.map(word),
+            optional: [word(fields.optional[0]), word(fields.optional[1])],
         }
     }
 
     /// The words that a key takes of the optional field of word `own` as an entry's key (its
     /// value or none, and any value) or a lookup's (`lookup`: its value and none where it has
-    /// one, else any value); one word, 0, where the field is not one of the key's parts.
+    /// one, else any value), and their number: none where the field is not one of the key's
+    /// parts (`own` 0).
     fn optional_choices(own: u64, lookup: bool) -> ([u64; 2], usize) {
         match (own, lookup) {
-            (0, _) => ([0, 0], 1),
+            (0, _) => ([0, 0], 0),
             (own, false) => ([own, Self::ANY], 2),
             (Self::ABSENT, true) => ([Self::ANY, 0], 1),
             (own, true) => ([own, Self::ABSENT], 2),
         }
     }
 
-    /// The words that a name key takes of whether its id has an accession: an entry's its own;
-    /// a lookup of an id with one reads the names of ids without one alone (two accessions are
-    /// compared where both ids have one), of an id without one both. One word, 0, for the other
-    /// keys.
+    /// The words that a name key takes of whether its id has an accession, and their number: an
+    /// entry's its own; a lookup of an id with one reads the names of ids without one alone (two
+    /// accessions are compared where both ids have one), of an id without one both. None for the
+    /// other keys.
     fn accession_choices(accession: Option<bool>, lookup: bool) -> ([u64; 2], usize) {
         match (accession, lookup) {
-            (None, _) => ([0, 0], 1),
+            (None, _) => ([0, 0], 0),
             (Some(has), false) => ([Self::NO_ACCESSION + u64::from(has), 0], 1),
             (Some(true), true) => ([Self::NO_ACCESSION, 0], 1),
             (Some(false), true) => ([Self::NO_ACCESSION, Self::NO_ACCESSION + 1], 2),
         }
+    }
+}
+
+/// The keys of a part of [`MatchIndex::parts`] as an entry's or as those that a lookup reads:
+/// at most four (a name key's two accession choices by its version's two, a PDB id's two choices
+/// of each of its two fields; no key has all three fields).
+#[derive(Clone, Copy)]
+struct PartKeys {
+    keys: [u64; 4],
+    count: usize,
+}
+
+impl PartKeys {
+    /// The keys of the part of the hasher `base` and the words `words` as an entry's (`lookup`
+    /// false) or as those that a lookup reads ([`MatchIndex`]): `base` with one word of each
+    /// field that is one of the key's parts, each of the field's choices
+    /// ([`FieldWords::accession_choices`], [`FieldWords::optional_choices`]).
+    fn of(base: &rustc_hash::FxHasher, words: FieldWords, lookup: bool) -> Self {
+        use std::hash::Hasher;
+        let mut states = [base.clone(), base.clone(), base.clone(), base.clone()];
+        let mut count = 1;
+        for (choice, choices) in [
+            FieldWords::accession_choices(words.accession, lookup),
+            FieldWords::optional_choices(words.optional[0], lookup),
+            FieldWords::optional_choices(words.optional[1], lookup),
+        ] {
+            if choices == 2 {
+                for at in 0..count {
+                    let mut other = states[at].clone();
+                    other.write_u64(choice[1]);
+                    states[count + at] = other;
+                }
+            }
+            if choices != 0 {
+                for state in &mut states[..count] {
+                    state.write_u64(choice[0]);
+                }
+            }
+            count *= choices.max(1);
+        }
+        let mut keys = [0; 4];
+        for (key, state) in keys.iter_mut().zip(&states[..count]) {
+            *key = state.finish();
+        }
+        PartKeys { keys, count }
+    }
+
+    /// The keys.
+    fn keys(&self) -> &[u64] {
+        &self.keys[..self.count]
     }
 }
 
@@ -741,8 +790,7 @@ impl MatchIndex {
     }
 
     /// Calls `part` for each [`match_key_values`] key of `id` with a hasher of its values (and of
-    /// [`KeyFields::exact`]) and the words of the fields that [`MatchIndex::variants`] keys beyond
-    /// them.
+    /// [`KeyFields::exact`]) and the words of the fields that [`PartKeys::of`] keys beyond them.
     fn parts(id: &ParsedSeqId, mut part: impl FnMut(&rustc_hash::FxHasher, FieldWords)) {
         use std::hash::{Hash, Hasher};
         match_key_values(id, |parts, fields| {
@@ -755,68 +803,53 @@ impl MatchIndex {
         });
     }
 
-    /// Calls `emit` with the keys of a part of [`MatchIndex::parts`] (its hasher `base` and its
-    /// fields' words) as an entry's (`lookup` false) or as the keys that a lookup reads
-    /// ([`MatchIndex`]): `base` with a word of each field.
-    fn variants(
-        base: &rustc_hash::FxHasher,
-        words: FieldWords,
-        lookup: bool,
-        mut emit: impl FnMut(u64),
-    ) {
-        use std::hash::Hasher;
-        let (accession, accessions) = FieldWords::accession_choices(words.accession, lookup);
-        let (first, firsts) = FieldWords::optional_choices(words.optional[0], lookup);
-        let (second, seconds) = FieldWords::optional_choices(words.optional[1], lookup);
-        for &a in &accession[..accessions] {
-            let mut with_a = base.clone();
-            with_a.write_u64(a);
-            for &b in &first[..firsts] {
-                let mut with_b = with_a.clone();
-                with_b.write_u64(b);
-                for &c in &second[..seconds] {
-                    let mut key = with_b.clone();
-                    key.write_u64(c);
-                    emit(key.finish());
-                }
-            }
-        }
-    }
-
-    /// Calls `emit` with the keys of `id` as an entry's (`lookup` false) or as the keys that a
-    /// lookup of `id` reads ([`MatchIndex`]).
-    fn keys(id: &ParsedSeqId, lookup: bool, mut emit: impl FnMut(u64)) {
-        Self::parts(id, |base, fields| {
-            Self::variants(base, fields, lookup, &mut emit)
-        });
-    }
-
     /// Adds the entry `entry` under the keys of its Seq-id `id`. Entries are added in increasing
     /// order; an entry may be added under several Seq-ids (the ids of one Bioseq), and under a key
     /// that two of them share once.
     pub(crate) fn add(&mut self, id: &ParsedSeqId, entry: usize) {
-        Self::keys(id, false, |key| self.insert(key, entry));
+        Self::parts(id, |base, words| {
+            for &key in PartKeys::of(base, words, false).keys() {
+                self.insert(key, entry);
+            }
+        });
     }
 
     /// Adds the entry `entry` under the key `key` ([`MatchIndex::add`]).
     fn insert(&mut self, key: u64, entry: usize) {
+        self.walk_then_insert(key, entry, false, &mut None, &mut |_| false);
+    }
+
+    /// Adds the entry `entry` under the key `key` ([`MatchIndex::add`]), where `walk` holds after
+    /// testing the key's entries as [`MatchIndex::walk`] does: one probe of the key for both.
+    fn walk_then_insert(
+        &mut self,
+        key: u64,
+        entry: usize,
+        walk: bool,
+        least: &mut Option<usize>,
+        matches: &mut impl FnMut(usize) -> bool,
+    ) {
         let MatchIndex { chains, nodes } = self;
         let node = nodes.len();
         match chains.entry(key) {
             std::collections::hash_map::Entry::Vacant(chain) => {
-                chain.insert((node, node));
+                chain.insert(node);
+                nodes.push((entry, node));
             }
             std::collections::hash_map::Entry::Occupied(mut chain) => {
-                let last = &mut chain.get_mut().1;
+                let last = chain.get_mut();
+                if walk {
+                    Self::walk_from(nodes, *last, least, matches);
+                }
                 if nodes[*last].0 == entry {
                     return;
                 }
                 debug_assert!(nodes[*last].0 < entry, "entries are added in order");
+                nodes.push((entry, nodes[*last].1));
                 nodes[*last].1 = node;
                 *last = node;
             }
         }
-        nodes.push((entry, NO_NODE));
     }
 
     /// The least entry for which `matches` holds, where `matches` holds only for entries whose
@@ -833,21 +866,40 @@ impl MatchIndex {
             return None;
         }
         let mut least: Option<usize> = None;
-        Self::keys(id, true, |key| self.walk(key, &mut least, &mut matches));
+        Self::parts(id, |base, words| {
+            for &key in PartKeys::of(base, words, true).keys() {
+                self.walk(key, &mut least, &mut matches);
+            }
+        });
         least
     }
 
     /// Tests the entries of the key `key` in order up to the first for which `matches` holds,
     /// which becomes `least`, or one not below `least` ([`MatchIndex::first`]).
     fn walk(&self, key: u64, least: &mut Option<usize>, matches: &mut impl FnMut(usize) -> bool) {
-        let mut node = self.chains.get(&key).map_or(NO_NODE, |&(first, _)| first);
-        while node != NO_NODE {
-            let (entry, next) = self.nodes[node];
+        if let Some(&last) = self.chains.get(&key) {
+            Self::walk_from(&self.nodes, last, least, matches);
+        }
+    }
+
+    /// [`MatchIndex::walk`] of the key whose last node is `last`.
+    fn walk_from(
+        nodes: &[(usize, usize)],
+        last: usize,
+        least: &mut Option<usize>,
+        matches: &mut impl FnMut(usize) -> bool,
+    ) {
+        let mut node = nodes[last].1;
+        loop {
+            let (entry, next) = nodes[node];
             if least.is_some_and(|least| entry >= least) {
                 break;
             }
             if matches(entry) {
                 *least = Some(entry);
+                break;
+            }
+            if node == last {
                 break;
             }
             node = next;
@@ -860,14 +912,33 @@ impl MatchIndex {
     /// `entry` for which `matches` holds, else `entry` where `id` has a key (an entry's keys and
     /// a lookup's share one exactly where `compare` finds the ids the same), else `None` (an id
     /// without a key, which `compare` finds the same as no id). One pass over `id`'s keys: their
-    /// values are hashed once for both.
+    /// values are hashed once for both, and a key that the lookup reads and the entry takes is
+    /// probed once (its entries tested, then `entry` added: the order of the keys does not change
+    /// the least entry, and `entry` matches).
     pub(crate) fn add_first(
         &mut self,
         id: &ParsedSeqId,
         entry: usize,
-        matches: impl FnMut(usize) -> bool,
+        mut matches: impl FnMut(usize) -> bool,
     ) -> Option<usize> {
-        let (least, keyed) = self.first_then_insert(id, entry, matches, |_| true);
+        let mut least: Option<usize> = None;
+        let mut keyed = false;
+        Self::parts(id, |base, words| {
+            let (lookup, own) = (
+                PartKeys::of(base, words, true),
+                PartKeys::of(base, words, false),
+            );
+            keyed = true;
+            for &key in lookup.keys() {
+                if !own.keys().contains(&key) {
+                    self.walk(key, &mut least, &mut matches);
+                }
+            }
+            for &key in own.keys() {
+                let walk = lookup.keys().contains(&key);
+                self.walk_then_insert(key, entry, walk, &mut least, &mut matches);
+            }
+        });
         least.or(keyed.then_some(entry))
     }
 
@@ -878,41 +949,28 @@ impl MatchIndex {
         &mut self,
         id: &ParsedSeqId,
         entry: usize,
-        matches: impl FnMut(usize) -> bool,
-    ) -> Option<usize> {
-        self.first_then_insert(id, entry, matches, |least| least.is_none())
-            .0
-    }
-
-    /// [`MatchIndex::first`] of `id` among the entries added, then the entry `entry` added under
-    /// `id`'s keys where `add` takes that answer; whether `id` has a key.
-    fn first_then_insert(
-        &mut self,
-        id: &ParsedSeqId,
-        entry: usize,
         mut matches: impl FnMut(usize) -> bool,
-        add: impl FnOnce(Option<usize>) -> bool,
-    ) -> (Option<usize>, bool) {
+    ) -> Option<usize> {
         let mut least: Option<usize> = None;
         // An entry's keys: a text Seq-id's two of its accession and two of its name, a PDB
         // id's four (`FieldWords::optional_choices`), one of the others.
         let mut keys = [0; 4];
         let mut count = 0;
-        Self::parts(id, |base, fields| {
-            Self::variants(base, fields, true, |key| {
-                self.walk(key, &mut least, &mut matches)
-            });
-            Self::variants(base, fields, false, |key| {
+        Self::parts(id, |base, words| {
+            for &key in PartKeys::of(base, words, true).keys() {
+                self.walk(key, &mut least, &mut matches);
+            }
+            for &key in PartKeys::of(base, words, false).keys() {
                 keys[count] = key;
                 count += 1;
-            });
+            }
         });
-        if add(least) {
+        if least.is_none() {
             for &key in &keys[..count] {
                 self.insert(key, entry);
             }
         }
-        (least, count != 0)
+        least
     }
 }
 

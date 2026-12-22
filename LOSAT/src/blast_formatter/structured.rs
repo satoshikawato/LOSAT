@@ -1663,8 +1663,11 @@ impl<T> IndexedIds<T> {
     }
 
     /// The first of the ids that `compare` finds the same as `id` (`Sic::Yes`) whose value
-    /// `takes` takes.
+    /// `takes` takes: none of an empty list (its index is not made).
     fn first(&self, id: &ParsedSeqId, takes: impl Fn(&T) -> bool) -> Option<usize> {
+        if self.ids.is_empty() {
+            return None;
+        }
         self.index().first(id, |at| {
             let (existing, value) = &self.ids[at];
             takes(value) && compare(existing, id) == Sic::Yes

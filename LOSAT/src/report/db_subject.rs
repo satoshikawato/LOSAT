@@ -7898,9 +7898,9 @@ impl FormatRecordHits {
 /// its reports read; another, those that its prefetch loads, psiblast's also beyond the
 /// formatter's cut, blastp's `ReportValues::record_reads`; `SeqAlignReads::of_batch`, whose error,
 /// that of a model of the batch's sorted reports, is the refusal's): in a batch that reads one by
-/// one, of its records that had no hits in the earlier batches, each in the order of the batch's reads
-/// against the batch's records read before it and the records of the earlier batches (`earlier`
-/// and those of the batches before it in `batches`; `refuse_batch_reads`). NCBI's
+/// one, of its records that had no hits in the earlier batches, each in the order of the batch's
+/// reads against the batch's records read before it and the records of the earlier batches
+/// (`earlier` and those of the batches before it in `batches`; `refuse_batch_reads`). NCBI's
 /// prefetch counts the Seq-aligns of one batch, so a batch whose own count stays within the limit
 /// reads each record by its own id (probe `blastdb-ids-20261021/R/ad68/s7wkrv1/work/blk/`,
 /// xye_b1pf); its scope keeps the records loaded in the run's earlier batches, by their prefetch
@@ -7966,10 +7966,10 @@ pub fn refuse_weak_batches(
 /// reports NCBI's scope does not look up or whose bytes do not change by it, such as outfmt 8, 9,
 /// 12 and 18 and a table of fields that read no subject). Each batch of `batches` (the call's, in
 /// order) comes with whether it reads one by one, the records that its reports read or its
-/// prefetch loads (`SeqAlignReads::of_batch`, or its error, as `refuse_weak_batches`) and those that its PSSM
-/// reads, every subject that it includes, in their order (none where the call makes no PSSM; in
-/// a batch that prefetches, records that the prefetch loaded, which only the archive's check
-/// reads, `refuse_archive_reads`). NCBI makes a batch's PSSM after its
+/// prefetch loads (`SeqAlignReads::of_batch`, or its error, as `refuse_weak_batches`) and those
+/// that its PSSM reads, every subject that it includes, in their order (none where the call makes
+/// no PSSM; in a batch that prefetches, records that the prefetch loaded, which only the
+/// archive's check reads, `refuse_archive_reads`). NCBI makes a batch's PSSM after its
 /// reports (`PrintOneResultSet`, then `ComputePssmForNextIteration`), whatever the format, and
 /// reads each subject's letters by its Seq-align id (`refuse_batch_reads`): in a batch that reads
 /// one by one, the reports' records are refused as `refuse_weak_batches` does (where `lookups`
@@ -8299,11 +8299,11 @@ fn weak_key_records(
 /// order: its reports' (`reports.0`, in the order of the reports' reads, `SeqAlignReads`: the
 /// Seq-aligns' or, for a pairwise report that sorts its hits, the sorted one,
 /// `SeqAlignReads::of_batch`; refused where `reports.1`, the format's lookups, says that its
-/// reports show them), then its PSSM's (`pssm`, in their order), each against the records that NCBI's scope holds
-/// before it (`held`, those of the earlier calls and batches, and the batch's reads before it that
-/// found none): a read of a record that the scope does not hold that finds a held record weakly
-/// (`seqid::relation::weak_keys` of its ids among the other's `kind_keys`) shows that record in
-/// its place, or the PSSM takes its letters.
+/// reports show them), then its PSSM's (`pssm`, in their order), each against the records that
+/// NCBI's scope holds before it (`held`, those of the earlier calls and batches, and the batch's
+/// reads before it that found none): a read of a record that the scope does not hold that finds a
+/// held record weakly (`seqid::relation::weak_keys` of its ids among the other's `kind_keys`)
+/// shows that record in its place, or the PSSM takes its letters.
 /// The lookups are one-way for some ids (`pir|ABCD|` finds `pir||ABCD`, not the reverse), so a
 /// read never finds a record read after it (probes of line DBID item s7wk-pscut review 2,
 /// `blastdb-ids-20261021/R/ad72/pscutrv2/work/p/`: p1m2i1, p1m2, bp1m2, bp1m2f0 NCBI's bytes,

@@ -2286,7 +2286,8 @@ fn posts_from_failed<T>(
 }
 
 /// LOSAT's refusals of the `-subject` records whose ids `-parse_deflines` read
-/// (`records_parsed`, by subject index, of `subjects`) in outfmt 0 to 4, and those of the records
+/// (`records_parsed`, by subject index, of `subjects.0`, whose letters are `subjects.1`, those that
+/// the reports read, `stage_e_report`) in outfmt 0 to 4, and those of the records
 /// that NCBI's scope takes for one where it looks them up one by one
 /// (`db_subject::refuse_weak_batches`), each such format's (`FormatRefusal`): of each query batch
 /// (`batch_spans`, of the queries of `results`) whose prefetch is off (`shared::BatchPrefetch`, of
@@ -2299,7 +2300,7 @@ fn posts_from_failed<T>(
 /// `-db` reports' loads, `database::pairwise_read_order`), the others in the Seq-aligns'.
 fn refuse_parsed_records(
     records_parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
-    subjects: &[FastaRecord],
+    (subjects, subject_letters): (&[FastaRecord], SubjectLetters<'_>),
     listing: &crate::report::db_subject::ArchiveListing,
     results: &[super::stage_d_results::KappaResultHitList],
     batch_spans: &[std::ops::Range<usize>],
@@ -2348,7 +2349,9 @@ fn refuse_parsed_records(
             crate::blastinput::app::Program::Tblastn,
         ) {
             let reading = pairwise_reading(resolved, std::slice::from_ref(&*format));
-            let length = |oid: usize| subjects[oid].seq().len();
+            // The subjects' lengths as the reports read them (`stage_e_report`; the records keep
+            // no letters where they are packed, LOSAT_X_TBNSTORE).
+            let length = |oid: usize| subject_letters.length(oid);
             let batch_reads = |batch: std::ops::Range<usize>, one_by_one: bool| {
                 crate::report::db_subject::SeqAlignReads::of_batch(
                     reading,
@@ -3813,7 +3816,7 @@ fn search(
         if !records_parsed.is_empty() {
             refuse_parsed_records(
                 &records_parsed,
-                subjects,
+                (subjects, subject_letters),
                 &listing,
                 &results,
                 &batch_spans,

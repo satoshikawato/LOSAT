@@ -236,9 +236,9 @@ impl DisplayIdSearch {
 // - of an earlier batch's query: outfmt 0 refuses it (kept case 2 of that item) with words that
 //   say so, not those of a query of the batch that reports it;
 // - of several queries of earlier batches, whose batches the run's scope does not tell: each
-//   format as its command line alone, the description lines looking the id up in the reporting
-//   batch's keys, which hold none of them (review rv2011b M2 of line RG-KB, decision
-//   KB-65-PERFMT).
+//   format as its command line alone, outfmt 0 writing the sequence, as NCBI's description lines
+//   do: they look the id up in the reporting batch's keys, which hold none of them (review
+//   rv2011b M2 of line RG-KB, decision KB-65-PERFMT).
 #[test]
 fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
     const PARSE: &[&str] = &["-parse_deflines"];
@@ -278,9 +278,10 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
             ],
             PARSE,
             |argv| {
-                let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
-                let (xml, table) = (("5", refuses("5")), ("0", refuses("0")));
-                for formats in [[table, xml], [xml, table]] {
+                // Outfmt 0 alone writes the sequence (the reporting batch holds none of the
+                // queries); outfmt 5 alone is as its run alone (the run's scope).
+                let xml = ("5", search_refusing(argv, &[("5", false)]).0.is_err());
+                for formats in [[("0", false), xml], [xml, ("0", false)]] {
                     assert_formats_as_alone(argv, &formats);
                 }
             },

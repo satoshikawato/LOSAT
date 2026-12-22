@@ -1,6 +1,7 @@
 use super::super::hsp::{BlastnHsp, BlastnHspList};
 use super::*;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::report::tabular::TabularKind;
 use std::io::Write;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_hits.h:125-148
@@ -358,12 +359,20 @@ fn a_query_larger_than_a_window_and_many_small_ones() {
     );
 }
 
-fn pieces(case: &Case, header_bytes: usize, row: RowBytes, piece_bytes: usize) -> Pieces<'_> {
+fn pieces(
+    case: &Case,
+    header_bytes: usize,
+    row: RowBytes,
+    piece_bytes: usize,
+) -> Pieces<'_, RowIds<'_>> {
     Pieces::new(
         &case.hit_lists,
-        &case.query_ids,
-        &case.subject_ids,
+        RowIds {
+            query_ids: &case.query_ids,
+            subject_ids: &case.subject_ids,
+        },
         header_bytes,
+        &case.query_titles,
         row,
         piece_bytes,
     )
@@ -409,8 +418,9 @@ fn pieces_take_every_row_once_in_order() {
                     .sum::<usize>()
                     + piece.hsp;
                 assert_eq!(before, seen[piece.q_idx], "{what}");
-                // Its estimate is the header's bytes and each row's; the rows before its last
-                // stay below `piece_bytes`, which a piece that does not end its query reaches.
+                // Its estimate is the header's bytes (with the query's title) and each row's;
+                // the rows before its last stay below `piece_bytes`, which a piece that does not
+                // end its query reaches.
                 let estimates: Vec<usize> = lists
                     .iter()
                     .flat_map(|list| &list.hsps)
@@ -426,7 +436,11 @@ fn pieces_take_every_row_once_in_order() {
                     })
                     .collect();
                 assert_eq!(estimates.len(), piece.rows, "{what}");
-                let header = if piece.header { header_bytes } else { 0 };
+                let header = if piece.header && header_bytes > 0 {
+                    header_bytes + case.query_titles[piece.q_idx].len()
+                } else {
+                    0
+                };
                 assert_eq!(
                     piece.bytes,
                     header + estimates.iter().sum::<usize>(),
@@ -470,8 +484,9 @@ fn row_bytes(fields: &str) -> RowBytes {
 
 // `btop` grows with the alignment as `qseq` and `sseq` do (`write_btop`: at most two bytes a
 // column), so a row estimates it at the HSP's length like either of them: a `btop` field list
-// cuts the same pieces as the same list with `qseq`. The lists of a row (`staxids`,
-// `salltitles`, `sallseqid`) stay fixed estimates, `TITLE_BYTES` for each title field.
+// cuts the same pieces as the same list with `qseq`. The fields of the subject (`staxids`,
+// `salltitles`, `sallseqid`, `stitle`) are counted at their bytes (`RowFields`), not in `fixed`;
+// a delimiter longer than one byte is.
 #[test]
 fn a_btop_row_is_estimated_like_a_qseq_row() {
     let qseq = row_bytes("qseqid sseqid evalue qseq");
@@ -482,10 +497,18 @@ fn a_btop_row_is_estimated_like_a_qseq_row() {
     assert_eq!(
         row_bytes("qseqid staxids sallseqid salltitles stitle evalue"),
         RowBytes {
-            fixed: ROW_BYTES * 6 / 12 + 2 * TITLE_BYTES,
+            fixed: ROW_BYTES * 6 / 12,
             letters: 0,
         }
     );
+    let mut spec = TabularSpec {
+        kind: TabularKind::Tabular,
+        fields: crate::report::tabular::parse_fields("qseqid sseqid evalue"),
+        delimiter: b"<|>".to_vec(),
+    };
+    assert_eq!(RowBytes::of_spec(&spec).fixed, ROW_BYTES * 3 / 12 + 2 * 2);
+    spec.delimiter = b",".to_vec();
+    assert_eq!(RowBytes::of_spec(&spec).fixed, ROW_BYTES * 3 / 12);
     let case = case(&mut Rng(0xb7_0b), 30, 300);
     let cut = |row: RowBytes| {
         pieces(&case, 0, row, 3000)
@@ -841,6 +864,35 @@ fn field_run_with(
     (Arc::try_unwrap(log).unwrap().into_inner().unwrap(), error)
 }
 
+/// The windows of the report of `spec` over `case` (`ungapped`) as `write_lines_on_pool` takes
+/// them on `pool` with `cut` (`field_pieces`, `Pieces::window`).
+fn field_windows(
+    pool: &SearchPool<'_>,
+    cut: Cut,
+    case: &FieldCase,
+    spec: &TabularSpec,
+    ungapped: bool,
+) -> Vec<Vec<Piece>> {
+    let windows = std::cell::RefCell::new(Vec::new());
+    let (_, error) = field_run(case, spec, ungapped, None, &|tab, _, _| {
+        let version = report_version();
+        let lines = TabularLines::new(tab, &version);
+        let subjects =
+            SubjectRows::of(pool, tab, &case.hit_lists).expect("every lookup finds what it asks");
+        let mut pieces = field_pieces(tab, &lines, &subjects, &case.hit_lists, cut.piece);
+        let budget = cut.window.saturating_mul(pool.threads().max(1));
+        loop {
+            let window = pieces.window(budget);
+            if window.is_empty() {
+                return Ok(());
+            }
+            windows.borrow_mut().push(window);
+        }
+    });
+    assert_eq!(error, None);
+    windows.into_inner()
+}
+
 // A field list's report written in pieces on the pool makes the serial writer's writes, flushes
 // and posts in the same order (the reads of subjects, the reads of titles that post, the
 // queries' warnings): pieces of one row (parts that start within a list and at each list's
@@ -920,12 +972,14 @@ fn field_lists_on_the_pool_are_the_serial_writers_bytes() {
                         for cut in cuts {
                             let pooled =
                                 field_run(case, &spec, ungapped, epilog, &|tab, out, warn| {
+                                    let subjects = SubjectRows::of(pool, tab, &case.hit_lists)
+                                        .expect("every lookup finds what it asks");
                                     write_lines_on_pool(
                                         pool,
                                         cut,
                                         tab,
+                                        &subjects,
                                         &case.hit_lists,
-                                        &case.subject_ids,
                                         out,
                                         warn,
                                     )
@@ -992,16 +1046,8 @@ fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
                 write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
             });
             let dispatched = field_run(case, &spec, true, Some(12), &|tab, out, warn| {
-                assert_eq!(finds_every_lookup(pool, tab, &case.hit_lists), finds);
-                write_tabular(
-                    Some(pool),
-                    tab,
-                    &case.hit_lists,
-                    &case.subject_ids,
-                    out,
-                    warn,
-                    None,
-                )
+                assert_eq!(SubjectRows::of(pool, tab, &case.hit_lists).is_some(), finds);
+                write_tabular(Some(pool), tab, &case.hit_lists, out, warn, None)
             });
             assert_eq!(serial, dispatched, "{finds}");
         }
@@ -1021,7 +1067,6 @@ fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
                     pool,
                     tab,
                     &found.hit_lists,
-                    &found.subject_ids,
                     out,
                     warn,
                     Some(&mut FormatProbe::new(&mut seen, 0)),
@@ -1031,6 +1076,55 @@ fn the_field_list_writer_keeps_the_serial_writer_where_it_must() {
             })
         };
         assert_eq!(observed(None), observed(Some(pool)));
+        Ok(())
+    })
+    .unwrap();
+}
+
+// Before a field list's report its subjects are looked at once each (`SubjectRows::of`: the
+// distinct subjects of its lists, in order), and a subject's estimate is the bytes that its
+// fields write in its rows: a row of only the subject's fields is those bytes, the delimiters
+// between them and the newline; a subject of no list counts none.
+#[test]
+fn a_subjects_rows_are_estimated_at_the_bytes_of_its_fields() {
+    let case = field_case(&mut Rng(0x5b_7e), 12, 30);
+    let spec = TabularSpec {
+        kind: TabularKind::Tabular,
+        fields: crate::report::tabular::parse_fields(
+            "sseqid sacc saccver sallseqid sallacc slen stitle salltitles",
+        ),
+        delimiter: b"\t".to_vec(),
+    };
+    // The subject of each row, in order.
+    let row_subjects: Vec<u32> = case
+        .hit_lists
+        .iter()
+        .flatten()
+        .flat_map(|hit_list| &hit_list.hsplist_array)
+        .flat_map(|list| list.hsps.iter().map(|_| list.hsps[0].s_idx))
+        .collect();
+    let mut distinct = row_subjects.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    assert!(distinct.len() > 1);
+    crate::utils::threading::with_search_pool(3, "blastn", |pool| {
+        let estimates = std::cell::RefCell::new(Vec::new());
+        let serial = field_run(&case, &spec, true, None, &|tab, out, warn| {
+            let rows = SubjectRows::of(pool, tab, &case.hit_lists).expect("found");
+            assert_eq!(rows.subjects, distinct);
+            assert_eq!(rows.bytes(u32::MAX), 0);
+            estimates
+                .borrow_mut()
+                .extend(row_subjects.iter().map(|&s_idx| rows.bytes(s_idx)));
+            write_blastn_tabular(tab, &case.hit_lists, out, warn, None)
+        });
+        assert_eq!(serial.1, None);
+        let report = report_bytes(&serial.0);
+        let rows: Vec<usize> = report
+            .split_inclusive(|&b| b == b'\n')
+            .map(|row| row.len() - spec.fields.len())
+            .collect();
+        assert_eq!(rows, estimates.into_inner());
         Ok(())
     })
     .unwrap();
@@ -1098,25 +1192,7 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
             for cut in cuts {
                 let good = field_case(&mut Rng(SEED), 20, 12);
                 // The windows of a case as `write_lines_on_pool` takes them.
-                let windows = |case: &FieldCase| {
-                    let mut pieces = Pieces::new(
-                        &case.hit_lists,
-                        &case.query_ids,
-                        &case.subject_ids,
-                        0,
-                        RowBytes::of_spec(&spec),
-                        cut.piece,
-                    );
-                    let mut windows = Vec::new();
-                    loop {
-                        let window =
-                            pieces.window(cut.window.saturating_mul(pool.threads().max(1)));
-                        if window.is_empty() {
-                            return windows;
-                        }
-                        windows.push(window);
-                    }
-                };
+                let windows = |case: &FieldCase| field_windows(pool, cut, case, &spec, true);
                 // Whether the piece of `case` with the row `row` (`rows_before`) of the query
                 // `q_idx` is neither its window's first nor its last.
                 let inside_at = |case: &FieldCase, q_idx: usize, row: usize| {
@@ -1152,15 +1228,9 @@ fn an_error_in_the_middle_of_a_window_ends_the_report_there() {
                 };
                 let pooled = |case: &FieldCase, fail: Option<&[u8]>| {
                     field_run_with(case, &spec, true, None, fail, &|tab, out, warn| {
-                        write_lines_on_pool(
-                            pool,
-                            cut,
-                            tab,
-                            &case.hit_lists,
-                            &case.subject_ids,
-                            out,
-                            warn,
-                        )
+                        let subjects = SubjectRows::of(pool, tab, &case.hit_lists)
+                            .expect("every lookup finds what it asks");
+                        write_lines_on_pool(pool, cut, tab, &subjects, &case.hit_lists, out, warn)
                     })
                 };
                 let whole = serial(&good, None);
@@ -1255,42 +1325,22 @@ fn a_query_whose_coverage_throws_ends_the_run_in_each_of_its_pieces() {
             delimiter: b"\t".to_vec(),
         };
         let cut = Cut { piece: 1, window };
-        let header_bytes = match kind {
-            TabularKind::Commented => HEADER_BYTES + FIELD_DATABASE.len(),
-            _ => 0,
-        };
         for threads in [2usize, 3] {
             let mut ends = 0;
             crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
                 // The windows of a case as `write_lines_on_pool` takes them.
-                let windows = |case: &FieldCase| {
-                    let mut pieces = Pieces::new(
-                        &case.hit_lists,
-                        &case.query_ids,
-                        &case.subject_ids,
-                        header_bytes,
-                        RowBytes::of_spec(&spec),
-                        cut.piece,
-                    );
-                    let mut windows = Vec::new();
-                    loop {
-                        let window =
-                            pieces.window(cut.window.saturating_mul(pool.threads().max(1)));
-                        if window.is_empty() {
-                            return windows;
-                        }
-                        windows.push(window);
-                    }
-                };
+                let windows = |case: &FieldCase| field_windows(pool, cut, case, &spec, false);
                 let run = |case: &FieldCase, pooled: bool| {
                     field_run(case, &spec, false, None, &|tab, out, warn| {
                         if pooled {
+                            let subjects = SubjectRows::of(pool, tab, &case.hit_lists)
+                                .expect("every lookup finds what it asks");
                             write_lines_on_pool(
                                 pool,
                                 cut,
                                 tab,
+                                &subjects,
                                 &case.hit_lists,
-                                &case.subject_ids,
                                 out,
                                 warn,
                             )

@@ -2220,7 +2220,7 @@ fn a_long_insertion_is_written_from_where_it_is() {
 #[test]
 fn the_ends_of_a_buffer_of_writes_are_each_writes_end_among_its_other_cuts() {
     use std::io::Write;
-    let mut buffer = CutBuffer::of_writes(16);
+    let mut buffer = CutBuffer::of_writes(16, 4);
     let mut want = Cuts::default();
     let mut at = 0;
     fn write(buffer: &mut CutBuffer, want: &mut Cuts, at: &mut usize, bytes: &[u8]) {
@@ -2260,7 +2260,7 @@ fn the_ends_of_a_buffer_of_writes_are_each_writes_end_among_its_other_cuts() {
     assert_eq!(bytes.len(), at + 3);
     assert_eq!(cuts, want);
     // A buffer of no write keeps its cuts.
-    let mut buffer = CutBuffer::of_writes(0);
+    let mut buffer = CutBuffer::of_writes(0, 0);
     buffer.ncbi_flush().unwrap();
     assert_eq!(buffer.into_parts().1, {
         let mut cuts = Cuts::default();
@@ -2582,7 +2582,7 @@ fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
             // 2. Direct LEB128 walk: CutBuffer::of_writes -> write_to (insert_write_ends).
             let (dev_we, calls_we) = Recorder::new(script);
             let mut r_we = flushed_over(dev_we, stream, flushed);
-            let mut buf_we = CutBuffer::of_writes(64);
+            let mut buf_we = CutBuffer::of_writes(64, 16);
             for c in &chunks {
                 buf_we.write_all(c).unwrap();
             }
@@ -2592,7 +2592,7 @@ fn insert_write_ends_and_room_skip_match_serial_writes_across_stdio_modes() {
             // 3. Expanded cuts: into_parts -> CutCursor::write (insert_cut_run with room skip).
             let (dev_cr, calls_cr) = Recorder::new(script);
             let mut r_cr = flushed_over(dev_cr, stream, flushed);
-            let mut buf_cr = CutBuffer::of_writes(64);
+            let mut buf_cr = CutBuffer::of_writes(64, 16);
             for c in &chunks {
                 buf_cr.write_all(c).unwrap();
             }

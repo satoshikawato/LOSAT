@@ -3031,6 +3031,50 @@ impl<'a> TabularWriter<'a> {
         None
     }
 
+    /// The bytes that the fields of `query`'s ids (`qseqid`, `qacc`, `qaccver`) write in a row
+    /// (`found_row`). No NCBI counterpart: an estimate of a row's size for the cut of a parallel
+    /// writer, never a byte of the report.
+    pub fn query_bytes(&self, query: &TabularQuery<'_>) -> usize {
+        self.spec
+            .fields
+            .iter()
+            .map(|field| match field {
+                QuerySeqId => query.id.len(),
+                QueryAccession => query.accession.len(),
+                QueryAccessionVersion => query.accession_version.len(),
+                _ => 0,
+            })
+            .sum()
+    }
+
+    /// The bytes that the fields of `subject` alone write in a row of a subject whose lookups
+    /// find what they ask (`found_row`): its ids and their lists, its length, its titles and its
+    /// taxonomy, with the names the row's lookups find. No NCBI counterpart: an estimate of a
+    /// row's size for the cut of a parallel writer, never a byte of the report.
+    pub fn subject_bytes(&self, subject: &TabularSubject<'_>) -> usize {
+        let names = RowNames::of(self.spec, subject);
+        let mut out = Vec::new();
+        for field in &self.spec.fields {
+            match field {
+                SubjectSeqId => out.extend_from_slice(subject.id),
+                SubjectAccession => out.extend_from_slice(subject.accession),
+                SubjectAccessionVersion => out.extend_from_slice(subject.accession_version),
+                SubjectGi => push_num(&mut out, subject.gi),
+                SubjectAllSeqIds | SubjectAllGis | SubjectAllAccessions => {
+                    push_all_ids(&mut out, *field, subject)
+                }
+                SubjectLength => push_num(&mut out, subject.length),
+                SubjectTaxId | SubjectTaxIds | SubjectSciName | SubjectCommonName
+                | SubjectBlastName | SubjectSuperKingdom | SubjectSciNames | SubjectCommonNames
+                | SubjectBlastNames | SubjectSuperKingdoms | SubjectTitle | SubjectAllTitles => {
+                    self.subject_field(&mut out, *field, subject, &names)
+                }
+                _ => {}
+            }
+        }
+        out.len()
+    }
+
     /// A field of `subject` that a row whose lookup fails keeps from the last row that found its
     /// subject (`kept_by_failed_row`: the taxonomy and the titles), with the row's names `names`.
     #[inline(always)]

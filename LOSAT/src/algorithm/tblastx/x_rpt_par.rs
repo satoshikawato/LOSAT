@@ -204,7 +204,7 @@ fn format_chunk(
     subject_ids: &[crate::algorithm::common::tabular::SubjectId],
     config: &crate::report::outfmt6::OutputConfig,
 ) -> io::Result<CutBuffer> {
-    let mut buffer = CutBuffer::of_writes(rows.len() * 96);
+    let mut buffer = CutBuffer::of_writes(rows.len() * 96, rows.len() * 24);
     for hsp in rows {
         report::write_tabular_row(
             &mut buffer,

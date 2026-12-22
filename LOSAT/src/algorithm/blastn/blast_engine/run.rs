@@ -6584,7 +6584,6 @@ fn write_custom_tabular(
         report.x_tab_pool,
         &tab,
         hit_lists,
-        subject_ids,
         writer,
         warnings,
         probe,

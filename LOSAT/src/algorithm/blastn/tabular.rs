@@ -85,6 +85,17 @@ impl BlastnTabular<'_> {
     fn query_offset(&self, q_idx: usize) -> usize {
         self.query_records.record(q_idx).map_or(0, |r| r.offset)
     }
+
+    /// The query `q_idx` as its rows show it: its ids and length.
+    fn query(&self, q_idx: usize) -> TabularQuery<'_> {
+        TabularQuery::of_ids(
+            self.queries.get(q_idx).and_then(FastaRecord::believed),
+            self.query_ids
+                .get(q_idx)
+                .map_or(&b"unknown"[..], |id| id.as_ref()),
+            self.query_length(q_idx),
+        )
+    }
 }
 
 /// Writes the warning of the formatter that NCBI makes for outfmt 20's header line, which it
@@ -445,6 +456,34 @@ impl<'t, 'a> TabularLines<'t, 'a> {
         }
     }
 
+    /// The bytes of the ids of the query `q_idx` in a row (`TabularWriter::query_bytes`; an
+    /// estimate for the cut of a parallel writer).
+    pub(crate) fn query_bytes(&self, q_idx: usize) -> usize {
+        self.table.query_bytes(&self.tab.query(q_idx))
+    }
+
+    /// The bytes of a query's header lines of outfmt 7 besides its title, at most: those of a
+    /// header of no title and the largest count (`TabularWriter::query_header`; an estimate for
+    /// the cut of a parallel writer).
+    pub(crate) fn header_bytes(&self) -> usize {
+        let mut out = Vec::new();
+        self.table
+            .query_header(&mut out, b"", self.tab.database, Some(usize::MAX))
+            .expect("a Vec takes every byte");
+        out.len()
+    }
+
+    /// The bytes of the fields of the subject of `values` in a row of a subject whose lookups
+    /// find what they ask (`TabularWriter::subject_bytes`; an estimate for the cut of a parallel
+    /// writer).
+    pub(crate) fn subject_bytes(
+        &self,
+        values: &crate::algorithm::common::tabular::SubjectValues<'_>,
+    ) -> usize {
+        self.table
+            .subject_bytes(&values.nucleotide_subject(self.tab.names, -1, -1))
+    }
+
     /// Writes the taxonomy database's warning of a formatter (`taxdb_warning`) to the standard
     /// error of `warnings`, after what `writer` holds.
     pub(crate) fn warn(
@@ -500,13 +539,7 @@ impl<'t, 'a> TabularLines<'t, 'a> {
         let (tab, needs) = (self.tab, self.needs);
         let spec = tab.spec;
         let query_length = tab.query_length(q_idx);
-        let query = TabularQuery::of_ids(
-            tab.queries.get(q_idx).and_then(FastaRecord::believed),
-            tab.query_ids
-                .get(q_idx)
-                .map_or(&b"unknown"[..], |id| id.as_ref()),
-            query_length,
-        );
+        let query = tab.query(q_idx);
         if part.header {
             self.buf.clear();
             // A query of a batch that NCBI did not search has no count (`write_query_header`).

@@ -733,6 +733,94 @@ fn id_columns_are_the_subject_s_own() {
     );
 }
 
+// The estimates of a parallel writer's cut (`TabularWriter::query_bytes`, `subject_bytes`) are
+// the bytes that the fields of the query's ids and of the subject write in a row: a row of only
+// them is their bytes, a delimiter between two fields and the newline; neither counts the
+// other's fields.
+#[test]
+fn query_and_subject_bytes_are_their_fields_bytes_in_a_row() {
+    let taxonomy = TabularTaxonomy::default();
+    let titles: [&[u8]; 2] = [b"first title", b"second, longer title"];
+    let subject = TabularSubject {
+        id: b"gb|AE000111.1|",
+        accession: b"AE000111",
+        accession_version: b"AE000111.1",
+        gi: 42,
+        all_ids: &[],
+        length: 12345,
+        titles: Some(&titles),
+        taxonomy: &taxonomy,
+        names: None,
+        nucleotide: false,
+        qcovs: -1,
+        qcovus: -1,
+        lookup: SubjectLookup::Found,
+        index: 0,
+    };
+    let hsp = TabularHsp {
+        q_start: 1,
+        q_end: 6,
+        s_start: 1,
+        s_end: 6,
+        evalue: 1e-5,
+        bit_score: 20.0,
+        score: 10,
+        length: 6,
+        gap_opens: 0,
+        gaps: 0,
+        num_ident: 6,
+        q_frame: 1,
+        s_frame: 1,
+        rows: None,
+        ops: &[],
+        qcovhsp: 100,
+    };
+    let query = TabularQuery::local(b"query_one", 6);
+    // The row of `fields`, and the estimates of its query's and its subject's fields.
+    let row = |fields: &str| {
+        let spec = blastp_spec(
+            ReportFormat::Tabular,
+            &FormatChoice {
+                number: 6,
+                spec: fields.as_bytes().to_vec(),
+                delimiter: Vec::new(),
+            },
+        )
+        .unwrap();
+        let writer = TabularWriter::new(
+            &spec,
+            crate::blastinput::app::Program::Blastp,
+            "BLASTP 2.17.0+",
+            None,
+        );
+        let mut out = Vec::new();
+        let stop = writer.row(
+            &mut out,
+            &mut TabularRows::default(),
+            &query,
+            &subject,
+            None,
+            &hsp,
+        );
+        assert_eq!(stop, None, "{fields}");
+        let fields = spec.fields.len();
+        (
+            out.len() - fields,
+            writer.query_bytes(&query),
+            writer.subject_bytes(&subject),
+        )
+    };
+    assert_eq!(row("qseqid qacc qaccver"), (27, 27, 0));
+    let (bytes, query_bytes, subject_bytes) = row(
+        "sseqid sacc saccver sgi sallseqid sallgi sallacc slen stitle salltitles staxid staxids \
+         sscinames scomnames sblastnames sskingdoms",
+    );
+    assert_eq!((query_bytes, subject_bytes), (0, bytes));
+    // The fields of neither (the HSP's numbers) count in neither.
+    let (_, query_bytes, subject_bytes) = row("evalue bitscore length pident");
+    assert_eq!((query_bytes, subject_bytes), (0, 0));
+}
+
 /// The rows of `subjects` (failed or found, in order) of one query under `fields`, with a
 /// nucleotide HSP of 450 letters (qcovs 99, qcovhsp 50) and query length 900; a row that stops
 /// where NCBI has no result (`RowStop`) ends them with `<stop N>`, N its subject index.

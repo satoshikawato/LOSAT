@@ -183,15 +183,48 @@ fn xml2_cumulative_scope_conflicts_only_for_repeated_added_queries() {
     let q3 =
         crate::seqid::ParsedSeqId::Local(crate::seqid::model::ObjectId::Str(b"Query_3".to_vec()));
     let added = vec![(q2.clone(), 2), (q3.clone(), 1)];
-    let scope = QueryScope::new(None, &[], &added);
-    assert!(scope.conflicted(Some(&q2)));
-    assert!(!scope.conflicted(Some(&q3)));
-    assert!(!scope.conflicted(None));
+    let scope = QueryScope::new(None, &[], &added, None);
+    assert!(scope.conflicted(Some(&q2), None));
+    assert!(!scope.conflicted(Some(&q3), None));
+    assert!(!scope.conflicted(None, None));
     // A Seq-id whose sequence object 1's query locations found keeps that handle
     // (`Document::obj1_located`, scope_impl.cpp:1115-1126): no conflict.
     let located = vec![q2.clone()];
-    let kept = QueryScope::new(None, &located, &added);
-    assert!(!kept.conflicted(Some(&q2)));
+    let kept = QueryScope::new(None, &located, &added, None);
+    assert!(!kept.conflicted(Some(&q2), None));
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:486-488
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126
+/// Once the `-subject` Bioseqs were added again (`SubjectKept::kept`), the report's lookup of a
+/// `-subject` location conflicts unless an earlier lookup kept its handle (one handle for
+/// `gb|X.1|` and `emb|X.1|`); before the re-add, or without a location, the query rule alone
+/// decides (cells `Eb`, `Ea` of WKFL3-14h).
+#[test]
+fn xml2_readded_subject_scope_conflicts_for_a_location_no_lookup_kept() {
+    use crate::seqid::model::TextseqId;
+    let text = |version| TextseqId {
+        accession: Some(b"AB000003".to_vec()),
+        version,
+        ..TextseqId::default()
+    };
+    let gb3 = ParsedSeqId::Genbank(text(Some(1)));
+    let emb3 = ParsedSeqId::Embl(text(Some(1)));
+    let gb1 = ParsedSeqId::Genbank(TextseqId {
+        accession: Some(b"AB000001".to_vec()),
+        version: Some(1),
+        ..TextseqId::default()
+    });
+    let keys: FxHashSet<FoundKey> = FoundKey::of(&gb1).into_iter().collect();
+    let readded = QueryScope::new(None, &[], &[], Some(&keys));
+    assert!(readded.conflicted(None, Some(&gb3)));
+    assert!(!readded.conflicted(None, Some(&gb1)));
+    assert!(!readded.conflicted(None, None));
+    let keys: FxHashSet<FoundKey> = FoundKey::of(&gb3).into_iter().collect();
+    let readded = QueryScope::new(None, &[], &[], Some(&keys));
+    assert!(!readded.conflicted(None, Some(&emb3)));
+    let before = QueryScope::new(None, &[], &[], None);
+    assert!(!before.conflicted(None, Some(&gb3)));
 }
 
 /// A query's summary keeps the results' query id only where it is another id than its best id:
@@ -212,16 +245,16 @@ fn stale_query_keeps_the_results_id_only_where_it_differs_from_the_best_id() {
     let equal = gb(Some(1));
     let other = gb(None);
     for result in [&best, &equal] {
-        let query = StaleQuery::new(identity(Some(&best)), 1, Some(result));
+        let query = StaleQuery::new(identity(Some(&best)), 1, Some(result), None);
         assert!(query.result_id.is_none());
         assert_eq!(query.result_id(), Some(&equal));
     }
-    let query = StaleQuery::new(identity(Some(&best)), 1, Some(&other));
+    let query = StaleQuery::new(identity(Some(&best)), 1, Some(&other), None);
     assert_eq!(query.result_id.as_deref(), Some(&other));
     assert_eq!(query.result_id(), Some(&other));
-    let query = StaleQuery::new(identity(None), 1, Some(&other));
+    let query = StaleQuery::new(identity(None), 1, Some(&other), None);
     assert_eq!(query.result_id(), Some(&other));
-    let query = StaleQuery::new(identity(Some(&best)), 1, None);
+    let query = StaleQuery::new(identity(Some(&best)), 1, None, None);
     assert_eq!(query.result_id(), Some(&best));
 }
 

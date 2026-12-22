@@ -490,18 +490,8 @@ pub(super) fn search_owned(
     mut later: Option<&mut [Vec<u8>]>,
     mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
 ) -> Called {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let words: Vec<String> = argv
-        .iter()
-        .map(|word| match word.starts_with("tests/") {
-            true => word
-                .split(' ')
-                .map(|path| manifest.join(path).display().to_string())
-                .collect::<Vec<_>>()
-                .join(" "),
-            false => (*word).to_owned(),
-        })
-        .collect();
+    // The words as typed, as U1b's harness (`typed_argv`): cargo runs the tests in the crate.
+    let words: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
     let command = crate::cli::try_parse_from(&words).expect("argv").command;
     let numbers: Option<Vec<i32>> = formats
         .iter()
@@ -600,18 +590,8 @@ fn search_called_with(
     };
     use crate::blastinput::ncbi_environment::ApplicationSettings;
     use crate::cli::{try_parse_from, Commands};
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let argv: Vec<String> = argv
-        .iter()
-        .map(|word| match word.starts_with("tests/") {
-            true => word
-                .split(' ')
-                .map(|path| manifest.join(path).display().to_string())
-                .collect::<Vec<_>>()
-                .join(" "),
-            false => (*word).to_owned(),
-        })
-        .collect();
+    // The words as typed, as U1b's harness (`typed_argv`): cargo runs the tests in the crate.
+    let argv: Vec<String> = argv.iter().map(|word| (*word).to_owned()).collect();
     let file = |option: &str| match argv.iter().position(|word| word == option) {
         Some(at) => std::fs::read(&argv[at + 1]).expect(option),
         None => Vec::new(),

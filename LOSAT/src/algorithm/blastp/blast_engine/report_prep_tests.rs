@@ -238,11 +238,13 @@ fn the_held_reads_are_those_of_the_first_formats_walk() {
 // joins the report, so the carried `Hit`s are still held there). Of the `Hit`s that the rounds
 // before handed on, the one whose Seq-align id is the query's (`gb|AB600001.1|`, not a local id,
 // which a generated-id lookup of the batch would miss) is found by the epilog's own lookup
-// (`epilog_found`), the other is not, and the batch's scope is never made. This is the routing of
-// `later_finds`: a kept scope must give these finds (a return of nothing there, as before, fails
-// the first assert), a dropped one must leave them to the later batch's scope (`None`). Where the
-// call hands nothing on, where an arrival of the call made the carried `Hit`s' report before,
-// or where no `Hit` is carried, nothing is looked up (`no_batch` would panic).
+// (`epilog_found`), the other is not, and the batch's scope is never made. `kept_finds` is what
+// `later_finds` returns where it gives `Some`: a kept scope must give these finds (a `kept_finds`
+// that gives nothing for a kept scope fails the first assert), a dropped one must leave them to the
+// later batch's scope (`None`). `later_finds`' own guard and its call of `kept_finds` are not
+// reached by a unit test (a `ReportPrep` cannot be built in one). Where the call hands nothing on,
+// where an arrival of the call made the carried `Hit`s' report before, or where no `Hit` is
+// carried, nothing is looked up (`no_batch` would panic).
 #[test]
 fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
     use crate::report::db_subject::{CallReads, HeldHit, HeldKey, ParsedSubject};
@@ -293,7 +295,7 @@ fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
         ..CallReads::default()
     };
     let no_batch = || -> MakingScope<'static> { unreachable!("no batch scope is asked") };
-    let none: Option<std::collections::HashSet<HeldKey>> = Some(Default::default());
+    let nothing: Option<std::collections::HashSet<HeldKey>> = Some(Default::default());
     assert_eq!(
         kept_finds(&round, 1, Some(&psi), no_batch),
         Some(std::collections::HashSet::from([HeldKey::Carried(1)]))
@@ -325,6 +327,6 @@ fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
             ..round.clone()
         },
     ] {
-        assert_eq!(kept_finds(&call, 1, None, no_batch), none, "{call:?}");
+        assert_eq!(kept_finds(&call, 1, None, no_batch), nothing, "{call:?}");
     }
 }

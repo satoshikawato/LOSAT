@@ -1462,7 +1462,7 @@ fn per_hsp_and_per_row_entries_keep_dev_sizes() {
 // A row of one residue maps every mask position that meets it to its one column on either strand
 // (`LocRow::of_ends`'s doc): as the row of the list and as the other row of a matching Seq-id. The
 // minus strand is set by hand, as equal ends cannot say it (NCBI's `IsPositiveStrand` is false for
-// a minus-strand HSP of one residue; line RG-KB item bf-minus-loc, review round 2 LOW-B).
+// the minus-strand row of an HSP of one residue; line RG-KB item bf-minus-loc, review round 2 LOW-B).
 #[test]
 fn a_one_residue_row_holds_the_same_masks_on_either_strand() {
     let residue = |_: usize| true;

@@ -216,7 +216,11 @@ impl DpScore for i64 {
 /// (`next_score` of column `N`, never used: NCBI adds the score of its sentinel letter there, half
 /// of `INT4_MIN`, where the ports add that of code 0), and NCBI's allocation counts
 /// (`num_extra_cells + 100`, `2 * dp_mem_alloc`, `s_GapGetState`'s `length + length / 3`; in
-/// `usize` here), which decide how much memory NCBI asks for.
+/// `usize` here), which decide how much memory NCBI asks for. The ports' own sum at column `N`
+/// (the cell plus the score of code 0) is checked: in a row of letter A, a cell within one reward
+/// of 2^31 makes it leave `Int4` where NCBI's sum fits, and such a defined NCBI run counts as
+/// undefined and takes the 64-bit loops (line RG-XT's model: the same alignment in each such run;
+/// from the command line it needs over 65,536 matched bases at a reward of 32767).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Int4Checked(i64);
 

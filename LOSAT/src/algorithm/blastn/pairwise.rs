@@ -10,7 +10,8 @@ use crate::common::GapEditOp;
 #[cfg(test)]
 use crate::core::blast_encoding::encode_iupac_to_blastna;
 use crate::report::pairwise::PairwiseHit;
-use crate::report::query_anchored::{LocRow, MaskSeek};
+use crate::report::query_anchored::{shown_residue, LocRow, MaskSeek};
+use crate::report::row_letters::{shown_gap_columns, RowSide};
 use crate::stats::{
     compute_karlin_params_ungapped, score_freq_profile_from_probabilities, KarlinParams,
 };
@@ -579,25 +580,21 @@ impl Rows<'_> {
             // case as outfmt 0 shows them (`x_OutputSeq`), and so the hit records of the library
             // API and the Web adapter; the lists are left to the next HSP
             // (`query_anchored::output_seq`).
+            // A row's residues are the Seq-align's, whatever letters it shows: a `-` past the end
+            // of a found query's letters (`found_rows_into`), of a shorter holder's or of the
+            // query's record is one (`shown_rows_gaps`), and its range is the HSP's.
+            let (query_stored, subject_stored) = shown_rows_gaps(hsp, &query_row, &subject_row);
             masks.clear();
-            let step = if hsp.s_start > hsp.s_end { -1 } else { 1 };
+            let query_loc = || loc_row(&query_row, &query_stored, (hsp.q_start, hsp.q_end));
+            let subject_loc = || loc_row(&subject_row, &subject_stored, (hsp.s_start, hsp.s_end));
             set_query_row_masks(
                 masks,
-                &query_row,
-                hsp.q_start,
+                query_loc(),
                 &self.query_masks[hsp.q_idx as usize],
-                pair.then(|| loc_row(&subject_row, hsp.s_start, step))
-                    .flatten(),
+                pair.then(subject_loc),
             );
             if let Some(subject_masks) = &list_subject_masks {
-                set_subject_row_masks(
-                    masks,
-                    &subject_row,
-                    hsp.s_start,
-                    step,
-                    subject_masks,
-                    pair.then(|| loc_row(&query_row, hsp.q_start, 1)).flatten(),
-                );
+                set_subject_row_masks(masks, subject_loc(), subject_masks, pair.then(query_loc));
             }
             masks.lower_row(0, &mut query_row);
             masks.lower_row(1, &mut subject_row);
@@ -633,8 +630,8 @@ impl Rows<'_> {
                 subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
                 comp_adjust_method: None,
                 sum_n: None,
-                subject_stored_gaps: Vec::new(),
-                query_stored_gaps: Vec::new(),
+                subject_stored_gaps: subject_stored,
+                query_stored_gaps: query_stored,
                 query_case: Default::default(),
                 // The Seq-align's `num_ident` (`seqalign::query_records` writes the same
                 // `hsp.num_ident`): the engine's count, which "Max ident" and the sorts read.
@@ -894,57 +891,56 @@ fn merged(masks: &[MaskedInterval]) -> Vec<MaskedInterval> {
     merged
 }
 
-/// The 0-based positions `(low, high)` of the first and the last residue of the row `letters`,
-/// whose residues lie at the positions from `first` (1-based) by `step`; `None` for a row
-/// without residues.
-fn row_range(letters: &[u8], first: usize, step: isize) -> Option<(usize, usize)> {
-    let residues = letters.iter().filter(|&&residue| residue != b'-').count();
-    if residues == 0 {
-        return None;
-    }
-    let last = first as isize + step * (residues as isize - 1);
-    Some((
-        ((first as isize).min(last) - 1) as usize,
-        ((first as isize).max(last) - 1) as usize,
-    ))
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:198-248
+/// The columns (in order) where the rows `query_row` and `subject_row` of `hsp` show a residue as
+/// the gap character (`row_letters::shown_gap_columns`): a `-` in a segment of the HSP's
+/// Dense-seg where the row has letters (`RowSide::letter_segments` of its edit script, the last
+/// operation's columns first on the minus strand, where the rows are reversed). Such a `-` lies
+/// past the end of the letters read for the row: a found query's (`found_rows_into`), a shorter
+/// holder's (`row_letters::shown_subject_row`), or the query record's for an HSP outside its
+/// context (`context_letters`). `PairwiseHit::query_stored_gaps`, `subject_stored_gaps`.
+fn shown_rows_gaps(hsp: &BlastnHsp, query_row: &[u8], subject_row: &[u8]) -> (Vec<u32>, Vec<u32>) {
+    let ungapped = [GapEditOp::Sub(query_row.len() as u32)];
+    let ops = hsp.gap_info.as_deref().unwrap_or(&ungapped);
+    let reversed = hsp.query_frame < 0;
+    let stored =
+        |row: &[u8], side: RowSide| shown_gap_columns(row, side.letter_segments(ops, reversed));
+    (
+        stored(query_row, RowSide::Query),
+        stored(subject_row, RowSide::Subject),
+    )
 }
 
-/// The row `letters`, whose residues lie at the positions from `first` (1-based) by `step`, as
-/// `x_FillLocList` places masks on it (`query_anchored::LocRow`); `None` for a row without
-/// residues.
-fn loc_row(
-    letters: &[u8],
-    first: usize,
-    step: isize,
-) -> Option<LocRow<'_, impl Fn(usize) -> bool + Copy + '_>> {
-    let (low, high) = row_range(letters, first, step)?;
-    Some(LocRow {
-        letters,
-        residue: move |column: usize| letters[column] != b'-',
-        seq_range: (low as u64, high as u64),
-        plus: step > 0,
-        width: 1,
-    })
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-686
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
+/// The row `letters` of an HSP whose positions run from `ends.0` to `ends.1` (1-based, in the
+/// row's order: the HSP's `q_start` and `q_end`, or `s_start` and `s_end`, down on the minus
+/// strand), as `x_FillLocList` places masks on it (`query_anchored::LocRow::of_ends`). Its range
+/// is the Seq-align's row's (`GetSeqStart`, `GetSeqStop`, from the Dense-seg's starts and
+/// lengths) whatever letters the row shows, and a `-` at a column of `stored`
+/// (`shown_rows_gaps`) is a residue (`query_anchored::shown_residue`): `x_FillLocList` places a
+/// mask past the end of a found query's letters on the row's `-` (line RG-KB item dbsm).
+fn loc_row<'a>(
+    letters: &'a [u8],
+    stored: &'a [u32],
+    ends: (usize, usize),
+) -> LocRow<'a, impl Fn(usize) -> bool + Copy + 'a> {
+    LocRow::of_ends(letters, shown_residue(letters, stored), ends, 1)
 }
 
-/// Sets the query's row of `masks` (`HspMasks::set_row`) to the masks of `shown` that meet the
-/// row `letters`, whose residues lie at the positions from `first` (1-based) on, or the subject's
-/// row `subject` (given where the rows' Seq-ids match). The query's `shown` are disjoint and in
+/// Sets the query's row `own` of `masks` (`HspMasks::set_row`, `loc_row`) to the masks of `shown`
+/// that meet it or the subject's row `subject` (given where the rows' Seq-ids match). The query's `shown` are disjoint and in
 /// order (`merged`), so the masks that can meet a row's span are found by binary search; those
 /// between the two rows' spans meet neither row and stay off the list (`fill_row_loc_list`).
-fn set_query_row_masks<R: Fn(usize) -> bool>(
+fn set_query_row_masks<O: Fn(usize) -> bool, R: Fn(usize) -> bool>(
     masks: &mut crate::report::query_anchored::HspMasks,
-    letters: &[u8],
-    first: usize,
+    own: LocRow<'_, O>,
     shown: &[MaskedInterval],
     subject: Option<LocRow<'_, R>>,
 ) {
     if shown.is_empty() {
         return;
     }
-    let Some(own) = loc_row(letters, first, 1) else {
-        return;
-    };
     let meeting = |(low, high): (u64, u64)| {
         shown.partition_point(|mask| mask.end <= low as usize)
             ..shown.partition_point(|mask| mask.start <= high as usize)
@@ -978,21 +974,15 @@ fn subject_mask_seek(ranges: impl Iterator<Item = (usize, usize)>) -> MaskSeek<u
     MaskSeek::new(ranges.map(|(start, end)| (start, end - 1)))
 }
 
-/// Sets the subject's row of `masks` (`HspMasks::set_row`) to the masks of `shown`
-/// (`subject_mask_seek`) that meet the row `letters`, whose residues lie at the positions from
-/// `first` (1-based) by `step`, or the query's row `query` (given where the rows' Seq-ids match,
-/// which `x_FillLocList` tries first), in the order of the subject's list.
-fn set_subject_row_masks<R: Fn(usize) -> bool>(
+/// Sets the subject's row `own` of `masks` (`HspMasks::set_row`, `loc_row`) to the masks of
+/// `shown` (`subject_mask_seek`) that meet it or the query's row `query` (given where the rows'
+/// Seq-ids match, which `x_FillLocList` tries first), in the order of the subject's list.
+fn set_subject_row_masks<O: Fn(usize) -> bool, R: Fn(usize) -> bool>(
     masks: &mut crate::report::query_anchored::HspMasks,
-    letters: &[u8],
-    first: usize,
-    step: isize,
+    own: LocRow<'_, O>,
     shown: &MaskSeek<usize>,
     query: Option<LocRow<'_, R>>,
 ) {
-    let Some(own) = loc_row(letters, first, step) else {
-        return;
-    };
     let (low, high) = own.seq_range;
     let also = query
         .as_ref()

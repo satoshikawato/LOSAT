@@ -3184,7 +3184,7 @@ pub(crate) fn set_row_masks(
     pairs: &crate::seqid::relation::RowPairs,
     mut html_masks: Option<&mut Vec<crate::report::query_anchored::HspMasks>>,
 ) {
-    use crate::report::query_anchored::shown_loc_row;
+    use crate::report::query_anchored::{shown_residue, LocRow};
     let mut masks = crate::report::query_anchored::HspMasks::default();
     for hit in hits {
         if html_masks.is_some() {
@@ -3202,17 +3202,15 @@ pub(crate) fn set_row_masks(
         let query_row = hit.query_seq.as_deref().filter(|row| !row.is_empty());
         let subject_row = hit.subject_seq.as_deref().filter(|row| !row.is_empty());
         let (query_stored, subject_stored) = (&hit.query_stored_gaps, &hit.subject_stored_gaps);
-        // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap residue, or in
-        // blast_formatter a column that the Seq-align gives the row past the end of the Bioseq
-        // read for it).
-        let query_loc = query_row.map(|row| {
-            shown_loc_row(
-                row.as_bytes(),
-                query_stored,
-                (hit.hit.q_start as u64 - 1, hit.hit.q_end as u64 - 1),
-                true,
-                1,
-            )
+        let query_loc = query_row.map(|row| LocRow {
+            letters: row.as_bytes(),
+            // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
+            // residue, or in blast_formatter a column that the Seq-align gives the row past the
+            // end of the Bioseq read for it).
+            residue: shown_residue(row.as_bytes(), query_stored),
+            seq_range: (hit.hit.q_start as u64 - 1, hit.hit.q_end as u64 - 1),
+            plus: true,
+            width: 1,
         });
         // TBLASTN's row in blast_formatter (a protein query, `query_frame` none, and a frame of the
         // subject): its nucleotides on the frame's strand, three to a column, as the TBLASTN
@@ -3230,8 +3228,14 @@ pub(crate) fn set_row_masks(
                     1,
                 ),
             };
-            // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
-            shown_loc_row(row.as_bytes(), subject_stored, seq_range, plus, width)
+            LocRow {
+                letters: row.as_bytes(),
+                // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`).
+                residue: shown_residue(row.as_bytes(), subject_stored),
+                seq_range,
+                plus,
+                width,
+            }
         });
         let pair = pairs.matches(key.0, key.1);
         let set_query = match query_loc {

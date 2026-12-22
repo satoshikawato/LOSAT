@@ -2043,36 +2043,45 @@ pub(crate) struct LocRow<'a, R> {
     pub(crate) width: u32,
 }
 
+impl<'a, R> LocRow<'a, R> {
+    /// The row `letters` (`residue` as above, `width` its width) of a hit whose positions run from
+    /// `ends.0` to `ends.1` (1-based, in the row's order, as the hit writes them): down from the
+    /// high end on the minus strand (the subject row of a minus-strand BLASTN HSP in
+    /// blast_formatter, a TBLASTN row of a minus frame). `seq_range` is the span of the two ends
+    /// and `plus` whether they ascend; a row of one residue maps every position to its column on
+    /// either strand. The one rule of a row's range and strand from a hit's ends.
+    #[inline]
+    pub(crate) fn of_ends(letters: &'a [u8], residue: R, ends: (usize, usize), width: u32) -> Self {
+        let (first, last) = (ends.0 as u64, ends.1 as u64);
+        LocRow {
+            letters,
+            residue,
+            seq_range: (first.min(last) - 1, first.max(last) - 1),
+            plus: first <= last,
+            width,
+        }
+    }
+}
+
 /// The `other` row of `HspMasks::set_row` of a pair whose rows' Seq-ids do not match, in the tests: none.
 #[cfg(test)]
 pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize) -> bool>> = None;
 
 // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-686
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
-/// The `LocRow` of a pairwise hit's shown row `letters`: its residues are its letters other than
-/// the gap character and the `-` at the columns `stored` (in order: residues that the row shows as
-/// `-`, `PairwiseHit::query_stored_gaps`, `subject_stored_gaps`, `row_letters::shown_gap_columns`),
-/// and its range `seq_range` is the Seq-align's row's (`GetSeqStart`, `GetSeqStop`: from the
-/// Dense-seg's starts and lengths, whatever the Bioseq read for the row holds), on strand `plus`,
-/// of width `width`. `x_FillLocList` places a mask that meets that range at the columns that the
-/// map gives its ends, a `-` of `stored` counted as the residue it is.
+/// Whether a column of a pairwise hit's shown row `letters` holds a residue as `x_FillLocList`
+/// counts it (`LocRow::residue`): a letter other than the gap character, or the `-` at one of
+/// the columns `stored` (in order: residues that the row shows as `-`,
+/// `PairwiseHit::query_stored_gaps`, `subject_stored_gaps`, `row_letters::shown_gap_columns`).
+/// `x_FillLocList` places a mask by the Seq-align's map (`GetAlnPosFromSeqPos`, from the
+/// Dense-seg's starts and lengths), where those columns are residues of the row whatever the
+/// Bioseq read for it holds. The one rule of a shown row's residues.
 #[inline(always)]
-pub(crate) fn shown_loc_row<'a>(
+pub(crate) fn shown_residue<'a>(
     letters: &'a [u8],
     stored: &'a [u32],
-    seq_range: (u64, u64),
-    plus: bool,
-    width: u32,
-) -> LocRow<'a, impl Fn(usize) -> bool + Copy + 'a> {
-    LocRow {
-        letters,
-        residue: move |column: usize| {
-            letters[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
-        },
-        seq_range,
-        plus,
-        width,
-    }
+) -> impl Fn(usize) -> bool + Copy + 'a {
+    move |column: usize| letters[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
 }
 
 impl<R: Fn(usize) -> bool> LocRow<'_, R> {

@@ -11643,6 +11643,31 @@ fn a_held_call_of_one_batch_splits_only_at_an_epilog_of_its_own_scope() {
     assert!(matches!(own.load_in(1, 0), HitLoad::Shown(_)));
 }
 
+// A held call notes its scopes as the arrival map does (`CallScopes::scopes`): none where no scope
+// after the first holds an entry (psiblast's XML2 and JSON of several queries whose `Hit`s load
+// their own Bioseqs), else from the first making's scope that holds one, so that the reports of
+// the scopes before map to the first scope, which holds none.
+#[test]
+fn a_held_call_notes_its_scopes_from_the_first_that_holds_an_entry() {
+    let scopes_of = |loads: &HitLoads| (0..3).map(|at| loads.scope_of(at)).collect::<Vec<_>>();
+    let own: [(usize, &[usize]); 3] = [(0, &[0]), (1, &[0]), (2, &[0])];
+    let loads = held_walk_of_a_and_b(&own);
+    assert!(loads.scoped.split && loads.scoped.entries.is_empty());
+    assert_eq!(loads.scoped.scopes.capacity(), 0);
+    assert_eq!(scopes_of(&loads), [0, 0, 0]);
+    assert_eq!(loads.scope_reports(0), 0..3);
+    assert!((0..3).all(|at| loads.load_in(at, 0) == HitLoad::Loaded));
+    // The last report, made at the epilog in a scope of its own (3), loads B's Bioseq first, which
+    // registers A's Seq-id: A's `Hit` writes B's record there alone.
+    let last: [(usize, &[usize]); 3] = [(0, &[0]), (1, &[0]), (2, &[1, 0])];
+    let loads = held_walk_of_a_and_b(&last);
+    assert_eq!(loads.scoped.scopes, [(2, 3)]);
+    assert_eq!(scopes_of(&loads), [0, 0, 3]);
+    assert_eq!((loads.scope_reports(0), loads.scope_reports(3)), (0..2, 2..3));
+    assert_eq!(loads.load_in(1, 0), HitLoad::Loaded);
+    assert!(matches!(loads.load_in(2, 0), HitLoad::Shown(_)));
+}
+
 // The copies of a record that load one Bioseq join their rows in each scope's record: a join
 // that the call's record made in an earlier scope is made again in the later one, and a join of
 // a later scope is not the earlier scope's (`HitLoads::join_copies`).

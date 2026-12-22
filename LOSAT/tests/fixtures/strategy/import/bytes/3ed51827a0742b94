@@ -1,0 +1,3 @@
+Warning: [tblastn] Overriding database/subject in saved strategy
+Warning: [tblastn] Overriding query in saved strategy
+Warning: [tblastn] mt_mode cannot be overridden when using a search strategy

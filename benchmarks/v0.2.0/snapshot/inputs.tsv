@@ -1,36 +1,102 @@
 source	case	role	file	sequences	residues	disk_bytes	sha256	db_name
-j2	bp	query	sp4_first3000.fa	3000	1196107		7bb9ca5039451bbdc6f0f116850d272ca6b2f7f9cc2d259f8d5d2bcaf642cbdf	
-j2	bp	subject (NCBI -db built from this FASTA)	Species6.fa	6600	2914067		cf37321c9616263b716759f0054c7b00070324a12d9548c4bf49efbe849b354d	BlastDBSpecies6
-j2	bpff	query	Species4.fa	23879	13375567		0f3be53c7acdd48e10ed0e2fc8f3de87e366ff416d6ffc4b77b5732da59cc1dc	
-j2	bpff	subject (NCBI -db built from this FASTA)	Species6.fa	6600	2914067		cf37321c9616263b716759f0054c7b00070324a12d9548c4bf49efbe849b354d	BlastDBSpecies6
-j2	mb	query	q100.fna	100	143418		145ffef191fc7af4bf695f322f3dce463127d8bd250ac2f81f34a6e82065e57b	
-j2	mb	subject (NCBI -db built from this FASTA)	16s_all.fna	28036	40608964		7c5eec160a6291c5df0c14f8d5350cf94665eac2016a6fbcd06a73282fae01b5	16s_all
-j2	bn	query	dmel_cdna_first31168.fa	31168	89286901		6a6df0c6deff38313ef529a6b0308d02f7d81ca0d92de33970df9e18704ca6e0	
-j2	bn	subject (NCBI -db built from this FASTA)	dmel_dna_3M.fa	1	3000000		d024fa36a070767625be4968e566bb6ff97b59006ac58d7a81cf324d8babfb6c	dmel_dna_3M
-j2	dc	query	dmel_cdna_first31168.fa	31168	89286901		6a6df0c6deff38313ef529a6b0308d02f7d81ca0d92de33970df9e18704ca6e0	
-j2	dc	subject (NCBI -db built from this FASTA)	dmel_dna_3M.fa	1	3000000		d024fa36a070767625be4968e566bb6ff97b59006ac58d7a81cf324d8babfb6c	dmel_dna_3M
-j2	bns	query	short_q30000.fa	30000	720000		e6959ab60e516c91b9af0437d16da5b9cedc8512a633fa08c2a6d9b8d90e67cc	
-j2	bns	subject (NCBI -db built from this FASTA)	dmel_dna_3M.fa	1	3000000		d024fa36a070767625be4968e566bb6ff97b59006ac58d7a81cf324d8babfb6c	dmel_dna_3M
-j2	tbn	query	hsap_p1.faa	1	411		73969385b37df10e47d30f573d6811f8b10ba9595bc382bccaf9b42ee2bb7ab2	
-j2	tbn	db (same for LOSAT -db and NCBI)	hsap_dna	194	3099750718		BLAST db prefix, sha256 of .nin: ec68552cfef10259d43a87474d56b65fb0e4304e2688bf75109d1685b9619de8	hsap_dna
-j2	bx	query	g2l50k.fa	1	50000		b98274f6f667c165b73d3ec89ca9aaeeaf44bae5b9486ee0dca3288bf60cc7e9	
-j2	bx	db (same for LOSAT -db and NCBI)	dmel_pep	30802	20379496		BLAST db prefix, sha256 of .pin: ae5b6ec32d08d98fbf8eed80875f1fd2482005d082ede66c740b371bcfd155b9	dmel_pep
-j2	tbx	query	txB_q.fa	3	1911341		794e3ae6d16336acb2aa379091bd521a7a80af204238e48716648bcb73bc18dd	
-j2	tbx	subject (NCBI -db built from this FASTA)	txB_s.fa	3	1883924		5aa1f8711aaad462326576475d77398383fa77b53d4411d52e18e05e4b80c586	txB_s
-bench_v020_ext	psi	query	ecoli_s20.faa	20	5882	7717	42e8d5cb17b3476559f3b59c441027a834ca0f2fcf099fe13a183cf105838ca7	
-bench_v020_ext	psi	db	swissprot	487728	186063409	365853647	-	
-bench_v020_ext	rps	query	mg1655_300.faa	300	98758	128287	82dbf3c66c26fa7f6804ddc15741c2016b61a2caa71099744439bee16ff56a05	
-bench_v020_ext	rps	db	Cdd	71136	15821058	4239194013	-	
-bench_v020_ext	rpstbn	query	mg5k_100.fna	100	500000	509455	f1a52199e00867635469e33eb00fb8cd1f7f3ec045391c994c611b5cf23f0402	
-bench_v020_ext	rpstbn	db	Cdd	71136	15821058	4239194013	-	
-bench_v020_ext	mkdb_16s	input	16s_all.fna	28036	40608964	43598728	7c5eec160a6291c5df0c14f8d5350cf94665eac2016a6fbcd06a73282fae01b5	
-bench_v020_ext	mkdb_sprot	input	uniprot_sprot.fasta	575748	209017843	288201213	1372f18e218d761027616bf17479bcf450b30314fc0a8095fcb0e97e85d6ecf9	
-bench_v020_ext	m2_1e4	query	reads1e4.fa	10000	1500000	1678894	bb1ea223a38cc9d5cf2e0fb0168adae887bdd5d24f2f0cbd5f640ce4b9d4e2ec	
-bench_v020_ext	m2_1e5	query	reads1e5.fa	100000	15000000	16888895	cc424fb5449ed88cb2c916b66bf36c8d08b2dda65053006b3d3a75419b0871ea	
-bench_v020_ext	m2_1e6	query	reads1e6.fa	1000000	150000000	169888896	4c4d299f2bca0d431631abd882eaf05bcdb726e7558f0ebdfa0cb91fea5cb963	
-bench_v020_ext	m2	db	16s_all	28036	40608964	15310946	-	
-bench_v020_ext	m3	query	draft200.fa	210	5498578	5584174	da753273a6a6a3f9eacba69a609d3c1278470059fe63684bcc21273b1264055c	
-bench_v020_ext	m3_abr	db	abr_genes	340	324988	157589	-	
-bench_v020_ext	m3_16s	db	16s_all	28036	40608964	15310946	-	
-bench_v020_ext	m3_rpr	db	ref_prok_rep_genomes	1135884	105688350422	26786288178	-	
-bench_v020_ext	m3_cnt	db	core_nt	132327666	1091603847536	319405349368	-	
+manifest	A_dc	query	mmus_cdna_2000.fa	2000	3700154	3791612	f49cfcdcf7bc42ac0cf3fa9a0ac45429d719d5d0d3d2d97c2782bcc471bff429	
+manifest	v20_ref,D4_bns	query	short_mirna_sgrna_5000.fa	5000	104481	206464	201f6fc948b080c988414bff158f1fc6f87172efdecd209a764d62b0a9e00214	
+manifest	B3_ont_silva,B3_ont10k_rpr	query	ont_zymo_10000.fa	10000	43089023	43845273	465258ee67b6907559f13bf1a8c4c4508a0ff329bbf1ef8810b19a67884f4eac	
+manifest	v20_ref	query	hifi_zymo_5000.fa	5000	45082116	45765906	daebfab5c76ebafd2019f768dd5f5f369f0a14c64ac2988836bb9ea17dfe0495	
+manifest	v20_ref	query	hsap_cdna_2000.fa	2000	5573813	5682494	44036172647e9313f6ba500d0fe1c9c843aee5283737fb34a05e907ae2614a02	
+manifest	A_bx,D3,G1	query	hsap_cdna_250.fa	250	604979	617418	60e8a0fefa93860e8a5635737e8d36103f5e0a0383b36911627f3544805fcf94	
+manifest	D1P_bx,D1P_sub,D4_rpstbn	query	hsap_cdna_100.fa	100	199561	204010	5c04a9061a382ac6f90e31994d974dc28bf2b1d1972f355174bf1bcdfde0f33a	
+manifest	D4_dc,D4_bx	query	dmel_cdna_100.fa	100	319133	324464	2958694787776f47011d2b70d4b8ac35569c79afe640f4b2d80f897fcb984466	
+manifest	A_tbx,D1T_tbx,D3,D4_tbx,D4_rpstbn,G1	query	dmel_cdna_20.fa	20	60299	61322	f8eb347adbca44903bab9e29fc6347e774c13d8dee2afc8c04902bafae216bc7	
+manifest	A_bp,B2_bp,D3,D4_rps,G1	query	hsap_q250.faa	250	140165	146958	23147a3872efdeca5f13c37f970456f1bd7d15b659d966df39dd3c0808f69a7a	
+manifest	A_tbn,D3,D4_psi,G1	query	hsap_p50.faa	50	31047	32447	7a3b427313db87d6c7259c136a45e8d1fe9ea4d31c8e40727115583832796c2b	
+manifest	D1T_tbn,D4_psi	query	hsap_p20.faa	20	9809	10336	ba88b8b22c7ec0b6daf12b32d6ca565bca7fc071440767e55f98c9fdacd88c2e	
+manifest	D2_bp	query	hsap_p10k.faa	10000	5661199	5822170	69445d4b41318858c12c8e1aefad9e27d1648d3157344c279ff5e18174b11a96	
+manifest	A_psi,D3,D4_psi,D4_tbn	query	ecoli_100.faa	100	30273	39846	42491c56c73e61fb493b8b36b924a15a4c5d9483061dd8d401a4537a3b928e3f	
+manifest	B1_tbx_phage	query_subject	phage10.fna	10	419730	428608	4ee1db27dd02b24a4c1c6d276a5fda9b5fd279fe689dfa25b2d154501d2cbce6	
+manifest	A_bns,B2_bns,D4_bns,G1	query	short_mirna_sgrna_1000.fa	1000	20773	41413	6e8f7ee4e1a8726299158367eab319bda6099d70335e94fed6573fdc0e35ff21	
+manifest	B3_ont_rpr	query	ont_zymo_2000.fa	2000	8963726	9118029	0ebf7cedf8f8de602ffc5f6edd53a55ed8b47d30e206bb36abaafe17ae2f2633	
+manifest	B3_hifi	query	hifi_zymo_1000.fa	1000	9153707	9291438	9f07828b0ccdb51665dfaffd0bffecc92872573abc143ae23758916d7a4a0334	
+manifest	D2_bp	query	hsap_p10.faa	10	1148	1222	e58cdbabeeb8ed032b4befe6560f44a5ef9c3650fc782c00b9f3d4b9275a7910	
+manifest	D2_bp	query	hsap_p30.faa	30	3506	3740	99348e85aab8f14f3da38b10597e6a501b054f21c5eab34e390f0eac1b65d886	
+manifest	D2_bp	query	hsap_p100.faa	100	11348	12197	cf653178b48c7ee43c19ffe210fa70211c8d440f6dc6c561c178e7971dd8a740	
+manifest	D2_bp	query	hsap_p300.faa	300	49207	52051	2b20aeeee59d690e973f2b7f40a5b6b80ac569152a59f9edf8f5d597b346eb4a	
+manifest	D2_bp	query	hsap_p1k.faa	1000	376174	388918	9f1f9696ebdfcb808c9eb085ec3c85f9ae4eb825e8056b5844413f8e9fa0fba6	
+manifest	D2_bp	query	hsap_p3k.faa	3000	1359128	1401095	329b2738ee8d092a7d522bd05bac29802815cf6ba4f106cf02d397fc8c8ce6f7	
+manifest	D2_mb	query	reads1e3.fa	1000	150000	166893	67271cefe3c9ea93ca3a2225c736c06872f1f6de32decdcc1470922b1b00d0f9	
+manifest	D2_mb	query	reads3e3.fa	3000	450000	502893	6e7bd4203ab5ec0cc7d82dcd00751e827a1b294e490ef2c4c446d87e709f1456	
+manifest	D2_mb	query	reads3e4.fa	30000	4500000	5058894	a92a3cbcf71acbe990bba586f4c26f33d94d57b862cfbf61d9cc2b6836628f9e	
+manifest	D2_mb	query	reads3e5.fa	300000	45000000	50888895	eeb6bcf3abdb494f6b5deae357057f93a48b7dba09ac1b1e18bc18a03ba1b665	
+manifest	D2_mb	query	reads3e6.fa	3000000	450000000	511888896	3f9c42ec60f32dedddd72acc5b7ac7e1f0c9c0c549bdb48c4f53bace78763034	
+manifest	D2_mb	query	reads1e7.fa	10000000	1500000000	1708888897	ac27595b4f875efef86196e84e80e2ae1f907274113dc683f6850df585e79888	
+manifest	D5_id	query	sim_mg1655_id70.fa	2000	500000	567541	15711cb748308c652cb5efce772313b31afa80afe7d02a6b903ee020ba42eb80	
+manifest	D5_id	query	sim_mg1655_id75.fa	2000	500000	567541	d6b1ecdf321bdbc7c6a103a7bc0fab49892f41e80c7761c08d0d9a9a1b591c3f	
+manifest	D5_id	query	sim_mg1655_id80.fa	2000	500000	567541	0fe2be6ce6016a8bf089919217949e2ba2f22e35094eb0a06d693a819e6cfd5d	
+manifest	D5_id	query	sim_mg1655_id85.fa	2000	500000	567541	7ea4eeae2e6f2a79f351190c32c2a53221d086ea9e23f3069ed49bbd0f546c24	
+manifest	D5_id	query	sim_mg1655_id90.fa	2000	500000	567541	1cbf4036ec228a0336512b7c14fb10d2f3f69cb81e6a8cd59b5de42f55b6a0bb	
+manifest	D5_id	query	sim_mg1655_id95.fa	2000	500000	567541	af1b3ab621d660065801aebf32ffcf7e13a99626d4c71bdc97ba803877377272	
+manifest	D5_id	query	sim_mg1655_id100.fa	2000	500000	569541	d9d3fc7725275758918ebeaea815c127599ddd4d9bf2e498032fb1661633636e	
+manifest	D1N_sub	subset_ids	rpr_sub_1_128.ids.gz	8874	-	117505	9df2126a67516d716b935045b7862293fe9f31693e9bce309c25b1dda3f69837	
+manifest	D1N_sub	subset_ids	rpr_sub_1_64.ids.gz	17748	-	225105	3562009761cae980831d97446be427c3eaacde6c3a647834e6f5e3c7328ec2ed	
+manifest	D1N_sub	subset_ids	rpr_sub_1_32.ids.gz	35496	-	430596	4c272137cb802e447b80e42a9565c86160dbb34994d73944097bfdf05b3d1440	
+manifest	D1N_sub	subset_ids	rpr_sub_1_16.ids.gz	70993	-	821949	4864abb6a35e8599f5dbe15472f6e271524c4984c830cb19ab3f9552aee34d41	
+manifest	D1N_sub	subset_ids	rpr_sub_1_8.ids.gz	141986	-	1570507	fcb6e17360474ef0ca833e98f82a18b0242f0f2c81667e4c2c3886d46640dd6a	
+manifest	D1N_sub	subset_ids	rpr_sub_1_4.ids.gz	283971	-	3012330	98a10d7e8db3e494d0275726a8b700898d12d995e5a67342d7fd4ebf7fe82c8e	
+manifest	D1N_sub	subset_ids	rpr_sub_1_2.ids.gz	567942	-	5796007	a86f5bc8003cb801d5e8ca1f81248698d5689a94d2e8eb715bb7f25bc5b29e62	
+manifest	D1P_sub	subset_ids	ur50_sub_1_128.ids.gz	303153	-	3278137	8b69bb5f27b4745cf0a7d56787af083456c44b840e04341482ade48ea8447fd6	
+manifest	D1P_sub	subset_ids	ur50_sub_1_64.ids.gz	606743	-	6428669	4cb87ae6f5b8856741f8c44a940629cd53ce929dcd0b1d4a0a770a402ca279cd	
+manifest	D1P_sub	subset_ids	ur50_sub_1_32.ids.gz	1212715	-	12576447	a12f6ec7c548bd299c98f4e3f070102b1ec3ee44cf25728bfac37cfc924609bd	
+manifest	D1P_sub	subset_ids	ur50_sub_1_16.ids.gz	2426250	-	24610693	33d90d6932ca01d6bd9176e89b94eba1a07cf46de8f4f9b7409fb758960e4e33	
+manifest	D1P_sub	subset_ids	ur50_sub_1_8.ids.gz	4854856	-	47988105	4a8525d321c08d769e74c4c2d5cadc48dd44d551ca3dd9c187326745271d925a	
+manifest	D1P_sub	subset_ids	ur50_sub_1_4.ids.gz	9709106	-	93143801	7f2d456e5933ec97e51b35d925b56fd807b7fd148d796d400d17b47649972392	
+manifest	D1P_sub	subset_ids	ur50_sub_1_2.ids.gz	19422889	-	181042060	d7c664f7037174bc0aee0c7736ce81559f124e3cd829274eda758ae90c49d920	
+manifest	A_mb,D1N,D1N_sub,D3,D4_dc,G1	query	draft200.fa	210	5498578	5584174	da753273a6a6a3f9eacba69a609d3c1278470059fe63684bcc21273b1264055c	
+manifest	A_bn,D3,G1	query	amp100.fa	100	25300	28490	e86b89444bc2fea17aba1e583521cc24b73f46e299d93787fa409dfa88df3c44	
+manifest	F4	query	amp1e3.fa	1000	253000	285890	9fad6d7d8fa036b51625055c2ac0695864377a27e4048a76e68330090cf09118	
+manifest	F4	query	amp1e4.fa	10000	2530000	2868890	03edda20429f7715e64458ff94ffb93977da90d77c5c7a329206c019681413c7	
+manifest	D4_rps,F2	query	q1000.fa	1000	560810	590296	de8d8a12c27b9d6b6566e4f3bbdb28c0c2235cacd2f9a4d09543978cbd45d968	
+manifest	D1P_bp,D1P_sub,D4_bpff,D4_tbn,F2	query	q100.fa	100	58139	61121	ed9119536d870ddf5a43fce3c00aa7701a53c85a993b77ceb56197989568e4e9	
+manifest	D4_bpff	query	Species4.fa	23879	13375567	13814057	0f3be53c7acdd48e10ed0e2fc8f3de87e366ff416d6ffc4b77b5732da59cc1dc	
+manifest	A_rps,D3,D4_bpff,D4_rps	query	mg1655.faa	4300	1330036	1750878	9b8d21ea8ea5180bd9a96d7895dba9b5789002f43c6f421f2a7cdd1b141aa129	
+manifest	D4_psi,D4_rps	query	mg1655_300.faa	300	98758	128287	82dbf3c66c26fa7f6804ddc15741c2016b61a2caa71099744439bee16ff56a05	
+manifest	A_rpstbn,D3,D4_bx,D4_rpstbn	query	mg5k_100.fna	100	500000	509455	f1a52199e00867635469e33eb00fb8cd1f7f3ec045391c994c611b5cf23f0402	
+manifest	D4_rpstbn	query	mg5k_20.fna	20	100000	101855	5bc33b4b1f6fbcb5608f74daf127922fdd74951a65a7955f01edd363275c8f7c	
+manifest	D4_rpstbn	query	mg300k_1.fna	1	300000	304303	996a6fe65bbd324af72ab7196d957b9259edec3620c6cba9666dab7d2f651b14	
+manifest	B1_bn_pair,SuiteE_full	query	MG1655.fna	1	4641652	4708035	6b195feda4c66140f6762742eb8b30c2652f02b45878b174f5b00ef85ecc95d7	
+manifest	B1_bn_pair,SuiteE_full	subject	Sakai.fna	1	5498578	5577201	d2144b241e49c16d5e09d3218f1d2f65bf424a4c813f2633874f983ac15d1999	
+manifest	A_bpff,B1_bp_pair,G1,G2_bp	query	sp4_first3000.fa	3000	1196107	1235456	7bb9ca5039451bbdc6f0f116850d272ca6b2f7f9cc2d259f8d5d2bcaf642cbdf	
+manifest	B1_bp_pair,D4_bpff,D4_rps,G2_bp	subject	Species6.fa	6600	2914067	3017552	cf37321c9616263b716759f0054c7b00070324a12d9548c4bf49efbe849b354d	
+manifest	B1_tbx_cand,G2_tbx	query	txB_q.fa	3	1911341	1935472	794e3ae6d16336acb2aa379091bd521a7a80af204238e48716648bcb73bc18dd	
+manifest	B1_tbx_cand,G2_tbx	subject	txB_s.fa	3	1883924	1907708	5aa1f8711aaad462326576475d77398383fa77b53d4411d52e18e05e4b80c586	
+manifest	G2_mb	query	q100.fna	100	143418	153992	145ffef191fc7af4bf695f322f3dce463127d8bd250ac2f81f34a6e82065e57b	
+manifest	G2_bn	query	dmel_cdna_first31168.fa	31168	89286901	96191719	6a6df0c6deff38313ef529a6b0308d02f7d81ca0d92de33970df9e18704ca6e0	
+manifest	G2_bn	subject	dmel_dna_3M.fa	1	3000000	3037512	d024fa36a070767625be4968e566bb6ff97b59006ac58d7a81cf324d8babfb6c	
+manifest	D2_mb	query	reads1e4.fa	10000	1500000	1678894	bb1ea223a38cc9d5cf2e0fb0168adae887bdd5d24f2f0cbd5f640ce4b9d4e2ec	
+manifest	B2_mb,D2_mb	query	reads1e5.fa	100000	15000000	16888895	cc424fb5449ed88cb2c916b66bf36c8d08b2dda65053006b3d3a75419b0871ea	
+manifest	D2_mb,F4	query	reads1e6.fa	1000000	150000000	169888896	4c4d299f2bca0d431631abd882eaf05bcdb726e7558f0ebdfa0cb91fea5cb963	
+manifest	C_mkdb_16s,G2_mb	input	16s_all.fna	28036	40608964	43598728	7c5eec160a6291c5df0c14f8d5350cf94665eac2016a6fbcd06a73282fae01b5	
+manifest	C_mkdb_sprot	input	uniprot_sprot.fasta	575748	209017843	288201213	1372f18e218d761027616bf17479bcf450b30314fc0a8095fcb0e97e85d6ecf9	
+manifest	C_mkdb_grch38	input	Homo_sapiens.GRCh38.dna.primary_assembly.fa	194	3099750718	3151425851	1e74081a49ceb9739cc14c812fbb8b3db978eb80ba8e5350beb80d8ad8dfef3b	
+manifest	C_mkdb_ur50,D1P_sub	input	uniref50.fasta.gz	-	-	8780552383	95bdf597d2f892295b5aa2925f5da593e1f2e1fcd7a0a4f5e66b9f1c2e83290d	
+manifest	C_rpsbproc	input	mg.e001.xml	-	-	184665650	8268fb68adacd7cedba0ab5294dd219f6fe260a845c1f5951ae2a2f57a4e4b6b	
+manifest	D1N	db	abr_genes	340	324988	157589	.njs:8ce4c06a80fbc36f	db_abr_genes
+manifest	B2_mb,D1N,D2_mb,D4_bns,G2_mb	db	16s_all	28036	40608964	15310946	.njs:728f6967c3a118a6	db_16s_all
+manifest	A_bn,B3_ont,D1N,D4_dc,F4	db	silva144_nr99	905628	1372328382	569725696	.njs:af2f3e37385f5df8	db_silva144_nr99
+manifest	A_mb,B3,D1N,D1N_sub	db	ref_prok_rep_genomes	1135884	105688350422	26786288178	.nal:aabfd128e8a8d26e	db_ref_prok_rep_genomes
+manifest	B3_hifi,D1N	db	core_nt	132327666	1091603847536	319405349368	.nal:2b288ff4f3a1326c	db_core_nt
+manifest	D1T,D4_bns,D5_id	db	MG1655	1	4641652	1198066	.njs:f527369fa05a94cc	db_mg1655
+manifest	D1T,D4_bns	db	dmel_dna	1870	143726002	36320636	.njs:5e867c37b18b4aa1	db_dmel_dna
+manifest	D1T,D4_dc,D4_bns	db	drer_dna	993	1373471384	343730432	.njs:a83451b588cbc1c8	db_drer_dna
+manifest	D4_tbn	db	dmel_cdna	31168	89286901	30988613	.njs:fb29fd4e48aa46c0	db_dmel_cdna
+manifest	A_tbx,D3,D4_tbn,G1	db	drer_cdna	57775	121902979	50396246	.njs:a78f6ea82713cffc	db_drer_cdna
+manifest	A_dc,A_bns,A_tbn,B2_bns,D1T	db	hsap_dna	194	3099750718	775308556	.njs:df5eada4aae927a1	db_hsap_dna
+manifest	D4_bns,D4_tbx	db	hsap_cdna	465769	1276790359	480715571	.njs:af5d5ed2c75aec28	db_hsap_cdna
+manifest	D1P,D4_psi,G2_bp	db	scer_pep	6600	2914067	6446703	.pjs:aaf454fe4c8ac25d	db_scer_pep
+manifest	D1P,D4_bpff,D4_psi	db	dmel_pep	30802	20379496	29518399	.pjs:bf97e46f6e66623b	db_dmel_pep
+manifest	D4_bpff,D4_bx,D4_psi	db	pdbaa	191179	55710973	262830888	.pjs:5cf65f737b50f2ff	db_pdbaa
+manifest	A_bp,A_bpff,A_bx,A_psi,B2_bp,D1P,D2_bp,D4_bpff,D4_bx,D4_psi	db	swissprot	487728	186063409	365853647	.pjs:d529294994a5aec8	db_swissprot
+manifest	D1P,D1P_sub,D4_bpff,F2	db	uniref50	38840027	12182780325	20168075756	.pal:9dd1a8b43f8274b6	db_uniref50
+manifest	A_rps,A_rpstbn,D4_rps,D4_rpstbn	db	Cdd	71136	15821058	4239194013	.pal:490b6e48c5c64bac	db_cdd
+manifest	D4_rps,D4_rpstbn	db	Cdd.00	2452	722852	188036182	.pal:490b6e48c5c64bac	db_cdd00
+manifest	G2_bn	db	dmel_dna_3M	1	3000000	787655	.njs:5b190234f1fd3e3f	db_dmel_dna_3M
+manifest	G2_tbx	db	txB_s	3	1883924	508966	.njs:1a3578173246cac2	db_txB_s

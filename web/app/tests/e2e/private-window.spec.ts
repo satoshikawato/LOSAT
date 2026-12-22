@@ -155,9 +155,9 @@ test("the storage note's size and its unit never fall on two lines", async ({ co
 
 /**
  * In the page: the storage note's text reflowed at each width from `narrowest` (the note's width in a window
- * `narrowestWindow` px wide) to the note's own (the window's now), a pixel apart. Gives the note's own width, and each width of the window at
- * which "512 MB" is not on one line, or at which the note did not take its width (`took`: the width it had). The note is
- * left as it was.
+ * `narrowestWindow` px wide) to the note's own (the window's now), a pixel apart. Gives the note's own width, and
+ * each width of the window at which "512 MB" is not on one line, or at which the note did not take its width (`took`:
+ * the width it had). The note is left as it was.
  */
 function splitsOfSize(
   element: Element,

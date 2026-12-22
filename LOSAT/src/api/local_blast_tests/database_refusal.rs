@@ -233,9 +233,12 @@ impl DisplayIdSearch {
 // for the description lines, so outfmt 0 and 5 both write alone, each with the sequence's own
 // title (line RG item X7-2h, review RV2H-1 B2-1). One call of both, in every program:
 // - of a later batch's query: each format as its command line alone;
-// - of an earlier batch's query, and of several queries, whose batches the run's scope does not
-//   tell: outfmt 0 refuses it (kept case 2 of that item) with words that say so, not those of a
-//   query of the batch that reports it.
+// - of an earlier batch's query: outfmt 0 refuses it (kept case 2 of that item) with words that
+//   say so, not those of a query of the batch that reports it;
+// - of several queries of earlier batches, whose batches the run's scope does not tell: each
+//   format as its command line alone, the description lines looking the id up in the reporting
+//   batch's keys, which hold none of them (review rv2011b M2 of line RG-KB, decision
+//   KB-65-PERFMT).
 #[test]
 fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
     const PARSE: &[&str] = &["-parse_deflines"];
@@ -275,16 +278,11 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
             ],
             PARSE,
             |argv| {
-                assert_refused_beside_outfmt_5(
-                    argv,
-                    &["0", "5"],
-                    "has the display id gb|AAQ00001| (the id of its description line), which NCBI \
-                     BLAST+'s scope can match weakly to the ids of several queries of the run read \
-                     with -parse_deflines: NCBI BLAST+ keeps the run's scope, which holds them, \
-                     only for outfmt 5, and in the description lines (outfmt 0 to 4), whose scope \
-                     holds one batch, can show the title of one of them where the query batch that \
-                     reports it holds one, else shows the sequence's own title",
-                );
+                let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
+                let (xml, table) = (("5", refuses("5")), ("0", refuses("0")));
+                for formats in [[table, xml], [xml, table]] {
+                    assert_formats_as_alone(argv, &formats);
+                }
             },
         );
     }
@@ -294,16 +292,17 @@ fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
 // (`pir|KCPIR7|`, which finds `pir||KCPIR7` weakly) or all weakly (the versions of
 // `gb|AAQ00001|`), in BLASTP and BLASTN, whose description lines write the title of the query that
 // the scope finds (`FoundShown::note_described`). Outfmt 0 alone asks the scope of the reporting
-// batch; beside outfmt 5 it writes the same line, never the title of another batch's query. Where
-// the run's scope does not tell the batches of several weak queries and the reporting batch holds
-// none, outfmt 0 refuses the sequence (line RG item X7-2h, review RV2H-1 B2-1).
+// batch; beside outfmt 5 it writes the same line, never the title of another batch's query (line
+// RG item X7-2h, review RV2H-1 B2-1), also where the run's scope does not tell the batches of
+// several weak queries and the reporting batch holds none: the description lines look the id up
+// in the reporting batch's keys and write the sequence's own title (review rv2011b M2 of line
+// RG-KB, decision KB-65-PERFMT).
 #[test]
 fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
     const ARGS: &[&str] = &["-parse_deflines"];
     const PIR: &str = "pir|KCPIR7|";
     const GB: &str = "gb|AAQ00001|";
-    // The display id, the queries, the title in outfmt 0's description line alone, and whether
-    // outfmt 0 refuses the sequence beside outfmt 5.
+    // The display id, the queries and the title in outfmt 0's description line alone.
     let cases = [
         // The id itself in an earlier batch, a weak query in the reporting one.
         (
@@ -313,7 +312,6 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("pir||KCPIR7 reporting", true, false),
             ],
             "reporting",
-            false,
         ),
         // The id itself in a later batch, a weak query in the reporting one.
         (
@@ -323,7 +321,6 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("pir|KCPIR7| later", false, false),
             ],
             "reporting",
-            false,
         ),
         // The id itself in a later batch, a weak query in an earlier one.
         (
@@ -334,7 +331,6 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("pir|KCPIR7| later", false, false),
             ],
             "database sequence",
-            false,
         ),
         // Weak queries in an earlier batch and in the reporting one.
         (
@@ -344,7 +340,6 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("gb|AAQ00001.2| reporting", true, false),
             ],
             "reporting",
-            false,
         ),
         // Weak queries in the reporting batch and in a later one.
         (
@@ -354,7 +349,6 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("gb|AAQ00001.2| later", false, false),
             ],
             "reporting",
-            false,
         ),
         // Weak queries in an earlier batch and in a later one.
         (
@@ -365,14 +359,13 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                 ("gb|AAQ00001.2| later", false, false),
             ],
             "database sequence",
-            true,
         ),
     ];
     for search in DISPLAY_ID_SEARCHES
         .iter()
         .filter(|search| ["blastp", "blastn"].contains(&search.program))
     {
-        for (display_id, queries, title, refused) in &cases {
+        for (display_id, queries, title) in &cases {
             eprintln!("{} {queries:?}", search.program);
             search.judged(display_id, queries, ARGS, |argv| {
                 let (result, sinks, _) = search_refusing(argv, &[("0", false)]);
@@ -385,17 +378,7 @@ fn a_display_id_of_queries_of_several_batches_beside_outfmt_5() {
                     .expect("outfmt 0's description line");
                 assert!(line.contains(title), "outfmt 0 alone: {line}");
                 for formats in [["0", "5"], ["5", "0"]] {
-                    if *refused {
-                        assert_refused_beside_outfmt_5(
-                            argv,
-                            &formats,
-                            "has the display id gb|AAQ00001| (the id of its description line), \
-                             which NCBI BLAST+'s scope can match weakly to the ids of several \
-                             queries of the run read with -parse_deflines",
-                        );
-                    } else {
-                        assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
-                    }
+                    assert_formats_as_alone(argv, &formats.map(|outfmt| (outfmt, false)));
                 }
             });
         }

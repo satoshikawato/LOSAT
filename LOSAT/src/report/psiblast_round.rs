@@ -85,6 +85,8 @@ pub(crate) fn write_psiblast_round_report(
     subject_titles: &[Arc<[u8]>],
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     subject_sources: &[crate::report::defline::SourceTaxname],
+    // The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
+    subject_oids: Option<&[u32]>,
     loads: &crate::report::db_subject::HitLoads,
     report: &BlastpPairwiseReport,
     database: Option<&PairwiseDatabase>,
@@ -114,6 +116,7 @@ pub(crate) fn write_psiblast_round_report(
         database,
         parsed_subjects,
         subject_sources,
+        subject_oids,
         loads,
         found,
         round,
@@ -146,6 +149,8 @@ struct RoundSections<'a> {
     parsed_subjects: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     /// The sources of the others' Bioseqs (`pairwise::stored_source`).
     subject_sources: &'a [crate::report::defline::SourceTaxname],
+    /// The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
+    subject_oids: Option<&'a [u32]>,
     /// The loads of the report's subjects, by subject index (`BlastpSections::loads`).
     loads: &'a crate::report::db_subject::HitLoads,
     /// The found queries' records in their subjects' places (`pairwise::FoundRecords`).
@@ -355,6 +360,7 @@ impl<'a> RoundSections<'a> {
             self.config,
             self.database.is_some(),
             &parsed,
+            self.subject_oids,
             self.subject_sources,
             self.loads,
             group,
@@ -550,6 +556,7 @@ impl QuerySections for RoundSections<'_> {
             self.config,
             self.database.is_some(),
             &parsed,
+            self.subject_oids,
             self.subject_sources,
             self.loads,
             group,

@@ -878,6 +878,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
         epilog: false,
         parsed_subjects: Vec::new(),
         subject_sources: Vec::new(),
+        subject_oids: None,
         sum_stats: values.sum_statistics,
     });
     let tblastx_queries: Vec<TblastxPairwiseQuery> = if tblastx_report.is_some() {
@@ -1769,6 +1770,9 @@ pub(super) fn print_object(
         // `blastn_report` solely for the BLASTN epilog and read `q_run_parsed`/`q_subject_sources`).
         let swap_blastn = !matches!(rows, Some(Translated::Blastx | Translated::Tblastn));
         if let Some(report) = blastn_report.as_mut().filter(|_| swap_blastn) {
+            report.subject_oids = subject_oids.clone();
+        }
+        if let Some(report) = tblastx_report.as_mut() {
             report.subject_oids = subject_oids.clone();
         }
         // Before the swap: `q_run_parsed` holds this query's runs' subjects.
@@ -2702,6 +2706,7 @@ fn write_query_range(
             subject_titles,
             run_parsed,
             subject_sources,
+            subject_oids,
             loads,
             blastp_report,
             database,
@@ -2729,6 +2734,7 @@ fn write_query_range(
         subject_titles,
         run_parsed,
         subject_sources,
+        subject_oids,
         blastp_report,
         None,
         database,

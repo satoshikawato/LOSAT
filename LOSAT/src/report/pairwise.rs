@@ -1665,6 +1665,9 @@ fn write_continued_subject_part<W: Write>(
 /// (`BlastpSections::subject`, `psiblast_round::RoundSections::subject`, and
 /// `psiblast_round::RoundSections::phi_subject`): an unreadable query's skipped lines, or the
 /// subject's heading (`group_heading`) and HSPs (`write_hsp_info` + `write_decorated_alignment`).
+/// `oids`: the OIDs of a database's subjects by subject index, which name a sequence without
+/// parsed Seq-ids in NCBI's line in place of one of its alignments (`BL_ORD_ID:<oid>`,
+/// `subject_skipped_id`; `BlastxDatabaseSubjects`).
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1547-1557,2142-2189
 #[allow(clippy::too_many_arguments)]
 fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecoration>(
@@ -1673,6 +1676,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
     config: &PairwiseConfig,
     database: bool,
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    oids: Option<&[u32]>,
     subject_sources: &[super::defline::SourceTaxname],
     loads: &crate::report::db_subject::HitLoads,
     group: &super::x_pairwise_par::QueryGroup<'_>,
@@ -1708,7 +1712,8 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
         true,
         config,
         parsed_subjects,
-        None,
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1977-1980
+        oids,
         |subject| {
             group_heading(
                 group,
@@ -4036,6 +4041,8 @@ pub fn write_blastp_pairwise_report<W: crate::report::ostream::ReportWrite>(
         subject_titles,
         parsed_subjects,
         subject_sources,
+        // A search's HSPs skip none (`BlastpSections::subject_oids`).
+        None,
         report,
         query_gapped_k,
         database,
@@ -4066,6 +4073,8 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
     subject_titles: &[Arc<[u8]>],
     parsed_subjects: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     subject_sources: &[super::defline::SourceTaxname],
+    // The OIDs of a database's subjects by subject index (`BlastpSections::subject_oids`).
+    subject_oids: Option<&[u32]>,
     report: &BlastpPairwiseReport,
     query_gapped_k: Option<&[f64]>,
     database: Option<&PairwiseDatabase>,
@@ -4108,6 +4117,7 @@ pub fn write_blastp_pairwise_window<W: crate::report::ostream::ReportWrite>(
             database,
             parsed_subjects,
             subject_sources,
+            subject_oids,
             anchored,
             row_masks: HtmlRowMasks::new(row_masks, 0),
             loads,
@@ -4163,6 +4173,9 @@ struct BlastpSections<'a> {
     parsed_subjects: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     /// The sources of the others' Bioseqs by subject (`stored_source`; empty without them).
     subject_sources: &'a [super::defline::SourceTaxname],
+    /// The OIDs of a database's subjects by subject (`write_blastp_subject_part`): blast_formatter's
+    /// (its runs' OIDs, `run_values`); `None` for a search, whose HSPs skip none.
+    subject_oids: Option<&'a [u32]>,
     /// The sequences of the query-anchored sections (outfmt 1 to 4).
     anchored: Option<&'a dyn super::query_anchored::ReportSequences>,
     /// The rows' masks of the HSPs under `-html` (outfmt 0).
@@ -5279,6 +5292,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
             self.config,
             self.database.is_some(),
             &parsed,
+            self.subject_oids,
             self.subject_sources,
             self.loads,
             group,
@@ -7182,6 +7196,10 @@ pub struct TblastxPairwiseReport {
     /// The sources of the others' Bioseqs by subject index, as BLASTN's
     /// (`BlastnPairwiseReport::subject_sources`).
     pub subject_sources: Vec<super::defline::SourceTaxname>,
+    /// The OIDs of a database's subjects by subject index, as BLASTN's
+    /// (`BlastnPairwiseReport::subject_oids`): blast_formatter's (its runs' OIDs, `run_values`);
+    /// `None` for a search, whose HSPs skip none.
+    pub subject_oids: Option<Arc<[u32]>>,
     /// Whether the search linked its HSPs with sum statistics (`-sum_stats`, true by default):
     /// the description table then has its `N` column (`TblastxSections::head`).
     pub sum_stats: bool,
@@ -7717,7 +7735,8 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             false,
             config,
             parsed,
-            None,
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1977-1980
+            self.report.subject_oids.as_deref(),
             |subject| {
                 group_heading(
                     group,

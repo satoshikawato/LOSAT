@@ -2209,12 +2209,16 @@ fn ncbi_percent_match(numerator: usize, denominator: usize) -> usize {
 /// The `Expect` label of an HSP's header: `Expect` followed by n in parentheses for an HSP whose
 /// Seq-align has the "sum_n" score n above 0 (`SumN::score`: a search's linked set of n > 1
 /// HSPs, an archive's value), else `Expect` (showalign.cpp:3593-3598, cited at
-/// `write_score_line`).
-#[inline]
-fn expect_label(sum_n: Option<i32>) -> String {
-    sum_n
-        .filter(|&count| count > 0)
-        .map_or_else(|| "Expect".to_string(), |count| format!("Expect({count})"))
+/// `write_score_line`). Written into the score line as it is formatted (no string of its own).
+struct ExpectLabel(Option<i32>);
+
+impl std::fmt::Display for ExpectLabel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0.filter(|&count| count > 0) {
+            Some(count) => write!(f, "Expect({count})"),
+            None => f.write_str("Expect"),
+        }
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3578-3606
@@ -2225,7 +2229,7 @@ fn expect_label(sum_n: Option<i32>) -> String {
 /// in NCBI's test) the raw score as `NW Score`, ended by one line feed; else under BLASTN's
 /// matrix-only scoring (`raw_only`: NCBI's `m_DisableKAStats`, which sets `eShowRawScoreOnly`)
 /// the raw score and an empty line; else the bit score, the raw score, `Expect` with the
-/// Seq-align's "sum_n" score above 0 (`expect_label`), the E-value and the method of the HSP's
+/// Seq-align's "sum_n" score above 0 (`ExpectLabel`), the E-value and the method of the HSP's
 /// "comp_adjustment_method" score.
 fn write_score_line<W: Write>(
     writer: &mut W,
@@ -2254,7 +2258,7 @@ fn write_score_line<W: Write>(
         " Score = {} bits ({}),  {} = {}{method}",
         format_bitscore_ncbi(h.bit_score),
         h.raw_score,
-        expect_label(hit.sum_n.and_then(SumN::score)),
+        ExpectLabel(hit.sum_n.and_then(SumN::score)),
         format_evalue_ncbi(h.e_value),
     )
 }

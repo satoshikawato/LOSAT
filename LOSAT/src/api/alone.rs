@@ -792,7 +792,7 @@ impl<'a> ReportOutputs<'a> {
                         Some((side.counting(given.clone()), given)),
                     )
                 }
-                OutputSink::File(path) => SharedSink::File(*path),
+                OutputSink::File(path) => SharedSink::File(path),
                 _ => unreachable!("a call that diverges has these sinks only (`diverges`)"),
             };
             parts.push(SharedFormat {
@@ -823,7 +823,7 @@ impl<'a> ReportOutputs<'a> {
         });
         let (result, refusals) = {
             let mut view = ReportOutputs {
-                other_outfmts: *other_outfmts,
+                other_outfmts,
                 formats: parts
                     .iter_mut()
                     .map(|part| FormatOutput {
@@ -833,7 +833,7 @@ impl<'a> ReportOutputs<'a> {
                                 OutputSink::Files(writer, side.clone())
                             }
                             SharedSink::Writer(writer, None) => OutputSink::Writer(writer),
-                            SharedSink::File(path) => OutputSink::File(*path),
+                            SharedSink::File(path) => OutputSink::File(path),
                         },
                         refusal: std::mem::take(&mut part.refusal),
                     })
@@ -851,7 +851,6 @@ impl<'a> ReportOutputs<'a> {
             let result = run(None, &mut view);
             (result, view.into_refusals())
         };
-        drop(counted_hits);
         let (events, shared_events) = counted.map_or_else(
             || (vec![0; parts.len()], 0),
             |counted| (counted.counts, counted.shared),

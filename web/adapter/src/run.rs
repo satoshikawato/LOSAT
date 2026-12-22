@@ -2308,7 +2308,8 @@ fn search(
                         result
                     }
                     Some(place) => {
-                        let mut alone = again(place == 0).map_err(anyhow::Error::msg)?;
+                        let mut alone =
+                            again(place == 0).map_err(losat::web_adapter::alone_command_error)?;
                         set_id_scope(&mut alone, id_scope);
                         run_search(
                             losat::web_adapter::alone_command(alone, place == 0),
@@ -2353,7 +2354,9 @@ fn search(
             Err(error) => refusals[position] = Some(error),
             Ok(stopped) if stopped.is_empty() => {}
             Ok(_) => match rerun() {
-                Err(error) => refusals[position] = Some(anyhow::Error::msg(error)),
+                Err(error) => {
+                    refusals[position] = Some(losat::web_adapter::alone_command_error(error))
+                }
                 Ok(rerun) => {
                     let mut own = Vec::new();
                     let archive = (
@@ -3007,14 +3010,21 @@ fn search_all(
     let threads = num_threads(&command);
     let counts = window_masker_counts(&command);
     let mut command = Some(command);
-    // The command of a format's run alone in a search (`search`, the library's
-    // `ReportOutputs::search_formats_alone`): the argv parsed again, as the run's later searches
-    // take it, with its search strategy kept by no one (whose refusal it keeps; the engine writes
-    // that run's strategy nowhere, `alone_command`), and its PSSM files the run's where `files`
-    // (the run alone of the first format of the argv's own search, which writes them), else kept
-    // by no one.
-    let again = |files: bool| -> Result<Commands, String> {
-        let mut command = parse(words)?.1;
+    // The command of a search of the run (`groups`) or of a format's run alone in one (`search`,
+    // the library's `ReportOutputs::search_formats_alone`): `command` where given (the argv's, for
+    // the run's first search), else the argv parsed again, as the run's later searches take it;
+    // psiblast's as BLASTP's arguments, its PSSM files the run's where `files` (the argv's own
+    // search, and the run alone of its first format, which write them), else kept by no one; and its
+    // search strategy file `strategy` where given (the argv's own search's), else one kept by no one
+    // (whose refusal it keeps; the engine writes a run alone's strategy nowhere, `alone_command`).
+    let made = |command: Option<Commands>,
+                files: bool,
+                strategy: Option<Option<StrategyFile>>|
+     -> Result<Commands, String> {
+        let mut command = match command {
+            Some(command) => command,
+            None => parse(words)?.1,
+        };
         if let Commands::Psiblast(psi) = command {
             let mut blastp = psi
                 .into_blastp_args()
@@ -3031,8 +3041,11 @@ fn search_all(
             command = Commands::Blastp(blastp);
         }
         give_run_resources(&mut command, counts.as_ref(), settings);
-        let file = losat::web_adapter::open_strategy_file(&command, &kept_by_no_one(run_files))
-            .map_err(|error| format!("{error:#}"))?;
+        let file = match strategy {
+            Some(file) => file,
+            None => losat::web_adapter::open_strategy_file(&command, &kept_by_no_one(run_files))
+                .map_err(|error| format!("{error:#}"))?,
+        };
         if let Some(file) = file {
             losat::web_adapter::give_strategy(
                 &mut command,
@@ -3042,6 +3055,9 @@ fn search_all(
         }
         Ok(command)
     };
+    // The command of a format's run alone: the argv parsed again, its PSSM files the run's where
+    // `files` (`made`).
+    let again = |files: bool| made(None, files, None);
     // The warnings of the argv's own search go to `diagnostics` whatever the outcome: as the first
     // search it writes them as it goes (with a copy, whose lines the other formats' repeat,
     // `Diagnostics`), else they are held until the searches end. Those of the other search are
@@ -3058,41 +3074,11 @@ fn search_all(
     // the next pool starts, so each pool of its own needed thread workers of its own.
     losat::web_adapter::with_run_pool(threads, program.name(), || -> Result<(), String> {
         for (position, group) in groups.iter().enumerate() {
-            let mut command = match command.take() {
-                Some(command) => command,
-                None => parse(words)?.1,
-            };
-            if let Commands::Psiblast(psi) = command {
-                let mut blastp = psi
-                    .into_blastp_args()
-                    .and_then(|args| {
-                        losat::web_adapter::refuse_psiblast_phi_pattern(&args)?;
-                        Ok(args)
-                    })
-                    .map_err(|error| format!("{error:#}"))?;
-                let pssm_files = if position == own {
-                    run_files.clone()
-                } else {
-                    kept_by_no_one(run_files)
-                };
-                losat::web_adapter::give_pssm_run_files(&mut blastp, pssm_files);
-                command = Commands::Blastp(blastp);
-            }
-            give_run_resources(&mut command, counts.as_ref(), settings);
-            let file = match position == own {
-                true => strategy.take(),
-                false => {
-                    losat::web_adapter::open_strategy_file(&command, &kept_by_no_one(run_files))
-                        .map_err(|error| format!("{error:#}"))?
-                }
-            };
-            if let Some(file) = file {
-                losat::web_adapter::give_strategy(
-                    &mut command,
-                    file,
-                    requested.number.map(|number| number as i32),
-                );
-            }
+            let command = made(
+                command.take(),
+                position == own,
+                (position == own).then(|| strategy.take()),
+            )?;
             let mut warnings = Vec::new();
             // The run alone of a format of this search: the run's PSSM files are the argv's own
             // search's first format's (`again`).

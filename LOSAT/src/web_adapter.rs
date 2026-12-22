@@ -989,6 +989,14 @@ pub fn report_counts_of(
 // which LOSAT Web's searches run as `api::run`'s).
 pub use crate::api::alone::{alone_command, joined_archives_of, joined_ends, rerun_archives};
 
+/// The error of a format's run alone whose command LOSAT Web's adapter could not make again (its
+/// argv parsed again for that run, `alone_command`): the text `text`, as the engine's own errors of
+/// a text come (`anyhow::Error::msg`), for the run alone's result and the format's refusal, whose
+/// error type `web/adapter` does not name.
+pub fn alone_command_error(text: String) -> anyhow::Error {
+    anyhow::Error::msg(text)
+}
+
 // The searches: each program's `run_local` over records in memory and its `run_local_database`
 // over the database of `-db` (opened by name with the run's application settings, as the command
 // line opens it: LOSAT Web's host gives the engine the run's working directory, line WQA D12a), the

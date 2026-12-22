@@ -757,7 +757,8 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
                     (None, None) => Err(anyhow::anyhow!("the call's model of format 1")),
                     _ => Ok(()),
                 };
-                let format = &mut outputs.formats[outputs.formats.len() - 1];
+                let last = outputs.formats.len() - 1;
+                let format = &mut outputs.formats[last];
                 format.refusal.check(checked)?;
                 Ok(())
             })

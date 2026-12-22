@@ -288,3 +288,88 @@ fn phi_blasts_nident_alone_is_its_seqaligns_zero() {
     let (out, _) = report(6, fields, BlastpApp::Psiblast, &lists);
     assert_eq!(out, "q1\ts1\t38\n");
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:891-898
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+// deltablast `-db pdbdual -rpsdb pdbdualdomn -show_domain_hits` with the prefetch off (NCBI
+// BLAST+ 2.17.0, `-outfmt "6 qseqid slen"`): the row of `pdbdual`'s dual record (OID 1, 220
+// long), whose own load throws, shows `slen` 200, that of the domain database's sequence that its
+// lookup gives for `pdb|1AB1|A` (`sequence::GetLength` asks the domain loader first, whether that
+// loader keeps the sequence or not), as the XML2 and JSON `Hit` does. Without a domain database
+// the record's own 220; a row that reads the subject block (`sseqid`) loads the subject, and the
+// `catch` of the throw leaves `slen` 0. A row of `slen` alone loads nothing (no throw recorded,
+// `HitLoads::default`), one after a load that threw in the report reads the same length.
+#[test]
+fn the_slen_of_a_subject_whose_load_throws_reads_the_domain_database_first() {
+    use crate::report::db_subject::{AfterThrow, HitLoads, LoadsBefore, RunThrow};
+    use crate::report::query_bioseq::CaughtLength;
+    fn pdbchain(name: &str) -> crate::seqdb::SeqDb {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/db_search/pdbchain")
+            .join(name);
+        crate::seqdb::SeqDb::open(path.to_str().unwrap(), crate::seqdb::SeqType::Protein).unwrap()
+    }
+    let dual_db = pdbchain("pdbdual");
+    let set = crate::algorithm::common::database::bioseq_lines(&dual_db, 1).unwrap();
+    let parsed = vec![Some(Arc::new(ParsedSubject::new(set).unwrap()))];
+    assert!(parsed[0].as_deref().unwrap().bioseq_load_throws());
+    let unread = HitLoads::default();
+    let thrown = HitLoads::of(
+        LoadsBefore::none(),
+        Some(RunThrow::every_row(AfterThrow::WritesRow)),
+        [(true, vec![Some(0)])],
+        |rank: usize| parsed[rank].as_deref(),
+        |_, _| 0,
+    );
+    assert!(unread.thrown_in(0, 0).is_none() && thrown.thrown_in(0, 0).is_some());
+    let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
+        vec![Some(Arc::from(&b"pdb|1AB1|A"[..]))];
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"dual"[..])];
+    let length = |_: usize| 220_usize;
+    let slen = |domain: Option<&str>, loads: &HitLoads, fields: &str| {
+        let domain_db = domain.map(pdbchain);
+        let caught = CaughtLength::of(domain_db.as_ref().map(|domain_db| (domain_db, &dual_db)));
+        let subjects = TabularSubjects::Database {
+            ids: &ids,
+            accessions: &[],
+            ordinals: &[1],
+            oids: crate::seqdb::OidMap::unrestricted(),
+            titles: &titles,
+            parsed: &parsed,
+            sources: &[],
+            length: &length,
+            taxonomy: &[],
+            loads,
+            caught: &caught,
+            seen: Default::default(),
+        };
+        let spec = custom_tabular_spec(fields, BlastpApp::Deltablast).unwrap();
+        // A local, dropped before the subjects and the lookups that its values borrow.
+        let values = subjects.values(0, 0, spec, BlastpApp::Deltablast).unwrap();
+        values.length
+    };
+    for (name, loads) in [("unread", &unread), ("thrown", &thrown)] {
+        assert_eq!(
+            slen(Some("pdbdualdomn"), loads, "6 qseqid slen"),
+            200,
+            "{name}"
+        );
+        assert_eq!(
+            slen(Some("pdbdualdoms"), loads, "6 qseqid slen"),
+            200,
+            "{name}"
+        );
+        assert_eq!(
+            slen(Some("pdbdualdom"), loads, "6 qseqid slen"),
+            220,
+            "{name}"
+        );
+        assert_eq!(slen(None, loads, "6 qseqid slen"), 220, "{name}");
+    }
+    assert_eq!(
+        slen(Some("pdbdualdomn"), &thrown, "6 qseqid sseqid slen"),
+        0
+    );
+    assert_eq!(slen(None, &thrown, "6 qseqid sseqid slen"), 0);
+}

@@ -843,9 +843,14 @@ fn a_hit_whose_own_load_throws_has_the_length_that_the_domain_database_gives() {
         let domain_db = domain.map(pdbchain);
         let caught = domain_db.as_ref().map(|domain_db| (domain_db, &dual_db));
         // The names that the `catch` makes.
-        let names =
-            SubjectNames::of_thrown(dual, dual.lookup_throws().unwrap(), caught, "DELTABLAST")
-                .unwrap();
+        let caught_length = crate::report::query_bioseq::CaughtLength::of(caught);
+        let names = SubjectNames::of_thrown(
+            dual,
+            dual.lookup_throws().unwrap(),
+            Some(&caught_length),
+            "DELTABLAST",
+        )
+        .unwrap();
         assert!(
             names.unloaded && names.lookup_throws.is_none(),
             "{domain:?}"

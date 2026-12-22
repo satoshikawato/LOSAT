@@ -234,7 +234,8 @@ impl<'a> SubjectValues<'a> {
             gi: 0,
             all_ids: Vec::new(),
             titles: None,
-            length: subject.thrown_length(length),
+            // No domain database in these programs' scopes.
+            length: subject.thrown_length(length, None),
             taxonomy: Cow::Owned(TabularTaxonomy::default()),
             failed: Some(FailedValues::thrown(subject, exception)),
             index,

@@ -2285,6 +2285,21 @@ pub(super) fn write_custom_tabular(
             .as_ref()
             .map(|taxdb| taxdb.report_names(Some(args.formatter_app().name()))),
     };
+    // deltablast's `-show_domain_hits` domain database of the main calls (`args.delta`), whose
+    // loader NCBI's scope asks first for the length of a subject whose load throws, where a row
+    // prints that length (`TabularSpec::light_length`); its lookups open at the first such
+    // subject, once for the call.
+    let scope_domain = args
+        .delta
+        .as_deref()
+        .filter(|_| spec.light_length())
+        .and_then(super::DeltaRun::scope_domain);
+    let caught = crate::report::query_bioseq::CaughtLength::of(
+        scope_domain
+            .as_deref()
+            .zip(database)
+            .map(|(side, database)| (side.database().seqdb(), database.seqdb())),
+    );
     let tabular_subjects = match (listed_subjects.as_ref(), database) {
         (Some(listed), Some(database)) => tabular::TabularSubjects::Database {
             ids: subject_ids,
@@ -2297,6 +2312,7 @@ pub(super) fn write_custom_tabular(
             length: &subject_length,
             taxonomy: &taxonomy,
             loads: view.hit_loads,
+            caught: &caught,
             seen: listed_titles
                 .as_ref()
                 .map_or_else(Default::default, database::ListedTitles::seen),

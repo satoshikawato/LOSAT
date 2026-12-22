@@ -4042,6 +4042,83 @@ impl<'d> ScopeLookups<'d> {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2945-2961
+/// The domain database's part of the length that NCBI's scope reads by a reported sequence's
+/// Seq-align id where it holds no Bioseq for it (`GetSequenceLength`, which asks the scope's
+/// data loaders in their order; `ParsedSubject::caught_length`): deltablast's domain database
+/// of `-show_domain_hits` where `-rpsdb` is not `-db`, with `-db` (`domain`; `None`: the scope
+/// has none, or the report reads no such length), whose loader the scope asks before `-db`'s.
+/// Its lookups are opened at the first subject that asks, once for the report call that holds
+/// this: the XML2 and JSON `Hit` after the `catch` of its load
+/// (`blast_xml::SubjectNameCache::with_caught_domain`) and the tabular `slen` of a subject whose
+/// load throws (`blastp::tabular::TabularSubjects::Database`).
+pub struct CaughtLength<'d> {
+    domain: Option<crate::report::blast_xml::subjects::CaughtDomain<'d>>,
+    lookups: std::cell::OnceCell<ScopeLookups<'d>>,
+}
+
+impl<'d> CaughtLength<'d> {
+    /// The length of `domain`'s domain database, read by none where `domain` is `None`.
+    pub fn of(domain: Option<crate::report::blast_xml::subjects::CaughtDomain<'d>>) -> Self {
+        CaughtLength {
+            domain,
+            lookups: std::cell::OnceCell::new(),
+        }
+    }
+}
+
+/// The reader of [`CaughtLength`], its one form: the reports hold it as `dyn CaughtLengthRead`,
+/// which stays covariant in its lifetime where the cell of the lookups is not (the reports
+/// shorten the lifetimes of what they hold: `blastp::tabular::TabularSubjects::of_occurrences`,
+/// `blast_xml::SubjectNameCache` in a held report).
+pub trait CaughtLengthRead {
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    /// The length that the domain database's loader reads by the Seq-align id of the database
+    /// sequence `subject` (`ScopeDatabase::sequence_length`, whether the loader keeps that
+    /// sequence for the id or not); `None` where the scope has no domain database or its lookup
+    /// gives no sequence. Refused in `program`'s words where LOSAT cannot tell it.
+    fn domain_length(
+        &self,
+        subject: &ParsedSubject,
+        program: &str,
+    ) -> anyhow::Result<Option<usize>>;
+
+    /// The length other than `subject`'s own that NCBI's scope reads by its Seq-align id without
+    /// its Bioseq (`ParsedSubject::caught_length` of [`Self::domain_length`]).
+    fn given(&self, subject: &ParsedSubject, program: &str) -> anyhow::Result<Option<usize>> {
+        Ok(subject.caught_length(self.domain_length(subject, program)?))
+    }
+
+    /// The length that NCBI writes after the `catch` of the load of `subject`, whose own length
+    /// is `own` (`ParsedSubject::thrown_length`): the domain database is asked only where the
+    /// scope reads the length (`ParsedSubject::bioseq_load_throws`).
+    fn thrown(&self, subject: &ParsedSubject, own: usize, program: &str) -> anyhow::Result<usize> {
+        let domain = if subject.bioseq_load_throws() {
+            self.domain_length(subject, program)?
+        } else {
+            None
+        };
+        Ok(subject.thrown_length(own, domain))
+    }
+}
+
+impl CaughtLengthRead for CaughtLength<'_> {
+    fn domain_length(
+        &self,
+        subject: &ParsedSubject,
+        program: &str,
+    ) -> anyhow::Result<Option<usize>> {
+        let Some((domain, database)) = self.domain else {
+            return Ok(None);
+        };
+        self.lookups
+            .get_or_init(|| ScopeLookups::of(domain))
+            .database(DOMAIN_DATABASE_SEQUENCE, Some(database))
+            .sequence_length(subject.alignment_id(), program)
+    }
+}
+
 /// What a BLAST database's data loader serves NCBI's scope for a Seq-id
 /// ([`ScopeDatabase::serves`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4310,10 +4387,10 @@ impl ScopeDatabase<'_, '_> {
             let label = String::from_utf8_lossy(&label);
             let sequence = self.sequence;
             anyhow::anyhow!(
-                "the Hit of {label} in the XML2 and JSON reports (outfmt 13 to 16) has the length \
-                 of the {sequence} that NCBI BLAST+'s data loader gives for that Seq-id after the \
-                 catch of its load, if any, which LOSAT cannot tell: {why}; this is not supported \
-                 by LOSAT's {program}"
+                "the length of {label} that NCBI BLAST+ writes after the catch of its load (the \
+                 tabular slen and the Hit of the XML2 and JSON reports, outfmt 13 to 16) is that of \
+                 the {sequence} that NCBI BLAST+'s data loader gives for that Seq-id, if any, which \
+                 LOSAT cannot tell: {why}; this is not supported by LOSAT's {program}"
             )
         };
         let fails = "the lookup of the id fails";

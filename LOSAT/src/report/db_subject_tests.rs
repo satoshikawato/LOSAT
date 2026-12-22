@@ -7553,7 +7553,15 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
         crate::ncbi_exception::NcbiException::new(crate::seqdb::GET_BIOSEQ_SITE, no_target)
     );
     assert_eq!(other.given_length(), Some(220));
-    assert_eq!(other.thrown_length(200), 220);
+    assert_eq!(other.thrown_length(200, None), 220);
+    // The domain database's length, where its loader gives a sequence for the id, comes first.
+    assert_eq!(
+        (
+            other.caught_length(Some(200)),
+            other.thrown_length(220, Some(200))
+        ),
+        (Some(200), 200)
+    );
     assert_eq!(other.fetched(false, HitLoad::Throws), Ok(()));
     let words = other.prefetch_stop_words().unwrap();
     assert!(
@@ -7575,12 +7583,20 @@ fn a_lookup_that_gives_a_sequence_whose_bioseq_build_throws_stops_the_prefetch()
         pdb_id("1AB1", Some(65), None),
     ]]);
     assert!(own.bioseq_load_throws());
-    assert_eq!((own.given_length(), own.thrown_length(200)), (None, 200));
+    assert_eq!(
+        (own.given_length(), own.thrown_length(200, None)),
+        (None, 200)
+    );
+    assert_eq!(
+        (own.caught_length(None), own.thrown_length(220, Some(200))),
+        (None, 200)
+    );
     let failed = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]]).resolved(ScopeResolution {
         found: Some(FoundInstead::Failed(LookupFailure::ncbi(no_target))),
         ..ScopeResolution::default()
     });
-    assert_eq!(failed.thrown_length(200), 0);
+    assert_eq!(failed.thrown_length(200, None), 0);
+    assert_eq!(failed.thrown_length(200, Some(180)), 0);
     let kept = lines(vec![vec![pdb_id("1AB1", Some(65), Some("A"))]]).resolved(ScopeResolution {
         found: Some(FoundInstead::Sequence(DbSequence::of_unrestricted(1))),
         gives: Some(DbSequence::of_unrestricted(1)),

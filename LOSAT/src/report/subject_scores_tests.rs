@@ -112,3 +112,59 @@ fn a_subject_with_an_hsp_that_the_table_cannot_read_has_no_row() {
         assert_eq!(rows(RowReads::All), [(7, true), (3, true)], "{edge:?}");
     }
 }
+
+/// The subjects (`ParsedSubject::of_record`) of the `-subject` records `fasta`, read under
+/// `-parse_deflines`, by subject index.
+fn records_of(
+    fasta: &[u8],
+) -> Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>> {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
+    let mut source = FastaInputSource::from_bytes(fasta, config);
+    read_all(&mut source, &mut |_| Ok(()))
+        .unwrap()
+        .iter()
+        .map(|record| {
+            let believed = record.believed().expect("parsed ids");
+            let subject =
+                crate::report::db_subject::ParsedSubject::of_record(believed, &record.title);
+            Some(std::sync::Arc::new(subject))
+        })
+        .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:478-487 (cited at
+// `db_subject::joined_in_reports`)
+/// Line DBID item s7v: two `-subject` records of one accession with and without a version
+/// (`gb|AAA00001|` and `gb|AAA00001.1|`, as `x7s7/v_s1.fa`), whose hits follow each other, are
+/// one hit of the reports that join following hits (`db_subject::rank_joins_in_hit`): NCBI BLAST+
+/// 2.17.0's outfmt 0 of `v_s1.fa` lists one description row (row db.x7.s7.v.bp.f0), so the second
+/// subject has the first's row, made of both subjects' HSPs. Without parsed ids each has its own.
+#[test]
+fn a_subject_of_a_weak_id_family_shown_in_the_one_before_has_its_row() {
+    let parsed = records_of(b">gb|AAA00001| part A\nMKV\n>gb|AAA00001.1| part B\nMKV\n");
+    assert_eq!(parsed.len(), 2);
+    let report = TableReport {
+        sort: ReportSort::default(),
+        tblastx: false,
+        reads: RowReads::All,
+        parsed: &parsed,
+    };
+    let hits = [
+        hsp((0, 0), (1, 150), 317.0, 9e-116, 150),
+        hsp((0, 1), (151, 290), 293.0, 1e-106, 140),
+    ];
+    let scores = SubjectScores::of_hits(&hits, &report, |_| 290);
+    let pairs: Vec<_> = scores.iter().map(|s| (s.q_idx, s.s_idx)).collect();
+    assert_eq!(pairs, [(0, 0), (0, 1)]);
+    let row = scores[0].row.expect("a row");
+    assert_eq!(scores[1].row, Some(row));
+    assert_eq!((row.max_score, row.total_score), (317.0, 610.0));
+    assert_eq!((row.query_cover, row.e_value), (100, 9e-116));
+    let alone = of_hits(&hits, false, RowReads::All);
+    let maxima: Vec<_> = alone
+        .iter()
+        .map(|s| s.row.map(|row| row.max_score))
+        .collect();
+    assert_eq!(maxima, [Some(317.0), Some(293.0)]);
+}

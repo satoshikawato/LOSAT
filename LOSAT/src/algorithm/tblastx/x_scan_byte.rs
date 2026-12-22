@@ -111,7 +111,7 @@
 //! under its own switch of the same values and CPU policy (`x_mode`). Its presence bytes are built
 //! once per table and kept with it (`x_table_presence`; blastx's `Lookup`).
 
-use crate::algorithm::tblastx::blast_aascan::BlastOffsetPair;
+use crate::algorithm::tblastx::blast_aascan::{assert_scan_range_bounds, BlastOffsetPair};
 use crate::algorithm::tblastx::lookup::{
     BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL, PV_ARRAY_BTS, PV_ARRAY_MASK,
 };
@@ -212,16 +212,21 @@ pub(super) fn fits(lookup: &BlastAaLookupTable) -> bool {
 }
 
 /// EXPERIMENT (LOSAT_X_TBNSCANBYTE): the presence bytes of a table (`build_presence`), one byte
-/// per index of the 15-bit space, each 0 or 1. Only `build_presence` makes them, so the scan may
-/// move its list of candidates on by a word's byte without a test (`list`).
+/// per index of the 15-bit space, each 0 or 1, and the backbone length of that table: the bytes
+/// at and past it are 0. Only `build_presence` makes them, so the scan may move its list of
+/// candidates on by a word's byte without a test (`list`), and reads the cell of a candidate
+/// unchecked in a table of at least `cells` cells (`scan` checks that once per call).
 #[derive(Clone)]
-pub(crate) struct XPresence(Arc<[u8; X_MASK + 1]>);
+pub(crate) struct XPresence {
+    bytes: Arc<[u8; X_MASK + 1]>,
+    cells: usize,
+}
 
 impl std::ops::Deref for XPresence {
     type Target = [u8; X_MASK + 1];
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        &self.bytes
     }
 }
 
@@ -244,7 +249,10 @@ fn build_presence(lookup: &BlastAaLookupTable) -> XPresence {
             }
         })
         .collect();
-    XPresence(bytes.try_into().expect("one byte per index"))
+    XPresence {
+        bytes: bytes.try_into().expect("one byte per index"),
+        cells: lookup.backbone.len(),
+    }
 }
 
 /// A table, its presence bytes and whether it is sparse. The `Weak` keeps the table's allocation,
@@ -596,15 +604,18 @@ fn scan(
     );
     #[cfg(target_arch = "x86_64")]
     debug_assert!(!avx2 || avx2_detected(), "AVX2 forms without AVX2");
-    let s_first = s_range[1] as usize;
-    let s_last = s_range[2] as usize;
     // NCBI's loop reads `subject[s + 2]` for every `s <= s_last`. The callers keep every word in
     // `subject`: TBLASTN's `x_scan_unit` does not scan a raised first-range word past it
-    // (aa_ungapped.c:499-500), and BLASTX pads its subject (`x_scan_bytes`).
+    // (aa_ungapped.c:499-500), and BLASTX pads its subject (`x_scan_bytes`). The check is that
+    // of every amino-acid scan (word size 3: `fits`).
+    let (s_first, s_last) = assert_scan_range_bounds(subject.len(), 3, s_range);
+    // The presence bytes are 0 from the backbone length of the table they were made from, so
+    // every candidate's cell is in this table's backbone.
     assert!(
-        s_last + 2 < subject.len(),
-        "LOSAT_X_TBNSCANBYTE: the word at {s_last} runs past a subject of {} letters",
-        subject.len()
+        presence.cells <= lookup.backbone.len(),
+        "LOSAT_X_TBNSCANBYTE: presence bytes of a table of {} cells for a table of {}",
+        presence.cells,
+        lookup.backbone.len()
     );
     let table = Table {
         backbone: lookup.backbone.as_ptr(),
@@ -635,8 +646,9 @@ fn scan(
                 &mut held.cand,
             );
         }
-        // SAFETY: `presence` has an entry for every 15-bit index and is 1 only at indexes of the
-        // backbone (`build_presence`), so every candidate's cell is inside it; `dest` has
+        // SAFETY: `presence` has an entry for every 15-bit index and is 1 only below the backbone
+        // length of the table it was made from (`build_presence`), at most this table's (asserted
+        // above), so every candidate's cell is inside the backbone; `dest` has
         // `array_size + X_SCAN_BYTE_SLACK` entries; AVX2 only when the caller detected it.
         let (total, stop) = unsafe {
             copy_any(

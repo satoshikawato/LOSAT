@@ -62,9 +62,15 @@ the driver tells the two apart by the own format's run alone (`own_needed`, `Web
 - where the own format passes alone, the run completes and `search_all` writes that search's error for each of its
   formats (it shows no refusal of that search): a format failing alone is BOTH-REFUSE, or ERROR-TEXT where the call's
   error is not its alone error (`shown_error`);
-- where it fails alone too (an error that both searches hit, such as a reader error, or the own format's own), LOSAT
-  Web's run ends with the own search's error and shows nothing of this call: a format failing alone is BOTH-REFUSE,
+- where it fails alone too (an error that both searches hit, such as a reader error, or the own format's own; or a
+  timeout), LOSAT Web's run does not complete and shows nothing of this call: a format failing alone is BOTH-REFUSE,
   its error and posts not compared, and the row's note says so (`OWN_FAILS_NOTE`).
+A call of the other search that timed out is judged as in the first case, whatever the own format does (review RV_U7
+R4-1): a timeout is a hang, not an error that ends the call. LOSAT Web's run hangs in it where it reaches it (the own
+search after it, as `search_groups` puts the formats above 4 first, or before it and completing); where the own search
+comes first and fails, the call's rows judge the library's call (below), which hangs. So the own format's run alone is
+not run for it (`own_needed`), and the call's error `timeout` stands for each of its formats: ERROR-TEXT, a stop row,
+where the format alone ends.
 A row of EQUAL or BOTH-REFUSE is so only where the call also posts for the format what its run alone posts
 (`compared_posts`, line RG-XT X7-2h-GATE-STDERR), else POSTS-DIFFER:
 - a format that the call writes: for the call's first format, its run alone's standard error against the call's
@@ -88,19 +94,19 @@ A row of EQUAL or BOTH-REFUSE is so only where the call also posts for the forma
   row, and the rest is compared once it is fixed;
 - a call that fails with its own format's error: that format's run alone's standard error against the call's
   whole standard error (stream 3 up to the run's error, then the error);
-- a failed call of the other search where the own format passes alone, as `search_all` writes it (that search's
-  warnings, the handler's warnings of its formats after the first, then its error; not its receivers): the first
-  format's run alone's standard error against the call's whole standard error; a later format's, the lines that its
-  run alone's posts before its error add to the call's diagnostics before the error, against what its handler's
-  warnings add to them (`failed_posts`).
-Not compared, as LOSAT Web's stream 3 of that run is the own search's warnings and its error alone: the other formats
-of a failed call of the argv's own search, and the formats of a failed call of the other search where the own format
-fails alone. In such a run LOSAT Web shows nothing of the other search's calls that complete either; their rows judge
-the library's call (each format writes or refuses as its run alone does), stricter than stream 3. The stderr_same
-column says whether the posts are the same (elsewhere whether the refusal or the error is the alone one). Lead ruling
-G2 of 2026-12-17 (line RG-XT, X7-2h completion test): what the example does not make as the adapter does is not run,
-counted by reason (`NOT_RUN_WEB`). The table's multi_rc is the call's status, `r` added where the format was refused
-in it.
+- a failed call of the other search where the own format passes alone (or that timed out), as `search_all` writes it
+  (that search's warnings, the handler's warnings of its formats after the first, then its error; not its receivers):
+  the first format's run alone's standard error against the call's whole standard error; a later format's, the lines
+  that its run alone's posts before its error add to the call's diagnostics before the error, against what its
+  handler's warnings add to them (`failed_posts`).
+Not compared, as LOSAT Web shows nothing of theirs (stream 3 of that run is the own search's warnings and its error
+alone, or the run hangs in the own search): the other formats of a failed call of the argv's own search, and the
+formats of a failed call of the other search (not one that timed out) where the own format fails alone. In such a run
+LOSAT Web shows nothing of the other search's calls that complete either; their rows judge the library's call (each
+format writes or refuses as its run alone does), stricter than stream 3. The stderr_same column says whether the posts
+are the same (elsewhere whether the refusal or the error is the alone one). Lead ruling G2 of 2026-12-17 (line RG-XT,
+X7-2h completion test): what the example does not make as the adapter does is not run, counted by reason
+(`NOT_RUN_WEB`). The table's multi_rc is the call's status, `r` added where the format was refused in it.
 
 Usage: python3 LOSAT/tests/multi_format_diff.py --library-example PATH [--table FILE] [--summary FILE]
            [--jobs N] [--programs blastp,blastn,...] [--families all|x7|F,G,...] [--only SUBSTRING] [--limit N]
@@ -489,9 +495,10 @@ NOT_RUN_WEB = {
 }
 MASKER_OPTIONS = ("-window_masker_db", "-window_masker_taxid")
 PSSM_OPTIONS = ("-out_pssm", "-out_ascii_pssm")
-# The note of a row of a failed call of the other search whose own format fails alone (`WebResult.own_fails`): LOSAT
-# Web's run ends with the own search's error, and stream 3 shows nothing of this call.
-OWN_FAILS_NOTE = "own format fails alone (LOSAT Web ends the run with its error); "
+# The note of a row of a failed call of the other search whose own format fails alone (`ended_by_own`): LOSAT Web's run
+# does not complete (it fails with the own search's error, or hangs in that search where the own format's run alone
+# timed out), and stream 3 shows nothing of this call.
+OWN_FAILS_NOTE = "own format fails alone (LOSAT Web's run does not complete and shows nothing of this call); "
 
 
 @dataclass
@@ -500,8 +507,9 @@ class WebResult:
     the call's error (`<out>.error`, else its standard error), whether it ended without a post, its standard error
     (the call's diagnostics: what it posts for its first format), each format's receiver (`<out>.<n>.posts`,
     `ReportOutputs::later_warnings`: what it posts for the format besides the diagnostics), and, for a failed call of
-    the other search (`own_needed`), whether the argv's own format fails alone: LOSAT Web's run then ends with the own
-    search's error and shows nothing of this call (set by the runner, `run_web_case` and the matrix's `run_variant`)."""
+    the other search (`own_needed`), whether the argv's own format fails alone (an error, or a timeout): LOSAT Web's run
+    then does not complete and shows nothing of this call (set by the runner, `run_web_case` and the matrix's
+    `run_variant`)."""
 
     rc: int
     streams: list[bytes]
@@ -824,8 +832,9 @@ def failed_posts(position: int, call: Call, alone: dict[str, Result], multi: Web
       each of its formats (their refusals are not shown, nor their receivers). The first format: its run alone's
       standard error against the call's whole standard error; a later format: the lines that its run alone's posts
       before its error add to the call's diagnostics before the error, against what its handler's warnings add to
-      them (`added`). Where the own format fails alone too, LOSAT Web's run ends with the own search's error and
-      stream 3 holds nothing of this call: not compared."""
+      them (`added`). Where the own format fails alone too (`ended_by_own`), LOSAT Web's run does not complete and
+      stream 3 holds nothing of this call: not compared. A call that timed out is compared as where the own format
+      passes alone, with its error `timeout` (`own_needed`)."""
     format = call[position]
     one = alone[format.outfmt]
     if one.rc == 0 or not same_error(one.stderr, multi.error):
@@ -878,23 +887,27 @@ def compared_posts(position: int, call: Call, alone: dict[str, Result], multi: W
 
 
 def own_needed(call: Call, multi: WebResult) -> bool:
-    """Whether a runner needs the argv's own format's run alone for `call` (`WebResult.own_fails`): a failed call of
-    the other search (no FailsCall format), whose formats LOSAT Web shows only where the own search completes."""
-    return multi.rc != 0 and not any(format.fails for format in call)
+    """Whether a runner needs the argv's own format's run alone for `call` (`WebResult.own_fails`): a call of the other
+    search (no FailsCall format) that failed with an error, whose formats LOSAT Web shows only where the own search
+    completes. Not one that timed out (review RV_U7 R4-1): a timeout is a hang, not an error that ends the call, and
+    LOSAT Web's run hangs in it wherever it reaches it (where the own search comes first and fails, the run ends before
+    it and its rows judge the library's call, which hangs), so the own format's run alone decides nothing for it and
+    the call is judged as where that format passes alone: its error `timeout` is ERROR-TEXT, a stop row."""
+    return multi.rc != 0 and not multi.timeout and not any(format.fails for format in call)
 
 
 def ended_by_own(call: Call, multi: WebResult) -> bool:
-    """Whether LOSAT Web's run ends with the own search's error before it shows anything of `call`: a failed call of
-    the other search (`own_needed`) whose own format fails alone (`WebResult.own_fails`)."""
+    """Whether LOSAT Web's run does not complete before it shows anything of `call`: a failed call of the other search
+    that did not time out (`own_needed`) whose own format fails alone (`WebResult.own_fails`)."""
     return own_needed(call, multi) and multi.own_fails
 
 
 def shown_error(position: int, call: Call, multi: WebResult) -> bytes | None:
     """The error that LOSAT Web gives the format at `position` of the call: in a failed call of the other search (no
     FailsCall format), the call's error, which `search_all` gives each of that search's formats where the own search
-    completes (their refusals are not shown; where the own format fails alone, `WebResult.own_fails`, the run ends
-    with the own search's error instead, and the row's note says so); else the format's refusal
-    (`<out>.<n>.refused`); else the call's error where the call failed; else None."""
+    completes (their refusals are not shown; where the own format fails alone, `ended_by_own`, the run does not
+    complete and shows nothing of the call instead, and the row's note says so; a call that timed out gives `timeout`);
+    else the format's refusal (`<out>.<n>.refused`); else the call's error where the call failed; else None."""
     if multi.rc != 0 and not any(format.fails for format in call):
         return multi.error
     refused = multi.refused[position]

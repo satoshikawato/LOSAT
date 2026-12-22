@@ -570,6 +570,54 @@ class PostsTests(unittest.TestCase):
         self.assertEqual(runs[:4], ["-outfmt 6", "-outfmt 7", "-outfmt_alone 6 -outfmt_alone 7 -outfmt_own 5",
                                     "-outfmt 5"])
 
+    def test_a_call_of_the_other_search_that_times_out_is_not_judged_by_the_own_format(self):
+        # Review RV_U7 R4-1: a timeout is a hang, not an error that ends the call. Where the own search comes after the
+        # other (an own format of 0 to 4, search_groups), LOSAT Web would hang in this call; where it comes first, the
+        # call is the library's. Either way the timeout stays ERROR-TEXT, a stop row, whether or not the own format
+        # fails alone (the reviewer's probe r4 #1: BOTH-REFUSE with the note and no stop row where it fails alone).
+        call = (W("6", False), W("7", False))
+        alone = {"6": result(1, b"", stderr=b"s\nerror R\n"), "7": result(1, b"", stderr=b"s\nerror R\n")}
+        case = diff.Case("c", "blastp", [], {}, [], owns=["5"])
+        for own_fails in (True, False):
+            hung = diff.WebResult(-1, [b""] * 2, [None] * 2, b"timeout", timeout=True, own_fails=own_fails)
+            rows = diff.web_rows(case, "[6,7]/own=5", call, alone, hung)
+            self.assertEqual([(row[3], row[9], row[10]) for row in rows], [("ERROR-TEXT", "n", "timeout; timeout")] * 2,
+                             own_fails)
+            self.assertEqual(diff.stop_rows(rows, web=True), rows)
+            self.assertFalse(diff.own_needed(call, hung))
+            self.assertFalse(diff.ended_by_own(call, hung))
+        # The runners: the own format's run alone decides nothing for a call that timed out, so neither runs it.
+        with tempfile.TemporaryDirectory() as work:
+            log = Path(work) / "log"
+            fake = Path(work) / "fake_example"
+            fake.write_text(f"#!{sys.executable} -I\n" + textwrap.dedent("""\
+                import os
+                import sys
+                words = sys.argv[1:]
+                with open(os.environ["LOG"], "a") as log:
+                    log.write(" ".join(words[words.index("-num_threads") + 2:]) + "\\n")
+                sys.stderr.write("s\\nerror R\\n")
+                sys.exit(1)
+                """))
+            fake.chmod(0o755)
+            real = diff.subprocess.run
+
+            def run(command, **options):
+                if "-outfmt_own" in command:
+                    raise diff.subprocess.TimeoutExpired(command, diff.TIMEOUT)
+                return real(command, **options)
+
+            case = diff.Case("c", "blastp", ["-db", "d"], {"LOG": str(log)}, [], owns=["5"],
+                             calls=[("5", call, "[6,7]/own=5")])
+            with mock.patch.object(diff.subprocess, "run", run):
+                rows, _ = diff.run_web_case(fake, case, Path(work) / "case")
+                matrix_rows, counts = matrix.run_variant(fake, case, Path(work) / "variant", None)
+            runs = log.read_text().splitlines()
+        self.assertEqual([(row[3], row[10]) for row in rows], [("ERROR-TEXT", "timeout; timeout")] * 2)
+        self.assertEqual([row[3] for row in matrix_rows], ["ERROR-TEXT"] * 2)
+        self.assertEqual(counts.runs, 3)
+        self.assertEqual(runs, ["-outfmt 6", "-outfmt 7"] * 2)
+
     def test_a_call_that_fails_with_its_own_formats_error_posts_its_run_alone(self):
         # LOSAT Web: stream 3 up to the run's error, then the error (search_all); the example: its diagnostics, then
         # the error.

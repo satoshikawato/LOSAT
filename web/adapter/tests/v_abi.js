@@ -2392,7 +2392,7 @@ async function checkBlastdbChange(engine, options, scratch) {
 }
 
 // PSW1: psiblast (-subject, -db, -query, -in_msa, -in_pssm, -num_iterations, -out_pssm,
-// -out_ascii_pssm, -save_pssm_after_last_round, -save_each_pssm) and tblastn -in_pssm (-subject, -db),
+// -out_ascii_pssm, -save_pssm_after_last_round, -save_each_pssm, -export_search_strategy, -phi_pattern) and tblastn -in_pssm (-subject, -db),
 // compared byte-for-byte with native CLI across formats 0, 6, 7, diagnostics, HSP records, and stream 8 PSSM files.
 async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
   const losatDir = path.join(ROOT, "LOSAT");
@@ -2488,6 +2488,29 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       queryFile: pssmAsn,
       subject: "tests/fasta/psiblast/q1_ref.faa",
       extra: ["-parse_deflines"],
+    },
+    // PHI-BLAST (-phi_pattern, its pattern file in the run's directory; line WUX item WUX-WEB-PHI, 2026-12-22): the strategy
+    // file of a PHI round (the db_search rows db.phi.st.*, which v_abi_cases.py's `phi_pattern` leaves to this section) and
+    // the PSSM files of the rounds after it (db.phi.b.it3.each with files to save).
+    ...[
+      ["st.q3.cbs2", "tests/fasta/psiblast/ps8_q3.faa", { db: "tests/db_search/paja" }, "c2c.pat", ["-comp_based_stats", "2"]],
+      ["st.q3.pam", "tests/fasta/psiblast/ps8_q3.faa", { db: "tests/db_search/paja" }, "c2c.pat", ["-matrix", "PAM250"]],
+      ["st.e1q3", "tests/fasta/psiblast/ps8_e1_q3.faa", { db: "tests/db_search/paja" }, "c2c.pat", []],
+      ["st.sub", "tests/fasta/psiblast/ps8_q3.faa", { subject: "tests/fasta/psiblast/ps8_s_lc.faa" }, "c2c.pat", ["-evalue", "1000"]],
+      ["st.ax", "tests/fasta/psiblast/ps8_x10_p30.faa", { subject: "tests/fasta/psiblast/ps8_s_dneq.faa" }, "x3.pat", []],
+    ].map(([id, query, target, pattern, more]) => ({
+      id: `psiblast.phi.${id}`,
+      program: "psiblast",
+      query,
+      ...target,
+      extra: ["-phi_pattern", `tests/fixtures/phi/${pattern}`, "-num_iterations", "1", ...more, "-export_search_strategy", "S"],
+    })),
+    {
+      id: "psiblast.phi.b.it3.each",
+      program: "psiblast",
+      query: "tests/fasta/psiblast/tk.faa",
+      db: "tests/db_search/paja",
+      extra: ["-phi_pattern", "tests/fixtures/phi/ploop.pat", "-num_iterations", "3", "-save_each_pssm", "-out_pssm", "P", "-out_ascii_pssm", "A"],
     },
     {
       id: "tblastn.subject.in_pssm",
@@ -2692,7 +2715,10 @@ async function main() {
       if (inDirectory && !databases.has(search.cwd)) databases.set(search.cwd, await engine.open(search.cwd));
       const instance = inDirectory ? databases.get(search.cwd) : { reactor: own, waitForWorkers };
       const reactor = instance.reactor;
-      const query = inputPath(search, "-query"), subject = search.database ? undefined : inputPath(search, "-subject");
+      // A search of -in_msa or -in_pssm reads its query from that file in the run's directory, as the application runs
+      // it: no query is registered, and the run takes query handle 0 (the PSW1 section's runs; line WUX item WUX-WEB-PHI).
+      const query = search.argv.includes("-query") ? inputPath(search, "-query") : undefined;
+      const subject = search.database ? undefined : inputPath(search, "-subject");
       const expected = nativeOutputs(options.native, search, scratch);
       const started = reactor.call("losat_web2_start", argvOf(search.argv));
       const start = started.status === 0 ? JSON.parse(started.streams.get(2).toString()) : undefined;
@@ -2730,7 +2756,7 @@ async function main() {
         subjects.set(subjectKey, registered.status);
         subjectReactors.set(subjectKey, reactor);
       }
-      const q = together ? undefined : reactor.call("losat_web2_register", program, 0, dataLoaders ? 1 : 0, 0, fs.readFileSync(query));
+      const q = together || query === undefined ? undefined : reactor.call("losat_web2_register", program, 0, dataLoaders ? 1 : 0, 0, fs.readFileSync(query));
       if (q && q.status < 0) {
         refusedInput(q, "query");
         continue;
@@ -2753,9 +2779,9 @@ async function main() {
           }
         }
         const label = `${engine.name} n${threads} ${search.cases.join(",")}`;
-        let handles = [q?.status, search.database ? 0 : subjects.get(subjectKey)], shownIds;
+        let handles = [q?.status ?? 0, search.database ? 0 : subjects.get(subjectKey)], shownIds;
         if (together) {
-          const inputs = reactor.call("losat_web2_register_inputs", argv, fs.readFileSync(query), subject === undefined ? Buffer.alloc(0) : fs.readFileSync(subject));
+          const inputs = reactor.call("losat_web2_register_inputs", argv, query === undefined ? Buffer.alloc(0) : fs.readFileSync(query), subject === undefined ? Buffer.alloc(0) : fs.readFileSync(subject));
           if (inputs.status < 0) {
             // The CLI fails reading the inputs, before any output.
             assert.equal(search.expect, "failure", `${label}: register_inputs: ${inputs.error}`);

@@ -32,6 +32,10 @@ on:
         description: Run the browser tests on Windows (Chromium, Firefox, Microsoft Edge) and macOS on Apple silicon (WebKit, Chromium) too
         type: boolean
         default: false
+      engine_archive:
+        description: Put the search engine of this branch into the release web-engine, from which the site is built (a push to dev or main does so by itself)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -57,6 +61,7 @@ jobs:
       relevant: ${{ steps.filter.outputs.relevant }}
       adapter: ${{ steps.filter.outputs.adapter }}
       walk: ${{ steps.filter.outputs.walk }}
+      deploy_tools: ${{ steps.filter.outputs.deploy_tools }}
     steps:
       - id: filter
         env:
@@ -74,6 +79,7 @@ jobs:
               echo "relevant=false" >> "$GITHUB_OUTPUT"
               echo "adapter=false" >> "$GITHUB_OUTPUT"
               echo "walk=false" >> "$GITHUB_OUTPUT"
+              echo "deploy_tools=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
@@ -81,6 +87,7 @@ jobs:
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             echo "adapter=true" >> "$GITHUB_OUTPUT"
             echo "walk=false" >> "$GITHUB_OUTPUT"
+            echo "deploy_tools=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Pattern = the former `pull_request: paths:` list, as anchored extended regular
@@ -114,6 +121,8 @@ jobs:
           #   web/app/tests/e2e/random-walk.spec.ts
           #   .github/workflows/web-walk.yml
           walk_inputs='^(web/app/tests/e2e/walk/.*|web/app/tests/e2e/random-walk\.spec\.ts|\.github/workflows/web-walk\.yml)$'
+          # The files that the tests of `deploy-tools` read: a change of the engine alone does not run them.
+          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/web\.yml)$'
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" -q '.[].filename')
           echo "Changed files:"
           printf '%s\n' "$files"
@@ -129,9 +138,48 @@ jobs:
           if grep -Eq "$walk_inputs" <<< "$files"; then
             walk=true
           fi
+          deploy_tools=false
+          if grep -Eq "$deploy_tools_inputs" <<< "$files"; then
+            deploy_tools=true
+          fi
           echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
           echo "adapter=$adapter" >> "$GITHUB_OUTPUT"
           echo "walk=$walk" >> "$GITHUB_OUTPUT"
+          echo "deploy_tools=$deploy_tools" >> "$GITHUB_OUTPUT"
+
+  # The tools that publish LOSAT Web (web/deploy/README.md), without credentials: their tests, and the configuration
+  # as the pinned cf reads it. `result` needs this job, so an update of cf that cannot read it does not merge into dev.
+  deploy-tools:
+    needs: [changes]
+    if: needs.changes.outputs.deploy_tools == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/deploy/.node-version
+      - name: Run the tests of the scripts for Cloudflare Workers Builds
+        run: node --test web/tools/test_web_deploy_build.js
+      # A dry run sends nothing to Cloudflare. The last line sees that cf read cloudflare.config.ts, which it can do without.
+      - name: Read the configuration with the pinned cf
+        working-directory: web/deploy
+        env:
+          CF_SEND_TELEMETRY: "false"
+          CLOUDFLARE_DEPENDENCIES_INSTRUMENTATION: "false"
+        run: |
+          set -euo pipefail
+          npm ci
+          mkdir "$RUNNER_TEMP/tiny-site"
+          echo '<!doctype html><title>LOSAT Web</title>' > "$RUNNER_TEMP/tiny-site/index.html"
+          node_modules/.bin/cf deploy "$RUNNER_TEMP/tiny-site" --dry-run
+          grep -F '"workersDev":false' .cloudflare/output/v1/workers/default/worker.config.json
+          # Reads the arguments that deploy.mjs gives, no more.
+          node_modules/.bin/cf previews deploy "$RUNNER_TEMP/tiny-site" --preview-name check --dry-run
+      - name: Run the tests of the checks
+        run: node --test web/tools/test_web_deploy_tools.js
 
   # The application built with the FakeEngine: its unit tests, lint and build (`npm run check`,
   # in the Chromium job), and the E2E tests in one job per browser. Until 2026-11-12 one job ran
@@ -351,6 +399,14 @@ jobs:
       # build_reactors.py runs the build identity check (plan TD-6) itself before it builds.
       - name: Reactors
         run: python3 web/adapter/tools/build_reactors.py --target-dir ${{ runner.temp }}/adapter-target --output-dir ${{ runner.temp }}/reactors
+      # The site takes the engine of its commit by a key over the engine's source files
+      # (web/deploy/engine.mjs). A file that Cargo read and the key lacks fails here, in the pull
+      # request that adds it.
+      - name: The key of the engine covers what Cargo read
+        run: >-
+          node web/deploy/engine.mjs check-sources
+          "$RUNNER_TEMP/adapter-target/serial/wasm32-wasip1/release/losat_web_adapter.d"
+          "$RUNNER_TEMP/adapter-target/threads/wasm32-wasip1-threads/release/losat_web_adapter.d"
       - name: Keep the reactors for the V-ABI and browser jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -360,6 +416,63 @@ jobs:
             ${{ runner.temp }}/reactors/losat-web-serial.wasm
             ${{ runner.temp }}/reactors/losat-web-threads.wasm
           retention-days: 3
+
+  # The engine for Cloudflare Workers Builds, which builds https://losat.app and has no time to compile
+  # it (web/deploy/README.md on the branch dev): one archive in the release `web-engine` for each version
+  # of the engine's source files. Never in a pull_request run: this job alone may write to the repository.
+  # A branch that goes into main with an engine that dev never had gets its archive from a run by hand
+  # (`gh workflow run web.yml --ref <branch> -f engine_archive=true`).
+  # No `concurrency` group: GitHub would cancel the older of two waiting runs and lose its archive;
+  # `publish` bears two runs at once. `result` does not need this job: that gate stands for the tests of
+  # a pull request, where this job never runs, and a failure here makes the run red by itself.
+  engine-archive:
+    needs: [reactors]
+    if: >-
+      github.repository == 'satoshikawato/LOSAT' &&
+      ((github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.engine_archive))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/deploy/.node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reactors
+          path: ${{ runner.temp }}/reactors
+      - name: Put the engine into the release web-engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node web/deploy/engine.mjs publish "$RUNNER_TEMP/reactors"
+
+  # The way that Cloudflare takes, with the archive that the release has now. A job of its own: it installs
+  # and runs npm packages, which must not have the right to write that `engine-archive` has.
+  site-from-archive:
+    needs: [engine-archive]
+    if: >-
+      github.repository == 'satoshikawato/LOSAT' &&
+      ((github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.engine_archive))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/deploy/.node-version
+      - name: Build the site from the release
+        working-directory: web/deploy
+        run: npm run build
 
   native:
     needs: [changes]
@@ -539,7 +652,7 @@ jobs:
       # step ran, whatever its result; a skipped step built nothing): each engine file
       # (engine/*.wasm.gzip) must decompress to the module its name carries and stay under the host's
       # per-file limit, so a pull request whose engine outgrows it fails here, not at deployment
-      # (web-deploy.yml runs the same check before it uploads). One shard is enough: every shard
+      # (web/deploy/build.mjs runs the same check for the site). One shard is enough: every shard
       # builds the same site.
       - name: Check the built site (engine files, per-file limit, _headers)
         if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' && matrix.project == 'chromium' && matrix.shard == '1/2' }}
@@ -706,7 +819,7 @@ jobs:
   result:
     name: ${{ github.event_name == 'pull_request' && 'web result' || format('web result ({0})', github.event_name) }}
     if: always()
-    needs: [changes, app, engine-web-api, adapter, reactors, native, v-abi, browser-engine, walk, platform-native, platforms]
+    needs: [changes, deploy-tools, app, engine-web-api, adapter, reactors, native, v-abi, browser-engine, walk, platform-native, platforms]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

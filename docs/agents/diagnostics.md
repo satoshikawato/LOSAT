@@ -8157,10 +8157,14 @@ Scheduling (each value computed by one thread with the original function; order 
   and overflow to the next build (`X_WIDE_BLOCKS`: one backbone and up to 128 MiB of overflows idle, counted by
   their touched pages, only once a build of the process has asked for them), which takes them instead of mapping and
   faulting new ones and grows or shrinks the overflow in place: mapped anew, they cost 3,568 faults a build and a
-  `munmap` at each drop (BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds at 16 threads: wall 0.97 of
-  dev's, faults 0.65; BLASTP `-word_size 4`, 300 yeast proteins at 8 threads, wall 0.997 of dev's; max RSS at or below
-  dev's on all eleven rows measured; ws node 1, 2026-12-07). Address space: a build on T threads holds at most T
-  `targets` buffers at a time, about T x 32 MiB (~0.5 GiB at 16 threads, ~4 GiB at 128), its 4T ranges' cells and
+  `munmap` at each drop. Against dev (ws node 1, 15 rounds, arm order rotated, medians of the per-round ratios,
+  reports equal; 2026-12-23): BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds, wall 0.906 of dev's
+  at 16 threads and 0.986 at 64, faults 0.33 and 0.36, max RSS 0.83 and 0.71; BLASTP `-word_size 4`, 300 yeast
+  proteins at 8 threads, wall 0.985, max RSS 0.91; TBLASTX `-word_size 4`, 50 cDNAs, wall 1.001 at 8 threads and
+  1.0005 at one (the middle half of the rounds of two equal binaries spans -0.7 to +0.7 % at 8 threads), max RSS
+  0.90 and 0.94; max RSS at or below dev's on ten of the eleven rows, and 64 KiB above it (26.1 MiB, inside the
+  rounds' spread) on a BLASTX search of one cDNA. Address space: a build on T threads holds at most T `targets`
+  buffers at a time, about T x 32 MiB (~0.5 GiB at 16 threads, ~4 GiB at 128), its 4T ranges' cells and
   one buffer of counts (each at its own size) and the full table's backbone and overflow (32 MiB or more each, the
   overflow from 1 MiB), all but the table freed by the build's end; only the touched pages are resident.
   glibc's arenas, which `=0` uses, reserve 64 MiB of address space each, up to 8 per core. Under a limit on address
@@ -8169,9 +8173,11 @@ Scheduling (each value computed by one thread with the original function; order 
   switch.
   The ranges and the stripes run on whichever threads of the pool claim them, and the next build's on others; with
   `=0` each range's buffers are `Vec`s of their own, freed into the glibc arena of the thread that made them, where
-  they stayed resident for that thread only: BLASTX `-word_size 4`, a MAKER cDNA set x D. pulex proteins, 267 MiB
-  at 16 threads against 132 at one (n = 2), 196 at 16 with `MALLOC_MMAP_THRESHOLD_=131072` and 205 with
-  `MALLOC_ARENA_MAX=1` (dev c98eaa8789, ws node 0, n = 3 except where said, reports equal; NCBI 231 MiB).
+  they stayed resident for that thread only: BLASTX `-word_size 4`, the MAKER example's dpp contig x its TE
+  proteins, 267 MiB at 16 threads against 132 at one (n = 2), 196 at 16 with `MALLOC_MMAP_THRESHOLD_=131072` and
+  205 with `MALLOC_ARENA_MAX=1` (dev c98eaa8789, ws node 0, n = 3 except where said, reports equal; NCBI 231 MiB).
+  With the switch the same search takes 196 MiB at 16 threads against dev's 269 and NCBI's 231, and the MAKER
+  example's H. sapiens contig 242 MiB against 295 and 282 (ws node 1, n = 5, 2026-12-23).
   Other allocators and wasm keep no idle buffer and get `Vec`'s capacity. `LOSAT_X_STATS=1` prints
   `[X_STATS] WIDEPOOL pooled= own= lent= kept= reused=` at exit: the joint builds that took the pool's buffers, those
   that made their own (`=0`), the lists' buffers the pool lent, the backbones and overflows of dropped tables kept for

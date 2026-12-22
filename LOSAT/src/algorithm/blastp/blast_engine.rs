@@ -12425,10 +12425,12 @@ fn check_subject_finds(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            // psiblast's and deltablast's next or saved PSSM reads the letters of a `-subject` record
-            // itself, not those of the query that the scope finds for it (only a database's sequences
-            // read the found query's, `ListedTitles::pssm_holds`): a round that makes one keeps
-            // LOSAT's refusal.
+            // LOSAT's limit, not NCBI's behaviour: NCBI BLAST+ makes psiblast's and deltablast's
+            // next or saved PSSM of the letters of the query that its scope finds for a `-subject`
+            // record (line RG-XT item X7-2d, probe msb3_6: NCBI's ASCII PSSM is the one made of the
+            // found query's letters), and LOSAT's would read the record's own letters, as it reads
+            // the found query's for a database's sequences only (`ListedTitles::pssm_holds`): a
+            // round that makes one keeps LOSAT's refusal.
             shows: writers.shows_shown() && !writers.search_reads.reads() && can_show,
             known: known.clone(),
             record: &record,

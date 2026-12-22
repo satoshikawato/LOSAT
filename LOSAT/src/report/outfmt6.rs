@@ -393,11 +393,16 @@ pub fn write_hit_fields_bytes<W: Write + ?Sized>(
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:725-743
 /// The line ends with the `\n` that `x_PrintQueryAndDbNames` writes before `# Database:`
 /// (tabular.cpp:1310-1311).
+/// `rank` is the read of the run's rank that the title's printing makes (`PrintedRank`; none for
+/// a search's, whose ranks were read at its loads): a failed read ends the line after `# Query: `
+/// (`RankError::into_io_error`).
 pub fn write_outfmt7_query_line<W: Write + ?Sized>(
     writer: &mut W,
     query_title: &[u8],
+    rank: crate::seqid::rank::PrintedRank,
 ) -> io::Result<()> {
     writer.write_all(b"# Query: ")?;
+    rank.read_io()?;
     writer.write_all(truncate_spaces(query_title))?;
     writer.write_all(b"\n")
 }

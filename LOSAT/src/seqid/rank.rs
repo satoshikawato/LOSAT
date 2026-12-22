@@ -117,6 +117,18 @@ impl RankError {
     pub fn exception(&self) -> &'static crate::ncbi_exception::NcbiException {
         &self.0.exception
     }
+
+    /// The error of a report's writer that carries this failure out of a printing that NCBI does
+    /// not catch, after the bytes that the report wrote before it (`of_io_error`; the run ends
+    /// with `cli::NativeError::rank`, `cli::NativeError::of_writer_exception`).
+    pub fn into_io_error(self) -> std::io::Error {
+        std::io::Error::other(self)
+    }
+
+    /// The failure that an error of a report's writer carries (`into_io_error`).
+    pub fn of_io_error(error: &std::io::Error) -> Option<&RankError> {
+        error.get_ref()?.downcast_ref()
+    }
 }
 
 impl std::fmt::Display for RankError {
@@ -156,6 +168,15 @@ impl RunRank {
     /// The start's value of the run (`new`).
     pub fn setting(&self) -> GiRank {
         self.setting
+    }
+
+    /// The rank of a `gi` that every read of the run gives once its reads have moved on: the
+    /// start's value, or for an unreadable one `UnreadableParam::then` (`settled`). Moves nothing.
+    fn settled(&self) -> Ranked {
+        match self.setting {
+            GiRank::Unreadable(param) => Ranked::of(param.then),
+            setting => Ranked::of(setting),
+        }
     }
 
     /// One read of the run's rank of a `gi`: the first of an unreadable value fails and moves the
@@ -346,6 +367,58 @@ pub fn read() -> Result<Ranked, RankError> {
         Some(rank) => rank.read(),
         None => PROCESS.get().map_or(Ok(Ranked::Default), RunRank::read),
     })
+}
+
+/// The rank of a `gi` of the run whose code this thread runs once its reads have moved on
+/// (`RunRank::settled`): a rank read already that reads nothing, with which blast_formatter
+/// makes a text before it prints it. NCBI's formatters rank as they print (blast_formatter's
+/// Seq-ids come from the archive, not from a load that ranks them), so the run's first read
+/// fails where the report first prints a text whose making ranks a `gi`: the printing reads the
+/// run's rank there (`PrintedRank::read`), and a text made before it with this rank is the text
+/// that NCBI makes after that read (its own rank, or for an unreadable value the rank that every
+/// read after the failed one gives). A text that is never printed reads nothing.
+pub fn settled() -> Ranked {
+    CURRENT.with(|current| match current.borrow().as_ref() {
+        Some(rank) => rank.settled(),
+        None => PROCESS.get().map_or(Ranked::Default, RunRank::settled),
+    })
+}
+
+/// Whether NCBI's printing of a text ranks a `gi` (its id list holds one, as each rank reads
+/// the parameters for a `gi` alone, `gi_score`): the read that the printing makes of the run's
+/// rank (`read`), whose text blast_formatter made before with the `settled` rank.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[must_use]
+pub struct PrintedRank {
+    reads: bool,
+}
+
+impl PrintedRank {
+    /// The rank of the printing of a text made by ranking the ids `ids`.
+    pub fn of<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> Self {
+        PrintedRank {
+            reads: ids.into_iter().any(|id| id.gi().is_some()),
+        }
+    }
+
+    /// A printing that ranks no `gi` (a search's, whose ranks were read at its loads).
+    pub fn none() -> Self {
+        PrintedRank::default()
+    }
+
+    /// The read of the run's rank that the printing makes: `Err` where it is the run's first read
+    /// of an unreadable value (`RunRank::read`).
+    pub fn read(self) -> Result<(), RankError> {
+        if self.reads {
+            read()?;
+        }
+        Ok(())
+    }
+
+    /// `read` as the error of a report's writer (`RankError::into_io_error`).
+    pub fn read_io(self) -> std::io::Result<()> {
+        self.read().map_err(RankError::into_io_error)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:733

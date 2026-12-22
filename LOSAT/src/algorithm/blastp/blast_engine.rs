@@ -2659,7 +2659,11 @@ fn write_blastp_outfmt7_header<W: Write>(
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1305-1308
     // The title's bytes (`write_outfmt7_query_line`), as NCBI's reader keeps them
     // (`FastaRecord::title`).
-    crate::report::outfmt6::write_outfmt7_query_line(writer, query_title)?;
+    crate::report::outfmt6::write_outfmt7_query_line(
+        writer,
+        query_title,
+        crate::seqid::rank::PrintedRank::none(),
+    )?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:790-803
     if let Some(db) = context
         .database_name

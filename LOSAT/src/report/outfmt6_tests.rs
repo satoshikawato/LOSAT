@@ -157,7 +157,8 @@ fn outfmt7_query_lines_follow_the_ncbi_oracle() {
             .title
             .clone();
         let mut out = Vec::new();
-        write_outfmt7_query_line(&mut out, &title).unwrap();
+        write_outfmt7_query_line(&mut out, &title, crate::seqid::rank::PrintedRank::none())
+            .unwrap();
         assert_eq!(out, line, "{defline:?}");
     }
 }

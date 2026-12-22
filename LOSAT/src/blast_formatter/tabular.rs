@@ -75,6 +75,7 @@ use crate::seqid::mask_handle::{
     PackedGenbankFamily, UnpackedAccessions,
 };
 use crate::seqid::model::ObjectId;
+use crate::seqid::rank::PrintedRank;
 use crate::seqid::relation::{
     asks_name_blockers, loaded_find, AddedHandles, LoadedFind, NameBlockers, OwnKeys, UNSURE_FIND,
 };
@@ -672,8 +673,10 @@ pub(super) struct QueryEntry<'r> {
     /// Whether the query is a nucleotide sequence (`bioseq_protein` false).
     pub(super) nucleotide: bool,
     /// outfmt 7's `# Query:` text before its spaces are cut (`x_AcknowledgeBlastSequence`), the
-    /// pairwise report's `Query=` text.
+    /// pairwise report's `Query=` text, made with the run's settled rank (`acknowledged_text`).
     pub(super) title: Vec<u8>,
+    /// The read of the run's rank that NCBI's printing of `title` makes (its ids' ranks).
+    pub(super) title_rank: PrintedRank,
     /// The header of a query location's database sequence as the data loader reads it for the
     /// location's Seq-id, whose load each query block makes (`Subjects::load_query`).
     loaded: Option<std::sync::Arc<ParsedSubject>>,
@@ -732,6 +735,7 @@ impl<'r> QueryEntry<'r> {
             length: bioseq.length().unwrap_or(0),
             nucleotide: !bioseq_protein(bioseq),
             title: acknowledged_title(bioseq, believe),
+            title_rank: PrintedRank::of(bioseq.ids()),
             loaded: None,
             location: None,
             request_bioseq: true,
@@ -814,6 +818,7 @@ impl<'r> QueryEntry<'r> {
             length: i64::from(u32::MAX),
             nucleotide,
             title: acknowledged_text(ids, [], believe),
+            title_rank: PrintedRank::of(ids),
             loaded: None,
             location: Some(id.clone()),
             request_bioseq: false,
@@ -931,7 +936,8 @@ impl<'r> QueryEntry<'r> {
 /// `# Subject:`) before its spaces are cut, of a formatter whose `-parse_deflines` is `believe`:
 /// `GetSeqIdString` (the id that `FindBestChoice` with `WorstRank` picks, by `GetBareId`, unless
 /// it is local and the ids are not believed; `[BLAST] LONG_SEQID` is refused by every program), a
-/// space and every title joined (`GetSeqDescrString`).
+/// space and every title joined (`GetSeqDescrString`). Made with the run's settled rank
+/// (`seqid::rank::settled`): its printing reads the run's rank (`PrintedRank::of` the ids).
 fn acknowledged_title(bioseq: Bioseq<'_>, believe: bool) -> Vec<u8> {
     acknowledged_text(bioseq.ids(), bioseq.titles(), believe)
 }
@@ -943,8 +949,9 @@ fn acknowledged_text<'i>(
     believe: bool,
 ) -> Vec<u8> {
     let mut title = Vec::new();
-    let best =
-        crate::seqid::rank::unmigrated::find_best(ids, crate::seqid::rank::unmigrated::text_score);
+    let rank = crate::seqid::rank::settled();
+    let Ok(best) =
+        crate::seqid::rank::find_best(ids, |id| crate::seqid::rank::text_score_with(rank, id));
     if let Some(id) = best {
         if !matches!(id, ParsedSeqId::Local(_)) || believe {
             crate::seqid::label::bare(id, &mut title);
@@ -4303,7 +4310,7 @@ pub(super) fn print_object(
         let target = match &subject_headers {
             None => HeaderTarget::Database(database_text),
             Some(texts) => match texts.get(q) {
-                Some(text) => HeaderTarget::Subject(text),
+                Some((text, rank)) => HeaderTarget::Subject(text, *rank),
                 // `CSeqVecSeqInfoSrc::GetId` of an index past the object's subjects.
                 None => {
                     return Err(crate::blastinput::app::engine_error(
@@ -4313,13 +4320,20 @@ pub(super) fn print_object(
             },
         };
         let mut out = Vec::new();
-        writer.header_of(
+        let block = checks.lookups.block(&queries, q);
+        let header = writer.header_of(
             &mut out,
             iteration,
-            &checks.lookups.block(&queries, q).title,
+            (&block.title, block.title_rank),
             target,
             Some(plan.count),
-        )?;
+        );
+        if let Err(error) = header {
+            // A rank of a title that failed as the header printed it ends the run after the
+            // header's bytes before it (NCBI does not catch it).
+            sink.write(&out)?;
+            return Err(crate::cli::NativeError::of_writer(error));
+        }
         let mut rows = TabularRows::default();
         let load_texts_of = |n: usize| {
             row_load_texts[q]
@@ -4720,6 +4734,7 @@ fn database_query<'r>(
         length,
         nucleotide: !protein,
         title: acknowledged_text(&defline.ids, [title], believe),
+        title_rank: PrintedRank::of(&defline.ids),
         loaded: Some(subject.clone()),
         location: None,
         request_bioseq: false,
@@ -4811,7 +4826,7 @@ fn subject_header_texts(
     scope: &ScopeBioseqs<'_, '_>,
     subjects: &[Bioseq<'_>],
     count: usize,
-) -> Result<Vec<Vec<u8>>> {
+) -> Result<Vec<(Vec<u8>, PrintedRank)>> {
     if subjects.is_empty() {
         return Err(refused("-subject archives without subject Bioseqs"));
     }
@@ -4840,7 +4855,10 @@ fn subject_header_texts(
             },
             _ => return Err(refused("a subject id that names several query Bioseqs")),
         };
-        texts.push(acknowledged_title(shown, inputs.believe));
+        texts.push((
+            acknowledged_title(shown, inputs.believe),
+            PrintedRank::of(shown.ids()),
+        ));
     }
     inputs.subject_index.set(index);
     Ok(texts)

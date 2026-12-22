@@ -923,7 +923,8 @@ impl NativeError {
         }
     }
 
-    /// `CATCH_ALL`'s report (`exception`) of the exception of NCBI's that the error `error` of a
+    /// `CATCH_ALL`'s report (`exception`, `rank` for a `seqid::rank::RankError::into_io_error`)
+    /// of the exception of NCBI's that the error `error` of a
     /// report's writer carries, where it carries one (`NcbiException::of_io_error`: raised
     /// mid-report by the `-html` registries, `report::formatter_registry`, by a subject's load
     /// that ends the run, `report::x_pairwise_par::end_here`, or by the merge of a query-anchored
@@ -944,6 +945,12 @@ impl NativeError {
         // A save among the posts that ended the run (psiblast's PSSM file, `Posts::save`).
         if let Some(end) = crate::report::diag_log::save_end(io) {
             return NativeError::caught(end).map(std::borrow::Cow::into_owned);
+        }
+        // A rank of a `gi` that failed as a printing ranked it (`seqid::rank::PrintedRank`):
+        // blast_formatter's alone, whose posts have no program's name (`program_prefix`); a search
+        // reads its ranks at its loads, before its report.
+        if let Some(rank) = crate::seqid::rank::RankError::of_io_error(io) {
+            return Some(NativeError::rank("", rank));
         }
         crate::ncbi_exception::NcbiException::of_io_error(io).map(NativeError::exception)
     }

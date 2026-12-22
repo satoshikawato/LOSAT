@@ -5,8 +5,8 @@ use super::super::model::{ObjectId, ParsedSeqId, TextseqId};
 use super::adopt;
 use super::{
     best_rank_score, best_rank_score_with, enter, entered, fasta_aa_score, fasta_na_score,
-    find_best, read, text_score, text_score_with, GiRank, RankError, RankSource, Ranked, RunRank,
-    SubjectRank,
+    find_best, read, settled, text_score, text_score_with, GiRank, PrintedRank, RankError,
+    RankSource, Ranked, RunRank, SubjectRank,
 };
 
 /// `score` in a run of its own that starts with the rank of a `gi` `rank`.
@@ -225,6 +225,34 @@ fn a_search_subject_keeps_the_rank_read_at_its_load() {
     assert_eq!(loaded, Ok(SubjectRank::Ranked(Ranked::Last)));
     assert_eq!(loaded.map(RankSource::read), Ok(Ok(Ranked::Last)));
     assert_eq!(SubjectRank::Run.read(), Ok(Ranked::Last));
+}
+
+/// blast_formatter makes a text with the settled rank, which reads nothing, and its printing reads
+/// the run's rank where its ids hold a `gi`: the first such printing fails, every later one and
+/// every printing of other ids does not, and the run's rank of an `RankError` carried by a
+/// writer's error is the same failure.
+#[test]
+fn a_printing_reads_the_run_rank_and_a_settled_rank_reads_nothing() {
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Last,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let (gi, local) = (ParsedSeqId::Gi(111), ParsedSeqId::Local(ObjectId::Id(1)));
+    let _run = enter(RunRank::new(prefer));
+    assert_eq!(settled(), Ranked::Last);
+    assert_eq!(settled(), Ranked::Last);
+    assert_eq!(PrintedRank::of([&local]).read(), Ok(()));
+    assert_eq!(PrintedRank::none().read(), Ok(()));
+    let failed = PrintedRank::of([&local, &gi]).read_io().unwrap_err();
+    assert_eq!(RankError::of_io_error(&failed), Some(&RankError(param)));
+    assert_eq!(PrintedRank::of([&gi]).read(), Ok(()));
+    assert_eq!(read(), Ok(Ranked::Last));
 }
 
 /// NCBI's default where no rank was installed (LOSAT Web, the unit tests).

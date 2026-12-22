@@ -1460,7 +1460,11 @@ pub(crate) fn write_outfmt7_query_header<W: Write>(
     writeln!(writer, "# TBLASTX {}", crate::wording::REPORT_VERSION)?;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1305-1308
     // The title's bytes (`write_outfmt7_query_line`).
-    crate::report::outfmt6::write_outfmt7_query_line(writer, query_title)?;
+    crate::report::outfmt6::write_outfmt7_query_line(
+        writer,
+        query_title,
+        crate::seqid::rank::PrintedRank::none(),
+    )?;
     writer.write_all(b"# Database: ")?;
     writer.write_all(database)?;
     writer.write_all(b"\n")?;

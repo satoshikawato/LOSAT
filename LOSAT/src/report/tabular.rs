@@ -2185,8 +2185,9 @@ impl TabularRows {
 pub enum HeaderTarget<'a> {
     /// The database's name (or `-subject`'s `User specified sequence set (Input: ...)`).
     Database(&'a [u8]),
-    /// The subject Bioseq's text before its spaces are cut.
-    Subject(&'a [u8]),
+    /// The subject Bioseq's text before its spaces are cut, and the read of the run's rank that
+    /// its printing makes (`seqid::rank::PrintedRank`).
+    Subject(&'a [u8], crate::seqid::rank::PrintedRank),
 }
 
 /// An HSP of the report, with the values as NCBI's tabular report shows them.
@@ -2468,7 +2469,7 @@ impl<'a> TabularWriter<'a> {
         self.header_of(
             out,
             iteration,
-            query_title,
+            (query_title, crate::seqid::rank::PrintedRank::none()),
             HeaderTarget::Database(database),
             num_hits,
         )
@@ -2478,12 +2479,15 @@ impl<'a> TabularWriter<'a> {
     /// `round_query_header` with the line of `target` after the query's: `# Database:` and the
     /// database's name, or where the formatter has no database name (blast_formatter's `-subject`
     /// archives with `BL2SEQ_LEGACY`) `# Subject:` and the subject Bioseq's text
-    /// (`AcknowledgeBlastSubject`: its spaces cut, as the query's).
+    /// (`AcknowledgeBlastSubject`: its spaces cut, as the query's). The query's title comes with
+    /// the read of the run's rank that its printing makes (`seqid::rank::PrintedRank`; none for
+    /// a search's, read at its loads): a failed read ends the header after `# Query: ` (or
+    /// `# Subject: `) with the failure as the writer's error (`RankError::into_io_error`).
     pub fn header_of(
         &self,
         out: &mut dyn Write,
         iteration: Option<u32>,
-        query_title: &[u8],
+        (query_title, query_rank): (&[u8], crate::seqid::rank::PrintedRank),
         target: HeaderTarget<'_>,
         num_hits: Option<usize>,
     ) -> io::Result<()> {
@@ -2494,14 +2498,15 @@ impl<'a> TabularWriter<'a> {
         if let Some(iteration) = iteration {
             writeln!(out, "# Iteration: {iteration}")?;
         }
-        write_outfmt7_query_line(out, query_title)?;
+        write_outfmt7_query_line(out, query_title, query_rank)?;
         match target {
             HeaderTarget::Database(database) => {
                 out.write_all(b"# Database: ")?;
                 out.write_all(database)?;
             }
-            HeaderTarget::Subject(text) => {
+            HeaderTarget::Subject(text, rank) => {
                 out.write_all(b"# Subject: ")?;
+                rank.read_io()?;
                 out.write_all(crate::ncbi_str::truncate_spaces(text))?;
             }
         }

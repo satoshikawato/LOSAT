@@ -144,7 +144,9 @@ describe('the made outfmt 0 text: index', () => {
   // -num_alignments 100 (-html) on its -outfmt 11. wraps.*: the same on a database whose titles wrap into lines that start
   // with `>`, `Query=`, `Length=`, ` Score =`, `Results from round`, an empty line, titles that end with spaces, and an
   // entry of 10 lines (-html: "7 more sequence titles"). wrapped-query-title.*: blastn -subject, a query title of `>ab0
-  // >ab1 ...` (review MAIN round 1, B2), blast_formatter -outfmt 0 -num_descriptions 0 (-html).
+  // >ab1 ...` (review MAIN round 1, B2), blast_formatter -outfmt 0 -num_descriptions 0 (-html). negative-taxids.strategy.*:
+  // `blastp -import_search_strategy` of the -export_search_strategy of the negative-taxids search (its NegativeTaxidList;
+  // review MAIN round 2, R2-1), and blast_formatter -num_descriptions 0 on its -outfmt 11 (made-seqids' strategy.asn).
   const ncbi = (name: string) => new Uint8Array(readFileSync(join(import.meta.dirname, 'fixtures/made-outfmt0', name)));
   const linesOf = (name: string, html: boolean) =>
     indexMadeOutfmt0(ncbi(name), html).flatMap((query) => query.blocks.flatMap((block) => block.subjects.map((subject) => subject.definitionLines)));
@@ -156,6 +158,10 @@ describe('the made outfmt 0 text: index', () => {
     // The search's own text leaves out the line that the list excludes (AAA00004.1), and -negative_taxids those of the taxon.
     expect(linesOf('negative-seqidlist.search.txt', false)).toEqual([3, 2, 2, 2, 1]);
     expect(linesOf('negative-taxids.search.txt', false)).toEqual([1, 2, 1, 1, 1]);
+    // A search of -import_search_strategy applies the strategy's list, with no -negative_* word in its argv; blast_formatter
+    // on its archive writes every line.
+    expect(linesOf('negative-taxids.strategy.search.txt', false)).toEqual([1, 2, 1, 1, 1]);
+    expect(linesOf('negative-taxids.strategy.formatter.txt', false)).toEqual([3, 3, 2, 2, 1]);
     const [query] = indexMadeOutfmt0(ncbi('negative-seqidlist.formatter.txt'), false);
     const map = mapMadeOutfmt0([query!], indexOf(([81, 41, 61, 21, 1] as const).map((q, rank) => record(0, rank, rank, [q, q + 89, 1, 90]))));
     expect([...map.definitionLines]).toEqual([3, 3, 2, 2, 1]);

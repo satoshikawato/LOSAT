@@ -1181,6 +1181,44 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
     expect(await threeIds.results.readSection(S2_RANK)).toBe(madeSection([7, 7], [9, 9]));
   });
 
+  // I3K (review MAIN round 2, R2-1): the search of -import_search_strategy applies its strategy's negative list and ignores
+  // the argv's (NCBI 2.17.0: made-outfmt0's negative-taxids.strategy.search.txt writes `>AAA00005.1 one\n AAA00006.1 two`,
+  // blast_formatter's .formatter.txt the heading below; the rows are made-seqids' strategy.sallseqid.txt). The heading of
+  // three lines is withheld, naming -import_search_strategy; the heading of one line is shown.
+  it('withholds a made heading of several definition lines in a run of -import_search_strategy, naming it, not the argv\'s list', async () => {
+    const argv = ['blastp', '-import_search_strategy', 'strategy.ss', '-db', 'mt'];
+    const REASON =
+      "The definition lines of this subject are not shown: with -import_search_strategy the search's output may leave some of them out, and blast_formatter writes them all.";
+    // The argv of the review's run has no -negative_* word; one that it gives is ignored by the search, so not named.
+    for (const words of [argv, [...argv, '-negative_seqidlist', 'x']]) {
+      const strategy = setup({
+        made: madeText({ heading: '>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two' }),
+        seqIds: 's1\ts1\ns1\ts1\ns0\ts0\ngb|AAA00005.1|\tgb|AAA00004.1|;gb|AAA00005.1|;gb|AAA00006.1|\n',
+        argv: words,
+      });
+      await strategy.results.open('r1');
+      await settle();
+      strategy.results.requestHeadings([2]);
+      await settle();
+      await settle();
+      expect(strategy.results.state.get().headings.has(2), words.join(' ')).toBe(false);
+      expect(subjectOf(strategy.results, 2).noHeading).toBe(REASON);
+      expect(strategy.results.state.get().withheldHeadings).toBe(1);
+      expect(await descriptionCell(strategy.results, 2)).toMatchObject({ text: '', title: REASON });
+      expect(await notice(strategy.results)).toBe(
+        `${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter. The definition lines of 1 subject are not shown: with -import_search_strategy the search's output may leave some of its lines out, and blast_formatter writes them all.`,
+      );
+    }
+    const one = setup({ made: madeText({ heading: '>AAA00001.1 plain' }), seqIds: 's1\ts1\ns1\ts1\ns0\ts0\ngb|AAA00001.1|\tgb|AAA00001.1|\n', argv });
+    await one.results.open('r1');
+    await settle();
+    one.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(one.results.state.get().headings.get(2)).toBe(madeHeading('>AAA00001.1 plain'));
+    expect(one.results.state.get().withheldHeadings).toBe(0);
+  });
+
   it('Descriptions: a made heading of several definition lines in a run with a negative list is not shown, and the notice says why', async () => {
     const { results } = setup({
       made: madeText({ heading: '>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two' }),

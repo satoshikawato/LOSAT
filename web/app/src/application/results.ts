@@ -1245,8 +1245,9 @@ export function sentence(text: string): string {
 export { negativeList };
 
 /**
- * The negative list of the run (its option), where the made heading of `row` has several definition lines: blast_formatter
- * writes every line of the entry, the search left out those that its list excludes (FINDINGS (d)), so it is not shown.
+ * The negative list of the run (its option; -import_search_strategy for a strategy, which may hold one: `negativeList`),
+ * where the made heading of `row` has several definition lines: blast_formatter writes every line of the entry, the search
+ * left out those that its list excludes (FINDINGS (d)), so it is not shown.
  * Whether the list excludes a line of this entry is the engine's to know (DECISIONS 54), so the reason says "may". The
  * number of lines is blast_formatter's Seq-id rows' (`seqIds`, made-seqids.ts): a heading of one line may still wrap
  * onto lines that start with a space. Where those rows are unknown (refused, or not fitting the records), every heading

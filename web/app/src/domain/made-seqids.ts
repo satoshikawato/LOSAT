@@ -4,9 +4,10 @@
 // every definition line of the subject's entry, one line's after another with a ';' between them, and sseqid those of
 // the line that the search shows, so the two are the same text only where the entry has one line. Comparing them, not
 // counting the ';'s, keeps one line one where a Seq-id holds a ';' (a database without IDs shows each title's first word:
-// "otu2;size=3<TAB>otu2;size=3"). Only a run with a negative list asks (`negativeList`): only there may the search's
-// heading leave out lines that blast_formatter writes (FINDINGS (d)); the made heading of an entry of one line is then
-// shown as blast_formatter writes it, its lines after the first being the wrap of one title.
+// "otu2;size=3<TAB>otu2;size=3"). Only a run with a negative list asks (`negativeList`), also a run of a search strategy,
+// which may hold one: only there may the search's heading leave out lines that blast_formatter writes (FINDINGS (d)); the
+// made heading of an entry of one line is then shown as blast_formatter writes it, its lines after the first being the
+// wrap of one title.
 import { flagGiven, type ResultIndex } from './result-index';
 
 /** blast_formatter's -outfmt whose rows give each HSP's subject Seq-ids (`SeqIdsReader`). */
@@ -19,8 +20,21 @@ export const SEQIDS_OUTFMT = '6 sseqid sallseqid';
  */
 const NEGATIVE_LISTS: readonly string[] = ['-negative_seqidlist', '-negative_gilist', '-negative_taxids', '-negative_taxidlist', '-negative_ipglist'];
 
-/** The negative list that the run's argv gives (-negative_seqidlist, ...), under which its made headings of several definition lines are not shown. */
+/**
+ * The search strategy file of a run (review MAIN round 2, R2-1): NCBI keeps -negative_taxids and -negative_gilist in the
+ * strategy that -export_search_strategy writes (NegativeTaxidList, NegativeGiList), and the search of
+ * -import_search_strategy applies them and ignores the argv's own lists (abi_v2 §7). The file is not read here: a run of a
+ * strategy is taken as a run of a negative list.
+ */
+const STRATEGY = '-import_search_strategy';
+
+/**
+ * The option that gives the run's search a negative list, or may give it one (-import_search_strategy, before the argv's
+ * own lists, which its search ignores; then -negative_seqidlist, ...), under which its made headings of several definition
+ * lines are not shown.
+ */
 export function negativeList(argv: readonly string[]): string | undefined {
+  if (flagGiven(argv, STRATEGY)) return STRATEGY;
   return NEGATIVE_LISTS.find((flag) => flagGiven(argv, flag));
 }
 

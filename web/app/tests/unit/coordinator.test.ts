@@ -2097,6 +2097,62 @@ describe("Coordinator.alignments: the results screen's outfmt 0 text of every su
     await expect(data.readToolOutputRange(made.id, 'stdout', 0, made.stdoutSize)).resolves.toBeDefined();
   });
 
+  // I3K (review MAIN round 2, R2-1): the search of -import_search_strategy applies the negative list that its strategy
+  // holds (NegativeTaxidList, NegativeGiList), with no -negative_* word in its argv (made-seqids.test.ts, strategy.ss), so
+  // its job asks for the Seq-ids as under a list of the argv; the strategy file itself is not read here.
+  it('asks for the Seq-ids of a run of -import_search_strategy, whose strategy may hold a negative list', async () => {
+    const engine = new ToolEngine();
+    const { coordinator, data } = setup(engine);
+    const strategy = await completedSearch(engine, coordinator, { ...request, extra: ['-import_search_strategy', 'strategy.ss', '-num_alignments', '1'] });
+    const made = await coordinator.alignments(strategy, 3);
+    const { snapshot } = viewOf(coordinator, strategy)!;
+    expect(engine.toolRuns.map((run) => run.argv)).toEqual([
+      madeAlignments(snapshot, 3, await coordinator.formatterDescription()).argv,
+      ['blast_formatter', '-archive', archiveFileName(snapshot), '-outfmt', '6 sseqid sallseqid'],
+    ]);
+    expect(engine.toolRuns[1]!.directory).toEqual(engine.toolRuns[0]!.directory);
+    expect(made.seqIds).toBeDefined();
+    await expect(data.readToolOutputRange(made.seqIds!.id, 'stdout', 0, made.seqIds!.stdoutSize)).resolves.toBeDefined();
+  });
+
+  // Review MAIN round 2, L4: a cancel while blast_formatter writes the Seq-ids ends the job as a cancel; the outfmt 0 text
+  // made before them and their own tool run are both deleted (nobody holds either yet); a search queued behind the job
+  // starts, and a later request makes both again.
+  it('cancels it during the Seq-ids call: both tool runs are deleted, the queue goes on, a later request makes it again', async () => {
+    const engine = new ToolEngine();
+    const opened: string[] = [];
+    const deleted: string[] = [];
+    const { coordinator, data } = setup(engine, (inner) => {
+      const openToolRun = inner.openToolRun.bind(inner);
+      const deleteRun = inner.deleteRun.bind(inner);
+      inner.openToolRun = (id, madeFrom) => (opened.push(id), openToolRun(id, madeFrom));
+      inner.deleteRun = (id) => (deleted.push(id), deleteRun(id));
+      return inner;
+    });
+    const listed = await completedSearch(engine, coordinator, { ...request, extra: ['-negative_taxids', '10090'] });
+    const runTool = engine.runTool.bind(engine);
+    engine.runTool = (argv, options) => ((engine.hold = argv.includes('6 sseqid sallseqid')), runTool(argv, options));
+    const asked = coordinator.alignments(listed, 3);
+    while (engine.toolRuns.length < 2) await tick();
+    const behind = (await coordinator.enqueue(request)).runId!;
+    expect(statusOf(coordinator, behind)).toBe('queued');
+    expect(opened).toHaveLength(2);
+    coordinator.cancelFormat(coordinator.state.get().formats![0]!);
+    await expect(asked).rejects.toBeInstanceOf(RunCancelledError);
+    await waitFor(coordinator, behind, 'running');
+    expect(coordinator.state.get().formats).toEqual([]);
+    await tick();
+    expect([...deleted].sort()).toEqual([...opened].sort());
+    for (const id of opened) await expect(data.readToolOutputRange(id, 'stdout', 0, 1)).rejects.toThrow();
+    engine.finish(behind);
+    await waitFor(coordinator, behind, 'completed');
+    engine.runTool = runTool;
+    engine.hold = false;
+    const again = await coordinator.alignments(listed, 3);
+    expect(again.seqIds).toBeDefined();
+    expect(engine.toolRuns).toHaveLength(4);
+  });
+
   it("tries a failure of the page's side again at the next request", async () => {
     const engine = new ToolEngine();
     let opened = 0;

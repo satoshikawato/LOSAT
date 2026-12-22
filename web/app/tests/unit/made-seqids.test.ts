@@ -8,6 +8,9 @@
 //   k: a database without IDs (makeblastdb -taxid 9606, no -parse_seqids) whose second title wraps, -negative_taxids 10090;
 //   semi: a database without IDs whose first words hold a ';' (">otu1;size=12 first title"), -negative_taxids 10090;
 //   gi: -parse_seqids, one line with two Seq-ids (">gi|555|gb|AAB00001.1| one title") and a second line, -negative_seqidlist.
+//   strategy: the archive of `blastp -import_search_strategy strategy.ss -outfmt 11` on db mt, where strategy.ss is negtax's
+//   search's `-export_search_strategy` (`NegativeTaxidList { 10090 }`; review MAIN round 2, R2-1). Its search's outfmt 0 is
+//   made-outfmt0's negative-taxids.strategy.search.txt, blast_formatter's negative-taxids.strategy.formatter.txt.
 // With LOSAT_WEB_REACTORS, LOSAT's blast_formatter writes the same bytes on each archive.
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -20,7 +23,7 @@ import { mapSeqIds, negativeList, SEQIDS_OUTFMT, SeqIdsReader } from '../../src/
 import { buildResultIndex } from '../../src/domain/result-index';
 
 const FIXTURES = resolve(import.meta.dirname, 'fixtures/made-seqids');
-const ARCHIVES = ['negseq', 'negtax', 'k', 'semi', 'gi'] as const;
+const ARCHIVES = ['negseq', 'negtax', 'k', 'semi', 'gi', 'strategy'] as const;
 const ncbi = (name: string): Buffer => readFileSync(join(FIXTURES, `${name}.sallseqid.txt`));
 
 /** The reader's answer for `bytes` pushed in pieces of `size` bytes. */
@@ -73,11 +76,27 @@ describe('the Seq-ids of each HSP\'s subject that blast_formatter writes with -o
     expect(negativeList(['blastp', '-db', 'd', '-ipglist', 'x', '-gilist', 'y', '-taxidlist', 'z'])).toBeUndefined();
   });
 
+  // I3K (review MAIN round 2, R2-1): NCBI keeps -negative_taxids and -negative_gilist in the search strategy that
+  // -export_search_strategy writes (NegativeTaxidList, NegativeGiList; strategy.ss), and the search of
+  // -import_search_strategy applies them and ignores the argv's own lists (abi_v2 §7): its heading of AAA00005.1 leaves
+  // out AAA00004.1, which blast_formatter writes (made-outfmt0's negative-taxids.strategy.*). Which list a strategy holds
+  // is read from no file here: the run of a strategy asks for the Seq-ids as a run of a negative list does.
+  it('takes -import_search_strategy as the negative list of a run, before the lists of its argv, which its search ignores', () => {
+    expect(readFileSync(join(FIXTURES, 'strategy.ss'), 'latin1')).toContain('name "NegativeTaxidList"');
+    expect(negativeList(['blastp', '-import_search_strategy', 'strategy.ss', '-db', 'mt'])).toBe('-import_search_strategy');
+    expect(negativeList(['blastp', '-import_search_strategy=strategy.ss', '-db', 'mt'])).toBe('-import_search_strategy');
+    for (const flag of ['-negative_seqidlist', '-negative_gilist', '-negative_taxids', '-negative_taxidlist', '-negative_ipglist']) {
+      expect(negativeList(['blastp', flag, 'x', '-import_search_strategy', 'strategy.ss', '-db', 'mt'])).toBe('-import_search_strategy');
+    }
+    expect(negativeList(['blastp', '-query', 'q.fa', '-db', 'mt', '-export_search_strategy', 's.asn'])).toBeUndefined();
+  });
+
   it("says, row by row, that an entry has several definition lines where sallseqid is not sseqid (NCBI's bytes), in pieces of any size", () => {
     const expected: Record<(typeof ARCHIVES)[number], readonly boolean[]> = {
       // gb|AAA00005.1|<TAB>gb|AAA00004.1|;gb|AAA00005.1|;gb|AAA00006.1|, ..., gb|AAA00001.1|<TAB>gb|AAA00001.1|
       negseq: [true, true, true, true, false],
       negtax: [true, true, true, true, false],
+      strategy: [true, true, true, true, false],
       // A database without IDs: nid<TAB>nid, whose heading wraps (">nid two xx...x \n tail of it"): one line.
       k: [false, false, false, false, false],
       // otu2;size=3<TAB>otu2;size=3: a ';' inside the first word of a title is no second line.

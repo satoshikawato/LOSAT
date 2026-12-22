@@ -1300,8 +1300,8 @@ test('web.yml holds no credentials, pins its actions, and `web result` waits for
   const job = (name) => workflow.match(new RegExp(`^  ${name}:\\n(?:(?:    .*| *)\\n)*`, 'm'))?.[0] ?? '';
   assert.match(job('result'), /^    needs: \[[^\]]*\bdeploy-tools\b/m);
   const tools = job('deploy-tools');
-  assert.match(tools, /^    if: needs\.changes\.outputs\.relevant == 'true'$/m);
-  for (const command of ['node --test web/tools/test_web_deploy_build.js', 'node --test web/tools/test_web_deploy_tools.js', 'cf deploy "$RUNNER_TEMP/tiny-site" --dry-run']) {
+  assert.match(tools, /^    if: needs\.changes\.outputs\.deploy_tools == 'true'$/m);
+  for (const command of ['node --test web/tools/test_web_deploy_build.js', 'node --test web/tools/test_web_deploy_tools.js', 'cf deploy "$RUNNER_TEMP/tiny-site" --dry-run', `grep -F '"workersDev":false'`, 'cf previews deploy "$RUNNER_TEMP/tiny-site" --preview-name check --dry-run']) {
     assert.ok(tools.includes(command), command);
   }
 });

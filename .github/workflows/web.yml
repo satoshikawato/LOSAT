@@ -58,6 +58,7 @@ jobs:
     outputs:
       relevant: ${{ steps.filter.outputs.relevant }}
       adapter: ${{ steps.filter.outputs.adapter }}
+      deploy_tools: ${{ steps.filter.outputs.deploy_tools }}
     steps:
       - id: filter
         env:
@@ -74,12 +75,14 @@ jobs:
               echo "Open pull request(s) $prs cover branch $REF_NAME: the jobs run in the pull_request run."
               echo "relevant=false" >> "$GITHUB_OUTPUT"
               echo "adapter=false" >> "$GITHUB_OUTPUT"
+              echo "deploy_tools=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
           if [ "$EVENT_NAME" != pull_request ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             echo "adapter=true" >> "$GITHUB_OUTPUT"
+            echo "deploy_tools=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Pattern = the former `pull_request: paths:` list, as anchored extended regular
@@ -107,6 +110,8 @@ jobs:
           # tests/seqdb, tests/winmask and others). One directory, not a list of its parts that a new
           # test would outgrow; a change there runs this one job, not the whole set.
           adapter_inputs='^LOSAT/tests/.*$'
+          # The files that the tests of `deploy-tools` read: a change of the engine alone does not run them.
+          deploy_tools_inputs='^(web/.*|LOSAT/tests/wasi_[^/]*\.js|\.github/workflows/web\.yml)$'
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" -q '.[].filename')
           echo "Changed files:"
           printf '%s\n' "$files"
@@ -118,14 +123,19 @@ jobs:
           if grep -Eq "$adapter_inputs" <<< "$files"; then
             adapter=true
           fi
+          deploy_tools=false
+          if grep -Eq "$deploy_tools_inputs" <<< "$files"; then
+            deploy_tools=true
+          fi
           echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
           echo "adapter=$adapter" >> "$GITHUB_OUTPUT"
+          echo "deploy_tools=$deploy_tools" >> "$GITHUB_OUTPUT"
 
   # The tools that publish LOSAT Web (web/deploy/README.md), without credentials: their tests, and the configuration
   # as the pinned cf reads it. `result` needs this job, so an update of cf that cannot read it does not merge into dev.
   deploy-tools:
     needs: [changes]
-    if: needs.changes.outputs.relevant == 'true'
+    if: needs.changes.outputs.deploy_tools == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -150,6 +160,8 @@ jobs:
           echo '<!doctype html><title>LOSAT Web</title>' > "$RUNNER_TEMP/tiny-site/index.html"
           node_modules/.bin/cf deploy "$RUNNER_TEMP/tiny-site" --dry-run
           grep -F '"workersDev":false' .cloudflare/output/v1/workers/default/worker.config.json
+          # Reads the arguments that deploy.mjs gives, no more.
+          node_modules/.bin/cf previews deploy "$RUNNER_TEMP/tiny-site" --preview-name check --dry-run
       - name: Run the tests of the checks
         run: node --test web/tools/test_web_deploy_tools.js
 

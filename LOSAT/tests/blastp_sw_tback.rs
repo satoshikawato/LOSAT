@@ -618,6 +618,92 @@ fn t5d_sw_rows_warn_before_the_error_above_one_thread() {
     }
 }
 
+// The failure of the rows `db.t5d.blastp.sw*` in a later block of the block search
+// (`LOSAT_X_BPQBLOCK`, line RG-X item BP-MANYQ-MEM): queries qm1, qm2 and qm3 (tks_M's letters,
+// 80 each) and then tks_W, one per batch (`BATCH_SIZE=1`), against the database with a UTF8String
+// title (`tests/db_search/t5/psw_utf8`) and a `-negative_seqidlist`. tks_W's Smith-Waterman redo
+// fails (`Traceback failed`, exit status 3) after the fetch that warns of the title. In blocks of
+// 160 letters the blocks are [qm1, qm2] and [qm3, tks_W]: the failed call writes no `[TIMING]
+// blastp_total` line and the block search searches qm3's batch again, two searches; in blocks of
+// one letter every batch is a block, three searches before tks_W's; the search of all queries
+// (`LOSAT_X_BPQBLOCK=0`) is one. Every run writes the status, the report and the standard error
+// (without the `[TIMING]` lines) of the search of all queries, with the warning once. Outfmt 0 at
+// one thread and outfmt 7 at four. No NCBI counterpart: the block search is LOSAT's.
+#[test]
+fn t5d_a_later_blocks_failure_warns_once_as_in_one_search() {
+    let dir = std::env::temp_dir().join(format!("losat-swtback-utf8-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let tks_m = std::fs::read_to_string(fasta("rps/tks_m.faa")).unwrap();
+    let letters: String = tks_m.lines().skip(1).collect();
+    assert_eq!(letters.len(), 80, "tks_M's letters");
+    let tks_w = std::fs::read_to_string(fasta("rps/tks_w.faa")).unwrap();
+    let query = dir.join("qm_tks_w.faa");
+    std::fs::write(
+        &query,
+        format!(">qm1\n{letters}\n>qm2 second\n{letters}\n>qm3\n{letters}\n{tks_w}"),
+    )
+    .unwrap();
+    let data = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search");
+    for (outfmt, threads) in [("0", 1), ("7", 4)] {
+        // (exit status, stdout, stderr without the `[TIMING]` lines, searches)
+        let run = |block: &str| {
+            let output = losat_command()
+                .envs([
+                    ("BATCH_SIZE", "1"),
+                    ("LOSAT_X_BPQBLOCK", block),
+                    ("LOSAT_TIMING", "1"),
+                ])
+                .arg("blastp")
+                .arg("-query")
+                .arg(&query)
+                .arg("-db")
+                .arg(data.join("t5/psw_utf8"))
+                .arg("-negative_seqidlist")
+                .arg(data.join("x4excl/neg.txt"))
+                .args(["-use_sw_tback", "-searchsp", "1000", "-evalue", "1e4"])
+                .args(["-outfmt", outfmt, "-num_threads", &threads.to_string()])
+                .output()
+                .expect("run LOSAT");
+            let all = String::from_utf8_lossy(&output.stderr).into_owned();
+            let searches = all
+                .lines()
+                .filter(|line| line.starts_with("[TIMING] blastp_total:"))
+                .count();
+            let stderr: String = all
+                .split_inclusive('\n')
+                .filter(|line| !line.starts_with("[TIMING]"))
+                .collect();
+            (output.status.code(), output.stdout, stderr, searches)
+        };
+        let what = format!("outfmt {outfmt} n{threads}");
+        let reference = run("0");
+        assert_eq!(reference.0, Some(3), "{what}: {}", reference.2);
+        assert!(
+            !reference.1.is_empty(),
+            "{what}: the reports before the failed batch"
+        );
+        assert_eq!(
+            reference
+                .2
+                .matches("UTF8String data for VisibleString")
+                .count(),
+            1,
+            "{what}: the warning once: {}",
+            reference.2
+        );
+        assert_eq!(reference.3, 1, "{what}: the search of all queries");
+        for (block, searches) in [("160", 2), ("1", 3)] {
+            let what = format!("{what} blocks of {block}");
+            let blocks = run(block);
+            assert_eq!(blocks.0, reference.0, "{what}: the status");
+            assert!(blocks.1 == reference.1, "{what}: the report differs");
+            assert_eq!(blocks.2, reference.2, "{what}: standard error");
+            assert_eq!(blocks.3, searches, "{what}: the searched query sets");
+        }
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // The rows `db.x4excl.*` (`tests/db_search_manifest/blastp.x4excl.tsv`, line RG item X4-excl): a
 // `-negative_seqidlist` that keeps a subject of a version 5 database (`tests/db_search/x4excl`)
 // without any of its definition lines, so NCBI's fetch excludes that subject's match at the redo,

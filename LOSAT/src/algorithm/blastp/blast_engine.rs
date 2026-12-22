@@ -12488,6 +12488,12 @@ fn seen_queries<'a: 'r, 'r>(
     let run = reports
         .all_searched_queries
         .or(reports.x_run_queries.map(|run| run.searched));
+    // In a block call `known` stays the run's 0..MAX rather than ending at the block's last
+    // query: outfmt 5's span is 0..MAX (`QueryScopesFrom::span_of`), so a `known` that ended
+    // earlier would refuse finds that the search of all queries (`=0`) writes (P2). A later
+    // block's query is kept out of a batch's scope by each batch's `held` filter (`query < end`),
+    // as in `=0`, and its find keeps LOSAT's refusal but where it is the sequence's own record
+    // (decision XT-X7-2c-6).
     let known = match run {
         Some(_) => 0..usize::MAX,
         None if reports.last_call => first..usize::MAX,

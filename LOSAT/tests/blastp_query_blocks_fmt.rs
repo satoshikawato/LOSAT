@@ -2317,13 +2317,20 @@ fn a_later_batch_failure_writes_the_bytes_of_the_search_of_all_queries() {
         OsStr::new("-dbsize"),
         dbsize.as_os_str(),
     ];
-    // Blocks of one batch, and of 1,200 letters, where the failing batch comes after other
-    // batches of its block, which are searched again.
-    for (spec, threads, block) in [
-        ("6", 1, "1"),
-        ("7", 1, "1"),
-        ("7", 4, "1"),
-        ("6", 1, "1200"),
+    // Blocks of one batch, and of 1,200 letters, where the failing batch comes after another
+    // batch of its block, which is searched again. The batches of `BATCH` are [BDT62581.1],
+    // [BDT62582.1, BDT62583.1], [BDT62584.1] and [long] (698, 897, 944 and 7,617 letters); a block
+    // closes at the first batch end where it reaches 1,200 letters (`x_query_blocks`; its word
+    // count, of about 10,000 letters, stays below the floor of 2^22), so the blocks are the first
+    // two batches (1,595 letters) and the last two. The failed call ends before its search (an
+    // overflow of the call's setup) and writes no `blastp_total` line: the run searches three
+    // query sets in blocks of one batch (the first three batches) and two in blocks of 1,200
+    // letters (the first block, then BDT62584.1's batch again).
+    for (spec, threads, block, searches) in [
+        ("6", 1, "1", 3),
+        ("7", 1, "1", 3),
+        ("7", 4, "1", 3),
+        ("6", 1, "1200", 2),
     ] {
         let fmt = outfmt(spec);
         let what = format!("outfmt {spec}, threads {threads}, blocks of {block}");
@@ -2342,6 +2349,7 @@ fn a_later_batch_failure_writes_the_bytes_of_the_search_of_all_queries() {
         );
         assert_eq!(run.code, reference.code, "{what}: the status differs");
         assert_same_outcome(&run, &reference, true, &what);
+        assert_eq!(run.searches, searches, "{what}: the searched query sets");
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

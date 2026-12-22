@@ -18,7 +18,7 @@ import { test } from './support/test';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { formatLabel } from '../../src/domain/output-format';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
-import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
+import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles, storageStarted } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { E2E_ORIGIN } from './support/origin';
 import { expectNoMarkWords, expectRunMarks } from './support/marks';
@@ -2892,7 +2892,7 @@ test('after the browser removed the stored results, the Outputs, Download and Do
   await program(page, 'blastn');
   await paste(page, 'query', `>q1\n${A}\n`);
   await paste(page, 'subject', `>s1\n${S1}\n`);
-  test.skip((await page.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'this browser keeps results in memory');
+  test.skip((await storageStarted(page)) !== 'opfs', 'this browser keeps results in memory');
   await submit(page);
   await waitStatus(page, 1, 'completed');
   const [session] = await sessionDirectories(page);

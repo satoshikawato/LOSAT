@@ -11,7 +11,7 @@ import { BUILD_TIMEOUT } from './build-timeout';
 import { navigate } from './navigate';
 import { E2E_ORIGIN } from './origin';
 import { described, paste, showOutput, submit } from './search';
-import { test } from './test';
+import { addStepTime, test } from './test';
 
 export const ORIGIN = E2E_ORIGIN;
 
@@ -108,17 +108,20 @@ export async function setQuota(page: Page, bytes: number | null): Promise<void> 
 }
 
 /**
- * How long a page's storage may take to start (`appStarted`), from the page's `load` until the page has read its
- * status (`storage-status`) and its start-up cleanup is done. The Data worker fetches and runs its code, holds its
- * session's lock, opens the site's storage (OPFS) and the session's directory, asks for the storage estimate, and
- * removes the directories of ended sessions: all but the first are the browser's own storage work, whose time follows
- * the machine's load. In Firefox, under a local load average of 47-53, the cleanup was done 0.45 to 5.0 s after `load`
- * (median 2.5 s, 10 new pages; OPFS's root alone took up to 2.9 s), and at most 0.3 s after it at 34-39; in Chromium,
- * and in WebKit (whose test contexts keep results in memory), at most 0.35 s after it at 35-53. Playwright's 5 s ran out
- * in Firefox under a load of 44-61, the status not there yet, and in 4 of 9 new pages of a Firefox pinned to one CPU
- * (line WUX, WUX-WMF-OPENAPP, 2026-12-23). The same time as the Data worker's other first work, the describe
- * (search.ts's ENGINE_DESCRIBE_TIMEOUT), whose time follows the load alike. In a test with Playwright's 30 s, the
- * test's own limit comes first.
+ * How long a page's storage may take to start (`storageStarted`), from the page's `load` until the page has read its
+ * status (`storage-status`) and its start-up cleanup has ended. The Data worker fetches and runs its code, holds its
+ * session's lock, opens the site's storage (OPFS) and the session's directory, asks for the storage estimate, and removes
+ * the directories of ended sessions; the page asks for the status every 250 ms until the cleanup has ended
+ * (coordinator.ts). The application bounds none of these steps (session.ts), so the step has no time of its own to adopt:
+ * all but the first are the browser's own storage work, whose time follows the machine's load, and this bound is set
+ * above what a loaded machine was seen to take. In the build without the engine (FakeEngine), where every number here
+ * was measured: in Firefox the status came 0.5 to 27 s after the navigation at a local load average of 28-52 (line WUX,
+ * 2026-12-09); the cleanup was done 0.45 to 5.0 s after `load` at 47-53 (median 2.5 s, 10 new pages; OPFS's root alone
+ * up to 2.9 s) and at most 0.3 s after it at 34-39; in Chromium, and in WebKit (whose test contexts keep results in
+ * memory), at most 0.35 s after it at 35-53. Playwright's 5 s ran out in Firefox under a load of 44-61, the status not
+ * there yet, and in 4 of 9 new pages of a Firefox pinned to one CPU (line WUX, WUX-WMF-OPENAPP, 2026-12-23). It bounds
+ * this one step: the mount before it keeps Playwright's 5 s. `storageStarted` adds it to the test's time limit
+ * (addStepTime), so that the test's own limit (Playwright's 30 s in most specs) does not cut it short.
  */
 export const STORAGE_START_TIMEOUT = 60_000;
 
@@ -133,15 +136,30 @@ export async function openApp(context: BrowserContext): Promise<Page> {
 /**
  * Waits until the application of `page`, which `navigate` has just opened, has started, in the order of its steps. It
  * has mounted by the page's `load`, which `navigate` waits for (main.ts mounts it as the page's code runs), so that is
- * checked within Playwright's own 5 s; then its storage has started within STORAGE_START_TIMEOUT: the status has been
- * read (else "element(s) not found"), and the start-up cleanup is done (else the state it stays in, `pending`). A start
- * that never ends fails at the step that does not come.
+ * checked within Playwright's own 5 s; then its storage has started (`storageStarted`). A start that never ends fails at
+ * the step that does not come.
  */
 export async function appStarted(page: Page): Promise<void> {
   await expect(page.getByTestId('tab-search'), 'the application has mounted').toBeAttached();
-  await expect(page.getByTestId('storage-status'), 'the storage has started').toHaveAttribute('data-cleanup', 'done', {
+  await storageStarted(page);
+}
+
+/**
+ * Waits until the storage of the application of `page` has started after a page load, and returns where it keeps
+ * results (`data-backend`: "opfs", or "memory"). The page has read its status (else "element(s) not found") and the
+ * start-up cleanup has ended (else the state it stays in, `pending`), within STORAGE_START_TIMEOUT, which the call adds
+ * to the test's time limit. The cleanup must end `done`: an end `unavailable` (no Web Locks, or the listing of ended
+ * sessions or a lock failed: session.ts) fails at once, naming it. The one wait in the e2e tests for the storage's start
+ * (tests/unit/e2e-waits.test.ts); a later read of the status (its backend, the sessions it removed) needs no wait.
+ */
+export async function storageStarted(page: Page): Promise<string | null> {
+  addStepTime(STORAGE_START_TIMEOUT);
+  const status = page.getByTestId('storage-status');
+  await expect(status, 'the storage has started').toHaveAttribute('data-cleanup', /^(?:done|unavailable)$/, {
     timeout: STORAGE_START_TIMEOUT,
   });
+  expect(await status.getAttribute('data-cleanup'), 'the start-up cleanup is done').toBe('done');
+  return status.getAttribute('data-backend');
 }
 
 /**

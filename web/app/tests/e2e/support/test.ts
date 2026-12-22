@@ -52,6 +52,18 @@ export const test = base.extend<{ stalledTest: void; uploadableOutputs: void }>(
   ],
 });
 
+/**
+ * Adds `ms` to the time limit of the running test, for a step inside it that bounds its own wait by `ms` and whose time
+ * follows the machine's load. The step then ends by its own bound, failing with its own name, and not by the test's
+ * limit, which stays for what the test does in its own time (the browsers it starts, its pages, its searches). Each call
+ * adds its step's time: a test that starts the application three times gets three starts' time. A test without a limit
+ * (0) keeps none.
+ */
+export function addStepTime(ms: number): void {
+  const limit = test.info().timeout;
+  if (limit !== 0) test.setTimeout(limit + ms);
+}
+
 /** A wake lock that the browser grants at once and that ends on release(), as WakeLockSentinel does. */
 export function standInWakeLock(): void {
   type Sentinel = EventTarget & { released: boolean; readonly type: 'screen'; release(): Promise<void> };

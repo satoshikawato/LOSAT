@@ -6146,9 +6146,9 @@ impl<'d> ShownHolders<'d> {
 
     /// The Bioseq that the record writers write for the subject `key` of `loads` (`ordinal`, with
     /// the record `subject`) where its loads give another sequence's (`HitLoads::written_holder`),
-    /// in the scope whose answers `loads` gives (`HitLoads::in_report`: BLASTP's checks, one
-    /// record per scope of its call's walk, line DBID hlb; `HitLoads::merged`: the call's record,
-    /// the one scope of the other programs' calls, TBLASTN's until that line's step 2e):
+    /// in the scope whose answers `loads` gives (`HitLoads::in_report`: BLASTP's and TBLASTN's
+    /// checks, one record per scope of their call's walk, line DBID hlb; `HitLoads::merged`: the
+    /// call's record, the one scope of the other programs' calls):
     /// that sequence's record as the reports read it (`holder_record`, by its ordinal id: also
     /// where an earlier query batch or call reported it), loaded by its line, with its length
     /// (the program's rule, `HolderLength`). `tables`: what the tables read of
@@ -6579,11 +6579,9 @@ pub(crate) fn tabular_subject_ids(
         .enumerate()
         .map(|(rank, (record, &ordinal))| {
             let id = match parsed.get(rank).and_then(Option::as_deref) {
-                // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
-                Some(subject) if subject.scope_finds_none() => Ok(None),
-                Some(subject) => subject.tabular_saccver(protein).map_err(|problem| {
-                    parsed_refusal(oids.oid(ordinal), &format!("has {problem}"), program)
-                }),
+                Some(subject) => {
+                    return parsed_tabular_id(subject, oids.oid(ordinal), protein, reads, program);
+                }
                 None => tabular_subject_id(
                     &record.title,
                     sources
@@ -6604,6 +6602,29 @@ pub(crate) fn tabular_subject_ids(
             }
         })
         .collect()
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
+/// The subject id of the default tabular fields of the record `subject` with parsed Seq-ids that
+/// the reports write for the database sequence `oid` (its own or a holder's,
+/// `ParsedSubject::tabular_saccver`), as `tabular_subject_ids` gives it: `None` where the lookup
+/// fails, LOSAT's refusal of an id it cannot write as NCBI where a tabular report `reads` the
+/// subject, else empty.
+pub(crate) fn parsed_tabular_id(
+    subject: &crate::report::db_subject::ParsedSubject,
+    oid: crate::seqdb::Oid,
+    protein: bool,
+    reads: bool,
+    program: &str,
+) -> Result<crate::algorithm::common::tabular::SubjectId> {
+    if subject.scope_finds_none() {
+        return Ok(None);
+    }
+    match subject.tabular_saccver(protein) {
+        Ok(id) => Ok(id),
+        Err(_) if !reads => Ok(Some(std::sync::Arc::from(&b""[..]))),
+        Err(problem) => Err(parsed_refusal(oid, &format!("has {problem}"), program)),
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/format_flags.cpp:38-40

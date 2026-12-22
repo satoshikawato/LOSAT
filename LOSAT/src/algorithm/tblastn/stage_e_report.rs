@@ -96,6 +96,12 @@ impl ShownSubjects<'_> {
         }
     }
 
+    /// Whether some subject has a record of some query batches only
+    /// (`database::ReportedSubjects::scoped`; none for `-subject`).
+    fn has_scoped(&self) -> bool {
+        matches!(self, Self::Database { reported, .. } if !reported.scoped.is_empty())
+    }
+
     /// The letters that the recount of the ranks `recounted` reads where no report reads the
     /// subjects' letters (`database::ReportedSubjects::recounted_letters`).
     fn recounted_letters(&self) -> Option<SubjectLetters<'_>> {
@@ -182,6 +188,46 @@ impl ShownSubjects<'_> {
 }
 
 impl<'a> ShownSubjects<'a> {
+    /// The record that the report of the call's query `q_idx` writes for the database sequence of
+    /// rank `rank` where it is one of some query batches only, with its place among them
+    /// (`database::ReportedSubjects::scoped_at`); `None` for `-subject`.
+    pub(super) fn scoped_at(
+        &self,
+        q_idx: usize,
+        rank: usize,
+    ) -> Option<(usize, &'a super::database::ScopedSubject)> {
+        match *self {
+            Self::Fasta { .. } => None,
+            Self::Database { reported, .. } => reported.scoped_at(q_idx, rank),
+        }
+    }
+
+    /// The index in the tabular ids (`tabular_subject_ids`) of the id that the report of the
+    /// call's query `q_idx` writes for subject `rank`: a record's of some query batches only
+    /// after the ranks (`scoped_at`), else the rank's.
+    pub(super) fn id_index(&self, q_idx: usize, rank: usize) -> usize {
+        match *self {
+            Self::Database { reported, .. } => reported
+                .scoped_at(q_idx, rank)
+                .map_or(rank, |(place, _)| reported.ordinals.len() + place),
+            Self::Fasta { .. } => rank,
+        }
+    }
+
+    /// The letters that the report of the call's query `q_idx` reads of subject `rank`, as
+    /// `letters` gives them, or those of the holder whose record it writes there (`scoped_at`).
+    pub(super) fn letters_at(
+        &self,
+        letters: SubjectLetters<'a>,
+        q_idx: usize,
+        rank: usize,
+    ) -> super::x_subject_store::SubjectNt<'a> {
+        match self.scoped_at(q_idx, rank) {
+            Some((_, held)) => super::x_subject_store::SubjectNt::Packed(&held.store),
+            None => letters.nt(rank),
+        }
+    }
+
     /// The archive's listing of the run's `-subject` records; each its own for a database.
     pub(super) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {
         match *self {
@@ -497,7 +543,10 @@ pub(super) fn render(
     // the subjects' letters (`reads`).
     let held = shown.recounted();
     let reads = reads_subject_letters(outputs, pssm, hard_masked, has_nullb);
-    if !held.is_empty() || (recounts_shown_counts(pssm, hard_masked) || has_nullb) && reads {
+    if !held.is_empty()
+        || shown.has_scoped()
+        || (recounts_shown_counts(pssm, hard_masked) || has_nullb) && reads
+    {
         recount_shown_counts(
             query_records,
             query_bioseq,
@@ -505,7 +554,7 @@ pub(super) fn render(
             hitlists,
             genetic_code,
             (hard_masked, has_nullb, held),
-            reads,
+            (reads, shown),
         )?;
     }
     // BLAST XML (outfmt 5, and the XML2 and JSON documents of 15 and 16): its texts are made,
@@ -1335,8 +1384,10 @@ fn write_tabular(
             // (`TabularRows::write_thrown_default`).
             let thrown = loads.thrown(oid).is_some();
             // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`).
+            // The id that the query's batch writes for it (`ShownSubjects::id_index`).
+            let id_index = shown.id_index(q_idx, oid);
             let failure =
-                crate::algorithm::common::tabular::default_failure(subject_ids, thrown, oid);
+                crate::algorithm::common::tabular::default_failure(subject_ids, thrown, id_index);
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-838
             // The subject's first row (the default fields read it) loads it where the query's
             // batch did not prefetch it (`QueryWarnings::subject_read`).
@@ -1450,10 +1501,10 @@ fn write_tabular(
                 writer.write_all(query.shown_id())?;
                 writer.write_all(b"\t")?;
                 // A failed lookup's row stopped before its subject id (`default_stop`).
-                rows.found(oid);
+                rows.found(id_index);
                 writer.write_all(crate::algorithm::common::tabular::printed_id(
                     subject_ids,
-                    oid,
+                    id_index,
                 ))?;
                 writeln!(
                     writer,
@@ -2161,7 +2212,9 @@ pub(super) fn recounts_shown_counts(
 /// (`has_nullb`), these where a report reads the subjects' letters (`reads`,
 /// `reads_subject_letters`), and for the subjects `held` (ranks, ascending) whose
 /// holders' letters, other than the subjects', the rows read (line DBID hr-2b: NCBI's scope gives
-/// the holder's Bioseq for the Seq-align id, `database::ReportedSubjects::recounted`). Stage D
+/// the holder's Bioseq for the Seq-align id, `database::ReportedSubjects::recounted`), or in the
+/// reports of the queries of some batches only (`shown`'s `ShownSubjects::scoped_at`, line DBID
+/// hlb step 2e: on that holder's letters, `database::ScopedSubject::recount`). Stage D
 /// counts on the searched NCBIstdaa codes;
 /// NCBI's reports compare the rows' letters, where a lower-case letter is identical to no subject
 /// letter and the gap residue's `-` is identical to a gap of the subject (an identity and a gap,
@@ -2174,20 +2227,28 @@ fn recount_shown_counts(
     hitlists: &mut [KappaResultHitList],
     genetic_code: u8,
     (hard_masked, has_nullb, held): (bool, bool, &[usize]),
-    reads: bool,
+    (reads, shown): (bool, &ShownSubjects<'_>),
 ) -> Result<()> {
     let code = GeneticCode::try_from_id(genetic_code).map_err(anyhow::Error::msg)?;
     let has_nullb = reads && has_nullb;
+    let has_scoped = shown.has_scoped();
     let mut x_window = Vec::new();
-    for (query, hitlist) in query_records.iter().zip(hitlists.iter_mut()) {
+    for (q_idx, (query, hitlist)) in query_records.iter().zip(hitlists.iter_mut()).enumerate() {
         let letters = QueryLetters::new(query.seq(), query_bioseq);
         let recount_query = reads && (hard_masked || letters.shows_other_letters());
-        if !recount_query && !has_nullb && held.is_empty() {
+        if !recount_query && !has_nullb && held.is_empty() && !has_scoped {
             continue;
         }
         for list in hitlist.lists_mut() {
             let oid = usize::try_from(list.oid).context("negative TBLASTN subject OID")?;
-            let recount_all = recount_query || held.binary_search(&oid).is_ok();
+            // A record of some query batches only is counted on its holder's letters where they
+            // are other than the subject's (`database::ScopedSubject::recount`), as a rank's.
+            let scoped = shown.scoped_at(q_idx, oid);
+            let recount_all = recount_query
+                || scoped.map_or_else(
+                    || held.binary_search(&oid).is_ok(),
+                    |(_, held)| held.recount,
+                );
             // A list with nothing to count again reads no letters (where no report reads them,
             // only the held subjects' are kept).
             let counts_again =
@@ -2195,7 +2256,10 @@ fn recount_shown_counts(
             if !counts_again {
                 continue;
             }
-            let subject_seq = subject_letters.nt(oid);
+            let subject_seq = match scoped {
+                Some((_, held)) => super::x_subject_store::SubjectNt::Packed(&held.store),
+                None => subject_letters.nt(oid),
+            };
             let mut translation = TargetTranslation::of(subject_seq, &code);
             for (linked, payload) in list.hsps.hsps.iter().zip(list.payloads.iter_mut()) {
                 if !recount_all && payload.nullb.is_none() {

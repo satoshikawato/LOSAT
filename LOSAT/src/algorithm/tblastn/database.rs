@@ -1056,9 +1056,129 @@ pub(super) struct ReportedSubjects {
     /// counted again on the holder's letters (`stage_e_report::recount_shown_counts`), and the
     /// stores are kept for it.
     pub(super) recounted: Vec<usize>,
+    /// The records that the reports of some query batches only write for a subject, ascending by
+    /// rank (line DBID hlb step 2e): the other batches write another record of it, as NCBI's
+    /// formatter empties its scope after each batch. The writers read them first by the pair of
+    /// a query and a rank (`scoped_at`); the subject's place holds its own record. Empty where
+    /// every scope writes one record of each subject (no heap is taken).
+    pub(super) scoped: Vec<ScopedSubject>,
+}
+
+/// The record of a holder that the reports of some query batches only write for the subject of
+/// rank `rank` (`ReportedSubjects::scoped`), as BLASTP's `ShownRecords::scoped`: the scopes of
+/// those batches (`HitLoads::scope_of`, ascending), the holder's Bioseq, whether its identities are
+/// counted again on its letters (as `ReportedSubjects::recounted`), and the letters and length
+/// that the reports read of it there (as a rank's `stores` and `placements`: its letters at the
+/// subject's places, empty where no report reads them and no recount).
+pub(super) struct ScopedSubject {
+    pub(super) rank: usize,
+    pub(super) scopes: Vec<u32>,
+    pub(super) bioseq: crate::report::shown_bioseq::ShownBioseq,
+    pub(super) recount: bool,
+    pub(super) store: PackedNucleotide,
+    pub(super) length: usize,
+}
+
+/// The record that a subject's checks made in a scope (`ScopeLoads::scope`; `None`: the call's
+/// record): a holder's Bioseq (`None`: the subject's own) and whether a recount reads it.
+struct ScopeRecord {
+    scope: Option<u32>,
+    bioseq: Option<crate::report::shown_bioseq::ShownBioseq>,
+    recount: bool,
+}
+
+impl ScopedSubject {
+    /// Keeps the records `first` and `others` (left empty) that the checks of the subject of rank
+    /// `rank` made in the scopes that read it, as BLASTP's `ShownRecords::keep`: returns the one
+    /// record that every scope writes, for the subject's place (`None`: its own), else keeps each
+    /// holder's record with the scopes that write it in `scoped` and returns `None` (the scopes
+    /// that write the subject's own read its place).
+    fn keep(
+        scoped: &mut Vec<ScopedSubject>,
+        rank: usize,
+        first: Option<ScopeRecord>,
+        others: &mut Vec<ScopeRecord>,
+    ) -> Option<(crate::report::shown_bioseq::ShownBioseq, bool)> {
+        let first = first?;
+        if others.iter().all(|other| other.bioseq == first.bioseq) {
+            others.clear();
+            return first.bioseq.map(|bioseq| (bioseq, first.recount));
+        }
+        let start = scoped.len();
+        for record in std::iter::once(first).chain(others.drain(..)) {
+            let Some(bioseq) = record.bioseq else {
+                continue;
+            };
+            match scoped[start..]
+                .iter_mut()
+                .find(|held| held.bioseq == bioseq)
+            {
+                Some(held) => held.scopes.extend(record.scope),
+                None => scoped.push(ScopedSubject {
+                    rank,
+                    scopes: record.scope.into_iter().collect(),
+                    bioseq,
+                    recount: record.recount,
+                    store: PackedNucleotide::default(),
+                    length: 0,
+                }),
+            }
+        }
+        None
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+/// LOSAT's refusal of a record that the reports of some query batches only write for a subject
+/// (`held`, of the subject `ordinal`; `ReportedSubjects::scoped`) where a format of `formats`
+/// (`stage_e_report::found_formats`) reads a subject's record by rank for the whole call, which
+/// would write one record for every batch: every one but the tables (outfmt 6, 7, 10 and the
+/// custom ones) whose fields read no taxonomy (`TabularNeeds::taxonomy`: its taxids and names are
+/// the rank's, `ReportedSubjects::parsed`). Those read the record, letters and length by the pair
+/// of a query and a rank (`ReportedSubjects::scoped_at`). The one place that line DBID hlb's later
+/// steps narrow as each other format reads a subject's record by query.
+fn refuse_scoped_records(
+    database: &TblastnDatabase,
+    (ordinal, held): (u32, &ScopedSubject),
+    formats: &[(i32, Option<crate::report::tabular::TabularSpec>)],
+) -> Result<()> {
+    let by_rank = formats.iter().any(|(number, spec)| match number {
+        // The default 6 and 7 have no spec (`tabular::tabular_spec`).
+        6 | 7 | 10 => spec.as_ref().is_some_and(|spec| spec.needs().taxonomy),
+        _ => true,
+    });
+    if !by_rank {
+        return Ok(());
+    }
+    Err(shared::parsed_refusal(
+        database.db.oid(ordinal),
+        &format!(
+            "has the Seq-align id {}, for which the reports of some query batches only write the record of database sequence {}",
+            String::from_utf8_lossy(&held.bioseq.record.alignment_fasta()),
+            held.bioseq.source,
+        ),
+        PROGRAM,
+    ))
 }
 
 impl ReportedSubjects {
+    /// The record that the report of the call's query `query` writes for the subject of rank
+    /// `rank` where it is one of some query batches only (`scoped`), with its place there (after
+    /// the ranks: `ReportedSubjects::tabular_subject_ids` gives its id at `ranks + place`). One
+    /// test where every scope writes one record of each subject.
+    pub(super) fn scoped_at(&self, query: usize, rank: usize) -> Option<(usize, &ScopedSubject)> {
+        if self.scoped.is_empty() {
+            return None;
+        }
+        let scope = self.loads.scope_of(query);
+        let start = self.scoped.partition_point(|held| held.rank < rank);
+        self.scoped[start..]
+            .iter()
+            .take_while(|held| held.rank == rank)
+            .position(|held| held.scopes.contains(&scope))
+            .map(|at| (start + at, &self.scoped[start + at]))
+    }
+
     /// The sequence of rank `rank` when it has parsed Seq-ids.
     pub(super) fn parsed_subject(&self, rank: usize) -> Option<&ParsedSubject> {
         self.parsed.get(rank).and_then(Option::as_deref)
@@ -1756,6 +1876,7 @@ pub(super) fn reported_subjects(
     // How the scopes of the queries that report each subject find a query for it, read while the
     // hit lists name them by ordinal id, then the lists by rank (`rank_hit_lists`).
     let seen_all = rank_hit_lists(hitlists, &ordinals, reading.seen)?;
+    let hitlists: &[KappaResultHitList] = hitlists;
     let mut records = Vec::with_capacity(ordinals.len());
     let mut parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
     let mut sources = Vec::new();
@@ -1779,7 +1900,45 @@ pub(super) fn reported_subjects(
     // The parts of the subjects, by rank, that the reports read of their holders, and those of
     // each rank whose holder the reports read (`reported_letters`).
     let mut ranked_parts: Option<Vec<shared::LoadedParts>> = None;
+    // The parts of rank `rank` that the reports read of the holder `holder`, whose read of them is
+    // checked (`shared::check_holder_read`).
+    let mut holder_read = |holder: u32, rank: usize| -> Result<shared::LoadedParts> {
+        let ranked = match ranked_parts.as_mut() {
+            Some(ranked) => ranked,
+            None => {
+                let mut ranked = vec![shared::LoadedParts::default(); ordinals.len()];
+                for (prefetches, list) in x_loaded_lists(hitlists, &prefetch, strings) {
+                    let rank = usize::try_from(list.oid)?;
+                    let length = match stores {
+                        SubjectLetters::Stream(stream) => {
+                            stream.read_length(ordinals[rank] as usize)?
+                        }
+                        SubjectLetters::Packed(packed) => packed
+                            .get(ordinals[rank] as usize)
+                            .with_context(|| {
+                                format!(
+                                    "database sequence {} was not read",
+                                    database.db.oid(ordinals[rank])
+                                )
+                            })?
+                            .len(),
+                        _ => unreachable!("a -db search holds its sequences"),
+                    };
+                    ranked[rank].merge(x_list_parts(list, length, prefetches, strings)?);
+                }
+                ranked_parts.insert(ranked)
+            }
+        };
+        let parts = ranked[rank];
+        shared::check_holder_read(&database.db, holder, &parts)
+            .map_err(|error| shared::ambiguity_refusal(&error, database.db.oid(holder), PROGRAM))?;
+        Ok(parts)
+    };
     let mut holder_parts = Vec::with_capacity(ordinals.len());
+    // The records of some query batches only (`ScopedSubject`), by rank, and the records of the
+    // scopes after the first that a subject's checks make.
+    let mut scoped: Vec<ScopedSubject> = Vec::new();
+    let mut others = Vec::new();
     for (rank, &ordinal) in ordinals.iter().enumerate() {
         // The sequence whose letters and length the reports read: the subject's, or its holder's.
         let mut read_ordinal = ordinal;
@@ -1808,48 +1967,112 @@ pub(super) fn reported_subjects(
                 let taxdb =
                     shown.pairwise && *taxdb_found.get_or_insert_with(|| database.db.taxdb_found());
                 let finds = seen_all.get(&ordinal).copied().unwrap_or_default();
-                let (load, seen_by_scope) = loads.load_seen(ordinal as usize, finds.every);
-                let shown_bioseq = holders.shown(
-                    loads.merged(),
-                    ordinal as usize,
-                    (ordinal, subject),
-                    (shown.holder_tables, finds),
-                    reading.seen,
-                )?;
-                let written = crate::report::shown_bioseq::Written::of(
-                    shown_bioseq.as_ref(),
-                    (ordinal, subject),
-                    || load,
-                );
-                read_ordinal = written.ordinal;
                 // Outfmt 0 to 4 and the tables that print the search's identities without rows
                 // (`HolderTables::search_identities`) count them again on the holder's letters
                 // (`recounted`), as NCBI counts them on the letters of the Bioseq it writes.
                 let recounts = shown.pairwise || shown.holder_tables.search_identities;
-                if let Some(bioseq) = &shown_bioseq {
-                    if recounts && !holders.same_letters(ordinal, bioseq.ordinal())? {
-                        recounted.push(rank);
-                    }
-                    holders.check_length(
+                // The reports that list the subject, read only where the call's reports are of
+                // more than one scope and one holds an entry for it (`HitLoads::record_scopes`).
+                let listing = hitlists
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(query, hitlist)| {
+                        hitlist
+                            .lists()
+                            .iter()
+                            .any(|list| {
+                                usize::try_from(list.oid).ok() == Some(rank)
+                                    && !list.hsps.hsps.is_empty()
+                            })
+                            .then_some(query)
+                    });
+                // The record in each scope whose reports read the subject, with its checks there
+                // (the call's one where its reports are of one scope).
+                let mut first = None;
+                for scope_loads in loads.record_scopes(ordinal as usize, listing) {
+                    // Not where a held report's making loads the subject: that load asks the
+                    // database's loader (`ScopeLoads::load_seen`).
+                    let (load, seen_by_scope) =
+                        scope_loads.load_seen(ordinal as usize, finds.every);
+                    let shown_bioseq = holders.shown(
+                        scope_loads,
+                        ordinal as usize,
                         (ordinal, subject),
-                        bioseq,
-                        |length| {
-                            let reaches = reaches.get_or_insert_with(|| {
-                                HeldReach::by_rank(hitlists, ordinals.len())
-                            });
-                            reaches[rank].end(length)
-                        },
-                        (letters, shown.holder_tables),
+                        (shown.holder_tables, finds),
+                        reading.seen,
                     )?;
+                    let written = crate::report::shown_bioseq::Written::of(
+                        shown_bioseq.as_ref(),
+                        (ordinal, subject),
+                        || load,
+                    );
+                    let mut recount = false;
+                    if let Some(bioseq) = &shown_bioseq {
+                        recount = recounts && !holders.same_letters(ordinal, bioseq.ordinal())?;
+                        holders.check_length(
+                            (ordinal, subject),
+                            bioseq,
+                            |length| {
+                                let reaches = reaches.get_or_insert_with(|| {
+                                    HeldReach::by_rank(hitlists, ordinals.len())
+                                });
+                                reaches[rank].end(length)
+                            },
+                            (letters, shown.holder_tables),
+                        )?;
+                    }
+                    let facts = (ordinal, taxdb, seen_by_scope);
+                    let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
+                    check_parsed(database, written, (shown, lookups), &reads, facts)?;
+                    let record = ScopeRecord {
+                        scope: scope_loads.scope(),
+                        bioseq: shown_bioseq,
+                        recount,
+                    };
+                    match first {
+                        None => first = Some(record),
+                        Some(_) => others.push(record),
+                    }
                 }
-                let facts = (ordinal, taxdb, seen_by_scope);
-                let lookups = (lookups, loads.prefetched_batches(ordinal as usize));
-                check_parsed(database, written, (shown, lookups), &reads, facts)?;
+                // The record in the subject's place: the one of every scope, else its own (the
+                // records of some query batches only are kept apart, `scoped`).
+                let kept = scoped.len();
+                let place = ScopedSubject::keep(&mut scoped, rank, first, &mut others);
+                for held in &scoped[kept..] {
+                    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+                    // `ParsedSubject::hidden_by_query`)
+                    // A batch that finds the subject as a query writes that query's record there
+                    // (`HitLoads::found_in`), not a loaded holder's (as BLASTP's `keep_shown`).
+                    if held
+                        .scopes
+                        .iter()
+                        .any(|&scope| loads.found_in(loads.scope_reports(scope), ordinal as usize))
+                    {
+                        return Err(shared::shown_holder_refusal(
+                            database.db.oid(ordinal),
+                            subject,
+                            held.bioseq.source,
+                            "in a query batch that has a query with the subject's Seq-align id",
+                            PROGRAM,
+                        ));
+                    }
+                }
+                let record = match place {
+                    Some((bioseq, recount)) => {
+                        if recount {
+                            recounted.push(rank);
+                        }
+                        read_ordinal = bioseq.ordinal();
+                        bioseq.record
+                    }
+                    None => Arc::clone(subject),
+                };
                 if parsed.is_empty() {
                     parsed = vec![None; ordinals.len()];
                 }
-                parsed[rank] = Some(Arc::clone(written.record));
-                written.record.first_title().to_vec()
+                let title = record.first_title().to_vec();
+                parsed[rank] = Some(record);
+                title
             }
         };
         records.push(FastaRecord {
@@ -1868,38 +2091,7 @@ pub(super) fn reported_subjects(
         holder_parts.push(if read_ordinal == ordinal {
             None
         } else {
-            let ranked = match ranked_parts.take() {
-                Some(ranked) => ranked,
-                None => {
-                    let mut ranked = vec![shared::LoadedParts::default(); ordinals.len()];
-                    for (prefetches, list) in x_loaded_lists(hitlists, &prefetch, strings) {
-                        let rank = usize::try_from(list.oid)?;
-                        let length = match stores {
-                            SubjectLetters::Stream(stream) => {
-                                stream.read_length(ordinals[rank] as usize)?
-                            }
-                            SubjectLetters::Packed(packed) => packed
-                                .get(ordinals[rank] as usize)
-                                .with_context(|| {
-                                    format!(
-                                        "database sequence {} was not read",
-                                        database.db.oid(ordinals[rank])
-                                    )
-                                })?
-                                .len(),
-                            _ => unreachable!("a -db search holds its sequences"),
-                        };
-                        ranked[rank].merge(x_list_parts(list, length, prefetches, strings)?);
-                    }
-                    ranked
-                }
-            };
-            let parts = ranked[rank];
-            ranked_parts = Some(ranked);
-            shared::check_holder_read(&database.db, read_ordinal, &parts).map_err(|error| {
-                shared::ambiguity_refusal(&error, database.db.oid(read_ordinal), PROGRAM)
-            })?;
-            Some(parts)
+            Some(holder_read(read_ordinal, rank)?)
         });
     }
     // A recount reads the letters of the holders it counts on (`recounted`).
@@ -1909,6 +2101,27 @@ pub(super) fn reported_subjects(
         (&ordinals, &read_ordinals, &holder_parts),
         |rank| letters || recounted.binary_search(&rank).is_ok(),
     )?;
+    if let Some(held) = scoped.first() {
+        refuse_scoped_records(database, (ordinals[held.rank], held), &found_formats)?;
+        // The holders' letters and lengths, as a rank's (`reported_letters`), at the subjects'
+        // places.
+        let subjects: Vec<u32> = scoped.iter().map(|held| ordinals[held.rank]).collect();
+        let holders: Vec<u32> = scoped.iter().map(|held| held.bioseq.ordinal()).collect();
+        let parts = scoped
+            .iter()
+            .zip(&holders)
+            .map(|(held, &holder)| holder_read(holder, held.rank).map(Some))
+            .collect::<Result<Vec<_>>>()?;
+        let (subject_lengths, held_stores, held_placements) =
+            reported_letters(database, stores, (&subjects, &holders, &parts), |index| {
+                letters || scoped[index].recount
+            })?;
+        let mut held_stores = held_stores.into_iter();
+        for (index, held) in scoped.iter_mut().enumerate() {
+            held.store = held_stores.next().unwrap_or_default();
+            held.length = held_placements.length(index, subject_lengths[index]);
+        }
+    }
     // The query-anchored rows read a holder's letters at its HSPs and at the copies' of its
     // Bioseq (`shared::bioseq_ranks`), where a holder of another length is placed.
     let bioseqs = if letters && placements.ranged() {
@@ -1956,6 +2169,7 @@ pub(super) fn reported_subjects(
         prefetch,
         gapped,
         recounted,
+        scoped,
     })
 }
 
@@ -2414,15 +2628,16 @@ fn hit_loads<'p>(
 
 impl ReportedSubjects {
     /// The subject id of the tabular formats (`sseqid`, `sacc`, `saccver`) of every reported
-    /// sequence, by rank (`algorithm::common::database::tabular_subject_ids`). A sequence whose
-    /// id LOSAT cannot write as NCBI is an error before any format is written where a tabular
-    /// report `reads` the subject, else its id is empty.
+    /// sequence, by rank (`algorithm::common::database::tabular_subject_ids`), then of each record
+    /// of some query batches only (`scoped`, in its order: `scoped_at`'s place after the ranks). A
+    /// sequence whose id LOSAT cannot write as NCBI is an error before any format is written where
+    /// a tabular report `reads` the subject, else its id is empty.
     pub(super) fn tabular_subject_ids(
         &self,
         oids: crate::seqdb::OidMap<'_>,
         reads: bool,
     ) -> Result<Vec<crate::algorithm::common::tabular::SubjectId>> {
-        shared::tabular_subject_ids(
+        let mut ids = shared::tabular_subject_ids(
             &self.records,
             &self.ordinals,
             oids,
@@ -2431,7 +2646,17 @@ impl ReportedSubjects {
             false,
             reads,
             PROGRAM,
-        )
+        )?;
+        for held in &self.scoped {
+            ids.push(shared::parsed_tabular_id(
+                &held.bioseq.record,
+                oids.oid(self.ordinals[held.rank]),
+                false,
+                reads,
+                PROGRAM,
+            )?);
+        }
+        Ok(ids)
     }
 }
 

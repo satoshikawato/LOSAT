@@ -475,8 +475,8 @@ export class KeptStore {
         }
         if (waitOn < 0 && at < end) {
           if (fromAhead === undefined) {
-            const from = this.origin(file, at);
-            if (from >= 0) fromAhead = this.ints[this.piecesAt + from * PIECE_INTS + AHEAD]!;
+            const origin = this.origin(file, at);
+            if (origin >= 0) fromAhead = this.ints[this.piecesAt + origin * PIECE_INTS + AHEAD]!;
           }
           ahead = fromAhead !== undefined || at === 0 ? Math.min(AHEAD_BYTES, Math.max(FIRST_AHEAD_BYTES, 2 * (fromAhead ?? 0))) : 0;
           // A read elsewhere takes the whole blocks of the file that hold its bytes (no read-ahead: a read that goes on

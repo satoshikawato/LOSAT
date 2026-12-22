@@ -349,8 +349,8 @@ describe("the run's working directory", () => {
     // Each place's reads follow one another, as a file read alone is read: twice as far ahead each time.
     for (const reads of [a, b]) reads.slice(1).forEach(([start], i) => expect(start).toBe(reads[i]![1]));
     expect(a.map(([start, end]) => end - start)).toEqual([65536, 131072, 262144, 524288, 1048576]);
-    // The second place begins elsewhere (its own bytes), and goes on from there.
-    expect(b.map(([start, end]) => end - start)).toEqual([16384, 65536, 131072, 262144, 524288, 1048576]);
+    // The second place begins elsewhere (its whole block, which holds its next three reads), and goes on from there.
+    expect(b.map(([start, end]) => end - start)).toEqual([65536, 65536, 131072, 262144, 524288]);
   });
 
   it('goes on in order from a read that begins inside the last one (a block of protein letters begins at the NUL before it)', () => {
@@ -381,9 +381,9 @@ describe("the run's working directory", () => {
     reader.reads.length = 0;
     for (const fd of [fds[1]!, fds.at(-1)!]) expect(g.read(fd, 10).errno).toBe(ERRNO.SUCCESS);
     expect(reader.reads).toEqual([]);
-    // f0's bytes went: its next read is a read elsewhere.
+    // f0's bytes went: its next read is a read elsewhere, which takes the whole file (its one block).
     expect(g.read(fds[0]!, 10).errno).toBe(ERRNO.SUCCESS);
-    expect(reader.reads).toEqual([[10, 20]]);
+    expect(reader.reads).toEqual([[0, 200]]);
     // Bytes: a file of twice KEEP_BYTES read in order keeps no more than KEEP_BYTES, its last bytes.
     const big = new Uint8Array(2 * KEEP_BYTES).map((_, i) => i % 249);
     const one = preadOf('big.fa', big);
@@ -675,32 +675,33 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     return { table, list, contents, main, thread, mainReader, threadReader, a: guest(main), b: guest(thread) };
   }
 
-  it("counts a thread's own piece's exact bytes, as before WW4m: 63 pieces of 128 KiB and a byte are all kept", () => {
+  it("counts a thread's own piece's exact bytes, as before WW4m: 63 pieces of 128 KiB and 2 bytes are all kept", () => {
     // R0 of WW4m counted the 4 KiB blocks that a piece takes: 62 of them filled KEEP_BYTES, and the 63rd was read again.
+    // A read elsewhere takes its whole blocks, the last one cut at the file's end: here each file whole.
     const length = 32 * 4096 + 1;
     const files: Record<string, Uint8Array> = {};
     for (let i = 0; i < 63; i++) files[`f${i}`] = new Uint8Array(length + 1).map((_, k) => (k * 3 + i) % 251);
     const { directory, reader } = binaryDirectoryOf(files);
     const g = guest(directory, 3);
     const fds = Object.keys(files).map((name) => g.open(name).fd);
-    // Reads elsewhere (from byte 1): each its own bytes.
+    // Reads elsewhere (from byte 1): each its whole file.
     fds.forEach((fd, i) => preadChecked(g, fd, files[`f${i}`]!, 1, length));
     expect(reader.reads.length).toBe(63);
-    expect(directory.keptBytes).toBe(63 * length);
+    expect(directory.keptBytes).toBe(63 * (length + 1));
     reader.reads.length = 0;
     preadChecked(g, fds[62]!, files.f62!, 1, length);
     preadChecked(g, fds[0]!, files.f0!, 1, length);
     expect(reader.reads).toEqual([]);
-    // A 64th piece of that size is past KEEP_BYTES by 64 bytes: the piece used longest ago (f0's) goes for it.
+    // A 64th piece of that size is past KEEP_BYTES by 128 bytes: the piece used longest ago (f0's) goes for it.
     files.f63 = new Uint8Array(length + 1).fill(3);
     const more = binaryDirectoryOf(files);
     const h = guest(more.directory, 3);
     const all = Object.keys(files).map((name) => h.open(name).fd);
     all.forEach((fd, i) => preadChecked(h, fd, files[`f${i}`]!, 1, length));
-    expect(more.directory.keptBytes).toBe(63 * length);
+    expect(more.directory.keptBytes).toBe(63 * (length + 1));
     more.reader.reads.length = 0;
     preadChecked(h, all[0]!, files.f0!, 1, length);
-    expect(more.reader.reads).toEqual([[1, 1 + length]]);
+    expect(more.reader.reads).toEqual([[0, length + 1]]);
   });
 
   it('takes a read of more than KEEP_BYTES from its Blob each time, and keeps none of it nor lets other bytes go for it', () => {
@@ -712,10 +713,11 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     expect(g.read(small, 10).errno).toBe(ERRNO.SUCCESS);
     preadChecked(g, fd, big, 1, KEEP_BYTES + 1);
     preadChecked(g, fd, big, 1, KEEP_BYTES + 1);
+    // A read elsewhere takes its whole blocks: here the file whole, 3 bytes more than KEEP_BYTES.
     expect(reader.reads).toEqual([
       [0, 50],
-      [1, KEEP_BYTES + 2],
-      [1, KEEP_BYTES + 2],
+      [0, KEEP_BYTES + 3],
+      [0, KEEP_BYTES + 3],
     ]);
     expect(directory.keptBytes).toBe(50);
     expect(g.read(small, 10).errno).toBe(ERRNO.SUCCESS);
@@ -758,9 +760,9 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
       // The first read keeps a piece: the file's first 64 KiB (a shared piece with 2 threads).
       readvChecked(g, fd, bytes, 0, [100], 0);
       expect(reader.reads).toEqual([[0, 65536]]);
-      // A read elsewhere keeps a piece of its own bytes (the thread's own).
+      // A read elsewhere keeps a piece of its whole block (the thread's own).
       readvChecked(g, fd, bytes, 250_000, [64, 0, 64], 250_000);
-      expect(reader.reads).toEqual([[0, 65536], [250_000, 250_128]]);
+      expect(reader.reads).toEqual([[0, 65536], [196_608, 262_144]]);
       // This read begins in the first piece and ends past it: the first piece's end is the 3 vectors' middle one's.
       reader.reads.length = 0;
       readvChecked(g, fd, bytes, 65_536 - 150, [100, 150, 300], 65_536 - 150);
@@ -813,7 +815,7 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     const { a, b, mainReader, threadReader } = threadsOf(files);
     const fds = Object.keys(files).map((name) => a.open(name).fd);
     for (let i = 0; i < KEEP_PIECES; i++) preadChecked(i % 2 === 0 ? a : b, fds[i]!, files[`f${i}`]!, 0, 10);
-    // f0 is used again (by the other thread): f1 is now the one used longest ago, and goes for f64.
+    // f0 is used again (by the other thread): f1 is now the one used longest ago, and goes for the last file's.
     preadChecked(b, fds[0]!, files.f0!, 50, 10);
     preadChecked(b, fds[KEEP_PIECES]!, files[`f${KEEP_PIECES}`]!, 0, 10);
     mainReader.reads.length = 0;
@@ -822,9 +824,10 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     preadChecked(b, fds[3]!, files.f3!, 100, 10);
     expect(mainReader.reads).toEqual([]);
     expect(threadReader.reads).toEqual([]);
-    // f1 was read by this thread: the run's shared piece used longest ago went all the same.
+    // f1 was read by this thread: the run's shared piece used longest ago went all the same (a read elsewhere now, which
+    // takes the whole file, its one block).
     preadChecked(b, fds[1]!, files.f1!, 100, 10);
-    expect(threadReader.reads).toEqual([[100, 110]]);
+    expect(threadReader.reads).toEqual([[0, 200]]);
   });
 
   it("keeps the run's shared bytes as its threads start and return, and gives the next run none of them; a thread's own bytes go with it", () => {
@@ -833,10 +836,11 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     const { list, main, thread, a, b, mainReader, threadReader, contents } = threadsOf({ 'db.pin': first, 'db.phr': index });
     const { fd } = a.open('db.pin');
     const own = a.open('db.phr').fd;
-    // The thread's read from the file's start reads ahead (a shared piece: a block); its read elsewhere stays its own.
+    // The thread's read from the file's start reads ahead (a shared piece: a block); its read elsewhere stays its own (the
+    // whole file of 50 bytes, its one block).
     preadChecked(b, fd, first, 0, 9);
     preadChecked(b, own, index, 5, 10);
-    expect(main.keptBytes).toBe(BLOCK_BYTES + 10);
+    expect(main.keptBytes).toBe(BLOCK_BYTES + 50);
     // The thread returns (`take([], undefined)`) and another starts with the run's files and store: the shared bytes stay
     // the run's, the thread's own went with it.
     thread.take([], undefined);
@@ -847,8 +851,8 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     expect(mainReader.reads).toEqual([]);
     expect(threadReader.reads).toEqual([
       [0, 100],
-      [5, 15],
-      [5, 15],
+      [0, 50],
+      [0, 50],
     ]);
     // The next run: a file of the same name and size, other bytes.
     const other = new Uint8Array(100).map((_, k) => (k * 11 + 1) % 251);

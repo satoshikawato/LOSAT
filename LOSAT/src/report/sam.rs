@@ -1053,7 +1053,8 @@ impl SamDocument {
         let want_letters = self.spec.sequence;
         scratch.letters.clear();
         if want_letters && empty_handle {
-            // `string(tgt_rg.GetLength(), 'N')`: the range of an aligned target is never empty.
+            // An empty handle: NCBI writes one `N` for each position of the target's range
+            // (sam_formatter.cpp:222-233); the range of an aligned target is never empty.
             let count = (tgt_range.1 - tgt_range.0).max(0) as usize;
             scratch.letters.resize(count, b'N');
         } else if want_letters {

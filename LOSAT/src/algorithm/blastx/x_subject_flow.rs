@@ -575,8 +575,9 @@ impl XSetups<'_> {
     // helper taking items of its lookup table's build from the board meanwhile, and through the
     // build's serial steps spinning a little, then sleeping on the board until a pass is posted or
     // the setup is made (`XBuildBoard::wait`). A wait that spun, then yielded, held a CPU per
-    // helper there (31 helpers at 32 threads, fly 2L 50 kb x the fly proteins: 0.8 s of system
-    // time against 0.1 s when the next chunk's setup was made ahead), beside the threads building.
+    // helper there beside the threads building (31 helpers at 32 threads, fly 2L 50 kb x the fly
+    // proteins: 0.76 s of system time against 0.07 s when the next chunk's setup was made ahead;
+    // 0.22 s with this wait and the flow's naps, `Ahead::x_new_flow_napping`).
     fn get(&self, c: usize) -> XGot {
         let (mut idle, mut drained) = (0u32, 0usize);
         loop {
@@ -727,13 +728,10 @@ pub(super) fn run_chunks(
     // helpers search the rest of the window, and with four per thread they ran out of tasks and
     // spun (16 threads, fly 2L 50 kb x the fly proteins: 1.6 s of `sched_yield` in 0.69 s); with
     // sixteen they seldom do (0.08 s), and the tasks held at once stay few next to the lookup
-    // tables (only subjects with hits are kept). Inside the capped batch flow the helpers leave
-    // once every task is claimed.
-    let ahead = if capped {
-        crate::utils::xahead::Ahead::x_new_leaving(X_CROSS_AHEAD * (helpers + 1))
-    } else {
-        crate::utils::xahead::Ahead::new(X_CROSS_AHEAD * (helpers + 1))
-    };
+    // tables (only subjects with hits are kept). Waits nap (the helpers wait at each chunk's end).
+    // Inside the capped batch flow the helpers leave once every task is claimed.
+    let ahead =
+        crate::utils::xahead::Ahead::x_new_flow_napping(X_CROSS_AHEAD * (helpers + 1), capped);
     let scratches: Vec<_> = (0..helpers)
         .map(|_| {
             if keep {

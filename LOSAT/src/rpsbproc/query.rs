@@ -147,15 +147,21 @@ pub(crate) fn check_masks(masks: &[Mask]) -> Result<(), ProcessError> {
 // NCBI reference (RpsbProc 0.5.1, 2025-05-13): RpsbProc/src/common/biodata_core.cpp:1030-1046
 // (The best id's label is never empty when the Bioseq has an id, so the local id's label is
 // never used.)
+// (A query with a `gi` runs only without a `SEQ_ID_*` variable, which LOSAT's rpsbproc refuses
+// there, `run_sessions`: the settled rank reads nothing and is NCBI's default for it.)
 fn query_accession(query: &Query) -> Vec<u8> {
     let is_na = query.mol != 3;
-    let score = if is_na {
-        crate::seqid::rank::unmigrated::fasta_na_score
-    } else {
-        crate::seqid::rank::unmigrated::fasta_aa_score
+    let rank = crate::seqid::rank::settled();
+    let score = |id: &ParsedSeqId| {
+        if is_na {
+            crate::seqid::rank::fasta_na_score_with(rank, id)
+        } else {
+            crate::seqid::rank::fasta_aa_score_with(rank, id)
+        }
     };
     let mut label = Vec::new();
-    if let Some(best) = crate::seqid::rank::unmigrated::find_best(&query.ids, score) {
+    let Ok(best) = crate::seqid::rank::find_best(&query.ids, score);
+    if let Some(best) = best {
         crate::seqid::label::both_version(best, &mut label);
     }
     if let Some(at) = label.iter().position(|&b| b == b':') {
@@ -640,14 +646,16 @@ pub(crate) fn process_blast_results(
             translated: None,
         };
         // NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:271-279,327-343
-        let current = crate::seqid::rank::unmigrated::find_best(&query.ids, |id| {
+        // A local id's rank reads nothing of the run's rank of a `gi`.
+        let rank = crate::seqid::rank::settled();
+        let Ok(current) = crate::seqid::rank::find_best(&query.ids, |id| {
             if matches!(id, ParsedSeqId::Local(_)) {
-                crate::seqid::rank::unmigrated::best_rank_score(id)
+                crate::seqid::rank::best_rank_score_with(rank, id)
             } else {
-                i32::MAX
+                Ok(i32::MAX)
             }
-        })
-        .or(query.ids.first());
+        });
+        let current = current.or(query.ids.first());
         let start = next;
         while next < aligns.len() {
             let aligned = query_row_id(&aligns[next])?;

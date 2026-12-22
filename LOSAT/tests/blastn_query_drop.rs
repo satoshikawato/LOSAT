@@ -17,7 +17,8 @@
 //! without letters and a query without a valid context among them; the formats that show them
 //! (outfmt 0, 5, SAM `SQ SR`) and `-query_loc` keep them, and so does SAM's `SQ` against a
 //! database with parsed Seq-ids without `-parse_deflines`, whose sequences can carry a query's
-//! generated id (line RG item X7-1, `x_query_drop::Rule::found_queries`), where `-subject` records
+//! generated id (line RG item X7-1; the batch keeps them, the records packed until then, as the
+//! database's parsed Seq-ids are read after the store's rule, line D35-E1), where `-subject` records
 //! read under `-parse_deflines` keep the letters of the queries found alone (line RG-XT item X7-6);
 //! a batch split into query chunks (`CHUNK_SIZE`), which cuts its chunks from the records' letters
 //! after the encoding, drops them after its chunks. The records are packed whatever the size of
@@ -268,7 +269,7 @@ fn the_reports_without_query_letters_do_not_depend_on_the_drop() {
 // are those of `LOSAT_X_BNQPACK=0`. SAM's `SQ` without `SR` shows the subject's letters, which a
 // query that NCBI finds for a database sequence by its generated id, or by its own id under
 // `-parse_deflines`, replaces (line RG item X7-1 compares them,
-// `BlastnOutputFormat::reads_found_letters`; X7-2b writes them, `Rule::found_queries`): a
+// `BlastnOutputFormat::reads_found_letters`; X7-2b writes them, `keeps_found_letters`): a
 // database with parsed Seq-ids keeps them for it, with or without `-parse_deflines`. A
 // `-subject` sequence's id is generated as `Subject_N` (NCBI 2.17.0 blast_input_aux.cpp:237),
 // never a query's: NCBI 2.17.0 writes the

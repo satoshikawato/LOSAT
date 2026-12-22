@@ -293,10 +293,10 @@ impl BlastnOutputFormat {
     /// sequence (by a generated id, or its own under `-parse_deflines`) beyond
     /// `reads_query_letters`: SAM's SEQ of the target (`SQ` without `SR`), which NCBI reads from
     /// that query's Bioseq, as LOSAT's SAM does (line RG item X7-2b, `sam::add_blastn_sam`).
-    /// Only a database with parsed Seq-ids (`x_query_drop::Rule::found_queries`; review 2 of X7-1,
-    /// S2), or `-subject` records read under `-parse_deflines` (line RG-XT item X7-6, whose batch
-    /// keeps the letters of the queries found alone: `x_query_drop::BatchQueries::Held`), can hold
-    /// such a sequence.
+    /// Only a database with parsed Seq-ids (whose batches keep their records' letters then:
+    /// `run::run_in_pool`'s `keeps_found_letters`; review 2 of X7-1, S2), or `-subject` records
+    /// read under `-parse_deflines` (line RG-XT item X7-6, whose batch keeps the letters of the
+    /// queries found alone: `x_query_drop::BatchQueries::Held`), can hold such a sequence.
     pub(crate) fn reads_found_letters(self) -> bool {
         matches!(self, BlastnOutputFormat::Sam(spec) if spec.sequence && !spec.subject_as_reference)
     }
@@ -304,9 +304,11 @@ impl BlastnOutputFormat {
     /// Whether the report reads a query's letters after the search (`reads_query_letters`), or,
     /// where the database or the `-subject` records can hold a sequence that NCBI's scope finds as
     /// a query (`found_queries`), that query's letters (`reads_found_letters`): the one rule of the
-    /// letters that a run keeps for its reports, the query records' (`x_query_drop::Rule::acts`)
-    /// and the found queries' Bioseqs' (`report::shown_bioseq::FoundBioseq::letters`, which a run
-    /// whose reports read none makes without letters: X7-2b P4-2).
+    /// letters that a run keeps for its reports, the query records' (the store's rule,
+    /// `x_query_drop::Rule::acts`, reads `reads_query_letters`; the batches taken out of the store
+    /// keep the found queries' letters, `x_query_drop`'s doc) and the found queries' Bioseqs'
+    /// (`report::shown_bioseq::FoundBioseq::letters`, which a run whose reports read none makes
+    /// without letters: X7-2b P4-2).
     pub(crate) fn reads_letters(self, found_queries: bool) -> bool {
         self.reads_query_letters() || (found_queries && self.reads_found_letters())
     }

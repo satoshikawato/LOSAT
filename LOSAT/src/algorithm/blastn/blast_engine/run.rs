@@ -7156,18 +7156,14 @@ fn search_cli(
     );
     // EXPERIMENT (LOSAT_X_BNQPACK): whether the records read before the search move into a store
     // that the batch loop takes them out of (`x_query_drop::Rule`), decided before the reading so
-    // that their letters are packed as they are read.
+    // that their letters are packed as they are read. The letters of the queries found (SAM's
+    // `SQ`) are the batch loop's to keep (`keeps_found_letters` in `run_in_pool`, after the
+    // formatter's reads of the database, line D35-E1; `SubjectFindRun::kept_letters`).
     let x_store_rule = x_query_drop::Rule {
         formats: &output_formats,
         query_range: query_range.is_some(),
         hit_records: outputs.hits.is_some(),
         strategy: args.strategy.is_some(),
-        // A `-subject` record read under `-parse_deflines` can be found as a query too: its finds
-        // are resolved before each batch's search (`resolve_subject_finds`; line RG-XT item X7-6),
-        // and the batch keeps the letters of the queries found alone
-        // (`SubjectFindRun::kept_letters`). Whether the database has parsed Seq-ids is read after
-        // this decision, where NCBI makes its formatter (line D35-E1): every database counts.
-        found_queries: database.is_some(),
     }
     .acts();
     let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
@@ -9300,7 +9296,7 @@ fn check_batch_found_queries(
         }
         // `batch_records.batch_queries()` drops `record.sequence` under `LOSAT_X_BNQPACK`,
         // so read the query length from `batch_lengths` (set before the search); its
-        // letters are kept where a report reads them (`x_query_drop::Rule::found_queries`).
+        // letters are kept where a report reads them (`keeps_found_letters` in `run_in_pool`).
         // The check notes no own id under `-query_loc` (`SeenRun::shows`), whose searched
         // records are cut.
         let q_idx = query.checked_sub(start)?;
@@ -9316,7 +9312,7 @@ fn check_batch_found_queries(
     // before the search: a run whose reports read no query letter drops the records'
     // letters after the encoding (`x_query_drop`, `reads_query_letters`), and keeps them
     // where a report reads the found query's letters (the fields of the letters; SAM's
-    // `SQ` with a database with parsed Seq-ids, `Rule::found_queries`).
+    // `SQ` with a database with parsed Seq-ids, `keeps_found_letters` in `run_in_pool`).
     // A query of the batches before that the loop no longer holds is one that it kept
     // (`EarlierQueries`, of an outfmt 5 run that reads the records batch by batch).
     let input_records = batch_records.input();
@@ -10118,6 +10114,17 @@ fn run_in_pool(
     // The query Bioseqs that NCBI's scope finds for reported sequences (`report::query_bioseq`),
     // noted at each batch's refusal of a sequence with the id of a query of its scope (below).
     let mut query_bioseqs = crate::report::query_bioseq::FoundShown::default();
+    // EXPERIMENT (LOSAT_X_BNQPACK): a database with parsed Seq-ids, which the search read where
+    // NCBI makes its formatter (`BlastnDatabase::read_at_formatter`, line D35-E1), after the
+    // store's rule, can report a sequence that NCBI's scope finds as a query, whose letters a
+    // report reads in its place (`BlastnOutputFormat::reads_found_letters`, line RG item X7-2b):
+    // a batch taken out of the store then keeps every record's letters, as the records read
+    // before the search kept theirs when the rule read the database at its opening (review r1
+    // of #2207, M-1; `x_query_drop`'s doc).
+    let keeps_found_letters = output_formats
+        .iter()
+        .any(|format| format.reads_found_letters())
+        && matches!(source, SubjectSource::Database(database) if database.parsed_seqids());
     // The run's subjects as each report takes them (`ReportSubjects`), with the queries found
     // (`SubjectFindRun::archive_found`; none for a call that writes no batch).
     macro_rules! report_subjects {
@@ -10702,7 +10709,7 @@ fn run_in_pool(
         // LOSAT's refusal of a diagonal table that NCBI never sizes (`check_batch_window`): in
         // the batch whose concatenated query is too long, after the reports of the batches
         // before (in both paths of LOSAT_X_RPTSTREAM) and the batch's reader messages.
-        if let Err(error) = check_batch_window(&args, batch_records.batch_queries(&[]).records()) {
+        if let Err(error) = check_batch_window(&args, batch_records.searched()) {
             fail_batch!(error);
         }
         // The batch of LOSAT's refusal (`scope_refusal` above, without a request): NCBI's error of
@@ -10754,7 +10761,7 @@ fn run_in_pool(
         let searched = if args.ungapped {
             search_query_batch::<true>(
                 &args,
-                batch_records.batch_queries(subject_finds.kept_letters()),
+                batch_records.batch_queries(subject_finds.kept_letters(), keeps_found_letters),
                 source,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,
@@ -10776,7 +10783,7 @@ fn run_in_pool(
         } else {
             search_query_batch::<false>(
                 &args,
-                batch_records.batch_queries(subject_finds.kept_letters()),
+                batch_records.batch_queries(subject_finds.kept_letters(), keeps_found_letters),
                 source,
                 Some((&mut *outputs, &output_formats)),
                 parallel_pool,

@@ -2218,7 +2218,8 @@ pub(crate) struct FoundMatch {
 /// keeps them: IUPAC, in lower case where the mask covers them; empty where the caller dropped
 /// them, BLASTN's records of a run whose reports read no query letter, `x_query_drop`, which keeps
 /// them where a report reads the found query's letters and the database has parsed Seq-ids,
-/// `Rule::found_queries`: a sequence found without them compares as not the sequence's, which
+/// `run::run_in_pool`'s `keeps_found_letters`: a sequence found without them compares as not the
+/// sequence's, which
 /// LOSAT refuses) compares with the database sequence
 /// `ordinal` of `db` over the subject ranges `ranges` (0-based, end exclusive, on its plus
 /// strand) of the reported HSPs, as NCBI's formatter reads the found query's Bioseq: its residues

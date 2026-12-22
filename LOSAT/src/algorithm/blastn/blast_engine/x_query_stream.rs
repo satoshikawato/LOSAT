@@ -1065,13 +1065,18 @@ impl BatchRecords<'_> {
 
     /// The searched records for the batch's search: EXPERIMENT (LOSAT_X_BNQPACK) held by the loop
     /// alone when taken out of the `Store` (the letters of the records at the positions `keep`
-    /// kept, `x_query_drop::BatchQueries::Held`), else shared.
+    /// kept, `x_query_drop::BatchQueries::Held`), else shared; shared too where the batch keeps
+    /// every record's letters (`keeps_letters`: for the queries found against a database with
+    /// parsed Seq-ids, `x_query_drop`'s doc).
     pub(super) fn batch_queries<'s>(
         &'s mut self,
         keep: &'s [usize],
+        keeps_letters: bool,
     ) -> super::x_query_drop::BatchQueries<'s> {
         match self {
-            BatchRecords::Taken(records) => super::x_query_drop::BatchQueries::Held(records, keep),
+            BatchRecords::Taken(records) if !keeps_letters => {
+                super::x_query_drop::BatchQueries::Held(records, keep)
+            }
             other => super::x_query_drop::BatchQueries::Shared(other.searched()),
         }
     }

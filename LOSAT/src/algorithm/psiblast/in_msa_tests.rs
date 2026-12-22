@@ -656,3 +656,49 @@ fn the_id_refusals_name_the_master_sequence_after_round_1s_files() {
         }
     }
 }
+
+/// Line DBID item seqrank-junk: a protein modifier of a row whose ids hold a `gi` ranks them at
+/// the alignment's read (`AlnError::Rank`): with `SEQ_ID_AVOID_GI=junk` the run's first read
+/// fails there and ends the run with psiblast's post (`NativeError::rank`), after the reader's
+/// warnings before it.
+#[test]
+fn a_protein_modifier_of_a_gi_row_ends_the_run_with_the_rank_post() {
+    use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
+    let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let rank = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception, GiRank::Default);
+    let GiRank::Unreadable(param) = rank else {
+        panic!("an unreadable rank");
+    };
+    let _run = enter(RunRank::new(rank));
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-in-msa-{}-gi-protein-rank",
+        crate::utils::test_dir::process_id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("m.aln");
+    std::fs::write(
+        &path,
+        ">gi|111 [foo=1][protein=a] t\nMKVLA-GT\n>s1\nMKVIAAGT\n>s2\n-KVLAAGT\n",
+    )
+    .unwrap();
+    let input = MsaInput {
+        path,
+        master_index: None,
+        ignore_master: false,
+    };
+    let mut diagnostics = Vec::new();
+    let error = pssm_from_msa(&input, &scoring("BLOSUM62", 11, 1), &mut diagnostics).unwrap_err();
+    let _ = std::fs::remove_dir_all(&dir);
+    let expected = crate::cli::NativeError::rank("psiblast", &RankError(param));
+    assert_eq!(
+        message(&error),
+        (
+            expected.exit,
+            String::from_utf8(expected.message).expect("a UTF-8 message")
+        )
+    );
+    let mut posted = Vec::new();
+    post_warnings(&mut posted, &[b"Unrecognized modifier: foo.".to_vec()]).unwrap();
+    assert_eq!(diagnostics, posted);
+}

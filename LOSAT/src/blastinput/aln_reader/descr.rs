@@ -122,6 +122,9 @@ enum Item {
 /// The protein feature of `CFeatModApply`: a `Prot-ref` on the whole sequence.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProtRef {
+    /// The id that locates the feature on the whole sequence (`x_GetWholeSeqLoc`), chosen where
+    /// the feature is made ([`Content::protein`]); none for a Bioseq without ids.
+    pub(crate) whole: Option<crate::seqid::ParsedSeqId>,
     pub(crate) name: Option<Vec<Vec<u8>>>,
     pub(crate) desc: Option<Vec<u8>>,
     pub(crate) ec: Option<Vec<Vec<u8>>>,
@@ -821,8 +824,25 @@ impl Content {
 
     // ---- the protein feature ----
 
-    pub(crate) fn protein(&mut self) -> &mut ProtRef {
-        self.protein.get_or_insert_with(ProtRef::default)
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/feature_mod_apply.cpp:160-204
+    /// The protein feature (`x_SetProtein`), made where the first protein modifier of the Bioseq
+    /// applies: on the whole sequence, located by the best of the Bioseq's `ids`
+    /// (`x_GetWholeSeqLoc`: `FindBestChoice`, `CSeq_id::BestRank`), ranked there with the run's
+    /// rank. NCBI makes the feature as `CAlnReader::GetSeqEntry` reads the alignment, so a run
+    /// whose rank of a `gi` is unreadable fails at that read (`seqid::rank::read`, for a `gi`
+    /// alone), after the posts of the modifiers before it.
+    pub(crate) fn protein(
+        &mut self,
+        ids: &[crate::seqid::ParsedSeqId],
+    ) -> Result<&mut ProtRef, crate::seqid::rank::RankError> {
+        if self.protein.is_none() {
+            let whole = crate::seqid::rank::find_best(ids, crate::seqid::rank::best_rank_score)?;
+            self.protein = Some(ProtRef {
+                whole: whole.cloned(),
+                ..ProtRef::default()
+            });
+        }
+        Ok(self.protein.get_or_insert_with(ProtRef::default))
     }
 }
 
@@ -912,11 +932,11 @@ pub(crate) fn orgmod_type() -> u16 {
 
 impl Content {
     /// `Bioseq.annot` of the protein feature (`x_CreateSeqfeat`): one `Seq-annot` with the feature
-    /// on the whole sequence, located by the best id of the Bioseq (`FindBestChoice`,
-    /// `CSeq_id::BestRank`).
+    /// on the whole sequence, located by the id chosen where the feature was made
+    /// ([`Content::protein`], `ProtRef::whole`).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/feature_mod_apply.cpp:158-211
-    pub(crate) fn annot(&self, ids: &[crate::seqid::ParsedSeqId]) -> Option<Vec<Value>> {
+    pub(crate) fn annot(&self) -> Option<Vec<Value>> {
         let prot = self.protein.as_ref()?;
         let annot_ty = named::SEQ_ANNOT;
         let feat_ty = list_element(child(annot_ty, "data"), "ftable");
@@ -936,12 +956,8 @@ impl Content {
         if let Some(activity) = &prot.activity {
             parts.push(("activity", str_list(activity)));
         }
-        let best = crate::seqid::rank::unmigrated::find_best(
-            ids,
-            crate::seqid::rank::unmigrated::best_rank_score,
-        );
         let mut feat = vec![("data", choice(data_ty, "prot", seq(prot_ty, parts)))];
-        if let Some(best) = best {
+        if let Some(best) = &prot.whole {
             feat.push((
                 "location",
                 choice(

@@ -11,7 +11,7 @@ use super::label::{bare, content, fasta, first_gi, format_label};
 use super::model::{
     Dbtag, GiimportId, IdPat, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId,
 };
-use super::rank::unmigrated::{best_rank_score, find_best, text_score};
+use super::rank::{best_rank_score_with, text_score_with, Ranked};
 use super::{BlastDefline, DeflineSet};
 use crate::blastinput::app::{FormatChoice, ReportFormat};
 use crate::report::db_subject::ParsedSubject;
@@ -24,6 +24,27 @@ use crate::report::tabular::{
     TabularHsp, TabularQuery, TabularSpec, TabularSubject, TabularTaxonomy, TabularWriter,
 };
 use crate::seqdb::{SeqDb, SeqType};
+
+/// `rank::text_score` of NCBI's default rank (`Ranked::Default`), which reads nothing.
+fn text_score(id: &ParsedSeqId) -> i32 {
+    let Ok(score) = text_score_with(Ranked::Default, id);
+    score
+}
+
+/// `rank::best_rank_score` of NCBI's default rank (`Ranked::Default`), which reads nothing.
+fn best_rank_score(id: &ParsedSeqId) -> i32 {
+    let Ok(score) = best_rank_score_with(Ranked::Default, id);
+    score
+}
+
+/// `rank::find_best` of a score that cannot fail.
+fn find_best<'a>(
+    ids: impl IntoIterator<Item = &'a ParsedSeqId>,
+    score: impl Fn(&ParsedSeqId) -> i32,
+) -> Option<&'a ParsedSeqId> {
+    let Ok(best) = super::rank::find_best::<std::convert::Infallible>(ids, |id| Ok(score(id)));
+    best
+}
 
 fn fixture_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))

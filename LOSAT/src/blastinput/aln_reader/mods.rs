@@ -78,6 +78,9 @@ pub(crate) enum ModsStop {
     /// An exception of NCBI's toolkit that nothing in the reader catches, after the warnings that
     /// NCBI posted before it.
     Exception(Box<crate::ncbi_exception::NcbiException>, Vec<Vec<u8>>),
+    /// The first rank of a `gi` of a run whose rank is unreadable, where the protein feature is
+    /// made (`descr::Content::protein`), after the warnings that NCBI posted before it.
+    Rank(crate::seqid::rank::RankError, Vec<Vec<u8>>),
     /// NCBI's reader does something here that LOSAT does not reproduce.
     Undefined(&'static str),
 }
@@ -543,7 +546,9 @@ fn add_mods(
 }
 
 /// The state of `CModAdder::Apply` over one Bioseq.
-struct Adder {
+struct Adder<'a> {
+    /// The Bioseq's ids (`CBioseq::GetId`), which locate its protein feature.
+    ids: &'a [crate::seqid::ParsedSeqId],
     /// `CSeq_inst::mol` as the modifiers have set it so far.
     mol: SetMol,
     mol_set: bool,
@@ -567,7 +572,7 @@ fn invalid_value(modifier: &ModData, extra: &[u8]) -> Vec<u8> {
     text
 }
 
-impl Adder {
+impl Adder<'_> {
     fn single_value(values: &[ModData]) -> &[u8] {
         &values[0].value
     }
@@ -842,12 +847,14 @@ impl Adder {
         Ok(true)
     }
 
-    /// `CFeatModApply::Apply`: the protein qualifiers (a warning on a nucleotide Bioseq).
+    /// `CFeatModApply::Apply`: the protein qualifiers (a warning on a nucleotide Bioseq). The
+    /// first one of a protein Bioseq makes its feature, which ranks its ids
+    /// (`descr::Content::protein`: a failed rank stops the read).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/feature_mod_apply.cpp:62-106
-    fn feat_apply(&mut self, canonical: &[u8], values: &[ModData]) -> bool {
+    fn feat_apply(&mut self, canonical: &[u8], values: &[ModData]) -> Result<bool, ModsStop> {
         if !PROTEIN_QUALS.contains(&canonical) {
-            return false;
+            return Ok(false);
         }
         if self.mol.is_na() {
             self.warnings.push(message(&[
@@ -856,7 +863,11 @@ impl Adder {
             ]));
             self.skipped.extend(values.iter().cloned());
         } else {
-            let prot = self.effects.content.protein();
+            let prot = self
+                .effects
+                .content
+                .protein(self.ids)
+                .map_err(|rank| ModsStop::Rank(rank, Vec::new()))?;
             let texts = || -> Vec<Vec<u8>> { values.iter().map(|m| m.value.clone()).collect() };
             match canonical {
                 b"protein-desc" => prot.desc = Some(Self::single_value(values).to_vec()),
@@ -865,7 +876,7 @@ impl Adder {
                 _ => prot.activity = Some(texts()),
             }
         }
-        true
+        Ok(true)
     }
 }
 
@@ -961,10 +972,15 @@ fn secondary_ids(values: &[ModData]) -> Result<Vec<TextRun>, ModsStop> {
     Ok(ids)
 }
 
-/// `CAlnReader::x_AddMods` of one defline: its title and what the modifiers did.
+/// `CAlnReader::x_AddMods` of one defline: its title and what the modifiers did to the Bioseq of
+/// `ids`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/readers/aln_reader.cpp:807-849
-pub(crate) fn apply_defline(defline: &[u8], protein: bool) -> Result<ModsApplied, ModsStop> {
+pub(crate) fn apply_defline(
+    defline: &[u8],
+    protein: bool,
+    ids: &[crate::seqid::ParsedSeqId],
+) -> Result<ModsApplied, ModsStop> {
     let mut applied = ModsApplied::default();
     if is_blank(defline) {
         return Ok(applied);
@@ -981,6 +997,7 @@ pub(crate) fn apply_defline(defline: &[u8], protein: bool) -> Result<ModsApplied
         }
     };
     let mut adder = Adder {
+        ids,
         mol: if protein { SetMol::Aa } else { SetMol::Dna },
         mol_set: false,
         effects: ModEffects::default(),
@@ -992,7 +1009,7 @@ pub(crate) fn apply_defline(defline: &[u8], protein: bool) -> Result<ModsApplied
             if adder.descr_apply(canonical, values)? {
                 return Ok(());
             }
-            if adder.seq_inst_apply(canonical, values)? || adder.feat_apply(canonical, values) {
+            if adder.seq_inst_apply(canonical, values)? || adder.feat_apply(canonical, values)? {
                 return Ok(());
             }
             for modifier in values {
@@ -1010,6 +1027,7 @@ pub(crate) fn apply_defline(defline: &[u8], protein: bool) -> Result<ModsApplied
                     message: failure.message,
                 }),
                 ModsStop::Exception(exception, _) => ModsStop::Exception(exception, adder.warnings),
+                ModsStop::Rank(rank, _) => ModsStop::Rank(rank, adder.warnings),
                 other => other,
             });
         }

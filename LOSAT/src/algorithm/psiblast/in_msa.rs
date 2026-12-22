@@ -418,6 +418,12 @@ pub(crate) fn pssm_from_msa(
                 &exception,
             )));
         }
+        Err(AlnError::Rank(warnings, rank)) => {
+            post_warnings(diagnostics, &warnings)?;
+            return Err(anyhow::Error::from(crate::cli::NativeError::rank(
+                "psiblast", &rank,
+            )));
+        }
         Err(AlnError::StdException(what)) => {
             return Err(crate::cli::NativeError {
                 exit: 255,
@@ -524,7 +530,7 @@ pub(crate) fn pssm_from_msa(
             ids: bioseq.ids.clone(),
             descr: (!descr.is_empty()).then_some(descr),
             inst,
-            annot: bioseq.content.annot(&bioseq.ids),
+            annot: bioseq.content.annot(),
         }))
     });
     Ok(msa_pssm_with_parameters(

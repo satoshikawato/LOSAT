@@ -1215,19 +1215,6 @@ fn gi_rank_of(env: &dyn Fn(&str) -> Option<OsString>) -> (GiRank, Option<&'stati
     }
 }
 
-/// LOSAT's refusal at the start of a run whose rank is `GiRank::Unreadable`, while a site that
-/// ranks a `gi` does not carry `seqid::rank::RankError` to its program's end yet
-/// (`seqid::rank::unmigrated`; removed with the last such site).
-fn unreadable_rank_refusal(rank: GiRank) -> Result<(), String> {
-    match rank {
-        GiRank::Unreadable(param) => Err(format!(
-            "the value of the environment variable {}, which NCBI BLAST+ cannot read as the boolean SeqId/{} (it fails where it first ranks a gi), is not supported by LOSAT",
-            param.variable, param.param
-        )),
-        _ => Ok(()),
-    }
-}
-
 /// What a program's reader of a database takes of its application settings
 /// (`ApplicationSettings::database`): the search path's registry entry.
 #[derive(Clone, Copy, Debug)]
@@ -2817,7 +2804,6 @@ fn settings_of(
         ncbirc_window_masker,
     );
     let (gi_rank, seq_id_rank_variable) = gi_rank_of(env);
-    unreadable_rank_refusal(gi_rank)?;
     let gi_rank = RunRank::new(gi_rank);
     Ok(ApplicationSettings {
         data_loaders: data_loaders_of(

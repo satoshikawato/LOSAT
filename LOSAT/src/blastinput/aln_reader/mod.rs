@@ -99,6 +99,11 @@ pub(crate) enum AlnError {
     /// An exception that nothing in the reader catches, thrown while a defline's modifiers are
     /// applied, after the warnings that NCBI posted before it.
     ModifierException(Vec<Vec<u8>>, Box<crate::ncbi_exception::NcbiException>),
+    /// The first rank of a `gi` of a run whose rank is unreadable, where a defline's protein
+    /// modifier makes the feature that the Bioseq's best id locates (`mods::ModsStop::Rank`),
+    /// after the warnings that NCBI posted before it: the run ends with the rank's post
+    /// (`cli::NativeError::rank`).
+    Rank(Vec<Vec<u8>>, crate::seqid::rank::RankError),
     /// A `std::exception` of the reader that nothing catches (`what()`): `Error: ` and its text,
     /// exit status 255.
     StdException(String),
@@ -286,8 +291,8 @@ fn entries(scanned: base::Scanned, ids: Vec<Vec<ParsedSeqId>>) -> Result<Alignme
     if !deflines.is_empty() {
         for (bioseq, defline) in bioseqs.iter_mut().zip(&deflines) {
             let defline = crate::ncbi_str::truncate_spaces(defline);
-            let applied =
-                mods::apply_defline(defline, bioseq.mol == Mol::Aa).map_err(|stop| match stop {
+            let applied = mods::apply_defline(defline, bioseq.mol == Mol::Aa, &bioseq.ids)
+                .map_err(|stop| match stop {
                     mods::ModsStop::Failure(mut failure) => {
                         let mut all = std::mem::take(&mut warnings);
                         all.append(&mut failure.warnings);
@@ -298,6 +303,11 @@ fn entries(scanned: base::Scanned, ids: Vec<Vec<ParsedSeqId>>) -> Result<Alignme
                         let mut all = std::mem::take(&mut warnings);
                         all.append(&mut posted);
                         AlnError::ModifierException(all, exception)
+                    }
+                    mods::ModsStop::Rank(rank, mut posted) => {
+                        let mut all = std::mem::take(&mut warnings);
+                        all.append(&mut posted);
+                        AlnError::Rank(all, rank)
                     }
                     mods::ModsStop::Undefined(cause) => AlnError::Undefined(cause),
                 })?;

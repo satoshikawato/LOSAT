@@ -693,49 +693,6 @@ pub fn find_best<'a, E>(
     Ok(best)
 }
 
-/// The ranks of the sites that do not carry a `RankError` to their program's end yet (line DBID
-/// item seqrank-junk, migrated program by program): until the last site carries it, the start
-/// refuses an unreadable value (`blastinput::ncbi_environment::gi_rank_of`), so these never meet
-/// one; `grep unmigrated` lists the sites left.
-pub mod unmigrated {
-    use super::{ParsedSeqId, RankError};
-
-    /// The value of a rank (or of a printing that ranks) at a site that does not carry the
-    /// error yet.
-    pub fn infallible<T>(result: Result<T, RankError>) -> T {
-        result.expect("the start refuses an unreadable SEQ_ID_* value until every rank site carries the error")
-    }
-
-    /// `super::text_score` of a site that does not carry the error yet.
-    pub fn text_score(id: &ParsedSeqId) -> i32 {
-        infallible(super::text_score(id))
-    }
-
-    /// `super::best_rank_score` of a site that does not carry the error yet.
-    pub fn best_rank_score(id: &ParsedSeqId) -> i32 {
-        infallible(super::best_rank_score(id))
-    }
-
-    /// `super::fasta_aa_score` of a site that does not carry the error yet.
-    pub fn fasta_aa_score(id: &ParsedSeqId) -> i32 {
-        infallible(super::fasta_aa_score(id))
-    }
-
-    /// `super::fasta_na_score` of a site that does not carry the error yet.
-    pub fn fasta_na_score(id: &ParsedSeqId) -> i32 {
-        infallible(super::fasta_na_score(id))
-    }
-
-    /// `super::find_best` of an infallible score.
-    pub fn find_best<'a>(
-        ids: impl IntoIterator<Item = &'a ParsedSeqId>,
-        score: impl Fn(&ParsedSeqId) -> i32,
-    ) -> Option<&'a ParsedSeqId> {
-        let Ok(best) = super::find_best::<std::convert::Infallible>(ids, |id| Ok(score(id)));
-        best
-    }
-}
-
 #[cfg(test)]
 #[path = "rank_tests.rs"]
 mod tests;

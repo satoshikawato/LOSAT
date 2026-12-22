@@ -57,10 +57,10 @@ fn numbers_past_int_and_long_ranges_are_runs() {
 // The title is what the modifiers leave of the defline; an unrecognized modifier stays in it.
 #[test]
 fn the_title_is_the_defline_without_its_modifiers() {
-    let applied = apply_defline(b"a title [organism=Homo sapiens] more", true).unwrap();
+    let applied = apply_defline(b"a title [organism=Homo sapiens] more", true, &[]).unwrap();
     assert_eq!(applied.title.as_deref(), Some(&b"a title more"[..]));
     assert!(applied.effects.content.has_any());
-    let applied = apply_defline(b"[organism=Homo sapiens]", true).unwrap();
+    let applied = apply_defline(b"[organism=Homo sapiens]", true, &[]).unwrap();
     assert!(applied.title.is_none());
 }
 
@@ -127,7 +127,7 @@ fn the_tables_name_values_of_their_enumerations() {
     }
     for defline in &deflines {
         for protein in [true, false] {
-            if let Ok(applied) = apply_defline(defline.as_bytes(), protein) {
+            if let Ok(applied) = apply_defline(defline.as_bytes(), protein, &[]) {
                 let _ = applied.effects.content.descriptors();
             }
         }
@@ -135,16 +135,21 @@ fn the_tables_name_values_of_their_enumerations() {
     // Each table entry is accepted (the defline is not refused and writes a descriptor), so the
     // loop above made a value for it.
     for (key, name) in TECH {
-        let applied = apply_defline(format!("[tech={}]", text(key)).as_bytes(), true).unwrap();
+        let applied = apply_defline(format!("[tech={}]", text(key)).as_bytes(), true, &[]).unwrap();
         assert!(applied.effects.content.has_any(), "tech {name}");
     }
     for (key, name) in COMPLETENESS {
-        let applied =
-            apply_defline(format!("[completeness={}]", text(key)).as_bytes(), true).unwrap();
+        let applied = apply_defline(
+            format!("[completeness={}]", text(key)).as_bytes(),
+            true,
+            &[],
+        )
+        .unwrap();
         assert!(applied.effects.content.has_any(), "completeness {name}");
     }
     for (key, name, _) in BIOMOL {
-        let applied = apply_defline(format!("[mol-type={}]", text(key)).as_bytes(), false).unwrap();
+        let applied =
+            apply_defline(format!("[mol-type={}]", text(key)).as_bytes(), false, &[]).unwrap();
         assert!(applied.effects.content.has_any(), "mol-type {name}");
     }
     for name in SUBSOURCE {

@@ -290,3 +290,37 @@ fn modifier_content_and_the_molecule() {
         .set_mol
         .is_none());
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/readers/feature_mod_apply.cpp:160-204
+/// Line DBID item seqrank-junk: a row's first protein modifier makes its feature, located by the
+/// best of the row's ids, which ranks them where `GetSeqEntry` reads the alignment
+/// (`x_GetWholeSeqLoc`, `descr::Content::protein`). A row without a `gi` reads nothing (its
+/// feature is on its id); with `SEQ_ID_AVOID_GI=junk` a row whose ids hold a `gi` fails there
+/// (`AlnError::Rank`), after the warnings of the rows before it and of its modifiers before
+/// `protein` (`aaa`), not of those after it (`zzz`) or of the rows after it.
+#[test]
+fn a_protein_modifier_ranks_the_row_ids_at_the_read() {
+    use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
+    let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let rank = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception, GiRank::Default);
+    let GiRank::Unreadable(param) = rank else {
+        panic!("an unreadable rank");
+    };
+    let _run = enter(RunRank::new(rank));
+    let local =
+        read_alignment(b">q1 [protein=a] t\nMKVLA-GT\n>s1\nMKVIAAGT\n>s2\n-KVLAAGT\n").unwrap();
+    let prot = local.bioseqs[0].content.protein.as_ref().unwrap();
+    assert_eq!(prot.whole.as_ref(), local.bioseqs[0].ids.first());
+    let text = b">q1 [foo=1] t\nMKVLA-GT\n>gi|111 [aaa=1][protein=a][zzz=1] t\nMKVIAAGT\n\
+        >s2 [bbb=1][protein=b]\n-KVLAAGT\n";
+    assert_eq!(
+        read_alignment(text),
+        Err(AlnError::Rank(
+            vec![
+                b"Unrecognized modifier: foo.".to_vec(),
+                b"Unrecognized modifier: aaa.".to_vec()
+            ],
+            RankError(param)
+        ))
+    );
+}

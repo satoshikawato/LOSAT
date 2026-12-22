@@ -1162,89 +1162,71 @@ pub(crate) struct AddedHandles {
     classes: FxHashMap<u64, Vec<usize>>,
 }
 
-/// A slot of [`HandleKeys`]: an item, or [`HandleSlot::EMPTY`].
-trait HandleSlot: Copy {
-    /// The slot that holds no item (no item is it).
-    const EMPTY: Self;
-
-    /// Whether the slot holds no item.
-    fn is_empty(&self) -> bool;
-}
-
-/// The start of a handle in [`HandleSet`]'s bytes: below `usize::MAX`, as a `Vec`'s length is at
-/// most `isize::MAX`.
-impl HandleSlot for usize {
-    const EMPTY: Self = usize::MAX;
-
-    fn is_empty(&self) -> bool {
-        *self == usize::MAX
-    }
-}
-
-/// A key and a Bioseq of [`AddedHandles`]: the Bioseq's number below `usize::MAX`, as it numbers
-/// a Bioseq held in memory.
-impl HandleSlot for (u64, usize) {
-    const EMPTY: Self = (0, usize::MAX);
-
-    fn is_empty(&self) -> bool {
-        self.1 == usize::MAX
-    }
-}
-
 /// Items under the keys of their `CSeq_id_Handle`s (`hash_handle_bytes` of the `mask_handle_key`
 /// bytes), each found by its key and confirmed by the handle itself, as a key is only a hash of
 /// the handle, which two handles may share: the one form in which [`AddedHandles`] (a Bioseq
 /// whose ids hold the handle) and [`HandleSet`] (the handle's bytes) find a handle by its key.
 /// An open-addressing table: a power of two of slots (none until an item is added), each an item
-/// or empty; an item is in the first empty slot from its key's (the key's low bits, then the next
-/// slots: linear probing), and at most 7/8 of the slots are full, so that a lookup ends at an empty
-/// slot and finds the items of one key in the order added. A slot holds only what its owner needs
-/// to tell the item's key again when the table grows: [`HandleSet`]'s holds the start of the
-/// handle's bytes, whose hash is the key; [`AddedHandles`]'s holds the key beside the Bioseq (a
-/// Bioseq has a handle for each of its ids).
+/// with its key's tag (`key_tag`, never 0) or empty (tag 0); an item is in the first empty slot
+/// from its key's (the key's low bits, then the next slots: linear probing), and at most 7/8 of
+/// the slots are full, so that a lookup ends at an empty slot and finds the items of one key in
+/// the order added. A lookup reads only the items whose tag is its key's: an item of a key whose
+/// tag differs is passed by its tag, without reading what the item names ([`HandleSet`]'s bytes).
+/// A slot holds only what its owner needs to tell the item's key again when the table grows:
+/// [`HandleSet`]'s holds the start of the handle's bytes, whose hash is the key; [`AddedHandles`]'s
+/// holds the key beside the Bioseq (a Bioseq has a handle for each of its ids).
 #[derive(Debug, Default)]
 struct HandleKeys<S> {
-    /// The slots: none, or a power of two of them.
+    /// Each slot's tag: 0 where the slot is empty, else its item's key's (`key_tag`).
+    tags: Vec<u8>,
+    /// Each slot's item (in an empty slot, one that was there or `S::default()`, never read).
     slots: Vec<S>,
     /// The number of full slots.
     len: usize,
 }
 
-impl<S: HandleSlot> HandleKeys<S> {
+/// The tag of `key` in [`HandleKeys`]: its top 7 bits, with the 8th bit set so that no tag is 0
+/// (an empty slot's). A key's slot is taken from its low bits, so that the tag tells apart most
+/// keys whose items meet in one run of full slots.
+fn key_tag(key: u64) -> u8 {
+    (key >> 57) as u8 | 0x80
+}
+
+impl<S: Copy + Default> HandleKeys<S> {
     /// The first item of `key`, in the order added, for which `holds` is true. `holds` is asked of
-    /// each item from the key's slot to the first empty one, items of other keys among them.
+    /// each item with the key's tag from the key's slot to the first empty one, items of other
+    /// keys of the tag among them.
     fn holder(&self, key: u64, mut holds: impl FnMut(S) -> bool) -> Option<S> {
-        let mask = self.slots.len().checked_sub(1)?;
+        let mask = self.tags.len().checked_sub(1)?;
+        let tag = key_tag(key);
         let mut at = key as usize & mask;
         loop {
-            let slot = self.slots[at];
-            if slot.is_empty() {
-                return None;
+            match self.tags[at] {
+                0 => return None,
+                full if full == tag && holds(self.slots[at]) => return Some(self.slots[at]),
+                _ => at = (at + 1) & mask,
             }
-            if holds(slot) {
-                return Some(slot);
-            }
-            at = (at + 1) & mask;
         }
     }
 
     /// Adds `item` under `key` (an item whose handle no item of the key holds,
     /// [`HandleKeys::holder`]); `key_of` tells the key of each item held where the table grows.
     fn add(&mut self, key: u64, item: S, key_of: impl FnMut(S) -> u64) {
-        if self.len >= self.slots.len() - self.slots.len() / 8 {
+        if self.len >= self.tags.len() - self.tags.len() / 8 {
             self.grow(key_of);
         }
         self.place(key, item);
         self.len += 1;
     }
 
-    /// Writes `item` in the first empty slot from `key`'s.
+    /// Writes `item` with `key`'s tag in the first empty slot from `key`'s.
     fn place(&mut self, key: u64, item: S) {
-        let mask = self.slots.len() - 1;
+        let mask = self.tags.len() - 1;
         let mut at = key as usize & mask;
-        while !self.slots[at].is_empty() {
+        while self.tags[at] != 0 {
             at = (at + 1) & mask;
         }
+        self.tags[at] = key_tag(key);
         self.slots[at] = item;
     }
 
@@ -1252,19 +1234,20 @@ impl<S: HandleSlot> HandleKeys<S> {
     /// (`key_of`). The items are moved from an empty slot on, so that each run of full slots moves
     /// from its start and the items of one key stay in the order added.
     fn grow(&mut self, mut key_of: impl FnMut(S) -> u64) {
-        let size = (self.slots.len() * 2).max(8);
-        let old = std::mem::replace(&mut self.slots, vec![S::EMPTY; size]);
-        let from = old.iter().position(|slot| slot.is_empty()).unwrap_or(0);
-        for &slot in old[from..].iter().chain(&old[..from]) {
-            if !slot.is_empty() {
-                self.place(key_of(slot), slot);
+        let size = (self.tags.len() * 2).max(8);
+        let tags = std::mem::replace(&mut self.tags, vec![0; size]);
+        let slots = std::mem::replace(&mut self.slots, vec![S::default(); size]);
+        let from = tags.iter().position(|&tag| tag == 0).unwrap_or(0);
+        for at in (from..tags.len()).chain(0..from) {
+            if tags[at] != 0 {
+                self.place(key_of(slots[at]), slots[at]);
             }
         }
     }
 
     /// Empties the table, keeping its slots.
     fn clear(&mut self) {
-        self.slots.fill(S::EMPTY);
+        self.tags.fill(0);
         self.len = 0;
     }
 }
@@ -1335,7 +1318,9 @@ impl HandleSet {
     /// allocates.
     #[cfg(test)]
     pub(crate) fn capacity(&self) -> usize {
-        self.keys.slots.capacity() * std::mem::size_of::<usize>() + self.bytes.capacity()
+        self.keys.tags.capacity()
+            + self.keys.slots.capacity() * std::mem::size_of::<usize>()
+            + self.bytes.capacity()
     }
 }
 

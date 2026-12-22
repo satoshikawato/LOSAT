@@ -719,7 +719,8 @@ fn a_handle_set_tells_two_handles_of_one_key_apart() {
 // `HandleSet`. An empty table allocates nothing and finds nothing; one item is found by its key's
 // slot, not by another key's; the table grows where an item would fill more than 7/8 of its slots;
 // it finds the items of a key in the order added, where keys share their slot or their low bits
-// and where a run of full slots wraps past the last slot when the table grows.
+// and where a run of full slots wraps past the last slot when the table grows. (The keys here are
+// below 2^57: one tag for all, so that a lookup asks each item of its run.)
 #[test]
 fn handle_keys_find_the_items_of_a_key_in_the_order_added() {
     let visited = |keys: &HandleKeys<usize>, key: u64| {
@@ -732,15 +733,16 @@ fn handle_keys_find_the_items_of_a_key_in_the_order_added() {
         seen
     };
     let mut keys = HandleKeys::<usize>::default();
-    assert_eq!(keys.slots.capacity(), 0);
+    assert_eq!((keys.tags.capacity(), keys.slots.capacity()), (0, 0));
     assert_eq!(keys.holder(5, |_| true), None);
     keys.add(5, 40, |_| 5);
-    assert_eq!((keys.len, keys.slots.len()), (1, 8));
+    assert_eq!((keys.len, keys.tags.len(), keys.slots.len()), (1, 8, 8));
     assert_eq!(keys.holder(5, |item| item == 40), Some(40));
     assert_eq!(keys.holder(5, |item| item == 41), None);
     assert_eq!(keys.holder(6, |_| true), None);
     keys.clear();
     assert_eq!((keys.len, keys.slots.len()), (0, 8));
+    assert_eq!(keys.tags, [0; 8]);
     assert_eq!(keys.holder(5, |_| true), None);
 
     // Items 0-2 under key 7, the last of 8 slots: their run wraps to slots 0 and 1. The table
@@ -751,7 +753,15 @@ fn handle_keys_find_the_items_of_a_key_in_the_order_added() {
     for item in 0..7 {
         keys.add(wrapping(item), item, wrapping);
     }
-    assert_eq!(keys.slots, [1, 2, 3, 4, 5, 6, usize::MAX, 0]);
+    // Each full slot and its item: slot 6 is empty.
+    let full: Vec<(usize, usize)> = (0..8)
+        .filter(|&at| keys.tags[at] != 0)
+        .map(|at| (at, keys.slots[at]))
+        .collect();
+    assert_eq!(
+        full,
+        [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (7, 0)]
+    );
     keys.add(wrapping(7), 7, wrapping);
     assert_eq!(keys.slots.len(), 16);
     assert_eq!(visited(&keys, 7), [0, 1, 2, 7]);
@@ -797,18 +807,75 @@ fn handle_keys_find_the_items_of_a_key_in_the_order_added() {
     }
 }
 
+// Line RG-XT item X7-2k (review S2, the tags): a lookup asks `holds` only of the items of its run
+// whose tag (`key_tag`, the key's top 7 bits) is its key's, and passes the others unread; the items
+// of two keys of one slot and one tag are asked, and `holds` tells them apart.
+#[test]
+fn handle_keys_pass_the_items_of_another_tag() {
+    // Keys 9 and 9 + 2^60 share their slot in every table below 2^60 slots, not their tag.
+    let (low, high, other) = (9, 9 | (1 << 60), 9 | (1 << 58));
+    assert_eq!(
+        [low, high, other, u64::MAX].map(key_tag),
+        [0x80, 0x88, 0x82, 0xff]
+    );
+    let key_of = |item: usize| if item % 2 == 0 { low } else { high };
+    let mut keys = HandleKeys::<usize>::default();
+    for item in 0..20 {
+        keys.add(key_of(item), item, key_of);
+    }
+    assert_eq!((keys.len, keys.tags.len()), (20, 32));
+    let asked = |key: u64| {
+        let mut asked = Vec::new();
+        assert_eq!(
+            keys.holder(key, |item| {
+                asked.push(item);
+                false
+            }),
+            None
+        );
+        asked
+    };
+    for key in [low, high] {
+        let added: Vec<usize> = (0..20).filter(|&item| key_of(item) == key).collect();
+        assert_eq!(asked(key), added);
+        for &item in &added {
+            assert_eq!(keys.holder(key, |held| held == item), Some(item));
+        }
+    }
+    // A key of the slot with a third tag asks none of them.
+    assert!(asked(other).is_empty());
+    // Keys 9 and 9 + 2^56: one slot and one tag (`AddedHandles`'s slots, a key beside each item).
+    let near = 9 | (1 << 56);
+    assert_eq!(key_tag(near), key_tag(low));
+    let mut keys = HandleKeys::<(u64, usize)>::default();
+    for (item, key) in [low, near, low, near].into_iter().enumerate() {
+        keys.add(key, (key, item), |(key, _)| key);
+    }
+    for (key, items) in [(low, [0, 2]), (near, [1, 3])] {
+        let mut asked = Vec::new();
+        let found = keys.holder(key, |(held, item)| {
+            asked.push(item);
+            held == key && item == items[1]
+        });
+        assert_eq!(found, Some((key, items[1])));
+        assert_eq!(asked, (0..=items[1]).collect::<Vec<usize>>());
+    }
+}
+
 // Line RG-XT item X7-2k (review S2): a `HandleSet` of 300 handles holds each once and tells each
 // from the others by its bytes as its table grows from 8 slots to 512, which takes each handle's
 // key again from the bytes: under their own keys, under keys alike in their low 32 bits (every
-// handle's slot the same), and under one key for all.
+// handle's slot the same), under keys of one tag (their top 7 bits cleared), and under one key for
+// all (one slot and one tag).
 #[test]
 fn a_handle_set_keeps_its_handles_apart_as_it_grows() {
     let handles: Vec<Vec<u8>> = (0..300)
         .map(|n| with_handle_key(&id(&format!("lcl|rd{n:010}")), <[u8]>::to_vec).expect("a handle"))
         .collect();
-    let forms: [fn(&[u8]) -> u64; 3] = [
+    let forms: [fn(&[u8]) -> u64; 4] = [
         hash_handle_bytes,
         |handle| hash_handle_bytes(handle) << 32,
+        |handle| hash_handle_bytes(handle) & !(0x7f << 57),
         |_| 1,
     ];
     for key_of in forms {
@@ -819,7 +886,7 @@ fn a_handle_set_keeps_its_handles_apart_as_it_grows() {
         for handle in &handles {
             assert!(!set.insert_handle(handle, key_of));
         }
-        assert_eq!((set.keys.len, set.keys.slots.len()), (300, 512));
+        assert_eq!((set.keys.len, set.keys.tags.len()), (300, 512));
         // A handle that is the start of a held one is another handle.
         let first = &handles[0];
         assert!(set.insert_handle(&first[..first.len() - 1], key_of));

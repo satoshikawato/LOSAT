@@ -1641,9 +1641,16 @@ fn strategy_and_archive_databases_are_refused() {
             outfmt.into(),
         ]
     };
-    // LOSAT Web's blast_formatter run reads the same files.
+    // LOSAT Web's blast_formatter run reads the same files, which its check of a `-logfile` naming
+    // a file compares with that name (`blast_formatter::read_files`; the name of `web.log` is none
+    // of the database's files).
+    let with_web_log = |argv: &[OsString]| -> Vec<OsString> {
+        let mut words = argv.to_vec();
+        words.extend(["-logfile".into(), dir.join("web.log").into_os_string()]);
+        words
+    };
     let web_reads = |argv: &[OsString], name: &str| {
-        let (for_log, _) = crate::blast_formatter::read_files(argv);
+        let (for_log, _) = crate::blast_formatter::read_files(&with_web_log(argv));
         crate::utils::test_dir::lists_file(&for_log, &dir.join(name))
     };
     // The pairwise report shows the subjects and looks the ids of its alignments up in the id
@@ -1731,7 +1738,7 @@ fn strategy_and_archive_databases_are_refused() {
         ]
     };
     let web_index = |argv: &[OsString]| {
-        let (for_log, _) = crate::blast_formatter::read_files(argv);
+        let (for_log, _) = crate::blast_formatter::read_files(&with_web_log(argv));
         for_log.iter().any(|file| file.ends_with(b"taxdb.bti"))
     };
     for (outfmt, read, unread) in [

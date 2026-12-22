@@ -2089,6 +2089,61 @@ fn a_held_hit_whose_bioseq_build_throws_leaves_the_later_hits_to_load() {
     assert!(!loads.throws.contains_key(&2) && passed.contains(&2));
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513-515
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+// `ParsedSubject::hidden_by_query`)
+// Line PS item PS-FQB-O3, row `db.fqb.o3.ps.pf0.np.it1.6` (NCBI BLAST+ 2.17.0, psiblast
+// `-parse_deflines`, the prefetch off, outfmt 6): psiblast reads one query per batch, and the
+// scope of the batch of the query that holds the dual record's Seq-align id finds it as a query
+// (`CallReads::found`) and asks no loader for it, while the other query's report loads it and its
+// Bioseq's build throws. The subject's throw (`HitLoads::thrown`, by subject alone) is that other
+// report's: the default table writes the catch's row there and the found query's rows in the
+// report whose scope finds it (`HitLoads::thrown_in`), in either order of the two queries.
+#[test]
+fn a_subject_found_in_one_report_throws_only_in_the_report_that_loads_it() {
+    let parsed = [sequence(
+        vec![
+            pdb_id("1AB1", Some(321), None),
+            pdb_id("1AB1", Some(65), None),
+        ],
+        0,
+    )];
+    assert!(parsed[0].bioseq_load_throws());
+    let read = |batch: usize| ReportRead {
+        one_by_one: true,
+        batch: Some(batch),
+        prefetch_fails: false,
+    };
+    // The report (0 or 1) whose scope finds the subject.
+    for found in [0, 1] {
+        let call = CallReads {
+            found: [(found, 0)].into_iter().collect(),
+            ..CallReads::default()
+        };
+        let loads = HitLoads::of_call(
+            LoadsBefore::none(),
+            Some(RunThrow::every_row(AfterThrow::WritesRow)),
+            [(read(0), vec![Some(0)]), (read(1), vec![Some(0)])],
+            |key: usize| parsed.get(key),
+            |_: usize, _: usize| 0,
+            (&call, NO_HOLDER_LINES),
+        );
+        let loads_it = 1 - found;
+        assert!(loads.thrown(0).is_some(), "found in report {found}");
+        assert!(loads.found(found, 0) && !loads.found(loads_it, 0));
+        assert!(
+            loads.thrown_in(found, 0).is_none(),
+            "found in report {found}"
+        );
+        assert_eq!(
+            loads.thrown_in(loads_it, 0),
+            loads.thrown(0),
+            "found in report {found}"
+        );
+        assert!(!loads.run_ended(), "found in report {found}");
+    }
+}
+
 // Line PS, PS15b-5 (fix 3): psiblast's first round of `-num_iterations 2` hands its held report on
 // to the second round (`HitLoads::hand_held_on`) and makes its bytes as the `Hit`'s load would give
 // them then: where neither the scope's cache nor the loader's registrant gives anything for T's

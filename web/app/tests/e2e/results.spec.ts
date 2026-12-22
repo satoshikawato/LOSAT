@@ -139,6 +139,48 @@ function outfmt6Rows(text: string): string[][] {
     .map((line) => line.split('\t'));
 }
 
+/**
+ * NCBI's table of each query of an outfmt 0 text ("Sequences producing significant alignments"):
+ * by the query's first word (after `Query= `), the rows by their first word (the Subject ID), each
+ * row's Max Score, Total Score, Query Cover and E value as the table writes them (the columns from
+ * the position of the `(Bits)` header on).
+ */
+function descriptionTables(text: string): Map<string, Map<string, string[]>> {
+  const tables = new Map<string, Map<string, string[]>>();
+  const lines = text.split('\n');
+  let query = '';
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.startsWith('Query= ')) query = line.slice('Query= '.length).trim().split(/\s+/)[0]!;
+    if (!line.startsWith('Sequences producing significant alignments:')) continue;
+    const at = line.indexOf('(Bits)');
+    const rows = new Map<string, string[]>();
+    // A blank line, then the rows up to the next blank line.
+    for (i += 2; i < lines.length && lines[i]!.trim() !== ''; i++) {
+      const row = lines[i]!;
+      const id = row.split(/\s+/)[0]!;
+      expect(rows.has(id), `one row for ${id} in the table of ${query}`).toBe(false);
+      rows.set(id, row.slice(at).trim().split(/\s+/).slice(0, 4));
+    }
+    tables.set(query, rows);
+  }
+  return tables;
+}
+
+/** The native CLI's outfmt 0 (`-sorthits 0`, one thread) of a search, as NCBI's tables (`descriptionTables`). */
+function nativeTables(cli: string, args: readonly string[], cwd?: string): Map<string, Map<string, string[]>> {
+  const run = spawnSync(cli, [...args, '-outfmt', '0', '-sorthits', '0', '-num_threads', '1'], { cwd, maxBuffer: 1 << 28 });
+  expect(run.status, String(run.stderr)).toBe(0);
+  return descriptionTables(String(run.stdout));
+}
+
+/** The cells of the Descriptions in the order of the columns of `descriptionTables`. */
+const TABLE_CELLS = ['maxscore', 'totalscore', 'querycover', 'evalue'] as const;
+/** A bit score as NCBI's table writes it (`%4.1lf` up to 99.9, a whole number above), trimmed. */
+const TABLE_BITS = /^\d+(\.\d)?$/;
+/** An E value as NCBI's table writes it (`0.0`; below 0.0009 `de-XX`; else 3, 2, 1 or no decimals), trimmed. */
+const TABLE_EVALUE = /^(\d+(\.\d{1,3})?|\de-\d{2,3})$/;
+
 /** The records of a FASTA file: the ID (the title's first word) and the number of residues. */
 function fastaRecords(bytes: Buffer): { id: string; length: number }[] {
   return bytes
@@ -545,9 +587,9 @@ const DESCRIBE = JSON.parse(readFileSync(join(REPOSITORY, 'web/app/src/infra/fak
 // --- every program -----------------------------------------------------------------------------
 
 for (const c of PROGRAM_CASES) {
-  test(`${LABELS[c.id]}: the header block is the run's; the Descriptions, Graphic Summary and HSP table are the outfmt 6 rows, the Alignments outfmt 0's text; units, frames and run details`, async ({
+  test(`${LABELS[c.id]}: the header block is the run's; the Descriptions are the outfmt 6 subjects with the values of NCBI's table, the Graphic Summary and HSP table the outfmt 6 rows, the Alignments outfmt 0's text; units, frames and run details`, async ({
     page,
-  }) => {
+  }, testInfo) => {
     const translated = c.frameLine !== undefined;
     // The desktop size of the screen review (S13): the tables fit their pane.
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -568,6 +610,14 @@ for (const c of PROGRAM_CASES) {
     const outputs = await readOutputs(page, 1);
     const rows = outfmt6Rows(outputs.text[6]);
     const out0 = outputs.text[0];
+    // The values of the Descriptions: NCBI's table of the native CLI's outfmt 0 for the same search (the
+    // cells hold that table's text, stream 15). Without the CLI, only their form is checked.
+    const tables =
+      BUILD_HAS_ENGINE && NATIVE !== undefined
+        ? nativeTables(NATIVE, [c.id, '-query', join(REPOSITORY, 'LOSAT/tests/fasta', c.query), '-subject', join(REPOSITORY, 'LOSAT/tests/fasta', c.subject)])
+        : undefined;
+    if (BUILD_HAS_ENGINE && NATIVE === undefined)
+      testInfo.annotations.push({ type: 'skip', description: `The Descriptions' values not compared: LOSAT_WEB_NATIVE not set (${NO_NATIVE_REASON})` });
 
     // The header block (NCBI's Job Title, RID, Program, Query ID ...) holds the run's snapshot.
     const [queries, subjects] = [fastaRecords(queryFile), fastaRecords(subjectFile)];
@@ -683,7 +733,7 @@ for (const c of PROGRAM_CASES) {
       if (queries.length > 1) await expect(queryRow).toContainText(`${c.units.query} · ${plural(sseqids.length, 'subject')}, ${plural(queryRows.length, 'HSP')}`);
       last = { qIdx, rows: queryRows, subjects: sseqids.length };
 
-      // The Descriptions, in the engine's order: the bit score and the E value of the subject's best outfmt 6 row.
+      // The Descriptions, in the engine's order: the values of the subject's row of NCBI's table.
       await show(page, 'hits');
       await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', String(sseqids.length));
       const drawnSubjects = await subjectRows(page).count();
@@ -694,11 +744,20 @@ for (const c of PROGRAM_CASES) {
         expect(order).toBe(i + 1);
         const pair = queryRows.filter((fields) => fields[1] === sseqids[order - 1]);
         expect(await text(row.locator('[data-field="sseqid"]'))).toBe(sseqids[order - 1]);
-        const best = pair.reduce((a, b) => (Number(b[11]) > Number(a[11]) ? b : a));
-        expect(await text(row.locator('[data-field="maxscore"]'))).toBe(best[11]);
-        expect(await text(row.locator('[data-field="evalue"]'))).toBe(best[10]);
-        if (pair.length === 1) expect(await text(row.locator('[data-field="totalscore"]'))).toBe(best[11]);
-        expect(await text(row.locator('[data-field="querycover"]'))).toMatch(BUILD_HAS_ENGINE ? /^\d{1,3}%$/ : /^FAKE$/);
+        const cells = await Promise.all(TABLE_CELLS.map(async (field) => (await text(row.locator(`[data-field="${field}"]`))).trim()));
+        if (tables !== undefined) {
+          // Per. Ident is left out: the CLI's table writes it as a whole number.
+          const tableRow = tables.get(qseqid)?.get(sseqids[order - 1]!);
+          expect(tableRow, `the row of ${sseqids[order - 1]} in NCBI's table of ${qseqid}`).toBeDefined();
+          expect(cells, `the values of ${sseqids[order - 1]}`).toEqual(tableRow);
+        }
+        const [max, total, cover, evalue] = cells as [string, string, string, string];
+        // One HSP: its bit score is the Max Score and the Total Score.
+        if (pair.length === 1) expect(total).toBe(max);
+        expect(max).toMatch(BUILD_HAS_ENGINE ? TABLE_BITS : /^FAKE$/);
+        expect(total).toMatch(BUILD_HAS_ENGINE ? TABLE_BITS : /^FAKE$/);
+        expect(cover).toMatch(BUILD_HAS_ENGINE ? /^\d{1,3}%$/ : /^FAKE$/);
+        expect(evalue).toMatch(BUILD_HAS_ENGINE ? TABLE_EVALUE : /^FAKE$/);
         expect(await text(row.locator('[data-field="pident"]'))).toMatch(BUILD_HAS_ENGINE ? /^\d{1,3}\.\d\d%$/ : /^FAKE$/);
       }
 
@@ -2429,7 +2488,7 @@ test('the query list: one Tab stop; the keys move the focus beyond the drawn row
   await expect(item(148)).toBeFocused();
 });
 
-test('over a thousand subjects: the Descriptions show a subject chosen in the Dot Plot; the keys reach every row, and the rows are the CLI outfmt 6', async ({
+test('over a thousand subjects: the Descriptions show a subject chosen in the Dot Plot; the keys reach every row; the rows are the subjects of the CLI outfmt 6 with the values of the table in its outfmt 0', async ({
   page,
 }, testInfo) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine has three subjects');
@@ -2454,6 +2513,7 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
 
   // The first HSP of each subject in the CLI's outfmt 6, in its order (the Descriptions' order).
   let firstRows: string[][] | undefined;
+  let table: Map<string, string[]> | undefined;
   if (NATIVE === undefined) testInfo.annotations.push({ type: 'skip', description: `The rows' values: ${NO_NATIVE_REASON}` });
   else {
     const directory = testInfo.outputPath('many-subjects');
@@ -2474,14 +2534,20 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
       firstRows.push(fields);
     }
     expect(firstRows).toHaveLength(1100);
+    // The values of the Descriptions: the rows of NCBI's table in the CLI's outfmt 0 of the same search.
+    const tables = nativeTables(NATIVE, ['blastn', '-query', 'query.fa', '-subject', 'subject.fa', '-max_target_seqs', '5000'], directory);
+    expect([...tables.keys()]).toEqual(['q1']);
+    table = tables.get('q1')!;
+    expect(table.size).toBe(1100);
   }
   const expectRow = async (row: Locator) => {
     const order = Number(await row.getAttribute('data-order'));
-    if (firstRows === undefined) return;
+    if (firstRows === undefined || table === undefined) return;
     const fields = firstRows[order - 1]!;
     await expect(row.locator('[data-field="sseqid"]')).toHaveText(fields[1]!);
-    await expect(row.locator('[data-field="evalue"]')).toHaveText(fields[10]!);
-    await expect(row.locator('[data-field="maxscore"]')).toHaveText(fields[11]!.trim());
+    const values = table.get(fields[1]!);
+    expect(values, `the row of ${fields[1]} in NCBI's table`).toBeDefined();
+    for (const [i, field] of TABLE_CELLS.entries()) await expect(row.locator(`[data-field="${field}"]`)).toHaveText(values![i]!);
   };
   const byOrder = (order: number) => subjectRows(page).and(page.locator(`[data-order="${order}"]`));
 

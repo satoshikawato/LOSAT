@@ -134,6 +134,13 @@ where
     R: Send,
 {
     validate_threads(requested)?;
+    // No NCBI counterpart: the large blocks that the search's workers freed go back to the kernel
+    // once they finish (`utils::x_alloc`).
+    let work = move |search: &SearchPool<'_>| -> Result<R> {
+        let result = work(search);
+        crate::utils::x_alloc::x_release_idle();
+        result
+    };
     #[cfg(feature = "parallel")]
     if requested > 1 {
         // The run's pool was reported once, when the run built it.

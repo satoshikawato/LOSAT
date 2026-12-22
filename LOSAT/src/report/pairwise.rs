@@ -204,6 +204,15 @@ impl PairwiseConfig {
             .as_ref()
             .map(|query| query.skipped_id(parsed, s_idx))
     }
+
+    /// The OIDs that the ids of an unreadable query's lines read (`UnreadableQuery::oids`), for
+    /// the line of each HSP skipped before the display (`write_hsp_skipped`), whose subject can be
+    /// another than the heading's.
+    fn unreadable_query_oids(&self) -> Option<&[u32]> {
+        self.unreadable_query
+            .as_ref()
+            .and_then(|query| query.oids.as_deref())
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:108-140
@@ -1395,21 +1404,7 @@ impl SubjectHeading<'_> {
         }
     }
 
-    /// Seq-id text written by `write_skipped_alignment` for a per-HSP skip (`skips_pairwise_hsp`).
-    fn skip_id(self, parsed: ParsedSubjects<'_>, oids: Option<&[u32]>, s_idx: u32) -> Vec<u8> {
-        match self {
-            SubjectHeading::Database(DatabaseHeading::Skipped(id)) => id.to_vec(),
-            SubjectHeading::Database(DatabaseHeading::Parsed(subject, _)) => {
-                subject.skipped_id().to_vec()
-            }
-            SubjectHeading::Database(DatabaseHeading::Title(..)) => {
-                subject_skipped_id(parsed, oids, s_idx)
-            }
-            SubjectHeading::Record(_) => subject_skipped_id(parsed, None, s_idx),
-        }
-    }
-
-    /// Writes the subject heading (`Database` or `Record`), returning `Some(skip_id)` when the
+    /// Writes the subject heading (`Database` or `Record`), returning `Some(id)` when the
     /// heading itself throws and each alignment is skipped instead.
     #[allow(clippy::too_many_arguments)]
     fn write_heading<W: Write>(
@@ -1566,9 +1561,14 @@ fn write_subject_part<'h, W: Write>(
         group.heading_subject(key),
     );
     if !config.seq_align_ids.is_empty() && heading(key).continued {
-        let skip_id = heading_of(key).skip_id(records, oids, s_idx);
         return write_continued_subject_part(
-            writer, probe, &skip_id, hits, indices, part, write_hsp,
+            writer,
+            probe,
+            (records, oids),
+            hits,
+            indices,
+            part,
+            write_hsp,
         );
     }
     let posts = std::cell::RefCell::new(Vec::new());
@@ -1605,12 +1605,13 @@ fn write_subject_part<'h, W: Write>(
 /// `previousId` (`QueryGroup::heading`'s `continued`): NCBI asks for no heading
 /// (`showDefLine` is false), so none is made or tried and its registries are not read; each HSP
 /// is written by `write_hsp`, or, where it is skipped before the display
-/// (`PairwiseHit::skips_pairwise_hsp`), as NCBI's line with `skip_id`. Also the alignments of a
-/// subject each of whose HSPs is skipped so (`write_subject_with_skips`), which start no heading.
+/// (`PairwiseHit::skips_pairwise_hsp`), as NCBI's line with the id of the HSP's own subject
+/// (`write_hsp_skipped`). Also the alignments of a subject each of whose HSPs is skipped so
+/// (`write_subject_with_skips`), which start no heading.
 fn write_continued_subject_part<W: Write>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
-    skip_id: &[u8],
+    subjects: (ParsedSubjects<'_>, Option<&[u32]>),
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
@@ -1622,7 +1623,7 @@ fn write_continued_subject_part<W: Write>(
             probe.begin(hsp_index);
         }
         if hit.skips_pairwise_hsp() {
-            write_skipped_alignment(writer, skip_id)?;
+            write_hsp_skipped(writer, subjects, hit)?;
         } else {
             write_hsp(writer, hit, hsp_index)?;
         }
@@ -1663,7 +1664,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
             DatabaseHeading::Skipped(&id),
             true,
             parsed_subjects,
-            None,
+            config.unreadable_query_oids(),
             s_idx,
             &group.subject_hits[&key],
             &group.subject_hit_indices[&key],
@@ -1888,13 +1889,12 @@ fn write_subject_with_skips<W: Write>(
     place: super::query_warnings::ReportHook<'_, '_, W>,
     mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
-    let skip_id = heading.skip_id(parsed, oids, s_idx);
     let Some(first_shown) = hits.iter().position(|hit| !hit.skips_pairwise_hsp()) else {
         // Every HSP is skipped: no heading, each HSP NCBI's line.
         return write_continued_subject_part(
             writer,
             probe,
-            &skip_id,
+            (parsed, oids),
             hits,
             hsp_indices,
             part,
@@ -1911,7 +1911,7 @@ fn write_subject_with_skips<W: Write>(
                 writer.flush()?;
                 probe.begin(hsp_index);
             }
-            write_skipped_alignment(writer, &skip_id)?;
+            write_hsp_skipped(writer, (parsed, oids), hit)?;
             if let Some(probe) = probe.as_mut() {
                 writer.flush()?;
                 probe.end(hsp_index);
@@ -1966,6 +1966,22 @@ fn write_subject_with_skips<W: Write>(
         }
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1979
+/// NCBI's line in place of the alignment of `hit`, an HSP skipped before the display
+/// (`PairwiseHit::skips_pairwise_hsp`): the Seq-id text of its own subject (`hit.s_idx`,
+/// `subject_skipped_id` of `subjects`, the parsed subjects and OIDs of the report's heading),
+/// as NCBI names the subject of the skipped Seq-align (`avRef->GetSeqId(1)`). In a hit of
+/// sequences whose ids `Match` (`QuerySections::joins`, `rejoins`) that subject can be another
+/// than the heading's (`QueryGroup::heading_subject`); a subject whose load throws has its own
+/// id there too (`DatabaseHeading::loaded`).
+fn write_hsp_skipped<W: Write>(
+    writer: &mut W,
+    (parsed, oids): (ParsedSubjects<'_>, Option<&[u32]>),
+    hit: &PairwiseHit,
+) -> io::Result<()> {
+    write_skipped_alignment(writer, &subject_skipped_id(parsed, oids, hit.hit.s_idx))
 }
 
 /// NCBI's line in place of an alignment whose heading it cannot make (c++/src/objtools/align_format/showalign.cpp:1976-1981,
@@ -8084,7 +8100,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 DatabaseHeading::Skipped(&id),
                 false,
                 self.parsed_subjects,
-                None,
+                config.unreadable_query_oids(),
                 s_idx,
                 &group.subject_hits[&key],
                 &group.subject_hit_indices[&key],
@@ -8554,13 +8570,15 @@ impl BlastxSections<'_> {
             write_blastx_alignment(writer, hit, self.row_masks.of(hsp_index), config)?;
             writeln!(writer)
         };
+        // The parsed subjects that the headings read: the database's, else the `-subject` records'
+        // (also the ids of the lines of skipped HSPs, `write_hsp_skipped`).
+        let subjects = match self.database {
+            Some((_, _, parsed, _)) => parsed,
+            None => self.records_parsed,
+        };
         let heading_of = |key: HitKey| {
             let s_idx = group.heading_subject(key);
-            let parsed = match self.database {
-                Some((_, _, parsed, _)) => parsed_subject(parsed, s_idx),
-                None => parsed_subject(self.records_parsed, s_idx),
-            };
-            match (parsed, self.database) {
+            match (parsed_subject(subjects, s_idx), self.database) {
                 (Some(subject), _) => SubjectHeading::Database(DatabaseHeading::loaded(
                     subject,
                     self.options.gapped,
@@ -8582,17 +8600,7 @@ impl BlastxSections<'_> {
             }
         };
         write_subject_part(
-            writer,
-            probe,
-            group,
-            key,
-            part,
-            true,
-            config,
-            self.records_parsed,
-            None,
-            heading_of,
-            place,
+            writer, probe, group, key, part, true, config, subjects, None, heading_of, place,
             write_hsp,
         )
     }

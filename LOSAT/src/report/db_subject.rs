@@ -7703,10 +7703,12 @@ pub fn rank_rejoins_in_hit(
 /// of `parsed`, the subjects with parsed Seq-ids), is a Bioseq of its own for NCBI's scope, which
 /// a query-anchored section gives its own row (`CAlnMix` tells its sequences apart by Bioseq
 /// handle; `pairwise::section_hsps`): a `-subject` record (`ParsedSubject::of_record`), or a
-/// search's database sequence that is no copy of `shown`'s record (`joins_as_copy`), which only
-/// the reread after a sort shows in that hit (`rejoins_in_hit`: its Seq-id is another, whose
-/// Bioseq the scope gives). Copies of one record are one Bioseq; blast_formatter's subjects
-/// ([`ParsedSubject::in_hit`]) keep their hit's row, as do subjects without parsed Seq-ids.
+/// database sequence (no `hit`: a search's, or blast_formatter's of an archive whose Seq-aligns
+/// name a database) that is no copy of `shown`'s record (`joins_as_copy`), which only the reread
+/// after a sort shows in that hit (`rejoins_in_hit` of a search; blast_formatter's reread by the
+/// Seq-align ids: its Seq-id is another, whose Bioseq the scope gives). Copies of one record are
+/// one Bioseq; blast_formatter's subjects that a hit holds ([`ParsedSubject::in_hit`]) keep
+/// their hit's row, as do subjects without parsed Seq-ids.
 pub fn rank_own_bioseq_in_hit(
     parsed: &[Option<std::sync::Arc<ParsedSubject>>],
     shown: usize,

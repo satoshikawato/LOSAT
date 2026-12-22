@@ -767,7 +767,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
         queries
             .iter()
             .map(|query| BlastnPairwiseQuery {
-                query_name: query.title.clone(),
+                query_name: Box::from(&query.title[..]),
                 query_rank: query.title_rank,
                 query_length: usize::try_from(query.length).unwrap_or(0),
                 karlin: None,

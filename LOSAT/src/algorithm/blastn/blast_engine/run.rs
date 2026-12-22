@@ -5302,7 +5302,7 @@ fn blastn_pairwise_report(
         .iter()
         .enumerate()
         .map(|(q_idx, query)| BlastnPairwiseQuery {
-            query_name: query_titles[q_idx].to_vec(),
+            query_name: query_titles[q_idx].to_vec().into_boxed_slice(),
             query_rank: crate::seqid::rank::PrintedRank::none(),
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:742-744
             // The length of the query's record, also where `-query_loc` searches part of it.

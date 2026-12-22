@@ -5187,8 +5187,10 @@ pub struct BlastnIntro {
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-104
 #[derive(Debug, Clone)]
 pub struct BlastnPairwiseQuery {
-    /// The query's title bytes (`Query=`; empty without a title).
-    pub query_name: Vec<u8>,
+    /// The query's title bytes (`Query=`; empty without a title): a boxed slice, so that the
+    /// struct keeps its 128 bytes per query with `query_rank`
+    /// (`pairwise_query_structs_stay_compact_without_archive_ancillary`).
+    pub query_name: Box<[u8]>,
     /// The read of the run's rank that the printing of `query_name` makes
     /// (`BlastpPairwiseQuery::query_rank`).
     pub query_rank: crate::seqid::rank::PrintedRank,

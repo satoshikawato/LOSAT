@@ -1660,7 +1660,7 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
     };
     let queries: Vec<BlastnPairwiseQuery> = (0..4)
         .map(|q_idx| BlastnPairwiseQuery {
-            query_name: format!("q{q_idx} query {q_idx}").into_bytes(),
+            query_name: format!("q{q_idx} query {q_idx}").into_bytes().into(),
             query_rank: crate::seqid::rank::PrintedRank::none(),
             query_length: 100,
             karlin: Some((karlin, karlin)),

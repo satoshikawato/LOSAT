@@ -468,6 +468,19 @@ impl PlannedQuery<'_> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2009
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2081-2083
+    /// Whether the query's report in `view` reads none of its letters: a query-anchored display
+    /// (outfmt 1 to 4) converts every Seq-align that it shows to a Dense-seg
+    /// (`CreateDensegFromStdseg`) before its merge reads any letter, so the query whose display
+    /// throws there (`end`, the last query of the plan) ends the run after its description
+    /// table, before any read of its letters or of a later query's. The pairwise view (outfmt 0)
+    /// shows the alignments before `end` first. Asked by the check before the object's first byte
+    /// (`validate_object_hits`) and by the writer (`QueryArchiveSequences::new`).
+    fn reads_no_letters(&self, view: PairwiseView) -> bool {
+        view != PairwiseView::Pairwise && self.end.is_some()
+    }
+
     /// Whether the report never converts the Seq-align `i` of the query (`placeholders`, else
     /// `end` without a sort), and the values that its placeholder carries.
     fn never_converted(&self, i: usize) -> Option<Option<&SortValues>> {
@@ -1793,7 +1806,7 @@ pub(super) fn print_object(
                 (&shown, &q_found),
                 db,
                 &query_masks,
-                rows,
+                (view, rows),
                 &codes,
                 formatting.show_gis,
             )?)
@@ -3101,16 +3114,13 @@ fn validate_object_hits<'r>(
     let table_unread = RefCell::new(Vec::new());
     let mut other_rows_by_query: OtherRows = Vec::new();
 
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1997-2009
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2081-2083
-    // A query-anchored display converts every Seq-align that it shows to a Dense-seg
-    // (`CreateDensegFromStdseg`) before its merge reads any letter: the query whose display
-    // throws there (`PlannedQuery::end`, the last planned) ends the run after its description
-    // table's reads, before any read of its letters, its merge or a later query's letters.
+    // The query whose query-anchored display throws first (`PlannedQuery::reads_no_letters`, the
+    // last planned) ends the run after its description table's reads, before any read of its
+    // letters, its merge or a later query's letters.
     let ended = planned
         .len()
         .checked_sub(1)
-        .filter(|&q| view != PairwiseView::Pairwise && planned[q].end.is_some());
+        .filter(|&q| planned[q].reads_no_letters(view));
     for (q, pq) in planned.iter().enumerate() {
         // Whether the reads of the query's HSPs read their letters (`ended`).
         let reads_letters = ended != Some(q);
@@ -4219,14 +4229,21 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         (shown, found): (&'a [SourceShown], &'a [bool]),
         db: Option<&'a crate::seqdb::SeqDb>,
         query_masks: &'a [Vec<(i32, i32, i8)>],
-        translated: Option<Translated>,
+        (view, translated): (PairwiseView, Option<Translated>),
         codes: &'a GeneticCodes,
         show_gis: bool,
     ) -> Result<Self> {
         let query_framed = matches!(translated, Some(Translated::Blastx | Translated::Tblastx));
-        let (query_letters, query_label) = anchored_query_sequence(query, db, show_gis)?;
+        // The section of the query whose display throws first reads no letter
+        // (`PlannedQuery::reads_no_letters`): it ends before any.
+        let reads_letters = !planned.reads_no_letters(view);
+        let (query_letters, query_label) = if reads_letters {
+            anchored_query_sequence(query, db, show_gis)?
+        } else {
+            Default::default()
+        };
         let mut rows = HashMap::new();
-        for &key in hsp_queries {
+        for &key in hsp_queries.iter().filter(|_| reads_letters) {
             if let SeqKey::Row(row) = key {
                 if let std::collections::hash_map::Entry::Vacant(vacant) = rows.entry(row) {
                     let entry = lookups.entry(queries, row as usize);

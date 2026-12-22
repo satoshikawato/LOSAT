@@ -891,7 +891,7 @@ pub(super) fn write_blastp_tax_report(
 }
 
 /// The records that NCBI's scope of each query's batch finds in subjects' places in the organism
-/// report (`tax_report::ScopeBioseqs`), as the rows read them (`TabularSubjects::values_for`): a
+/// report (`tax_report::SeenRecords`), as the rows read them (`TabularSubjects::values_for`): a
 /// query Bioseq (`seen_at`), else the batch holder (`TabularSubjects::batch_holder`), whose
 /// definition lines `holders` holds (`None` where no reported pair has one: a call without such a
 /// holder pays one test per HSP where it asks for a query Bioseq).
@@ -903,23 +903,23 @@ struct TaxScopes<'t, 's> {
     holders: Option<&'t HolderLines>,
 }
 
-impl<'t, 's: 't> crate::report::tax_report::ScopeBioseqs<'t> for TaxScopes<'t, 's> {
+impl<'t, 's: 't> crate::report::tax_report::SeenRecords<'t> for TaxScopes<'t, 's> {
     #[inline]
     fn of(
         &self,
         query: usize,
         subject: usize,
-    ) -> Option<crate::report::tax_report::ScopeBioseq<'t>> {
-        use crate::report::tax_report::ScopeBioseq;
+    ) -> Option<crate::report::tax_report::SeenRecord<'t>> {
+        use crate::report::tax_report::SeenRecord;
         let query = self.query_of.map_or(query, |query_of| query_of[query]);
         if let Some(bioseq) = self.subjects.seen_at(query, subject) {
-            return Some(ScopeBioseq::Found(bioseq));
+            return Some(SeenRecord::Found(bioseq));
         }
         let holders = self.holders?;
         let (_, record) = self.subjects.batch_holder(query, subject)?;
         // `HolderLines::of` made the lines of every reported pair's holder.
         let deflines = holders.lines.get(&std::ptr::from_ref(record))?;
-        Some(ScopeBioseq::Holder { record, deflines })
+        Some(SeenRecord::Holder { record, deflines })
     }
 
     fn may_have_lineless_holder(&self) -> bool {

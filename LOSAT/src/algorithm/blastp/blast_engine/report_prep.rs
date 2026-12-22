@@ -3572,7 +3572,7 @@ pub(super) fn refuse_scoped_records(
 /// 9, 11 and 12). The tables read a subject's record by the pair of a query and the subject
 /// (`HeldLetters::batch_holder`), with the taxonomy names of the holders looked up before the
 /// report beside each rank's (`database::BlastpDatabase::tabular_names`), and so does the organism
-/// report (outfmt 18, `tax_report::ScopeBioseq::Holder`). The Seq-align writers read the Seq-align
+/// report (outfmt 18, `tax_report::SeenRecord::Holder`). The Seq-align writers read the Seq-align
 /// id and `use_this_seqid` of the subject's own record (`report::record::SubjectNames::record`),
 /// which a record of some query batches never replaces (`ShownRecords::call` only does), and NCBI's
 /// Seq-aligns hold the ids of the database sequence of the search, not of a scope's record.

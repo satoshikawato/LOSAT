@@ -407,7 +407,7 @@ pub trait TaxSubjects {
 /// line DBID hlb: `blast_engine::report_prep::HeldLetters::batch_holder`), with its definition
 /// lines as the report shows them (`ParsedSubject::tax_deflines`).
 #[derive(Clone, Copy)]
-pub enum ScopeBioseq<'q> {
+pub enum SeenRecord<'q> {
     Found(&'q crate::report::shown_bioseq::FoundBioseq),
     Holder {
         record: &'q crate::report::db_subject::ParsedSubject,
@@ -416,11 +416,11 @@ pub enum ScopeBioseq<'q> {
 }
 
 /// The records that NCBI's scope finds in subjects' places, by the report's query and the
-/// subject's index (`ScopeBioseq`). A function of the pair gives the query Bioseqs only
+/// subject's index (`SeenRecord`). A function of the pair gives the query Bioseqs only
 /// (`report::query_bioseq::FoundFrom`).
-pub trait ScopeBioseqs<'q> {
+pub trait SeenRecords<'q> {
     /// The record that the scope of the batch of query `query` finds in the place of `subject`.
-    fn of(&self, query: usize, subject: usize) -> Option<ScopeBioseq<'q>>;
+    fn of(&self, query: usize, subject: usize) -> Option<SeenRecord<'q>>;
 
     /// Whether the walk of a holder's definition lines may meet a line without a Seq-id
     /// (`ParsedSubject::tax_walk_meets_lineless_line`, `TaxSubjects::may_have_lineless_line`).
@@ -429,18 +429,18 @@ pub trait ScopeBioseqs<'q> {
     }
 }
 
-impl<'q, F> ScopeBioseqs<'q> for F
+impl<'q, F> SeenRecords<'q> for F
 where
     F: Fn(usize, usize) -> Option<&'q crate::report::shown_bioseq::FoundBioseq>,
 {
     #[inline]
-    fn of(&self, query: usize, subject: usize) -> Option<ScopeBioseq<'q>> {
-        self(query, subject).map(ScopeBioseq::Found)
+    fn of(&self, query: usize, subject: usize) -> Option<SeenRecord<'q>> {
+        self(query, subject).map(SeenRecord::Found)
     }
 }
 
 /// The subjects of one query's report where NCBI's scope finds another record for some of them
-/// (`ScopeBioseqs::of`). A query's Bioseq: such a subject's one line is the query record's
+/// (`SeenRecords::of`). A query's Bioseq: such a subject's one line is the query record's
 /// (`FoundBioseq::tax_deflines`), its read loads nothing and does not throw. A batch holder: its
 /// lines are the holder's, its read loads it, throws where every load that looks a positive taxid
 /// up throws and the holder's does, and meets a line without a Seq-id where the holder's walk does.
@@ -448,22 +448,22 @@ where
 /// (taxFormat.cpp:989-993 compares the Seq-aligns' ids).
 struct SeenSubjects<'s, 'q> {
     inner: &'s dyn TaxSubjects,
-    seen: &'s dyn ScopeBioseqs<'q>,
+    records: &'s dyn SeenRecords<'q>,
     query: usize,
 }
 
 impl SeenSubjects<'_, '_> {
     #[inline]
-    fn of(&self, subject: usize) -> Option<ScopeBioseq<'_>> {
-        self.seen.of(self.query, subject)
+    fn of(&self, subject: usize) -> Option<SeenRecord<'_>> {
+        self.records.of(self.query, subject)
     }
 }
 
 impl TaxSubjects for SeenSubjects<'_, '_> {
     fn deflines(&self, subject: usize) -> &[TaxDefline] {
         match self.of(subject) {
-            Some(ScopeBioseq::Found(bioseq)) => bioseq.tax_deflines(),
-            Some(ScopeBioseq::Holder { deflines, .. }) => deflines,
+            Some(SeenRecord::Found(bioseq)) => bioseq.tax_deflines(),
+            Some(SeenRecord::Holder { deflines, .. }) => deflines,
             None => self.inner.deflines(subject),
         }
     }
@@ -478,8 +478,8 @@ impl TaxSubjects for SeenSubjects<'_, '_> {
 
     fn throws(&self, subject: usize) -> bool {
         match self.of(subject) {
-            Some(ScopeBioseq::Found(_)) => false,
-            Some(ScopeBioseq::Holder { record, .. }) => {
+            Some(SeenRecord::Found(_)) => false,
+            Some(SeenRecord::Holder { record, .. }) => {
                 self.inner.taxid_loads_throw() && record.first_source_taxid().is_some()
             }
             None => self.inner.throws(subject),
@@ -492,22 +492,22 @@ impl TaxSubjects for SeenSubjects<'_, '_> {
 
     fn loads(&self, subject: usize) -> bool {
         match self.of(subject) {
-            Some(ScopeBioseq::Found(_)) => false,
-            Some(ScopeBioseq::Holder { .. }) => true,
+            Some(SeenRecord::Found(_)) => false,
+            Some(SeenRecord::Holder { .. }) => true,
             None => self.inner.loads(subject),
         }
     }
 
     fn meets_lineless_line(&self, subject: usize) -> bool {
         match self.of(subject) {
-            Some(ScopeBioseq::Found(_)) => false,
-            Some(ScopeBioseq::Holder { record, .. }) => record.tax_walk_meets_lineless_line(),
+            Some(SeenRecord::Found(_)) => false,
+            Some(SeenRecord::Holder { record, .. }) => record.tax_walk_meets_lineless_line(),
             None => self.inner.meets_lineless_line(subject),
         }
     }
 
     fn may_have_lineless_line(&self) -> bool {
-        self.inner.may_have_lineless_line() || self.seen.may_have_lineless_holder()
+        self.inner.may_have_lineless_line() || self.records.may_have_lineless_holder()
     }
 }
 
@@ -1158,7 +1158,7 @@ impl TaxReport {
 
     /// `new`, where `unread[q_idx]` holds the positions of the Seq-aligns of query `q_idx` that do
     /// not read (`report_batch`), and `seen.of(q_idx, subject)` gives the record that NCBI's
-    /// scope finds in the place of `subject` in the report of query `q_idx` (`ScopeBioseq`: a
+    /// scope finds in the place of `subject` in the report of query `q_idx` (`SeenRecord`: a
     /// query Bioseq, `report::query_bioseq`, or a batch holder; `SeenSubjects`). The reports end
     /// at the first that throws (`Ending::Throws`).
     pub fn with_seen<'q>(
@@ -1181,7 +1181,7 @@ impl TaxReport {
                         unread,
                         &SeenSubjects {
                             inner: subjects,
-                            seen,
+                            records: seen,
                             query: q_idx,
                         },
                         &mut lookups,
@@ -1484,9 +1484,9 @@ pub fn report_batch<'a, 'q>(
 }
 
 /// The record that NCBI's scope finds in a subject's place in the report of a query, by the
-/// batch's query and the subject's index (`ScopeBioseqs`): a query Bioseq
+/// batch's query and the subject's index (`SeenRecords`): a query Bioseq
 /// (`report::query_bioseq::FoundFrom`, a function of the pair) or a batch holder.
-pub type SeenBioseqs<'s, 'q> = &'s dyn ScopeBioseqs<'q>;
+pub type SeenBioseqs<'s, 'q> = &'s dyn SeenRecords<'q>;
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1040-1055

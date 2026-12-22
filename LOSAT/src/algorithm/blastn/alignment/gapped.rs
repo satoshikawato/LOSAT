@@ -100,12 +100,15 @@ const GAP_MININT: i32 = i32::MIN / 2;
 /// `dp_fits_int4`, so those calls compute what NCBI computes, as before. The other calls (gap
 /// costs past 2^30) run `Int4Checked` first: NCBI's values and NCBI's `MININT` again, held in 64
 /// bits, so that a sum NCBI's C code would overflow is seen; a call in which none is seen keeps
-/// that result, NCBI's. Only a call in which one is seen (or whose traceback walk leaves the
-/// cells NCBI's run recorded) runs `i64` (PD-LOSAT-NCBI-DEFECTS exception #9999): the same loops
-/// in 64 bits, with a minus infinity below every value a cell can hold (`i64::MIN / 2`), as the
-/// vector kernels have one (0 of their stored values, `utils/xdrop_simd.rs`). `Int4`'s `MININT`
-/// would not do there: with an X-drop past 2^30 the cells derived from it pass the X-drop test and
-/// the band spreads over the whole row.
+/// that result, NCBI's. Only a call in which one is seen runs `i64` (PD-LOSAT-NCBI-DEFECTS
+/// exception #9999): the same loops in 64 bits, with a minus infinity below every value a cell
+/// can hold (`i64::MIN / 2`), as the vector kernels have one (0 of their stored values,
+/// `utils/xdrop_simd.rs`). So does a call whose traceback walk reads a byte that NCBI's loops did
+/// not write in that extension (`gap_trace_script`, `DpScore::note_undefined`): no overflow, but
+/// NCBI's result there is decided by memory left from earlier work (the exception's record keeps
+/// this case apart from the approved one). `Int4`'s `MININT` would not do in the 64-bit loops:
+/// with an X-drop past 2^30 the cells derived from it pass the X-drop test and the band spreads
+/// over the whole row.
 trait DpScore:
     Copy
     + Ord
@@ -133,14 +136,17 @@ trait DpScore:
         wide: &'a mut Vec<BlastGapDP<i64>>,
     ) -> &'a mut Vec<BlastGapDP<Self>>;
     /// Whether this run met a step that NCBI's C code does not define (`Int4Checked`: a sum past
-    /// `Int4`); its result is then dropped. Never for the other types.
+    /// `Int4`) or a traceback read that `note_undefined` noted; its result is then dropped. Never
+    /// for the other types.
     #[inline(always)]
     fn undefined() -> bool {
         false
     }
-    /// A traceback step outside the cells the run recorded: `Int4Checked` notes it (NCBI's walk
-    /// reads out of bounds there) and gives true, so that the walk ends and the result is dropped;
-    /// the other types give false, and the walk keeps its checks.
+    /// A traceback read of a byte that NCBI's loops did not write in this extension, or a step
+    /// below row or column 0 (`gap_trace_script`, the walks' `leaves`): `Int4Checked` notes it
+    /// (NCBI's walk reads memory left from earlier work, or outside its rows, there) and gives
+    /// true, so that the walk ends and the result is dropped; the other types give false, and the
+    /// walk keeps its checks.
     #[inline(always)]
     fn note_undefined() -> bool {
         false
@@ -205,13 +211,19 @@ impl DpScore for i64 {
 /// (`DpScore`): NCBI's values, with NCBI's `MININT` (half of `INT4_MIN`), so that every value
 /// is the one NCBI computes for as long as no sum leaves `Int4`. Each sum and difference that
 /// leaves `Int4` sets `NCBI_UNDEFINED` (undefined behaviour in NCBI's C code; NCBI's binaries wrap
-/// it); `dp_wide` then drops the run's result.
+/// it); `dp_wide` then drops the run's result. Two kinds of NCBI's sums are not checked as NCBI
+/// forms them, as they decide no value of an alignment: the sum past the last column
+/// (`next_score` of column `N`, never used: NCBI adds the score of its sentinel letter there, half
+/// of `INT4_MIN`, where the ports add that of code 0), and NCBI's allocation counts
+/// (`num_extra_cells + 100`, `2 * dp_mem_alloc`, `s_GapGetState`'s `length + length / 3`; in
+/// `usize` here), which decide how much memory NCBI asks for.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Int4Checked(i64);
 
 thread_local! {
     /// No NCBI counterpart: whether the current `Int4Checked` run met a sum past `Int4` or a
-    /// traceback step outside its recorded cells (`DpScore::undefined`); reset by `dp_wide`.
+    /// traceback read of a byte NCBI's loops did not write (`DpScore::undefined`); reset by
+    /// `dp_wide`.
     static NCBI_UNDEFINED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -307,8 +319,9 @@ impl DpScore for Int4Checked {
 /// No NCBI counterpart: whether a scalar port runs its `Int4` instance (`DpScore`), NCBI's code,
 /// for these gap costs: `gap_open >= 0`, `gap_extend >= 0` and `2 * (gap_open + gap_extend) +
 /// gap_extend <= 2^30` (the sums of the cited lines). Otherwise `dp_wide` runs it on
-/// `Int4Checked` (NCBI's values in 64 bits) and on 64 bits where NCBI's run is not defined
-/// (PD-LOSAT-NCBI-DEFECTS exception #9999).
+/// `Int4Checked` (NCBI's values in 64 bits), and on 64 bits where NCBI's sums leave `Int4`
+/// (PD-LOSAT-NCBI-DEFECTS exception #9999) or its traceback walk reads a byte its loops did not
+/// write (`gap_trace_script`).
 ///
 /// Below the bound the gap costs alone keep NCBI's sums in `Int4`. Call `goe = gap_open +
 /// gap_extend`; the X-drop of the loops (`x_dropoff`, at least `goe`) is `goe` when the search's
@@ -339,10 +352,10 @@ fn dp_fits_int4(gap_open: i32, gap_extend: i32) -> bool {
 
 /// No NCBI counterpart: a scalar port for gap costs past `dp_fits_int4`: `ncbi`, its run on
 /// `Int4Checked`, NCBI's values; its result unless that run met a sum past `Int4` or a traceback
-/// step outside its cells (`DpScore::undefined`), and then `exact`, its run on `i64`
-/// (PD-LOSAT-NCBI-DEFECTS exception #9999). Never inlined and marked cold, so that the caller's
-/// own code, which runs the `Int4` instance for every gap cost of an ordinary search, is laid out
-/// as before.
+/// read of a byte NCBI's loops did not write (`DpScore::undefined`), and then `exact`, its run on
+/// `i64` (PD-LOSAT-NCBI-DEFECTS exception #9999, `DpScore`). Never inlined and marked cold, so
+/// that the caller's own code, which runs the `Int4` instance for every gap cost of an ordinary
+/// search, is laid out as before.
 #[cold]
 #[inline(never)]
 fn dp_wide<R>(
@@ -573,11 +586,17 @@ fn gap_reset_traceback_state(trace_rows_used: &mut usize) {
 }
 
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:689-696
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:531-533,635,656-663,666-669
 /// The script byte that NCBI's traceback walk reads at (`a_index`, `b_index`),
-/// `edit_script[a_index][b_index - edit_start_offset[a_index]]`. No NCBI counterpart: a cell
-/// outside the rows the DP recorded panics, as before; on `Int4Checked` it gives `None` and marks
-/// the run undefined (`DpScore::note_undefined`): NCBI's walk reads outside its rows there, and
-/// `dp_wide` drops the run's result.
+/// `edit_script[a_index][b_index - edit_start_offset[a_index]]`. NCBI's row `a_index >= 1`
+/// counts `K + 1` bytes of its state array (`K = MAX(b_index, b_size) - orig_b_index`) and writes
+/// the first `K` of them; LOSAT's row holds the `K + 1` (`used_cells`), the last one from its own
+/// fill. No NCBI counterpart: a cell outside the rows the DP recorded panics, as before; on
+/// `Int4Checked` that cell, and the last cell of a row from row 1 on, give `None` and mark the run
+/// undefined (`DpScore::note_undefined`): NCBI's walk reads there a byte that its loops did not
+/// write in this extension (memory left from earlier work, or outside its rows), and `dp_wide`
+/// drops the run's result. (Row 0's cells past its written ones are never read: row 1's loop ends
+/// before them, and its band cells there step left.)
 fn gap_trace_script<S: DpScore>(
     trace_rows: &[Vec<u8>],
     trace_offsets: &[usize],
@@ -586,9 +605,13 @@ fn gap_trace_script<S: DpScore>(
     b_index: usize,
 ) -> Option<u8> {
     let cell = if a_index < used_rows {
-        b_index
-            .checked_sub(trace_offsets[a_index])
-            .and_then(|b_rel| trace_rows[a_index].get(b_rel).copied())
+        let row = &trace_rows[a_index];
+        match b_index.checked_sub(trace_offsets[a_index]) {
+            // `K`, which NCBI counts and does not write (false for the `i32` and `i64` instances)
+            Some(b_rel) if a_index > 0 && b_rel + 1 == row.len() && S::note_undefined() => None,
+            Some(b_rel) => row.get(b_rel).copied(),
+            None => None,
+        }
     } else {
         None
     };
@@ -1525,6 +1548,12 @@ fn blast_align_packed_nucl_scalar_as<S: DpScore>(
         for b_index in first_b_index..b_size {
             b_ptr_index += b_increment;
             let q_idx = query_offset + b_ptr_index;
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:121
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1248-1257
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1122-1127
+            // Past the query's ends (column `N`) NCBI reads its buffer's sentinel letter 15, whose
+            // scores are half of `INT4_MIN`, where this port reads code 0: that column's
+            // `next_score` is never used, so no value of the alignment depends on it.
             let q_code = if q_idx >= 0 {
                 query.get(q_idx as usize).copied().unwrap_or(0) as usize
             } else {
@@ -2053,7 +2082,13 @@ fn extend_gapped_one_direction_with_traceback_scalar_as<S: DpScore>(
         )]
         for b_index in first_b_index..b_size {
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:563-578 (b_size can reach N+1; no b_index < N guard).
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:826 (NULLB sentinel at sequence ends).
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:121
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1248-1257
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1591-1593
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1122-1127
+            // Column `N` reads the letter past the subject's end: NCBI's sentinel 15, whose
+            // scores are half of `INT4_MIN`, where this port reads code 0; that column's
+            // `next_score` is never used, so no value of the alignment depends on it.
             let sc = if b_index < n { s_seq[b_index] } else { 0 };
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:569-575
             if sc == FENCE_SENTRY {
@@ -2581,8 +2616,14 @@ fn extend_gapped_reverse_with_traceback_scalar_as<S: DpScore>(
     #[inline(always)]
     fn get_s(s_seq: &[u8], j: usize, len2: usize) -> u8 {
         if j >= len2 {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:563-578 (b_size can reach N+1; b_ptr walks onto NULLB).
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:826 (NULLB sentinel at sequence ends).
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:563-578 (b_size can reach N+1).
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:121
+            // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:1248-1257
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1591-1593
+            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_stat.c:1122-1127
+            // Column `N` reads the letter before the subject's start: NCBI's sentinel 15, whose
+            // scores are half of `INT4_MIN`, where this port reads code 0; that column's
+            // `next_score` is never used, so no value of the alignment depends on it.
             return 0;
         }
         s_seq[len2 - 1 - j]

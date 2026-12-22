@@ -955,6 +955,79 @@ fn undefined_ncbi_runs_take_the_64_bit_loops() {
     assert_eq!(got, want);
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:531-533,656-669,689-726
+// No NCBI counterpart: NCBI's row `a >= 1` counts `K + 1` bytes of its state array and writes the
+// first `K`; a walk that steps up into row `a` at column `orig_b_index + K` reads a byte that
+// NCBI's loops did not write in this extension, with every sum in `Int4` (`gap_trace_script`).
+// Scores 3/-4 times 35791394, gap costs 882618783/107374182, X-drop 1109132398 (line RG-XT's
+// model of ALIGN_EX, 2026-12-23): the best path climbs from a cell kept on NCBI's `MININT` beside
+// the end of the band, and the walk steps up from it into row 3 at column 4, that row's `K`. The
+// `Int4` instance, which reads LOSAT's own fill there, ends at (17, 16) with 214748360; the
+// `Int4Checked` run is undefined, and each scalar port and kernel dispatch gives the alignment of
+// the 64-bit loops, 71582788 at (10, 10). The same as the reverse half of the reversed problem.
+#[test]
+fn walks_into_a_rows_unwritten_byte_take_the_64_bit_loops() {
+    use super::{
+        dp_fits_int4, extend_gapped_one_direction_with_traceback_scalar_as as forward,
+        extend_gapped_reverse_with_traceback_scalar_as as reverse_half, GapAlignScratch,
+        Int4Checked,
+    };
+    let (reward, penalty) = (107_374_182, -143_165_576);
+    let (go, ge, x) = (882_618_783, 107_374_182, 1_109_132_398);
+    assert!(!dp_fits_int4(go, ge));
+    assert!(2 * (i64::from(go) + i64::from(ge)) + i64::from(ge) <= i64::from(i32::MAX));
+    let matrix = super::build_blastna_matrix(reward, penalty);
+    let q = nt_codes("AACCCCCCCCCACAAACC");
+    let s = nt_codes("CCAACCCCCCACAAACACC");
+    let ends = |out: &TracebackOut| (out.0, out.1, out.2);
+    let run = |f: &dyn Fn(&mut GapAlignScratch) -> TracebackOut| f(&mut GapAlignScratch::new());
+
+    // forward half
+    let int4 = run(&|sc| forward::<i32>(&q, &s, reward, penalty, &matrix, go, ge, x, sc));
+    assert_eq!(ends(&int4), (17, 16, 214_748_360));
+    let (_, defined) = ncbi_run(|| {
+        run(&|sc| forward::<Int4Checked>(&q, &s, reward, penalty, &matrix, go, ge, x, sc))
+    });
+    assert!(!defined, "NCBI's walk reads the byte K of row 3");
+    let want = run(&|sc| forward::<i64>(&q, &s, reward, penalty, &matrix, go, ge, x, sc));
+    assert_eq!(ends(&want), (10, 10, 71_582_788));
+    let got = run(&|sc| {
+        super::extend_gapped_one_direction_with_traceback_scalar(
+            &q, &s, reward, penalty, &matrix, go, ge, x, sc,
+        )
+    });
+    assert_eq!(got, want, "forward scalar port");
+    let got = run(&|sc| {
+        super::extend_gapped_one_direction_with_traceback_with_scratch(
+            &q, &s, reward, penalty, &matrix, go, ge, x, sc,
+        )
+    });
+    assert_eq!(got, want, "forward dispatch");
+
+    // reverse half of the reversed problem
+    let (qr, sr): (Vec<u8>, Vec<u8>) = (
+        q.iter().rev().copied().collect(),
+        s.iter().rev().copied().collect(),
+    );
+    let (n1, n2) = (q.len(), s.len());
+    let (_, defined) = ncbi_run(|| {
+        run(&|sc| reverse_half::<Int4Checked>(&qr, &sr, n1, n2, &matrix, go, ge, x, sc))
+    });
+    assert!(!defined, "reverse: NCBI's walk reads the byte K of row 3");
+    let want = run(&|sc| reverse_half::<i64>(&qr, &sr, n1, n2, &matrix, go, ge, x, sc));
+    assert_eq!(ends(&want), (10, 10, 71_582_788));
+    let got = run(&|sc| {
+        super::extend_gapped_reverse_with_traceback_scalar(&qr, &sr, n1, n2, &matrix, go, ge, x, sc)
+    });
+    assert_eq!(got, want, "reverse scalar port");
+    let got = run(&|sc| {
+        super::extend_gapped_one_direction_with_traceback_ex_with_scratch(
+            &qr, &sr, n1, n2, reward, penalty, &matrix, go, ge, x, true, sc,
+        )
+    });
+    assert_eq!(got, want, "reverse dispatch");
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:58,601-606,3146-3172
 // No NCBI counterpart: an X-drop past 2^30 at gap costs under the bound (350000000/10000000,
 // 2/-3, X-drop 2^30 + 10^6; the X-drop clamp keeps it, the problems being far smaller than the

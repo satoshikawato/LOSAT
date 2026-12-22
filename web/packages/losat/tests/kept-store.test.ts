@@ -9,6 +9,7 @@
 import { Worker } from 'node:worker_threads';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AGAIN_BYTES,
   AHEAD_BYTES,
   BLOCK_BYTES,
   FIRST_AHEAD_BYTES,
@@ -171,6 +172,42 @@ describe("the kept bytes of a run's files", () => {
     a!.reads.length = 0;
     a!.get(2, 1000, 5, 10);
     expect(a!.reads).toEqual([[2, 5, 10]]);
+  });
+
+  it("keeps the pieces that a thread's reads ask again besides its KEEP_BYTES, at most AGAIN_BYTES, those used last", () => {
+    const t = threadOf();
+    const size = 64 * AHEAD_BYTES;
+    const count = AGAIN_BYTES / BLOCK_BYTES + 8;
+    // Each block: a read elsewhere (its whole block), then a read of bytes before where it ended: asked again.
+    for (let k = 0; k < count; k++) {
+      t.get(0, size, k * BLOCK_BYTES + 100, k * BLOCK_BYTES + 110);
+      t.get(0, size, k * BLOCK_BYTES + 50, k * BLOCK_BYTES + 60);
+    }
+    expect(t.reads).toEqual(Array.from({ length: count }, (_, k) => [0, k * BLOCK_BYTES, (k + 1) * BLOCK_BYTES]));
+    expect(t.store.againBytes).toBe(AGAIN_BYTES);
+    expect(t.store.chargedBytes).toBe(0);
+    expect(t.store.keptBytes).toBe(AGAIN_BYTES);
+    // The 8 used longest ago went; the others are kept, however many bytes the thread reads once meanwhile.
+    t.reads.length = 0;
+    for (let at = 0; at < 2 * KEEP_BYTES; at += FIRST_AHEAD_BYTES) t.get(1, size, at, at + 10);
+    expect(t.store.chargedBytes).toBeLessThanOrEqual(KEEP_BYTES);
+    expect(t.store.againBytes).toBe(AGAIN_BYTES);
+    t.reads.length = 0;
+    for (let k = 8; k < count; k++) t.get(0, size, k * BLOCK_BYTES, (k + 1) * BLOCK_BYTES);
+    expect(t.reads).toEqual([]);
+    t.get(0, size, 7 * BLOCK_BYTES + 50, 7 * BLOCK_BYTES + 60);
+    expect(t.reads).toEqual([[0, 7 * BLOCK_BYTES, 8 * BLOCK_BYTES]]);
+  });
+
+  it('asks nothing again of a file read in order, also where each read begins one byte before the last one ended', () => {
+    const t = threadOf();
+    const size = KEEP_BYTES + 2 * AHEAD_BYTES;
+    for (let at = 0; at + 50_000 <= size; at += 50_000 - 1) {
+      t.get(0, size, at, at + 50_000);
+      expect(t.store.chargedBytes).toBeLessThanOrEqual(KEEP_BYTES);
+    }
+    expect(t.store.againBytes).toBe(0);
+    t.reads.slice(1).forEach(([, start], i) => expect(start).toBe(t.reads[i]![2]));
   });
 
   it("lowers a thread's charge when another thread's read ahead lets its shared pieces go, which keeps its older own piece", () => {

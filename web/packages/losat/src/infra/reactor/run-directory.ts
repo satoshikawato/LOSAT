@@ -78,7 +78,7 @@ import type { DirectoryFrame } from '../../domain/tool-frames.js';
 import type { InputShare } from './input-share.js';
 import { KeptStore, makeStore, type PiecePut, type PieceRead } from './kept-store.js';
 
-export { AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES } from './kept-store.js';
+export { AGAIN_BYTES, AHEAD_BYTES, BLOCK_BYTES, KEEP_BYTES, KEEP_PIECES } from './kept-store.js';
 
 /** The descriptor of the preopened run directory, the first that WASI's C library asks about. */
 export const PREOPEN_FD = 3;

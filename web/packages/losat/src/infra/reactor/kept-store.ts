@@ -64,20 +64,37 @@
 export const AHEAD_BYTES = 1024 * 1024;
 export const FIRST_AHEAD_BYTES = 64 * 1024;
 /**
- * The most bytes of the user's files that a thread of a run is charged for (its own pieces and the shared pieces that it
- * read, `KeptStore.read`), and in how many pieces: those it used last. The same bound holds the run's shared pieces, those
- * used last by any thread. 8 MiB is room for a full read-ahead in each of the 8 places that a search's reads in OID order
- * take at once (LOSAT/src/seqdb/file.rs `IN_ORDER_WINDOWS`), and in one store the threads' places form one stream per
- * place; 64 pieces also hold the small reads around them (the last offset of an index, the sequences that a search
- * fetches again). It was each reading thread's bound before line NP WW4m, and it is again.
+ * The most bytes of the user's files that a thread of a run is charged for among the pieces that it used once (its own
+ * pieces that no read asked again and the shared pieces that it read, `KeptStore.read`), and in how many pieces: those it
+ * used last. The same bound holds the run's shared pieces, those used last by any thread. 8 MiB is room for a full
+ * read-ahead in each of the 8 places that a search's reads in OID order take at once (LOSAT/src/seqdb/file.rs
+ * `IN_ORDER_WINDOWS`), and in one store the threads' places form one stream per place. It was each reading thread's bound
+ * before line NP WW4m, and it is again. KEEP_PIECES lets the bytes decide: a piece holds a block at least (a read
+ * elsewhere takes its whole blocks) but in a file of less than a block.
  */
 export const KEEP_BYTES = 8 * AHEAD_BYTES;
-export const KEEP_PIECES = 64;
 /**
- * The bytes of a block of the shared pieces: a piece takes whole blocks, its last one in part. A shared piece reads ahead
- * FIRST_AHEAD_BYTES times a power of 2, so it fills its blocks but at a file's end.
+ * The bytes of a block of a file: a read elsewhere takes the whole blocks of the file that hold its bytes, as a read of a
+ * Blob costs the same up to 64 KiB (line WPUB-COLTITLE M1B, 2026-12-22: 1.1-1.4 ms in Chromium, 0.67 ms in Firefox). The
+ * shared pieces lie in blocks of this size too: a piece takes whole blocks, its last one in part. A shared piece reads
+ * ahead FIRST_AHEAD_BYTES times a power of 2, so it fills its blocks but at a file's end.
  */
 export const BLOCK_BYTES = FIRST_AHEAD_BYTES;
+export const KEEP_PIECES = KEEP_BYTES / BLOCK_BYTES;
+/**
+ * The most bytes of a thread's own pieces that its reads asked again (`KeptStore.read`), besides its KEEP_BYTES, and in how
+ * many pieces: those it used last. A run that reads at random asks again for bytes that it read before, far apart: the
+ * subjects' sequences that blast_formatter of a -db archive fetches in the order of their scores, each in several reads
+ * and passes, and the index offsets and sequences that a search fetches again (M1B: 62-82 % of 3,749-51,762 reads, with a
+ * median of 572-4,156 reads between). 24 MiB holds all that the logged runs asked again (6-15 MiB of the 16S database's
+ * 14.2 MiB, which their replay read in 213-294 reads where KEEP_BYTES alone read 372-2,590; 56 MiB read no fewer): a
+ * database of up to about that much is read once in such a run, a larger one keeps its places asked again last. A run that
+ * asks nothing again (a file read in order, in passes too) keeps nothing more than KEEP_BYTES.
+ */
+export const AGAIN_BYTES = 3 * KEEP_BYTES;
+const AGAIN_PIECES = AGAIN_BYTES / BLOCK_BYTES;
+/** The own pieces of each thread's place in the table: those used once and those asked again. */
+const OWN_SLOTS = KEEP_PIECES + AGAIN_PIECES;
 /** The blocks of a store of more than one thread: those of the shared pieces, at most KEEP_BYTES. */
 const BLOCKS = KEEP_BYTES / BLOCK_BYTES;
 /**
@@ -105,24 +122,33 @@ const FORGOT = 6;
 const SHARED_BYTES = 7;
 /** The shared pieces (at most KEEP_PIECES). */
 const SHARED_PIECES = 8;
-/** The bytes of the own pieces of every thread: with the blocks ever written (HIGH), at most THREADS times KEEP_BYTES. */
+/**
+ * The bytes of the own pieces of every thread: those that no read asked again with the blocks ever written (HIGH), at
+ * most THREADS times KEEP_BYTES; those asked again (AGAIN_ALL) at most THREADS times AGAIN_BYTES.
+ */
 const OWN_BYTES = 9;
+/** The bytes of the own pieces of every thread that a read asked again. */
+const AGAIN_ALL = 10;
 const HEAD_INTS = 12;
-// Then each thread's place: whether a thread holds it, and the bytes and pieces that its thread is charged for.
+// Then each thread's place: whether a thread holds it, the bytes and pieces used once that its thread is charged for, and
+// the bytes and pieces of its own that its reads asked again.
 const TAKEN = 0;
 const CHARGED = 1;
 const PIECES = 2;
-const PLACE_INTS = 4;
-// Then the pieces: KEEP_PIECES shared ones, then KEEP_PIECES own ones of each place. Each piece's: what it is, its file,
+const AGAIN_CHARGED = 3;
+const AGAIN_COUNT = 4;
+const PLACE_INTS = 6;
+// Then the pieces: KEEP_PIECES shared ones, then OWN_SLOTS own ones of each place. Each piece's: what it is, its file,
 // its first block plus 1 (the next ones follow in the chain; a shared piece's), how many bytes its read took beyond those
-// it asked for, the word that its waiters wait on, which changes at each change of the piece, and the place of the thread
-// that read it.
+// it asked for, the word that its waiters wait on, which changes at each change of the piece, the place of the thread
+// that read it, and whether a read asked it again (an own piece's).
 const STATE = 0;
 const FILE = 1;
 const FIRST_BLOCK = 2;
 const AHEAD = 3;
 const SEQ = 4;
 const OWNER = 5;
+const AGAIN = 6;
 const PIECE_INTS = 8;
 // Then per block, the block after it in its piece or in the free chain, plus 1 (0: none).
 // The Float64 words: the store's clock of uses (a BigInt64 word that a read adds 1 to, `Atomics.add`, under the lock and
@@ -143,7 +169,7 @@ const READY = 2;
 
 /** Where the parts of a store of `threads` threads lie: Int32 words, Float64 words from `floatsAt`, blocks from `blocksAt`. */
 function layoutOf(threads: number) {
-  const pieces = KEEP_PIECES * (1 + threads);
+  const pieces = KEEP_PIECES + threads * OWN_SLOTS;
   const piecesAt = HEAD_INTS + threads * PLACE_INTS;
   const nextAt = piecesAt + pieces * PIECE_INTS;
   const blocks = threads > 1 ? BLOCKS : 0;
@@ -155,7 +181,7 @@ function layoutOf(threads: number) {
 }
 
 /**
- * The bytes of the store of a run of `threads` threads: its table (a place and KEEP_PIECES own pieces per thread, and
+ * The bytes of the store of a run of `threads` threads: its table (a place and OWN_SLOTS own pieces per thread, and
  * KEEP_PIECES shared pieces), then, with more than one thread, the blocks of the shared pieces (KEEP_BYTES).
  */
 export function storeBytes(threads: number): number {
@@ -206,6 +232,10 @@ interface OwnPiece {
    */
   readonly shadowed: boolean;
   used: number;
+  /** Whether a read asked again for its bytes (it begins before where the last read that took bytes of it ended, less one). */
+  again: boolean;
+  /** Where the last read that took bytes of it ended. */
+  lastEnd: number;
 }
 
 /** The kept bytes of the user's files of a run, in its buffer (`makeStore`), as one thread of the run sees them (above). */
@@ -220,12 +250,14 @@ export class KeptStore {
   /** The run's threads: with one, no piece is shared. */
   private readonly threads: number;
   private readonly piecesAt: number;
+  /** The pieces of the table: KEEP_PIECES shared ones, then OWN_SLOTS own ones of each place. */
+  private readonly pieceCount: number;
   private readonly nextAt: number;
   private readonly blockCount: number;
   /** The Int32 word of this thread's place. */
   private readonly placeAt: number;
   private readonly place: number;
-  /** The first of this thread's own pieces in the table (KEEP_PIECES of them). */
+  /** The first of this thread's own pieces in the table (OWN_SLOTS of them). */
   private readonly ownFirst: number;
   /** This thread's own pieces, in the order they were made. */
   private mine: OwnPiece[] = [];
@@ -259,29 +291,44 @@ export class KeptStore {
     this.shared = typeof SharedArrayBuffer === 'function' && buffer instanceof SharedArrayBuffer;
     this.threads = threads;
     this.piecesAt = layout.piecesAt;
+    this.pieceCount = layout.pieces;
     this.nextAt = layout.nextAt;
     this.blockCount = layout.blocks;
     this.place = place;
     this.placeAt = HEAD_INTS + place * PLACE_INTS;
-    this.ownFirst = KEEP_PIECES * (1 + place);
+    this.ownFirst = KEEP_PIECES + place * OWN_SLOTS;
     this.forgot = Atomics.load(this.ints, FORGOT);
   }
 
-  /** The bytes that the run's threads are charged for: their own pieces' bytes and the shared pieces' blocks, those being filled too. */
+  /**
+   * The bytes that the run's threads are charged for: their own pieces' bytes (used once or asked again) and the shared
+   * pieces' blocks, those being filled too.
+   */
   get keptBytes(): number {
     let total = 0;
-    for (let t = 0; t < this.threads; t++) total += Atomics.load(this.ints, HEAD_INTS + t * PLACE_INTS + CHARGED);
+    for (let t = 0; t < this.threads; t++) {
+      const at = HEAD_INTS + t * PLACE_INTS;
+      total += Atomics.load(this.ints, at + CHARGED) + Atomics.load(this.ints, at + AGAIN_CHARGED);
+    }
     return total;
   }
 
-  /** The bytes that this thread is charged for (at most KEEP_BYTES): its own pieces and the blocks of the shared pieces that it read. */
+  /**
+   * The bytes that this thread is charged for among the pieces used once (at most KEEP_BYTES): its own pieces that no read
+   * asked again and the blocks of the shared pieces that it read.
+   */
   get chargedBytes(): number {
     return Atomics.load(this.ints, this.placeAt + CHARGED);
   }
 
+  /** The bytes of this thread's own pieces that its reads asked again (at most AGAIN_BYTES). */
+  get againBytes(): number {
+    return Atomics.load(this.ints, this.placeAt + AGAIN_CHARGED);
+  }
+
   /**
    * The run's memory for kept bytes: its own pieces' bytes and the blocks that it ever wrote (at most its threads times
-   * KEEP_BYTES).
+   * KEEP_BYTES and AGAIN_BYTES).
    */
   get memoryBytes(): number {
     return Atomics.load(this.ints, OWN_BYTES) + Atomics.load(this.ints, HIGH) * BLOCK_BYTES;
@@ -319,12 +366,12 @@ export class KeptStore {
     this.lock();
     try {
       let others = false;
-      for (let piece = 0; piece < KEEP_PIECES * (1 + this.threads); piece++) {
+      for (let piece = 0; piece < this.pieceCount; piece++) {
         const i = this.piecesAt + piece * PIECE_INTS;
         if (this.ints[i + STATE] === EMPTY || this.ints[i + FILE] !== file) continue;
         this.drop(piece);
         if (piece < KEEP_PIECES) woken.push(piece);
-        else if (piece < this.ownFirst || piece >= this.ownFirst + KEEP_PIECES) others = true;
+        else if (piece < this.ownFirst || piece >= this.ownFirst + OWN_SLOTS) others = true;
       }
       this.mine = this.mine.filter((own) => own.file !== file);
       if (others) this.ints[FORGOT] = this.ints[FORGOT]! + 1;
@@ -345,10 +392,17 @@ export class KeptStore {
    * bytes, twice what the read of the piece it goes on from took (FIRST_AHEAD_BYTES after a piece of no more than its
    * own bytes, at most AHEAD_BYTES). Each place of a file thus has its read-ahead, however its reads alternate with the
    * file's other places, and the blocks that a run's threads take in turn are read as one stream. A read elsewhere
-   * takes only its own bytes, so that reads here and there (a search's fetch of the sequences that it found) read no
-   * more than they ask for; a read that goes on from there reads ahead from FIRST_AHEAD_BYTES. What a read took is kept
+   * takes the whole blocks of the file (BLOCK_BYTES, the last one cut at the file's end) that hold its bytes, which cost
+   * no more to read than its own bytes, so that the reads here and there of a run that reads at random (a search's fetch
+   * of the sequences that it found, blast_formatter's of a -db archive's subjects in the order of their scores) find the
+   * bytes around them kept; a read that goes on from there reads ahead from FIRST_AHEAD_BYTES. What a read took is kept
    * (unless it is more than KEEP_BYTES): as a shared piece where it read ahead and the run has other threads, else as
-   * the thread's own; the pieces used longest ago go.
+   * the thread's own; the pieces used longest ago go. A thread's own piece of which a read asks again for bytes (the
+   * read begins before where the last read that took bytes of the piece ended, less one byte: a read in order, also one
+   * that begins at the NUL before a block of protein letters, asks nothing again, as Linux counts a page's second use)
+   * goes among its pieces asked again (at most AGAIN_BYTES, those used last), which the pieces used once (at most
+   * KEEP_BYTES) never make go: a file read in order keeps what it kept before, and the places that a run reads again
+   * stay however much it reads once meanwhile.
    */
   read(file: number, size: number, start: number, end: number, read: PieceRead, put: PiecePut): void {
     if (end <= start) return;
@@ -361,6 +415,7 @@ export class KeptStore {
       let waitSeq = 0;
       let reserved = -1;
       let reservedSeq = 0;
+      let from = at;
       let stop = 0;
       let ahead = 0;
       let keep = false;
@@ -372,11 +427,14 @@ export class KeptStore {
       while (at < end) {
         const own = this.ownAt(file, at);
         if (own === undefined || own.shadowed || Atomics.load(this.ints, this.piecesAt + own.piece * PIECE_INTS + SEQ) !== own.seq) break;
+        // A piece asked again first changes its charges, under the lock.
+        if (!own.again && at < own.lastEnd - 1) break;
         if (ownUse === 0) ownUse = this.stamp();
         own.used = ownUse;
         fromAhead = own.ahead;
         const until = Math.min(end, own.start + own.bytes.length);
         put(own.bytes.subarray(at - own.start, until - own.start), at - start);
+        own.lastEnd = until;
         at = until;
       }
       if (at >= end) return;
@@ -394,10 +452,12 @@ export class KeptStore {
           const f = HEAD_FLOATS + piece * PIECE_FLOATS;
           const sharedReady = piece >= 0 && this.ints[i + STATE] === READY;
           if (own !== undefined && (!sharedReady || own.born < this.floats[f + PIECE_BORN]!)) {
+            if (!own.again && at < own.lastEnd - 1) this.askAgain(own);
             own.used = use;
             fromAhead = own.ahead;
             const until = Math.min(end, own.start + own.bytes.length);
             put(own.bytes.subarray(at - own.start, until - own.start), at - start);
+            own.lastEnd = until;
             at = until;
             continue;
           }
@@ -419,16 +479,19 @@ export class KeptStore {
             if (from >= 0) fromAhead = this.ints[this.piecesAt + from * PIECE_INTS + AHEAD]!;
           }
           ahead = fromAhead !== undefined || at === 0 ? Math.min(AHEAD_BYTES, Math.max(FIRST_AHEAD_BYTES, 2 * (fromAhead ?? 0))) : 0;
-          stop = Math.min(size, Math.max(end, at + ahead));
+          // A read elsewhere takes the whole blocks of the file that hold its bytes (no read-ahead: a read that goes on
+          // from them reads ahead from FIRST_AHEAD_BYTES).
+          from = ahead > 0 ? at : at - (at % BLOCK_BYTES);
+          stop = Math.min(size, ahead > 0 ? Math.max(end, at + ahead) : Math.ceil(end / BLOCK_BYTES) * BLOCK_BYTES);
           // A read ahead is for the run's other threads too (at most AHEAD_BYTES), where the run's shared pieces have room
           // for it (not where they are all being filled).
-          if (stop > end && this.threads > 1) {
+          if (ahead > 0 && stop > end && this.threads > 1) {
             reserved = this.reserve(file, at, stop - at, ahead, use);
             if (reserved >= 0) reservedSeq = Atomics.load(this.ints, this.piecesAt + reserved * PIECE_INTS + SEQ);
           }
-          // Else the thread's own, with its read-ahead; a piece of more than KEEP_BYTES is not kept, and reads as it did
-          // before WW4m.
-          keep = reserved < 0 && stop - at <= KEEP_BYTES;
+          // Else the thread's own, with its read-ahead or its blocks; a piece of more than KEEP_BYTES is not kept, and
+          // reads as it did before WW4m.
+          keep = reserved < 0 && stop - from <= KEEP_BYTES;
         }
       } finally {
         this.unlock();
@@ -440,15 +503,15 @@ export class KeptStore {
       if (at >= end) return;
       let data: Uint8Array | undefined;
       try {
-        const got = read(at, stop);
-        if (got.length !== stop - at) throw new Error(`a read of ${stop - at} bytes of a file gave ${got.length}`);
+        const got = read(from, stop);
+        if (got.length !== stop - from) throw new Error(`a read of ${stop - from} bytes of a file gave ${got.length}`);
         data = got;
       } finally {
         // However the read ended: the bytes go into the piece, or the piece is freed, and its waiters look again.
         if (reserved >= 0) this.settle(reserved, reservedSeq, data);
       }
-      if (keep) this.keep(file, at, data, ahead);
-      put(data.subarray(0, end - at), at - start);
+      if (keep) this.keep(file, from, data, ahead, end);
+      put(data.subarray(at - from, end - from), at - start);
       return;
     }
   }
@@ -475,23 +538,54 @@ export class KeptStore {
   /**
    * Keeps the bytes `bytes` of the file from `start` that this thread's read took as its own piece, used now: a stamp of
    * the read's pass before its read of the Blob would mark it used before the uses of the thread's shared pieces by other
-   * threads meanwhile (second review of R3b, nit B), which a thread's own store before WW4m never saw.
+   * threads meanwhile (second review of R3b, nit B), which a thread's own store before WW4m never saw. `end`: where the
+   * bytes that the read asked for end.
    */
-  private keep(file: number, start: number, bytes: Uint8Array, ahead: number): void {
+  private keep(file: number, start: number, bytes: Uint8Array, ahead: number, end: number): void {
     this.lock();
     try {
       const use = this.stamp();
       this.release();
       if (!this.makeRoom(bytes.length, bytes.length)) return;
       let piece = this.ownFirst;
-      while (this.ints[this.piecesAt + piece * PIECE_INTS + STATE] !== EMPTY) piece++;
+      while (this.ints[this.piecesAt + piece * PIECE_INTS + STATE] !== EMPTY) {
+        if (++piece === this.ownFirst + OWN_SLOTS) throw new Error("the kept store has no free piece among a thread's own");
+      }
       const i = this.piecesAt + piece * PIECE_INTS;
       const shadowed = this.threads > 1 && this.sharedOver(file, start, start + bytes.length);
       const born = this.made(piece, file, start, bytes.length, ahead, use, READY);
-      this.mine.push({ piece, seq: this.ints[i + SEQ]!, file, start, bytes, ahead, born, shadowed, used: use });
+      this.mine.push({ piece, seq: this.ints[i + SEQ]!, file, start, bytes, ahead, born, shadowed, used: use, again: false, lastEnd: end });
     } finally {
       this.unlock();
     }
+  }
+
+  /**
+   * Under the lock: the thread's own piece `own`, of which a read asks again for bytes, goes among its pieces asked again:
+   * its charge moves there from those used once, and its pieces asked again used longest ago go until it fits in
+   * AGAIN_BYTES and AGAIN_PIECES (it is used now, and no piece is more than KEEP_BYTES).
+   */
+  private askAgain(own: OwnPiece): void {
+    const length = own.bytes.length;
+    while (this.ints[this.placeAt + AGAIN_CHARGED]! + length > AGAIN_BYTES || this.ints[this.placeAt + AGAIN_COUNT]! >= AGAIN_PIECES) {
+      let oldest = -1;
+      for (let k = 0; k < this.mine.length; k++) {
+        const piece = this.mine[k]!;
+        if (!piece.again || piece === own) continue;
+        if (oldest < 0 || piece.used < this.mine[oldest]!.used || (piece.used === this.mine[oldest]!.used && piece.born < this.mine[oldest]!.born)) oldest = k;
+      }
+      if (oldest < 0) break;
+      this.drop(this.mine[oldest]!.piece);
+      this.mine.splice(oldest, 1);
+    }
+    const i = this.piecesAt + own.piece * PIECE_INTS;
+    this.ints[i + AGAIN] = 1;
+    own.again = true;
+    this.ints[this.placeAt + CHARGED] = this.ints[this.placeAt + CHARGED]! - length;
+    this.ints[this.placeAt + PIECES] = this.ints[this.placeAt + PIECES]! - 1;
+    this.ints[this.placeAt + AGAIN_CHARGED] = this.ints[this.placeAt + AGAIN_CHARGED]! + length;
+    this.ints[this.placeAt + AGAIN_COUNT] = this.ints[this.placeAt + AGAIN_COUNT]! + 1;
+    this.ints[AGAIN_ALL] = this.ints[AGAIN_ALL]! + length;
   }
 
   /**
@@ -565,6 +659,7 @@ export class KeptStore {
     this.ints[i + FILE] = file;
     this.ints[i + AHEAD] = ahead;
     this.ints[i + OWNER] = this.place;
+    this.ints[i + AGAIN] = 0;
     const born = this.floats[BORN]! + 1;
     this.floats[BORN] = born;
     this.floats[f + START] = start;
@@ -579,30 +674,31 @@ export class KeptStore {
   }
 
   /**
-   * Under the lock: lets this thread's pieces used longest ago go (its own and the ready shared ones that it read), until
-   * `charge` more bytes and a piece more fit in its KEEP_BYTES and KEEP_PIECES, and `own` more bytes of own pieces fit in
-   * the run's memory: the bytes of the run's own pieces and the blocks that it ever wrote (HIGH), at most its threads
-   * times KEEP_BYTES. A shared piece that goes leaves its blocks written, so only the thread's own pieces make room there.
+   * Under the lock: lets this thread's pieces used once longest ago go (its own that no read asked again and the ready
+   * shared ones that it read), until `charge` more bytes and a piece more fit in its KEEP_BYTES and KEEP_PIECES, and `own`
+   * more bytes of own pieces fit in the run's memory: the bytes of the run's own pieces used once and the blocks that it
+   * ever wrote (HIGH), at most its threads times KEEP_BYTES (those asked again have AGAIN_BYTES per thread besides). A shared piece that goes leaves its blocks written, so only the thread's own pieces make room there.
    * False, with nothing gone, where they cannot (the run's other threads keep the rest of its memory). A shared piece
    * (`own` 0) never crosses the run's memory: it takes a block never written only where no written block is free, and
    * the run's memory is then its threads' charges, each at most KEEP_BYTES.
    */
   private makeRoom(charge: number, own: number): boolean {
     const memory = this.threads * KEEP_BYTES - this.ints[HIGH]! * BLOCK_BYTES;
-    if (own > 0 && this.ints[OWN_BYTES]! + own > memory) {
+    const onceBytes = () => this.ints[OWN_BYTES]! - this.ints[AGAIN_ALL]!;
+    if (own > 0 && onceBytes() + own > memory) {
       let mine = 0;
-      for (let k = 0; k < this.mine.length; k++) mine += this.mine[k]!.bytes.length;
-      if (this.ints[OWN_BYTES]! - mine + own > memory) return false;
+      for (let k = 0; k < this.mine.length; k++) if (!this.mine[k]!.again) mine += this.mine[k]!.bytes.length;
+      if (onceBytes() - mine + own > memory) return false;
     }
     for (;;) {
       const over = this.ints[this.placeAt + CHARGED]! + charge > KEEP_BYTES || this.ints[this.placeAt + PIECES]! >= KEEP_PIECES;
-      if (!over && this.ints[OWN_BYTES]! + own <= memory) return true;
+      if (!over && onceBytes() + own <= memory) return true;
       let oldest = -1;
       let oldestUsed = Infinity;
       let oldestBorn = Infinity;
       for (let k = 0; k < this.mine.length; k++) {
         const piece = this.mine[k]!;
-        if (piece.used > oldestUsed || (piece.used === oldestUsed && piece.born >= oldestBorn)) continue;
+        if (piece.again || piece.used > oldestUsed || (piece.used === oldestUsed && piece.born >= oldestBorn)) continue;
         oldest = k;
         oldestUsed = piece.used;
         oldestBorn = piece.born;
@@ -696,7 +792,7 @@ export class KeptStore {
     let holdsBorn = Infinity;
     let ends = -1;
     let endsBorn = Infinity;
-    for (let piece = this.threads > 1 ? 0 : KEEP_PIECES; piece < KEEP_PIECES * (1 + this.threads); piece++) {
+    for (let piece = this.threads > 1 ? 0 : KEEP_PIECES; piece < this.pieceCount; piece++) {
       const i = this.piecesAt + piece * PIECE_INTS;
       if (this.ints[i + STATE] === EMPTY || this.ints[i + FILE] !== file) continue;
       const f = HEAD_FLOATS + piece * PIECE_FLOATS;
@@ -742,13 +838,18 @@ export class KeptStore {
       this.ints[FREE] = first;
       this.ints[FREE_BLOCKS] = this.ints[FREE_BLOCKS]! + count;
     }
+    const again = this.ints[i + AGAIN] === 1;
     if (piece < KEEP_PIECES) {
       this.ints[SHARED_BYTES] = this.ints[SHARED_BYTES]! - charge;
       this.ints[SHARED_PIECES] = this.ints[SHARED_PIECES]! - 1;
-    } else this.ints[OWN_BYTES] = this.ints[OWN_BYTES]! - charge;
+    } else {
+      this.ints[OWN_BYTES] = this.ints[OWN_BYTES]! - charge;
+      if (again) this.ints[AGAIN_ALL] = this.ints[AGAIN_ALL]! - charge;
+    }
     const owner = HEAD_INTS + this.ints[i + OWNER]! * PLACE_INTS;
-    this.ints[owner + CHARGED] = this.ints[owner + CHARGED]! - charge;
-    this.ints[owner + PIECES] = this.ints[owner + PIECES]! - 1;
+    this.ints[owner + (again ? AGAIN_CHARGED : CHARGED)] = this.ints[owner + (again ? AGAIN_CHARGED : CHARGED)]! - charge;
+    this.ints[owner + (again ? AGAIN_COUNT : PIECES)] = this.ints[owner + (again ? AGAIN_COUNT : PIECES)]! - 1;
+    this.ints[i + AGAIN] = 0;
     this.ints[i + STATE] = EMPTY;
     this.ints[i + FIRST_BLOCK] = 0;
     Atomics.add(this.ints, i + SEQ, 1);

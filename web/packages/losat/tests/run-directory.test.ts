@@ -6,7 +6,7 @@
 // reads keep: one store for the run, which its threads share (line NP WW4m, 2026-11-30).
 import { describe, expect, it } from 'vitest';
 import type { DirectoryFrame } from '../src/domain/tool-frames.ts';
-import { AHEAD_BYTES, BLOCK_BYTES, CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, KEEP_PIECES, OUTSIDE_DIRECTORY, OUTSIDE_FD, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES, type BlobReader } from '../src/infra/reactor/run-directory.ts';
+import { AGAIN_BYTES, AHEAD_BYTES, BLOCK_BYTES, CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, KEEP_PIECES, OUTSIDE_DIRECTORY, OUTSIDE_FD, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES, type BlobReader } from '../src/infra/reactor/run-directory.ts';
 
 const ERRNO = {
   SUCCESS: 0,
@@ -268,7 +268,7 @@ describe("the run's working directory", () => {
     return { directory, reader, pread };
   }
 
-  it('takes only its own bytes for a read elsewhere, keeps them, and reads ahead from 64 KiB where a read goes on from them', () => {
+  it('takes the whole 64 KiB blocks of a read elsewhere, keeps them, and reads ahead from 64 KiB where a read goes on from them', () => {
     const fasta = new Uint8Array(5 * AHEAD_BYTES + 123).map((_, i) => (i * 7) % 251);
     const { reader, pread } = preadOf('in.fa', fasta);
     const first = AHEAD_BYTES + 5;
@@ -277,12 +277,15 @@ describe("the run's working directory", () => {
     pread(second, 100);
     pread(second + 100, 50);
     pread(second + 150, 50);
+    pread(AHEAD_BYTES + BLOCK_BYTES, 100);
     pread(fasta.length - 100, 100);
+    // A read of a Blob costs the same up to 64 KiB (M1B, 2026-12-22: 1.1-1.4 ms in Chromium): a read elsewhere takes the
+    // blocks of the file that hold its bytes, the last one cut at the file's end; a read from where they end goes on.
     expect(reader.reads).toEqual([
-      [first, first + 100],
-      [second, second + 100],
-      [second + 100, second + 100 + 65536],
-      [fasta.length - 100, fasta.length],
+      [AHEAD_BYTES, AHEAD_BYTES + BLOCK_BYTES],
+      [AHEAD_BYTES - BLOCK_BYTES, AHEAD_BYTES],
+      [AHEAD_BYTES + BLOCK_BYTES, AHEAD_BYTES + 2 * BLOCK_BYTES],
+      [5 * AHEAD_BYTES, fasta.length],
     ]);
     // Bytes read before are kept: a read of them again (a search fetches a sequence that it found more than once, an index's
     // last offset is read for each block) and a read across two pieces take no read of the Blob.
@@ -291,7 +294,46 @@ describe("the run's working directory", () => {
     pread(fasta.length - 60, 20);
     pread(first - 10, 120);
     pread(second, 4096 + 100);
+    pread(AHEAD_BYTES - BLOCK_BYTES, 10);
     expect(reader.reads).toEqual([]);
+  });
+
+  it("reads each block once where a run fetches a database's sequences in score order, each in several passes, beyond KEEP_BYTES", () => {
+    // blast_formatter of a -db archive (M1B, 2026-12-22): each subject's last byte, its sequence, its last byte again, in
+    // the order of the scores (random places of the .nsq), and the subjects again in a second pass; 3,749 reads of the
+    // Blobs for 500 subjects before, as each tiny read was a piece of its own and 64 pieces kept.
+    const nsq = new Uint8Array(12 * AHEAD_BYTES).map((_, i) => (i * 3 + (i >> 9)) % 247);
+    const { directory, reader, pread } = preadOf('db.nsq', nsq);
+    let seed = 7;
+    const next = () => (seed = (seed * 48271) % 2147483647);
+    const subjects = Array.from({ length: 600 }, () => (next() % (nsq.length / BLOCK_BYTES)) * BLOCK_BYTES + (next() % (BLOCK_BYTES - 300)));
+    const blocks = new Set(subjects.map((at) => Math.floor(at / BLOCK_BYTES)));
+    expect(blocks.size * BLOCK_BYTES).toBeGreaterThan(KEEP_BYTES);
+    for (let pass = 0; pass < 2; pass++) {
+      for (const at of subjects) {
+        pread(at + 299, 1);
+        pread(at, 300);
+        pread(at + 299, 1);
+      }
+      expect(reader.reads.length).toBe(blocks.size);
+      expect(directory.keptBytes).toBeLessThanOrEqual(KEEP_BYTES + AGAIN_BYTES);
+    }
+    expect(new Set(reader.reads.map(([start, end]) => (expect(end - start).toBe(BLOCK_BYTES), start))).size).toBe(blocks.size);
+  });
+
+  it('keeps no more than KEEP_BYTES of a file read in order in passes, each pass reading as the first (an archive read three times)', () => {
+    const archive = new Uint8Array(KEEP_BYTES + AGAIN_BYTES + AHEAD_BYTES).map((_, i) => (i * 5 + (i >> 11)) % 241);
+    const { directory, reader, pread } = preadOf('run.asn', archive);
+    const perPass: number[] = [];
+    for (let pass = 0; pass < 3; pass++) {
+      const before = reader.reads.length;
+      for (let at = 0; at < archive.length; at += 32768) {
+        pread(at, 32768);
+        expect(directory.keptBytes).toBeLessThanOrEqual(KEEP_BYTES);
+      }
+      perPass.push(reader.reads.length - before);
+    }
+    expect(perPass).toEqual([perPass[0], perPass[0], perPass[0]]);
   });
 
   it("reads each place of a file ahead, however the reads of its places alternate (a database's index read in two places)", () => {

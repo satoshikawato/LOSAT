@@ -844,8 +844,10 @@ directory (`-out_pssm tdb/taxdb.bti`) needs that folder, so there too the run re
 2026-12-21 (no ABI version bump): the archive of a run that imports a search strategy (stream 13, and stream 4 for an
 argv of `-outfmt 11`) holds the import's warnings (`Overriding database/subject in saved strategy`, `Overriding query in
 saved strategy`, BLASTN's `Overriding megablast BLAST DB indexed options in saved strategy`) as the CLI's and NCBI's
-archives do; earlier modules wrote them with the run's messages alone. The CLI writes them before every error that
-follows the import, as NCBI does. A run that fails writes them before an error that comes after its option checks (a
-`-query_loc` past the query's end). These errors come without them here: `-outfmt 99` and a refused `-num_threads`
-(earlier modules wrote them there), `-outfmt 17` outside BLASTN, and those of `losat_web2_validate` or of the inputs'
-registration (`-query_loc 9-1`, an empty `-subject`). No field, stream or call changes its form.
+archives do; earlier modules wrote them with the run's messages alone. As NCBI and the CLI do, a run of an import meets
+the errors of its arguments in this order: `-query_loc`, `-outfmt` and the other formatting options, the database or
+`-subject`, the index arguments, the options; the import's warnings, and those of the steps before the error, come
+before it. A run that fails writes these warnings among its messages (stream 3, or tblastx's `-logfile` file), and its
+error is the error alone. `losat_web2_validate` and the inputs' registration, which have no stream of messages, give
+them in front of the error, in its text, with the command line's `Error: ` before a refusal of LOSAT's own. Earlier modules left them out of the errors of the arguments and of the inputs,
+and an empty `-subject` came before `-query_loc 9-1`. No field, stream or call changes its form.

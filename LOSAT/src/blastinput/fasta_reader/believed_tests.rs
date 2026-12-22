@@ -588,7 +588,10 @@ fn ids_ranked_again_are_the_ids_read_with_that_rank() {
     assert_ne!(default[0], last[0]);
     assert_eq!(default[0].ranked(GiRank::Last).as_ref(), Some(&last[0]));
     assert_eq!(last[0].ranked(GiRank::Default).as_ref(), Some(&default[0]));
-    // Ids without a `gi`, a record without ids and a record of the same rank stay as they are.
+    // Ids without a `gi`, a record without ids and a record of the same rank stay as they are:
+    // the rank moves only a `gi`'s score (Seq_id.cpp:3393-3413), so ids without one, read with
+    // either rank, are the same ids.
+    assert_eq!(default[1..], last[1..]);
     for record in &default[1..] {
         assert_eq!(record.ranked(GiRank::Last), None);
     }

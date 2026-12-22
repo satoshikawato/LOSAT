@@ -1,9 +1,11 @@
 //! Tests of `seqid::rank`'s two ranks of a `gi` id (`GiRank`).
 
 use super::super::model::{ParsedSeqId, TextseqId};
+#[cfg(feature = "parallel")]
+use super::adopt;
 use super::{
-    adopt, best_rank_score, best_rank_score_in, enter, entered, fasta_aa_score_in,
-    fasta_na_score_in, find_best, gi_rank, text_score_in, GiRank,
+    best_rank_score, best_rank_score_in, enter, entered, fasta_aa_score_in, fasta_na_score_in,
+    find_best, gi_rank, text_score_in, GiRank,
 };
 
 fn embl(accession: &str, version: i32) -> ParsedSeqId {
@@ -100,7 +102,7 @@ fn a_thread_ranks_with_the_rank_it_entered_until_the_guard_drops() {
 }
 
 /// Two calls at once on two threads each rank with their own rank, and a worker of a call's pool
-/// takes its call's (`adopt`, `utils::threading::with_search_pool`).
+/// takes its call's (`adopt`, `utils::threading::with_search_pool`; a build with threads).
 #[test]
 fn two_calls_at_once_rank_with_their_own_ranks() {
     let both = std::sync::Barrier::new(2);
@@ -111,14 +113,17 @@ fn two_calls_at_once_rank_with_their_own_ranks() {
                 let _call = enter(rank);
                 both.wait();
                 assert_eq!(gi_rank(), rank);
-                let call = entered();
-                std::thread::spawn(move || {
-                    assert_eq!(gi_rank(), GiRank::Default);
-                    adopt(call);
-                    assert_eq!(gi_rank(), rank);
-                })
-                .join()
-                .unwrap();
+                #[cfg(feature = "parallel")]
+                {
+                    let call = entered();
+                    std::thread::spawn(move || {
+                        assert_eq!(gi_rank(), GiRank::Default);
+                        adopt(call);
+                        assert_eq!(gi_rank(), rank);
+                    })
+                    .join()
+                    .unwrap();
+                }
                 both.wait();
                 assert_eq!(gi_rank(), rank);
             });

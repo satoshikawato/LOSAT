@@ -74,7 +74,9 @@ pub fn entered() -> Option<GiRank> {
 }
 
 /// A thread made for one search of a run (a worker of its pool, `with_search_pool`) takes that
-/// run's rank (`entered` on the thread that made it) for the rest of its life.
+/// run's rank (`entered` on the thread that made it) for the rest of its life. A build without
+/// threads makes no such thread.
+#[cfg(feature = "parallel")]
 pub fn adopt(rank: Option<GiRank>) {
     CURRENT.with(|current| current.set(rank));
 }

@@ -77,8 +77,10 @@ pub struct BelievedIds {
 }
 
 /// How the fields of `BelievedIds` that rank its ids were made: with which rank of a `gi` (the
-/// run's, `seqid::rank::gi_rank`, where they were made), and whether `best` is the best of the
-/// ids by `BestRank` (`BelievedIds::new`) or the first (`BelievedIds::of_bioseq`). One byte.
+/// run's, `seqid::rank::gi_rank`, where they were made; NCBI's default where no id is a `gi`,
+/// since the rank moves only a `gi`'s score, Seq_id.cpp:3393-3413, and ids without one rank the
+/// same with either), and whether `best` is the best of the ids by `BestRank`
+/// (`BelievedIds::new`) or the first (`BelievedIds::of_bioseq`). One byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ranking {
     /// `best` by `BestRank`, with `GiRank::Default`.
@@ -113,10 +115,16 @@ impl Ranking {
     }
 }
 
+/// Whether one of `ids` is a `gi`, the only id whose score the rank of a `gi` moves
+/// (Seq_id.cpp:3393-3413).
+fn has_gi(ids: &[ParsedSeqId]) -> bool {
+    ids.iter().any(|id| matches!(id, ParsedSeqId::Gi(_)))
+}
+
 impl BelievedIds {
     /// The ids `ids` of a record, ranked with the run's rank of a `gi` (`seqid::rank::gi_rank`).
     pub(crate) fn new(ids: Vec<ParsedSeqId>, strand: SeqLocStrand) -> Self {
-        Self::ranked_as(ids, Ranking::of(gi_rank(), false), strand)
+        Self::ranked_as(ids, false, strand)
     }
 
     /// Records the molecule `CFastaReader::xSetSeqMol` inferred from the defline's parsed ids
@@ -132,7 +140,7 @@ impl BelievedIds {
     /// Seq), where a FASTA query's Seq-loc takes `FindBestChoice` of the ids it read
     /// (`new`).
     pub(crate) fn of_bioseq(ids: Vec<ParsedSeqId>, strand: SeqLocStrand) -> Self {
-        Self::ranked_as(ids, Ranking::of(gi_rank(), true), strand)
+        Self::ranked_as(ids, true, strand)
     }
 
     /// These ids with the fields that rank them made with the rank of a `gi` `rank` (a library
@@ -140,9 +148,7 @@ impl BelievedIds {
     /// are the same as these: the fields were made with `rank`, or no id is a `gi` (the only id
     /// whose rank `rank` moves). The other fields stay.
     pub(crate) fn ranked(&self, rank: GiRank) -> Option<Self> {
-        if self.ranking.rank() == rank
-            || !self.ids.iter().any(|id| matches!(id, ParsedSeqId::Gi(_)))
-        {
+        if self.ranking.rank() == rank || !has_gi(&self.ids) {
             return None;
         }
         let _rank = crate::seqid::rank::enter(rank);
@@ -152,19 +158,21 @@ impl BelievedIds {
             named_molecule: self.named_molecule,
             written_ids: self.written_ids,
             ranged: self.ranged,
-            ..Self::ranked_as(
-                self.ids.clone(),
-                Ranking::of(rank, self.ranking.first()),
-                self.strand,
-            )
+            ..Self::ranked_as(self.ids.clone(), self.ranking.first(), self.strand)
         })
     }
 
     /// The ids `ids` (at least one), whose fields that rank them are made with the run's rank
-    /// of a `gi`, `ranking`'s.
-    fn ranked_as(ids: Vec<ParsedSeqId>, ranking: Ranking, strand: SeqLocStrand) -> Self {
-        debug_assert_eq!(ranking.rank(), gi_rank());
-        let best = if ranking.first() {
+    /// of a `gi` (`seqid::rank::gi_rank`), `best` the first id where `first`, else the best by
+    /// `BestRank`.
+    fn ranked_as(ids: Vec<ParsedSeqId>, first: bool, strand: SeqLocStrand) -> Self {
+        let rank = if has_gi(&ids) {
+            gi_rank()
+        } else {
+            GiRank::Default
+        };
+        let ranking = Ranking::of(rank, first);
+        let best = if first {
             ids.first().cloned().expect("a Bioseq with a Seq-id")
         } else {
             find_best(&ids, best_rank_score)

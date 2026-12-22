@@ -55,6 +55,10 @@ pub(super) enum Failure {
     /// An NCBI exception that leaves `Run`: reported by `NCBI_REPORT_EXCEPTION_X` (subcode 16,
     /// title "Application's execution failed"), exit status 3.
     Ncbi(NcbiException),
+    /// The rank of a `gi` failed (an unreadable `SEQ_ID_*` value, `seqid::rank::RankError`):
+    /// NCBI's post of the parameter, then the report of `Ncbi` of the conversion's exception, exit
+    /// status 3 (NCBI 2.17.0 probe `blastdb-ids-20261021/R/ad118/sre/s4/rdr` dm_ps, dmg_*).
+    Rank(crate::seqid::rank::RankError),
     /// A `std::exception` that leaves `Run`: posted by `ERR_POST_X` (subcode 7) as "Application's
     /// execution failed: " and `e.what()`, exit status 3.
     Std(String),
@@ -71,6 +75,12 @@ pub(super) enum Failure {
 impl From<WriteError> for Failure {
     fn from(error: WriteError) -> Self {
         write_failure(error, super::PROGRAM)
+    }
+}
+
+impl From<crate::seqid::rank::RankError> for Failure {
+    fn from(error: crate::seqid::rank::RankError) -> Self {
+        Failure::Rank(error)
     }
 }
 
@@ -122,6 +132,16 @@ pub(super) fn report(failure: Failure) -> Report {
     match failure {
         Failure::Ncbi(exception) => Report::Posts {
             lines: exception.report_default_ex(106, 16, "Application's execution failed"),
+            status: 3,
+        },
+        Failure::Rank(error) => Report::Posts {
+            lines: [
+                crate::ncbi_exception::error_post_line(None, None, error.post().as_bytes()),
+                error
+                    .exception()
+                    .report_default_ex(106, 16, "Application's execution failed"),
+            ]
+            .concat(),
             status: 3,
         },
         Failure::Std(what) => Report::Posts {

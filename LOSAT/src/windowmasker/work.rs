@@ -271,6 +271,7 @@ impl<R: Read> SequenceSource for FastaSource<R> {
             MaskReadError::OutOfMemory => Failure::Std("std::bad_alloc".to_string()),
             MaskReadError::Std(what) => Failure::Std(what),
             MaskReadError::Refused(what) => Failure::Refused(unsupported(&what)),
+            MaskReadError::Rank(error) => Failure::Rank(error),
             MaskReadError::SeqMap { error, .. } => {
                 Failure::Ncbi(crate::seqmasks_io::fasta_reader::seq_map_exception(error))
             }

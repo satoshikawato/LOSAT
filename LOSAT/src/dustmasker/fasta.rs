@@ -35,6 +35,7 @@ impl<R: Read> SequenceSource for FastaSource<R> {
                 MaskReadError::Std(what) => Failure::Std(what),
                 // A record NCBI's reader crashes on (`ReadError::PackOverflow`).
                 MaskReadError::Refused(what) => Failure::Refused(super::work::unsupported(&what)),
+                MaskReadError::Rank(error) => Failure::Rank(error),
                 MaskReadError::SeqMap { error, .. } => Failure::Ncbi(seq_map_exception(error)),
             })?;
         Ok(record.map(|record| Record {

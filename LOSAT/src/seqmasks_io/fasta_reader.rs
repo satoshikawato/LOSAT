@@ -107,6 +107,10 @@ pub(crate) enum MaskReadError {
     /// What LOSAT refuses (before "is not supported by LOSAT's" and the program): a nucleotide
     /// record on which NCBI's reader crashes (`ReadError::PackOverflow`).
     Refused(String),
+    /// The failed rank of a `gi` of a ranged id with `-parse_seqids` (`ReadError::Rank`): NCBI's
+    /// exception of the parameter's read, which each program's handler meets as it meets
+    /// `Ncbi` (NCBI 2.17.0 probe `blastdb-ids-20261021/R/ad118/sre/s4/rdr`).
+    Rank(crate::seqid::rank::RankError),
 }
 
 /// `CMaskFastaReader`.
@@ -229,6 +233,10 @@ impl<R: Read> MaskFastaReader<R> {
             Err(ReadError::PackOverflow) => {
                 self.reader = None;
                 Err(MaskReadError::Refused(pack_overflow_what()))
+            }
+            Err(ReadError::Rank(error)) => {
+                self.reader = None;
+                Err(MaskReadError::Rank(error))
             }
         }
     }

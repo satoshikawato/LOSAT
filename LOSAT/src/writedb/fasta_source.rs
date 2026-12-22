@@ -59,6 +59,11 @@ pub enum SourceErrorKind {
     /// `WriteDbError::Unsupported`): a record on which NCBI's reader crashes
     /// (`reader::ReadError::PackOverflow`).
     Refused,
+    /// The failed rank of a `gi` of a ranged id (`reader::ReadError::Rank`; `message` is empty):
+    /// makeblastdb's report of the parameter's read (`WriteDbError::from`, NCBI 2.17.0 probe
+    /// `blastdb-ids-20261021/R/ad116/sre/s2/p1` rng.fa: exit status 255, the files of the open
+    /// volume kept).
+    Rank(crate::seqid::rank::RankError),
 }
 
 impl SourceError {
@@ -334,6 +339,12 @@ fn next_of<R: Read, S: ResidueStore>(
                 )
                 .into_bytes(),
                 kind: SourceErrorKind::Refused,
+            });
+        }
+        Err(ReadError::Rank(error)) => {
+            return Err(SourceError {
+                message: Vec::new(),
+                kind: SourceErrorKind::Rank(error),
             });
         }
         Err(ReadError::Ncbi(exception)) => {

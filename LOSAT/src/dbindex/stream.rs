@@ -512,7 +512,8 @@ impl<'a> FastaStream<'a> {
                 ReadError::Parse(_)
                 | ReadError::Ncbi(_)
                 | ReadError::OutOfMemory
-                | ReadError::OutOfRange { .. },
+                | ReadError::OutOfRange { .. }
+                | ReadError::Rank(_),
             ) => return Ok(None),
             // NCBI crashes (SIGSEGV) where the reader packs the record.
             Err(ReadError::PackOverflow) => {

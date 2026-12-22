@@ -304,6 +304,7 @@ impl<'a> MaskFromFasta<'a> {
                 ReadError::OutOfMemory => Failure::Std("std::bad_alloc".to_string()),
                 ReadError::OutOfRange { pos, size } => Failure::Std(out_of_range_what(pos, size)),
                 ReadError::PackOverflow => Failure::Refused(unsupported(&pack_overflow_what())),
+                ReadError::Rank(error) => Failure::Rank(error),
             }
         })?;
         let best_id = if parses_ids {

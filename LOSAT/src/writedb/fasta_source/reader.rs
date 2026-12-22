@@ -26,7 +26,6 @@ use crate::ncbi_str::{
 };
 use crate::seqid::accguide::{identify_seq_id, parse_flags, SeqIdWarning, F_NUC, F_PROT};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
-use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
 use crate::utils::byte_search::find_first;
 use crate::writedb::bioseq::SeqData;
 
@@ -337,6 +336,10 @@ pub(crate) enum ReadError {
     /// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1456-1458,1504
     /// NCBI reference (598d8ae6): c++/src/objects/seq/Delta_ext.cpp:141-164,201-205
     PackOverflow,
+    /// The rank of a `gi` of a ranged id (`parse_def_line`'s `FindBestChoice`) failed: an
+    /// unreadable `SEQ_ID_*` value (`seqid::rank::RankError`), NCBI's exception of the
+    /// parameter's read, which each program's handler of the reader's exceptions meets.
+    Rank(crate::seqid::rank::RankError),
 }
 
 /// What LOSAT refuses for `ReadError::PackOverflow` (before "is not supported by LOSAT's ...").
@@ -349,6 +352,12 @@ pub(crate) fn pack_overflow_what() -> String {
 impl From<ParseError> for ReadError {
     fn from(error: ParseError) -> Self {
         ReadError::Parse(error)
+    }
+}
+
+impl From<crate::seqid::rank::RankError> for ReadError {
+    fn from(error: crate::seqid::rank::RankError) -> Self {
+        ReadError::Rank(error)
     }
 }
 
@@ -1275,7 +1284,7 @@ impl<S: ResidueStore> RecordState<S> {
         id_counter: &mut u64,
         line_number: u64,
         warn: ReaderWarn<'_>,
-    ) -> Result<(), ParseError> {
+    ) -> Result<(), ReadError> {
         self.titles.clear();
         self.ids.clear();
         self.hist_old_id = None;
@@ -1303,7 +1312,8 @@ impl<S: ResidueStore> RecordState<S> {
                         ErrCode::Format,
                         "Unable to locate sequence id in definition line".to_string(),
                         0,
-                    ));
+                    )
+                    .into());
                 }
                 title_start = pos;
                 self.ids = defline_ids::process_ids(
@@ -1347,22 +1357,36 @@ impl<S: ResidueStore> RecordState<S> {
                             "CFastaReader: Defline lacks a proper ID around line {line_number}"
                         ),
                         line_number,
-                    ));
+                    )
+                    .into());
                 }
                 self.ids
                     .push(ParsedSeqId::Local(ObjectId::Id(*id_counter as i32)));
                 *id_counter += 1;
             }
             // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:619-644
-            // The alignment is kept as its other id (`CBioseq::GetNonLocalId` reads it).
+            // The alignment is kept as its other id (`CBioseq::GetNonLocalId` reads it). Its
+            // `FindBestChoice` ranks a `gi` of the ids, which fails in a run whose rank is
+            // unreadable (`ReadError::Rank`).
             if has_range {
-                let old_id = find_best(&self.ids, best_rank_score).cloned();
+                let old_id = crate::seqid::rank::find_best(
+                    &self.ids,
+                    crate::seqid::rank::best_rank_score,
+                )?
+                .cloned();
                 self.ids.clear();
                 self.ids
                     .push(ParsedSeqId::Local(ObjectId::Id(*id_counter as i32)));
                 *id_counter += 1;
                 self.hist_old_id = old_id;
             }
+            // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:593
+            // `m_BestID` of every definition line (NCBI writes it only in its progress post and
+            // its warnings' texts) ranks the ids too: in a run whose rank is unreadable, every
+            // program that reads FASTA with parsed ids stops at the first record with a `gi`,
+            // whatever it writes (NCBI 2.17.0 probes `blastdb-ids-20261021/R/ad118/sre/s4/rdr`
+            // and `s5/rdr2`: dustmasker and segmasker `-parse_seqids`, every `-outfmt`).
+            crate::seqid::rank::find_best(&self.ids, crate::seqid::rank::best_rank_score)?;
         } else {
             self.local_id = *id_counter;
             *id_counter += 1;

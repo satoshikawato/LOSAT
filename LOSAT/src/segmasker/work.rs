@@ -29,6 +29,10 @@ enum Failure {
     /// An NCBI exception that `Run` catches: `Run` writes `e.what()` and a line end to `cerr`, exit
     /// status 1.
     Caught(NcbiException),
+    /// The rank of a `gi` failed (an unreadable `SEQ_ID_*` value, `seqid::rank::RankError`):
+    /// NCBI's post of the parameter, then `Caught` of the conversion's exception, exit status 1
+    /// (NCBI 2.17.0 probe `blastdb-ids-20261021/R/ad118/sre/s4/rdr` sm_ps, smg_*).
+    Rank(crate::seqid::rank::RankError),
     /// A `std::exception` that leaves `Run`: an error posted (`ERR_POST_X`, subcode 7) with
     /// "Application's execution failed: " and `e.what()`, exit status 3 (ncbiapp.cpp:675-679, cited
     /// at dustmasker's `report`).
@@ -44,6 +48,12 @@ enum Failure {
 impl From<WriteError> for Failure {
     fn from(error: WriteError) -> Self {
         write_failure(error, super::PROGRAM)
+    }
+}
+
+impl From<crate::seqid::rank::RankError> for Failure {
+    fn from(error: crate::seqid::rank::RankError) -> Self {
+        Failure::Rank(error)
     }
 }
 
@@ -136,6 +146,11 @@ fn report(result: Result<(), Failure>, diag: &mut Diag) -> i32 {
         Ok(()) => 0,
         Err(Failure::Caught(exception)) => {
             diag.cerr(&[exception.what().as_slice(), b"\n"].concat());
+            1
+        }
+        Err(Failure::Rank(error)) => {
+            diag.err_post(&error.post());
+            diag.cerr(&[error.exception().what().as_slice(), b"\n"].concat());
             1
         }
         Err(Failure::Std(what)) => {
@@ -372,6 +387,7 @@ impl Source<'_> {
                         MaskReadError::OutOfMemory => Failure::Std("std::bad_alloc".to_string()),
                         MaskReadError::Std(what) => Failure::Std(what),
                         MaskReadError::Refused(what) => Failure::Refused(unsupported(&what)),
+                        MaskReadError::Rank(error) => Failure::Rank(error),
                         // The lookup of the first segment throws as it is; `CanGetRange`
                         // catches what the walk over the range throws.
                         MaskReadError::SeqMap {

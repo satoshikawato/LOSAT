@@ -846,6 +846,7 @@ impl<'a> BuildDatabase<'a> {
             SourceErrorKind::Refused => {
                 WriteDbError::Unsupported(String::from_utf8_lossy(&error.message).into_owned())
             }
+            SourceErrorKind::Rank(rank) => WriteDbError::from(rank),
         })? {
             // The reader's posts of this record may have ended the run.
             stop_at_closed_pipe()?;

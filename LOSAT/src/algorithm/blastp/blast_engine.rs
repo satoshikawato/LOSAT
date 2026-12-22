@@ -3205,7 +3205,8 @@ pub(crate) fn set_row_masks(
         let query_loc = query_row.map(|row| LocRow {
             letters: row.as_bytes(),
             // A `-` is a residue at a column of `query_stored_gaps` (a PSSM query's gap
-            // residue).
+            // residue, or in blast_formatter a column that the Seq-align gives the row past the
+            // end of the Bioseq read for it).
             residue: move |column: usize| {
                 row.as_bytes()[column] != b'-'
                     || query_stored.binary_search(&(column as u32)).is_ok()

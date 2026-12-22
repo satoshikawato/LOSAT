@@ -1056,7 +1056,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         let id = id(text);
         subject_finds(
             &scope_index(subjects),
-            None,
+            ScopeLookup::Prefetched,
             subjects,
             &OwnKeys::of(&id),
             &id,
@@ -1151,7 +1151,7 @@ fn two_subjects_of_one_id_give_the_first_added() {
         let own = OwnKeys::of(&id);
         subject_finds(
             &index,
-            among,
+            ScopeLookup::Plain(among),
             subjects,
             &own,
             &id,
@@ -1194,7 +1194,10 @@ fn two_subjects_of_one_id_give_the_first_added() {
 /// one of them holds that handle; where one holds the key by another handle alone (another name
 /// of an accession.version, `id 7` beside `str "7"`) or none holds the handle, several, as dev
 /// (NCBI takes the Bioseq of the family's first aligned Seq-id there, which LOSAT does not
-/// model). Ids of other accessions stay one each.
+/// model). Ids of other accessions stay one each. A lookup that no prefetch decides (the query
+/// locations', `WriteArchive`'s at `-outfmt 11`, a run of query locations' rows: cells `M11a`,
+/// `M11b` and `M11c`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt 11` and 6, each twice) takes the first
+/// added holder of the id's own handle.
 #[test]
 fn an_own_key_held_by_another_handle_stays_several() {
     use crate::report::serial::asn_input::Names;
@@ -1236,13 +1239,13 @@ fn an_own_key_held_by_another_handle_stays_several() {
         )
     };
     let ranks = HandleRanks::default();
-    // The lookup of the first id of the Bioseq `of` among `subjects`.
-    let finds = |subjects: &[usize], of: usize| {
+    // The lookup of the first id of the Bioseq `of` among `subjects`, of the kind `lookup`.
+    let finds_in = |lookup: ScopeLookup<'_>, subjects: &[usize], of: usize| {
         let bioseqs: Vec<Bioseq<'_>> = subjects.iter().map(|&at| item(at)).collect();
         let id = item(of).ids().next().unwrap().clone();
         subject_finds(
             &scope_index(&bioseqs),
-            None,
+            lookup,
             &bioseqs,
             &OwnKeys::of(&id),
             &id,
@@ -1250,6 +1253,8 @@ fn an_own_key_held_by_another_handle_stays_several() {
             || &ranks,
         )
     };
+    let finds = |subjects: &[usize], of: usize| finds_in(ScopeLookup::Prefetched, subjects, of);
+    let plain = |subjects: &[usize], of: usize| finds_in(ScopeLookup::Plain(None), subjects, of);
     let one = |at| Ok(Some(Finds::One(at)));
     let several = Ok(Some(Finds::Several));
     // `N1`: `gb|AB000001.1|` and `gb|AB000001.1|NAMEX`, whichever is looked up or added first.
@@ -1274,6 +1279,15 @@ fn an_own_key_held_by_another_handle_stays_several() {
     // `id 7` and `str "7"`.
     assert_eq!(finds(&[4, 5], 4), several);
     assert_eq!(finds(&[4, 5], 5), several);
+    // A lookup that no prefetch decides (`M11a` to `M11c`): the first added holder of the id's
+    // own handle, the holders by another handle aside.
+    assert_eq!(plain(&[0, 1], 0), one(0));
+    assert_eq!(plain(&[0, 1], 1), one(1));
+    assert_eq!(plain(&[1, 0], 0), one(1));
+    assert_eq!(plain(&[0, 1, 3], 1), one(1));
+    assert_eq!(plain(&[1, 3], 1), one(0));
+    assert_eq!(plain(&[4, 5], 4), one(0));
+    assert_eq!(plain(&[4, 5], 5), one(1));
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157
@@ -1426,7 +1440,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         let id = id(text);
         subject_finds(
             &scope_index(&subjects),
-            None,
+            ScopeLookup::Prefetched,
             &subjects,
             &OwnKeys::of(&id),
             &id,

@@ -4506,6 +4506,13 @@ wkfl3_c2_n_m1_L7	BL2SEQ_LEGACY=1 -archive in/wkfl3_c2_n.asn -outfmt 7 -max_targe
 wkfl3_Lk_5	-archive in/wkfl3_Lk.asn -outfmt 5
 wkfl3_N2c_5	-archive in/wkfl3_N2c.asn -outfmt 5
 wkfl3_N2c_0	-archive in/wkfl3_N2c.asn -outfmt 0
+# Rows wkfl3_M11a_11, wkfl3_M11a_6, wkfl3_M11b_11, wkfl3_M11b_6, wkfl3_M11c_11 and wkfl3_M11c_6 (agents WKFL3-12c and WKFL3-12d) of review 4 M-j of item WKF-L3 (line RG-F3, ad-RG-F3-85, 2026-12-22): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes, rc 0, stderr empty (remaining-gaps-20261112/F/f3/tmp/wkfl3/i12c/run_m11.sh; archives by i12c/mk_m11.py and mk_m11c.py). A lookup that no prefetch decides takes the first added -subject Bioseq that holds the Seq-id's own handle, a holder of its accession.version by another name aside: the query locations' lookups, WriteArchive's at -outfmt 11 (where NCBI runs no prefetch) and the rows' of a run of query locations. in/wkfl3_M11a.asn = in/wkfl3_La3.asn with S1's ids {gb|AB000001.1|NAMEX, gb|AB000002.1|} (S1's best id is the NAMEX one, whose accession.version S0 holds without the name: -outfmt 11 writes both subjects as read; the row of subject gb|AB000001.1| shows S0); in/wkfl3_M11b.asn = in/wkfl3_La5.asn with S1's gb|AB000001.1| named NAMEX (the location gb|AB000001.1| and the row's subject gb|AB000001.1| take S0, which holds it without the name); in/wkfl3_M11c.asn = in/wkfl3_M11a.asn with its locations swapped (S1's location resolved first: -outfmt 11 still writes both subjects as read, and the row of subject gb|AB000001.1| still shows S0, the holder of the id itself).
+wkfl3_M11a_11	-archive in/wkfl3_M11a.asn -outfmt 11
+wkfl3_M11a_6	-archive in/wkfl3_M11a.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_M11b_11	-archive in/wkfl3_M11b.asn -outfmt 11
+wkfl3_M11b_6	-archive in/wkfl3_M11b.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_M11c_11	-archive in/wkfl3_M11c.asn -outfmt 11
+wkfl3_M11c_6	-archive in/wkfl3_M11c.asn -outfmt "6 qseqid sseqid sallseqid stitle"
 wkfl3_M1_0	-archive in/wkfl3_M1.asn -outfmt 0
 wkfl3_M2_c	-archive in/wkfl3_M2.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
 wkfl3_M8_c	-archive in/wkfl3_M8.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"

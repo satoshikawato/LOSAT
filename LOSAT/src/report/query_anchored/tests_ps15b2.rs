@@ -358,7 +358,8 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
 /// (`refuse_other_row_merge`) of a query that NCBI's display cannot read
 /// (`Hsps::set_query_unreadable`, a PSSM query of the molecule `other`) refuses the merge that
 /// NCBI cannot finish in the writer's words, naming the program run (`BLAST_FORMATTER`, review
-/// rvbfpsi2 F6), and lets NCBI's exception and a finished merge pass to the writer. NCBI BLAST+ 2.17.0 blast_formatter `-outfmt 1` on psiblast's archives of the
+/// rvbfpsi2 F6), and lets NCBI's exception and a finished merge pass to the writer. NCBI BLAST+
+/// 2.17.0 blast_formatter `-outfmt 1` on psiblast's archives of the
 /// PSSM of `tests/fixtures/pssm/ps6c_other_iupacaa.asn.gz` against the PSSM's query with its 11th
 /// letter deleted (rows `psotherd10_1`: SIGSEGV after 19 bytes), its 21st letter deleted
 /// (`psotherd20_1`: the merge's `CAlnException`, exit 255) or a letter inserted after its 20th

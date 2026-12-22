@@ -798,8 +798,8 @@ fn pairwise_read_order(
 /// How a pairwise report of the view `view` reads each query's subjects (`PairwiseView::reading`
 /// of the call's `-sorthits` and `-sorthsps` and its counts, `-num_descriptions` and
 /// `-num_alignments`, both the hit list size for an output format above 4,
-/// `blastinput::report_counts::report_counts_from`): the one producer for a database's loads (`pairwise_read_order`) and the
-/// reads of the `-subject` records (`format_report_reading`).
+/// `blastinput::report_counts::report_counts_from`): the one producer for a database's loads
+/// (`pairwise_read_order`) and the reads of the `-subject` records (`format_report_reading`).
 fn pairwise_reading_of(
     view: crate::report::pairwise::PairwiseView,
     args: &ResolvedBlastpArgs,
@@ -5873,7 +5873,10 @@ impl FormatReads {
     /// Keeps how the call's formats read the subjects, `readings` (the first format's first,
     /// `report_values`), whose reads the reports make (`add_report_reads`).
     #[inline(never)]
-    pub(super) fn keep_report_readings(&mut self, readings: impl IntoIterator<Item = ReportReading>) {
+    pub(super) fn keep_report_readings(
+        &mut self,
+        readings: impl IntoIterator<Item = ReportReading>,
+    ) {
         self.report_readings = readings.into_iter().collect();
     }
 
@@ -6361,11 +6364,14 @@ pub(super) fn report_values<'a>(
                 archive_after_prefetch,
             )),
         };
-        record_reads.keep_report_readings(std::iter::once(first).chain(
-            requested_formats.iter().skip(1).map(|&outfmt| {
-                format_report_reading(outfmt.read_as(args.phi.is_some()), args)
-            }),
-        ));
+        record_reads.keep_report_readings(
+            std::iter::once(first).chain(
+                requested_formats
+                    .iter()
+                    .skip(1)
+                    .map(|&outfmt| format_report_reading(outfmt.read_as(args.phi.is_some()), args)),
+            ),
+        );
     }
     // `-db_hard_mask`: the search read `X` over the masks of the database sequences, and the
     // reports count their stored letters (series NP, M4b).

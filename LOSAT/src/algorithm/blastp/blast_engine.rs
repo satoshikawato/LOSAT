@@ -14705,8 +14705,8 @@ fn prefetch_call<'a>(
             // reports read the records (`report_prep::format_report_reading` of its read plan):
             // the first format's (`None`), or a later format's own.
             let (batches, reads) = record_reads.format(index, &batch_prefetch);
-            let reading = (index > 0)
-                .then(|| report_prep::format_report_reading(read_plans[index], &args));
+            let reading =
+                (index > 0).then(|| report_prep::format_report_reading(read_plans[index], &args));
             // The format's lookups as its writer reads the records (its read plan, `read_plans`,
             // `BlastpReport::read_outfmt`): PHI-BLAST's archive is its round's outfmt 0 report,
             // which looks the records up as outfmt 0's does, one by one where the archive's

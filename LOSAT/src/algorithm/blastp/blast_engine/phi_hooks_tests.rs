@@ -847,7 +847,10 @@ fn a_phi_reports_record_reads_follow_the_pattern_occurrences() {
     }];
     let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
     assert_eq!(phi.occurrences(0), 2);
-    phi.occurrence_lists = vec![vec![subject_hit_list(&[(0, 1e-41)]), subject_hit_list(&[(1, 1e-80)])]];
+    phi.occurrence_lists = vec![vec![
+        subject_hit_list(&[(0, 1e-41)]),
+        subject_hit_list(&[(1, 1e-80)]),
+    ]];
     // The query's batch reads one by one (PRE_FETCH_SEQS_LIMIT=0 or 1).
     let reads = |phi: Option<&PhiCall>, rows: SubjectFetch| {
         let mut reads = RecordReads::prefetched(&hit_lists, |_| true);
@@ -908,7 +911,7 @@ fn a_phi_pairwise_reports_read_every_occurrences_lines_before_the_alignments() {
             },
         ))
     };
-    // The query's batch reads one by one (PRE_FETCH_SEQS_LIMIT=1); the readings of the call's
+    // The query's batch reads one by one (`PRE_FETCH_SEQS_LIMIT` 1): the readings of the call's
     // formats, then the loads of each (the first format's first).
     let reads = |hit_lists: &[Option<BlastpHitList>], phi: &PhiCall, readings: &[ReportReading]| {
         let mut reads = RecordReads::prefetched(hit_lists, |_| true);
@@ -939,7 +942,10 @@ fn a_phi_pairwise_reports_read_every_occurrences_lines_before_the_alignments() {
         [vec![0, 1, 2], vec![0, 2, 1]]
     );
     // Every description line (NCBI's counts, or the archive's): occurrence 1's, then 2's.
-    assert_eq!(reads(&hit_lists, &phi, &[pairwise(500, 250)]), [vec![0, 1, 2]]);
+    assert_eq!(
+        reads(&hit_lists, &phi, &[pairwise(500, 250)]),
+        [vec![0, 1, 2]]
+    );
     // Occurrence 1 without hits: "No hits found", no lookup (probe rvb3 ne_xy_0); a table
     // still reads occurrence 2's subjects.
     let hit_lists = vec![subject_hit_list(&[(0, 1e-79), (1, 1e-30)])];

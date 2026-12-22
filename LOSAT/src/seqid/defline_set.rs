@@ -15,7 +15,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-use super::label::{bare, content, fasta, first_gi, format_label, number, seqid_list_string};
+use super::label::{bare, content, fasta, first_gi, format_label, number};
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId};
 use super::rank::{text_score_with, RankSource, Run};
 use super::rank::RankError;
@@ -174,7 +174,17 @@ impl DeflineSet {
     /// a run whose rank of a `gi` is unreadable (`seqid::rank::RankError`), where NCBI's search
     /// stops before its reports.
     pub fn alignment_id(&self) -> Result<Option<&ParsedSeqId>, RankError> {
-        let Some(best) = super::rank::find_best(self.ids(), super::rank::best_rank_score)? else {
+        self.alignment_id_with(Run)
+    }
+
+    /// `alignment_id` with the rank of a `gi` of `rank` (`seqid::rank::RankSource`).
+    pub fn alignment_id_with<R: RankSource>(
+        &self,
+        rank: R,
+    ) -> Result<Option<&ParsedSeqId>, R::Error> {
+        let Some(best) =
+            super::rank::find_best(self.ids(), |id| super::rank::best_rank_score_with(rank, id))?
+        else {
             return Ok(None);
         };
         Ok(if best.gi().is_some() {
@@ -278,13 +288,19 @@ impl DeflineSet {
     /// the id list (`seqid_list_string`) of the first definition line with a title (of the
     /// last one when none has a title), and that title followed by ` >[gi|N|]<fasta> <title>`
     /// for each later definition line with a title.
-    pub fn hit_id_and_def(&self, show_gi: bool) -> (Vec<u8>, Vec<u8>) {
+    /// `Err` where a rank of a `gi` of `rank` fails (`seqid::rank::RankSource`), as NCBI's
+    /// `GetBioseqHandleDeflineAndId` throws there.
+    pub fn hit_id_and_def<R: RankSource>(
+        &self,
+        rank: R,
+        show_gi: bool,
+    ) -> Result<(Vec<u8>, Vec<u8>), R::Error> {
         let (mut id, mut title) = (Vec::new(), Vec::new());
         let mut is_first = true;
         for defline in &self.deflines {
             if is_first {
                 id.clear();
-                seqid_list_string(&defline.ids, show_gi, &mut id);
+                super::label::seqid_list_string_with(rank, &defline.ids, show_gi, &mut id)?;
             }
             let Some(text) = &defline.title else {
                 continue;
@@ -297,7 +313,7 @@ impl DeflineSet {
                     number(&mut title, gi);
                     title.push(b'|');
                 }
-                if let Some(best) = defline.display_id() {
+                if let Some(best) = defline.display_id_with(rank)? {
                     fasta(best, &mut title);
                 }
                 title.push(b' ');
@@ -305,7 +321,7 @@ impl DeflineSet {
             title.extend_from_slice(text);
             is_first = false;
         }
-        (id, title)
+        Ok((id, title))
     }
 }
 

@@ -246,6 +246,47 @@ impl RankSource for Run {
     }
 }
 
+/// The rank of a `gi` among the ids of a reported database sequence
+/// (`report::db_subject::ParsedSubject`): a rank read already where a search loaded it
+/// (`Ranked`: NCBI's search ranks the ids at the load, `blast_seqinfosrc_aux.cpp:51-69`, so its
+/// first read fails there, `at_load`), the run's where blast_formatter loads it by an archive's
+/// id (`Run`: NCBI ranks the ids as it prints them, so a read fails where a format first ranks a
+/// `gi`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SubjectRank {
+    /// Read at the search's load.
+    Ranked(Ranked),
+    /// Read at each rank (`Run`).
+    Run,
+}
+
+impl SubjectRank {
+    /// The rank of the ids `ids` of a search's subject at its load: the run's rank read once
+    /// (`read`) where a `gi` is among them, as the load's rank reads it for a `gi` alone
+    /// (`gi_score`); a read that succeeds gives the same for the rest of the run
+    /// (`RunRank::read`), so each later rank of these ids gives what its own read would. Where
+    /// none is a `gi` nothing is read, and the run's rank stays for any rank that meets one.
+    pub fn at_load<'a>(
+        ids: impl IntoIterator<Item = &'a ParsedSeqId>,
+    ) -> Result<Self, RankError> {
+        Ok(if ids.into_iter().any(|id| id.gi().is_some()) {
+            SubjectRank::Ranked(read()?)
+        } else {
+            SubjectRank::Run
+        })
+    }
+}
+
+impl RankSource for SubjectRank {
+    type Error = RankError;
+    fn read(self) -> Result<Ranked, RankError> {
+        match self {
+            SubjectRank::Ranked(rank) => Ok(rank),
+            SubjectRank::Run => read(),
+        }
+    }
+}
+
 /// The rank of the command line's process, its one run (`install`).
 static PROCESS: OnceLock<RunRank> = OnceLock::new();
 

@@ -396,7 +396,7 @@ fn tabular_id_and_title_fields_are_ncbis() {
 
 /// Outfmt 5 `Hit_id`, `Hit_def` and `Hit_accession` of one sequence.
 fn xml_row(set: &DeflineSet) -> Vec<String> {
-    let (id, mut def) = set.hit_id_and_def(true);
+    let Ok((id, mut def)) = set.hit_id_and_def(super::rank::Ranked::Default, true);
     if def.is_empty() {
         def = b"No definition line".to_vec();
     }

@@ -121,11 +121,11 @@
 //! count-and-fill builder in parts (`x_clut_par.rs`, about 8 bytes per
 //! append; exactness argument in its header). BLASTX's search builds its table so on its pool only
 //! where `blastx/x_bx_mem.rs` gives it more than one part, with LOSAT_X_BXBUILDPAR on (`build_parts`: a unit the cap holds,
-//! or a reader batch searched whole; `cross_build_parts`: the first chunk's table in the flow
-//! across chunks), else in one part. TBLASTN builds its table in one part
-//! (`tblastn/search_seed.rs`). At one part (and in builds without threads) the serial builder runs:
-//! the bucket fill, or the count-and-fill builder where it declines or does not run (LOSAT_X_BPFFILL
-//! off).
+//! or a reader batch searched whole; `cross_build_parts`: every chunk's table in the flow across
+//! chunks, on the flow's build board, `x_clut_par.rs`), else in one part. TBLASTN builds its
+//! table in one part (`tblastn/search_seed.rs`). At one part (and in builds without threads) the
+//! serial builder runs: the bucket fill, or the count-and-fill builder where it declines or does
+//! not run (LOSAT_X_BPFFILL off).
 //!
 //! A strict-set switch (`utils/xswitch.rs`): on unless `LOSAT_X_BPCLUT=0`.
 //!

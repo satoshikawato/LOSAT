@@ -442,12 +442,15 @@ fn the_chunks_of_a_split_query_take_the_flow_one_after_another() {
 
 // Item M8-FIX-DPPX7 of line RG-X: the flow across chunks builds each chunk's lookup table when the
 // loop's thread reaches the chunk, its parts taken by the helpers that wait for the chunk's setup
-// (a build board, `x_clut_par.rs`). Six chunks at 2 to 16 threads, inside the capped batch flow
-// (helpers that leave once every task is claimed) and with the count-and-fill builder in parts
-// (LOSAT_X_BPFFILL=0) give the one-thread report and take one flow across the chunks, each search
-// within a time bound, so that a deadlock fails the test instead of hanging it. Every chunk's build
-// in parts posts its passes on the board (`board=` of the flow's LOSAT_TIMING line, at least one
-// per chunk); with LOSAT_X_BXBUILDPAR=0 (one part) none is posted.
+// (a build board, `x_clut_par.rs`). Six chunks at 2 to 16 threads and inside the capped batch flow
+// (helpers that leave once every task is claimed), with the default word size (3: the standard
+// table, its partitioned passes) and with `-word_size 5` (the compressed table: the bucket fill in
+// parts, and with LOSAT_X_BPFFILL=0 the count-and-fill builder in parts), give the one-thread
+// report of the same arguments and take one flow across the chunks, each search within a time
+// bound, so that a deadlock fails the test instead of hanging it. Every chunk's build in parts
+// posts its passes on the board (`board=` of the flow's LOSAT_TIMING line, at least one per chunk;
+// each chunk is about 20,000 letters, a `u16` table); with LOSAT_X_BXBUILDPAR=0 (one part) none is
+// posted.
 #[test]
 fn every_chunk_of_the_flow_builds_its_table_on_the_flows_threads() {
     let dir = std::env::temp_dir().join(format!(
@@ -459,13 +462,14 @@ fn every_chunk_of_the_flow_builds_its_table_on_the_flows_threads() {
     // times), enough for the chunks to run one after another at 16 threads (256 per thread).
     let (query, _, db) = inputs_of(&dir, 60_000, 3);
     let args = ["-db", db.as_str(), "-outfmt", "6"];
-    let bounded = |threads: u32, env: &[(&str, &str)]| -> (Vec<u8>, String) {
+    let bounded = |threads: u32, words: &[&str], env: &[(&str, &str)]| -> (Vec<u8>, String) {
         let (out, err) = (dir.join("out.txt"), dir.join("err.txt"));
         let mut child = losat()
             .arg("blastx")
             .arg("-query")
             .arg(&query)
             .args(args)
+            .args(words)
             .args(["-num_threads", &threads.to_string()])
             .envs(env.iter().copied())
             .stdout(std::fs::File::create(&out).unwrap())
@@ -480,49 +484,66 @@ fn every_chunk_of_the_flow_builds_its_table_on_the_flows_threads() {
             if std::time::Instant::now() > deadline {
                 let _ = child.kill();
                 let _ = child.wait();
-                panic!("threads {threads} {env:?}: no end within 300 s (a deadlock?)");
+                panic!("threads {threads} {words:?} {env:?}: no end within 300 s (a deadlock?)");
             }
             std::thread::sleep(std::time::Duration::from_millis(100));
         };
         let stderr = std::fs::read_to_string(&err).unwrap();
-        assert!(status.success(), "threads {threads} {env:?}: {stderr}");
+        assert!(
+            status.success(),
+            "threads {threads} {words:?} {env:?}: {stderr}"
+        );
         (std::fs::read(&out).unwrap(), stderr)
     };
-    let (reference, _) = bounded(1, &[]);
-    assert!(
-        reference.iter().filter(|&&b| b == b'\n').count() > 20,
-        "too few hits to test"
-    );
-    for (threads, env) in [
-        (2, &[][..]),
-        (3, &[][..]),
-        (4, &[][..]),
-        (8, &[][..]),
-        (16, &[][..]),
-        (4, &[("LOSAT_X_BXUNITCAP", "2")][..]),
-        (4, &[("LOSAT_X_BPFFILL", "0")][..]),
-        (4, &[("LOSAT_X_BXBUILDPAR", "0")][..]),
+    // The compressed table (`-word_size` above 4, blastx/args.rs).
+    let word5: &[&str] = &["-word_size", "5"];
+    let (reference, _) = bounded(1, &[], &[]);
+    let (reference5, _) = bounded(1, word5, &[]);
+    for (words, reference) in [(&[][..], &reference), (word5, &reference5)] {
+        assert!(
+            reference.iter().filter(|&&b| b == b'\n').count() > 20,
+            "{words:?}: too few hits to test"
+        );
+    }
+    for (threads, words, env) in [
+        (2, &[][..], &[][..]),
+        (3, &[][..], &[][..]),
+        (4, &[][..], &[][..]),
+        (8, &[][..], &[][..]),
+        (16, &[][..], &[][..]),
+        (4, &[][..], &[("LOSAT_X_BXUNITCAP", "2")][..]),
+        (4, word5, &[][..]),
+        (4, word5, &[("LOSAT_X_BPFFILL", "0")][..]),
+        (4, &[][..], &[("LOSAT_X_BXBUILDPAR", "0")][..]),
     ] {
+        let reference = if words.is_empty() {
+            &reference
+        } else {
+            &reference5
+        };
         let one_part = env.contains(&("LOSAT_X_BXBUILDPAR", "0"));
         let mut env = env.to_vec();
         env.push(("LOSAT_TIMING", "1"));
-        let (report, stderr) = bounded(threads, &env);
+        let (report, stderr) = bounded(threads, words, &env);
         assert!(
-            report == reference,
-            "threads {threads} {env:?}: report differs"
+            report == *reference,
+            "threads {threads} {words:?} {env:?}: report differs"
         );
         assert_eq!(
             timing(&stderr, "blastx_subject_flow", "loops"),
             1,
-            "threads {threads} {env:?}"
+            "threads {threads} {words:?} {env:?}"
         );
         let passes = timing(&stderr, "blastx_subject_flow", "board");
         if one_part {
-            assert_eq!(passes, 0, "threads {threads} {env:?}: a pass on the board");
+            assert_eq!(
+                passes, 0,
+                "threads {threads} {words:?} {env:?}: a pass on the board"
+            );
         } else {
             assert!(
                 passes >= 6,
-                "threads {threads} {env:?}: {passes} passes on the board for 6 chunks"
+                "threads {threads} {words:?} {env:?}: {passes} passes on the board for 6 chunks"
             );
         }
     }

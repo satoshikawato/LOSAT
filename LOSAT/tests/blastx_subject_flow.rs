@@ -449,8 +449,8 @@ fn the_chunks_of_a_split_query_take_the_flow_one_after_another() {
 // report of the same arguments and take one flow across the chunks, each search within a time
 // bound, so that a deadlock fails the test instead of hanging it. Every chunk's build in parts
 // posts its passes on the board (`board=` of the flow's LOSAT_TIMING line, at least one per chunk;
-// each chunk is about 20,000 letters, a `u16` table); with LOSAT_X_BXBUILDPAR=0 (one part) none is
-// posted.
+// each chunk is about 20,000 letters, below `X_U16_LETTERS`: the compressed table's `u16` offsets);
+// with LOSAT_X_BXBUILDPAR=0 (one part) none is posted.
 #[test]
 fn every_chunk_of_the_flow_builds_its_table_on_the_flows_threads() {
     let dir = std::env::temp_dir().join(format!(

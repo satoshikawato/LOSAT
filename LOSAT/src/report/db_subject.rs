@@ -10462,6 +10462,9 @@ pub struct HitLoads {
     /// The records of the walk's scopes where the reports are of more than one
     /// ([`HitLoads::scope_of`], the `_in` forms of the per-subject answers).
     scoped: CallScopes,
+    /// How each report of the call reads its subjects, by report ([`HitLoads::report_read`]):
+    /// empty for loads not made by a call's walk.
+    reads: Vec<ReportRead>,
 }
 
 /// The definition lines of a database sequence as the database holds them (its header), which a
@@ -11034,6 +11037,7 @@ impl HitLoads {
         // of the walk in place without copying or sorting, consumed by `note_with`.
         let ids =
             (keep_ids && walk.other.is_none() && !unordered).then(|| WalkIds::from_walk(walk));
+        loads.reads = reports.iter().map(|(read, _)| *read).collect();
         (loads, ids)
     }
 
@@ -12699,6 +12703,7 @@ impl HitLoads {
             domain: self.domain.into_iter().filter_map(&key).collect(),
             // The scopes are the reports': only the subjects' keys are renamed.
             scoped: self.scoped.renamed(&key),
+            reads: self.reads,
         }
     }
 
@@ -12929,6 +12934,12 @@ impl HitLoads {
             return None;
         }
         self.thrown(key)
+    }
+
+    /// How the report `report` of the call reads its subjects (its batch's prefetch,
+    /// [`ReportRead`]): `None` where these loads are not a call's walk, or it has no such report.
+    pub fn report_read(&self, report: usize) -> Option<ReportRead> {
+        self.reads.get(report).copied()
     }
 
     /// Whether the throw at subject `key` ends the query's report or the run

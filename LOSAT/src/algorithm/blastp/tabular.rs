@@ -30,7 +30,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::config::ScoringMatrix;
 use crate::report::db_subject::ParsedSubject;
 use crate::report::pairwise::PairwiseHit;
-use crate::report::query_bioseq::CaughtLengthRead;
+use crate::report::query_bioseq::{CaughtLengthRead, HeldBioseq};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::tabular::{
     coverage_percent, union_length, DeflineIds, QueryCoveragePerHsp, SubjectLookup, TabularField,
@@ -382,25 +382,28 @@ impl<'a> TabularSubjects<'a> {
         s_idx: usize,
         spec: &TabularSpec,
         app: BlastpApp,
+        iteration: Option<u32>,
     ) -> Result<SubjectValues<'a>> {
         match self.seen_at(q_idx, s_idx) {
             Some(bioseq) => Ok(SubjectValues::of_query_bioseq(
                 bioseq,
                 spec.needs().all_deflines,
             )),
-            None => self.values(q_idx, s_idx, spec, app),
+            None => self.values(q_idx, s_idx, spec, app, iteration),
         }
     }
 
     /// The values of subject `s_idx` that the fields of `spec` show in the report of the call's
     /// query `q_idx` (a load that throws there, `HitLoads::thrown_in`: none where that query's
-    /// scope finds the subject as a query, by a generated id too).
+    /// scope finds the subject as a query, by a generated id too), of psiblast's round `iteration`
+    /// (`BlastpTabular::iteration`; `None`: blastp, or deltablast's one round).
     fn values(
         &self,
         q_idx: usize,
         s_idx: usize,
         spec: &TabularSpec,
         app: BlastpApp,
+        iteration: Option<u32>,
     ) -> Result<SubjectValues<'a>> {
         let needs = spec.needs();
         let shows_length = spec.has(TabularField::SubjectLength);
@@ -559,9 +562,25 @@ impl<'a> TabularSubjects<'a> {
                             // whose load throws, whose Bioseq NCBI's scope never holds, in a row
                             // that reads nothing else of it (no load, so no throw recorded) is
                             // read as after the `catch` (`CaughtLengthRead::thrown`: the domain
-                            // database's first).
+                            // database's first); that of another subject in such a row, the
+                            // Bioseq's that the scope of the report's batch holds, else the domain
+                            // database's first (`CaughtLengthRead::light`).
                             length: if spec.light_length() && subject.bioseq_load_throws() {
                                 caught.thrown(subject, length, app.name())?
+                            } else if spec.light_length() {
+                                let held = || {
+                                    HeldBioseq::of(
+                                        loads.report_read(q_idx),
+                                        spec.subject_fetch(crate::blastinput::app::Program::Blastp),
+                                        iteration.is_none_or(|round| round == 1),
+                                    )
+                                };
+                                caught.light(
+                                    subject,
+                                    subject.read_length(length),
+                                    &held,
+                                    app.name(),
+                                )?
                             } else if shows_length {
                                 subject.read_length(length)
                             } else {
@@ -1006,8 +1025,13 @@ fn write_tabular_rows<const RPS: bool>(
         for (q_idx, hit_list) in hit_lists.iter().enumerate() {
             for hsp_list in hit_list.iter().flat_map(reported) {
                 if let Some(first) = hsp_list.hsps.first() {
-                    tab.subjects
-                        .values_for(q_idx, first.s_idx as usize, spec, tab.app)?;
+                    tab.subjects.values_for(
+                        q_idx,
+                        first.s_idx as usize,
+                        spec,
+                        tab.app,
+                        tab.iteration,
+                    )?;
                 }
             }
         }
@@ -1128,7 +1152,9 @@ fn write_tabular_rows<const RPS: bool>(
                 continue;
             };
             let s_idx = first.s_idx as usize;
-            let values = tab.subjects.values_for(q_idx, s_idx, spec, tab.app)?;
+            let values = tab
+                .subjects
+                .values_for(q_idx, s_idx, spec, tab.app, tab.iteration)?;
             let qcovs = match coverage.get(list_index) {
                 Some(crate::report::tabular::SubjectCoverage::Group(range)) => {
                     query_ranges.clear();
@@ -1151,7 +1177,10 @@ fn write_tabular_rows<const RPS: bool>(
             // (`TabularRows::last_found`), made again from its index.
             let kept_values = match table_rows.last_found() {
                 Some(kept) if table.fails(&subject) => {
-                    Some(tab.subjects.values_for(q_idx, kept, spec, tab.app)?)
+                    Some(
+                        tab.subjects
+                            .values_for(q_idx, kept, spec, tab.app, tab.iteration)?,
+                    )
                 }
                 _ => None,
             };

@@ -4514,6 +4514,9 @@ subjid_lb_t_0	-archive in/subjid_lb_t.asn -outfmt 0
 subjidp_so_ntsrc_6	-archive in/subjidp_so_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
 subjidp_so_ntsrc_6p	-archive in/subjidp_so_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid' -parse_deflines
 subjidp_sb_ntsrc_6	-archive in/subjidp_sb_ntsrc.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+# Rows subjidp_so_ntsrcf_6 and subjidp_sg_ntsrcf_6 (2026-12-23): in/subjidp_so_ntsrc.asn with a protein feature on Subject_1 (a Seq-annot ftable, Prot-ref name "hemoglobin alpha", location whole lcl|Subject_1), and the same with gi 123456 in place of gnl|BL_ORD_ID|7 (subjidp_sg_ntsrcf). The title NCBI generates for such a protein Bioseq comes from the feature, not `unnamed protein product`, so the tabular sseqid puts `hemoglobin` in the place of lcl|Subject_1 (`gi|123456|hemoglobin` beside the gi). NCBI BLAST+ 2.17.0 blast_formatter (the official release build) on the local machine, run in this directory as the tests run LOSAT, twice (identical), under unshare -rn with BLAST_USAGE_REPORT=false.
+subjidp_so_ntsrcf_6	-archive in/subjidp_so_ntsrcf.asn -outfmt '6 sseqid stitle salltitles sallseqid'
+subjidp_sg_ntsrcf_6	-archive in/subjidp_sg_ntsrcf.asn -outfmt '6 sseqid stitle salltitles sallseqid'
 subjid_lg_t_0g	-archive in/subjid_lg_t.asn -outfmt 0 -show_gis
 subjid_lg_t_0h	-archive in/subjid_lg_t.asn -outfmt 0 -html
 subjid_ord_0h	-archive in/subjid_ord.asn -outfmt 0 -html

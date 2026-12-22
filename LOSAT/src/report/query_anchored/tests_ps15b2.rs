@@ -861,18 +861,59 @@ fn the_second_rows_walk_steps_back_from_its_lagging_iterator_as_ncbis() {
 /// Line RG-KB item aln-mix: a cut after 0 letters of a segment whose start iterator on a row names
 /// that row's last start (a match 1 or 2 positions into a segment of a row of the width 3) keeps
 /// the row's `end()`, where the step of `tmp_start_i` past that start lands, as the new segment's
-/// start there (alnmerger.cpp:544), and NCBI's later reads through it are undefined. The hand-made
-/// archives `alnmix_off36` (official NCBI BLAST+ 2.17.0: exit 255 with `Build`'s exception after
-/// the report before the section, three identical runs) and `alnmix_off53` (no end in 60 s). The
-/// first version of the item's change refused both as a read of freed memory.
+/// start there (alnmerger.cpp:544). Storing it is defined, and NCBI's merge goes on with it: the
+/// release build's `Build` only compares it (alnsegments.cpp:135). The hand-made archive
+/// `alnmix_off36` (official NCBI BLAST+ 2.17.0: exit 255 with `Build`'s "Infinite loop detected"
+/// after the report before the section, three identical runs) ends at that exception, which
+/// LOSAT gives; `alnmix_off53` (no end in 60 s) goes on to a walk whose next start lies before its
+/// own position, a length below zero (`MixError::NcbiWrapsLength`), which LOSAT refuses. The first
+/// version of the item's change refused both as a read of freed memory, the second as a step
+/// outside a row's starts at the store.
 #[test]
-fn a_step_outside_a_rows_starts_is_refused() {
+fn a_cut_that_keeps_a_rows_end_goes_on_as_ncbis_merge() {
     let off36: &[(u32, u32, u32, &str)] = &[(0, 2, 38, "11A-12A-8"), (0, 31, 60, "7-A2-A1")];
+    assert_merge_throws(
+        &protein_row_section(off36),
+        INFINITE_LOOP_SITE,
+        INFINITE_LOOP_MSG,
+    );
     let off53: &[(u32, u32, u32, &str)] = &[
         (0, 16, 20, "7-A-A5-A-A-A-A8"),
         (0, 12, 40, "1-A-A-A-A10-A-A-A9"),
     ];
-    for rows in [off36, off53] {
+    let hsps = protein_row_section(off53);
+    let merged = merge_groups(&hsps);
+    assert!(
+        matches!(merged, Err(aln_mix::MixError::NcbiWrapsLength)),
+        "{:?}",
+        merged.err()
+    );
+    let (failure, text) = other_row_refusal(&hsps);
+    assert_eq!(failure, MergeFailure::Wraps);
+    assert!(
+        text.ends_with(", and computes a segment length below zero)"),
+        "{text}"
+    );
+}
+
+/// Line RG-KB item aln-mix: a later read of a start iterator that a cut of 0 letters kept at a
+/// row's `end()` (`tmp_start_i->first` of a later cut of the new segment, alnmerger.cpp:604 for
+/// the overlap's split and :541 for the look back's) is undefined behavior, which LOSAT refuses.
+/// Two of the random sections of the review 2 of the item whose model of NCBI's merge stops there
+/// (no search or archive of the fixtures reaches it).
+#[test]
+fn a_read_of_a_rows_end_kept_as_a_start_is_refused() {
+    let overlap: &[(u32, u32, u32, &str)] = &[
+        (0, 25, 5, "10A-12A-A-2"),
+        (0, 36, 12, "11"),
+        (0, 28, 26, "12A-A-A-A-11A-8-A2"),
+    ];
+    let look_back: &[(u32, u32, u32, &str)] = &[
+        (0, 16, 57, "5A-8"),
+        (1, 14, 46, "2-A-A9A-A-A-3-A-A-A-A4"),
+        (1, 10, 46, "9-A-A-A2A-5A-A-A-11"),
+    ];
+    for rows in [overlap, look_back] {
         let hsps = protein_row_section(rows);
         let merged = merge_groups(&hsps);
         assert!(
@@ -883,7 +924,7 @@ fn a_step_outside_a_rows_starts_is_refused() {
         let (failure, text) = other_row_refusal(&hsps);
         assert_eq!(failure, MergeFailure::OffStarts, "{rows:?}");
         assert!(
-            text.ends_with(", and steps outside a row's starts)"),
+            text.ends_with(", and reads or steps outside a row's starts)"),
             "{text}"
         );
     }
@@ -976,7 +1017,7 @@ fn random_sections_end_as_ncbis_merge_can() {
     // outside a row's starts is met (line feed, CAlnException, read past a row's end, crash, freed
     // memory, a length below zero; no case of this seed ran without end before LOSAT's refusals,
     // line RG-KB item aln-mix, so `a_walk_that_does_not_move_is_refused` holds that one, and
-    // `a_step_outside_a_rows_starts_is_refused` the step outside the starts).
+    // `a_read_of_a_rows_end_kept_as_a_start_is_refused` the read outside the starts).
     assert!(
         unexpected.is_empty(),
         "{} cases: {:?}",

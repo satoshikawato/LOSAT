@@ -1292,7 +1292,7 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
             internal("a section whose merge NCBI BLAST+ does not end in")
         }
         aln_mix::MixError::NcbiStepsOffStarts => {
-            internal("a section whose merge NCBI BLAST+ steps outside a row's starts in")
+            internal("a section whose merge NCBI BLAST+ reads or steps outside a row's starts in")
         }
         aln_mix::MixError::NcbiThrows(exception) => exception.into_io_error(),
     }
@@ -1419,12 +1419,15 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
 ///   it in the same way), with a segment length below zero where a match's walk finds the next
 ///   start before its own position (`aln_mix::MixError::NcbiWrapsLength`: NCBI then runs forever
 ///   or goes on with lengths near 2^32), without end where a match's walk makes segments of 0
-///   letters and stays where it is (`aln_mix::MixError::NcbiRunsWithoutEnd`), or with an iterator
-///   past either end of a row's starts kept as a segment's start
-///   (`aln_mix::MixError::NcbiStepsOffStarts`). Those six are NCBI failures without a checkable
-///   valid result (AGENTS.md rule 3), so LOSAT refuses there
-///   (`UnreadableMergeRefusal`), after the bytes of the report before the section, which NCBI
-///   writes before its failure.
+///   letters and stays where it is (`aln_mix::MixError::NcbiRunsWithoutEnd`), or with a read or
+///   step of a segment's start iterator that is a row's `end()`, or a step back before a row's
+///   first start (`aln_mix::MixError::NcbiStepsOffStarts`). Each of those six is an NCBI failure
+///   without a checkable valid result (AGENTS.md rule 3): undefined behavior (the read past the
+///   end, the free, the iterator outside the starts), a crash, a length that wraps, or no end. So
+///   LOSAT refuses there (`UnreadableMergeRefusal`), after the bytes of the report before the
+///   section, which NCBI writes before its failure. A start iterator at a row's `end()` that NCBI
+///   only stores and compares is no failure: the merge goes on with it to the section's own end
+///   (`aln_mix::MixError::NcbiStepsOffStarts`).
 ///
 /// The merge reads the HSPs' positions and lengths only (no
 /// `fCalcScore`), so the encoding of the PSSM's sequence plays no part. A PSSM query is never one
@@ -1464,8 +1467,8 @@ pub(crate) fn write_unreadable_section<W: Write + ?Sized>(
 }
 
 /// How NCBI BLAST+ 2.17.0 ends where its merge of the HSPs of a query that its display cannot
-/// read hits undefined behavior, crashes, wraps a segment length, runs without end, or steps
-/// outside a row's starts (`write_unreadable_section`).
+/// read hits undefined behavior, crashes, wraps a segment length, runs without end, or reads or
+/// steps outside a row's starts (`write_unreadable_section`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MergeFailure {
     /// `CObjectException` where `Build` reads past the end of a row's starts
@@ -1482,8 +1485,8 @@ pub(crate) enum MergeFailure {
     /// A walk that makes segments of 0 letters and does not move
     /// (`aln_mix::MixError::NcbiRunsWithoutEnd`): NCBI runs at the same memory without end.
     Endless,
-    /// An iterator past either end of a row's starts kept as a segment's start
-    /// (`aln_mix::MixError::NcbiStepsOffStarts`), whose later use is undefined behavior.
+    /// A read or step of a segment's start iterator that is a row's `end()`, or a step back before
+    /// a row's first start (`aln_mix::MixError::NcbiStepsOffStarts`): undefined behavior.
     OffStarts,
 }
 
@@ -1544,7 +1547,7 @@ impl std::fmt::Display for UnreadableMergeRefusal {
             MergeFailure::Freed => "reads memory that it has freed",
             MergeFailure::Wraps => "computes a segment length below zero",
             MergeFailure::Endless => "never ends",
-            MergeFailure::OffStarts => "steps outside a row's starts",
+            MergeFailure::OffStarts => "reads or steps outside a row's starts",
         };
         match &self.of {
             MergeOf::PssmOther(program) => write!(

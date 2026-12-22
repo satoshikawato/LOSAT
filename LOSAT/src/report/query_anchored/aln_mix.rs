@@ -56,8 +56,10 @@
 //! positions after the start of a segment cuts that segment after 0 letters, and where the cut's
 //! writes drop the segment's last reference NCBI frees it (`MixError::NcbiFreesSegment`); the
 //! start iterators that NCBI's cuts and walks step on such a row can name another segment's start
-//! (`Mix::split_rows`, `Mix::merge_match`), which this merge copies, and a cut of 0 letters at a
-//! row's last start or a step back from a row's first start leaves the row's starts
+//! (`Mix::split_rows`, `Mix::merge_match`), which this merge copies. A cut of 0 letters at a
+//! row's last start stores the row's `end()` as the new segment's start iterator there; NCBI's
+//! merge goes on with it (its `Build` only compares it), as this one does, and a later read or
+//! step of that `end()`, or a step back from a row's first start, leaves the row's starts
 //! (`MixError::NcbiStepsOffStarts`); a walk that meets a start 1 or 2 positions ahead makes a
 //! segment of 0 letters, stays where it is, and never ends (`MixError::NcbiRunsWithoutEnd`; line
 //! RG-KB item aln-mix).
@@ -280,18 +282,30 @@ pub(crate) enum MixError {
     /// it failed). `super::write_unreadable_section` and `super::refuse_other_row_merge` refuse the
     /// report there.
     NcbiRunsWithoutEnd,
-    /// NCBI's merge steps off a row's starts and keeps the iterator as a segment's start, whose
-    /// later use is undefined behavior: a cut of 0 letters at a row's last start, where the step of
-    /// `tmp_start_i` past that start stores `end()` as the new segment's start iterator on that row
-    /// (alnmerger.cpp:544,608, `Mix::split_rows`), or the walk of a match's second row whose
-    /// `start2_i` lags behind its position at the row's first start, where the step back of
-    /// `start2_i` goes before `begin()` (alnmerger.cpp:784, `Mix::merge_match`). Only a row of the
-    /// width 3 with starts of two frames gets there (a section that mixes the widths, module doc).
-    /// Official NCBI BLAST+ 2.17.0 did not end in our runs of three such sections (line RG-KB
-    /// item aln-mix: the random hand-made BLASTN archives n172, n367 and n443 of its probe
-    /// prb63b, stopped after 30 s), which is no checkable result (PD-LOSAT-NCBI-DEFECTS rule
-    /// 3). `super::write_unreadable_section` and `super::refuse_other_row_merge` refuse the
-    /// report there.
+    /// NCBI's merge reads or steps an iterator outside a row's starts, undefined behavior:
+    /// - a read or step of a segment's start iterator that is the row's `end()`. A cut of 0
+    ///   letters at a row's last start stores it, where the step of `tmp_start_i` past that start
+    ///   becomes the new segment's start iterator on that row (alnmerger.cpp:544,608,
+    ///   `Mix::split_rows`): the look back's cut on a row of the width 3 with starts of two frames
+    ///   (module doc), or the split at a match of length 0 of a segment that also has a row of the
+    ///   other strand (which keeps the old segment held). Storing it is defined, and NCBI's merge
+    ///   goes on with it as this one does: the release build's `Build` only compares it with the
+    ///   row's `current` (alnsegments.cpp:135; the reads at :137-138 are under `#if _DEBUG`), so a
+    ///   section whose merge then ends at one of NCBI's exceptions, a free, a length below zero or
+    ///   a walk without end ends there (fixture row `alnmix_off36_1` of line RG-KB item aln-mix:
+    ///   `BUILD_INFINITE_LOOP`). The reads are those of a later cut (`tmp_start_i->first`,
+    ///   alnmerger.cpp:541,552,604,615), of the join of a second row's walk (`tmp_start_i->second
+    ///   = ...`, :769), of `MinimizeGaps` (alnsegments.cpp:510), of `FillUnalignedRegions`
+    ///   (alnsegments.cpp:305) and of `x_CreateDenseg` (alnmerger.cpp:1208); the step is
+    ///   `Build`'s `current++` of a plus-strand row that the stored `end()` let pass
+    ///   (alnsegments.cpp:217);
+    /// - the walk of a match's second row whose `start2_i` lags behind its position at the row's
+    ///   first start, where the step back of `start2_i` goes before `begin()` (alnmerger.cpp:784,
+    ///   `Mix::merge_match`).
+    ///
+    /// Undefined behavior is no checkable result (PD-LOSAT-NCBI-DEFECTS rule 3, #1958's read past
+    /// a row's starts). `super::write_unreadable_section` and `super::refuse_other_row_merge`
+    /// refuse the report there.
     NcbiStepsOffStarts,
 }
 
@@ -333,17 +347,18 @@ struct MixSeq {
     /// as `u32` so each `BTreeMap` leaf node stays the same size as `BTreeMap<u32, usize>`).
     starts: BTreeMap<u64, u32>,
     /// `m_Starts.current` (`Build`).
-    current: Current,
+    current: PackedIt,
 }
 
-/// An `It` in 8 bytes (`MixSeq::current`): its key plus one, `end()` as `None`. An `It` of the
-/// 64-bit starts takes 16, which would take `MixSeq` past the 120 bytes of its 32-bit starts.
-/// No start is `u64::MAX` (a subject position is a `SubjectPos`, below 2^63; a query position
-/// is a `TSeqPos`).
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
-struct Current(Option<NonZeroU64>);
+/// An `It` in 8 bytes (`MixSeq::current`, `MixSegment::start_its`): its key plus one, `end()` as
+/// `None`. An `It` of the 64-bit starts takes 16, which would take `MixSeq` past the 120 bytes of
+/// its 32-bit starts and a start iterator of `MixSegment` past the 16 bytes of its row and
+/// position. No start is `u64::MAX` (a subject position is a `SubjectPos`, below 2^63; a query
+/// position is a `TSeqPos`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct PackedIt(Option<NonZeroU64>);
 
-impl Current {
+impl PackedIt {
     #[inline]
     fn of(it: It) -> Self {
         Self(it.map(|key| {
@@ -356,6 +371,15 @@ impl Current {
     #[inline]
     fn get(self) -> It {
         self.0.map(|stored| stored.get() - 1)
+    }
+
+    /// The start that a segment's start iterator names, read where NCBI dereferences it
+    /// (`it->first`, `it->second`): the row's `end()` there, which a cut of 0 letters at the row's
+    /// last start stores (`Mix::split_rows`), is undefined behavior
+    /// (`MixError::NcbiStepsOffStarts`).
+    #[inline]
+    fn start(self) -> Result<u64, MixError> {
+        self.get().ok_or(MixError::NcbiStepsOffStarts)
     }
 }
 
@@ -383,7 +407,7 @@ impl MixSeq {
             match_list: Vec::new(),
             live: 0,
             starts: BTreeMap::new(),
-            current: Current(None),
+            current: PackedIt(None),
         }
     }
 }
@@ -409,11 +433,12 @@ struct MixMatch {
 }
 
 /// `CAlnMixSegment`: `m_StartIts` keyed as `SSeqComp` orders it, by the row's
-/// `(m_SeqIdx, m_ChildIdx)` (alnsegments.hpp:99-106), each with its row and the 64-bit position
-/// its iterator points to.
+/// `(m_SeqIdx, m_ChildIdx)` (alnsegments.hpp:99-106), each with its row and its iterator: the
+/// 64-bit position it points to, or the row's `end()`, which a cut of 0 letters at the row's last
+/// start stores as NCBI does (`Mix::split_rows`).
 struct MixSegment {
     len: u32,
-    start_its: BTreeMap<(i32, i32), (SeqIx, u64)>,
+    start_its: BTreeMap<(i32, i32), (SeqIx, PackedIt)>,
 }
 
 /// The state of one `CAlnMix` (its sequences, matches and merger).
@@ -526,14 +551,17 @@ impl Mix {
         seg
     }
 
-    /// Whether a `CRef` still holds `seg` after `FillUnalignedRegions` replaced one in a row's
-    /// map: the maps of the rows (`CAlnMixStarts`, a `map<TSeqPos, CRef<CAlnMixSegment> >`) of
-    /// every sequence (`m_Seqs` and `m_ExtraRows` keep them all to the end of the merge), and
-    /// `x_Merge`'s `seg`, which is alive until `x_CreateDenseg` has returned. Nothing else holds a
-    /// segment then: `m_Segments` and `m_StartIts` hold raw pointers and map iterators
-    /// (alnsegments.hpp:67,80,106,119), and the `CRef`s of `Build` (`gapped_segs`, `seg_stack`,
-    /// `seg_set`) and `x_MinimizeGaps` (`seg`, `len_map`, `new_segs`) are locals that went with
-    /// their functions (alnsegments.cpp:69,111-113,442-448).
+    /// Whether a `CRef` still holds `seg` after a write replaced one in a row's map: a cut's write
+    /// inside `x_Merge` (`Mix::split_rows`) or `FillUnalignedRegions`' after it. The holders are
+    /// the maps of the rows (`CAlnMixStarts`, a `map<TSeqPos, CRef<CAlnMixSegment> >`) of every
+    /// sequence (`m_Seqs` and `m_ExtraRows` keep them all to the end of the merge), and
+    /// `x_Merge`'s `seg` (alnmerger.cpp:161), which is alive until `x_CreateDenseg` has returned.
+    /// Nothing else holds a segment at either point: `m_Segments` and `m_StartIts` hold raw
+    /// pointers and map iterators (alnsegments.hpp:67,80,106,119); in `x_Merge` the join's
+    /// `tmp_seg` (alnmerger.cpp:762) lives only inside the join of a second row's walk, where no
+    /// cut runs; and the `CRef`s of `Build` (`gapped_segs`, `seg_stack`, `seg_set`) and
+    /// `x_MinimizeGaps` (`seg`, `len_map`, `new_segs`) are locals that went with their functions
+    /// before the fill (alnsegments.cpp:69,111-113,442-448).
     ///
     /// The replaced row's own map can hold it too, at another start: where a run of
     /// `x_MinimizeGaps` ends at a segment that shares a row with an earlier one of the run, each
@@ -559,9 +587,11 @@ impl Mix {
     }
 
     // NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnsegments.hpp:108-115
-    fn set_start_iterator(&mut self, seg: SegIx, seq: SeqIx, at: u64) {
+    fn set_start_iterator(&mut self, seg: SegIx, seq: SeqIx, at: It) {
         let key = (self.seqs[seq].seq_idx, self.seqs[seq].child_idx);
-        self.segs[seg].start_its.insert(key, (seq, at));
+        self.segs[seg]
+            .start_its
+            .insert(key, (seq, PackedIt::of(at)));
     }
 
     /// `x_IdentifyAlnMixSeq`: the sequence of `key`'s Bioseq, added to `m_Seqs` when new. A
@@ -913,7 +943,7 @@ impl Mix {
             };
             let seg = self.merge_segment(len);
             self.seqs[seq1].starts.insert(start1, seg as u32);
-            self.set_start_iterator(seg, seq1, start1);
+            self.set_start_iterator(seg, seq1, Some(start1));
             lo_start_i = Some(start1);
             hi_start_i = Some(start1);
             // With `fQuerySeqMergeOnly` in `m_MergeFlags`, `seq2->m_DsIdx` is set from `match->m_DsIdx`
@@ -1005,7 +1035,7 @@ impl Mix {
                             curr_len
                         }
                     };
-                    self.set_start_iterator(seg, seq1, tmp_key);
+                    self.set_start_iterator(seg, seq1, Some(tmp_key));
                     self.segs[seg].len = seg_len;
                     start += span(seg_len, width1);
                     curr_len -= seg_len;
@@ -1044,8 +1074,10 @@ impl Mix {
     /// The start after a row's `tmp_start` is the new one, except after a cut of 0 letters, where
     /// it is the start after `tmp_start`, and a row whose last start is `tmp_start` has none:
     /// NCBI's step of `tmp_start_i` past that start stores `end()` as the new segment's start on
-    /// that row (alnmerger.cpp:544,608), whose later use is undefined behavior
-    /// (`MixError::NcbiStepsOffStarts`, after the loop, which can still free `prev_seg` first).
+    /// that row (alnmerger.cpp:544,608), as this merge does. Storing it is defined and the merge
+    /// goes on; a later read or step of it is undefined behavior (`MixError::NcbiStepsOffStarts`,
+    /// at that read: here, a later cut of the new segment reads each row's `tmp_start` first,
+    /// alnmerger.cpp:541,552,604,615).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:533-563,592-628
     fn split_rows(
@@ -1057,9 +1089,11 @@ impl Mix {
         len2: u32,
     ) -> Result<(), MixError> {
         let plus1 = self.seqs[seq1].positive_strand;
-        let rows: Vec<(SeqIx, u64)> = self.segs[prev_seg].start_its.values().copied().collect();
-        let mut steps_off = false;
-        for (seq, tmp_start) in rows {
+        let rows: Vec<(SeqIx, PackedIt)> =
+            self.segs[prev_seg].start_its.values().copied().collect();
+        for (seq, it) in rows {
+            // `tmp_start_i->first`: a stored `end()` is read here (alnmerger.cpp:541,552,604,615).
+            let tmp_start = it.start()?;
             let width = self.seqs[seq].width;
             if self.seqs[seq].positive_strand == plus1 {
                 let at = tmp_start + span(len1, width);
@@ -1067,24 +1101,20 @@ impl Mix {
                 if replaced == Some(prev_seg as u32) && !self.held(prev_seg) {
                     return Err(MixError::NcbiFreesSegment);
                 }
-                match next(&self.seqs[seq].starts, Some(tmp_start)) {
-                    Some(after) => self.set_start_iterator(seg, seq, after),
-                    None => steps_off = true,
-                }
+                // `++tmp_start_i`, `end()` past the row's last start (alnmerger.cpp:544,608).
+                let after = next(&self.seqs[seq].starts, Some(tmp_start));
+                self.set_start_iterator(seg, seq, after);
             } else {
                 let at = tmp_start + span(len2, width);
                 self.seqs[seq].starts.insert(at, prev_seg as u32);
                 self.seqs[seq].starts.insert(tmp_start, seg as u32);
-                self.set_start_iterator(seg, seq, tmp_start);
+                self.set_start_iterator(seg, seq, Some(tmp_start));
                 // `at` lies after `tmp_start` (`len2` is at least 1).
                 let after = next(&self.seqs[seq].starts, Some(tmp_start)).ok_or(
                     MixError::Internal("the start after a cut of the other strand"),
                 )?;
-                self.set_start_iterator(prev_seg, seq, after);
+                self.set_start_iterator(prev_seg, seq, Some(after));
             }
-        }
-        if steps_off {
-            return Err(MixError::NcbiStepsOffStarts);
         }
         Ok(())
     }
@@ -1405,11 +1435,14 @@ impl Mix {
                 // is in no list.)
                 let existing = self.seqs[row].starts[&start] as usize;
                 if existing != seg {
-                    let rows: Vec<(SeqIx, u64)> =
+                    let rows: Vec<(SeqIx, PackedIt)> =
                         self.segs[existing].start_its.values().copied().collect();
-                    for (tmp_seq, at) in rows {
+                    for (tmp_seq, it) in rows {
+                        // `tmp_start_i->second = ...` writes through a stored `end()` too
+                        // (alnmerger.cpp:769).
+                        let at = it.start()?;
                         self.seqs[tmp_seq].starts.insert(at, seg as u32);
-                        self.set_start_iterator(seg, tmp_seq, at);
+                        self.set_start_iterator(seg, tmp_seq, Some(at));
                     }
                 }
             } else {
@@ -1421,12 +1454,21 @@ impl Mix {
                 // the step back names the start before it, which becomes the segment's start
                 // iterator here and the walk's `start2_i`; at the row's first start it is NCBI's
                 // decrement of `begin()`, undefined behavior (`MixError::NcbiStepsOffStarts`).
+                // Without that lag `start2_i` is the first start after `start` or `end()` (the
+                // step forward of the last turn left it after the last turn's start, and no start
+                // lies between that and this one but `start` itself), so the step back names
+                // `start`, the new start, without a search of the row's starts.
                 self.seqs[row].starts.insert(start, seg as u32);
-                let starts2 = &self.seqs[row].starts;
-                if start2_i.is_some() && start2_i == begin(starts2) {
-                    return Err(MixError::NcbiStepsOffStarts);
-                }
-                let at = prev(starts2, start2_i).expect("a start before `start2_i` or the last");
+                let at = match start2_i {
+                    Some(lag) if lag < start => {
+                        let starts2 = &self.seqs[row].starts;
+                        if start2_i == begin(starts2) {
+                            return Err(MixError::NcbiStepsOffStarts);
+                        }
+                        prev(starts2, start2_i).expect("a start before `start2_i`")
+                    }
+                    _ => start,
+                };
                 start2_i = Some(at);
                 let key = (self.seqs[row].seq_idx, self.seqs[row].child_idx);
                 if self.segs[seg].start_its.contains_key(&key) {
@@ -1435,7 +1477,7 @@ impl Mix {
                         X_MERGE_START_ITERATOR_MESSAGE,
                     )));
                 }
-                self.set_start_iterator(seg, row, at);
+                self.set_start_iterator(seg, row, Some(at));
             }
             start += span(self.segs[seg].len, width2);
             start2_i = next(&self.seqs[row].starts, start2_i);
@@ -1518,11 +1560,11 @@ impl Mix {
     fn build(&mut self) -> Result<(), MixError> {
         for index in 0..self.rows.len() {
             let row = self.rows[index];
-            self.seqs[row].current = Current::of(self.first_current(row));
+            self.seqs[row].current = PackedIt::of(self.first_current(row));
         }
         for index in 0..self.extra_rows.len() {
             let row = self.extra_rows[index];
-            self.seqs[row].current = Current::of(self.first_current(row));
+            self.seqs[row].current = PackedIt::of(self.first_current(row));
         }
         let mut gapped: Vec<SegIx> = Vec::new();
         let mut refseq_it = 0;
@@ -1539,7 +1581,7 @@ impl Mix {
             }
             let Some(refseq) = refseq else {
                 if !gapped.is_empty() {
-                    self.minimize_gaps(&mut gapped);
+                    self.minimize_gaps(&mut gapped)?;
                     self.segments.append(&mut gapped);
                 }
                 break;
@@ -1551,8 +1593,11 @@ impl Mix {
                 while let Some(&top) = stack.last() {
                     let mut pop_seg = true;
                     for &(row, at) in self.segs[top].start_its.values() {
+                        // The release build compares the two iterators only (the reads at
+                        // alnsegments.cpp:137-138 are under `#if _DEBUG`): a start iterator that
+                        // is the row's `end()` equals a `current` past the row's last start.
                         let current = self.seqs[row].current.get();
-                        if current != Some(at) {
+                        if self.seqs[row].current != at {
                             // NCBI reference (598d8ae6): c++/include/corelib/ncbiobj.hpp:489-496
                             // NCBI reference (598d8ae6): c++/src/corelib/ncbiobj.cpp:785-805
                             // (The push of `current`'s segment, alnsegments.cpp:161, cited above,
@@ -1585,8 +1630,10 @@ impl Mix {
                     for row in rows {
                         let (current, starts) =
                             (self.seqs[row].current.get(), &self.seqs[row].starts);
-                        self.seqs[row].current = Current::of(if self.seqs[row].positive_strand {
-                            next(starts, current)
+                        self.seqs[row].current = PackedIt::of(if self.seqs[row].positive_strand {
+                            // `current++` (alnsegments.cpp:217) of a `current` that a start
+                            // iterator at the row's `end()` let pass: undefined behavior.
+                            next(starts, Some(current.ok_or(MixError::NcbiStepsOffStarts)?))
                         } else if current == begin(starts) {
                             None
                         } else {
@@ -1598,7 +1645,7 @@ impl Mix {
                         gapped.push(top);
                     } else {
                         if !gapped.is_empty() {
-                            self.minimize_gaps(&mut gapped);
+                            self.minimize_gaps(&mut gapped)?;
                             if orig_refseq {
                                 self.segments.append(&mut gapped);
                             }
@@ -1630,7 +1677,7 @@ impl Mix {
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnsegments.cpp:438-543
     /// The run of segments that ends at a segment sharing a row with an earlier one includes that
     /// segment (`seg_i_end` is advanced before the run is cut), as NCBI's does.
-    fn minimize_gaps(&mut self, gapped: &mut Vec<SegIx>) {
+    fn minimize_gaps(&mut self, gapped: &mut Vec<SegIx>) -> Result<(), MixError> {
         let mut new_segs = Vec::new();
         let mut seg_i_begin = 0;
         let mut seg_i_end = 0;
@@ -1654,9 +1701,11 @@ impl Mix {
                 }
                 for &orig in &gapped[seg_i_begin..seg_i_end] {
                     let orig_len = self.segs[orig].len;
-                    let rows: Vec<(SeqIx, u64)> =
+                    let rows: Vec<(SeqIx, PackedIt)> =
                         self.segs[orig].start_its.values().copied().collect();
-                    for (seq, orig_start) in rows {
+                    for (seq, it) in rows {
+                        // `st_it->second->first` (alnsegments.cpp:510).
+                        let orig_start = it.start()?;
                         let (plus, width) = (self.seqs[seq].positive_strand, self.seqs[seq].width);
                         let mut len_so_far = 0;
                         for (_, &seg) in len_map.range(..=orig_len) {
@@ -1667,7 +1716,7 @@ impl Mix {
                             };
                             let this_start = orig_start + span(offset, width);
                             self.seqs[seq].starts.insert(this_start, seg as u32);
-                            self.set_start_iterator(seg, seq, this_start);
+                            self.set_start_iterator(seg, seq, Some(this_start));
                             len_so_far += self.segs[seg].len;
                         }
                     }
@@ -1679,6 +1728,7 @@ impl Mix {
             }
         }
         *gapped = new_segs;
+        Ok(())
     }
 
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnsegments.cpp:286-338
@@ -1723,11 +1773,14 @@ impl Mix {
         while seg_i < self.segments.len() {
             let current = self.segments[seg_i];
             let len = self.segs[current].len;
-            let rows: Vec<(SeqIx, u64)> = self.segs[current].start_its.values().copied().collect();
-            for (row, start) in rows {
+            let rows: Vec<(SeqIx, PackedIt)> =
+                self.segs[current].start_its.values().copied().collect();
+            for (row, it) in rows {
                 let Ok(rowidx) = usize::try_from(self.seqs[row].row_idx) else {
                     return Err(MixError::NcbiAborts);
                 };
+                // `start_its_i->second->first` (alnsegments.cpp:305), after the row's index.
+                let start = it.start()?;
                 let (prev_start, prev_len) = (starts[rowidx], lens[rowidx]);
                 let (plus, width) = (self.seqs[row].positive_strand, self.seqs[row].width);
                 let start_plus_len = start + span(len, width);
@@ -1763,7 +1816,7 @@ impl Mix {
                             next(starts_of_row, Some(start))
                         }
                         .ok_or(MixError::Internal("the fill's start"))?;
-                        self.set_start_iterator(seg, row, at);
+                        self.set_start_iterator(seg, row, Some(at));
                         self.segments.insert(seg_i, seg);
                         seg_i += 1;
                     }
@@ -1790,9 +1843,12 @@ impl Mix {
         let mut row_empty = vec![true; numrows];
         for (numseg, &seg) in self.segments.iter().enumerate() {
             lens.push(self.segs[seg].len);
-            for &(row, start) in self.segs[seg].start_its.values() {
+            for &(row, it) in self.segs[seg].start_its.values() {
                 let row_idx = usize::try_from(self.seqs[row].row_idx)
                     .map_err(|_| MixError::Internal("a segment's row has no row index"))?;
+                // `st_it->second->first` (alnmerger.cpp:1208); `fill_unaligned_regions` read
+                // every start iterator first.
+                let start = it.start()?;
                 let cell = numseg * numrows + row_idx;
                 starts[cell] = wide.encode(cell, start);
                 row_empty[row_idx] = false;

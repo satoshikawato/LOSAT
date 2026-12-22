@@ -1,0 +1,14 @@
+# d63pv: two PDB records whose Seq-align ids match, apart before a sort (line WQA D63-sh1, DBID pv6)
+
+Rows `db.d63pv.*` (`tests/db_search_manifest/blastp.d63pv.tsv`). Each database holds three protein records, in OID order
+`pdb|1ABC|` (a blank chain), `gb|JHT00002.1|` and `pdb|1ABC|A`; NCBI's `CPDB_seq_id::Match` takes a blank chain for any
+chain, so the first and third records' Seq-align ids match. They are not neighbours in the search's hit list (the gb record
+scores between them), so LOSAT does not refuse them (`common::database::refuse_joined_hits`), but `-sorthits 2` and `4`
+put them next to each other, and NCBI's description table and alignments join them into one hit.
+
+- `pv6`: the two pdb records have the same letters (DBID's `pdbb/work/p1/pv6.fa`, line DBID, 2026-12-22).
+- `pv7`: `pv6` with the letters of `pdb|1ABC|A` changed (`KKDHQGDMMF` -> `KRDHQGDMRF`) and six `W` added (length 326), so
+  that each part of the joined hit shows its own record's letters, and the heading the first record's length (320).
+- `psort_q.faa`: the query (DBID's `pdbb/work/p1/psort_q.faa`).
+
+Made with NCBI BLAST+ 2.17.0: `makeblastdb -in pvN.fa -dbtype prot -parse_seqids -blastdb_version 5 -title pvN -out pvN`.

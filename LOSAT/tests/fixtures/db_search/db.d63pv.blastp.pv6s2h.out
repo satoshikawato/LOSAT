@@ -1,0 +1,207 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: pv6
+           3 sequences; 960 total letters
+
+
+
+<b>Query=</b> psq1 query one
+
+Length=320
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+<a title="Show report for JHT00002.1" href="https://www.ncbi.nlm.nih.gov/protein/JHT00002.1?report=genbank&log$=prottop&blast_rank=1&RID=" >JHT00002.1 </a>record two                                                 <a href=#JHT00002.1>216</a>      372    61%    2e-72  82%       
+<a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/protein/1ABC?report=genbank&log$=prottop&blast_rank=2&RID=" >1ABC </a>record one again                                                 <a href=#1ABC>216</a>      534    47%    2e-72  82%       
+
+
+><a title="Show report for JHT00002.1" href="https://www.ncbi.nlm.nih.gov/protein/JHT00002.1?report=genbank&log$=protalign&blast_rank=1&RID=0" >JHT00002.1</a><a name=JHT00002.1></a> record two
+Length=320
+
+ Score = 216 bits (549),  Expect = 2e-72, Method: Compositional matrix adjust.
+ Identities = 106/129 (82%), Positives = 111/129 (86%), Gaps = 7/129 (5%)
+
+Query  151  KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKML  210
+            KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLW CLN+SNSFT PRSMW+KML
+Sbjct  1    KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWKCLNRSNSFTMPRSMWNKML  60
+
+Query  211  FLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH-------IVV  263
+            FLRP MGDQQSSKPQLTTKI+VCWLWYKYML +QDCMRNAY  VQMANHH       IV 
+Sbjct  61   FLRPWMGDQQSSKPQLTTKINVCWLWYKYMLPLQDCMRNAYLHVQMANHHGDYCPERIVF  120
+
+Query  264  NWLTISDLI  272
+            N+ T   LI
+Sbjct  121  NYYTNGLLI  129
+
+
+ Score = 105 bits (261),  Expect = 4e-30, Method: Compositional matrix adjust.
+ Identities = 54/66 (82%), Positives = 56/66 (85%), Gaps = 1/66 (2%)
+
+Query  14   MYGSIDC-QEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTAS  72
+            M+  + C QE YGEG  KEDAWACATE EDVTSQ  HQWVCDCGACTTLGTSYREDCTAS
+Sbjct  253  MWIVVQCMQEQYGEGWGKEDAWACATEEEDVTSQWFHQWVCDCGACTTLGTSYREDCTAS  312
+
+Query  73   ARRPFD  78
+            ARRPFD
+Sbjct  313  ARRPFD  318
+
+
+ Score = 18.9 bits (37),  Expect = 0.44, Method: Compositional matrix adjust.
+ Identities = 8/20 (40%), Positives = 12/20 (60%), Gaps = 1/20 (5%)
+
+Query  50   QWVCDCGACTTLGTSYREDC  69
+            QW+ D G+C  +   YR +C
+Sbjct  216  QWMDD-GSCEEIKACYRSEC  234
+
+
+ Score = 16.5 bits (31),  Expect = 2.8, Method: Compositional matrix adjust.
+ Identities = 13/53 (25%), Positives = 20/53 (38%), Gaps = 7/53 (13%)
+
+Query  144  FWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKS  196
+             WN  +F +   GD    +       +V W  W +      Y  PL DC+  +
+Sbjct  55   MWNKMLFLRPWMGDQQSSKPQLTTKINVCW-LWYK------YMLPLQDCMRNA  100
+
+
+ Score = 15.8 bits (29),  Expect = 4.4, Method: Compositional matrix adjust.
+ Identities = 7/27 (26%), Positives = 13/27 (48%), Gaps = 0/27 (0%)
+
+Query  208  KMLFLRPQMGDQQSSKPQLTTKISVCW  234
+            KM+F+   +G+ Q        +I  C+
+Sbjct  204  KMMFICTAIGNTQWMDDGSCEEIKACY  230
+
+
+><a title="Show report for 1ABC" href="https://www.ncbi.nlm.nih.gov/protein/1ABC?report=genbank&log$=protalign&blast_rank=2&RID=0" >1ABC</a><a name=1ABC></a> record one again
+Length=320
+
+ Score = 216 bits (549),  Expect = 2e-72, Method: Compositional matrix adjust.
+ Identities = 106/129 (82%), Positives = 111/129 (86%), Gaps = 7/129 (5%)
+
+Query  151  KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKML  210
+            KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLW CLN+SNSFT PRSMW+KML
+Sbjct  1    KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWKCLNRSNSFTMPRSMWNKML  60
+
+Query  211  FLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH-------IVV  263
+            FLRP MGDQQSSKPQLTTKI+VCWLWYKYML +QDCMRNAY  VQMANHH       IV 
+Sbjct  61   FLRPWMGDQQSSKPQLTTKINVCWLWYKYMLPLQDCMRNAYLHVQMANHHGDYCPERIVF  120
+
+Query  264  NWLTISDLI  272
+            N+ T   LI
+Sbjct  121  NYYTNGLLI  129
+
+
+ Score = 18.9 bits (37),  Expect = 0.44, Method: Compositional matrix adjust.
+ Identities = 8/20 (40%), Positives = 12/20 (60%), Gaps = 1/20 (5%)
+
+Query  50   QWVCDCGACTTLGTSYREDC  69
+            QW+ D G+C  +   YR +C
+Sbjct  216  QWMDD-GSCEEIKACYRSEC  234
+
+
+ Score = 16.5 bits (31),  Expect = 2.8, Method: Compositional matrix adjust.
+ Identities = 13/53 (25%), Positives = 20/53 (38%), Gaps = 7/53 (13%)
+
+Query  144  FWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKS  196
+             WN  +F +   GD    +       +V W  W +      Y  PL DC+  +
+Sbjct  55   MWNKMLFLRPWMGDQQSSKPQLTTKINVCW-LWYK------YMLPLQDCMRNA  100
+
+
+ Score = 15.8 bits (29),  Expect = 4.4, Method: Compositional matrix adjust.
+ Identities = 7/27 (26%), Positives = 13/27 (48%), Gaps = 0/27 (0%)
+
+Query  208  KMLFLRPQMGDQQSSKPQLTTKISVCW  234
+            KM+F+   +G+ Q        +I  C+
+Sbjct  204  KMMFICTAIGNTQWMDDGSCEEIKACY  230
+
+
+ Score = 216 bits (549),  Expect = 2e-72, Method: Compositional matrix adjust.
+ Identities = 106/129 (82%), Positives = 111/129 (86%), Gaps = 7/129 (5%)
+
+Query  151  KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKML  210
+            KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLW CLN+SNSFT PRSMW+KML
+Sbjct  1    KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWKCLNRSNSFTMPRSMWNKML  60
+
+Query  211  FLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH-------IVV  263
+            FLRP MGDQQSSKPQLTTKI+VCWLWYKYML +QDCMRNAY  VQMANHH       IV 
+Sbjct  61   FLRPWMGDQQSSKPQLTTKINVCWLWYKYMLPLQDCMRNAYLHVQMANHHGDYCPERIVF  120
+
+Query  264  NWLTISDLI  272
+            N+ T   LI
+Sbjct  121  NYYTNGLLI  129
+
+
+ Score = 18.9 bits (37),  Expect = 0.44, Method: Compositional matrix adjust.
+ Identities = 8/20 (40%), Positives = 12/20 (60%), Gaps = 1/20 (5%)
+
+Query  50   QWVCDCGACTTLGTSYREDC  69
+            QW+ D G+C  +   YR +C
+Sbjct  216  QWMDD-GSCEEIKACYRSEC  234
+
+
+ Score = 16.5 bits (31),  Expect = 2.8, Method: Compositional matrix adjust.
+ Identities = 13/53 (25%), Positives = 20/53 (38%), Gaps = 7/53 (13%)
+
+Query  144  FWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKS  196
+             WN  +F +   GD    +       +V W  W +      Y  PL DC+  +
+Sbjct  55   MWNKMLFLRPWMGDQQSSKPQLTTKINVCW-LWYK------YMLPLQDCMRNA  100
+
+
+ Score = 15.8 bits (29),  Expect = 4.4, Method: Compositional matrix adjust.
+ Identities = 7/27 (26%), Positives = 13/27 (48%), Gaps = 0/27 (0%)
+
+Query  208  KMLFLRPQMGDQQSSKPQLTTKISVCW  234
+            KM+F+   +G+ Q        +I  C+
+Sbjct  204  KMMFICTAIGNTQWMDDGSCEEIKACY  230
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.135    0.481    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 243675
+
+
+  Database: pv6
+    Posted date:  Dec 22, 2026  2:21 PM
+  Number of letters in database: 960
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

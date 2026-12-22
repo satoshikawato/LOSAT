@@ -3,19 +3,32 @@
 // the shown subject in the Alignments, for that subject. The files have NCBI's form (`>{id} {title}` and
 // `>{id}:{from}-{to} {title}`, 80 letters a line, each sequence in the direction of its record, also for a hit on the
 // minus strand) and the names `<run>.sequences.fa` and `<run>.aligned.fa`. Their letters are those that the engine's
-// reader stores for the run's own FASTA input, so these tests run real searches; a run of a database (-db) offers no
-// Download of its subjects.
+// reader stores for the run's own FASTA input, or, of the subjects of a search of a database (-db), those that blastdbcmd
+// in the engine reads from its files (NCBI BLAST+ 2.17.0's bytes: data/db-search.*), so these tests run real searches.
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { exampleById, exampleQuery } from '../../src/domain/examples';
 import { formatBytes } from '../../src/ui/format';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
-import { REPOSITORY } from './support/harness-server';
 import { focused, listen, told } from './support/live';
-import { chooseRun, fasta, openFiles, openSearch, paste, program, settled, showOutput, submit, waitStatus } from './support/search';
+import {
+  checked,
+  chooseRun,
+  described,
+  fasta,
+  openFiles,
+  openSearch,
+  openToolTab,
+  paste,
+  program,
+  RUN_TIME,
+  settled,
+  showOutput,
+  submit,
+  waitStatus,
+} from './support/search';
 import { test } from './support/test';
 
 test.setTimeout(180_000);
@@ -182,6 +195,74 @@ async function showSubject(page: Page, sIdx: number): Promise<void> {
   await expect(page.getByTestId('alignments-subject')).toHaveAttribute('data-subject', String(sIdx));
 }
 
+// --- a database's subjects ------------------------------------------------------------------------------------------
+
+/** A file of tests/e2e/data whose bytes the unit test of a database's files (extraction-database.test.ts) compares too. */
+const dbData = (name: string) => readFileSync(new URL(`./data/${name}`, import.meta.url), 'latin1');
+
+/** NCBI BLAST+ 2.17.0's standard output of a command of db-search.blastdbcmd-2.17.0.txt (each command after "$ "). */
+function ncbi(command: string): string {
+  const outputs = new Map(
+    dbData('db-search.blastdbcmd-2.17.0.txt')
+      .split(/^\$ /m)
+      .slice(1)
+      .map((block) => [block.slice(0, block.indexOf('\n')), block.slice(block.indexOf('\n') + 1)] as const),
+  );
+  expect(outputs.has(command), command).toBe(true);
+  return outputs.get(command)!;
+}
+
+/** The records of a blastdbcmd output by the ID that the results show (`>s3`, also after a range: `>:39-120 s3`). */
+const byId = (output: string) => new Map(output.split(/^(?=>)/m).map((text) => [/^>(?::\S+ )?(\S+)/.exec(text)![1]!, text]));
+
+/**
+ * The rows and the Download's files of a search of db-search.subjects made with -parse_seqids (`ps`) or without (`np`)
+ * are NCBI's: the complete sequences those of `blastdbcmd -entry`, the aligned ones those of `-range` of each hit in the
+ * direction of its record (not of `-strand minus`), from the Descriptions with "select all" and from the band of the
+ * second subject. blastdbcmd finds no sequence of an `np` database by an ID: its records are those of `-entry all`, and
+ * -range writes the range before the ID (`>:39-120 s3`), where NCBI's Download has it after (DECISIONS 69: `>s3:39-120`).
+ */
+async function expectDatabaseFiles(
+  page: Page,
+  { run, blast, dbtype, end, made }: { run: number; blast: 'blastn' | 'blastp'; dbtype: 'nucl' | 'prot'; end: 'fna' | 'faa'; made: 'ps' | 'np' },
+): Promise<void> {
+  const db = `${dbtype}_${made}`;
+  const rows = await outfmt6(page, run);
+  expect(rows.map((row) => `${row.join('\t')}\n`).join('')).toBe(ncbi(`${blast} -query db-search.query.${end} -db ${db} -outfmt 6`));
+  const hits = rows.map((row) => ({ id: row[1]!, range: rowInterval(row).slice(row[1]!.length + 1), minus: Number(row[8]) > Number(row[9]) }));
+  const entries = ncbi(made === 'ps' ? `blastdbcmd -db ${db} -entry ${hits.map(({ id }) => id).join(',')}` : `blastdbcmd -db ${db} -entry all`);
+  const complete = (id: string) => byId(entries).get(id)!;
+  const aligned = ({ id, range }: { id: string; range: string }) =>
+    made === 'ps'
+      ? ncbi(`blastdbcmd -db ${db} -entry ${id} -range ${range}`)
+      : byId(ncbi(`blastdbcmd -db ${db} -entry all -range ${range}`))
+          .get(id)!
+          .replace(`>:${range} ${id}`, `>${id}:${range}`);
+  const prefix = String.raw`^losat-run${run}-${blast}(?:-[a-z0-9-]+)?-${RUN_TIME}`;
+
+  await page.getByTestId('subject-mark-all').check();
+  await expect(page.getByTestId('subject-marked')).toHaveText(`${hits.length} sequences selected`);
+  let file = await downloaded(page, 'subject-download', 'complete');
+  expect(file.name).toMatch(new RegExp(String.raw`${prefix}\.sequences\.fa$`));
+  expect(file.text, `${db} complete`).toBe(made === 'ps' ? entries : hits.map(({ id }) => complete(id)).join(''));
+  await expect(page.getByTestId('section-descriptions').getByTestId('fasta-saved')).toHaveText(
+    `Saved ${file.name}: ${hits.length}\u00a0sequences, ${formatBytes(file.text.length)}`,
+  );
+  file = await downloaded(page, 'subject-download', 'aligned');
+  expect(file.name).toMatch(new RegExp(String.raw`${prefix}\.aligned\.fa$`));
+  expect(file.text, `${db} aligned`).toBe(hits.map(aligned).join(''));
+
+  // The band of the second subject (of BLASTN, its hit on the minus strand): its record and its interval alone.
+  const second = hits[1]!;
+  expect(second.minus, `${second.id} on the minus strand`).toBe(dbtype === 'nucl');
+  await showSubject(page, await subjectIndex(page, second.id));
+  file = await downloaded(page, 'alignments-download', 'complete');
+  expect(file.text, `${db} ${second.id} complete`).toBe(complete(second.id));
+  file = await downloaded(page, 'alignments-download', 'aligned');
+  expect(file.text, `${db} ${second.id} aligned`).toBe(aligned(second));
+  await expect(page.getByTestId('section-alignments').getByTestId('fasta-saved')).toContainText(`Saved ${file.name}: 1\u00a0sequence`);
+}
+
 test.describe('engine build', () => {
   test.skip(!BUILD_HAS_ENGINE, 'the letters of a record come from the engine (LOSAT_WEB_REACTORS)');
 
@@ -339,42 +420,54 @@ test.describe('engine build', () => {
     }
   });
 
-  test('a search of a database (-db) shows no Download of its subjects, in the Descriptions or the Alignments; a search of FASTA subjects on the same page does', async ({
-    page,
-  }) => {
-    const dbSearch = join(REPOSITORY, 'LOSAT/tests/db_search');
-    const query = readFileSync(join(dbSearch, 'nslice_q.fna'), 'utf8');
-    await openSearch(page);
-    await program(page, 'blastn');
-    await paste(page, 'query', query);
-    await page.getByTestId('subject-source-database').check();
-    await page.getByTestId('subject-db-files-input').setInputFiles(['nhr', 'nin', 'nsq'].map((ext) => join(dbSearch, `nslice.${ext}`)));
-    await expect(page.getByTestId('subject-db-selected')).toContainText('nslice');
-    await submit(page);
-    await waitStatus(page, 1, 'completed');
+  for (const [dbtype, blast, end] of [
+    ['nucl', 'blastn', 'fna'],
+    ['prot', 'blastp', 'faa'],
+  ] as const) {
+    test(`${blast.toUpperCase()} of a database (-db) made with -parse_seqids and without it ("Make database"): the Download's files are blastdbcmd 2.17.0's, of -entry and of -range in the direction of the record${dbtype === 'nucl' ? ', also for a hit on the minus strand' : ''}`, async ({
+      page,
+    }) => {
+      const subjects = { name: `db-search.subjects.${end}`, text: dbData(`db-search.subjects.${end}`) };
+      await openSearch(page);
+      await program(page, blast);
+      // With -parse_seqids: the makeblastdb tab, then "Use as database".
+      await openToolTab(page, 'makeblastdb');
+      await described(page, 'mk-panel', 'ready');
+      await page
+        .getByTestId('mk-input-files')
+        .setInputFiles({ name: subjects.name, mimeType: 'text/plain', buffer: Buffer.from(subjects.text, 'latin1') });
+      await page.getByTestId(`mk-param-dbtype-${dbtype}`).check();
+      await page.getByTestId('mk-param-out').fill(`${dbtype}_ps`);
+      const options = page.getByTestId('mk-options-toggle');
+      if ((await options.getAttribute('aria-expanded')) !== 'true') await options.click();
+      await page.getByTestId('mk-param-parse_seqids').check();
+      await expect(page.getByTestId('mk-command')).toHaveText(
+        `losat makeblastdb -in ${subjects.name} -dbtype ${dbtype} -parse_seqids -out ${dbtype}_ps`,
+      );
+      await checked(page, 'mk-panel', 'ok');
+      await page.getByTestId('mk-run-losat').click();
+      await waitStatus(page, 1, 'completed');
+      await expect(page.getByTestId('tool-run-view')).toHaveAttribute('data-run', '1');
+      await page.getByTestId('tool-use-as-database').click();
+      await expect(page.getByTestId('subject-db-selected')).toContainText(`run1/${dbtype}_ps`);
+      await paste(page, 'query', dbData(`db-search.query.${end}`));
+      await submit(page);
+      await waitStatus(page, 2, 'completed');
+      await chooseRun(page, 2);
+      await expectDatabaseFiles(page, { run: 2, blast, dbtype, end, made: 'ps' });
 
-    await page.getByTestId('tab-search').click();
-    await page.getByTestId('subject-source-fasta').check();
-    await openFiles(page, 'subject', [{ name: 'nslice.fna', text: readFileSync(join(dbSearch, 'nslice.fna'), 'utf8') }]);
-    await submit(page);
-    await waitStatus(page, 2, 'completed');
-
-    const absent = async () => {
-      await expect(page.getByTestId('subject-list').locator('[data-testid^="subject-row-"]').first()).toBeVisible();
-      await expect(page.getByTestId('subject-download')).toHaveCount(0);
-      await expect(page.getByTestId('subject-mark-all')).toHaveCount(0);
-      await expect(page.getByTestId('subject-list').locator('[data-field="mark"]')).toHaveCount(0);
-      await expect(page.getByTestId('alignments-subject')).toBeVisible();
-      await expect(page.getByTestId('alignments-download')).toHaveCount(0);
-    };
-    await chooseRun(page, 1);
-    await absent();
-    await chooseRun(page, 2);
-    await expect(page.getByTestId('subject-download')).toBeVisible();
-    await expect(page.getByTestId('alignments-download')).toBeVisible();
-    await chooseRun(page, 1);
-    await absent();
-  });
+      // Without -parse_seqids, as the subject card's "Make database" makes it: the same files, the range after the ID.
+      await page.getByTestId('tab-search').click();
+      await page.getByTestId('subject-source-fasta').check();
+      await openFiles(page, 'subject', [subjects]);
+      await page.getByTestId('subject-source-0-make-db-button').click();
+      await expect(page.getByTestId('subject-db-selected')).toContainText(`run3/${subjects.name}`, { timeout: 60_000 });
+      await submit(page);
+      await waitStatus(page, 4, 'completed');
+      await chooseRun(page, 4);
+      await expectDatabaseFiles(page, { run: 4, blast, dbtype, end, made: 'np' });
+    });
+  }
 
   test('from the keyboard the list of each Download opens, its items are reached in turn, Escape closes it and the focus stays on its button; axe finds nothing with it open', async ({
     page,

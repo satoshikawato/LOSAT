@@ -1370,6 +1370,9 @@ struct RecordedPart {
     /// The values of NCBI's description table of the hit list's subjects
     /// (`FormatObserver::subject_scores`).
     subject_scores: Vec<losat::web_adapter::SubjectScores>,
+    /// psiblast's PHI-BLAST call (`-phi_pattern`): the pattern occurrence (1-based) of each HSP of
+    /// the hit list, by its index there (`FormatObserver::phi_occurrences`); `None` otherwise.
+    occurrences: Option<Vec<u32>>,
     out6: Vec<Option<(u64, u64)>>,
     out0: Vec<Option<(u64, u64)>>,
     out0_subject: Vec<Option<(u64, u64)>>,
@@ -1383,6 +1386,7 @@ impl RecordedPart {
             database_oids: None,
             found: Vec::new(),
             subject_scores: Vec::new(),
+            occurrences: None,
             out6: Vec::new(),
             out0: Vec::new(),
             out0_subject: Vec::new(),
@@ -1525,6 +1529,12 @@ impl FormatObserver for RangeRecorder {
 
     fn subject_scores(&mut self, scores: Vec<losat::web_adapter::SubjectScores>) {
         self.current_mut().subject_scores = scores;
+    }
+
+    // The records name each PHI-BLAST HSP's occurrence (`emit_hit_records`), as the library's
+    // `HspRecord::occurrence` does: NCBI's outfmt 0 has a description table per occurrence.
+    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+        self.current_mut().occurrences = Some(occurrences);
     }
 
     fn hsp_begin(&mut self, format: usize, hsp: HspIndex) {
@@ -3212,6 +3222,13 @@ fn emit_hit_records(
             );
             if let Some(round) = part.round {
                 let _ = write!(lines, ",\"round\":{round}");
+            }
+            if let Some(occurrence) = part
+                .occurrences
+                .as_ref()
+                .and_then(|occurrences| occurrences.get(local_index))
+            {
+                let _ = write!(lines, ",\"occurrence\":{occurrence}");
             }
             lines.push_str("}\n");
             if lines.len() >= crate::emit::CHUNK {

@@ -3320,6 +3320,53 @@ fn phi_run_is_the_cli_s(
     );
 }
 
+/// Asserts that the HSP records of the `-phi_pattern` search `words` (stream 1) name the pattern
+/// occurrence of each HSP of its PHI-BLAST round as the library's records do
+/// (`HspRecord::occurrence`, by `index`), and none in its other rounds: the Web's page shows a
+/// description table per occurrence, as NCBI's outfmt 0 does (abi_v2.md §8).
+fn phi_records_name_the_occurrences(
+    words: &[&str],
+    streams: &BTreeMap<u32, Vec<u8>>,
+    options: &[&str],
+    pattern: &[u8],
+    query: &[u8],
+    database: &str,
+) {
+    use losat::api::{read_fasta, validate, Inputs, Program, Role};
+    let search = validate(Program::Psiblast, options).unwrap();
+    let queries = read_fasta(Program::Psiblast, Role::Query, query).unwrap();
+    let inputs = Inputs::database(&queries, database).phi_pattern(pattern);
+    let outcome = losat::api::run_collect(&search, inputs, &["6"]).unwrap();
+    let expected: Vec<String> = outcome
+        .hsps
+        .iter()
+        .map(|hsp| match hsp.occurrence {
+            Some(occurrence) => format!("{} {occurrence}", hsp.index),
+            None => format!("{} -", hsp.index),
+        })
+        .collect();
+    let records = String::from_utf8(streams.get(&STREAM_HITS).cloned().unwrap_or_default()).unwrap();
+    let field = |record: &str, name: &str| {
+        let key = format!("\"{name}\":");
+        record.find(&key).map(|at| {
+            let rest = &record[at + key.len()..];
+            rest[..rest.find([',', '}']).unwrap()].to_owned()
+        })
+    };
+    let given: Vec<String> = records
+        .lines()
+        .map(|record| {
+            let index = field(record, "index").unwrap();
+            format!("{index} {}", field(record, "occurrence").unwrap_or_else(|| "-".into()))
+        })
+        .collect();
+    assert_eq!(given, expected, "{words:?}: the records' occurrences");
+    assert!(
+        expected.iter().any(|line| line.ends_with(" 2")),
+        "{words:?}: the query has two occurrences with HSPs"
+    );
+}
+
 // Line WUX's WUX-WEB-PHI: psiblast's PHI-BLAST search (`-phi_pattern`, line PS's PS8a) on LOSAT
 // Web. The run reads the pattern file from its working directory as it reads `-in_pssm` and
 // `-in_msa` (the engine's reader of the command line, `BlastpArgs::check_options`), so the default
@@ -3354,6 +3401,7 @@ fn psiblast_phi_pattern_runs_as_the_cli_does() {
                 outfmt,
             )
         });
+        phi_records_name_the_occurrences(&words, &streams, &options, &pattern, &read(query), &absolute);
     }
 
     let (query_bytes, subject) = (read(query), read("tests/fasta/psiblast/ps5_subj_two.faa"));

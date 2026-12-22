@@ -27,6 +27,8 @@ export interface HspSummary {
   readonly out0: readonly [number, number] | null;
   readonly out0_subject: readonly [number, number] | null;
   readonly round?: number | null;
+  /** psiblast's PHI-BLAST round: the pattern occurrence (1-based) whose result holds the HSP (abi_v2.md §8). */
+  readonly occurrence?: number | null;
 }
 
 /**
@@ -61,6 +63,8 @@ export interface HspTable {
   readonly out0SubjectEnd: Float64Array;
   /** 1-based PSI-BLAST iteration round, or 0 for single-round searches. */
   readonly round: Int32Array;
+  /** 1-based pattern occurrence of a PHI-BLAST round's HSP (NCBI's table per occurrence), 0 for the others. */
+  readonly occurrence: Int32Array;
 }
 
 export function hspTable(records: readonly HspSummary[]): HspTable {
@@ -89,6 +93,7 @@ export function hspTable(records: readonly HspSummary[]): HspTable {
     out0SubjectStart: new Float64Array(count),
     out0SubjectEnd: new Float64Array(count),
     round: new Int32Array(count),
+    occurrence: new Int32Array(count),
   };
   records.forEach((record, i) => {
     table.index[i] = record.index;
@@ -113,6 +118,7 @@ export function hspTable(records: readonly HspSummary[]): HspTable {
     table.out0SubjectStart[i] = record.out0_subject?.[0] ?? -1;
     table.out0SubjectEnd[i] = record.out0_subject?.[1] ?? -1;
     table.round[i] = record.round ?? 0;
+    table.occurrence[i] = record.occurrence ?? 0;
   });
   return table;
 }

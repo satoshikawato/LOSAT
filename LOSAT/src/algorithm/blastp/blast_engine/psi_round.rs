@@ -1227,29 +1227,27 @@ impl DeltaCall<'_> {
 /// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
 /// of the run is XML; `formats`: the run's formats, whose refusals the calls' own steps read),
 /// and, for each call, what the other calls give the prefetch
-/// (`BlastpReports::batch_others`): whether a subject of theirs fails it (a lookup that throws on
-/// the id): NCBI decides once for the batch, and writes the warning of its failed prefetch once,
-/// which the batch's first call with a subject of parsed Seq-ids does
-/// (`shared::PrefetchWarning`). The batch's count of Seq-aligns, which its
-/// `PRE_FETCH_SEQS_LIMIT` counts, is `DeltaResult::batch_seq_aligns` (`search_delta_batch`), for
-/// `-db` and `-subject` alike. None and `false` where the batch's calls search no database or are
-/// one.
+/// (`BlastpReports::batch_others`, `shared_prefetch`): NCBI decides once for the batch whether
+/// its prefetch fails, and writes the warning of that failure once (`shared::PrefetchWarning`).
+/// The batch's count of Seq-aligns, which its `PRE_FETCH_SEQS_LIMIT` counts, is
+/// `DeltaResult::batch_seq_aligns` (`search_delta_batch`), for `-db` and `-subject` alike. None
+/// and `false` where the batch's calls search no database or are one.
 fn batch_pass(
     run: &RoundsRun<'_>,
     scope_records: super::ScopeRecords<'_>,
     held: &mut [(DeltaCall<'_>, super::SearchedCall<'_>)],
     (xml, formats): (bool, &[crate::api::local_blast::FormatOutput<'_>]),
-) -> (
+) -> Result<(
     usize,
     Vec<crate::report::db_subject::PassSubject>,
     Vec<super::BatchOthers>,
-) {
+)> {
     let Some(database) = run.subject_source.database().filter(|_| held.len() > 1) else {
-        return (0, Vec::new(), vec![Default::default(); held.len()]);
+        return Ok((0, Vec::new(), vec![Default::default(); held.len()]));
     };
-    let (others, shared) = shared_prefetch(&mut *held);
-    if !shared {
-        return (0, Vec::new(), others);
+    let (others, parsed) = shared_prefetch(&mut *held, database)?;
+    if !parsed {
+        return Ok((0, Vec::new(), others));
     }
     // NCBI's prefetch comes before the batch's first report, whose arrival makes the report that
     // the batch before held, also where the first query has no hit: the first call's walk takes
@@ -1288,28 +1286,36 @@ fn batch_pass(
             &mut skip,
         ));
     }
-    (first, pass, others)
+    Ok((first, pass, others))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
 /// The one prefetch of a deltablast batch whose results LOSAT holds as a call for each query
-/// (`held`): the batch's round-1 calls (`batch_pass`), or its domain sections of one round
-/// (`search_delta_batch`, NCBI's one prefetch of the batch's domain results, `DomainPrefetch`).
-/// For each call, what the other calls give that prefetch (`BlastpReports::batch_others`):
-/// whether a subject of theirs fails it (a lookup that throws on the id); NCBI decides once for
-/// the batch, and writes the warning of its failed prefetch once, which the batch's first call
-/// with a subject of parsed Seq-ids does (`shared::PrefetchWarning`, set in each call's titles).
-/// Also whether such a call exists (`false`: no call's titles hold a parsed Seq-id, and none is
-/// set).
+/// (`held`, its subjects of `database`): the batch's round-1 calls (`batch_pass`), or its domain
+/// sections of one round (`search_delta_batch`, NCBI's one prefetch of the batch's domain
+/// results, `DomainPrefetch`). NCBI decides once for the batch whether that prefetch fails, and
+/// writes the warning of its failure once, before the batch's first report: the batch's first
+/// call with a reported subject writes it (`shared::PrefetchWarning::Taker`, set in each call's
+/// titles), where a call's subjects fail it by the warning's one predicate
+/// (`HeldTitles::prefetch_warns`, `shared::BatchPrefetch::warns_among`: a lookup that throws on
+/// the id, or a load that throws where a file of the taxonomy database does not open), with
+/// parsed Seq-ids or without. For each call, what the other calls give its prefetch's loads
+/// (`BlastpReports::batch_others`): whether a subject of theirs throws on its id, after which
+/// the reports load what it did not (`shared::BatchPrefetch::loads_one_by_one`, which a load that
+/// throws on the taxonomy database leaves as it is in every call: such a load writes no text).
+/// Also whether a call's titles hold a parsed Seq-id (`false`: `batch_pass` takes no
+/// subject of the later calls).
 fn shared_prefetch<C>(
     held: &mut [(C, super::SearchedCall<'_>)],
-) -> (Vec<super::BatchOthers>, bool) {
+    database: &super::database::BlastpDatabase,
+) -> Result<(Vec<super::BatchOthers>, bool)> {
+    use super::database::ListedTitles;
     use crate::algorithm::common::database::{BatchPrefetch, PrefetchWarning};
     let own: Vec<bool> = held
         .iter()
         .map(|(_, searched)| {
-            let ranks = super::database::ListedTitles::reported_ranks(&searched.hit_lists);
+            let ranks = ListedTitles::reported_ranks(&searched.hit_lists);
             searched.titles.as_ref().is_some_and(|titles| {
                 BatchPrefetch::prefetch_fails_among(
                     ranks.map(|rank| titles.parsed().get(rank).and_then(Option::as_deref)),
@@ -1318,24 +1324,44 @@ fn shared_prefetch<C>(
         })
         .collect();
     let others = super::BatchOthers::of_calls(&own);
-    let Some(writer) = held.iter().position(|(_, searched)| {
+    let mut warns = Vec::with_capacity(held.len());
+    for (_, searched) in held.iter() {
+        let ranks = ListedTitles::reported_ranks(&searched.hit_lists);
+        warns.push(
+            match (searched.titles.as_ref(), searched.listed_subjects.as_ref()) {
+                (Some(titles), Some(listed)) => titles.prefetch_warns(database, listed, ranks)?,
+                _ => false,
+            },
+        );
+    }
+    let writer = held.iter().position(|(_, searched)| {
+        searched.titles.is_some()
+            && ListedTitles::reported_ranks(&searched.hit_lists)
+                .next()
+                .is_some()
+    });
+    if let Some(writer) = writer {
+        let others_fail = warns
+            .iter()
+            .enumerate()
+            .any(|(at, &fails)| fails && at != writer);
+        for (at, (_, searched)) in held.iter_mut().enumerate() {
+            if let Some(titles) = searched.titles.as_mut() {
+                titles.share_prefetch(if at == writer {
+                    PrefetchWarning::Taker(others_fail)
+                } else {
+                    PrefetchWarning::Other
+                });
+            }
+        }
+    }
+    let parsed = held.iter().any(|(_, searched)| {
         searched
             .titles
             .as_ref()
             .is_some_and(|titles| titles.parsed().iter().any(Option::is_some))
-    }) else {
-        return (others, false);
-    };
-    for (at, (_, searched)) in held.iter_mut().enumerate() {
-        if let Some(titles) = searched.titles.as_mut() {
-            titles.share_prefetch(if at == writer {
-                PrefetchWarning::Taker(others[at].prefetch_fails)
-            } else {
-                PrefetchWarning::Other
-            });
-        }
-    }
-    (others, true)
+    });
+    Ok((others, parsed))
 }
 
 /// A domain section of a deltablast batch with `-show_domain_hits` (`search_delta_batch`): the
@@ -1966,11 +1992,14 @@ fn search_delta_batch(
                 continue;
             };
             // With one round NCBI prefetches the batch's domain results once: a subject of one
-            // section whose lookup throws fails it for every section, and its warning is written
-            // once (`shared_prefetch`, as the round-1 calls' `batch_pass`).
-            let others = match one_round && domain_held.len() > 1 {
-                true => shared_prefetch(&mut domain_held).0,
-                false => Vec::new(),
+            // section whose lookup throws on its id, or whose load throws where a file of the
+            // taxonomy database does not open, fails it for every section, and its warning is
+            // written once (`shared_prefetch`, as the round-1 calls' `batch_pass`).
+            let others = match domain.subject_source().database() {
+                Some(database) if one_round && domain_held.len() > 1 => {
+                    shared_prefetch(&mut domain_held, database)?.0
+                }
+                _ => Vec::new(),
             };
             for (at, (mut call, searched)) in
                 std::mem::take(&mut domain_held).into_iter().enumerate()
@@ -1998,7 +2027,7 @@ fn search_delta_batch(
             outputs.formats.iter().map(|format| format.outfmt),
         );
         let (pass_call, pass, others) =
-            batch_pass(run, scope_records, &mut held, (xml, &outputs.formats));
+            batch_pass(run, scope_records, &mut held, (xml, &outputs.formats))?;
         let last = held.len().saturating_sub(1);
         for (at, (call, searched)) in std::mem::take(&mut held).into_iter().enumerate() {
             let record = std::slice::from_ref(&searched_queries[call.query]);

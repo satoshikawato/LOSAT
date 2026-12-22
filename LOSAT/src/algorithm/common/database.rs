@@ -3606,6 +3606,34 @@ impl BatchPrefetch {
             .flatten()
             .any(crate::report::db_subject::ParsedSubject::prefetch_fails)
     }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788 (cited at
+    // `PrefetchWarning`)
+    /// Whether the prefetch of a batch whose reported subjects are `subjects` (ordinal ids of `db`,
+    /// each with its parsed Seq-ids) fails and so writes NCBI's warning `Error pre-fetching
+    /// sequence data` ([`batch_prefetch_reading`]): at a subject whose lookup throws on the id
+    /// ([`BatchPrefetch::prefetch_fails_among`]), or at a load that throws where a file of the
+    /// run's taxonomy database (`run`) does not open ([`TaxdbRun::prefetch_load_throws`]). The one
+    /// predicate of the warning of a batch whose one prefetch LOSAT holds as several calls
+    /// (deltablast's, [`PrefetchWarning`]), asked before any of them prefetches. Where a format
+    /// writes its reports differently after such a load, the call refuses at its prefetch
+    /// (`TaxonomyRefusal`), before the warning matters.
+    pub(crate) fn warns_among(
+        db: &SeqDb,
+        run: &TaxdbRun,
+        subjects: &[(u32, Option<&crate::report::db_subject::ParsedSubject>)],
+        program: &str,
+    ) -> Result<bool> {
+        if Self::prefetch_fails_among(subjects.iter().map(|&(_, parsed)| parsed)) {
+            return Ok(true);
+        }
+        for &(ordinal, parsed) in subjects {
+            if run.prefetch_load_throws(db, ordinal, parsed, program)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753 (cited at
@@ -9476,6 +9504,34 @@ impl TaxdbRun {
         })
     }
 
+    /// Whether a batch prefetch's load of the subject `ordinal` of `db` (its parsed Seq-ids
+    /// `parsed`) throws where a file of the run's taxonomy database does not open
+    /// ([`TaxdbRun::load_throws`]): the blob that its Seq-align id reads ([`prefetch_reads`]; a
+    /// subject without parsed Seq-ids is read by its ordinal id) looks a positive taxid up
+    /// ([`blob_taxids`]), which [`TaxdbRun::load`] asks the taxonomy database for, as
+    /// [`load_read_texts`] loads it in the prefetch ([`batch_prefetch_reading`], whose loads catch
+    /// that throw with NCBI's warning). False for one whose read the prefetch makes nothing of, or
+    /// refuses (that refusal is the prefetch's own, where the batch reads it).
+    pub(crate) fn prefetch_load_throws(
+        &self,
+        db: &SeqDb,
+        ordinal: u32,
+        parsed: Option<&crate::report::db_subject::ParsedSubject>,
+        program: &str,
+    ) -> Result<bool> {
+        if !self.load_throws(db) {
+            return Ok(false);
+        }
+        let blob = match parsed {
+            Some(subject) => match prefetch_reads(db, ordinal, subject, true, false, program)? {
+                Ok(Some(blob)) => blob,
+                Ok(None) | Err(_) => return Ok(false),
+            },
+            None => ordinal,
+        };
+        Ok(!blob_taxids(db, ordinal, parsed, blob, program)?.is_empty())
+    }
+
     /// Whether a load of a sequence with a positive taxid can write a text or throw in this run
     /// ([`PrefetchTexts`] of a damaged taxonomy database, [`TaxdbRun::load_throws`]): where NCBI's
     /// scope finds a query for a reported sequence it loads nothing of that sequence, which LOSAT's
@@ -11969,17 +12025,19 @@ pub(crate) fn pssm_load_texts(
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364,489-490
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
 /// Which call writes the warning of a query batch's failed prefetch ([`batch_prefetch_reading`]).
-/// deltablast prefetches its round-1 results of a batch of several queries once, where LOSAT holds
-/// a call for each query: the batch's one prefetch fails where a subject of any of them fails it,
+/// deltablast prefetches its round-1 results of a batch of several queries once, and with one
+/// round its domain results, where LOSAT holds a call for each query: the batch's one prefetch
+/// fails where a subject of any of them fails it ([`BatchPrefetch::warns_among`]: a lookup that
+/// throws on the id, or a load that throws where a file of the taxonomy database does not open),
 /// and its one warning is written once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum PrefetchWarning {
     /// The batch's own subjects decide (every batch but such a deltablast one).
     #[default]
     Own,
-    /// The call that writes the warning of the batch's one prefetch (its first with a subject of
-    /// parsed Seq-ids): its own subjects, or the batch's other calls' where `true` (one of them
-    /// fails the prefetch).
+    /// The call that writes the warning of the batch's one prefetch (its first with a reported
+    /// subject): its own subjects, or the batch's other calls' where `true` (one of them fails the
+    /// prefetch).
     Taker(bool),
     /// Another call of that batch: the taker writes the batch's warning.
     Other,

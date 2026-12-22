@@ -11037,12 +11037,17 @@ struct BlastpReports<'a> {
 /// that every call of the batch takes NCBI's one answer (`shared::BatchPrefetch` of
 /// `report_prep`). The batch's count of Seq-aligns, which `PRE_FETCH_SEQS_LIMIT` counts, is
 /// `DeltaResult::batch_seq_aligns` (`BlastpReports::batch_seq_aligns`), the one count of a
-/// `-db` and a `-subject` batch.
+/// `-db` and a `-subject` batch. The warning of the batch's failed prefetch, also where a load
+/// throws because a file of the taxonomy database does not open, is the call's titles'
+/// (`shared::PrefetchWarning`, which `shared_prefetch` sets by
+/// `shared::BatchPrefetch::warns_among`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct BatchOthers {
-    /// Whether a subject of theirs fails the prefetch (a lookup that throws on the id,
-    /// `shared::BatchPrefetch::prefetch_fails_among`): the reports of every call of the batch then
-    /// load what it did not (`shared::BatchPrefetch::loads_one_by_one`).
+    /// Whether a subject of theirs throws on its id at the prefetch
+    /// (`shared::BatchPrefetch::prefetch_fails_among`): the reports of every call of the batch then
+    /// load what it did not (`shared::BatchPrefetch::loads_one_by_one`). A load that throws on the
+    /// taxonomy database changes no call's loads (it writes no text; each call's own
+    /// `shared::BatchPrefetch` leaves it out too).
     pub(super) prefetch_fails: bool,
 }
 

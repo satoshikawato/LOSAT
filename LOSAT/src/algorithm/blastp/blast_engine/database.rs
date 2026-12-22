@@ -2413,6 +2413,33 @@ impl HeldTitles {
         self.prefetch_warning = warning;
     }
 
+    /// Whether the prefetch of the call's reported subjects of ranks `ranks` (listed as
+    /// `listed`) of `database` writes NCBI's warning of its failure
+    /// (`shared::BatchPrefetch::warns_among`, of the database's taxonomy database), for the
+    /// share of a batch's one prefetch (`psi_round`'s `shared_prefetch`).
+    pub(super) fn prefetch_warns(
+        &self,
+        database: &BlastpDatabase,
+        listed: &ListedSubjects,
+        ranks: impl IntoIterator<Item = usize>,
+    ) -> Result<bool> {
+        let subjects: Vec<(u32, Option<&ParsedSubject>)> = ranks
+            .into_iter()
+            .map(|rank| {
+                (
+                    listed.ordinals[rank],
+                    self.parsed.get(rank).and_then(Option::as_deref),
+                )
+            })
+            .collect();
+        shared::BatchPrefetch::warns_among(
+            &database.db,
+            &database.taxdb,
+            &subjects,
+            database.program,
+        )
+    }
+
     /// The reported subjects with parsed Seq-ids by rank.
     pub(super) fn parsed(&self) -> &[Option<Arc<ParsedSubject>>] {
         &self.parsed

@@ -750,7 +750,8 @@ for (const c of PROGRAM_CASES) {
         const pairRanks = queryRows.flatMap((fields, rank) => (fields[1] === sseqid ? [rank] : []));
         const description = subject.locator('[data-field="description"]');
         await expect(description).not.toHaveText('…');
-        const inOutfmt0 = (await text(description)) !== 'not in outfmt 0';
+        await expect(description).not.toHaveAttribute('aria-busy', 'true');
+        // Empty where the subject's text is not shown (the FakeEngine's blast_formatter writes no outfmt 0).
         const descriptionText = await text(description);
         const length = (await text(subject.locator('[data-field="length"]'))).replace(/,/g, '');
 
@@ -761,6 +762,8 @@ for (const c of PROGRAM_CASES) {
         );
         await expect(alignmentsSection(page).getByTestId('hsp-list')).toHaveAttribute('data-count', String(pairRanks.length));
         await expect(hspRows(page)).toHaveCount(Math.min(pairRanks.length, 20));
+        // Every HSP's alignment is on the screen: the HSP table has no outfmt 0 column (DECISIONS 66).
+        await expect(alignmentsSection(page).locator('[data-col="outfmt0"], [data-field="outfmt0"]')).toHaveCount(0);
         for (const row of await hspRows(page).all()) {
           const [, rank] = (await hspId(row)).split(':').map(Number);
           expect(pairRanks).toContain(rank);
@@ -774,7 +777,6 @@ for (const c of PROGRAM_CASES) {
           expect(await field('gapopen')).toBe(fields[5]);
           expect(await field('query')).toBe(`${fields[6]}–${fields[7]}`);
           expect(await field('subject')).toBe(`${fields[8]}–${fields[9]}`);
-          expect(await field('outfmt0')).toBe(inOutfmt0 ? 'shown' : 'not shown');
           const orientation = orientationOf(fields, c.units, translated);
           if (orientation !== undefined) expect(await row.getAttribute('data-orientation')).toBe(orientation);
           if (translated) {
@@ -807,8 +809,8 @@ for (const c of PROGRAM_CASES) {
         expect(await page.getByTestId('detail-row').evaluate((row) => row.scrollWidth - row.clientWidth), 'the outfmt 6 row overflows').toBeLessThanOrEqual(0);
         await expectRanges(page, queryRows, pairRanks, out0, 3);
         seen.subjects++;
-        if (!inOutfmt0) {
-          await expect(page.getByTestId('detail-not-in-outfmt0')).toBeVisible();
+        if (descriptionText === '') {
+          await expect(page.getByTestId('alignments-not-shown')).toBeVisible();
           await expect(page.getByTestId('detail-heading')).toHaveCount(0);
           continue;
         }
@@ -984,9 +986,24 @@ test('with -sorthits, outfmt 0 shows the alignments of the first subjects in its
   await run(page, 1);
   await openRun(page, 1);
   await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', String(total));
-  await expect(page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]')).toContainText(
-    `outfmt 0 shows the alignments of the first ${shown} subjects of this query in its order of -sorthits`,
-  );
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  await expect(partial).toContainText(`The run's outfmt 0 holds the alignments of the first ${shown} subjects of this query in its order of -sorthits`);
+  if (!BUILD_HAS_ENGINE) return;
+  // The others are not its last ones in the engine's order: the notice counts them, and each has its description from
+  // the run's archive, those that outfmt 0 holds theirs from it.
+  await expect(partial).toContainText(`The other ${total - shown} subjects are shown from the run's archive, formatted by blast_formatter.`);
+  await show(page, 'hits');
+  await page.getByTestId('subject-sort-order').click();
+  await expect(page.getByTestId('subject-sort-order').locator('..')).toHaveAttribute('aria-sort', 'descending');
+  await page.getByTestId('subject-list').evaluate((element) => (element.scrollTop = 0));
+  const descriptions = subjectRows(page).locator('[data-field="description"]');
+  await expect(descriptions.first()).not.toHaveAttribute('aria-busy', 'true', { timeout: 60_000 });
+  for (const description of (await descriptions.all()).slice(0, 10)) {
+    await expect(description).not.toHaveText(/^(…)?$/);
+    await expect(description).not.toHaveAttribute('aria-busy', 'true');
+  }
+  await expect(partial).toContainText(`The other ${total - shown} subjects are shown from the run's archive, formatted by blast_formatter.`);
+  await expect(partial).not.toContainText('are not shown');
 });
 
 // With -html the engine writes outfmt 0 as NCBI's HTML (line RG T4a2): the stored output and its export stay
@@ -1044,9 +1061,11 @@ test('with -html -outfmt 1, the custom output is stored as HTML and the subject 
   expect(readFileSync((await download.path())!, 'utf8')).toBe(stored);
 });
 
-test('an HSP that outfmt 0 does not show, and a hit list that may have reached its limit', async ({ page }) => {
+test("a subject past the stored outfmt 0: its description and alignments from the run's archive, and a hit list that may have reached its limit", async ({ page }) => {
   // many.blastn of the outfmt 0 manifest: 260 subjects with hits, outfmt 0 shows the alignments
-  // of the first 250 (BLAST+'s -num_alignments). The FakeEngine leaves its third subject out.
+  // of the first 250 (BLAST+'s -num_alignments); the others are blast_formatter's outfmt 0 of the
+  // run's archive (DECISIONS 66). The FakeEngine leaves its third subject out, and its
+  // blast_formatter writes no outfmt 0.
   const [total, shown] = BUILD_HAS_ENGINE ? [260, 250] : [3, 2];
   await program(page, 'blastn');
   await task(page, 'blastn');
@@ -1056,7 +1075,7 @@ test('an HSP that outfmt 0 does not show, and a hit list that may have reached i
   await openRun(page, 1);
   await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', String(total));
   const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
-  await expect(partial).toContainText(`outfmt 0 shows the alignments of the first ${shown} subjects of this query`);
+  await expect(partial).toContainText(`The run's outfmt 0 holds the alignments of the first ${shown} subjects of this query`);
   // Fewer subjects than the default hit list (500): no limit notice.
   expect(await noticeKinds(page)).toEqual([]);
   // The headers stay over their values when the list has a scroll bar.
@@ -1079,25 +1098,46 @@ test('an HSP that outfmt 0 does not show, and a hit list that may have reached i
   await subjectList.evaluate((element) => (element.scrollTop = 0));
   const last = subjectRows(page).first();
   await expect(last).toHaveAttribute('data-order', String(total));
-  await expect(last.locator('[data-field="description"]')).toHaveText('not in outfmt 0');
+  const description = last.locator('[data-field="description"]');
+  // Empty and busy while the text is made from the run's archive.
+  await expect(description).not.toHaveAttribute('aria-busy', 'true', { timeout: 60_000 });
   const sseqid = await text(last.locator('[data-field="sseqid"]'));
   await last.click();
   await expect(last).toHaveAttribute('aria-selected', 'true');
   await show(page, 'hits');
-  for (const row of await hspRows(page).all()) await expect(row.locator('[data-field="outfmt0"]')).toHaveText('not shown');
-  await expect(page.getByTestId('detail-not-in-outfmt0')).toContainText(
-    `outfmt 0 does not show this HSP. It shows the alignments of the first ${shown} subjects of this query`,
-  );
-  await expect(page.getByTestId('detail-heading')).toHaveCount(0);
-  await expect(page.getByTestId('detail-section')).toHaveCount(0);
-  await expect(page.getByTestId('range-section')).toHaveCount(0);
+  await expect(alignmentsSection(page).locator('[data-col="outfmt0"], [data-field="outfmt0"]')).toHaveCount(0);
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
   const row = (await text(page.getByTestId('detail-row'))).replace(/\n$/, '');
-  expect(row.split('\t')[1]).toBe(sseqid);
+  const fields = row.split('\t');
+  expect(fields[1]).toBe(sseqid);
+  if (BUILD_HAS_ENGINE) {
+    await expect(partial).toContainText(`Subjects ${shown + 1} to ${total} are shown from the run's archive, formatted by blast_formatter.`);
+    await expect(partial).not.toContainText('not shown');
+    // blast_formatter's heading of the subject (its description is its title) and the HSP's section, with the record's coordinates.
+    const heading = await text(page.getByTestId('detail-heading'));
+    expect(heading).toContain(sseqid);
+    expect(heading).toContain(`${await text(description)}\nLength=`);
+    const section = await text(page.getByTestId('detail-section'));
+    expect(section).toMatch(/^ Score = /);
+    expect(section).toMatch(new RegExp(`^Query  ${fields[6]}\\s`, 'm'));
+    expect(section).toMatch(new RegExp(`^Sbjct  ${fields[8]}\\s`, 'm'));
+    await expect(page.getByTestId('alignments-not-shown')).toHaveCount(0);
+  } else {
+    // The FakeEngine's blast_formatter writes no outfmt 0: the subject's text is not shown, and the screen says why.
+    await expect(description).toHaveText('');
+    await expect(description).toHaveAttribute('title', /not shown: its alignments in blast_formatter's text are not those of the run's HSPs/);
+    await expect(partial).toContainText("their alignments in blast_formatter's text are not those of the run's HSPs");
+    await expect(page.getByTestId('alignments-not-shown')).toBeVisible();
+    await expect(page.getByTestId('detail-heading')).toHaveCount(0);
+    await expect(page.getByTestId('detail-section')).toHaveCount(0);
+    await expect(page.getByTestId('range-section')).toHaveCount(0);
+  }
+  await expect(page.getByTestId('detail-not-in-outfmt0')).toHaveCount(0);
   // The Alignments are the tab of the next run opened, and of the results shown again (W4b).
   await page.getByTestId('tab-search').click();
   await page.getByTestId('tab-results').click();
   await expect(page.getByTestId(TABS.hits)).toHaveAttribute('aria-selected', 'true');
-  // outfmt 6 has the HSP; outfmt 0 has no alignment heading for its subject.
+  // outfmt 6 has the HSP; the run's outfmt 0 stays as the engine wrote it, with no alignment heading for its subject.
   await showOutput(page, 1, 6, false);
   expect((await text(page.getByTestId('result-output'))).split('\n')).toContain(row);
   await showOutput(page, 1, 0, false);
@@ -1880,7 +1920,8 @@ test('the dot plot: the HSPs of the pair on a canvas; zoom; choosing an HSP on i
   await expect(value('pident')).toHaveText(fields[2]!);
   await expect(value('query')).toHaveText(`${fields[6]}–${fields[7]} nt`);
   await expect(value('subject')).toHaveText(`${fields[8]}–${fields[9]} nt`);
-  await expect(value('outfmt0')).toHaveText(BUILD_HAS_ENGINE ? 'shown' : 'shown');
+  // Every HSP's alignment is on the screen: the details have no outfmt 0 field (DECISIONS 66).
+  await expect(value('outfmt0')).toHaveCount(0);
   // Escape closes it, and the focus is on the plot.
   await page.keyboard.press('Escape');
   await expect(popup).toHaveCount(0);

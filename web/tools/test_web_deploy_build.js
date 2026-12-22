@@ -3,6 +3,7 @@
 //   - web/deploy/engine.mjs
 //   - web/deploy/build.mjs
 //   - web/deploy/deploy.mjs
+//   - the job `engine-archive` of .github/workflows/web.yml
 //
 // The scripts run unchanged, in a small repository of their own with stand-ins for `gh`, `npm`, `cf` and the check
 // tools. Nothing here needs the network, credentials or an installed package.
@@ -20,6 +21,7 @@ const { pathToFileURL } = require('node:url');
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const DEPLOY = join(REPO_ROOT, 'web', 'deploy');
+const WORKFLOWS = join(REPO_ROOT, '.github', 'workflows');
 const enginePromise = import('../deploy/engine.mjs');
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -611,4 +613,42 @@ test('deploy.mjs publishes the branch main only', async (t) => {
     assert.match(output, /Only the branch main is published at https:\/\//);
     assert.deepEqual(calls, []);
   }
+});
+
+// ---- .github/workflows/web.yml
+
+const workflow = () => readFileSync(join(WORKFLOWS, 'web.yml'), 'utf8');
+/** The text of a job. */
+const job = (name) => new RegExp(`^  ${name}:\\n(?:(?:    .*)?\\n)+`, 'm').exec(workflow())[0];
+
+test('web.yml runs after a push that changes any engine source', async () => {
+  const { ENGINE_SOURCES } = await enginePromise;
+  const [, paths] = /^  push:\n    branches: \[main, dev\]\n    paths:\n((?:      - .*\n)+)/m.exec(workflow());
+  const listed = [...paths.matchAll(/- '(.+)'/g)].map(([, path]) => path);
+  assert.deepEqual(ENGINE_SOURCES.filter((source) => !listed.some((path) => [source, `${source}/**`].includes(path) || (path === 'web/**' && source.startsWith('web/')))), []);
+});
+
+test('web.yml gives the right to write to engine-archive alone, and never in a pull request or a fork', () => {
+  const text = workflow();
+  assert.match(text, /^permissions:\n  contents: read\n/m);
+  assert.equal(text.match(/^\s*[\w-]+: write\b/gm).length, 1);
+  const archives = job('engine-archive');
+  assert.match(archives, /^    permissions:\n      contents: write\n    steps:/m);
+  assert.match(archives, /persist-credentials: false/);
+  assert.doesNotMatch(archives.replaceAll(/^ +(path|GH_TOKEN): \$\{\{ .*$/gm, ''), /\$\{\{/, 'no expression in a script');
+  for (const [, action] of archives.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/);
+
+  // The expression gives the same in JavaScript as in GitHub Actions.
+  const [, expression] = /^    if: >-\n((?:      .*\n)+)/m.exec(archives);
+  const runs = (event_name, ref, inputs = {}, repository = 'satoshikawato/LOSAT') =>
+    Boolean(new Function('github', 'inputs', `return ${expression.trim()};`)({ event_name, ref: `refs/heads/${ref}`, repository }, inputs));
+  assert.ok(runs('push', 'dev') && runs('push', 'main') && runs('workflow_dispatch', 'promote/x', { engine_archive: true }));
+  assert.ok(!runs('push', 'other') && !runs('workflow_dispatch', 'main', { engine_archive: false }));
+  assert.ok(!runs('pull_request', 'dev') && !runs('pull_request', 'main', { engine_archive: true }) && !runs('push', 'main', {}, 'somebody/LOSAT'));
+});
+
+test('web.yml checks the sources of both modules before it keeps them', () => {
+  const reactors = job('reactors');
+  assert.match(reactors, /engine\.mjs check-sources\n +"\$RUNNER_TEMP\/adapter-target\/serial\/wasm32-wasip1\/release\/losat_web_adapter\.d"\n +"\$RUNNER_TEMP\/adapter-target\/threads\/wasm32-wasip1-threads\/release\/losat_web_adapter\.d"\n/);
+  assert.ok(reactors.indexOf('check-sources') < reactors.indexOf('actions/upload-artifact@'));
 });

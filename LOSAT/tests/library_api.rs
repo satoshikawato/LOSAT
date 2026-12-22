@@ -4336,9 +4336,11 @@ const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
 // `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1` (each query a batch), queries np900 (multidb ldp's
 // `ref|NP_000900.1|`) then ldo_g on `lda ldp`: outfmt 6 alone reads its first batch's reported
 // sequences one by one, and the lookup of `ref|NP_000002.1|` beside lda, which has no accession
-// table, throws there, which LOSAT refuses. Each search answers that lookup as its own formats'
-// runs alone, so the call, in either order, fails with the error of its first format that fails
-// alone, as one search of the same formats does.
+// table, throws there, which LOSAT refuses (outfmt 0 alone fails too, at that batch's prefetch).
+// Each search answers that lookup as its own formats' runs alone, so the call, in either order,
+// fails with outfmt 6's alone error: with the count options the tabular formats' search goes first
+// (`api::run`'s `search_groups`), and the call ends at its first search that fails, with the alone
+// error of that search's first format that fails alone.
 #[test]
 fn a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
     if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
@@ -4407,11 +4409,12 @@ fn blastp_split_call_whose_lookup_throws() {
             "outfmt 6 alone: {:?}",
             alone[table]
         );
+        assert!(alone[1 - table].is_some(), "outfmt 0 alone fails");
         let error = run_collect(&search, inputs, &formats).expect_err("the call fails");
         assert_eq!(
             Some(error.to_string()),
-            alone.into_iter().flatten().next(),
-            "{formats:?}: the error of the first format that fails alone"
+            alone[table],
+            "{formats:?}: outfmt 6's alone error, its search's first"
         );
     }
 }

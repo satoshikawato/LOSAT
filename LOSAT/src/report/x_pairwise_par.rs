@@ -140,7 +140,8 @@ pub(crate) enum HeadingState {
 /// subject's in a hit of subjects whose ids `Match` (`QuerySections::joins`); the first heading
 /// made sets it, and the hit's later Seq-aligns `Match` it and are shown without a heading. HSPs
 /// skipped before the display (`PairwiseHit::skips_pairwise_hsp`) try none. The one owner of the
-/// hit's headings: its writer (`pairwise::write_subject_hsps`) and its ranks (`heading`) ask it.
+/// hit's headings: its writer (`pairwise::write_subject_alignments_part`) and its ranks (`heading`)
+/// ask it.
 pub(crate) fn heading_state(
     hits: &[&PairwiseHit],
     at: usize,
@@ -212,8 +213,8 @@ pub(crate) struct QueryGroup<'h> {
     /// description line (`description_subject`: a subject shown in the hit of another,
     /// `QuerySections::joins`, one whose HSPs the sort's reread puts in another's hit, `regroup`,
     /// or the hit's own subject where the sort puts another's HSP first, `retitle_sorted`), by
-    /// subject index: those that may title a hit's alignment heading (`heading_title`). Empty (no allocation) where each hit shows its own
-    /// subject's HSPs only.
+    /// subject index: those that may title a hit's alignment heading (`subject_title`). Empty (no
+    /// allocation) where each hit shows its own subject's HSPs only.
     other_titles: HashMap<u32, Vec<u8>>,
     /// The subjects of the hits whose keys are past every subject's (from `first_split`, in
     /// order); empty without them.
@@ -336,17 +337,10 @@ impl<'h> QueryGroup<'h> {
             .map_or_else(|| self.subject(key), |hit| hit.hit.s_idx)
     }
 
-    /// The title of the subject of hit `key`'s alignment heading (`heading_subject`): that of its
-    /// description line (`subject_titles`), or that of another subject the hit shows
-    /// (`other_titles`).
-    pub(crate) fn heading_title(&self, key: HitKey) -> &[u8] {
-        self.subject_title(key, self.heading_subject(key))
-    }
-
-    /// The title of subject `s_idx`, one whose HSPs hit `key` shows (the heading of the HSPs that
-    /// try their own subject's heading after one that throws, `heading_state`): that of the hit's
-    /// description line (`subject_titles`), or that of another subject the hit shows
-    /// (`other_titles`).
+    /// The title of subject `s_idx`, one whose HSPs hit `key` shows (the subject of the hit's
+    /// alignment heading, `heading_subject`, or of an HSP that tries its own subject's heading after
+    /// one that throws, `heading_state`): that of the hit's description line (`subject_titles`), or
+    /// that of another subject the hit shows (`other_titles`).
     pub(crate) fn subject_title(&self, key: HitKey, s_idx: u32) -> &[u8] {
         if s_idx == self.description_subject(key) {
             return &self.subject_titles[&key];
@@ -616,14 +610,9 @@ impl<'h> QueryGroup<'h> {
         true
     }
 
-    /// The number of the HSPs of hit `key` that are those of the subject of its alignment heading
-    /// (`heading_subject`), not those of the other subjects shown in its hit.
-    pub(crate) fn own_hsps(&self, key: HitKey) -> usize {
-        self.subject_hsps(key, self.heading_subject(key))
-    }
-
-    /// The number of HSPs of subject `s_idx` that hit `key` shows (`own_hsps` of another subject
-    /// whose heading the hit tries, `heading_state`).
+    /// The number of the HSPs of hit `key` that are those of subject `s_idx` (that of its alignment
+    /// heading, `heading_subject`, or another whose heading the hit tries, `heading_state`), not
+    /// those of the other subjects shown in its hit.
     pub(crate) fn subject_hsps(&self, key: HitKey, s_idx: u32) -> usize {
         self.subject_hits[&key]
             .iter()

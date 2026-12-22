@@ -1894,7 +1894,7 @@ impl<'a> DatabaseHeading<'a> {
 
     /// The heading of a subject with parsed Seq-ids and `hsps` HSPs in a search that is
     /// `gapped` or not (`ParsedSubject::heading`): the subject's own HSPs, not those of the
-    /// copies shown in its hit (`QueryGroup::own_hsps`), as the Seq-align of each subject's
+    /// copies shown in its hit (`QueryGroup::subject_hsps`), as the Seq-align of each subject's
     /// HSPs is split.
     fn parsed(
         subject: &'a crate::report::db_subject::ParsedSubject,

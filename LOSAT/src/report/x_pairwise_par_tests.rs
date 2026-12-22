@@ -558,7 +558,7 @@ fn parallel_reports_equal(
 // Line DBID N3: the hits of a subject whose first hit follows a hit of another subject that
 // shows them (a copy of one record, `QuerySections::joins`) are the other's, after its own;
 // the counts of descriptions and alignments count the two as one, and the subject's own HSPs
-// are still told apart (`own_hsps`, the heading).
+// are still told apart (`subject_hsps` of `heading_subject`, the heading).
 #[test]
 fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     let hits = report_hits();
@@ -573,7 +573,10 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     assert_eq!(
         (
             group.subject_hits[&5].len(),
-            group.own_hsps(HitKey::of_subject(5))
+            group.subject_hsps(
+                HitKey::of_subject(5),
+                group.heading_subject(HitKey::of_subject(5))
+            )
         ),
         (4, 3)
     );
@@ -594,7 +597,10 @@ fn a_joined_subject_s_hits_are_those_of_the_subject_before_it() {
     assert_eq!(
         (
             group.subject_hits[&5].len(),
-            group.own_hsps(HitKey::of_subject(5))
+            group.subject_hsps(
+                HitKey::of_subject(5),
+                group.heading_subject(HitKey::of_subject(5))
+            )
         ),
         (8, 3)
     );
@@ -1249,7 +1255,13 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let group = group_of(&same, |_, _| false);
     assert_eq!(group.subject_order, vec![0, 1]);
     assert_eq!(group.subject_hit_indices[&0], vec![0, 2]);
-    assert_eq!(group.own_hsps(HitKey::of_subject(0)), 1);
+    assert_eq!(
+        group.subject_hsps(
+            HitKey::of_subject(0),
+            group.heading_subject(HitKey::of_subject(0))
+        ),
+        1
+    );
     assert_eq!(group.aligned(1), &[0]);
     // The model of the reads reads the same hits.
     let scores: Vec<_> = rows
@@ -1366,7 +1378,10 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     assert_eq!((group.subject(order[0]), group.subject(order[1])), (0, 0));
     assert_eq!(group.subject_hit_indices[&order[0]], vec![0]);
     assert_eq!(group.subject_hit_indices[&order[1]], vec![2, 1]);
-    assert_eq!(group.own_hsps(order[1]), 2);
+    assert_eq!(
+        group.subject_hsps(order[1], group.heading_subject(order[1])),
+        2
+    );
     assert_eq!(group.aligned(1), &order[..1]);
     assert_eq!(group.described(500), &order[..]);
     // The model of the reads reads the same hits.
@@ -1523,6 +1538,32 @@ fn a_subject_not_shown_leaves_the_last_shown_id() {
     assert_eq!(
         continued(&[a, b, a], &[Once; 3], &[false, true, false]),
         [false, false, true]
+    );
+}
+
+// Line WQA item D63-sh1-retry (showalign.cpp:1941-1984): before each HSP of a hit the display
+// stands where the HSPs before it leave it (`heading_state`). A heading that throws
+// (`EachAlignment`) is one more start (NCBI's `m_cur_align`), a load that throws (`Never`) none;
+// both leave the next HSP to try its own subject's heading. The first heading made ends the tries,
+// and an HSP skipped before the display (`skips_pairwise_hsp`) tries none.
+#[test]
+fn each_hsp_tries_its_own_subject_s_heading_until_one_is_made() {
+    use HeadingStarts::{EachAlignment, Never, Once};
+    let starts = [Never, EachAlignment, Once, EachAlignment];
+    let mut owned: Vec<PairwiseHit> = [0, 1, 1, 2, 3].into_iter().map(|s| hit(0, s, 10)).collect();
+    owned[2].edge = crate::report::pairwise::PairwiseEdge::QueryLeftOfRecord;
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let state = |at| heading_state(&hits, at, |s| starts[s as usize]);
+    assert_eq!(
+        (0..=hits.len()).map(state).collect::<Vec<_>>(),
+        [
+            HeadingState::Tried(0, None),
+            HeadingState::Tried(0, Some(0)),
+            HeadingState::Tried(1, Some(1)),
+            HeadingState::Tried(1, Some(1)),
+            HeadingState::Made(2),
+            HeadingState::Made(2),
+        ]
     );
 }
 

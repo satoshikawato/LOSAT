@@ -2191,6 +2191,63 @@ fn tblastn_nullb_skip_split_parts_match_serial_for_record_and_database_html() {
     assert_eq!(db_str.matches("<hsp>").count(), 2);
 }
 
+// Line WQA item D63-sh1-retry (showalign.cpp:1941-1984): a heading that throws sets no
+// `previousId`, so the next HSP of the hit tries its own subject's heading. In a hit of two
+// `-subject` records whose ids `Match`, the HSPs of the first, whose title NCBI cannot decode, write
+// NCBI's line in place of their alignments, and the second's first HSP makes its own heading,
+// under which its HSPs follow (the line with the first's id for every HSP before the fix). Every
+// split of the hit's HSPs into parts writes the same bytes (`heading_state` of each part's start).
+#[test]
+fn after_a_heading_that_throws_the_next_subject_s_hsp_tries_its_own_heading() {
+    let titles: [&[u8]; 2] = [b"two \x81", b"one"];
+    let owned: Vec<PairwiseHit> = [0, 0, 1, 1]
+        .into_iter()
+        .map(|s_idx| {
+            let mut hit = PairwiseHit::from(make_hit());
+            hit.hit.s_idx = s_idx;
+            hit.subject_length = Some(59);
+            hit
+        })
+        .collect();
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = (0..hits.len()).collect();
+    let heading_of =
+        |s_idx: u32| SubjectHeading::Record(RecordTitle::of(titles[s_idx as usize], &[], s_idx));
+    let run_parts = |parts: &[std::ops::Range<usize>]| -> Vec<u8> {
+        let mut out = Vec::new();
+        for part in parts {
+            let mut at = |_: crate::report::query_warnings::ReportPlace,
+                          _: &mut Vec<u8>|
+             -> io::Result<()> { Ok(()) };
+            let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
+            write_subject_alignments_part(
+                &mut out,
+                None,
+                &heading_of,
+                true,
+                (&[], None),
+                AlignIds::NONE,
+                (&hits, &indices),
+                part.clone(),
+                None,
+                &mut hook,
+                |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
+            )
+            .unwrap();
+        }
+        out
+    };
+    let skipped = "Sequence with id Subject_1 no longer exists in database...alignment skipped\n";
+    let serial = run_parts(&[0..4]);
+    assert_eq!(
+        String::from_utf8_lossy(&serial),
+        format!("{skipped}{skipped}> one\nLength=59\n\n<hsp 2>\n<hsp 3>\n")
+    );
+    for split in 1..4 {
+        assert_eq!(run_parts(&[0..split, split..4]), serial, "split at {split}");
+    }
+}
+
 #[test]
 fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
     use crate::report::x_pairwise_par::{QueryGroup, QuerySections};

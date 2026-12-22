@@ -440,9 +440,10 @@ describe('an extraction from the bytes of its runs', () => {
       return residues(data, requests.map(({ runId, source: role, position, intervals }) => recordRead(inputOf(runId)[role as 'query' | 'subject'], position, intervals)));
     };
     const expected = plan.pieces
-      .map((piece) => `>${sequenceHeader(piece)}\n${cut(inputOf(piece.runId).letters[piece.role][piece.position]!, piece.interval.actual).replace(/.{1,60}/g, '$&\n')}`)
+      // Records without a title: NCBI's header keeps the space after the ID (BLAST+ 2.17.0 blastdbcmd `>rec2 `).
+      .map((piece) => `>${sequenceHeader(piece, 'ncbi')} \n${cut(inputOf(piece.runId).letters[piece.role][piece.position]!, piece.interval.actual).replace(/.{1,80}/g, '$&\n')}`)
       .join('');
-    for (const maxResidues of [60, 1200, undefined]) {
+    for (const maxResidues of [80, 1200, undefined]) {
       reads = 0;
       let file = '';
       for await (const block of extractionFasta(plan, read, maxResidues)) file += text(block);

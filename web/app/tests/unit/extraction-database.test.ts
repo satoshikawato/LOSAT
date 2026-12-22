@@ -1,4 +1,4 @@
-// The files of the candidates of real searches (support/extraction-check.ts) whose letters are not a record's own lines of an
+// The FASTA files of the hits of real searches (support/extraction-check.ts) whose letters are not a record's own lines of an
 // input: the subjects of a database, read from its files by blastdbcmd (domain/database-letters.ts), by OID; gap lines; and a
 // subject that the run finds as a query. The databases are made here, by makeblastdb.
 //
@@ -7,6 +7,7 @@
 // NCBI's blastdbcmd 2.17.0 gave the same OIDs, lengths and letters of these databases (2026-12-21), but for a protein's stops
 // and gaps in -outfmt %s, where it writes the byte 255 for either; its FASTA has them.
 // It needs LOSAT_WEB_REACTORS.
+import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DirectoryFile, SequenceKind } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
@@ -23,8 +24,8 @@ import { until } from './support/wait';
 const reactors = findReactors();
 const AMINO_ACIDS = 'ACDEFGHIKLMNPQRSTVWY';
 /** The headers of the file that `options` make, without `>`. */
-async function headersOf(session: EngineSession, options: ExtractOptions): Promise<readonly string[]> {
-  const made = await session.candidates.extract(options);
+async function headersOf(session: EngineSession, options: Omit<ExtractOptions, 'fileName'>): Promise<readonly string[]> {
+  const made = await session.candidates.extract({ form: 'ncbi', fileName: 'run.sequences.fa', ...options });
   if (!made.ok) throw new Error(made.message);
   const file = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes);
   return file.split('\n').filter((line) => line.startsWith('>')).map((line) => line.slice(1));
@@ -181,14 +182,14 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       const parameters: SearchRequest['parameters'] = [['-max_hsps', '1'], ...lists.map(({ name }) => ['-seqidlist', name] as const)];
       const run = await session.search({ program: 'blastp', query: { text: `>q\n${query}\n` }, ...db, files: [...(db.files ?? []), ...lists], parameters, extra: ['-outfmt', '6 sseqid'] });
       const headers = await headersOf(session, { sources: await session.sources(run.snapshot.runId) });
-      return headers.map((header) => header.replace(/:\d.* hit_strand=plus/, '')).sort();
+      return headers.map((header) => header.replace(/:\d+-\d+(?= |$)/, '')).sort();
     };
     const local = 'local a title > with the sign, and "quotes"';
     const withIds = await database('ids', 'protein', await madeOf(file, 'ids', 'protein', ['-parse_seqids']));
-    expect(await written(withIds)).toEqual(['AAA00001.1 first title', 'AAA00003.1', local]);
+    expect(await written(withIds)).toEqual(['AAA00001.1 first title', 'AAA00003.1 ', local]);
     expect(await written(withIds, [alias('ids.txt', 'AAA00002.1\n')])).toEqual(['AAA00002.1 second title']);
     const withoutIds = await database('noids', 'protein', await madeOf(file, 'noids', 'protein'));
-    // The whole definition line is the title there, and its first word the ID.
+    // The whole definition line is the title there, and its first word the ID; nothing follows a title of one word.
     expect(await written(withoutIds)).toEqual(['gb|AAA00001.1| first title gb|AAA00002.1| second title', 'gb|AAA00003.1|', `lcl|${local}`]);
   });
 
@@ -196,7 +197,7 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     const query = randomLetters(seeded(32), 200, AMINO_ACIDS);
     const definitions = [
       ['lcl|locH human loc\u0001lcl|locM mouse loc', 'locH human loc'],
-      ['gb|AAA00012.1|\u0001gb|AAA00013.1| ten', 'AAA00012.1'],
+      ['gb|AAA00012.1|\u0001gb|AAA00013.1| ten', 'AAA00012.1 '],
       ['gb|AAA00014.1| x >sp|bad y', 'AAA00014.1 x >sp|bad y'],
       ['gb|AAA00019.1| x >pdb|1ABC y', 'AAA00019.1 x >pdb|1ABC y'],
       ['gb|AAA00021.1| first of two\u0001gb|AAA00022.1| second of two', 'AAA00021.1 first of two'],
@@ -216,11 +217,11 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
         files: [...(db.files ?? []), ...lists],
         parameters: [['-max_hsps', '1'], ...lists.map(({ name }) => ['-seqidlist', name] as const)],
       });
-      const made = await session.candidates.extract({ sources: await session.sources(run.snapshot.runId), region: { kind: 'whole' } });
+      const made = await session.candidates.extract({ form: 'ncbi', sources: await session.sources(run.snapshot.runId), fileName: 'run.sequences.fa', region: { kind: 'whole' } });
       if (!made.ok) throw new Error(made.message);
       const records = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes).split(/^>/m).slice(1);
       for (const record of records) expect(letters).toContain(record.slice(record.indexOf('\n') + 1).replaceAll('\n', ''));
-      return records.map((record) => record.split('\n')[0]!.replace(/:1-93 .* hit_strand=plus/, '')).sort();
+      return records.map((record) => record.split('\n')[0]!).sort();
     };
     for (const count of [5, 6]) {
       expect(await written(count, undefined)).toEqual(definitions.slice(0, count).map(([, title]) => title).sort());
@@ -236,10 +237,10 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     const file = new File([letters.map((each, i) => `>${definitions[i]!}\n${each}\n`).join('')], 'in.fa');
     const files = await withoutIds(await madeOf(file, 'noid', 'protein', ['-parse_seqids']), 'noid', { 1: [0], 2: [0] });
     const run = await session.search({ program: 'blastp', query: { text: `>q\n${query}\n` }, ...(await database('noid', 'protein', files)), parameters: [['-max_hsps', '1']] });
-    const made = await session.candidates.extract({ sources: await session.sources(run.snapshot.runId), region: { kind: 'whole' } });
+    const made = await session.candidates.extract({ form: 'ncbi', sources: await session.sources(run.snapshot.runId), fileName: 'run.sequences.fa', region: { kind: 'whole' } });
     if (!made.ok) throw new Error(made.message);
     const records = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes).split(/^>/m).slice(1);
-    const read = records.map((record) => [record.split('\n')[0]!.replace(/:1-\d+ .* hit_strand=plus/, ''), record.slice(record.indexOf('\n') + 1).replaceAll('\n', '')]);
+    const read = records.map((record) => [record.split('\n')[0]!, record.slice(record.indexOf('\n') + 1).replaceAll('\n', '')]);
     expect(read.sort()).toEqual([
       ['AAA00001.1 plain', letters[0]],
       ['AAA00003.1 front', letters[1]],
@@ -265,7 +266,7 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       const run = await session.search({ program: 'blastp', query: { text: `>q\n${query}\n` }, ...db, files: [...(db.files ?? []), ...lists], parameters: [['-max_hsps', '1'], ...parameters], extra: ['-outfmt', '6 sseqid stitle'] });
       const rows = new TextDecoder().decode(await session.data.readOutput(run.snapshot.runId, 4)).split('\n').filter((line) => line !== '');
       const headers = await headersOf(session, { sources: await session.sources(run.snapshot.runId) });
-      return { rows: rows.sort(), headers: headers.map((header) => header.replace(/:\d.* hit_strand=plus/, '')).sort() };
+      return { rows: rows.sort(), headers: headers.map((header) => header.replace(/:\d+-\d+(?= )/, '')).sort() };
     };
     // What NCBI BLAST+ 2.17.0 shows of this database (2026-12-22): without a list, the title of the first line, also where
     // that has no ID and the results show the ID of a later one; with one, the title of the first line that the list keeps,
@@ -292,11 +293,11 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       const parameters: SearchRequest['parameters'] = [['-max_hsps', '1'], ...lists.map(({ name }) => ['-seqidlist', name] as const)];
       const run = await session.search({ program: 'blastp', query: { text: `>q\n${query}\n` }, ...db, files: [...(db.files ?? []), ...lists], parameters, extra: ['-outfmt', '6 sseqid'] });
       const headers = await headersOf(session, { sources: await session.sources(run.snapshot.runId) });
-      return headers.map((header) => header.replace(/:\d.* hit_strand=plus/, '')).sort();
+      return headers.map((header) => header.replace(/:\d+-\d+(?= )/, '')).sort();
     };
     // NCBI's stitle is "N/A" for all of them; its FASTA (-ctrl_a) tells the title "N/A" from none.
-    expect(await written([])).toEqual(['AAA00040.1 N/A', 'AAA00042.1', 'AAA00044.1 N/A', 'AAA00046.1']);
-    expect(await written([alias('ids.txt', 'AAA00041.1\nAAA00043.1\nAAA00045.1\nAAA00047.1\n')])).toEqual(['AAA00041.1 N/A', 'AAA00043.1', 'AAA00045.1', 'AAA00047.1 N/A']);
+    expect(await written([])).toEqual(['AAA00040.1 N/A', 'AAA00042.1 ', 'AAA00044.1 N/A', 'AAA00046.1 ']);
+    expect(await written([alias('ids.txt', 'AAA00041.1\nAAA00043.1\nAAA00045.1\nAAA00047.1\n')])).toEqual(['AAA00041.1 N/A', 'AAA00043.1 ', 'AAA00045.1 ', 'AAA00047.1 N/A']);
   });
 
   it('two databases with the same IDs under one alias file', async () => {
@@ -351,6 +352,62 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     expect(seen.records.subject).toEqual(new Set([1]));
     expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right']));
   });
+
+  /** A file of tests/e2e/data, whose bytes the e2e test of a database's Download compares too. */
+  const e2eData = (name: string) => readFileSync(new URL(`../e2e/data/${name}`, import.meta.url), 'latin1');
+  /** NCBI BLAST+ 2.17.0's standard output of each command of db-search.blastdbcmd-2.17.0.txt, by the command. */
+  const ncbi = (() => {
+    const outputs = new Map<string, string>();
+    for (const block of e2eData('db-search.blastdbcmd-2.17.0.txt').split(/^\$ /m).slice(1)) outputs.set(block.slice(0, block.indexOf('\n')), block.slice(block.indexOf('\n') + 1));
+    return (command: string) => {
+      expect(outputs.has(command), command).toBe(true);
+      return outputs.get(command)!;
+    };
+  })();
+
+  it.each([
+    ['nucl', 'blastn', 'fna'],
+    ['prot', 'blastp', 'faa'],
+  ] as const)('the files of a database (%s) are those of blastdbcmd 2.17.0: of -entry, and of -range in the direction of the sequence', async (dbtype, program, end) => {
+    const kind: SequenceKind = dbtype === 'prot' ? 'protein' : 'nucleotide';
+    const subjects = new File([e2eData(`db-search.subjects.${end}`)], 'in.fa');
+    /** The rows of outfmt 6, and the files of the whole sequences and of the HSPs, of a search of the database made with `options`. */
+    const files = async (name: string, options: readonly string[]) => {
+      const db = await database(name, kind, await madeOf(subjects, name, kind, options));
+      const run = await session.search({ program, query: { text: e2eData(`db-search.query.${end}`) }, ...db, parameters: [], extra: ['-outfmt', '6'] });
+      const rows = new TextDecoder().decode(await session.data.readOutput(run.snapshot.runId, 6));
+      const sources = await session.sources(run.snapshot.runId);
+      const saved = async (region: NonNullable<ExtractOptions['region']>) => {
+        const made = await session.candidates.extract({ form: 'ncbi', sources, fileName: 'run.fa', region });
+        if (!made.ok) throw new Error(made.message);
+        return new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes);
+      };
+      return { rows, whole: await saved({ kind: 'whole' }), hits: await saved({ kind: 'hit' }) };
+    };
+    const ids = await files('ids', ['-parse_seqids']);
+    expect(ids.rows).toBe(ncbi(`${program} -query db-search.query.${end} -db ${dbtype}_ps -outfmt 6`));
+    // The hits by their subject intervals, as the rows give them (from <= to on either strand).
+    const intervals = ids.rows
+      .trim()
+      .split('\n')
+      .map((row) => row.split('\t'))
+      .map(([, id, , , , , , , from, to]) => ({ id: id!, range: `${Math.min(Number(from), Number(to))}-${Math.max(Number(from), Number(to))}` }));
+    expect(ids.whole).toBe(ncbi(`blastdbcmd -db ${dbtype}_ps -entry ${intervals.map(({ id }) => id).join(',')}`));
+    // A hit on the minus strand too is the -range of its sequence, not that of -strand minus (NCBI's Download keeps the direction of the sequence).
+    expect(ids.hits).toBe(intervals.map(({ id, range }) => ncbi(`blastdbcmd -db ${dbtype}_ps -entry ${id} -range ${range}`)).join(''));
+    // Made without -parse_seqids, as "Make database" makes it: the same rows. blastdbcmd finds its sequences by no ID, so
+    // `-entry all` gives them by OID; its line is the title alone, whose first word is the ID that the results show
+    // (`>s3`: no space after a title of one word), and -range writes the range before it (`>:39-120 s3`), where NCBI's
+    // Download has it after the ID (DECISIONS 69: `>s3:39-120`).
+    const none = await files('none', []);
+    expect(none.rows).toBe(ncbi(`${program} -query db-search.query.${end} -db ${dbtype}_np -outfmt 6`));
+    const byId = (output: string) => new Map(output.split(/^(?=>)/m).map((record) => [/^>(?::\S+ )?(\S+)/.exec(record)![1]!, record]));
+    expect(none.whole).toBe(intervals.map(({ id }) => byId(ncbi(`blastdbcmd -db ${dbtype}_np -entry all`)).get(id)).join(''));
+    const ranged = intervals.map(({ id, range }) => byId(ncbi(`blastdbcmd -db ${dbtype}_np -entry all -range ${range}`)).get(id)!.replace(`>:${range} ${id}`, `>${id}:${range}`));
+    expect(none.hits).toBe(ranged.join(''));
+    // Its letters are those of the database made with IDs.
+    expect(none.hits.replace(/^>.*$/gm, '')).toBe(ids.hits.replace(/^>.*$/gm, ''));
+  });
 });
 
 describe.skipIf(reactors === undefined)('letters that are not a record\'s own lines', () => {
@@ -387,7 +444,7 @@ describe.skipIf(reactors === undefined)('letters that are not a record\'s own li
     // Its title is that query's too.
     const headers = await headersOf(session, { sources: run.sources.filter(({ subject }) => subject.foundAs != null) });
     expect(headers.length).toBeGreaterThan(0);
-    for (const header of headers) expect(header).toMatch(/^KCW91004\.1:.* found_as=query_record_2 .* hit_strand=plus two$/);
+    for (const header of headers) expect(header).toMatch(/^KCW91004\.1:\d+-\d+ two$/);
     const seen = await checkExtraction(run);
     expect(seen.records.subject).toEqual(oids(2));
   });

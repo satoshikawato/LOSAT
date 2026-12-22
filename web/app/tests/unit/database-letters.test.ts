@@ -255,6 +255,7 @@ describe('the lines of blastdbcmd with the letters', () => {
   });
 });
 
+// What follows the ID that the results show on the line of blastdbcmd's FASTA: a space and the title, also where there is none.
 describe('the titles of blastdbcmd by accession', () => {
   const of = (oid: number, id: string) => ({ oid, length: 2, id });
   const titles = (sequences: DatabaseRun['sequences'], output: string, form: TitleForm = 'titles', definitions?: Readonly<Record<number, string>>) =>
@@ -262,18 +263,18 @@ describe('the titles of blastdbcmd by accession', () => {
 
   it('are those of the ID that the results show, else of the first definition line', () => {
     const output = '3 P12345.2 first  of three >x y\n3 pir||A12345 second\n3 1ABC_A chain\n40 mydb:xx1 only one\n';
-    expect(titles([of(3, '1ABC_A'), of(40, 'mydb:xx1')], output)).toEqual({ 3: 'chain', 40: 'only one' });
+    expect(titles([of(3, '1ABC_A'), of(40, 'mydb:xx1')], output)).toEqual({ 3: ' chain', 40: ' only one' });
     // A PIR one has another form in the results.
-    expect(titles([of(3, 'A12345'), of(40, 'mydb:xx1')], output)).toEqual({ 3: 'second', 40: 'only one' });
-    expect(titles([of(3, 'P12345.2'), of(40, '')], output)).toEqual({ 3: 'first  of three >x y', 40: 'only one' });
-    expect(titles([of(3, '345.2'), of(40, 'xx1')], output)).toEqual({ 3: 'first  of three >x y', 40: 'only one' });
+    expect(titles([of(3, 'A12345'), of(40, 'mydb:xx1')], output)).toEqual({ 3: ' second', 40: ' only one' });
+    expect(titles([of(3, 'P12345.2'), of(40, '')], output)).toEqual({ 3: ' first  of three >x y', 40: ' only one' });
+    expect(titles([of(3, '345.2'), of(40, 'xx1')], output)).toEqual({ 3: ' first  of three >x y', 40: ' only one' });
     // The first one with that ID.
-    expect(titles([of(3, 'A.1')], '3 B.1 one\n3 A.1 two\n3 A.1 three\n')).toEqual({ 3: 'two' });
+    expect(titles([of(3, 'A.1')], '3 B.1 one\n3 A.1 two\n3 A.1 three\n')).toEqual({ 3: ' two' });
   });
 
   it('are none where the definition line has only an ID, also that of the ID shown', () => {
-    expect(titles([of(3, 'B1.1')], '3 A1.1 first\n3 B1.1 N/A\n3 C1.1 third\n')).toEqual({ 3: '' });
-    expect(titles([of(3, 'A1.1')], '3 A1.1 N/A\n3 B1.1 second\n')).toEqual({ 3: '' });
+    expect(titles([of(3, 'B1.1')], '3 A1.1 first\n3 B1.1 N/A\n3 C1.1 third\n')).toEqual({ 3: ' ' });
+    expect(titles([of(3, 'A1.1')], '3 A1.1 N/A\n3 B1.1 second\n')).toEqual({ 3: ' ' });
   });
 
   it('are "N/A" where the FASTA has that title, which blastdbcmd gives for a line without a title too', () => {
@@ -281,35 +282,40 @@ describe('the titles of blastdbcmd by accession', () => {
     const two = '3 A1.1 N/A\n3 B1.1 N/A\n';
     const fasta = { both: 'A1.1 N/A\u0001B1.1 N/A', none: 'A1.1 >gb|B1.1|', first: 'A1.1 N/A\u0001B1.1', second: 'A1.1 >gb|B1.1| N/A' };
     const shown = (definition: string) => ['A1.1', 'B1.1'].map((id) => titles([of(3, id)], two, 'titles', { 3: definition })[3]);
-    expect(shown(fasta.both)).toEqual(['N/A', 'N/A']);
-    expect(shown(fasta.none)).toEqual(['', '']);
-    expect(shown(fasta.first)).toEqual(['N/A', '']);
-    expect(shown(fasta.second)).toEqual(['', 'N/A']);
+    expect(shown(fasta.both)).toEqual([' N/A', ' N/A']);
+    expect(shown(fasta.none)).toEqual([' ', ' ']);
+    expect(shown(fasta.first)).toEqual([' N/A', ' ']);
+    expect(shown(fasta.second)).toEqual([' ', ' N/A']);
     // The range after the ID, and a ` >` within a title before: one that the FASTA keeps, and one that it writes as a line.
-    expect(titles([of(3, 'A1.1')], two, 'titles', { 3: 'A1.1:2-9 N/A\u0001B1.1' })).toEqual({ 3: 'N/A' });
+    expect(titles([of(3, 'A1.1')], two, 'titles', { 3: 'A1.1:2-9 N/A\u0001B1.1' })).toEqual({ 3: ' N/A' });
     const within = '3 A1.1 x >y z >gb|C1.1| w\n3 B1.1 N/A\n';
-    expect(titles([of(3, 'B1.1')], within, 'titles', { 3: 'A1.1 x >y z\u0001C1.1 w\u0001B1.1 N/A' })).toEqual({ 3: 'N/A' });
-    expect(titles([of(3, 'B1.1')], within, 'titles', { 3: 'A1.1 x >y z\u0001C1.1 w\u0001B1.1' })).toEqual({ 3: '' });
+    expect(titles([of(3, 'B1.1')], within, 'titles', { 3: 'A1.1 x >y z\u0001C1.1 w\u0001B1.1 N/A' })).toEqual({ 3: ' N/A' });
+    expect(titles([of(3, 'B1.1')], within, 'titles', { 3: 'A1.1 x >y z\u0001C1.1 w\u0001B1.1' })).toEqual({ 3: ' ' });
     // Their first ones, where they come without accessions.
-    expect(titles([of(3, 'B1.1')], '3 N/A\n3 N/A\n', 'bareTitles', { 3: fasta.first })).toEqual({ 3: 'N/A' });
-    // None where the FASTA does not tell: it is not there, or has another number of parts; and in a database without IDs.
-    expect(titles([of(3, 'B1.1')], two)).toEqual({ 3: '' });
-    expect(titles([of(3, 'B1.1')], two, 'titles', { 3: 'A1.1 N/A\u0001B1.1 N/A\u0001C1.1 N/A' })).toEqual({ 3: '' });
+    expect(titles([of(3, 'B1.1')], '3 N/A\n3 N/A\n', 'bareTitles', { 3: fasta.first })).toEqual({ 3: ' N/A' });
+    // None where the FASTA does not tell: it is not there, or has another number of parts.
+    expect(titles([of(3, 'B1.1')], two)).toEqual({ 3: ' ' });
+    expect(titles([of(3, 'B1.1')], two, 'titles', { 3: 'A1.1 N/A\u0001B1.1 N/A\u0001C1.1 N/A' })).toEqual({ 3: ' ' });
+  });
+
+  it('are what follows their first word, the ID, in a database without IDs, whose line blastdbcmd writes as the title alone', () => {
+    // BLAST+ 2.17.0 makeblastdb without -parse_seqids, blastdbcmd -entry all (2026-12-23): `>c1 long >gb|A| arm`, `>c2`, `>c4 N/A`.
+    expect(titles([of(0, 'c1'), of(12, 'c2')], '0 BL_ORD_ID:0 c1 long >gb|A| arm\n12 BL_ORD_ID:12 c2\n')).toEqual({ 0: ' long >gb|A| arm', 12: '' });
+    // The spaces after the ID stay, as blastdbcmd's FASTA has them (`>c3  two spaces `); "N/A" is a title there.
+    expect(titles([of(3, 'c3')], '3 BL_ORD_ID:3 c3  two spaces \n')).toEqual({ 3: '  two spaces ' });
+    expect(titles([of(4, 'c4')], '4 BL_ORD_ID:4 c4 N/A\n')).toEqual({ 4: ' N/A' });
     expect(titles([of(0, 'c1')], '0 BL_ORD_ID:0 N/A\n', 'titles', { 0: 'N/A' })).toEqual({ 0: '' });
   });
 
-  it('are without their first word, the ID, in a database without IDs', () => {
-    expect(titles([of(0, 'c1'), of(12, 'c2')], '0 BL_ORD_ID:0 c1 long >gb|A| arm\n12 BL_ORD_ID:12 c2\n')).toEqual({ 0: 'long >gb|A| arm', 12: '' });
-  });
-
   it('are the first ones where they come without accessions', () => {
-    expect(titles([of(1, 'B1.1'), of(12, 'C1.1')], '1 first one\n1 second\n12 N/A\n', 'bareTitles')).toEqual({ 1: 'first one', 12: '' });
+    expect(titles([of(1, 'B1.1'), of(12, 'C1.1')], '1 first one\n1 second\n12 N/A\n', 'bareTitles')).toEqual({ 1: ' first one', 12: ' ' });
   });
 
   it('are those of the lines of the IDs shown where blastdbcmd gives them alone, and none for "N/A"', () => {
     // -target_only gives one line a sequence; which of its lines that is, the FASTA does not tell, so it does not tell "N/A" either.
-    const definitions = { 1: 'B1.1 second', 12: 'C1.1 N/A' };
-    expect(titles([of(1, 'B1.1'), of(12, 'C1.1')], '1  second \n12 N/A\n', 'shownTitle', definitions)).toEqual({ 1: 'second', 12: '' });
+    // A title keeps the spaces that the database keeps in it, as blastdbcmd's FASTA writes it.
+    const definitions = { 1: 'B1.1  second ', 12: 'C1.1 N/A' };
+    expect(titles([of(1, 'B1.1'), of(12, 'C1.1')], '1  second \n12 N/A\n', 'shownTitle', definitions)).toEqual({ 1: '  second ', 12: ' ' });
     expect(() => titles([of(1, 'B1.1')], '2 second\n', 'shownTitle')).toThrow('blastdbcmd did not give the title of the sequence of OID 1');
   });
 

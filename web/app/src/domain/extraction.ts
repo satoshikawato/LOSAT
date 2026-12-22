@@ -6,27 +6,43 @@
 //   "FASTA (aligned sequences)" writes it (BLAST web page, 2026-12-22). A region is the HSP's interval (`hit`), that interval with left and right flanks on the record's axis (`flanked`, left toward position 1), or the whole record
 //   (`whole`). Several HSPs on one record of one result list (a run's, or a PSI-BLAST round's) give one sequence each
 //   (`separate`, overlaps kept) or one interval from their smallest to their largest position (`spanning`); nothing else
-//   is merged. `whole` gives one sequence per record, listing every chosen HSP on it. Ends cut a region, and the header
-//   keeps the requested interval beside the actual one. The header (an application format, not NCBI's):
+//   is merged. `whole` gives one sequence per record, listing every chosen HSP on it. The record's ends cut a region (the
+//   plan keeps the interval asked for: `ClippedInterval.requested`, coordinates.ts). A file has one of two forms
+//   (`SequenceForm`):
+//
+//   `ncbi`, the "Download" of the Descriptions and of the Alignments: the header of NCBI's files of "FASTA (complete
+//   sequence)" and "FASTA (aligned sequences)" (BLAST web page, 2026-12-22; BLAST+ 2.17.0 blastdbcmd writes the same),
+//   80 letters a line (DECISIONS 69):
+//
+//     >{id} {title}                 a whole record
+//     >{id}:{from}-{to} {title}     an interval of it
+//
+//   {title} is empty for a record without one (NCBI's writer keeps the space before it then too). Two sequences of one
+//   interval have the same header. A database made without -parse_seqids has no IDs of its own: blastdbcmd writes its line
+//   as the title alone, whose first word is the ID that the results show, so that nothing follows a title of one word
+//   (`>s3`, `>s3:39-120`).
+//
+//   `candidates`, the files of the Candidates tab: an application header, 60 letters a line:
 //
 //     >{id}:{from}-{to} run={N}[ round={R}] {role}_record={K}[ found_as=query_record_{F}] length={L} unit={nt|aa} hsps={Q.R,...}[ more_hsps={M}] hit_strand={plus|minus|unknown|mixed}[ requested={a}-{b}][ {title}]
 //
-//   {from}-{to} is the extracted interval (1-based, both ends included, from <= to, whatever the strand), as in NCBI's
-//   files. Two sequences of one interval begin with the same word:
-//   the HSPs tell them apart, and no suffix is made up. N is the run's number; `round` only for a run with rounds; role
-//   `query` or `subject`; K the record's position in the run's input plus 1, which tells records with the same ID apart.
-//   The subject of a run of -db has `subject_oid={OID}` in place of `subject_record`. `found_as` only for a subject that the
-//   run found as a query and shows as it (losat/domain `ShownIds.subjectLengths`): its coordinates are on that query, whose
-//   letters and title the sequence has. L is the record's length in its unit; Q.R each HSP (query record + 1, HSP rank + 1),
-//   the first 10 of them, and M the number of the others, where a sequence has more; hit_strand the strand of all the HSPs
-//   on this record (`unknown` for a BLASTN HSP of one letter, whose record does not give it; `mixed` where they differ);
-//   `requested` only where the record's ends cut the region (a may be 0 or less, b more than L). The title is the record's
-//   definition line without its ID, at the end as in NCBI's files; where a database has several for one sequence, the one
-//   of the ID that the results show.
+//   Two sequences of one interval begin with the same word: the HSPs tell them apart, and no suffix is made up. N is the
+//   run's number; `round` only for a run with rounds; role `query` or `subject`; K the record's position in the run's input
+//   plus 1, which tells records with the same ID apart. The subject of a run of -db has `subject_oid={OID}` in place of
+//   `subject_record`. `found_as` only for a subject that the run found as a query and shows as it (losat/domain
+//   `ShownIds.subjectLengths`): its coordinates are on that query, whose letters and title the sequence has. L is the
+//   record's length in its unit; Q.R each HSP (query record + 1, HSP rank + 1), the first 10 of them, and M the number of
+//   the others, where a sequence has more; hit_strand the strand of all the HSPs on this record (`unknown` for a BLASTN HSP
+//   of one letter, whose record does not give it; `mixed` where they differ); `requested` only where the record's ends cut
+//   the region (a may be 0 or less, b more than L). The title, without the spaces around it, is at the end.
 //
-// - Gapped alignments: for each HSP, the query and subject rows of its HSP record (`query_aligned`, `subject_aligned`)
-//   exactly as the engine wrote them, never derived from the original letters, with the record's coordinates (start >
-//   end kept: the direction of the search):
+//   In both, {id} is the ID that the results show; {from}-{to} the extracted interval (1-based, both ends included, from
+//   <= to, whatever the strand), as in NCBI's files; the title is the record's definition line without its ID, and where a
+//   database has several definition lines for one sequence, that of the ID that the results show.
+//
+// - Gapped alignments (the Candidates tab): for each HSP, the query and subject rows of its HSP record (`query_aligned`,
+//   `subject_aligned`) exactly as the engine wrote them, never derived from the original letters, with the record's
+//   coordinates (start > end kept: the direction of the search), 60 letters a line:
 //
 //     >{qid}:{q_start}-{q_end} run={N}[ round={R}] query_record={K} hsp={Q.R} aligned[ frame={f}]
 //     >{sid}:{s_start}-{s_end} run={N}[ round={R}] subject_record={K}[ found_as=query_record_{F}] hsp={Q.R} aligned[ frame={f}]
@@ -35,9 +51,9 @@
 //   which one it is. An HSP whose record has no aligned rows has no alignment to write. No record is read for this file,
 //   so it has no titles.
 //
-// Letters are wrapped at 60 per line. `extractionFasta` writes the sequences as it reads the letters: each record is
-// read once for all its sequences, and a sequence longer than one read is written in parts, so what is held does not
-// grow with it. Nothing here reads a file or computes a BLAST value.
+// `extractionFasta` writes the sequences as it reads the letters: each record is read once for all its sequences, and a
+// sequence longer than one read is written in parts, so what is held does not grow with it. Nothing here reads a file or
+// computes a BLAST value.
 import type { InputRole, ProgramId, RecordKey, ShownIds } from 'losat/domain';
 import {
   clipToRecord,
@@ -60,10 +76,12 @@ import {
 } from './coordinates';
 import { programById, residueUnit, sequenceKind, type ResidueUnit } from './programs';
 
-/** Letters per line of the FASTA that extraction writes (an application choice). */
-export const FASTA_LINE_WIDTH = 60;
-/** The letters that extraction reads together, and writes in one block, at most: a whole number of lines (69,905 of 60). */
-export const EXTRACTION_READ_RESIDUES = FASTA_LINE_WIDTH * 69_905;
+/** The form of a file of sequences (see the file comment): NCBI's, or the Candidates tab's. */
+export type SequenceForm = 'ncbi' | 'candidates';
+/** Letters per line of the FASTA that extraction writes: 80 in NCBI's files, 60 in the Candidates tab's (an application choice). */
+export const FASTA_LINE_WIDTH: Readonly<Record<SequenceForm, number>> = { ncbi: 80, candidates: 60 };
+/** The letters that extraction reads together, and writes in one block, at most: a whole number of lines of either form (52,428 of 80, 69,904 of 60; about 4 MiB). */
+export const EXTRACTION_READ_RESIDUES = 80 * 52_428;
 /**
  * The records that extraction reads together at most. It bounds what is held for each of them beside its letters, and no
  * more: an input that is read whole takes a pass for each such reading (`recordReadings`, losat/domain).
@@ -143,6 +161,8 @@ export type ExtractionJoin = 'separate' | 'spanning';
 export interface ExtractionOptions {
   readonly region: ExtractionRegion;
   readonly join: ExtractionJoin;
+  /** The form of the file (`SequenceForm`): NCBI's (default). */
+  readonly form?: SequenceForm;
 }
 
 /** One sequence to extract: an interval of one record of a run. */
@@ -152,11 +172,15 @@ export interface ExtractionPiece extends Omit<ExtractionTarget, 'span' | 'hsp'> 
   /** The labels of the HSPs that the piece is for, in the order given. */
   readonly hsps: readonly string[];
   readonly strand: Strand | 'mixed';
+  /** Whether the piece is the whole record, whose header in NCBI's form has no interval, or an interval of it. */
+  readonly region: ExtractionRegion['kind'];
 }
 
 export interface ExtractionPlan {
   /** In the order of the HSPs given: a joined piece takes the place of its first HSP. */
   readonly pieces: readonly ExtractionPiece[];
+  /** The form of the file that `extractionFasta` writes of it. */
+  readonly form: SequenceForm;
   /** What extraction did not decide, and why (English, one sentence each). */
   readonly notes: readonly string[];
 }
@@ -266,7 +290,7 @@ export function planExtraction(targets: readonly ExtractionTarget[], options: Ex
       group.push(target);
     }
   }
-  const { region, join } = options;
+  const { region, join, form = 'ncbi' } = options;
   const cut = (wanted: Interval, length: number): ClippedInterval =>
     region.kind === 'flanked' ? flanked(wanted, region.flanks, length) : clipToRecord(wanted, length);
   const piece = (members: readonly ExtractionTarget[], interval: ClippedInterval): ExtractionPiece => {
@@ -278,6 +302,7 @@ export function planExtraction(targets: readonly ExtractionTarget[], options: Ex
       interval,
       hsps: [...new Set(members.map((member) => member.hsp))],
       strand,
+      region: region.kind,
     };
   };
   const pieces: ExtractionPiece[] = [];
@@ -294,7 +319,7 @@ export function planExtraction(targets: readonly ExtractionTarget[], options: Ex
     }
   }
   const notes = [...new Set(targets.filter((target) => target.span.strand === 'unknown').map(unknownStrandNote))];
-  return { pieces, notes };
+  return { pieces, form, notes };
 }
 
 function unknownStrandNote(target: ExtractionTarget): string {
@@ -354,8 +379,9 @@ export async function* extractionFasta(
   maxRecords = EXTRACTION_READ_RECORDS,
   onRecords?: (read: number, of: number) => void,
 ): AsyncGenerator<Uint8Array, void, void> {
-  if (!Number.isSafeInteger(maxResidues) || maxResidues < FASTA_LINE_WIDTH || maxResidues % FASTA_LINE_WIDTH !== 0) {
-    throw new RangeError(`a read of ${maxResidues} letters is not a whole number of lines of ${FASTA_LINE_WIDTH}`);
+  const width = FASTA_LINE_WIDTH[plan.form];
+  if (!Number.isSafeInteger(maxResidues) || maxResidues < width || maxResidues % width !== 0) {
+    throw new RangeError(`a read of ${maxResidues} letters is not a whole number of lines of ${width}`);
   }
   const { requests, requestOf } = residueRequests(plan);
   const lastPiece = new Int32Array(requests.length);
@@ -372,7 +398,7 @@ export async function* extractionFasta(
       let end = next + 1;
       if (letters > maxResidues && lastPiece[at] === i) {
         next = end;
-        yield* streamed(piece, requests[at]!, read);
+        yield* streamed(plan.form, piece, requests[at]!, read);
         onRecords?.(end, requests.length);
         continue;
       }
@@ -383,19 +409,19 @@ export async function* extractionFasta(
       for (const [k, residues] of (await readTogether(batch, read, onRead)).entries()) held.set(before + k, residues);
       next = end;
     }
-    yield* written(piece, held.get(at)!, maxResidues);
+    yield* written(plan.form, piece, held.get(at)!, maxResidues);
     if (lastPiece[at] === i) held.delete(at);
   }
 }
 
 /** The FASTA of a piece as its letters arrive. */
-async function* streamed(piece: ExtractionPiece, request: ResidueRequest, read: ReadResidues): AsyncGenerator<Uint8Array, void, void> {
+async function* streamed(form: SequenceForm, piece: ExtractionPiece, request: ResidueRequest, read: ReadResidues): AsyncGenerator<Uint8Array, void, void> {
   const expected = intervalLength(piece.interval.actual);
-  const lines = lineWriter();
+  const lines = lineWriter(FASTA_LINE_WIDTH[form]);
   let title: Uint8Array | undefined;
   let count = 0;
   for await (const letters of read([request], (_, given) => (title = given))) {
-    if (count === 0 && letters.length > 0) yield headerLine(sequenceHeader(piece), title);
+    if (count === 0 && letters.length > 0) yield headerLine(form, piece, title);
     count += letters.length;
     if (count > expected) break;
     if (letters.length > 0) yield lines.write(letters);
@@ -406,7 +432,7 @@ async function* streamed(piece: ExtractionPiece, request: ResidueRequest, read: 
 }
 
 /** The FASTA of a piece from the letters held for its record, in blocks of `maxResidues` letters. */
-function* written(piece: ExtractionPiece, held: HeldResidues, maxResidues: number): Generator<Uint8Array, void, void> {
+function* written(form: SequenceForm, piece: ExtractionPiece, held: HeldResidues, maxResidues: number): Generator<Uint8Array, void, void> {
   const { actual } = piece.interval;
   // The last interval that starts at or before the piece's first position has the whole piece.
   let low = 0;
@@ -418,8 +444,11 @@ function* written(piece: ExtractionPiece, held: HeldResidues, maxResidues: numbe
   }
   const start = held.starts[low]! + actual.from - held.intervals[low]!.from;
   const letters = held.letters.subarray(start, start + intervalLength(actual));
-  yield headerLine(sequenceHeader(piece), held.title);
-  for (let from = 0; from < letters.length; from += maxResidues) yield fastaLines(letters.subarray(from, Math.min(from + maxResidues, letters.length)));
+  yield headerLine(form, piece, held.title);
+  const lines = lineWriter(FASTA_LINE_WIDTH[form]);
+  for (let from = 0; from < letters.length; from += maxResidues) yield lines.write(letters.subarray(from, Math.min(from + maxResidues, letters.length)));
+  const end = lines.end();
+  if (end.length > 0) yield end;
 }
 
 /** The order in which `ReadResidues` takes requests: by input, and by rising position in it. */
@@ -490,9 +519,10 @@ const HEADER_HSPS = 10;
 const hspsText = (hsps: readonly string[]): string =>
   `hsps=${hsps.slice(0, HEADER_HSPS).join(',')}${hsps.length > HEADER_HSPS ? ` more_hsps=${hsps.length - HEADER_HSPS}` : ''}`;
 
-/** The header line of a sequence (without `>`, its record's title and the line end); see the file comment. */
-export function sequenceHeader(piece: ExtractionPiece): string {
+/** The header line of a sequence in `form` (without `>`, its record's title and the line end); see the file comment. */
+export function sequenceHeader(piece: ExtractionPiece, form: SequenceForm): string {
   const { actual, requested } = piece.interval;
+  if (form === 'ncbi') return piece.region === 'whole' ? recordLabel(piece.recordId, piece) : `${recordLabel(piece.recordId, piece)}:${intervalText(actual)}`;
   return (
     `${recordLabel(piece.recordId, piece)}:${intervalText(actual)} ${placeText(piece)} ` +
     `length=${piece.recordLength} unit=${piece.unit} ${hspsText(piece.hsps)} hit_strand=${piece.strand}` +
@@ -533,9 +563,9 @@ export function alignmentFasta(run: RunRef, hsp: AlignedHsp, ids: AlignedIds): U
   if (hsp.query_aligned === null || hsp.subject_aligned === null) return undefined;
   const headers = alignmentHeaders(run, hsp, ids);
   return joined([
-    headerLine(headers.query),
+    titledLine(headers.query),
     fastaLines(encoder.encode(hsp.query_aligned)),
-    headerLine(headers.subject),
+    titledLine(headers.subject),
     fastaLines(encoder.encode(hsp.subject_aligned)),
   ]);
 }
@@ -545,11 +575,50 @@ const LF = 0x0a;
 const SPACE = 0x20;
 const DELETE = 0x7f;
 
-/** The bytes of a header line: a title is written as its record has it, in whatever encoding, on this one line. */
-function headerLine(header: string, title?: Uint8Array): Uint8Array {
-  if (title === undefined || title.length === 0) return encoder.encode(`>${header}\n`);
-  return joined([encoder.encode(`>${header} `), title.filter((byte) => byte !== DELETE).map((byte) => (byte < SPACE ? SPACE : byte)), Uint8Array.of(LF)]);
+const decoder = new TextDecoder();
+
+/** `text` (a view) without the spaces around it. */
+function withoutSpaces(text: Uint8Array): Uint8Array {
+  let [from, to] = [0, text.length];
+  while (to > 0 && text[to - 1] === SPACE) to--;
+  while (from < to && text[from] === SPACE) from++;
+  return text.subarray(from, to);
 }
+
+/**
+ * The first word of a definition line, its ID, and what follows it, its title (a view), as NCBI's FASTA reader keeps the
+ * line of a `-subject` record (BLAST+ 2.17.0 -outfmt 11: `>s1   spaced   title  ` has the title `s1   spaced   title`): the
+ * line goes without the spaces around it, and the title is what follows the ID and the one space after it, with the spaces
+ * in it as they are, so that `>{id} {title}` gives the line back.
+ */
+export function firstWord(definition: Uint8Array): { readonly word: string; readonly rest: Uint8Array } {
+  const text = withoutSpaces(definition);
+  let end = 0;
+  while (end < text.length && text[end]! > SPACE) end++;
+  return { word: decoder.decode(text.subarray(0, end)), rest: text.subarray(Math.min(end + 1, text.length)) };
+}
+
+/**
+ * The header line of a piece in `form`, with the title that `ReadResidues` gives (none: the record has none). In NCBI's
+ * form the space before the title is there also without a title, as NCBI's writer has it (BLAST+ 2.17.0 blastdbcmd:
+ * `>rec2 `); of a sequence of a database, `title` is what follows its ID on blastdbcmd's line, that space too where the line
+ * has it. In the Candidates tab's form the title goes without the spaces around it, after one space, and none without one.
+ */
+function headerLine(form: SequenceForm, piece: ExtractionPiece, title?: Uint8Array): Uint8Array {
+  const header = sequenceHeader(piece, form);
+  if (form === 'candidates') return titledLine(header, title === undefined ? undefined : withoutSpaces(title));
+  const space = piece.source === 'database' && title !== undefined ? '' : ' ';
+  return joined([encoder.encode(`>${header}${space}`), lineText(title ?? new Uint8Array()), Uint8Array.of(LF)]);
+}
+
+/** The bytes of a header line, and of a title after one space where there is one: a title as its record has it, in whatever encoding, on this one line. */
+function titledLine(header: string, title?: Uint8Array): Uint8Array {
+  if (title === undefined || title.length === 0) return encoder.encode(`>${header}\n`);
+  return joined([encoder.encode(`>${header} `), lineText(title), Uint8Array.of(LF)]);
+}
+
+/** A title's bytes on one line: no control character, no DELETE. */
+const lineText = (title: Uint8Array): Uint8Array => title.filter((byte) => byte !== DELETE).map((byte) => (byte < SPACE ? SPACE : byte));
 
 function joined(parts: readonly Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
@@ -562,7 +631,7 @@ function joined(parts: readonly Uint8Array[]): Uint8Array {
 }
 
 /** Breaks letters that arrive in chunks into lines of `width`, every line ended with LF (`end` ends the last one). */
-export function lineWriter(width = FASTA_LINE_WIDTH): { write(letters: Uint8Array): Uint8Array; end(): Uint8Array } {
+export function lineWriter(width: number): { write(letters: Uint8Array): Uint8Array; end(): Uint8Array } {
   if (!Number.isSafeInteger(width) || width < 1) throw new RangeError(`a line of ${width} letters`);
   /** Letters on the open line. */
   let column = 0;
@@ -591,8 +660,8 @@ export function lineWriter(width = FASTA_LINE_WIDTH): { write(letters: Uint8Arra
   };
 }
 
-/** The letters in lines of `width`, every line ended with LF. */
+/** The letters in lines of the Candidates tab's width, every line ended with LF. */
 function fastaLines(letters: Uint8Array): Uint8Array {
-  const lines = lineWriter();
+  const lines = lineWriter(FASTA_LINE_WIDTH.candidates);
   return joined([lines.write(letters), lines.end()]);
 }

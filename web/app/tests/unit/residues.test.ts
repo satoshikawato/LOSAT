@@ -617,7 +617,7 @@ describe('the letters of the subjects of a -db run', () => {
     for await (const chunk of read()([long], (k, title) => titles.push([k, `${letters.length}: ${new TextDecoder().decode(title)}`]))) letters += new TextDecoder().decode(chunk);
     expect(letters).toBe('M*-K');
     // Once, though the sequence has two ranges, and before its letters.
-    expect(titles).toEqual([[0, '0: a long']]);
+    expect(titles).toEqual([[0, '0:  a long']]);
     // %t once, for the first range.
     expect(asked.splice(0)).toEqual([`whole ${TITLES}`, 'whole %o %l', '1-2 %f', 'whole %o %l', `${length - 1}-${length} %f`]);
     says = `0 ${length - 1}\n`;
@@ -698,10 +698,30 @@ describe('the titles of the records of a run', () => {
     const runId = await search(coordinator, { program: 'blastp', query: { text: fasta }, subject: { text: '>s1 of the subject\nMKVLAA\n' }, parameters: [], requestedThreads: 'auto' });
     const file = open();
     const requests = lines.map((_, position) => query(runId, position, 6, 1, 6));
-    expect(await titlesOf(file, [...requests, { ...query(runId, 0, 6, 1, 6), source: 'subject' }])).toEqual(['first  title', '', '', 'one', 'three', '', 'of the subject']);
+    expect(await titlesOf(file, [...requests, { ...query(runId, 0, 6, 1, 6), source: 'subject' }])).toEqual(['first  title', '', '', 'one', '  three', '', 'of the subject']);
     // As a file of some of them asks.
-    expect(await titlesOf(file, [requests[0]!, requests[4]!])).toEqual(['first  title', 'three']);
+    expect(await titlesOf(file, [requests[0]!, requests[4]!])).toEqual(['first  title', '  three']);
     file.close();
+  });
+
+  it("are the titles that NCBI's reader keeps of a -subject record, after the ID and its space", async () => {
+    // BLAST+ 2.17.0 `blastn -query q.fa -subject s.fa -outfmt 11` (2026-12-22): the `title` of each subject Bioseq, which
+    // begins with the ID that the results show (outfmt 6 sseqid). The spaces around the line go; those in it stay; a TAB
+    // ends the line that the reader keeps.
+    const ncbi: ReadonlyArray<readonly [defline: string, title: string]> = [
+      ['>s1   spaced   title  ', 's1   spaced   title'],
+      ['>s2\ttabbed\ttitle\t', 's2'],
+      ['> s3 after a space', 's3 after a space'],
+      ['>s4', 's4'],
+      ['>s5 plain title', 's5 plain title'],
+      ['>s6  ', 's6'],
+    ];
+    const { coordinator, open } = setup();
+    const subject = ncbi.map(([defline]) => `${defline}\nACGTACGTAC\n`).join('');
+    const runId = await search(coordinator, { program: 'blastn', query: { text: '>q1\nACGTACGTAC\n' }, subject: { text: subject }, parameters: [], requestedThreads: 'auto' });
+    const requests = ncbi.map((_, position) => ({ ...query(runId, position, 10, 1, 10), source: 'subject' as const }));
+    // The file's header is `>{id} {title}` (DECISIONS 69): NCBI's title without its first word and the space after it.
+    expect(await titlesOf(open(), requests)).toEqual(ncbi.map(([, title]) => title.slice(title.split(' ')[0]!.length + 1)));
   });
 
   it('are none for a record without a definition line', async () => {
@@ -715,7 +735,8 @@ describe('the titles of the records of a run', () => {
     const runId = await search(coordinator, databaseSearch);
     const withIds = await search(coordinator, idsSearch);
     const file = open();
-    expect(await titlesOf(file, [query(runId, 1, 4, 1, 2), subject(runId, 0, [1, 4], [6, 9]), subject(runId, 1, [1, 4]), query(runId, 0, 10, 1, 2)])).toEqual(['', 'sequence 1 of the FAKE database', 'sequence 2 of the FAKE database', '']);
+    // Of a sequence of a database, what blastdbcmd's FASTA writes after its ID: a space and the title.
+    expect(await titlesOf(file, [query(runId, 1, 4, 1, 2), subject(runId, 0, [1, 4], [6, 9]), subject(runId, 1, [1, 4]), query(runId, 0, 10, 1, 2)])).toEqual(['', ' sequence 1 of the FAKE database', ' sequence 2 of the FAKE database', '']);
     // Its database has no file of IDs: they come with the letters.
     expect(engine.tools.map(({ argv }) => argv.slice(1, 3))).toEqual([['-db', 'sequence_0 sequence_1']]);
     const asked: string[] = [];
@@ -726,7 +747,7 @@ describe('the titles of the records of a run', () => {
       await options?.sinks?.onStdout?.(new TextEncoder().encode(stdout));
       return { status: 0, stdout: new Blob(), stderr: new Blob(), files: [] };
     });
-    expect(await titlesOf(file, [titled(subject(withIds, 0, [1, 4]), 'B1.1'), titled(subject(withIds, 1, [1, 4]), 'A2.1')])).toEqual(['two', 'three']);
+    expect(await titlesOf(file, [titled(subject(withIds, 0, [1, 4]), 'B1.1'), titled(subject(withIds, 1, [1, 4]), 'A2.1')])).toEqual([' two', ' three']);
     expect(asked).toEqual([`"my dbs/nr": ${TITLES}`, 'sequence_0 sequence_1: %f']);
     file.close();
   });

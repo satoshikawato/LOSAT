@@ -3,8 +3,8 @@
 // worker; a subject of a `-db` run from the files of its database, read by blastdbcmd (`Coordinator.lettersTurn`). Their
 // titles come from the same places: the definition lines in the run's input, and those blastdbcmd gives with the letters.
 import { recordMismatch, recordReadings, type FastaReader, type InputRole, type RecordKey } from 'losat/domain';
-import { databaseRuns, firstWord } from '../domain/database-letters';
-import type { ReadResidues, ResidueRequest } from '../domain/extraction';
+import { databaseRuns } from '../domain/database-letters';
+import { firstWord, type ReadResidues, type ResidueRequest } from '../domain/extraction';
 import type { RunRecord, RunSnapshot } from '../domain/run';
 import { residues, untilAborted, type DataGateway, type InputIndex, type ResidueRead } from '../ports/data';
 import type { LettersTurn } from './coordinator';

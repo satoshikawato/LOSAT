@@ -26,6 +26,7 @@ import {
   type ExtractionRegion,
   type ResidueSource,
   type RunRef,
+  type SequenceForm,
 } from '../domain/extraction';
 import type { Outfmt6Row } from '../domain/outfmt6';
 import type { ResidueUnit } from '../domain/programs';
@@ -220,6 +221,8 @@ export interface ExtractOptions extends AlignmentOptions {
   readonly region?: ExtractionRegion;
   /** One sequence for each HSP (default), or one region spanning them for each record. */
   readonly join?: ExtractionJoin;
+  /** The file's form (domain/extraction.ts `SequenceForm`): the Candidates tab's (default), or NCBI's, of the "Download" of the Descriptions and the Alignments. */
+  readonly form?: SequenceForm;
 }
 
 export interface CandidatesDeps {
@@ -389,7 +392,7 @@ export class Candidates {
    * A failure to read saves nothing, leaves the candidates as they were, and says why.
    */
   async extract(options: ExtractOptions = {}): Promise<OutputResult<SequencesSummary>> {
-    const { role = 'subject', region = { kind: 'hit' }, join = 'separate', fileName = SEQUENCES_FILE } = options;
+    const { role = 'subject', region = { kind: 'hit' }, join = 'separate', fileName = SEQUENCES_FILE, form = 'candidates' } = options;
     return this.write('sequences', options.sources, async (chosen, signal, tell) => {
       const notWritten = sequencesNotWritten(chosen, role);
       const targets = chosen
@@ -399,7 +402,7 @@ export class Candidates {
           return extractionTarget(runRef(source), extractedHsp(source), role, { id, length, ...(foundAs == null ? {} : { foundAs }) });
         });
       if (targets.length === 0) throw new Error(reasonsOf(notWritten));
-      const plan = planExtraction(targets, { region, join });
+      const plan = planExtraction(targets, { region, join, form });
       const bytes = await writeFile(this.deps.downloader, fileName, FASTA_MIME, async (writer) => {
         const { read, close } = this.deps.residues(signal);
         try {

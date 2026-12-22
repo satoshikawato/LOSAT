@@ -1,4 +1,4 @@
-// The files of the candidates of a real search (support/node-engine.ts) against outfmt 6 of the same run and the letters of
+// The FASTA files of the hits of a real search (support/node-engine.ts) against outfmt 6 of the same run and the letters of
 // its records. For every HSP and both roles,
 // - each sequence is the letters of the interval that the HSP's coordinates in outfmt 6 give, with flanks cut at the
 //   record's ends, joined, or of the whole record,
@@ -7,8 +7,9 @@
 import { expect } from 'vitest';
 import type { InputRole, ProgramId } from 'losat/domain';
 import type { HspRecord } from 'losat/ports';
-import type { CandidateSource, ExtractOptions } from '../../../src/application/candidates';
 import type { SearchRequest } from '../../../src/application/coordinator';
+import type { CandidateSource, ExtractOptions } from '../../../src/application/candidates';
+import { recordLabel } from '../../../src/domain/extraction';
 import { headingTitle } from '../../../src/domain/outfmt0';
 import { reverseComplement, translate } from './genetic-code';
 import type { engineSession } from './node-engine';
@@ -83,8 +84,8 @@ export async function searched(session: EngineSession, request: Omit<SearchReque
 }
 
 /** The sequences of the file that `options` make of a run's HSPs. */
-async function sequences({ session, sources }: Pick<Searched, 'session' | 'sources'>, options: ExtractOptions): Promise<ReadonlyArray<{ readonly header: string; readonly letters: string }>> {
-  const made = await session.candidates.extract({ sources, ...options });
+async function sequences({ session, sources }: Pick<Searched, 'session' | 'sources'>, options: Omit<ExtractOptions, 'sources' | 'fileName'>): Promise<ReadonlyArray<{ readonly header: string; readonly letters: string }>> {
+  const made = await session.candidates.extract({ form: 'ncbi', sources, fileName: 'run.sequences.fa', ...options });
   if (!made.ok) throw new Error(made.message);
   expect(made.summary.notWritten).toEqual([]);
   const file = new TextDecoder().decode(session.saved.at(-1)!.bytes);
@@ -152,20 +153,16 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
       same(got, written(i).slice(from - 1, to), where(i));
       const translated = TRANSLATED[program].includes(role);
       const minus = start > end;
-      const { run: { number, database }, subject } = run.sources[i]!;
+      const { run: { database }, subject } = run.sources[i]!;
       const foundAs = role === 'subject' ? subject.foundAs : undefined;
-      const origin = `run=${number}${round(i) === 0 ? '' : ` round=${round(i)}`}`;
-      const numbered = role === 'subject' && database === true ? `subject_oid=${position(i)}` : `${role}_record=${position(i) + 1}${foundAs == null ? '' : ` found_as=query_record_${foundAs + 1}`}`;
-      const size = `length=${written(i).length} unit=${program === 'blastn' || translated ? 'nt' : 'aa'}`;
-      const place = `${origin} ${numbered} ${size} hsps=${hsps[i]!.q_idx + 1}.${hsps[i]!.rank + 1} hit_strand=${minus ? 'minus' : 'plus'}`;
-      // The subject's title is the one that the run's results show, which begins with the ID in outfmt 0, and in stitle for a
-      // database without IDs of its own. They have no title of the query, and that of a subject found as a query is the query's.
+      // NCBI's header (web-publish DECISIONS 69): `{id}:{from}-{to} {title}`, the space kept without a title. The subject's
+      // title is the one that the run's results show, which begins with the ID in outfmt 0. The results show no title of the
+      // query, and that of a subject found as a query is the query's.
+      const place = `${recordLabel(run.sources[i]![role].id, { role, source: role === 'subject' && database === true ? 'database' : role, position: position(i) })}:${from}-${to}`;
       const { title } = rows[i]!;
       const own = title === subject.id ? '' : title.startsWith(`${subject.id} `) ? title.slice(subject.id.length + 1) : title;
-      const ends = `${place}${own === '' ? '' : ` ${own}`}`;
-      const header = hits[i]!.header.slice(hits[i]!.header.indexOf(` ${origin}`) + 1);
-      if (role === 'subject' && foundAs == null) expect(header, where(i)).toBe(ends);
-      expect(hits[i]!.header).toContain(`:${from}-${to} ${place}`);
+      if (role === 'subject' && foundAs == null) expect(hits[i]!.header, where(i)).toBe(`${place} ${own}`);
+      expect(hits[i]!.header.startsWith(`${place} `), where(i)).toBe(true);
       expect(minus, where(i)).toBe(translated ? frame < 0 : program === 'blastn' && role === 'subject' && frame < 0);
       // The letters in the direction of the search, as its alignment has them.
       const turned = minus ? reverseComplement(got) : got;
@@ -179,7 +176,8 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
       const [from, to] = [Math.min(start, end) - flanks.left, Math.max(start, end) + flanks.right];
       const { length } = written(i);
       same(flanked[i]!.letters, written(i).slice(Math.max(from, 1) - 1, to), `${where(i)} with flanks`);
-      expect(flanked[i]!.header.match(/ requested=(\S+)/)?.[1]).toBe(from < 1 || to > length ? `${from}-${to}` : undefined);
+      // The header names the interval written, within the record.
+      expect(flanked[i]!.header.split(' ')[0]!.endsWith(`:${Math.max(from, 1)}-${Math.min(to, length)}`), `${where(i)} with flanks`).toBe(true);
       seen.ends[role].add(from < 1 ? (to > length ? 'both' : 'left') : to > length ? 'right' : 'none');
     });
 

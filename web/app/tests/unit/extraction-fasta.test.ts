@@ -69,12 +69,15 @@ async function blocks(file: AsyncIterable<Uint8Array>): Promise<Uint8Array[]> {
 }
 const written = async (file: AsyncIterable<Uint8Array>) => text(Buffer.concat(await blocks(file)));
 
-/** The file as its definition says: each piece's header, and its letters 60 to a line. */
+/**
+ * The file as its definition says: each piece's header in NCBI's form (`>{id}:{from}-{to} ` for a record without a title,
+ * the space kept, as BLAST+ 2.17.0 blastdbcmd writes it), and its letters 80 to a line.
+ */
 const expected = (p: ExtractionPlan, records: readonly Uint8Array[] = RECORDS): string =>
   p.pieces
     .map((piece) => {
       const { from, to } = piece.interval.actual;
-      return `>${sequenceHeader(piece)}\n${text(records[piece.position]!.subarray(from - 1, to)).replace(/.{1,60}/g, '$&\n')}`;
+      return `>${sequenceHeader(piece, 'ncbi')} \n${text(records[piece.position]!.subarray(from - 1, to)).replace(/.{1,80}/g, '$&\n')}`;
     })
     .join('');
 
@@ -142,12 +145,12 @@ describe('the FASTA file of an extraction', () => {
     };
     expect(await positions()).toEqual([[0, 1, 2]]);
     // 660 letters of record 0, 300 and 61: 1,021.
-    expect(await positions(1_020)).toEqual([[0, 1], [2]]);
-    expect(await positions(1_080)).toEqual([[0, 1, 2]]);
+    expect(await positions(960)).toEqual([[0, 1], [2]]);
+    expect(await positions(1_040)).toEqual([[0, 1, 2]]);
     expect(await positions(960, 1)).toEqual([[0], [1], [2]]);
     // Record 0 needs more than one read, and is held, as a later piece needs it too.
-    expect(await positions(600)).toEqual([[0], [1, 2]]);
-    expect(EXTRACTION_READ_RESIDUES % FASTA_LINE_WIDTH).toBe(0);
+    expect(await positions(640)).toEqual([[0], [1, 2]]);
+    expect(EXTRACTION_READ_RESIDUES % FASTA_LINE_WIDTH.ncbi).toBe(0);
     expect(EXTRACTION_READ_RESIDUES).toBeGreaterThan(4_000_000);
     expect(EXTRACTION_READ_RECORDS).toBe(100_000);
   });
@@ -179,10 +182,10 @@ describe('the FASTA file of an extraction', () => {
     };
     // 660 letters of record 0 and 300 of record 1 are read together, then 61 of record 2.
     const p = plan([[0, 1, 600], [1, 1, 300], [2, 1, 61], [0, 601, 660]]);
-    expect(await told(p, 659, 1_020)).toEqual([[0, 3], [2, 3], [3, 3]]);
-    expect(await told(p, 660, 1_020)).toEqual([[0, 3], [1, 3], [2, 3], [3, 3]]);
+    expect(await told(p, 659, 960)).toEqual([[0, 3], [2, 3], [3, 3]]);
+    expect(await told(p, 660, 960)).toEqual([[0, 3], [1, 3], [2, 3], [3, 3]]);
     // Written as they are read.
-    expect(await told(plan([[0, 1, 10_000], [1, 1, 500]]), 100, 60)).toEqual([[0, 2], [1, 2], [2, 2]]);
+    expect(await told(plan([[0, 1, 10_000], [1, 1, 500]]), 100, 80)).toEqual([[0, 2], [1, 2], [2, 2]]);
   });
 
   it('writes a sequence as it is read with the same bytes as from held letters', async () => {
@@ -194,12 +197,12 @@ describe('the FASTA file of an extraction', () => {
       [9_999, 40],
     ] as const) {
       const p = plan([[0, from, to]]);
-      for (const chunk of [1, 59, 60, 61, 4_096]) {
+      for (const chunk of [1, 79, 80, 81, 4_096]) {
         const streamed = reader(chunk);
-        expect(await written(extractionFasta(p, streamed.read, 60))).toBe(expected(p));
+        expect(await written(extractionFasta(p, streamed.read, 80))).toBe(expected(p));
         expect(streamed.batches).toHaveLength(1);
         const held = reader(chunk);
-        expect(await written(extractionFasta(p, held.read, 10_020))).toBe(expected(p));
+        expect(await written(extractionFasta(p, held.read, 10_080))).toBe(expected(p));
       }
     }
   });
@@ -222,7 +225,7 @@ describe('the FASTA file of an extraction', () => {
     const file = await blocks(extractionFasta(p, read, 960));
     expect(text(Buffer.concat(file))).toBe(expected(p));
     expect(batches).toHaveLength(1);
-    expect(Math.max(...file.map((block) => block.length))).toBe(960 + 16);
+    expect(Math.max(...file.map((block) => block.length))).toBe(960 + 12);
   });
 
   it('writes many pieces of one record from one reading of it', async () => {
@@ -237,21 +240,30 @@ describe('the FASTA file of an extraction', () => {
     // The second is not UTF-8, and has a TAB and a DEL, which outfmt 0 leaves out; the third record has no title.
     const titles = [Uint8Array.from(Buffer.from('first; two words  3')), Uint8Array.of(0x4d, 0xfc, 0x09, 0x6c, 0x7f, 0x6c), new Uint8Array()];
     const hsps = [[2, 1, 6], [1, 1, 4], [0, 1, 300], [1, 9, 6]] as const;
-    for (const maxResidues of [FASTA_LINE_WIDTH, undefined]) {
+    for (const maxResidues of [FASTA_LINE_WIDTH.ncbi, undefined]) {
       const p = plan(hsps);
       const { read, batches } = reader(7, RECORDS, titles);
       const file = Buffer.concat(await blocks(extractionFasta(p, read, maxResidues)));
       const headers = file.toString('latin1').split('\n').filter((line) => line.startsWith('>'));
       expect(headers).toEqual([
-        `>${sequenceHeader(p.pieces[0]!)}`,
-        `>${sequenceHeader(p.pieces[1]!)} M\u00fc ll`,
-        `>${sequenceHeader(p.pieces[2]!)} first; two words  3`,
-        `>${sequenceHeader(p.pieces[3]!)} M\u00fc ll`,
+        `>${sequenceHeader(p.pieces[0]!, 'ncbi')} `,
+        `>${sequenceHeader(p.pieces[1]!, 'ncbi')} M\u00fc ll`,
+        `>${sequenceHeader(p.pieces[2]!, 'ncbi')} first; two words  3`,
+        `>${sequenceHeader(p.pieces[3]!, 'ncbi')} M\u00fc ll`,
       ]);
-      // With 60 letters at once, the 300 of the first record are written as they are read. The ID tells a database's title.
+      // With 80 letters at once, the 300 of the first record are written as they are read.
       expect(batches.map((batch) => batch.map(({ id }) => id))).toEqual(maxResidues === undefined ? [['r0', 'r1', 'r2']] : [['r1', 'r2'], ['r0']]);
       expect(await written(extractionFasta(p, reader().read, maxResidues))).toBe(expected(p));
     }
+  });
+
+  it("writes the Candidates tab's form: its header, the title without the spaces around it, 60 letters a line", async () => {
+    const titles = [Uint8Array.from(Buffer.from('  spaced   title ')), new Uint8Array()];
+    const p = plan([[0, 1, 130], [1, 1, 4]], { ...HIT, form: 'candidates' });
+    const lines = text(Buffer.concat(await blocks(extractionFasta(p, reader(7, RECORDS, titles).read)))).split('\n');
+    expect(lines.filter((line) => line.startsWith('>'))).toEqual([`>${sequenceHeader(p.pieces[0]!, 'candidates')} spaced   title`, `>${sequenceHeader(p.pieces[1]!, 'candidates')}`]);
+    expect(lines[0]).toMatch(/^>r0:1-130 run=\d+ subject_record=1 length=\d+ unit=nt hsps=1\.1 hit_strand=plus spaced {3}title$/);
+    expect(lines.slice(1, 4).map((line) => line.length)).toEqual([60, 60, 10]);
   });
 
   it('fails where the reader gives fewer or more letters than were asked for, held or written as read', async () => {
@@ -260,7 +272,7 @@ describe('the FASTA file of an extraction', () => {
       async function* () {
         for (let left = count; left > 0; left -= 100) yield lettersOf(Math.min(100, left), 0);
       };
-    for (const maxResidues of [60, 600]) {
+    for (const maxResidues of [80, 640]) {
       await expect(written(extractionFasta(p, giving(599), maxResidues))).rejects.toThrow('the records gave 599 of the 600 letters of the extraction');
       await expect(written(extractionFasta(p, giving(700), maxResidues))).rejects.toThrow('the records gave more than 600 of the 600 letters of the extraction');
       await expect(written(extractionFasta(p, giving(0), maxResidues))).rejects.toThrow('the records gave 0 of the 600 letters');
@@ -282,9 +294,9 @@ describe('the FASTA file of an extraction', () => {
 
   it('refuses a read that is not a whole number of lines, and writes nothing for no pieces', async () => {
     const p = plan([[0, 1, 10]]);
-    for (const bad of [1000, 59, 0, -60, 60.5]) await expect(written(extractionFasta(p, reader().read, bad))).rejects.toThrow(RangeError);
+    for (const bad of [1000, 60, 79, 0, -80, 80.5]) await expect(written(extractionFasta(p, reader().read, bad))).rejects.toThrow(RangeError);
     const none = reader();
-    expect(await written(extractionFasta({ pieces: [], notes: [] }, none.read))).toBe('');
+    expect(await written(extractionFasta({ pieces: [], form: 'ncbi', notes: [] }, none.read))).toBe('');
     expect(none.batches).toEqual([]);
   });
 

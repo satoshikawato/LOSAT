@@ -932,6 +932,10 @@ pub(super) fn print_object(
         return Err(Refusal::Prefetch(inputs.choice.number).into());
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:168-181
+    // blastn's matrix-only scoring (`m_DisableKAStats`): no description table, RMBlast's report.
+    let matrix_only = nucleotide && values.reward == 0 && values.penalty == 0;
+
     let subject_bioseqs = request.subject.bioseqs();
     let prefetches = prefetch_limit
         .as_ref()
@@ -946,7 +950,13 @@ pub(super) fn print_object(
             alignments,
             runs: prefetches,
             locations: true,
-            rows: super::tabular::RowIds::QuerySubject,
+            rows: super::tabular::RowIds::Pairwise {
+                descriptions: match matrix_only {
+                    true => 0,
+                    false => formatting.counts.num_descriptions,
+                },
+                alignments: formatting.counts.num_alignments,
+            },
             cut: inputs.hitlist,
         }),
     )?;
@@ -973,10 +983,6 @@ pub(super) fn print_object(
         .and_then(PairwiseView::of)
         .unwrap_or_default();
     let sort = view.report_sort(formatting.formatting.report_sort());
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:168-181
-    // blastn's matrix-only scoring (`m_DisableKAStats`): no description table, RMBlast's report.
-    let matrix_only = nucleotide && values.reward == 0 && values.penalty == 0;
 
     // Each query's Seq-aligns as the report reads them (`PrepareBlastUngappedSeqalign` where the
     // search is ungapped), their subjects and the per-query runs of their subject ids, up to a

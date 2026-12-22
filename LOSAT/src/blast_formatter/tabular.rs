@@ -5313,7 +5313,7 @@ pub(super) struct SubjectScope {
 /// The Seq-ids of each Seq-align that a format's rows look up, in order ([`PrefetchAligns`]).
 #[derive(Clone, Copy)]
 pub(super) enum RowIds {
-    /// The query's, then the subject's (the pairwise, XML, XML2 and JSON reports).
+    /// The query's, then the subject's (the XML, XML2 and JSON reports).
     QuerySubject,
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:778-838
     /// The query's where the rows print a field of its block (`query`, [`query_block`]), then
@@ -5331,6 +5331,15 @@ pub(super) enum RowIds {
     /// `CSeq_id::Match`es the last one whose lookup found a Bioseq is not looked up (line RG-F3
     /// item WKF-L3, design check C5: cells `Qx_18`, `Q4_18`).
     TaxSubjects,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1560
+    /// The pairwise and query-anchored reports (`PrintOneResultSet`; design check C7): the
+    /// description table's (`descriptions`, `-num_descriptions`; 0 under matrix-only scoring,
+    /// `m_DisableKAStats`), then the alignment display's query and subject of each Seq-align of
+    /// the first `alignments` subjects (`-num_alignments`; [`SubjectScope::pairwise_rows`]).
+    Pairwise {
+        descriptions: usize,
+        alignments: usize,
+    },
 }
 
 impl RowIds {
@@ -5338,6 +5347,7 @@ impl RowIds {
     fn rows(self) -> [Option<usize>; 2] {
         match self {
             RowIds::QuerySubject
+            | RowIds::Pairwise { .. }
             | RowIds::RefTarget {
                 subject_reference: false,
             } => [Some(0), Some(1)],
@@ -5523,9 +5533,10 @@ impl SubjectScope {
     ///    exceptions ends its reads, none (where LOSAT refuses them, `prefetch_object` refuses).
     /// 2. For each result set in order: its query location's lookup where the format makes one
     ///    (`plan.locations`; SAM does not), then of each Seq-align of the first `plan.cut`
-    ///    subjects (`PruneSeqalign`; the organism report: of every Seq-align, skipping a
-    ///    subject id that matches the last found, [`RowIds::TaxSubjects`]) the Seq-ids of the
-    ///    rows that the format looks up (`plan.rows`), up to a Seq-align whose read throws. Without the location lookups, each
+    ///    subjects (`PruneSeqalign`) the Seq-ids of the rows that the format looks up
+    ///    (`plan.rows`; the organism report's [`RowIds::TaxSubjects`] and the pairwise reports'
+    ///    two passes [`RowIds::Pairwise`] read the set their own way), up to a Seq-align whose
+    ///    read throws. Without the location lookups, each
     ///    location's answer is the state's after them ([`Self::lookup`]).
     fn replay(
         &mut self,
@@ -5563,36 +5574,15 @@ impl SubjectScope {
                 continue;
             };
             let set = &plan.alignments[set.clone()];
-            let tax = matches!(plan.rows, RowIds::TaxSubjects);
-            let kept = match tax {
-                true => set.len(),
-                false => match super::archive::prune_seqalign_len(set, plan.cut, |_, _| {}) {
-                    Ok(kept) => kept,
-                    Err(_) => {
-                        stopped = true;
-                        continue;
-                    }
-                },
+            let read = match plan.rows {
+                RowIds::Pairwise {
+                    descriptions,
+                    alignments,
+                } => self.pairwise_rows(subjects, set, descriptions, alignments),
+                RowIds::TaxSubjects => self.tax_rows(subjects, set),
+                rows => self.rows_of(subjects, set, rows, plan.cut),
             };
-            // The organism report's last subject id whose lookup found a Bioseq.
-            let mut previous: Option<&ParsedSeqId> = None;
-            'aligns: for align in iter_set(&set[..kept], false) {
-                for row in plan.rows.rows().into_iter().flatten() {
-                    match align.seq_id(row) {
-                        Ok(id) if previous.is_some_and(|p| compare(id, p) == Sic::Yes) => {}
-                        Ok(id) => {
-                            let answer = self.find(subjects, id);
-                            if tax && matches!(answer.or_else(SubjectMiss::taken), Ok(Some(_))) {
-                                previous = Some(id);
-                            }
-                        }
-                        Err(_) => {
-                            stopped = true;
-                            break 'aligns;
-                        }
-                    }
-                }
-            }
+            stopped = !read;
         }
         if !plan.locations {
             answers = (locations.iter())
@@ -5600,6 +5590,94 @@ impl SubjectScope {
                 .collect();
         }
         Ok(answers)
+    }
+
+    /// The lookups of the Seq-ids of the rows `rows` of each Seq-align of the first `cut`
+    /// subjects of the result set `set` (`PruneSeqalign`); `false` where a read throws (the
+    /// lookups end there).
+    fn rows_of(&mut self, subjects: &[Bioseq<'_>], set: &[V<'_>], rows: RowIds, cut: u32) -> bool {
+        let Ok(kept) = super::archive::prune_seqalign_len(set, cut, |_, _| {}) else {
+            return false;
+        };
+        for align in iter_set(&set[..kept], false) {
+            for row in rows.rows().into_iter().flatten() {
+                let Ok(id) = align.seq_id(row) else {
+                    return false;
+                };
+                let _ = self.find(subjects, id);
+            }
+        }
+        true
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
+    /// The organism report's lookups of the result set `set` ([`RowIds::TaxSubjects`]): the
+    /// subject id of each Seq-align, but one that matches the last id whose lookup found a
+    /// Bioseq (`previousId`, set only then); `false` where a read throws.
+    fn tax_rows(&mut self, subjects: &[Bioseq<'_>], set: &[V<'_>]) -> bool {
+        let mut previous: Option<&ParsedSeqId> = None;
+        for align in iter_set(set, false) {
+            let Ok(id) = align.seq_id(1) else {
+                return false;
+            };
+            if previous.is_some_and(|previous| compare(id, previous) == Sic::Yes) {
+                continue;
+            }
+            let answer = self.find(subjects, id);
+            if matches!(answer.or_else(SubjectMiss::taken), Ok(Some(_))) {
+                previous = Some(id);
+            }
+        }
+        true
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1560
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:659-726, 1577-1590
+    /// The pairwise and query-anchored reports' lookups of the result set `set`
+    /// ([`RowIds::Pairwise`]): the description table's where it runs (`descriptions` > 0 and
+    /// the first Seq-align not `type global`, `s_IsGlobalSeqAlign`): `x_InitDefline` looks up
+    /// the query id of the first Seq-align and reads the subject id of each Seq-align up to the
+    /// end of the `descriptions`-th run of matching ids (`previous_id`, set at every
+    /// Seq-align), then `x_DisplayDefline` the subject id of each run's first Seq-align; then
+    /// the alignment display's, the query and subject ids of each Seq-align of the first
+    /// `alignments` subjects (`PruneSeqalign`). `false` where a read throws.
+    fn pairwise_rows(
+        &mut self,
+        subjects: &[Bioseq<'_>],
+        set: &[V<'_>],
+        descriptions: usize,
+        alignments: usize,
+    ) -> bool {
+        let global = iter_set(set, false)
+            .next()
+            .is_some_and(|align| align.is_global());
+        if descriptions > 0 && !global {
+            let mut described: Vec<&ParsedSeqId> = Vec::new();
+            let mut previous: Option<&ParsedSeqId> = None;
+            for (at, align) in iter_set(set, false).enumerate() {
+                if described.len() >= descriptions {
+                    break;
+                }
+                if at == 0 {
+                    let Ok(query) = align.seq_id(0) else {
+                        return false;
+                    };
+                    let _ = self.find(subjects, query);
+                }
+                let Ok(id) = align.seq_id(1) else {
+                    return false;
+                };
+                if previous.is_none_or(|previous| compare(id, previous) != Sic::Yes) {
+                    described.push(id);
+                }
+                previous = Some(id);
+            }
+            for id in described {
+                let _ = self.find(subjects, id);
+            }
+        }
+        let cut = u32::try_from(alignments).unwrap_or(u32::MAX);
+        self.rows_of(subjects, set, RowIds::QuerySubject, cut)
     }
 }
 

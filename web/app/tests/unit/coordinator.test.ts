@@ -34,7 +34,9 @@ import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft
 import {
   Coordinator,
   formatCommand,
+  madeAlignments,
   madeFormat,
+  NotMadeError,
   sessionArchiveOf,
   type MadeOutput,
   type RunView,
@@ -1938,6 +1940,94 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
       ['getOutputFile', ARCHIVE_STREAM],
       ['getOutputFile', ARCHIVE_STREAM],
     ]);
+  });
+});
+
+// DECISIONS 66 (Owner 2026-12-22): the results screen reads the headings and alignments of the subjects that the run's stored
+// outfmt 0 does not show from blast_formatter's outfmt 0 of the run's archive, made once per run in the queue of the runs,
+// through the one tool path, kept with the run, and none of its outputs.
+describe("Coordinator.alignments: the results screen's outfmt 0 text of every subject, made from a run's archive", () => {
+  it('makes it once per run, in the queue, with the hit list of the records; not an output; deleted with the run', async () => {
+    const engine = new ToolEngine();
+    const { coordinator, data } = setup(engine);
+    const runId = await completedSearch(engine, coordinator, { ...request, extra: ['-max_target_seqs', '5', '-num_alignments', '2', '-line_length', '30'] });
+    const running = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, running, 'running');
+    const first = coordinator.alignments(runId, 7);
+    const second = coordinator.alignments(runId, 7);
+    while ((coordinator.state.get().formats ?? []).length < 1) await tick();
+    // Queued behind the search that has the engine, and shown as made for the results screen, not as an output.
+    expect(coordinator.state.get().formats).toEqual([{ runId, runNumber: 1, value: '0', alignments: true }]);
+    engine.finish(running);
+    const made = await first;
+    expect(await second).toBe(made);
+    expect(engine.toolRuns).toHaveLength(1);
+    const { snapshot } = viewOf(coordinator, runId)!;
+    // outfmt 0 is blast_formatter's default: not written.
+    expect(engine.toolRuns[0]!.argv).toEqual(['blast_formatter', '-archive', archiveFileName(snapshot), '-num_descriptions', '0', '-num_alignments', '7', '-line_length', '30']);
+    expect(engine.toolRuns[0]!.argv).toEqual(madeAlignments(snapshot, 7, await coordinator.formatterDescription()).argv);
+    expect(made.kind).toBe('made');
+    const text = new TextDecoder().decode(await data.readToolOutputRange(made.id, 'stdout', 0, made.stdoutSize));
+    expect(text).toContain('# losat blast_formatter -archive');
+    // Asked again once made: the same text, no other tool run; the run's outfmt 0 is still its stored one.
+    expect(await coordinator.alignments(runId, 7)).toBe(made);
+    expect(engine.toolRuns).toHaveLength(1);
+    expect(coordinator.formatted(runId, '0')).toEqual({ kind: 'stored', output: 0 });
+    expect(coordinator.formatted(runId, '5')).toBeUndefined();
+    expect(coordinator.state.get().formats).toEqual([]);
+    // Kept with the run (`openToolRun`'s `madeFrom`): it goes when the run is deleted.
+    await data.deleteRun(runId);
+    await expect(data.readToolOutputRange(made.id, 'stdout', 0, made.stdoutSize)).rejects.toThrow();
+  });
+
+  it("rejects a run without its archive and blast_formatter's refusal as the run's answer (NotMadeError), and asks no tool again", async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const runId = await completedSearch(engine, coordinator);
+    engine.refusal = 'BLAST options error: not formatted\n';
+    for (let i = 0; i < 2; i++) {
+      const refused = coordinator.alignments(runId, 3);
+      await expect(refused).rejects.toThrow(/^BLAST options error: not formatted$/);
+      await expect(refused).rejects.toBeInstanceOf(NotMadeError);
+    }
+    expect(engine.toolRuns).toHaveLength(1);
+    delete engine.refusal;
+    engine.archiveDiscard = 'diagnostics';
+    const lost = await completedSearch(engine, coordinator);
+    await expect(coordinator.alignments(lost, 3)).rejects.toThrow('the archive of run 2 is not stored');
+    await expect(coordinator.alignments(lost, 3)).rejects.toBeInstanceOf(NotMadeError);
+    expect(engine.toolRuns).toHaveLength(1);
+  });
+
+  // The fake engine writes the outfmt 0 text that a test gives for blast_formatter (`FakeEngineOptions.formatterText`).
+  it("serves blast_formatter's standard output as written, read by range from the run's tool output", async () => {
+    const text = 'BLASTN 2.17.0+\n\n\nQuery= q0\n\nLength=100\n\n\n> s1 one\nLength=500\n\n';
+    const asked: Array<readonly string[]> = [];
+    const engine = new FakeEngine({ formatterText: (argv) => (asked.push(argv), text) });
+    const { coordinator, data } = setup(engine);
+    const runId = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, runId, 'completed');
+    const made = await coordinator.alignments(runId, 4);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]!.slice(-4)).toEqual(['-num_descriptions', '0', '-num_alignments', '4']);
+    expect(made.stdoutSize).toBe(text.length);
+    expect(new TextDecoder().decode(await data.readToolOutputRange(made.id, 'stdout', 33, made.stdoutSize))).toBe(text.slice(33));
+  });
+
+  it("tries a failure of the page's side again at the next request", async () => {
+    const engine = new ToolEngine();
+    let opened = 0;
+    const { coordinator } = setup(engine, (inner) => {
+      const openToolRun = inner.openToolRun.bind(inner);
+      inner.openToolRun = (id, madeFrom) => (++opened === 1 ? Promise.reject(new Error('Not enough temporary storage')) : openToolRun(id, madeFrom));
+      return inner;
+    });
+    const runId = await completedSearch(engine, coordinator);
+    const failed = coordinator.alignments(runId, 3);
+    await expect(failed).rejects.toThrow('Not enough temporary storage');
+    await expect(failed).rejects.not.toBeInstanceOf(NotMadeError);
+    expect((await coordinator.alignments(runId, 3)).kind).toBe('made');
+    expect(opened).toBe(2);
   });
 });
 

@@ -76,14 +76,14 @@ import {
 } from '../domain/run';
 import { primaryBlastDb } from '../domain/blast-db';
 import { tarArchive } from '../domain/tar';
-import { handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
+import { alignmentsFormatterArgv, handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
 import type { CountsLocks } from '../ports/counts';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
 import type { Downloader } from '../ports/download';
 import { failureSentence } from './availability';
 import { registryName, unreadableConffile } from './conffile';
-import { archiveOf, isToolRun, keptOutputOf } from './run-kept';
+import { archiveOf, isToolRun, keptOutputOf, type RunArchive } from './run-kept';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
@@ -287,6 +287,39 @@ export function madeFormat(
 }
 
 /**
+ * blast_formatter's argv that makes the outfmt 0 text of every subject of a run from its archive, from which the results
+ * screen reads the headings and alignments that the run's stored outfmt 0 does not hold (`Coordinator.alignments`,
+ * `alignmentsFormatterArgv`: `-num_alignments alignments`), and the steps of its command, as `madeFormat`.
+ */
+export function madeAlignments(
+  snapshot: RunSnapshot,
+  alignments: number,
+  description: ToolDescription,
+): { readonly argv: readonly string[]; readonly command: readonly (readonly string[])[] } {
+  const archiveName = archiveFileName(snapshot);
+  const argv = alignmentsFormatterArgv(snapshot.argv, archiveName, alignments, description, snapshot.conffile?.name);
+  return { argv, command: madeCommandWords(snapshot.argv, archiveName, argv, runCommandEnv(snapshot)) };
+}
+
+/**
+ * Why nothing is made from a run's archive (`Coordinator.format`, `Coordinator.alignments`): the run has no outputs, keeps
+ * no archive or lost it, or blast_formatter refused (its words on standard error). It is the run's answer: asking again
+ * gives it again, and runs no tool. A cancel or a failure of the page's side is none: a later request makes it again.
+ */
+export class NotMadeError extends Error {
+  override readonly name = 'NotMadeError';
+}
+
+/** The stored archive of a run (`archiveOf`), or why it cannot be read (`NotMadeError`): the one check of `getArchiveFile`, `format` and `alignments`. */
+function storedArchive(view: SearchRunView | undefined): Exclude<RunArchive, { readonly lost: unknown }> | NotMadeError {
+  if (view?.result === undefined) return new NotMadeError('run has no outputs');
+  const archive = archiveOf(view);
+  if (archive === undefined) return new NotMadeError(`run ${view.snapshot.number} keeps no archive`);
+  if ('lost' in archive) return new NotMadeError(`the archive of run ${view.snapshot.number} is not stored`);
+  return archive;
+}
+
+/**
  * An output being made from a run's archive (`Coordinator.format`), in the queue of the runs or making: the run, the
  * -outfmt value, and when it started (`startedAt`, while it has the engine). The Outputs and "Download All" show it
  * (`Formatting outfmt 5…`, `Waiting for run N`), and a run that waits for it says so.
@@ -296,6 +329,12 @@ export interface FormatJobView {
   readonly runNumber: number;
   readonly value: string;
   readonly startedAt?: number;
+  /**
+   * The outfmt 0 text from which the results screen reads the headings and alignments of the subjects that the run's
+   * stored outfmt 0 does not hold (`Coordinator.alignments`): none of the run's outputs, so the Outputs and "Download
+   * All" leave it out; a run that waits for it says so (`Waiting for the alignments of run N`).
+   */
+  readonly alignments?: true;
 }
 
 /** What `Coordinator.formatted` knows of -outfmt `value` of a run without making it: served, refused, or not made yet. */
@@ -948,11 +987,8 @@ export class Coordinator {
    * `archiveOf` says holds it (stream 13, or the output of an own -outfmt 11). Rejects for a run whose archive is lost.
    */
   async getArchiveFile(runId: string, fileName: string): Promise<File> {
-    const view = this.findSearch(runId);
-    if (view?.result === undefined) throw new Error('run has no outputs');
-    const archive = archiveOf(view);
-    if (archive === undefined) throw new Error(`run ${view.snapshot.number} keeps no archive`);
-    if ('lost' in archive) throw new Error(`the archive of run ${view.snapshot.number} is not stored`);
+    const archive = storedArchive(this.findSearch(runId));
+    if (archive instanceof Error) throw archive;
     // The store's file, not a copy of the archive's bytes on the page (PR-2 review round 1, L5).
     return this.deps.data.getOutputFile(runId, archive.output, fileName, archiveMediaType());
   }
@@ -976,7 +1012,33 @@ export class Coordinator {
     const key = madeKey(runId, value);
     let job = this.made.get(key);
     if (job === undefined) {
-      job = madeJob(this.deps.newRunId(), runId, value);
+      job = madeJob(this.deps.newRunId(), runId, value, undefined);
+      this.made.set(key, job);
+      this.formatJobs.set(job.id, job);
+      this.queue.push(job.id);
+      this.publishFormats();
+      this.pump();
+    }
+    return job.done;
+  }
+
+  /**
+   * blast_formatter's outfmt 0 text of every subject of a completed search (`madeAlignments`: the run's formatting options,
+   * `-num_descriptions 0 -num_alignments alignments`, the largest hit list of one query or round of its records), from
+   * which the results screen reads the headings and alignments that the run's stored outfmt 0 does not hold (DECISIONS
+   * 66). Made once per run, as `format` makes an output: in the queue of the runs, through the one tool path
+   * (`runStagedTool`), kept with the run (`openToolRun`'s `madeFrom`: deleted with it); two requests join the first. It is
+   * none of the run's outputs: `format` and `formatted` do not serve it, and `AppState.formats` marks it (`alignments`).
+   * Rejects with the run's answer (`NotMadeError`: no archive, a lost one, blast_formatter's refusal in its words), or
+   * with a cancel or a failure of the page's side, which a later request tries again.
+   */
+  alignments(runId: string, alignments: number): Promise<MadeOutput> {
+    const archive = storedArchive(this.findSearch(runId));
+    if (archive instanceof Error) return Promise.reject(archive);
+    const key = alignmentsKey(runId);
+    let job = this.made.get(key);
+    if (job === undefined) {
+      job = madeJob(this.deps.newRunId(), runId, '0', alignments);
       this.made.set(key, job);
       this.formatJobs.set(job.id, job);
       this.queue.push(job.id);
@@ -1008,13 +1070,12 @@ export class Coordinator {
    */
   private servedNow(runId: string, value: string): FormatServed | Error | undefined {
     const view = this.findSearch(runId);
-    if (view?.result === undefined) return new Error('run has no outputs');
+    if (view?.result === undefined) return new NotMadeError('run has no outputs');
     const fields = this.state.get().outfmts?.[view.snapshot.program]?.fields;
     const kept = keptOutputOf(view, value, fields);
     if (kept !== undefined) return { kind: 'stored', output: kept };
-    const archive = archiveOf(view);
-    if (archive === undefined) return new Error(`run ${view.snapshot.number} keeps no archive`);
-    if ('lost' in archive) return new Error(`the archive of run ${view.snapshot.number} is not stored`);
+    const archive = storedArchive(view);
+    if (archive instanceof Error) return archive;
     // 11 is the archive; a value that the run stores but did not keep is made, as the others are.
     if (storedOutputOf(view.snapshot.argv, value, fields) === ARCHIVE_STREAM) return { kind: 'stored', output: archive.output };
     return undefined;
@@ -1493,7 +1554,7 @@ export class Coordinator {
    * through the tool path of Tools (`runStagedTool`), its outputs kept with the run (`openToolRun`'s `madeFrom`).
    */
   private async executeFormat(job: MadeJob): Promise<void> {
-    const key = madeKey(job.runId, job.value);
+    const key = job.alignments === undefined ? madeKey(job.runId, job.value) : alignmentsKey(job.runId);
     try {
       const view = this.findSearch(job.runId);
       if (view === undefined) throw new Error('run has no outputs');
@@ -1502,7 +1563,9 @@ export class Coordinator {
       const archiveName = archiveFileName(view.snapshot);
       const archive = await this.getArchiveFile(job.runId, archiveName);
       // blast_formatter's options and their defaults: without them the run's formatting options could not be given.
-      const { argv, command } = madeFormat(view.snapshot, job.value, await this.formatterDescription());
+      const description = await this.formatterDescription();
+      const { argv, command } =
+        job.alignments === undefined ? madeFormat(view.snapshot, job.value, description) : madeAlignments(view.snapshot, job.alignments, description);
       if (this.cancelRequested.has(job.id)) throw new RunCancelledError(job.id);
       // The archive, and the run's registry file under the name that its -conffile gives (`madeFormat` passes it).
       const conffile = view.snapshot.conffile === undefined ? undefined : this.conffiles.get(job.runId);
@@ -1514,7 +1577,7 @@ export class Coordinator {
       if (status !== 0) {
         // blast_formatter's refusal, in its words (standard error), is the value's answer: it is not asked again.
         const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(job.id, 'stderr', 0, summary.stderrSize)).trim();
-        job.reject(new Error(words === '' ? `Exit status ${status}` : words));
+        job.reject(new NotMadeError(words === '' ? `Exit status ${status}` : words));
         return;
       }
       job.resolve({ kind: 'made', id: job.id, command, stdoutSize: summary.stdoutSize, files: summary.files });
@@ -1551,6 +1614,7 @@ export class Coordinator {
       runNumber: this.findSearch(job.runId)?.snapshot.number ?? 0,
       value: job.value,
       ...(job.startedAt === undefined ? {} : { startedAt: job.startedAt }),
+      ...(job.alignments === undefined ? {} : { alignments: true as const }),
     }));
     this.state.set({ ...this.state.get(), formats: Object.freeze(formats) });
   }
@@ -1687,6 +1751,8 @@ interface MadeJob {
   readonly id: string;
   readonly runId: string;
   readonly value: string;
+  /** The -num_alignments of the results screen's outfmt 0 text (`Coordinator.alignments`); undefined for an output (`format`). */
+  readonly alignments: number | undefined;
   readonly done: Promise<MadeOutput>;
   readonly resolve: (made: MadeOutput) => void;
   readonly reject: (error: unknown) => void;
@@ -1696,7 +1762,7 @@ interface MadeJob {
   startedAt: number | undefined;
 }
 
-function madeJob(id: string, runId: string, value: string): MadeJob {
+function madeJob(id: string, runId: string, value: string, alignments: number | undefined): MadeJob {
   let ok!: (made: MadeOutput) => void;
   let fail!: (error: unknown) => void;
   const done = new Promise<MadeOutput>((resolve, reject) => {
@@ -1710,6 +1776,7 @@ function madeJob(id: string, runId: string, value: string): MadeJob {
     id,
     runId,
     value,
+    alignments,
     done,
     resolve: (made) => {
       settled ??= { made };
@@ -1729,6 +1796,11 @@ function madeJob(id: string, runId: string, value: string): MadeJob {
 /** The key of an output made from a run's archive: the run and the -outfmt value as given. */
 function madeKey(runId: string, value: string): string {
   return `${runId}\n${value}`;
+}
+
+/** The key of the results screen's outfmt 0 text of a run (`Coordinator.alignments`): its id, which has no line break, as every `madeKey` has. */
+function alignmentsKey(runId: string): string {
+  return runId;
 }
 
 /** A request that the engine validated, with its argv, the names of its inputs, and what the engine's start read of it. */

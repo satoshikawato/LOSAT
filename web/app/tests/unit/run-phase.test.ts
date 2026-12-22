@@ -29,6 +29,11 @@ describe('waitingFor', () => {
     const making = [{ runId: 'r1', runNumber: 1, value: '6 qseqid', startedAt: 10 }, { runId: 'r1', runNumber: 1, value: '5' }];
     expect(waitingFor([run(1, 'completed'), run(3, 'queued')], making)).toBe('Waiting for outfmt 6 qseqid of run 1');
   });
+  // DECISIONS 66: the outfmt 0 text that the results screen reads (`Coordinator.alignments`) is no output of the run.
+  it('names the alignments being made for the results screen as such', () => {
+    const making = [{ runId: 'r1', runNumber: 1, value: '0', alignments: true as const, startedAt: 10 }];
+    expect(waitingFor([run(1, 'completed'), run(3, 'queued')], making)).toBe('Waiting for the alignments of run 1');
+  });
   it('is undefined while nothing has the engine', () => {
     expect(waitingFor([run(1, 'completed'), run(2, 'queued')], [{ runId: 'r1', runNumber: 1, value: '5' }])).toBeUndefined();
     expect(waitingFor([], [])).toBeUndefined();

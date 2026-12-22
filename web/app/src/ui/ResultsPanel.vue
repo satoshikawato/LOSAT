@@ -192,7 +192,9 @@ const downloads = computed(() => {
 const downloadsAsked = ref<readonly string[]>([]);
 /** The outputs of the loaded run asked from "Download All" that are being made from its archive, or wait to be (`AppState.formats`). */
 const downloadJobs = computed(() =>
-  (app.value.formats ?? []).filter((job) => job.runId === loaded.value?.run.snapshot.runId && downloadsAsked.value.includes(`${job.runId}:${job.value}`)),
+  (app.value.formats ?? []).filter(
+    (job) => job.alignments !== true && job.runId === loaded.value?.run.snapshot.runId && downloadsAsked.value.includes(`${job.runId}:${job.value}`),
+  ),
 );
 const downloadsOpen = ref(false);
 const downloadsId = useId();

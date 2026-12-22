@@ -2711,10 +2711,11 @@ pub(crate) enum OfSeveral {
     /// sequence's find (`Named::Database`; decision XT-X7-2g, settled by item b5-2 of line
     /// RG-KB).
     FirstAdded,
-    /// None (`NotNoted::NoHolder`): a `-subject` record's find (`Named::Record`), which LOSAT
-    /// keeps refused, as line RG-XT item X7-6 does (rows `db.x76.blastn.sev_later.f6.reject`,
-    /// `db.x76.blastn.sev_other.f6.reject`): NCBI's scope of a `-subject` search also holds the
-    /// records and keeps a sequence's first lookup for the run
+    /// None (`NotNoted::NoHolder`): a `-subject` record's find (`Named::Record`) by its Seq-align
+    /// id or its display id, which LOSAT keeps refused, as line RG-XT item X7-6 does (rows
+    /// `db.x76.blastn.sev_later.f6.reject`, `db.x76.blastn.sev_other.f6.reject`,
+    /// `db.x76.blastn.disp_several.f0.reject`): NCBI's scope of a `-subject` search also holds
+    /// the records and keeps a sequence's first lookup for the run
     /// (`query_batch::SubjectFinds::resolve`).
     Refused,
 }

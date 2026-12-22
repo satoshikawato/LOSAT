@@ -1013,8 +1013,9 @@ impl SearchPath {
     /// depends on its directories. `cwd` holds the working directory as `CDir::GetCwd` reads it
     /// (empty where it does not; the first directory of that path) once it is read: by the
     /// caller, else here for a rooted name that is there (whether `GetCwd` reads it decides),
-    /// else it is the one that the made search path read, so that the look-up reads it once
-    /// (twice for a rooted name in a working directory that `GetCwd` does not read, as dev's);
+    /// else it is the one that the made search path read, so that the look-up reads it at most
+    /// once (twice, as dev's, where the caller read it and the name is relative, and for a rooted
+    /// name in a working directory that `GetCwd` does not read);
     /// it is read wherever the database is found. Where the database is, with what `take`
     /// takes from where the look-up found it ([`Found`]: also whether by the name's spelling,
     /// which the walk of the search path tells without reading a directory's bytes again; the
@@ -2300,12 +2301,12 @@ fn resolve_one_found<T>(
     search: &dyn Fn() -> SearchPath,
     take: impl FnOnce(&Found) -> T,
 ) -> Result<(T, Result<AliasTree, SeqDbError>, Vec<Vec<u8>>), Option<SearchPath>> {
-    // The working directory is read once by the removal (`LocalCopy::Noted`), as by dev's (twice,
-    // as by dev's, for a rooted name in a working directory that `GetCwd` does not read): where
-    // `find_db` asks whether `GetCwd` reads it (a rooted name that is there), else by the search
-    // path that `find_db` makes (a relative name), and that read is the local copy's directory
-    // of the volumes that an alias file names. A look-up (`LocalCopy::CurrentDir`) reads it at
-    // once for the local copy, as dev's does (then its search path reads it again for a
+    // The working directory is read at most once by the removal (`LocalCopy::Noted`), as by dev's
+    // (twice, as by dev's, for a rooted name in a working directory that `GetCwd` does not read):
+    // where `find_db` asks whether `GetCwd` reads it (a rooted name that is there), else by the
+    // search path that `find_db` makes (a relative name), and that read is the local copy's
+    // directory of the volumes that an alias file names. A look-up (`LocalCopy::CurrentDir`) reads
+    // it at once for the local copy, as dev's does (then its search path reads it again for a
     // relative name, as on dev).
     let cwd = std::cell::OnceCell::new();
     if matches!(local_copy, LocalCopy::CurrentDir) {
@@ -2404,10 +2405,14 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //   P-D41OA-TOTr1 P1, 2026-12-23). LOSAT's listing fails there, as NCBI's
 //   does where the restart finds nothing (makeblastdb: probe P1ctl;
 //   makeprofiledb: by NCBI's code), and each program ends as NCBI's does
-//   then. makeblastdb removes only the LMDB files, the old alias file stays
-//   beside the new volumes, and the final open ends with exit status 2
-//   ("Could not find volume or alias file ..."). makeprofiledb removes its
-//   RPS and LMDB files and ends with exit status 0: a build of one volume
+//   then. makeblastdb removes only the LMDB files: a build of one volume
+//   (P1ctl's) leaves the old alias file beside the new volume, and the final
+//   open ends with exit status 2 ("Could not find volume or alias file
+//   ..."); one of several volumes, or one with `-gi_mask`, writes its own
+//   alias file over the old one (`WriteDb::close_inner`, `make_alias`) and
+//   ends with exit status 0. makeprofiledb removes its RPS files up to the
+//   first missing volume number (as NCBI's loop, makeprofiledb.cpp:689-710)
+//   and its LMDB files and ends with exit status 0: a build of one volume
 //   leaves the old alias file, which hides the new volume; one of several
 //   writes the new alias file over the old one.
 /// The files of the one database `db_base` for its removal: what `take` takes from where the name

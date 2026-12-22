@@ -1871,7 +1871,8 @@ pub(crate) fn ncbi_cwd() -> Option<OsString> {
 }
 
 // No NCBI counterpart: a test's count of the reads of the working directory ([`ncbi_cwd`], the
-// process's one reader of it) on its thread, so that a test can pin how often a look-up reads it.
+// one reader of it on the removal's path) on its thread, so that a test can pin how often a
+// look-up reads it.
 #[cfg(test)]
 thread_local! {
     static CWD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };

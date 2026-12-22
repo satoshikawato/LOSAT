@@ -2235,8 +2235,9 @@ fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
 /// once, as dev's did: for a rooted name that is there (makeblastdb's), where the look-up asks
 /// whether `GetCwd` reads it; for a relative name (makeprofiledb's), where the look-up makes the
 /// search path. That read is the local copy's directory of the volumes that an alias file names.
-/// A database of one volume looks for no local copy. The count is of the process's one reader
-/// (`blastinput::ncbi_environment::ncbi_cwd`), so a direct call to it counts too.
+/// A database of one volume looks for no local copy. The count is of
+/// `blastinput::ncbi_environment::ncbi_cwd`, the one reader of the working directory on the
+/// removal's path, so a direct call to it counts too.
 #[test]
 fn the_removal_s_listing_reads_the_working_directory_once() {
     let dir = crate::utils::test_dir::TempDir::unique("losat-2224-cwd");

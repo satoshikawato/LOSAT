@@ -153,7 +153,7 @@ The key lines have the same length, so `.psi` (the first key of each page) does 
 
 Python 3 standard library only; makeblastdb, blastdbcmd, psiblast and makeprofiledb are NCBI's (the comparison oracle
 builds the inputs, under the caller's `flock` on the oracle lock; makeprofiledb writes the build date into the
-index files, so a rebuild of `pdbdualdom` and `pdbdualdoms` differs from the files in their dates alone).
+index files, so a rebuild of `pdbdualdom`, `pdbdualdoms` and `pdbdualdomn` differs from the files in their dates alone).
 """
 import os
 import random

@@ -2818,7 +2818,8 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
     let words = "has the Seq-id of a query read with -parse_deflines (or of the PSSM query of \
                  -in_pssm) in the query batch that reports it (in any with outfmt 5; NCBI BLAST+ \
                  writes that query in its place with its title, a PSSM query whose title LOSAT's \
-                 makeblastdb does not make either)";
+                 makeblastdb does not make either (it refuses that Bioseq as an entry of its own, \
+                 or ends there)); this is not supported by LOSAT's BLASTP";
     for writer in TITLE_WRITERS.map(Some).into_iter().chain([None]) {
         let (checked, noted) = check_with(writer);
         let refusal = checked.unwrap_err();

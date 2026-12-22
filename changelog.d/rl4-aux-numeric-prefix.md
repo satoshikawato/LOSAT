@@ -1,0 +1,8 @@
+- `rpsblast`, `rpstblastn` and `deltablast -rpsdb`: a profile database's `.aux` file is now read as
+  NCBI BLAST+ reads it when a value has extra characters after its number, where LOSAT refused the
+  database before: each number is read up to the first character that cannot continue it, and the
+  rest is read as the next value (a length written `190.5` is the length 190 followed by the K value
+  0.5, so the later K values move one profile on, as in NCBI's search; a K value written
+  `4.16e-02x` is 0.0416). Bytes after the values of the database's profiles, also bytes that are not
+  UTF-8, are no longer read. A K value of 0 (what NCBI reads for a K value that is not a number) and
+  a K value above about 1.5e308 are still refused.

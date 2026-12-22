@@ -12,7 +12,7 @@ fn words(values: &[i32]) -> Vec<u8> {
 
 /// A volume of two profiles (lengths 3 and 2), with `columns` columns, whose table holds
 /// the word ending at row 2 in a cell and three words in one overflow run.
-pub(crate) fn write_volume(dir: &Path, columns: usize, aux: &str) -> PathBuf {
+pub(crate) fn write_volume(dir: &Path, columns: usize, aux: impl AsRef<[u8]>) -> PathBuf {
     let base = dir.join("v");
     let magic = if columns == 26 {
         RPS_MAGIC_NUM
@@ -46,27 +46,144 @@ const AUX: &str =
 
 #[test]
 fn the_aux_text_is_read_as_the_streams_do() {
-    let aux = parse_aux(AUX).unwrap();
+    let aux = parse_aux(AUX.as_bytes()).unwrap();
     assert_eq!(aux.matrix, "BLOSUM62");
     assert_eq!((aux.gap_open, aux.gap_extend, aux.scale), (11, 1, 100.0));
     assert_eq!(aux.karlin_k, vec![0.041, 0.039]);
     // Any white space separates the tokens: that of the C locale's `isspace`, `\v` too.
-    assert_eq!(parse_aux(&AUX.replace('\n', " \t")).unwrap(), aux);
-    assert_eq!(parse_aux(&AUX.replace('\n', "\x0b\x0c\r")).unwrap(), aux);
+    assert_eq!(parse_aux(AUX.replace('\n', " \t").as_bytes()).unwrap(), aux);
+    assert_eq!(
+        parse_aux(AUX.replace('\n', "\x0b\x0c\r").as_bytes()).unwrap(),
+        aux
+    );
     // The pairs are read as NCBI's loop reads them while its stream has not failed: up to the
-    // first token that does not read (a last length without its K, a length or a K that is not a
-    // number), the pairs read stay.
-    for tail in ["7\n", "junk\n", "7\nK\n", "7\n1.5\nmore\n"] {
-        let kept = parse_aux(&format!("{AUX}{tail}")).unwrap();
-        assert_eq!(kept.karlin_k[..2], aux.karlin_k[..], "{tail:?}");
+    // first read that fails. A last length without its K, or a length that is not a number,
+    // adds no K; a K that is not a number adds the 0 that its failed read writes (review N1 of
+    // #2044 round 2: `7 K` gives the K values 0.041, 0.039 and 0).
+    let tails: [(&str, &[f64]); 4] = [
+        ("7\n", &[]),
+        ("junk\n", &[]),
+        ("7\nK\n", &[0.0]),
+        ("7\n1.5\nmore\n", &[1.5]),
+    ];
+    for (tail, more) in tails {
+        let kept = parse_aux(format!("{AUX}{tail}").as_bytes()).unwrap();
         assert_eq!(
-            kept.karlin_k.len(),
-            2 + usize::from(tail.starts_with("7\n1.5"))
+            kept.karlin_k,
+            [&aux.karlin_k[..], more].concat(),
+            "{tail:?}"
         );
     }
-    // A token of the header of the wrong kind, or a header that is not complete: no values.
-    assert!(parse_aux(&AUX.replace("\n11\n", "\neleven\n")).is_none());
-    assert!(parse_aux("BLOSUM62\n11\n1\n0.0\n0.0\n0\n0\n").is_none());
+    // A read of the header that fails, or a header that is not complete: no values. (`11.5`
+    // reads 11, and the next read, an integer, fails at `.5`; a scale that does not read writes
+    // 0 and fails the stream before the pairs.)
+    assert!(parse_aux(AUX.replace("\n11\n", "\neleven\n").as_bytes()).is_none());
+    assert!(parse_aux(AUX.replace("\n11\n", "\n11.5\n").as_bytes()).is_none());
+    assert!(parse_aux(AUX.replace("100.000000", "x").as_bytes()).is_none());
+    assert!(parse_aux(b"BLOSUM62\n11\n1\n0.0\n0.0\n0\n0\n").is_none());
+}
+
+/// The `.aux` of `AUX`'s header and the pairs `pairs`.
+fn aux_of_pairs(pairs: &str) -> Vec<u8> {
+    let header = AUX.strip_suffix("3\n4.1e-02\n2\n3.9e-02\n").unwrap();
+    format!("{header}{pairs}").into_bytes()
+}
+
+/// The K values of the `.aux` of `AUX`'s header and the pairs `pairs`.
+fn k_of_pairs(pairs: &str) -> Vec<f64> {
+    parse_aux(&aux_of_pairs(pairs)).unwrap().karlin_k
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-218
+/// A number is read as the longest prefix of the bytes that has a number's form, and the rest
+/// stays for the next read, as NCBI's stream reads it on Linux (libstdc++), on every platform:
+/// a length `3.5` is 3, and `.5` is the K after it, so each K moves one pair on (NCBI BLAST+
+/// 2.17.0 rpsblast writes the E-values of the K values 0.5, 0.00197753 and 0.04267151 for such a
+/// `.aux` of three profiles: rows `db.rps.auxpre.*` of `tests/db_search_manifest/rpsblast.tsv`).
+#[test]
+fn a_number_is_read_up_to_the_first_byte_not_of_its_form() {
+    assert_eq!(
+        k_of_pairs("3.5\n4.1e-02\n2\n3.9e-02\n"),
+        [0.5, 0.001, 0.039]
+    );
+    // A K with bytes after its number: the number; the next length's read fails at them.
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n3.9e-02x\n"), [0.041, 0.039]);
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n3.9e-02\u{a0}\n"), [0.041, 0.039]);
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n1e5abc\n"), [0.041, 100000.0]);
+    // `0x10` is the number 0, and `x10` ends the pairs.
+    assert_eq!(k_of_pairs("3\n0x10\n2\n3.9e-02\n"), [0.0]);
+    // A length with bytes after its number: the K's read starts at them, and fails (0).
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2x\n3.9e-02\n"), [0.041, 0.0]);
+    // Signs, leading zeros, a `.` with no digit after it, an exponent after either.
+    assert_eq!(
+        k_of_pairs("+3\n.5e-1\n-002\n4.e-2\n0003\n+0.125\n"),
+        [0.05, 0.04, 0.125]
+    );
+    // A length outside the integers of 32 bits ends the pairs without a K.
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2147483648\n3.9e-02\n"), [0.041]);
+    assert_eq!(
+        k_of_pairs("3\n4.1e-02\n-2147483648\n3.9e-02\n"),
+        [0.041, 0.039]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:216-217
+/// A K whose read fails is the value that the failed read writes, and ends the pairs: 0 for a
+/// text that is not a whole number (`inf`, `nan`, `1e`, `.`, `-`), `f64::MAX` with its sign for
+/// a number beyond the range of `f64`; a number below the range is 0 or the subnormal number,
+/// and the pairs go on.
+#[test]
+fn a_k_that_does_not_read_is_the_value_of_its_failed_read() {
+    for k in ["inf", "nan", "infinity", "1e", "1e+", ".", "-", ".e5", "e5"] {
+        assert_eq!(k_of_pairs(&format!("3\n{k}\n2\n3.9e-02\n")), [0.0], "{k}");
+    }
+    assert_eq!(k_of_pairs("3\n1e400\n2\n3.9e-02\n"), [f64::MAX]);
+    assert_eq!(k_of_pairs("3\n-1e400\n2\n3.9e-02\n"), [-f64::MAX]);
+    assert_eq!(k_of_pairs("3\n1e-400\n2\n3.9e-02\n"), [0.0, 0.039]);
+    let subnormal = k_of_pairs("3\n1e-310\n2\n3.9e-02\n");
+    assert_eq!(subnormal, [1e-310, 0.039]);
+    assert!(subnormal[0].is_subnormal());
+    // A last K cut short at the end of the file: its read fails (0).
+    assert_eq!(k_of_pairs("3\n4.1e-02\n2\n3.9e"), [0.041, 0.0]);
+}
+
+/// The bytes after the pairs are not read: an `.aux` with a byte that is not UTF-8 there opens.
+/// The K values of the profiles must be positive, and their search's K (1.2 times each) finite;
+/// one that is 0 (a K that does not read, as of a length `2x`) is refused here, where NCBI
+/// writes E-values of 0 (a later item).
+#[test]
+fn a_volume_opens_with_any_bytes_after_its_pairs_and_refuses_ks_out_of_range() {
+    let dir = scratch("aux-k");
+    let open = |pairs: &[u8]| {
+        let mut aux = aux_of_pairs("");
+        aux.extend_from_slice(pairs);
+        let base = write_volume(&dir, 28, aux);
+        RpsVolumeFiles::open(&base, &[3, 2]).map(|files| files.aux.karlin_k.clone())
+    };
+    assert_eq!(
+        open(b"3\n4.1e-02\n2\n3.9e-02\n\xff\n"),
+        Ok(vec![0.041, 0.039])
+    );
+    assert_eq!(
+        open(b"3\n4.1e-02\n2\n3.9e-02\xe9t\xe9\n"),
+        Ok(vec![0.041, 0.039])
+    );
+    assert_eq!(open(b"3\n4.1e-02\n2\n1.4e308\n"), Ok(vec![0.041, 1.4e308]));
+    let refused = |pairs: &[u8], what: &str| match open(pairs) {
+        Err(RpsOpenError::Refused(text)) => assert!(text.contains(what), "{text}"),
+        other => panic!("{:?}: {other:?}", String::from_utf8_lossy(pairs)),
+    };
+    let not_positive = "has a K value that is not positive";
+    refused(b"3\n4.1e-02\n2x\n3.9e-02\n", not_positive);
+    refused(
+        b"3\nK\n2\n3.9e-02\n",
+        "has 1 Karlin-Altschul K values for 2 profiles",
+    );
+    refused(b"3\n4.1e-02\n2\nK\n", not_positive);
+    refused(b"3\n4.1e-02\n2\n-1e400\n", not_positive);
+    let infinite = "has a K value of which the search's K (1.2 times it) is not finite";
+    refused(b"3\n4.1e-02\n2\n1e400\n", infinite);
+    refused(b"3\n4.1e-02\n2\n1.6e308\n", infinite);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-191
@@ -92,10 +209,8 @@ fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
     // header is not complete (no values); elsewhere it is the last byte of the name, which `>>`
     // of a string reads up to the white space after it, and the rest of the file reads as before.
     let cut = AUX.replacen("BLOSUM62\n", "BLOSUM62\x1a\n", 1);
-    let read_as = |line_ends: LineEnds| {
-        let text = line_ends.text_mode_read(cut.clone().into_bytes());
-        parse_aux(&String::from_utf8(text).unwrap())
-    };
+    let read_as =
+        |line_ends: LineEnds| parse_aux(&line_ends.text_mode_read(cut.clone().into_bytes()));
     assert_eq!(read_as(LineEnds::Windows), None);
     let named = RpsAux {
         matrix: "BLOSUM62\x1a".to_string(),

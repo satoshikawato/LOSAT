@@ -136,8 +136,11 @@ impl From<RpsOpenError> for RpsVolumeFault {
 /// The contents of the `.aux` file.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:193-225
-/// The loop pushes one more K after the last pair (the extraction that fails at the end of the
-/// file); it is never indexed and not kept here.
+/// The loop pushes a K in each round while its stream has not failed: in the round whose length
+/// does not read (as at the end of the file) a K that no read wrote, which is not kept here (NCBI
+/// reads it only for a profile that the file has no K for, which LOSAT refuses); in the round
+/// whose K does not read, the value that the failed read writes (`AuxStream::double`), which is
+/// kept.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RpsAux {
     pub(crate) matrix: String,
@@ -147,46 +150,173 @@ pub(crate) struct RpsAux {
     pub(crate) karlin_k: Vec<f64>,
 }
 
-/// The `.aux` text with the white space of the C locale (`isspace`, which the C++ stream's `>>`
-/// skips) made that of `split_ascii_whitespace`, which takes all of it but `\v`: the text
-/// itself when it holds no `\v` (one scan), else a copy with each `\v` a space.
-fn aux_spaced(text: &str) -> std::borrow::Cow<'_, str> {
-    if text.as_bytes().contains(&b'\x0b') {
-        std::borrow::Cow::Owned(text.replace('\x0b', " "))
-    } else {
-        std::borrow::Cow::Borrowed(text)
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:184
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-218
+/// The `.aux` text read as NCBI's input stream reads it with `>>` in the C locale, by the rules
+/// of the C++ library of NCBI's Linux build (libstdc++, the platform of the reference build), on
+/// every platform. Each read first skips the white space of the C locale (`ncbi_str::is_space`);
+/// at the end of the text, or once a read has failed, a read fails and writes nothing (a failed
+/// stream reads nothing more). A number is read as the longest prefix of the bytes that has its
+/// form, and the rest stays for the next read: `7.5` read as an integer is 7, and the next read
+/// starts at `.5`.
+struct AuxStream<'a> {
+    bytes: &'a [u8],
+    at: usize,
+    failed: bool,
+}
+
+impl<'a> AuxStream<'a> {
+    fn new(bytes: &'a [u8]) -> Self {
+        Self {
+            bytes,
+            at: 0,
+            failed: false,
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.bytes.get(self.at).copied()
+    }
+
+    /// Skips the white space before a read; false (the stream has failed) at the end of the
+    /// text, or when the stream failed before.
+    fn start(&mut self) -> bool {
+        if !self.failed {
+            while self.peek().is_some_and(crate::ncbi_str::is_space) {
+                self.at += 1;
+            }
+            self.failed = self.at == self.bytes.len();
+        }
+        !self.failed
+    }
+
+    /// Takes a `+` or `-` at the read position: true for a `-`.
+    fn sign(&mut self) -> bool {
+        let sign = self.peek();
+        if matches!(sign, Some(b'+' | b'-')) {
+            self.at += 1;
+        }
+        sign == Some(b'-')
+    }
+
+    /// `>>` of a string: the bytes up to the next white space.
+    fn word(&mut self) -> Option<&'a [u8]> {
+        if !self.start() {
+            return None;
+        }
+        let begin = self.at;
+        while self
+            .peek()
+            .is_some_and(|byte| !crate::ncbi_str::is_space(byte))
+        {
+            self.at += 1;
+        }
+        Some(&self.bytes[begin..self.at])
+    }
+
+    /// `>>` of an `int`: an optional sign and the decimal digits after it. `None` when the read
+    /// fails: no digit (a sign alone, `.5`, `inf`, a byte that is not ASCII), a value outside
+    /// `i32`, or nothing to read. The value that a failed read writes (0 or the nearer bound of
+    /// `i32`) is never read by NCBI: a header with a failed read is read no further, and a
+    /// profile's length is not used.
+    fn int(&mut self) -> Option<i32> {
+        if !self.start() {
+            return None;
+        }
+        let negative = self.sign();
+        let digits = self.at;
+        let mut value = 0i64;
+        while let Some(digit @ b'0'..=b'9') = self.peek() {
+            value = value
+                .saturating_mul(10)
+                .saturating_add(i64::from(digit - b'0'));
+            self.at += 1;
+        }
+        let read = if self.at > digits {
+            i32::try_from(if negative { -value } else { value }).ok()
+        } else {
+            None
+        };
+        self.failed = read.is_none();
+        read
+    }
+
+    /// `>>` of a `double`: the value written, `None` when nothing is written (nothing to read).
+    /// The number is the longest prefix of the form: an optional sign, digits with at most one
+    /// `.` among them, then, after one of the digits, an `e` or `E` with an optional sign and
+    /// digits (no `.` after it); `0x10` reads as `0` and leaves `x10`. Its text is converted
+    /// whole (correctly rounded, as the C library of NCBI's build converts it). A text that is not
+    /// a whole number (`1e`, `1e+`, `.`, `-`, or none at all: `inf`, `nan`, `x`) writes 0 and
+    /// fails the stream; a number beyond the range of `f64` writes `f64::MAX` with its sign and
+    /// fails the stream; one below it is 0 or the subnormal number, and the stream goes on.
+    fn double(&mut self) -> Option<f64> {
+        if !self.start() {
+            return None;
+        }
+        let begin = self.at;
+        self.sign();
+        let (mut digit, mut point, mut exponent) = (false, false, false);
+        loop {
+            match self.peek() {
+                Some(b'0'..=b'9') => digit = true,
+                Some(b'.') if !point && !exponent => point = true,
+                Some(b'e' | b'E') if digit && !exponent => {
+                    exponent = true;
+                    if matches!(self.bytes.get(self.at + 1), Some(b'+' | b'-')) {
+                        self.at += 1;
+                    }
+                }
+                _ => break,
+            }
+            self.at += 1;
+        }
+        // The bytes taken are ASCII: digits, signs, `.`, `e` and `E`.
+        let number = std::str::from_utf8(&self.bytes[begin..self.at])
+            .ok()
+            .and_then(|text| text.parse::<f64>().ok());
+        Some(match number {
+            Some(value) if value.is_infinite() => {
+                self.failed = true;
+                f64::MAX.copysign(value)
+            }
+            Some(value) => value,
+            None => {
+                self.failed = true;
+                0.0
+            }
+        })
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:207-218
-/// Reads the `.aux` text: the tokens separated by any white space, as the C++ stream's `>>`
-/// reads them. `None` when a token of the header is not of its kind or the header is short (NCBI's
-/// stream then fails and leaves its values unset). The pairs (length, K) that follow are read as
+/// Reads the `.aux` text (the bytes that the text mode of the platform reads,
+/// `files::read_text_file`) as NCBI's stream reads it (`AuxStream`). `None` when a read of the
+/// header fails (a value not of its kind, a header that is not complete): NCBI then reads the
+/// scale or the K values where no read wrote them. The pairs (length, K) that follow are read as
 /// NCBI's loop reads them while its stream has not failed: up to the end of the text or the first
-/// token that does not read (a length that is not a number, a K that is not a number, a last
-/// length without its K), where the stream fails and NCBI goes on with the pairs read; only the K
-/// of the profiles the database has are used. Not yet as NCBI: a token of a number followed by
-/// other bytes (`7.5` as a length, `0.05x`), of which NCBI's `>>` reads the number and leaves the
-/// rest for the next read, does not read here.
-pub(crate) fn parse_aux(text: &str) -> Option<RpsAux> {
-    let text = aux_spaced(text);
-    let mut tokens = text.split_ascii_whitespace();
-    let matrix = tokens.next()?.to_string();
-    let gap_open = tokens.next()?.parse::<i32>().ok()?;
-    let gap_extend = tokens.next()?.parse::<i32>().ok()?;
+/// read that fails, whose value is kept when it is a K's and not when it is a length's
+/// (`RpsAux`). Only the K of the profiles that the database has are used.
+pub(crate) fn parse_aux(text: &[u8]) -> Option<RpsAux> {
+    let mut stream = AuxStream::new(text);
+    // The name is compared with `BLOSUM62` and shown in LOSAT's refusal of another matrix.
+    let matrix = String::from_utf8_lossy(stream.word()?).into_owned();
+    let gap_open = stream.int()?;
+    let gap_extend = stream.int()?;
     for _ in 0..2 {
-        tokens.next()?.parse::<f64>().ok()?;
+        stream.double()?;
     }
     for _ in 0..2 {
-        tokens.next()?.parse::<i32>().ok()?;
+        stream.int()?;
     }
-    let scale = tokens.next()?.parse::<f64>().ok()?;
+    let scale = stream.double()?;
+    if stream.failed {
+        return None;
+    }
     let mut karlin_k = Vec::new();
-    while let (Some(Ok(_)), Some(Ok(k))) = (
-        tokens.next().map(str::parse::<i32>),
-        tokens.next().map(str::parse::<f64>),
-    ) {
-        karlin_k.push(k);
+    while stream.int().is_some() {
+        match stream.double() {
+            Some(k) => karlin_k.push(k),
+            None => break,
+        }
     }
     Some(RpsAux {
         matrix,
@@ -726,15 +856,13 @@ impl RpsVolumeFiles {
                 "a profile database whose {what} is not supported by LOSAT's {program}"
             ))
         };
-        let aux_text = std::str::from_utf8(&aux_text).ok();
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:205-209
         // An `.aux` of no token leaves the matrix name empty (the stream fails without throwing):
         // the files open, and the batch's score blocks fail (`RpsVolumeFault::NoMatrix`).
-        if aux_text.is_some_and(|text| text.bytes().all(crate::ncbi_str::is_space)) {
+        if aux_text.iter().all(|&byte| crate::ncbi_str::is_space(byte)) {
             return Err(RpsVolumeFault::NoMatrix);
         }
-        let aux = aux_text
-            .and_then(parse_aux)
+        let aux = parse_aux(&aux_text)
             .ok_or_else(|| refused(".aux file is not NCBI's text (matrix, gap costs, statistics, scale, then pairs of a length and a K)"))?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:139-149
         if loo_magic != rps_magic {
@@ -798,6 +926,19 @@ impl RpsVolumeFiles {
             .any(|k| !(k.is_finite() && *k > 0.0))
         {
             return Err(refused(".aux file has a K value that is not positive").into());
+        }
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1192-1193
+        // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_traceback.c:1234-1235
+        // The search's K of a profile is 1.2 times the file's (`RPS_K_MULT`): infinite for a K
+        // above `f64::MAX / 1.2`, as `f64::MAX`, the K of a number beyond the range of `f64`.
+        if aux.karlin_k[..num_profiles]
+            .iter()
+            .any(|k| !(crate::algorithm::rps_search::RPS_K_MULT * k).is_finite())
+        {
+            return Err(refused(
+                ".aux file has a K value of which the search's K (1.2 times it) is not finite",
+            )
+            .into());
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:154-160
         let header = loo

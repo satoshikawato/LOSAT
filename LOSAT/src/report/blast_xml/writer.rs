@@ -403,6 +403,15 @@ pub trait StructuredXml {
     where
         F: FnOnce(&mut HitSink<'_>) -> Result<()>;
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-595
+    /// The read of the run's rank that NCBI's making of the next query's id makes, whose id and
+    /// title were made before with the run's settled rank (`QueryIdRead`): blast_formatter's
+    /// query in BLAST XML (once for the header that the first query fills, once for its
+    /// `Iteration`), and the database sequence that the scope gives a search's dropped query in
+    /// XML2 and JSON (`report::query_bioseq::DroppedFind`: once for each `Search` that shows
+    /// it). The next `query` takes it; a query without one reads nothing.
+    fn read_next_query(&mut self, read: QueryIdRead);
+
     /// Appends the end of the document (the epilog), after the last query.
     fn finish(&mut self, out: &mut Vec<u8>) -> Result<()>;
 
@@ -669,13 +678,6 @@ impl BlastXmlWriter {
         }
     }
 
-    /// The read of the run's rank that the making of the next query's id makes (blast_formatter's
-    /// query, whose id and title it made before with the run's settled rank): once for the
-    /// header that the first query fills, once for its `Iteration`.
-    pub fn read_next_query(&mut self, read: QueryIdRead) {
-        self.query_read = read;
-    }
-
     /// The id and title of `query` that the header or `Iteration` made now writes
     /// (`QueryIdRead::made_or_caught`), with the post of a failed read before the `at` bytes of the output.
     fn query_id_read<'q>(
@@ -702,6 +704,11 @@ impl BlastXmlWriter {
 }
 
 impl StructuredXml for BlastXmlWriter {
+    /// Read once for the header that the first query fills, once for its `Iteration`.
+    fn read_next_query(&mut self, read: QueryIdRead) {
+        self.query_read = read;
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:745-760
     /// BLAST XML's message: NCBI formats one query per call (blast_format.cpp:708-740), so the
     /// label is always `Q(0/1` (without its `)`), then `what()`. The `Iteration` stays open after

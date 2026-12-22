@@ -3100,8 +3100,9 @@ fn case_holders(
 /// The database sequence that NCBI's scope gives a dropped query in its XML2 and JSON report
 /// (`found_dropped_query`): the Bioseq that the data loader makes for the query's Seq-id (the ids
 /// and title of the first definition line that holds it, `DeflineSet::bioseq_defline`). The
-/// report's `Search` shows its id (`GetSeqIdString`, `seqid::label::seq_id_string`) and generated
-/// title with the query's own length, and each `Hsp` reads its letters at the query's positions,
+/// report's `Search` shows its id (`GetSeqIdString`, `seqid::label::seq_id_string_with`) and
+/// generated title with the query's own length, after the read of the run's rank that the id's
+/// making makes (`rank`), and each `Hsp` reads its letters at the query's positions,
 /// a gap past its end (`CAlnVec::GetWholeAlnSeqString`), and counts identities, positives and
 /// the midline on those rows (probes `m.*`, `p0.*` and `x.*` of line RG item X7-2c, NCBI BLAST+
 /// 2.17.0).
@@ -3111,6 +3112,13 @@ pub(crate) struct DroppedFind {
     pub(crate) id: Vec<u8>,
     /// `Search_query-title` (none where empty).
     pub(crate) title: Vec<u8>,
+    /// The read of the run's rank that the making of `id` makes where NCBI makes the `Search`
+    /// (`GetSeqIdString` inside the `try` of `s_SetBlastXMLSearch`), whose `catch` writes the
+    /// query's Seq-loc id with no title where it fails: `id` is made with the run's settled rank
+    /// (`seqid::rank::settled`), the text that NCBI makes after that read. The loader does not
+    /// rank the ids where it gives the Bioseq, so this can be the run's first read (a query id
+    /// without a `gi`, `believed`, and no reported subject with one before, `SubjectRank::at_load`).
+    pub(crate) rank: crate::seqid::rank::PrintedRank,
     /// The sequence's letters (iupacaa).
     letters: Vec<u8>,
 }
@@ -3156,7 +3164,12 @@ impl DroppedFind {
             .map(|line| &set.deflines[line])
             .ok_or_else(|| refused("which no definition line of it holds"))?;
         let mut id = Vec::new();
-        crate::seqid::label::seq_id_string(&defline.ids, &mut id);
+        let Ok(()) = crate::seqid::label::seq_id_string_with(
+            crate::seqid::rank::settled(),
+            &defline.ids,
+            &mut id,
+        );
+        let rank = crate::seqid::rank::PrintedRank::of(&defline.ids);
         let stored = defline.title.as_deref().unwrap_or_default();
         let mut facts = crate::report::defline::bioseq_facts(&defline.ids);
         facts.has_source = set.first_source_taxid(Some(&*loader_id)).is_some();
@@ -3183,7 +3196,12 @@ impl DroppedFind {
             })
             .collect::<Option<Vec<u8>>>()
             .ok_or_else(|| refused("with a letter outside NCBIstdaa"))?;
-        Ok(DroppedFind { id, title, letters })
+        Ok(DroppedFind {
+            id,
+            title,
+            rank,
+            letters,
+        })
     }
 
     /// The row of an `Hsp` of the query whose row is `row` (a FASTA query's: `-` only for its

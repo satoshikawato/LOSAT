@@ -10,7 +10,9 @@ use anyhow::Result;
 
 use crate::ncbi_exception::program_prefix;
 use crate::report::blast_xml::hsp::{round6, MaskLetter};
-use crate::report::blast_xml::records::{HitTaxonomy, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats};
+use crate::report::blast_xml::records::{
+    HitTaxonomy, QueryIdRead, XmlHit, XmlHsp, XmlQuery, XmlRun, XmlStats,
+};
 use crate::report::blast_xml::writer::{
     count_hsp, int_member, real_member, replaced_posts, report_part, string_member,
     subject_pos_member, BufferSizes, DocumentPost, DocumentPosts, HitSink, HitWrite, HspSink,
@@ -1201,6 +1203,9 @@ pub struct Xml2Writer<F: SideFiles = NoSideFiles> {
     report: Vec<u8>,
     /// The caller's output buffer between its calls (`StructuredXml::take_out`).
     out: Vec<u8>,
+    /// The read of the run's rank that the making of the next `Search`'s id makes
+    /// (`StructuredXml::read_next_query`).
+    query_read: QueryIdRead,
 }
 
 impl Xml2Writer<NoSideFiles> {
@@ -1237,6 +1242,7 @@ impl<F: SideFiles> Xml2Writer<F> {
             scratch: Scratch::default(),
             report: Vec::new(),
             out: Vec::new(),
+            query_read: QueryIdRead::default(),
         }
     }
 
@@ -1258,6 +1264,26 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
     where
         H: FnOnce(&mut HitSink<'_>) -> Result<()>,
     {
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-595
+        // The `Search`'s id is made first, in the `try` whose `catch` writes the query's Seq-loc
+        // id with no title (`QueryIdRead::made_or_caught`), before any byte of the report: a
+        // failed read posts before it (`read_post`). A result that joins the held report shows
+        // the id of its first `Search` (`HeldSearches::id`, the made one): the same ids, whose
+        // read there moved the run on, so its own read gives that rank.
+        let read = std::mem::take(&mut self.query_read);
+        let (shown_id, shown_title, failed) = read.made_or_caught(query.id, query.title);
+        let read_post = failed.map(|error| {
+            crate::ncbi_exception::error_post_line(
+                None,
+                program_prefix(run.app),
+                error.post().as_bytes(),
+            )
+        });
+        let shown = XmlQuery {
+            id: shown_id,
+            title: shown_title,
+            ..*query
+        };
         let (params, scratch) = (&self.params, &mut self.scratch);
         let kind = self.document.kind();
         if query.joins_held {
@@ -1267,6 +1293,12 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                 return Ok(());
             }
             if let Some(held) = self.document.held_report() {
+                if read_post.is_some() {
+                    anyhow::bail!(
+                        "LOSAT internal error: the read of the rank of a gi that a Search joining \
+                         a held report makes fails after its first Search's read"
+                    );
+                }
                 return join_search(held, kind, params, scratch, run, query, out.len(), hits);
             }
         }
@@ -1287,6 +1319,10 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
         if !self.document.holds_back() {
             self.document.start_report_in_parts(out)?;
             let start = out.len();
+            if let Some(text) = read_post {
+                self.document.post_at(start, text);
+            }
+            let query = &shown;
             let report = &mut self.report;
             report.clear();
             let mut parts = ReportParts::new(&mut self.document, out, run.app, kind);
@@ -1353,7 +1389,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                         &mut enc,
                         run,
                         params,
-                        query,
+                        &shown,
                         masks,
                         1,
                         scratch,
@@ -1377,7 +1413,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
                         &mut enc,
                         run,
                         params,
-                        query,
+                        &shown,
                         masks,
                         1,
                         scratch,
@@ -1404,6 +1440,7 @@ impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
             held.len = query.len;
             held.masks.clear();
             held.masks.extend_from_slice(masks);
+            held.read_post = read_post;
         }
         made
     }

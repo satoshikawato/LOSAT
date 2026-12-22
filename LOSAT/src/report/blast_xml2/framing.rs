@@ -347,7 +347,9 @@ pub fn prolog_bytes(kind: Xml2Kind) -> Vec<u8> {
 /// an iterative database search), how many results it holds (`count`, which numbers the next
 /// `Iteration`), the id, title and length that its first `Search` shows and the masks that it
 /// lists and applies (NCBI's report shows every `Search` with its query `m_Query` and the masks
-/// of its first result), and whether its stream threw (no later `Search` is written). The
+/// of its first result), whether its stream threw (no later `Search` is written), and the post of
+/// the failed read of the run's rank that its first `Search`'s id made (`read_post`,
+/// `StructuredXml::read_next_query`: the report's first post where NCBI makes it, `arrive`). The
 /// buffers are reused from report to report.
 #[derive(Clone, Debug, Default)]
 pub struct HeldSearches {
@@ -359,6 +361,7 @@ pub struct HeldSearches {
     pub(super) len: i32,
     pub(super) masks: Vec<crate::report::blast_xml::QueryMask>,
     pub(super) cut: bool,
+    pub(super) read_post: Option<Vec<u8>>,
 }
 
 /// The held report of a `-subject` run as a result that joins it changes it
@@ -559,6 +562,16 @@ impl<F: SideFiles> Xml2Document<F> {
     /// (`StructuredXml::take_posts`).
     pub fn take_posts(&mut self) -> DocumentPosts {
         std::mem::take(&mut self.posts)
+    }
+
+    /// Posts `text` before the `at` bytes of the output buffer of the call that writes them (a
+    /// report written at once posts what its making posted before its first byte there).
+    pub(super) fn post_at(&mut self, at: usize, text: Vec<u8>) {
+        self.posts.posts.push(DocumentPost {
+            at,
+            text,
+            cerr: false,
+        });
     }
 
     pub fn with_files(kind: Xml2Kind, delayed: bool, files: F) -> Self {
@@ -799,6 +812,9 @@ impl<F: SideFiles> Xml2Document<F> {
             return;
         }
         let hits = std::mem::take(&mut self.pending_hits);
+        // The read of the first `Search`'s id comes before its `Hit`s' loads
+        // (blastxml2_format.cpp:579-595, `HeldSearches::read_post`).
+        let mut text = self.held.read_post.take().unwrap_or_default();
         let (reads, opening, thrown) = match arrival {
             Some(arrival) => (&arrival.reads[..], &arrival.opening[..], arrival.thrown),
             None => (&[][..], &[][..], None),
@@ -809,7 +825,6 @@ impl<F: SideFiles> Xml2Document<F> {
             .max()
             .unwrap_or(0)
             .max(hits.len());
-        let mut text = Vec::new();
         let mut opened = false;
         for place in 0..places {
             for read in reads.iter().filter(|read| read.subject as usize == place) {

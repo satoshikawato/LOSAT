@@ -1185,6 +1185,7 @@ fn a_dropped_querys_row_reads_its_finds_letters() {
     let find = DroppedFind {
         id: Vec::new(),
         title: Vec::new(),
+        rank: crate::seqid::rank::PrintedRank::none(),
         letters: b"ABCDEFG".to_vec(),
     };
     let mut out = b"stale".to_vec();
@@ -1209,6 +1210,7 @@ fn a_runs_dropped_finds_are_set_once() {
             Some(DroppedFind {
                 id: Vec::new(),
                 title: title.to_vec(),
+                rank: crate::seqid::rank::PrintedRank::none(),
                 letters: Vec::new(),
             }),
             None,
@@ -1263,6 +1265,7 @@ fn queries_that_share_a_local_id_keep_their_own_dropped_query() {
             let find = DroppedFind {
                 id: Vec::new(),
                 title: record.title.clone(),
+                rank: crate::seqid::rank::PrintedRank::none(),
                 letters: record.seq().to_vec(),
             };
             (
@@ -5125,6 +5128,7 @@ fn a_dropped_reports_hit_is_the_database_the_catch_or_the_domain_database() {
         Some(DroppedFind {
             id: Vec::new(),
             title: Vec::new(),
+            rank: crate::seqid::rank::PrintedRank::none(),
             letters: Vec::new(),
         }),
     );
@@ -5184,6 +5188,7 @@ fn a_dropped_domain_reports_hit_with_the_queries_own_or_weak_id_is_the_database(
         Some(DroppedFind {
             id: Vec::new(),
             title: Vec::new(),
+            rank: crate::seqid::rank::PrintedRank::none(),
             letters: Vec::new(),
         }),
         None,

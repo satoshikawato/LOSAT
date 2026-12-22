@@ -259,6 +259,7 @@ pub(crate) fn search(joins: bool) -> HeldSearch {
         result: ResultSet::Searched,
         joins,
         found: false,
+        read: Default::default(),
         hits: vec![hit(), hit()],
         run: Arc::new(HeldRun::of(&run(&matrix), None, (None, None))),
         of: HeldOf::Db,

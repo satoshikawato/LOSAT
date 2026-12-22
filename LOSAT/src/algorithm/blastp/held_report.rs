@@ -38,7 +38,8 @@ use crate::seqdb::DbSequence;
 /// query shows (`id`, `title`, `len`), its statistics, message and masks, its result set
 /// (`ResultSet::of_batch`: whether its batch was searched), whether it joins the report of the round before (`joins`,
 /// `XmlQuery::joins_held`: the document numbers the rounds of one report by it), whether the scope
-/// gives its dropped query a database sequence (`found`, `XmlQuery::found`), its `Hit`s
+/// gives its dropped query a database sequence (`found`, `XmlQuery::found`) and the read of the
+/// run's rank that the making of that sequence's id makes there (`read`, `QueryIdRead`), its `Hit`s
 /// in the order of the report, the run of the call that found it (`run`: a made report's head is
 /// its first `Search`'s, [`with_head_params`]), and the database whose walk loads its `Hit`s
 /// (`of`: the made report's answers of that walk are its `Hit`s', [`write_held_report`]).
@@ -52,6 +53,7 @@ pub(crate) struct HeldSearch {
     pub result: ResultSet,
     pub joins: bool,
     pub found: bool,
+    pub read: crate::report::blast_xml::records::QueryIdRead,
     pub hits: Vec<HeldSearchHit>,
     pub run: Arc<HeldRun>,
     pub of: HeldOf,
@@ -510,6 +512,13 @@ impl HeldRecords for KeptRecords<'_> {
         (search.xml_query(), &search.hits)
     }
 
+    fn read<'s>(
+        &'s self,
+        search: &'s HeldSearch,
+    ) -> Option<&'s crate::report::blast_xml::records::QueryIdRead> {
+        Some(&search.read)
+    }
+
     fn of(&self, search: &HeldSearch) -> HeldOf {
         search.of
     }
@@ -577,6 +586,16 @@ pub(crate) trait HeldRecords {
     /// The `Search` that `search` writes (its query's id, title and length, statistics, message,
     /// masks, `XmlQuery::joins_held`), and its `Hit`s in the order of the report.
     fn search<'s>(&'s self, search: &'s Self::Search) -> (XmlQuery<'s>, &'s [Self::Hit]);
+
+    /// The read of the run's rank that the making of the id that `search` shows makes where NCBI
+    /// makes the report (`StructuredXml::read_next_query`: a dropped query's database sequence,
+    /// `report::query_bioseq::DroppedFind`); `None` reads nothing.
+    fn read<'s>(
+        &'s self,
+        _search: &'s Self::Search,
+    ) -> Option<&'s crate::report::blast_xml::records::QueryIdRead> {
+        None
+    }
 
     /// The database whose walk loads the `Hit`s of `search` ([`HeldOf`]): `-db`'s, but for a
     /// deltablast domain section's.
@@ -712,6 +731,7 @@ pub(crate) fn write_held_report<W: StructuredXml, R: HeldRecords>(
     for search in searches {
         let (query, hits) = records.search(search);
         let walk = walk_of(search);
+        document.read_next_query(records.read(search).cloned().unwrap_or_default());
         document.query(run, &query, out, |sink| {
             for hit in hits {
                 let (answer, key) = match walk {

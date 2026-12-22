@@ -184,10 +184,13 @@ impl ResultSet {
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:585-594
 /// The read of the run's rank of a `gi` that NCBI's making of a query's XML id makes
 /// (`CBlastFormatUtil::GetSeqIdString` of its Bioseq, inside the `try` of the header,
-/// `s_BlastXMLAddIteration` and `s_SetBlastXMLSearch`), whose id and title blast_formatter made
-/// before with the run's settled rank (`seqid::rank::settled`), and the id that the `catch` writes
-/// where that read fails (`kSeqId.AsFastaString()`, no title). A search's reports read nothing
-/// here (`Default`: their ranks were read at their loads).
+/// `s_BlastXMLAddIteration` and `s_SetBlastXMLSearch`), whose id and title were made before with
+/// the run's settled rank (`seqid::rank::settled`), and the id that the `catch` writes where that
+/// read fails (`kSeqId.AsFastaString()`, no title): blast_formatter's queries, and in a search's
+/// XML2 and JSON reports the database sequence that the scope gives a dropped query
+/// (`report::query_bioseq::DroppedFind`, whose loader ranks nothing). A search's other queries
+/// read nothing here (`Default`: the run's rank was read at input where their ids hold a `gi`,
+/// `blastinput::fasta_reader::believed`).
 #[derive(Clone, Debug, Default)]
 pub struct QueryIdRead {
     /// The read (`PrintedRank::of` the query Bioseq's ids; none where no Bioseq is reached).

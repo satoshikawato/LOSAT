@@ -101,6 +101,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
         records: KeptRecords::default(),
         query_dropped: false,
     };
+    let read = crate::report::blast_xml::records::QueryIdRead::default();
     let call = MadeSearch {
         query: XmlQuery {
             id: b"Query_1",
@@ -113,6 +114,7 @@ fn a_search_kept_for_a_later_call_writes_the_bytes_of_the_call_s_own_report() {
             joins_held: false,
             found: false,
         },
+        read: &read,
         hits: vec![MadeHit::Call {
             q_idx: 0,
             s_idx: 0,
@@ -255,6 +257,7 @@ fn a_held_report_s_hit_found_as_the_call_s_query_shows_that_query() {
         records: KeptRecords::default(),
         query_dropped,
     };
+    let read = crate::report::blast_xml::records::QueryIdRead::default();
     let call = MadeSearch {
         query: XmlQuery {
             id: b"Query_2",
@@ -267,6 +270,7 @@ fn a_held_report_s_hit_found_as_the_call_s_query_shows_that_query() {
             joins_held: false,
             found: false,
         },
+        read: &read,
         hits: vec![MadeHit::Call {
             q_idx: 0,
             s_idx: 0,

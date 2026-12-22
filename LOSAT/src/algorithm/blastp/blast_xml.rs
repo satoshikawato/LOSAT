@@ -24,6 +24,7 @@ use super::held_report::{
 use super::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
 use crate::core::subject_pos::SubjectPos;
 use crate::report::blast_xml::names;
+use crate::report::blast_xml::records::QueryIdRead;
 use crate::report::blast_xml::subjects::{HitNames, SubjectNames};
 use crate::report::blast_xml::writer::HspSink;
 use crate::report::blast_xml::{
@@ -260,9 +261,11 @@ fn write_documents<W: StructuredXml>(
     };
     // A query that NCBI's formatter dropped from its scope is named by its Seq-loc's id, with no
     // title generated (`StructuredXml::drops_queries`), or as the database sequence that the
-    // scope gives for that id (`DroppedFind`), whose letters its HSPs' query rows show; the run's
-    // searched query `searched` (`DroppedQueries`) of the call's query `query` is
-    // `searched_of(query)`.
+    // scope gives for that id (`DroppedFind`), whose letters its HSPs' query rows show, after the
+    // read of the run's rank that the making of its id makes where NCBI makes the `Search`
+    // (`QueryIdRead`, `StructuredXml::read_next_query`), whose `catch` writes the text without
+    // the find; the run's searched query `searched` (`DroppedQueries`) of the call's query
+    // `query` is `searched_of(query)`.
     let searched_of = |query: usize| xml.searched_base + query;
     let found_of = |searched: usize| drops.then(|| xml.dropped_queries.find(searched)).flatten();
     // The run's record of the call's result `q_idx`'s query where the document drops it
@@ -275,23 +278,31 @@ fn write_documents<W: StructuredXml>(
     };
     let dropped_text = |searched, record, warnings: &[String], has_hits| {
         let mut text = names::dropped_query_text(record, warnings, has_hits);
-        if let Some(found) = found_of(searched) {
-            text.title.clone_from(&found.title);
-            text.id = Some(found.id.clone());
-        }
-        text
+        let Some(found) = found_of(searched) else {
+            return (text, QueryIdRead::default());
+        };
+        let read = QueryIdRead {
+            rank: found.rank,
+            caught_id: text.id.replace(found.id.clone()).unwrap_or_default(),
+        };
+        text.title.clone_from(&found.title);
+        (text, read)
     };
+    // The reads of the texts (`QueryIdRead`): none but a dropped query's find.
+    let mut reads = vec![QueryIdRead::default(); reports];
     let mut texts = if drops {
         xml.queries.records[..reports]
             .iter()
             .enumerate()
             .map(|(q_idx, record)| {
-                dropped_text(
+                let (text, read) = dropped_text(
                     searched_of(query_of(q_idx)),
                     record,
                     &xml.messages[q_idx],
                     has_hits(q_idx),
-                )
+                );
+                reads[q_idx] = read;
+                text
             })
             .collect()
     } else {
@@ -325,6 +336,7 @@ fn write_documents<W: StructuredXml>(
         usize,
         &crate::blastinput::fasta_reader::FastaRecord,
         names::QueryText,
+        QueryIdRead,
     )> = Vec::new();
     for q_idx in 0..reports {
         let Some(before) = shows(q_idx).before else {
@@ -340,10 +352,10 @@ fn write_documents<W: StructuredXml>(
             xml.run_queries,
         )
         .context("the earlier query that a result shows is not among the run's searched queries")?;
-        let text = if drops {
+        let (text, read) = if drops {
             dropped_text(before, record, &[], true)
         } else {
-            names::query_text(
+            let text = names::query_text(
                 program,
                 record.local_id.as_bytes(),
                 record.warning_id(),
@@ -353,9 +365,10 @@ fn write_documents<W: StructuredXml>(
                 true,
                 &[],
                 true,
-            )?
+            )?;
+            (text, QueryIdRead::default())
         };
-        before_texts.push((before, record, text));
+        before_texts.push((before, record, text, read));
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:258-293
     // A result that carries another query's messages names that query in its message
@@ -412,7 +425,7 @@ fn write_documents<W: StructuredXml>(
         .collect();
     let before_ids: Vec<std::borrow::Cow<'_, [u8]>> = before_texts
         .iter()
-        .map(|(_, record, _)| record.names().query_id())
+        .map(|(_, record, ..)| record.names().query_id())
         .collect();
     // The `Search`es of the held database report that the call makes itself (`BlastpXml::made`),
     // kept until NCBI makes the report (`make_kept`).
@@ -518,20 +531,21 @@ fn write_documents<W: StructuredXml>(
         }
         // The query whose id, title and length the result shows (`XmlShow::label`, or before
         // the call: `before_texts`).
-        let (shown_id, text, len) = match show.before {
+        let (shown_id, text, read, len) = match show.before {
             Some(before) => {
                 let at = before_texts
                     .iter()
                     .position(|(query, ..)| *query == before)
                     .context("the earlier query that a result shows")?;
-                let (_, record, text) = &before_texts[at];
-                (&before_ids[at], text, record.seq().len())
+                let (_, record, text, read) = &before_texts[at];
+                (&before_ids[at], text, read, record.seq().len())
             }
             None => {
                 let label = show.label.unwrap_or(q_idx);
                 (
                     &shown_ids[label],
                     &texts[label],
+                    &reads[label],
                     xml.queries.searched_lengths[label],
                 )
             }
@@ -564,6 +578,7 @@ fn write_documents<W: StructuredXml>(
             kept.push(KeptSearch {
                 q_idx,
                 query,
+                read,
                 dropped,
             });
             made_written
@@ -578,6 +593,7 @@ fn write_documents<W: StructuredXml>(
             let titles = warnings
                 .as_deref()
                 .and_then(crate::report::query_warnings::QueryWarnings::title_decodes);
+            document.read_next_query(read.clone());
             document.query(&xml.run, &query, &mut buf, |sink| {
                 let Some(hit_list) = hit_list else {
                     return Ok(());
@@ -705,11 +721,13 @@ fn write_documents<W: StructuredXml>(
 }
 
 /// A result of the call's held database report, kept until NCBI makes the report (`make_kept`):
-/// its index among the results, the `Search` that the document writes for it, and the run's
-/// record of its query where the document drops it (`DroppedQueries::of`).
+/// its index among the results, the `Search` that the document writes for it, the read of the
+/// run's rank that the making of its id makes there (`QueryIdRead`), and the run's record of its
+/// query where the document drops it (`DroppedQueries::of`).
 struct KeptSearch<'q> {
     q_idx: usize,
     query: XmlQuery<'q>,
+    read: &'q QueryIdRead,
     dropped: Option<&'q crate::report::query_bioseq::DroppedQuery>,
 }
 
@@ -743,11 +761,13 @@ impl KeptSearch<'_> {
     }
 }
 
-/// A kept `Search` where the report is made: the `Search`, its `Hit`s, the database whose walk
-/// loads them (`of`, `HeldSearch::of`), and the `Search` that a call before kept (`kept`; `None`
-/// for the call's own).
+/// A kept `Search` where the report is made: the `Search`, the read of the run's rank that the
+/// making of its id makes (`KeptSearch::read`), its `Hit`s, the database whose walk loads them
+/// (`of`, `HeldSearch::of`), and the `Search` that a call before kept (`kept`; `None` for the
+/// call's own).
 struct MadeSearch<'c> {
     query: XmlQuery<'c>,
+    read: &'c QueryIdRead,
     hits: Vec<MadeHit<'c>>,
     of: HeldOf,
     kept: Option<&'c HeldSearch>,
@@ -773,6 +793,7 @@ impl<'c> MadeSearch<'c> {
     fn kept(search: &'c HeldSearch) -> Self {
         MadeSearch {
             query: search.xml_query(),
+            read: &search.read,
             hits: search.hits.iter().map(MadeHit::Kept).collect(),
             of: search.of,
             kept: Some(search),
@@ -889,6 +910,7 @@ impl MadeRecords<'_> {
             result: query.result,
             joins: query.joins_held,
             found: query.found,
+            read: search.read.clone(),
             hits,
             run: Arc::clone(run),
             of: search.of,
@@ -902,6 +924,10 @@ impl<'c> HeldRecords for MadeRecords<'c> {
 
     fn search<'s>(&'s self, search: &'s MadeSearch<'c>) -> (XmlQuery<'s>, &'s [MadeHit<'c>]) {
         (search.query, &search.hits)
+    }
+
+    fn read<'s>(&'s self, search: &'s MadeSearch<'c>) -> Option<&'s QueryIdRead> {
+        Some(search.read)
     }
 
     fn of(&self, search: &MadeSearch<'c>) -> HeldOf {
@@ -1123,6 +1149,7 @@ fn make_kept<W: StructuredXml>(
                 .zip(earlier_rows.iter().map(Vec::as_slice).chain([&*last_rows]))
                 .map(|(search, rows)| MadeSearch {
                     query: search.query,
+                    read: search.read,
                     hits: call_hits(
                         &xml.subjects,
                         (search.q_idx, hit_lists[search.q_idx].as_ref()),
@@ -1245,6 +1272,7 @@ fn hand_on_kept<W: StructuredXml>(
         };
         let made = MadeSearch {
             query: search.query,
+            read: search.read,
             hits: call_hits(
                 &xml.subjects,
                 (search.q_idx, hit_list),

@@ -24,10 +24,10 @@ import { RENAMED_NAMES_FILE, renameUnuploadable } from './artifact-names';
 import { watchStalledTest } from './browser-threads';
 
 /**
- * The tests whose own time runs now: from the setup of the `ownTime` fixture, before the first beforeEach hook, to the
- * end of the test's function. withStepTime changes the limit of that time alone.
+ * Per test, from the setup of the `ownTime` fixture (before the first beforeEach hook) to its teardown: whether the test's
+ * function has ended. The test's own time runs from that setup to that end, and withStepTime changes its limit alone.
  */
-const ownTimeTests = new WeakSet<TestInfo>();
+const functionEnded = new WeakMap<TestInfo, () => boolean>();
 
 export const test = base.extend<{ stalledTest: void; uploadableOutputs: void; ownTime: void }>({
   context: async ({ context, browserName }, use) => {
@@ -61,11 +61,25 @@ export const test = base.extend<{ stalledTest: void; uploadableOutputs: void; ow
   // e2e tests' fixtures with one runs its helpers) from the test's own time.
   ownTime: [
     async ({}, use, testInfo) => {
-      ownTimeTests.add(testInfo);
+      // Playwright sets `duration` when the test's function ends, to the whole milliseconds of the test's own time. Its
+      // value cannot say that the function has ended: zero before, it stays zero for a test whose own time took less than
+      // a millisecond (a step-time.spec.ts test in WebKit). Its setting says it.
+      let duration = testInfo.duration;
+      let ended = false;
+      Object.defineProperty(testInfo, 'duration', {
+        configurable: true,
+        enumerable: true,
+        get: () => duration,
+        set: (value: number) => {
+          duration = value;
+          ended = true;
+        },
+      });
+      functionEnded.set(testInfo, () => ended);
       try {
         await use();
       } finally {
-        ownTimeTests.delete(testInfo);
+        functionEnded.delete(testInfo);
       }
     },
     { auto: true },
@@ -79,10 +93,11 @@ const stepLimits = new WeakMap<TestInfo, { limit: number; settings: number }>();
  * Whether the test's own time runs: its beforeEach hooks, its function, and the setup of its fixtures. Playwright's
  * `testInfo.timeout` reads the limit of that time, but `setTimeout` sets the limit of whatever runs: a beforeAll or
  * afterAll hook, the afterEach hooks and the fixtures' teardown (one limit, after the test), or a fixture with a limit
- * of its own. Playwright sets `duration` when the test's function ends (zero before).
+ * of its own. The `ownTime` fixture says when the test's function has ended.
  */
 function inOwnTime(info: TestInfo): boolean {
-  return ownTimeTests.has(info) && info.duration === 0;
+  const ended = functionEnded.get(info);
+  return ended !== undefined && !ended();
 }
 
 /**

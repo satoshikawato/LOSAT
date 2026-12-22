@@ -80,4 +80,11 @@ test.describe('withStepTime', () => {
   test('fails at once in a fixture’s teardown', () => {
     expect(seen.teardown).toMatch(REFUSED);
   });
+
+  test('counts the test’s function as ended once Playwright sets its duration, to zero too', async () => {
+    // Playwright sets zero for a test whose own time took less than a millisecond, as the second test above often does:
+    // in WebKit the helper had then run in its fixture's teardown.
+    test.info().duration = 0;
+    expect(await outcome()).toMatch(REFUSED);
+  });
 });

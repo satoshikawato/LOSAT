@@ -4455,3 +4455,27 @@ d65_bctrl2_11	-archive in/d65_bctrl2.xml -outfmt 11
 # Rows x76c_bp_own1_0 and x76c_bp_own1_6 (line RG-XT item X7-6c, agent I6c-14 of ad-RG-XT-68, 2026-12-15): NCBI BLAST+ 2.17.0 blast_formatter (the official release build on the local machine), each run twice with identical bytes under unshare -rn, BLAST_USAGE_REPORT=false. in/x76c_bp_own1.asn = ../fixtures/db_search/db.x76.blastp.own_lcl.p1.f11.out, NCBI's archive of `blastp -subject ../db_search/x76/kcp.fa -query ../db_search/x76/qpp_own_lcl_1.faa -evalue 1e-10 -parse_deflines -outfmt 11` (manifest row db.x76.blastp.own_lcl.p1.f11), which LOSAT writes byte for byte since X7-6c: NCBI's scope finds the subject record lcl|kco1 as the query lcl|kco1 by its own id, so the archive holds the query's Bioseq (title `q own_lcl pos1`) in that record's place, and the formatter's subject lines read that Bioseq.
 x76c_bp_own1_0	-archive in/x76c_bp_own1.asn -outfmt 0
 x76c_bp_own1_6	-archive in/x76c_bp_own1.asn -outfmt 6
+# Rows kb12id_n_s1_0 to kb12id_n_s1_np6 (line RG-KB item 12i-d, PR #2067, agent ws2067 of ad-RG-KB-65, 2026-12-22): NCBI BLAST+ 2.17.0 blast_formatter on ws (the conda build env_blast; the official release build gave the same bytes), every NCBI run under env -i, prlimit 8 GiB, timeout 60 and unshare -rn, in this directory, by remaining-gaps-20261112/K/kb/m65/ws2067/frz.py. in/kb12id_n_s1.asn is the archive that NCBI BLAST+ 2.17.0 writes for `blastp -query q.faa -subject s1.faa -parse_deflines -outfmt 11` (the same bytes on ws and on the local machine), with the query `>q1` and the -subject records `>lcl|AB12|gb||AB12 name rec` and `>pir|AB12| pir rec`, all three MKVLAAGIVGLLLAAPALAQEKTPEQ: the packed accession of pir|AB12| finds the Bioseq of gb||AB12 by its name alone (no handle of the run holds an unpacked accession of that prefix in the GenBank tree), so the archive lists that Bioseq twice and NCBI writes both alignments with it (gb||AB12). LOSAT gives NCBI's bytes in every format but -outfmt 1 to 4 and 18, which it refuses (refused/, REFUSED_ROWS of tests/masker_fixtures.rs: two hits name one Bioseq under Seq-ids that do not match; line RG-F3 item F-2HIT). Rows kb12id_n_s1_np<f> run with PRE_FETCH_SEQS_LIMIT=0. Each row's bytes are the same in three NCBI runs.
+kb12id_n_s1_0	-archive in/kb12id_n_s1.asn -outfmt 0
+kb12id_n_s1_0h	-archive in/kb12id_n_s1.asn -html -outfmt 0
+kb12id_n_s1_1	-archive in/kb12id_n_s1.asn -outfmt 1
+kb12id_n_s1_2	-archive in/kb12id_n_s1.asn -outfmt 2
+kb12id_n_s1_3	-archive in/kb12id_n_s1.asn -outfmt 3
+kb12id_n_s1_4	-archive in/kb12id_n_s1.asn -outfmt 4
+kb12id_n_s1_5	-archive in/kb12id_n_s1.asn -outfmt 5
+kb12id_n_s1_6	-archive in/kb12id_n_s1.asn -outfmt 6
+kb12id_n_s1_6c	-archive in/kb12id_n_s1.asn -outfmt "6 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id_n_s1_7	-archive in/kb12id_n_s1.asn -outfmt 7
+kb12id_n_s1_7c	-archive in/kb12id_n_s1.asn -outfmt "7 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id_n_s1_10	-archive in/kb12id_n_s1.asn -outfmt 10
+kb12id_n_s1_10c	-archive in/kb12id_n_s1.asn -outfmt "10 qseqid qgi qacc qaccver qlen sseqid sallseqid sgi sallgi sacc saccver sallacc slen qstart qend sstart send qseq sseq evalue bitscore score length pident nident mismatch positive gapopen gaps ppos frames qframe sframe btop staxids sscinames scomnames sblastnames sskingdoms stitle salltitles sstrand qcovs qcovhsp qcovus"
+kb12id_n_s1_13	-archive in/kb12id_n_s1.asn -outfmt 13 -out @OUT@/o.json
+kb12id_n_s1_14	-archive in/kb12id_n_s1.asn -outfmt 14 -out @OUT@/o.xml
+kb12id_n_s1_15	-archive in/kb12id_n_s1.asn -outfmt 15
+kb12id_n_s1_16	-archive in/kb12id_n_s1.asn -outfmt 16
+kb12id_n_s1_17	-archive in/kb12id_n_s1.asn -outfmt 17
+kb12id_n_s1_17sqsr	-archive in/kb12id_n_s1.asn -outfmt "17 SQ SR"
+kb12id_n_s1_18	-archive in/kb12id_n_s1.asn -outfmt 18
+kb12id_n_s1_np0	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id_n_s1.asn -outfmt 0
+kb12id_n_s1_np5	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id_n_s1.asn -outfmt 5
+kb12id_n_s1_np6	PRE_FETCH_SEQS_LIMIT=0 -archive in/kb12id_n_s1.asn -outfmt 6

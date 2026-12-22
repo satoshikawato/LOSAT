@@ -204,13 +204,13 @@ const header = (id: string, from: number, to: number, role: string, k: number, l
     .filter((part) => part !== '')
     .join(' ');
 
-function expectRecords(text: string, expected: readonly { readonly header: string; readonly letters: string }[]): void {
+function expectRecords(text: string, expected: readonly { readonly header: string; readonly letters: string }[], width = 60): void {
   const records = parseFasta(text);
   expect(records.map((r) => r.header)).toEqual(expected.map((e) => e.header));
   records.forEach((r, i) => {
     expect(r.letters, r.header).toBe(expected[i]!.letters);
-    // 60 letters in a line.
-    expect(r.lines.every((line, j) => line.length === 60 || (j === r.lines.length - 1 && line.length <= 60)), r.header).toBe(true);
+    // `width` letters in a line: 60 in the Candidates tab's files, 80 in NCBI's (the Descriptions' Download).
+    expect(r.lines.every((line, j) => line.length === width || (j === r.lines.length - 1 && line.length <= width)), r.header).toBe(true);
   });
 }
 
@@ -530,10 +530,11 @@ test.describe('FakeEngine build', () => {
     await button.click();
     let file = await saved(page, 'subject-download-complete');
     expect(file.name).toMatch(/^losat-run1-blastn-\S+\.sequences\.fa$/);
+    // NCBI's form: `>{id} {title}`, a record without a title keeps the space, 80 letters a line.
     expectRecords(file.text, [
-      { header: header('s1', 1, 50, 'subject', 1, 50, '1.1', 'plus'), letters: S.s1 },
-      { header: header('s2', 1, 37, 'subject', 2, 37, '1.2,1.3', 'mixed'), letters: S.s2 },
-    ]);
+      { header: `s1 ${TITLES.s1}`, letters: S.s1 },
+      { header: 's2 ', letters: S.s2 },
+    ], 80);
     const band = page.getByTestId('section-descriptions');
     await expect(band.getByTestId('fasta-saved')).toHaveText(`Saved ${file.name}: 2 sequences, ${file.text.length} bytes`);
     await expect(button).toBeFocused();
@@ -544,7 +545,11 @@ test.describe('FakeEngine build', () => {
     expect(file.name).toMatch(/^losat-run1-blastn-\S+\.aligned\.fa$/);
     // The hits of the marked subjects s1 and s2 only, as NCBI's file has the checked rows only; the hit on the minus strand
     // is in the direction of its record, as in NCBI's file of a minus-strand hit.
-    expectRecords(file.text, Q1_HITS.filter(({ header }) => header.startsWith('s1:') || header.startsWith('s2:')));
+    expectRecords(file.text, [
+      { header: `s1:1-25 ${TITLES.s1}`, letters: slice(S.s1, 1, 25) },
+      { header: 's2:1-18 ', letters: slice(S.s2, 1, 18) },
+      { header: 's2:2-19 ', letters: slice(S.s2, 2, 19) },
+    ], 80);
     // The result is of this list of subjects: the Candidates tab does not show it, and it is here again on return.
     await addAllOfQuery(page, 4);
     await openCandidates(page, 4);

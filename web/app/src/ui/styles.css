@@ -2243,8 +2243,8 @@ label.inline {
 
 /* The hidden copy of the header's labels and of a row's cells in which a results table measures
    its columns (useColumnWidths): their type (as children of .table-head and .table-row), each text at its own width, and
-   no box on the page. Each table also keeps one in its scroller holding a text "0" in the cells' type, whose size it
-   watches (useColumnWidths). */
+   no box on the page. Each table also keeps one in its scroller holding a text "0" in the cells' type and one in the
+   labels' type (.head-sample, set by the labels' rule below), whose sizes it watches (useColumnWidths). */
 .column-probe {
   position: absolute;
   width: 0;
@@ -2291,7 +2291,8 @@ label.inline {
 
 /* The header's columns are the rows' columns: the same borders, and room for the rows'
    scroll bar (--row-gutter, measured by VirtualRows). The grid keeps the tables' type size
-   and weight, so that its ch are the rows' ch; the labels are set smaller and bold. */
+   and weight, so that its ch are the rows' ch; the labels are set smaller and bold, and so is
+   the hidden sample of their type that useColumnWidths watches (.column-probe > .head-sample). */
 .table-head {
   border: 1px solid var(--border);
   border-bottom: none;
@@ -2302,7 +2303,8 @@ label.inline {
   align-items: end;
 }
 
-.table-head > * {
+.table-head > *,
+.column-probe > .head-sample {
   min-width: 0;
   font-size: 0.86em;
   font-weight: 600;

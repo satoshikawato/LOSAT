@@ -25,8 +25,8 @@ const framed = computed(() => props.state.hsps.some((hsp) => hsp.queryFrame !== 
 const framesHead = computed(() => (props.state.hsps[0] === undefined ? '' : (framesLabel(props.state.hsps[0]) ?? '')));
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 const scroller = ref<HTMLElement>();
-/** The hidden text in the cells' type that useColumnWidths watches (the last child of the scroller). */
-const sample = ref<HTMLElement>();
+/** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
+const samples = ref<HTMLElement>();
 const gutter = ref(0);
 
 function sortBy(key: HspSortKey, descending: boolean): void {
@@ -63,7 +63,7 @@ const MEASURED: readonly MeasuredColumn<HspEntry>[] = [
   { field: 'subject', text: (hsp) => range(hsp.fields.sstart, hsp.fields.send), num: true },
   { field: 'frames', text: (hsp) => framesText(hsp) || undefined, num: true },
 ];
-const widths = useColumnWidths(scroller, sample, () => props.state.hsps, MEASURED, [
+const widths = useColumnWidths(scroller, samples, () => props.state.hsps, MEASURED, [
   () => props.state.loaded,
   () => props.state.qIdx,
   () => props.state.round,
@@ -177,7 +177,7 @@ const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
           </div>
         </template>
       </VirtualRows>
-      <div class="column-probe" aria-hidden="true"><span ref="sample">0</span></div>
+      <div ref="samples" class="column-probe" aria-hidden="true"><span>0</span><span class="head-sample">0</span></div>
     </div>
   </div>
 </template>

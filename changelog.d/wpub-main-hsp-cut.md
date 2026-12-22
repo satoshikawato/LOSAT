@@ -5,5 +5,6 @@
   lengths and gap counts show whole. On a wide screen they keep their former widths otherwise; on a
   phone they are as wide as their values. Where the columns do not fit, the table scrolls sideways.
   When the text is enlarged while the results are open (a text-only zoom, or a browser's minimum
-  font size raised above the tables' text), the HSPs and the Descriptions widen their columns of
-  numbers with it, so no number is cut on a phone.
+  font size raised above the tables' header text), the HSPs and the Descriptions widen their
+  columns of numbers with it, so no number is cut and no word of their headers runs past its
+  column.

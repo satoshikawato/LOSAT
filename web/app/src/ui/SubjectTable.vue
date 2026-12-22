@@ -22,8 +22,8 @@ const MAX_ROWS = 10;
 const selectedPosition = computed(() => props.state.subjects.findIndex((subject) => subject.sIdx === props.state.sIdx));
 const unit = computed(() => props.state.loaded?.units.subject ?? '');
 const scroller = ref<HTMLElement>();
-/** The hidden text in the cells' type that useColumnWidths watches (the last child of the scroller). */
-const sample = ref<HTMLElement>();
+/** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
+const samples = ref<HTMLElement>();
 const gutter = ref(0);
 
 function sortBy(key: SubjectSortKey, descending: boolean): void {
@@ -67,7 +67,7 @@ const MEASURED: readonly MeasuredColumn<SubjectEntry>[] = [
   { field: 'length', text: (subject) => formatCount(subject.length), num: true },
   { field: 'sseqid', text: (subject) => subject.first.sseqid, num: false },
 ];
-const widths = useColumnWidths(scroller, sample, () => props.state.subjects, MEASURED, [
+const widths = useColumnWidths(scroller, samples, () => props.state.subjects, MEASURED, [
   () => props.state.loaded,
   () => props.state.qIdx,
   () => props.state.round,
@@ -203,7 +203,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
           </div>
         </template>
       </VirtualRows>
-      <div class="column-probe" aria-hidden="true"><span ref="sample">0</span></div>
+      <div ref="samples" class="column-probe" aria-hidden="true"><span>0</span><span class="head-sample">0</span></div>
     </div>
   </div>
 </template>

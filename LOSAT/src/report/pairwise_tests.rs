@@ -271,10 +271,10 @@ fn a_null_matrix_name_stops_the_epilog_after_its_label() {
 // BLAST+ 2.17.0 (blastn -db tests/db_search/taxfilter/tfn, -task blastn, dc-megablast and
 // megablast -no_greedy, the same gap open and extension costs): 999999 writes `Extension:
 // 999999`, 1000000 `Extension: 1e+06`, 1234567 `Extension: 1.23457e+06`, 2147483647
-// `Extension: 2.14748e+09`, each with the existence cost whole (rows `db.gpx.*`). BLASTN's,
-// BLASTP's and BLASTX's epilogs write the line alike (the protein programs take only the costs
-// of their matrix's table, all below 1000000), and BLASTN's half number of a zero extension cost
-// is written whole.
+// `Extension: 2.14748e+09`, each with the existence cost whole (rows `db.gpx.*` for 1000000,
+// 1234567 and 2147483647, a probe for 999999). BLASTN's, BLASTP's and BLASTX's epilogs write the
+// line alike (the protein programs take only the costs of their matrix's table, all below
+// 1000000), and BLASTN's half number of a zero extension cost is written as `2.5`.
 #[test]
 fn the_gap_extension_is_written_as_the_stream_writes_a_double() {
     let blastn_report = |gap_open: i32, gap_extend: i32| BlastnPairwiseReport {

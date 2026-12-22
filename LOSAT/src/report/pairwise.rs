@@ -3797,9 +3797,9 @@ fn write_blastp_final_footer<W: ReportWrite>(
 /// `int`, then the extension, a double (the extension cost, or BLASTN's value for an extension
 /// cost of 0, `write_blastn_final_footer`) written with the stream's default format
 /// (`cpp_default_double`): an extension cost of 999999 is `999999`, one of 1000000 `1e+06`, one
-/// of 1234567 `1.23457e+06` (NCBI BLAST+ 2.17.0, rows `db.gpx.*`). The protein programs take only
-/// the costs of their matrix's table (`Blast_KarlinBlkGappedLoadFromTables`), all below 1000000,
-/// which both forms write alike.
+/// of 1234567 `1.23457e+06` (NCBI BLAST+ 2.17.0: rows `db.gpx.*` for 1000000 and 1234567, a
+/// probe for 999999). The protein programs take only the costs of their matrix's table
+/// (`Blast_KarlinBlkGappedLoadFromTables`), all below 1000000, which both forms write alike.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280
 /// NCBI reference (598d8ae6): c++/include/algo/blast/api/blast_options.hpp:415-418

@@ -464,3 +464,151 @@ test('fetchEngine ends with what to do: no archive, a server that stays down, a 
   }
   assert.deepEqual(readdirSync(own), [], 'nothing is left');
 });
+
+// ---- build.mjs and deploy.mjs
+
+/** What the stand-ins have in common: each notes its call, and fails if FAIL names it. */
+const NOTE = (name, extra = '{}') => `
+  const fs = require('node:fs');
+  const args = process.argv.slice(2);
+  const name = ${name};
+  fs.appendFileSync(process.env.CALLS, JSON.stringify({ name, args, cwd: process.cwd(), ...${extra} }) + '\\n');
+  const fails = process.env.FAIL === name;
+`;
+
+/** A checkout with stand-ins for all that build.mjs and deploy.mjs start. `run` gives the exit status, the output and the calls. */
+async function checkout(t) {
+  const root = await repository(t);
+  const dir = temporary(t);
+  const calls = join(dir, 'calls');
+  const dist = join(root, 'web/app/dist');
+  command(join(dir, 'bin'), 'npm', `${NOTE("args.slice(0, 2).join(' ')", `{
+    reactors: process.env.LOSAT_WEB_REACTORS, analytics: process.env.LOSAT_WEB_GA_MEASUREMENT_ID,
+    engine: fs.existsSync(process.env.LOSAT_WEB_REACTORS ?? '') ? fs.readdirSync(process.env.LOSAT_WEB_REACTORS).sort() : undefined,
+  }`)}
+    if (name === 'run build') { fs.mkdirSync('app/dist', { recursive: true }); fs.writeFileSync('app/dist/index.html', 'new'); }
+    process.exit(fails ? 1 : 0);`);
+  command(join(root, 'web/deploy/node_modules/.bin'), 'cf', `${NOTE("args[0] === 'deploy' ? 'production' : 'preview'", '{ telemetry: process.env.CF_SEND_TELEMETRY }')}
+    process.stdout.write(name === 'preview' ? '{"preview":"url"}' : 'progress');
+    process.exit(fails ? 1 : 0);`);
+  for (const tool of ['check_web_dist.mjs', 'check_deploy_headers.mjs']) {
+    write(root, `web/tools/${tool}`, `import { createRequire } from 'node:module';
+      const require = createRequire(import.meta.url);
+      ${NOTE(`args.includes('--cf-json') ? 'check preview' : args.includes('--url') ? 'check production' : 'check dist'`, `{
+        json: args.includes('--cf-json') ? fs.readFileSync(args[args.indexOf('--cf-json') + 1], 'utf8') : undefined,
+      }`)}
+      process.exit(fails ? 1 : 0);`);
+  }
+  // The scripts' fetch: the archive in the file, or 404 without one.
+  const engine = join(dir, 'engine.tar.gz');
+  write(dir, 'fetch.mjs', `import { existsSync, readFileSync } from 'node:fs';
+    globalThis.fetch = async () => existsSync(${JSON.stringify(engine)}) ? new Response(readFileSync(${JSON.stringify(engine)})) : new Response('', { status: 404 });`);
+  writeFileSync(engine, await archiveOf(t, engineDir(t)));
+  const tmp = join(dir, 'tmp');
+  mkdirSync(tmp);
+  const run = (script, env = {}) => {
+    rmSync(calls, { force: true });
+    const { WORKERS_CI_BRANCH, LOSAT_WEB_GA_MEASUREMENT_ID, ...rest } = process.env;
+    const { status, stdout, stderr } = spawnSync(process.execPath, [join(root, 'web/deploy', script)], {
+      cwd: dir, encoding: 'utf8',
+      env: { ...rest, CALLS: calls, TMPDIR: tmp, NODE_OPTIONS: `--import=${pathToFileURL(join(dir, 'fetch.mjs')).href}`, PATH: join(dir, 'bin') + delimiter + process.env.PATH, ...env },
+    });
+    assert.deepEqual(readdirSync(tmp), [], 'no temporary directory is left');
+    return { status, output: stdout + stderr, calls: callsIn(calls) };
+  };
+  return { root, dist, engine, run };
+}
+
+const names = (calls) => calls.map(({ name }) => name);
+/** The values of a flag among the arguments of a call. */
+const valuesOf = (args, flag) => args.flatMap((arg, at) => (args[at - 1] === flag ? [arg] : []));
+
+test('build.mjs installs, builds with the engine of the commit, and checks the site for the paths of both computers', async (t) => {
+  const { ENGINE_FILES } = await enginePromise;
+  const { root, dist, run } = await checkout(t);
+  write(dist, 'old.html', 'of another build');
+  const { status, output, calls } = run('build.mjs', { LOSAT_WEB_REACTORS: '/another/engine' });
+  assert.equal(status, 0, output);
+  assert.deepEqual(calls.map(({ name, args }) => (name === 'check dist' ? name : args.join(' '))), ['ci', 'run build -w losat-web', 'check dist']);
+  const [install, build, check] = calls;
+  for (const { cwd } of [install, build]) assert.equal(cwd, join(root, 'web'));
+  assert.deepEqual(build.engine, [...ENGINE_FILES].sort());
+  assert.deepEqual(valuesOf(check.args, '--dist'), [dist]);
+  assert.deepEqual(valuesOf(check.args, '--headers'), [join(root, 'web/app/public/_headers')]);
+  assert.deepEqual(valuesOf(check.args, '--forbid-path'), [
+    root, require('node:os').homedir(), build.reactors, '/home/runner/work/LOSAT/LOSAT', '/home/runner/.cargo',
+    '/home/runner/work/_temp/adapter-target/serial', '/home/runner/work/_temp/adapter-target/threads',
+  ]);
+  assert.deepEqual(readdirSync(dist), ['index.html'], 'nothing of the old dist');
+});
+
+test('build.mjs gives the measurement ID of site.ts to the build of main alone', async (t) => {
+  const { SITE } = await import('../deploy/site.ts');
+  const { run } = await checkout(t);
+  const given = (env) => run('build.mjs', env).calls.find(({ name }) => name === 'run build').analytics;
+  const stale = { LOSAT_WEB_GA_MEASUREMENT_ID: 'G-STALE00000' };
+  assert.equal(given({ WORKERS_CI_BRANCH: 'main' }), SITE.analyticsId);
+  assert.equal(given({ WORKERS_CI_BRANCH: 'main', ...stale }), SITE.analyticsId);
+  for (const env of [{}, { WORKERS_CI_BRANCH: 'dev' }, { WORKERS_CI_BRANCH: 'maintenance' }]) assert.equal(given({ ...env, ...stale }), undefined, JSON.stringify(env));
+});
+
+test('build.mjs leaves no dist after a failure of any step', async (t) => {
+  const { dist, engine, run } = await checkout(t);
+  const failure = (message, called, env) => {
+    write(dist, 'index.html', 'of another build');
+    const { status, output, calls } = run('build.mjs', env);
+    assert.notEqual(status, 0);
+    assert.match(output, message);
+    assert.deepEqual(names(calls), called);
+    assert.equal(existsSync(dist), false, String(message));
+  };
+  failure(/failed \(exit status 1\): npm ci/, ['ci'], { FAIL: 'ci' });
+  failure(/failed \(exit status 1\): npm run build/, ['ci', 'run build'], { FAIL: 'run build' });
+  failure(/failed \(exit status 1\): .*check_web_dist/, ['ci', 'run build', 'check dist'], { FAIL: 'check dist' });
+  const good = readFileSync(engine);
+  writeFileSync(engine, good.subarray(0, good.length - 40));
+  failure(/is damaged/, []);
+  rmSync(engine);
+  failure(/not built yet[^]*Retry build/, []);
+});
+
+test('deploy.mjs: preview, check, production, check, and the first failure stops the rest', async (t) => {
+  const { SITE } = await import('../deploy/site.ts');
+  const { root, dist, run } = await checkout(t);
+  const main = { WORKERS_CI_BRANCH: 'main' };
+  const steps = ['preview', 'check preview', 'production', 'check production'];
+  const { status, output, calls } = run('deploy.mjs', main);
+  assert.equal(status, 0, output);
+  assert.deepEqual(names(calls), steps);
+  const [preview, checkPreview, production, checkProduction] = calls;
+  assert.deepEqual(preview.args, ['previews', 'deploy', '../app/dist', '--preview-name', 'check']);
+  assert.deepEqual(production.args, ['deploy', '../app/dist']);
+  for (const { cwd, telemetry } of [preview, production]) assert.deepEqual([cwd, telemetry], [join(root, 'web/deploy'), 'false']);
+  assert.equal(checkPreview.json, '{"preview":"url"}');
+  assert.ok(checkPreview.args.includes('--expect-noindex'));
+  assert.deepEqual(valuesOf(checkProduction.args, '--url'), [`https://${SITE.domain}`]);
+  assert.ok(!checkProduction.args.includes('--expect-noindex'));
+  for (const { args } of [checkPreview, checkProduction]) {
+    assert.deepEqual([valuesOf(args, '--dist'), valuesOf(args, '--headers')], [[dist], [join(root, 'web/app/public/_headers')]]);
+  }
+  for (const [at, step] of steps.entries()) {
+    const failed = run('deploy.mjs', { ...main, FAIL: step });
+    assert.notEqual(failed.status, 0, step);
+    assert.deepEqual(names(failed.calls), steps.slice(0, at + 1));
+    assert.match(failed.output, [/Nothing was published at/, /Nothing was published at/, /See in .* whether .* has the new release/, /has the new release, but the check of it failed/][at]);
+  }
+  rmSync(join(root, 'web/deploy/node_modules'), { recursive: true });
+  const withoutCf = run('deploy.mjs', main);
+  assert.notEqual(withoutCf.status, 0, 'cf is not installed');
+  assert.deepEqual(withoutCf.calls, []);
+});
+
+test('deploy.mjs publishes the branch main only', async (t) => {
+  const { run } = await checkout(t);
+  for (const env of [{}, { WORKERS_CI_BRANCH: '' }, { WORKERS_CI_BRANCH: 'dev' }, { WORKERS_CI_BRANCH: 'main2' }]) {
+    const { status, output, calls } = run('deploy.mjs', env);
+    assert.notEqual(status, 0);
+    assert.match(output, /Only the branch main is published at https:\/\//);
+    assert.deepEqual(calls, []);
+  }
+});

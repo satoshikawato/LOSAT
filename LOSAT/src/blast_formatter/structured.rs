@@ -915,7 +915,7 @@ impl Document {
                                 STRUCTURED_FORMATS,
                             )?;
                             // The locations of the queries whose scope found them alone.
-                            let mut index = MatchIndex::default();
+                            let mut index = MatchIndex::with_capacity(located.len());
                             for (at, entry) in located.iter().enumerate() {
                                 if let Some(loc) = entry.location().filter(|_| entry.found()) {
                                     index.add(loc, at);
@@ -1654,7 +1654,7 @@ impl<T> IndexedIds<T> {
     /// The index of the ids, made on first use.
     fn index(&self) -> &MatchIndex {
         self.index.get_or_init(|| {
-            let mut index = MatchIndex::default();
+            let mut index = MatchIndex::with_capacity(self.ids.len());
             for (at, (id, _)) in self.ids.iter().enumerate() {
                 index.add(id, at);
             }
@@ -1751,7 +1751,7 @@ fn find_bioseq_by_id<'a>(scope: &QueryScope<'a>, id: &ParsedSeqId) -> Option<Bio
         return None;
     }
     let index = scope.ids.obj1.get_or_init(|| {
-        let mut index = MatchIndex::default();
+        let mut index = MatchIndex::with_capacity(scope.obj1.len());
         for (at, bioseq) in scope.obj1.iter().enumerate() {
             for id in bioseq.ids() {
                 index.add(id, at);

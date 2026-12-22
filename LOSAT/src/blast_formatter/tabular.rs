@@ -453,7 +453,7 @@ pub(super) fn shown_of(ids: &[QueryIds<'_>]) -> Vec<Option<usize>> {
     let matches = |s: usize, id: &ParsedSeqId| {
         ids[s][0].is_some_and(|other| std::ptr::eq(other, id) || compare(other, id) == Sic::Yes)
     };
-    let mut index = MatchIndex::default();
+    let mut index = MatchIndex::with_capacity(ids.len());
     let mut shown = Vec::with_capacity(ids.len());
     let mut later = Vec::new();
     for (q, &[query_id, id]) in ids.iter().enumerate() {

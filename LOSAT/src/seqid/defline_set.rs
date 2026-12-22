@@ -664,63 +664,86 @@ pub(crate) struct MatchIndex {
 /// [`MatchIndex::nodes`]' next node after a key's last.
 const NO_NODE: usize = usize::MAX;
 
-/// One of the values that a [`MatchIndex`] key takes of a [`KeyFields`] part.
+/// What a [`MatchIndex`] key adds of a [`KeyFields`] part beyond the hash of its values
+/// ([`MatchIndex::parts`]): a word of each field, made once for both the entry's keys and the
+/// lookup's ([`MatchIndex::variants`]).
 #[derive(Clone, Copy)]
-enum KeyChoice<'a> {
-    /// The part is not one of this key's.
-    Unused,
-    /// An optional field that the id lacks.
-    Absent,
-    /// An optional field of any value (an entry's key for ids that lack the field).
-    Any,
-    Int(i32),
-    Bytes(&'a [u8]),
-    /// Whether a name key's id has an accession.
-    Accession(bool),
+struct FieldWords {
+    /// Of a name key: whether its id has an accession.
+    accession: Option<bool>,
+    /// Of each optional field: its value's word ([`FieldWords::ABSENT`]: the id lacks it; 0: not
+    /// one of the key's parts).
+    optional: [u64; 2],
 }
 
-impl<'a> KeyChoice<'a> {
-    /// The values that a key takes of the optional field `field` (`None`: not one of the key's
-    /// parts) as an entry's key (its value or none, and any value) or a lookup's (`lookup`: its
-    /// value and none where it has one, else any value).
-    fn of_optional(field: Option<OptionalField<'a>>, lookup: bool) -> ([Self; 2], usize) {
-        use KeyChoice::{Absent, Any, Bytes, Int, Unused};
-        let own = match field {
-            None => return ([Unused, Unused], 1),
-            Some(OptionalField::Int(value)) => value.map(Int),
-            Some(OptionalField::Bytes(value)) => value.map(Bytes),
+impl FieldWords {
+    /// The word of an optional field that its id lacks.
+    const ABSENT: u64 = 1;
+    /// The word of an optional field of any value (an entry's key for ids that lack the field).
+    const ANY: u64 = 2;
+    /// The word of a name key's id without an accession (with one: the next word).
+    const NO_ACCESSION: u64 = 4;
+
+    /// The words of the fields `fields`: an integer's its value beside a mark, bytes' their hash
+    /// with the high bit set (a value's word is neither 0, [`FieldWords::ABSENT`] nor
+    /// [`FieldWords::ANY`]; two values of one word are a collision, as two keys of one hash).
+    fn of(fields: &KeyFields<'_>) -> Self {
+        use std::hash::{Hash, Hasher};
+        let word = |field: Option<OptionalField<'_>>| match field {
+            None => 0,
+            Some(OptionalField::Int(None) | OptionalField::Bytes(None)) => Self::ABSENT,
+            Some(OptionalField::Int(Some(value))) => (3 << 32) | u64::from(value as u32),
+            Some(OptionalField::Bytes(Some(bytes))) => {
+                let mut hasher = rustc_hash::FxHasher::default();
+                bytes.hash(&mut hasher);
+                hasher.finish() | (1 << 63)
+            }
         };
-        match (lookup, own) {
-            (false, own) => ([own.unwrap_or(Absent), Any], 2),
-            (true, Some(own)) => ([own, Absent], 2),
-            (true, None) => ([Any, Unused], 1),
+        FieldWords {
+            accession: fields.accession,
+            optional: fields.optional.map(word),
         }
     }
 
-    /// Adds the value to the hash of a key.
-    fn write_to(self, hasher: &mut rustc_hash::FxHasher) {
-        use std::hash::{Hash, Hasher};
-        match self {
-            KeyChoice::Unused => {}
-            KeyChoice::Absent => hasher.write_u8(0),
-            KeyChoice::Any => hasher.write_u8(1),
-            KeyChoice::Int(value) => {
-                hasher.write_u8(2);
-                hasher.write_i32(value);
-            }
-            KeyChoice::Bytes(bytes) => {
-                hasher.write_u8(3);
-                bytes.hash(hasher);
-            }
-            KeyChoice::Accession(has) => hasher.write_u8(4 + u8::from(has)),
+    /// The words that a key takes of the optional field of word `own` as an entry's key (its
+    /// value or none, and any value) or a lookup's (`lookup`: its value and none where it has
+    /// one, else any value); one word, 0, where the field is not one of the key's parts.
+    fn optional_choices(own: u64, lookup: bool) -> ([u64; 2], usize) {
+        match (own, lookup) {
+            (0, _) => ([0, 0], 1),
+            (own, false) => ([own, Self::ANY], 2),
+            (Self::ABSENT, true) => ([Self::ANY, 0], 1),
+            (own, true) => ([own, Self::ABSENT], 2),
+        }
+    }
+
+    /// The words that a name key takes of whether its id has an accession: an entry's its own;
+    /// a lookup of an id with one reads the names of ids without one alone (two accessions are
+    /// compared where both ids have one), of an id without one both. One word, 0, for the other
+    /// keys.
+    fn accession_choices(accession: Option<bool>, lookup: bool) -> ([u64; 2], usize) {
+        match (accession, lookup) {
+            (None, _) => ([0, 0], 1),
+            (Some(has), false) => ([Self::NO_ACCESSION + u64::from(has), 0], 1),
+            (Some(true), true) => ([Self::NO_ACCESSION, 0], 1),
+            (Some(false), true) => ([Self::NO_ACCESSION, Self::NO_ACCESSION + 1], 2),
         }
     }
 }
 
 impl MatchIndex {
+    /// An index for `entries` entries of one key each (more keys grow it).
+    pub(crate) fn with_capacity(entries: usize) -> Self {
+        MatchIndex {
+            chains: rustc_hash::FxHashMap::with_capacity_and_hasher(entries, Default::default()),
+            nodes: Vec::with_capacity(entries),
+        }
+    }
+
     /// Calls `part` for each [`match_key_values`] key of `id` with a hasher of its values (and of
-    /// [`KeyFields::exact`]) and the fields that [`MatchIndex::variants`] keys beyond them.
-    fn parts(id: &ParsedSeqId, mut part: impl FnMut(&rustc_hash::FxHasher, KeyFields<'_>)) {
+    /// [`KeyFields::exact`]) and the words of the fields that [`MatchIndex::variants`] keys beyond
+    /// them.
+    fn parts(id: &ParsedSeqId, mut part: impl FnMut(&rustc_hash::FxHasher, FieldWords)) {
         use std::hash::{Hash, Hasher};
         match_key_values(id, |parts, fields| {
             let mut hasher = rustc_hash::FxHasher::default();
@@ -728,37 +751,32 @@ impl MatchIndex {
             if fields.exact != 0 {
                 hasher.write_u8(fields.exact);
             }
-            part(&hasher, fields);
+            part(&hasher, FieldWords::of(&fields));
         });
     }
 
     /// Calls `emit` with the keys of a part of [`MatchIndex::parts`] (its hasher `base` and its
-    /// fields) as an entry's (`lookup` false) or as the keys that a lookup reads ([`MatchIndex`]).
+    /// fields' words) as an entry's (`lookup` false) or as the keys that a lookup reads
+    /// ([`MatchIndex`]): `base` with a word of each field.
     fn variants(
         base: &rustc_hash::FxHasher,
-        fields: KeyFields<'_>,
+        words: FieldWords,
         lookup: bool,
         mut emit: impl FnMut(u64),
     ) {
         use std::hash::Hasher;
-        // A name key: an entry's under whether its id has an accession; a lookup of an id with
-        // one reads the names of ids without one alone (two accessions are compared where both
-        // ids have one), of an id without one both.
-        let accession = match (fields.accession, lookup) {
-            (None, _) => ([KeyChoice::Unused; 2], 1),
-            (Some(has), false) => ([KeyChoice::Accession(has); 2], 1),
-            (Some(true), true) => ([KeyChoice::Accession(false); 2], 1),
-            (Some(false), true) => ([KeyChoice::Accession(false), KeyChoice::Accession(true)], 2),
-        };
-        let first = KeyChoice::of_optional(fields.optional[0], lookup);
-        let second = KeyChoice::of_optional(fields.optional[1], lookup);
-        for &a in &accession.0[..accession.1] {
-            for &b in &first.0[..first.1] {
-                for &c in &second.0[..second.1] {
-                    let mut key = base.clone();
-                    a.write_to(&mut key);
-                    b.write_to(&mut key);
-                    c.write_to(&mut key);
+        let (accession, accessions) = FieldWords::accession_choices(words.accession, lookup);
+        let (first, firsts) = FieldWords::optional_choices(words.optional[0], lookup);
+        let (second, seconds) = FieldWords::optional_choices(words.optional[1], lookup);
+        for &a in &accession[..accessions] {
+            let mut with_a = base.clone();
+            with_a.write_u64(a);
+            for &b in &first[..firsts] {
+                let mut with_b = with_a.clone();
+                with_b.write_u64(b);
+                for &c in &second[..seconds] {
+                    let mut key = with_b.clone();
+                    key.write_u64(c);
                     emit(key.finish());
                 }
             }
@@ -810,6 +828,10 @@ impl MatchIndex {
         id: &ParsedSeqId,
         mut matches: impl FnMut(usize) -> bool,
     ) -> Option<usize> {
+        // No entry: none, as a scan of an empty list finds (`id`'s keys are not hashed).
+        if self.nodes.is_empty() {
+            return None;
+        }
         let mut least: Option<usize> = None;
         Self::keys(id, true, |key| self.walk(key, &mut least, &mut matches));
         least
@@ -873,7 +895,7 @@ impl MatchIndex {
     ) -> (Option<usize>, bool) {
         let mut least: Option<usize> = None;
         // An entry's keys: a text Seq-id's two of its accession and two of its name, a PDB
-        // id's four (`KeyChoice::of_optional`), one of the others.
+        // id's four (`FieldWords::optional_choices`), one of the others.
         let mut keys = [0; 4];
         let mut count = 0;
         Self::parts(id, |base, fields| {

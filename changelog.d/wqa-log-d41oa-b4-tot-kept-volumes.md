@@ -10,4 +10,5 @@
   An old alias file that names a volume missing beside it but present in the working directory,
   where NCBI BLAST+ finds it, is now removed with the volumes beside it; before, LOSAT removed
   only the old LMDB files (makeprofiledb: and its RPS files up to the first missing volume), and
-  the old alias file hid a new database of one volume.
+  the old alias file hid a new database of one volume (in makeblastdb, one built without
+  `-gi_mask`).

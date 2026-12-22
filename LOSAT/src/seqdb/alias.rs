@@ -2410,11 +2410,13 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //   open ends with exit status 2 ("Could not find volume or alias file
 //   ..."); one of several volumes, or one with `-gi_mask`, writes its own
 //   alias file over the old one (`WriteDb::close_inner`, `make_alias`) and
-//   ends with exit status 0. makeprofiledb removes its RPS files up to the
-//   first missing volume number (as NCBI's loop, makeprofiledb.cpp:689-710)
-//   and its LMDB files and ends with exit status 0: a build of one volume
-//   leaves the old alias file, which hides the new volume; one of several
-//   writes the new alias file over the old one.
+//   ends with exit status 0 (one volume with `-gi_mask`: NCBI's build ends
+//   with exit status 2 in any case, PD-LOSAT-NCBI-DEFECTS exception 25).
+//   makeprofiledb removes its RPS files up to the first missing volume
+//   number (as NCBI's loop, makeprofiledb.cpp:689-710) and its LMDB files
+//   and ends with exit status 0: a build of one volume leaves the old alias
+//   file, which hides the new volume; one of several writes the new alias
+//   file over the old one.
 /// The files of the one database `db_base` for its removal: what `take` takes from where the name
 /// was found (the directory of the search path joined with it, without the extension of its alias
 /// or index file, and whether by the name's spelling: [`Found`]), before the files are read and

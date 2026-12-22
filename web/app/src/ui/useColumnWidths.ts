@@ -27,8 +27,17 @@ const MARKS = [SORT_MARKS.ascending, SORT_MARKS.descending];
  * cells, in Chromium).
  * The list is measured when the table is mounted, when one of `keys` changes (the sources of the
  * list's texts, not the array: the list is rebuilt also where its texts stay), when a face of the
- * type arrives, and, if the table was hidden (`v-show`) when it was to be measured, when `band` (an
- * element shown and hidden with the table whose size the columns cannot change) changes size.
+ * type arrives, and when `band` (an element shown and hidden with the table, in the page's type,
+ * whose size the columns cannot change) changes size if the table was hidden (`v-show`) when it was
+ * to be measured, or if the band's font size or height is not the one of the last measurement: the
+ * type was enlarged or reduced while the page is open (a text-only zoom, such as Firefox's View >
+ * Zoom > Zoom Text Only, or a change of the page's base size), so the texts' widths in px changed,
+ * and the band's text with them (its height also where a browser's computed font size would not
+ * show the zoom; a band that wraps to another count of lines is measured again too, at the same
+ * cost). A page zoom (the browsers' Ctrl + and - by default) scales px with the type: the widths
+ * hold and nothing is measured. A browser's minimum font size set before the page opens is in the
+ * first measurement; one changed while the page is open enlarges the cells' type but not the
+ * band's, and comes into the widths at the next change of the list.
  */
 export function useColumnWidths<T>(
   scroller: Ref<HTMLElement | undefined>,
@@ -40,11 +49,15 @@ export function useColumnWidths<T>(
   const widths = ref<Record<string, string>>({});
   /** The table was hidden (`v-show`) when it was to be measured: it is measured when it is shown. */
   let unmeasured = false;
+  /** The band's font size and height at the last measurement: other ones can be another size of the type. */
+  let measuredType = '';
+  const typeOf = (element: HTMLElement): string => `${getComputedStyle(element).fontSize} ${element.getBoundingClientRect().height}`;
   function measure(): void {
     const element = scroller.value;
     if (element === undefined) return;
     unmeasured = element.getClientRects().length === 0;
     if (unmeasured) return;
+    measuredType = band.value === undefined ? '' : typeOf(band.value);
     const probe = document.createElement('div');
     probe.className = 'column-probe';
     probe.setAttribute('aria-hidden', 'true');
@@ -76,9 +89,12 @@ export function useColumnWidths<T>(
   onMounted(() => {
     measure();
     // The band's size cannot change with the columns' widths (they could change the table's box,
-    // which would end the observer's frame with undelivered notifications).
+    // which would end the observer's frame with undelivered notifications). A change of its width
+    // alone (the window resized) measures nothing, nor does the band hidden, or shown again with the
+    // type of the last measurement.
     observer = new ResizeObserver(() => {
-      if (unmeasured) measure();
+      const element = band.value;
+      if (unmeasured || (element !== undefined && element.getClientRects().length > 0 && typeOf(element) !== measuredType)) measure();
     });
     if (band.value !== undefined) observer.observe(band.value);
     // A face of Inter that arrives later changes the texts' widths.

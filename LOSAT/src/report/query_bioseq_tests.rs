@@ -3418,6 +3418,91 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         .finds(1));
 }
 
+// The first batch of outfmt 5 above, for a database sequence whose load by its Seq-align id throws
+// (`ParsedSubject::lookup_throws`): `pdbdual`'s dual record (`pdb|1AB1|A`), whose id the later
+// batch's query `pdb|1AB1|A` holds (line PS item PS-FQB-O3, psiblast `q_n0_pdb1ab1.faa` with
+// `-parse_deflines`, NCBI BLAST+ 2.17.0: with the prefetch off, outfmt 5 writes the first query's
+// `Hit` of the sequence as its catch and the later query's report as its own). The take of decision
+// XT-X7-2c-6 needs a load that succeeds: nothing enters NCBI's kept scope, so `check` lets the find
+// through and notes nothing. The same id of a sequence whose load does not throw stays refused.
+#[test]
+fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::{BatchOfFind, BatchQueries, QueryScopeSpan, QueryScopes};
+    let input = parsed_queries(b">lcl|qn0 first\nMKV\n>pdb|1AB1|A query title\nMKV\n");
+    let queries = [
+        (believed("lcl|qn0"), &b"first"[..], 3),
+        (believed("pdb|1AB1|A"), &b"query title"[..], 3),
+    ];
+    let record = records(&queries);
+    let xml = FoundWriters {
+        program: Program::Blastp,
+        writers: vec![FoundWriter::Structured],
+        search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
+        alone: false,
+    };
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_whole_run_of(&input);
+    scopes.add_batch(&input[..1], &[false; 1], 0).unwrap();
+    let first_batch = |h: usize| record(h).filter(|_| h < 1);
+    let run = SeenRun {
+        shows: xml.shows_shown(),
+        known: 0..usize::MAX,
+        record: &first_batch,
+        skipped: &no_skipped,
+        protein: true,
+        writers: Some(&xml),
+        taxdb: false,
+        loads_found: false,
+        load_texts: false,
+        found: NOT_COMPARED,
+        other_batches: None,
+    };
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let dual_db = open_protein_db("pdbchain/pdbdual");
+    let dual = pdbdual_dual(&dual_db);
+    assert_eq!(dual.alignment_fasta(), b"pdb|1AB1|A");
+    assert!(dual.lookup_throws().is_some());
+    let loaded = db_record(&[("pdb|1AB1|A", "other", None)]);
+    assert!(loaded.lookup_throws().is_none());
+    for (subject, throws) in [(&dual, true), (&loaded, false)] {
+        // Outfmt 5's scope of the run finds the later batch's query by the Seq-align id.
+        let found = scopes.of_query(0).found(subject.reported_keys());
+        assert!(
+            matches!(
+                found,
+                Some(crate::seqid::relation::Found::Query { weak: false, .. })
+            ),
+            "{found:?}"
+        );
+        assert_eq!(scopes.batch_of_find(0, found.unwrap()), BatchOfFind::Later);
+        let mut seen = FoundShown::default();
+        let checked = check(
+            &mut seen,
+            subject,
+            Named::Database(&|| crate::seqdb::Oid::of_unrestricted(1)),
+            (0, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "PSIBLAST",
+        )
+        .map_err(|refusal| refusal.to_string());
+        match throws {
+            true => assert_eq!(checked, Ok(())),
+            false => {
+                let refusal = checked.unwrap_err();
+                assert!(refusal.contains("has the Seq-id of"), "{refusal}");
+            }
+        }
+        assert!(seen.is_empty(), "throws: {throws}");
+    }
+}
+
 // Decision XT-X7-2c-2 (a): outfmt 5's scope holds the run's queries read so far (BLASTP's
 // `all_searched_queries`, tblastx's and blastn's whole-run span `0..`), each batch's caller giving
 // the records up to its batch's last. The span's holders are read on as a later batch gives more:

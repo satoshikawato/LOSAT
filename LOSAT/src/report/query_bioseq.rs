@@ -2996,6 +2996,22 @@ pub(crate) fn check(
         }
         return Ok(());
     };
+    // A later batch's query that outfmt 5's scope of the run finds for a database sequence whose
+    // load by its Seq-align id throws (`ParsedSubject::lookup_throws`, the one owner of that
+    // throw): decision XT-X7-2c-6's take needs a load that succeeds (NCBI's load of the reporting
+    // batch puts the sequence's Bioseq into the kept scope, which then takes it for that query).
+    // Where the load throws, nothing enters that scope: the reporting batch's reports load the
+    // sequence as one that no query holds (`db_subject::HitLoads`, `FormatThrow`: a catch, a stop
+    // or LOSAT's refusal of that throw), and the later batch searches and reports its own query.
+    // Nothing is noted (probe of line PS item PS-FQB-O3 with `pdbdual`, NCBI BLAST+ 2.17.0: with
+    // the prefetch off, outfmt 5 writes the first query's `Hit` of the sequence as its catch and
+    // the later query's report as its own).
+    if batch == BatchOfFind::Later
+        && matches!(named, Named::Database(_))
+        && subject.lookup_throws().is_some()
+    {
+        return Ok(());
+    }
     // The refusal of an earlier batch's query compares the noted Bioseq with the sequence's own
     // record in the reports that keep one batch's scope (`FoundWriters::held_effect`; the found
     // query's letters and length count as apart, as LOSAT compares none for such a find). A

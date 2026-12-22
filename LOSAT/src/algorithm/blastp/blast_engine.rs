@@ -12317,7 +12317,8 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
         // letters), which stops with an exception from `CSeqVector_CI` (exit 3) where the query is
         // longer than the sequence, in BLASTP, BLASTN and TBLASTX alike (rows
         // `db.pd.q1c.bp/bn/tx.clash.before.b1.5`, where only BLASTP's query is the longer; review 30
-        // of line RG item X7-2c, E1); LOSAT keeps its refusal (decision XT-X7-2c-6).
+        // of line RG item X7-2c, E1); LOSAT keeps its refusal (decision XT-X7-2c-6), but where that
+        // load throws, which puts nothing into the scope (`query_bioseq::check`).
         let mut checked = 0;
         if all_queries.is_none() {
             for batch in query_batches {

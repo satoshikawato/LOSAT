@@ -32,7 +32,6 @@ import { described, showDotPlot, storedOutputs } from '../support/search';
 import { walkData, type Molecule } from './databases';
 import { alphabetOf, pickFor, type FixtureLibrary } from './fixtures';
 import { databaseArgvProblems, databaseNames, failureWordsProblem, filesUnder, nativeChecksOf, RUN_FOLDER, runFileProblems, writtenPath } from './oracle';
-import { accessionLines } from '../../../src/domain/accession';
 import {
   emptyModel,
   expectedInputs,
@@ -120,6 +119,13 @@ export interface Walker {
   readonly fetchLog: string[];
 }
 
+/** What the walk's init script (`watch`) and 'hide' put on the page's window. */
+interface WalkWindow {
+  __walkSetVisible(visible: boolean): void;
+  __walkRunStatuses(): Record<string, string>;
+  __walkHiddenAt: number;
+}
+
 /** The fetch sources, stubbed at their real addresses (fetch.spec.ts). */
 const FETCH_SOURCES = /^https:\/\/(?:eutils\.ncbi\.nlm\.nih\.gov|www\.ebi\.ac\.uk|rest\.uniprot\.org|ngdc\.cncb\.ac\.cn)\//;
 const RACE = new Map([
@@ -180,6 +186,14 @@ export async function watch(page: Page, fixtures: FixtureLibrary, outDir: string
     });
   });
   await page.addInitScript(() => {
+    // The runs' statuses as the Results tab's run picker lists them (run number -> status), for 'hide'.
+    (window as unknown as WalkWindow).__walkRunStatuses = () =>
+      Object.fromEntries(
+        [...document.querySelectorAll('[data-testid^="run-"][data-testid$="-option"][data-status]')].map((option) => [
+          /^run-(\d+)-option$/.exec(option.getAttribute('data-testid') ?? '')?.[1] ?? '',
+          option.getAttribute('data-status') ?? '',
+        ]),
+      );
     let visibility: DocumentVisibilityState = 'visible';
     Object.defineProperty(document, 'visibilityState', { get: () => visibility, configurable: true });
     Object.defineProperty(document, 'hidden', { get: () => visibility === 'hidden', configurable: true });
@@ -1344,7 +1358,42 @@ const FILTER_VALUES = Object.freeze({
   subject: ['ns1', 'fs1', 'pq', '<b>', 'zzz', '配列', '', 'S'],
 });
 
-/** The results' filters and sorting, on the run shown. */
+/** The values of FILTER_VALUES that are no number: the page refuses them with a message and keeps the filters in force ('' is no filter). */
+const NOT_A_NUMBER: ReadonlySet<string> = new Set(['abc']);
+
+/**
+ * What the rows that the page draws say against the filters set (`maxEValue`, `minBitScore`, `subjectText`, as the walk typed
+ * them): each HSP row's E value is at most the E value set and its bit score at least the score set, and each subject row's ID
+ * (its sseqid, or the description's first word) holds the text set, letter case aside (domain/result-index.ts ViewFilters). The
+ * lists draw only the rows in view (VirtualRows), so these are judged; returns what differs.
+ */
+async function filteredRowProblems(page: Page, set: { maxEValue?: number; minBitScore?: number; subjectText: string }): Promise<string[]> {
+  return page.evaluate((set) => {
+    const problems: string[] = [];
+    const field = (row: Element, name: string): string => (row.querySelector(`[data-field="${name}"]`)?.textContent ?? '').trim();
+    for (const row of document.querySelectorAll('[data-testid^="hsp-row-"]')) {
+      const id = row.getAttribute('data-testid');
+      const evalue = Number(field(row, 'evalue'));
+      const bits = Number(field(row, 'bitscore'));
+      if (set.maxEValue !== undefined && !(evalue <= set.maxEValue)) problems.push(`${id}: E value ${field(row, 'evalue')} above ${set.maxEValue}`);
+      if (set.minBitScore !== undefined && !(bits >= set.minBitScore)) problems.push(`${id}: bit score ${field(row, 'bitscore')} below ${set.minBitScore}`);
+    }
+    const text = set.subjectText.toLowerCase();
+    if (text !== '') {
+      for (const row of document.querySelectorAll('[data-testid^="subject-row-"]')) {
+        const ids = [field(row, 'sseqid'), field(row, 'description').split(/\s+/)[0] ?? ''];
+        if (!ids.some((id) => id.toLowerCase().includes(text))) problems.push(`${row.getAttribute('data-testid')}: ${JSON.stringify(ids)} without ${JSON.stringify(set.subjectText)}`);
+      }
+    }
+    return problems;
+  }, set);
+}
+
+/**
+ * The results' filters and sorting, on the run shown. A filter applied is judged against the text in the boxes (the page applies
+ * the three together): a box that is no number gets the page's message and nothing else changes; otherwise there is no message,
+ * and the rows drawn pass every filter set (filteredRowProblems). Reset empties the boxes; "With hits only" turns its box over.
+ */
 const filter: StepBody = async (walker, draws) => {
   const { page } = walker;
   await showTab(page, 'results');
@@ -1352,6 +1401,14 @@ const filter: StepBody = async (walker, draws) => {
   const action = draws.pick(['evalue', 'bits', 'subject', 'reset', 'sort', 'hits-only'] as const);
   if (action === 'reset') {
     await page.getByTestId('filter-clear').click();
+    for (const box of ['evalue', 'bits', 'subject'] as const) {
+      await expect(page.getByTestId(`filter-${box}`))
+        .toHaveValue('', { timeout: SETTLE_TIMEOUT })
+        .catch(async () => {
+          throw new StepFailure('filter-reset', `Reset left ${JSON.stringify(await page.getByTestId(`filter-${box}`).inputValue())} in the ${box} box`);
+        });
+    }
+    if ((await page.getByTestId('filter-problem').count()) > 0) throw new StepFailure('filter-reset', `Reset left the message ${JSON.stringify(await page.getByTestId('filter-problem').textContent())}`);
     return 'reset';
   }
   if (action === 'sort') {
@@ -1366,13 +1423,49 @@ const filter: StepBody = async (walker, draws) => {
   if (action === 'hits-only') {
     const box = page.locator('[data-testid="filter-hits-only"]');
     if ((await box.count()) === 0) return 'no hits-only box';
+    const was = await box.first().isChecked();
     await box.first().click();
-    return 'hits-only toggled';
+    await expect(box.first())
+      .toBeChecked({ checked: !was, timeout: SETTLE_TIMEOUT })
+      .catch(() => {
+        throw new StepFailure('filter-hits-only', `"With hits only" stayed ${was ? 'on' : 'off'} after a click`);
+      });
+    return `hits-only ${was ? 'off' : 'on'}`;
   }
   const value = draws.pick(FILTER_VALUES[action]);
   await page.getByTestId(`filter-${action}`).fill(value);
   if (draws.next() < 0.5) await page.getByTestId('filter-apply').click();
   else await page.getByTestId(`filter-${action}`).press('Enter');
+  const boxes = {
+    evalue: await page.getByTestId('filter-evalue').inputValue(),
+    bits: await page.getByTestId('filter-bits').inputValue(),
+    subject: await page.getByTestId('filter-subject').inputValue(),
+  };
+  const refused = (['evalue', 'bits'] as const).filter((box) => NOT_A_NUMBER.has(boxes[box]));
+  const problem = page.getByTestId('filter-problem');
+  if (refused.length > 0) {
+    // Both refused: the page names one of them.
+    const names = refused.map((box) => (box === 'evalue' ? 'E value' : 'Bit score'));
+    await expect(problem)
+      .toContainText(new RegExp(names.join('|')), { timeout: SETTLE_TIMEOUT })
+      .catch(async () => {
+        throw new StepFailure('filter-refusal', `the ${refused.join(' and ')} box holds ${refused.map((box) => JSON.stringify(boxes[box])).join(', ')}, and the page says ${JSON.stringify((await problem.count()) > 0 ? await problem.textContent() : null)}`);
+      });
+    return `${action} ${JSON.stringify(value)}: refused`;
+  }
+  if ((await problem.count()) > 0) throw new StepFailure('filter-refusal', `the boxes hold ${JSON.stringify(boxes)}, all numbers or empty, and the page says ${JSON.stringify(await problem.textContent())}`);
+  const known = (box: 'evalue' | 'bits'): boolean => boxes[box] === '' || (FILTER_VALUES[box] as readonly string[]).includes(boxes[box]);
+  if (!known('evalue') || !known('bits')) return `${action} ${JSON.stringify(value)}: boxes ${JSON.stringify(boxes)} not judged`;
+  const number = (text: string): number | undefined => (text.trim() === '' ? undefined : Number(text.trim()));
+  const maxEValue = number(boxes.evalue);
+  const minBitScore = number(boxes.bits);
+  const set = { ...(maxEValue === undefined ? {} : { maxEValue }), ...(minBitScore === undefined ? {} : { minBitScore }), subjectText: boxes.subject.trim() };
+  await expect
+    .poll(() => filteredRowProblems(page, set), { timeout: SETTLE_TIMEOUT })
+    .toEqual([])
+    .catch(async () => {
+      throw new StepFailure('filter-rows', `with the boxes ${JSON.stringify(boxes)} the page draws rows that the filters hide: ${(await filteredRowProblems(page, set)).slice(0, 8).join('; ')}`);
+    });
   return `${action} ${JSON.stringify(value)}`;
 };
 
@@ -1427,9 +1520,24 @@ const fetchStep: StepBody = async (walker, draws) => {
   } finally {
     walker.fetching = undefined;
   }
+  // The box holds the records of the stubbed sources for the accessions typed, in their order, each ending in a line end (as a
+  // source's FASTA comes); a Fetch that cannot have every one (an accession that no source has) leaves the accessions typed.
   const value = await page.getByTestId(`${role}-input`).inputValue();
-  const onlyAccessions = accessionLines(value) !== undefined;
-  walker.model = withPaste(walker.model, role, onlyAccessions ? '' : value);
+  const records = accessions.map((accession) => walker.fetchRecords.get(accession) ?? RACE.get(accession));
+  const fetched = value.startsWith('>');
+  if (fetched) {
+    if (records.some((record) => record === undefined)) {
+      throw new StepFailure('fetch-record', `the Fetch of ${accessions.join(' ')} wrote FASTA, but no source has ${accessions.filter((_, i) => records[i] === undefined).join(' ')}: ${JSON.stringify(value.slice(0, 120))}`);
+    }
+    const expected = records.map((record) => (record!.endsWith('\n') ? record! : `${record!}\n`)).join('');
+    if (value !== expected) {
+      throw new StepFailure('fetch-record', `the Fetch of ${accessions.join(' ')} from ${source} wrote ${value.length} bytes (${JSON.stringify(value.slice(0, 120))}), not the sources' records in order (${expected.length} bytes, ${JSON.stringify(expected.slice(0, 120))})`);
+    }
+  } else if (value !== text) {
+    throw new StepFailure('fetch-record', `the Fetch of ${accessions.join(' ')} from ${source} wrote no FASTA, and the box holds ${JSON.stringify(value.slice(0, 120))}, not the accessions typed (${JSON.stringify(text)})`);
+  }
+  // Accession lines alone are no input to search.
+  walker.model = withPaste(walker.model, role, fetched ? value : '');
   await expect
     .poll(async () => (await sourceCards(page, role)).length, { timeout: SETTLE_TIMEOUT })
     .toBe(walker.model[role].sources.length)
@@ -1439,25 +1547,84 @@ const fetchStep: StepBody = async (walker, draws) => {
   await settle(page);
   const error = page.getByTestId(`${role}-fetch-error`);
   const said = (await error.count()) > 0 ? ` error ${JSON.stringify(((await error.textContent()) ?? '').trim().slice(0, 120))}` : '';
-  return `${role} ${accessions.join(' ')} from ${source}: ${onlyAccessions ? 'not written' : `${value.length} bytes`}${said}`;
+  return `${role} ${accessions.join(' ')} from ${source}: ${fetched ? `${value.length} bytes` : 'not written'}${said}`;
 };
 
-/** The tab is hidden for a while and shown again (as a phone or another tab does). */
+/** The resume notice as the page draws it (its first line and each run's line), or null where none is shown. */
+async function resumeNotice(page: Page): Promise<{ head: string; runs: Array<[string, string]> } | null> {
+  return page.evaluate(() => {
+    const notice = document.querySelector('[data-testid="resume-notice"]');
+    if (notice === null) return null;
+    const text = (element: Element | null): string => (element?.textContent ?? '').replace(/\s+/g, ' ').trim();
+    return {
+      head: text(notice.querySelector('p')),
+      runs: [...notice.querySelectorAll('[data-testid^="resume-run-"]')].map((item): [string, string] => [item.getAttribute('data-testid')!, text(item)]),
+    };
+  });
+}
+
+/** The statuses that a run (queued, or in progress) had when it was hidden and that the page reports (attention.ts hide). */
+const REPORTED: ReadonlySet<string> = new Set(['queued', 'preparing', 'running', 'finalizing']);
+/** The time hidden after which the page reports (attention.ts minHiddenMs), and the margin within which the walk judges neither way. */
+const REPORT_AFTER_MS = 1000;
+const REPORT_MARGIN_MS = 20;
+
+/**
+ * The tab is hidden for a while and shown again (as a phone or another tab does). The page reports, once shown, each run that was
+ * queued or in progress when it was hidden, with its status then and now, if it was hidden for at least 1 s (attention.ts); else it
+ * keeps the notice it showed. The walk reads the runs' statuses where the Results tab lists them, in the same task in which it hides
+ * and shows the tab: the page reads its runs in that task too, and draws its store at once (ui/useStore.ts), so both see the same.
+ */
 const hide: StepBody = async (walker, draws) => {
   const { page } = walker;
   const ms = draws.pick([300, 1500, 3000]);
-  await page.evaluate(() => (window as unknown as { __walkSetVisible: (v: boolean) => void }).__walkSetVisible(false));
-  // The time hidden is what the step draws (the page reports runs only after 1 s hidden): a time, not a state, to wait for.
+  await showTab(page, 'results');
+  const before = await resumeNotice(page);
+  const atHide = await page.evaluate(() => {
+    const own = window as unknown as WalkWindow;
+    const statuses = own.__walkRunStatuses();
+    own.__walkHiddenAt = Date.now();
+    own.__walkSetVisible(false);
+    return statuses;
+  });
+  // The time hidden is what the step draws: a time, not a state, to wait for.
   await page.waitForTimeout(ms);
   // The page decides on its notice when it is shown again (attention.ts `shown`), and draws it before the next frame.
-  await page.evaluate(() => {
-    (window as unknown as { __walkSetVisible: (v: boolean) => void }).__walkSetVisible(true);
-    return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  const shown = await page.evaluate(() => {
+    const own = window as unknown as WalkWindow;
+    const hiddenMs = Date.now() - own.__walkHiddenAt;
+    own.__walkSetVisible(true);
+    const now = own.__walkRunStatuses();
+    return new Promise<{ hiddenMs: number; now: Record<string, string> }>((resolve) => requestAnimationFrame(() => resolve({ hiddenMs, now })));
   });
-  const notice = page.getByTestId('resume-notice');
-  let note = `${ms} ms`;
-  if ((await notice.count()) > 0) {
-    note += `: ${JSON.stringify(((await notice.textContent()) ?? '').trim().replace(/\s+/g, ' ').slice(0, 160))}`;
+  const byRun = (a: readonly [string, unknown], b: readonly [string, unknown]): number => Number(/\d+$/.exec(a[0])?.[0]) - Number(/\d+$/.exec(b[0])?.[0]);
+  const reported = Object.entries(atHide)
+    .filter(([, status]) => REPORTED.has(status))
+    .sort(byRun);
+  const after = await resumeNotice(page);
+  let note = `${ms} ms (${shown.hiddenMs} ms hidden), ${reported.length} runs queued or in progress`;
+  if (reported.length > 0 && shown.hiddenMs >= REPORT_AFTER_MS + REPORT_MARGIN_MS) {
+    const want = reported.map(([run, then]): [string, string] => {
+      const now = shown.now[run] ?? then;
+      return [`resume-run-${run}`, `Run ${run} was ${then} when the tab was hidden${now === then ? ' and still is' : `; it is ${now} now`}`];
+    });
+    const got = [...(after?.runs ?? [])].sort(byRun);
+    const wrong = want.length !== got.length || want.some(([id, line], i) => got[i]?.[0] !== id || !got[i]![1].startsWith(line));
+    if (wrong) throw new StepFailure('resume-report', `after ${shown.hiddenMs} ms hidden with runs ${JSON.stringify(Object.fromEntries(reported))} (now ${JSON.stringify(shown.now)}), the page reports ${JSON.stringify(after)}; expected the lines ${JSON.stringify(want)}`);
+    // The Data worker answers, and the stored results of the walk's runs are all there.
+    await expect(page.getByTestId('resume-data'))
+      .toHaveText('The stored results are available.', { timeout: SETTLE_TIMEOUT })
+      .catch(async () => {
+        throw new StepFailure('resume-data', `after ${shown.hiddenMs} ms hidden the notice says ${JSON.stringify(await page.getByTestId('resume-data').textContent())}`);
+      });
+  } else if (reported.length === 0 || shown.hiddenMs < REPORT_AFTER_MS - REPORT_MARGIN_MS) {
+    // No report: the notice shown before (if any) stays as it was.
+    if (JSON.stringify(after) !== JSON.stringify(before)) {
+      throw new StepFailure('resume-unasked', `after ${shown.hiddenMs} ms hidden with runs ${JSON.stringify(atHide)}, the notice was ${JSON.stringify(before)} and is ${JSON.stringify(after)}`);
+    }
+  } else note += ', near the 1 s limit: not judged';
+  if (after !== null) {
+    note += `: ${JSON.stringify([after.head, ...after.runs.map(([, line]) => line)].join(' ').slice(0, 160))}`;
     if (draws.next() < 0.5 && (await page.getByTestId('resume-dismiss').count()) > 0) {
       await page.getByTestId('resume-dismiss').click();
       note += ' dismissed';

@@ -843,7 +843,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 193] = [
+static REFUSED_ROWS: [RefusedRow; 195] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2558,6 +2558,25 @@ static REFUSED_ROWS: [RefusedRow; 193] = [
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    // A Dense-seg of no segment (in/wkf_r10_n0.asn, hit 2) whose alignment NCBI displays, or
+    // whose length `-sorthits 3` reads: `CAlnMap` reads the last of no segment and NCBI's run
+    // crashes. The rows that read only its range or its scores write NCBI's bytes.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkf_r10_n0_nd1na1_sh3",
+        kind: "Undecided",
+        ncbi_status: 139,
+        ncbi_err: "Examining 5 or more matches",
+        losat_err: "the last segment of an alignment without one",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "wkf_r10_n0_nd1na2",
+        kind: "Undecided",
+        ncbi_status: 139,
+        ncbi_err: "Examining 5 or more matches",
+        losat_err: "the last segment of an alignment without one",
     },
 ];
 

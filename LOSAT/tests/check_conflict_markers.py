@@ -15,6 +15,13 @@ unsets it), and files with a NUL byte in their first 8000 bytes (Git's test for 
 which Git's merge applies to each version it merges; here it is applied to the file as it is).
 Files with `merge=union` are read.
 
+A file that `git ls-files` lists under --root also fails when Git 2.47 and earlier can take its
+`conflict-marker-size` as another size than Git 2.48 does, since the size of its markers then
+depends on the Git version that merged it. Those versions read the value with atoi, which takes the
+number at its start (`10x` is 10, where Git 2.48 takes 7) and whose result C does not define for a
+number outside int's range (glibc wraps it: `4294967306` is 10); a value with such a number fails
+whatever follows it.
+
 Why: `git merge-tree --write-tree` exits 1 on a conflict and still writes a tree whose files hold
 the markers. #2168 passed such a tree to `git commit-tree` without reading that status; its six
 unresolved hunks reached main and losat.app's deploy failed (2026-12-22, fixed by #2170).
@@ -34,7 +41,8 @@ from typing import Sequence
 
 SIZE = 7  # Git's default conflict-marker size (DEFAULT_CONFLICT_MARKER_SIZE).
 INT_MAX = 2**31 - 1
-# What Git's strtol_i takes: white space, a sign, decimal digits, nothing after.
+# The number that C's strtol and atoi read: white space, a sign, decimal digits. Git's strtol_i
+# takes it only with nothing after it.
 SIZE_VALUE = re.compile(rb"[ \t\n\v\f\r]*([+-]?[0-9]+)")
 KINDS = {
     "<": "<<<<<<< conflict start",
@@ -57,6 +65,21 @@ def marker_size(value: bytes) -> int:
     match = SIZE_VALUE.fullmatch(value)
     number = int(match.group(1)) if match else 0
     return number if 0 < number <= INT_MAX else SIZE
+
+
+def read_differently(value: bytes) -> bool:
+    """Whether Git 2.47 and earlier can take another marker size than `marker_size(value)` from the
+    `conflict-marker-size` value `value`. They read it with atoi, which takes the number at the
+    start and ignores what follows (`10x` is 10, `7x` is 7), and whose result C does not define
+    for a number outside int's range (glibc wraps it); a size at or below 0 gave 7 there as well.
+    A value with no number at its start is 0 to atoi."""
+    match = SIZE_VALUE.match(value)
+    if not match:
+        return False
+    number = int(match.group(1))
+    if not -INT_MAX - 1 <= number <= INT_MAX:
+        return True
+    return (number if number > 0 else SIZE) != marker_size(value)
 
 
 def candidates(size: int) -> str:
@@ -108,15 +131,17 @@ def candidate_lines(root: Path, size: int) -> dict[bytes, list[tuple[int, bytes]
     return found
 
 
-def file_attributes(root: Path, top: Path) -> tuple[set[bytes], dict[bytes, int]]:
+def file_attributes(root: Path, top: Path) -> tuple[set[bytes], dict[bytes, int], dict[bytes, bytes]]:
     """For the tracked files under `root` (paths from `top`): those whose `merge` attribute is unset
-    or `binary`, and the marker size of each (`marker_size`). One `git check-attr` call reads both
-    attributes of every file that `git ls-files` lists."""
+    or `binary`, the marker size of each (`marker_size`), and the `conflict-marker-size` value of
+    each file whose value Git versions read differently (`read_differently`). One `git check-attr`
+    call reads both attributes of every file that `git ls-files` lists."""
     paths = git(root, ["ls-files", "-z", "--full-name"])
     out = git(top, ["check-attr", "-z", "--stdin", "merge", "conflict-marker-size"], stdin=paths)
     fields = out.split(b"\0")  # path NUL attribute NUL value NUL, per path and attribute
     unmerged: set[bytes] = set()
     sizes: dict[bytes, int] = {}
+    unclear: dict[bytes, bytes] = {}
     for at in range(0, len(fields) - 2, 3):
         path, name, value = fields[at:at + 3]
         if name == b"merge":
@@ -124,7 +149,9 @@ def file_attributes(root: Path, top: Path) -> tuple[set[bytes], dict[bytes, int]
                 unmerged.add(path)
         else:
             sizes[path] = marker_size(value)
-    return unmerged, sizes
+            if read_differently(value):
+                unclear[path] = value
+    return unmerged, sizes, unclear
 
 
 def starts_binary(top: Path, path: bytes) -> bool:
@@ -133,17 +160,24 @@ def starts_binary(top: Path, path: bytes) -> bool:
         return b"\0" in handle.read(BINARY_TEST_BYTES)
 
 
-def markers(root: Path) -> list[tuple[str, int, str]]:
-    """(path, line number, marker character) of each conflict-marker line, path by path, in order."""
+def printable(text: bytes) -> str:
+    """`text` for one output line: characters that do not print are escaped."""
+    return "".join(c if c.isprintable() else repr(c)[1:-1] for c in text.decode("utf-8", "backslashreplace"))
+
+
+def scan(root: Path) -> tuple[list[tuple[str, str]], list[tuple[str, int, str, int]]]:
+    """(path, value) of each file whose `conflict-marker-size` Git versions read differently, and
+    (path, line number, marker character, marker size) of each conflict-marker line, path by path,
+    in order."""
     top = Path(os.fsdecode(git(root, ["rev-parse", "--show-toplevel"]).rstrip(b"\n")))
-    unmerged, sizes = file_attributes(root, top)
+    unmerged, sizes, unclear = file_attributes(root, top)
     found = candidate_lines(root, min([SIZE, *sizes.values()]))
     hits = []
     for path in sorted(found):
         if path in unmerged or starts_binary(top, path):
             continue
         size = sizes.get(path, SIZE)
-        name = "".join(c if c.isprintable() else repr(c)[1:-1] for c in path.decode("utf-8", "backslashreplace"))
+        name = printable(path)
         in_conflict = False
         separators: list[int] = []
         for number, text in sorted(found[path]):
@@ -155,11 +189,11 @@ def markers(root: Path) -> list[tuple[str, int, str]]:
             if kind is None:
                 continue
             if kind == ">":
-                hits.extend((name, separator, "=") for separator in separators)
+                hits.extend((name, separator, "=", size) for separator in separators)
                 separators = []
             in_conflict = kind == "<" or (in_conflict and kind == "|")
-            hits.append((name, number, kind))
-    return sorted(hits)
+            hits.append((name, number, kind, size))
+    return sorted((printable(path), printable(value)) for path, value in unclear.items()), sorted(hits)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -171,18 +205,22 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"conflict-marker check error: no directory {args.root}", file=sys.stderr)
         return 2
     try:
-        hits = markers(root)
+        unclear, hits = scan(root)
     except (GitError, OSError, ValueError) as error:  # a traceback's exit status, 1, would mean markers
         print(f"conflict-marker check error: {error}", file=sys.stderr)
         return 2
-    for name, number, kind in hits:
-        print(f"{name}:{number}: {KINDS[kind]}")
+    for name, value in unclear:
+        print(f"{name}: conflict-marker-size={value} is read differently by Git versions; use a plain "
+              f"positive integer")
+    for name, number, kind, size in hits:
+        print(f"{name}:{number}: {KINDS[kind]}" + ("" if size == SIZE else f" (marker size {size})"))
     if hits:
-        files = len({name for name, _, _ in hits})
+        files = len({name for name, _, _, _ in hits})
         print(f"conflict-marker check: the conflict markers above (lines: {len(hits)}, files: {files}): "
               f"resolve each conflict (keep the text meant, delete the marker lines) and commit; a script "
               f"that runs `git merge-tree --write-tree` reads its exit status first (1 = conflicts: the "
               f"tree it wrote holds these markers)")
+    if unclear or hits:
         return 1
     print("conflict-marker check: no line of a tracked text file is a conflict marker")
     return 0

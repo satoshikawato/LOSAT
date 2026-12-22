@@ -543,15 +543,26 @@ merge writes it: a line that starts with exactly seven `<`, `|` or `>` and then 
 or a line of exactly seven `=` inside such a conflict (a line end of CR LF counts as LF). Seven is
 Git's default marker size; in a file whose `conflict-marker-size` attribute is a decimal number from
 1 to 2147483647 (as Git 2.48 and later read it), that number takes its place. It prints
-`file:line:` and the kind of each marker. It reads the files `git ls-files` lists, except symlinks,
-files whose `merge` attribute is unset or `binary` (the `binary` attribute macro unsets it), and
-files with a NUL byte in their first 8000 bytes (Git's test for binary content, which Git's merge
-applies to each version it merges; the check applies it to the file as it is). Files with
-`merge=union` are read. A Markdown or reStructuredText underline of seven `=` outside a conflict
-passes. A file that must keep such lines (a fixture, a document that shows a conflict) gets
-`-merge` or `binary` in a `.gitattributes`, which the check skips. Resolve the conflict and
-commit; a script that runs `git merge-tree --write-tree` reads its exit status first (1 means
-conflicts, and the tree it wrote holds the markers).
+`file:line:` and the kind of each marker, followed by `(marker size N)` when N is not 7. It reads
+the files `git ls-files` lists, except symlinks, files whose `merge` attribute is unset or `binary`
+(the `binary` attribute macro unsets it), and files with a NUL byte in their first 8000 bytes (Git's
+test for binary content, which Git's merge applies to each version it merges; the check applies it
+to the file as it is). Files with `merge=union` are read. A Markdown or reStructuredText underline
+of seven `=` outside a conflict passes. A fixture that must keep marker lines gets `-merge` or
+`binary` in a `.gitattributes`, which the check skips. A document that shows a conflict gets a
+`conflict-marker-size` other than the number of `<`, `|`, `=` or `>` its example lines start with
+(such as 10 for lines of seven), so that Git keeps merging it as text and those lines are no
+markers at that size. Resolve the conflict and commit; a script that runs
+`git merge-tree --write-tree` reads its exit status first (1 means conflicts, and the tree it wrote
+holds the markers).
+
+A file that `git ls-files` lists also fails, as
+`file: conflict-marker-size=<value> is read differently by Git versions; use a plain positive integer`,
+when Git 2.47 and earlier can take its `conflict-marker-size` as another size than Git 2.48 does.
+Those versions read the value with C's atoi: the number at its start, whatever follows (`10x` is 10
+there and 7 since Git 2.48), and for a number outside C's int a result that C does not define
+(glibc wraps it: `4294967306` is 10). Values that both read alike, such as `10`, `abc` or `0`, do
+not fail.
 
 ## Python tool tests
 

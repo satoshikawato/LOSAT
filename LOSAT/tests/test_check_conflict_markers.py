@@ -94,6 +94,21 @@ class LineRuleTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(checker.marker_size(value), size)
 
+    def test_values_that_git_versions_read_differently(self) -> None:
+        # Git 2.47 and earlier: atoi, the number at the start; C does not define its result for a
+        # number outside int's range (glibc wraps it). Git 2.48 and later: `marker_size`.
+        differ = (b"10x", b"3a", b"+10x", b"1_0", b"10 ", b"4294967306", b"2147483648", b"-2147483649",
+                  b"-4294967286", b"99999999999999999999", b"4294967306x", b"\v10x")
+        agree = (b"10", b"3", b"1", b"+10", b"010", b" 10", b"\v10", b"2147483647", b"-2147483648",
+                 b"unspecified", b"set", b"unset", b"", b"abc", b"x10", b"+", b"0", b"-3", b"-0",
+                 b"7x", b"07x", b"0x10", b"-3a", b"0_0", "\u0661\u0660".encode())
+        for value in differ:
+            with self.subTest(value=value):
+                self.assertTrue(checker.read_differently(value))
+        for value in agree:
+            with self.subTest(value=value):
+                self.assertFalse(checker.read_differently(value))
+
 
 class RepositoryTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -137,8 +152,9 @@ class RepositoryTests(unittest.TestCase):
             code = checker.main(["--root", str(self.root if root is None else root)])
         return code, out.getvalue()
 
-    def hits(self) -> list[tuple[str, int, str]]:
-        return checker.markers(self.root)
+    def hits(self, root: Path | None = None) -> list[tuple[str, int, str]]:
+        """(path, line number, marker character) of each marker line; the marker size left out."""
+        return [hit[:3] for hit in checker.scan(self.root if root is None else root)[1]]
 
     # Text written by hand.
 
@@ -250,8 +266,29 @@ class RepositoryTests(unittest.TestCase):
         self.write("top.txt", CONFLICT)
         self.write("sub/inner.txt", CONFLICT)
         self.commit()
-        self.assertEqual(checker.markers(self.root / "sub"),
+        self.assertEqual(self.hits(self.root / "sub"),
                          [("sub/inner.txt", number, kind) for number, kind in CONFLICT_HITS])
+
+    def test_a_size_that_git_versions_read_differently_fails(self) -> None:
+        # The files hold no marker; ignored.txt's value is not read, since Git tracks no such file.
+        self.write(".gitattributes", "*.txt conflict-marker-size=10\nwrap.txt conflict-marker-size=4294967306\n"
+                   "x.txt conflict-marker-size=10x\nseven.txt conflict-marker-size=7x\n"
+                   "abc.txt conflict-marker-size=abc\nignored.txt conflict-marker-size=3a\n"
+                   "sub/*.txt conflict-marker-size=3a\n")
+        for name in ("plain.txt", "wrap.txt", "x.txt", "seven.txt", "abc.txt", "sub/deep.txt"):
+            self.write(name, "text\n")
+        self.commit()
+        code, text = self.run_checker()
+        self.assertEqual(code, 1, text)
+        advice = "is read differently by Git versions; use a plain positive integer"
+        self.assertEqual(text.splitlines(), [f"sub/deep.txt: conflict-marker-size=3a {advice}",
+                                             f"wrap.txt: conflict-marker-size=4294967306 {advice}",
+                                             f"x.txt: conflict-marker-size=10x {advice}"])
+        self.assertEqual(checker.scan(self.root / "sub"), ([("sub/deep.txt", "3a")], []))
+        self.write(".gitattributes", "*.txt conflict-marker-size=10\nseven.txt conflict-marker-size=7x\n")
+        self.commit()
+        code, text = self.run_checker()
+        self.assertEqual(code, 0, text)
 
     def test_a_path_with_a_newline_is_named_on_one_line(self) -> None:
         self.write("odd\nname.txt", f"{START} a\n")
@@ -315,6 +352,9 @@ class RepositoryTests(unittest.TestCase):
         self.git("merge", "-q", "side", ok=(1,))
         self.assertEqual((self.root / "f.txt").read_text().splitlines()[1], "<" * 10 + " HEAD")
         self.assert_committed_conflict()
+        self.assertEqual(self.run_checker()[1].splitlines()[:3],
+                         [f"f.txt:{number}: {checker.KINDS[kind]} (marker size 10)"
+                          for number, kind in ((2, "<"), (4, "="), (6, ">"))])
 
     def test_git_merge_with_a_smaller_marker_size(self) -> None:
         # plain.txt keeps Git's default size, 7: its three-character lines are no markers.
@@ -324,6 +364,7 @@ class RepositoryTests(unittest.TestCase):
         self.git("merge", "-q", "side", ok=(1,))
         self.assertEqual((self.root / "f.txt").read_text().splitlines()[1:6:2], ["<<< HEAD", "===", ">>> side"])
         self.assert_committed_conflict()
+        self.assertEqual(self.run_checker()[1].splitlines()[0], f"f.txt:2: {checker.KINDS['<']} (marker size 3)")
 
     def test_git_merge_with_an_invalid_marker_size(self) -> None:
         # Values that every Git version reads as no size: it writes markers of seven characters.
@@ -335,6 +376,22 @@ class RepositoryTests(unittest.TestCase):
                 self.git("merge", "-q", "side", ok=(1,))
                 self.assertEqual((self.root / "f.txt").read_text().splitlines()[1], f"{START} HEAD")
                 self.assert_committed_conflict()
+
+    def test_git_merge_with_a_size_that_git_versions_read_differently(self) -> None:
+        # Git 2.47 and earlier write markers of ten characters here, Git 2.48 and later of seven;
+        # the check fails on the value either way.
+        for value in ("10x", "4294967306"):
+            with self.subTest(value=value):
+                self.new_repository(f"repo-{value}")
+                self.write(".gitattributes", f"f.txt conflict-marker-size={value}\n")
+                self.diverge()
+                self.git("merge", "-q", "side", ok=(1,))
+                self.assertIn((self.root / "f.txt").read_text().splitlines()[1], ("<" * 10 + " HEAD", f"{START} HEAD"))
+                self.commit("conflict")
+                code, text = self.run_checker()
+                self.assertEqual(code, 1, text)
+                self.assertEqual(text.splitlines()[0], f"f.txt: conflict-marker-size={value} is read differently "
+                                 f"by Git versions; use a plain positive integer")
 
     def test_git_cherry_pick(self) -> None:
         self.diverge()

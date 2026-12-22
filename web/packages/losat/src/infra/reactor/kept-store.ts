@@ -119,8 +119,8 @@ export const KEEP_PIECES = KEEP_BYTES / BLOCK_BYTES;
  * read 215-292 times and held at most 13.6-14.9 MiB asked again, of the 16S database's 14.2 MiB and the archive's file; a
  * model of the two lists read 213-294 times, where KEEP_BYTES alone read 372-2,590 times and 56 MiB no fewer). A place
  * asked again while it is among the thread's last KEEP_BYTES read once stays, up to AGAIN_BYTES; a run that comes back to
- * a place only after more than that reads it again. A run that asks nothing again (a file read in order, or one of more
- * than KEEP_BYTES read in passes) keeps nothing more than KEEP_BYTES.
+ * a place only after more than KEEP_BYTES read once reads it again. A run that asks nothing again (a file read in order,
+ * or one of more than KEEP_BYTES read in passes) keeps nothing more than KEEP_BYTES.
  */
 export const AGAIN_BYTES = 3 * KEEP_BYTES;
 const AGAIN_PIECES = AGAIN_BYTES / BLOCK_BYTES;

@@ -358,7 +358,7 @@ fn the_gap_extension_is_written_as_the_stream_writes_a_double() {
         ),
     ] {
         let mut line_only = Vec::new();
-        write_gap_penalties(&mut line_only, gap_open, f64::from(gap_extend)).unwrap();
+        write_gap_penalties(&mut line_only, gap_open, 2 * i64::from(gap_extend)).unwrap();
         assert_eq!(text(line_only), line);
 
         let mut blastn = Vec::new();
@@ -395,6 +395,76 @@ fn the_gap_extension_is_written_as_the_stream_writes_a_double() {
     let mut zero = Vec::new();
     write_blastn_final_footer(&mut zero, &blastn_report(0, 0), false).unwrap();
     assert!(text(zero).ends_with("\nGap Penalties: Existence: 0, Extension: 2.5\n"));
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2270-2280 (cited at
+// `write_gap_penalties`)
+// The extension of the `Gap Penalties` line, a whole or half number, is written from its exact
+// digits (`g_of_halves`) as the stream writes its double: below 1000000 a whole number is its
+// digits, from 1000000 on the exponent form of 6 significant digits, rounded to the nearest and
+// a tie to the even digit as glibc's `printf` rounds (the texts below are glibc 2.39's
+// `snprintf("%g")` of the same doubles; 999999, 1000000, 1234567, 2147483647 and 2.5 are also
+// NCBI BLAST+ 2.17.0's, `the_gap_extension_is_written_as_the_stream_writes_a_double`). A half
+// number up to 2^52 is exact as a double, whose `cpp_default_double` is the same text: every
+// half number up to 50000, the 2001 around each power of ten from 10^5 to 10^15 and pseudo-random
+// ones of every magnitude up to 2^52, with their negatives.
+#[test]
+fn a_half_number_is_written_from_its_digits_as_the_stream_writes_its_double() {
+    let text = |halves: i64| String::from_utf8(g_of_halves(halves).bytes().to_vec()).unwrap();
+    for (halves, line) in [
+        (0, "0"),
+        (1, "0.5"),
+        (2, "1"),
+        (5, "2.5"),
+        (-5, "-2.5"),
+        (199_999, "99999.5"),
+        (200_001, "100000"),
+        (246_913, "123456"),
+        (246_915, "123458"),
+        (1_999_997, "999998"),
+        (1_999_998, "999999"),
+        (1_999_999, "1e+06"),
+        (2_000_000, "1e+06"),
+        (2_000_010, "1e+06"),
+        (2_000_030, "1.00002e+06"),
+        (2_469_130, "1.23456e+06"),
+        (2_469_134, "1.23457e+06"),
+        (2_469_150, "1.23458e+06"),
+        (19_999_970, "9.99998e+06"),
+        (19_999_990, "1e+07"),
+        (4_294_967_294, "2.14748e+09"),
+        (-4_294_967_296, "-2.14748e+09"),
+        (i64::MAX, "4.61169e+18"),
+        (i64::MIN, "-4.61169e+18"),
+    ] {
+        assert_eq!(text(halves), line, "{halves}");
+    }
+
+    let check = |halves: i64| {
+        for halves in [halves, -halves] {
+            assert_eq!(
+                text(halves),
+                cpp_default_double(halves as f64 / 2.0),
+                "{halves}"
+            );
+        }
+    };
+    (0..=100_000).for_each(check);
+    for power in 5..=15 {
+        let halves = 2 * 10i64.pow(power);
+        (halves - 1_000..=halves + 1_000).for_each(check);
+    }
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for _ in 0..50_000 {
+        let shift = 11 + next() % 53;
+        check((next() >> shift) as i64);
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:642-649 (`s_SetFlags`,

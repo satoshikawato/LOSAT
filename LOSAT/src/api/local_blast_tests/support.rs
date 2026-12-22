@@ -525,6 +525,40 @@ pub(super) fn search_owned(
     search_called_by(argv, formats, (hits, false), later, observer, true)
 }
 
+/// [`search_owned`], whose outfmt 13 and 14 go, where `side_files`, to the caller's receiver of
+/// their side files, as [`search_called_to`]'s.
+pub(super) fn search_owned_to(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+    side_files: bool,
+) -> Called {
+    search_called_by(argv, formats, (hits, side_files), None, None, true)
+}
+
+/// [`search_refusing`] through the owner of a format's run alone ([`search_owned`]).
+pub(super) fn owned_refusing(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>) {
+    let called = search_owned(argv, formats, false, None, None);
+    (called.result, called.sinks, called.refused)
+}
+
+/// [`search_refusing_posts`] through the owner of a format's run alone ([`search_owned`]).
+pub(super) fn owned_refusing_posts(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+) -> (
+    Result<(), String>,
+    Vec<Vec<u8>>,
+    Vec<Option<String>>,
+    Vec<u8>,
+) {
+    let called = search_owned(argv, formats, false, None, None);
+    (called.result, called.sinks, called.refused, called.posts)
+}
+
 /// [`search_called_to`] (`hits`, `side_files`), through the owner of a format's run alone where
 /// `owner` ([`search_owned`]).
 fn search_called_by(
@@ -740,10 +774,29 @@ pub(super) fn assert_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
 /// Web's calls, [`search_refusing_posts_with`]); each format's run alone is its command line's (no
 /// hits).
 pub(super) fn assert_formats_as_alone_with(argv: &[&str], formats: &[(&str, bool)], hits: bool) {
-    let call = |formats: &[(&str, bool)]| {
+    assert_calls_as_alone(argv, formats, &|formats: &[(&str, bool)]| {
         let (result, sinks, refused, _) = search_refusing_posts_with(argv, formats, hits);
         (result, sinks, refused)
-    };
+    });
+}
+
+/// [`assert_formats_as_alone`] of calls through the owner of a format's run alone (as the
+/// library's `api::run` and LOSAT Web's searches call the engines, [`search_owned`]): BLASTP's
+/// later format whose batches' prefetch stops where the call's first format goes on takes its
+/// run alone there, which gives its error (line RG-XT X7-2h unit U1b).
+pub(super) fn assert_owned_formats_as_alone(argv: &[&str], formats: &[(&str, bool)]) {
+    assert_calls_as_alone(argv, formats, &|formats: &[(&str, bool)]| {
+        owned_refusing(argv, formats)
+    });
+}
+
+/// [`assert_formats_as_alone`] of the calls `call` of the command line `argv` (each its result,
+/// each format's bytes and the error of each format that failed alone).
+fn assert_calls_as_alone(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    call: &dyn Fn(&[(&str, bool)]) -> (Result<(), String>, Vec<Vec<u8>>, Vec<Option<String>>),
+) {
     let alone: Vec<Result<Vec<u8>, String>> = formats
         .iter()
         .map(|&(outfmt, _)| {

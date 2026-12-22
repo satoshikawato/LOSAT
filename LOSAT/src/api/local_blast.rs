@@ -787,19 +787,6 @@ impl FormatRefusal {
         }
     }
 
-    /// `refused_error`, to replace before the caller takes it (the error of a format's run alone
-    /// in place of LOSAT's refusal of its stop, `ReportOutputs::alone_stop_errors`), the place of
-    /// the refusal kept.
-    pub(crate) fn refused_error_mut(&mut self) -> Option<&mut anyhow::Error> {
-        let FormatRefusal::Refused(error) = self else {
-            return None;
-        };
-        if error.is::<OrderedRefusal>() {
-            return (error.downcast_mut::<OrderedRefusal>()).map(|ordered| &mut ordered.error);
-        }
-        Some(error)
-    }
-
     /// The refusal of a format that failed alone, taken by the caller after the call.
     pub fn take_refused(&mut self) -> Option<anyhow::Error> {
         self.take_refusal().map(|(_, error)| error)

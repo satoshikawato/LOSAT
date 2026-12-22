@@ -3,23 +3,21 @@
 //! serve a format as its run alone does, the format is searched in a search of its own, by the
 //! program's own search of the call's arguments (each program's `run_local_database` ends in
 //! `ReportOutputs::search_spans_apart`, which holds them), so that its result is that run's.
-//! Four such runs are made here:
+//! Three such runs are made here:
+//! - the run alone of each format that a call's shared search cannot serve
+//!   (`ReportOutputs::search_formats_alone`, unit U1b): a format whose check meets an error in
+//!   the shared search diverges and writes no more, and its run alone after the search decides its
+//!   bytes, posts and error, but for an error of its own writer with which its run alone ends alike
+//!   (`local_blast::AloneExact`); BLASTP's later format whose batches' prefetch stops where the
+//!   call's first format goes on is one (its run alone made its error in `alone_stop_errors` until
+//!   unit U1b), its sink of the kind of the format's (review RV-PORTS0 M6);
 //! - the split of the scope spans (`ReportOutputs::search_spans_apart`, `search_apart`): outfmt 5,
 //!   whose scope NCBI's formatter keeps for the run, and the formats whose scope holds one query
 //!   batch, searched apart where a later batch reads a record that meets an earlier batch's (line
 //!   RG-XT item X7-2h V1), the call failing with the error of the formats' lowest place
 //!   (`SpanCalls`, `CallPlace`);
-//! - the error of a format's run alone where only that run decides it (`AloneStop`: BLASTP's later
-//!   format whose batches' prefetch stops where the call's first format goes on), made by the
-//!   search of that format alone (`ReportOutputs::alone_stop_errors`), its sink of the kind of the
-//!   format's (`alone_sink`);
 //! - the rerun of psiblast's archive (`-outfmt 11`) that shared another format's search of rounds
-//!   and had to stop (`LOSAT_X_PSIARCH`, `BlastpArgs::archive_joins`), below;
-//! - the run alone of each format that a call's shared search cannot serve
-//!   (`ReportOutputs::search_formats_alone`, unit U1b): a format whose check meets an error in
-//!   the shared search diverges and writes no more, and its run alone after the search decides its
-//!   bytes, posts and error, but for an error of its own writer with which its run alone ends alike
-//!   (`local_blast::AloneExact`).
+//!   and had to stop (`LOSAT_X_PSIARCH`, `BlastpArgs::archive_joins`), below.
 //!
 //! The joined search writes the archive round by round and stops it at the first round boundary
 //! where the reads of the PSSM may differ from those of the archive's own run (`ArchiveDiverged`,
@@ -41,11 +39,10 @@
 //!
 //! The call's arguments are copied for a format's run alone only where the call has one to make
 //! (PLAN_X72H rule 4): the later search of the split takes a copy only where the spans are searched
-//! apart, a run alone of a format whose error is its own takes one only for such a format (BLASTP's
-//! search keeps the call's arguments for it), and the library's rerun of an archive takes the
-//! call's command only where an archive stopped (`api::run` keeps it). LOSAT Web's search takes its
-//! command, so the adapter parses the argv again for a run alone, only where one is made. The run
-//! alone of a diverged format takes a copy of the call's command only for such a format.
+//! apart, the run alone of a diverged format takes a copy of the call's command only for such a
+//! format, and the library's rerun of an archive takes the call's command only where an archive
+//! stopped (`api::run` keeps it). LOSAT Web's search takes its command, so the adapter parses the
+//! argv again for a run alone, only where one is made.
 //!
 //! No NCBI counterpart: NCBI's applications write one format per run.
 
@@ -69,8 +66,8 @@ impl<'a> ReportOutputs<'a> {
     /// command line's run of each format alone, in one search: no other format of the call
     /// (`other_outfmts` empty), each format failing that run (`FormatRefusal::FailsCall`), no
     /// receivers of the later formats' warnings, no hit list and no observer; its posts go to
-    /// `diagnostics` and its `-html` posts to `html_posts` (`None`: the diagnostics). The searches
-    /// of a format's run alone in a call (`alone_stop_errors`, `rerun_archives`) write into them.
+    /// `diagnostics` and its `-html` posts to `html_posts` (`None`: the diagnostics). The search of
+    /// the joined archives' run alone (`rerun_archives`) writes into them.
     pub(crate) fn alone(
         formats: Vec<(&'a [u8], OutputSink<'a>)>,
         diagnostics: &'a mut (dyn Write + Send),
@@ -1631,129 +1628,6 @@ impl ReportOutputs<'_> {
             }
         }
         Ok(())
-    }
-}
-
-// The error of a format's run alone.
-
-// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-/// The failure of the formats `formats` (positions in the call, ascending) of a call of several
-/// formats whose error is that of their run alone, which the call does not model: BLASTP's
-/// formats of a throw answer whose batches prefetch by the other answer and whose run alone stops
-/// at a batch's prefetch where the call's first format goes on
-/// (`blastp::blast_engine::report_prep::other_stop_error`). The program's entry runs such a format
-/// alone for its error (`ReportOutputs::alone_stop_errors`), before the call's archive ends. It
-/// reads as `refusal`, LOSAT's refusal of that stop (`ListedTitles::stop_refusal`), which stays
-/// where that run writes its report.
-#[derive(Debug)]
-pub(crate) struct AloneStop {
-    pub(crate) formats: Vec<usize>,
-    pub(crate) refusal: anyhow::Error,
-}
-
-impl std::fmt::Display for AloneStop {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::Display::fmt(&self.refusal, f)
-    }
-}
-
-impl std::error::Error for AloneStop {}
-
-/// The sink of a format's run alone whose bytes are not the format's (its error only,
-/// `ReportOutputs::alone_stop_errors`): `scratch`, of the kind of the format's sink `sink` (review
-/// RV-PORTS0 M6 of line RG-XT X7-2h): where `sink` gives the side files of outfmt 13 and 14 to the
-/// caller's receiver (`OutputSink::Files`), the run alone gives them to a receiver of the same
-/// names that keeps none (`SideFileSink::discarding`), so that it checks and names them as the
-/// format's run in the call does (a writer without them stopped at NCBI's XInclude error, "Please
-/// provide a file name", where the format's own run goes on); every other sink is a writer, as the
-/// caller's writers are and as the library's files of the call are written. Only a caller of the
-/// program's entries meets it: LOSAT Web gives that sink only to the argv's own format, the first
-/// of its search, whose batches this stop never meets, and the library's calls have none.
-fn alone_sink<'s>(sink: &OutputSink<'_>, scratch: &'s mut (dyn Write + Send)) -> OutputSink<'s> {
-    match sink.side_files() {
-        Some(side) => OutputSink::Files(scratch, side.discarding()),
-        None => OutputSink::Writer(scratch),
-    }
-}
-
-impl ReportOutputs<'_> {
-    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
-    /// The result `called` of the search of these outputs, a call of several formats, with each
-    /// error of a format whose run alone decides it (`AloneStop`) replaced by the error of that run:
-    /// `alone` searches the format alone into the outputs that it is given (`ReportOutputs::alone`;
-    /// the program's search of the call's arguments for the format alone), which hold the format's
-    /// `-outfmt` value and a sink of the kind of the format's (`alone_sink`), and whose posts and
-    /// bytes are not the call's (the format failed). Under `FailsAlone` the error is that format's
-    /// (`FormatRefusal::Refused`, at the place of its refusal in the order of the refusals), under
-    /// `FailsCall` the call's, which is that of the first of the stopping formats that fails the
-    /// call (`fails_call`; in the search of a call whose formats are searched apart, `FailsCallAt`,
-    /// the error noted at that format's place, as the stop's was: review RVF1 NEW-1 of PR 2105).
-    /// P2: each format refuses as its run alone does, with every text that run writes before its
-    /// stop (lead items L2-STOPTEXT of line RG item X7-2h PR 2, ad-RG-XT-78, and Left 2 of
-    /// ad-RG-XT-80). The program calls it inside the call's run of records (`run_records`), before
-    /// the call's archive ends, whose error archive is then that error's. Where that run writes its
-    /// report after all, LOSAT's refusal stays (`AloneStop::refusal`). Only a call of several
-    /// formats with such a refusal searches again; any other call's result is `called`.
-    pub(crate) fn alone_stop_errors(
-        &mut self,
-        called: anyhow::Result<()>,
-        alone: &mut dyn FnMut(&mut ReportOutputs<'_>) -> anyhow::Result<()>,
-    ) -> anyhow::Result<()> {
-        let stops = |error: &anyhow::Error| error.downcast_ref::<AloneStop>().is_some();
-        let refused_stop = |refusal: &FormatRefusal| refusal.refused_error().is_some_and(stops);
-        if self.formats.len() < 2
-            || (!called.as_ref().is_err_and(stops)
-                && !self
-                    .formats
-                    .iter()
-                    .any(|format| refused_stop(&format.refusal)))
-        {
-            return called;
-        }
-        let mut alone_error = |outfmt: &[u8], sink: &OutputSink<'_>| -> Option<anyhow::Error> {
-            let mut scratch = Vec::new();
-            let mut diagnostics = Vec::new();
-            let mut outputs = ReportOutputs::alone(
-                vec![(outfmt, alone_sink(sink, &mut scratch))],
-                &mut diagnostics,
-                None,
-            );
-            alone(&mut outputs).err()
-        };
-        // The refusal's error, inside the place of the refusal in the order of the call's refusals
-        // (`FormatRefusal::refused_error_mut`).
-        for format in &mut self.formats {
-            if let Some(error) = format
-                .refusal
-                .refused_error_mut()
-                .filter(|error| stops(error))
-            {
-                if let Some(own) = alone_error(format.outfmt, &format.sink) {
-                    *error = own;
-                }
-            }
-        }
-        let Err(error) = called else {
-            return called;
-        };
-        let Some(stop) = error.downcast_ref::<AloneStop>() else {
-            return Err(error);
-        };
-        let failing = stop.formats.iter().copied().find(|&at| {
-            self.formats
-                .get(at)
-                .is_some_and(|format| format.refusal.fails_call())
-        });
-        let Some((at, own)) = failing.and_then(|at| {
-            let format = &self.formats[at];
-            Some((at, alone_error(format.outfmt, &format.sink)?))
-        }) else {
-            return Err(error);
-        };
-        // The format's check of that error, which gives it back: the call's, noted at the format's
-        // place in a call whose formats are searched apart (`FormatRefusal::FailsCallAt`), so that
-        // the call orders it among its searches' errors as the stop's.
-        self.formats[at].refusal.check(Err(own)).and(Err(error))
     }
 }
 

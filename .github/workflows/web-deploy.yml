@@ -32,6 +32,8 @@ on:
     paths:
       - ".github/workflows/web-deploy.yml"
       - "web/deploy/**"
+      - "web/tools/test_web_deploy_build.js"
+      - ".github/workflows/web.yml"
       - "web/tools/check_web_dist.mjs"
       - "web/tools/check_deploy_headers.mjs"
       - "web/tools/test_web_deploy_tools.js"
@@ -46,6 +48,8 @@ on:
     paths:
       - ".github/workflows/web-deploy.yml"
       - "web/deploy/**"
+      - "web/tools/test_web_deploy_build.js"
+      - ".github/workflows/web.yml"
       - "web/tools/check_web_dist.mjs"
       - "web/tools/check_deploy_headers.mjs"
       - "web/tools/test_web_deploy_tools.js"
@@ -94,6 +98,21 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
+      - name: Run the tests of the scripts for Cloudflare Workers Builds
+        run: node --test web/tools/test_web_deploy_build.js
+      # A dry run sends nothing to Cloudflare. The last line sees that cf read cloudflare.config.ts, which it can do without.
+      - name: Read the configuration with the pinned cf
+        working-directory: web/deploy
+        env:
+          CF_SEND_TELEMETRY: "false"
+          CLOUDFLARE_DEPENDENCIES_INSTRUMENTATION: "false"
+        run: |
+          set -euo pipefail
+          npm ci
+          mkdir "$RUNNER_TEMP/tiny-site"
+          echo '<!doctype html><title>LOSAT Web</title>' > "$RUNNER_TEMP/tiny-site/index.html"
+          node_modules/.bin/cf deploy "$RUNNER_TEMP/tiny-site" --dry-run
+          grep -F '"workersDev":false' .cloudflare/output/v1/workers/default/worker.config.json
       - name: Run deploy tooling tests
         run: node --test web/tools/test_web_deploy_tools.js
 

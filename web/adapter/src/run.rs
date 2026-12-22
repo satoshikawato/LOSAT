@@ -16,7 +16,7 @@ use losat::web_adapter::{
 
 use crate::emit::{
     emit, StreamWriter, STREAM_ARCHIVE, STREAM_CUSTOM, STREAM_DIAGNOSTICS, STREAM_HITS,
-    STREAM_PRINTED, STREAM_RESPONSE, STREAM_RUN_FILES,
+    STREAM_PRINTED, STREAM_RESPONSE, STREAM_RUN_FILES, STREAM_SUBJECT_SCORES,
 };
 use crate::imported::Supplied;
 use crate::json;
@@ -1330,6 +1330,9 @@ struct RecordedPart {
     /// The subjects of the hit list that the engine found as queries, whose ids its outputs show
     /// for them (`FormatObserver::found_subjects`; decision D-53-1).
     found: Vec<losat::web_adapter::FoundSubject>,
+    /// The values of NCBI's description table of the hit list's subjects
+    /// (`FormatObserver::subject_scores`).
+    subject_scores: Vec<losat::web_adapter::SubjectScores>,
     out6: Vec<Option<(u64, u64)>>,
     out0: Vec<Option<(u64, u64)>>,
     out0_subject: Vec<Option<(u64, u64)>>,
@@ -1342,6 +1345,7 @@ impl RecordedPart {
             round,
             database_oids: None,
             found: Vec::new(),
+            subject_scores: Vec::new(),
             out6: Vec::new(),
             out0: Vec::new(),
             out0_subject: Vec::new(),
@@ -1353,6 +1357,15 @@ impl RecordedPart {
             .as_deref()
             .and_then(|oids| oids.get(hit_s_idx as usize).copied())
             .unwrap_or(hit_s_idx)
+    }
+
+    /// The registered index of the query `hit_q_idx` of the part's hits; `ordinals`: those of the
+    /// searched queries (`searched_queries`).
+    fn registered_query(&self, hit_q_idx: u32, ordinals: Option<&[usize]>) -> usize {
+        let searched = self.query + hit_q_idx as usize;
+        ordinals
+            .and_then(|ordinals| ordinals.get(searched).copied())
+            .unwrap_or(searched)
     }
 }
 
@@ -1465,6 +1478,16 @@ impl FormatObserver for RangeRecorder {
 
     fn found_subjects(&mut self, subjects: Vec<losat::web_adapter::FoundSubject>) {
         self.current_mut().found = subjects;
+    }
+
+    // The HSP records are the tabular search's (`search_all`), and the subjects' values go with
+    // them (`emit_subject_scores`): the search without outfmt 6 makes none.
+    fn wants_subject_scores(&self) -> bool {
+        self.streams.contains(&6)
+    }
+
+    fn subject_scores(&mut self, scores: Vec<losat::web_adapter::SubjectScores>) {
+        self.current_mut().subject_scores = scores;
     }
 
     fn hsp_begin(&mut self, format: usize, hsp: HspIndex) {
@@ -2689,6 +2712,7 @@ fn run_started(
     diagnostics.finish();
     if let Some((hits, recorder, ordinals)) = records {
         emit_hit_records(&hits, &recorder, ordinals.as_deref());
+        emit_subject_scores(&recorder, ordinals.as_deref());
     }
     // Last, the subjects that the run found as queries (*found*, §9; decision D-53-1).
     if let Some(found) = found {
@@ -3117,10 +3141,7 @@ fn emit_hit_records(
     for (part, hits) in recorder.parts.iter().zip(parts_hits) {
         for (local_index, record) in hits.iter().enumerate() {
             let hit = &record.hit;
-            let searched_q = part.query + hit.q_idx as usize;
-            let q_idx = ordinals
-                .and_then(|ordinals| ordinals.get(searched_q).copied())
-                .unwrap_or(searched_q);
+            let q_idx = part.registered_query(hit.q_idx, ordinals);
             let rank = ranks.entry((q_idx, part.round)).or_default();
             let s_idx = part.subject_index(hit.s_idx);
             let _ = write!(
@@ -3174,6 +3195,70 @@ fn emit_hit_records(
     emit(STREAM_HITS, lines.as_bytes());
 }
 
+/// Emits one JSON object per query and subject (and round) of the HSP records on stream 15
+/// (docs/web/abi_v2.md §8), in the order of the pairs' first records and with their `q_idx`, `s_idx`
+/// and `round`: the numbers of the subject's row in NCBI's description table and, in `text`, what
+/// NCBI writes for each; all null where NCBI has no row for the subject (`SubjectScores::row`).
+fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
+    let mut lines = String::new();
+    for part in &recorder.parts {
+        for scores in &part.subject_scores {
+            let _ = write!(
+                lines,
+                "{{\"q_idx\":{},\"s_idx\":{}",
+                part.registered_query(scores.q_idx, ordinals),
+                part.subject_index(scores.s_idx)
+            );
+            if let Some(round) = part.round {
+                let _ = write!(lines, ",\"round\":{round}");
+            }
+            let row = scores.row;
+            // Each name goes out in one piece with the letters around it: a search of many
+            // subjects writes many of these short lines.
+            for (name, value) in [
+                (",\"max_score\":", row.map(|row| row.max_score)),
+                (",\"total_score\":", row.map(|row| row.total_score)),
+                (",\"e_value\":", row.map(|row| row.e_value)),
+                (
+                    ",\"percent_identity\":",
+                    row.map(|row| row.percent_identity),
+                ),
+            ] {
+                lines.push_str(name);
+                match value {
+                    Some(value) => json::number(&mut lines, value),
+                    None => lines.push_str("null"),
+                }
+            }
+            lines.push_str(",\"query_cover\":");
+            json::optional(&mut lines, row.map(|row| row.query_cover));
+            lines.push_str(",\"text\":");
+            match row.map(|row| row.text()) {
+                Some(text) => {
+                    for (name, value) in [
+                        ("{\"max_score\":", &text.max_score),
+                        (",\"total_score\":", &text.total_score),
+                        (",\"query_cover\":", &text.query_cover),
+                        (",\"e_value\":", &text.e_value),
+                        (",\"percent_identity\":", &text.percent_identity),
+                    ] {
+                        lines.push_str(name);
+                        json::string(&mut lines, value);
+                    }
+                    lines.push('}');
+                }
+                None => lines.push_str("null"),
+            }
+            lines.push_str("}\n");
+            if lines.len() >= crate::emit::CHUNK {
+                emit(STREAM_SUBJECT_SCORES, lines.as_bytes());
+                lines.clear();
+            }
+        }
+    }
+    emit(STREAM_SUBJECT_SCORES, lines.as_bytes());
+}
+
 #[cfg(test)]
 #[path = "run_start_tests.rs"]
 mod start_tests;
@@ -3189,6 +3274,10 @@ mod strategy_tests;
 #[cfg(test)]
 #[path = "run_psiblast_xml2_tests.rs"]
 mod psiblast_xml2_tests;
+
+#[cfg(test)]
+#[path = "run_subject_scores_tests.rs"]
+mod subject_scores_tests;
 
 #[cfg(test)]
 pub(crate) mod tests {
@@ -4617,6 +4706,7 @@ pub(crate) mod tests {
                     .extend_from_slice(bytes);
             }
         });
+        super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
         streams
     }
 
@@ -5045,6 +5135,7 @@ pub(crate) mod tests {
                     .extend_from_slice(bytes);
             }
         });
+        super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
         Ok((result?, streams))
     }
 
@@ -6179,13 +6270,15 @@ pub(crate) mod tests {
     /// The rows of NCBI's frozen outputs (`LOSAT/tests/outfmt0_manifest.tsv`) for which `keep(program,
     /// format number, files column)` holds, as (fixture id, argv): the arguments of
     /// `run_oracle.search_argv` (none of the rows taken here quotes a value).
-    fn manifest_rows(keep: impl Fn(&str, &str, &str) -> bool) -> Vec<(String, Vec<String>)> {
+    pub(super) fn manifest_rows(
+        keep: impl Fn(&str, &str, &str) -> bool,
+    ) -> Vec<(String, Vec<String>)> {
         manifest_rows_with(|program, number, files, _| keep(program, number, files))
     }
 
     /// `manifest_rows` for which `keep(program, format number, files column, extra arguments)`
     /// holds.
-    fn manifest_rows_with(
+    pub(super) fn manifest_rows_with(
         keep: impl Fn(&str, &str, &str, &str) -> bool,
     ) -> Vec<(String, Vec<String>)> {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");

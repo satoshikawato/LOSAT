@@ -900,6 +900,79 @@ fn the_hit_records_of_the_block_search_are_those_of_the_search_of_all_queries() 
     );
 }
 
+/// An observer that reads the values of the description table: what each call gave.
+#[derive(Default)]
+struct ScoresObserver(Vec<Vec<crate::report::subject_scores::SubjectScores>>);
+
+impl crate::api::local_blast::FormatObserver for ScoresObserver {
+    fn hsp_begin(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+    fn hsp_end(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+    fn subject_begin(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+    fn subject_end(&mut self, _format: usize, _hsp: crate::api::local_blast::HspIndex) {}
+    fn wants_subject_scores(&self) -> bool {
+        true
+    }
+    fn subject_scores(&mut self, scores: Vec<crate::report::subject_scores::SubjectScores>) {
+        self.0.push(scores);
+    }
+}
+
+// No NCBI counterpart: the values of the description table (`FormatObserver::subject_scores`) that
+// the block search hands over are those of the search of all queries: one call, with one value for
+// each query and subject of the records. The reference is the same search with a BLAST archive too
+// (outfmt 11), which the block search declines in a call with an observer (`x_query_block_plan`).
+#[test]
+fn the_table_values_of_the_block_search_are_those_of_the_search_of_all_queries() {
+    let (query, subject) = block_inputs();
+    let (queries, subjects) = (queries(&query.0), subjects(&subject));
+    let call = |formats: &[&str]| {
+        let mut observer = ScoresObserver::default();
+        let mut pairs: Vec<(u32, u32)> = Vec::new();
+        let mut on_hits = |hits: std::sync::Arc<Vec<crate::report::PairwiseHit>>| {
+            pairs.extend(hits.iter().map(|hit| (hit.hit.q_idx, hit.hit.s_idx)));
+        };
+        let mut written = vec![Vec::new(); formats.len()];
+        let mut diagnostics = Vec::new();
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: formats
+                .iter()
+                .zip(&mut written)
+                .map(|(outfmt, bytes)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                    sink: OutputSink::Writer(bytes),
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: Some(&mut on_hits),
+            observer: Some(&mut observer),
+        };
+        run_local_blastp(
+            blastp_args(&query.0, &subject, &["-evalue", "0.001"]),
+            &queries,
+            &crate::api::QueryEnd::Input,
+            &subjects,
+            "",
+            "",
+            &mut outputs,
+        )
+        .expect("run_local");
+        drop(outputs);
+        pairs.dedup();
+        assert_eq!(observer.0.len(), 1, "one call for {formats:?}");
+        let scores = observer.0.remove(0);
+        let scored: Vec<(u32, u32)> = scores.iter().map(|s| (s.q_idx, s.s_idx)).collect();
+        assert_eq!(scored, pairs, "the subjects of the records of {formats:?}");
+        scores
+    };
+    let blocked = call(&["6"]);
+    assert!(!blocked.is_empty(), "the fixture must produce hits");
+    assert_eq!(blocked, call(&["6", "11"]));
+}
+
 // Line RG-KB item 12d (2026-11-29): with `-parse_deflines`, outfmt 0 of a query that is also a
 // subject and has masks is written, each mask at the first row whose Seq-id matches its id and
 // whose range meets it, as NCBI BLAST+ draws it (it was refused, line WQA's sweep, D7,

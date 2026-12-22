@@ -886,3 +886,43 @@ fn a_header_size_within_its_own_varint_is_corrupt() {
     assert!(!Header::start(&[0x00, 0x01, 0x05], 3, 3).unwrap().needs(0));
     assert!(Header::start(&[0x02, 0x01, 0x05], 3, 3).unwrap().needs(0));
 }
+
+/// A NaN in the first column of an index key is neither below nor above an integer, so SQLite's
+/// comparison finds it equal (SQLite 3.26.0 `sqlite3IntFloatCompare`, its `long double` form).
+/// Before this the reader took it as below every integer.
+#[test]
+fn a_nan_first_column_compares_equal() {
+    assert_eq!(First::Real(f64::NAN).cmp_int(5), Ordering::Equal);
+    assert_eq!(First::Real(f64::NAN).cmp_int(i64::MIN), Ordering::Equal);
+    // (parent NaN, taxid 9, rowid 9): header 4, types 7 1 1.
+    let mut page = vec![0x04, 0x07, 0x01, 0x01];
+    page.extend_from_slice(&f64::NAN.to_bits().to_be_bytes());
+    page.extend_from_slice(&[0x09, 0x09]);
+    let key = Key::on_page(&page, 0, page.len() as u64);
+    assert_eq!(key.record_order(9606), Some(Ordering::Equal));
+    assert_eq!(key.seek_order(9606), Some(Ordering::Equal));
+}
+
+/// An index key whose payload size is 0x7fffff00 (a 5-byte size on the entry just after the last
+/// child of 9605, which the seeks compare): SQLite reads such a key into memory, and an allocation
+/// that large fails, "[7] out of memory" (probe nomem, `-taxids 9606` and `-taxids 9605`: NCBI posts
+/// the finalize error with that text, then "Invalid taxidlist file", exit status 1). Before this
+/// the reader went on to read the key through its overflow chain.
+#[test]
+fn an_index_key_too_long_for_sqlites_allocations_is_out_of_memory() {
+    let mut data = load("view.sqlite3");
+    assert_eq!(&data[6076..6081], &[0x0a, 0x04, 0x02, 0x02, 0x02]);
+    data[6076..6081].copy_from_slice(&[0x87, 0xff, 0xff, 0xfe, 0x00]);
+    // A seek of the run for 9606 compares the key; in the run for 9605 no seek does, and the scan
+    // of 9605's children reaches it in its end test.
+    for (taxid, place) in [(9606, "in the seek"), (9605, "in the end test")] {
+        let error = sorted_descendants(&data, taxid).expect_err("a key of 0x7fffff00 bytes");
+        assert!(error.to_string().ends_with(place), "{taxid}: {error}");
+        let failure = QueryReadFailure::of(&error).expect("SQLite's error");
+        let post = String::from_utf8(failure.finalize_post("blastn")).unwrap();
+        assert!(
+            post.contains("Error from sqlite3: [7] out of memory"),
+            "{post}"
+        );
+    }
+}

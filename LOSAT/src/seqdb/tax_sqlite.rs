@@ -74,11 +74,17 @@
 //! * SQLite's comparison of an index record with the taxid reads the bytes of its first column
 //!   without a test that they lie within the record. Past the record, a record read whole into
 //!   memory is followed by whatever that memory held, and a record on its page near the end of
-//!   the page by memory past the page; this reader reads zeros in both places.
+//!   the page by memory past the page. This reader reads, past a record all on its page, the
+//!   bytes of the page that follow it (also in the one seek branch where SQLite reads such a
+//!   record into memory: a payload size whose varint takes 3 bytes or more), and zeros past the
+//!   end of the page and past a record read through its overflow chain.
 //! * A cell whose bytes that SQLite reads lie past the end of its page (the child page number of
 //!   an interior cell, the header of a table cell, the payload size of an index cell, the number
 //!   of the first overflow page) is refused in LOSAT's own words ("the taxonomy file is damaged:
-//!   ... lies past the end of its page"); SQLite reads the memory that follows the page.
+//!   ... lies past the end of its page"), with no SQLite error; SQLite reads the memory that
+//!   follows the page. The words reach the user from `blastdbcmd -taxids`; at the schema load a
+//!   refusal gives the warning of a missing file, as every error of [`TaxonomySqlite::open`]
+//!   does, and in the query of a search only "Invalid taxidlist file", with no post.
 //! * A walk of a b-tree whose pages are shared by several parents (not a tree, but within the
 //!   depth limit) stops after as many page visits as the file has pages plus 64; SQLite walks
 //!   every path.
@@ -123,12 +129,12 @@ pub struct QueryReadFailure {
 impl QueryReadFailure {
     /// The SQLite error of a failure of [`TaxonomySqlite::descendants`]: a read that the system
     /// fails, or a damaged file that SQLite finds damaged in the same way (the error texts of
-    /// SQLite's codes 11, 13 and 18 that this reader's errors start with). `None` for the
+    /// SQLite's codes 7, 11, 13 and 18 that this reader's errors start with). `None` for the
     /// reader's own refusals, which have no SQLite error.
     pub fn of(error: &ReadError) -> Option<Self> {
         let error = match error {
             ReadError::Unreadable(_) => IOERR_READ,
-            ReadError::Format(text) => [CORRUPT, FULL, TOO_BIG]
+            ReadError::Format(text) => [NOMEM, CORRUPT, FULL, TOO_BIG]
                 .into_iter()
                 .find(|code| text.starts_with(code))?,
         };
@@ -207,7 +213,15 @@ const MAX_DEPTH: usize = 20;
 const MAX_LENGTH: u64 = 1_000_000_000;
 /// The longest record header that SQLite reads through the overflow chain.
 const MAX_HEADER: u64 = 98_307;
-/// SQLite's error texts: primary codes 11, 13 and 18, and the extended code 266 of a failed read.
+// SQLite 3.26.0: src/malloc.c:231 (sqlite3Malloc)
+/// SQLite's allocations of this many bytes or more fail ("out of memory"): an index key read whole
+/// into memory takes its size plus 18 bytes in the seek (src/btree.c:5465) and its size plus 1 in
+/// the end test of the scan (src/vdbemem.c:1119-1137). This reader keeps no such buffer; it fails
+/// where SQLite fails. A key of `i32::MAX` bytes in the end test is a buffer overrun in SQLite
+/// (its size plus 1 wraps to a negative `int`), taken here as the same failure.
+const MAX_ALLOC: u64 = 0x7fff_ff00;
+/// SQLite's error texts: primary codes 7, 11, 13 and 18, and the extended code 266 of a failed read.
+const NOMEM: &str = "[7] out of memory";
 const CORRUPT: &str = "[11] database disk image is malformed";
 const FULL: &str = "[13] database or disk is full";
 const TOO_BIG: &str = "[18] string or blob too big";
@@ -320,8 +334,9 @@ enum First {
 /// The bytes of an index key that the reader uses, from one read of the whole key: the first
 /// [`KEY_HEAD`], ten from the last byte of the record header (the rowid's serial type, and the
 /// first column of a long header) and the last eight (the rowid). Bytes past the record are the
-/// page's for a key on its page, and zeros for a key read through its overflow chain, as in
-/// SQLite.
+/// page's for a key all on its page, and zeros past the end of the page and for a key read
+/// through its overflow chain, where SQLite reads the memory that follows (module docs, "Not
+/// reproduced").
 struct Key {
     size: u64,
     head: [u8; KEY_HEAD],
@@ -703,8 +718,11 @@ impl First {
         match self {
             First::Null => Ordering::Less,
             First::Int(i) => i.cmp(&x),
+            // SQLite 3.26.0: src/vdbeaux.c:3971-3977 (sqlite3IntFloatCompare, its `long double`
+            // form on x86_64): neither below nor above, a NaN is equal.
+            First::Real(f) if f.is_nan() => Ordering::Equal,
             First::Real(f) => {
-                if f.is_nan() || *f < -9.223372036854775808e18 {
+                if *f < -9.223372036854775808e18 {
                     Ordering::Less
                 } else if *f >= 9.223372036854775808e18 {
                     Ordering::Greater
@@ -1554,6 +1572,9 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             if pl.size < 2 || pl.size > i32::MAX as u64 {
                 return Err(corrupt("index cell payload size").into());
             }
+            if pl.size + 18 >= MAX_ALLOC {
+                return Err(format!("{NOMEM}: an index key read whole in the seek").into());
+            }
             self.whole_key(&mut pl)?
         };
         // A corrupt record gives 0 in SQLite, which ends the seek as corrupt.
@@ -1686,6 +1707,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             let (mut pl, _) = self.index_payload(&lv.page, lv.ix)?;
             if !first && (pl.size == 0 || pl.size > i32::MAX as u64) {
                 return Err(corrupt("index entry size").into());
+            }
+            // A key this long is never all on its page: the end test reads it into memory.
+            if !first && pl.size + 1 >= MAX_ALLOC {
+                return Err(format!("{NOMEM}: an index key read whole in the end test").into());
             }
             let key = self.whole_key(&mut pl)?;
             // The end test (`IdxGT`): a corrupt record compares as 0, which ends the scan too.

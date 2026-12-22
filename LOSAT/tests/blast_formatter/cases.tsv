@@ -4461,3 +4461,8 @@ x2g_f3147_3nd0s3	-archive in/x2g_f3147.asn -outfmt 3 -num_descriptions 0 -sorthi
 x2g_p0127_1nd0	-archive in/x2g_p0127.asn -outfmt 1 -num_descriptions 0
 x2g_p0127_1nd0s3	-archive in/x2g_p0127.asn -outfmt 1 -num_descriptions 0 -sorthits 3
 x2g_ord_cut_1n1a5	-archive in/x2g_ord_cut.asn -outfmt 1 -num_descriptions 1 -num_alignments 5
+# Rows x2g_ord_q2r_1n1a5 to x2g_ord_gq1r_1n1a5 (line WQA item D64-x5, agent I-D64x5h2 of ad-WQA-76, 2026-12-22; WQA DECISIONS 236): NCBI BLAST+ 2.17.0 blast_formatter, the official release build on the local machine, every run under unshare -cn with BLAST_USAGE_REPORT=false, twice identical. The archives are hand-made from in/x2g_ord_cut.asn (web-qa-20261119/fix-d64xn/x5h/make_rows.py): x2g_ord_q2r = the second query's Bioseq declares 52 letters and holds 16; x2g_ord_q2a = the same without the second query's ungapped HSP (only its query-anchored read reaches its letters); x2g_ord_q1r = the first query's Bioseq declares 163 letters and holds 16; x2g_ord_gq1r = the first query's HSP gapped, its subject row starting with a gap (fix-d64xn/x5g/gap_edit.py s), and its letters cut as x2g_ord_q1r. NCBI's report of the first query stops with its exception (exit 255) before it reads any letters of that query or of a later one: no check of a later query, nor of the letters of the query that stops, is reached.
+x2g_ord_q2r_1n1a5	-archive in/x2g_ord_q2r.asn -outfmt 1 -num_descriptions 1 -num_alignments 5
+x2g_ord_q2a_1n1a5	-archive in/x2g_ord_q2a.asn -outfmt 1 -num_descriptions 1 -num_alignments 5
+x2g_ord_q1r_1n1a5	-archive in/x2g_ord_q1r.asn -outfmt 1 -num_descriptions 1 -num_alignments 5
+x2g_ord_gq1r_1n1a5	-archive in/x2g_ord_gq1r.asn -outfmt 1 -num_descriptions 1 -num_alignments 5

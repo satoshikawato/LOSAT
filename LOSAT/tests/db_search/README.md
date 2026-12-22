@@ -1958,7 +1958,16 @@ most 9 in BLOSUM62).
   writes the date into the index files, so the committed `.gz` files are the fixtures (a rebuild differs).
   `rps_pam30.aux` is `rps_mini.aux` with `PAM30` and gap costs 9/1 (row `db.rps.rej.matrix`). `empty.aux` is an empty
   file (0 bytes), put in place of `rps_mini.aux` for NCBI's engine error of a `.aux` without a matrix name (row
-  `db.rpstbn.emptyaux.6`). `wk101.{phr,pin,pdb,pos}.gz` are the files of `rps_mini` built with profile 101 under the
+  `db.rpstbn.emptyaux.6`). `rps_mini_lenpre.aux` is `rps_mini.aux` with its first length `190.5` and
+  `rps_mini_ktail.aux` with its last K `4.163980e-02x` (rows `db.rps.auxpre.len.6`, `db.rps.auxpre.ktail.6`: NCBI's
+  stream reads the number at the start of each and leaves the rest for the next read); `rps_mini_kbig.aux` and
+  `rps_mini_kover.aux` are `rps_mini.aux` with its last K `1.6e308` and `1e400` (read as the largest double), whose
+  search's K (1.2 times it) is infinite (rows `db.rps.auxpre.kbig.6`, `db.rps.auxpre.kover.0`: NCBI drops the hits of
+  that profile). `rps_mini_nulname.aux` is `rps_mini.aux` with its first word `BLOSUM62`, a NUL byte and `x` (row
+  `db.rps.auxpre.nul.6`: NCBI's matrix name ends at the NUL, review 1 L2 of #2189). `rps_mini_nullead.aux` is a NUL byte
+  followed by `rps_mini.aux` (row `db.rps.auxpre.nullead.6`: NCBI's matrix name is empty, and NCBI writes what it writes
+  for `empty.aux`, review 2 L3 of #2189). Line RL4 item aux-numeric-prefix, 2026-12-22.
+  `wk101.{phr,pin,pdb,pos}.gz` are the files of `rps_mini` built with profile 101 under the
   unversioned `ref|XP_000101|` (`build.sh`; its other files are the same as `rps_mini`'s), which finds the query
   `ref|XP_000101.1|` weakly (rows `db.x73.rps.weak_unver.*`, review B1 of line RG-KB item X7-3 PR-B, 2026-12-05).
 - `rpscol` (PS15a-1): one profile (`makeprofiledb` of a PSSM whose query id is the local id `Query_1`, an entry that
@@ -3695,7 +3704,7 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   `gb|AB000001.1|LOCN`; line DBID item s7v, rows `db.x7.s7.v.*`): NCBI writes each record's own rows in the tables
   (outfmt 6, 7, 10) and shows them as one hit in the pairwise report and BLAST XML (`db.x7.s7.v.bp.f0`, `.bp.f5`)
   and one Seq-align per record with its own id in the ASN.1 Seq-align set (`db.x7.s7.v.bp.f8`);
-  psiblast's `-max_target_seqs 1` keeps both records' rows (`db.x7.s7.v.ps.mts1`; `s_u.fa`: `db.x7.s7.v.ps.u.mts1`).
+  psiblast's `-max_target_seqs 1` keeps both records' rows (`db.x7.s7.v.ps.mts1`).
   With `PRE_FETCH_SEQS_LIMIT=0` (each subject of the report read by its id) psiblast and deltablast still write
   `v_s1.fa`'s own rows (`db.x7.s7.v.ps.pf0`, `.dl.pf0`), while `v_sn3.fa`'s second record is read by its name and
   NCBI shows `gb||LOCN` in its place, which LOSAT refuses (`db.x7.s7.v.ps.sn3.pf0.reject`, `.dl.sn3.pf0.reject`).
@@ -3798,6 +3807,20 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   what it finds for the run, so the second archive lists `pir|ABCD|` as itself too and NCBI writes both archives
   (`db.x7.s7.ps.vub.pm.f11`; probe `x.ps.i1.VU.B.pm.f11` of `blastdb-ids-20261021/R/ad77/s7dl/p/`, line DBID item s7dl +
   a11 merge, item VUB).
+- `s_u.fa` with PSIBLAST `-parse_deflines -max_target_seqs 1 -outfmt '6 qseqid sseqid slen pident'` (query `q.fa`): the
+  cut to `-max_target_seqs` counts the following `emb||LOCUSZ` record, whose Seq-align id matches `gb||LOCUSZ`'s, as the
+  same subject, so the rows of both records are NCBI's (`db.x7.s7.v.ps.u.mts1`). Line DBID item s7v-mts, probes `ps_u`
+  and `L_ps_u` in `blastdb-ids-20261021/R/ad114/s7v/mts/p/`. The same cut runs in psiblast's `-num_iterations 2 -outfmt 5`,
+  whose XML cuts each round's hits before its PSSM is made (`db.x7.s7.v.ps.u.it2f5`), and in DELTABLAST's rounds after the
+  first, which search the subjects together (`-rpsdb delta/deltatest -num_iterations 2`, `db.x7.s7.v.dl.u.it2`: round 2
+  writes `gb||LOCUSZ`, then `emb||LOCUSZ` twice). With `PRE_FETCH_SEQS_LIMIT=0` or `=2` (the batch's 3 Seq-aligns are above
+  2; at 3 the prefetch is on and NCBI writes `db.x7.s7.v.ps.u.mts1`'s bytes) NCBI writes `emb||LOCUSZ`'s HSPs under
+  `gb||LOCUSZ`, which LOSAT refuses by name (`db.x7.s7.v.ps.u.pf0.reject`, `db.x7.s7.v.ps.u.pf2.reject`). Review 1 of
+  s7v-mts, probes in `blastdb-ids-20261021/R/ad114/s7v/rv1/work/p/` and `blastdb-ids-20261021/R/ad115/s7v/f1b/p/`.
+- `q_ab.fa` (`qa` = `q.fa`'s query, then `qb` = that query twice) against `s_u.fa` with PSIBLAST `PRE_FETCH_SEQS_LIMIT=3
+  -parse_deflines -max_target_seqs 1`: `qa`'s batch has 3 Seq-aligns (prefetch on) and `qb`'s 4 (prefetch off), but both
+  records first have hits in `qa`'s batch, so NCBI shows each as itself and LOSAT does not stop
+  (`db.x7.s7.v.ps.u.qab.pf3`, review 2 of s7v-mts; probes in `blastdb-ids-20261021/R/ad115/s7v/rv2/work/p/`).
 
 ## `kb12ic/`: a `pir` accession alone of up to 4 letters then 2 to 12 digits and a line that holds that name alone (line RG-KB item 12i-c)
 

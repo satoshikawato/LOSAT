@@ -3,7 +3,3 @@
   shown as NCBI BLAST+ 2.17.0 shows them in every output format, in `blastp`, `blastn`, `blastx`, `tblastn`,
   `tblastx`, `psiblast` and `deltablast`, on the command line, in LOSAT Web and in the library API. LOSAT refused them
   but for the archive (`-outfmt 11`).
-- `psiblast -subject -parse_deflines` with `-max_target_seqs` below the number of subjects with hits: a subject record
-  whose hits follow those of a record whose ids NCBI BLAST+ 2.17.0 takes for the same sequence (such as `gb||X` and
-  `emb||X`, or `gb|X|` and `gb|X.1|`) is counted with it as one subject, and NCBI keeps its rows. LOSAT cut them off
-  (exit status 0).

@@ -1,5 +1,4 @@
 use super::*;
-use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHspList};
 use crate::report::shown_bioseq::ShownBioseq;
 
 /// Two holders' records of `tests/db_search/ids/prot_v4` (oids 0 and 1), as the checks keep them
@@ -232,63 +231,68 @@ fn the_held_reads_are_those_of_the_first_formats_walk() {
     assert!(!run_held_reads(true, &[]));
 }
 
-/// The `-subject` records of `fasta` read with `-parse_deflines` for the tables (line DBID item s7v),
-/// as `prefetch_call` gives them to `report_values`.
-fn records(fasta: &[u8]) -> Vec<Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>> {
-    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
-    let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
-    let mut source = FastaInputSource::from_bytes(fasta, config);
-    let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
-    crate::report::db_subject::parsed_records(
-        records
-            .iter()
-            .map(|record| (record.believed(), record.title.as_slice())),
-        false,
-    )
-}
-
-/// A query's hit list of the subjects `oids`, in that order.
-fn hit_list(oids: &[u32]) -> Option<BlastpHitList> {
-    let mut list = BlastpHitList::new(oids.len().max(1));
-    list.hsplist_array = oids
-        .iter()
-        .map(|&oid| BlastpHspList {
-            oid,
-            query_index: 0,
-            hsps: Vec::new(),
-            best_evalue: 0.0,
-        })
-        .collect();
-    list.hsplist_count = oids.len();
-    Some(list)
-}
-
-// NCBI reference (598d8ae6): cited at `common::database::joined_cut` (`PruneSeqalign`)
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
+// Line DBID item s7v-mts: psiblast's cut to `-max_target_seqs` of the hit lists of `-subject`
+// records read with `-parse_deflines` (`records_joined_cut`) counts a following record whose
+// Seq-align id matches the one before it as the same subject, as NCBI BLAST+ 2.17.0 does (row
+// `db.x7.s7.v.ps.u.mts1`: `emb||LOCUSZ` after `gb||LOCUSZ` at `-max_target_seqs 1`, both
+// records' rows; line DBID item s7v, row `db.x7.s7.v.ps.mts1`: `gb|AAA00001.1|` after
+// `gb|AAA00001|`); an unrelated record that follows is cut.
 #[test]
 fn psiblast_cut_counts_following_matching_subject_records_as_one() {
-    // gb|X| then gb|X.1| (one accession without and with a version), then an unrelated record.
-    let parsed = records(b">gb|AAA00001| A\nACDE\n>gb|AAA00001.1| B\nACDE\n>lcl|rnd C\nACDE\n");
+    use crate::algorithm::blastp::hsp::BlastpHspList;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    // The records of `fasta` as `prefetch_call` gives them to `report_values` (`records_parsed`),
+    // by subject index.
+    let parsed_of = |fasta: &[u8]| {
+        let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+        crate::report::db_subject::parsed_records(
+            records
+                .iter()
+                .map(|record| (record.believed(), record.title.as_slice())),
+            false,
+        )
+    };
+    // s_u.fa's two names (one name under two types), then an unrelated record.
+    let parsed = parsed_of(b">gb||LOCUSZ X\nACDE\n>emb||LOCUSZ Y\nACDE\n>lcl|rnd Z\nACDE\n");
     assert_eq!(parsed.len(), 3);
-    // NCBI keeps both records of the family at -max_target_seqs 1 (row db.x7.s7.v.ps.mts1),
-    // and cuts the unrelated record that follows.
-    assert_eq!(
-        records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 1),
-        vec![2]
-    );
-    // The family's records apart: the second subject is another sequence.
-    assert_eq!(
-        records_joined_cut(&[hit_list(&[0, 2, 1])], &parsed, 1),
-        vec![1]
-    );
+    // A query's hit list of the subjects `oids`, in that order.
+    let hit_list = |oids: &[u32]| {
+        let mut list = BlastpHitList::new(oids.len().max(1));
+        list.hsplist_array = (oids.iter())
+            .map(|&oid| BlastpHspList {
+                oid,
+                query_index: 0,
+                hsps: Vec::new(),
+                best_evalue: 0.0,
+            })
+            .collect();
+        list.hsplist_count = oids.len();
+        Some(list)
+    };
+    // Both records of the name at -max_target_seqs 1, in either order; the unrelated record after
+    // them is cut, and kept at -max_target_seqs 2.
+    assert_eq!(records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 1), [2]);
+    assert_eq!(records_joined_cut(&[hit_list(&[1, 0, 2])], &parsed, 1), [2]);
+    assert_eq!(records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 2), [3]);
+    // The records apart: the second subject is another sequence.
+    assert_eq!(records_joined_cut(&[hit_list(&[0, 2, 1])], &parsed, 1), [1]);
     // A list within the cut, and a query without hits, keep the cut itself.
     assert_eq!(
         records_joined_cut(&[hit_list(&[2]), None], &parsed, 1),
-        vec![1, 1]
+        [1, 1]
     );
-    // emb||X after gb||X (one name under two types, item S7: s_u.fa).
-    let parsed = records(b">gb||LOCUSZ X\nACDE\n>emb||LOCUSZ Y\nACDE\n");
+    // Records without parsed ids are never joined.
     assert_eq!(
-        records_joined_cut(&[hit_list(&[0, 1])], &parsed, 1),
-        vec![2]
+        records_joined_cut(&[hit_list(&[0, 1])], &[None, None], 1),
+        [1]
     );
+    // One accession without and with a version (v_s1.fa's ids), then an unrelated record: one
+    // subject too, whose two records NCBI keeps at -max_target_seqs 1.
+    let parsed = parsed_of(b">gb|AAA00001| A\nACDE\n>gb|AAA00001.1| B\nACDE\n>lcl|rnd C\nACDE\n");
+    assert_eq!(parsed.len(), 3);
+    assert_eq!(records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 1), [2]);
+    assert_eq!(records_joined_cut(&[hit_list(&[0, 2, 1])], &parsed, 1), [1]);
 }

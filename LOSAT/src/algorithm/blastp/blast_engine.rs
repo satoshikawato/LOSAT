@@ -4282,7 +4282,7 @@ fn pairwise_row(
         // The linked set's size with psiblast's `-sum_stats true` (the number in parentheses
         // after the alignment's `Expect`, showalign.cpp:3595-3598); an HSP outside a set has
         // no "sum_n" score.
-        sum_n: (num > 1).then_some(num),
+        sum_n: (num > 1).then_some(crate::report::pairwise::SumN::Linked(num)),
         subject_stored_gaps,
         query_stored_gaps,
         query_case: query_letters.case(),
@@ -10052,6 +10052,7 @@ fn write_reports_without_queries(
                     unreadable_query: None,
                     section: None,
                     unconverted: None,
+                    global: false,
                     table_values: Vec::new(),
                     seq_scores: Vec::new(),
                     seq_align_ids: Vec::new(),
@@ -13987,7 +13988,7 @@ fn prefetch_call<'a>(
     );
     // The records of a subject set whose ids `-parse_deflines` read, by subject index, whose hits
     // the reports join (`db_subject::rank_joins_in_hit`) and the refusals before them too; the
-    // formatter's cut of psiblast's lists counts them as one subject (`report_prep::report_values`).
+    // formatter's cut of psiblast's lists counts them so (`report_prep::records_joined_cut`).
     let records_parsed = if args.parse_deflines && listed_titles.is_none() {
         crate::report::db_subject::parsed_records(
             subject_records

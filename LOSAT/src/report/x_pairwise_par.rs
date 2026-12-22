@@ -168,6 +168,12 @@ pub(crate) struct QueryGroup<'h> {
     pub(crate) subject_hits: HashMap<HitKey, Vec<&'h PairwiseHit>>,
     pub(crate) subject_hit_indices: HashMap<HitKey, Vec<HspIndex>>,
     pub(crate) subject_titles: HashMap<HitKey, Vec<u8>>,
+    /// The titles of the subjects whose HSPs a hit shows that are not the hit's subject's (a
+    /// subject shown in the hit of another, `QuerySections::joins`, or one whose HSPs the sort's
+    /// reread puts in another's hit, `regroup`), by subject index: those that may title a hit's
+    /// alignment heading (`heading_title`). Empty (no allocation) where each hit shows its own
+    /// subject's HSPs only.
+    other_titles: HashMap<u32, Vec<u8>>,
     /// The subjects of the hits whose keys are past every subject's (from `first_split`, in
     /// order); empty without them.
     split_subjects: Vec<u32>,
@@ -202,8 +208,14 @@ impl<'h> QueryGroup<'h> {
         let mut subject_hits: HashMap<HitKey, Vec<&PairwiseHit>> = HashMap::new();
         let mut subject_hit_indices: HashMap<HitKey, Vec<HspIndex>> = HashMap::new();
         let mut subject_order: Vec<HitKey> = Vec::new();
+        let mut other_titles: HashMap<u32, Vec<u8>> = HashMap::new();
         let shown = shown_subjects(query_hits.iter().map(|(_, hit)| hit.hit.s_idx), joins);
         for (&(hsp_index, hit), shown) in query_hits.iter().zip(shown) {
+            if hit.hit.s_idx != shown {
+                other_titles
+                    .entry(hit.hit.s_idx)
+                    .or_insert_with(|| title_of(subject_titles, hit.hit.s_idx).to_vec());
+            }
             let shown = HitKey(shown);
             if !subject_hits.contains_key(&shown) {
                 subject_order.push(shown);
@@ -216,29 +228,75 @@ impl<'h> QueryGroup<'h> {
         }
         let subject_titles: HashMap<HitKey, Vec<u8>> = subject_order
             .iter()
-            .map(|&key| {
-                let title = subject_titles
-                    .get(key.0 as usize)
-                    .map_or(&b""[..], |title| title.as_ref());
-                (key, title.to_vec())
-            })
+            .map(|&key| (key, title_of(subject_titles, key.0).to_vec()))
             .collect();
         Some(QueryGroup {
             subject_order,
             subject_hits,
             subject_hit_indices,
             subject_titles,
+            other_titles,
             split_subjects: Vec::new(),
             first_split: u32::MAX,
             headings: std::sync::OnceLock::new(),
         })
     }
 
-    /// The subject of hit `key`: the subject whose heading and description line it shows.
+    /// The subject of hit `key`: the subject whose description line it shows (and whose
+    /// alignment heading, where the hit's first shown HSP is its own: `heading_subject`).
     pub(crate) fn subject(&self, key: HitKey) -> u32 {
         match key.0.checked_sub(self.first_split) {
             Some(at) => self.split_subjects[at as usize],
             None => key.0,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1980
+    /// The subject whose Bioseq titles hit `key`'s alignment heading: that of the hit's first HSP
+    /// that the display shows (`PairwiseHit::skips_pairwise_hsp`: not one it skips before the
+    /// heading), else the hit's subject (`subject`; every HSP skipped, no heading). NCBI's display
+    /// makes the heading at the first Seq-align whose scores and row it reads, with the Bioseq of
+    /// that Seq-align's own Seq-id (`avRef->GetBioseqHandle(1)`); a skipped Seq-align sets no
+    /// `previousId`. So a hit whose first Seq-aligns are skipped, or whose sort puts first an HSP
+    /// of another subject that the hit shows (a `-subject` Bioseq whose ids match), is titled by
+    /// the Bioseq of its first shown HSP, while its description line keeps the Bioseq of its first
+    /// Seq-align (`subject`; NCBI's table reads every Seq-align's scores, so none is skipped there).
+    /// Copies of one database record shown in one hit (`db_subject::joins_as_copy`) are one Bioseq
+    /// for NCBI's scope and show the same names either way. The one owner of the heading's
+    /// subject: every writer's heading (`pairwise::group_heading`, `pairwise::write_subject_part`,
+    /// BLASTX's) asks it.
+    pub(crate) fn heading_subject(&self, key: HitKey) -> u32 {
+        self.subject_hits[&key]
+            .iter()
+            .find(|hit| !hit.skips_pairwise_hsp())
+            .map_or_else(|| self.subject(key), |hit| hit.hit.s_idx)
+    }
+
+    /// The title of the subject of hit `key`'s alignment heading (`heading_subject`): the hit's
+    /// own (`subject_titles`), or that of another subject the hit shows (`other_titles`).
+    pub(crate) fn heading_title(&self, key: HitKey) -> &[u8] {
+        let s_idx = self.heading_subject(key);
+        if s_idx == self.subject(key) {
+            return &self.subject_titles[&key];
+        }
+        self.other_titles
+            .get(&s_idx)
+            .map_or(&[][..], Vec::as_slice)
+    }
+
+    /// The HSPs of a hit that are not its subject's after the sort's reread (`regroup`) keep their
+    /// subjects' titles (`other_titles`, from `subject_titles` by subject index).
+    fn keep_other_titles(&mut self, subject_titles: &[Arc<[u8]>]) {
+        for key in &self.subject_order {
+            let own = self.subject(*key);
+            for hit in &self.subject_hits[key] {
+                let s_idx = hit.hit.s_idx;
+                if s_idx != own {
+                    self.other_titles
+                        .entry(s_idx)
+                        .or_insert_with(|| title_of(subject_titles, s_idx).to_vec());
+                }
+            }
         }
     }
 
@@ -411,6 +469,7 @@ impl<'h> QueryGroup<'h> {
                 },
             ) {
                 group.regroup(&read);
+                group.keep_other_titles(subject_titles);
             }
         }
         Some(group)
@@ -472,10 +531,10 @@ impl<'h> QueryGroup<'h> {
         true
     }
 
-    /// The number of the HSPs of hit `key` that are its subject's own, not those of the subjects
-    /// shown in its hit.
+    /// The number of the HSPs of hit `key` that are those of the subject of its alignment heading
+    /// (`heading_subject`), not those of the other subjects shown in its hit.
     pub(crate) fn own_hsps(&self, key: HitKey) -> usize {
-        let s_idx = self.subject(key);
+        let s_idx = self.heading_subject(key);
         self.subject_hits[&key]
             .iter()
             .filter(|hit| hit.hit.s_idx == s_idx)
@@ -840,6 +899,13 @@ pub(crate) fn described_subjects<K: Copy + PartialEq, I: IntoIterator<Item = u32
         }
     }
     described
+}
+
+/// The title of subject `s_idx` among `subject_titles` (empty where it has none).
+fn title_of(subject_titles: &[Arc<[u8]>], s_idx: u32) -> &[u8] {
+    subject_titles
+        .get(s_idx as usize)
+        .map_or(&b""[..], |title| title.as_ref())
 }
 
 /// The subject whose hit shows each of one query's hits, whose subjects are `s_idxs` in the

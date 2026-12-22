@@ -23,10 +23,10 @@
 //! `BlastCompo_HeapPop`, compo_heap.c:444-457, reads `heapArray[1]` when its count is above 0)
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
+mod manifest_support;
 mod temp_support;
-use temp_support::empty_home;
+use manifest_support::{frozen_stdout, losat_command, manifest_rows, row_run, ManifestRow};
 
 fn fasta(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -86,25 +86,6 @@ fn sw_search_with(
         stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
         code: output.status.code(),
     }
-}
-
-/// `losat` without the variables that choose a code path or NCBI's batches.
-fn losat_command() -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    for (name, _) in std::env::vars_os() {
-        let text = name.to_string_lossy();
-        // `LOSAT_BLASTX_WORKER_LOG` is the log file of the build with `--all-features` (its worker
-        // probe), not a code path.
-        if (text.starts_with("LOSAT_") && text != "LOSAT_BLASTX_WORKER_LOG")
-            || matches!(
-                text.as_ref(),
-                "BATCH_SIZE" | "CHUNK_SIZE" | "OVERLAP_CHUNK_SIZE" | "RAYON_NUM_THREADS"
-            )
-        {
-            command.env_remove(name);
-        }
-    }
-    command
 }
 
 /// The query ids of the rows of a tabular report.
@@ -476,94 +457,6 @@ fn x5_a_failure_in_the_redo_comes_before_a_later_batchs_refusal() {
         assert!(alone0.stdout.starts_with(&pairwise.stdout), "n{threads}");
         assert_eq!(pairwise.stderr, TRACEBACK_FAILED, "n{threads}");
     }
-}
-
-/// A row of a `db_search_manifest` TSV: its id, program, kind, `db` cell, query, extra arguments
-/// (the `NAME=VALUE` words are the run's environment), outfmt and exit status.
-struct ManifestRow {
-    row_id: String,
-    program: String,
-    kind: String,
-    db: String,
-    query: String,
-    extra: String,
-    outfmt: String,
-    rc: i32,
-}
-
-/// The rows of `tests/db_search_manifest/NAME` whose id starts with `prefix`.
-fn manifest_rows(name: &str, prefix: &str) -> Vec<ManifestRow> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let manifest = std::fs::read_to_string(root.join("tests/db_search_manifest").join(name))
-        .unwrap_or_else(|error| panic!("read {name}: {error}"));
-    manifest
-        .lines()
-        .filter(|line| !(line.starts_with('#') || line.starts_with("row_id\t") || line.is_empty()))
-        .map(|line| {
-            let cells: Vec<&str> = line.split('\t').collect();
-            assert!(cells[0].starts_with(prefix), "{}", cells[0]);
-            ManifestRow {
-                row_id: cells[0].to_owned(),
-                program: cells[1].to_owned(),
-                kind: cells[2].to_owned(),
-                db: cells[3].to_owned(),
-                query: cells[4].to_owned(),
-                extra: cells[5].to_owned(),
-                outfmt: cells[6].to_owned(),
-                rc: cells[7].parse().expect("rc"),
-            }
-        })
-        .collect()
-}
-
-/// The exit status, stdout and stderr of `losat` on `row` (its program, `blastp` or `psiblast`) at
-/// `threads` threads, with `env` as the only variables that choose a code path besides the row's
-/// own `NAME=VALUE` words. The paths of the row are relative to LOSAT/, where the fixture tool runs
-/// both programs; no `.ncbirc` is in that directory.
-fn row_run(
-    row: &ManifestRow,
-    threads: usize,
-    env: &[(&str, &str)],
-) -> (Option<i32>, Vec<u8>, Vec<u8>) {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let (row_env, args): (Vec<&str>, Vec<&str>) = row.extra.split_whitespace().partition(|word| {
-        word.split_once('=').is_some_and(|(name, _)| {
-            !name.is_empty() && name.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
-        })
-    });
-    let subjects = match row.db.strip_prefix("subject:") {
-        Some(path) => ["-subject", path],
-        None => ["-db", row.db.as_str()],
-    };
-    let mut command = losat_command();
-    empty_home(&mut command, root);
-    let output = command
-        .current_dir(root)
-        .env_remove("BLASTDB")
-        .envs(row_env.iter().filter_map(|word| word.split_once('=')))
-        .envs(env.iter().copied())
-        .args([row.program.as_str(), "-query", row.query.as_str()])
-        .args(subjects)
-        .args(args)
-        .args([
-            "-outfmt",
-            row.outfmt.as_str(),
-            "-num_threads",
-            &threads.to_string(),
-        ])
-        .output()
-        .expect("run LOSAT");
-    (output.status.code(), output.stdout, output.stderr)
-}
-
-/// The frozen NCBI stdout of a row (`tests/fixtures/db_search/ROW.out`) in LOSAT's words
-/// (`losat::wording::losat_output_bytes`: the program and version line and the messages as LOSAT
-/// writes them), the bytes LOSAT writes for the row.
-fn frozen_stdout(row: &ManifestRow) -> Vec<u8> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let ncbi = std::fs::read(root.join(format!("tests/fixtures/db_search/{}.out", row.row_id)))
-        .expect("read the frozen stdout");
-    losat::wording::losat_output_bytes(&ncbi).into_owned()
 }
 
 // The rows `db.t5d.blastp.sw*` (`tests/db_search_manifest/blastp.t5d.tsv`, line RG item T5d merge

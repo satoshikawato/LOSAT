@@ -8211,7 +8211,11 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
             kept.sort_unstable_by_key(|&(handle, ..)| handle);
             kept
         };
-        assert_eq!(kept(&ids.present_after(start)), kept(&order.last), "{others}");
+        assert_eq!(
+            kept(&ids.present_after(start)),
+            kept(&order.last),
+            "{others}"
+        );
         assert!(order.last.len() <= LOADER_IDS);
         assert_eq!(order.last(0, 1), told.then_some(seq(3)), "{others}");
         assert_eq!(order.last(1, 1), None);
@@ -8237,9 +8241,10 @@ fn a_block_walk_keeps_the_order_of_each_batch_it_ends() {
     walk.batches = Some(Vec::new());
     walk.enter(Some(0));
     walk.ids.register([1, 2], seq(1));
-    walk.scope
-        .cache
-        .insert(1, CachedAnswer::new(Resolved::Blob(seq(1), ShownBy::Holder, 1)));
+    walk.scope.cache.insert(
+        1,
+        CachedAnswer::new(Resolved::Blob(seq(1), ShownBy::Holder, 1)),
+    );
     assert!(walk.enter(Some(3)), "batch 3 empties the scope");
     walk.ids.register([2, 3], seq(2));
     let batches = WalkIds::from_walk(walk).into_batches();

@@ -27,8 +27,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod manifest_support;
 mod reach_support;
 mod temp_support;
+use manifest_support::{frozen_stderr, frozen_stdout, manifest_row, row_run};
 use temp_support::TempPath;
 use temp_support::{empty_home, InLosatWords};
 
@@ -2477,4 +2479,142 @@ fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in
         assert_same(&run, &reference, true, &what);
     }
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The multi-batch blastp rows (`BATCH_SIZE`) where blocks of one batch (`LOSAT_X_BPQBLOCK=1`)
+/// wrote other bytes than the search of all queries before review 1 of PR #2201 (line RG-X item
+/// BP-MANYQ-MEM, F1 and F2), with their manifest files: the run record of the blocks before
+/// (NCBI's data loader `m_Ids`, outfmt 5's run scope, the loads before a prefetch stop) and the
+/// run's numbering of the found queries (X7). Every blastp row with `BATCH_SIZE` (454 at this
+/// writing) is the probe that found them; it runs on ws through `db_search_fixtures.check_row`,
+/// its debug runs being too long for CI.
+const PROBE_ROWS: [(&str, &str); 23] = [
+    ("blastp.bptg.tsv", "db.bptg.pc.q1A.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1A.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.pc.q1B.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1B.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.pc.q1C.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1C.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.pbc.q1B.b1.reject"),
+    ("blastp.hlb.tsv", "db.hlb.bp.o3.b1.0"),
+    ("blastp.hr2.tsv", "db.hr2.bp.f1.0"),
+    ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject"),
+    ("blastp.ldo.tsv", "db.ldo.bp.query2.5"),
+    ("blastp.ldo.tsv", "db.ldo.bp.loaded.6"),
+    ("blastp.ldo.tsv", "db.ldo.bp.offread.6"),
+    ("blastp.pfb.tsv", "db.pfb.bp.h2.6.reject"),
+    ("blastp.pfb.tsv", "db.pfb.bp.h2ctl.6.reject"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.scope.21.5"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5"),
+    ("blastp.tchar.tsv", "db.tchar.blastp.slot.r6t"),
+    ("blastp.x7.tsv", "db.x7.bp.qid2.b1.f5.reject"),
+    ("blastp.x7.tsv", "db.x7.bp.b2.bs1.f6.reject"),
+    ("blastp.x7.tsv", "db.x7.bp.case2.b1.f6.reject"),
+    ("blastp.x7.tsv", "db.x7.bp.tax.n2.f5"),
+];
+
+/// The rejection rows of the same probe whose blocks of one batch write, by decision X-98-1, the
+/// reports and messages of the blocks before the refusing block, where the search of all queries
+/// refuses before its first byte (review 1 of PR #2201, "X-98-1 visible change").
+const X_98_1_ROWS: [(&str, &str); 7] = [
+    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.6.reject"),
+    ("blastp.tsv", "db.tm.bp.cachegi.q2b1.lim0.6.reject"),
+    ("blastp.tsv", "db.tm.bp.gi21.q2b1.6.reject"),
+    ("blastp.o4b2_10.tsv", "db.o4b2_10.bp.pslotscope.b1.5.reject"),
+    ("blastp.tchar.tsv", "db.tchar.blastp.fam.aba.r6t"),
+    ("blastp.tchar.tsv", "db.tchar.blastp.h1.vol.r6t"),
+    ("blastp.x7.tsv", "db.x7.bp.tax.b1.f5.reject"),
+];
+
+// The rows of `PROBE_ROWS` and `X_98_1_ROWS` in blocks of one batch (`LOSAT_X_BPQBLOCK=1`) and in
+// the search of all queries (`=0`, which `db_search_fixtures.py check` compares with the rows'
+// expectations on ws), at one thread: each run exits with the row's status. A row of `PROBE_ROWS`
+// writes in blocks the stdout and stderr of the search of all queries, and a row of kind `ncbi`
+// also NCBI's frozen stdout and stderr. A row of `X_98_1_ROWS` writes in blocks the stdout of the
+// search of all queries after the reports of the blocks before (more bytes), and its stderr ends
+// with that search's stderr (the refusal) after those blocks' messages.
+#[test]
+fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries() {
+    let probe = PROBE_ROWS.iter().map(|row| (row, false));
+    for (&(manifest, row_id), x_98_1) in probe.chain(X_98_1_ROWS.iter().map(|row| (row, true))) {
+        let row = manifest_row(manifest, row_id);
+        let all = row_run(&row, 1, &[SWITCH_OFF]);
+        let blocks = row_run(&row, 1, &[("LOSAT_X_BPQBLOCK", "1")]);
+        let stderr =
+            |run: &(Option<i32>, Vec<u8>, Vec<u8>)| String::from_utf8_lossy(&run.2).into_owned();
+        assert_eq!(all.0, Some(row.rc), "{row_id} =0: {}", stderr(&all));
+        assert_eq!(blocks.0, Some(row.rc), "{row_id} =1: {}", stderr(&blocks));
+        if x_98_1 {
+            assert!(
+                blocks.1.len() > all.1.len() && blocks.1.starts_with(&all.1),
+                "{row_id}: the stdout of the blocks is not the reports before and that of =0"
+            );
+            assert!(
+                !all.2.is_empty() && blocks.2.ends_with(&all.2),
+                "{row_id}: the stderr of the blocks does not end with that of =0: {}",
+                stderr(&blocks)
+            );
+            continue;
+        }
+        assert!(
+            blocks.1 == all.1,
+            "{row_id}: the stdout of the blocks differs from =0"
+        );
+        assert_eq!(
+            stderr(&blocks),
+            stderr(&all),
+            "{row_id}: the stderr of the blocks"
+        );
+        if row.kind == "ncbi" {
+            assert!(
+                blocks.1 == frozen_stdout(&row),
+                "{row_id}: the frozen NCBI stdout"
+            );
+            assert_eq!(
+                stderr(&blocks),
+                String::from_utf8_lossy(&frozen_stderr(&row)),
+                "{row_id}: the frozen NCBI stderr"
+            );
+        }
+    }
+}
+
+// The NCBI-frozen rows `db.hr2.bp.f1.big.{0,5,6}` (`tests/db_search_manifest/blastp.hr2.tsv`, PR
+// #2201 review 1 F1): the pcnc case of `db.hr2.bp.f1.*` (`tests/db_search/pcnc/README.md`) at the
+// default `BATCH_SIZE` and query block size, which search `qbig.faa` (63,160 letters) in two blocks
+// of 50,000 letters: qX's batch in the second block reports X, whose Seq-align id NCBI's places
+// give to H through the data loader's `m_Ids`, where qH's batch in the first block registered it.
+// At one and four threads each run searches two query sets (`[TIMING] blastp_total` lines) and
+// writes NCBI's frozen stdout and stderr (without the `[TIMING]` lines).
+#[test]
+fn the_second_default_block_holds_the_loaders_ids_of_the_first() {
+    for format in ["0", "5", "6"] {
+        let row = manifest_row("blastp.hr2.tsv", &format!("db.hr2.bp.f1.big.{format}"));
+        let row_id = &row.row_id;
+        for threads in THREADS {
+            let run = row_run(&row, threads as usize, &[("LOSAT_TIMING", "1")]);
+            let all = String::from_utf8_lossy(&run.2).into_owned();
+            let searches = all
+                .lines()
+                .filter(|line| line.starts_with("[TIMING] blastp_total:"))
+                .count();
+            let stderr: String = all
+                .split_inclusive('\n')
+                .filter(|line| !line.starts_with("[TIMING]"))
+                .collect();
+            let what = format!("{row_id} threads {threads}");
+            assert_eq!(run.0, Some(row.rc), "{what}: {stderr}");
+            assert_eq!(searches, 2, "{what}: {searches} searches, not two blocks");
+            assert!(
+                run.1 == frozen_stdout(&row),
+                "{what}: the frozen NCBI stdout"
+            );
+            assert_eq!(
+                stderr,
+                String::from_utf8_lossy(&frozen_stderr(&row)),
+                "{what}: the frozen NCBI stderr"
+            );
+        }
+    }
 }

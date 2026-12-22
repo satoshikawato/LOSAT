@@ -3313,7 +3313,8 @@ including `psiblast` one-round and multi-round runs and `rpsblast`/`rpstblastn` 
   PHI-BLAST a subject with the query's generated id, whose table of `nident` alone NCBI writes without the query's letters.
 - `pcnc/` (rows `db.hr2.bp.f1.*`, line DBID pcnc, 2026-11-30): three one-record volumes with tax id 9606 whose second
   query batch reports a subject whose holder (from the first batch) is in another volume than the lookup's record, with
-  no taxonomy database; `pcnc/README.md` says how they were built.
+  no taxonomy database; `pcnc/README.md` says how they were built. `pcnc/qbig.faa` (rows `db.hr2.bp.f1.big.*`) is the
+  same case at the default batch and query block sizes (two blocks).
 
 ## `apost/`: outfmt 11 posts of a replaced title byte on a failing device (line RG item T8f)
 

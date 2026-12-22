@@ -235,8 +235,9 @@ impl<'a> BatchScopes<'a> {
         find: impl FnOnce(&'a [RangedBatch]) -> Option<&'a RangedBatch>,
     ) -> (&'a [FastaRecord], Range<usize>, &'a [bool]) {
         let batch = |base: usize| {
-            find(self.query_batches)
-                .map_or(0..0, |batch| base + batch.input.start..base + batch.input.end)
+            find(self.query_batches).map_or(0..0, |batch| {
+                base + batch.input.start..base + batch.input.end
+            })
         };
         match (self.reports.scope_records, self.reports.x_run_queries) {
             (Some(scope), _) => (scope.records, scope.start..scope.end, scope.skipped),
@@ -2888,11 +2889,7 @@ fn record_call_loads<I: IntoIterator<Item = usize>>(
 /// deltablast's), so `arrived` and the batch's pass are empty.
 fn record_block_loads<I: Iterator<Item = (usize, usize)>>(
     (database, record): (&database::BlastpDatabase, usize),
-    (batch_base, batches, titles): (
-        usize,
-        &[Range<usize>],
-        Option<&database::ListedTitles<'_>>,
-    ),
+    (batch_base, batches, titles): (usize, &[Range<usize>], Option<&database::ListedTitles<'_>>),
     (loaded, arrived): (impl FnOnce() -> I, &[crate::report::db_subject::HeldHit]),
     (hit_loads, walk): (
         &crate::report::db_subject::HitLoads,
@@ -2916,7 +2913,10 @@ fn record_block_loads<I: Iterator<Item = (usize, usize)>>(
             .map(|at| orders.remove(at));
         let ranks = || {
             let subjects = subjects.get_or_insert_with(|| {
-                loaded.take().expect("made at the first note that reads them")().peekable()
+                loaded
+                    .take()
+                    .expect("made at the first note that reads them")()
+                .peekable()
             });
             std::iter::from_fn(|| {
                 subjects

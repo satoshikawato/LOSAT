@@ -158,7 +158,7 @@ enum DocWriter {
 impl DocWriter {
     /// The read of the run's rank that BLAST XML's making of the next query's id makes
     /// (`BlastXmlWriter::read_next_query`); XML2 and JSON read it before they make the query's
-    /// hits (`StaleQuery::shown`).
+    /// hits (`StaleQuery::id_read`).
     fn read_next_query(&mut self, read: &QueryIdRead) {
         if let DocWriter::Xml5(writer) = self {
             writer.read_next_query(read.clone());
@@ -273,14 +273,14 @@ impl StaleQuery {
     }
 
     /// The id and title that an XML2/JSON `Search` made now shows for the query: the read of
-    /// its id's making (`QueryIdRead::shown`), whose failure NCBI's `catch` takes after the read's
+    /// its id's making (`QueryIdRead::made_or_caught`), whose failure NCBI's `catch` takes after the read's
     /// post; none where the query's Bioseq handle conflicts (`conflicted`: `GetBioseqHandle`
     /// throws before the id is made, and the `Search` shows `fasta_id`).
-    fn shown(&self, conflicted: bool, diag: &mut Diag) -> (Vec<u8>, Vec<u8>) {
+    fn id_read(&self, conflicted: bool, diag: &mut Diag) -> (Vec<u8>, Vec<u8>) {
         if conflicted {
             return (self.id.clone(), self.title.clone());
         }
-        let (id, title, failed) = self.read.shown(&self.id, &self.title);
+        let (id, title, failed) = self.read.made_or_caught(&self.id, &self.title);
         if let Some(error) = failed {
             diag.err_post(&error.post());
         }
@@ -1356,7 +1356,7 @@ impl Document {
                     }
                     // The `Search`'s id is made before its hits (blastxml2_format.cpp:585-594).
                     let conflicted = query_scope.conflicted(q_stale.seq_id.as_ref());
-                    let (id, title) = q_stale.shown(conflicted, diag);
+                    let (id, title) = q_stale.id_read(conflicted, diag);
                     let mut data = HitData::default();
                     let hits = maker.fill_hits(
                         groups,
@@ -1384,7 +1384,7 @@ impl Document {
                 let conflicted = query_scope.conflicted(q_stale.seq_id.as_ref());
                 self.head.report_data()?;
                 // The `Search`'s id is made before its hits (blastxml2_format.cpp:585-594).
-                let (id, title) = q_stale.shown(conflicted, diag);
+                let (id, title) = q_stale.id_read(conflicted, diag);
                 let mut data = std::mem::take(&mut self.hit_data);
                 let hits = maker.fill_hits(
                     groups,
@@ -1561,7 +1561,7 @@ impl Document {
                 }
                 let q_stale = &self.stale_queries[q_idx];
                 let conflicted = query_scope.conflicted(q_stale.seq_id.as_ref());
-                let (id, title) = q_stale.shown(conflicted, diag);
+                let (id, title) = q_stale.id_read(conflicted, diag);
                 self.held_iters.push(HeldIter {
                     seq_id: q_stale.seq_id.clone().map(Cow::Owned),
                     result_id: q_stale.result_id().cloned().map(Cow::Owned),
@@ -1583,7 +1583,7 @@ impl Document {
             self.head.report_data()?;
             // The read of the id's making: XML2's before the `Search`, BLAST XML's in the writer.
             let (id, title) = if is_xml2 {
-                q_stale.shown(conflicted, diag)
+                q_stale.id_read(conflicted, diag)
             } else {
                 self.writer.read_next_query(&q_stale.read);
                 (q_stale.id.clone(), q_stale.title.clone())

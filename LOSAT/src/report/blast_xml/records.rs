@@ -200,7 +200,7 @@ impl QueryIdRead {
     /// The id and title that the report writes for a query whose made id and title are `id` and
     /// `title`: those where the read succeeds, else the `catch`'s id and no title, with the
     /// failure whose post NCBI's read made (`RankError::post`).
-    pub fn shown<'a>(
+    pub fn made_or_caught<'a>(
         &'a self,
         id: &'a [u8],
         title: &'a [u8],

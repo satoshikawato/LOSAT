@@ -677,15 +677,15 @@ impl BlastXmlWriter {
     }
 
     /// The id and title of `query` that the header or `Iteration` made now writes
-    /// (`QueryIdRead::shown`), with the post of a failed read before the `at` bytes of the output.
-    fn shown_query<'q>(
+    /// (`QueryIdRead::made_or_caught`), with the post of a failed read before the `at` bytes of the output.
+    fn query_id_read<'q>(
         &mut self,
         read: &'q QueryIdRead,
         query: &XmlQuery<'q>,
         at: usize,
         app: &str,
     ) -> (&'q [u8], &'q [u8]) {
-        let (id, title, failed) = read.shown(query.id, query.title);
+        let (id, title, failed) = read.made_or_caught(query.id, query.title);
         if let Some(error) = failed {
             self.posts.posts.push(DocumentPost {
                 at,
@@ -741,7 +741,7 @@ impl StructuredXml for BlastXmlWriter {
         if self.iterations == 0 {
             // The header is written outside the `try` of the queries (`Site::Report`).
             let header = out.len();
-            let shown = self.shown_query(&read, query, header, run.app);
+            let shown = self.query_id_read(&read, query, header, run.app);
             if let Some(thrown) = write_header(out, run, query, shown, &mut self.posts.posts)? {
                 // No `Iteration` and no `Hit` of the query is made: the run ends after the posts.
                 self.posts.ends_run = Some(Box::new(thrown.exception()));
@@ -762,7 +762,7 @@ impl StructuredXml for BlastXmlWriter {
         // it; an exception leaves the whole `Iteration` out (its number still counts) and no
         // hit is made.
         let start = out.len();
-        let (id, title) = self.shown_query(&read, query, start, run.app);
+        let (id, title) = self.query_id_read(&read, query, start, run.app);
         let mut tail = std::mem::take(&mut self.scratch.tail);
         tail.clear();
         let mut enc = XmlEncoder::object(out);

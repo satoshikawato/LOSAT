@@ -4326,6 +4326,96 @@ fn a_psiblast_call_with_xml2_and_another_format_refuses_a_found_query() {
     }
 }
 
+/// The variable that runs [`blastp_split_call_whose_lookup_throws`] in the child process of
+/// [`a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone`].
+const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2973
+// A BLASTP call of outfmt 0 and 6 with `-num_descriptions 3`, whose hit list sizes differ (250 and
+// 500), searches the two formats apart (`api::run`, one search a hit list size). With
+// `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1` (each query a batch), queries np900 (multidb ldp's
+// `ref|NP_000900.1|`) then ldo_g on `lda ldp`: outfmt 6 alone reads its first batch's reported
+// sequences one by one, and the lookup of `ref|NP_000002.1|` beside lda, which has no accession
+// table, throws there, which LOSAT refuses. Each search answers that lookup as its own formats'
+// runs alone, so the call, in either order, fails with the error of its first format that fails
+// alone, as one search of the same formats does.
+#[test]
+fn a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
+    if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
+        let name = name.to_string_lossy();
+        name.starts_with("NCBI")
+            || matches!(&*name, "BATCH_SIZE" | "BLASTDB" | "PRE_FETCH_SEQS_LIMIT")
+    }) {
+        eprintln!("skipped: {} is set", name.to_string_lossy());
+        return;
+    }
+    let exe = std::env::current_exe().unwrap();
+    let child = command(exe.to_str().unwrap())
+        .env("PRE_FETCH_SEQS_LIMIT", "1")
+        .env("BATCH_SIZE", "1")
+        .env(SPLIT_THROW_CHILD, "1")
+        .args([
+            "library_api::blastp_split_call_whose_lookup_throws",
+            "--exact",
+            "--nocapture",
+            "--test-threads",
+            "1",
+        ])
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&child.stdout);
+    assert!(
+        child.status.success() && stdout.contains("1 passed"),
+        "{stdout}\n{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+}
+
+/// The run of the test above in its child process; without [`SPLIT_THROW_CHILD`] it does nothing.
+#[test]
+fn blastp_split_call_whose_lookup_throws() {
+    if std::env::var_os(SPLIT_THROW_CHILD).is_none() {
+        return;
+    }
+    let letters = |file: &str, id: &str| -> String {
+        let text = std::fs::read_to_string(engine_tests(&format!("db_search/multidb/{file}")))
+            .expect(file);
+        let record = text.split('>').find(|record| record.starts_with(id));
+        record.expect(id).lines().skip(1).collect()
+    };
+    let fasta = format!(
+        ">np900\n{}\n>ldo_g\n{}\n",
+        letters("ldp.fa", "ref|NP_000900.1| "),
+        letters("ldo_short.faa", "ldo_g ")
+    );
+    let records = read_fasta(Program::Blastp, Role::Query, fasta.as_bytes()).unwrap();
+    let db = ["lda", "ldp"].map(|name| engine_tests(&format!("db_search/multidb/{name}")));
+    let db = db.join(" ");
+    let search = validate(Program::Blastp, &["-num_descriptions", "3"]).unwrap();
+    let inputs = Inputs::database(&records, &db);
+    for formats in [["0", "6"], ["6", "0"]] {
+        let alone: Vec<Option<String>> = formats
+            .iter()
+            .map(|format| {
+                (run_collect(&search, inputs, &[*format]).err()).map(|error| error.to_string())
+            })
+            .collect();
+        let table = formats.iter().position(|&format| format == "6").unwrap();
+        assert!(
+            (alone[table].as_deref())
+                .is_some_and(|error| error.contains("reads the reported sequences one by one")),
+            "outfmt 6 alone: {:?}",
+            alone[table]
+        );
+        let error = run_collect(&search, inputs, &formats).expect_err("the call fails");
+        assert_eq!(
+            Some(error.to_string()),
+            alone.into_iter().flatten().next(),
+            "{formats:?}: the error of the first format that fails alone"
+        );
+    }
+}
+
 /// A psiblast call of two queries that writes XML2 or JSON with BLAST XML from one search (line RG
 /// item X7-2c, review 31 C2-1): BLAST XML gives the call the run's scope, but the XML2 and JSON
 /// report of the first query is made after NCBI drops it, in the scope of the second query's batch

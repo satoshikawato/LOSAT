@@ -3854,6 +3854,12 @@ reported sequence found as a query by its own or weak id shows that query's whol
 - `qpp_other.faa`, `qnn_other.fna`: `>lcl|kcz2 long rec` (as above) then `>lcl|kco1 q own_lcl pos2` (the record of
   `../kb12c/qpp_own_lcl_2.faa`, `../x76/qnn_own_lcl_2.fna`): the sequence `lcl|kco1` that `lcl|kcz2` reports is found
   as the second, searched query, whole.
+- `qpp_b2.faa`, `qnn_b2.fna`: `>lcl|kcz2 long rec` then `>lcl|kco1 q own_lcl pos1`, both of the letters of
+  `../x76/qpp_own_lcl_1.faa`, `../x76/qnn_own_lcl_1.fna`, two query batches with `BATCH_SIZE=100` (`400` for BLASTN):
+  the first batch's scope does not hold `lcl|kco1`, the second's does.
+- `qnp_skipweak.faa` (TBLASTN): `>pir||KCPIR7 short weak` (5 letters, which `-query_loc 11-150` skips) then
+  `>lcl|kcz2 long rec` (the letters of `../x76/qnp_weak_pir_1.faa`): the sequence `pir|KCPIR7|` that `lcl|kcz2`
+  reports is found weakly as the skipped record.
 - `skiphit.fna` (BLASTX, the probe of fact-check FC6C-5 of #2096): `>lcl|qa first kept` (360 random bases, then bases
   1-120 of `../x76/qpn_weak_pir_1.fna`) and `>pir||KCPIR7 q weak_pir skipped` (360 bases), with `-query_loc 361-480`,
   which skips the second: the subject record `pir|KCPIR7|` that `lcl|qa` reports is found weakly as the skipped record.

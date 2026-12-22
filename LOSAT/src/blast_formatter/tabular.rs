@@ -5969,23 +5969,36 @@ pub(super) fn read_bioseq_map<'r>(
     bioseq: Bioseq<'r>,
     what: &str,
 ) -> std::result::Result<SeqMap<'r>, LetterEnd> {
-    // (The pairwise report's read: its refusals name the pairwise formats.)
-    let formats = super::refusals::PAIRWISE_FORMATS;
+    let map = bioseq_map(bioseq, what)?;
+    read_map_letters(&map, what)?;
+    Ok(map)
+}
+
+/// The sequence map of a Bioseq of the request that a report reads whole, before its letters are
+/// read (`read_bioseq_map`, of which this is the map's part: the refusal of 4294967295 letters
+/// and the map's throw). The pairwise report's: its refusals name the pairwise formats.
+pub(super) fn bioseq_map<'r>(
+    bioseq: Bioseq<'r>,
+    what: &str,
+) -> std::result::Result<SeqMap<'r>, LetterEnd> {
     if bioseq.length() == Some(i64::from(u32::MAX)) {
         return Err(LetterEnd::Refusal(refused_in(
-            formats,
+            super::refusals::PAIRWISE_FORMATS,
             &format!("{what} declaring 4294967295 letters"),
         )));
     }
-    let end = |error| letter_end_in(formats, error, what);
-    let map = SeqMap::of(bioseq).map_err(end)?;
+    SeqMap::of(bioseq).map_err(|error| letter_end_in(super::refusals::PAIRWISE_FORMATS, error, what))
+}
+
+/// The read of all the letters of `map` on the plus strand (`read_bioseq_map`, of which this is
+/// the letters' part: `RowVector::read`), whose throw ends the run (`LetterEnd`).
+pub(super) fn read_map_letters(map: &SeqMap<'_>, what: &str) -> std::result::Result<(), LetterEnd> {
+    let end = |error| letter_end_in(super::refusals::PAIRWISE_FORMATS, error, what);
     let length = map.length().map_err(end)?;
     if length > 0 {
-        RowVector::new(&map, true)
-            .read(0, length - 1)
-            .map_err(end)?;
+        RowVector::new(map, true).read(0, length - 1).map_err(end)?;
     }
-    Ok(map)
+    Ok(())
 }
 
 /// The letters of a Bioseq of the request whole, plus strand, as `CAlnVec`'s vector reads them

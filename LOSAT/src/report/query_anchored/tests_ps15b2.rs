@@ -56,7 +56,7 @@ fn unreadable(rows: &[(u32, u32, u32, &str)]) -> Hsps {
     for &(subject, qstart, sstart, btop) in rows {
         push_btop(&mut hsps, subject, qstart, sstart, btop);
     }
-    hsps.set_query_not_protein();
+    hsps.set_query_unreadable("PSIBLAST");
     hsps
 }
 
@@ -64,7 +64,7 @@ fn unreadable(rows: &[(u32, u32, u32, &str)]) -> Hsps {
 /// section writes nothing.
 fn section(hsps: &Hsps) -> Result<Vec<u8>, MergeFailure> {
     let mut out = Vec::new();
-    match write_unreadable_section(&mut out, hsps, "PSIBLAST") {
+    match write_unreadable_section(&mut out, hsps) {
         Ok(()) => Ok(out),
         Err(error) => {
             let Some(refusal) = error
@@ -84,7 +84,7 @@ fn section(hsps: &Hsps) -> Result<Vec<u8>, MergeFailure> {
 /// `api::error::chain_bytes` (library) format the same exception report.
 fn assert_throws(hsps: &Hsps, expected_site: ThrowSite, expected_msg: &[u8]) {
     let mut out = Vec::new();
-    let error = write_unreadable_section(&mut out, hsps, "PSIBLAST")
+    let error = write_unreadable_section(&mut out, hsps)
         .expect_err("expected NCBI CAlnException");
     assert!(out.is_empty());
     let exception = NcbiException::of_io_error(&error).expect("io::Error must carry NcbiException");
@@ -184,11 +184,11 @@ fn widths_follow_each_sequences_molecule() {
     // A query whose Bioseq is not a protein with protein subjects (psiblast's PSSM query of the
     // molecule `other`): 3 for the query's row, 1 for the subject's.
     let mut other = Hsps::default();
-    other.set_query_not_protein();
+    other.set_query_unreadable("PSIBLAST");
     assert_eq!(merged_widths(other, None), [3, 1]);
     // The same with nucleotide subjects (TBLASTN's): nucleotides only, so none.
     let mut other = Hsps::of_translated_subjects();
-    other.set_query_not_protein();
+    other.set_query_unreadable("PSIBLAST");
     assert_eq!(merged_widths(other, None), Vec::<u32>::new());
     // A BLASTP subject whose Bioseq NCBI's scope finds a nucleotide sequence: 1 for the query's
     // row, 3 for the subject's.
@@ -638,7 +638,7 @@ fn a_row_walked_past_its_end_is_refused() {
     );
     assert_eq!(section(&hsps), Err(MergeFailure::ReadsPastEnd));
     let mut out = Vec::new();
-    let error = write_unreadable_section(&mut out, &hsps, "PSIBLAST").unwrap_err();
+    let error = write_unreadable_section(&mut out, &hsps).unwrap_err();
     assert!(out.is_empty());
     assert!(
         error
@@ -746,7 +746,7 @@ fn random_sections_end_as_ncbis_merge_can() {
             .collect();
         let mut out = Vec::new();
         let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            write_unreadable_section(&mut out, &unreadable(&rows), "PSIBLAST")
+            write_unreadable_section(&mut out, &unreadable(&rows))
         }));
         let end = match written {
             Ok(Ok(())) => {

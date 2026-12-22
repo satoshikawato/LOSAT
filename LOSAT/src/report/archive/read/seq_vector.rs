@@ -77,8 +77,7 @@ impl<'a> SeqMap<'a> {
             && self.starts.last().is_some_and(|&end| end > 0)
             && self.pieces.iter().all(|piece| match *piece {
                 Piece::Data(data, length) => {
-                    let source = coding(data.choice().0);
-                    length == 0 || (source != target && !convertible(source, target))
+                    length == 0 || incompatible(coding(data.choice().0), target)
                 }
                 Piece::Gap(length) => length == 0,
             })
@@ -315,6 +314,15 @@ fn map_throw(line: u32, message: &str) -> RenderError {
     ))
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
+/// Whether `x_FillCache` throws `Incompatible sequence codings` for a segment of the coding
+/// `source` that the vector reads in `target`: neither the same coding nor one that it converts
+/// (`convertible`). One test for the reads (`SeqVector::fill_cache`) and for a Bioseq whose every
+/// read throws (`SeqMap::reads_no_letter`).
+fn incompatible(source: u32, target: u32) -> bool {
+    source != target && !convertible(source, target)
+}
+
 /// Whether `CSeqVector` converts the coding `source` to `target` (`sx_GetConvertTable`): the
 /// nucleotide codings but NCBI8na and NCBIpna to IUPACna or NCBI4na, the protein codings but
 /// NCBI8aa and NCBIpaa to ncbieaa or NCBIstdaa.
@@ -542,7 +550,7 @@ impl<'m, 'a> SeqVector<'m, 'a> {
         let seg = it.seg.expect("a segment found");
         if let Piece::Data(data, _) = map.pieces[seg.idx - 1] {
             let source = coding(data.choice().0);
-            if source != target && !convertible(source, target) {
+            if incompatible(source, target) {
                 return Err(RenderError::Exception(NcbiException::new(
                     INCOMPATIBLE_CODINGS,
                     format!("Incompatible sequence codings: {source} -> {target}"),

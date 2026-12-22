@@ -306,6 +306,13 @@ export class ResultsBrowser {
   private readonly headingQueue: number[] = [];
   /** The load token of the heading reader that runs, if one does. */
   private headingReader: number | undefined;
+  /**
+   * Subjects of the loaded run (and a table row of each) whose heading the made text holds: read by their own reader
+   * once it is made (`readMadeHeadings`), so that no stored heading waits for it.
+   */
+  private readonly madeHeadingQueue: Array<readonly [number, number]> = [];
+  /** The load token of the made headings' reader that runs, if one does. */
+  private madeHeadingReader: number | undefined;
   /** Outfmt 0 sections of the loaded run read or being read, by `${qIdx}:${round}:${rank}`; another run drops them. */
   private sections = new Map<string, Promise<string | undefined>>();
   /** Outfmt 0 subject headings of the loaded run read or being read, by subject record index. */
@@ -361,6 +368,7 @@ export class ResultsBrowser {
     this.sections = new Map();
     this.headingReads = new Map();
     this.headingQueue.length = 0;
+    this.madeHeadingQueue.length = 0;
     this.madeRead = undefined;
     this.madeMap = undefined;
     if (run === undefined) return;
@@ -698,14 +706,16 @@ export class ResultsBrowser {
 
   /**
    * Reads the outfmt 0 headings of subjects of the selected query (the rows in view of the
-   * subject list), once per subject: the stored outfmt 0's, else the made text's (`madeText`, asked by the first
-   * subject that the stored one does not show).
+   * subject list), once per subject: the stored outfmt 0's at once, else the made text's (`madeText`, asked by the
+   * first subject that the stored one does not show), by their own reader (`readMadeHeadings`).
    */
   requestHeadings(sIdxs: readonly number[]): void {
     const state = this.state.get();
     if (state.loaded === undefined) return;
     for (const sIdx of sIdxs) {
-      if (!state.headings.has(sIdx) && !this.headingQueue.includes(sIdx)) this.headingQueue.push(sIdx);
+      if (!state.headings.has(sIdx) && !this.headingQueue.includes(sIdx) && !this.madeHeadingQueue.some(([made]) => made === sIdx)) {
+        this.headingQueue.push(sIdx);
+      }
     }
     // A reader of a run shown before stops at its next read, and leaves the queue to this one.
     if (this.headingReader !== this.loadToken) void this.readHeadings(this.loadToken);
@@ -725,20 +735,21 @@ export class ResultsBrowser {
           const subject = roundGroup.subjects.find((s) => s.sIdx === sIdx);
           if (subject !== undefined) rows.set(sIdx, subject.rows[0]!);
         }
-        // The stored outfmt 0's headings first, shown before those that wait for the made text.
-        const stored = [...rows].filter(([, row]) => out0SubjectRange(loaded.index.table, row) !== undefined);
-        for (const part of [stored, [...rows].filter(([, row]) => out0SubjectRange(loaded.index.table, row) === undefined)]) {
-          const read = new Map<number, string>();
-          for (const [sIdx, row] of part) {
-            if (token !== this.loadToken) break;
-            // A heading that cannot be read leaves its description empty (the made text's failure is `made`); the others are read.
-            const heading = await this.readHeading(loaded, sIdx, row).catch(() => undefined);
-            if (heading !== undefined) read.set(sIdx, heading);
-          }
+        // The stored outfmt 0's headings are read here; those that the made text holds wait for it on their own.
+        const read = new Map<number, string>();
+        for (const [sIdx, row] of rows) {
           if (token !== this.loadToken) break;
-          if (read.size > 0) this.set({ headings: new Map([...this.state.get().headings, ...read]) });
+          if (out0SubjectRange(loaded.index.table, row) === undefined) {
+            if (!this.madeHeadingQueue.some(([made]) => made === sIdx)) this.madeHeadingQueue.push([sIdx, row]);
+            continue;
+          }
+          // A heading that cannot be read leaves its description empty; the others are read.
+          const heading = await this.readHeading(loaded, sIdx, row).catch(() => undefined);
+          if (heading !== undefined) read.set(sIdx, heading);
         }
         if (token !== this.loadToken) break;
+        if (read.size > 0) this.set({ headings: new Map([...this.state.get().headings, ...read]) });
+        if (this.madeHeadingQueue.length > 0 && this.madeHeadingReader !== token) void this.readMadeHeadings(token);
       }
     } catch {
       // A heading that cannot be read leaves the description empty; the detail reports read errors.
@@ -746,6 +757,34 @@ export class ResultsBrowser {
       if (this.headingReader === token) {
         this.headingReader = undefined;
         this.headingQueue.length = 0;
+      }
+    }
+  }
+
+  /**
+   * Reads the headings that the made text holds (`madeHeadingQueue`), once it is made (`madeText`, asked by the first):
+   * only this reader waits for it. A heading that cannot be read leaves its description empty (the made text's failure
+   * is `made`).
+   */
+  private async readMadeHeadings(token: number): Promise<void> {
+    this.madeHeadingReader = token;
+    try {
+      while (this.madeHeadingQueue.length > 0 && token === this.loadToken) {
+        const loaded = this.state.get().loaded;
+        if (loaded === undefined) break;
+        const read = new Map<number, string>();
+        for (const [sIdx, row] of this.madeHeadingQueue.splice(0, 40)) {
+          if (token !== this.loadToken) break;
+          const heading = await this.readHeading(loaded, sIdx, row).catch(() => undefined);
+          if (heading !== undefined) read.set(sIdx, heading);
+        }
+        if (token !== this.loadToken) break;
+        if (read.size > 0) this.set({ headings: new Map([...this.state.get().headings, ...read]) });
+      }
+    } finally {
+      if (this.madeHeadingReader === token) {
+        this.madeHeadingReader = undefined;
+        this.madeHeadingQueue.length = 0;
       }
     }
   }

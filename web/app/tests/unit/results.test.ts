@@ -761,6 +761,27 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
     expect(madeAsked).toHaveLength(1);
   });
 
+  it('reads the stored headings at once while the made text is made: none of them waits for it', async () => {
+    const { results, holdMade, releaseMade } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    holdMade(true);
+    // s2 asks the made text; s1 and s0, asked after it (another sort, another query, the Graphic Summary), are stored.
+    results.requestHeadings([2]);
+    await settle();
+    results.requestHeadings([1, 0]);
+    await settle();
+    await settle();
+    const held = results.state.get().headings;
+    expect([held.get(1), held.get(0), held.has(2)]).toEqual(['> s1 subject number 1\nLength=500\n\n', '> s0 subject number 0\nLength=500\n\n', false]);
+    expect(results.state.get().made).toEqual({ phase: 'making' });
+    holdMade(false);
+    releaseMade();
+    await settle();
+    await settle();
+    expect(results.state.get().headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+  });
+
   it("shows the selected HSP's heading and section from the made text in its detail", async () => {
     const { results } = setup({ made: madeText() });
     await results.open('r1');
@@ -837,9 +858,9 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
   });
 
   // FINDINGS (d): with a negative list, blast_formatter's heading of an entry of several definition lines keeps the lines
-  // that the search left out.
+  // that the search left out. The heading is NCBI's bytes (made-outfmt0.test.ts, negative-seqidlist.formatter.txt).
   it('shows no made heading of several definition lines in a run with a negative list; its sections, and one-line headings, stay', async () => {
-    const several = madeText({ heading: '> s2 subject two, made\n>s2b another line of it' });
+    const several = madeText({ heading: '>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two' });
     for (const flag of ['-negative_seqidlist', '-negative_gilist', '-negative_taxids', '-negative_taxidlist']) {
       const { results } = setup({ made: several, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', flag, 'x'] });
       await results.open('r1');
@@ -867,7 +888,19 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
     none.results.requestHeadings([2]);
     await settle();
     await settle();
-    expect(none.results.state.get().headings.get(2)).toBe(madeHeading('> s2 subject two, made\n>s2b another line of it'));
+    expect(none.results.state.get().headings.get(2)).toBe(madeHeading('>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two'));
+    // A title that wraps is one line: its heading is shown (NCBI's bytes, wraps.formatter.txt).
+    const wrapped = madeText({
+      heading: '>AAA00001.1 pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp \n>only one line zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz \n Score = 1',
+    });
+    const long = setup({ made: wrapped, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-negative_seqidlist', 'x'] });
+    await long.results.open('r1');
+    await settle();
+    long.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(long.results.state.get().withheldHeadings).toBe(0);
+    expect(long.results.state.get().headings.get(2)).toContain('\n>only one line ');
   });
 
   it('reads the text that the HTML shows of a run made with -html', async () => {

@@ -86,41 +86,56 @@ fn owned_unlike_alone(argv: &[&str], outfmts: &[&str], forms: &[bool]) -> Vec<St
             .enumerate()
             .map(|(at, &outfmt)| (outfmt, web && at > 0))
             .collect();
-        let called = search_owned(argv, &formats, false, None, None);
         let label = format!("{argv:?} {outfmts:?} (LOSAT Web's form: {web})");
-        let call_error = alone
-            .iter()
-            .enumerate()
-            .filter(|&(at, _)| !web || at == 0)
-            .find_map(|(_, (result, _))| result.clone().err());
-        if called.result.clone().err() != call_error {
-            unlike.push(format!(
-                "{label}: the call {:?}, alone {call_error:?}",
-                called.result
-            ));
-            continue;
-        }
-        if called.result.is_err() {
-            continue;
-        }
-        for (at, (sink, (result, _))) in called.sinks.iter().zip(&alone).enumerate() {
-            let outfmt = outfmts[at];
-            match result {
-                Ok(_) if called.refused[at].is_some() => unlike.push(format!(
-                    "{label}: outfmt {outfmt} refused ({:?}) where it writes alone",
-                    called.refused[at]
-                )),
-                Ok(bytes) if sink != bytes => unlike.push(format!(
-                    "{label}: outfmt {outfmt} as alone ({})",
-                    first_difference(sink, bytes)
-                )),
-                Ok(_) => {}
-                Err(error) if called.refused[at].as_ref() != Some(error) => unlike.push(format!(
-                    "{label}: outfmt {outfmt} holds {:?} where it fails alone with {error:?}",
-                    called.refused[at]
-                )),
-                Err(_) => {}
-            }
+        unlike.extend(formats_unlike_alone(argv, &formats, &alone, &label));
+    }
+    unlike
+}
+
+/// The call of `formats` (each `-outfmt` value and whether it fails alone) of `argv` through the
+/// owner of a format's run alone, against each format's command line alone (`alone`, by place):
+/// the call fails with the error of its first format that fails the call and whose run alone fails,
+/// and else each format writes its alone bytes or, failing alone, holds its alone error; what it
+/// does unlike that, one line each, after `label`.
+fn formats_unlike_alone(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    alone: &[(Result<Vec<u8>, String>, Vec<u8>)],
+    label: &str,
+) -> Vec<String> {
+    let called = search_owned(argv, formats, false, None, None);
+    let call_error = alone
+        .iter()
+        .zip(formats)
+        .filter(|(_, format)| !format.1)
+        .find_map(|((result, _), _)| result.clone().err());
+    if called.result.clone().err() != call_error {
+        return vec![format!(
+            "{label}: the call {:?}, alone {call_error:?}",
+            called.result
+        )];
+    }
+    let mut unlike = Vec::new();
+    if called.result.is_err() {
+        return unlike;
+    }
+    for (at, (sink, (result, _))) in called.sinks.iter().zip(alone).enumerate() {
+        let outfmt = formats[at].0;
+        match result {
+            Ok(_) if called.refused[at].is_some() => unlike.push(format!(
+                "{label}: outfmt {outfmt} refused ({:?}) where it writes alone",
+                called.refused[at]
+            )),
+            Ok(bytes) if sink != bytes => unlike.push(format!(
+                "{label}: outfmt {outfmt} as alone ({})",
+                first_difference(sink, bytes)
+            )),
+            Ok(_) => {}
+            Err(error) if called.refused[at].as_ref() != Some(error) => unlike.push(format!(
+                "{label}: outfmt {outfmt} holds {:?} where it fails alone with {error:?}",
+                called.refused[at]
+            )),
+            Err(_) => {}
         }
     }
     unlike
@@ -554,5 +569,292 @@ fn a_format_that_fails_alone_on_its_subject_ids_is_read_by_no_other_k3() {
     for outfmts in [[plain, reads], [reads, plain]] {
         unlike.extend(owned_unlike_alone(&argv, &outfmts, &[true, false]));
     }
+    assert_alike(unlike);
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
+// Kept case 2 (K8, K16): a query of a later query batch (the first record padded past its batch)
+// that finds a database sequence by the id of an earlier batch's query (a Seq-id read under
+// `-parse_deflines`, or blastp's generated `lcl|Query_1`): NCBI BLAST+ 2.17.0 keeps the run's scope
+// for outfmt 5 and one batch's for the other formats, so outfmt 5 shows that query and the others
+// the database sequence (BLASTX's and TBLASTN's outfmt 5 refuses it alone). Each format writes or
+// refuses as its command line alone, in every program (the kept tests of 4b703127e1 and the
+// generated id of 86bec36437, branch -2lk2: the formats of one batch's scope refused the find
+// beside outfmt 5, as the engines' own call still does, `support::assert_refused_beside_outfmt_5`).
+#[test]
+fn a_find_of_an_earlier_batchs_query_beside_outfmt_5_is_each_formats_alone_k8() {
+    let mut unlike = Vec::new();
+    for (program, fixture, letter, pad, rest) in [
+        (
+            "blastn",
+            "tests/db_search/x72sq/dup_q2.fna",
+            b'N',
+            5_000,
+            &["-db", "tests/db_search/x72sq/dupdb", "-parse_deflines"][..],
+        ),
+        (
+            "blastp",
+            "tests/db_search/x7r/two_rev.fa",
+            b'X',
+            10_000,
+            &["-db", "tests/db_search/x7r/pb1", "-evalue", "0.1"][..],
+        ),
+        (
+            "blastx",
+            "tests/db_search/x76/qpn_batch_rev.fna",
+            b'N',
+            10_002,
+            &[
+                "-db",
+                "tests/db_search/kb12c/kcp",
+                "-parse_deflines",
+                "-evalue",
+                "1e-10",
+            ][..],
+        ),
+        (
+            "tblastn",
+            "tests/db_search/x76/qnp_batch_rev.faa",
+            b'X',
+            20_000,
+            &[
+                "-db",
+                "tests/db_search/kb12c/kcn",
+                "-parse_deflines",
+                "-evalue",
+                "1e-10",
+            ][..],
+        ),
+        (
+            "tblastx",
+            "tests/db_search/x76/qnn_batch_rev.fna",
+            b'N',
+            10_002,
+            &[
+                "-db",
+                "tests/db_search/kb12c/kcn",
+                "-parse_deflines",
+                "-evalue",
+                "1e-10",
+            ][..],
+        ),
+    ] {
+        let fasta = super::support::with_padded_first_record(fixture, letter, pad);
+        let query = fasta.0.display().to_string();
+        let mut argv = vec!["losat", program, "-query", query.as_str()];
+        argv.extend_from_slice(rest);
+        for outfmts in [["5", "6"], ["0", "5"]] {
+            unlike.extend(owned_unlike_alone(&argv, &outfmts, &[true, false]));
+        }
+    }
+    assert_alike(unlike);
+}
+
+/// The frozen output `file` of NCBI BLAST+ 2.17.0 (`tests/unit/helpers/ncbi_reference_data/`) in
+/// LOSAT's words (`wording::losat_output_bytes`).
+fn ncbi_reference(file: &str) -> Vec<u8> {
+    let raw = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/unit/helpers/ncbi_reference_data")
+            .join(file),
+    )
+    .expect("NCBI reference output");
+    crate::wording::losat_output_bytes(&raw).into_owned()
+}
+
+/// The command line `tblastn -db tests/db_search/tchar/tc_pst_n -query <query> -num_threads 1`
+/// (`query` under `tests/db_search/tchar/`).
+fn pst_argv(query: &str) -> [String; 8] {
+    [
+        "losat",
+        "tblastn",
+        "-db",
+        "tests/db_search/tchar/tc_pst_n",
+        "-query",
+        &format!("tests/db_search/tchar/{query}"),
+        "-num_threads",
+        "1",
+    ]
+    .map(str::to_owned)
+}
+
+/// NCBI's post 803.7 of the 0xE9 of `tc_pst_n`'s second definition line of OID 0, which every
+/// format's run alone that reads the titles makes.
+const PST_POSTS: &[u8] = b"Error: (803.7) [tblastn] Blast-def-line-set.E.title\n\
+    Bad char [0xE9] in string at byte 55\nfam\xe9one\n";
+
+/// The checks of the TTW calls of `tc_pst_n` on `query` (`pst_argv`): each call of `lists` through
+/// the owner is each format's command line alone ([`formats_unlike_alone`]), its archive (outfmt
+/// 11, at its place in the list) NCBI's `archive`, and its posts NCBI's post 803.7, where its other
+/// formats fail alone and where every format fails alone.
+fn assert_pst_calls(query: &str, lists: &[&[(&str, bool)]], archive: &[u8]) -> Vec<String> {
+    let argv = pst_argv(query);
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let mut unlike = Vec::new();
+    for &formats in lists {
+        let outfmts: Vec<&str> = formats.iter().map(|&(outfmt, _)| outfmt).collect();
+        let each = alone(&argv, &outfmts);
+        let at = outfmts
+            .iter()
+            .position(|&outfmt| outfmt == "11")
+            .expect("the archive");
+        let all_alone: Vec<(&str, bool)> = outfmts.iter().map(|&outfmt| (outfmt, true)).collect();
+        for formats in [formats, all_alone.as_slice()] {
+            let label = format!("{query} {formats:?}");
+            unlike.extend(formats_unlike_alone(&argv, formats, &each, &label));
+            let called = search_owned(&argv, formats, false, None, None);
+            if called.sinks[at] != archive {
+                unlike.push(format!("{label}: outfmt 11 is not NCBI's"));
+            }
+            if called.posts != PST_POSTS {
+                unlike.push(format!(
+                    "{label}: the call's posts {:?}",
+                    String::from_utf8_lossy(&called.posts)
+                ));
+            }
+        }
+    }
+    unlike
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1146-1169
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// K1 in TBLASTN with parsed Seq-ids and a taxid (the kept tests of 54887df681, branch -2ltw, TTW):
+// `tc_pst_n` has OID 0 with an empty first definition line (`lcl|pst1`) and a second (`lcl|pst1b`)
+// whose stored title holds 0xE9, and OID 2 (`lcl|pst3`) with a clean empty one. With an empty
+// `taxdb.btd` (`btd_empty`) and `BATCH_SIZE=1`, NCBI BLAST+ 2.17.0 faults in `s_PreFetchSeqs` for
+// outfmt 0, 6 and 7 (LOSAT's refusals), while outfmt 11 writes the archive (the frozen files) and
+// posts 803.7: each of the lists [6, 7, 11, 0], [11, 6, 7, 0] and [0, 6, 7, 11] (LOSAT Web's
+// formats, the archive the argv's own, which fails the call, the others failing alone; and every
+// format failing alone) writes, refuses and posts as each format's run alone. In a child with the
+// variables.
+#[test]
+fn tblastn_formats_of_a_replaced_parsed_title_are_each_formats_alone_k1() {
+    let test = "tblastn_formats_of_a_replaced_parsed_title_are_each_formats_alone_k1";
+    let taxdb =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/btd_empty");
+    let taxdb = taxdb.display().to_string();
+    let vars = [("BLASTDB", taxdb.as_str()), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let mut unlike = Vec::new();
+    for (query, archive, zero) in [
+        (
+            "tc_q1.faa",
+            "tblastn_tc_pst_q1_btd_empty_f11.out",
+            "stored title with a byte outside",
+        ),
+        (
+            "tc_qpst.faa",
+            "tblastn_tc_pst_qpst_b1_btd_empty_f11.out",
+            "stored title with a byte outside",
+        ),
+        (
+            "tc_qpstn.faa",
+            "tblastn_tc_pst_qpstn_b1_btd_empty_f11.out",
+            "reaches past the mapped end of the file (0 bytes)",
+        ),
+    ] {
+        let archive = ncbi_reference(archive);
+        let argv = pst_argv(query);
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let each = alone(&argv, &["11", "6", "7", "0"]);
+        assert!(
+            each[0].0.as_ref() == Ok(&archive),
+            "{query}: outfmt 11 alone is NCBI's"
+        );
+        assert_eq!(each[0].1, PST_POSTS, "{query}: outfmt 11 alone posts");
+        for ((result, _), (outfmt, needle)) in each[1..].iter().zip([
+            ("6", "stored title with a byte outside"),
+            ("7", "stored title with a byte outside"),
+            ("0", zero),
+        ]) {
+            assert!(
+                result.as_ref().is_err_and(|error| error.contains(needle)),
+                "{query}: outfmt {outfmt} alone: {result:?}"
+            );
+        }
+        unlike.extend(assert_pst_calls(
+            query,
+            &[
+                &[("6", true), ("7", true), ("11", false), ("0", true)],
+                &[("11", false), ("6", true), ("7", true), ("0", true)],
+                &[("0", true), ("6", true), ("7", true), ("11", false)],
+            ],
+            &archive,
+        ));
+    }
+    assert_alike(unlike);
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
+// K1 beside an interim refusal in TBLASTN (the kept test of 54887df681, branch -2ltw, TTW
+// `held_batch`): with `BATCH_SIZE=1` and a taxonomy database of a bad magic number, query 2 of
+// `tc_qpsth.faa` reports OID 1 (`lcl|Query_2`, which the formats that read its Bioseq refuse as the
+// generated id of an earlier batch's query) and OID 0 (`lcl|pst1`, its second definition line's
+// title holding 0xE9). Outfmt 8 and 11 write NCBI BLAST+ 2.17.0's bytes and post 803.7, outfmt 6
+// refuses `lcl|Query_2`; [8, 6], [6, 8] and LOSAT Web's lists write, refuse and post as each
+// format's run alone. In a child with the variables.
+#[test]
+fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
+    let test = "tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1";
+    let taxdb =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/bad_magic");
+    let taxdb = taxdb.display().to_string();
+    let vars = [("BLASTDB", taxdb.as_str()), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let (eight, archive) = (
+        ncbi_reference("tblastn_tc_pst_qpsth_b1_bad_magic_f8.out"),
+        ncbi_reference("tblastn_tc_pst_qpsth_b1_bad_magic_f11.out"),
+    );
+    let argv = pst_argv("tc_qpsth.faa");
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let each = alone(&argv, &["8", "11", "6"]);
+    assert!(each[0].0.as_ref() == Ok(&eight), "outfmt 8 alone is NCBI's");
+    assert!(
+        each[1].0.as_ref() == Ok(&archive),
+        "outfmt 11 alone is NCBI's"
+    );
+    assert!(
+        each[2]
+            .0
+            .as_ref()
+            .is_err_and(|error| error.contains("has the Seq-id lcl|Query_2")),
+        "outfmt 6 alone refuses lcl|Query_2: {:?}",
+        each[2].0
+    );
+    for (outfmt, (_, posts)) in ["8", "11", "6"].iter().zip(&each) {
+        assert_eq!(posts, PST_POSTS, "outfmt {outfmt} alone posts");
+    }
+    let mut unlike = Vec::new();
+    for outfmts in [["8", "6"], ["6", "8"]] {
+        unlike.extend(owned_unlike_alone(&argv, &outfmts, &[true, false]));
+        for web in [true, false] {
+            let formats: Vec<(&str, bool)> = outfmts
+                .iter()
+                .enumerate()
+                .map(|(at, &outfmt)| (outfmt, web && at > 0))
+                .collect();
+            let called = search_owned(&argv, &formats, false, None, None);
+            if called.posts != PST_POSTS {
+                unlike.push(format!(
+                    "{formats:?}: the call's posts {:?}",
+                    String::from_utf8_lossy(&called.posts)
+                ));
+            }
+        }
+    }
+    unlike.extend(assert_pst_calls(
+        "tc_qpsth.faa",
+        &[
+            &[("6", true), ("7", true), ("11", false), ("0", true)],
+            &[("11", false), ("6", true), ("7", true), ("0", true)],
+            &[("0", true), ("6", true), ("7", true), ("11", false)],
+        ],
+        &archive,
+    ));
     assert_alike(unlike);
 }

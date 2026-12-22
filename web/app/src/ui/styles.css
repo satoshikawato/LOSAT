@@ -2187,11 +2187,12 @@ label.inline {
   box-shadow: inset 3px 0 var(--accent);
 }
 
-/* The subject and HSP tables (S13 screen review H1, M1, M2). Their columns are sized in ch
-   for the values they show (BLAST+'s longest E value and bit score are 9 characters, such
-   as 1.02e-129 and 1.213e+06), at the tables' type size; a header label wraps to a second line
-   where it needs to, and a value that its column cuts ends in an ellipsis and has its full text
-   in its title. The one track of .table-scroll is at least as wide as the header's columns
+/* The subject and HSP tables (S13 screen review H1, M1, M2). The HSP table's columns are sized
+   in ch for the values they show (BLAST+'s longest E value and bit score are 9 characters, such
+   as 1.02e-129 and 1.213e+06), at the tables' type size, and so are the Descriptions' on a wide
+   screen, as minimums: their columns of numbers grow to their values (below). A header label
+   wraps to a second line where it needs to, and a value that its column cuts (a Description, a
+   Subject ID, a value of the HSP table) ends in an ellipsis and has its full text in its title. The one track of .table-scroll is at least as wide as the header's columns
    (its min-content), so the table scrolls sideways only when its pane is narrower. */
 .table-scroll {
   display: grid;
@@ -2227,9 +2228,9 @@ label.inline {
    wide, wider than the 8.25ch that fitted the system font, and it ran past its header. */
 
 /* NCBI's order: #, Description, Max Score, Total Score, Query Cover, E value, Per. Ident, Length,
-   Subject ID. Each column of numbers keeps its width in ch and grows to the widest of its values in
-   the run and of its header's words (--w-<column>, measured by SubjectTable), so that no number is
-   cut (a fixed 4ch cut "1100", 8.25ch "4,641,652"). The Subject ID column is as wide as its longest value
+   Subject ID. Each column of numbers keeps its width in ch and grows to the widest of the values
+   listed (the chosen query and round, after the filters) and of its header's words (--w-<column>,
+   measured by SubjectTable), so that no number is cut (a fixed 4ch cut "1100", 8.25ch "4,641,652"). The Subject ID column is as wide as its longest value
    (--w-sseqid), within 10ch and 24ch, and starts 12 px further from the right-aligned lengths; the
    Description has the rest (W4b screen review L8). */
 .subject-grid {

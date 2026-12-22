@@ -23,6 +23,7 @@ const MAX_ROWS = 10;
 const selectedPosition = computed(() => props.state.subjects.findIndex((subject) => subject.sIdx === props.state.sIdx));
 const unit = computed(() => props.state.loaded?.units.subject ?? '');
 const scroller = ref<HTMLElement>();
+const band = ref<HTMLElement>();
 const gutter = ref(0);
 
 function sortBy(key: SubjectSortKey, descending: boolean): void {
@@ -51,15 +52,18 @@ const SCORE_CELLS = [
 const NO_ROW = "No value: NCBI's table writes no row for this subject.";
 
 /**
- * The columns of numbers and the Subject ID are as wide as the widest of their texts in the run
- * (the Subject ID since W4b screen review L8): the cells' values as the rows show them, and the
- * pieces of the header that stay whole (its words; for a header that sorts, its last word with
+ * The columns of numbers and the Subject ID are as wide as the widest of their texts in the list
+ * (the subjects listed for the chosen query and round, after the filters; the Subject ID since W4b
+ * screen review L8): the cells' values as the rows show them, and the pieces of the header that stay whole (its words; for a header that sorts, its last word with
  * either sort mark, so that a sort does not move the columns). Each column is measured in a hidden
  * copy of the header's labels and of a row's cells, at their type, from the longest texts by their
  * count of letters (widestTexts), plus 1 px. A canvas cannot measure them: it has no tabular digits
  * ("1100" is 26 px there and 36 px in the cells, in Chromium). The Subject ID column is held within
  * 10ch and 24ch in styles.css (a longer ID ends in an ellipsis and has its title); a number is never
- * cut, so the table scrolls sideways where the numbers do not fit. The Description has the rest.
+ * cut, so the table scrolls sideways where the numbers do not fit. On a wide screen the columns of
+ * numbers keep their former widths in ch as minimums (styles.css). The Description has the rest.
+ * The list is measured when its texts can change (a run opened, a query or round chosen, filters,
+ * a sort), not when a subject or an HSP is chosen in it.
  */
 const MEASURED: readonly (readonly [field: string, text: (subject: SubjectEntry) => string | undefined])[] = [
   ['order', (subject) => String(subject.order)],
@@ -113,10 +117,13 @@ function headerLabel(header: HTMLElement): string {
 let observer: ResizeObserver | undefined;
 onMounted(() => {
   measureColumns();
+  // The heading's band is shown and hidden with the table, and the columns' widths cannot change
+  // its size (they could change the table's box, which would end the observer's frame with
+  // undelivered notifications).
   observer = new ResizeObserver(() => {
     if (unmeasured) measureColumns();
   });
-  if (scroller.value !== undefined) observer.observe(scroller.value);
+  if (band.value !== undefined) observer.observe(band.value);
   // A face of Inter that arrives later changes the texts' widths.
   document.fonts.addEventListener('loadingdone', measureColumns);
 });
@@ -124,7 +131,11 @@ onUnmounted(() => {
   observer?.disconnect();
   document.fonts.removeEventListener('loadingdone', measureColumns);
 });
-watch(() => props.state.subjects, measureColumns, { flush: 'post' });
+watch(
+  [() => props.state.loaded, () => props.state.qIdx, () => props.state.round, () => props.state.filters, () => props.state.subjectSort],
+  measureColumns,
+  { flush: 'post' },
+);
 
 function description(sIdx: number, inOutfmt0: boolean): string {
   if (!inOutfmt0) return 'not in outfmt 0';
@@ -135,7 +146,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
 
 <template>
   <div class="result-table subject-table" data-testid="subject-table">
-    <div class="tool-band">
+    <div ref="band" class="tool-band">
       <h3>
         Sequences producing significant alignments
         <span class="muted small" data-testid="subject-count">{{ formatCount(state.subjects.length) }} shown</span>

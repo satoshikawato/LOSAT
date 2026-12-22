@@ -586,8 +586,9 @@ function columnsInView(page: Page, table: 'subject-table' | 'hsp-table'): Promis
 }
 
 /**
- * The Descriptions' columns of numbers, each as wide as the widest of its values in the run and of
- * its header's words (SubjectTable's measureColumns): no value is cut, at any width.
+ * The Descriptions' columns of numbers, each as wide as the widest of the values listed (the chosen
+ * query and round, after the filters) and of its header's words (SubjectTable's measureColumns): no
+ * value is cut, at any width.
  */
 const SUBJECT_NUMBER_COLUMNS = ['order', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length'];
 
@@ -2789,8 +2790,21 @@ test('narrow screens: the results are no wider than the screen; "Run LOSAT" open
     });
   expect(subjectWidth).toBeGreaterThanOrEqual(-0.5);
   // At rest the five key columns are whole in the table's box, headers and values (each column of
-  // numbers is as wide as its widest value in the run); the table scrolls sideways for the rest.
+  // numbers is as wide as its widest value listed); the table scrolls sideways for the rest.
   expect(await keyColumnsCut(page)).toEqual([]);
+  // Sorted by E value or Per. Ident, the header's ▲ or ▼ stays beside its last word and the columns
+  // stay whole (after a plain space the mark went alone to a second line at 390 px, measured
+  // 2026-12-22); then the engine's order again.
+  for (const [key, sort] of [
+    ['e_value', 'ascending'],
+    ['percent_identity', 'descending'],
+    ['order', 'ascending'],
+  ] as const) {
+    const button = page.getByTestId(`subject-sort-${key}`);
+    await button.click();
+    await expect(button.locator('..')).toHaveAttribute('aria-sort', sort);
+    expect(await keyColumnsCut(page), `sorted by ${key}`).toEqual([]);
+  }
   /**
    * The table's sideways scroll after a click on a row (W4 screen review middle 2: Firefox scrolled
    * it). The mouse presses the row where it is in view: Playwright's click() would first scroll the

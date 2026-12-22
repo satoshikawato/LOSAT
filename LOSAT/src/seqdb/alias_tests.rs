@@ -2244,7 +2244,7 @@ fn the_removal_s_listing_reads_the_working_directory_once() {
         let (_, listed) = super::find_volume_paths(
             path.as_bytes(),
             SeqType::Protein,
-            &SearchPath::current_dir,
+            &super::SearchPath::current_dir,
             |_| (),
         )
         .expect("the database is there");

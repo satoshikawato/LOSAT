@@ -431,7 +431,7 @@ const X_MAPPED_FRAME: usize = 1 << 20;
 /// EXPERIMENT (LOSAT_X_TBNSTORE): the capacity of a frame of `length` bytes (see
 /// `X_MAPPED_FRAME`).
 fn x_frame_capacity(length: usize) -> usize {
-    if cfg!(all(target_os = "linux", target_env = "gnu")) && length >= X_MAPPED_FRAME {
+    if crate::utils::x_mapped::x_mapped_allocator() && length >= X_MAPPED_FRAME {
         // glibc's largest dynamic mmap threshold (DEFAULT_MMAP_THRESHOLD_MAX on 64-bit), and
         // one page more
         length.max((32 << 20) + 4096)

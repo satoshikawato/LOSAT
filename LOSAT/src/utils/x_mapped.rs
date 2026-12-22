@@ -56,16 +56,23 @@ pub(crate) const X_MAPPED_ALLOCATOR: bool = cfg!(all(
     target_pointer_width = "64"
 ));
 
+/// PROTOTYPE (TBS-FIX-1): `X_MAPPED_ALLOCATOR` unless LOSAT's allocator maps large blocks itself
+/// (`utils::x_alloc`), which makes the pads and pools below unneeded.
+#[inline]
+pub(crate) fn x_mapped_allocator() -> bool {
+    X_MAPPED_ALLOCATOR && crate::utils::x_alloc::x_pads_on()
+}
+
 /// No NCBI counterpart: whether a buffer of `bytes` is mapped (`x_mapped_capacity`).
 pub(crate) fn x_is_mapped(bytes: usize) -> bool {
-    X_MAPPED_ALLOCATOR && bytes >= X_MAPPED_FROM
+    x_mapped_allocator() && bytes >= X_MAPPED_FROM
 }
 
 /// No NCBI counterpart: the capacity, in elements of `size` bytes, of a buffer that must hold
 /// `elements`: above glibc's ceiling once it reaches `X_MAPPED_FROM` bytes.
 pub(crate) fn x_mapped_capacity(elements: usize, size: usize) -> usize {
     let size = size.max(1);
-    if X_MAPPED_ALLOCATOR && elements.saturating_mul(size) >= X_MAPPED_FROM {
+    if x_mapped_allocator() && elements.saturating_mul(size) >= X_MAPPED_FROM {
         elements.max(X_MAPPED_BYTES.div_ceil(size))
     } else {
         elements
@@ -78,7 +85,7 @@ pub(crate) fn x_mapped_capacity(elements: usize, size: usize) -> usize {
 /// is (above glibc's ceiling; `elements` elsewhere). Its pages beyond those touched are not
 /// resident.
 pub(crate) fn x_unthresholded_capacity(elements: usize, size: usize) -> usize {
-    if X_MAPPED_ALLOCATOR {
+    if x_mapped_allocator() {
         elements.max(X_MAPPED_BYTES.div_ceil(size.max(1)))
     } else {
         elements
@@ -335,7 +342,7 @@ impl<T: Copy> XPool<T> {
     /// elements its last user left in it (`give`); with `RESIDENT` only one that touched `need`
     /// elements' bytes already (a constant, so that the other callers' code has no test of it).
     fn take_touched<const RESIDENT: bool>(&self, need: usize, most: usize) -> Option<Vec<T>> {
-        if !X_MAPPED_ALLOCATOR {
+        if !x_mapped_allocator() {
             return None;
         }
         let bytes = need.saturating_mul(std::mem::size_of::<T>().max(1));
@@ -419,7 +426,7 @@ impl<T: Copy> XPool<T> {
     /// that alone touched more is freed at once.
     pub(crate) fn give(&self, v: &mut Vec<T>) {
         let size = std::mem::size_of::<T>().max(1);
-        if !X_MAPPED_ALLOCATOR || v.capacity().saturating_mul(size) < X_MAPPED_FROM {
+        if !x_mapped_allocator() || v.capacity().saturating_mul(size) < X_MAPPED_FROM {
             return;
         }
         let v = std::mem::take(v);
@@ -490,7 +497,7 @@ pub(crate) fn x_sort_by_mapped<T: Copy, F: FnMut(&T, &T) -> std::cmp::Ordering>(
 ) {
     let size = std::mem::size_of::<T>().max(1);
     let n = v.len();
-    if !X_MAPPED_ALLOCATOR || n.saturating_mul(size) < X_MAPPED_FROM {
+    if !x_mapped_allocator() || n.saturating_mul(size) < X_MAPPED_FROM {
         v.sort_by(cmp);
         return;
     }

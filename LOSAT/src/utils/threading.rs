@@ -134,6 +134,13 @@ where
     R: Send,
 {
     validate_threads(requested)?;
+    // PROTOTYPE (TBS-FIX-3 arm `LOSAT_PALLOC_REL`): the search's workers start and finish.
+    let work = move |search: &SearchPool<'_>| -> Result<R> {
+        crate::utils::x_alloc::x_search_boundary(true);
+        let r = work(search);
+        crate::utils::x_alloc::x_search_boundary(false);
+        r
+    };
     #[cfg(feature = "parallel")]
     if requested > 1 {
         // The run's pool was reported once, when the run built it.

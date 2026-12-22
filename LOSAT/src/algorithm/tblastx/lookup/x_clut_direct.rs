@@ -3428,7 +3428,7 @@ fn x_mapped_entries<T>() -> usize {
     if X_TEST_UNMAPPED.with(std::cell::Cell::get) {
         return 0;
     }
-    if cfg!(all(target_os = "linux", target_env = "gnu")) {
+    if cfg!(all(target_os = "linux", target_env = "gnu")) && crate::utils::x_alloc::x_pads_on() {
         X_MAPPED_BYTES / std::mem::size_of::<T>()
     } else {
         0
@@ -3568,7 +3568,7 @@ pub(crate) fn x_ensure_hits_room(table: &mut XFlatCompressedLookup, next_hits: u
 /// maximum RSS with them in the pool, 1.06-1.15 GB without the pool).
 fn x_take_arena_sized<T>(vector: &mut Vec<T>) -> Vec<T> {
     let bytes = vector.capacity().saturating_mul(std::mem::size_of::<T>());
-    if cfg!(all(target_os = "linux", target_env = "gnu")) && bytes > 32 << 20 {
+    if cfg!(all(target_os = "linux", target_env = "gnu")) && crate::utils::x_alloc::x_pads_on() && bytes > 32 << 20 {
         return Vec::new();
     }
     std::mem::take(vector)

@@ -3839,3 +3839,21 @@ Owner-delegated, docs/decisions/OWNER_DECISIONS.d/2105.md; the criterion of Owne
 `self_p_title.faa` against `self_p` gives NCBI's XML with the database's title for v3p3's report (9,763 bytes, the
 bytes of `self_p.faa`'s run; one batch, without `BATCH_SIZE`, shows the query's own title, 9,781 bytes): LOSAT
 refuses it (row `db.x72h.bp.title.f5.reject`).
+
+## `qlo/`: located queries whose own or weak ids a reported sequence has (line RG-XT item qloc-ownid)
+
+Queries for the rows `db.qlo.*` (`../db_search_manifest/<program>.qlo.tsv`), with `-parse_deflines` and `-query_loc`,
+against `../kb12c/kcp`, `../kb12c/kcn` and the `-subject` records `../x76/kcp.fa`, `../x76/kcn.fa` (whose `lcl|kco1`
+holds the first 120 letters of the query `lcl|kco1` of `../x76/qpp_own_lcl_1.faa`, its 360 bases in the nucleotide
+files). NCBI BLAST+ 2.17.0's scope holds each query's whole record and searches the interval of its location, so a
+reported sequence found as a query by its own or weak id shows that query's whole title, length and letters.
+- `qpp_skipown.faa`, `qnn_skipown.fna`: `>lcl|kco1 short own` (5 letters, which the range `11-150` or `31-450`
+  skips) then `>lcl|kcz2 long rec` (the letters of `../x76/qpp_own_lcl_1.faa`, `../x76/qnn_own_lcl_1.fna`): the
+  sequence `lcl|kco1` that `lcl|kcz2` reports is found as the skipped record, whose 5 letters NCBI shows, a gap past
+  them.
+- `qpp_other.faa`, `qnn_other.fna`: `>lcl|kcz2 long rec` (as above) then `>lcl|kco1 q own_lcl pos2` (the record of
+  `../kb12c/qpp_own_lcl_2.faa`, `../x76/qnn_own_lcl_2.fna`): the sequence `lcl|kco1` that `lcl|kcz2` reports is found
+  as the second, searched query, whole.
+- `skiphit.fna` (BLASTX, the probe of fact-check FC6C-5 of #2096): `>lcl|qa first kept` (360 random bases, then bases
+  1-120 of `../x76/qpn_weak_pir_1.fna`) and `>pir||KCPIR7 q weak_pir skipped` (360 bases), with `-query_loc 361-480`,
+  which skips the second: the subject record `pir|KCPIR7|` that `lcl|qa` reports is found weakly as the skipped record.

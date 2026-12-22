@@ -92,6 +92,57 @@ fn notes_the_query_of_the_span_that_holds_the_id() {
     assert!(from.of(0, 8).is_none());
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 458-466
+/// Line RG-XT item qloc-ownid: NCBI's reader adds a query's whole record to its scope and searches
+/// the interval of its `-query_loc` location, so a reported sequence that the scope finds as a
+/// located query shows the whole record's length and letters (probe `bp.D.own` of the item:
+/// `slen` 160 with `-query_loc 11-150`). The record that the checks give (`QueryRecordRef::of`) is
+/// the whole one where the range cut it, as read where it searches the record whole, and the
+/// Bioseq that a find notes holds it.
+#[test]
+fn a_located_query_is_found_as_its_whole_record() {
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    let read = |fasta: &[u8], parse_deflines: bool| {
+        let config =
+            ReaderConfig::query("BLASTP", true, false).with_parse_deflines(parse_deflines);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let records = read(b">lcl|qloc1 located\nMKVLAGHIKL\n", true);
+    // `-query_loc 3-6`: the searched letters.
+    let cut = records[0].cut(2, 6);
+    assert_eq!(cut.seq(), b"VLAG");
+    assert!(cut.range_cut() && !records[0].range_cut());
+    for record in [&records[0], &cut] {
+        let found = QueryRecordRef::of(record);
+        assert_eq!(found.length, 10);
+        assert_eq!(found.letters, b"MKVLAGHIKL");
+        assert_eq!(found.title, b"located");
+        assert!(found.believed.is_some());
+    }
+    let mut seen = FoundShown::default();
+    let held = |query: usize| (query == 0).then(|| QueryRecordRef::of(&cut));
+    seen.note(
+        0,
+        3,
+        (&keys("lcl|qloc1"), &id("lcl|qloc1")),
+        0..usize::MAX,
+        0..usize::MAX,
+        held,
+        true,
+    )
+    .unwrap();
+    let noted = seen.of(0, 3).unwrap();
+    assert_eq!(noted.length(), 10);
+    assert_eq!(noted.letters(), b"MKVLAGHIKL");
+    // A record without a source of its own (no `-parse_deflines`, no defline kept) keeps no whole
+    // letters: its cut is what it holds.
+    let plain = read(b">q2 plain\nMKVLAGHIKL\n", false);
+    let plain_cut = plain[0].cut(2, 6);
+    assert!(!plain_cut.range_cut());
+    assert_eq!(QueryRecordRef::of(&plain_cut).letters, b"VLAG");
+}
+
 /// Line RG item X7-3: a subject whose display id alone names a query of the span (`gi|779|lcl|qd1`
 /// and a query `lcl|qd1`) is noted for its description line (`FoundShown::note_described`), by
 /// (searched query, ordinal); not one found by its Seq-align id (its pair is the found query's),

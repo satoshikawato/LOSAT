@@ -2257,6 +2257,7 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
             row_masks: HtmlRowMasks::new(None, 0),
             loads: &loads,
             subject_oids: Some(&oids),
+            found: FoundRecords::default(),
             has_nullb_denseg_edge: true,
         };
         let group = QueryGroup::for_sections(&[(0, &hit)], &subject_titles, &sections).unwrap();

@@ -4,7 +4,7 @@
 // displayed beside "Run LOSAT" as `losat windowmasker ...` and shown in Run details. Defaults are
 // omitted; Make counts and Convert counts write `-out wmasker.<sformat>` until the user edits it.
 import type { ToolDescription, ToolParameterDescription } from 'losat/domain';
-import { optionValue, splitOptions } from './argv';
+import { envWords, optionValue, splitOptions, type CommandEnv } from './argv';
 import { primaryBlastDb } from './blast-db';
 import { FILES_OUT, formatNumber } from './output-format';
 import { isSeqdbList } from './list-flags';
@@ -441,9 +441,12 @@ export function runFileNames(files: readonly { readonly name: string }[]): Reado
   return new Set(files.map((file) => file.name));
 }
 
-/** The command words as shown beside Run LOSAT and in Run details (`losat windowmasker ...`). */
-export function toolCommandWords(argv: readonly string[]): readonly string[] {
-  return ['losat', ...argv];
+/**
+ * The command words as shown beside Run LOSAT and in Run details (`losat windowmasker ...`), with the `BLASTDB=<folders>`
+ * before `losat` of a run that has one (`env`: Format Archive's archive of a search of this session, `ToolRunSnapshot.blastdb`).
+ */
+export function toolCommandWords(argv: readonly string[], env?: CommandEnv): readonly string[] {
+  return [...envWords(env), 'losat', ...argv];
 }
 
 /** Count of changed options inside the collapsible "WindowMasker options" section (plus Additional options). */

@@ -163,6 +163,11 @@ export interface ToolRequest {
   readonly stage: ToolStage;
   readonly argv: readonly string[];
   readonly directory: readonly ToolDirectoryFile[];
+  /**
+   * The `BLASTDB` of the run's command (`ToolRunSnapshot.blastdb`): for Format Archive on the archive of a search of this
+   * session, the search's (`Coordinator.archiveReadsOf`), as a format made from that archive has it.
+   */
+  readonly blastdb?: string;
   readonly prints?: PrintedKind;
   /** A masking run's `-outfmt` default from `-xmlhelp` (`maskOutfmtDefault`); the run keeps it for its mask data. */
   readonly outfmtDefault?: string;
@@ -234,6 +239,16 @@ export interface SessionArchiveEntry {
   readonly runNumber: number;
   readonly program: ProgramId;
   readonly name: string;
+}
+
+/**
+ * What blast_formatter is given beside the archive of a search (WUX-3 design §5.2), under the names that the search gave
+ * them: the files given to the search that it keeps for its archive (its database, filter lists, -filtering_db, a PSSM or
+ * MSA query) and its registry file under its -conffile name, and the search's `BLASTDB` (`Coordinator.archiveReadsOf`).
+ */
+export interface ArchiveReads {
+  readonly files: readonly DirectoryFile[];
+  readonly blastdb?: string;
 }
 
 /** The archive of `run` as Format Archive's archive: a completed search whose archive is stored (`archiveOf`). */
@@ -548,6 +563,7 @@ export class Coordinator {
         ),
         ...(request.prints === undefined ? {} : { prints: request.prints }),
         ...(request.outfmtDefault === undefined ? {} : { outfmtDefault: request.outfmtDefault }),
+        ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
         queuedAt,
         ...(groupId === undefined ? {} : { group: Object.freeze({ groupId, position: index + 1, size: requests.length }) }),
       }),
@@ -1521,7 +1537,7 @@ export class Coordinator {
             record: { phaseTimes: { preparing: startedAt, running: runningAt, finalizing: at } },
           });
         }
-      });
+      }, snapshot.blastdb);
       const stdout: ToolOutputEntry = Object.freeze({
         key: 'stdout',
         name: 'stdout',
@@ -1592,12 +1608,11 @@ export class Coordinator {
       const { argv, command } =
         job.alignments === undefined ? madeFormat(view.snapshot, job.value, description) : madeAlignments(view.snapshot, job.alignments, description);
       if (this.cancelRequested.has(job.id)) throw new RunCancelledError(job.id);
-      // The archive, and the run's registry file under the name that its -conffile gives (`madeFormat` passes it).
-      const conffile = view.snapshot.conffile === undefined ? undefined : this.conffiles.get(job.runId);
-      const own: DirectoryFile[] = [{ name: archiveName, file: archive }, ...(conffile === undefined ? [] : [{ name: view.snapshot.conffile!.name, file: conffile }])];
-      const directory = [...(this.runDirectories.get(job.runId) ?? []).filter((file) => !own.some((mine) => mine.name === file.name)), ...own];
-      // The search's BLASTDB, which the Command: line shows before blast_formatter (`runCommandEnv`; line WUX's W5-c).
-      const blastdb = runCommandEnv(view.snapshot)?.blastdb;
+      // The archive, beside the files and the BLASTDB that it is formatted with (`archiveReads`: the Command: line's BLASTDB,
+      // line WUX's W5-c; the registry file under its -conffile name, which `madeFormat` passes).
+      const own: DirectoryFile[] = [{ name: archiveName, file: archive }];
+      const { files, blastdb } = this.archiveReads(view);
+      const directory = [...notNamedIn(files, own), ...own];
       const { status, summary } = await this.runStagedTool(job.id, argv, directory, job.runId, () => undefined, blastdb);
       if (status !== 0) {
         // blast_formatter's refusal, in its words (standard error), is the value's answer: it is not asked again.
@@ -1650,6 +1665,30 @@ export class Coordinator {
       void this.deps.data.deleteRun(job.id).catch(() => undefined);
       throw error;
     }
+  }
+
+  /**
+   * What blast_formatter is given beside the archive of search `runId` (`ArchiveReads`), or undefined for a run that is
+   * not a search of this session: Format Archive's form builds its run directory with these files (`BlastFormatterDraft`).
+   */
+  archiveReadsOf(runId: string): ArchiveReads | undefined {
+    const view = this.findSearch(runId);
+    return view === undefined ? undefined : this.archiveReads(view);
+  }
+
+  /**
+   * What blast_formatter is given beside the archive of search `view` (`ArchiveReads`): the files given to the search that
+   * the run keeps for its archive (`runDirectories`) and its registry file under its -conffile name (`conffiles`), and the
+   * search's BLASTDB (`runCommandEnv`). The one source of both blast_formatter runs on a run's archive: a format made from
+   * it (`executeFormat`) and Format Archive's archive of this session (`archiveReadsOf`).
+   */
+  private archiveReads(view: SearchRunView): ArchiveReads {
+    const { snapshot } = view;
+    const conffile = snapshot.conffile === undefined ? undefined : this.conffiles.get(snapshot.runId);
+    const registry: DirectoryFile[] = conffile === undefined ? [] : [{ name: snapshot.conffile!.name, file: conffile }];
+    const files = [...notNamedIn(this.runDirectories.get(snapshot.runId) ?? [], registry), ...registry];
+    const blastdb = runCommandEnv(snapshot)?.blastdb;
+    return blastdb === undefined ? { files } : { files, blastdb };
   }
 
   /** Asks the engine for blast_formatter's description (`formatterDescription`); a failure is forgotten, so that it is asked again. */
@@ -1952,4 +1991,9 @@ async function readable(file: Blob): Promise<boolean> {
 /** The last part of a path (`db.nin` of `sub/dir/db.nin`), a File's name. */
 function baseName(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1);
+}
+
+/** The files of `files` that no file of `own` has the name of: a run's own file of a name is the one that its directory holds. */
+function notNamedIn<T extends { readonly name: string }>(files: readonly T[], own: readonly { readonly name: string }[]): T[] {
+  return files.filter((file) => !own.some((mine) => mine.name === file.name));
 }

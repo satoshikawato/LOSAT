@@ -161,10 +161,3 @@ export function covered(intervals: readonly Interval[]): readonly Interval[] {
   }
   return out;
 }
-
-/** The strand that several spans share, or 'mixed' where they differ. */
-export function commonStrand(spans: readonly HspSpan[]): Strand | 'mixed' {
-  if (spans.length === 0) throw new RangeError('no span');
-  const strands = new Set(spans.map((span) => span.strand));
-  return strands.size === 1 ? spans[0]!.strand : 'mixed';
-}

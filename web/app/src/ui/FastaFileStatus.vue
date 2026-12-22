@@ -25,7 +25,6 @@ const result = computed(() => (props.files.asked.value?.place === props.place ? 
 const summary = computed(() => (result.value?.ok ? result.value.summary : undefined));
 const problem = computed(() => (result.value === undefined ? undefined : props.files.problem(result.value)));
 const clipped = computed(() => summary.value?.clipped ?? []);
-const notes = computed(() => summary.value?.notes ?? []);
 
 const hspsText = (hsps: readonly string[]) =>
   `${hsps.length === 1 ? 'HSP' : 'HSPs'} ${hsps.slice(0, LISTED).join(', ')}${hsps.length > LISTED ? ` and ${formatCount(hsps.length - LISTED)} more` : ''}`;
@@ -70,10 +69,6 @@ onUpdated(() => {
           <li v-if="clipped.length > LISTED" class="muted">and {{ formatCount(clipped.length - LISTED) }} more</li>
         </ul>
       </template>
-      <ul v-if="notes.length > 0">
-        <li v-for="(note, i) in notes.slice(0, LISTED)" :key="i" data-testid="fasta-note">{{ note }}</li>
-        <li v-if="notes.length > LISTED" class="muted">and {{ formatCount(notes.length - LISTED) }} more</li>
-      </ul>
     </div>
   </div>
 </template>

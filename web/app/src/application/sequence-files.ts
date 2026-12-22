@@ -91,7 +91,7 @@ export interface ClippedSequence {
   readonly runNumber: number;
   readonly round: number;
   readonly role: InputRole;
-  /** As the header's `{role}_record` counts it, less 1. */
+  /** The record's position in the run's input of `role`, from 0. */
   readonly position: number;
   readonly source: ResidueSource;
   readonly hsps: readonly string[];
@@ -114,8 +114,6 @@ export interface SequencesSummary {
   readonly notWritten: readonly NotWritten[];
   /** The sequences that a record's end cut, with the interval asked for and the one written. */
   readonly clipped: readonly ClippedSequence[];
-  /** What the extraction did not decide: the strand of an HSP of one letter (`ExtractionPlan.notes`). */
-  readonly notes: readonly string[];
 }
 
 /**
@@ -253,7 +251,6 @@ export class SequenceFiles {
             requested: interval.requested,
             actual: interval.actual,
           })),
-        notes: plan.notes,
       };
     });
   }

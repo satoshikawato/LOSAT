@@ -160,6 +160,7 @@ fn values_at<'a>(
             .loads()
             .is_some_and(|loads| loads.thrown(s_idx).is_some());
         if !thrown && subjects.seen_at(q_idx, s_idx).is_none() {
+            // The record's length where `slen` reads it, as a rank's (`record_length`).
             let length = if spec.has(TabularField::SubjectLength) {
                 held.length
             } else {

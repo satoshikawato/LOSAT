@@ -221,9 +221,9 @@ impl<'a> ShownSubjects<'a> {
         letters: SubjectLetters<'a>,
         q_idx: usize,
         rank: usize,
-    ) -> super::x_subject_store::SubjectNt<'a> {
+    ) -> SubjectNt<'a> {
         match self.scoped_at(q_idx, rank) {
-            Some((_, held)) => super::x_subject_store::SubjectNt::Packed(&held.store),
+            Some((_, held)) => SubjectNt::Packed(&held.store),
             None => letters.nt(rank),
         }
     }
@@ -2293,7 +2293,7 @@ fn recount_shown_counts(
                 continue;
             }
             let subject_seq = match scoped {
-                Some((_, held)) => super::x_subject_store::SubjectNt::Packed(&held.store),
+                Some((_, held)) => SubjectNt::Packed(&held.store),
                 None => subject_letters.nt(oid),
             };
             let mut translation = TargetTranslation::of(subject_seq, &code);

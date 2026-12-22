@@ -24,11 +24,11 @@ On the v0.2.0 release test set, LOSAT writes the same output as NCBI BLAST+ 2.17
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="benchmarks/v0.2.0/figures/fig1_suite_overview_dark.png">
-    <img alt="Speedup and peak memory of LOSAT versus BLAST+ across 12 modes and utilities" src="benchmarks/v0.2.0/figures/fig1_suite_overview.png" width="100%">
+    <img alt="Speedup and peak memory of LOSAT versus BLAST+ in 126 searches grouped by mode, and in makeblastdb and rpsbproc" src="benchmarks/v0.2.0/figures/fig1_suite_overview.png" width="100%">
   </picture>
 </p>
 
-*At 16 threads, LOSAT was 1.5× (`psiblast`) to 85× (`tblastn`) faster than NCBI BLAST+ 2.17.0 in 12 searches, one per mode, with 1.4% (1/70) to 87% (1/1.2) of its peak memory and the same output; the bottom rows are `makeblastdb` and `rpsbproc` at 1 thread. Across 126 searches in the benchmark report, the median speedup was 3.1×; LOSAT was slower in one and used more memory in two. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. Methods, tables and more figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
+*Across 126 searches at 16 threads, LOSAT's median speedup over NCBI BLAST+ 2.17.0 was 3.1×, with medians by mode from 1.6× (`blastn-short`) to 16× (`blastn`). Its median peak memory was 22% (1/4.6) of BLAST+'s, and its output was the same in every search. It was slower in one search and used more memory in two, with 10,000 and 23,879 proteins as queries. Points are single searches, ticks medians by mode (number of searches in parentheses); the bottom rows are `makeblastdb` and `rpsbproc` at 1 thread. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. Methods, tables and more figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
 
 ---
 
@@ -46,6 +46,8 @@ git clone https://github.com/satoshikawato/LOSAT.git && cd LOSAT/LOSAT && cargo 
 ```
 
 Pre-built archives for Linux, macOS, Windows, and WASI—with `SHA256SUMS`, an SBOM, and GitHub attestations—are on [GitHub Releases](https://github.com/satoshikawato/LOSAT/releases). Native builds and serial WASI are **Supported**, threaded WASI is **Supported** outside the NCBI comparison, and LOSAT Web is a **Preview** ([Platforms](docs/manual/src/platforms.md); unsigned-binary steps: [Installation](docs/manual/src/installation.md)).
+
+On Linux x86_64, the LOSAT v0.2.0 archive is 17 MB and holds one 43 MB executable with all 22 programs. The NCBI BLAST+ 2.17.0 archive is 296 MB and includes programs that LOSAT does not provide. Its files for 21 of LOSAT's programs (all but `rpsbproc`, which NCBI distributes separately) total 607 MB, and LOSAT's executable is 7.1% (1/14) of that.
 
 ---
 
@@ -77,11 +79,11 @@ The search programs and `blast_formatter` write `-outfmt` `0`–`18` and `20` (`
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="benchmarks/v0.2.0/figures/fig2_real_pipelines_dark.png">
-    <img alt="Run time and peak memory of published tools using LOSAT or BLAST+" src="benchmarks/v0.2.0/figures/fig2_real_pipelines.png" width="100%">
+    <img alt="Run time and peak memory of published tools with LOSAT as a share of the same runs with BLAST+" src="benchmarks/v0.2.0/figures/fig2_real_pipelines.png" width="100%">
   </picture>
 </p>
 
-*With LOSAT in BLAST+'s place (`losat --install-shims`), 21 complete runs of 14 published bioinformatics tools ran faster, from 1.02× for BUSCO (test eukaryota) to 21× for AMRFinderPlus (full E. coli); the gain depends on how much of its time a tool spends in BLAST. Results were the same as with NCBI BLAST+ 2.17.0 in every run, with dates, folder names, version lines and orthogroup numbers masked, and peak memory was 18% (1/5.7) to 100.4% of BLAST+'s. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. Methods, tables and all seven figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
+*With LOSAT in BLAST+'s place (`losat --install-shims`), 21 complete runs of 14 published bioinformatics tools ran faster, from 1.02× for BUSCO (test eukaryota) to 21× for AMRFinderPlus (full E. coli); the gain depends on how much of its time a tool spends in BLAST. Results were the same as with NCBI BLAST+ 2.17.0 in every run, with dates, folder names, version lines and orthogroup numbers masked, and peak memory was 18% (1/5.7) to 100.4% of BLAST+'s. Two Intel Xeon Gold 6338 processors (64 cores), LOSAT `6739af03d`. In the figure, the grey bar is the run with BLAST+ (100%); in the LOSAT run's bar, the right part (strong orange) is time inside BLAST calls and the left part (muted) the rest of the tool; bold names ran on full-size data. Methods, tables and all six figures: [benchmarks/v0.2.0](benchmarks/v0.2.0/README.md).*
 
 ---
 

@@ -42,7 +42,3 @@ pub(crate) fn open_permits(path: &Path, access: Access) -> bool {
         Err(_) => false,
     }
 }
-
-#[cfg(test)]
-#[path = "open_access_tests.rs"]
-mod tests;

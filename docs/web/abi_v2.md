@@ -524,8 +524,9 @@ Version 22 (line WPUB-SEQDL item SEQDL-DB, 2026-12-22): `losat_web2_tool` and `l
 argv of `blastdbcmd` (§4), the other half of dev's version 20 (line WPUB item S14, 2026-12-21), which an engine of 21
 refuses (`blastdbcmd is not available in the browser (ABI v2)`), so a host of 22 refuses a module of 21. Dev
 numbers it 20: its version 20 holds both the letters and `blastdbcmd`. Version 22 also ends a run of `-db` that reports
-its hits with the *database* response (§9), which says whether the run's list restricted the database and which an
-engine of 21 never sends (line WPUB item S14's version 21, which dev does not have).
+its hits with the *database* response (§9), whose `list_applied` says whether the run's list restricted the database
+(which definition line gives a sequence's title, which the application's FASTA Download of the run's subjects writes)
+and which an engine of 21 never sends (line WPUB item S14's version 21, which dev does not have).
 
 Version 21 (line WPUB-SEQDL, 2026-12-22) adds `losat_web2_letters_begin`, `_chunk` and `_end` and stream 14
 (§4, §5), the reader of a record's letters of dev's version 20 (line WPUB item S14,

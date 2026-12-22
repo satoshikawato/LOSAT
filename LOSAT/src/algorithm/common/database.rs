@@ -7701,6 +7701,26 @@ impl AnswerRecords {
     fn len(&self) -> usize {
         self.0.read().expect("the run's records").len()
     }
+
+    /// A copy of each answer's record as it is now ([`TaxdbRun::mark`]).
+    fn copies(&self) -> Vec<crate::report::db_subject::ScopeRecord> {
+        self.0
+            .read()
+            .expect("the run's records")
+            .iter()
+            .map(|record| record.read().expect("the run's record").clone())
+            .collect()
+    }
+
+    /// Back to the records `copies` ([`AnswerRecords::copies`], [`TaxdbRun::restore`]): the
+    /// answers that the run had records of then, each as it was. A reader that holds a record
+    /// (`LoadsBefore`) keeps the one it read.
+    fn restore(&self, copies: Vec<crate::report::db_subject::ScopeRecord>) {
+        *self.0.write().expect("the run's records") = copies
+            .into_iter()
+            .map(|record| std::sync::Arc::new(std::sync::RwLock::new(record)))
+            .collect();
+    }
 }
 
 /// The note of the loads of the query batch `batch`, `subjects`, in the record `record` (the
@@ -7842,6 +7862,9 @@ pub(crate) struct TaxdbMark {
     /// The rows' texts; `None`: none kept yet.
     rows_open: Option<Vec<String>>,
     load_texts: crate::report::query_warnings::LoadTextsMark,
+    /// A copy of the run's records of loads (`TaxdbRun::loaded`), which the calls of the block's
+    /// batches note (EXPERIMENT LOSAT_X_BPQBLOCK, `blastp::report_prep::record_block_loads`).
+    loaded: Vec<crate::report::db_subject::ScopeRecord>,
 }
 
 #[derive(Clone, Default)]
@@ -9101,11 +9124,13 @@ impl TaxdbRun {
     // No NCBI counterpart: NCBI searches and formats each query batch once; LOSAT searches a
     // query block's batches before a failed one again (`blast_engine.rs` `search`).
     /// What the lookups of the run have done at a query block's start: the record of the
-    /// volumes' lookups, the rows' texts, the loads' texts left out and whether the run's handle
-    /// handed over the texts of opening ([`TaxdbMark`]). [`TaxdbRun::restore`] goes back to it,
-    /// as [`TaxdbRun::restart`] goes back to the run's start, for the search again of the
-    /// block's batches before a failed one: their prefetch and reports write the texts of the
-    /// lookups that the blocks before did not make, as the first pass made them.
+    /// volumes' lookups, the rows' texts, the loads' texts left out, whether the run's handle
+    /// handed over the texts of opening, and the run's records of loads (`loaded`, which the
+    /// calls of the block search note, EXPERIMENT LOSAT_X_BPQBLOCK) ([`TaxdbMark`]).
+    /// [`TaxdbRun::restore`] goes back to it, as [`TaxdbRun::restart`] goes back to the run's
+    /// start, for the search again of the block's batches before a failed one: their prefetch and
+    /// reports write the texts of the lookups that the blocks before did not make, as the first
+    /// pass made them, and their walks start from the loads of the blocks before alone.
     pub(crate) fn mark(&self) -> TaxdbMark {
         TaxdbMark {
             handed: self.lazy.get().map(|lazy| lazy.opened()),
@@ -9119,6 +9144,7 @@ impl TaxdbRun {
                 .get()
                 .map(|rows| rows.lock().expect("the rows' texts").clone()),
             load_texts: self.load_texts.mark(),
+            loaded: self.loaded.copies(),
         }
     }
 
@@ -9133,6 +9159,7 @@ impl TaxdbRun {
             *rows_open.lock().expect("the rows' texts") = mark.rows_open.unwrap_or_default();
         }
         self.load_texts.restore(mark.load_texts);
+        self.loaded.restore(mark.loaded);
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2310-2313
@@ -9765,9 +9792,9 @@ impl TaxdbRun {
     /// the offset error's taxid and another taxid of its slot ([`TaxdbRun::cache_collision`]).
     /// Such a run refuses a batch's prefetch or a report's read (in every format) where NCBI's
     /// order of its loads, or its keeping of a sequence read before, decides the texts ([`prefetch_slot_plan`], [`load_read_texts`]), which can be a later batch: BLASTX holds its XML document (outfmt 5, and 13 to 16) then, which
-    /// the refusal drops; BLASTP takes the search of all queries, which makes every batch's
-    /// lookups before the first byte; BLASTN's and TBLASTX's report streams write the refusal in
-    /// the batch that meets it, after the reports of the batches before.
+    /// the refusal drops; BLASTP's block search, and BLASTN's and TBLASTX's report streams,
+    /// write the refusal in the block or batch that meets it, after the reports of the blocks or
+    /// batches before.
     pub(crate) fn cache_may_refuse(&self, db: &SeqDb) -> bool {
         self.cache_collision(db).is_some()
     }
@@ -14851,7 +14878,7 @@ const PREPASS_DB_SEQUENCES_MAX: u64 = 1 << 22;
 /// reports: limits (`-gilist`, `-taxidlist`) and the hits themselves are ignored. `false`
 /// without `taxdb.bti` on the search path and for a database without taxids. The refusal of
 /// NCBI's cache (`TaxdbRun::cache_collision`) is not asked here: it is a property of the run
-/// (`TaxdbRun::cache_may_refuse`), which BLASTX and BLASTP's block search ask apart.
+/// (`TaxdbRun::cache_may_refuse`), which BLASTX asks apart.
 ///
 /// The answer comes from whichever side is cheaper: the taxonomy side when the entries of
 /// `taxdb.bti` (from its header) number at most [`TAXDB_ENTRIES_PER_SEQUENCE`] times the

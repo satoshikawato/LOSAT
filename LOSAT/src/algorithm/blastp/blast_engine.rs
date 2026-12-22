@@ -9121,13 +9121,15 @@ fn x_query_block_plan(
                 return None;
             }
         }
-        // A database without sequences fails in the first batch (`run_call`), before any byte:
-        // the search of all queries makes that failure. A setup count that LOSAT refuses
-        // (`call_setup::setup_count_refused`) is refused by the call that holds a valid query,
-        // after the reports of the batches before its first searched one
-        // (`split_steps::first_batch_setup`, `ErrorAfterBatchReports`): the first block that holds
-        // a valid query makes it, and `run_one_block` writes it as the search of all queries does
-        // (review D of line RG D1a-4, SF1; line RG item bp-SF1).
+        // A database without sequences fails in the first batch (`run_call`), before any byte
+        // and before any search: the search of all queries makes that failure (the block search
+        // would make it in its first block, with the same bytes; both hold the run's query records
+        // read before, and neither searches, so blocks bound nothing there). A setup count that
+        // LOSAT refuses (`common::database::setup_count_refused`, `call_setup::check_setup_count`)
+        // is refused by the call that holds a valid query, after the reports of the batches before
+        // its first searched one (`split_steps::first_batch_setup`, `ErrorAfterBatchReports`): the
+        // first block that holds a valid query makes it, and `run_one_block` writes it as the
+        // search of all queries does (review D of line RG D1a-4, SF1; line RG item bp-SF1).
         BlastpSubjectSource::Database(database) => {
             if database.num_sequences() == 0 {
                 return None;
@@ -9257,12 +9259,21 @@ fn x_search_block_again<'r>(
     let mut failure = failure;
     let failed_start = loop {
         let (_, searched_start) = batches.start_of(failed);
+        // As the search of all queries (`search`): a failed batch after the run's first goes
+        // on from the state of the batches before alone (there `restart_taxonomy` and their
+        // search again; here the block's mark, the state at the block's start, and the search
+        // again of the block's batches before it), also where it is the block's first; the
+        // run's first goes on from the failed search's.
+        if searched_start > 0 {
+            if let (Some(database), Some(mark)) = (database, x_mark.take()) {
+                database.restore_run(mark);
+                if searched_start > block.start {
+                    x_mark = Some(database.run_mark());
+                }
+            }
+        }
         if searched_start <= block.start {
             break searched_start;
-        }
-        if let (Some(database), Some(mark)) = (database, x_mark.take()) {
-            database.restore_run(mark);
-            x_mark = Some(database.run_mark());
         }
         let span = block.start..searched_start;
         let span_input = x_block_input_of(
@@ -11166,7 +11177,10 @@ struct DeltaResult<'a> {
 /// whose scope the formatter keeps for the run, a block's reported sequence finds a query of an
 /// earlier block (`resolve_seen_queries`, `check_subject_finds`: the queries the call has,
 /// `SeenRun::known`, are the run's), and the own-record check of another batch's query reads the
-/// run's record (`report_prep::BatchScopes::run_record`). A later block's query stays out of a
+/// run's record (`report_prep::BatchScopes::run_record`); the scopes of the call's own batches
+/// are of the run's records too, at the block's place (`input_base`,
+/// `report_prep::BatchScopes::batch_input`), so the generated id `Query_N` of a query of the
+/// block's batch is found as that batch's (`GeneratedQueries::held_at_prefetch`). A later block's query stays out of a
 /// batch's scope as in the search of all queries: each batch's walk holds the queries up to its
 /// last (`held`), and the find of a later one keeps LOSAT's refusal but where it is the sequence's
 /// own record (`query_bioseq::own_record_of_another_batch`; decision XT-X7-2c-6).
@@ -11439,6 +11453,17 @@ impl<'a> BlastpReports<'a> {
     fn fasta_queries(&self, args: &ResolvedBlastpArgs) -> bool {
         self.psi_round
             .map_or(args.psi_search.is_none(), |io| io.fasta_query)
+    }
+
+    /// Whether the call notes its loads in the run's record on its database
+    /// (`report_prep::record_answer_loads`), for the walks and prefetch stops of the calls after
+    /// it: psiblast's and deltablast's calls (a round of a query's batch), and EXPERIMENT
+    /// (LOSAT_X_BPQBLOCK) the calls of the block search (`x_run_queries`), each batch of the block
+    /// a note of its own, so that the next block's walks start from what the search of all
+    /// queries' walk holds there (`report_prep::record_block_loads`). The search of all queries
+    /// walks every batch in its one call and notes nothing.
+    fn notes_loads(&self) -> bool {
+        self.psi_round.is_some() || self.x_run_queries.is_some()
     }
 
     /// The reports of a call of the preliminary stage only (`PrelimOnly`): none (the call of the

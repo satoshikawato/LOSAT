@@ -94,25 +94,33 @@
 //! `-subject`. A database search can also fail after the rows of some batches where it reads the
 //! definition lines of the reported subjects (NCBI's reader error: the batch of the query that
 //! reaches it fails after the reports of the batches before, `ErrorAfterBatchReports`). A block's
-//! call makes that failure for its own batches; the driver then takes the run back to the
-//! block's start (`BlastpDatabase::run_mark`: the taxonomy run, the header reads and the load
-//! texts, as `BlastpDatabase::restart_taxonomy` resets them for a search again), searches the
-//! block's batches before the failed one again as one call and writes the failure as the search
-//! of all queries does (`run_one_block`, `XBlockFailure`): the bytes are those of the run that
-//! searches all queries at once, whatever block the failing batch falls in.
+//! call makes that failure for its own batches; where the failed batch is not the run's first,
+//! the driver then takes the run back to the block's start (`BlastpDatabase::run_mark`: the
+//! taxonomy run, the header reads, the load texts and the run's records of loads, as
+//! `BlastpDatabase::restart_taxonomy` resets them for a search again), searches the block's
+//! batches before the failed one again as one call and writes the failure as the search of all
+//! queries does (`run_one_block`, `x_search_block_again`, `XBlockFailure`): the bytes are those
+//! of the run that searches all queries at once, whatever block the failing batch falls in.
 //!
-//! What a `-db` block's call reads of the run beyond its own batches is what NCBI's scope carries
-//! from batch to batch, and the blocks hand it on in batch order: the run's `BlastpDatabase` is
-//! the same for every block, so its `TaxdbRun` (the taxonomy database opened once, the (volume,
-//! taxid) lookups made, the loads' records and the scope's held loads, cleared at each batch's end
-//! by `reset_scope` as `CBlastFormat::ResetScopeHistory` clears them, the texts already written)
-//! and its `SeqDb`'s header reads and title caches reach a block's first batch as the batches
-//! before left them, which is the state of the search of all queries at that batch. The queries'
-//! scopes (`QueryScopes`, which the refusals of a subject shown as a query and the found query
-//! records read) are made from every query record before the first block and handed to each
-//! block numbered from its first query (`QueryScopes::numbered_from`), so a block's call sees the
-//! queries of the batches before it as the search of all queries does. The query numbering, the
-//! counts of outfmt 7, 5 and 13 to 16 and the archive handle of outfmt 11 move as above.
+//! What a `-db` block's call reads of the run beyond its own batches is what NCBI's scope and
+//! data loader carry from batch to batch, and the blocks hand it on in batch order: the run's
+//! `BlastpDatabase` is the same for every block, so its `TaxdbRun` (the taxonomy database opened
+//! once, the (volume, taxid) lookups made, the texts already written) and its `SeqDb`'s header
+//! reads and title caches reach a block's first batch as the batches before left them. The
+//! loads of the batches before, which the search of all queries' one walk holds in hand (the
+//! loader's `m_Ids`, the blobs it loaded, outfmt 5's run scope), are the run's record of loads
+//! (`TaxdbRun::loaded`): each block call notes each of its batches there, in order, with its
+//! walk's order of that batch (`report_prep::record_block_loads`, `ScopeWalk::batches`), and the
+//! next block's walks and prefetch stops start from it (`TaxdbRun::loads_before`,
+//! `TaxdbRun::loads_at_stop`), as psiblast's calls of rounds do; the block's mark copies it
+//! (`TaxdbRun::mark`). The queries' scopes (`QueryScopes`, which the refusals of a subject shown
+//! as a query and the found query records read) are made from every query record before the
+//! first block and handed to each block numbered from its first query
+//! (`QueryScopes::numbered_from`), and a block call's batch scopes number their input records
+//! in the run (`XRunQueries::input_base`, `report_prep::BatchScopes::batch_input`), so a block's
+//! call sees the queries of the batches before it, and its own batch's, as the search of all
+//! queries does. The query numbering, the counts of outfmt 7, 5 and 13 to 16 and the archive
+//! handle of outfmt 11 move as above.
 //!
 //! With the compressed lookup table of blastp-fast (`CompressedAaLookupTable`), the hits of a
 //! block's scan reach the two-hit test in another order within a subject offset, and that order

@@ -212,7 +212,7 @@ use crate::utils::matrix::BLASTAA_SIZE;
 // source of a protein without parsed Seq-ids (an empty stored title) is `unnamed protein
 // product` and ` [name]`, which no name of punctuation makes read past its end, while a
 // RefSeq record's (parsed Seq-ids), the name alone, can: that one is checked from its own
-// source (`check_shown_parsed_subject`), and the block search's check never takes it.
+// source (`check_shown_parsed_subject`).
 #[test]
 fn a_stored_protein_title_from_any_source_ends_in_its_own_text() {
     use crate::report::defline::{generate_bioseq_defline, BioseqFacts};

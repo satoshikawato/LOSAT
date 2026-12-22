@@ -864,8 +864,8 @@ pub(super) fn db_extent<'a>(
 /// SF1). `setup_fails` makes it only where a query of the call
 /// is valid: a call of invalid queries only is reported as NCBI reports such a batch (exit 0;
 /// review C of line RG D1a-4, MF1: probes e1 and e6). A call is NCBI's query batches of the run
-/// (blastp and rpsblast; blastp's block search runs a block of them as a call only where this
-/// test passes) or one query's round (psiblast, which searches one query per batch). blastp's,
+/// (blastp and rpsblast; a block of them in blastp's block search) or one query's round
+/// (psiblast, which searches one query per batch). blastp's,
 /// psiblast's and rpsblast's call of every program's refusal (`common::database::check_setup_count`;
 /// rpstblastn: `RpsUnit::check_setup_count` per unit in its batches, the same gate).
 fn check_setup_count(args: &ResolvedBlastpArgs, setup_numbers: (i64, i32)) -> Result<()> {

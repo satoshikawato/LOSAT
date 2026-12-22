@@ -1923,8 +1923,8 @@ most 9 in BLOSUM62).
   document of a run with this refusal and dropped it at `qN`'s batch (no byte of `qx`'s; since O4b2-6 it writes NCBI's
   bytes, `db.nz.cq.x.bx.reppo.b1.qx.16`); `tm_cache_qx.fna` (`qx` then the three records of `x16_bx_taxid_q.fna`)
   still does so on `tm_cache150`, whose prefetch of local ids NCBI orders by addresses and whose parsed Seq-ids make
-  BLASTX hold anyway. BLASTP's search in blocks of query batches takes the search of all queries for such a run
-  (`tests/blastp_query_blocks.rs`, `nz_reppo`).
+  BLASTX hold anyway. BLASTP's search in blocks of query batches searches such a run in its blocks one by one, with
+  the bytes of the search of all queries (`tests/blastp_query_blocks.rs`, `nz_reppo`: two blocks).
 - The sequences come from the line's probe script (kept outside the repository). The databases (version 4, every file
   makeblastdb writes; `nz_pc` and `nz_nc` alike with their maps), run from `LOSAT/`:
 

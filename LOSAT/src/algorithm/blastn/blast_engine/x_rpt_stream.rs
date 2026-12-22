@@ -500,15 +500,17 @@ impl Stream {
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-282
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
     /// Writes the posts that a batch after the first makes before its search (`posts`: its
-    /// reader's messages, and its search strategy request's mark, which releases the request with
-    /// the `803.7` posts of the bytes that NCBI's stream replaced in it and any write fault of the
-    /// strategy file) where the run waits (`ostream::before_wait`), with the start of the run's
-    /// XML2 or JSON document that no call has written yet (a `-subject` run holds its first
-    /// report; NCBI's `PrintProlog` put the start in `cout`'s buffer): NCBI's `cerr` is tied to
-    /// `cout`, so the first byte posted makes standard output write its buffer, the start among
-    /// it, first (`query_warnings::write_tied`); a `-out` file is not tied and keeps the start
-    /// (`ReportWrite::tied_to_posts`, the same rule as `blast_xml::StartFirst::flush`, which a
-    /// post written by a report call reaches). Posts that write nothing leave the start held.
+    /// reader's messages; its search strategy request's mark, which releases the request with the
+    /// `803.7` posts of the bytes that NCBI's stream replaced in it and any write fault of the
+    /// strategy file; and the posts of `-window_masker_taxid`'s registry load,
+    /// `WindowMasker::load_posts`) where the run waits (`ostream::before_wait`), with the start
+    /// of the run's XML2 or JSON document that no call has written yet (a `-subject` run holds its
+    /// first report; NCBI's `PrintProlog` put the start in `cout`'s buffer): NCBI's `cerr` is tied
+    /// to `cout`, so the first byte posted makes standard output write its buffer, the start
+    /// among it, first (`query_warnings::write_tied`); a `-out` file is not tied and keeps the
+    /// start (`ReportWrite::tied_to_posts`, the same rule as `blast_xml::StartFirst::flush`, which
+    /// a post written by a report call reaches). Posts that neither write nor flush the
+    /// diagnostics leave the start held.
     pub(super) fn posts_before_wait(
         &self,
         outputs: &mut ReportOutputs<'_>,

@@ -10659,9 +10659,10 @@ fn run_in_pool(
         };
         if written_before {
             if input_start > 0 {
-                // A `-subject` XML2 or JSON document whose start no call wrote yet: the first
-                // byte posted makes tied standard output write it first, as `QueryWarnings` does
-                // where the batch's call writes the warnings.
+                // A later batch of the report stream: its posts are written where the run waits,
+                // and where a `-subject` XML2 or JSON document's start no call wrote yet, the
+                // first byte posted (or `cerr`'s flush) makes tied standard output write that
+                // start first, as `QueryWarnings` does where the batch's call writes the warnings.
                 stream.posts_before_wait(
                     outputs,
                     &output_formats,

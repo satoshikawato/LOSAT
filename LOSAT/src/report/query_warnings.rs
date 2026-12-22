@@ -1739,11 +1739,14 @@ impl Drop for PhiBatchWarnings<'_, '_> {
 /// report reach the report's stream, once, before the first byte that reaches `sink`
 /// (`TiedDiagnostics`). Reader messages, `803.7` posts of replaced bytes (those of a search
 /// strategy request's mark too, which it posts as it releases the request) and strategy
-/// write-failure diagnostics run it before they are written; posts that write nothing (a request
-/// mark whose requests post nothing: NCBI's `SaveSearchStrategy` does not flush `cout`) leave it
-/// unrun. `sink` is flushed after the posts where `tie` ran. The one owner of the tie for posts
-/// written before a report: a query's (`QueryWarnings::before_query`) and a later batch's of
-/// BLASTN's report stream (`x_rpt_stream::Stream::posts_before_wait`).
+/// write-failure diagnostics run it before they are written, and a request of
+/// `-export_search_strategy -` runs it as it flushes `sink` before its first insertion into the
+/// report's stream (`ostream::insert_request`, `TiedDiagnostics::flush`); posts that neither
+/// write nor flush `sink` (a request mark whose request goes to a file and posts nothing: NCBI's
+/// `SaveSearchStrategy` does not flush `cout`) leave it unrun. `sink` is flushed after the posts
+/// where `tie` ran. The one owner of the tie for posts written before a report: a query's
+/// (`QueryWarnings::before_query`) and a later batch's of BLASTN's report stream
+/// (`x_rpt_stream::Stream::posts_before_wait`).
 pub(crate) fn write_tied(
     posts: &Posts,
     tie: &mut dyn FnMut() -> io::Result<()>,

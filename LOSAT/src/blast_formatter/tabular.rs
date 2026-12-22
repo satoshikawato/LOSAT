@@ -67,7 +67,7 @@ use crate::report::tabular_seqalign::{
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{
-    compare, compare_ordered, match_keys_hashed, tabular_id, Sic, TabularId,
+    compare, compare_ordered, tabular_id, MatchIndex, Sic, TabularId,
 };
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
@@ -444,75 +444,31 @@ fn refused(what: &str) -> anyhow::Error {
 /// earlier; one whose first id is not its best id, the later query whose first id is; a query
 /// without a result id its own.
 /// `None` where no query's Seq-id matches the result's: NCBI's report takes no query there and NCBI
-/// BLAST+ 2.17.0 crashes (`structured::shown_or_refused` refuses it). One pass over the queries'
-/// match keys (`defline_set::match_keys_hashed`, which every pair that matches shares), sorted, so
-/// that each result compares the queries of its keys alone, the least first. A result whose Seq-id
-/// is its query's own (the same id: a Bioseq whose first id is its best) has the keys of its query,
-/// the index's of the query: one walk over the index answers those, and only a result whose walk
-/// finds no query reads its keys again.
+/// BLAST+ 2.17.0 crashes (`structured::shown_or_refused` refuses it). Each result compares the
+/// queries that share a key with its Seq-id alone, the least first (`defline_set::MatchIndex`); a
+/// result whose Seq-id is its query's own (the same id: a Bioseq whose first id is its best) is
+/// not compared with its own query, which it matches (`compare`: each alternative's `Match` is
+/// reflexive where the id has the values that its keys hash).
 pub(super) fn shown_of(ids: &[QueryIds<'_>]) -> Vec<Option<usize>> {
-    let query_id = |s: usize| ids[s][0];
-    // The index's keys are compared with its own alone: the faster hasher (`match_keys_hashed`).
-    let keys_of = |id: &ParsedSeqId, keys: &mut Vec<u64>| {
-        match_keys_hashed::<rustc_hash::FxHasher>(id, |key| keys.push(key));
-    };
-    let mut keys = Vec::new();
-    let mut index: Vec<(u64, usize)> = Vec::with_capacity(ids.len());
+    let mut index = MatchIndex::default();
     for (s, &[id, _]) in ids.iter().enumerate() {
         if let Some(id) = id {
-            keys.clear();
-            keys_of(id, &mut keys);
-            index.extend(keys.iter().map(|&key| (key, s)));
+            index.add(id, s);
         }
     }
-    index.sort_unstable();
-    index.dedup();
-    let matches = |s: usize, id: &ParsedSeqId| {
-        query_id(s).is_some_and(|other| compare(other, id) == Sic::Yes)
-    };
-    // The first query of each key's queries that matches a result (the least of them). An id
-    // that has keys matches itself (`compare`: each alternative's `Match` is reflexive where the
-    // id has the values that its keys hash), so a query's own id is not compared.
-    let first_match = |from: usize, key: u64, id: &ParsedSeqId| {
-        index[from..]
-            .iter()
-            .take_while(|&&(each, _)| each == key)
-            .map(|&(_, s)| s)
-            .find(|&s| query_id(s).is_some_and(|other| std::ptr::eq(other, id)) || matches(s, id))
-    };
-    let mut shown: Vec<Option<usize>> = vec![None; ids.len()];
-    let mut group = 0;
-    for (at, &(key, q)) in index.iter().enumerate() {
-        if index[group].0 != key {
-            group = at;
-        }
-        if let [Some(query_id), Some(id)] = ids[q] {
-            if std::ptr::eq(query_id, id) {
-                if let Some(s) = first_match(group, key, id) {
-                    shown[q] = Some(shown[q].map_or(s, |least| least.min(s)));
-                }
-            }
-        }
-    }
-    let mut answer = |q: usize, id: Option<&ParsedSeqId>| {
-        let Some(id) = id else {
-            return Some(q);
-        };
-        keys.clear();
-        keys_of(id, &mut keys);
-        if keys.is_empty() {
-            return (0..ids.len()).find(|&s| matches(s, id));
-        }
-        keys.iter()
-            .filter_map(|&key| first_match(index.partition_point(|&(each, _)| each < key), key, id))
-            .min()
-    };
-    for (q, &[_, id]) in ids.iter().enumerate() {
-        if shown[q].is_none() {
-            shown[q] = answer(q, id);
-        }
-    }
-    shown
+    ids.iter()
+        .enumerate()
+        .map(|(q, &[_, id])| {
+            let Some(id) = id else {
+                return Some(q);
+            };
+            index.first(id, |s| {
+                ids[s][0].is_some_and(|other| {
+                    std::ptr::eq(other, id) || compare(other, id) == Sic::Yes
+                })
+            })
+        })
+        .collect()
 }
 
 /// The refusal of a form that the formats `format` (`refusals::TABULAR_FORMATS`,
@@ -751,7 +707,7 @@ impl<'r> QueryEntry<'r> {
     }
 
     /// The query of a later object of one XML2/JSON scope whose Seq-id this query location's
-    /// lookup resolved (`Document::obj1_located`): the scope gives the handle that it kept, so
+    /// lookup resolved (`structured::ScopeIds::obj1_located`): the scope gives the handle that it kept, so
     /// the query is this sequence, not a location whose block loads it again.
     pub(super) fn kept(&self) -> Self {
         QueryEntry {

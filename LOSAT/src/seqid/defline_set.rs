@@ -521,8 +521,8 @@ fn match_keys_with(id: &ParsedSeqId, emit: impl FnMut(u64)) {
 }
 
 /// Calls `emit` for each key of [`match_keys`] as the hasher `H` hashes its values: keys that a
-/// caller compares with keys of the same `H` alone (`blast_formatter::tabular::shown_of`'s index
-/// of one request's queries) can take a hasher faster than [`match_keys`]'s, which other key sets
+/// caller compares with keys of the same `H` alone ([`MatchIndex`]) can take a hasher faster
+/// than [`match_keys`]'s, which other key sets
 /// share (`scope_keys`).
 pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
     id: &ParsedSeqId,
@@ -569,6 +569,80 @@ pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
                 key(&[b"name", &upper_part(name, &mut first)]);
             }
         }
+    }
+}
+
+// No NCBI counterpart: NCBI scans its lists of Seq-ids for the first that `CSeq_id::Match`es an id
+// (a scope's Bioseqs, the queries of a report); LOSAT asks the ids of a list that share a key.
+/// The entries of a list (by their index in it, added in order) under the [`match_keys`] of their
+/// Seq-ids, for the first entry whose Seq-id `compare` finds the same as an id (`Sic::Yes`): two
+/// such ids share a key, so [`MatchIndex::first`] tests the entries of the id's keys alone, each
+/// key's in order, and finds the entry that a scan of the whole list in order finds, in time that
+/// does not grow with the list. An id without a key (a text Seq-id with neither an accession nor a
+/// name, which `compare` finds the same as no id) finds none, as the scan does. The keys are
+/// compared with the index's own alone: the faster hasher (`match_keys_hashed`).
+#[derive(Default)]
+pub(crate) struct MatchIndex {
+    /// Each key's first and last node (`nodes`).
+    chains: rustc_hash::FxHashMap<u64, (usize, usize)>,
+    /// Each entry under one of its keys: the entry and the key's next node ([`NO_NODE`]: none).
+    nodes: Vec<(usize, usize)>,
+}
+
+/// [`MatchIndex::nodes`]' next node after a key's last.
+const NO_NODE: usize = usize::MAX;
+
+impl MatchIndex {
+    /// Adds the entry `entry` under the keys of its Seq-id `id`. Entries are added in increasing
+    /// order; an entry may be added under several Seq-ids (the ids of one Bioseq), and under a key
+    /// that two of them share once.
+    pub(crate) fn add(&mut self, id: &ParsedSeqId, entry: usize) {
+        let MatchIndex { chains, nodes } = self;
+        match_keys_hashed::<rustc_hash::FxHasher>(id, |key| {
+            let node = nodes.len();
+            match chains.entry(key) {
+                std::collections::hash_map::Entry::Vacant(chain) => {
+                    chain.insert((node, node));
+                }
+                std::collections::hash_map::Entry::Occupied(mut chain) => {
+                    let last = &mut chain.get_mut().1;
+                    if nodes[*last].0 == entry {
+                        return;
+                    }
+                    debug_assert!(nodes[*last].0 < entry, "entries are added in order");
+                    nodes[*last].1 = node;
+                    *last = node;
+                }
+            }
+            nodes.push((entry, NO_NODE));
+        });
+    }
+
+    /// The least entry for which `matches` holds, where `matches` holds only for entries whose
+    /// Seq-id `compare` finds the same as `id` (the test of a scan of the list for the first such
+    /// entry, with any condition of its own): the entries of `id`'s keys are tested, each key's in
+    /// order up to its first that matches or one not below the least found.
+    pub(crate) fn first(
+        &self,
+        id: &ParsedSeqId,
+        mut matches: impl FnMut(usize) -> bool,
+    ) -> Option<usize> {
+        let mut least: Option<usize> = None;
+        match_keys_hashed::<rustc_hash::FxHasher>(id, |key| {
+            let mut node = self.chains.get(&key).map_or(NO_NODE, |&(first, _)| first);
+            while node != NO_NODE {
+                let (entry, next) = self.nodes[node];
+                if least.is_some_and(|least| entry >= least) {
+                    break;
+                }
+                if matches(entry) {
+                    least = Some(entry);
+                    break;
+                }
+                node = next;
+            }
+        });
+        least
     }
 }
 

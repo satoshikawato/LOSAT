@@ -545,3 +545,124 @@ fn key_hashes_of_upper_case_parts_are_those_of_their_copies() {
         }
     }
 }
+
+// No NCBI counterpart: `MatchIndex` gives the entry that a scan of the whole list in order gives
+// (NCBI's scans of a scope's Bioseqs and of a report's queries with `CSeq_id::Match`), for ids that
+// `compare` finds the same across alternatives, versions, letter case and a local id's string and
+// number, while entries are added between lookups, with a test of its own beside `compare`
+// (`blast_formatter::structured`'s counts), and for entries of several ids (a Bioseq's).
+#[test]
+fn match_index_finds_the_first_entry_that_a_scan_finds() {
+    use crate::seqid::model::{GiimportId, IdPat};
+    let text = |accession: Option<&str>, name: Option<&str>, version: Option<i32>| TextseqId {
+        name: name.map(|s| s.as_bytes().to_vec()),
+        accession: accession.map(|s| s.as_bytes().to_vec()),
+        release: None,
+        version,
+    };
+    let local = |s: &str| ParsedSeqId::Local(ObjectId::Str(s.as_bytes().to_vec()));
+    let general = |db: &str, tag: ObjectId| {
+        ParsedSeqId::General(Dbtag {
+            db: db.as_bytes().to_vec(),
+            tag,
+        })
+    };
+    let pdb = |mol: &str, chain: Option<i32>, chain_id: Option<&str>| {
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: mol.as_bytes().to_vec(),
+            chain,
+            rel: None,
+            chain_id: chain_id.map(|id| id.as_bytes().to_vec()),
+        })
+    };
+    let patent = |country: &str, number: &str, seqid: i32| {
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid,
+            cit: IdPat {
+                country: country.as_bytes().to_vec(),
+                id: PatentNumber::Number(number.as_bytes().to_vec()),
+                doc_type: None,
+            },
+        })
+    };
+    let ids = [
+        // Versions: `X.1` and `X.2` both match `X`, not each other.
+        ParsedSeqId::Genbank(text(Some("AB000015"), None, Some(1))),
+        ParsedSeqId::Genbank(text(Some("AB000015"), None, Some(2))),
+        ParsedSeqId::Embl(text(Some("ab000015"), None, None)),
+        ParsedSeqId::Tpg(text(Some("AB000015"), None, Some(2))),
+        // A name alone matches a name of another comparable alternative, not an accession.
+        ParsedSeqId::Ddbj(text(Some("AB000016"), Some("LOCUS1"), None)),
+        ParsedSeqId::Tpe(text(None, Some("locus1"), Some(3))),
+        ParsedSeqId::Tpd(text(None, Some("LOCUS1"), None)),
+        ParsedSeqId::Gpipe(text(Some("LOCUS1"), None, None)),
+        ParsedSeqId::NamedAnnotTrack(text(Some("ab000016"), None, None)),
+        // RefSeq is compared with RefSeq alone (`Sic::Diff` across).
+        ParsedSeqId::Other(text(Some("AB000015"), None, Some(1))),
+        ParsedSeqId::Other(text(Some("ab000015"), None, None)),
+        ParsedSeqId::Swissprot(text(Some("P12345"), Some("NAME_HUMAN"), Some(1))),
+        ParsedSeqId::Pir(text(None, Some("name_human"), None)),
+        // A text id without accession or name has no key and matches none.
+        ParsedSeqId::Genbank(text(None, None, Some(1))),
+        // Local ids: a number and its string, but not `05` or `+5`; letter case.
+        local("Query_1"),
+        local("query_1"),
+        local("5"),
+        ParsedSeqId::Local(ObjectId::Id(5)),
+        local("05"),
+        local("+5"),
+        local("-5"),
+        ParsedSeqId::Local(ObjectId::Id(-5)),
+        general("db", ObjectId::Id(1)),
+        general("DB", ObjectId::Str(b"1".to_vec())),
+        general("Db", ObjectId::Str(b"tag".to_vec())),
+        general("other", ObjectId::Id(1)),
+        pdb("1ABC", None, None),
+        pdb("1ABC", Some(65), Some("AA")),
+        pdb("1ABC", Some(66), None),
+        patent("us", "123a", 1),
+        patent("US", "123A", 1),
+        ParsedSeqId::Gi(7),
+        ParsedSeqId::Gibbsq(7),
+        ParsedSeqId::Giim(GiimportId {
+            id: 7,
+            db: None,
+            release: None,
+        }),
+    ];
+    let same = |a: &ParsedSeqId, b: &ParsedSeqId| compare(a, b) == Sic::Yes;
+    // Entries of one id, added one by one; every id is looked up after each add, with the test
+    // alone and with a condition of the caller's.
+    let mut index = MatchIndex::default();
+    for (added, id) in ids.iter().enumerate() {
+        index.add(id, added);
+        for probe in &ids {
+            let scan = ids[..=added].iter().position(|each| same(each, probe));
+            assert_eq!(index.first(probe, |at| same(&ids[at], probe)), scan, "{probe:?}");
+            let scan = (0..=added).find(|&at| at % 3 != 0 && same(&ids[at], probe));
+            let found = index.first(probe, |at| at % 3 != 0 && same(&ids[at], probe));
+            assert_eq!(found, scan, "{probe:?} (a condition)");
+        }
+    }
+    // Entries of several ids (each the ids from its index on, up to three), as of a Bioseq.
+    let entries: Vec<&[ParsedSeqId]> = (0..ids.len())
+        .map(|at| &ids[at..(at + 3).min(ids.len())])
+        .collect();
+    let mut index = MatchIndex::default();
+    for (at, entry) in entries.iter().enumerate() {
+        for id in *entry {
+            index.add(id, at);
+        }
+    }
+    for probe in &ids {
+        let holds = |at: usize| entries[at].iter().any(|each| same(each, probe));
+        let scan = (0..entries.len()).find(|&at| holds(at));
+        assert_eq!(index.first(probe, holds), scan, "{probe:?} (entries of several ids)");
+    }
+    // Pairs that `compare` finds the same are among them (versions, alternatives, local strings).
+    let pairs = |a: usize, b: usize| same(&ids[a], &ids[b]);
+    assert!(pairs(0, 2) && pairs(1, 2) && !pairs(0, 1) && !pairs(0, 9));
+    assert!(pairs(4, 5) && pairs(5, 6) && !pairs(4, 7) && pairs(4, 8));
+    assert!(pairs(14, 15) && pairs(16, 17) && !pairs(17, 18) && !pairs(17, 19) && pairs(20, 21));
+    assert!(ids.iter().all(|id| !same(&ids[13], id) && !same(id, &ids[13])));
+}

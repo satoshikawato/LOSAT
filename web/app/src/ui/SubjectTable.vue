@@ -22,6 +22,8 @@ const MAX_ROWS = 10;
 const selectedPosition = computed(() => props.state.subjects.findIndex((subject) => subject.sIdx === props.state.sIdx));
 const unit = computed(() => props.state.loaded?.units.subject ?? '');
 const scroller = ref<HTMLElement>();
+/** The band of the heading, which useColumnWidths watches: shown and hidden with the table, beside the scroller. */
+const band = ref<HTMLElement>();
 /** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
 const samples = ref<HTMLElement>();
 const gutter = ref(0);
@@ -67,7 +69,7 @@ const MEASURED: readonly MeasuredColumn<SubjectEntry>[] = [
   { field: 'length', text: (subject) => formatCount(subject.length), num: true },
   { field: 'sseqid', text: (subject) => subject.first.sseqid, num: false },
 ];
-const widths = useColumnWidths(scroller, samples, () => props.state.subjects, MEASURED, [
+const widths = useColumnWidths(scroller, band, samples, () => props.state.subjects, MEASURED, [
   () => props.state.loaded,
   () => props.state.qIdx,
   () => props.state.round,
@@ -84,7 +86,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
 
 <template>
   <div class="result-table subject-table" data-testid="subject-table">
-    <div class="tool-band">
+    <div ref="band" class="tool-band">
       <h3>
         Sequences producing significant alignments
         <span class="muted small" data-testid="subject-count">{{ formatCount(state.subjects.length) }} shown</span>

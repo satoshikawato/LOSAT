@@ -25,6 +25,8 @@ const framed = computed(() => props.state.hsps.some((hsp) => hsp.queryFrame !== 
 const framesHead = computed(() => (props.state.hsps[0] === undefined ? '' : (framesLabel(props.state.hsps[0]) ?? '')));
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 const scroller = ref<HTMLElement>();
+/** The heading, which useColumnWidths watches: shown and hidden with the table, beside the scroller. */
+const band = ref<HTMLElement>();
 /** The hidden texts in the cells' and the labels' type that useColumnWidths watches (the last child of the scroller). */
 const samples = ref<HTMLElement>();
 const gutter = ref(0);
@@ -63,7 +65,7 @@ const MEASURED: readonly MeasuredColumn<HspEntry>[] = [
   { field: 'subject', text: (hsp) => range(hsp.fields.sstart, hsp.fields.send), num: true },
   { field: 'frames', text: (hsp) => framesText(hsp) || undefined, num: true },
 ];
-const widths = useColumnWidths(scroller, samples, () => props.state.hsps, MEASURED, [
+const widths = useColumnWidths(scroller, band, samples, () => props.state.hsps, MEASURED, [
   () => props.state.loaded,
   () => props.state.qIdx,
   () => props.state.round,
@@ -79,7 +81,7 @@ const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
 
 <template>
   <div class="result-table hsp-table" data-testid="hsp-table">
-    <h3>
+    <h3 ref="band">
       HSPs of {{ subject?.first.sseqid }}
       <span class="muted small" data-testid="hsp-count">{{ formatCount(state.hsps.length) }} shown</span>
     </h3>

@@ -843,7 +843,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 179] = [
+const REFUSED_ROWS: [RefusedRow; 180] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2447,6 +2447,17 @@ const REFUSED_ROWS: [RefusedRow; 179] = [
         ncbi_status: 139,
         ncbi_err: "",
         losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    // Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|`, whose lookup gives `pdb|1ABC|A`
+    // first, leaves NCBI's scope an empty Bioseq handle, after which blast_formatter's GenBank
+    // loader asks NCBI's servers for the id (`GetRecords(pdb|1ABC| )`; here it fails, exit 255).
+    RefusedRow {
+        program: "blast_formatter",
+        name: "kb12i_pv4_0",
+        kind: "NotCovered",
+        ncbi_status: 255,
+        ncbi_err: "GetRecords(pdb|1ABC| )",
+        losat_err: "for which NCBI BLAST+ then asks NCBI's servers",
     },
 ];
 

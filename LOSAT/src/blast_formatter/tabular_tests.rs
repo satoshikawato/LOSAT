@@ -1172,6 +1172,43 @@ fn a_database_sequence_found_by_a_name_alone_is_refused() {
     assert!(database_sequence_of(&db, &headers, &id("lcl|AB12"), (0, false), format).is_ok());
 }
 
+/// Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|` of `tests/db_search/kb12i/pv4`, whose
+/// lookup gives `pdb|1ABC|A` (OID 0) first, leaves NCBI's scope an empty Bioseq handle, as in the
+/// search programs (`ParsedSubject::empty_handle`), but blast_formatter's scope then asks NCBI's
+/// servers for the id (probe i2/bf: `GetRecords(pdb|1ABC| )`): refused in those words
+/// (`SCOPE_ASKS_SERVERS`), not as a sequence that the lookup may not give as it is; the chain's
+/// own `pdb|1ABC|A` is not refused.
+#[test]
+fn a_pdb_blank_chain_s_empty_handle_is_refused_as_ncbi_s_server_ask() {
+    use crate::seqdb::{SearchPath, SeqDb, SeqType};
+    use crate::seqid::accguide::parse_flags;
+    use crate::seqid::parse::seq_id_from_text;
+    use std::path::Path;
+    let id = |text: &str| {
+        seq_id_from_text(text.as_bytes(), parse_flags::ANY_RAW, &mut |_| {}).expect("a Seq-id")
+    };
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let search = SearchPath::new(&root, None, None);
+    let path = root.join("db_search/kb12i/pv4");
+    let name = path.to_str().unwrap().as_bytes().to_vec();
+    let db = SeqDb::open_in(&name, SeqType::Protein, &search).unwrap();
+    let headers = HeaderReader::new(&db, false);
+    let format = super::super::refusals::TABULAR_FORMATS;
+    let blank = id("pdb|1ABC|");
+    let ReportedHeader::Parsed(subject) =
+        read_header_of_id(&headers, 0, &blank, false, PROGRAM).unwrap()
+    else {
+        panic!("pv4 has parsed Seq-ids");
+    };
+    assert!(subject.empty_handle());
+    assert!(empty_handle_asks_servers(&subject, &blank));
+    let Err(err) = database_sequence_of(&db, &headers, &blank, (0, false), format) else {
+        panic!("pdb|1ABC| of pv4 is refused");
+    };
+    assert!(err.to_string().contains(SCOPE_ASKS_SERVERS), "{err}");
+    assert!(database_sequence_of(&db, &headers, &id("pdb|1ABC|A"), (0, false), format).is_ok());
+}
+
 // NCBI's formatter adds each query Bioseq to its scope alone (`Queries::bioseqs`), so the taxid
 // that `x_SetTaxInfo` reads (`sequence::GetTaxId`) of a subject that the scope finds as a query
 // is the query Bioseq's own: a BioSource on the queries' Bioseq-set, or on a set around one

@@ -182,8 +182,9 @@ impl<'r> QueryRecordRef<'r> {
     /// Whether a report of the run reads the titles of this query's whole Bioseq where LOSAT does
     /// not make them ([`QuerySource::titles`] `Err` and `ReadSource::titles_read`): the one part
     /// of [`QueryRecordRef::found_titles`] that differs between the walks of one call's formats
-    /// (`per_format`), the rest being the query's own record. It keys the Bioseqs that
-    /// [`FoundShown`] makes of a query beside the query ([`MadeOf`]).
+    /// (`per_format`), the rest being the query's own record. A walk where it holds makes no
+    /// Bioseq of the query beside the query ([`FoundShown`]: both makers give none then), so the
+    /// Bioseq made once per query is that of the walks where it does not.
     fn reads_unmade_titles(self) -> bool {
         self.source
             .is_some_and(|read| read.titles_read && matches!(read.source.titles, Some(Err(_))))
@@ -284,17 +285,20 @@ pub struct FoundShown {
     /// walks each query once; read again from the first by a walk that reads the call's batches
     /// again ([`FoundShown::walk_again`]).
     holders: rustc_hash::FxHashMap<std::ops::Range<usize>, SpanHolders>,
-    /// The Bioseqs made, by searched query ([`MadeOf`]; `None`: one whose tabular ids LOSAT
-    /// refuses, or whose titles that a report reads LOSAT does not make).
-    made: rustc_hash::FxHashMap<usize, MadeOf>,
+    /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses, or whose
+    /// own ids are replaced in the tables where LOSAT does not make its titles), by a walk that
+    /// does not read the titles that LOSAT does not make
+    /// ([`QueryRecordRef::reads_unmade_titles`]).
+    made: rustc_hash::FxHashMap<usize, Option<Arc<FoundBioseq>>>,
     /// The pairs of a searched query and a database sequence that the query's scope finds by a
     /// generated id (`query_batch::GeneratedQueries::found`, noted by `check`); those whose
     /// caller gives the found query's record also have its Bioseq in `pairs`
     /// ([`FoundShown::note_generated`]).
     generated: rustc_hash::FxHashSet<(usize, u32)>,
     /// The Bioseqs made of queries found by a generated id, by that local id (`Query_N`, unique
-    /// in the run; or the PSSM query's): one per found query ([`MadeOf`]), shared by its pairs.
-    made_generated: rustc_hash::FxHashMap<Box<str>, MadeOf>,
+    /// in the run; or the PSSM query's): one per found query, shared by its pairs, made as `made`
+    /// is.
+    made_generated: rustc_hash::FxHashMap<Box<str>, Option<Arc<FoundBioseq>>>,
     /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence's
     /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
     /// walk of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
@@ -347,7 +351,7 @@ impl FoundShown {
     /// it on both rows (`query_anchored::Hsps::set_query_bioseq`).
     pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&FoundBioseq, bool)> {
         let found = self.pairs.get(&(query, ordinal))?;
-        let own = self.made.get(&query).is_some_and(|made| made.holds(found));
+        let own = matches!(self.made.get(&query), Some(Some(own)) if Arc::ptr_eq(found, own));
         Some((Arc::as_ref(found), own))
     }
 
@@ -440,21 +444,20 @@ impl FoundShown {
     ) -> bool {
         self.generated.insert((query, ordinal));
         self.note_ordinal(ordinal, query);
-        let Some(found) = found else {
-            return false;
-        };
-        let make = || FoundBioseq::of_generated(found, protein);
-        let made = match self.made_generated.get_mut(found.local_id) {
-            Some(made) => made.get_or_make(found, make),
-            None => {
-                let mut made = MadeOf::default();
-                let bioseq = made.get_or_make(found, make);
-                self.made_generated.insert(found.local_id.into(), made);
-                bioseq
-            }
-        };
         // No pair where LOSAT does not make the query's titles that a report reads: `check`
         // gives the effects of a generated-id find without a kept Bioseq.
+        let Some(found) = found.filter(|found| !found.reads_unmade_titles()) else {
+            return false;
+        };
+        let made = match self.made_generated.get(found.local_id) {
+            Some(made) => made.clone(),
+            None => {
+                let made = FoundBioseq::of_generated(found, protein).map(Arc::new);
+                self.made_generated
+                    .insert(found.local_id.into(), made.clone());
+                made
+            }
+        };
         let Some(made) = made else {
             return false;
         };
@@ -648,7 +651,7 @@ impl FoundShown {
     /// A holder whose record the caller does not give is none of this walk (`NoHolder`, nothing
     /// made): `made` keeps only what the query's own record decides, which every walk of the call
     /// reads alike (`per_format`), but for whether the walk reads the titles that LOSAT does not
-    /// make ([`MadeOf`]).
+    /// make ([`QueryRecordRef::reads_unmade_titles`]), which makes nothing.
     fn holder_bioseq<'r>(
         &mut self,
         (holder, weak): (usize, bool),
@@ -662,14 +665,18 @@ impl FoundShown {
         if !holder_taken(weak, reported, found.believed) {
             return Err(NotNoted::NoHolder);
         }
+        let not_made = || match found.unmade_titles() {
+            Some(reason) => NotNoted::Untitled(reason),
+            None => NotNoted::Refused,
+        };
+        if found.reads_unmade_titles() {
+            return Err(not_made());
+        }
         self.made
             .entry(holder)
-            .or_default()
-            .get_or_make(found, || FoundBioseq::of_query(found, protein))
-            .ok_or_else(|| match found.unmade_titles() {
-                Some(reason) => NotNoted::Untitled(reason),
-                None => NotNoted::Refused,
-            })
+            .or_insert_with(|| FoundBioseq::of_query(found, protein).map(Arc::new))
+            .clone()
+            .ok_or_else(not_made)
     }
 
     /// Before a walk that reads the call's batches again from its first (`per_format`'s walks
@@ -680,36 +687,6 @@ impl FoundShown {
     /// alike, `per_format`) stay.
     pub(crate) fn walk_again(&mut self) {
         self.holders.clear();
-    }
-}
-
-/// What [`FoundShown`] made of one query's record ([`FoundBioseq::of_query`],
-/// [`FoundBioseq::of_generated`]; `None`: LOSAT refuses it), by
-/// [`QueryRecordRef::reads_unmade_titles`] of the walk: the walks of one call give a query the
-/// same record but for that (`per_format`), so that the walk of a format that writes no title
-/// takes the record of the query's title after a walk that writes it was refused, and the walk
-/// of a format that writes it is refused after a walk that made the record of the query's title.
-#[derive(Clone, Debug, Default)]
-struct MadeOf([Option<Option<Arc<FoundBioseq>>>; 2]);
-
-impl MadeOf {
-    /// The Bioseq of the query record `found` for the walk that gives it, made by `make` once for
-    /// each answer of [`QueryRecordRef::reads_unmade_titles`].
-    fn get_or_make(
-        &mut self,
-        found: QueryRecordRef<'_>,
-        make: impl FnOnce() -> Option<FoundBioseq>,
-    ) -> Option<Arc<FoundBioseq>> {
-        self.0[usize::from(found.reads_unmade_titles())]
-            .get_or_insert_with(|| make().map(Arc::new))
-            .clone()
-    }
-
-    /// Whether `found` is one of these Bioseqs (by its handle, [`FoundShown::of_with_own`]).
-    fn holds(&self, found: &Arc<FoundBioseq>) -> bool {
-        self.0
-            .iter()
-            .any(|made| matches!(made, Some(Some(own)) if Arc::ptr_eq(found, own)))
     }
 }
 

@@ -458,7 +458,8 @@ pub(crate) enum LoneTitleEnd {
     /// A title that asks the features of the Bioseq (`asn_defline::titles_ask_features`: one
     /// made of the record, or a protein heading whose title ends in its organism) where its
     /// annotations hold a Seq-table whose rows NCBI's object manager makes into features
-    /// (`annot_index::is_good_feat_table`), which the TSE feature index does not record.
+    /// (`annot_index::is_good_feat_table`), which the TSE feature index does not record, and
+    /// those rows can answer the question (`FeatureTables`).
     FeatureTable,
 }
 
@@ -473,8 +474,8 @@ impl LoneTitleEnd {
                  as an entry of its own, or ends there)"
             }
             LoneTitleEnd::FeatureTable => {
-                "whose title NCBI BLAST+ makes with the features of a Seq-table in its annot \
-                 (LOSAT does not read those features yet)"
+                "whose title NCBI BLAST+ may make with the features of a Seq-table in its \
+                 annot (LOSAT does not read those features yet)"
             }
         }
     }
@@ -491,8 +492,9 @@ impl LoneTitleEnd {
 /// makes both titles without a feature index (`lone_titles_without_index`) unless the index can
 /// answer them (`LoneBioseq::index_answers`): they are made then with the index that makeblastdb
 /// builds (`lone_index_titles`). They end where a title asks the features of a Bioseq whose
-/// annotations hold a Seq-table of them (`LoneTitleEnd::FeatureTable`); a Bioseq that keeps its
-/// title asks none, but for a protein heading whose title ends in its organism. A PSSM's query
+/// annotations hold a Seq-table of them that can answer it (`LoneTitleEnd::FeatureTable`); a
+/// Bioseq that keeps its title asks none, but for a protein heading whose title ends in its
+/// organism, which asks the source of its CDS (`FeatureTables::source_via_cds`). A PSSM's query
 /// Bioseq of `-in_pssm` is titled here as well, of the value its PSSM reader rebuilds without
 /// letters (`PssmQuery::bioseq_value_without_letters`).
 pub(crate) fn lone_bioseq_titles(
@@ -547,9 +549,10 @@ struct LoneBioseq<'a> {
     /// Whether its annotations hold a feature that the TSE feature index records
     /// (`asn_defline::annots_record_features`).
     features: bool,
-    /// Whether its annotations hold a Seq-table whose rows NCBI's object manager makes into
-    /// features (`annot_index::is_good_feat_table`), which the TSE feature index does not record.
-    feature_tables: bool,
+    /// What the Seq-tables of its annotations whose rows NCBI's object manager makes into
+    /// features (`annot_index::is_good_feat_table`), which the TSE feature index does not record,
+    /// can answer; `None` where they hold none.
+    feature_tables: Option<FeatureTables>,
     /// Whether NCBI's `CSeqMap` of it is made of its letters alone, which reach no other Bioseq
     /// and throw nothing (`TseFeatureIndex::record_bioseq`): a `seq-data`, a length, no `ext`,
     /// and a repr other than `seg`, `ref`, `map` and `delta`, whose titles read the map
@@ -565,8 +568,8 @@ impl<'a> LoneBioseq<'a> {
             &[Value],
             Option<&Value>,
             bool,
-            bool,
-        ) = (&[], None, false, false);
+            Option<FeatureTables>,
+        ) = (&[], None, false, None);
         if let Value::Sequence(members) = bio {
             for (position, value) in members {
                 let position = usize::from(*position);
@@ -579,7 +582,7 @@ impl<'a> LoneBioseq<'a> {
                 } else if position == member::bioseq::ANNOT.index() {
                     if let Value::List(annots) = value {
                         features = crate::writedb::asn_defline::annots_record_features(annots);
-                        feature_tables = annots.iter().any(annot_is_feature_table);
+                        feature_tables = FeatureTables::of(annots);
                     }
                 }
             }
@@ -636,25 +639,83 @@ impl<'a> LoneBioseq<'a> {
     /// the TSE, those of the Bioseq alone here, and the Seq-ids that other annotations add only
     /// to find the Bioseq of such a feature's location), or a sequence map other than its letters
     /// (`map_of_letters`). A Seq-table of features (`feature_tables`) ends the titles that ask
-    /// the features first (`LoneTitleEnd::FeatureTable`); titles that ask none read the index
-    /// alike with or without its rows.
+    /// the features first where its rows can answer them (`LoneTitleEnd::FeatureTable`); titles
+    /// that ask none, or ask what no row answers, read the index alike with or without its rows.
     fn index_answers(&self, bio: &Value, has_autodef: bool) -> bool {
         (has_autodef || self.features || !self.map_of_letters)
             && bioseq_needs_feature_index(bio, false)
     }
 }
 
+/// What the Seq-tables of features of a Bioseq's annotations (`feature_table`), which the TSE
+/// feature index does not record, can answer of the questions that its titles ask the features
+/// (`asn_defline::titles_ask_features`). A question that reads no row of theirs has the answer
+/// that the Bioseq has without them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct FeatureTables {
+    /// Whether their rows can change the source feature that `x_GetSourceFeatViaCDS` finds (the
+    /// taxname of the organism suffix of a protein's title): it reads a CDS whose product is the
+    /// Bioseq (`GetCDSForProduct`), then a source feature over that CDS
+    /// (`GetBestOverlappingFeat`), so rows of CDS features, or rows of source features beside a
+    /// CDS with a product (`asn_defline::annots_hold_product_cds`). LOSAT reads no column of the
+    /// rows, so a table of CDS rows counts whatever its rows' products are.
+    pub(crate) source_via_cds: bool,
+}
+
+impl FeatureTables {
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2097
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2580
+    /// What the Seq-tables of features of the Seq-annots `annots` of a Bioseq can answer; `None`
+    /// where they hold none.
+    fn of(annots: &[Value]) -> Option<Self> {
+        let (mut any, mut cds, mut source) = (false, false, false);
+        for table in annots.iter().filter_map(feature_table) {
+            any = true;
+            cds |= table_rows_are(table, CDREGION_TYPE, CDREGION_SUBTYPE);
+            source |= table_rows_are(table, BIOSRC_TYPE, BIOSRC_SUBTYPE);
+        }
+        any.then(|| FeatureTables {
+            source_via_cds: cds
+                || (source && crate::writedb::asn_defline::annots_hold_product_cds(annots)),
+        })
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqfeat/seqfeat.asn:65-123
+// NCBI reference (598d8ae6): c++/include/objects/seqfeat/SeqFeatData.hpp:134,225
+// The `SeqFeatData` choices of a CDS and a source feature (`e_Cdregion` 3, `e_Biosrc` 20: the
+// places of `cdregion` and `biosrc` in the CHOICE, after `e_not_set` 0), and their subtypes
+// (`eSubtype_cdregion`, `eSubtype_biosrc`).
+const CDREGION_TYPE: i64 = 3;
+const BIOSRC_TYPE: i64 = 20;
+const CDREGION_SUBTYPE: i64 = 3;
+const BIOSRC_SUBTYPE: i64 = 94;
+
+// NCBI reference (598d8ae6): c++/src/objmgr/seq_table_info.cpp:954-963
+// NCBI reference (598d8ae6): c++/src/objmgr/annot_type_index.cpp:76-105,153-188
+/// Whether the rows of the Seq-table of features `table` are those that a feature iterator of
+/// the type `feat_type` (its one subtype `subtype`) finds: the annotation index keeps a row
+/// under its table's `feat-subtype` where the table sets one (every subtype of a good table has
+/// a type, SeqFeatData.cpp:697-744), else under its `feat-type`.
+fn table_rows_are(table: V<'_>, feat_type: i64, subtype: i64) -> bool {
+    match table.get(member::seq_table::FEAT_SUBTYPE) {
+        Some(set) => set.int() == subtype,
+        None => table.field(member::seq_table::FEAT_TYPE).int() == feat_type,
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_annot_info.cpp:474-500
-/// Whether the Seq-annot `annot` is a Seq-table whose rows NCBI's object manager makes into
-/// features (`x_InitFeatTable`, `annot_index::is_good_feat_table`).
-fn annot_is_feature_table(annot: &Value) -> bool {
+/// The Seq-table of the Seq-annot `annot` where its rows are made into features by NCBI's object
+/// manager (`x_InitFeatTable`, `annot_index::is_good_feat_table`).
+fn feature_table(annot: &Value) -> Option<V<'_>> {
     use member::seq_annot::data::SEQ_TABLE;
-    matches!(
-        annot.member(member::seq_annot::DATA.index()),
-        Some(Value::Choice(variant, table))
-            if usize::from(*variant) == SEQ_TABLE.index()
-                && annot_index::is_good_feat_table(V::new(SEQ_TABLE.ty, table))
-    )
+    match annot.member(member::seq_annot::DATA.index()) {
+        Some(Value::Choice(variant, table)) if usize::from(*variant) == SEQ_TABLE.index() => {
+            let table = V::new(SEQ_TABLE.ty, table);
+            annot_index::is_good_feat_table(table).then_some(table)
+        }
+        _ => None,
+    }
 }
 
 /// The titles of `lone_bioseq_titles` of the Bioseq of a Seq-entry of its own (index 0).

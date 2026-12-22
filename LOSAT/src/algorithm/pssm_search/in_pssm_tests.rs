@@ -1921,46 +1921,76 @@ fn the_found_querys_held_hit_is_named_after_its_prot_feature() {
     }
 }
 
-// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3263-3300,3952-3971
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:2044-2097,3263-3300
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3393-3404,3952-3971
+// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2580
 // A PSSM query with a title, a BioSource and a Seq-table of features keeps its title: NCBI's
 // generator reads no feature for it (probe `t_src_tab` of review r2 of the found PSSM query:
 // NCBI BLAST+ 2.17.0 writes `hemoglobin alpha` in the query definition of outfmt 5 and 15, rows
-// db.fqb.st.*). Where the title ends in its organism, the alignment heading may take the
-// taxname of a source feature via the CDS, and without a title the title is made of the
-// features: those read the table's rows, which LOSAT does not record
-// (`LoneTitleEnd::FeatureTable`).
+// db.fqb.st.*). Where the title ends in its organism, the alignment heading takes the taxname of
+// a source feature over the CDS whose product is the query, if one is found
+// (`x_GetSourceFeatViaCDS`): rows of prot features answer neither, so the title is the one made
+// without them (probe `org` of review r3: NCBI BLAST+ 2.17.0 writes `hemoglobin alpha [Homo
+// sapiens]` with and without the table, rows db.fqb.st.org.*), while rows of CDS features (by
+// their table's feat-type, or its feat-subtype where it sets one), or of source features beside
+// a CDS with a product, may answer it. Without a title the title is made of the features. Those
+// read the table's rows, which LOSAT does not record (`LoneTitleEnd::FeatureTable`).
 #[test]
 fn a_titled_pssm_query_with_a_feature_table_keeps_its_title() {
     use crate::report::blast_xml::subjects::SubjectNames;
     use crate::report::query_bioseq::QuerySource;
+    use crate::writedb::asn_source::LoneTitleEnd;
     const SOURCE: &str =
         "source { org { taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } } } }";
+    const ROWS: &str = "num-rows 1, columns { { header { field-id location-id }, data id { local \
+                        str \"Query_1\" } }, { header { field-id location-from }, data int { 0 } \
+                        }, { header { field-id location-to }, data int { 9 } } } } }";
+    const CDS_ROWS: &str = "num-rows 1, columns { { header { field-id location-id }, data id { \
+                            local str \"nuc1\" } }, { header { field-id location-from }, data \
+                            int { 0 } }, { header { field-id location-to }, data int { 29 } }, { \
+                            header { field-id product-id }, data id { local str \"Query_1\" } } \
+                            } } }";
+    const CDS_FEAT: &str = ", { data ftable { { data cdregion { }, product whole local str \
+                            \"Query_1\", location int { from 0, to 29, id local str \"nuc1\" } } \
+                            } }";
     let text = String::from_utf8(fixture("db_search/db.ps.asn.rnd.6.asn")).unwrap();
     let end_of_inst = "080A14160F'H\n      }\n    },";
     assert_eq!(text.matches(end_of_inst).count(), 1);
-    let tabled = text.replace(
-        end_of_inst,
-        "080A14160F'H\n      },\n      annot { { data seq-table { feat-type 4, num-rows 1, \
-         columns { { header { field-id location-id }, data id { local str \"Query_1\" } }, \
-         { header { field-id location-from }, data int { 0 } }, { header { field-id \
-         location-to }, data int { 9 } } } } } }\n    },",
-    );
-    for (title, kept) in [
-        ("title \"rnd random\", ", true),
-        ("title \"rnd random [Homo sapiens]\", ", false),
-        ("", false),
+    let plain = "title \"rnd random\", ";
+    let org = "title \"rnd random [Homo sapiens]\", ";
+    let ended = Some(LoneTitleEnd::FeatureTable.reason());
+    // (title, the Seq-table's type, rows and other annots, whether the title ends there)
+    for (title, table, rows, more, ends) in [
+        (plain, "feat-type 4", ROWS, "", false),
+        (org, "feat-type 4", ROWS, "", false),
+        ("", "feat-type 4", ROWS, "", true),
+        (plain, "feat-type 3", CDS_ROWS, "", false),
+        (org, "feat-type 3", CDS_ROWS, "", true),
+        (org, "feat-type 4, feat-subtype 3", ROWS, "", true),
+        (org, "feat-type 3, feat-subtype 4", ROWS, "", false),
+        (org, "feat-type 20", ROWS, "", false),
+        (org, "feat-type 20", ROWS, CDS_FEAT, true),
     ] {
-        let text = tabled.replace("title \"rnd random\"", &format!("{title}{SOURCE}"));
+        let annot = format!(
+            "080A14160F'H\n      }},\n      annot {{ {{ data seq-table {{ {table}, {rows}{more} \
+             }}\n    }},"
+        );
+        let text = text
+            .replace(end_of_inst, &annot)
+            .replace("title \"rnd random\"", &format!("{title}{SOURCE}"));
         let pssm =
             crate::blastinput::pssm_text::read_pssm_with_parameters(text.as_bytes()).unwrap();
         let search = psi_search_of(pssm).unwrap();
         let refusal = QuerySource::titles_refusal(search.query_source.as_deref());
-        assert_eq!(refusal.is_none(), kept, "{title} {refusal:?}");
-        if kept {
+        let case = format!("{title} {table} {more}: {refusal:?}");
+        assert_eq!(refusal == ended, ends, "{case}");
+        if !ends && table == "feat-type 4" {
+            assert!(refusal.is_none(), "{case}");
             let names =
                 SubjectNames::of_found_query(search.query_ref(), true, b"lcl|Query_1".to_vec())
                     .unwrap();
-            assert_eq!(names.title, b"rnd random");
+            let kept = &title["title \"".len()..title.len() - "\", ".len()];
+            assert_eq!(names.title, kept.as_bytes(), "{case}");
         }
     }
 }

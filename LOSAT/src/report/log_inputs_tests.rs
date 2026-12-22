@@ -1782,6 +1782,63 @@ fn strategy_and_archive_databases_are_refused() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The bytes that the calling thread has read (`rchar` of `/proc/thread-self/io`).
+#[cfg(target_os = "linux")]
+fn thread_read_bytes() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/io")
+        .expect("/proc/thread-self/io")
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar:"))
+        .and_then(|value| value.trim().parse().ok())
+        .expect("rchar of /proc/thread-self/io")
+}
+
+// Line WQA ARCH3: LOSAT Web's check of blast_formatter's `-logfile` (`blast_formatter::read_files`,
+// called by the check of the words and by the run) reads the archive only where `-logfile` names
+// a file, the one case where its list is compared with a name (`RunFiles::log_target`), and then
+// once, so that a run without such a `-logfile` reads its archive once, in the run, as NCBI
+// 2.17.0's does (dev read it in each call, and once for each `-archive` word).
+#[cfg(target_os = "linux")]
+#[test]
+fn blast_formatter_reads_the_archive_for_a_log_file_alone() {
+    let archive = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/archive_read/blastn_multi.asn");
+    let size = std::fs::metadata(&archive).unwrap().len();
+    let read_files = |words: &[OsString]| {
+        let before = thread_read_bytes();
+        let files = crate::blast_formatter::read_files(words);
+        (thread_read_bytes() - before, files)
+    };
+    let words = |extra: &[&OsStr]| -> Vec<OsString> {
+        let mut words: Vec<OsString> = vec!["-archive".into(), archive.clone().into_os_string()];
+        words.extend(extra.iter().map(|word| word.to_os_string()));
+        words
+    };
+    for log in [None, Some("-"), Some(""), Some("/dev/null")] {
+        let extra: Vec<&OsStr> = log.map_or_else(Vec::new, |name| {
+            vec![OsStr::new("-logfile"), OsStr::new(name)]
+        });
+        let (bytes, (for_log, for_out)) = read_files(&words(&extra));
+        assert!(bytes < size, "{log:?}: {bytes} bytes of {size}");
+        assert!(
+            for_log.is_empty() && for_out.is_empty(),
+            "{log:?}: {for_log:?}"
+        );
+    }
+    let dir = fresh_dir("arch3-one-read");
+    let log = dir.join("run.log");
+    let twice = words(&[
+        OsStr::new("-archive"),
+        archive.as_os_str(),
+        OsStr::new("-logfile"),
+        log.as_os_str(),
+    ]);
+    let (bytes, (for_log, _)) = read_files(&twice);
+    assert!((size..2 * size).contains(&bytes), "{bytes} bytes of {size}");
+    assert!(crate::utils::test_dir::lists_file(&for_log, &archive));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn version_request_does_not_collect_argv_inputs() {
     let dir = fresh_dir("version-run");

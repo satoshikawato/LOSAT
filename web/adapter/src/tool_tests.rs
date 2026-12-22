@@ -3009,6 +3009,45 @@ fn blast_formatter_matches_library_for_subject_and_db_archives() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The bytes that the calling thread has read (`rchar` of `/proc/thread-self/io`).
+#[cfg(target_os = "linux")]
+fn thread_read_bytes() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/io")
+        .expect("/proc/thread-self/io")
+        .lines()
+        .find_map(|line| line.strip_prefix("rchar:"))
+        .and_then(|value| value.trim().parse().ok())
+        .expect("rchar of /proc/thread-self/io")
+}
+
+/// Line WQA ARCH3: without a `-logfile` that names a file, LOSAT Web's check of blast_formatter's
+/// words reads no byte of its archive and its run reads the archive once, as NCBI 2.17.0's run
+/// does (dev read it in the check, and twice in the run: `blast_formatter::read_files` before the
+/// run's own read).
+#[cfg(target_os = "linux")]
+#[test]
+fn blast_formatter_reads_its_archive_once() {
+    let bn = fixture("blast_formatter/in/bn.asn");
+    let size = std::fs::metadata(&bn).unwrap().len();
+    let words = ["blast_formatter", "-archive", &bn, "-outfmt", "6"];
+    let before = thread_read_bytes();
+    validate(&words).unwrap();
+    let checked = thread_read_bytes() - before;
+    assert!(checked < size, "check: {checked} bytes of {size}");
+    let before = thread_read_bytes();
+    run(&words).unwrap();
+    let ran = thread_read_bytes() - before;
+    let calls = emitted();
+    assert_eq!(
+        calls.last().unwrap(),
+        &(STREAM_RESPONSE, b"{\"status\":0}".to_vec())
+    );
+    assert!(
+        (size..2 * size).contains(&ran),
+        "run: {ran} bytes of {size}"
+    );
+}
+
 #[test]
 fn blast_formatter_validate_and_self_ref_refusals() {
     assert_eq!(

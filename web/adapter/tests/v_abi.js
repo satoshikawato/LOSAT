@@ -740,11 +740,12 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
   // report, each after an empty line, where the other searches write them to the standard error: a query without letters
   // ("Query_1 e1 empty: Sequence contains no data "), or every query where NCBI's PHI-BLAST table has no Karlin block for
   // the matrix and gap costs ("Query_1 <title> : Matrix PAM250 not allowed in PHI-BLAST", then a line of one space;
-  // `PhiCall::no_statistics`).
+  // `PhiCall::no_statistics`); a query's further message follows on a line that starts with a space (" Sequence contains
+  // no data " after the matrix's message of a query without letters), as no row of outfmt 6 does.
   const out6 = streams.get(6) || Buffer.alloc(0), out0 = streams.get(0) || Buffer.alloc(0);
   const lines = out6.toString().split("\n");
   const rows = lines.filter((line, at) => line.length > 0 && !(program === "psiblast" && line === "Search has CONVERGED!")
-    && !(Boolean(phi) && (line === " " || (at > 0 && lines[at - 1] === ""))));
+    && !(Boolean(phi) && (line.startsWith(" ") || (at > 0 && lines[at - 1] === ""))));
   assert.equal(records.length, rows.length, `${label}: one record per outfmt 6 row`);
   const ranks = new Map(), subjectOf = new Map();
   // BLASTN's matrix-only scoring (`-task rmblastn`, reward 0 and penalty 0) opens its report with
@@ -2804,15 +2805,26 @@ async function main() {
         // The application validates the argv on the instance that holds its counts file, then runs it
         // (abi_v2.md §4): an error of validate is the CLI's first error. So is that of a search that
         // fails without a counts file, whose validate makes the checks of the argv's own search (§7).
+        let refused;
         if (named ? named.held !== "absent" : search.expect === "failure") {
           const validated = reactor.call("losat_web2_validate", argv);
           if (search.expect === "failure" && validated.status !== 0) {
             assert.ok(expected.own.toString().endsWith(cliError(validated.error)), `${engine.name} n${threads} ${search.cases.join(",")}: validate gives the CLI's error (${validated.error})`);
+            refused = validated.error;
           } else {
             assert.equal(validated.status, 0, `${engine.name} n${threads} ${search.cases.join(",")}: validate: ${validated.error}`);
           }
         }
         const label = `${engine.name} n${threads} ${search.cases.join(",")}`;
+        // The application runs an argv only after validate accepts it, and gives query handle 0 only to the file query that
+        // the argv's start names (*start* `query_file`, -in_pssm or -in_msa; abi_v2.md §4, engine-worker/runtime.ts). An argv
+        // that validate refuses with the CLI's error and that has neither -query nor such a file query (-in_msa or -in_pssm
+        // with -phi_pattern, which the CLI's parser refuses: no start) has no run that the application could make.
+        if (refused !== undefined && query === undefined && start?.query_file == null) {
+          results.push({ engine: engine.name, threads, program, cases: search.cases, argv: search.argv, formats: {}, frozen: {}, failure: refused });
+          console.log(`ok ${label} (fails as the CLI, at validate)`);
+          continue;
+        }
         let handles = [q?.status ?? 0, search.database ? 0 : subjects.get(subjectKey)], shownIds;
         if (together) {
           const inputs = reactor.call("losat_web2_register_inputs", argv, query === undefined ? Buffer.alloc(0) : fs.readFileSync(query), subject === undefined ? Buffer.alloc(0) : fs.readFileSync(subject));

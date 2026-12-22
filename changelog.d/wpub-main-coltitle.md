@@ -6,6 +6,8 @@
   of the run's HSPs), the subject's empty Description and its Alignments say why. With a negative list
   such as `-negative_seqidlist`, a subject of several definition lines shows its alignments but not its
   definition lines, and says why: the search's output may leave some of them out, and `blast_formatter`
-  writes them all. The "outfmt 0" column of the HSP table and the "outfmt 0" line of the Dot Plot's
+  writes them all; a subject of one definition line shows it whole, also where its title runs onto
+  further lines of the text (which subjects have several lines, `blast_formatter` says from the run's
+  archive). The "outfmt 0" column of the HSP table and the "outfmt 0" line of the Dot Plot's
   details are gone. The Graphic Summary's popover stays open under a pointer that rests on a bar while
   the page adds such text.

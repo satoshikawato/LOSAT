@@ -514,7 +514,7 @@ const info = computed(() => {
   if (k < 0 || k >= l.count) return undefined;
   const subject = l.rows[l.rowOf[k]!]!;
   const fields = props.results.row(l.tableRow[k]!);
-  const heading = subject.inOutfmt0 ? props.state.headings.get(subject.sIdx) : undefined;
+  const heading = props.state.headings.get(subject.sIdx);
   return {
     hsp: `${props.state.qIdx}:${l.rank[k]}`,
     number: l.rank[k]! + 1,

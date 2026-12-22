@@ -26,7 +26,8 @@ function sortBy(key: SubjectSortKey, descending: boolean): void {
   props.results.setSubjectSort({ key, descending });
 }
 
-// The descriptions are read from outfmt 0 for the subjects in view (and a screenful more).
+// The descriptions are read from outfmt 0 for the subjects in view (and a screenful more): the run's stored outfmt 0,
+// else the text that blast_formatter makes from the run's archive (DECISIONS 66).
 watch(
   () => [props.state.subjects, props.state.qIdx, props.state.round] as const,
   ([subjects]) => props.results.requestHeadings(subjects.slice(0, 3 * MAX_ROWS).map((subject) => subject.sIdx)),
@@ -72,9 +73,13 @@ function measureIds(): void {
 onMounted(measureIds);
 watch(() => props.state.subjects, measureIds, { flush: 'post' });
 
-function description(sIdx: number, inOutfmt0: boolean): string {
-  if (!inOutfmt0) return 'not in outfmt 0';
-  const heading = props.state.headings.get(sIdx);
+/**
+ * A subject's description: the title of its heading, "…" while it is read; none while its text is made from the run's
+ * archive (the cell is busy), or where it is not shown (`noHeading`, the cell's title says why).
+ */
+function description(subject: SubjectEntry): string {
+  if (subject.noHeading !== undefined || subject.text === 'making' || subject.text === 'missing') return '';
+  const heading = props.state.headings.get(subject.sIdx);
   return heading === undefined ? '…' : headingTitle(heading);
 }
 </script>
@@ -161,10 +166,10 @@ function description(sIdx: number, inOutfmt0: boolean): string {
             <span role="gridcell" class="num" data-field="order" :title="String(subject.order)">{{ subject.order }}</span>
             <span
               role="gridcell"
-              :class="{ muted: !subject.inOutfmt0 }"
-              :title="description(subject.sIdx, subject.inOutfmt0)"
+              :title="subject.noHeading ?? (description(subject) || undefined)"
+              :aria-busy="subject.text === 'making' || undefined"
               data-field="description"
-              >{{ description(subject.sIdx, subject.inOutfmt0) }}</span
+              >{{ description(subject) }}</span
             >
             <span role="gridcell" class="num" data-field="bitscore" :title="subject.first.bitscore">{{ subject.first.bitscore }}</span>
             <span role="gridcell" class="num" data-field="evalue" :title="subject.first.evalue">{{ subject.first.evalue }}</span>

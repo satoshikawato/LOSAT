@@ -38,7 +38,11 @@ import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
 import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
+import AlignmentsView from '../../src/ui/AlignmentsView.vue';
+import HspTable from '../../src/ui/HspTable.vue';
+import ResultNotices from '../../src/ui/ResultNotices.vue';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
+import SubjectTable from '../../src/ui/SubjectTable.vue';
 import { optionText, renderHtml } from './support/ssr';
 
 // --- a small run: two queries (the second without hits), three subjects ----------------------
@@ -716,7 +720,7 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
     expect(state.headings.get(0)).toBe('> s0 subject number 0\nLength=500\n\n');
     expect(await results.readSection({ ...S2_RANK, rank: 0 })).toBe(' Score = 90 bits\n\nQuery  1  ACGT  50\n');
     expect(subjectOf(results, 1).text).toBe('stored');
-    expect(subjectOf(results, 2)).toMatchObject({ text: 'made', inOutfmt0: false });
+    expect(subjectOf(results, 2)).toMatchObject({ text: 'made' });
     expect(subjectOf(results, 2).noHeading).toBeUndefined();
     expect(state.madeUnmatched).toBe(0);
     // Read whole once, in pieces; the sections and headings then by their ranges.
@@ -753,7 +757,10 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
     releaseMade();
     await settle();
     expect(results.state.get().made).toEqual({ phase: 'failed', reason: 'BLAST options error: not formatted', final: true });
-    expect(subjectOf(results, 2)).toMatchObject({ text: 'missing', noHeading: 'BLAST options error: not formatted' });
+    expect(subjectOf(results, 2)).toMatchObject({
+      text: 'missing',
+      noHeading: 'The description and alignments of this subject are not shown: BLAST options error: not formatted.',
+    });
     expect(results.state.get().headings.has(2)).toBe(false);
     await expect(results.readSection(S2_RANK)).rejects.toThrow('BLAST options error: not formatted');
     results.requestHeadings([2]);
@@ -770,8 +777,13 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
     page.results.requestHeadings([2]);
     await settle();
     expect(page.results.state.get().made).toEqual({ phase: 'failed', reason: 'The Data worker stopped', final: false });
-    expect(page.results.state.get().subjects.find((subject) => subject.sIdx === 2)).toMatchObject({ text: 'missing', noHeading: 'The Data worker stopped' });
+    expect(page.results.state.get().subjects.find((subject) => subject.sIdx === 2)).toMatchObject({
+      text: 'missing',
+      noHeading: 'The description and alignments of this subject are not shown: The Data worker stopped.',
+    });
     page.setMade(madeText());
+    // A section's read makes it again (a heading's does not: 'makes the text again after a failure of the page side ...').
+    await page.results.readSection(S2_RANK);
     page.results.requestHeadings([2]);
     await settle();
     await settle();
@@ -864,6 +876,202 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
     expect(madeReads).toEqual([]);
     expect(await section).toBeUndefined();
   });
+
+  it('makes the text again after a failure of the page side for a section, not for each heading that a view asks', async () => {
+    const { results, madeAsked, setMade } = setup({ made: new Error('The Data worker stopped') });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    await settle();
+    expect(results.state.get().made).toEqual({ phase: 'failed', reason: 'The Data worker stopped', final: false });
+    // The lists ask for the headings in view at every change of the state: that makes nothing again.
+    results.requestHeadings([0, 1, 2]);
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(madeAsked).toHaveLength(1);
+    expect(results.state.get().headings.get(1)).toBe('> s1 subject number 1\nLength=500\n\n');
+    expect(results.state.get().headings.has(2)).toBe(false);
+    // A section asked (its block in view, its "Try again", the selected HSP) makes it again; the headings follow.
+    setMade(madeText());
+    expect(await results.readSection(S2_RANK)).toBe(madeSection([7, 7], [9, 9]));
+    await settle();
+    expect(madeAsked).toHaveLength(2);
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(results.state.get().headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+  });
+
+  it("keeps the selected HSP's outfmt 6 row where its alignment could not be made, and reads it again once the text is made", async () => {
+    const { results, setMade } = setup({ made: new Error('The Data worker stopped') });
+    await results.open('r1');
+    await settle();
+    results.selectSubject(2);
+    await settle();
+    await settle();
+    expect(results.state.get().detail).toMatchObject({
+      state: 'failed',
+      error: 'The Data worker stopped',
+      row: 'q0\ts2\t99.000\t50\t0\t0\t7\t7\t9\t9\t1e-12\t70\n',
+    });
+    setMade(madeText());
+    await results.readSection(S2_RANK);
+    await settle();
+    await settle();
+    expect(results.state.get().detail).toMatchObject({ state: 'ready', heading: madeHeading('> s2 subject two, made'), section: madeSection([7, 7], [9, 9]) });
+  });
+});
+
+/** Text of HTML as a user reads it: tags out, entities decoded, white space as one space. */
+function shownText(html: string): string {
+  return unescapeHtml(html.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, ''))
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+function unescapeHtml(text: string): string {
+  return text.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+}
+
+describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', () => {
+  /** The Descriptions cell of a subject: its attributes and its text. */
+  async function descriptionCell(results: ResultsBrowser, sIdx: number): Promise<{ tag: string; text: string; title?: string; busy: boolean }> {
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    expect(html).not.toContain('not in outfmt 0');
+    const cell = new RegExp(`data-testid="subject-row-${sIdx}"[\\s\\S]*?(<span[^>]*data-field="description"[^>]*>)([^<]*)</span>`).exec(html);
+    expect(cell, `expected the description of subject ${sIdx} in ${html}`).not.toBeNull();
+    const tag = cell![1]!;
+    const title = /\btitle="([^"]*)"/.exec(tag)?.[1];
+    return { tag, text: unescapeHtml(cell![2]!), ...(title === undefined ? {} : { title: unescapeHtml(title) }), busy: /\baria-busy="true"/.test(tag) };
+  }
+  /** The notice of the selected query on the stored outfmt 0 and the made text, as read. */
+  async function notice(results: ResultsBrowser): Promise<string> {
+    const html = await renderHtml(ResultNotices, { state: results.state.get() });
+    const match = /<p[^>]*data-kind="outfmt0-(?:partial|failed)"[^>]*>([\s\S]*?)<\/p>/.exec(html);
+    expect(match, `expected the outfmt 0 notice in ${html}`).not.toBeNull();
+    return shownText(match![1]!);
+  }
+  const STORED = "The run's outfmt 0 holds the alignments of the first 2 subjects of this query (-num_alignments: 250, or -max_target_seqs when it is given).";
+
+  it('Descriptions: a subject being made has an empty busy cell, then its made description; the notice says which subjects come from the archive', async () => {
+    // Before the made text is first needed, the notice says it of a run whose archive can be read only.
+    const none = setup({ made: madeText() });
+    await none.results.open('r1');
+    await settle();
+    expect(await notice(none.results)).toBe(STORED);
+    const { results, holdMade, releaseMade } = setup({
+      made: madeText(),
+      result: { runId: 'r1', byteLengths: { 0: 1, 6: 1, 7: 1 }, hitCount: 4, failed: [], archiveByteLength: 8 },
+    });
+    await results.open('r1');
+    await settle();
+    expect(await notice(results)).toBe(`${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter.`);
+    holdMade(true);
+    results.requestHeadings([0, 1, 2]);
+    await settle();
+    expect(await descriptionCell(results, 2)).toMatchObject({ text: '', busy: true });
+    expect((await descriptionCell(results, 2)).title).toBeUndefined();
+    expect(await descriptionCell(results, 1)).toMatchObject({ text: 's1 subject number 1', busy: false });
+    expect(await notice(results)).toBe(`${STORED} Making the descriptions and alignments of subject 3 from the run's archive (blast_formatter).`);
+    holdMade(false);
+    releaseMade();
+    await settle();
+    await settle();
+    expect(await descriptionCell(results, 2)).toMatchObject({ text: 's2 subject two, made', title: 's2 subject two, made', busy: false });
+    expect(await notice(results)).toBe(`${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter.`);
+  });
+
+  it("Descriptions: a subject whose text could not be made is empty, and says why in its title and in the query's notice", async () => {
+    const { results } = setup({ made: new NotMadeError('run 1 keeps no archive') });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    await settle();
+    expect(await descriptionCell(results, 2)).toMatchObject({
+      text: '',
+      title: 'The description and alignments of this subject are not shown: run 1 keeps no archive.',
+      busy: false,
+    });
+    expect(await notice(results)).toBe(`${STORED} The descriptions and alignments of subject 3 are not shown: run 1 keeps no archive.`);
+
+    const unmatched = setup({ made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
+    await unmatched.results.open('r1');
+    await settle();
+    unmatched.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(await descriptionCell(unmatched.results, 2)).toMatchObject({
+      text: '',
+      title: "The description and alignments of this subject are not shown: its alignments in blast_formatter's text are not those of the run's HSPs.",
+    });
+    expect(await notice(unmatched.results)).toBe(
+      `${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter. The descriptions and alignments of 1 subject are not shown: their alignments in blast_formatter's text are not those of the run's HSPs.`,
+    );
+  });
+
+  it('Descriptions: a made heading of several definition lines in a run with a negative list is not shown, and the notice says why', async () => {
+    const { results } = setup({
+      made: madeText({ heading: '> s2 subject two, made\n>s2b another line of it' }),
+      argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-negative_seqidlist', 'x'],
+    });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(await descriptionCell(results, 2)).toMatchObject({
+      text: '',
+      title: "The definition lines of this subject are not shown: -negative_seqidlist leaves some of them out of the search's output, and blast_formatter writes them all.",
+    });
+    expect(await notice(results)).toBe(
+      `${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter. The definition lines of 1 subject are not shown: -negative_seqidlist leaves some of their lines out of the search's output, and blast_formatter writes them all.`,
+    );
+  });
+
+  it("the HSP table has no outfmt 0 column, and the Alignments show a made subject's heading and sections", async () => {
+    const { results } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    results.selectSubject(2);
+    await settle();
+    await settle();
+    const table = await renderHtml(HspTable, { results, state: results.state.get() });
+    expect(table).toContain('data-field="orientation"');
+    expect(table).not.toContain('outfmt0');
+    expect(table).not.toContain('not shown');
+    const html = await renderHtml(AlignmentsView, { results, state: results.state.get() });
+    expect(html).not.toContain('outfmt 0 does not show');
+    expect(html).not.toContain('not-in-outfmt0');
+    expect(html).not.toContain('not shown');
+    expect(shownText(/<pre[^>]*data-testid="detail-heading"[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? '')).toBe('> s2 subject two, made Length=500');
+    expect(shownText(/data-testid="detail-section"[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? '')).toBe(shownText(madeSection([7, 7], [9, 9])));
+  });
+
+  it('the Alignments of a subject whose text could not be made say why once, and keep its outfmt 6 row', async () => {
+    const { results } = setup({ made: new NotMadeError('run 1 keeps no archive') });
+    await results.open('r1');
+    await settle();
+    results.selectSubject(2);
+    await settle();
+    await settle();
+    const html = await renderHtml(AlignmentsView, { results, state: results.state.get() });
+    expect(html).not.toContain('data-testid="detail-heading"');
+    expect(html).not.toContain('data-testid="detail-error"');
+    expect(shownText(/<p[^>]*data-testid="alignments-not-shown"[^>]*>([\s\S]*?)<\/p>/.exec(html)?.[1] ?? '')).toBe(
+      'The description and alignments of this subject are not shown: run 1 keeps no archive.',
+    );
+    expect(html).not.toContain('data-testid="alignments-retry"');
+    expect(shownText(/data-testid="detail-row"[^>]*>([\s\S]*?)<\/pre>/.exec(html)?.[1] ?? '')).toBe('q0 s2 99.000 50 0 0 7 7 9 9 1e-12 70');
+
+    // A failure of the page's side can be tried again.
+    const page = setup({ made: new Error('The Data worker stopped') });
+    await page.results.open('r1');
+    await settle();
+    page.results.selectSubject(2);
+    await settle();
+    await settle();
+    expect(await renderHtml(AlignmentsView, { results: page.results, state: page.results.state.get() })).toContain('data-testid="alignments-retry"');
+  });
 });
 
 describe("the Run select's options (ResultsPanel)", () => {
@@ -928,10 +1136,10 @@ describe('ResultsBrowser', () => {
       ['q0', 3, 4],
       ['q1', 0, 0],
     ]);
-    expect(state.subjects.map((s) => [s.sIdx, s.first.sseqid, s.first.bitscore, s.hspCount, s.inOutfmt0])).toEqual([
-      [1, 's1', '90', 2, true],
-      [0, 's0', '70', 1, true],
-      [2, 's2', '70', 1, false],
+    expect(state.subjects.map((s) => [s.sIdx, s.first.sseqid, s.first.bitscore, s.hspCount, s.text])).toEqual([
+      [1, 's1', '90', 2, 'stored'],
+      [0, 's0', '70', 1, 'stored'],
+      [2, 's2', '70', 1, 'making'],
     ]);
     expect(state.hsp).toEqual({ runId: 'r1', qIdx: 0, round: 0, rank: 0 });
     expect(state.hsps.map((h) => [h.id.rank, h.orientation])).toEqual([
@@ -1478,11 +1686,11 @@ describe('ResultsBrowser', () => {
       ],
     });
     await results.open('r1');
-    const ranges = () => results.state.get().ranges.map((r) => [r.id.rank, r.n, r.from, r.to, r.inOutfmt0]);
+    const ranges = () => results.state.get().ranges.map((r) => [r.id.rank, r.n, r.from, r.to, r.text]);
     expect(results.state.get().sIdx).toBe(1);
     expect(ranges()).toEqual([
-      [0, 1, 101, 150, true],
-      [2, 2, 280, 300, true],
+      [0, 1, 101, 150, 'stored'],
+      [2, 2, 280, 300, 'stored'],
     ]);
     // The HSP table's order does not change the Ranges' or replace subjects/ranges references.
     const subjectsBefore = results.state.get().subjects;
@@ -1492,17 +1700,17 @@ describe('ResultsBrowser', () => {
     expect(results.state.get().ranges).toBe(rangesBefore);
     expect(results.state.get().hsps.map((h) => h.id.rank)).toEqual([2, 0]);
     expect(ranges()).toEqual([
-      [0, 1, 101, 150, true],
-      [2, 2, 280, 300, true],
+      [0, 1, 101, 150, 'stored'],
+      [2, 2, 280, 300, 'stored'],
     ]);
     // Sorting back to rank ascending restores the engine's order.
     results.setHspSort({ key: 'rank', descending: false });
     expect(results.state.get().hsps.map((h) => h.id.rank)).toEqual([0, 2]);
     // A filter that hides the first HSP keeps the second's number.
     results.setFilters({ maxEValue: 1e-15 });
-    expect(ranges()).toEqual([[2, 2, 280, 300, true]]);
+    expect(ranges()).toEqual([[2, 2, 280, 300, 'stored']]);
     results.selectSubject(0);
-    expect(ranges()).toEqual([[1, 1, 1, 41, true]]);
+    expect(ranges()).toEqual([[1, 1, 1, 41, 'stored']]);
     results.setFilters({ minBitScore: 1000 });
     expect(results.state.get().ranges).toEqual([]);
   });

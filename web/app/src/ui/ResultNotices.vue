@@ -1,9 +1,11 @@
 <script setup lang="ts">
 // What the lists of the selected query do not show, and why (design §11.2): a dry run, no hits, HSPs
 // hidden by the view filters, a hit list that reached its limit (more subjects may match;
-// it is not said that they do), and subjects whose alignments outfmt 0 does not show.
+// it is not said that they do), and which subjects' alignments the run's outfmt 0 holds, the others' being shown from
+// the text that blast_formatter makes from the run's archive (DECISIONS 66).
 import { computed } from 'vue';
-import { noHspReason, type ResultsState } from '../application/results';
+import { negativeList, noHspReason, sentence, type ResultsState } from '../application/results';
+import { archiveOf } from '../application/run-kept';
 import { flagGiven } from '../domain/result-index';
 import { formatCount } from './format';
 import { NO_HSP_TEXT } from './no-hsp-text';
@@ -39,6 +41,37 @@ const reason = computed(() => noHspReason(props.state));
 /** What the engine wrote to the warnings (BLAST+'s "Query is Empty!"), as it wrote it. */
 const engineWarnings = computed(() => props.state.loaded?.diagnostics.trim() ?? '');
 const plural = (count: number, one: string, many = `${one}s`) => `${formatCount(count)} ${count === 1 ? one : many}`;
+
+/**
+ * The subjects of the selected query whose text the run's outfmt 0 does not hold, in words: "subjects 251 to 500" where
+ * it holds the first ones in the engine's order, else "the other 3 subjects", or "this query's 500 subjects" where it
+ * could not be written; and whether they are several.
+ */
+const others = computed(() => {
+  const all = totals.value?.subjects ?? 0;
+  const stored = props.state.outfmt0Subjects;
+  const count = all - stored;
+  if (outfmt0Error.value !== undefined) return { words: `this query's ${plural(all, 'subject')}`, several: all !== 1 };
+  if (sorted.value || outfmt0.value?.separate === true) return { words: `the other ${plural(count, 'subject')}`, several: count !== 1 };
+  const words = count === 1 ? `subject ${formatCount(all)}` : `subjects ${formatCount(stored + 1)} to ${formatCount(all)}`;
+  return { words, several: count !== 1 };
+});
+/**
+ * What the notice says of the text made from the run's archive (`ResultsState.made`): being made, not made and why, or
+ * shown from it (also before it is first needed, where the run has an archive that can be read).
+ */
+const madeWords = computed(() => {
+  const { words, several } = others.value;
+  const made = props.state.made;
+  if (made?.phase === 'making') return `Making the descriptions and alignments of ${words} from the run's archive (blast_formatter).`;
+  if (made?.phase === 'failed') return `The descriptions and alignments of ${words} are not shown: ${sentence(made.reason)}`;
+  const loaded = props.state.loaded;
+  const archive = loaded === undefined ? undefined : archiveOf(loaded.run);
+  if (made === undefined && (archive === undefined || 'lost' in archive)) return '';
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)} ${several ? 'are' : 'is'} shown from the run's archive, formatted by blast_formatter.`;
+});
+/** The negative list whose made headings of several definition lines are not shown (`ResultsState.withheldHeadings`). */
+const withheldBy = computed(() => negativeList(props.state.loaded?.run.snapshot.argv ?? []) ?? '');
 </script>
 
 <template>
@@ -81,46 +114,45 @@ const plural = (count: number, one: string, many = `${one}s`) => `${formatCount(
         ({{ limitGiven ? '' : 'the default of ' }}<OptionName :name="limitFlag" />: {{ formatCount(limit) }}). More
         subjects may match; a search with a larger <OptionName :name="limitFlag" /> would show them.
       </p>
-      <p v-if="totals.subjects > 0 && outfmt0Error !== undefined" class="notice" data-testid="results-notice" data-kind="outfmt0-failed">
-        outfmt 0 could not be written (its error is <PlaceWords :parts="outfmt0Error" />), so no alignment is linked to this query's
-        {{ plural(totals.subjects, 'subject') }}. outfmt 6 and 7 hold the HSPs.
-      </p>
       <p
-        v-else-if="totals.subjects > 0 && state.outfmt0Subjects < totals.subjects && outfmt0 === undefined"
+        v-if="totals.subjects > 0 && state.outfmt0Subjects < totals.subjects"
         class="notice"
         data-testid="results-notice"
-        data-kind="outfmt0-partial"
+        :data-kind="outfmt0Error === undefined ? 'outfmt0-partial' : 'outfmt0-failed'"
+        :data-made="state.made?.phase ?? 'none'"
       >
-        outfmt 0 shows the alignments of the first {{ plural(state.outfmt0Subjects, 'subject') }} of this query<template v-if="sorted">
-          in its order of <OptionName name="-sorthits" /></template
-        >
-        (<OptionName name="-num_alignments" />: 250, or <OptionName name="-max_target_seqs" /> when it is
-        given). The other subjects' HSPs are in outfmt 6 and 7.
-      </p>
-      <p
-        v-else-if="totals.subjects > 0 && state.outfmt0Subjects < totals.subjects && outfmt0 !== undefined"
-        class="notice"
-        data-testid="results-notice"
-        data-kind="outfmt0-partial"
-      >
-        <template v-if="outfmt0.separate"
-          >outfmt 0's alignments are linked to {{ formatCount(state.outfmt0Subjects) }} of this query's {{ plural(totals.subjects, 'subject') }}<template
-            v-if="outfmt0.alignments !== undefined"
-          >
+        <template v-if="outfmt0Error !== undefined">outfmt 0 could not be written (its error is <PlaceWords :parts="outfmt0Error" />).</template>
+        <template v-else-if="outfmt0?.separate"
+          >The run's outfmt 0 holds the alignments of {{ formatCount(state.outfmt0Subjects) }} of this query's
+          {{ plural(totals.subjects, 'subject') }} as outfmt 6 and 7 keep their HSPs<template v-if="outfmt0.alignments !== undefined">
             (<OptionName name="-num_alignments" />: {{ formatCount(outfmt0.alignments) }})</template
-          >. Its search has a hit list of its own<template v-if="outfmt0.hitList !== undefined">
+          >: its search has a hit list of its own<template v-if="outfmt0.hitList !== undefined">
             ({{ plural(outfmt0.hitList, 'subject') }} per query)</template
-          >, because <OptionName name="-num_descriptions" /> and <OptionName name="-num_alignments" /> give it another
-          size than outfmt 6 and 7, so a subject's HSPs are linked only where outfmt 0 shows the alignments of exactly the HSPs that outfmt 6 and 7 keep for it.
-        </template>
-        <template v-else
-          >outfmt 0 shows the alignments of {{ plural(state.outfmt0Subjects, 'subject') }} of this query's {{ formatCount(totals.subjects) }}<template
-            v-if="outfmt0.alignments !== undefined"
+          >, because <OptionName name="-num_descriptions" /> and <OptionName name="-num_alignments" /> give it another size than outfmt 6 and
+          7.</template
+        >
+        <template v-else-if="outfmt0 === undefined"
+          >The run's outfmt 0 holds the alignments of the first {{ plural(state.outfmt0Subjects, 'subject') }} of this query<template v-if="sorted">
+            in its order of <OptionName name="-sorthits" /></template
           >
+          (<OptionName name="-num_alignments" />: 250, or <OptionName name="-max_target_seqs" /> when it is given).</template
+        >
+        <template v-else
+          >The run's outfmt 0 holds the alignments of {{ plural(state.outfmt0Subjects, 'subject') }} of this query's
+          {{ formatCount(totals.subjects) }}<template v-if="sorted"> in its order of <OptionName name="-sorthits" /></template
+          ><template v-if="outfmt0.alignments !== undefined">
             (<OptionName name="-num_alignments" />: {{ formatCount(outfmt0.alignments) }})</template
-          >.
-        </template>
-        The other subjects' HSPs are in outfmt 6 and 7.
+          >.</template
+        >
+        {{ madeWords }}
+        <template v-if="state.madeUnmatched > 0"
+          >The descriptions and alignments of {{ plural(state.madeUnmatched, 'subject') }} are not shown: their alignments in
+          blast_formatter's text are not those of the run's HSPs.</template
+        >
+        <template v-if="state.withheldHeadings > 0"
+          >The definition lines of {{ plural(state.withheldHeadings, 'subject') }} are not shown: <OptionName :name="withheldBy" /> leaves
+          some of their lines out of the search's output, and blast_formatter writes them all.</template
+        >
       </p>
     </template>
   </div>

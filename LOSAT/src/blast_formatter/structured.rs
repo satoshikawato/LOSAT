@@ -910,8 +910,12 @@ impl Document {
                     let (located, index) = match &mut obj1_entries {
                         Some(located) => located,
                         None => {
-                            let located =
-                                object_queries(&inputs, obj1, &subject_bioseqs, STRUCTURED_FORMATS)?;
+                            let located = object_queries(
+                                &inputs,
+                                obj1,
+                                &subject_bioseqs,
+                                STRUCTURED_FORMATS,
+                            )?;
                             let mut index = MatchIndex::default();
                             for (at, entry) in located.iter().enumerate() {
                                 if let Some(loc) = entry.location().filter(|_| entry.found()) {

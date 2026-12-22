@@ -638,7 +638,11 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
         index.add(id, added);
         for probe in &ids {
             let scan = ids[..=added].iter().position(|each| same(each, probe));
-            assert_eq!(index.first(probe, |at| same(&ids[at], probe)), scan, "{probe:?}");
+            assert_eq!(
+                index.first(probe, |at| same(&ids[at], probe)),
+                scan,
+                "{probe:?}"
+            );
             let scan = (0..=added).find(|&at| at % 3 != 0 && same(&ids[at], probe));
             let found = index.first(probe, |at| at % 3 != 0 && same(&ids[at], probe));
             assert_eq!(found, scan, "{probe:?} (a condition)");
@@ -657,12 +661,18 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
     for probe in &ids {
         let holds = |at: usize| entries[at].iter().any(|each| same(each, probe));
         let scan = (0..entries.len()).find(|&at| holds(at));
-        assert_eq!(index.first(probe, holds), scan, "{probe:?} (entries of several ids)");
+        assert_eq!(
+            index.first(probe, holds),
+            scan,
+            "{probe:?} (entries of several ids)"
+        );
     }
     // Pairs that `compare` finds the same are among them (versions, alternatives, local strings).
     let pairs = |a: usize, b: usize| same(&ids[a], &ids[b]);
     assert!(pairs(0, 2) && pairs(1, 2) && !pairs(0, 1) && !pairs(0, 9));
     assert!(pairs(4, 5) && pairs(5, 6) && !pairs(4, 7) && pairs(4, 8));
     assert!(pairs(14, 15) && pairs(16, 17) && !pairs(17, 18) && !pairs(17, 19) && pairs(20, 21));
-    assert!(ids.iter().all(|id| !same(&ids[13], id) && !same(id, &ids[13])));
+    assert!(ids
+        .iter()
+        .all(|id| !same(&ids[13], id) && !same(id, &ids[13])));
 }

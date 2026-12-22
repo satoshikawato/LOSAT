@@ -522,8 +522,7 @@ fn match_keys_with(id: &ParsedSeqId, emit: impl FnMut(u64)) {
 
 /// Calls `emit` for each key of [`match_keys`] as the hasher `H` hashes its values: keys that a
 /// caller compares with keys of the same `H` alone ([`MatchIndex`]) can take a hasher faster
-/// than [`match_keys`]'s, which other key sets
-/// share (`scope_keys`).
+/// than [`match_keys`]'s, which other key sets share (`scope_keys`).
 pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
     id: &ParsedSeqId,
     mut emit: impl FnMut(u64),

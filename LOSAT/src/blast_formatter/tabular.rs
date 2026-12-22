@@ -66,9 +66,7 @@ use crate::report::tabular_seqalign::{
 };
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
-use crate::seqid::defline_set::{
-    compare, compare_ordered, tabular_id, MatchIndex, Sic, TabularId,
-};
+use crate::seqid::defline_set::{compare, compare_ordered, tabular_id, MatchIndex, Sic, TabularId};
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession,
@@ -463,9 +461,8 @@ pub(super) fn shown_of(ids: &[QueryIds<'_>]) -> Vec<Option<usize>> {
                 return Some(q);
             };
             index.first(id, |s| {
-                ids[s][0].is_some_and(|other| {
-                    std::ptr::eq(other, id) || compare(other, id) == Sic::Yes
-                })
+                ids[s][0]
+                    .is_some_and(|other| std::ptr::eq(other, id) || compare(other, id) == Sic::Yes)
             })
         })
         .collect()
@@ -707,8 +704,8 @@ impl<'r> QueryEntry<'r> {
     }
 
     /// The query of a later object of one XML2/JSON scope whose Seq-id this query location's
-    /// lookup resolved (`structured::ScopeIds::obj1_located`): the scope gives the handle that it kept, so
-    /// the query is this sequence, not a location whose block loads it again.
+    /// lookup resolved (`structured::ScopeIds::obj1_located`): the scope gives the handle that it
+    /// kept, so the query is this sequence, not a location whose block loads it again.
     pub(super) fn kept(&self) -> Self {
         QueryEntry {
             location: None,

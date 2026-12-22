@@ -6,7 +6,7 @@
 //   "FASTA (aligned sequences)" writes it (BLAST web page, 2026-12-22). A region is the HSP's interval (`hit`), that interval with left and right flanks on the record's axis (`flanked`, left toward position 1), or the whole record
 //   (`whole`). Several HSPs on one record of one result list (a run's, or a PSI-BLAST round's) give one sequence each
 //   (`separate`, overlaps kept) or one interval from their smallest to their largest position (`spanning`); nothing else
-//   is merged. `whole` gives one sequence per record. Ends cut a region (the screen lists the interval asked for). The
+//   is merged. `whole` gives one sequence per record. The record's ends cut a region (the plan keeps the interval asked for: `ClippedInterval.requested`, coordinates.ts). The
 //   header is NCBI's, as its files of "FASTA (complete sequence)" and "FASTA (aligned sequences)" have it (BLAST web page,
 //   2026-12-22; BLAST+ 2.17.0 blastdbcmd writes the same):
 //

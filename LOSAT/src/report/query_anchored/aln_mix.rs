@@ -53,12 +53,17 @@
 //! row of its frame, and where that row is another HSP's, the walk on along the extra rows to one
 //! of its own HSP (`x_SecondRowFits`, or the search for the proper row of `fQuerySeqMergeOnly`)
 //! takes no account of that row's frame. There a match whose start lies 1 or 2
-//! positions after the start of a segment cuts that segment after 0 letters, and where every row
-//! of the segment has the first row's strand NCBI frees it (`MixError::NcbiFreesSegment`); a walk
-//! that meets a start 1 or 2 positions ahead makes a segment of 0 letters, stays where it is, and
-//! never ends (`MixError::NcbiRunsWithoutEnd`; line RG-KB item aln-mix).
+//! positions after the start of a segment cuts that segment after 0 letters, and where the cut's
+//! writes drop the segment's last reference NCBI frees it (`MixError::NcbiFreesSegment`); the
+//! start iterators that NCBI's cuts and walks step on such a row can name another segment's start
+//! (`Mix::split_rows`, `Mix::merge_match`), which this merge copies, and a cut of 0 letters at a
+//! row's last start or a step back from a row's first start leaves the row's starts
+//! (`MixError::NcbiStepsOffStarts`); a walk that meets a start 1 or 2 positions ahead makes a
+//! segment of 0 letters, stays where it is, and never ends (`MixError::NcbiRunsWithoutEnd`; line
+//! RG-KB item aln-mix).
 //! `super::write_unreadable_section` reproduces `NcbiThrows` (`NcbiException::into_io_error`, exit
-//! 255) and refuses the undefined-behavior, crash, freed, length-wrap, and endless ends. A
+//! 255) and refuses the undefined-behavior, crash, freed, length-wrap, endless, and off-starts
+//! ends. A
 //! blast_formatter archive's query row of the other molecule than its subjects (a nucleotide query
 //! row of a BLASTP section, its rows of the width 3 and the subjects' 1; a protein query row of a
 //! BLASTN section, its rows of the width 1 and the subjects' 3) mixes the widths in the same way
@@ -210,15 +215,18 @@ pub(crate) enum MixError {
     ///   `seg` stored in `SetStarts()` at `start` replaces the `CRef` in that row's map, and on a row of the
     ///   first row's strand (every row of such a segment of a BLASTX section) nothing else holds
     ///   the old segment, so the replacement on its last row frees it while `ITERATE` still walks
-    ///   its `m_StartIts` (alnmerger.cpp:598-614).
+    ///   its `m_StartIts` (alnmerger.cpp:598-614; `Mix::split_rows` counts the `CRef`s).
     /// - The look back's split (`Mix::place`): a match whose start on a row of the width 3 lies 1
     ///   or 2 positions after the start of a segment of that row (a start of another frame, which
     ///   only a section that mixes the widths puts on one row, module doc) cuts that segment after
-    ///   0 of its letters, so each row's write of the new segment at its own start plus 0 replaces
-    ///   the row's `CRef` of the old one. Where every row of the old segment is of the first row's
-    ///   strand, the write on its last row frees it while `ITERATE` still walks its `m_StartIts`
-    ///   (alnmerger.cpp:533-563; official NCBI BLAST+ 2.17.0 ended with SIGSEGV or did not end in
-    ///   our runs, line RG-KB item aln-mix, where LOSAT panicked before).
+    ///   0 of its letters, so each row's write of the new segment at its start iterator's position
+    ///   plus 0 replaces the `CRef` there. Where the write of a row drops the old segment's last
+    ///   `CRef` (each start iterator names the segment's own start and every row is of the first
+    ///   row's strand; a start iterator that names another segment's start leaves it held,
+    ///   `Mix::split_rows`), NCBI frees it while `ITERATE` still walks its `m_StartIts`
+    ///   (alnmerger.cpp:533-563; official NCBI BLAST+ 2.17.0 ended with SIGSEGV in our runs,
+    ///   fixture rows `alnmix_n458_1` and `alnmix_n209_1` of line RG-KB item aln-mix, where LOSAT
+    ///   panicked or ran until it was out of memory before).
     /// - `FillUnalignedRegions` (`Mix::fill_unaligned_regions`): the fill after a segment of
     ///   length 0 of a row starts at that segment's own start, so `seg` stored in
     ///   `row->SetStarts()` at `new_start` (alnsegments.cpp:323) replaces the row's `CRef` of it;
@@ -272,6 +280,19 @@ pub(crate) enum MixError {
     /// it failed). `super::write_unreadable_section` and `super::refuse_other_row_merge` refuse the
     /// report there.
     NcbiRunsWithoutEnd,
+    /// NCBI's merge steps off a row's starts and keeps the iterator as a segment's start, whose
+    /// later use is undefined behavior: a cut of 0 letters at a row's last start, where
+    /// `++tmp_start_i` stores `end()` as the new segment's start iterator on that row
+    /// (alnmerger.cpp:544,608, `Mix::split_rows`), or the walk of a match's second row whose
+    /// `start2_i` lags behind its position at the row's first start, where `start2_i--`
+    /// decrements `begin()` (alnmerger.cpp:784, `Mix::merge_match`). Only a row of the width 3
+    /// with starts of two frames gets there (a section that mixes the widths, module doc).
+    /// Official NCBI BLAST+ 2.17.0 did not end in our runs of three such sections (line RG-KB
+    /// item aln-mix: the random hand-made BLASTN archives n172, n367 and n443 of its probe
+    /// prb63b, stopped after 30 s), which is no checkable result (PD-LOSAT-NCBI-DEFECTS rule
+    /// 3). `super::write_unreadable_section` and `super::refuse_other_row_merge` refuse the
+    /// report there.
+    NcbiStepsOffStarts,
 }
 
 /// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnseq.hpp:139-185
@@ -910,14 +931,11 @@ impl Mix {
                 let lo_key = lo_start_i.expect("a start before the match's");
                 let prev_seg = self.seqs[seq1].starts[&lo_key] as usize;
                 if lo_key + span(self.segs[prev_seg].len, width1) > start1 {
+                    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:533-563
+                    // A cut after 0 letters (`start1` 1 or 2 positions after `lo_key` on a row of
+                    // the width 3) writes the new segment at each row's start of `prev_seg` plus
+                    // 0, which can free it (`split_rows`).
                     let len1 = letters_in(start1 - lo_key, width1);
-                    if len1 == 0 && self.one_strand(prev_seg, seq1) {
-                        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:533-563
-                        // A cut after 0 letters (`start1` 1 or 2 positions after `lo_key` on a row
-                        // of the width 3): each row's write at its own start plus 0 replaces its
-                        // `CRef` of `prev_seg`, the last one frees it (`NcbiFreesSegment`).
-                        return Err(MixError::NcbiFreesSegment);
-                    }
                     let len2 = self.segs[prev_seg].len - len1;
                     let seg = self.merge_segment(len2);
                     self.seqs[seq1].starts.insert(start1, seg as u32);
@@ -938,19 +956,11 @@ impl Mix {
                 Some(key) if key == start => {
                     let prev_seg = self.seqs[seq1].starts[&key] as usize;
                     let prev_len = self.segs[prev_seg].len;
-                    if prev_len > curr_len && curr_len == 0 {
-                        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:598-606
-                        // A match of length 0 at a longer segment's start (`NcbiFreesSegment`):
-                        // `curr_len` times `seq->m_Width` is 0, so each row's `CRef` of `prev_seg` is
-                        // replaced. Only rows of the first row's strand reach this (a row of the
-                        // other strand would keep a reference).
-                        return Err(if self.one_strand(prev_seg, seq1) {
-                            MixError::NcbiFreesSegment
-                        } else {
-                            MixError::Internal("a match of length 0 in a segment of two strands")
-                        });
-                    }
                     if prev_len > curr_len {
+                        // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:584-639
+                        // (A match of length 0 at a longer segment's start splits it at 0
+                        // letters: each row's write of the new segment at its start of `prev_seg`
+                        // plus 0, which can free it, `split_rows`.)
                         let len1 = prev_len - curr_len;
                         let seg = self.merge_segment(len1);
                         start += span(curr_len, width1);
@@ -1015,13 +1025,29 @@ impl Mix {
     /// strand, whose letters run the other way, starts `prev_seg` after its first `len2` and `seg`
     /// at the old start.
     ///
-    /// The start after a row's `tmp_start` is the new one, except after a cut of 0 letters (the
-    /// look back of `place`, where `len1` is 0 and the write replaces the entry at `tmp_start`).
-    /// There a row whose last start is `tmp_start` has none after it: NCBI stores `end()` as the
-    /// segment's start on that row and reads it later, undefined behavior that only a segment
-    /// with rows on both strands reaches (on one strand `place` stops at NCBI's free first, as
-    /// `MixError::NcbiFreesSegment`), and no section that a search writes has such a segment:
-    /// `MixError::Internal`.
+    /// Each write replaces the `CRef` that the row's map held at its position, and the first row
+    /// write after which no map holds `prev_seg` (`Mix::held`; `seg` already holds the new
+    /// segment, as NCBI's `seg = new` comes before the loop) frees it while `ITERATE` still walks
+    /// its `m_StartIts`: `MixError::NcbiFreesSegment`. A row of the other strand keeps it (its
+    /// first write puts it `len2` letters on, at least one). On a row of `seq1`'s strand a cut of
+    /// 0 letters (`len1` 0: a match 1 or 2 positions into a segment of a row of the width 3 in the
+    /// look back of `place`, or of length 0 at a segment's start) writes at `tmp_start` itself,
+    /// which replaces `prev_seg` where `tmp_start` is its start. A start iterator can name another
+    /// segment's start (a row of the width 3 with starts of two frames: the iterator steps of
+    /// NCBI's cuts and walks, which this merge copies, leave it on the start after the one its
+    /// segment had, `split_rows` and `merge_match`), so such a write can replace another segment
+    /// and leave `prev_seg` held, and a write of a longer cut can replace it: NCBI's reference
+    /// count decides, not the strands. A replaced segment other than `prev_seg` that nothing
+    /// holds any more is freed without a later read (no list holds it; `x_Merge` reads segments
+    /// through the rows' maps).
+    ///
+    /// The start after a row's `tmp_start` is the new one, except after a cut of 0 letters, where
+    /// it is the start after `tmp_start`, and a row whose last start is `tmp_start` has none:
+    /// NCBI's `++tmp_start_i` stores `end()` as the new segment's start on that row
+    /// (alnmerger.cpp:544,608), whose later use is undefined behavior
+    /// (`MixError::NcbiStepsOffStarts`, after the loop, which can still free `prev_seg` first).
+    ///
+    /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:533-563,592-628
     fn split_rows(
         &mut self,
         seq1: SeqIx,
@@ -1032,38 +1058,34 @@ impl Mix {
     ) -> Result<(), MixError> {
         let plus1 = self.seqs[seq1].positive_strand;
         let rows: Vec<(SeqIx, u64)> = self.segs[prev_seg].start_its.values().copied().collect();
+        let mut steps_off = false;
         for (seq, tmp_start) in rows {
             let width = self.seqs[seq].width;
             if self.seqs[seq].positive_strand == plus1 {
                 let at = tmp_start + span(len1, width);
-                self.seqs[seq].starts.insert(at, seg as u32);
-                let after = next(&self.seqs[seq].starts, Some(tmp_start)).ok_or(
-                    MixError::Internal("a cut of 0 letters at a row's last start"),
-                )?;
-                self.set_start_iterator(seg, seq, after);
+                let replaced = self.seqs[seq].starts.insert(at, seg as u32);
+                if replaced == Some(prev_seg as u32) && !self.held(prev_seg) {
+                    return Err(MixError::NcbiFreesSegment);
+                }
+                match next(&self.seqs[seq].starts, Some(tmp_start)) {
+                    Some(after) => self.set_start_iterator(seg, seq, after),
+                    None => steps_off = true,
+                }
             } else {
                 let at = tmp_start + span(len2, width);
                 self.seqs[seq].starts.insert(at, prev_seg as u32);
                 self.seqs[seq].starts.insert(tmp_start, seg as u32);
                 self.set_start_iterator(seg, seq, tmp_start);
-                let after = next(&self.seqs[seq].starts, Some(tmp_start)).ok_or(
-                    MixError::Internal("a cut of 0 letters at a row's last start"),
-                )?;
+                // `at` lies after `tmp_start` (`len2` is at least 1).
+                let after = next(&self.seqs[seq].starts, Some(tmp_start))
+                    .ok_or(MixError::Internal("the start after a cut of the other strand"))?;
                 self.set_start_iterator(prev_seg, seq, after);
             }
         }
+        if steps_off {
+            return Err(MixError::NcbiStepsOffStarts);
+        }
         Ok(())
-    }
-
-    /// Whether every row of `seg` has `seq1`'s strand: then a write of another segment at each
-    /// row's start of `seg` replaces every `CRef` of it, and NCBI frees it
-    /// (`MixError::NcbiFreesSegment`); a row of the other strand keeps one.
-    fn one_strand(&self, seg: SegIx, seq1: SeqIx) -> bool {
-        let plus1 = self.seqs[seq1].positive_strand;
-        self.segs[seg]
-            .start_its
-            .values()
-            .all(|&(seq, _)| self.seqs[seq].positive_strand == plus1)
     }
 
     /// `x_Merge` for these flags, then `BuildRows`, `Build` with false, true and false,
@@ -1390,8 +1412,21 @@ impl Mix {
                     }
                 }
             } else {
+                // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:779-795
+                // `start2_i--` steps back from the iterator that the last turn's `start2_i++`
+                // left, which names the new start only where that was the first start after
+                // `start`. A segment whose letters on the row span a start of another frame (a
+                // row of the width 3 with starts of two frames) leaves it behind `start`, and the
+                // step back names the start before it, which becomes the segment's start
+                // iterator here and the walk's `start2_i`; at the row's first start it is NCBI's
+                // decrement of `begin()`, undefined behavior (`MixError::NcbiStepsOffStarts`).
                 self.seqs[row].starts.insert(start, seg as u32);
-                start2_i = Some(start);
+                let starts2 = &self.seqs[row].starts;
+                if start2_i.is_some() && start2_i == begin(starts2) {
+                    return Err(MixError::NcbiStepsOffStarts);
+                }
+                let at = prev(starts2, start2_i).expect("a start before `start2_i` or the last");
+                start2_i = Some(at);
                 let key = (self.seqs[row].seq_idx, self.seqs[row].child_idx);
                 if self.segs[seg].start_its.contains_key(&key) {
                     return Err(MixError::NcbiThrows(NcbiException::new(
@@ -1399,7 +1434,7 @@ impl Mix {
                         X_MERGE_START_ITERATOR_MESSAGE,
                     )));
                 }
-                self.set_start_iterator(seg, row, start);
+                self.set_start_iterator(seg, row, at);
             }
             start += span(self.segs[seg].len, width2);
             start2_i = next(&self.seqs[row].starts, start2_i);

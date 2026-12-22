@@ -346,7 +346,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
       </p>
       <!-- The fields on one line of the template: the spaces between them are part of the text. -->
       <p class="alignments-summary" data-testid="alignments-summary">
-        <span><strong>Sequence ID:</strong> {{ subject.first.sseqid }}</span>  <span><strong>Length:</strong> {{ formatCount(subject.length) }}</span>  <span><strong>Number of Matches:</strong> {{ formatCount(subject.hspCount) }}<template v-if="ranges.length < subject.hspCount"> ({{ formatCount(ranges.length) }} shown)</template></span>
+        <span><strong>Sequence ID:</strong> {{ subject.first.sseqid }}</span>  <span><strong>Length:</strong> {{ formatCount(subject.length) }}</span>  <span><strong>Number of Matches:</strong> {{ formatCount(subject.hspCount) }}<template v-if="ranges.length < subject.hspCount"> ({{ formatCount(ranges.length) }} shown)</template><template v-if="subject.atHspLimit"> <span class="badge" title="The subject has as many HSPs as -max_hsps keeps" data-testid="hsp-limit">max</span></template></span>
       </p>
 
       <HspTable :results="results" :state="state" @chosen="reveal($event)" />

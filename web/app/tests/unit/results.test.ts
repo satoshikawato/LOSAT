@@ -23,7 +23,9 @@ import {
   sortSubjects,
   windowAround,
   type SubjectGroup,
+  type SubjectSortKey,
 } from '../../src/domain/result-index';
+import { subjectTable, subjectValues } from '../../src/domain/subject-values';
 import { approvedDifference } from '../../src/domain/ncbi-difference';
 import type { RunRecord, RunSnapshot } from '../../src/domain/run';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
@@ -52,6 +54,8 @@ interface Spec {
   readonly text?: { readonly e?: string; readonly bits?: string };
   /** The outfmt 0 text of the subject's heading and of the HSP's section, where they are not the plain ones. */
   readonly out0?: { readonly heading?: string; readonly section?: string };
+  /** NCBI's table has no row for the subject (at its first HSP). */
+  readonly noValues?: true;
 }
 
 const SPECS: readonly Spec[] = [
@@ -60,6 +64,25 @@ const SPECS: readonly Spec[] = [
   { q: 0, s: 0, bits: 70, e: 1e-12, coords: [5, 45, 1, 41] },
   { q: 0, s: 2, bits: 70, e: 1e-12, coords: [7, 7, 9, 9], shown: false },
 ];
+
+/** Stream 15 of the run: one line for each query, round and subject, in the order of their first HSPs. */
+function subjectLines(specs: readonly Spec[]): Uint8Array {
+  const groups = new Map<string, Spec[]>();
+  for (const spec of specs) {
+    const key = `${spec.q}:${spec.round ?? 0}:${spec.s}`;
+    groups.set(key, [...(groups.get(key) ?? []), spec]);
+  }
+  const lines = [...groups.values()].map((hsps) => {
+    const { q, s, round, noValues } = hsps[0]!;
+    const best = hsps.reduce((a, b) => (b.bits > a.bits ? b : a));
+    const total = hsps.reduce((sum, hsp) => sum + hsp.bits, 0);
+    const numbers = { max_score: best.bits, total_score: total, query_cover: 10 * (s + 1), e_value: best.e, percent_identity: 90 + s };
+    const text = { max_score: `${best.bits} bits`, total_score: `${total} bits`, query_cover: `${10 * (s + 1)}%`, e_value: `${best.e} E`, percent_identity: `${90 + s}.00%` };
+    const none = { max_score: null, total_score: null, query_cover: null, e_value: null, percent_identity: null, text: null };
+    return JSON.stringify({ q_idx: q, s_idx: s, ...(round === undefined ? {} : { round }), ...(noValues ? none : { ...numbers, text }) });
+  });
+  return new TextEncoder().encode(lines.map((line) => `${line}\n`).join(''));
+}
 
 function makeRun(specs: readonly Spec[] = SPECS) {
   let out6 = '';
@@ -108,7 +131,7 @@ function makeRun(specs: readonly Spec[] = SPECS) {
       ...(spec.round === undefined ? {} : { round: spec.round }),
     });
   });
-  return { records, out6: new TextEncoder().encode(out6), out0: new TextEncoder().encode(out0) };
+  return { records, scores: subjectLines(specs), out6: new TextEncoder().encode(out6), out0: new TextEncoder().encode(out0) };
 }
 
 describe('outfmt 6 rows and outfmt 0 headings', () => {
@@ -173,11 +196,16 @@ describe('the HSP table and its index', () => {
   it('sorts subjects and HSPs by engine values, ties in the engine order', () => {
     const subjects = index.queries.get(0)!.subjects;
     const order = (list: readonly SubjectGroup[]) => list.map((s) => s.sIdx);
-    expect(order(sortSubjects(subjects, { key: 'bitScore', descending: true }, table, () => 0))).toEqual([1, 0, 2]);
-    expect(order(sortSubjects(subjects, { key: 'bitScore', descending: false }, table, () => 0))).toEqual([0, 2, 1]);
-    expect(order(sortSubjects(subjects, { key: 'eValue', descending: false }, table, () => 0))).toEqual([1, 0, 2]);
-    expect(order(sortSubjects(subjects, { key: 'hsps', descending: true }, table, () => 0))).toEqual([1, 0, 2]);
-    expect(order(sortSubjects(subjects, { key: 'length', descending: true }, table, (s) => [10, 5, 20][s]!))).toEqual([2, 0, 1]);
+    const values = subjectValues(subjectTable(makeRun().scores), 0, 0);
+    const by = (key: SubjectSortKey, descending: boolean) => order(sortSubjects(subjects, { key, descending }, table, (s) => [10, 5, 20][s]!, values));
+    expect(by('max_score', true)).toEqual([1, 0, 2]);
+    expect(by('max_score', false)).toEqual([0, 2, 1]);
+    expect(by('total_score', true)).toEqual([1, 0, 2]);
+    expect(by('query_cover', true)).toEqual([2, 1, 0]);
+    expect(by('e_value', false)).toEqual([1, 0, 2]);
+    expect(by('percent_identity', true)).toEqual([2, 1, 0]);
+    expect(by('length', true)).toEqual([2, 0, 1]);
+    expect(by('order', true)).toEqual([2, 0, 1]);
     const rows = subjects[0]!.rows;
     expect(sortHsps(rows, { key: 'bitScore', descending: false }, table).map((r) => table.index[r])).toEqual([1, 0]);
     expect(sortHsps(rows, { key: 'sStart', descending: true }, table).map((r) => table.index[r])).toEqual([1, 0]);
@@ -399,6 +427,7 @@ function setup(
         if (options.unreadable === true) throw new Error('the stored records are gone');
         return hspTable(run.records);
       },
+      readSubjectTable: async () => subjectTable(run.scores.slice()),
       readOutput: async (_id, format) => (format === 6 ? run.out6.slice() : run.out0.slice()),
       readOutputRange: (_id, _format, start, end) =>
         new Promise((resolve, reject) => {
@@ -1346,28 +1375,32 @@ describe('ResultsBrowser', () => {
     expect(detail!.section).toBe(' Score = 70 bits\n\nQuery  5  ACGT  45\n');
   });
 
-  it('filters by the E value and bit score that the lists show: 0.0 is 0, 123 is 123 (WA-RS-01)', async () => {
-    // NCBI writes an E value below 1e-180 as 0.0, and a bit score of 100 or more without decimals.
+  it('filters by the E value and bit score that the lists show: 0.0 is 0, 122 is 122 (WA-RS-01)', async () => {
+    // NCBI's outfmt 6 writes an E value below 1e-180 as 0.0, one below 0.0009 with two decimals, and a
+    // bit score above 99.9 with its fraction cut off (122.6 as 122).
     const specs: readonly Spec[] = [
       { q: 0, s: 0, bits: 400.4, e: 3e-200, coords: [1, 50, 1, 50], text: { e: '0.0', bits: '400' } },
-      { q: 0, s: 1, bits: 122.6, e: 2.4e-50, coords: [1, 50, 1, 50], text: { e: '2e-50', bits: '123' } },
-      { q: 0, s: 2, bits: 40.2, e: 1e-5, coords: [1, 50, 1, 50], text: { e: '1e-05', bits: '40.2' } },
+      { q: 0, s: 1, bits: 122.6, e: 2.443e-50, coords: [1, 50, 1, 50], text: { e: '2.44e-50', bits: '122' } },
+      { q: 0, s: 2, bits: 40.2, e: 1e-5, coords: [1, 50, 1, 50], text: { e: '1.00e-05', bits: '40.2' } },
     ];
     const { results } = setup({ specs });
     await results.open('r1');
     const shown = () => results.state.get().subjects.map((s) => [s.sIdx, s.first.evalue, s.first.bitscore]);
     results.setFilters({ maxEValue: 0 });
     expect(shown()).toEqual([[0, '0.0', '400']]);
-    results.setFilters({ maxEValue: 2e-50 });
+    results.setFilters({ maxEValue: 2.44e-50 });
     expect(shown()).toEqual([
       [0, '0.0', '400'],
-      [1, '2e-50', '123'],
+      [1, '2.44e-50', '122'],
     ]);
-    results.setFilters({ minBitScore: 123 });
+    results.setFilters({ minBitScore: 122 });
     expect(shown()).toEqual([
       [0, '0.0', '400'],
-      [1, '2e-50', '123'],
+      [1, '2.44e-50', '122'],
     ]);
+    // 122.6 is above the bound, the 122 that the list shows is not.
+    results.setFilters({ minBitScore: 122.5 });
+    expect(shown()).toEqual([[0, '0.0', '400']]);
     results.setFilters({ minBitScore: 400.4 });
     expect(shown()).toEqual([]);
     expect(results.state.get().hidden).toEqual({ subjects: 3, hsps: 3 });
@@ -1477,12 +1510,85 @@ describe('ResultsBrowser', () => {
     expect(state.subjects.map((s) => s.sIdx)).toEqual([1, 0, 2]);
   });
 
+  it("shows NCBI's columns with the strings of the engine, and no HSPs column", async () => {
+    const { results } = setup();
+    await results.open('r1');
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    expect([...html.matchAll(/data-col="(\w+)"/g)].map((m) => m[1])).toEqual([
+      'order', 'description', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length', 'sseqid',
+    ]);
+    expect(html).not.toContain('HSPs');
+  });
+
+  it("says in each of its five cells why a subject without a row in NCBI's table has no values", async () => {
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 0, bits: 50, e: 1e-16, coords: [5, 45, 1, 41] },
+        { q: 0, s: 1, bits: 95, e: 0, coords: [1, 9, 1, 9], noValues: true },
+      ],
+    });
+    await results.open('r1');
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    // The HTML of a row's cell, by its `data-field`: from its opening tag to the next cell.
+    const cell = (sIdx: number, field: string) => {
+      const row = html.slice(html.indexOf(`data-testid="subject-row-${sIdx}"`));
+      const at = row.indexOf(`data-field="${field}"`);
+      return row.slice(row.lastIndexOf('<span', at), row.indexOf('role="gridcell"', at));
+    };
+    const words = "No value: NCBI&#39;s table writes no row for this subject.";
+    for (const field of ['maxscore', 'totalscore', 'querycover', 'evalue', 'pident']) {
+      // Empty to the eye (the words are visually hidden), with the words as its title.
+      expect(cell(1, field), field).toMatch(new RegExp(`^<span [^>]*title="${words}"[^>]*><span class="visually-hidden">${words}</span></span>`));
+      expect(cell(0, field), field).not.toContain('No value');
+    }
+  });
+
+  it('sorts the subjects without a row in the table of NCBI last, in both directions', async () => {
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 2, bits: 95, e: 0, coords: [1, 9, 1, 9], noValues: true },
+        { q: 0, s: 1, bits: 60, e: 1e-10, coords: [1, 50, 101, 150] },
+        { q: 0, s: 0, bits: 50, e: 1e-16, coords: [5, 45, 1, 41] },
+      ],
+    });
+    await results.open('r1');
+    const subjects = () => results.state.get().subjects.map((s) => s.sIdx);
+    expect(results.state.get().subjects[0]!.values?.text).toBeNull();
+    for (const key of ['max_score', 'total_score', 'query_cover', 'e_value', 'percent_identity'] as const) {
+      for (const descending of [false, true]) {
+        results.setSubjectSort({ key, descending });
+        expect(subjects()[2], `${key} ${descending}`).toBe(2);
+      }
+    }
+  });
+
+  it('shows the values of the round and the query that are selected', async () => {
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 0, round: 1, bits: 50, e: 1e-16, coords: [5, 45, 1, 41] },
+        { q: 1, s: 0, round: 1, bits: 30, e: 1e-3, coords: [5, 45, 1, 41] },
+        { q: 0, s: 0, round: 2, bits: 70, e: 1e-26, coords: [5, 45, 1, 41] },
+      ],
+    });
+    await results.open('r1');
+    const maxScore = () => results.state.get().subjects.map((s) => s.values?.text?.max_score);
+    expect(maxScore()).toEqual(['70 bits']);
+    results.selectRound(1);
+    expect(maxScore()).toEqual(['50 bits']);
+    results.selectQuery(1);
+    expect(maxScore()).toEqual(['30 bits']);
+  });
+
   it('says that a query reached the hit list limit, and a subject the HSP limit', async () => {
     const { results } = setup({ argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-max_target_seqs', '3', '-max_hsps', '2'] });
     await results.open('r1');
     const state = results.state.get();
     expect(state.atSubjectLimit).toBe(true);
     expect(state.subjects.map((s) => s.atHspLimit)).toEqual([true, false, false]);
+    const summary = async () => (await renderHtml(AlignmentsView, { results, state: results.state.get() })).includes('data-testid="hsp-limit"');
+    expect(await summary()).toBe(true);
+    results.selectSubject(0);
+    expect(await summary()).toBe(false);
   });
 
   it('shows why a run has no results, and opens it when it completes', async () => {
@@ -1817,15 +1923,15 @@ describe('ResultsBrowser', () => {
     await results.open('r1');
     // The filter hides the first HSP of s1 and keeps its second.
     results.setFilters({ maxEValue: 1e-15 });
-    const shown = () => results.state.get().subjects.map((s) => [s.sIdx, s.first.bitscore, s.first.evalue, s.hspCount, s.rows.length]);
-    results.setSubjectSort({ key: 'eValue', descending: false });
+    const shown = () => results.state.get().subjects.map((s) => [s.sIdx, s.values?.text?.max_score, s.values?.text?.total_score, s.values?.text?.e_value, s.hspCount, s.rows.length]);
+    results.setSubjectSort({ key: 'e_value', descending: false });
     expect(shown()).toEqual([
-      [0, '50', '1e-16', 1, 1],
-      [1, '60', '1e-10', 2, 1],
+      [0, '50 bits', '50 bits', '1e-16 E', 1, 1],
+      [1, '60 bits', '100 bits', '1e-10 E', 2, 1],
     ]);
-    results.setSubjectSort({ key: 'bitScore', descending: true });
+    results.setSubjectSort({ key: 'max_score', descending: true });
     expect(shown().map(([sIdx]) => sIdx)).toEqual([1, 0]);
-    results.setSubjectSort({ key: 'hsps', descending: false });
+    results.setSubjectSort({ key: 'total_score', descending: false });
     expect(shown().map(([sIdx]) => sIdx)).toEqual([0, 1]);
   });
 
@@ -2038,6 +2144,7 @@ describe('ResultsBrowser', () => {
     const runs = new Store<AppState>({ runs: [toolRun] });
     const data: ResultsDeps['data'] = {
       readHitTable: async () => hspTable([]),
+      readSubjectTable: async () => subjectTable(new Uint8Array()),
       readOutput: async () => new Uint8Array(),
       readOutputRange: async () => new Uint8Array(),
       readDiagnostics: async () => '',

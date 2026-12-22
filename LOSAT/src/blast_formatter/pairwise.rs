@@ -945,6 +945,9 @@ pub(super) fn print_object(
             sets,
             alignments,
             runs: prefetches,
+            locations: true,
+            rows: super::tabular::RowIds::QuerySubject,
+            cut: inputs.hitlist,
         }),
     )?;
     if sets.len() > queries.len() {

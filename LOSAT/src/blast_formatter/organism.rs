@@ -15,8 +15,8 @@ use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_P
 use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
-    BioseqRecords, LoadsAt, ObjectInputs, PrefetchAligns, QueryLookups, ReportSink, ScopeBioseqs,
-    ScopeInputs, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
+    BioseqRecords, LoadsAt, ObjectInputs, PrefetchAligns, QueryLookups, ReportSink, RowIds,
+    ScopeBioseqs, ScopeInputs, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -185,6 +185,9 @@ pub(super) fn print_object(
         runs: prefetch_limit
             .as_ref()
             .is_ok_and(|limit| prefetches(*limit, sets)),
+        locations: true,
+        rows: RowIds::QuerySubject,
+        cut: inputs.hitlist,
     };
     let queries = object_queries(
         inputs,

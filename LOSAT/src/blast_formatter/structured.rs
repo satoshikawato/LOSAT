@@ -28,7 +28,7 @@ use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, LetterCache,
-    LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns, QueryEntry, QueryIds, QueryLookups,
+    LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns, QueryEntry, QueryIds, QueryLookups, RowIds,
     ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
@@ -911,6 +911,9 @@ impl Document {
                     sets,
                     alignments,
                     runs: prefetches(prefetch_limit, sets),
+                    locations: true,
+                    rows: RowIds::QuerySubject,
+                    cut: inputs.hitlist,
                 }),
             )?
         } else {

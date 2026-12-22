@@ -11,8 +11,8 @@ use anyhow::Result;
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
     load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in, BioseqKey,
-    LetterEnd, LoadsAt, ObjectInputs, PrefetchAligns, QueryLookups, ReportSink, ScopeBioseqs,
-    ScopeInputs, SubjectSource, Subjects, LOCAL_ELSEWHERE,
+    LetterEnd, LoadsAt, ObjectInputs, PrefetchAligns, QueryLookups, ReportSink, RowIds,
+    ScopeBioseqs, ScopeInputs, SubjectSource, Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
@@ -102,10 +102,18 @@ pub(super) fn print_object(
     // The queries' sequences: the request's Bioseqs, or what NCBI's scope gives for the locations
     // of a `seq-loc-list` (`object_queries`, the one lookup of every format).
     let subject_bioseqs = request.subject.bioseqs();
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:750-755
+    // NCBI's SAM report looks no result set's query up: its formatter looks each Seq-align's
+    // reference and target ids up (review 6 M-s of line RG-F3 item WKF-L3, cell `Sx2`).
     let aligns = PrefetchAligns {
         sets,
         alignments,
         runs: prefetches(prefetch_limit, sets),
+        locations: false,
+        rows: RowIds::RefTarget {
+            subject_reference: SamSpec::parse(&inputs.choice.spec).subject_as_reference,
+        },
+        cut: u32::MAX,
     };
     let queries = object_queries(
         inputs,

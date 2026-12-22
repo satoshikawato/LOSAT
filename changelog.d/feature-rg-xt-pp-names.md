@@ -5,6 +5,7 @@
   scope holds both records (`-outfmt 5`). Before, LOSAT searched the earlier
   record's letters in its place and wrote no message. Two records of one Seq-id that differ only in
   the letter case of the name, or `gb|X.1|` then `emb|X.1|`, are still one sequence, as in NCBI. A
-  record with several Seq-ids whose best one (by which NCBI reads the record) is new while another
-  is an earlier record's now gets LOSAT's refusal of a partial Seq-id match (exit status 1, with its
+  record with several Seq-ids whose best one (by which NCBI reads the record) has an earlier
+  record's accession under another name or Seq-id type while another of its ids is an earlier
+  record's now gets LOSAT's refusal of a partial Seq-id match (exit status 1, with its
   message) instead of the earlier record's letters.

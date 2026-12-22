@@ -1164,6 +1164,11 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 /// every other (two text ids of one version), NCBI takes the last of them in its set of handles,
 /// whose order follows the addresses of their records: `Several`. Made once for a scope, by the
 /// first lookup that needs it, so that an archive whose ids its keys tell apart makes none.
+///
+/// `QueryHandles` is the query reader's store of the same rule of `x_GetSeqMatch`, that the first
+/// added Bioseq that holds the handle is taken. It is a separate store because the reader asks
+/// while it adds each record, which holds its own handle: it needs no weak walk and keeps no
+/// record ids, which this store reads to confirm a key.
 #[derive(Debug, Default)]
 pub(crate) struct AddedHandles {
     /// The first Bioseq with each handle key (`hash_handle_bytes` of its `mask_handle_key`).
@@ -2181,6 +2186,11 @@ impl QueryIndex {
 /// ids of other handles hold nothing here.
 /// Kept apart from the scope's [`QueryIndex`], whose keys a scope of one batch keeps for the run
 /// ([`QueryIndex::finish`]): these go with the scope.
+///
+/// `AddedHandles` is the lookups' store of the same rule of `x_GetSeqMatch`, that the first added
+/// Bioseq that holds the handle is taken. It is a separate store because the lookups ask after the
+/// records are added: they confirm a key by the records' ids and walk the weak handles, neither of
+/// which the reader needs, and folding the two would keep every record's ids for the scope's life.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct QueryHandles {
     store: ScopeIndex,

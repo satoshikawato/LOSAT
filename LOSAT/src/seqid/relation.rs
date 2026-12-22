@@ -885,7 +885,7 @@ impl ScopeIndex {
     }
 
     /// [`Self::first_holder`] of the key `key`, own or weak, and whether another Bioseq has it too.
-    pub(crate) fn holders(&self, key: u64) -> Option<(usize, bool)> {
+    pub(crate) fn first_holder_and_several(&self, key: u64) -> Option<(usize, bool)> {
         self.get(key)
             .map(|held| ((held >> 1) as usize, held & 1 == 1))
     }
@@ -1960,9 +1960,10 @@ impl QueryIndex {
         self.shown.first_holder(key)
     }
 
-    /// The first query with the key `key` and whether another has it ([`ScopeIndex::holders`]).
-    pub(crate) fn holders(&self, key: u64) -> Option<(usize, bool)> {
-        self.shown.holders(key)
+    /// The first query with the key `key` and whether another has it
+    /// ([`ScopeIndex::first_holder_and_several`]).
+    pub(crate) fn first_holder_and_several(&self, key: u64) -> Option<(usize, bool)> {
+        self.shown.first_holder_and_several(key)
     }
 
     /// Settles the ids added since the last call ([`ScopeIndex::settle`]).

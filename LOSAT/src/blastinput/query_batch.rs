@@ -1711,7 +1711,7 @@ impl DustPairs {
                 return false;
             };
             // Another record of the scope has the other form (every holder is before this one).
-            let Some((first, several)) = scope.index.holders(other) else {
+            let Some((first, several)) = scope.index.first_holder_and_several(other) else {
                 return false;
             };
             if first == record {

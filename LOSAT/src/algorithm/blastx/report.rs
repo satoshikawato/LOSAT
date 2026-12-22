@@ -324,6 +324,10 @@ pub(crate) enum ShownSubjects<'a> {
         path: &'a Path,
         /// The records whose ids `-parse_deflines` read (empty without the option).
         parsed: &'a RecordsParsed,
+        /// The query Bioseqs that NCBI's scope finds for the records reported in the query batch
+        /// (`native::check_subject_finds`, line RG-XT item X7-6), by the reader batch's query and
+        /// the record's index; the default asks nothing.
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
     Database {
         name: &'a [u8],
@@ -333,6 +337,15 @@ pub(crate) enum ShownSubjects<'a> {
 }
 
 impl<'a> ShownSubjects<'a> {
+    /// The `-subject` records of the query batch whose finds are `seen` (`ShownSubjects::Fasta`);
+    /// a database's subjects as they are.
+    pub(crate) fn with_seen(self, seen: crate::report::query_bioseq::FoundFrom<'a>) -> Self {
+        match self {
+            Self::Fasta { path, parsed, .. } => Self::Fasta { path, parsed, seen },
+            database => database,
+        }
+    }
+
     /// The archive's listing of the run's `-subject` records (`RecordsParsed::with_listing`);
     /// each its own for a database.
     pub(crate) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {
@@ -669,47 +682,102 @@ pub(super) fn sort_lists(batches: &mut [BatchResults], loc: SubjectLoc) {
     }
 }
 
-/// The report of `options` as line RG item X7 sorts it (`report::query_bioseq::FoundWriters`;
+/// The reports of the formats `formats` of a database search (the command line's one, every
+/// format of a library call) as line RG item X7 sorts them (`report::query_bioseq::FoundWriters`;
 /// RPSTBLASTN's driver is BLASTX's).
 pub(super) fn found_writers(
-    options: &ResolvedOptions,
+    formats: &[FoundFormat],
+) -> crate::report::query_bioseq::FoundWriters<'static> {
+    found_writers_of(formats, false)
+}
+
+/// What line RG item X7 reads of one format of a run to sort its report (`found_writers_of`):
+/// copied out of the format's options, so that a run's later changes to them (the database's
+/// masking, RPSTBLASTN's search) find no borrow.
+#[derive(Clone, Copy)]
+pub(super) struct FoundFormat {
+    outfmt: u8,
+    tabular: Option<&'static crate::report::tabular::TabularSpec>,
+    rpstblastn: bool,
+}
+
+impl FoundFormat {
+    /// The format of `options`.
+    pub(super) fn of(options: &ResolvedOptions) -> Self {
+        Self {
+            outfmt: options.outfmt,
+            tabular: options.tabular,
+            rpstblastn: options.rpstblastn.is_some(),
+        }
+    }
+}
+
+/// The reports of every format `formats` of a run as line RG item X7 sorts them
+/// (`report::query_bioseq::FoundWriters`); `subject_records`: a `-subject` run's, whose archive
+/// (outfmt 11) writes every subject record's Bioseq (`FoundWriter::SubjectArchive`, line RG-XT
+/// item X7-6).
+fn found_writers_of(
+    formats: &[FoundFormat],
+    subject_records: bool,
 ) -> crate::report::query_bioseq::FoundWriters<'static> {
     use crate::report::query_bioseq::FoundWriter;
-    let writer = match options.outfmt {
-        0 => FoundWriter::Pairwise,
-        1..=4 => FoundWriter::Anchored,
-        8 | 9 | 11 | 12 => FoundWriter::Annots,
-        18 => FoundWriter::TaxReport,
-        6 | 7 | 10 | 20 => FoundWriter::Table(options.tabular),
-        17 => FoundWriter::Sam {
-            target_letters: false,
-        },
-        _ => FoundWriter::Structured,
-    };
     crate::report::query_bioseq::FoundWriters {
         program: crate::blastinput::app::Program::Blastx,
+        writers: formats
+            .iter()
+            .map(|format| match format.outfmt {
+                11 if subject_records => FoundWriter::SubjectArchive,
+                0 => FoundWriter::Pairwise,
+                1..=4 => FoundWriter::Anchored,
+                8 | 9 | 11 | 12 => FoundWriter::Annots,
+                18 => FoundWriter::TaxReport,
+                6 | 7 | 10 | 20 => FoundWriter::Table(format.tabular),
+                17 => FoundWriter::Sam {
+                    target_letters: false,
+                },
+                5 => FoundWriter::Xml,
+                _ => FoundWriter::Structured,
+            })
+            .collect(),
+        search_reads: crate::report::query_bioseq::SearchReads::None,
         // RPSTBLASTN keeps LOSAT's refusal of a find by an own or weak id, but in the pairwise
         // report (outfmt 0) and the query-anchored formats (outfmt 1 to 4), which write the found
         // query's Bioseq as BLASTX's (line RG item X7-3 PR-D: probe rg.rpstblastn.pd, the
-        // profile's id `gnl|CDD|101` on a query).
-        finds: if options.rpstblastn.is_some()
-            && !matches!(writer, FoundWriter::Pairwise | FoundWriter::Anchored)
+        // profile's id `gnl|CDD|101` on a query); a call with another format keeps it for all
+        // (the rule is the call's, `FoundWriters::view`).
+        finds: if formats
+            .iter()
+            .any(|format| format.rpstblastn && !matches!(format.outfmt, 0..=4))
         {
             crate::report::query_bioseq::WrittenFinds::GeneratedOnly
         } else {
             crate::report::query_bioseq::WrittenFinds::All
         },
-        writers: vec![writer],
-        search_reads: crate::report::query_bioseq::SearchReads::None,
+        alone: false,
     }
 }
 
-/// Whether the reports of `options` show NCBI's bytes for a reported sequence that the scope finds
-/// as a query of its batch by its `-parse_deflines` id (`report::query_bioseq`,
-/// `FoundWriters::shows_shown`, which keeps RPSTBLASTN's refusal but in outfmt 0 to 4), without
-/// `-query_loc`.
-pub(super) fn shows_query_bioseqs(options: &ResolvedOptions) -> bool {
-    options.query_range.is_none() && found_writers(options).shows_shown()
+/// `found_writers` of a `-subject` run of the formats `formats`: every format of the run (the
+/// command line's one, every format of a library call), as each writes a find, its archive
+/// (outfmt 11) every subject record's Bioseq (`FoundWriter::SubjectArchive`, line RG-XT item
+/// X7-6).
+pub(super) fn subject_found_writers(
+    formats: &[FoundFormat],
+) -> crate::report::query_bioseq::FoundWriters<'static> {
+    found_writers_of(formats, true)
+}
+
+/// Whether the reports `writers` (`found_writers` or `subject_found_writers` of a run's formats,
+/// or the formats of them that `report::query_bioseq::per_format` walks) show NCBI's bytes for a
+/// reported sequence that the scope finds as a query of its batch by its `-parse_deflines` id,
+/// without `-query_loc` (`ranged`): `FoundWriters::shows_shown`, which keeps RPSTBLASTN's
+/// refusal but in outfmt 0 to 4 and shows a find in the `-subject` archive (outfmt 11), whose
+/// finds are `SubjectFinds::resolve`'s (line RG-XT item X7-6c).
+pub(super) fn shows_query_bioseqs_in(
+    writers: &crate::report::query_bioseq::FoundWriters<'_>,
+    ranged: bool,
+) -> bool {
+    !ranged && writers.shows_shown()
 }
 
 /// The number of HSPs that the reports of `batches` show (`has_seqalign`).

@@ -39,9 +39,9 @@ pub(crate) struct AnchoredSequences<'a> {
     pub(crate) query_placements: &'a Placements,
     pub(crate) subjects: &'a [FastaRecord],
     pub(crate) subject_letters: SubjectLetters<'a>,
-    pub(crate) subject_placements: &'a Placements,
     /// The subjects as the Seq-aligns name them (`seqalign::SeqalignSubjects`): the `-subject`
-    /// records, or `-db`'s reported sequences (their parsed Seq-ids and OIDs, by rank).
+    /// records with their placements (`SeqalignSubjects::record_offset`), or `-db`'s reported
+    /// sequences (their parsed Seq-ids and OIDs, by rank).
     pub(crate) names: SeqalignSubjects<'a>,
     pub(crate) show_gis: bool,
     /// The masks of each query (`Mask`), by query index.
@@ -63,7 +63,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         match self.names {
             SeqalignSubjects::Records { .. } => {
                 match (self.queries.get(q_idx), self.subjects.get(s_idx as usize)) {
-                    (Some(query), Some(subject)) => subject_is_query_record(query, subject),
+                    (Some(query), Some(subject)) => subject_is_query_record(query, subject, None),
                     _ => false,
                 }
             }
@@ -88,7 +88,7 @@ impl ReportSequences for AnchoredSequences<'_> {
             return;
         }
         let s_idx = s_idx as usize;
-        let shift = self.subject_placements.offset(s_idx);
+        let shift = self.names.record_offset(q_idx, s_idx);
         let length = self.subject_letters.length(s_idx);
         let end = (to as usize + 1 - shift).min(length);
         let start = (from as usize - shift).min(end);
@@ -260,7 +260,7 @@ pub(crate) fn refuse_pairwise_reports(
             program,
         );
     };
-    let (reported, finds) = (database.reported, database.reported_finds());
+    let (reported, finds) = (database.reported, database.reported_finds(run.seen));
     let oid_of = |rank: u32| database.oids.oid(reported.ordinals[rank as usize]);
     crate::algorithm::common::database::refuse_described_lines(
         run.queries.len(),

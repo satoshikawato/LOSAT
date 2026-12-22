@@ -1,4 +1,6 @@
 case	label	short_desc	threads	losat_wall_s	ncbi_wall_s	speedup	losat_rss_mib	ncbi_rss_mib	mem_reduction	losat_sha16	ncbi_sha16	runs
-mkdb_16s	makeblastdb (nucl)	28k 16S rRNA seqs	1	0.193	0.691	3.5803	9.0	52.0	5.7778	0	0	3
-mkdb_sprot	makeblastdb (prot)	576k Swiss-Prot seqs	1	2.197	8.537	3.8858	16.0	58.38	3.6484	0	0	3
-rpsbproc	rpsbproc	4,300 E. coli XML vs CDD	1	1.309	2.61	1.9939	62.0	331.0	5.3387	258a6a89bcc175af	258a6a89bcc175af	3
+mkdb_16s	makeblastdb (nucl)	28k 16S rRNA seqs	1	0.223	0.9151	4.1036	11.0	58.0977	5.2816	0	0	3
+mkdb_grch38	makeblastdb (nucl)	GRCh38, 194 seqs (3.1 Gb)	1	6.1577	37.10665	6.0261	192.0352	1020.7578	5.3155	0	0	2
+mkdb_sprot	makeblastdb (prot)	576k Swiss-Prot seqs	1	2.7247	10.4478	3.8345	45.0078	133.2383	2.9603	0	0	3
+mkdb_ur50	makeblastdb (prot)	38.8M UniRef50 seqs	1	66.2658	585.8568	8.841	452.3203	711.1836	1.5723	0	0	1
+rpsbproc	rpsbproc	4,300 E. coli XML vs CDD	1	0.8377	2.7168	3.2432	61.0	331.0	5.4262	258a6a89bcc175af	258a6a89bcc175af	3

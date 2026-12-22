@@ -267,6 +267,8 @@ fn phi_call(
         refusal: Mutex::new(None),
         no_statistics,
         occurrence_lists: Vec::new(),
+        set_lists: Vec::new(),
+        entered_set: AtomicUsize::new(0),
     }
 }
 

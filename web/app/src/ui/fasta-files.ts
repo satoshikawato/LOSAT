@@ -17,7 +17,7 @@ export interface FastaFileItem {
   readonly label: string;
   /** The item's part of its test ID. */
   readonly item: 'complete' | 'aligned';
-  /** The file's name after the run's: `run-3.sequences.fa`. */
+  /** The part of the file's name after the run's (`exportPrefix`): `<prefix>.sequences.fa`. */
   readonly name: string;
   readonly region: ExtractionRegion;
 }

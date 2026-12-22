@@ -3860,4 +3860,7 @@ The rows `db.sre.<bp|bx|bn|tn|tx|ps|dl>.db.*` (`<program>.sre.tsv`) search `sp_m
 `gi|111` and whose first row has an unrecognized modifier (`[foo=1]`); the row `db.sre.ps.msa.aj.0`
 (`../../db_search_manifest/psiblast.sre.tsv`) reads it with `SEQ_ID_AVOID_GI=junk`, a value NCBI cannot read: the read
 of the rank fails where the alignment's read ranks every row's ids, before any modifier (NCBI's exit status 255 with
-its post and exception report, no warning).
+its post and exception report, no warning). The rows `db.sre.rps.*` (`../../db_search_manifest/rpsblast.sre.tsv`, 2026-12-23) search
+`rps_mini` (`rps/`) with `qg.fa` and a value NCBI cannot read: with `-parse_deflines` the query's read fails at its
+`gi` (NCBI's FASTA reader's query error, exit 1); read without it, the query and the database's ids hold no `gi`
+and the variable is never read.

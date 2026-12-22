@@ -3508,7 +3508,8 @@ fn blast_formatter_through_the_library_gives_the_command_line_s_bytes() {
 /// `cout`: with the standard output and error in one file (`2>&1`) the post follows the bytes of
 /// the document that NCBI's serial buffer (`COStreamBuffer`) had written by then. The rows of
 /// `program` with `ncbi/<name>.merged` (NCBI's `2>&1` stream of a run of its own) whose run
-/// through `binary` into one file differs, and the number of such rows.
+/// through `binary` into one file differs, or ends with another exit status than the row's
+/// (`ncbi/<name>.rc`), and the number of such rows.
 fn merged_rows_that_differ(binary: &Path, program: &str) -> (usize, Vec<String>) {
     let ncbi = fixtures(program).join("ncbi");
     let mut ran = 0;
@@ -3519,6 +3520,11 @@ fn merged_rows_that_differ(binary: &Path, program: &str) -> (usize, Vec<String>)
         };
         // NCBI's stream in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
         let want = losat::wording::losat_output_bytes(&want).into_owned();
+        let want_status: i32 = fs::read_to_string(ncbi.join(format!("{}.rc", case.name)))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
         ran += 1;
         let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!(
             "masker-merged-{program}-{}-{}",
@@ -3533,7 +3539,7 @@ fn merged_rows_that_differ(binary: &Path, program: &str) -> (usize, Vec<String>)
             .unwrap();
         let got = fs::read(&path).unwrap();
         let _ = fs::remove_file(&path);
-        if got != want || status.code() != Some(0) {
+        if got != want || status.code() != Some(want_status) {
             eprintln!(
                 "--- {}: status {status}\nLOSAT: {:?}\nNCBI:  {:?}",
                 case.name,

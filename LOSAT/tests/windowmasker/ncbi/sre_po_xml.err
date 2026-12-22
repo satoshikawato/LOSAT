@@ -1,0 +1,3 @@
+Error: Error reading CParam value SeqId/PreferAccessionOverGi
+Error: (CStringException::eConvert) Cannot convert string '99999999999' to int, overflow (m_Pos = 0)
+Error: (106.16) Application's execution failed (CStringException::eConvert) Cannot convert string '99999999999' to int, overflow (m_Pos = 0)

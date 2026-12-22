@@ -588,8 +588,8 @@ const NCBI_ONLY: &[&str] = &[
 ];
 
 /// Classes of one word, whose names the pattern of [`names_internals_at`] does not tell from a
-/// word of English (`CTime`, `CBioseq`); the texts of the table that name one.
-const SINGLE_WORD_CLASSES: &[&[u8]] = &[b"CTime", b"CBioseq"];
+/// word of English (`CTime`, `CBioseq`, `CParam`); the texts of the table that name one.
+const SINGLE_WORD_CLASSES: &[&[u8]] = &[b"CTime", b"CBioseq", b"CParam"];
 
 /// The length of the identifier that starts `text`.
 fn identifier_len(text: &[u8]) -> usize {

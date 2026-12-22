@@ -27,12 +27,15 @@ const ROOT: &str = "/home/coremake/release_build/build/PrepareRelease_Linux64-Al
 const ONE: &[u8] = b">seq1 first\nMKVLAAGIVGLLLAAPAQA\n";
 const TWO: &[u8] = b">seq1 first\nMKVLAAGIVGLLLAAPAQA\n>seq2 second\nMKKLLPTAAAGLLLLAAQPAMA\n";
 
-/// The variables of the LMDB writer, removed from the child's environment before the case's.
-const VARIABLES: [&str; 4] = [
+/// The variables of the LMDB writer and of NCBI's ranks of Seq-ids, removed from the child's
+/// environment before the case's.
+const VARIABLES: [&str; 6] = [
     "BLASTDB_LMDB_MAP_SIZE",
     "MAX_LMDB_TXN_ENTRY",
     "LMDB_SPLIT_CHUNK_SIZE",
     "LMDB_MIN_SPLIT_SIZE",
+    "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+    "SEQ_ID_AVOID_GI",
 ];
 
 /// The log of a build that stopped at its second sequence ("No volumes were created").
@@ -317,6 +320,107 @@ fn lmdb_settings_makeblastdb_does_not_survive_leave_no_file() {
             .collect();
         left.sort();
         assert_eq!(left, ["in.fa"], "{name}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+/// Line DBID item seqrank-junk (2026-12-23): `SEQ_ID_PREFER_ACCESSION_OVER_GI` or
+/// `SEQ_ID_AVOID_GI` set to a value NCBI cannot read (`junk`, or `99999999999`, beyond NCBI's
+/// `int`). makeblastdb 2.17.0 (the official Linux x64 release, under `unshare -rn`) reads the
+/// variable where its `-parse_seqids` FASTA reader first ranks a `gi`: the failed read posts and
+/// throws the conversion's exception, which the general handler reports (exit status 255). A
+/// `gi` in the first record ends the build before any volume ("No volumes were created.", no
+/// file); one in the second record ends it after the first record, with the files that NCBI's
+/// writer leaves then (`fixtures/makeblastdb_failure/seqrank_aj_2seq/`: no `.pin`, `.phr`,
+/// `.psq` or `.pdb`); without a `gi`, or without `-parse_seqids`, the variable is never read.
+#[test]
+fn an_unreadable_seq_id_rank_ends_where_makeblastdb_first_ranks_a_gi() {
+    const PREFER: &str = "SEQ_ID_PREFER_ACCESSION_OVER_GI";
+    const AVOID: &str = "SEQ_ID_AVOID_GI";
+    const ONE_GI: &[u8] = b">gi|111|emb|CAA00001.1| first\nMKVLAAGIVGLLLAAPAQA\n";
+    const SECOND_GI: &[u8] =
+        b">seq1 first\nMKVLAAGIVGLLLAAPAQA\n>gi|112|emb|CAA00002.1| second\nMKKLLPTAAAGLLLLAAQPAMA\n";
+    const LOG_SECOND_GI: &str = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\n\n\n";
+    const JUNK: &str = "\nError: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", line 861: Error: (CStringException::eConvert) ncbi::NStr::StringToInt8() - Cannot convert string 'junk' to Int8 (m_Pos = 0)\n\n";
+    const LEFT: &str = "fixtures/makeblastdb_failure/seqrank_aj_2seq";
+    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    // A gi in the first record: the log of a build that made no volume (`LOG_TWO`).
+    let cases = [
+        (
+            "rank_pj_1seq",
+            PREFER,
+            "junk",
+            ONE_GI,
+            LOG_TWO,
+            format!("Error: [makeblastdb] Error reading CParam value SeqId/PreferAccessionOverGi{JUNK}"),
+            &[][..],
+        ),
+        (
+            "rank_po_1seq",
+            PREFER,
+            "99999999999",
+            ONE_GI,
+            LOG_TWO,
+            "Error: [makeblastdb] Error reading CParam value SeqId/PreferAccessionOverGi\nError: NCBI C++ Exception:\n    T0 \"{ROOT}/src/corelib/ncbistr.cpp\", line 640: Error: (CStringException::eConvert) ncbi::NStr::StringToInt() - Cannot convert string '99999999999' to int, overflow (m_Pos = 0)\n\n".to_string(),
+            &[][..],
+        ),
+        (
+            "rank_aj_2seq",
+            AVOID,
+            "junk",
+            SECOND_GI,
+            LOG_SECOND_GI,
+            format!("Error: [makeblastdb] Error reading CParam value SeqId/AvoidGi{JUNK}"),
+            &["db.pos", "db.pot", "db.ptf", "db.pto"][..],
+        ),
+    ];
+    for (name, variable, value, input, stdout, stderr, left) in cases {
+        let dir = TempDir::new(name);
+        std::fs::write(dir.0.join("in.fa"), input).unwrap();
+        let output = makeblastdb(&dir.0, true, variable, std::ffi::OsStr::new(value));
+        assert_eq!(output.status.code(), Some(255), "{name}");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            // NCBI's text in LOSAT's words (`losat::wording`, AGENTS.md rule 8).
+            losat::wording::losat_text(&stderr.replace("{ROOT}", ROOT)),
+            "{name}"
+        );
+        assert_eq!(
+            masked(&String::from_utf8_lossy(&output.stdout)),
+            stdout,
+            "{name}"
+        );
+        let mut found: Vec<String> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|file| file != "in.fa")
+            .collect();
+        found.sort();
+        assert_eq!(found, left, "{name}");
+        for file in left {
+            assert!(
+                std::fs::read(dir.0.join(file)).unwrap()
+                    == std::fs::read(tests.join(LEFT).join(file)).unwrap(),
+                "{name}: {file} is not the file that makeblastdb leaves"
+            );
+        }
+    }
+    // The variable is never read: a build of no `gi` (`-parse_seqids`), and one of a `gi` that
+    // is read as a local id's text (no `-parse_seqids`).
+    for (name, input, parse_seqids, count) in [
+        ("rank_local_2seq", TWO, true, 2),
+        ("rank_noparse_1seq", ONE_GI, false, 1),
+    ] {
+        let dir = TempDir::new(name);
+        std::fs::write(dir.0.join("in.fa"), input).unwrap();
+        let output = makeblastdb(&dir.0, parse_seqids, PREFER, std::ffi::OsStr::new("junk"));
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "", "{name}");
+        assert_eq!(
+            masked(&String::from_utf8_lossy(&output.stdout)),
+            format!("\n\nBuilding a new DB, current time: <T>\nNew DB name:   <D>/db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added {count} sequences in <S> seconds.\n\n\n"),
+            "{name}"
+        );
     }
 }
 

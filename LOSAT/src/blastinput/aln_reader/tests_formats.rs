@@ -326,6 +326,8 @@ fn every_row_s_ids_rank_at_the_seq_align_before_the_modifiers() {
         b">gi|111 [topology=xyz][protein=a] t\nMKVLA-GT\n>s1\nMKVIAAGT\n>s2\n-KVLAAGT\n",
         b">q1 [foo=1] t\nMKVLA-GT\n>gi|111 [aaa=1][protein=a] t\nMKVIAAGT\n>s2\n-KVLAAGT\n",
     ] {
+        // Each text is its own run: a run's reads after its failed one give `then`.
+        let _run = enter(RunRank::new(rank));
         assert_eq!(
             read_alignment(text),
             Err(AlnError::Rank(RankError(param))),

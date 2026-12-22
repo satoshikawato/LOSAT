@@ -33,12 +33,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # own): ncbi/<name>.merged. The reader's warnings come between records, so where they fall among
 # the output's bytes shows NCBI's stdout buffer (`cerr` is tied to `cout`).
 MERGED = {"r_letters", "r_letters_fasta", "r_letters_slb", "r_gap_fasta_ps", "r_gap_mi",
-          "d_letters_fasta", "k_binary", "cd_two", "v_binary_stdout"}
+          "d_letters_fasta", "k_binary", "cd_two", "v_binary_stdout", "sre_aj_maskinfo"}
 
 
 def environment():
     env = {k: v for k, v in os.environ.items()
-           if not k.startswith(("LOSAT_", "NCBI_", "BLAST"))}
+           if not k.startswith(("LOSAT_", "NCBI_", "BLAST"))
+           and k not in ("SEQ_ID_PREFER_ACCESSION_OVER_GI", "SEQ_ID_AVOID_GI")}
     env["NCBI_CONFIG_PATH"] = HERE
     env["BLAST_USAGE_REPORT"] = "false"
     return env

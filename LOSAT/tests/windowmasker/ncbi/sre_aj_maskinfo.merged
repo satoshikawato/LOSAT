@@ -1,0 +1,13 @@
+Error: Error reading CParam value SeqId/AvoidGi
+Blast-db-mask-info ::= {
+  algo-id 3,
+  algo-program windowmasker,
+  algo-options "",
+  masks {
+    masks {
+    },
+    more FALSE
+  }
+}
+Error: (CStringException::eConvert) Cannot convert string 'junk' to Int8 (m_Pos = 0)
+Error: (106.16) Application's execution failed (CStringException::eConvert) Cannot convert string 'junk' to Int8 (m_Pos = 0)

@@ -1,0 +1,64 @@
+RPSBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: rps_mini
+           3 sequences; 560 total letters
+
+
+
+Query= gi|9|emb|CAA09999.1| gi query
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CDD:103 f103 DNA polymerase [White spot syndrome virus] residues ...  15.1    1.1  
+
+
+>CDD:103 f103 DNA polymerase [White spot syndrome virus] residues 1101-1290
+Length=190
+
+ Score = 15.1 bits (28),  Expect = 1.1, Method: Composition-based stats.
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+
+Query  22  QLEERLGL  29
+           ++EE LGL
+Sbjct  64  RIEESLGL  71
+
+
+ Score = 13.6 bits (24),  Expect = 3.9, Method: Composition-based stats.
+ Identities = 4/18 (22%), Positives = 11/18 (61%), Gaps = 0/18 (0%)
+
+Query  46   DNLSGAEKAVQVKVKALP  63
+            D++  A  +++  ++ LP
+Sbjct  122  DDMHIAPASLEYMLQVLP  139
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.131    0.397    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0500    0.140     1.90     42.6     43.6 
+
+Effective search space used: 41002
+
+
+  Database: rps_mini
+    Posted date:  Nov 7, 2026  10:01 PM
+  Number of letters in database: 560
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Window for multiple hits: 40

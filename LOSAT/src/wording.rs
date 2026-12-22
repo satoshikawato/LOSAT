@@ -443,6 +443,14 @@ const CLASS_NOUNS: &[(&str, &str)] = &[
     ),
     ("Empty CBlastQueryVector", "Empty sequence list"),
     (
+        "Error reading CParam value SeqId/AvoidGi",
+        "Error reading the environment variable SEQ_ID_AVOID_GI as the boolean SeqId/AvoidGi",
+    ),
+    (
+        "Error reading CParam value SeqId/PreferAccessionOverGi",
+        "Error reading the environment variable SEQ_ID_PREFER_ACCESSION_OVER_GI as the boolean SeqId/PreferAccessionOverGi",
+    ),
+    (
         "Empty reference for CSearchDatabase.",
         "Empty reference for the search database.",
     ),

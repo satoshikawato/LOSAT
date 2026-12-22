@@ -2929,33 +2929,42 @@ fn a_call_whose_formats_all_failed_at_a_found_check_ends_before_its_prefetch() {
 }
 
 // BLASTP: a call whose formats all failed alone at the `-subject` records' finds of its first query
-// batch (`QueryBatches::resolve_run_finds`: the archive, outfmt 11, of a record found weakly as two
-// queries, row `db.x76.blastp.several.f11.reject`) ends there, before the batch's search strategy
-// request and search, after the batch's reader messages, as the format's run alone
-// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
-// `-subject` finds checks).
+// batch (`QueryBatches::resolve_run_finds`: the archive, outfmt 11, of the record pir|AB12| found
+// weakly as the query pir||AB12, which LOSAT's weak keys match but NCBI's exact weak rule does not
+// surely take, row `db.x76.blastp.weak_superset.f11.reject`) ends there, before the batch's search
+// strategy request and search, after the batch's reader messages, as the format's run alone
+// (`assert_all_failed_at_the_subject_finds_ends_there_with`; line RG item X7-2h PR 1, audit of
+// the `-subject` finds checks; until line RG-XT item X7-2g-R3 a record found weakly as two
+// queries, whose later version that item writes).
 #[test]
 fn a_call_whose_formats_all_failed_at_the_subject_finds_ends_there() {
-    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+    super::support::assert_all_failed_at_the_subject_finds_ends_there_with(
         "blastp",
-        "tests/db_search/x76/qpp_several.faa",
+        (
+            "tests/db_search/x76/qpp_ab12.faa",
+            "tests/db_search/x76/sp_ab12.fa",
+        ),
         (b'X', 10_000),
         ("11", &[]),
     );
 }
 
 // BLASTP: a call whose formats all failed alone at the check of its query batches' reported pairs
-// with a `-subject` record found as a query (`check_subject_finds`, after the search: outfmt 0 of a
-// record whose display id two queries hold, row `db.x76.blastp.disp_several.f0.reject`) ends
-// there, before the call's prefetch and reports and without the search strategy requests that a
-// call that ends well writes, as the format's run alone
-// (`assert_all_failed_at_the_subject_finds_ends_there`; line RG item X7-2h PR 1, audit of the
-// `-subject` finds checks).
+// with a `-subject` record found as a query (`check_subject_finds`, after the search: outfmt 0 of
+// the record pir|AB12| found weakly as the query pir||AB12, which NCBI's exact weak rule does not
+// surely take, so the pair is not noted) ends there, before the call's prefetch and reports and
+// without the search strategy requests that a call that ends well writes, as the format's run
+// alone (`assert_all_failed_at_the_subject_finds_ends_there_with`; line RG item X7-2h PR 1, audit
+// of the `-subject` finds checks; until line RG-XT item X7-2g-R3 a record whose display id two
+// queries hold, whose first that item writes, row `db.x76.blastp.disp_several.f0`).
 #[test]
 fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
-    super::support::assert_all_failed_at_the_subject_finds_ends_there(
+    super::support::assert_all_failed_at_the_subject_finds_ends_there_with(
         "blastp",
-        "tests/db_search/x76/qpp_disp_several.faa",
+        (
+            "tests/db_search/x76/qpp_ab12.faa",
+            "tests/db_search/x76/sp_ab12.fa",
+        ),
         (b'X', 10_000),
         ("0", &[]),
     );

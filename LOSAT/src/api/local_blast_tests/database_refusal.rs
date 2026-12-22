@@ -511,12 +511,16 @@ fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
 
 // A database sequence whose Seq-align id, `gb|AAQ00001|`, NCBI BLAST+'s scope matches weakly to
 // the ids of several queries read with `-parse_deflines` (two versions of it), in every program.
-// Outfmt 5 alone keeps the run's scope, which holds them all, and LOSAT refuses the sequence; the
-// other formats alone keep one batch's scope and write or refuse as that batch alone finds it
-// (line RG item X7-2h, review RV2H-2 N2): both versions in the reporting batch (its find of
-// several queries: `refuse_id_of_a_query`'s text), one in it and one in an earlier batch (its
-// one query), none in it (nothing found). A call of outfmt 5 and outfmt 6, in either order,
-// judges each format as its run alone.
+// Outfmt 5 alone keeps the run's scope, which holds them all: where the reporting batch is the
+// run's first (case 0), BLASTP, BLASTN and TBLASTX write the query that NCBI's scope takes by the
+// queries' ids, the later version (line RG-XT item X7-2g-R3); where it is a later batch, an
+// earlier batch's lookup of the id can decide what that scope finds (`QueryScopes::several_told`),
+// and BLASTX and TBLASTN refuse a database sequence found as a query by its Seq-align id in any
+// batch: LOSAT refuses the sequence. The other formats alone keep one batch's scope and write or
+// refuse as that batch alone finds it (line RG item X7-2h, review RV2H-2 N2): both versions in
+// the reporting batch (the later one), one in it and one in an earlier batch (its one query),
+// none in it (nothing found). A call of outfmt 5 and outfmt 6, in either order, judges each format
+// as its run alone.
 #[test]
 fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
     const CASES: [&[(&str, bool, bool)]; 3] = [
@@ -538,11 +542,12 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
     for search in &DISPLAY_ID_SEARCHES {
         for (case, queries) in CASES.iter().enumerate() {
             eprintln!("{} case {case}", search.program);
+            let xml = case != 0 || matches!(search.program, "blastx" | "tblastn");
             search.judged_with("gb|AAQ00001|", queries, &["-parse_deflines"], |argv| {
                 let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
-                assert!(refuses("5"), "outfmt 5 alone");
+                assert_eq!(refuses("5"), xml, "outfmt 5 alone");
                 let table = ("6", refuses("6"));
-                for formats in [[table, ("5", true)], [("5", true), table]] {
+                for formats in [[table, ("5", xml)], [("5", xml), table]] {
                     assert_formats_as_alone(argv, &formats);
                 }
             });

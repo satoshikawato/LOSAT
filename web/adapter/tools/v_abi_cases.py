@@ -397,7 +397,7 @@ FOUND_QUERY_OWN_6 = {
     "tblastx.weak_name.p2", "tblastx.weak_pir.p2", "tblastx.weak_unver.p2",
 }
 FOUND_QUERY_FAILS = {
-    "blastp.qloc", "blastp.several", "blastp.weak_superset", "blastx.order.p1", "blastx.own_lcl.p1",
+    "blastp.qloc", "blastp.weak_superset", "blastx.order.p1", "blastx.own_lcl.p1",
     "blastx.own_nonbest.p1", "blastx.qloc", "blastx.skip_lcl.p1", "blastx.weak_pir.p1", "blastx.weak_pir.p2",
     "blastx.weak_pir.p2.num_descriptions.1", "blastx.weak_unver.p2", "psiblast.own_lcl.p1.it2", "tblastn.own_lcl.p1",
     "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1", "tblastn.weak_pir.p2",

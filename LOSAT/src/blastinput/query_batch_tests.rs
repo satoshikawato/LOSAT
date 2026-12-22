@@ -336,11 +336,16 @@ fn query_scopes_number_the_searched_queries_of_each_batch() {
         "{error}"
     );
     // The refused batch's records are in the scope too (`add_after_refusal`, review 1 of line XT
-    // item X7-2a-1, N3): its `a`, with the first batch's, several; its `c` after the refusal.
+    // item X7-2a-1, N3): its `a` beside the first batch's, which the scope finds for `lcl|a` (the
+    // first added of an id whose key is its handle, line RG-XT item X7-2g-R3); its `c` after the
+    // refusal.
     use crate::seqid::relation::Found;
     assert_eq!(
         run.of_query(2).found(&local_keys("a")),
-        Some(Found::Several { weak: false })
+        Some(Found::Query {
+            item: 0,
+            weak: false
+        })
     );
     assert_eq!(
         run.of_query(0).found(&local_keys("c")),
@@ -2185,7 +2190,8 @@ fn a_batch_of_a_run_scope_finds_a_weak_id_in_its_own_batch_only() {
 
 // Several records of one batch with the same id, or with ids that a reported one matches weakly:
 // the batch's scope answers as `of_query` of a scope of that batch alone (`QueryScopeSpan::Batch`)
-// does, not as the run's scope with the other batches' records (`Found::Several`).
+// does, not as the run's scope with the other batches' records, which numbers them: the first
+// of the same id (line RG-XT item X7-2g-R3), several of the weak ones (`Found::Several`).
 #[test]
 fn a_batch_of_a_run_scope_answers_for_several_records_as_a_scope_of_the_batch_alone() {
     use super::{QueryScopeSpan, QueryScopes};
@@ -2193,14 +2199,23 @@ fn a_batch_of_a_run_scope_answers_for_several_records_as_a_scope_of_the_batch_al
     // The same id twice in one batch (the add refuses it, the records are in the scope), and two
     // records that a reported `pir|KCPIR7|` finds weakly, each after a batch of another id.
     let cases = [
-        ("same id", &b">a x\nAC\n>a y\nAC\n"[..], local_keys("a")),
+        (
+            "same id",
+            &b">a x\nAC\n>a y\nAC\n"[..],
+            local_keys("a"),
+            Found::Query {
+                item: 1,
+                weak: false,
+            },
+        ),
         (
             "weak ids",
             &b">pir||KCPIR7 x\nAC\n>gb||KCPIR7 x\nAC\n"[..],
             weak_pir_keys(),
+            Found::Several { weak: true },
         ),
     ];
-    for (name, batch, held) in cases {
+    for (name, batch, held, numbered) in cases {
         let before = parsed_records(b">z x\nAC\n");
         let records = parsed_records(batch);
         let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_keys(true);
@@ -2226,10 +2241,7 @@ fn a_batch_of_a_run_scope_answers_for_several_records_as_a_scope_of_the_batch_al
             "{name}"
         );
         // The run's scope of the same query finds the several records by their numbers.
-        assert!(
-            matches!(run.of_query(1).found(&held), Some(Found::Several { .. })),
-            "{name}"
-        );
+        assert_eq!(run.of_query(1).found(&held), Some(numbered), "{name}");
     }
 }
 

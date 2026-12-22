@@ -12379,8 +12379,11 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
 /// the batch's rounds report before it reads the next, so a round's scope holds no later batch's
 /// query: of several queries that an id finds, the report of the run's first batch shows the one
 /// that the batch's queries tell, not one of a later batch (review RV_R3W B1 of line RG-XT item
-/// X7-2g-R3; rows `db.x72g.ps.wver_12b.it2.f5`, `db.x72g.dl.wver_12b.b100.f5`), and a later
-/// batch's one query is no holder, as decision XT-X7-2c-6 refuses it.
+/// X7-2g-R3; row `db.x72g.dl.wver_12b.b100.f5`), and a later batch's one query is no holder, as
+/// decision XT-X7-2c-6 refuses it. Only a deltablast round that makes no PSSM (its last) writes
+/// such a find: a round that makes a PSSM refuses every own or weak find
+/// (`FoundWriters::finds_gate`, row `db.x72g.ps.wver_12b.it2.f5.reject`), and psiblast's later
+/// rounds, searches of a PSSM, write the finds of generated ids only (`written_finds`).
 fn round_holders_end(reports: &BlastpReports<'_>, query: usize) -> usize {
     reports
         .run_batches

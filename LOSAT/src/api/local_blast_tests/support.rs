@@ -505,21 +505,47 @@ pub(super) fn search_called_to(
     formats: &[(&str, bool)],
     hits: bool,
     later: Option<&mut [Vec<u8>]>,
-    mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
     side_files: bool,
 ) -> Called {
-    use crate::api::local_blast::{
-        run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
-        run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
-        run_local_database_tblastx, run_local_tblastn, run_local_tblastx, FormatRefusal,
-    };
-    use crate::blastinput::ncbi_environment::ApplicationSettings;
-    use crate::cli::{try_parse_from, Commands};
+    search_called_by(argv, formats, (hits, side_files), later, observer, false)
+}
+
+/// [`search_called`] through the owner of a format's run alone in a call
+/// (`ReportOutputs::search_formats_alone`, as the library's `api::run` and LOSAT Web's searches
+/// call it; line RG-XT X7-2h unit U1b): a format that the call's shared search cannot serve takes
+/// its run alone, of the argv read again as the call reads it (`api::alone::alone_command`).
+pub(super) fn search_owned(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+    later: Option<&mut [Vec<u8>]>,
+    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+) -> Called {
+    search_called_by(argv, formats, (hits, false), later, observer, true)
+}
+
+/// [`search_called_to`] (`hits`, `side_files`), through the owner of a format's run alone where
+/// `owner` ([`search_owned`]).
+fn search_called_by(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    (hits, side_files): (bool, bool),
+    later: Option<&mut [Vec<u8>]>,
+    mut observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+    owner: bool,
+) -> Called {
+    use crate::api::local_blast::FormatRefusal;
+    use crate::cli::Commands;
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     let argv: Vec<String> = argv
         .iter()
         .map(|word| match word.starts_with("tests/") {
-            true => manifest.join(word).display().to_string(),
+            true => word
+                .split(' ')
+                .map(|path| manifest.join(path).display().to_string())
+                .collect::<Vec<_>>()
+                .join(" "),
             false => (*word).to_owned(),
         })
         .collect();
@@ -527,20 +553,30 @@ pub(super) fn search_called_to(
         Some(at) => std::fs::read(&argv[at + 1]).expect(option),
         None => Vec::new(),
     };
-    let mut command = try_parse_from(&argv).expect("argv").command;
-    if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
-        let bytes = std::fs::read(&path).expect("the imported strategy");
-        command = crate::api::strategy::apply(command, &bytes)
-            .expect("the strategy's import")
-            .command;
-    }
-    let strategy =
-        crate::web_adapter::open_strategy_file(&command, &crate::report::run_files::RunFiles::Disk)
+    // The argv's command as the call takes it: its search strategy imported, its file of
+    // `-export_search_strategy` made where `files` (as LOSAT Web makes it, on the disk, with the
+    // first format's number), else written by no one (a run alone's, which writes it nowhere).
+    let outfmt = formats.first().and_then(|(outfmt, _)| outfmt.parse().ok());
+    let command_of = |files: bool| -> Commands {
+        let mut command = crate::cli::try_parse_from(&argv).expect("argv").command;
+        if let Some(path) = crate::api::strategy::import_name(&command).map(Path::to_path_buf) {
+            let bytes = std::fs::read(&path).expect("the imported strategy");
+            command = crate::api::strategy::apply(command, &bytes)
+                .expect("the strategy's import")
+                .command;
+        }
+        let run_files = match files {
+            true => crate::report::run_files::RunFiles::Disk,
+            false => crate::report::run_files::RunFiles::unkept(),
+        };
+        let strategy = crate::web_adapter::open_strategy_file(&command, &run_files)
             .expect("the strategy file");
-    if let Some(file) = strategy {
-        let outfmt = formats.first().and_then(|(outfmt, _)| outfmt.parse().ok());
-        crate::web_adapter::give_strategy(&mut command, file, outfmt);
-    }
+        if let Some(file) = strategy {
+            crate::web_adapter::give_strategy(&mut command, file, outfmt);
+        }
+        command
+    };
+    let mut command = command_of(true);
     let program = match command {
         Commands::Blastp(_) => crate::api::Program::Blastp,
         Commands::Blastn(_) => crate::api::Program::Blastn,
@@ -606,45 +642,23 @@ pub(super) fn search_called_to(
             &mut **observer as &mut (dyn crate::api::local_blast::FormatObserver + Send)
         }),
     };
+    let records = (&query[..], &query_end, &subject[..]);
     let database = !argv.iter().any(|word| word == "-subject");
-    let settings = ApplicationSettings::default;
-    let result = match command {
-        Commands::Blastn(args) if database => {
-            run_local_database_blastn(args, &query, &query_end, settings(), &mut outputs)
-        }
-        Commands::Blastn(args) => {
-            run_local_blastn(args, &query, &query_end, &subject, &mut outputs)
-        }
-        Commands::Blastx(args) if database => {
-            run_local_database_blastx(args, &query, &query_end, settings(), &mut outputs)
-        }
-        Commands::Blastx(args) => {
-            run_local_blastx(args, &query, &query_end, &subject, &mut outputs)
-        }
-        Commands::Tblastn(args) if database => {
-            run_local_database_tblastn(args, &query, &query_end, settings(), &mut outputs)
-        }
-        Commands::Tblastn(args) => {
-            run_local_tblastn(args, &query, &query_end, &subject, &mut outputs)
-        }
-        Commands::Tblastx(args) if database => {
-            run_local_database_tblastx(args, &query, &query_end, settings(), &mut outputs)
-        }
-        Commands::Tblastx(args) => {
-            run_local_tblastx(args, &query, &query_end, &subject, &mut outputs)
-        }
-        command => {
-            let args = match command {
-                Commands::Blastp(args) => args,
-                Commands::Psiblast(args) => args.into_blastp_args().expect("psiblast args"),
-                _ => unreachable!("blastp's or psiblast's arguments"),
-            };
-            match database {
-                true => {
-                    run_local_database_blastp(args, &query, &query_end, settings(), &mut outputs)
-                }
-                false => run_local_blastp(args, &query, &query_end, &subject, "", "", &mut outputs),
-            }
+    let result = match owner {
+        false => search_records(command, records, database, &mut outputs),
+        true => {
+            let mut command = Some(command);
+            outputs.search_formats_alone(&mut |place, outputs| {
+                let command = match place {
+                    None => command.take().expect("the call's search runs once"),
+                    Some(place) => {
+                        let mut alone = command_of(false);
+                        crate::api::input::set_id_scope(&mut alone, id_scope.as_ref());
+                        crate::api::alone::alone_command(alone, place == 0)
+                    }
+                };
+                search_records(command, records, database, outputs)
+            })
         }
     };
     let refused: Vec<Option<String>> = outputs
@@ -660,6 +674,55 @@ pub(super) fn search_called_to(
         posts: diagnostics,
         hit_lists,
         hit_records,
+    }
+}
+
+/// The search of `command` (blastn's, blastp's, blastx's, tblastn's, tblastx's or psiblast's, as
+/// BLASTP's arguments) over the query records, their end and the subject records of `records`
+/// (none for a `database` search of `-db`) into `outputs`, by the program's entry
+/// (`run_local_database_*` or `run_local_*`, with the default application settings).
+fn search_records(
+    command: crate::cli::Commands,
+    (query, query_end, subject): (&[FastaRecord], &crate::api::input::QueryEnd, &[FastaRecord]),
+    database: bool,
+    outputs: &mut ReportOutputs<'_>,
+) -> anyhow::Result<()> {
+    use crate::api::local_blast::{
+        run_local_blastn, run_local_blastp, run_local_blastx, run_local_database_blastn,
+        run_local_database_blastp, run_local_database_blastx, run_local_database_tblastn,
+        run_local_database_tblastx, run_local_tblastn, run_local_tblastx,
+    };
+    use crate::blastinput::ncbi_environment::ApplicationSettings;
+    use crate::cli::Commands;
+    let settings = ApplicationSettings::default;
+    match command {
+        Commands::Blastn(args) if database => {
+            run_local_database_blastn(args, query, query_end, settings(), outputs)
+        }
+        Commands::Blastn(args) => run_local_blastn(args, query, query_end, subject, outputs),
+        Commands::Blastx(args) if database => {
+            run_local_database_blastx(args, query, query_end, settings(), outputs)
+        }
+        Commands::Blastx(args) => run_local_blastx(args, query, query_end, subject, outputs),
+        Commands::Tblastn(args) if database => {
+            run_local_database_tblastn(args, query, query_end, settings(), outputs)
+        }
+        Commands::Tblastn(args) => run_local_tblastn(args, query, query_end, subject, outputs),
+        Commands::Tblastx(args) if database => {
+            run_local_database_tblastx(args, query, query_end, settings(), outputs)
+        }
+        Commands::Tblastx(args) => run_local_tblastx(args, query, query_end, subject, outputs),
+        command => {
+            let args = match command {
+                Commands::Blastp(args) => args,
+                Commands::Psiblast(args) => args.into_blastp_args().expect("psiblast args"),
+                _ => unreachable!("blastp's or psiblast's arguments"),
+            };
+            match database {
+                true => run_local_database_blastp(args, query, query_end, settings(), outputs),
+                false => run_local_blastp(args, query, query_end, subject, "", "", outputs),
+            }
+        }
     }
 }
 

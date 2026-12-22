@@ -309,13 +309,16 @@ impl Write for HeldPosts<'_> {
 }
 
 /// The call's observer in its shared search (`ReportOutputs::search_formats_alone`): every event
-/// passed on, and the events of each format's rows and headings counted by its place (`counts`),
-/// which a diverged format's run alone skips (`AloneObserver`). A count, not the bytes written: a
-/// held run (BLASTX's `blast_xml::HeldFormats`) gives its events before its bytes reach their
-/// sinks, and drops a diverged format's bytes with the hold.
+/// passed on, the events of each format's rows and headings counted by its place (`counts`), which
+/// a diverged format's run alone skips (`AloneObserver`), and the search's own events (its
+/// queries' statistics, subjects, rounds: no format's) counted (`shared`), which the runs alone
+/// give the observer after those (`Given`). A count, not the bytes written: a held run (BLASTX's
+/// `blast_xml::HeldFormats`) gives its events before its bytes reach their sinks, and drops a
+/// diverged format's bytes with the hold.
 struct CountedObserver<'o> {
     observer: &'o mut (dyn FormatObserver + Send),
     counts: Vec<usize>,
+    shared: usize,
 }
 
 impl CountedObserver<'_> {
@@ -348,22 +351,27 @@ impl FormatObserver for CountedObserver<'_> {
     }
 
     fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
+        self.shared += 1;
         self.observer.query_stats(q_idx, stats);
     }
 
     fn queries_begin(&mut self) {
+        self.shared += 1;
         self.observer.queries_begin();
     }
 
     fn batch_extensions(&mut self, extensions: i32) {
+        self.shared += 1;
         self.observer.batch_extensions(extensions);
     }
 
     fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
+        self.shared += 1;
         self.observer.database_subjects(subjects);
     }
 
     fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
+        self.shared += 1;
         self.observer.found_subjects(subjects);
     }
 
@@ -372,35 +380,44 @@ impl FormatObserver for CountedObserver<'_> {
     }
 
     fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+        self.shared += 1;
         self.observer.subject_scores(scores);
     }
 
     fn pssm_query(&mut self, query: &FastaRecord) {
+        self.shared += 1;
         self.observer.pssm_query(query);
     }
 
     fn round_begin(&mut self, query: usize, round: u32) {
+        self.shared += 1;
         self.observer.round_begin(query, round);
     }
 
     fn rounds_converged(&mut self, query: usize) {
+        self.shared += 1;
         self.observer.rounds_converged(query);
     }
 
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+        self.shared += 1;
         self.observer.phi_occurrences(occurrences);
     }
 }
 
 /// The observer of a diverged format's run alone (`ReportOutputs::search_formats_alone`): the
 /// events of its rows and headings after the `skip` that the shared search gave of the format
-/// (`CountedObserver`), at the format's place in the call. Every other event is the shared
-/// search's (its hit list, statistics, rounds, subjects), whose rows the call's observer has
-/// (`ReportOutputs::observer`).
+/// (`CountedObserver`), at the format's place in the call, and the search's own events (no
+/// format's) after the `shared` that the call's searches gave (`Given`), counted in `passed`: a
+/// run alone is a search of the call's search group, whose own events are the call's, so each
+/// comes once, from the search that gives it first (the shared search, else a run alone where the
+/// shared search ended at an error of its own).
 struct AloneObserver<'o> {
     observer: &'o mut (dyn FormatObserver + Send),
     place: usize,
     skip: usize,
+    shared: usize,
+    passed: usize,
 }
 
 impl AloneObserver<'_> {
@@ -411,6 +428,21 @@ impl AloneObserver<'_> {
             0 => true,
             _ => {
                 self.skip -= 1;
+                false
+            }
+        }
+    }
+
+    /// Whether this event of the search's own comes after those that the call's searches gave
+    /// (`shared`, which goes down; else it is counted in `passed`).
+    fn passes(&mut self) -> bool {
+        match self.shared {
+            0 => {
+                self.passed += 1;
+                true
+            }
+            _ => {
+                self.shared -= 1;
                 false
             }
         }
@@ -439,6 +471,101 @@ impl FormatObserver for AloneObserver<'_> {
     fn subject_end(&mut self, _format: usize, first_hsp: HspIndex) {
         if self.past() {
             self.observer.subject_end(self.place, first_hsp);
+        }
+    }
+
+    fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
+        if self.passes() {
+            self.observer.query_stats(q_idx, stats);
+        }
+    }
+
+    fn queries_begin(&mut self) {
+        if self.passes() {
+            self.observer.queries_begin();
+        }
+    }
+
+    fn batch_extensions(&mut self, extensions: i32) {
+        if self.passes() {
+            self.observer.batch_extensions(extensions);
+        }
+    }
+
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
+        if self.passes() {
+            self.observer.database_subjects(subjects);
+        }
+    }
+
+    fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
+        if self.passes() {
+            self.observer.found_subjects(subjects);
+        }
+    }
+
+    fn wants_subject_scores(&self) -> bool {
+        self.observer.wants_subject_scores()
+    }
+
+    fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+        if self.passes() {
+            self.observer.subject_scores(scores);
+        }
+    }
+
+    fn pssm_query(&mut self, query: &FastaRecord) {
+        if self.passes() {
+            self.observer.pssm_query(query);
+        }
+    }
+
+    fn round_begin(&mut self, query: usize, round: u32) {
+        if self.passes() {
+            self.observer.round_begin(query, round);
+        }
+    }
+
+    fn rounds_converged(&mut self, query: usize) {
+        if self.passes() {
+            self.observer.rounds_converged(query);
+        }
+    }
+
+    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+        if self.passes() {
+            self.observer.phi_occurrences(occurrences);
+        }
+    }
+}
+
+/// What the call's searches gave of its search's own (no format's) of the call's hit list (`lists`,
+/// `ReportOutputs::hits`) and of its observer's events (`events`, `AloneObserver`), so far
+/// (`ReportOutputs::search_formats_alone`): a run alone gives only those after these, so that each
+/// comes once where the shared search ended at an error of its own before giving them all (K10's
+/// archive bail, K12's prefetch limit, TX17's outfmt 17), and none where it gave them all.
+#[derive(Clone, Copy, Debug, Default)]
+struct Given {
+    lists: usize,
+    events: usize,
+}
+
+/// The hit list of a run alone (`ReportOutputs::search_formats_alone`): the lists after the `skip`
+/// that the call's searches gave (`Given::lists`) are handed on and counted (`passed`).
+struct PassedLists {
+    skip: usize,
+    passed: usize,
+}
+
+impl PassedLists {
+    /// Hands `list` on to `hits` where it comes after those given.
+    fn pass(&mut self, list: Arc<Vec<crate::report::PairwiseHit>>, hits: &mut HitsSink<'_>) {
+        match self.skip {
+            0 => {
+                self.passed += 1;
+                hits(list);
+            }
+            _ => self.skip -= 1,
         }
     }
 }
@@ -488,13 +615,15 @@ enum Shared {
 
 /// What the shared search of `ReportOutputs::search_formats_alone` left: its result, each
 /// format's place after it, the bytes of the call's diagnostics written through, the posts held,
-/// and the place of the format whose own error failed the call (`Diverging::fail_call`).
+/// the place of the format whose own error failed the call (`Diverging::fail_call`), and what it
+/// gave of the search's own (`Given`).
 struct SharedEnd {
     result: anyhow::Result<()>,
     shared: Vec<Shared>,
     streamed: Streamed,
     held: Posted,
     failed_at: Option<usize>,
+    given: Given,
 }
 
 /// The run alone of a diverged format (`ReportOutputs::search_formats_alone`): its result and its
@@ -540,9 +669,11 @@ impl<'a> ReportOutputs<'a> {
     ///
     /// A run alone writes the format to its sink after the bytes that the shared search wrote
     /// (`SkippingWriter`; the side files of outfmt 13 and 14 after those given; a `File` sink's
-    /// file anew), gives the call's
-    /// observer the events of its rows after those that the shared search gave, at the format's
-    /// place (`AloneObserver`), and no hit list: the call's is the shared search's.
+    /// file anew) and gives the call's observer the events of its rows after those that the shared
+    /// search gave, at the format's place (`AloneObserver`). The call's hit list and the search's
+    /// own events are the shared search's: a run alone, of the same search group, gives only those
+    /// after the ones that the call's searches gave (`Given`), where the shared search ended at an
+    /// error of its own before it gave them all.
     pub fn search_formats_alone(
         &mut self,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
@@ -556,6 +687,7 @@ impl<'a> ReportOutputs<'a> {
             streamed,
             held,
             failed_at,
+            given,
         } = self.shared_search(run);
         let failed = match (result, failed_at) {
             (Ok(()), _) => None,
@@ -579,7 +711,7 @@ impl<'a> ReportOutputs<'a> {
                 None
             }
         };
-        self.end_alone(shared, run, (streamed, held), failed)
+        self.end_alone(shared, run, (streamed, held, given), failed)
     }
 
     /// Whether the formats of these outputs diverge in their search
@@ -681,6 +813,16 @@ impl<'a> ReportOutputs<'a> {
         let mut counted = observer.as_deref_mut().map(|observer| CountedObserver {
             observer,
             counts: vec![0; parts.len()],
+            shared: 0,
+        });
+        // The hit lists given, which a run alone gives after (`Given::lists`).
+        let mut lists = 0;
+        let mut counted_hits = hits.as_deref_mut().map(|hits| {
+            let lists = &mut lists;
+            move |list| {
+                *lists += 1;
+                hits(list);
+            }
         });
         let (result, refusals) = {
             let mut view = ReportOutputs {
@@ -701,7 +843,7 @@ impl<'a> ReportOutputs<'a> {
                     .collect(),
                 diagnostics: &mut posts,
                 later_warnings: later_warnings.as_deref_mut(),
-                hits: hits.as_mut().map(|hits| &mut **hits as &mut HitsSink<'_>),
+                hits: counted_hits.as_mut().map(|hits| hits as &mut HitsSink<'_>),
                 observer: counted
                     .as_mut()
                     .map(|counted| counted as &mut (dyn FormatObserver + Send)),
@@ -712,7 +854,11 @@ impl<'a> ReportOutputs<'a> {
             let result = run(None, &mut view);
             (result, view.into_refusals())
         };
-        let events = counted.map_or_else(|| vec![0; parts.len()], |counted| counted.counts);
+        drop(counted_hits);
+        let (events, shared_events) = counted.map_or_else(
+            || (vec![0; parts.len()], 0),
+            |counted| (counted.counts, counted.shared),
+        );
         let shared = parts
             .iter()
             .zip(kinds)
@@ -751,6 +897,10 @@ impl<'a> ReportOutputs<'a> {
             streamed,
             held,
             failed_at: call_state.failed_at(),
+            given: Given {
+                lists,
+                events: shared_events,
+            },
         }
     }
 
@@ -770,13 +920,14 @@ impl<'a> ReportOutputs<'a> {
     }
 
     /// Steps 2 and 3 of `search_formats_alone`, after the shared search: `streamed` bytes of the
-    /// call's diagnostics written through, `held` the posts held after them; `failed`: the place
-    /// of the format whose own error failed the call, and that error.
+    /// call's diagnostics written through, `held` the posts held after them, `given` what the
+    /// shared search gave of the search's own; `failed`: the place of the format whose own error
+    /// failed the call, and that error.
     fn end_alone(
         &mut self,
         shared: Vec<Shared>,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
-        (streamed, held): (Streamed, Posted),
+        (streamed, held, mut given): (Streamed, Posted, Given),
         failed: Option<(usize, anyhow::Error)>,
     ) -> anyhow::Result<()> {
         let diverged = |shared: &[Shared], call: bool| -> Vec<usize> {
@@ -794,7 +945,7 @@ impl<'a> ReportOutputs<'a> {
             .into_iter()
             .take_while(|&place| place < before)
         {
-            let alone = self.run_alone(place, &shared[place], run);
+            let alone = self.run_alone(place, &shared[place], &mut given, run);
             if let Err(error) = alone.result {
                 // The call's error, with the first format's run alone's posts after what was
                 // written through (its command line's standard error), else the held posts.
@@ -820,7 +971,7 @@ impl<'a> ReportOutputs<'a> {
         // 3. The formats that fail alone, in their order.
         let mut refused: Vec<Option<anyhow::Error>> = (0..shared.len()).map(|_| None).collect();
         for place in diverged(&shared, false) {
-            let mut alone = self.run_alone(place, &shared[place], run);
+            let mut alone = self.run_alone(place, &shared[place], &mut given, run);
             refused[place] = std::mem::replace(&mut alone.result, Ok(())).err();
             posts[place] = Some(alone);
         }
@@ -867,9 +1018,11 @@ impl<'a> ReportOutputs<'a> {
     }
 
     /// The run alone of the diverged format at `place` (`search_formats_alone`, `state` its
-    /// `Shared::Diverged`): the format alone (no other format, `FailsCall`, no hit list), its sink
-    /// of its kind after what the shared search wrote, the call's observer at its place after the
-    /// events that the shared search gave (`AloneObserver`), its posts apart (`AloneRun::posts`).
+    /// `Shared::Diverged`): the format alone (no other format, `FailsCall`), its sink of its kind
+    /// after what the shared search wrote, the call's observer at its place after the events that
+    /// the shared search gave of the format (`AloneObserver`), the call's hit list and the
+    /// search's own events after those that the call's searches gave (`given`, which it moves on),
+    /// its posts apart (`AloneRun::posts`).
     /// In a later search of the call (`later_search`) it runs as a later format (its queries'
     /// warnings to its receiver, which it writes anew, or nowhere) with its `-html` posts given to
     /// the call's.
@@ -877,6 +1030,7 @@ impl<'a> ReportOutputs<'a> {
         &mut self,
         place: usize,
         state: &Shared,
+        given: &mut Given,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> AloneRun {
         let Shared::Diverged(spliced) = *state else {
@@ -886,6 +1040,7 @@ impl<'a> ReportOutputs<'a> {
         let ReportOutputs {
             formats,
             later_warnings,
+            hits,
             observer,
             html_posts,
             ..
@@ -912,7 +1067,13 @@ impl<'a> ReportOutputs<'a> {
             observer,
             place,
             skip: spliced.events,
+            shared: given.events,
+            passed: 0,
         });
+        let mut lists = PassedLists {
+            skip: given.lists,
+            passed: 0,
+        };
         // A later search's format writes its queries' warnings to its receiver anew.
         let mut receiver = match later_search {
             true => later_warnings
@@ -926,6 +1087,10 @@ impl<'a> ReportOutputs<'a> {
         let mut alone_posts = Posted::default();
         let mut later_posts = Vec::new();
         let result = {
+            let mut on_hits = hits.as_deref_mut().map(|hits| {
+                let lists = &mut lists;
+                move |list| lists.pass(list, &mut *hits)
+            });
             let mut outputs = ReportOutputs {
                 other_outfmts: &[],
                 formats: vec![FormatOutput {
@@ -935,7 +1100,7 @@ impl<'a> ReportOutputs<'a> {
                 }],
                 diagnostics: &mut alone_posts,
                 later_warnings: receiver,
-                hits: None,
+                hits: on_hits.as_mut().map(|hits| hits as &mut HitsSink<'_>),
                 observer: placed
                     .as_mut()
                     .map(|placed| placed as &mut (dyn FormatObserver + Send)),
@@ -943,6 +1108,8 @@ impl<'a> ReportOutputs<'a> {
             };
             run(Some(place), &mut outputs)
         };
+        given.lists += lists.passed;
+        given.events += placed.map_or(0, |placed| placed.passed);
         let posted = match html_posts.as_deref_mut() {
             Some(posts) if !later_posts.is_empty() => posts.write_all(&later_posts),
             _ => Ok(()),

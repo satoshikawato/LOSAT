@@ -350,6 +350,78 @@ fn a_querys_title_reads_its_map_and_its_reference_chain() {
     }
 }
 
+/// The query sets nest to any depth (PD-LOSAT-NCBI-DEFECTS exception 15; NCBI BLAST+ 2.17.0 ends
+/// with a segmentation fault from about 5,000 levels with a stack of 8 MiB): a query whose Bioseq
+/// sits 100,000 Bioseq-sets deep has the definition line it has one set deep, on a thread of the
+/// test harness's default stack (2 MiB). The titles of the first five cases read the feature
+/// index of the entry (`query_entry_index`: no title, the source of the outermost set over a
+/// query, a delta query of HTGS-1, a reference chain); the last one, titled, builds none. Each
+/// title is NCBI's for the same query in one set or none (rows `D58.d58__none`,
+/// `D58.d58__source`, `D58.n__set_source`, `QT.pieces_htgs1_gap`, `QT.ref_a_tsa`).
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn a_query_sets_nest_to_any_depth_titles_its_queries_as_one_set_does() {
+    const NEST: usize = 100_000;
+    const SRC: &str = "descr { source { org { taxname \"Homo sapiens\" } } }, ";
+    const N22: &str = "repr raw, mol dna, length 22, seq-data iupacna \"ACGTACGTACGTACGTACGTAC\"";
+    let praw = |id: &str, descr: &str| {
+        format!("seq {{ id {{ local str \"{id}\" }}, {descr}inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \"ACDE\" }} }}")
+    };
+    let delta = "seq { id { local str \"Q1\" }, descr { title \"t1\", molinfo { biomol genomic, tech htgs-1 } }, inst { repr delta, mol dna, length 30, ext delta { literal { length 11, seq-data iupacna \"ACGTACGTACG\" }, literal { length 8 }, literal { length 11, seq-data iupacna \"TACGTACGTAC\" } } } }";
+    let chain = format!(
+        "seq {{ id {{ local str \"Q1\" }}, descr {{ title \"abc\" }}, inst {{ repr ref, mol dna, length 22, seq-data iupacna \"ACGTACGTACGTACGTACGTAC\", ext ref whole local str \"Q2\" }} }}, seq {{ id {{ local str \"Q2\" }}, descr {{ molinfo {{ biomol mRNA, tech tsa }} }}, inst {{ {N22} }} }}"
+    );
+    let cases = [
+        ("", praw("Q1", ""), "unnamed protein product"),
+        (
+            SRC,
+            praw("Q1", ""),
+            "unnamed protein product [Homo sapiens]",
+        ),
+        (
+            SRC,
+            format!("seq {{ id {{ local str \"Q1\" }}, inst {{ {N22} }} }}"),
+            "Homo sapiens",
+        ),
+        (
+            "",
+            delta.to_string(),
+            ", *** SEQUENCING IN PROGRESS ***, 2 unordered pieces",
+        ),
+        ("", chain, "TSA: abc, mRNA sequence"),
+        ("", praw("Q1", "descr { title \"t\" }, "), "t"),
+    ];
+    for (descr, entries, want) in cases {
+        for depth in [1, NEST] {
+            // `descr` on the outermost of the `depth` sets.
+            let text = format!(
+                "Bioseq-set ::= {{ seq-set {{ set {{ {descr}seq-set {{ {}{entries}{} }} }} }} }}",
+                "set { seq-set { ".repeat(depth - 1),
+                " } }".repeat(depth - 1)
+            );
+            let got = std::thread::Builder::new()
+                .stack_size(2 << 20)
+                .spawn(move || {
+                    render(text.as_bytes())
+                        .map(|got| String::from_utf8_lossy(&got).into_owned())
+                        .map_err(|error| format!("{error:?}"))
+                })
+                .unwrap()
+                .join()
+                .expect("the import does not overflow its stack");
+            let got = got.unwrap_or_else(|error| panic!("{want} at {depth}: {error}"));
+            let line = got
+                .lines()
+                .find(|line| line.starts_with(">lcl|Q1"))
+                .unwrap_or_else(|| panic!("{want} at {depth}: {got}"));
+            assert_eq!(line, format!(">lcl|Q1 {want}"), "at {depth}");
+        }
+    }
+}
+
 /// A `ref` query whose reference finds itself (probe of 2026-12-09 `c_self`: NCBI BLAST+ 2.17.0's
 /// descriptor iterator never ends and the process dies by a segmentation fault) is refused.
 #[test]

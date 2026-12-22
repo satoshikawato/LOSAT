@@ -739,9 +739,10 @@ fn lone_entry(bio: &Value) -> Value {
 
 /// The TSE feature index that makeblastdb builds for a query entry of `-import_search_strategy`
 /// (`entry`, a Seq-entry that `CFastaOstream` adds to a scope of its own), its `AutodefOptions`
-/// capture on, of a copy of the entry whose Bioseqs have no letters (`without_letters`): `None`
-/// where makeblastdb builds none (`entry_needs_feature_index`), `Err` where LOSAT's makeblastdb
-/// ends at the entry. Its Bioseqs are those of the entry in the order of `CBioseq_CI`.
+/// capture on, of a copy of the entry whose Bioseqs have no letters (`entry_without_letters`):
+/// `None` where makeblastdb builds none (`entry_needs_feature_index`), `Err` where LOSAT's
+/// makeblastdb ends at the entry. Its Bioseqs are those of the entry in the order of
+/// `CBioseq_CI`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:3365-3370
 pub(crate) fn query_entry_index(
@@ -750,55 +751,105 @@ pub(crate) fn query_entry_index(
     if !entry_needs_feature_index(entry, false) {
         return Ok(None);
     }
-    fn copy(entry: &Value) -> Value {
-        match entry {
-            Value::Choice(choice, bio)
-                if usize::from(*choice) == member::seq_entry::SEQ.index() =>
-            {
-                Value::Choice(*choice, Box::new(without_letters(bio)))
-            }
-            Value::Choice(choice, set) => Value::Choice(
-                *choice,
-                Box::new(copy_members(
-                    set,
-                    member::bioseq_set::SEQ_SET.index(),
-                    |entries| match entries {
-                        Value::List(entries) => Value::List(entries.iter().map(copy).collect()),
-                        other => other.clone(),
-                    },
-                )),
-            ),
-            other => other.clone(),
-        }
-    }
     let mut quiet = |_: &[u8]| {};
-    let source = SeqEntrySource::from_root(copy(entry), false, false, true, &mut quiet)?;
+    let copy = entry_without_letters(entry);
+    // D58J-SCHEMA-BEGIN
+    let copy = if std::env::var_os("D58J_OLD").is_some() {
+        fn copy(entry: &Value) -> Value {
+            match entry {
+                Value::Choice(choice, bio)
+                    if usize::from(*choice) == member::seq_entry::SEQ.index() =>
+                {
+                    Value::Choice(*choice, Box::new(without_letters(bio)))
+                }
+                Value::Choice(choice, set) => Value::Choice(
+                    *choice,
+                    Box::new(copy_members(set, |at, v| {
+                        if at != member::bioseq_set::SEQ_SET.index() {
+                            return v.clone();
+                        }
+                        match v {
+                            Value::List(entries) => Value::List(entries.iter().map(copy).collect()),
+                            other => other.clone(),
+                        }
+                    })),
+                ),
+                other => other.clone(),
+            }
+        }
+        copy(entry)
+    } else {
+        copy
+    };
+    // D58J-SCHEMA-END
+    let source = SeqEntrySource::from_root(copy, false, false, true, &mut quiet)?;
     Ok(source.features)
 }
 
-/// A copy of `value` (a SEQUENCE) whose member at `at` is `copy` of it.
-fn copy_members(value: &Value, at: usize, copy: impl Fn(&Value) -> Value) -> Value {
+/// A copy of the Seq-entry `entry` whose Bioseqs are `without_letters`, made from a list on the
+/// heap: the sets of an entry nest to any depth (the reader reads any depth), so a copy of each
+/// set inside the copy of the set that holds it would recurse as deep as they nest.
+fn entry_without_letters(entry: &Value) -> Value {
+    /// What is left to copy: an entry, or a set (of the Seq-entry choice) whose entries are the
+    /// last `entries` copies made.
+    enum Step<'a> {
+        Entry(&'a Value),
+        Set(u16, &'a Value, usize),
+    }
+    let mut todo = vec![Step::Entry(entry)];
+    // The copies made that no set holds yet, in the order of their entries.
+    let mut made = Vec::new();
+    while let Some(step) = todo.pop() {
+        match step {
+            Step::Entry(Value::Choice(choice, bio))
+                if usize::from(*choice) == member::seq_entry::SEQ.index() =>
+            {
+                made.push(Value::Choice(*choice, Box::new(without_letters(bio))));
+            }
+            Step::Entry(Value::Choice(choice, set)) => {
+                match set.member(member::bioseq_set::SEQ_SET.index()) {
+                    Some(Value::List(entries)) => {
+                        todo.push(Step::Set(*choice, set, entries.len()));
+                        todo.extend(entries.iter().rev().map(Step::Entry));
+                    }
+                    _ => made.push(Value::Choice(*choice, set.clone())),
+                }
+            }
+            Step::Entry(other) => made.push(other.clone()),
+            Step::Set(choice, set, entries) => {
+                let mut entries = Some(Value::List(made.split_off(made.len() - entries)));
+                let set = copy_members(set, |at, value| {
+                    if at == member::bioseq_set::SEQ_SET.index() {
+                        if let Some(entries) = entries.take() {
+                            return entries;
+                        }
+                    }
+                    value.clone()
+                });
+                made.push(Value::Choice(choice, Box::new(set)));
+            }
+        }
+    }
+    made.pop().expect("the copy of the entry")
+}
+
+/// A copy of `value` (a SEQUENCE) whose members are `copy` of them (`copy(position, member)`).
+fn copy_members(value: &Value, mut copy: impl FnMut(usize, &Value) -> Value) -> Value {
     match value {
         Value::Sequence(members) => Value::Sequence(
             members
                 .iter()
-                .map(|(position, member)| {
-                    let member = if usize::from(*position) == at {
-                        copy(member)
-                    } else {
-                        member.clone()
-                    };
-                    (*position, member)
-                })
+                .map(|(position, member)| (*position, copy(usize::from(*position), member)))
                 .collect(),
         ),
         other => other.clone(),
     }
 }
 
-/// A copy of the Bioseq `bio` whose `seq-data` keeps its choice and type but no letters: the
-/// index and the titles read the choice alone (`record_bioseq`, `count_seq_map_gaps`), so a long
-/// Bioseq of letters is not copied.
+/// A copy of the Bioseq `bio` whose `seq-data`, and the `seq-data` of each literal of a `delta`
+/// ext, keep their choice and type but no letters: the index and the titles read the choice
+/// alone (`record_bioseq`, `literal_is_gap`, `count_seq_map_gaps`), so the letters of a long
+/// Bioseq are not copied.
 fn without_letters(bio: &Value) -> Value {
     let no_letters = |data: &Value| match data {
         Value::Choice(choice, letters) => Value::Choice(
@@ -811,8 +862,51 @@ fn without_letters(bio: &Value) -> Value {
         ),
         other => other.clone(),
     };
-    copy_members(bio, member::bioseq::INST.index(), |inst| {
-        copy_members(inst, member::seq_inst::SEQ_DATA.index(), no_letters)
+    let literal_without_letters = |piece: &Value| match piece {
+        Value::Choice(choice, literal)
+            if usize::from(*choice) == member::delta_seq::LITERAL.index() =>
+        {
+            let literal = copy_members(literal, |at, data| {
+                if at == member::seq_literal::SEQ_DATA.index() {
+                    no_letters(data)
+                } else {
+                    data.clone()
+                }
+            });
+            Value::Choice(*choice, Box::new(literal))
+        }
+        other => other.clone(),
+    };
+    let ext_without_letters = |ext: &Value| match ext {
+        Value::Choice(choice, pieces) if usize::from(*choice) == member::seq_ext::DELTA.index() => {
+            let pieces = match pieces.as_ref() {
+                Value::List(pieces) => {
+                    Value::List(pieces.iter().map(literal_without_letters).collect())
+                }
+                other => other.clone(),
+            };
+            Value::Choice(*choice, Box::new(pieces))
+        }
+        other => other.clone(),
+    };
+    copy_members(bio, |at, inst| {
+        if at != member::bioseq::INST.index() {
+            return inst.clone();
+        }
+        copy_members(inst, |at, part| {
+            if at == member::seq_inst::SEQ_DATA.index() {
+                no_letters(part)
+            } else if at == member::seq_inst::EXT.index() {
+                // D58J-SCHEMA-BEGIN
+                if std::env::var_os("D58J_OLD").is_some() {
+                    return part.clone();
+                }
+                // D58J-SCHEMA-END
+                ext_without_letters(part)
+            } else {
+                part.clone()
+            }
+        })
     })
 }
 

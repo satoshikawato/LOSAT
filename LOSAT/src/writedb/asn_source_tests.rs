@@ -678,6 +678,31 @@ fn autodef_gene_over_the_origin_keeps_the_strand_of_the_location() {
 // records (a comment feature table, a graph: `LoneBioseq::features`) takes its titles without the
 // index, and they are those that the index makes of it (`lone_index_titles`): no title query of
 // the index reads what those annotations add to it. One with a gene takes the index.
+/// The copy of a query entry that its feature index is made of (`entry_without_letters`, through
+/// sets at any depth) is the entry without the letters of any `seq-data`: of a Bioseq and of each
+/// literal of a `delta` ext, each keeping its choice (a literal's gap, which `record_bioseq` reads,
+/// stays).
+#[test]
+fn the_copy_of_a_query_entry_holds_no_letters() {
+    use crate::report::serial::asn_types::read_document;
+    let entry = |aa: &str, na: &str, packed: &str| {
+        format!(
+            "Seq-entry ::= set {{ seq-set {{ seq {{ id {{ local str \"Q1\" }}, inst {{ repr delta, \
+             mol dna, length 30, ext delta {{ literal {{ length 11, seq-data iupacna \"{na}\" }}, \
+             literal {{ length 8, seq-data gap {{ type unknown }} }}, literal {{ length 11, \
+             seq-data ncbi2na '{packed}'H }} }} }} }}, set {{ seq-set {{ seq {{ id {{ local str \
+             \"Q2\" }}, inst {{ repr raw, mol aa, length 4, seq-data ncbieaa \"{aa}\" }} }} }} }} }} }}"
+        )
+    };
+    let read = |text: String| {
+        let (entry, posts) = read_document(text.as_bytes(), named::SEQ_ENTRY, Names::TEST);
+        assert!(posts.is_empty(), "{text}: {posts:?}");
+        entry.unwrap_or_else(|error| panic!("{text}: {error:?}"))
+    };
+    let copy = entry_without_letters(&read(entry("ACDE", "ACGTACGTACG", "1B1B1B")));
+    assert!(copy == read(entry("", "", "")), "{copy:?}");
+}
+
 #[test]
 fn titles_of_annotations_without_recorded_features_are_the_index_s() {
     use crate::report::serial::asn_types::read_document;

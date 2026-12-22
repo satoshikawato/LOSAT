@@ -1200,6 +1200,12 @@ impl HandleKeys {
             self.collided.push((key, item));
         }
     }
+
+    /// Empties the keys, keeping what they allocated.
+    fn clear(&mut self) {
+        self.exact.clear();
+        self.collided.clear();
+    }
 }
 
 // NCBI reference (598d8ae6): c++/include/objects/seq/seq_id_handle.hpp:193-200
@@ -1254,8 +1260,7 @@ impl HandleSet {
 
     /// Empties the set, keeping what it allocated.
     pub(crate) fn clear(&mut self) {
-        self.keys.exact.clear();
-        self.keys.collided.clear();
+        self.keys.clear();
         self.bytes.clear();
     }
 

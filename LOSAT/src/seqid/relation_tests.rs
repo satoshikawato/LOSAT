@@ -818,7 +818,7 @@ fn handle_keys_pass_the_items_of_another_tag() {
         [low, high, other, u64::MAX].map(key_tag),
         [0x80, 0x88, 0x82, 0xff]
     );
-    let key_of = |item: usize| if item % 2 == 0 { low } else { high };
+    let key_of = |item: usize| if item.is_multiple_of(2) { low } else { high };
     let mut keys = HandleKeys::<usize>::default();
     for item in 0..20 {
         keys.add(key_of(item), item, key_of);

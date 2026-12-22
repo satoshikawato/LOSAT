@@ -3442,7 +3442,11 @@ fn a_later_batchs_query_is_no_find_of_a_sequence_whose_load_throws() {
         finds: WrittenFinds::All,
         alone: false,
     };
-    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_whole_run_of(&input);
+    // A database search keeps each batch's start in the run's scope (`blastp_query_scopes`'
+    // `with_batch_starts`), which tells the later batch of the find (`batch_of_find`).
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP")
+        .with_whole_run_of(&input)
+        .with_batch_starts(true);
     scopes.add_batch(&input[..1], &[false; 1], 0).unwrap();
     let first_batch = |h: usize| record(h).filter(|_| h < 1);
     let run = SeenRun {

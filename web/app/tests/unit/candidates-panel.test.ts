@@ -371,10 +371,11 @@ describe('the files of the selected candidates', () => {
     panel.whole = true;
     panel.downloadSequences();
     expect(extract.mock.calls).toEqual([
-      [CANDIDATES_PLACE, { role: 'subject', region: { kind: 'hit' }, join: 'separate' }],
-      [CANDIDATES_PLACE, { role: 'query', region: { kind: 'flanked', flanks: { left: 10, right: 0 } }, join: 'spanning' }],
+      // The tab's own file form (FastaDownload asks NCBI's).
+      [CANDIDATES_PLACE, { role: 'subject', region: { kind: 'hit' }, join: 'separate', form: 'candidates' }],
+      [CANDIDATES_PLACE, { role: 'query', region: { kind: 'flanked', flanks: { left: 10, right: 0 } }, join: 'spanning', form: 'candidates' }],
       // Complete sequences have no flanks and nothing to join.
-      [CANDIDATES_PLACE, { role: 'query', region: { kind: 'whole' }, join: 'separate' }],
+      [CANDIDATES_PLACE, { role: 'query', region: { kind: 'whole' }, join: 'separate', form: 'candidates' }],
     ]);
     panel.downloadAlignments();
     expect(exportAlignments.mock.calls).toEqual([[CANDIDATES_PLACE]]);

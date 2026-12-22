@@ -98,10 +98,13 @@ pub struct PairwiseConfig {
     /// `continued`), and after a sort whether two runs that it puts next to each other are one
     /// hit (`x_pairwise_par::hit_continues`): `blast_formatter` gives them for a query where a
     /// run of its Seq-aligns has an id that can `Match` one of an earlier run (a later,
-    /// non-adjacent run of a subject of an archive, each its own subject), and for each query
-    /// under `-sorthits` or `-sorthsps` above 0 (where none is given, the subjects' `joins`
-    /// decide, which would join two runs of one sequence under ids that do not `Match`). Empty
-    /// for its other queries and for every search.
+    /// non-adjacent run of a subject of an archive, each its own subject), for each query under
+    /// `-sorthits` or `-sorthsps` above 0 (where none is given, the subjects' `joins` decide,
+    /// which would join two runs of one sequence under ids that do not `Match`), and for a query
+    /// where a Seq-align's id is another text than its subject's (`AlignIds`: NCBI's line in
+    /// place of each alignment names its Seq-align's own id). Empty for its other queries and
+    /// for every search, where no subject continues another and each subject's id is its
+    /// Seq-aligns'.
     pub(crate) seq_align_ids: Vec<(u32, crate::seqid::ParsedSeqId)>,
     /// Whether the rows of the HSPs are nucleotide rows of an untranslated query (BLASTN's
     /// segments and strands), where NCBI's display of the HSPs (the flags of the program of
@@ -163,11 +166,8 @@ pub(crate) fn seq_align_ids_match(
     b: HspIndex,
 ) -> bool {
     use crate::seqid::defline_set::{compare, Sic};
-    let id = |hsp: HspIndex| {
-        let after = ids.partition_point(|&(first, _)| first as usize <= hsp);
-        after.checked_sub(1).map(|at| &ids[at].1)
-    };
-    matches!((id(a), id(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
+    let ids = AlignIds(ids);
+    matches!((ids.of(a), ids.of(b)), (Some(a), Some(b)) if compare(a, b) == Sic::Yes)
 }
 
 impl PairwiseConfig {
@@ -176,6 +176,12 @@ impl PairwiseConfig {
     /// has none.
     pub(crate) fn seq_align_ids_match(&self, a: HspIndex, b: HspIndex) -> bool {
         seq_align_ids_match(&self.seq_align_ids, a, b)
+    }
+
+    /// The Seq-align ids that the config holds (`seq_align_ids`), for NCBI's lines in place of
+    /// the alignments.
+    pub(crate) fn align_ids(&self) -> AlignIds<'_> {
+        AlignIds(&self.seq_align_ids)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:300-335
@@ -1165,7 +1171,7 @@ pub fn write_subject_header<W: Write>(
 fn write_subject_alignments_part<W: Write>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
-    s_idx: u32,
+    (s_idx, align_ids): (u32, AlignIds<'_>),
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     title: &[u8],
     protein: bool,
@@ -1185,7 +1191,7 @@ fn write_subject_alignments_part<W: Write>(
             protein,
             parsed,
             None,
-            s_idx,
+            (s_idx, align_ids),
             hits,
             hsp_indices,
             part,
@@ -1253,7 +1259,7 @@ fn write_subject_alignments_part<W: Write>(
         hits,
         hsp_indices,
         part,
-        skipped,
+        (skipped, align_ids),
         retry,
         place,
         write_hsp,
@@ -1564,7 +1570,7 @@ fn write_subject_part<'h, W: Write>(
         return write_continued_subject_part(
             writer,
             probe,
-            (records, oids),
+            (config.align_ids(), (records, oids)),
             hits,
             indices,
             part,
@@ -1578,15 +1584,27 @@ fn write_subject_part<'h, W: Write>(
         rank: heading(key).rank,
         posts: &posts,
     });
+    let align_ids = config.align_ids();
     match heading_of(key) {
         SubjectHeading::Database(heading) => write_database_subject_alignments_part(
-            writer, probe, heading, protein, records, oids, s_idx, hits, indices, part, html,
-            place, write_hsp,
+            writer,
+            probe,
+            heading,
+            protein,
+            records,
+            oids,
+            (s_idx, align_ids),
+            hits,
+            indices,
+            part,
+            html,
+            place,
+            write_hsp,
         ),
         SubjectHeading::Record(record) => write_subject_alignments_part(
             writer,
             probe,
-            s_idx,
+            (s_idx, align_ids),
             records,
             record.title,
             protein,
@@ -1611,7 +1629,7 @@ fn write_subject_part<'h, W: Write>(
 fn write_continued_subject_part<W: Write>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
-    subjects: (ParsedSubjects<'_>, Option<&[u32]>),
+    subjects: (AlignIds<'_>, (ParsedSubjects<'_>, Option<&[u32]>)),
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
@@ -1623,7 +1641,7 @@ fn write_continued_subject_part<W: Write>(
             probe.begin(hsp_index);
         }
         if hit.skips_pairwise_hsp() {
-            write_hsp_skipped(writer, subjects, hit)?;
+            write_hsp_skipped(writer, subjects, (hit, hsp_index))?;
         } else {
             write_hsp(writer, hit, hsp_index)?;
         }
@@ -1665,7 +1683,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
             true,
             parsed_subjects,
             config.unreadable_query_oids(),
-            s_idx,
+            (s_idx, AlignIds::NONE),
             &group.subject_hits[&key],
             &group.subject_hit_indices[&key],
             part,
@@ -1723,6 +1741,7 @@ fn write_heading_lines<W: Write>(
 /// `previousId` only after a heading, so each alignment of a skipped subject makes its heading
 /// again: with `-html` the next one's attempt is `retry` with the heading's `-html` data (its id
 /// links, whose reads of the registries `place` writes before the line, `place_heading_posts`).
+/// Each line names its HSP's Seq-align id where the report holds it (`align_ids`), else `skipped`.
 #[allow(clippy::too_many_arguments)]
 fn write_hsps_or_skips<W: Write>(
     writer: &mut W,
@@ -1730,7 +1749,7 @@ fn write_hsps_or_skips<W: Write>(
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
-    mut skipped: Option<Vec<u8>>,
+    (mut skipped, align_ids): (Option<Vec<u8>>, AlignIds<'_>),
     mut retry: Option<(impl FnMut() -> io::Result<Option<Vec<u8>>>, HtmlHeading<'_>)>,
     place: super::query_warnings::ReportHook<'_, '_, W>,
     mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
@@ -1753,7 +1772,7 @@ fn write_hsps_or_skips<W: Write>(
         }
         match &skipped {
             None => write_hsp(writer, hit, hsp_index)?,
-            Some(id) => write_skipped_alignment(writer, id)?,
+            Some(id) => write_skipped_alignment(writer, (align_ids, hsp_index), id)?,
         }
         if let Some(probe) = probe.as_mut() {
             writer.flush()?;
@@ -1794,7 +1813,7 @@ fn write_database_subject_alignments_part<W: Write>(
     protein: bool,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
-    s_idx: u32,
+    (s_idx, align_ids): (u32, AlignIds<'_>),
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
@@ -1810,7 +1829,7 @@ fn write_database_subject_alignments_part<W: Write>(
             protein,
             parsed,
             oids,
-            s_idx,
+            (s_idx, align_ids),
             hits,
             hsp_indices,
             part,
@@ -1852,7 +1871,7 @@ fn write_database_subject_alignments_part<W: Write>(
         hits,
         hsp_indices,
         part,
-        skipped,
+        (skipped, align_ids),
         retry,
         place,
         write_hsp,
@@ -1881,7 +1900,7 @@ fn write_subject_with_skips<W: Write>(
     protein: bool,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
-    s_idx: u32,
+    (s_idx, align_ids): (u32, AlignIds<'_>),
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
@@ -1894,7 +1913,7 @@ fn write_subject_with_skips<W: Write>(
         return write_continued_subject_part(
             writer,
             probe,
-            (parsed, oids),
+            (align_ids, (parsed, oids)),
             hits,
             hsp_indices,
             part,
@@ -1911,7 +1930,7 @@ fn write_subject_with_skips<W: Write>(
                 writer.flush()?;
                 probe.begin(hsp_index);
             }
-            write_hsp_skipped(writer, (parsed, oids), hit)?;
+            write_hsp_skipped(writer, (align_ids, (parsed, oids)), (hit, hsp_index))?;
             if let Some(probe) = probe.as_mut() {
                 writer.flush()?;
                 probe.end(hsp_index);
@@ -1958,7 +1977,7 @@ fn write_subject_with_skips<W: Write>(
         }
         match &heading_skipped {
             None => write_hsp(writer, hit, hsp_index)?,
-            Some(id) => write_skipped_alignment(writer, id)?,
+            Some(id) => write_skipped_alignment(writer, (align_ids, hsp_index), id)?,
         }
         if let Some(probe) = probe.as_mut() {
             writer.flush()?;
@@ -1968,28 +1987,66 @@ fn write_subject_with_skips<W: Write>(
     Ok(())
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1979
-/// NCBI's line in place of the alignment of `hit`, an HSP skipped before the display
-/// (`PairwiseHit::skips_pairwise_hsp`): the Seq-id text of its own subject (`hit.s_idx`,
-/// `subject_skipped_id` of `subjects`, the parsed subjects and OIDs of the report's heading),
-/// as NCBI names the subject of the skipped Seq-align (`CAlnVec::GetSeqId` of its subject
-/// row). In a hit of sequences whose ids `Match` (`QuerySections::joins`, `rejoins`) that
-/// subject can be another than the heading's (`QueryGroup::heading_subject`); a subject whose
-/// load throws has its own id there too (`DatabaseHeading::loaded`).
-fn write_hsp_skipped<W: Write>(
-    writer: &mut W,
-    (parsed, oids): (ParsedSubjects<'_>, Option<&[u32]>),
-    hit: &PairwiseHit,
-) -> io::Result<()> {
-    write_skipped_alignment(writer, &subject_skipped_id(parsed, oids, hit.hit.s_idx))
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
+/// The Seq-align ids of a query's HSPs that a report holds (`PairwiseConfig::seq_align_ids`):
+/// NCBI's line in place of an alignment (`write_skipped_alignment`) names the subject row of
+/// that alignment's own Seq-align (`GetSeqIdString`), which in an archive can be another text
+/// than its subject's parsed id (`lcl|AB` in a run of `lcl|ab`; `gi|900011` of a database
+/// sequence parsed as `gb|AB000011.1|`). None (`NONE`) for a search, whose Seq-aligns are made
+/// of their subjects' ids.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AlignIds<'a>(&'a [(u32, crate::seqid::ParsedSeqId)]);
+
+impl<'a> AlignIds<'a> {
+    pub(crate) const NONE: AlignIds<'static> = AlignIds(&[]);
+
+    /// The Seq-align id of the HSP `hsp` (by index in the query's hits), where held.
+    pub(crate) fn of(self, hsp: HspIndex) -> Option<&'a crate::seqid::ParsedSeqId> {
+        let after = self.0.partition_point(|&(first, _)| first as usize <= hsp);
+        after.checked_sub(1).map(|at| &self.0[at].1)
+    }
 }
 
-/// NCBI's line in place of an alignment whose heading it cannot make (c++/src/objtools/align_format/showalign.cpp:1976-1981,
-/// cited at `write_subject_alignments_part`): of a database subject (`DatabaseHeading::skipped_id`)
-/// and of a `-subject` record (`Subject_N`), `id` the Seq-id text of the Seq-align's subject.
-fn write_skipped_alignment<W: Write>(writer: &mut W, id: &[u8]) -> io::Result<()> {
+/// NCBI's line in place of the alignment of `hit` (the HSP `hsp_index`), an HSP skipped before
+/// the display (`PairwiseHit::skips_pairwise_hsp`): `write_skipped_alignment` with the id of
+/// the HSP's own subject (`hit.s_idx`, `subject_skipped_id` of the report's parsed subjects and
+/// OIDs) where the report holds no Seq-align id of it (`align_ids`). In a hit of sequences
+/// whose ids `Match` (`QuerySections::joins`, `rejoins`) that subject can be another than the
+/// heading's (`QueryGroup::heading_subject`); a subject whose load throws has its own id there
+/// too (`DatabaseHeading::loaded`).
+fn write_hsp_skipped<W: Write>(
+    writer: &mut W,
+    (align_ids, (parsed, oids)): (AlignIds<'_>, (ParsedSubjects<'_>, Option<&[u32]>)),
+    (hit, hsp_index): (&PairwiseHit, HspIndex),
+) -> io::Result<()> {
+    write_skipped_alignment(
+        writer,
+        (align_ids, hsp_index),
+        &subject_skipped_id(parsed, oids, hit.hit.s_idx),
+    )
+}
+
+/// NCBI's line in place of the alignment of the HSP `hsp` whose heading it cannot make
+/// (showalign.cpp:1976-1981, cited at `write_subject_alignments_part`), the one owner of its id:
+/// NCBI names the subject row of that alignment's own Seq-align (`CAlnVec::GetSeqId` of row 1,
+/// `GetSeqIdString`), so the line names the Seq-align id where the report holds it
+/// (`align_ids`), else `id`, the Seq-id text of the HSP's subject: its own for an HSP skipped
+/// before the display (`write_hsp_skipped`), the heading's where the heading cannot be made
+/// (`DatabaseHeading::skipped_id`, `Subject_N` of a `-subject` record).
+fn write_skipped_alignment<W: Write>(
+    writer: &mut W,
+    (align_ids, hsp): (AlignIds<'_>, HspIndex),
+    id: &[u8],
+) -> io::Result<()> {
     writer.write_all(b"Sequence with id ")?;
-    writer.write_all(id)?;
+    match align_ids.of(hsp) {
+        Some(own) => {
+            let mut text = Vec::new();
+            crate::seqid::label::content(own, false, &mut text);
+            writer.write_all(&text)?;
+        }
+        None => writer.write_all(id)?,
+    }
     writer.write_all(b" no longer exists in database...alignment skipped\n")
 }
 
@@ -8101,7 +8158,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 false,
                 self.parsed_subjects,
                 config.unreadable_query_oids(),
-                s_idx,
+                (s_idx, AlignIds::NONE),
                 &group.subject_hits[&key],
                 &group.subject_hit_indices[&key],
                 part,

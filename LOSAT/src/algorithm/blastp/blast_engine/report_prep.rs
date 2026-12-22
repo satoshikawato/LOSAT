@@ -924,8 +924,23 @@ impl ReportedPrefetch {
         &[(usize, crate::report::shown_bioseq::ShownBioseq)],
         &[(usize, Vec<u32>, crate::report::shown_bioseq::ShownBioseq)],
     ) {
-        match self.answer_records.get(answer) {
-            None => (&self.shown_records, &self.scoped_records),
+        Self::records_in(
+            &self.answer_records,
+            (&self.shown_records, &self.scoped_records),
+            answer,
+        )
+    }
+
+    /// `records_of` from the fields that hold the records (`answer_records`, and `call`: the
+    /// call's `shown_records` and `scoped_records`), for a reader that has moved other fields out
+    /// of the prefetch (`report_call`'s view of each format's answer, line DBID hlb 2c).
+    pub(super) fn records_in<'r>(
+        answer_records: &'r [Option<database::ShownRecords>],
+        call: RecordsOf<'r>,
+        answer: usize,
+    ) -> RecordsOf<'r> {
+        match answer_records.get(answer) {
+            None => call,
             Some(records) => records
                 .as_ref()
                 .map_or((&[], &[]), |records| (&records.call, &records.scoped)),

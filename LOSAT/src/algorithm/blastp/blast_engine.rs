@@ -15359,7 +15359,12 @@ fn report_call(
         // With the records of its reports of some query batches (those of its set: the answers of
         // a set have equal records, `ReportedPrefetch::record_sets`; line DBID hlb 2c), which the
         // tables' taxonomy reads with that walk (`ListedTitles::tabular_taxonomy`).
-        report_view.scoped_records = prefetched.records_of(answer).1;
+        report_view.scoped_records = report_prep::ReportedPrefetch::records_in(
+            &prefetched.answer_records,
+            (&prefetched.shown_records, &prefetched.scoped_records),
+            answer,
+        )
+        .1;
         // And its answer's record set (`SetWrites`, design 2.4), in the order of the formats.
         let set = set_of_answer[answer];
         if set != entered_set {

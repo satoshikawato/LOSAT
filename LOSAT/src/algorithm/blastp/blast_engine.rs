@@ -4282,7 +4282,7 @@ fn pairwise_row(
         // The linked set's size with psiblast's `-sum_stats true` (the number in parentheses
         // after the alignment's `Expect`, showalign.cpp:3595-3598); an HSP outside a set has
         // no "sum_n" score.
-        sum_n: (num > 1).then_some(num),
+        sum_n: (num > 1).then_some(crate::report::pairwise::SumN::Linked(num)),
         subject_stored_gaps,
         query_stored_gaps,
         query_case: query_letters.case(),
@@ -10318,6 +10318,7 @@ fn write_reports_without_queries(
                     unreadable_query: None,
                     section: None,
                     unconverted: None,
+                    global: false,
                     table_values: Vec::new(),
                     seq_scores: Vec::new(),
                     seq_align_ids: Vec::new(),

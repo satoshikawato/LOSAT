@@ -1895,15 +1895,25 @@ impl ListedSubjects {
         let Some(mut aligned) = shared::SeqAligned::of(&database.db, fetched) else {
             return;
         };
+        let ordinal = |list: &crate::algorithm::blastp::hsp::BlastpHspList| {
+            Some(self.ordinals[list.oid as usize])
+        };
+        for hit_list in hit_lists.iter_mut().flatten() {
+            hit_list.hsplist_array.truncate(hit_list.hsplist_count);
+        }
+        aligned.read_in_file_order(
+            hit_lists
+                .iter()
+                .flatten()
+                .map(|hit_list| hit_list.hsplist_array.as_slice()),
+            ordinal,
+        );
         let mut first = None;
         for (query, hit_list) in hit_lists.iter_mut().enumerate() {
             let Some(hit_list) = hit_list else {
                 continue;
             };
-            hit_list.hsplist_array.truncate(hit_list.hsplist_count);
-            aligned.retain(&mut hit_list.hsplist_array, |list| {
-                Some(self.ordinals[list.oid as usize])
-            });
+            aligned.retain(&mut hit_list.hsplist_array, ordinal);
             hit_list.hsplist_count = hit_list.hsplist_array.len();
             if first.is_none() {
                 first = aligned.first_utf8().map(|at| (query, at));

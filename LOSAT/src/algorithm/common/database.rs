@@ -2652,11 +2652,38 @@ impl<'a> SeqAligned<'a> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2303-2316
+    /// Reads the headers of the subjects of `lists` (the items the batch's `retain`s will be
+    /// given; `ordinal` names an item's subject as there) once each, in ascending ordinal order,
+    /// which is the order of the database's files, and keeps their answers for `retain`. In the
+    /// order of the hit lists, each read of a header file that is not in the page cache is a
+    /// small read from storage of its own (the kernel reads ahead only where reads come in file
+    /// order) and one thread waits for each in turn; NCBI reads the headers in the hit lists'
+    /// order too, from its memory map of the file, whose faults read whole windows around each
+    /// record. The reads post nothing and a kept answer is the one a new read gives
+    /// (`LineCheck`); an error is not kept, so `retain` reads that header again at its place in
+    /// NCBI's order. What `retain` keeps and notes (`first_utf8`, the stop after a failed read)
+    /// is therefore the same as without these reads.
+    pub(crate) fn read_in_file_order<'t, T: 't>(
+        &self,
+        lists: impl IntoIterator<Item = &'t [T]>,
+        ordinal: impl Fn(&T) -> Option<u32>,
+    ) {
+        let mut ordinals: Vec<u32> = lists.into_iter().flatten().filter_map(ordinal).collect();
+        ordinals.sort_unstable();
+        ordinals.dedup();
+        for ordinal in ordinals {
+            // An error is read again (and decided) by `retain`.
+            let _ = self.check.read(ordinal);
+        }
+    }
+
     /// `items` (hit lists, or the HSPs of a batch) without those on a subject that gets no
     /// Seq-align, in their order; `ordinal` names an item's subject (`None`: no database
     /// ordinal, kept). The calls of a batch give its items in NCBI's order of the Seq-aligns
     /// (query by query, each in hit-list order), so that the first read that took a
-    /// UTF8String for a VisibleString is NCBI's (`first_utf8`).
+    /// UTF8String for a VisibleString is NCBI's (`first_utf8`). The batch's subjects are read
+    /// first in the order of the database's files (`read_in_file_order`).
     pub(crate) fn retain<T>(&mut self, items: &mut Vec<T>, ordinal: impl Fn(&T) -> Option<u32>) {
         // A header that cannot be read counts as kept: the reads of the reports then give its
         // error, as before (NCBI's `GetSeqIDs` fails at the same Seq-align).

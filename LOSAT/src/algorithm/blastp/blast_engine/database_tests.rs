@@ -1490,6 +1490,98 @@ fn excluded_lists_leave_marks_of_their_places() {
     assert!(listed.fetch_excluded.is_empty());
 }
 
+// Line RG-X item BP-HDR-SERIAL: `drop_unaligned` reads the headers of the hit lists' subjects
+// in ordinal order first (`shared::SeqAligned::read_in_file_order`), then decides them in NCBI's
+// order of the Seq-aligns: the first read that took a UTF8String for a VisibleString is the first
+// in the hit lists' order, and none after a read that failed counts, also where the ordinal order
+// reads another UTF8String or the failed header first. In a copy of `x4excl/fwd` under its
+// negative list (whose reads decode the lines, so that they see the strings), sexact (ordinal
+// 0) and sok1 (2) have UTF8String titles and sfail's (1) header cannot be read; sx_frag (3)
+// has no line with a Seq-id and leaves.
+#[cfg(unix)]
+#[test]
+fn seq_aligns_note_in_hit_list_order_after_the_ordinal_order_reads() {
+    let dir = crate::utils::test_dir::temp_dir().join(format!(
+        "losat-db-readahead-{}-{:?}",
+        crate::utils::test_dir::process_id(),
+        std::thread::current().id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/db_search/x4excl/fwd");
+    for ext in [
+        "pdb", "pin", "pjs", "pog", "pos", "pot", "psq", "ptf", "pto",
+    ] {
+        std::fs::copy(format!("{source}.{ext}"), dir.join(format!("fwd.{ext}"))).unwrap();
+    }
+    // Each record starts with the set, its first line and the line's title (tag 0x1a at byte 6).
+    let mut header = std::fs::read(format!("{source}.phr")).unwrap();
+    let starts: Vec<usize> = (0..header.len().saturating_sub(7))
+        .filter(|&at| header[at..at + 7] == [0x30, 0x80, 0x30, 0x80, 0xa0, 0x80, 0x1a])
+        .collect();
+    assert_eq!(starts.len(), 4);
+    header[starts[0] + 6] = 0x0c;
+    header[starts[2] + 6] = 0x0c;
+    // NCBI's `Unexpected tag: 17, expected: 16` at sfail's first byte.
+    header[starts[1]] = 0x31;
+    std::fs::write(dir.join("fwd.phr"), &header).unwrap();
+    let name = dir.join("fwd").to_str().unwrap().to_string();
+    let mut warnings = Vec::new();
+    let negative = crate::seqdb::DbList::Seqids(crate::seqdb::SeqidList {
+        negative: true,
+        file: crate::seqdb::seqidlist::read_si_list(b"XX999999.1\n", &mut warnings).unwrap(),
+    });
+    let database = BlastpDatabase::open_restricted(
+        name.as_bytes(),
+        &ApplicationSettings::default(),
+        "BLASTP",
+        Some(&negative),
+        None,
+        &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        true,
+    )
+    .unwrap();
+    // One query's hit list of the subjects `oids`, in that order (rising e-values).
+    let aligned = |oids: &[u32]| {
+        let mut hit_list = BlastpHitList::new(10);
+        for (i, &oid) in oids.iter().enumerate() {
+            let best_evalue = 1e-30 * 10f64.powi(i as i32);
+            hit_list.update(BlastpHspList {
+                oid,
+                query_index: 0,
+                hsps: vec![BlastpHsp {
+                    e_value: best_evalue,
+                    ..test_hsp(oid, 400 - i as i32)
+                }],
+                best_evalue,
+            });
+        }
+        let mut lists = vec![Some(hit_list)];
+        // An ungapped search fetches no subject: every hit list reaches the Seq-aligns.
+        let listed = ListedSubjects::x_list(&database, &mut lists, &mut [], false).unwrap();
+        listed.drop_unaligned(&database, &mut lists, false);
+        let kept: Vec<u32> = lists[0]
+            .as_ref()
+            .unwrap()
+            .hsplist_array
+            .iter()
+            .map(|list| listed.ordinals[list.oid as usize])
+            .collect();
+        let first = listed.earlier_utf8.lock().unwrap().aligned;
+        (kept, first)
+    };
+    let at = |ordinal| database.db.location_of(ordinal).unwrap();
+    // sok1 before sexact: sok1's read notes, though sexact's comes first in ordinal order.
+    assert_eq!(aligned(&[2, 0, 3]), (vec![2, 0], Some((0, at(2)))));
+    // sok1 before sfail: sok1's read notes, though sfail's fails first in ordinal order.
+    assert_eq!(aligned(&[2, 1]), (vec![2, 1], Some((0, at(2)))));
+    // sfail first: nothing notes after its failed read, which keeps it (the reports' read of
+    // its header fails there).
+    assert_eq!(aligned(&[1, 0, 2]), (vec![1, 0, 2], None));
+    assert_eq!(aligned(&[3, 0]), (vec![0], Some((0, at(0)))));
+    drop(database);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 // `x_list` lists the subjects and renames them to their ranks with the stored lengths and no
 // copy; the redo reads the stored residues by rank; after the redo `x_read_shown` keeps the
 // residues that the reports read (p03 and p08 hold an O).

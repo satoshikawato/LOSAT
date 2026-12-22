@@ -955,8 +955,10 @@ pub(super) fn drop_unaligned(
     // The redo, the traceback or (`-ungapped`) the ungapped re-evaluation fetched every subject
     // with `check_oid_exclusion` (`fetch_excluded`).
     let mut aligned = shared::SeqAligned::of(&database.db, true)?;
+    let ordinal = |list: &KappaResultList| u32::try_from(list.oid).ok();
+    aligned.read_in_file_order(hitlists.iter().map(KappaResultHitList::lists), ordinal);
     for hitlist in hitlists {
-        hitlist.with_lists_mut(|lists| aligned.retain(lists, |list| u32::try_from(list.oid).ok()));
+        hitlist.with_lists_mut(|lists| aligned.retain(lists, ordinal));
     }
     aligned.first_utf8()
 }

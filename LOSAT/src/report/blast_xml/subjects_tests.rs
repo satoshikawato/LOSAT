@@ -770,7 +770,7 @@ fn a_dropped_querys_caught_hit_has_the_length_that_the_domain_database_gives() {
         (Some("pdbdualdoms"), Some(200)),
         (None, None),
     ] {
-        let domain_db = domain.map(|name| open(name));
+        let domain_db = domain.map(&open);
         let mut cache = SubjectNameCache::new(&subjects);
         cache
             .make_dropped(

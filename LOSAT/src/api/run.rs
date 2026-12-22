@@ -810,8 +810,8 @@ fn archive_end_group(
 
 /// The `-outfmt` values of `formats` that the search of the positions `group` (a group of
 /// `search_groups`) does not write, in the call's order: those of the call's other searches, over
-/// which, with its own, a search decides the call's refusals (`ReportOutputs::other_outfmts`).
-/// Empty where the call is one search.
+/// which, with its own, a search of the programs that decide them so decides the call's refusals
+/// (`ReportOutputs::other_outfmts`). Empty where the call is one search.
 fn other_formats<'f>(formats: &[&'f str], group: &[usize]) -> Vec<&'f str> {
     formats
         .iter()
@@ -1303,8 +1303,8 @@ pub fn run(
             // `-html` posts are its reports' own (`later_html_posts`).
             let mut repeated = Vec::new();
             let mut later_posts = Vec::new();
-            // The formats of the other searches, of which the call's refusals are decided
-            // (`ReportOutputs::other_outfmts`).
+            // The formats of the other searches, of which the programs that decide them so decide
+            // the call's refusals (`ReportOutputs::other_outfmts`).
             let others = other_formats(&formats, group);
             // The archives that share the search of the formats before them, at rounds: the
             // writer of each counts its bytes, and each fails alone (`joined_archives`).

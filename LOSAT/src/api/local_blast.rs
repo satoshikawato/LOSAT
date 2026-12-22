@@ -2034,8 +2034,9 @@ impl<'a> ReportOutputs<'a> {
             let places: Vec<usize> = (0..formats.len())
                 .filter(|&at| run_span[at] == span)
                 .collect();
-            // The call's other searches, of which its refusals are decided
-            // (`ReportOutputs::other_outfmts`): its caller's and the formats of the other span.
+            // The call's other searches, of which the programs that decide them so decide its
+            // refusals (`ReportOutputs::other_outfmts`): its caller's and the formats of the other
+            // span.
             let others: Vec<&str> = other_outfmts
                 .iter()
                 .copied()

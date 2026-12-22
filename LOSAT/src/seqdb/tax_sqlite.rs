@@ -90,13 +90,14 @@
 //!   bytes of the page that follow it (also in the one seek branch where SQLite reads such a
 //!   record into memory: a payload size whose varint takes 3 bytes or more), and zeros past the
 //!   end of the page and past a record read through its overflow chain.
-//! * A cell whose bytes that SQLite reads lie past the end of its page (the child page number of
-//!   an interior cell, the header of a table cell, the payload size of an index cell, the number
-//!   of the first overflow page) is refused in LOSAT's own words ("the taxonomy file is damaged:
-//!   ... lies past the end of its page"), with no SQLite error; SQLite reads the memory that
-//!   follows the page. The words reach the user from `blastdbcmd -taxids`; at the schema load a
-//!   refusal gives the warning of a missing file, as every error of [`TaxonomySqlite::open`]
-//!   does, and in the query of a search only "Invalid taxidlist file", with no post.
+//! * A cell whose bytes that SQLite reads lie past the end of its page (the child page number of an
+//!   interior cell, the header of a table cell, the rowid of a table cell, the payload size of an
+//!   index cell, the number of the first overflow page) is refused in LOSAT's own words ("the
+//!   taxonomy file is damaged: ... lies past the end of its page"), with no SQLite error; SQLite
+//!   reads the memory that follows the page. The words reach the user from `blastdbcmd -taxids`; at
+//!   the schema load a refusal gives the warning of a missing file, as every error of
+//!   [`TaxonomySqlite::open`] does, and in the query of a search only "Invalid taxidlist file",
+//!   with no post.
 //! * A walk of a b-tree whose pages are shared by several parents (not a tree, but within the
 //!   depth limit) stops after as many page visits as the file has pages plus 64; SQLite walks
 //!   every path.
@@ -1194,6 +1195,35 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         })
     }
 
+    // SQLite 3.26.0: src/btree.c:4952-4969 (moveToChild), src/btree.c:2126-2132 (getAndInitPage)
+    /// Page `pgno` of a b-tree, of one of the types `kinds`, `depth` levels below the root of a
+    /// walk, a seek or a cursor, as SQLite's cursor takes it: a move from level 19 (the root is
+    /// level 0) is corrupt, and a page below the root (one a cursor moves to as a child) is
+    /// corrupt without cells. `budget` counts the page visits of a walk or a scan
+    /// ([`Self::shared_pages`]); a seek, which goes down one path, has none.
+    fn tree_page(
+        &self,
+        pgno: u32,
+        depth: usize,
+        kinds: &[u8],
+        budget: Option<&mut u64>,
+    ) -> Result<Page, ReadError> {
+        if depth >= MAX_DEPTH {
+            return Err(corrupt("b-tree deeper than SQLite follows").into());
+        }
+        if let Some(budget) = budget {
+            if *budget == 0 {
+                return Err(Self::shared_pages());
+            }
+            *budget -= 1;
+        }
+        let page = self.page_hdr(pgno, kinds)?;
+        if depth > 0 && page.ncells == 0 {
+            return Err(corrupt("b-tree page without cells").into());
+        }
+        Ok(page)
+    }
+
     // SQLite 3.26.0: src/btree.c:1844-1966 (btreeInitPage)
     /// The free-space test that SQLite makes when it sets up a b-tree page whose header starts at
     /// `hdr`, with cells from `cell_first` on: the chain of free blocks starts after the cell
@@ -1448,8 +1478,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// In-order walk of a table b-tree (file format section 1.6: interior pages
     /// 0x05 hold `(left child, rowid)` cells and a rightmost child, leaf pages 0x0d
     /// hold `(payload size, rowid, payload)` cells); `f` gets the payload of every row.
-    /// A page below the root holds at least one cell, and the walk goes at most
-    /// [`MAX_DEPTH`] levels deep, as SQLite's cursor.
+    /// Each page is taken by [`Self::tree_page`] (its depth and cells as SQLite's cursor takes
+    /// them, one visit of `budget`).
     fn walk_table(
         &self,
         pgno: u32,
@@ -1457,17 +1487,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         budget: &mut u64,
         f: &mut dyn FnMut(Payload) -> Result<(), ReadError>,
     ) -> Result<(), ReadError> {
-        if depth >= MAX_DEPTH {
-            return Err(corrupt("b-tree deeper than SQLite follows").into());
-        }
-        if *budget == 0 {
-            return Err(Self::shared_pages());
-        }
-        *budget -= 1;
-        let p = self.page_hdr(pgno, &TABLE_KINDS)?;
-        if depth > 0 && p.ncells == 0 {
-            return Err(corrupt("b-tree page without cells").into());
-        }
+        let p = self.tree_page(pgno, depth, &TABLE_KINDS, Some(&mut *budget))?;
         for i in 0..p.ncells {
             if p.kind == TABLE_INTERIOR {
                 self.walk_table(self.child(&p, i)?, depth + 1, budget, f)?;
@@ -1509,8 +1529,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// below 1 is corrupt when the cursor opens (NCBI BLAST+ 2.17.0 on the file of the index root
     /// page 0 with the table's root page 0 or -1: "\[11\] database disk image is malformed", line RL4
     /// probes troot0 and trootm1). A leaf root without cells holds no rows; an interior root
-    /// without cells is corrupt, but on page 1, whose rightmost child is taken. A page below the
-    /// root holds at least one cell, and the search goes at most [`MAX_DEPTH`] levels deep.
+    /// without cells is corrupt, but on page 1, whose rightmost child is taken. The pages below
+    /// the root are taken by [`Self::tree_page`].
     fn seek_rowid(&self, root: i32, x: i64) -> Result<Option<Payload>, ReadError> {
         let Ok(root @ 1..) = u32::try_from(root) else {
             return Err(corrupt("root page of the table").into());
@@ -1530,13 +1550,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         loop {
             if let Some(pgno) = child.take() {
                 depth += 1;
-                if depth >= MAX_DEPTH {
-                    return Err(corrupt("b-tree deeper than SQLite follows").into());
-                }
-                p = self.page_hdr(pgno, &TABLE_KINDS)?;
-                if p.ncells == 0 {
-                    return Err(corrupt("b-tree page without cells").into());
-                }
+                p = self.tree_page(pgno, depth, &TABLE_KINDS, None)?;
             }
             let (mut lwr, mut upr) = (0isize, p.ncells as isize - 1);
             loop {
@@ -1718,20 +1732,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             .ok_or_else(|| corrupt("index record header past the record").into())
     }
 
-    /// Move the cursor to child page `pgno` of its page (SQLite 3.26.0: src/btree.c:2128,
-    /// getAndInitPage): an index page with at least one cell, at most [`MAX_DEPTH`] levels deep.
+    /// Move the cursor to child page `pgno` of its page, an index page taken by
+    /// [`Self::tree_page`] one level below the cursor's page.
     fn move_to_child(&self, cur: &mut Cursor, pgno: u32) -> Result<(), ReadError> {
-        if cur.levels.len() >= MAX_DEPTH {
-            return Err(corrupt("b-tree deeper than SQLite follows").into());
-        }
-        if cur.budget == 0 {
-            return Err(Self::shared_pages());
-        }
-        cur.budget -= 1;
-        let page = self.page_hdr(pgno, &INDEX_KINDS)?;
-        if page.ncells == 0 {
-            return Err(corrupt("b-tree page without cells").into());
-        }
+        let depth = cur.levels.len();
+        let page = self.tree_page(pgno, depth, &INDEX_KINDS, Some(&mut cur.budget))?;
         cur.levels.push(Level { page, ix: 0 });
         Ok(())
     }

@@ -13,6 +13,6 @@
   index key damaged into a floating-point value that is not a number matches the taxid searched for,
   as in NCBI BLAST+. An index entry too long for SQLite to allocate stops the search with "[7] out
   of memory" before "Invalid taxidlist file", as in NCBI BLAST+. When the file's index names root
-  page 0, a taxid that is not in the file has no descendants, as in NCBI BLAST+; for a taxid that is
-  in it NCBI BLAST+ never finishes, and LOSAT stops with "[11] database disk image is malformed"
-  instead.
+  page 0 or a negative page number, a taxid that is not in the file has no descendants, as in NCBI
+  BLAST+; for a taxid that is in it NCBI BLAST+ never finishes, and LOSAT stops with "[11] database
+  disk image is malformed" instead.

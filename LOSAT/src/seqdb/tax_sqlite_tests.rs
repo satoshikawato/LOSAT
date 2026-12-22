@@ -822,14 +822,21 @@ fn index_records_compare_as_sqlites_record_comparisons_read_them() {
 //
 // `view.sqlite3` is the file of the review's probes: the taxfilter file with a view whose definition
 // overflows (the file `chain_loop.sqlite3` and `chain_cut.sqlite3` were made from). Each test changes
-// one byte of it as the probe did; NCBI BLAST+ 2.17.0 ran `blastn -db tfe_n -taxids <taxid>` on the
-// changed file (2026-12-22).
+// the bytes of it that its probe changed; NCBI BLAST+ 2.17.0 ran `blastn -db tfe_n -taxids <taxid>`
+// or `blastdbcmd -db tfe_n -taxids <taxid>` on the changed file (2026-12-22).
 
 /// `view.sqlite3` with byte `at` changed from `old` to `new`.
 fn view_with(at: usize, old: u8, new: u8) -> Vec<u8> {
+    view_with_all(&[(at, old, new)])
+}
+
+/// `view.sqlite3` with each byte `at` of `changes` changed from `old` to `new`.
+fn view_with_all(changes: &[(usize, u8, u8)]) -> Vec<u8> {
     let mut data = load("view.sqlite3");
-    assert_eq!(data[at], old, "byte {at} of view.sqlite3");
-    data[at] = new;
+    for &(at, old, new) in changes {
+        assert_eq!(data[at], old, "byte {at} of view.sqlite3");
+        data[at] = new;
+    }
     data
 }
 
@@ -851,6 +858,28 @@ fn a_seek_that_meets_no_equal_entry_has_no_rows() {
         sorted_descendants(&view_with(6076, 10, 0), 9606).unwrap(),
         intact
     );
+}
+
+/// The first entry of the scan, the one the seek ends at, gets no end test once a comparison of
+/// the seek found a first column equal to the taxid (SQLite's equality mode). Here, on index leaf
+/// page 12, cell 5 `(9611, 9612)` gets the parent 9606 (byte 6071), so the seek of 9606 compares
+/// it as equal and ends at cell 4 `(9608, 9611)`, whose rowid becomes 7227 (bytes 6085 and 6086):
+/// a parent above 9606, which an end test would end the scan at (probe eqfirst,
+/// `blastdbcmd -taxids 9606`: NCBI lists the sequence of taxid 7227 with those of 9606, exit
+/// status 0). With only the rowid changed no comparison finds 9606 and there are no rows (probe
+/// rowonly: NCBI lists the sequences of 9606 alone).
+#[test]
+fn the_entry_the_seek_ends_at_gets_no_end_test() {
+    let intact = sorted_descendants(&load("view.sqlite3"), 9606).unwrap();
+    let rowid = [(6085, 0x25, 0x1c), (6086, 0x8b, 0x3b)];
+    assert_eq!(
+        sorted_descendants(&view_with_all(&rowid), 9606).unwrap(),
+        intact
+    );
+    let equal_first = view_with_all(&[(6071, 0x8b, 0x86), rowid[0], rowid[1]]);
+    let ids = sorted_descendants(&equal_first, 9606).unwrap();
+    assert!(ids.contains(&7227), "{ids:?}");
+    assert!(!intact.contains(&7227), "{intact:?}");
 }
 
 /// The end test of the scan (`IdxGT`) compares a record whose header size lies past the record as

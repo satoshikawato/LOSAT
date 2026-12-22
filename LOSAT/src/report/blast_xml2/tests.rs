@@ -3967,3 +3967,98 @@ fn the_json_streams_stack_is_rebuilt_from_bytes_handed_on_one_at_a_time() {
     }
     assert_eq!(enc.take_thrown(), Some(want));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:579-595
+#[test]
+fn a_failed_read_of_a_dropped_querys_rank_shows_the_caught_id_with_no_title_after_its_post() {
+    // A search's dropped query that the scope finds as a database sequence `gi|9` (line DBID
+    // seqrank-junk, NCBI BLAST+ 2.17.0 with SEQ_ID_PREFER_ACCESSION_OVER_GI=junk): the making of
+    // the `Search`'s id makes the run's first read of the rank, whose `catch` writes the query's
+    // Seq-loc id and no title after the read's post; the next `Search`'s read gives the rank that
+    // every later read gives (the made id and title, no post). A report written at once posts at
+    // its start; a held one (an iterative database search) where NCBI makes it, at its arrival.
+    use crate::report::blast_xml::records::QueryIdRead;
+    use crate::seqid::rank::{enter, GiRank, PrintedRank, RunRank};
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let unreadable = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let gi = crate::seqid::ParsedSeqId::Gi(9);
+    let read = QueryIdRead {
+        rank: PrintedRank::of([&gi]),
+        caught_id: b"gi|9".to_vec(),
+    };
+    let message = invalid_message();
+    let run = run(None, "");
+    let post: &[u8] = b"Error: [blastp] Error reading the environment variable SEQ_ID_PREFER_ACCESSION_OVER_GI as the boolean SeqId/PreferAccessionOverGi\n";
+    let iterative = Xml2Run {
+        program_type: Some(crate::report::record::ProgramType::PsiTblastn),
+        ..params(Xml2Target::Database)
+    };
+    for kind in [Xml2Kind::Single16, Xml2Kind::Single15] {
+        let (caught, made, title) = if kind.is_xml() {
+            (
+                "<query-id>gi|9</query-id>",
+                "<query-id>Query_1</query-id>",
+                "<query-title>",
+            )
+        } else {
+            (
+                "\"query_id\": \"gi|9\"",
+                "\"query_id\": \"Query_1\"",
+                "\"query_title\"",
+            )
+        };
+        for run_params in [params(Xml2Target::Database), iterative.clone()] {
+            let held = run_params.holds_back();
+            let _run = enter(RunRank::new(unreadable));
+            let mut writer = Xml2Writer::new(kind, run_params);
+            let mut out = Vec::new();
+            let mut starts = Vec::new();
+            for _ in 0..2 {
+                starts.push(out.len());
+                writer.read_next_query(read.clone());
+                writer
+                    .query(&run, &invalid_query(&message), &mut out, |_| {
+                        panic!("a query of an unsearched batch has no hits")
+                    })
+                    .unwrap();
+            }
+            writer.finish(&mut out).unwrap();
+            let posts = writer.take_posts().posts;
+            let text = String::from_utf8(out).unwrap();
+            let first = text
+                .find(caught)
+                .unwrap_or_else(|| panic!("{kind:?} {held}: {text}"));
+            let second = text
+                .find(made)
+                .unwrap_or_else(|| panic!("{kind:?} {held}: {text}"));
+            assert!(first < second, "{kind:?} {held}: {text}");
+            assert_eq!(text.matches(caught).count(), 1, "{kind:?} {held}: {text}");
+            assert_eq!(text.matches(made).count(), 1, "{kind:?} {held}: {text}");
+            // The caught `Search` has no title; the made one has its own.
+            assert_eq!(text.matches(title).count(), 1, "{kind:?} {held}: {text}");
+            assert!(text[second..].contains(title), "{kind:?} {held}: {text}");
+            assert_eq!(posts.len(), 1, "{kind:?} {held}");
+            assert_eq!(posts[0].text, post, "{kind:?} {held}");
+            // Written at once: at the first report's start, after what the framing writes before
+            // it. Held: at its arrival, before the bytes of the held report.
+            if held {
+                assert!(
+                    posts[0].at >= framing::prolog_bytes(kind).len() && posts[0].at < first,
+                    "{kind:?} {}",
+                    posts[0].at
+                );
+            } else {
+                assert!(
+                    posts[0].at >= starts[0] && posts[0].at < first && posts[0].at <= starts[1],
+                    "{kind:?} {} {starts:?}",
+                    posts[0].at
+                );
+            }
+        }
+    }
+}

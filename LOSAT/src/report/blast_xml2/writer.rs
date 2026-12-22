@@ -1254,6 +1254,11 @@ impl<F: SideFiles> Xml2Writer<F> {
 }
 
 impl<F: SideFiles> StructuredXml for Xml2Writer<F> {
+    /// Read once for each `Search` that shows a search's dropped query as its database sequence.
+    fn read_next_query(&mut self, read: QueryIdRead) {
+        self.query_read = read;
+    }
+
     fn query<H>(
         &mut self,
         run: &XmlRun<'_>,

@@ -4571,6 +4571,15 @@ wkfl3_Mm2_6	-archive in/wkfl3_Mm2.asn -outfmt "6 qseqid sseqid sallseqid stitle"
 wkfl3_Mm2_0	-archive in/wkfl3_Mm2.asn -outfmt 0
 wkfl3_Mm3_0	-archive in/wkfl3_Mm3.asn -outfmt 0
 wkfl3_Mm3_6q	-archive in/wkfl3_Mm3.asn -outfmt "6 qseqid qseq sseqid"
+# Rows wkfl3_Q4_6 to wkfl3_Qu_0 (agent WKFL3-14b) of review 6 H-1, M-s and L-r of item WKF-L3 (line RG-F3, ad-RG-F3-88, 2026-12-23): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes, rc 0, stderr empty (remaining-gaps-20261112/F/f3/tmp/rwk2g/cells/tools/run.sh; archives by tools/mk.py from the round-5 cells; the @PG line of wkfl3_Sx2_17 names @BLAST_FORMATTER@ and this archive). The build before refused or wrote other bytes for each. One scope per object takes the Bioseqs in NCBI's order: the prefetch's first aligned subject Seq-id of each family by the data source, then for each result set its query location (not at -outfmt 17) and its rows' Seq-ids, each among the Bioseqs found before first, then by the data source. in/wkfl3_Q4.asn = in/wkfl3_Mm1.asn with a third location ref|XP_000009.1| and S1 {prf||AB12, ref|XP_000009.1|} (the location pir|AB12| takes S0, found before, by a weak match, before ref|XP_000009.1| takes S1; the rows' query pir|AB12| takes S0); in/wkfl3_Qx.asn = in/wkfl3_Mm1.asn with -subject S0 {pir|AB12|}, S1 {gb||AB12} and the location pir|AB12| alone (the prefetch resolves gb||AB12 to S1, which the location then takes); in/wkfl3_Sx2.asn (SAM): locations gb|AB000012.1| then gb|AB000011.1|, -subject S0 {gb11}, S1 {gb12, gb11}, S2 {gb13.2} and one Seq-align gb11 x gb13.2 (-outfmt 17 makes no location lookup: gb11 takes S0 by the data source; at 6 gb12 takes S1, then gb11 S1, found before); in/wkfl3_Qu.asn = in/wkfl3_Mm1.asn with S2 {gb|AB000001.1|} and two Seq-aligns before Mm1's, of gb|AB000001.1| and of gb|AB000001.1|NAMEX, which no Bioseq holds (the prefetch's handle of NAMEX blocks pir|AB12| in the gb tree: prf||AB12 takes it).
+wkfl3_Q4_6	-archive in/wkfl3_Q4.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_Q4_0	-archive in/wkfl3_Q4.asn -outfmt 0
+wkfl3_Qx_6	-archive in/wkfl3_Qx.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_Qx_0	-archive in/wkfl3_Qx.asn -outfmt 0
+wkfl3_Sx2_6	-archive in/wkfl3_Sx2.asn -outfmt "6 qseqid qlen sseqid"
+wkfl3_Sx2_17	-archive in/wkfl3_Sx2.asn -outfmt 17
+wkfl3_Qu_6	-archive in/wkfl3_Qu.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_Qu_0	-archive in/wkfl3_Qu.asn -outfmt 0
 wkfl3_M1_0	-archive in/wkfl3_M1.asn -outfmt 0
 wkfl3_M2_c	-archive in/wkfl3_M2.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
 wkfl3_M8_c	-archive in/wkfl3_M8.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"

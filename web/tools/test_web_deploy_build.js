@@ -687,11 +687,14 @@ test('deploy.mjs publishes the newest commit of main only, and an older one is n
     const { status, output, calls } = run('deploy.mjs', { ...main, ...env });
     assert.equal(status, 0, output);
     assert.deepEqual(names(calls), called);
-    assert.ok(output.includes(`Nothing is published from this build of ${commitOf(root)}: main has the newer commit ${commitOf(github)}, whose own build publishes https://`), output);
+    assert.ok(output.includes(`Nothing is published from this build of ${commitOf(root)}: main is at ${commitOf(github)}, and only that commit is published at https://`), output);
     assert.doesNotMatch(output, /is published and checked/);
   };
   refused({ PUSH_DURING: 'preview' }, ['preview', 'check preview']);
   refused({}, []);
+  // The newer build's preview takes the place of this one, whose check then fails.
+  git(root, 'pull', '-q', '--ff-only', github, 'main');
+  refused({ PUSH_DURING: 'preview', FAIL: 'check preview' }, ['preview', 'check preview']);
 
   // A push that comes after the last look does not stop the publishing; the build of that push follows.
   git(root, 'pull', '-q', '--ff-only', github, 'main');

@@ -53,12 +53,12 @@ async function newestCommit() {
   }
 }
 
-/** Whether main has another commit than this checkout by now. */
+/** Whether main is at another commit than this checkout by now. */
 async function isOutdated() {
   const commit = git('rev-parse', 'HEAD').trim();
   const newest = await newestCommit();
   if (newest === commit) return false;
-  console.log(`\nNothing is published from this build of ${commit}: main has the newer commit ${newest}, whose own build publishes ${SITE_URL}.`);
+  console.log(`\nNothing is published from this build of ${commit}: main is at ${newest}, and only that commit is published at ${SITE_URL}.`);
   return true;
 }
 
@@ -71,8 +71,14 @@ async function publish() {
 
   if (await isOutdated()) return;
   const preview = join(temporary, 'preview.json');
-  writeFileSync(preview, cf(['previews', 'deploy', '../app/dist', '--preview-name', 'check'], 'pipe'));
-  check('--cf-json', preview, '--expect-noindex');
+  try {
+    writeFileSync(preview, cf(['previews', 'deploy', '../app/dist', '--preview-name', 'check'], 'pipe'));
+    check('--cf-json', preview, '--expect-noindex');
+  } catch (error) {
+    // The build of a newer commit may have put its own preview in the place of this one: no failure of this build.
+    if (await isOutdated().catch(() => false)) return;
+    throw error;
+  }
 
   // The preview and its check take minutes: main may have moved on.
   if (await isOutdated()) return;

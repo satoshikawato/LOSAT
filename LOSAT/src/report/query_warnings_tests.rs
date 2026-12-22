@@ -252,9 +252,13 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     let mut sink = log.clone();
     report.write_all(b"{0}\n").unwrap();
     let mut posts = HitPosts::new(false);
-    posts.mark(2, 1, None, |texts| texts.write_all(b"T1\n")).unwrap();
+    posts
+        .mark(2, 1, None, |texts| texts.write_all(b"T1\n"))
+        .unwrap();
     posts.mark(2, 2, None, |_| Ok(())).unwrap();
-    posts.mark(2, 3, None, |texts| texts.write_all(b"T3\n")).unwrap();
+    posts
+        .mark(2, 3, None, |texts| texts.write_all(b"T3\n"))
+        .unwrap();
     posts
         .write(
             b",\n{1}\n",
@@ -275,8 +279,12 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_subject_reads(&reads);
     let mut posts = HitPosts::new(warnings.reads_with_texts(0));
-    posts.mark(0, 5, None, |texts| texts.write_all(b"P5\n")).unwrap();
-    posts.mark(4, 6, None, |texts| texts.write_all(b"P6\n")).unwrap();
+    posts
+        .mark(0, 5, None, |texts| texts.write_all(b"P5\n"))
+        .unwrap();
+    posts
+        .mark(4, 6, None, |texts| texts.write_all(b"P6\n"))
+        .unwrap();
     write_hit_posts(b"<H5><H6>", &posts, 0, &mut report, Some(&mut warnings)).unwrap();
     drop(warnings);
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
@@ -398,7 +406,10 @@ fn a_hits_title_posts_are_made_one_at_a_time_where_they_are_written() {
         .hit(4, &hit, 4, Some(&decodes), |texts| texts.write_all(b"L4\n"))
         .unwrap();
     marks.hit(8, &hit, 5, Some(&decodes), |_| Ok(())).unwrap();
-    assert_eq!(marks.texts, b"L4\n", "the marks hold no text of a read's posts");
+    assert_eq!(
+        marks.texts, b"L4\n",
+        "the marks hold no text of a read's posts"
+    );
     /// Each write that the diagnostics take.
     #[derive(Default)]
     struct Writes(Vec<Vec<u8>>);
@@ -434,7 +445,9 @@ fn the_post_of_a_caught_exception_follows_the_loads_before_it() {
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_subject_reads(&reads);
     let mut posts = HitPosts::new(warnings.reads_with_texts(0));
-    posts.mark(2, 1, None, |texts| texts.write_all(b"T1\n")).unwrap();
+    posts
+        .mark(2, 1, None, |texts| texts.write_all(b"T1\n"))
+        .unwrap();
     posts.document(crate::report::blast_xml::DocumentPosts {
         cut: true,
         ..Default::default()

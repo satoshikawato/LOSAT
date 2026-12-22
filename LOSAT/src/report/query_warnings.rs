@@ -3,6 +3,7 @@
 use crate::blastinput::fasta_reader::InputRecord;
 use crate::report::archive::ArchiveHandle;
 use crate::report::diag_log::Posts;
+use crate::report::serial::encoder::ReplacedPosts;
 use anyhow::Result;
 use std::io::{self, Write};
 
@@ -62,18 +63,12 @@ pub struct QueryWarnings<'a> {
 /// posts: the reports of a database without such a title hold one pointer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 #[allow(clippy::box_collection)] // the box keeps the field one pointer in every moved report
-pub struct TitleDecodes(
-    Option<Box<std::collections::HashMap<u32, crate::report::serial::encoder::ReplacedPosts>>>,
-);
+pub struct TitleDecodes(Option<Box<std::collections::HashMap<u32, ReplacedPosts>>>);
 
 impl TitleDecodes {
     /// Sets the posts `posts` of one read of the subject `key` (their texts are made where they
     /// are written).
-    pub(crate) fn insert(
-        &mut self,
-        key: u32,
-        posts: crate::report::serial::encoder::ReplacedPosts,
-    ) {
+    pub(crate) fn insert(&mut self, key: u32, posts: ReplacedPosts) {
         self.0.get_or_insert_with(Box::default).insert(key, posts);
     }
 
@@ -83,7 +78,7 @@ impl TitleDecodes {
     }
 
     /// The posts of one read of the subject `key` (`None` where it posts nothing).
-    pub fn of(&self, key: u32) -> Option<&crate::report::serial::encoder::ReplacedPosts> {
+    pub fn of(&self, key: u32) -> Option<&ReplacedPosts> {
         self.0
             .as_ref()
             .and_then(|decodes| decodes.get(&key))
@@ -831,7 +826,7 @@ pub struct HitPosts<'t> {
     marks: Vec<(usize, u32)>,
     /// By marked `Hit`: the posts of its read of the definition line (`TitleDecodes::of`), and
     /// the end of the writer's texts in `texts`.
-    ends: Vec<(Option<&'t crate::report::serial::encoder::ReplacedPosts>, usize)>,
+    ends: Vec<(Option<&'t ReplacedPosts>, usize)>,
     /// The texts that the writer made at the marked `Hit`s, one after the other.
     texts: Vec<u8>,
     /// What the document's writer posted while it wrote the report
@@ -891,7 +886,7 @@ impl<'t> HitPosts<'t> {
         &mut self,
         at: usize,
         subject: u32,
-        title: Option<&'t crate::report::serial::encoder::ReplacedPosts>,
+        title: Option<&'t ReplacedPosts>,
         post: impl FnOnce(&mut Vec<u8>) -> io::Result<()>,
     ) -> io::Result<()> {
         let from = self.texts.len();
@@ -1008,10 +1003,7 @@ impl<'t> HitPosts<'t> {
 /// where they are written (`HitPosts::write`).
 #[cold]
 #[inline(never)]
-fn title_posts_of(
-    titles: &TitleDecodes,
-    subject: u32,
-) -> Option<&crate::report::serial::encoder::ReplacedPosts> {
+fn title_posts_of(titles: &TitleDecodes, subject: u32) -> Option<&ReplacedPosts> {
     titles.of(subject)
 }
 
@@ -1281,7 +1273,7 @@ fn write_after<R: Write + ?Sized>(
 fn write_read_posts<R: Write + ?Sized>(
     report: &mut R,
     sink: &mut dyn Write,
-    title: Option<&crate::report::serial::encoder::ReplacedPosts>,
+    title: Option<&ReplacedPosts>,
     texts: &[u8],
 ) -> io::Result<()> {
     let Some(title) = title.filter(|title| !title.is_empty()) else {

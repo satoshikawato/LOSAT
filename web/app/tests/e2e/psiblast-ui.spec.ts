@@ -184,6 +184,10 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
         const table = page.locator(`[data-testid="subject-table"][data-occurrence="${occurrence}"]`);
         await expect(table.getByTestId('subject-occurrence')).toHaveText(`for pattern occurrence ${occurrence} at position ${position}`);
         await expect(table.getByTestId('subject-count')).toHaveText(`${rows.length} shown`);
+        // The heading reads as words, the count apart from the position.
+        await expect(table.locator('.tool-band h3')).toHaveText(
+          `Sequences producing significant alignments for pattern occurrence ${occurrence} at position ${position} ${rows.length} shown`,
+        );
         await expect(table.getByRole('grid')).toHaveAccessibleName(`Subjects, pattern occurrence ${occurrence}`);
         const shown = table.locator('[role="row"][data-order]');
         await expect(shown).toHaveCount(rows.length);

@@ -90,9 +90,12 @@ function description(sIdx: number, inOutfmt0: boolean): string {
     <div class="tool-band">
       <h3>
         Sequences producing significant alignments
-        <span v-if="occurrence !== undefined" data-testid="subject-occurrence"
-          >for pattern occurrence {{ occurrence.occurrence
-          }}<template v-if="occurrence.position !== undefined"> at position {{ occurrence.position }}</template></span
+        <!-- The space after the caption is written out: Vue drops the whitespace between two elements on separate lines. -->
+        <template v-if="occurrence !== undefined"
+          ><span data-testid="subject-occurrence"
+            >for pattern occurrence {{ occurrence.occurrence
+            }}<template v-if="occurrence.position !== undefined"> at position {{ occurrence.position }}</template></span
+          >{{ ' ' }}</template
         >
         <span class="muted small" data-testid="subject-count">{{ formatCount(subjects.length) }} shown</span>
       </h3>

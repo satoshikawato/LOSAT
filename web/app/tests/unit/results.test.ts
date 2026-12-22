@@ -296,6 +296,8 @@ describe("PHI-BLAST's round: a description table per pattern occurrence", () => 
     const second = await renderHtml(SubjectTable, { results, state, occurrence: state.occurrences[1]! });
     expect(second).toContain('data-occurrence="2"');
     expect(second.replace(/<!--.*?-->/g, '')).toMatch(/data-testid="subject-occurrence"[^>]*>for pattern occurrence 2 at position 209</);
+    // A space between the caption and the count: Vue drops the whitespace between two elements on separate lines.
+    expect(second.replace(/<!--.*?-->/g, '')).toMatch(/at position 209<\/span> <span[^>]*data-testid="subject-count"[^>]*>2 shown</);
     expect(second).not.toContain('subject-none');
     // Each table's grid has a name of its own.
     expect(second).toContain('aria-label="Subjects, pattern occurrence 2"');

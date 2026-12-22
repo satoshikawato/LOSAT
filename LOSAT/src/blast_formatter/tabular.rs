@@ -5014,6 +5014,18 @@ const LOCATED_ELSEWHERE: &str =
     "queries given as locations that neither the database nor the subjects hold, whose \
      sequences NCBI BLAST+ asks its servers for";
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1110-1145
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3369
+/// The refusal of a run without a database where the prefetch's `GetBioseqHandles` asks NCBI's
+/// servers (GenBank's loader) for the first Seq-align subject id of a family that no Bioseq of
+/// the request holds and that is not of [`asks_no_server`]: online, the servers' answer decides
+/// the rows (line RG-F3 item WKF-L3, design check C2: cell `Pa2_m2`, NCBI BLAST+ 2.17.0 offline
+/// posts its connection errors; a local id that none holds keeps the handles resolved before
+/// the throw, cell `Pa3_m2`). As a database run refuses an id that its database lacks.
+const PREFETCH_ELSEWHERE: &str =
+    "Seq-align subject ids that no Bioseq of the request holds, whose sequences NCBI BLAST+ \
+     asks its servers for";
+
 /// What NCBI BLAST+ has no defined result for (`Refusal::Undecided`) where a query location's
 /// id of `asks_no_server` is in neither the database nor the subjects and NCBI reads the query's
 /// Bioseq: the null Bioseq handle that its scope gives (outfmt 7's header, `-outfmt 11`'s
@@ -5188,7 +5200,7 @@ fn located_in<'r>(
         }
         let mut scope = SubjectScope::new(inputs.loaders.first_object(), subjects, &locations);
         let plan = if archive { None } else { aligns.as_ref() };
-        let answers = scope.replay(subjects, plan, &locations, format);
+        let answers = scope.replay(subjects, plan, &locations, format)?;
         let mut out = Vec::new();
         for (&id, answer) in locations.iter().zip(answers) {
             // The lookups of the query locations make no title.
@@ -5461,17 +5473,15 @@ impl SubjectScope {
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:982-1000
     /// The prefetch's lookup of `id` (`GetBioseqHandles`): a handle resolved before keeps its
     /// answer; else the data source's, which the scope keeps (`GetBlobs` sets the match of the
-    /// data source, whatever was found before).
-    fn find_by_source(&mut self, subjects: &[Bioseq<'_>], id: &ParsedSeqId) {
+    /// data source, whatever was found before). Returns whether no `-subject` Bioseq holds it.
+    fn find_by_source(&mut self, subjects: &[Bioseq<'_>], id: &ParsedSeqId) -> bool {
         let key = FoundKey::of(id);
-        if key
-            .as_ref()
-            .is_some_and(|key| self.resolved.contains_key(key))
-        {
-            return;
+        if let Some(answer) = key.as_ref().and_then(|key| self.resolved.get(key)) {
+            return matches!(answer, Ok(None));
         }
         let answer = self.finds_in(subjects, false, &OwnKeys::of(id), id, self.blockers());
         self.keep(subjects, key, &answer);
+        matches!(answer, Ok(None))
     }
 
     /// What the scope gives a reader for `id` (own keys `own`) after the object's lookups
@@ -5500,7 +5510,8 @@ impl SubjectScope {
     /// 1. The prefetch, where it runs: `s_ExtractSeqidsAndRanges` makes the handles of the
     ///    first subject id of each family that `CSeq_id::CompareOrdered` takes as one among
     ///    every Seq-align (cut rows too, [`family_firsts`]), and `GetBioseqHandles` resolves
-    ///    them by the data source ([`Self::find_by_source`]). Where one of NCBI's
+    ///    them by the data source ([`Self::find_by_source`]); an id that none holds and that
+    ///    NCBI's servers are asked for is refused ([`PREFETCH_ELSEWHERE`]). Where one of NCBI's
     ///    exceptions ends its reads, none (where LOSAT refuses them, `prefetch_object` refuses).
     /// 2. For each result set in order: its query location's lookup where the format makes one
     ///    (`plan.locations`; SAM does not), then of each Seq-align of the first `plan.cut`
@@ -5513,11 +5524,11 @@ impl SubjectScope {
         plan: Option<&PrefetchAligns<'_, '_>>,
         locations: &[&ParsedSeqId],
         format: FormatsName,
-    ) -> Vec<ScopeAnswer> {
+    ) -> Result<Vec<ScopeAnswer>> {
         let Some(plan) = plan else {
-            return (locations.iter())
+            return Ok((locations.iter())
                 .map(|id| self.find(subjects, id))
-                .collect();
+                .collect());
         };
         if plan.runs {
             if let Ok(Some(ids)) = prefetch_reads(plan.sets, plan.alignments, format) {
@@ -5526,7 +5537,10 @@ impl SubjectScope {
                     held.add_ids(firsts.iter().copied());
                 }
                 for id in firsts {
-                    self.find_by_source(subjects, id);
+                    // NCBI's servers are asked for an unheld id ([`PREFETCH_ELSEWHERE`]).
+                    if self.find_by_source(subjects, id) && !asks_no_server(id) {
+                        return Err(refused_in(format, PREFETCH_ELSEWHERE));
+                    }
                 }
             }
         }
@@ -5563,7 +5577,7 @@ impl SubjectScope {
                 .map(|id| self.lookup(subjects, &OwnKeys::of(id), id, self.blockers()))
                 .collect();
         }
-        answers
+        Ok(answers)
     }
 }
 
@@ -6527,6 +6541,17 @@ pub(super) fn prefetch_object<'db, 'r>(
     // lookup); the other ids' handles come at their rows' lookups (design check C1, cell `Qn`).
     let firsts = family_firsts(&ids);
     scope.note_handles(firsts.iter().copied());
+    // Without a database, `GetBioseqHandles` asks NCBI's servers for a first id that no Bioseq
+    // of the request holds, before any null handle throws (design check C2, cells `Pa2_m2` and
+    // `Pa3_m2`; [`PREFETCH_ELSEWHERE`]). An id whose holder the other handles decide is refused
+    // at its turn below, not here.
+    if inputs.database.is_none()
+        && (firsts.iter()).any(|&id| {
+            !asks_no_server(id) && matches!(scope.holds_none(id, formats), Ok(true))
+        })
+    {
+        return Err(refused_in(formats, PREFETCH_ELSEWHERE));
+    }
     let unhandled: FxHashSet<ParsedSeqId> = if scope.keeps_handles() {
         let firsts: FxHashSet<&ParsedSeqId> = firsts.iter().copied().collect();
         (ids.iter().copied())

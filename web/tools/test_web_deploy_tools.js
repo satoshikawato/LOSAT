@@ -495,6 +495,7 @@ test('preview JSON parsing and production URL resolution handle domain, workers.
 async function withMockSite(options, fn) {
   const { parseHeadersFile, pathHeaders } = await headersToolPromise;
   const rules = parseHeadersFile(readFileSync(SOURCE_HEADERS, 'utf8'));
+<<<<<<< c7b3c5ab1daa97b243a801eb09f6d6243f4cd0d7
   const routes = new Map([
     [
       '/',
@@ -536,6 +537,24 @@ async function withMockSite(options, fn) {
     contentType: 'text/html; charset=utf-8',
     etag: '"root-v0"',
   };
+=======
+  // The files of a test dist. `options.changed` has by path what the site serves otherwise: `body`, `headers` (an
+  // undefined one is not sent), or null for a file that it does not have.
+  const routes = new Map([...SITE].map(([path, body]) => [path, { body }]));
+  for (const [path, change] of Object.entries(options.changed ?? {})) {
+    if (change === null) routes.delete(path);
+    else routes.set(path, { ...routes.get(path), ...change });
+  }
+  // As a host serves for a few seconds after a deploy: the previous version, whose root (`options.olderPage`) is of
+  // another release and loads another bundle, and which has none of the new engine files, for the first
+  // `options.olderRoots` requests of `/` (Infinity: always). `options.olderFiles` has by path for how many requests a
+  // file is still the older one while `/` is already the new one.
+  // `options.conditionalStatuses` has by path the statuses that the next conditional requests (with `If-None-Match`) of
+  // the file get, in order, before it is served as usual (a host that has not yet got a new file at every edge);
+  // `options.plainStatuses` the same for the requests without `If-None-Match`.
+  const site = { rootRequests: 0, requests: [], conditionalRequests: {}, plainRequests: {} };
+  const olderRoot = { body: options.olderPage ?? indexHtml(OLDER_RELEASE, 'assets/index-0ldBu1ld.js') };
+>>>>>>> 308aada395
 
   const server = createServer((req, res) => {
     const reqPath = new URL(req.url ?? '/', 'http://127.0.0.1').pathname;
@@ -545,6 +564,28 @@ async function withMockSite(options, fn) {
     let entry = routes.get(reqPath);
     if (older && reqPath === '/') entry = olderRoot;
     else if (older && reqPath.startsWith('/engine/')) entry = undefined;
+<<<<<<< c7b3c5ab1daa97b243a801eb09f6d6243f4cd0d7
+=======
+    const nth = site.requests.filter((path) => path === reqPath).length;
+    if (req.headers['if-none-match'] !== undefined) {
+      site.conditionalRequests[reqPath] = (site.conditionalRequests[reqPath] ?? 0) + 1;
+      const status = options.conditionalStatuses?.[reqPath]?.shift();
+      if (status !== undefined) {
+        res.writeHead(status, { 'Content-Type': 'text/plain' });
+        res.end();
+        return;
+      }
+    } else {
+      site.plainRequests[reqPath] = (site.plainRequests[reqPath] ?? 0) + 1;
+      const status = options.plainStatuses?.[reqPath]?.shift();
+      if (status !== undefined) {
+        res.writeHead(status, { 'Content-Type': 'text/plain' });
+        res.end();
+        return;
+      }
+    }
+    if (nth <= (options.olderFiles?.[reqPath] ?? 0)) entry = { body: OLDER_FILES[reqPath] };
+>>>>>>> 308aada395
     if (!entry) {
       res.writeHead(options.missingStatus ?? 404, { 'Content-Type': 'text/plain' });
       res.end('Not found');
@@ -735,8 +776,16 @@ test('checkDeployedSite waits until the live site serves the build of --dist, th
     // Without --dist the first page that answers 200 is checked, as before: here the previous version, whose
     // bundle the site no longer has.
     await withMockSite({ olderRoots: Infinity }, async (url) => {
+<<<<<<< c7b3c5ab1daa97b243a801eb09f6d6243f4cd0d7
       const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
       assert.ok(result.errors.includes('/assets/index-0ldBu1ld.js: expected HTTP 200, got 404'), result.errors.join('\n'));
+=======
+      const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 1, retryDelayMs: 1 });
+      assert.deepEqual(result.errors.slice(0, 2), [
+        `/release.json: is of release "${release}", but / is of release ${OLDER_RELEASE}`,
+        '/assets/index-0ldBu1ld.js: expected HTTP 200, got 404',
+      ]);
+>>>>>>> 308aada395
     });
 
     // A dist whose index.html loads no module script cannot name the build to wait for.
@@ -868,6 +917,137 @@ test('checkDeployedSite catches missing COEP on 304, missing noindex, missing im
     }
     assert.ok(result.errors.some((e) => e.includes('expected HTTP 404')));
   });
+});
+
+test('checkDeployedSite asks again for a 304 that got 404, and only for 404', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const path = `/engine/${THREADS_GZ}`;
+  const check = (url) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
+
+  // The host does not yet serve the new file to the first two conditional requests, then it does.
+  await withMockSite({ conditionalStatuses: { [path]: [404, 404] } }, async (url, site) => {
+    const result = await check(url);
+    assert.equal(result.ok, true, result.errors.join('\n'));
+    assert.equal(site.conditionalRequests[path], 3);
+  });
+
+  // 404 at every attempt: the error names the attempts and the seconds, and no attempt is added.
+  await withMockSite({ conditionalStatuses: { [path]: [404, 404, 404] } }, async (url, site) => {
+    const result = await check(url);
+    assert.equal(result.ok, false);
+    assertErrors(result.errors, [new RegExp(`^${path} \\(If-None-Match\\): expected HTTP 304, got 404 after 3 attempts over \\d+ s$`)]);
+    assert.equal(site.conditionalRequests[path], 3);
+  });
+
+  // Any other status is an error at once.
+  for (const status of [200, 500]) {
+    await withMockSite({ conditionalStatuses: { [path]: [status, 404] } }, async (url, site) => {
+      const result = await check(url);
+      assert.equal(result.ok, false);
+      assertErrors(result.errors, [`${path} (If-None-Match): expected HTTP 304, got ${status}`]);
+      assert.equal(site.conditionalRequests[path], 1);
+    });
+  }
+});
+
+test('checkDeployedSite checks the headers of a 304 that came after a 404', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const path = `/engine/${THREADS_GZ}`;
+  await withMockSite({ conditionalStatuses: { [path]: [404] }, dropCoepOn304: true }, async (url, site) => {
+    const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 3, retryDelayMs: 1 });
+    assert.equal(result.ok, false);
+    assert.equal(site.conditionalRequests[path], 2);
+    assert.ok(
+      result.errors.includes(`${path} (304): missing header Cross-Origin-Embedder-Policy`),
+      result.errors.join('\n'),
+    );
+  });
+});
+
+test('checkDeployedSite asks again for a file of the release that got 404, and only for 404', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  const check = (url, retries = 3) => checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries, retryDelayMs: 1 });
+  // The bundle, an engine file and a public file, each asked for without If-None-Match.
+  for (const path of ['/assets/index-B2QqZQDy.js', `/engine/${SERIAL_GZ}`, '/favicon.svg']) {
+    // 404, then the file: passes.
+    await withMockSite({ plainStatuses: { [path]: [404] } }, async (url, site) => {
+      const result = await check(url);
+      assert.equal(result.ok, true, result.errors.join('\n'));
+      assert.equal(site.plainRequests[path], 2);
+    });
+    // 404 at every attempt: the error names the attempts and the seconds, and no attempt is added.
+    await withMockSite({ plainStatuses: { [path]: [404, 404, 404, 404] } }, async (url, site) => {
+      const result = await check(url);
+      assert.equal(result.ok, false);
+      assert.ok(
+        result.errors.some((e) => new RegExp(`^${path}: expected HTTP 200, got 404 after 3 attempts over \\d+ s$`).test(e)),
+        result.errors.join('\n'),
+      );
+      assert.equal(site.plainRequests[path], 3);
+    });
+    // Any other status is an error at once.
+    await withMockSite({ plainStatuses: { [path]: [500, 404] } }, async (url, site) => {
+      const result = await check(url);
+      assert.equal(result.ok, false);
+      assert.ok(result.errors.includes(`${path}: expected HTTP 200, got 500`), result.errors.join('\n'));
+      assert.equal(site.plainRequests[path], 1);
+    });
+  }
+  // With one attempt there is no asking again, and the message is the plain one.
+  await withMockSite({ plainStatuses: { '/favicon.svg': [404] } }, async (url, site) => {
+    const result = await check(url, 1);
+    assert.deepEqual(result.errors, ['/favicon.svg: expected HTTP 200, got 404']);
+    assert.equal(site.plainRequests['/favicon.svg'], 1);
+  });
+  // The unknown path that must return 404 is asked for once.
+  await withMockSite({}, async (url, site) => {
+    assert.equal((await check(url)).ok, true);
+    assert.equal(site.plainRequests['/__losat_missing_probe__'], 1);
+  });
+});
+
+test('checkDeployedSite waits for the 404s of the whole check within one bound', async () => {
+  const { checkDeployedSite } = await deployToolPromise;
+  // retries 4 and a base of 1 ms: the waits of `/` are 1 + 2 + 3 = 6 ms, and the 404 waits of the check share them.
+  const paths = ['/manifest.webmanifest', '/favicon.svg', '/LICENSE.txt', '/THIRD_PARTY_NOTICES.txt'];
+  const never = Array(50).fill(404);
+  const plainStatuses = Object.fromEntries(paths.map((path) => [path, [...never]]));
+  await withMockSite({ plainStatuses }, async (url, site) => {
+    const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 4, retryDelayMs: 1 });
+    assert.equal(result.ok, false);
+    // The first file used the bound (4 attempts); the others got their first request only, and fail at once.
+    assert.deepEqual(
+      paths.map((path) => site.plainRequests[path]),
+      [4, 1, 1, 1],
+    );
+    assertErrors(result.errors, [
+      /^\/manifest\.webmanifest: expected HTTP 200, got 404 after 4 attempts over \d+ s$/,
+      '/favicon.svg: expected HTTP 200, got 404',
+      '/LICENSE.txt: expected HTTP 200, got 404',
+      '/THIRD_PARTY_NOTICES.txt: expected HTTP 200, got 404',
+    ]);
+  });
+  // A file that recovers uses only the waits that it needs: 404, 404, then 200 (waits 1 + 2 ms), and the next file,
+  // which gets one 404, waits 1 ms more (3 + 1 = 4 fits in the bound of 6 ms) and passes at its second request.
+  await withMockSite({ plainStatuses: { [paths[0]]: [404, 404], [paths[1]]: [404] } }, async (url, site) => {
+    const result = await checkDeployedSite(url, { headersPath: SOURCE_HEADERS, retries: 4, retryDelayMs: 1 });
+    assert.equal(result.ok, true, result.errors.join('\n'));
+    assert.deepEqual([site.plainRequests[paths[0]], site.plainRequests[paths[1]]], [3, 2]);
+  });
+});
+
+test('check_deploy_headers CLI refuses a --retries that is not a positive integer', () => {
+  for (const value of ['0', '1.5', 'abc', '-2', '']) {
+    const run = spawnSync(process.execPath, [DEPLOY_CHECK_SCRIPT, '--url', 'http://127.0.0.1:9', '--retries', value], {
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 1, `${JSON.stringify(value)}: ${run.stderr}`);
+    assert.match(run.stderr, /^ERROR: --retries wants a positive integer, got /m);
+    assert.doesNotMatch(run.stderr, /at \S+ \(|node:internal/);
+  }
+  const missing = spawnSync(process.execPath, [DEPLOY_CHECK_SCRIPT, '--url', 'http://127.0.0.1:9', '--retries'], { encoding: 'utf8' });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /--retries wants a positive integer, got undefined/);
 });
 
 test('checkDeployedSite CLI passes in production --url mode without --cf-json', async () => {

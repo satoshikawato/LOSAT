@@ -160,7 +160,7 @@ impl std::fmt::Display for HitKey {
 
 /// One query's hits, as the serial writers group them: the hits (`HitKey`) in the order of their
 /// first HSP, each hit's HSPs and their indices in the report's hit list, and the hits' title
-/// bytes (their subjects'). The hits of a subject that the report shows in the hit of the subject
+/// bytes (those of their description lines' subjects, `description_subject`). The hits of a subject that the report shows in the hit of the subject
 /// before it (`QuerySections::joins`) are that subject's hit's. Without a sort that reads them
 /// again (`sorted`), each hit is one subject's and its key the subject's index.
 pub(crate) struct QueryGroup<'h> {
@@ -168,10 +168,11 @@ pub(crate) struct QueryGroup<'h> {
     pub(crate) subject_hits: HashMap<HitKey, Vec<&'h PairwiseHit>>,
     pub(crate) subject_hit_indices: HashMap<HitKey, Vec<HspIndex>>,
     pub(crate) subject_titles: HashMap<HitKey, Vec<u8>>,
-    /// The titles of the subjects whose HSPs a hit shows that are not the hit's subject's (a
-    /// subject shown in the hit of another, `QuerySections::joins`, or one whose HSPs the sort's
-    /// reread puts in another's hit, `regroup`), by subject index: those that may title a hit's
-    /// alignment heading (`heading_title`). Empty (no allocation) where each hit shows its own
+    /// The titles of the subjects whose HSPs a hit shows that are not the subject of its
+    /// description line (`description_subject`: a subject shown in the hit of another,
+    /// `QuerySections::joins`, one whose HSPs the sort's reread puts in another's hit, `regroup`,
+    /// or the hit's own subject where the sort puts another's HSP first, `retitle_sorted`), by
+    /// subject index: those that may title a hit's alignment heading (`heading_title`). Empty (no allocation) where each hit shows its own
     /// subject's HSPs only.
     other_titles: HashMap<u32, Vec<u8>>,
     /// The subjects of the hits whose keys are past every subject's (from `first_split`, in
@@ -242,13 +243,35 @@ impl<'h> QueryGroup<'h> {
         })
     }
 
-    /// The subject of hit `key`: the subject whose description line it shows (and whose
-    /// alignment heading, where the hit's first shown HSP is its own: `heading_subject`).
+    /// The subject of hit `key`: that of its first HSP before a sort (the subject that shows the
+    /// HSPs of those joined to it, `QuerySections::joins`; for a hit that the sort split, the
+    /// subject of the hit it was split from). Without a sort it is the subject of the hit's
+    /// description line and, where its first HSP is shown, of its alignment heading; under a sort
+    /// those are `description_subject`'s and `heading_subject`'s.
     pub(crate) fn subject(&self, key: HitKey) -> u32 {
         match key.0.checked_sub(self.first_split) {
             Some(at) => self.split_subjects[at as usize],
             None => key.0,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1096-1127
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4247-4262
+    /// The subject whose Bioseq titles hit `key`'s description line: that of the hit's first HSP
+    /// (NCBI's table reads every Seq-align, so none is skipped there), else the hit's subject
+    /// (`subject`). NCBI's table starts a line at each Seq-align whose subject id does not `Match`
+    /// the one before, and labels the line with the id of the first Seq-align of the line's hit
+    /// (`GetSeqAlignSetCalcParams`), in the order of the sort (`for_sections`: NCBI sorts the set
+    /// before the table). Without a sort that is the hit's subject's own HSP (`new`); under
+    /// `-sorthits` or `-sorthsps` a hit that shows the HSPs of another subject whose ids match (a
+    /// `-subject` Bioseq; copies of a database record, `db_subject::joins_as_copy`, show the same
+    /// names) may start with one of them, and NCBI titles the line with that subject's Bioseq
+    /// (line WQA D63-sh1). The one owner of the description line's subject: every writer's
+    /// description table asks it, and `subject_titles` holds its title.
+    pub(crate) fn description_subject(&self, key: HitKey) -> u32 {
+        self.subject_hits[&key]
+            .first()
+            .map_or_else(|| self.subject(key), |hit| hit.hit.s_idx)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1980
@@ -259,8 +282,9 @@ impl<'h> QueryGroup<'h> {
     /// its scope gives for that Seq-align's own subject Seq-id; a skipped Seq-align sets no
     /// `previousId`. So a hit whose first Seq-aligns are skipped, or whose sort puts first an HSP
     /// of another subject that the hit shows (a `-subject` Bioseq whose ids match), is titled by
-    /// the Bioseq of its first shown HSP, while its description line keeps the Bioseq of its first
-    /// Seq-align (`subject`; NCBI's table reads every Seq-align's scores, so none is skipped there).
+    /// the Bioseq of its first shown HSP, while its description line takes the Bioseq of its first
+    /// Seq-align (`description_subject`; NCBI's table reads every Seq-align's scores, so none is
+    /// skipped there).
     /// Copies of one database record shown in one hit (`db_subject::joins_as_copy`) are one Bioseq
     /// for NCBI's scope and show the same names either way. The one owner of the heading's
     /// subject: every writer's heading (`pairwise::group_heading`, `pairwise::write_subject_part`,
@@ -272,24 +296,32 @@ impl<'h> QueryGroup<'h> {
             .map_or_else(|| self.subject(key), |hit| hit.hit.s_idx)
     }
 
-    /// The title of the subject of hit `key`'s alignment heading (`heading_subject`): the hit's
-    /// own (`subject_titles`), or that of another subject the hit shows (`other_titles`).
+    /// The title of the subject of hit `key`'s alignment heading (`heading_subject`): that of its
+    /// description line (`subject_titles`), or that of another subject the hit shows
+    /// (`other_titles`).
     pub(crate) fn heading_title(&self, key: HitKey) -> &[u8] {
         let s_idx = self.heading_subject(key);
-        if s_idx == self.subject(key) {
+        if s_idx == self.description_subject(key) {
             return &self.subject_titles[&key];
         }
         self.other_titles.get(&s_idx).map_or(&[][..], Vec::as_slice)
     }
 
-    /// The HSPs of a hit that are not its subject's after the sort's reread (`regroup`) keep their
-    /// subjects' titles (`other_titles`, from `subject_titles` by subject index).
-    fn keep_other_titles(&mut self, subject_titles: &[Arc<[u8]>]) {
+    /// After the sort (`sort`, and its reread, `regroup`): each hit's description line takes the
+    /// title of its first HSP's subject (`description_subject`, from `subject_titles` by subject
+    /// index), and the HSPs of the hit that are not that subject's keep their subjects' titles
+    /// (`other_titles`). Allocates only for a hit whose first HSP is not its subject's, or that
+    /// shows the HSPs of another subject.
+    fn retitle_sorted(&mut self, subject_titles: &[Arc<[u8]>]) {
         for key in &self.subject_order {
-            let own = self.subject(*key);
+            let described = self.description_subject(*key);
+            if described != self.subject(*key) {
+                self.subject_titles
+                    .insert(*key, title_of(subject_titles, described).to_vec());
+            }
             for hit in &self.subject_hits[key] {
                 let s_idx = hit.hit.s_idx;
-                if s_idx != own {
+                if s_idx != described {
                     self.other_titles
                         .entry(s_idx)
                         .or_insert_with(|| title_of(subject_titles, s_idx).to_vec());
@@ -467,8 +499,9 @@ impl<'h> QueryGroup<'h> {
                 },
             ) {
                 group.regroup(&read);
-                group.keep_other_titles(subject_titles);
             }
+            // The sort puts each hit's HSPs in its order, regrouped or not.
+            group.retitle_sorted(subject_titles);
         }
         Some(group)
     }

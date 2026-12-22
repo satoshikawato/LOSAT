@@ -4932,7 +4932,7 @@ pub(crate) fn blastp_described_subjects(
         let described = group.described_subjects(num_descriptions, found_before);
         described
             .into_iter()
-            .map(|key| group.subject(key))
+            .map(|key| group.description_subject(key))
             .collect()
     })
 }
@@ -5059,7 +5059,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         write_description_table(
             writer,
             (group.described(report.num_descriptions), &|key| {
-                group.subject(key)
+                group.description_subject(key)
             }),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
@@ -5072,7 +5072,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                         .subject_titles
                         .get(&key)
                         .map_or(&[][..], Vec::as_slice),
-                    group.subject(key),
+                    group.description_subject(key),
                 );
                 subject_description_label(
                     title,
@@ -6762,7 +6762,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         let parsed = self.found.parsed_of(&report.parsed_subjects, q_idx);
         write_blastn_description_table(
             writer,
-            (described, &|key| group.subject(key)),
+            (described, &|key| group.description_subject(key)),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
             GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
@@ -7511,7 +7511,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         write_blastn_description_table(
             writer,
             (group.described(report.num_descriptions), &|key| {
-                group.subject(key)
+                group.description_subject(key)
             }),
             group.subject_order.len() <= report.num_descriptions,
             &group.subject_hits,
@@ -7908,7 +7908,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             });
         write_blastn_description_table(
             writer,
-            (descriptions, &|key| group.subject(key)),
+            (descriptions, &|key| group.description_subject(key)),
             order.len() <= self.report.num_descriptions,
             grouped,
             GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
@@ -8559,7 +8559,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
             described_row_range(self.remaps(), descriptions, grouped).map(EmptyRowsStop::RowRange);
         write_subject_summary_table_with_sum_n(
             writer,
-            (descriptions, &|key| group.subject(key)),
+            (descriptions, &|key| group.description_subject(key)),
             order.len() <= self.options.num_descriptions,
             grouped,
             GivenRows::of(&self.config.table_values, &group.subject_hit_indices),

@@ -16,7 +16,8 @@ Res. 29:2994-3005.
 
 
 
-Database: User specified sequence set (Input: s_two_one.fa).
+Database: User specified sequence set (Input:
+tests/fasta/outfmt0/d63_join_s.faa).
            2 sequences; 420 total letters
 
 
@@ -96,7 +97,8 @@ Lambda      K        H        a         alpha    sigma
 Effective search space used: 77958
 
 
-  Database: User specified sequence set (Input: s_two_one.fa).
+  Database: User specified sequence set (Input:
+tests/fasta/outfmt0/d63_join_s.faa).
     Posted date:  Unknown
   Number of letters in database: 420
   Number of sequences in database:  2

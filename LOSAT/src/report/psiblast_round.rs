@@ -184,10 +184,10 @@ impl<'a> RoundSections<'a> {
     }
 
     /// The description-table label of hit `key` of `group` (`BlastpSections::head`), its
-    /// subject's (`QueryGroup::subject`): a found query's record in its place
-    /// (`pairwise::FoundRecords::parsed_at`).
+    /// description line's subject's (`QueryGroup::description_subject`): a found query's record in
+    /// its place (`pairwise::FoundRecords::parsed_at`).
     fn label(&self, group: &QueryGroup<'_>, key: HitKey) -> super::DescriptionLabel {
-        let s_idx = group.subject(key);
+        let s_idx = group.description_subject(key);
         let title = group
             .subject_titles
             .get(&key)
@@ -314,7 +314,10 @@ impl<'a> RoundSections<'a> {
             )?;
         }
         writeln!(writer)?;
-        let subjects: Vec<u32> = rows.iter().map(|row| group.subject(row.0)).collect();
+        let subjects: Vec<u32> = rows
+            .iter()
+            .map(|row| group.description_subject(row.0))
+            .collect();
         let end = html.and_then(|html| html.end(&subjects));
         for (index, ((key, best, _), &s_idx)) in rows.iter().zip(&subjects).enumerate() {
             // Each line loads its subject (`write_description_table`).
@@ -507,7 +510,7 @@ impl QuerySections for RoundSections<'_> {
             None => write_description_table(
                 writer,
                 (group.described(report.num_descriptions), &|key| {
-                    group.subject(key)
+                    group.description_subject(key)
                 }),
                 group.subject_order.len() <= report.num_descriptions,
                 &group.subject_hits,

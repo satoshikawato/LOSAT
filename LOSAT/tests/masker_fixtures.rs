@@ -1562,27 +1562,6 @@ static REFUSED_ROWS: [RefusedRow; 195] = [
         ncbi_err: "",
         losat_err: "query-anchored rows NCBI BLAST+ makes per Bioseq",
     },
-    // Under -sorthsps 2, a hit in the description table whose first HSP after the sort is that of a
-    // -subject Bioseq shown in the hit of another whose ids match (gb||LOCUSZ one in the hit of
-    // emb||LOCUSZ two): NCBI's description line shows that Bioseq's title, LOSAT's table the run's
-    // (line WQA D63-sh1, WQA DECISIONS 215 and 231 P2; the alignment heading is that of the first
-    // shown HSP's Bioseq, as NCBI's; line DBID's bfmix item (2) lifts it).
-    RefusedRow {
-        program: "blast_formatter",
-        name: "lk_s7own_sp2",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "whose title NCBI BLAST+ shows for the hit",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "lk_nb_aba_jh2_sp2",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "whose title NCBI BLAST+ shows for the hit",
-    },
     // `-subject` sequences with `BL2SEQ_LEGACY` at outfmt 0: NCBI writes the legacy bl2seq
     // report, which LOSAT's search programs refuse too (decision O8 of PR 4).
     RefusedRow {

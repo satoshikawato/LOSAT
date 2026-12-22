@@ -195,7 +195,7 @@ pub(crate) fn write_phi_round_report(
             Some(group) => write_description_table(
                 writer,
                 (group.described(report.num_descriptions), &|key| {
-                    group.subject(key)
+                    group.description_subject(key)
                 }),
                 group.subject_order.len() <= report.num_descriptions,
                 &group.subject_hits,

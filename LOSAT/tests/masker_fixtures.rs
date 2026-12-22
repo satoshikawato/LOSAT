@@ -843,7 +843,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 179] = [
+const REFUSED_ROWS: [RefusedRow; 180] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2448,6 +2448,19 @@ const REFUSED_ROWS: [RefusedRow; 179] = [
         ncbi_err: "",
         losat_err: "a blastn alignment whose query id names a protein query sequence",
     },
+    // psiblast's archive of a PSSM query of the molecule other whose query letter against a gap
+    // of the subject opens a row of its own (`in/ps_other_d10.asn`): NCBI's merge of the
+    // query-anchored section, which reads the query as a nucleotide sequence, crashes (SIGSEGV)
+    // after the program line that its stream flushed; LOSAT refuses before the object's first
+    // byte.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "psotherd10_1",
+        kind: "MergePssmOther",
+        ncbi_status: 139,
+        ncbi_err: "",
+        losat_err: "it reads such a query as a nucleotide sequence there, and crashes",
+    },
 ];
 
 /// The row of `REFUSED_ROWS` for `name` of `program`.
@@ -2462,8 +2475,8 @@ impl RefusedRow {
     /// The beginning (after `Error: `) and a text of LOSAT's message of a refusal of the row's
     /// kind (blast_formatter's `refusals::Refusal::reason`, the database reader's refusal of a
     /// sequence header, `ParsedHeader`, the report's `SortColumnRefusal`, and the query-anchored
-    /// merge's refusal of a query row of the other molecule, `MergeQueryRow`), which no message of
-    /// another kind has.
+    /// merge's refusals of a query row of the other molecule, `MergeQueryRow`, and of a PSSM query
+    /// of the molecule other, `MergePssmOther`), which no message of another kind has.
     fn kind_words(&self) -> (&'static str, &'static str) {
         match self.kind {
             "Database" => (
@@ -2481,6 +2494,11 @@ impl RefusedRow {
                 "-outfmt 1 to 4 with a ",
                 " query sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge \
                  the query's alignments",
+            ),
+            "MergePssmOther" => (
+                "-outfmt 1 to 4 with a PSSM query of the molecule other is not supported by \
+                 LOSAT's ",
+                " where NCBI BLAST+ 2.17.0 cannot merge the query's alignments",
             ),
             "NotInDatabase" => (
                 "the Seq-id '",

@@ -27,10 +27,10 @@ use rustc_hash::FxHashSet;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
-    bioseq_map, read_bioseq_map, read_map_letters, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
-    QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
-    TitlesRead,
+    bioseq_map, database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches,
+    read_bioseq, read_bioseq_map, read_map_letters, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
+    ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
+    SubjectSource, Subjects, TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{

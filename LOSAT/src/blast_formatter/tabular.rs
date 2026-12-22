@@ -5987,7 +5987,8 @@ pub(super) fn bioseq_map<'r>(
             &format!("{what} declaring 4294967295 letters"),
         )));
     }
-    SeqMap::of(bioseq).map_err(|error| letter_end_in(super::refusals::PAIRWISE_FORMATS, error, what))
+    SeqMap::of(bioseq)
+        .map_err(|error| letter_end_in(super::refusals::PAIRWISE_FORMATS, error, what))
 }
 
 /// The read of all the letters of `map` on the plus strand (`read_bioseq_map`, of which this is

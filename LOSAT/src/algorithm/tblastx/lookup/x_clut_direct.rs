@@ -154,6 +154,37 @@ mod x_clut_block;
 ))]
 #[path = "x_clut_par.rs"]
 mod x_clut_par;
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+pub(crate) use x_clut_par::{x_take_on_board, XBuildBoard};
+
+// No NCBI counterpart: scheduling only. Without the pool's threads there is no board to post on: the
+// build runs on its thread as it would without one (`x_clut_par.rs`, build board).
+#[cfg(not(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+)))]
+pub(crate) struct XBuildBoard;
+
+#[cfg(not(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+)))]
+impl XBuildBoard {
+    pub(crate) fn new() -> Self {
+        Self
+    }
+
+    pub(crate) fn join(&self) -> bool {
+        false
+    }
+
+    pub(crate) fn build<R>(&self, f: impl FnOnce() -> R) -> R {
+        f()
+    }
+}
 pub(crate) use x_clut_block::{
     x_bp_build_compressed_block, x_bp_compressed_block_finish, x_bp_compressed_block_pass1,
     XBlockCarry, XCompressedBlockPass1,

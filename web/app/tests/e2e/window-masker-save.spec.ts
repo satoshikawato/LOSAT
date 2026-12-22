@@ -11,6 +11,7 @@ import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
+import { lineSettled } from './support/download-line';
 import { REPOSITORY } from './support/harness-server';
 import { expectRunMarks } from './support/marks';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
@@ -191,6 +192,7 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
   await page.getByTestId(`param-${FLAG}`).check();
   await page.getByTestId(`param-${FLAG}-taxid`).fill(String(TAXID));
   await page.getByTestId('counts-download').click();
+  await lineSettled(page.getByTestId('counts-note'));
   await expect(page.getByTestId('counts-note')).toHaveText(/^(?:Saved in this browser|Kept in this tab only) \(2026-10-01, 568\.6[\s\u00a0]kB\)$/);
   expect(site.away).toEqual([COUNTS_URL]);
 
@@ -264,6 +266,7 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
   await expect(page.getByTestId(`param-${FLAG}`)).toBeChecked();
   await expect(page.getByTestId(`param-${FLAG}-by`)).toHaveValue('taxid');
   await expect(page.getByTestId(`param-${FLAG}-taxid`)).toHaveValue(String(TAXID));
+  await lineSettled(page.getByTestId('counts-note'));
   await expect(page.getByTestId('counts-note')).toHaveText(
     /^(?:Made in this browser|Made in this tab only) \(\d{4}-\d{2}-\d{2}, .+\)$/,
   );
@@ -272,6 +275,7 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
 
   // 6) Delete removes the made copy and brings Download back.
   await page.getByTestId('counts-delete').click();
+  await lineSettled(page.getByTestId('counts-note'));
   await expect(page.getByTestId('counts-note')).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
   await expect(page.getByTestId('counts-download')).toBeVisible();
   expect(site.away).toEqual([COUNTS_URL]);
@@ -301,6 +305,7 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
   await openParameters(page);
   await page.getByTestId(`param-${FLAG}`).check();
   await page.getByTestId(`param-${FLAG}-taxid`).fill(String(TAXID));
+  await lineSettled(page.getByTestId('counts-note'));
   await expect(page.getByTestId('counts-note')).toHaveText(/^Made in this browser \(\d{4}-\d{2}-\d{2}, .+\)$/);
   await expect(page.getByTestId('counts-download')).toHaveCount(0);
 
@@ -354,15 +359,16 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
   const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
   test.skip(backend !== 'opfs', 'cross-tab Web Locks and OPFS persistence require OPFS');
 
-  // Page 1 starts downloading taxid 562, receives headers + first 100 KB, and holds the Web Lock open.
+  // Page 1 starts downloading taxid 562, receives headers + first 100 KB, and holds the Web Lock open. The line shows the
+  // held progress once the storage has begun the download, which is the line's own work.
   await program(page, 'blastn');
   await openParameters(page);
   await page.getByTestId(`param-${FLAG}`).check();
   await page.getByTestId(`param-${FLAG}-taxid`).fill(String(TAXID));
   await page.getByTestId('counts-download').click();
-  await expect(page.getByTestId('counts-note')).toHaveText(
-    /^Downloading 100\.0[\s\u00a0]kB of 568\.6[\s\u00a0]kB from ftp\.ncbi\.nlm\.nih\.gov…$/,
-  );
+  const held = /^Downloading 100\.0[\s\u00a0]kB of 568\.6[\s\u00a0]kB from ftp\.ncbi\.nlm\.nih\.gov…$/;
+  await lineSettled(page.getByTestId('counts-note'), held);
+  await expect(page.getByTestId('counts-note')).toHaveText(held);
 
   const page2 = await context.newPage();
   try {
@@ -383,6 +389,7 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
 
     // Release page 1's download body -> page 1 finishes.
     await page.evaluate(() => (window as Window & { __releaseCountsBody?: () => void }).__releaseCountsBody?.());
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-note')).toHaveText(/^Saved in this browser \(2026-10-01, 568\.6[\s\u00a0]kB\)$/);
 
     // Page 2 saves and replaces the download -> page 1 updates via BroadcastChannel "changed".
@@ -399,6 +406,7 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
     await page2.getByTestId('wm-stage-mask').check();
     await expect(page2.locator('[data-testid="wm-ustat-select"] option[value="saved:562"]')).toHaveCount(1);
     await page.getByTestId('counts-delete').click();
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-download')).toBeVisible();
     await expect(page2.locator('[data-testid="wm-ustat-select"] option[value="saved:562"]')).toHaveCount(0, {
       timeout: 30_000,
@@ -480,6 +488,7 @@ test.describe('real reactors and native CLI parity', () => {
       await page.getByTestId('tool-use-in-blastn').click();
       await expect(page.getByTestId(`param-${FLAG}-by`)).toHaveValue('taxid');
       await expect(page.getByTestId(`param-${FLAG}-taxid`)).toHaveValue(String(TAXID));
+      await lineSettled(page.getByTestId('counts-note'));
       await expect(page.getByTestId('counts-note')).toHaveText(
         /^(?:Made in this browser|Made in this tab only) \(\d{4}-\d{2}-\d{2}, .+\)$/,
       );
@@ -558,6 +567,7 @@ test.describe('real reactors and native CLI parity', () => {
     await openParameters(page);
     await page.getByTestId(`param-${FLAG}`).check();
     await page.getByTestId(`param-${FLAG}-taxid`).fill(String(TAXID));
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-note')).toHaveText(/^Made in this browser \(\d{4}-\d{2}-\d{2}, .+\)$/);
     await openFiles(page, 'query', [{ name: 'query.fa', text: queryBytes }]);
     await openFiles(page, 'subject', [{ name: 'subject.fa', text: subjectBytes }]);
@@ -778,6 +788,7 @@ test.describe('real reactors and native CLI parity', () => {
     await openParameters(page);
     await page.getByTestId(`param-${FLAG}`).check();
     await page.getByTestId(`param-${FLAG}-taxid`).fill(String(TAXID));
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-note')).toHaveText(/^Made in this browser \(\d{4}-\d{2}-\d{2}, .+\)$/);
     await openFiles(page, 'query', [{ name: 'query.fa', text: queryBytes }]);
     await openFiles(page, 'subject', [{ name: 'subject.fa', text: subjectBytes }]);
@@ -799,6 +810,7 @@ test.describe('real reactors and native CLI parity', () => {
     // Attempt Delete on Search tab while Run 4 is queued: must be refused in place.
     await page.getByTestId('tab-search').click();
     await page.getByTestId('counts-delete').click();
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-error')).toHaveText(expectedDeleteRefusal);
     await expect(page.getByTestId('counts-note')).toHaveText(/^Made in this browser \(\d{4}-\d{2}-\d{2}, .+\)$/);
     await expect(page.getByTestId('counts-delete')).toBeVisible();
@@ -824,6 +836,7 @@ test.describe('real reactors and native CLI parity', () => {
 
     await page.getByTestId('tab-search').click();
     await page.getByTestId('counts-delete').click();
+    await lineSettled(page.getByTestId('counts-note'));
     await expect(page.getByTestId('counts-note')).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
     await expect(page.getByTestId('counts-download')).toBeVisible();
 

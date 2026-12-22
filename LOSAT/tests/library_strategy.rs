@@ -9,11 +9,21 @@
 
 use std::path::PathBuf;
 
-use losat::api::{run, run_collect, validate, Error, Inputs, Program};
+use losat::api::{run, run_collect, run_to_file, validate, Error, Inputs, Program};
 
 /// The rows `C.<program>.from.<program>` of `import_cases.tsv` that exit 0 (alone and with the
 /// command line's options).
 const C_ROWS: usize = 51;
+
+/// The rows `Y.<program>.imp.*`: strategies whose `HitlistSize` (600) the formatting handler keeps.
+const Y_ROWS: usize = 33;
+
+/// The rows `I.*.f11` and `B.*.f11` whose options give no input.
+const F11_ROWS: usize = 22;
+
+/// The rows `O.*.only.*`: errors of the arguments of a command line that gives the strategy file
+/// and no input.
+const ERROR_ROWS: usize = 27;
 
 fn fixtures() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/strategy/import")
@@ -26,6 +36,8 @@ struct Row {
     program: Program,
     file: String,
     options: Vec<String>,
+    /// The command line's exit status.
+    rc: String,
     out: String,
     err: String,
 }
@@ -33,6 +45,13 @@ struct Row {
 /// The rows of `import_cases.tsv` named as `named` says that import one strategy file (its name
 /// without spaces) and exit 0.
 fn rows_named(named: impl Fn(&str) -> bool) -> Vec<Row> {
+    let mut rows = all_rows_named(named);
+    rows.retain(|row| row.rc == "0");
+    rows
+}
+
+/// [`rows_named`] of any exit status.
+fn all_rows_named(named: impl Fn(&str) -> bool) -> Vec<Row> {
     let table = std::fs::read_to_string(fixtures().join("import_cases.tsv")).expect("the table");
     table
         .lines()
@@ -45,11 +64,12 @@ fn rows_named(named: impl Fn(&str) -> bool) -> Vec<Row> {
                 .split(' ');
             let file = words.next()?;
             let options: Vec<String> = words.map(|word| word.replace("%20", " ")).collect();
-            (named(cells[0]) && cells[3] == "0" && !file.contains("%20")).then(|| Row {
+            (named(cells[0]) && !file.contains("%20")).then(|| Row {
                 name: cells[0].to_string(),
                 program,
                 file: file.to_string(),
                 options,
+                rc: cells[3].to_string(),
                 out: cells[4].to_string(),
                 err: cells[5].to_string(),
             })
@@ -158,6 +178,43 @@ fn a_strategy_of_another_program_runs_as_on_the_command_line() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+/// The formatting handler's early return for a hit list size that it keeps
+/// (`report_counts::kept_hitlist_counts`) is the rule of each output format: the library's call of
+/// one format takes it for that format, though the options are read without `-outfmt` (probes
+/// `Y.*.imp.*`). Formats up to 4 leave `-line_length`, `-sorthits` and `-sorthsps` unread and post
+/// no warning; format 6 posts that of the option it does not take.
+#[test]
+fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
+    let rows = rows_named(|name| name.starts_with("Y."));
+    assert_eq!(rows.len(), Y_ROWS, "the rows Y.*");
+    for name in ["Y.blastn.imp.f6.ll", "Y.blastp.imp.f6.sorthsps1"] {
+        assert!(rows.iter().any(|row| row.name == name), "{name}");
+    }
+    let failed = differing(&rows, &[]);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The archive (outfmt 11) of an imported run holds the run's messages, the import's own among
+/// them: `-use_index` over a strategy posts `Overriding megablast BLAST DB indexed options in
+/// saved strategy`, the one such warning of a library call (its queries and subjects are its
+/// [`Inputs`], not options of the argv).
+#[test]
+fn the_archive_of_an_imported_run_holds_its_warnings() {
+    let rows: Vec<Row> = rows_named(|name| name.starts_with("I.") || name.starts_with("B."))
+        .into_iter()
+        .filter(|row| {
+            let has = |option: &str| row.options.iter().any(|word| word == option);
+            row.name.ends_with(".f11") && !has("-query") && !has("-subject") && !has("-db")
+        })
+        .collect();
+    assert_eq!(rows.len(), F11_ROWS, "the rows I.*.f11 and B.*.f11");
+    for name in ["I.blastp.sub.f11", "B.blastn.db.useidx_name.f11"] {
+        assert!(rows.iter().any(|row| row.name == name), "{name}");
+    }
+    let failed = differing(&rows, &[]);
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// A strategy's subjects are searched once at `-num_threads 4` (Owner 2026-11-20 F2-Q1 "Q1=C"),
 /// as on the command line: NCBI's `-num_threads 1` bytes.
 #[test]
@@ -203,4 +260,67 @@ fn a_strategy_belongs_to_the_search_that_read_it() {
         error.to_string_lossy().contains("read for another search"),
         "{error}"
     );
+}
+
+/// The errors of the arguments that a run of an import reads before its database arguments come in
+/// the command line's order, after the import's warnings: `-query_loc`'s, the `-out` file's
+/// (`run_to_file`; the run makes the file before the formats are read, so an error of `-query_loc`
+/// leaves none), the value of `-outfmt`, and the index arguments' after the formatting handler's
+/// warnings. The call's diagnostics and its error are the command line's standard error. Only a
+/// value of `-outfmt` that does not parse is an error of the argv.
+#[test]
+fn an_error_of_the_arguments_comes_in_the_command_lines_order() {
+    let rows = all_rows_named(|name| name.contains(".only."));
+    assert_eq!(rows.len(), ERROR_ROWS, "the rows O.*.only.*");
+    let made = std::env::temp_dir().join(format!("losat_library_strategy_{}", std::process::id()));
+    let mut failed = Vec::new();
+    for row in &rows {
+        let _ = std::fs::remove_file(&made);
+        let (mut format, mut out, mut argv) = ("0", None, Vec::new());
+        let mut given = row.options.iter().map(String::as_str);
+        while let Some(word) = given.next() {
+            match word {
+                "-outfmt" => format = given.next().expect("the value of -outfmt"),
+                "-out" => out = given.next(),
+                word => argv.push(word),
+            }
+        }
+        let search = validate(row.program, &argv).unwrap();
+        let strategy = search.read_strategy(&strategy_bytes(&row.file)).unwrap();
+        let inputs = Inputs::strategy(&strategy);
+        let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+        let ended = match out {
+            None => run(
+                &search,
+                inputs,
+                &mut [(format, &mut report)],
+                &mut diagnostics,
+            ),
+            Some("{out}") => run_to_file(&search, inputs, format, &made, &mut diagnostics),
+            Some(path) => run_to_file(&search, inputs, format, path.as_ref(), &mut diagnostics),
+        };
+        let Err(error) = ended else {
+            failed.push(format!("{}: no error", row.name));
+            continue;
+        };
+        diagnostics.extend_from_slice(error.message());
+        let file = std::fs::read(&made).ok();
+        let expected = match (out, row.out.as_str()) {
+            (Some("{out}"), "absent") => None,
+            (Some("{out}"), name) => Some(frozen(name)),
+            _ => None,
+        };
+        let same_report = file == expected && (out.is_some() || report == frozen(&row.out));
+        let argv_error = matches!(error, Error::Argv(_)) == (row.rc == "255");
+        if diagnostics != frozen(&row.err) || !same_report || !argv_error {
+            failed.push(format!(
+                "{} {error:?}: file {file:?}, report {} bytes, {:?}",
+                row.name,
+                report.len(),
+                String::from_utf8_lossy(&diagnostics)
+            ));
+        }
+    }
+    let _ = std::fs::remove_file(&made);
+    assert!(failed.is_empty(), "{failed:#?}");
 }

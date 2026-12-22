@@ -78,17 +78,35 @@ pub struct RecordFiles {
     pub archive: bool,
     /// The search writes a search strategy file (`-export_search_strategy`).
     pub strategy: bool,
+    /// The search writes the BLAST archive besides what its argv asks for (LOSAT Web's every run,
+    /// stream 13 of docs/web/abi_v2.md §5): the records keep what the archive shows of them, and
+    /// are read and refused as the argv's own reader reads and refuses them. The archive of a
+    /// record that the reader of `-outfmt 11` refuses fails alone (`archive_records_refusal`).
+    pub unasked_archive: bool,
 }
 
 impl RecordFiles {
     /// The files of a search that writes the archive (`archive`) and the strategy (`strategy`).
     pub fn new(archive: bool, strategy: bool) -> Self {
-        Self { archive, strategy }
+        Self {
+            archive,
+            strategy,
+            unasked_archive: false,
+        }
     }
 
-    /// Whether the reader keeps the deflines: the search writes the archive or the strategy.
+    /// Whether the records keep their deflines and, where a range cuts them, their whole letters:
+    /// the search writes the archive or the strategy.
     pub fn keeps_deflines(self) -> bool {
-        self.archive || self.strategy
+        self.archive || self.strategy || self.unasked_archive
+    }
+
+    /// Whether the records keep their deflines for the archive that the argv does not ask for alone
+    /// (`unasked_archive`, neither `archive` nor `strategy`): the reader refuses nothing for that
+    /// archive, which fails alone where it cannot write a record. Where the argv asks for the
+    /// archive or the strategy, the reader refuses as the command line's reader of the argv does.
+    pub(crate) fn for_unasked_archive_only(self) -> bool {
+        self.unasked_archive && !self.archive && !self.strategy
     }
 }
 
@@ -124,31 +142,61 @@ fn reader_config(
 // LOSAT's archive does not write this Seq-hist alignment of a record with a range; the command
 // line's reader refuses such a record as it reads it.
 /// The refusal of a search that writes the BLAST archive of records with a range in their first
-/// word under `-parse_deflines` (`refuse_range_in_archive`). Every search of read records that
+/// word under `-parse_deflines` (`archive_records_refusal`). Every search of read records that
 /// writes the archive checks them (`run::check_inputs`, with a reader error that comes first).
-pub(super) fn check_archive_inputs(program: Program, inputs: Inputs<'_>) -> Result<(), Error> {
-    use crate::blastinput::fasta_reader::believed::{defline_has_range, refuse_range_in_archive};
-    let name = program.reader_name();
-    for (role, records, protein) in [
-        ("query", inputs.query, is_protein(program, Role::Query)),
-        (
-            "subject",
-            inputs.subject,
-            is_protein(program, Role::Subject),
-        ),
-    ] {
-        let ranged = records.iter().any(|record| {
-            record.believed().is_some()
-                && record
-                    .source
-                    .as_ref()
-                    .is_some_and(|source| defline_has_range(&source.defline, protein, name))
-        });
-        if ranged {
-            return Err(Error::search(&refuse_range_in_archive(role, name)));
-        }
+/// The refusal comes with the input of the refused record.
+pub(super) fn check_archive_inputs(
+    program: Program,
+    inputs: Inputs<'_>,
+) -> Result<(), (Error, Role)> {
+    match ranged_input(inputs.query, inputs.subject) {
+        Some(role) => Err((Error::search(&ranged_refusal(program, role)), role)),
+        None => Ok(()),
     }
-    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:633-640
+/// The refusal (`refuse_range_in_archive`) of the BLAST archive (outfmt 11) of a search of
+/// `program` over the records `query` and `subject` (none for a database) read under
+/// `-parse_deflines` by a reader that did not refuse them (`ReaderConfig::with_archive_unknown`, or
+/// the reader of a run without the archive): the first record whose first word had a range
+/// (`BelievedIds::ranged`), of the subjects, then of the queries, as the command line reads the
+/// subjects before the queries (NCBI's `InitializeSubject` before the first query batch, a
+/// subject's reader error first). The one check of the library's searches
+/// (`check_archive_inputs`) and of LOSAT Web's archive of a run that does not ask for it, which
+/// fails alone (`web_adapter::archive_records_refusal`).
+pub fn archive_records_refusal(
+    program: Program,
+    query: &[FastaRecord],
+    subject: &[FastaRecord],
+) -> anyhow::Result<()> {
+    match ranged_input(query, subject) {
+        Some(role) => Err(ranged_refusal(program, role)),
+        None => Ok(()),
+    }
+}
+
+/// The input of the first record of `archive_records_refusal`, in its order: the subjects, then
+/// the queries.
+fn ranged_input(query: &[FastaRecord], subject: &[FastaRecord]) -> Option<Role> {
+    [(Role::Subject, subject), (Role::Query, query)]
+        .into_iter()
+        .find(|(_, records)| {
+            records
+                .iter()
+                .any(|record| record.believed().is_some_and(|believed| believed.ranged))
+        })
+        .map(|(role, _)| role)
+}
+
+/// `archive_records_refusal`'s refusal of a record of the input `role`.
+fn ranged_refusal(program: Program, role: Role) -> anyhow::Error {
+    use crate::blastinput::fasta_reader::believed::refuse_range_in_archive;
+    let role = match role {
+        Role::Subject => "subject",
+        Role::Query => "query",
+    };
+    refuse_range_in_archive(role, program.reader_name())
 }
 
 // No NCBI counterpart: NCBI's reader reads for one format; the command line's reader of a run that
@@ -195,6 +243,7 @@ pub fn read_fasta(program: Program, role: Role, bytes: &[u8]) -> Result<Vec<Fast
         FastaInputSource::from_bytes(bytes, reader_config(program, role, None, true)),
         role,
     )
+    .map_err(Error::from)
 }
 
 /// Reads every record of an input source; a reader error is the command line's message: the
@@ -205,14 +254,39 @@ pub fn read_fasta(program: Program, role: Role, bytes: &[u8]) -> Result<Vec<Fast
 fn read_source<R: std::io::Read>(
     mut source: FastaInputSource<R>,
     role: Role,
-) -> Result<Vec<FastaRecord>, Error> {
+) -> Result<Vec<FastaRecord>, InputError> {
     read_all(&mut source, &mut |_| Ok(())).map_err(|error| {
-        let error = match role {
+        InputError(match role {
             Role::Query => error.into_app_error(),
             Role::Subject => error.into_all_seqs_error(),
-        };
-        Error::Input(super::error::input_bytes(&error))
+        })
     })
+}
+
+/// The error of a reading of a search's inputs ([`read_search_inputs`]), as the program ends with
+/// it: `Error::Input` holds its text without the line end, which alone tells NCBI's message from
+/// LOSAT's own refusal after the lines of a run (`super::error::after_lines`).
+#[derive(Debug)]
+pub struct InputError(anyhow::Error);
+
+impl InputError {
+    /// The text as a run's error has it (`super::error::chain_bytes`): with its line end where the
+    /// command line writes it as it is, without one where it writes `Error: ` before it.
+    pub fn text(&self) -> Vec<u8> {
+        super::error::chain_bytes(&self.0)
+    }
+
+    /// The error after `lines`, the warnings that the command line has written before it
+    /// (`super::error::after_lines`).
+    pub(crate) fn after(&self, lines: &[u8]) -> Error {
+        super::error::input_after_lines(lines, self.text())
+    }
+}
+
+impl From<InputError> for Error {
+    fn from(error: InputError) -> Self {
+        error.after(&[])
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/corelib/ncbiargs.cpp:615-619
@@ -289,6 +363,7 @@ pub fn read_input_records(
         query,
         subject,
     )
+    .map_err(Error::from)
 }
 
 /// The records of a search's inputs as the command line reads its `-query` and `-subject` files
@@ -550,7 +625,8 @@ fn strand_of(command: &Commands) -> Option<&str> {
 /// read in one scope of ids, the subjects first, and the query's `-strand`. `files` is whether the
 /// search writes the BLAST archive (outfmt 11) or a search strategy ([`RecordFiles`]), whose
 /// Bioseqs show the deflines as read: the reader keeps them then, and refuses an id with a range as
-/// it reads it, as the command line's reader does (`refuse_range_in_archive`); two subject records
+/// it reads it, as the command line's reader does (`refuse_range_in_archive`), but for an archive
+/// that the argv does not ask for (`RecordFiles::unasked_archive`); two subject records
 /// of one weak id family are read for the archive alone. `None` where the formats are not known yet
 /// (`read_inputs`): every defline is kept, and the search refuses such a record when it writes the
 /// archive (`check_archive_inputs`); two subject records of one weak id family are read, and the
@@ -558,7 +634,7 @@ fn strand_of(command: &Commands) -> Option<&str> {
 /// `data_loaders` is whether NCBI's data loaders are on (`ApplicationSettings::data_loaders` of
 /// the search's start; the library reads with them on, `CallStart::settings`), under which the
 /// reader refuses a first line that NCBI would fetch as a Seq-id and without which it reads that
-/// line as data. A subject's reader error is the command line's message (`read_source`); the
+/// line as data. A subject's reader error is the command line's (`InputError`); the
 /// query keeps the records read before its reader's error and the error (`QueryEnd`), which the
 /// search meets in its batch, as the command line's batches read the queries
 /// (`read_query_records`). The one reading of `read_input_records` and LOSAT Web's
@@ -570,7 +646,7 @@ pub fn read_search_inputs(
     data_loaders: bool,
     query: &[u8],
     subject: &[u8],
-) -> Result<InputRecords, Error> {
+) -> Result<InputRecords, InputError> {
     let parse_deflines = parse_deflines_of(command);
     let scope = parse_deflines.then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
     let source = |role: Role, bytes| {

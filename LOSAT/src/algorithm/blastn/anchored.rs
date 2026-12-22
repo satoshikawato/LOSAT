@@ -121,12 +121,18 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
+    /// The subject's searched letters at the record positions `from..=to`, read back by the start
+    /// of its `-subject_loc` interval; a found query's Bioseq, whole, at the record positions
+    /// themselves (line WUX item D-59-1, as `pairwise::found_rows_into`).
     fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let found = self
             .found_at(q_idx, s_idx)
             .map(|(found, _)| found.letters());
+        let shift = self
+            .rows
+            .subject_placement(q_idx, s_idx, self.subject_placements)
+            .map_or(0, |placement| placement.offset);
         let s_idx = s_idx as usize;
-        let shift = self.subject_placements.offset(s_idx);
         let len = found.map_or_else(|| self.subjects.len(s_idx), <[u8]>::len);
         let end = (to as usize + 1 - shift).min(len);
         let start = (from as usize - shift).min(end);

@@ -100,6 +100,13 @@ fn a_range_gives_a_generated_id_and_keeps_the_title() {
     let records = read(b">rq:10-40 t\nACGT\n", false).unwrap();
     assert_eq!(&*records[0].query_line(), b"Query_1 t");
     assert_eq!(records[0].title, b"t");
+    // The record keeps that its first word had a range, which the archive refuses
+    // (`BelievedIds::ranged`, `api::input::archive_records_refusal`).
+    assert!(records[0]
+        .believed()
+        .is_some_and(|believed| believed.ranged));
+    let plain = read(b">rq t\nACGT\n", false).unwrap();
+    assert!(plain[0].believed().is_some_and(|believed| !believed.ranged));
 }
 
 /// The scope of the query records `fasta` of `program` (`QueryScopes`), read as one batch.

@@ -11,10 +11,9 @@
 //!
 //! The import is a function of the argv's arguments and the strategy file's bytes: an entry is
 //! the import of one argv and one registered file, and a reading of the same argv and file takes
-//! a copy of its arguments (they carry the import's warnings, which each use takes for itself,
-//! `take_strategy_warnings`). The held import is the latest one (a run that starts replaces it),
-//! and the end of the run (`end_run`) drops it. It is the thread's: the host calls the ABI from
-//! one thread.
+//! a copy of its arguments (they carry the import's warnings, which the engine's run writes
+//! first). The held import is the latest one (a run that starts replaces it), and the end of the
+//! run (`end_run`) drops it. It is the thread's: the host calls the ABI from one thread.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -60,8 +59,9 @@ thread_local! {
 fn import_once(command: Commands, file: &[u8]) -> Result<(Commands, Texts), String> {
     #[cfg(test)]
     IMPORTS.with(|count| count.set(count.get() + 1));
-    let applied =
-        losat::web_adapter::import_strategy(command, file).map_err(|error| error.to_string())?;
+    // The command line's standard error of the failed import, NCBI's message with its line end.
+    let applied = losat::web_adapter::import_strategy(command, file)
+        .map_err(|error| String::from_utf8_lossy(&error.text()).into_owned())?;
     Ok((
         applied.command,
         Texts {

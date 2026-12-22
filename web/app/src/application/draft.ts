@@ -31,7 +31,7 @@ import {
   type RegistryFile,
   type SequenceKind,
 } from 'losat/domain';
-import { isFileReadError, isUnavailable, type EngineGateway, type InputCheck, type ProgramDescription, type StartInfo } from 'losat/ports';
+import { isFileReadError, isUnavailable, UnavailableError, type EngineGateway, type InputCheck, type ProgramDescription, type StartInfo } from 'losat/ports';
 import { ArgvAnswers } from './argv-answer';
 import {
   accessionLines,
@@ -57,8 +57,6 @@ import {
   DB_HARD_MASK_FLAG,
   DB_SOFT_MASK_FLAG,
   FILTERING_DB_FLAG,
-  NO_TAXID_EXPANSION_FLAG,
-  NO_TAXID_EXPANSION_WM_CONFLICT,
   assembleSearchDirectory,
   chooseAgainMessage,
   databasePickKind,
@@ -73,6 +71,8 @@ import {
   normalizeRunPath,
   readingDatabaseMessage,
   rememberedPickKind,
+  windowMaskerTaxidBlockers,
+  windowMaskerTaxidConflictMessage,
   type AssembledSearchDirectory,
   type BlastDbDiscovery,
   type DatabasePickKind,
@@ -85,6 +85,7 @@ import {
   endsInput,
   excludedIndicesFor,
   includedRecords,
+  MAKE_IN_TOOLS,
   recordExclusionKey,
   type DatasetRecord,
   type DatasetRevision,
@@ -92,19 +93,28 @@ import {
 import { parseTaxid, type CountsOrigin } from '../domain/counts';
 import type { ExampleId } from '../domain/examples';
 import { inputLead, type InputLead } from '../domain/input-format';
-import { describedSections, formControlOf, formParameters, setFields, type FieldValue, type FormValues } from '../domain/parameters';
+import { changedFields, describedSections, formControlOf, formParameters, setFields, type FieldValue, type FormValues } from '../domain/parameters';
 import { fastaParser, programById, programForDatabase, PROGRAMS, querySourcesOf, sequenceKind, type QuerySource } from '../domain/programs';
 import { regionProblem, regionValue, type RegionText } from '../domain/region';
 import { withUnit } from '../domain/units';
-import type { DataGateway, SourceRef } from '../ports/data';
+import { INPUTS_TOO_LARGE, isInputOverLimit, isInputTooLarge, type DataGateway, type SourceRef } from '../ports/data';
 import type { DatabaseMemory, RememberedDatabase } from '../ports/db-memory';
-import { failureSentence, withRemedy } from './availability';
+import { answered, formQuestions, question, withRemedy, type FormAvailability, type Question } from './availability';
 import type { AccessionFetcher, FetchResult } from '../ports/fetch';
 import { registryName, unreadableConffile } from './conffile';
 import type { EnqueueAllResult, MadeDatabase, SearchRequest } from './coordinator';
+import { afterChange, unansweredPress } from './press-message';
 import { SourceRace, type RaceStanding } from './source-race';
 import { SourceRefs } from './source-refs';
 import { Store } from './store';
+
+/** A form's message: what a press of Run LOSAT did, or why it could not. */
+export interface FormMessage {
+  readonly kind: 'info' | 'error';
+  readonly text: string;
+  /** The press failed for a part of LOSAT that is unavailable: the message goes once LOSAT answers the form (`afterChange`). */
+  readonly unavailable?: true;
+}
 
 export type InputMode = 'combined' | 'separate';
 export type SubjectSource = 'fasta' | 'database';
@@ -152,8 +162,9 @@ export interface SubjectForDatabase {
 
 export interface SubjectSourceForDatabase {
   readonly key: string;
-  readonly sourceId: string;
-  readonly revisionId: string;
+  /** The source and its record table; absent for an input that could not be read whole, which has none (`DraftSource.tooLarge`). */
+  readonly sourceId?: string;
+  readonly revisionId?: string;
   readonly excluded: readonly number[];
 }
 
@@ -192,9 +203,10 @@ export type SourceCheck =
   | { readonly state: 'refused'; readonly message: string; readonly record?: number }
   /**
    * The check could not run (not a verdict on the input); `unavailable` when a part of LOSAT was (UnavailableError,
-   * line WQA's sweep, D1).
+   * line WQA's sweep, D1); `tooLarge` when the engine cannot hold the input, as `DraftSource.tooLarge` of a source whose
+   * records could be read (`message` says so, and what to do): records can be left out, and makeblastdb reads it.
    */
-  | { readonly state: 'error'; readonly message: string; readonly unavailable?: true };
+  | { readonly state: 'error'; readonly message: string; readonly unavailable?: true; readonly tooLarge?: true };
 
 /** A cached record table of a source under one FASTA reader kind. */
 export interface SourceTable {
@@ -215,8 +227,8 @@ export interface DraftSource {
   readonly status: 'indexing' | 'ready' | 'failed';
   /**
    * While the source is read (status 'indexing'): the share of its bytes that the index scan has taken, in whole
-   * percent (rounded down, at most 99 until the read ends). Absent until the scan has taken its first range (while a
-   * .gz is inflated, for example), and once the read has ended (updateSource).
+   * percent (rounded down, at most 99 until the read ends); of a compressed file, the share of the file's own bytes. Absent
+   * until the scan has taken its first range, and once the read has ended (updateSource).
    */
   readonly readPercent?: number;
   /** The FASTA reader kind of the index (running, failed or its record table), the program's for the role (TD-8). */
@@ -228,6 +240,13 @@ export interface DraftSource {
    * input: the card does not blame the input, and the page says what failed (line WQA's sweep, D1).
    */
   readonly unavailable?: true;
+  /**
+   * The input holds more than MAX_FASTA_BYTES of text, or its records need more memory than there is (`error` says so, and what
+   * to do unless `lead` does): no reader reads it, but makeblastdb does, from the file itself (subjectForDatabase).
+   */
+  readonly tooLarge?: true;
+  /** `tooLarge` by its text (MAX_FASTA_BYTES): no other reader is tried. One that there was no memory for is read again as any failed input. */
+  readonly overLimit?: true;
   /** The record table: the revision of the data layer that includes every record. */
   readonly base?: DatasetRevision;
   /** Indices of the records in `base` that runs leave out, ascending. */
@@ -301,7 +320,7 @@ export interface SavedCountsFile {
   readonly origin: CountsOrigin;
 }
 
-export interface DraftState {
+export interface DraftState extends FormAvailability {
   readonly program: ProgramId;
   readonly query: RoleDraft;
   /** Whether Query searches FASTA (`-query`), a PSSM (`-in_pssm`), or an MSA (`-in_msa`). */
@@ -371,14 +390,14 @@ export interface DraftState {
    */
   readonly start?: StartInfo;
   readonly submitting: boolean;
-  readonly message?: { readonly kind: 'info' | 'error'; readonly text: string };
+  readonly message?: FormMessage;
 }
 
 export interface DraftDeps {
   readonly engine: Pick<EngineGateway, 'describe' | 'start' | 'validate' | 'prepare'>;
   readonly data: Pick<
     DataGateway,
-    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'dropSource' | 'buildRunInput'
+    'addSource' | 'indexSource' | 'reviseDataset' | 'checkInput' | 'previewSource' | 'previewFile' | 'dropSource' | 'buildRunInput'
   >;
   readonly enqueueAll: (requests: readonly SearchRequest[]) => Promise<EnqueueAllResult>;
   /** The engine's answers of the start of an argv, which the page's forms share (one ask per argv); the draft's own without. */
@@ -391,6 +410,14 @@ export interface DraftDeps {
 }
 
 const ROLES: readonly InputRole[] = ['query', 'subject'];
+/** What to do with an input that is too large to be searched as FASTA (`DraftSource.tooLarge`), and that looks like FASTA. */
+const TOO_LARGE_REMEDY: Readonly<Record<InputRole, string>> = {
+  query: 'Split it into smaller files.',
+  subject: 'Make a BLAST database of it to search it.',
+};
+/** Why an input is too large (`isInputTooLarge`), and what to do with it unless it does not start as FASTA (`lead`), whose card says so. */
+const tooLargeText = (error: unknown, role: InputRole, lead: InputLead | undefined): string =>
+  `${failureText(error).message}${lead === undefined ? ` ${TOO_LARGE_REMEDY[role]}` : ''}`;
 const PASTE_KEY = 'paste';
 /** Bytes of a source read for its preview, and the lines shown. */
 const HEAD_BYTES = 2048;
@@ -421,6 +448,8 @@ export class SearchDraft {
   private readonly sourceRevisions = new Map<string, Set<string>>();
   /** The latest request of each asynchronous task; older results are dropped. */
   private readonly generations = new Map<string, number>();
+  /** What ends the data layer's reading of a source, by its index task, when another takes its place or the source goes (nextGeneration). */
+  private readonly reads = new Map<string, AbortController>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly workers = new Map<string, () => void>();
   private readonly pending = new Set<Promise<unknown>>();
@@ -734,11 +763,15 @@ export class SearchDraft {
    * one rule for every input, the search's (`isFileAsGiven`): the user's file as given is passed as it is, under its own name (a
    * .gz too, which makeblastdb reads as the command line does); pasted text, several files and a file with records left out are
    * the bytes that the search's `-subject` reads (`buildRunInput`), as `subject.fa`. Refused when the subject is no longer that
-   * one. The sources stay held while their bytes are read, also when the form lets them go meanwhile.
+   * one, and when several files hold more together than one input may (MAX_FASTA_BYTES), with where their database is made. The
+   * sources stay held while their bytes are read, also when the form lets them go meanwhile.
    */
   async subjectDatabaseInput(subject: SubjectForDatabase): Promise<SubjectDatabaseInput> {
     const now = subjectForDatabase(this.state.get());
-    const sources = now !== undefined && sameSubject(now, subject) ? this.inputGroups('subject') : [];
+    const same = now !== undefined && sameSubject(now, subject);
+    const large = this.role('subject').sources.find((source) => source.tooLarge === true);
+    if (same && large !== undefined) return { name: large.file.name, file: large.file, origin: { kind: 'picked' } };
+    const sources = same ? this.inputGroups('subject') : [];
     if (sources.length !== 1) throw new Error('the subject changed');
     const group = sources[0]!;
     if (isFileAsGiven(group)) {
@@ -752,7 +785,9 @@ export class SearchDraft {
     );
     try {
       const revisionIds = await Promise.all(group.map((source) => this.revisionFor(source)));
-      const { bytes } = await this.deps.data.buildRunInput(revisionIds);
+      const { bytes } = await this.deps.data.buildRunInput(revisionIds).catch((error: unknown) => {
+        throw isInputOverLimit(error) ? new Error(`${INPUTS_TOO_LARGE} ${MAKE_IN_TOOLS}`) : error;
+      });
       const parts = fromOf(group) ?? [];
       const pastedAlone = group.length === 1 && group[0]!.origin === 'paste' && group[0]!.excluded.length === 0;
       return {
@@ -1604,7 +1639,12 @@ export class SearchDraft {
       try {
         result = await this.prepareAndEnqueue();
       } catch (error) {
-        result = { ok: false, message: isUnavailable(error) ? failureSentence(error) : `The search could not be started: ${failureText(error).message}` };
+        if (isUnavailable(error)) {
+          const press = unansweredPress(this.state.get(), error);
+          this.set(press);
+          return { ok: false, message: press.message.text };
+        }
+        result = { ok: false, message: `The search could not be started: ${failureText(error).message}` };
       }
       // A started search shows itself: the page moves to the run (stop-describing-ui rule 6).
       if (!result.ok) {
@@ -1666,8 +1706,9 @@ export class SearchDraft {
     const { program, threads, title, querySource, queryFile, subjectSource, database, filteringDb } = this.state.get();
     if (this.printsText()) return this.enqueuePrinting();
     for (const role of ROLES) {
-      const problem = this.inputProblem(role);
-      if (problem !== undefined) return { ok: false, message: problem };
+      const problem = this.problemOf(role);
+      if (problem?.unavailable !== undefined) throw new UnavailableError(problem.unavailable);
+      if (problem !== undefined) return { ok: false, message: problem.message };
     }
     const fileProblem = this.fileProblem();
     if (fileProblem !== undefined) return { ok: false, message: fileProblem };
@@ -1793,7 +1834,7 @@ export class SearchDraft {
         }
       }
     }
-    return this.deps.enqueueAll(requests);
+    return this.queue(requests);
   }
 
   /**
@@ -1818,6 +1859,13 @@ export class SearchDraft {
     return validation.state === 'ok' ? (start?.prints ?? null) : null;
   }
 
+  /** Queues the runs; a queue that could not check them for a part of LOSAT that is unavailable fails as every question does. */
+  private async queue(requests: readonly SearchRequest[]): Promise<EnqueueAllResult> {
+    const result = await this.deps.enqueueAll(requests);
+    if (!result.ok && result.reason === 'unavailable') throw new UnavailableError(result.problem);
+    return result;
+  }
+
   /**
    * The one run of an argv that prints the command line's help or version (`printsText`): without inputs (the
    * coordinator gives it none), with the registry file of its -conffile, which the command line reads before the help.
@@ -1832,7 +1880,7 @@ export class SearchDraft {
     }
     const state = this.state.get();
     const conffile = registryName(state.start) === undefined ? undefined : state.conffiles[program];
-    return this.deps.enqueueAll([
+    return this.queue([
       {
         program,
         query: { text: '' },
@@ -1844,11 +1892,6 @@ export class SearchDraft {
         ...(title.trim() === '' ? {} : { title }),
       },
     ]);
-  }
-
-  /** Why the role cannot be searched as it is (the full message), or undefined. */
-  private inputProblem(role: InputRole): string | undefined {
-    return this.problemOf(role)?.message;
   }
 
   /**
@@ -1872,13 +1915,13 @@ export class SearchDraft {
   private fileProblem(): string | undefined {
     const state = this.state.get();
     const { program, values, description, counts, filteringDb, subjectSource, database, validation } = state;
-    const noTaxidExpansion = subjectSource === 'database' && database.filterValues[NO_TAXID_EXPANSION_FLAG] === true;
-    const wmTaxidConflict = noTaxidExpansion && isWindowMaskerTaxidActive(program, values[program]);
+    const taxidBlockers = windowMaskerTaxidBlockers(state);
+    const wmTaxidConflict = taxidBlockers.length > 0 && isWindowMaskerTaxidActive(program, values[program]);
     if (subjectSource === 'database') {
       const mask = dbMaskState(database.filterValues);
       if (mask.mode !== 'none' && mask.value.trim() === '') return dbMaskMissingMessage(mask.mode);
     }
-    if (wmTaxidConflict && validation.state !== 'invalid') return NO_TAXID_EXPANSION_WM_CONFLICT;
+    if (wmTaxidConflict && validation.state !== 'invalid') return windowMaskerTaxidConflictMessage(taxidBlockers);
     for (const section of describedSections(programById(program), description?.parameters)) {
       for (const field of section.fields) {
         if (field.kind === 'database') {
@@ -1951,20 +1994,20 @@ export class SearchDraft {
   }
 
   /** A box of accessions only, fetched or not yet: it is not searched. */
-  private accessionProblem(role: InputRole): string | undefined {
-    if (role === 'query' && this.state.get().querySource !== 'fasta') return undefined;
-    if (role === 'subject' && this.state.get().subjectSource === 'database') return undefined;
-    const accessions = accessionLines(this.role(role).paste);
+  private accessionProblem(role: InputRole, state: DraftState = this.state.get()): string | undefined {
+    if (role === 'query' && state.querySource !== 'fasta') return undefined;
+    if (role === 'subject' && state.subjectSource === 'database') return undefined;
+    const accessions = accessionLines(state[role].paste);
     if (accessions === undefined) return undefined;
     const title = role === 'query' ? 'query' : 'subject';
     const noun = accessions.length === 1 ? 'accession' : 'accessions';
-    const fetch = this.role(role).fetch?.state;
+    const fetch = state[role].fetch?.state;
     return fetch === 'fetching' || fetch === 'racing'
       ? `The ${title} ${noun} ${accessions.length === 1 ? 'is' : 'are'} still being fetched.`
       : `Fetch the ${title} ${noun} first.`;
   }
 
-  private problemOf(role: InputRole): { readonly message: string; readonly short: string } | undefined {
+  private problemOf(role: InputRole): { readonly message: string; readonly short: string; readonly unavailable?: string } | undefined {
     if (role === 'query' && this.state.get().querySource !== 'fasta') {
       const { querySource, queryFile } = this.state.get();
       if (queryFile.file === undefined) {
@@ -2015,8 +2058,12 @@ export class SearchDraft {
       const where = `${label} (${describeSource(source)})`;
       if (source.status === 'failed' && source.unavailable === true) {
         // LOSAT's own failure, not the input's (line WQA's sweep, D1): what the page says.
-        const message = withRemedy(source.error ?? '');
-        return { message, short: message };
+        const unavailable = source.error ?? '';
+        const message = withRemedy(unavailable);
+        return { message, short: message, unavailable };
+      }
+      if (source.tooLarge === true) {
+        return tooLargeProblem(where, source.error ?? '');
       }
       if (source.status === 'failed') {
         return { message: `${where}: ${source.error ?? 'the input cannot be read'}`, short: `${where} cannot be read.` };
@@ -2051,7 +2098,9 @@ export class SearchDraft {
           short: `${where}: the engine refuses ${check.record === undefined ? 'this input' : 'a record'}. Exclude it or correct the input to search.`,
         };
       }
-      // A check that could not run is not the engine's verdict: the search reads the input
+      // The search holds the input as the check does, and the rest of the search beside it.
+      if (check?.state === 'error' && check.tooLarge === true) return tooLargeProblem(where, check.message);
+      // Any other check that could not run is not the engine's verdict: the search reads the input
       // with the engine again, and reports what it finds.
     }
     const record = this.regionRecord(role);
@@ -2122,11 +2171,12 @@ export class SearchDraft {
    * inputs that could not be read or checked, the validation. An engine file that failed to download is downloaded
    * again by the next call, so one network error at load left "Not read." on the options and the page's "Reload the
    * page" for the whole session, also after searches completed (the second review of line WQA's D1 and D2, M1,
-   * 2026-11-19). It is asked when the engine answers the options, an index or a check, when Run LOSAT is pressed, and
-   * before an Example is loaded (Availability.recheck). A question is pending until it answers; one that fails asks
-   * nothing again. Settles once what it asked has answered (and a validation that it asked has run), and what an
-   * earlier call asked that has not answered yet (asking), not the rest of the form's work: an Example waited for all
-   * of it, a large index or a fetch too (the fourth review, M1).
+   * 2026-11-19). It is asked when the engine answers the options, an index or a check, when Run LOSAT is pressed, when
+   * another form was answered or the engine started a run (Availability), and before an Example is loaded
+   * (Availability.recheck). A question is pending until it answers; one that fails asks nothing again. Settles once
+   * what it asked has answered (and a validation that it asked has run), and what an earlier call asked that has not
+   * answered yet (asking), not the rest of the form's work: an Example waited for all of it, a large index or a fetch
+   * too (the fourth review, M1).
    */
   askAgain(): Promise<void> {
     const state = this.state.get();
@@ -2145,7 +2195,7 @@ export class SearchDraft {
     if (validation) this.scheduleValidation();
     // The answers schedule a validation of their own; one that was unavailable has answered once none is left.
     if (asked.length > 0 || validation) this.keepAsking(Promise.allSettled(asked).then(() => (validation ? this.validationSettled() : undefined)));
-    return Promise.allSettled([...this.asking]).then(() => undefined);
+    return Promise.allSettled([...this.asking]).then(() => answered(this.state));
   }
 
   /** Keeps a question asked again among those on their way (asking) until it answers. */
@@ -2156,19 +2206,24 @@ export class SearchDraft {
     return work;
   }
 
-  /** What the engine could not answer because a part of LOSAT could not be loaded, by question (unavailableOf). */
+  /** What the form asks LOSAT: the options, the check of the argv, and the index and check of each source. */
+  private questions(state: DraftState): readonly Question[] {
+    const sources = ROLES.flatMap((role) =>
+      state[role].sources.flatMap(({ key, status, error, unavailable, check }) => {
+        // A check follows each index.
+        const checking = status === 'indexing' || (status === 'ready' && (check === undefined || check.state === 'pending'));
+        return [
+          question(`index:${role}:${key}`, status === 'indexing', status === 'failed' && unavailable === true ? error : undefined),
+          question(`check:${role}:${key}`, checking, check?.state === 'error' && check.unavailable === true ? check.message : undefined),
+        ];
+      }),
+    );
+    return [...formQuestions(state), ...sources];
+  }
+
+  /** The questions that LOSAT could not answer and that are not asked again yet. */
   private unavailableQuestions(): Set<string> {
-    const state = this.state.get();
-    const questions = new Set<string>();
-    if (state.descriptionUnavailable === true) questions.add('options');
-    if (state.validation.state === 'unavailable') questions.add('validation');
-    for (const role of ROLES) {
-      for (const source of state[role].sources) {
-        if (source.status === 'failed' && source.unavailable === true) questions.add(`index:${role}:${source.key}`);
-        if (source.check?.state === 'error' && source.check.unavailable === true) questions.add(`check:${role}:${source.key}`);
-      }
-    }
-    return questions;
+    return new Set(this.questions(this.state.get()).flatMap(({ key, unavailable }) => (unavailable === undefined ? [] : [key])));
   }
 
   /**
@@ -2221,6 +2276,11 @@ export class SearchDraft {
   private reindex(role: InputRole, key: string, parser: FastaParserKind, fresh = false): Promise<void> {
     const source = this.role(role).sources.find((s) => s.key === key);
     if (source === undefined) return Promise.resolve();
+    // Too large for every reader: not read again to say the same.
+    if (source.overLimit === true) {
+      this.updateSource(role, key, (s) => ({ ...s, parser }));
+      return Promise.resolve();
+    }
     const task = `${role}:${key}`;
     // A pending index of the pasted text would read it again after this one (and drop the exclusions made since).
     if (key === PASTE_KEY) this.cancelTask(`paste:${role}`);
@@ -2247,6 +2307,7 @@ export class SearchDraft {
       delete (next as { check?: unknown }).check;
       delete (next as { error?: unknown }).error;
       delete (next as { unavailable?: unknown }).unavailable;
+      delete (next as { tooLarge?: unknown }).tooLarge;
       delete (next as { indexMs?: unknown }).indexMs;
       if (kept?.indexMs !== undefined) return { ...next, indexMs: kept.indexMs };
       return next;
@@ -2271,11 +2332,13 @@ export class SearchDraft {
     // (`readAgain`), whatever the order of the change and the index (line WQA's D13 round 2, M1, 2026-11-20).
     const reader = this.readerOf(role);
     const current = () => this.generations.get(task) === generation;
+    const stop = new AbortController();
+    this.reads.set(task, stop);
     // The share that an earlier read of the source had taken does not stand for this one.
     if (this.role(role).sources.find((source) => source.key === key)?.readPercent !== undefined) {
       this.updateSource(role, key, withoutReadPercent);
     }
-    /** Shows the share of the source that the scan has taken, while this read is the one in force. */
+    /** Shows the share of the source that the scan has taken (of a compressed file, while it is inflated), while this read is the one in force. */
     const onRead = (read: number, size: number) => {
       if (!current()) return;
       // At most 99 while the call runs: after the last range, the records still go to the page (review L1, 2026-12-01).
@@ -2294,15 +2357,17 @@ export class SearchDraft {
     let lead: InputLead | undefined;
     try {
       // The source is added once: its other kind's index reads the same data (no second inflation of a .gz).
-      ref = known === undefined ? await this.deps.data.addSource(file) : undefined;
+      // A compressed file is scanned while it is inflated; indexSource then answers at once.
+      ref = known === undefined ? await this.deps.data.addSource(file, reader, onRead, stop.signal) : undefined;
       const id = known ?? ref!.sourceId;
       sourceId = id;
       this.refs.set(holder, [id]);
+      if (!current()) return;
       const preview =
         ref === undefined ? undefined : await this.deps.data.previewSource(id, HEAD_BYTES).catch(() => undefined);
       head = preview === undefined ? undefined : headText(preview);
       lead = preview === undefined ? undefined : inputLead(preview, preview.length >= ref!.size);
-      const base = await this.deps.data.indexSource(id, reader, onRead);
+      const base = await this.deps.data.indexSource(id, reader, onRead, stop.signal);
       if (!current()) return;
       if (this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
       const added = ref;
@@ -2325,15 +2390,27 @@ export class SearchDraft {
       void this.askAgain();
     } catch (error) {
       if (!current()) return;
-      if (this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
+      const tooLarge = isInputTooLarge(error);
+      const overLimit = isInputOverLimit(error);
+      if (!overLimit && this.readAgain(role, key, file, parser, reader, { ref, sourceId, head, lead })) return;
+      if (tooLarge) {
+        // One that does not start as FASTA (FASTQ, GenBank, a byte order mark) is neither to be split nor to become a database:
+        // the card says what it is.
+        const start = await this.deps.data.previewFile(file, HEAD_BYTES).catch(() => undefined);
+        if (!current()) return;
+        lead = start === undefined ? undefined : inputLead(start, false);
+      }
       this.updateSource(role, key, (source) => ({
         ...source,
         status: 'failed',
-        error: failureText(error).message,
+        error: tooLarge ? tooLargeText(error, role, lead) : failureText(error).message,
         ...(isUnavailable(error) ? { unavailable: true } : {}),
+        ...(tooLarge ? { tooLarge: true } : {}),
+        ...(overLimit ? { overLimit: true } : {}),
         ...(lead === undefined ? {} : { lead }),
       }));
     } finally {
+      if (this.reads.get(task) === stop) this.reads.delete(task);
       this.refs.release(holder);
       this.scheduleValidation();
     }
@@ -2426,7 +2503,9 @@ export class SearchDraft {
         if (joined?.ok === true && joined.readerError !== undefined) check = { ...check, readerError: joined.readerError };
       }
     } catch (error) {
-      check = { state: 'error', message: failureText(error).message, ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
+      check = isInputTooLarge(error)
+        ? { state: 'error', message: tooLargeText(error, role, source.lead), tooLarge: true }
+        : { state: 'error', message: failureText(error).message, ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
     }
     if (
       this.generations.get(task) !== generation ||
@@ -2693,6 +2772,8 @@ export class SearchDraft {
   private nextGeneration(task: string): number {
     const generation = (this.generations.get(task) ?? 0) + 1;
     this.generations.set(task, generation);
+    this.reads.get(task)?.abort();
+    this.reads.delete(task);
     return generation;
   }
 
@@ -2727,9 +2808,13 @@ export class SearchDraft {
     for (const key of Object.keys(change) as Array<keyof DraftState>) {
       if (change[key] === undefined) delete next[key];
     }
+    const state = afterChange(this.state.get(), next as DraftState, {
+      questions: (each) => this.questions(each),
+      waits: (each) => ROLES.map((role) => this.accessionProblem(role, each)),
+    });
     // Before the listeners, which may change the state again.
-    this.holdFormSources(next as DraftState);
-    this.state.set(next as DraftState);
+    this.holdFormSources(state);
+    this.state.set(state);
   }
 
   /** Holds the sources that the form shows; one it no longer shows goes, with the draft's caches of it. */
@@ -2823,6 +2908,22 @@ export function holdsInputs(state: DraftState): boolean {
     state.queryFile?.file !== undefined ||
     state.database?.discovery !== undefined ||
     state.filteringDb?.discovery !== undefined
+  );
+}
+
+/**
+ * Whether the form has options, words in Additional options or a Job Title that differ from those of a new form, in any
+ * program; of a program that is not shown, any value set counts, as the draft's state has no defaults of it.
+ */
+export function holdsOptions(state: DraftState): boolean {
+  const { program, description, values, extra, title, threads, queryFile, database } = state;
+  return (
+    title.trim() !== '' ||
+    threads !== 'auto' ||
+    queryFile.msaMasterIdx.trim() !== '' ||
+    queryFile.ignoreMsaMaster ||
+    Object.keys(database.filterValues).length + Object.keys(database.filterFiles).length > 0 ||
+    PROGRAMS.some((each) => extra[each.id].trim() !== '' || changedFields(each, values[each.id], each.id === program ? description?.parameters : undefined) > 0)
   );
 }
 
@@ -2926,17 +3027,23 @@ export function noSequenceOf(source: DraftSource): 'none' | 'excluded' | undefin
  * The Subject FASTA that `Make database` offers to make a BLAST database of, if it offers one: the subject is FASTA and every
  * input shows the engine's "Accepted" (the card's mark: checked, no reader's error, residues to search, and in Combined none that
  * cannot follow another input), one input, or several in Combined, which one search's `-subject` reads as one (in Separate each
- * input is a search of its own, which one database cannot be). No size rule: every accepted subject gets it.
+ * input is a search of its own, which one database cannot be). No size rule: every accepted subject gets it, and so does a
+ * single input that is too large to be searched as FASTA, which makeblastdb reads as the user gave it (or as its records left
+ * in), unless it starts as another format or with a byte order mark, which makeblastdb refuses.
  */
 export function subjectForDatabase(state: DraftState): SubjectForDatabase | undefined {
   const { sources, mode } = state.subject;
   if (state.subjectSource !== 'fasta' || sources.length === 0 || (mode === 'separate' && sources.length > 1)) return undefined;
+  if (sources.length === 1 && sources[0]!.tooLarge === true) {
+    if (sources[0]!.lead !== undefined) return undefined;
+    return { kind: programById(state.program).subject, sources: [{ key: sources[0]!.key, excluded: [] }] };
+  }
   const accepted = (source: DraftSource): boolean =>
     source.status === 'ready' &&
     source.sourceId !== undefined &&
     source.base !== undefined &&
-    source.check?.state === 'ok' &&
-    source.check.readerError === undefined &&
+    ((source.check?.state === 'ok' && source.check.readerError === undefined) ||
+      (sources.length === 1 && source.lead === undefined && source.check?.state === 'error' && source.check.tooLarge === true)) &&
     noSequenceOf(source) === undefined &&
     !(mode === 'combined' && cannotFollow(sources, source));
   if (!sources.every(accepted) || !sources.some((source) => includedOf(source).some((record) => record.length > 0))) return undefined;
@@ -2965,6 +3072,11 @@ export function sameSubject(a: SubjectForDatabase, b: SubjectForDatabase): boole
         (source.excluded.length === other.excluded.length && source.excluded.every((index, j) => index === other.excluded[j])))
     );
   });
+}
+
+/** What stands in the way of a run whose input `where` is too large (`message`: why, and what to do). */
+function tooLargeProblem(where: string, message: string): { readonly message: string; readonly short: string } {
+  return { message: `${where}: ${message}`, short: `${where} is too large to search as FASTA.` };
 }
 
 /** Whether the sources are one file of the user's, with every record in: the bytes of the run's input are the file's own. */

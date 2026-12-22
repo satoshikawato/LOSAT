@@ -241,6 +241,10 @@ fn search_read_error(error: SeqDbError, program: &str) -> anyhow::Error {
     shared::search_read_error(error, program)
 }
 
+/// The opening of a search's database made before the search (`shared::open_for_total`), its
+/// error too, which the search takes (`BlastnDatabase::open_restricted`).
+pub(super) use shared::OpenedDatabase;
+
 /// The database of a `-db` search: the opened database, its name as NCBI keeps it
 /// (`BlastnArgs::database_name`: the `-db` value without white space at its ends) and its
 /// numbers as the search uses them.
@@ -571,7 +575,10 @@ impl BlastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:182-187
     /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
     /// with the command line's errors. The total length is NCBI's `Int8`, which the engine holds
-    /// as such (`SubjectMetadata::db_len_total`) on every target.
+    /// as such (`SubjectMetadata::db_len_total`) on every target. The tests' opening: a search
+    /// opens its database with its list (`open_restricted`), BLASTN's mixer for its first size
+    /// (`shared::open_for_total`).
+    #[cfg(test)]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         Self::open_restricted(
             name.as_ref(),
@@ -580,6 +587,7 @@ impl BlastnDatabase {
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Blastn,
+            None,
         )
     }
 
@@ -588,7 +596,9 @@ impl BlastnDatabase {
     /// database mask `mask` checked as NCBI checks it there (`DbMaskOption::validate_at_open`),
     /// for the running application `app` (`BlastnArgs::app`: NCBI's lower-case name is the prefix
     /// of the run's posts and the upper-case one LOSAT's refusals', neither BLASTN's where the run
-    /// is another program's strategy).
+    /// is another program's strategy). `opened` is the database's opening before the search
+    /// (`shared::open_for_total`), which it takes in place of its own, its error too: one opening
+    /// per search (`shared::open_database_or`).
     pub(super) fn open_restricted(
         name: impl AsRef<[u8]>,
         settings: &ApplicationSettings,
@@ -596,9 +606,11 @@ impl BlastnDatabase {
         mask: Option<&DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
         app: crate::blastinput::app::Program,
+        opened: Option<OpenedDatabase>,
     ) -> Result<Self> {
         let name = name.as_ref();
-        let mut db = shared::open_database(name, SeqType::Nucleotide, settings, app.name())?;
+        let mut db =
+            shared::open_database_or(opened, name, SeqType::Nucleotide, settings, app.name())?;
         // A database with parsed Seq-ids is read (line DBID, ID2b).
         let parsed_seqids = shared::restrict_database(
             &mut db,

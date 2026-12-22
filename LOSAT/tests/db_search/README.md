@@ -231,6 +231,14 @@ FASTA files:
   the query batch's buffer, where NCBI BLAST+ 2.17.0 exits with SIGSEGV natively; the rows are frozen from NCBI
   under valgrind.
 
+- `scanpage.faa` (rows `db.scanpage.*`, line RL4 item SCANPAGE): the first ten records of `tests/fasta/LvMJNV.faa`
+  (3,870 letters), a filler of 212 `X` (`sp_fill`, no hits) and the one letter `I` (`sp_one`), for the database
+  `scanpage`, whose `.psq` file is exactly 4,096 bytes (1 + 3,880 + 213 + 2): the two-hit scan of `sp_one`, a
+  sequence shorter than the word less one letter, reads its one word of 3 letters one byte past the file, outside
+  NCBI's mapping of it (PD-LOSAT-NCBI-DEFECTS exception 3). `scanpage_q.faa`: the first ten records of
+  `tests/fasta/MeenMJNV.faa`, the query of BLASTP and of PSIBLAST (row `db.scanpage.ps.6`,
+  PD-LOSAT-NCBI-DEFECTS #2104); BLASTX's is `tests/fasta/LvMJNV.fasta`.
+
 - The databases `x2_negwin` and `x2_negtail` (rows `db.x2.tblastn.qpast.db.6` and `db.x2.tblastn.frame.db.6`, line
   RG J2A; titles `x2 negwin subject (VNV in frame 1)` and `x2 negtail subject (VNV at the end of frame -3)`,
   `-dbtype nucl -blastdb_version 4`, only `.nin .nsq .nhr` kept) are `LOSAT/tests/fasta/outfmt0/x2_negwin_s.fna` and
@@ -282,6 +290,8 @@ makeblastdb also writes was deleted). Run from `LOSAT/`:
     { cat tests/db_search/x2f_page.psq; head -c 16 /dev/zero; } > tests/db_search/x2f_pagepad.psq
     makeblastdb -in tests/db_search/x2f_c0346_s.faa -dbtype prot -out tests/db_search/x2f_c0346 \
         -title "x2f c0346 subject" -blastdb_version 4
+    makeblastdb -in tests/db_search/scanpage.faa -dbtype prot -out tests/db_search/scanpage \
+        -title "ten proteins, a filler, then one letter" -blastdb_version 4
     makeblastdb -in tests/fasta/outfmt0/x2g_c0054_s.faa -dbtype prot -out tests/db_search/x2g_c0054 \
         -title "x2g c0054 subject" -blastdb_version 4
     for n in f0616:x2g_f0616_s.faa f3147:x2g_f3147_s.faa f1144:x2g_f1144_s.faa ms:x2g_ms.faa rk:x2g_rk.faa; do
@@ -1065,7 +1075,8 @@ records with taxid 9606), and the aliases `ids/pjoin_abc.pal`, `ids/pjoin_abt.pa
 query batches). NCBI orders tied hits by the later ordinal id first: r1 of c, r6, then r1 of b and a, which outfmt 0,
 5 and 13 to 16 show in one hit (r3 of b and a too), as LOSAT does; `-num_descriptions`, `-num_alignments` and
 psiblast's cut to `-max_target_seqs` count them as one subject, the tabular `qcovs` and `qcovus` take the group's
-coverage. `ids/pjoin_x` and `ids/njoin_x` hold the definition lines of r1 and r3 with other letters (no copies,
+coverage. The rows `db.id.join.*.sh0.0` (line WPUB, `-sorthits 0`) hold the table whose row has the scores and the cover of all the copies'
+HSPs, which the Web engine's values of a subject are compared with (`web/adapter/src/run_subject_scores_tests.rs`). `ids/pjoin_x` and `ids/njoin_x` hold the definition lines of r1 and r3 with other letters (no copies,
 refused until line DBID hr-2, which writes the holder that the lookup gives first as NCBI does: rows
 `db.id.join.*.letters.*`; aliases `ids/pjoin_ax.pal`, `ids/njoin_ax.nal`); `ids/njoin_ta` and `ids/njoin_tb` (alias `ids/njoin_tab.nal`)
 hold r10 with taxid 9606 and a second definition line `lcl|loc10`, which the outfmt 0 heading under `-taxids 9606
@@ -3790,3 +3801,41 @@ writes the line's sequence; LOSAT refuses both (DECISIONS KB-12ic-1).
 The outfmt 0 rows `db.kb12ic.blastp.al4.f0` and `db.kb12ic.deltablast.g2.f0` refuse where LOSAT reads the
 reported subjects before the reports, after the search, so they first write the prolog that NCBI writes before the first
 batch: their stdout cells are the first bytes of NCBI's run of the row's own command (`ncbi-first: N bytes`).
+
+## `psiblast_held_reads/`: an id that two sequences hold, read by psiblast's PSSM in the archive's own run
+
+Rows `HELD_ID` and `HELD_PRF` of `ROUNDS` in `tests/psiblast_archive_join.rs` (`held_*_18_11`: outfmt
+0 or 1, then 18 and 11). Each folder holds a database list `aH2` (`aH2.pal`) of databases made by
+`makeblastdb -dbtype prot -parse_seqids -taxid_map vN.map` of NCBI BLAST+ 2.17.0 from `vN.fa`, and its
+queries `d5_qS.faa`. `sp/` (`v0 v1`, `-blastdb_version 4`): database sequences 4 and 16 both hold
+`sp|P00000|NM0_X`; one query, `-num_iterations 2 -evalue 1 -inclusion_ethresh 0.1 -max_target_seqs 1`
+with `PRE_FETCH_SEQS_LIMIT=1000`. `prf/` (`v0 v1 v2`, version 5): sequences 12 and 26 both hold
+`prf||NM1_X`; three queries, `-num_iterations 0 -evalue 1 -inclusion_ethresh 1e-5`. The archive
+shares the search of the organism report, stops at round 1's boundary and runs alone again: that
+run is the archive's call alone, without the call's other formats, whose PSSM reads then walk the
+subjects in their order and take the holder's letters as a call of `-outfmt 11` alone does (with the
+pairwise report's format in that run, they were refused). Each format of the call is that of a call
+of it alone, which NCBI BLAST+ 2.17.0 writes too, but for the version lines.
+
+## `x72h/`: a self-search of more than one query batch (line RG-XT item X7-2h-V3)
+
+Inputs of the rows `db.x72h.*` of `../db_search_manifest/<program>.x72h.tsv` and of the library test
+`a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_own_record`
+(`src/api/local_blast_tests/database_refusal.rs`); NCBI BLAST+ 2.17.0, 2026-12-18. Letters made for this item.
+
+- `self_p.faa`: `v3p1 first query` (160 letters), `v3p2 unrelated` (140), `v3p3 homolog of the first` (v3p1's letters
+  with 19 changed); `self_p_title.faa`: the same records, v3p3 titled `homolog with another title`.
+- `self_n.fna`: `v3n1 first query` (360 nt), `v3n2 unrelated` (300), `v3n3 homolog of the first` (v3n1's with 21
+  changed).
+- `self_p.p*`, `self_n.n*`: `makeblastdb -in self_p.faa -dbtype prot -parse_seqids -out self_p -title self_p` and
+  `makeblastdb -in self_n.fna -dbtype nucl -parse_seqids -out self_n -title self_n` (version 5).
+
+With `-parse_deflines` and `BATCH_SIZE=1` (each query a batch; psiblast's batch is one query anyway) the first
+query finds the third as a database sequence whose Seq-align id is that later batch's query: NCBI's outfmt 5 keeps
+the run's scope, writes the first batch's report with the sequence itself and searches the third query as the
+database sequence, so where the two are one record (the same ids, title and letters: LOSAT's own rule for `-db`,
+Owner-delegated, docs/decisions/OWNER_DECISIONS.d/2105.md; the criterion of Owner decision 15, superseded for
+`-subject` by X7-6, Q-X76-15=A) its XML is the query file's own run.
+`self_p_title.faa` against `self_p` gives NCBI's XML with the database's title for v3p3's report (9,763 bytes, the
+bytes of `self_p.faa`'s run; one batch, without `BATCH_SIZE`, shows the query's own title, 9,781 bytes): LOSAT
+refuses it (row `db.x72h.bp.title.f5.reject`).

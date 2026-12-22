@@ -240,7 +240,8 @@ impl BlastnOutputFormat {
             }
             BlastnOutputFormat::CustomTabular(spec) => FoundWriter::Table(Some(spec)),
             BlastnOutputFormat::Seqalign(_) | BlastnOutputFormat::Archive => FoundWriter::Annots,
-            BlastnOutputFormat::Xml | BlastnOutputFormat::Xml2(_) => FoundWriter::Structured,
+            BlastnOutputFormat::Xml => FoundWriter::Xml,
+            BlastnOutputFormat::Xml2(_) => FoundWriter::Structured,
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/sam.cpp:90-96
             // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:181-233
             // The scope's Bioseq of the subject gives `@SQ LN:` (`SR`) or the target's trailing
@@ -428,6 +429,25 @@ impl BlastnHsp {
         } else {
             start
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
+    /// How far the HSP's subject range in the subject's record (its reported offsets, lowest
+    /// `min(s_start, s_end)`) lies past its searched offsets (`internal_s_offset_0`): the start of
+    /// the subject's `-subject_loc` interval once `run::shift_to_records` has moved the reported
+    /// offsets to the record, else 0 (`adjust_blastn_offsets` makes the reported offsets from the
+    /// searched ones), also 0 for a pair that `-subject_loc`'s remap keeps at the searched
+    /// coordinates (`Placements::remap_offset`, line WUX item D-59-3). A Bioseq that the rows read
+    /// whole in the subject's place (a found query's, `pairwise::found_rows_into`) is read at the
+    /// searched offsets plus this shift: at the Seq-align's coordinates (line WUX item D-59-1).
+    #[inline]
+    pub fn subject_record_shift(&self) -> usize {
+        let record_start = self.s_start.min(self.s_end);
+        debug_assert!(
+            record_start > self.internal_s_offset_0,
+            "a BLASTN HSP's reported subject start lies before its searched offset"
+        );
+        record_start.saturating_sub(1 + self.internal_s_offset_0)
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1126-1129

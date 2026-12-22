@@ -36,9 +36,9 @@ pub(crate) struct AnchoredSequences<'a> {
     pub(crate) query_placements: &'a Placements,
     pub(crate) subjects: &'a [FastaRecord],
     pub(crate) subject_letters: SubjectLetters<'a>,
-    pub(crate) subject_placements: &'a Placements,
     /// The subjects as the Seq-aligns name them (`seqalign::SeqalignSubjects`): the `-subject`
-    /// records, or `-db`'s reported sequences (their parsed Seq-ids and OIDs, by rank).
+    /// records with their placements (`SeqalignSubjects::record_offset`), or `-db`'s reported
+    /// sequences (their parsed Seq-ids and OIDs, by rank).
     pub(crate) names: SeqalignSubjects<'a>,
     pub(crate) show_gis: bool,
     /// The masks of each query (`Mask`), by query index.
@@ -70,9 +70,9 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
-        let shift = self.subject_placements.offset(s_idx);
+        let shift = self.names.record_offset(q_idx, s_idx);
         let length = self.subject_letters.length(s_idx);
         let end = (to as usize + 1 - shift).min(length);
         let start = (from as usize - shift).min(end);

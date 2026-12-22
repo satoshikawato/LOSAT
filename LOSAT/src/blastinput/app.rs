@@ -405,9 +405,10 @@ impl FormatChoice {
 pub enum EarlyFormat {
     /// A value that NCBI's `ParseFormattingString` read.
     Parsed(FormatChoice),
-    /// A value that does not parse, of a run that writes a search strategy file: NCBI reads no
-    /// `-outfmt` before its option handlers, and the program's formatting handler reads the
-    /// value again and stops with its error (`at_formatting_handler`).
+    /// A value that does not parse, of a run that writes or reads a search strategy file: NCBI
+    /// reads no `-outfmt` before its option handlers, and the program's formatting handler reads
+    /// the value again and stops with its error (`at_formatting_handler`; for an imported strategy
+    /// `report::archive::read::import::before_database`).
     Deferred,
 }
 
@@ -670,6 +671,20 @@ impl Program {
     /// Whether NCBI's formatting arguments of the program have `eIsSAM` (blastn only).
     pub fn is_sam(self) -> bool {
         self == Program::Blastn
+    }
+
+    /// NCBI's `-outfmt` numbers of the program, in order: every format of `ReportFormat`
+    /// (`EOutputFormat` without igblastn's 19 and magicblast's 21), SAM (17) where `is_sam`. LOSAT
+    /// Web offers them all (its `describe`): which ones the program writes is `writes`, and
+    /// `blast_formatter` refuses the others in LOSAT's words.
+    ///
+    /// NCBI reference (598d8ae6): c++/include/algo/blast/blastinput/blast_args.hpp:1023-1074
+    pub fn ncbi_formats(self) -> impl Iterator<Item = i32> {
+        (0..END_VALUE).filter(move |&number| match ReportFormat::from_number(number) {
+            Some(ReportFormat::Sam) => self.is_sam(),
+            Some(_) => true,
+            None => false,
+        })
     }
 
     /// Whether LOSAT's program writes custom tabular field lists (BLASTN, BLASTP and BLASTX
@@ -1078,13 +1093,16 @@ pub fn ncbi_refuses_format(choice: &FormatChoice, program: Program, out: Option<
 /// The early reading of the `-outfmt` value `outfmt` that every program's `run` makes before its
 /// option handlers (NCBI's `ArchiveFormatRequested`), with NCBI's errors: the choice, or
 /// `EarlyFormat::Deferred` where the value does not parse and the run writes a search strategy
-/// file (`strategy`). NCBI then reads no `-outfmt` before its option handlers: the strategy file
-/// is created first and the early read is skipped (the `||` of that reference), so the value's error comes
-/// from the formatting handler, the last of the handlers, after the arguments' own errors in
-/// their order (`-subject` opened and `-subject_loc` read, `-query` opened, `-out` created,
-/// `-query_loc` read; line RG F/d36 review 2c B1). The program's own formatting handler reads the
-/// value again and raises it there; nothing before it can use a deferred choice (`EarlyFormat`
-/// has no number for it).
+/// file or imports one (`strategy`). NCBI then reads no `-outfmt` before its option handlers: with
+/// `-export_search_strategy` the strategy file is created first and the early read is skipped (the
+/// `||` of that reference), and `-import_search_strategy` leaves `SetOptions`, which holds that
+/// read, for `SetOptionsForSavedStrategy`. So the value's error comes from the formatting handler.
+/// Without an import that is the last of the handlers, after the arguments' own errors in their
+/// order (`-subject` opened and `-subject_loc` read, `-query` opened, `-out` created, `-query_loc`
+/// read; line RG F/d36 review 2c B1), and the program's own formatting handler reads the value
+/// again and raises it there. With an import it comes before the database arguments and `-subject`
+/// (`report::archive::read::import::before_database`, which reads the value again). Nothing before
+/// the handler can use a deferred choice (`EarlyFormat` has no number for it).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3624-3627
 pub fn early_format_choice(

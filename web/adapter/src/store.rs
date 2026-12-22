@@ -282,16 +282,13 @@ pub fn register(
     Ok((handle, response))
 }
 
-/// NCBI's `BLAST engine error: Empty CBlastQueryVector`, without the CLI's line end: the error of a
-/// subject input without records, which ends the CLI before it reads the query
-/// (`register_inputs`).
+/// NCBI's `BLAST engine error: Empty CBlastQueryVector`: the error of a subject input without
+/// records, which ends the CLI before it reads the query (`register_inputs`).
 fn empty_query_vector() -> String {
     format!(
         "{:#}",
         losat::web_adapter::engine_error("Empty CBlastQueryVector")
     )
-    .trim_end_matches('\n')
-    .to_string()
 }
 
 impl Store {
@@ -353,7 +350,11 @@ fn write_records(
 /// `>gb|AB000001.1| ...`) and the `saccver` of a subject (`FastaRecord::subject_tabular_id`), the
 /// first two columns of the CLI's default fields. Where the engine gives no `saccver` (a record
 /// whose title NCBI cannot decode, or whose ids LOSAT refuses, which a report of it shows or refuses
-/// as the CLI does), the subject's `shown_id`. Bytes that are not UTF-8 become U+FFFD.
+/// as the CLI does), the subject's `shown_id`. A subject that the engine finds as a query under
+/// `-parse_deflines` is shown as that query in every row of the run, which the engine resolves in the
+/// search from the run's first query batch: this reading, before the search, gives the record's own
+/// id, and the run reports the other (*found*, `run::found_response`; decision D-53-1). Bytes that
+/// are not UTF-8 become U+FFFD.
 fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
     let saccver = match role {
         ROLE_SUBJECT => record.subject_tabular_id(protein).ok().flatten(),
@@ -370,9 +371,10 @@ fn tabular_id(record: &FastaRecord, role: u32, protein: bool) -> String {
 /// the CLI reads its `-query` and `-subject` files for that argv: the library's reading of the
 /// inputs of a search (`read_search_inputs`, which the library API's `read_inputs` reads with):
 /// with `-parse_deflines` the ids of the deflines, read in one scope of ids, the subjects first,
-/// and the query's `-strand`; and as the argv's reader, which keeps the deflines when the argv
-/// writes the BLAST archive or a search strategy and then refuses a ranged id as it reads it, and
-/// reads two subject records of one weak id family only for the archive (`run::record_files`). The records are checked
+/// and the query's `-strand`; and as the argv's reader, which refuses a ranged id as it reads it
+/// when the argv writes the BLAST archive or a search strategy, and reads two subject records of
+/// one weak id family only for the archive; the records keep the deflines for the archive that
+/// every run writes (stream 13) too (`run::record_files`). The records are checked
 /// against the index scans of the same bytes, as `register` checks them, and kept under a query
 /// handle and a subject handle that only the run of `words` takes (`with_inputs`). Returns the
 /// handles and the *inputs* JSON (docs/web/abi_v2.md §9): the *register* response of each, with
@@ -449,8 +451,12 @@ pub fn register_inputs(
             query,
             subject,
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| String::from_utf8_lossy(&error.text()).into_owned())
     };
+    // The errors of the subjects and of the queries, each in the form of a run's error, with what
+    // the run of an imported strategy writes before them.
+    let subject_error = |error| crate::run::input_error(&command, false, error);
+    let query_error = |error| crate::run::input_error(&command, true, error);
     let parse_deflines = losat::web_adapter::parse_deflines_of(&command);
     let scan = |role: u32| {
         let bytes = if role == ROLE_QUERY { query } else { subject };
@@ -473,7 +479,7 @@ pub fn register_inputs(
             .as_ref()
             .is_ok_and(|scanned| scanned.records.is_empty() && scanned.stop.is_none())
     {
-        return Err(empty_query_vector());
+        return Err(subject_error(empty_query_vector()));
     }
     let query_scan = if file_query {
         Ok(scan::Scanned {
@@ -487,22 +493,27 @@ pub fn register_inputs(
         (Ok(subject_scan), Ok(query_scan)) => (subject_scan, query_scan),
         (Err(scan::ScanError::Refused { message, record }), _) => {
             // The CLI reads the subjects whole first: the query is not read.
-            return Err(read(b"", &subject[..record as usize])
-                .err()
-                .unwrap_or(message));
+            return Err(subject_error(
+                read(b"", &subject[..record as usize])
+                    .err()
+                    .unwrap_or(message),
+            ));
         }
         (Ok(_), Err(scan::ScanError::Refused { message, record })) => {
             // The query records before the refused one: an error that ends them comes first.
             return Err(match read(&query[..record as usize], subject) {
-                Err(error) => error,
-                Ok(records) => match records.query_end {
-                    QueryEnd::Error(error) => String::from_utf8_lossy(error.message()).into_owned(),
+                Err(error) => subject_error(error),
+                Ok(records) => query_error(match records.query_end {
+                    QueryEnd::Error(error) => {
+                        let text = losat::web_adapter::query_error_text(&error);
+                        String::from_utf8_lossy(&text).into_owned()
+                    }
                     QueryEnd::Input | QueryEnd::BlankLines => message,
-                },
+                }),
             });
         }
     };
-    let records = read(query, subject)?;
+    let records = read(query, subject).map_err(subject_error)?;
     let id_scope = input_id_scope(&records);
     let losat::api::InputRecords {
         query: queries,
@@ -591,14 +602,13 @@ fn check_scan(
     };
     // A record whose ids the reader read from its defline (`-parse_deflines`) has the title after
     // them: the scan's ID, the defline's first word, is not the title's.
-    let agrees = |scan: &scan::ScanRecord, record: &FastaRecord| {
-        let mut counts = [0u64; 256];
-        for &byte in record.seq() {
-            counts[byte.to_ascii_uppercase() as usize] += 1;
-        }
+    // `letters` counts only the letters and `*`: the record holds no other byte because the
+    // scan's length, the sum of its counts, is the record's length too.
+    let mut tally = scan::Tally::new();
+    let mut agrees = |scan: &scan::ScanRecord, record: &FastaRecord| {
         (record.believed().is_some() || scan.id == record_id(record.title()))
             && scan.length == record.seq().len() as u64
-            && scan.residue_counts.to_counts() == counts
+            && scan.residue_counts == tally.letters(record.seq())
     };
     if !count
         || scanned
@@ -625,13 +635,14 @@ pub fn release(handle: u32) -> Result<(), String> {
 }
 
 /// Calls `work` with the records of a query handle and a subject handle registered for
-/// `program`, for the run of the argv `words`. For a run that writes the BLAST archive or a search
-/// strategy file (`run::record_files`), every record of `register` has a source while
-/// `work` runs, as the CLI's reader gives each record when the run writes either
-/// (`ReaderConfig::with_defline`): its defline where `>` and the title do not give it
-/// (`read_deflines`), and a record that a range cuts keeps its whole letters for the Bioseq of the
-/// archive and of the strategy's request (`FastaRecord::cut`, `archive_letters`). Afterwards the records have no source again, as
-/// every other run sees them.
+/// `program`, for the run of the argv `words`. The run writes the BLAST archive, as its argv's own
+/// output or besides it (stream 13), and maybe a search strategy file (`run::record_files`), so
+/// every record of `register` has a source while `work` runs, as the CLI's reader gives each record
+/// when the run writes either (`ReaderConfig::with_defline`): its defline where `>` and the title
+/// do not give it (`read_deflines`), and a record that a range cuts keeps its whole letters for the
+/// Bioseq of the archive and of the strategy's request (`FastaRecord::cut`, `archive_letters`).
+/// Afterwards the records have no source again: between runs the store holds the deflines that the
+/// titles do not give, and none for the others.
 ///
 /// The handles of `register_inputs` are the inputs of the run of their argv alone, both of them,
 /// and the records are as its reader gave them; a run that reads the ids of the deflines
@@ -1642,5 +1653,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    // The archive that every run of a search writes besides its outputs (stream 13, line WUX's
+    // WUX-3 W1) is not the argv's own `-outfmt 11`: the reader keeps dev's reading
+    // (`run::record_files`), so a run of LOSAT Web's outputs (0, 6, 7, no `-outfmt`) refuses the
+    // weak id family with dev's error before any search, and none of its outputs, the archive
+    // included, is written. The argv's own 11 reads it, and its archive is its output (stream 4).
+    #[test]
+    fn the_web_s_archive_does_not_read_a_weak_id_family() {
+        let base = ["blastp", "-query", "q", "-subject", "s", "-parse_deflines"];
+        let query = b">q\nMKVLAAGIVA\n";
+        let subject = b">gb|AB000001.1|LOCN record 0\nMKVLAAGIVA\n>gb||LOCN record 2\nMKVLAAGIVA\n";
+        let streams = |words: &[&str]| -> Vec<u32> {
+            let (program, _, requested) = crate::run::parse_run(words).unwrap();
+            crate::run::outputs(program, &requested)
+                .iter()
+                .map(|output| output.stream)
+                .collect()
+        };
+        assert_eq!(streams(&base), [0, 6, 7, crate::emit::STREAM_ARCHIVE]);
+        assert!(!crate::run::record_files(&base).archive);
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        let error = register_inputs(&base, query, subject).unwrap_err();
+        assert!(error.contains("with and without an accession"), "{error}");
+        assert!(crate::emit::EMITTED.with(|emitted| emitted.borrow().is_empty()));
+        let own = [&base[..], &["-outfmt", "11"]].concat();
+        assert_eq!(streams(&own), [crate::emit::STREAM_CUSTOM, 0, 6, 7]);
+        assert!(crate::run::record_files(&own).archive);
+        let (query, subject, _) = register_inputs(&own, query, subject).unwrap();
+        release(query).unwrap();
+        release(subject).unwrap();
     }
 }

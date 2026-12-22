@@ -13,6 +13,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
+import { expectRunMarks } from './support/marks';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
 import { checked, described, openSearch, openToolTab, paste, program, submit, waitStatus } from './support/search';
 import { fullPageScreenshot } from './support/screenshot';
@@ -180,6 +181,33 @@ async function assertLayoutAndHelpTips(page: Page, viewport: { width: number; he
   expect(report.orphanedTips, `orphaned ? help tips at ${viewport.width}px`).toEqual([]);
 }
 
+// The pasted archive is shown in the monospace face of the page's other code (`--mono` was not
+// defined, so the box took the page's Inter).
+test('a pasted ASN.1 archive is shown in a monospace face', async ({ page }) => {
+  await openFormatArchive(page);
+  await page.getByTestId('bf-source-paste').check();
+  const family = await page.getByTestId('bf-archive-paste').evaluate((element) => getComputedStyle(element).fontFamily);
+  expect(family).toMatch(/^ui-monospace,/);
+});
+
+// Code in a sentence (here "Type `-` for standard output") takes the monospace face at the sentence's size.
+test('code in a hint is in the monospace face, at the size of the hint', async ({ page }) => {
+  await openFormatArchive(page);
+  const codes = await page
+    .getByTestId('bf-panel')
+    .locator('code')
+    .evaluateAll((elements) =>
+      elements
+        .filter((element) => element.getClientRects().length > 0)
+        .map((element) => ({ text: element.textContent, family: getComputedStyle(element).fontFamily, size: getComputedStyle(element).fontSize, around: getComputedStyle(element.parentElement!).fontSize })),
+    );
+  expect(codes.length).toBeGreaterThan(0);
+  for (const code of codes) {
+    expect(code.family, code.text!).toMatch(/^ui-monospace,/);
+    expect(code.size, code.text!).toBe(code.around);
+  }
+});
+
 test('Format Archive tab layout, -xmlhelp options, responsive viewports and -rid refusal', async ({ page }) => {
   const external = trackNet(page);
   await openFormatArchive(page);
@@ -257,9 +285,7 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
     await resetDesktopViewport(page);
   }
 
-  // Supported runs hide the verification badge on Run details.
-  await page.getByTestId('results-view-details').click();
-  await expect(page.getByTestId('verification-badge')).toHaveCount(0);
+  await expectRunMarks(page, 'blast_formatter');
 
   // 2. Local -db archive (db.asn + in/db/s3.*) with -out report.json.
   await clickBfTab(page);
@@ -342,11 +368,11 @@ test('real engine: Format Archive matches native losat blast_formatter byte-for-
   await submit(page);
   await waitStatus(page, ++run, 'completed');
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId('format-custom').click();
+  await expect(page.getByTestId('output-format')).toHaveValue('own');
   await expect(page.getByTestId('format-archive-action')).toBeVisible();
   const archiveText = await page.getByTestId('result-output').textContent();
   expect(archiveText).toContain('Blast4-archive');
-  // "Format archive…" beside Export fits a phone's width.
+  // "Format archive…" beside Download fits a phone's width.
   await maybeShot(page, 'bf-outputs-1280.png', DESKTOP_VIEWPORT);
   await page.setViewportSize(MOBILE_VIEWPORT);
   expect(await pageOverflow(page), 'Outputs at 390px').toBeLessThanOrEqual(1);

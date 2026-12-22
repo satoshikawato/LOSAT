@@ -610,14 +610,41 @@ fn the_answers_of_a_run_are_keyed_by_the_throw_and_the_batches() {
     );
     assert!(throws[0] != throws[1] && throws[1] != throws[2] && throws[0] != throws[2]);
     // A call whose searches' formats refuse the throw together: the refusal is every format's
-    // throw, each kind of batches still an answer of its own.
-    for (formats, count) in [(&["6", "0"][..], 1), (&["6", "0", "8"], 2)] {
-        let answers = answers_of(formats, None, &["13"]);
-        assert!(
-            (answers.answers().iter()).all(|a| matches!(a.throw, FormatThrow::Refused(_))),
-            "{formats:?}"
+    // throw, each kind of batches still an answer of its own, but an answer none of whose formats
+    // reads the subjects (outfmt 8 by its own batches) keeps its own; one that shares the batches
+    // of formats that read (outfmt 8 at the limit INT_MAX, `NO_READ`) takes the refusal with
+    // them. The call's answer to a throw is the refusal (`FormatAnswers::run_throw`).
+    for (formats, limit, of_format, refused) in [
+        (&["6", "0"][..], None, &[0, 0][..], &[true][..]),
+        (&["6", "0", "8"], None, &[0, 0, 1], &[true, false]),
+        (&["8", "6", "0"], None, &[0, 1, 1], &[false, true]),
+        (&["6", NO_READ, "0"], None, &[0, 0, 0], &[true]),
+        (&["6", "0", "8"], Some(i32::MAX), &[0, 0, 0], &[true]),
+    ] {
+        let answers = answers_of(formats, limit, &["13"]);
+        let (positions, refusals) = (
+            (0..formats.len())
+                .map(|format| answers.answer_of(format))
+                .collect::<Vec<_>>(),
+            (answers.answers().iter())
+                .map(|a| matches!(a.throw, FormatThrow::Refused(_)))
+                .collect::<Vec<_>>(),
         );
-        assert_eq!(answers.answers().len(), count, "{formats:?}");
+        assert_eq!(
+            (&positions[..], &refusals[..]),
+            (of_format, refused),
+            "{formats:?} {limit:?}"
+        );
+        assert!(
+            (answers.answers().iter())
+                .filter(|a| !matches!(a.throw, FormatThrow::Refused(_)))
+                .all(|a| a.throw == FormatThrow::Unread),
+            "{formats:?} {limit:?}"
+        );
+        assert!(
+            matches!(answers.run_throw(), FormatThrow::Refused(_)),
+            "{formats:?} {limit:?}"
+        );
     }
 }
 
@@ -4438,4 +4465,81 @@ fn a_report_joined_by_the_next_batch_is_made_by_the_first_later_query_of_another
     );
     let next = NextBatch::after(&batches, &searched, 2).unwrap();
     assert_eq!((next.query, next.start, next.end), (4, 3, 6));
+}
+
+// A call whose formats have all failed alone writes no report, and psiblast's rounds end after it
+// (`formats_all_failed`, line RG item X7-2h, review RV2H-1 A3): only where it has formats and
+// each of them failed alone; a library call of hits only has none and goes on.
+#[test]
+fn a_call_ends_only_where_every_one_of_its_formats_failed_alone() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, OutputSink};
+    let output = |refused: bool| FormatOutput {
+        outfmt: b"5",
+        sink: OutputSink::Stdout,
+        refusal: if refused {
+            FormatRefusal::Refused(anyhow::anyhow!("refused alone"))
+        } else {
+            FormatRefusal::FailsAlone
+        },
+    };
+    assert!(!formats_all_failed(&[]), "a call of hits only");
+    assert!(!formats_all_failed(&[output(false)]));
+    assert!(formats_all_failed(&[output(true)]));
+    assert!(!formats_all_failed(&[output(true), output(false)]));
+    assert!(!formats_all_failed(&[output(false), output(true)]));
+    assert!(formats_all_failed(&[output(true), output(true)]));
+}
+
+// A stop's guard of a call whose formats have all failed alone
+// (`ReportOutputs::end_if_all_failed_before`, line RG item X7-2h PR 1, audit of the `-subject`
+// finds checks): it ends the call there (`FormatsAllFailed`), unless the stop's own error is that
+// end, made at the stopping batch's own check, after which each format's run alone wrote the
+// batch's messages; a call with a format still written goes on.
+#[test]
+fn a_stop_ended_at_its_own_check_goes_on_to_its_messages() {
+    use crate::api::local_blast::{FormatOutput, FormatRefusal, FormatsAllFailed, OutputSink};
+    let ended = |refused: &[bool], ends: Option<&anyhow::Error>| {
+        let mut diagnostics = Vec::new();
+        let outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: refused
+                .iter()
+                .map(|&refused| FormatOutput {
+                    outfmt: b"0",
+                    sink: OutputSink::Stdout,
+                    refusal: if refused {
+                        FormatRefusal::Refused(anyhow::anyhow!("refused alone"))
+                    } else {
+                        FormatRefusal::FailsAlone
+                    },
+                })
+                .collect(),
+            diagnostics: &mut diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        };
+        match outputs.end_if_all_failed_before(ends) {
+            Ok(()) => false,
+            Err(error) => {
+                assert!(error.is::<FormatsAllFailed>(), "{error}");
+                true
+            }
+        }
+    };
+    let (own_end, other) = (
+        anyhow::Error::from(FormatsAllFailed),
+        anyhow::anyhow!("the batch's error"),
+    );
+    for refused in [&[true][..], &[true, true]] {
+        assert!(!ended(refused, Some(&own_end)), "the stop's own end");
+        assert!(ended(refused, Some(&other)), "another stop");
+        assert!(ended(refused, None), "the run's end");
+    }
+    for refused in [&[false][..], &[true, false], &[]] {
+        for ends in [Some(&own_end), Some(&other), None] {
+            assert!(!ended(refused, ends), "a format still written, or none");
+        }
+    }
 }

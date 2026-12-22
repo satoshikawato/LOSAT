@@ -16,7 +16,7 @@ use super::pairwise::QueryRecords;
 use super::x_subject_store::SubjectLetters;
 use crate::blastinput::app::Program;
 use crate::blastinput::query_batch::QueryScopesFrom;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::report::record::{
     HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord, NO_USE_THIS_SEQID,
 };
@@ -55,7 +55,7 @@ pub(crate) fn add_blastn_sam<'s>(
     queries_before: usize,
     query_scopes: Option<QueryScopesFrom<'_>>,
     subjects: SubjectNames<'s>,
-    subject_placements: &Placements,
+    (subject_placements, subject_kept): (&Placements, &KeptSearched),
     (lengths, finds): (&SubjectLengths<'_>, SamFinds<'_, 's>),
     letters: &mut dyn SamLetters,
 ) -> Result<()> {
@@ -85,7 +85,7 @@ pub(crate) fn add_blastn_sam<'s>(
             let ((id, key), offset) = match subjects {
                 SubjectNames::Records(records) => (
                     record_reference(&records[s_idx], seen, s_idx),
-                    subject_placements.offset(s_idx) as i32,
+                    subject_placements.remap_offset(subject_kept, q_idx, s_idx) as i32,
                 ),
                 // A sequence with parsed Seq-ids is named by an id of its Bioseq
                 // (`ParsedSubject::sam_id`), or of the query's that the scope finds for it.

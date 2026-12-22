@@ -6,7 +6,7 @@ import type { DirectoryFile } from 'losat/domain';
 import { splitOptions } from '../domain/argv';
 import { normalizeRunPath } from '../domain/blast-db';
 import type { FieldValue, FormValues } from '../domain/parameters';
-import { buildBlastFormatterArgv, runFileNames } from '../domain/tool-argv';
+import { buildBlastFormatterArgv, runFileNames, toolOptionsSet } from '../domain/tool-argv';
 import { BLAST_FORMATTER_DEFAULT_OUTFMT, blastFormatterOptionParameters } from '../domain/tools';
 import type { SessionArchiveEntry, ToolDirectoryFile, ToolRequest } from './coordinator';
 import { ToolDraftCore, type ToolDraftCoreDeps, type ToolFormState } from './tool-draft-core';
@@ -35,7 +35,7 @@ export interface BlastFormatterDraftState extends ToolFormState {
 }
 
 export interface BlastFormatterDraftDeps extends ToolDraftCoreDeps {
-  /** Reads the `-outfmt 11` output of a search of this session as the archive file. */
+  /** Reads the archive of a search of this session (`Coordinator.getArchiveFile`) as the archive file. */
   readonly getSessionArchiveFile: (runId: string, fileName: string) => Promise<File>;
 }
 
@@ -153,6 +153,10 @@ export class BlastFormatterDraft extends ToolDraftCore<BlastFormatterDraftState>
 
   holdsInputs(state: BlastFormatterDraftState = this.state.get()): boolean {
     return state.archiveFile !== undefined || state.archivePaste.trim() !== '' || state.runFiles.length > 0;
+  }
+
+  holdsOptions({ outfmt, outName, values, extra, description }: BlastFormatterDraftState = this.state.get()): boolean {
+    return outfmt !== BLAST_FORMATTER_DEFAULT_OUTFMT || outName.trim() !== '' || toolOptionsSet(values, extra, description);
   }
 
   // --- what the core asks -------------------------------------------------------------------

@@ -672,11 +672,19 @@ fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
         (&[5, 11], &[Before, Uncut]),
         (&[5, 11, 6], &[Before, Uncut, After]),
         (&[5, 6, 11], &[Before, After, After]),
-        // The organism report keeps the lists as the archive does: the two stay one search.
+        // The organism report keeps the lists as the archive does: the two stay one search,
+        // before or after it (the round driver stops the archive after it where the rule refuses,
+        // `BlastpArgs::archive_share`).
         (&[6, 11, 18], &[After, Uncut, Uncut]),
         (&[6, 18, 11], &[After, Uncut, Uncut]),
+        (&[18, 6, 11], &[Uncut, After, Uncut]),
+        (&[0, 18, 11], &[After, Uncut, Uncut]),
+        (&[18, 11], &[Uncut, Uncut]),
+        (&[18, 11, 11], &[Uncut, Uncut, Uncut]),
         (&[11, 18], &[Uncut, Uncut]),
+        (&[11, 18, 11], &[Uncut, Uncut, Uncut]),
         (&[11], &[Uncut]),
+        (&[18], &[Uncut]),
         (&[6], &[After]),
         (&[], &[]),
     ];
@@ -717,12 +725,13 @@ fn the_archive_joins_a_search_that_cuts_after_the_pssm_before_it() {
 }
 
 // The options under which psiblast's archive joins the search of a format before it
-// (`BlastpArgs::archive_join_rule`, D-F1-1..3 of line WUX's item 2): one round without a PSSM
-// file and without `-phi_pattern`, and not `-subject` with a PSSM query. The formatting options
-// whose handler warnings differ by format are not a term (Q-PSIARCH-H=A, the Owner's answer of
-// 2026-12-10: the archive saves the warnings of `-outfmt 11` alone, `HandlerLines`).
+// (`BlastpArgs::archive_join_rule`; at rounds since Q-PSIARCH-ROUNDS=A): without a PSSM file and
+// without `-phi_pattern`, and not `-subject` with a PSSM query, at any number of rounds. The
+// formatting options whose handler warnings differ by format are not a term (Q-PSIARCH-H=A, the
+// Owner's answer of 2026-12-10: the archive saves the warnings of `-outfmt 11` alone,
+// `HandlerLines`).
 #[test]
-fn the_archive_joins_one_round_without_pssm_files_or_patterns() {
+fn the_archive_joins_without_pssm_files_or_patterns() {
     fn rule(extra: &[&str]) -> bool {
         let mut argv = vec!["losat", "psiblast"];
         argv.extend_from_slice(extra);
@@ -744,9 +753,40 @@ fn the_archive_joins_one_round_without_pssm_files_or_patterns() {
         (with(&db, &["-num_threads", "4"]), true),
         (with(&db, &["-max_target_seqs", "2"]), true),
         // Rounds after the first, until convergence too.
-        (with(&db, &["-num_iterations", "2"]), false),
-        (with(&db, &["-num_iterations", "0"]), false),
-        (with(&subject, &["-num_iterations", "3"]), false),
+        (with(&db, &["-num_iterations", "2"]), true),
+        (with(&db, &["-num_iterations", "0"]), true),
+        (with(&subject, &["-num_iterations", "3"]), true),
+        // A PSSM file is written at rounds as at one round.
+        (
+            with(&db, &["-num_iterations", "2", "-out_pssm", "p.pssm"]),
+            false,
+        ),
+        (
+            with(&db, &["-num_iterations", "2", "-out_ascii_pssm", "p.txt"]),
+            false,
+        ),
+        (
+            with(
+                &db,
+                &["-num_iterations", "2", "-phi_pattern", "pattern.txt"],
+            ),
+            false,
+        ),
+        (
+            vec![
+                "-in_pssm",
+                "q.pssm",
+                "-subject",
+                "s.faa",
+                "-num_iterations",
+                "2",
+            ],
+            false,
+        ),
+        (
+            vec!["-in_pssm", "q.pssm", "-db", "d", "-num_iterations", "2"],
+            true,
+        ),
         // PSSM files: one round writes one only after its last round (as NCBI's psiblast).
         (with(&db, &["-out_pssm", "p.pssm"]), true),
         (
@@ -776,7 +816,7 @@ fn the_archive_joins_one_round_without_pssm_files_or_patterns() {
     }
     // The formatting handler's options whose warnings differ between formats 0 to 4 and the
     // archive: one round joins with each, against a database and against `-subject`, and a
-    // second round does not.
+    // second round does too.
     for extra in [
         ["-num_descriptions", "5"],
         ["-line_length", "80"],
@@ -787,7 +827,35 @@ fn the_archive_joins_one_round_without_pssm_files_or_patterns() {
             let argv = with(base, &extra);
             assert!(rule(&argv), "{argv:?}");
             let rounds = with(&argv, &["-num_iterations", "2"]);
-            assert!(!rule(&rounds), "{rounds:?}");
+            assert!(rule(&rounds), "{rounds:?}");
         }
     }
+}
+
+// A joined archive fails alone (`FormatRefusal::FailsAlone`, `api::archive_rerun`) where the
+// search runs rounds after the first, and keeps failing the call at one round
+// (`BlastpArgs::archive_has_rounds`).
+#[test]
+fn the_archive_has_rounds_where_the_search_runs_more_than_one() {
+    fn has_rounds(extra: &[&str]) -> bool {
+        let mut argv = vec!["losat", "psiblast", "-query", "q.faa", "-db", "d"];
+        argv.extend_from_slice(extra);
+        match crate::cli::try_parse_from(argv).unwrap().command {
+            crate::cli::Commands::Psiblast(args) => {
+                args.into_blastp_args().unwrap().archive_has_rounds()
+            }
+            command => panic!("not psiblast: {command:?}"),
+        }
+    }
+    assert!(!has_rounds(&[]));
+    assert!(!has_rounds(&["-num_iterations", "1"]));
+    assert!(has_rounds(&["-num_iterations", "2"]));
+    assert!(has_rounds(&[
+        "-num_iterations",
+        "3",
+        "-max_target_seqs",
+        "2"
+    ]));
+    // Until convergence.
+    assert!(has_rounds(&["-num_iterations", "0"]));
 }

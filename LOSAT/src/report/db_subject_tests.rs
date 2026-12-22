@@ -11645,7 +11645,7 @@ fn a_calls_answers_are_its_formats_own_in_the_order_of_their_first_format() {
     // [6, 0, 7, 15, 0]: outfmt 7's default answer is outfmt 6's.
     let answers = FormatAnswers::of_formats([table, pairwise, answer("7"), json, answer("0")]);
     assert_eq!(answers.answers(), [table, pairwise, json]);
-    assert_eq!(answers.first(), table.throw);
+    assert_eq!(answers.run_throw(), table.throw);
     let of_format: Vec<usize> = (0..5).map(|format| answers.answer_of(format)).collect();
     assert_eq!(of_format, [0, 1, 0, 2, 1]);
     // [0, 6]: the first format's answer comes first.

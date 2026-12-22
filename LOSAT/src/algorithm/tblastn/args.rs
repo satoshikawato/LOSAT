@@ -181,6 +181,11 @@ pub struct TblastnArgs {
     /// command line and the library (`find_matrix_file`); `None` in LOSAT Web. Not a public
     /// option.
     pub matrix_file: Option<PathBuf>,
+    /// The settings by which a search of records of the library (`api::run`) looks up `matrix_file`
+    /// at its entry (`run_local`), from the call's application start; `None` elsewhere (the command
+    /// line and a database search have their settings, LOSAT Web has no file system). Not a public
+    /// option.
+    pub matrix_search: Option<crate::blastinput::ncbi_environment::MatrixSearch>,
     /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
     /// LOSAT's refusal of a record whose id matches a query of an earlier call
     /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
@@ -259,6 +264,7 @@ impl TblastnArgs {
             taxdb_setting: Default::default(),
             first_query_ordinal: Default::default(),
             matrix_file: Default::default(),
+            matrix_search: Default::default(),
             batch_scope: Default::default(),
         })
     }
@@ -601,12 +607,18 @@ impl TblastnArgs {
             self.num_alignments,
             &self.formatting,
         )?;
-        lines.write(&mut *diagnostics, self.archive.as_ref())?;
-        // An imported strategy's warnings for the options it replaces
-        // (`x_IssueWarningsForIgnoredOptions`, after the formatting handler's).
-        if let Some(import) = &self.import {
-            diagnostics.write_all(&import.option_warning_lines())?;
-        }
+        crate::report::archive::read::import::ImportRun::write_handler_lines(
+            self.import.as_ref(),
+            &lines,
+            &mut *diagnostics,
+            self.archive.as_ref(),
+        )?;
+        // The index arguments' error and the warnings for the options that an imported strategy
+        // replaces come after the formatting handler's (`ImportRun::after_database`).
+        crate::report::archive::read::import::ImportRun::after_database(
+            self.import.as_ref(),
+            &mut *diagnostics,
+        )?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:893-903 (the
         // composition-based statistics handler; `blastinput/app.rs`)
         // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:866-875

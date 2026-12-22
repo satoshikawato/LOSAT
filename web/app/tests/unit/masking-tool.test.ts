@@ -9,7 +9,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from 'losat';
 import { parseToolDescription } from 'losat/domain';
 import type { ToolEngine } from 'losat/ports';
-import { Coordinator, isToolRun, type EnqueueAllResult, type ToolRequest } from '../../src/application/coordinator';
+import { Coordinator, type EnqueueAllResult, type ToolRequest } from '../../src/application/coordinator';
+import { isToolRun } from '../../src/application/run-kept';
 import { MakeblastdbDraft } from '../../src/application/makeblastdb-draft';
 import { MaskingDraft } from '../../src/application/masking-draft';
 import { SessionFiles } from '../../src/application/session-files';
@@ -53,7 +54,10 @@ import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FAKE_MARKER, FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { told } from '../../src/ui/announcer';
 import { maskingFormModel } from '../../src/ui/form-model';
+import MaskingPanel from '../../src/ui/MaskingPanel.vue';
+import { renderHtml } from './support/ssr';
 import CONVERT2BLASTMASK_XMLHELP_DOC from '../../src/infra/fake/convert2blastmask-xmlhelp.json';
 import DUSTMASKER_XMLHELP_DOC from '../../src/infra/fake/dustmasker-xmlhelp.json';
 import SEGMASKER_XMLHELP_DOC from '../../src/infra/fake/segmasker-xmlhelp.json';
@@ -663,6 +667,24 @@ describe('MaskingDraft', () => {
     expect(draft.previewArgv()).toEqual(['segmasker', '-in', 'input.fa', '-window', '9']);
   });
 
+  it.each<[string, boolean, (draft: MaskingDraft) => void]>([
+    ['another tool', false, (draft) => draft.setTool('segmasker')],
+    ['an option typed as its default', false, (draft) => draft.setField('-window', '64')],
+    ['an option', true, (draft) => draft.setField('-window', '32')],
+    ['Additional options', true, (draft) => draft.setExtra('-parse_seqids')],
+    ['the name of -out', true, (draft) => draft.setOutName('dust.txt')],
+    ['the name of a database', true, (draft) => draft.setBlastDbIn('nt')],
+    ['an option of a tool that is not shown', true, (draft) => (draft.setField('-window', '32'), draft.setTool('segmasker'))],
+  ])('holds options that a reload would clear after a change of %s: %s', async (_name, holds, change) => {
+    const { draft } = setup();
+    draft.ensureLoaded();
+    await described(draft, 'dustmasker');
+    expect(draft.holdsOptions()).toBe(false);
+    change(draft);
+    expect(draft.holdsOptions()).toBe(holds);
+    expect(draft.holdsInputs()).toBe(false);
+  });
+
   it('queues one mask run per input: paste, files (a .gz inflated), Combined or Separate, with -out left out when empty', async () => {
     const { draft, queued } = setup();
     draft.ensureLoaded();
@@ -1182,6 +1204,21 @@ describe('MaskingDraft', () => {
     expect(dropped).toEqual([firstToken]);
     second.removeFastaFile(second.state.get().fastaFiles[0]!.key);
     expect(dropped).toEqual([firstToken, secondToken]);
+  });
+
+  it('says a message set before the Masking panel is in the page once the panel is (its code loads after the first paint)', async () => {
+    const { draft } = setup();
+    draft.ensureLoaded();
+    await described(draft, 'dustmasker');
+    // A run that cannot start without an input leaves its message in the draft, as a handover can.
+    expect((await draft.submit()).ok).toBe(false);
+    const message = draft.state.get().message;
+    expect(message?.kind).toBe('error');
+    told.alert.value = { key: told.alert.value.key, text: '' };
+    // Vue's server renderer runs a watcher only when it is immediate: the panel's first render must say the message.
+    await renderHtml(MaskingPanel, { draft });
+    await Promise.resolve();
+    expect(told.alert.value.text).toBe(message!.text);
   });
 });
 

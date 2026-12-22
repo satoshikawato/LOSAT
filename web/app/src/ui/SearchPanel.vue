@@ -24,7 +24,7 @@ import {
   PSIBLAST_ALGORITHM_LABEL,
   searchSummaryParts,
 } from '../domain/programs';
-import { announce } from './announcer';
+import { announceMessages } from './announcer';
 import { searchFormModel } from './form-model';
 import { REFUSAL_ID } from './refusal';
 import { useStore } from './useStore';
@@ -39,6 +39,8 @@ import ParameterForm from './ParameterForm.vue';
 const props = defineProps<{
   draft: SearchDraft;
   examples: ExampleLoader;
+  /** Whether runs hold results, which a reload loses. */
+  resultsHeld: boolean;
   counts: CountsLoader;
   subjectDatabase: SubjectDatabase;
   attention: Attention;
@@ -166,12 +168,7 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
   if (first !== undefined) emit('submitted', first);
 }
 
-watch(
-  () => state.value.message,
-  (message) => {
-    if (message !== undefined) announce(message.text, message.kind === 'error' ? 'alert' : 'status');
-  },
-);
+announceMessages(() => state.value.message);
 
 function restoreDefaults(): void {
   props.draft.resetFields(placementFlags(program.value, 'algorithm'));
@@ -232,7 +229,7 @@ defineExpose({ focusRepeats, focusDatabase, focusFilteringDb });
       </label>
     </fieldset>
     <p class="program-summary" data-testid="program-summary">{{ program.summary }}</p>
-    <ExampleLine :examples="examples" :program="state.program" />
+    <ExampleLine :examples="examples" :program="state.program" :results-held="resultsHeld" />
 
     <InputPanel v-for="role in roles" :key="role" :draft="draft" :state="state" :role="role" :subject-database="subjectDatabase" />
 

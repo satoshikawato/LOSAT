@@ -50,8 +50,8 @@ pub(crate) fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 /// The lines of `text` that are code outside the tests: comment lines and the top-level
-/// `#[cfg(test)] mod name { ... }` blocks are left out (rustfmt puts the closing brace of a
-/// top-level module at the start of a line).
+/// `#[cfg(test)] mod name { ... }` blocks, of any visibility (`pub(crate) mod tests {`), are left
+/// out (rustfmt puts the closing brace of a top-level module at the start of a line).
 pub(crate) fn code_lines(text: &str) -> Vec<(usize, &str)> {
     let mut lines = Vec::new();
     let mut in_tests = false;
@@ -70,13 +70,14 @@ pub(crate) fn code_lines(text: &str) -> Vec<(usize, &str)> {
                 continue;
             }
             after_cfg_test = false;
-            if line.starts_with("mod ") && line.ends_with('{') {
+            let item = without_visibility(line);
+            if item.starts_with("mod ") && item.ends_with('{') {
                 in_tests = true;
                 continue;
             }
         }
         // A top-level test module under another attribute (`#[cfg(all(test, ...))]`).
-        if line == "mod tests {" {
+        if without_visibility(line) == "mod tests {" {
             in_tests = true;
             continue;
         }
@@ -87,18 +88,30 @@ pub(crate) fn code_lines(text: &str) -> Vec<(usize, &str)> {
     lines
 }
 
+/// `line` without a leading visibility (`pub`, `pub(crate)`, `pub(super)`, `pub(in path)`).
+fn without_visibility(line: &str) -> &str {
+    match line.strip_prefix("pub") {
+        Some(rest) if rest.starts_with(' ') => rest.trim_start(),
+        Some(rest) if rest.starts_with('(') => rest.find(") ").map_or(line, |end| &rest[end + 2..]),
+        _ => line,
+    }
+}
+
 #[test]
 fn code_lines_leave_out_comments_and_test_modules() {
     let text =
         "fn a() {}\n// \"NCBI C++ Exception:\\n\"\n#[cfg(test)]\n#[path = \"x.rs\"]\nmod x;\n\
-                    fn b() {}\n#[cfg(test)]\nmod tests {\n    fn c() {}\n}\nfn d() {}\n";
+                    fn b() {}\n#[cfg(test)]\nmod tests {\n    fn c() {}\n}\nfn d() {}\n\
+                    #[cfg(test)]\npub(crate) mod more_tests {\n    fn e() {}\n}\n\
+                    pub(crate) mod used_by_tests;\n";
     assert_eq!(
         code_lines(text),
         [
             (1, "fn a() {}"),
             (5, "mod x;"),
             (6, "fn b() {}"),
-            (11, "fn d() {}")
+            (11, "fn d() {}"),
+            (16, "pub(crate) mod used_by_tests;")
         ]
     );
 }

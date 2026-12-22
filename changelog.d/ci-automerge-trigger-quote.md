@@ -1,1 +1,0 @@
-- ci: the `Auto-merge trigger` workflow's step `Signal ready pull request` no longer fails with `unexpected EOF while looking for matching '"'`: its `run:` line was a plain YAML scalar, so everything from ` #` on was read as a comment; the command is now a block scalar.

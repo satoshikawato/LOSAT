@@ -146,6 +146,15 @@ impl BlastpDatabase {
         self.taxdb.loads_write_texts(&self.db)
     }
 
+    /// Whether a load of a sequence can post a text in this run, which a run of the same search
+    /// would post at another place: a load that writes a text or throws
+    /// (`shared::TaxdbRun::loads_write_texts`, which holds `load_throws`) or a UTF8String header
+    /// that a read posts or noted (`SeqDb::scope_utf8_seen`, `SeqDb::utf8_posted`): (d) of the
+    /// check of `archive_reads`.
+    pub(super) fn loads_may_post(&self) -> bool {
+        self.loads_write_texts() || self.db.scope_utf8_seen() || self.db.utf8_posted()
+    }
+
     /// NCBI's posts of the titles that the failed batch of `failure` read where it made its
     /// Seq-aligns, which posted NCBI's warning of a UTF8String header or not (`utf8_posted`;
     /// `ErrorAfterBatchReports::title_posts`).
@@ -2698,6 +2707,12 @@ impl ListedTitles<'_> {
         }
     }
 
+    /// Before a walk of `refuse_ids_of_queries` over the call's batches again from its first
+    /// (`FoundShown::walk_again`).
+    pub(super) fn walk_again(&mut self) {
+        self.seen.walk_again();
+    }
+
     /// The query Bioseqs that NCBI's scope finds for the reported subjects (`seen`), as the
     /// reports of the call ask them (by the call's query).
     pub(super) fn seen(&self) -> crate::report::query_bioseq::FoundFrom<'_> {
@@ -3492,7 +3507,7 @@ impl ListedTitles<'_> {
         self.refuse_display_ids(
             hit_lists,
             0..hit_lists.len(),
-            |query| scopes.of_query(query),
+            |query| shared::DisplayIdScope::of_run(scopes, query),
             (false, held),
             |query| {
                 let ranks = described(query)?;
@@ -3520,7 +3535,7 @@ impl ListedTitles<'_> {
     /// description line a report shows, with the scope `scope_of` of the query whose list reaches
     /// it: `described(query)` gives the subjects (by rank) of the query's description table
     /// (`pairwise::blastp_described_subjects`), asked only for a query whose list holds a subject
-    /// whose display id the scope has (`QueryFinds::display_found`). The display id is that of
+    /// whose display id the scope has (`shared::DisplayIdScope`). The display id is that of
     /// the record that the reports write: the holder's (`held`:
     /// `ReportedPrefetch::shown_records`, which `show_holders` puts in the subjects' places after
     /// these refusals) where a subject's loads give another sequence, else the subject's own (line
@@ -3531,7 +3546,7 @@ impl ListedTitles<'_> {
         &self,
         hit_lists: &[Option<BlastpHitList>],
         queries: std::ops::Range<usize>,
-        scope_of: impl Fn(usize) -> crate::seqid::relation::QueryFinds<'s>,
+        scope_of: impl Fn(usize) -> shared::DisplayIdScope<'s>,
         (generated, held): (bool, &[(usize, crate::report::shown_bioseq::ShownBioseq)]),
         described: impl FnMut(usize) -> Result<Vec<u32>>,
     ) -> Result<()> {
@@ -4642,7 +4657,7 @@ impl ListedTitles<'_> {
         let mut texts = Vec::new();
         for rank in ranks {
             // A read that another sequence holds writes nothing (`pssm_held_load_reason`).
-            if reads.is_held(query, rank as usize) {
+            if reads.is_held(None, query, rank as usize) {
                 texts.push((rank, Vec::new()));
                 continue;
             }
@@ -5933,9 +5948,7 @@ impl PssmReads {
         s_idx: u32,
         own: impl FnOnce() -> Result<std::borrow::Cow<'s, [u8]>>,
     ) -> Result<Option<std::borrow::Cow<'s, [u8]>>> {
-        let held = apart
-            .or_else(|| self.held.get())
-            .and_then(|held| held.get(&(query, s_idx as usize)));
+        let held = (self.held_of(apart)).and_then(|held| held.get(&(query, s_idx as usize)));
         match held.or_else(|| self.read.get(&(s_idx as usize))) {
             Some(read) => Ok(read
                 .as_deref()
@@ -5951,12 +5964,19 @@ impl PssmReads {
     }
 
     /// Whether the PSSM of the call's query `query` reads the subject of rank `rank` from another
-    /// sequence that holds its Seq-align id after the query's report (`held`): that read loads
-    /// none of the subject's blob (`ListedTitles::pssm_load_texts`, the run's record of loads).
-    pub(super) fn is_held(&self, query: usize, rank: usize) -> bool {
-        self.held
-            .get()
-            .is_some_and(|held| held.contains_key(&(query, rank)))
+    /// sequence that holds its Seq-align id after the query's report (`held`, or by an apart
+    /// answer's walk `apart`, as `letters` reads them): that read loads none of the subject's blob
+    /// (`ListedTitles::pssm_load_texts`, the run's record of loads), and it gives the PSSM
+    /// another sequence's letters or none (fact (c) of `archive_reads::ReadKeys`).
+    pub(super) fn is_held(&self, apart: Option<&PssmHeld>, query: usize, rank: usize) -> bool {
+        (self.held_of(apart)).is_some_and(|held| held.contains_key(&(query, rank)))
+    }
+
+    /// The reads that another sequence holds by the walk whose PSSM reads them: an apart
+    /// answer's (`apart`), else the call's lead walk's (`held`). One owner for `letters` and
+    /// `is_held`.
+    fn held_of<'s>(&'s self, apart: Option<&'s PssmHeld>) -> Option<&'s PssmHeld> {
+        apart.or_else(|| self.held.get())
     }
 }
 

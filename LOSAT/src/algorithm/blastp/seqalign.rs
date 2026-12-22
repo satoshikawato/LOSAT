@@ -30,7 +30,7 @@ use anyhow::Result;
 
 use super::hsp::BlastpHitList;
 use crate::blastinput::app::Program;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord};
 use crate::report::serial::{write_hit_list_seqaligns, SerialFormat};
@@ -121,7 +121,7 @@ pub(crate) fn write_blastp_seqalign(
     hit_lists: &[Option<BlastpHitList>],
     queries: &QueryNames<'_>,
     subjects: SubjectNames<'_>,
-    subject_placements: &Placements,
+    (subject_placements, subject_kept): (&Placements, &KeptSearched),
     engine_counts: &EngineCounts,
     writer: &mut dyn crate::report::ostream::ReportWrite,
     warnings: &mut QueryWarnings<'_>,
@@ -149,7 +149,7 @@ pub(crate) fn write_blastp_seqalign(
                 hit_list,
                 q_idx,
                 &subjects,
-                subject_placements,
+                (subject_placements, subject_kept),
                 engine_counts,
                 queries.placements.offset(q_idx) as i32,
                 subject_records,
@@ -161,13 +161,15 @@ pub(crate) fn write_blastp_seqalign(
 
 /// The subject and HSP records of query `q_idx`'s hit list (what `write_query` and the archive
 /// write), replacing the contents of `subject_records` and `hsp_records`. `q_shift` is the start
-/// of the query's interval in its record (the HSPs' coordinates are the record's, less the shift).
+/// of the query's interval in its record (the HSPs' coordinates are the record's, less the shift);
+/// a subject's, the start of its interval, except for a pair that `-subject_loc`'s remap keeps at
+/// the searched coordinates (`Placements::remap_offset`, line WUX item D-59-3).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn query_records<'a>(
     hit_list: &'a BlastpHitList,
     q_idx: usize,
     subjects: &SubjectNames<'a>,
-    subject_placements: &Placements,
+    (subject_placements, subject_kept): (&Placements, &KeptSearched),
     engine_counts: &EngineCounts,
     q_shift: i32,
     subject_records: &mut Vec<SubjectRecord<'a>>,
@@ -187,8 +189,9 @@ pub(crate) fn query_records<'a>(
         let s_idx = hsp_list.hsps[0].s_idx as usize;
         let subject = subject_records.len() as u32;
         // A protein subject row (strand unknown) does not read its length.
-        subject_records.push(subjects.record(s_idx, subject_placements.offset(s_idx), 0));
-        let s_shift = subject_placements.offset(s_idx) as i32;
+        let s_shift = subject_placements.remap_offset(subject_kept, q_idx, s_idx);
+        subject_records.push(subjects.record(s_idx, s_shift, 0));
+        let s_shift = s_shift as i32;
         for (hsp_index, hsp) in hsp_list.hsps.iter().enumerate() {
             debug_assert_eq!(hsp.s_idx as usize, s_idx, "one subject per HSP list");
             let (num_ident, num_positives) = engine_counts

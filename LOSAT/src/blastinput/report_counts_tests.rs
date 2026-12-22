@@ -80,6 +80,7 @@ fn the_formatting_options_warn_in_ncbis_order() {
         sort_hits: Some(1),
         sort_hsps: Some(1),
         hitlist_start: None,
+        counts_given: false,
     };
     let (counts, warnings) =
         run_report_counts_with("rpsblast", &[7], Some(2), Some(3), None, &all).unwrap();
@@ -140,20 +141,15 @@ fn a_hit_list_of_zero_is_the_no_hits_error() {
 
 #[test]
 fn formats_share_a_run_only_with_one_hit_list_size() {
-    // -num_descriptions 3: the hit list is 250 for format 0 and 500 for format 6.
-    assert!(run_report_counts("blastp", &[0, 6], None, Some(3), None).is_err());
-    assert!(run_report_counts("blastp", &[6, 0], None, Some(3), None).is_err());
-    // Neither option: format 0 shows 500 and 250, the tabular formats read the hit list.
     let none = FormattingArgs::default();
+    // -num_descriptions 3: the hit list is 250 for format 0 and 500 for format 6.
+    assert!(run_report_counts_with("blastp", &[0, 6], None, Some(3), None, &none).is_err());
+    assert!(run_report_counts_with("blastp", &[6, 0], None, Some(3), None, &none).is_err());
+    // Neither option: format 0 shows 500 and 250, the tabular formats read the hit list.
     let (counts, warnings) =
         run_report_counts_with("blastp", &[6, 0], None, None, None, &none).unwrap();
     assert_eq!(counts, ReportCounts::default());
     assert!(warnings.shown.is_empty());
-    // The counts alone (LOSAT Web's checks, `web_adapter::run_report_counts`) are the same.
-    assert_eq!(
-        run_report_counts("blastp", &[6, 0], None, None, None).unwrap(),
-        counts
-    );
     // -num_descriptions 3 -num_alignments 500: one hit list size of 500.
     let (counts, warnings) =
         run_report_counts_with("blastp", &[6, 0], None, Some(3), Some(500), &none).unwrap();
@@ -176,7 +172,7 @@ fn formats_share_a_run_only_with_one_hit_list_size() {
         String::from_utf8(warnings.shown).unwrap(),
         "Warning: [blastn] Examining 5 or more matches is recommended\n"
     );
-    assert!(run_report_counts("blastn", &[], None, None, None).is_err());
+    assert!(run_report_counts_with("blastn", &[], None, None, None, &none).is_err());
 }
 
 /// A hit list size above 500 in the options is kept by the pairwise formats when the command line
@@ -191,13 +187,12 @@ fn a_hit_list_above_500_in_the_options_is_kept_by_the_pairwise_formats() {
         num_alignments: 300,
     };
     for outfmt in 0..=4 {
-        assert_eq!(kept_hitlist_counts(600, outfmt, false, false), Some(kept));
+        assert_eq!(kept_hitlist_counts(600, outfmt, false), Some(kept));
         assert_eq!(report_counts_from(600, outfmt, Some(501), None, None), kept);
     }
-    assert_eq!(kept_hitlist_counts(500, 0, false, false), None);
-    assert_eq!(kept_hitlist_counts(600, 5, false, false), None);
-    assert_eq!(kept_hitlist_counts(600, 0, true, false), None);
-    assert_eq!(kept_hitlist_counts(600, 0, false, true), None);
+    assert_eq!(kept_hitlist_counts(500, 0, false), None);
+    assert_eq!(kept_hitlist_counts(600, 5, false), None);
+    assert_eq!(kept_hitlist_counts(600, 0, true), None);
     assert_eq!(
         report_counts_from(600, 0, None, None, Some(300)),
         ReportCounts {
@@ -206,6 +201,81 @@ fn a_hit_list_above_500_in_the_options_is_kept_by_the_pairwise_formats() {
             num_alignments: 300,
         }
     );
+    assert_eq!(
+        report_counts_from(600, 0, None, Some(3), None),
+        ReportCounts {
+            hitlist_size: 250,
+            num_descriptions: 3,
+            num_alignments: 250,
+        }
+    );
+}
+
+/// The handler's early return for a kept hit list size is the rule of each format: a run whose
+/// options start from 600 reads `-line_length`, `-sorthits` and `-sorthsps` for none of the
+/// formats 0 to 4 and warns of nothing there, and posts the warnings of the formats above 4
+/// (probes `Y.*.imp.f0.*` and `Y.*.imp.f6.*`), the archive's saved ones included; a given
+/// `-num_descriptions` or `-num_alignments` has the options read again.
+#[test]
+fn a_kept_hit_list_size_leaves_the_options_of_each_format() {
+    let given = FormattingArgs {
+        line_length: Some(30),
+        sort_hits: Some(1),
+        sort_hsps: Some(2),
+        hitlist_start: Some(600),
+        counts_given: false,
+    };
+    let options = |args: &FormattingArgs, outfmt| {
+        let read = args.of_format(outfmt);
+        (read.line_length, read.sort_hits, read.sort_hsps)
+    };
+    let lines = |args: &FormattingArgs, outfmts: &[i32], num_descriptions| {
+        let warnings =
+            run_report_counts_with("blastp", outfmts, None, num_descriptions, None, args)
+                .unwrap()
+                .1;
+        let count = |text: &[u8]| text.iter().filter(|&&byte| byte == b'\n').count();
+        (
+            count(&warnings.shown),
+            warnings.saved.map(|text| count(&text)),
+        )
+    };
+    for outfmt in 0..=4 {
+        assert!(given.returns_early(outfmt));
+        assert_eq!(options(&given, outfmt), (None, None, None));
+        assert_eq!(lines(&given, &[outfmt], None), (0, None));
+    }
+    assert_eq!(
+        given.line_length(),
+        crate::report::pairwise::DEFAULT_LINE_LENGTH
+    );
+    assert_eq!(given.report_sort(), Default::default());
+    for outfmt in [5, 6, 7, 11] {
+        assert!(!given.returns_early(outfmt));
+        assert_eq!(options(&given, outfmt), (None, None, None));
+        assert_eq!(lines(&given, &[outfmt], None), (3, None));
+    }
+    assert_eq!(lines(&given, &[6, 11], None), (3, Some(3)));
+    for read in [
+        FormattingArgs {
+            counts_given: true,
+            ..given
+        },
+        FormattingArgs {
+            hitlist_start: Some(500),
+            ..given
+        },
+    ] {
+        assert_eq!(options(&read, 0), (Some(30), Some(1), Some(2)));
+        assert_eq!(options(&read, 1), (Some(30), Some(1), None));
+        assert_eq!(options(&read, 6), (None, None, None));
+        assert_eq!(read.line_length(), 30);
+        assert_eq!(
+            (read.report_sort().hits, read.report_sort().hsps),
+            (Some(1), Some(2))
+        );
+        assert_eq!(lines(&read, &[1], Some(600)), (1, None));
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2908: the hit list

@@ -204,6 +204,7 @@ pub(crate) fn write_tblastx_sam(
                 SeqalignSubjects::Records {
                     records,
                     placements,
+                    ..
                 } => (
                     record_reference(&records[s_idx], seen, s_idx),
                     placements.length(s_idx, record.searched_length as usize) as SubjectPos,

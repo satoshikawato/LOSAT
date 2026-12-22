@@ -2839,6 +2839,21 @@ fn a_record_mark_takes_a_gap_as_its_run() {
     // A run longer than one piece of the mark's stream.
     let run = [&b"AC"[..], &[b'N'; 5_000], b"GT"].concat();
     assert_eq!(mark(false, b"ACGT", &[(2, 5_000)]), mark(false, &run, &[]));
+    // The letters and the runs take turns in one piece: a short run after more letters than it,
+    // letters after a run longer than the piece, and a run after a longer one.
+    let letters: Vec<u8> = (0..5_000).map(|at| b"acgt"[at % 4]).collect();
+    let gaps = [(5_000, 3), (5_002, 4_500), (5_004, 7), (5_004, 2)];
+    let written = [
+        &letters[..],
+        &[b'N'; 3],
+        b"GG",
+        &[b'N'; 4_500],
+        b"TT",
+        &[b'N'; 9],
+    ]
+    .concat();
+    let read = [&letters[..], b"GGTT"].concat();
+    assert_eq!(mark(false, &read, &gaps), mark(false, &written, &[]));
     // Gaps out of order or past the letters (no reader gives them) are clamped to the letters.
     assert_eq!(
         mark(true, b"MK", &[(9, 1), (0, 1)]),

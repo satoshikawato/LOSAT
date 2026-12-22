@@ -61,10 +61,6 @@ impl RecordMark {
     /// subject record are one record only where their raw deflines match too (for example
     /// `>lcl|q1 t` and `>q1 t` differ in the archive's `CFastaReader` `DefLine` user object), so the
     /// mark holds the defline as written with the letters.
-    // Never inlined: its two 4 KiB pieces are then in its own frame, not in that of the reader's
-    // end of a record (`FastaReader::assemble_seq`, which inlines `add_to_id_scope`), which every
-    // record runs with or without `-parse_deflines`.
-    #[inline(never)]
     pub fn new(
         defline: &[u8],
         protein: bool,
@@ -75,17 +71,22 @@ impl RecordMark {
         protein.hash(&mut hasher);
         defline.hash(&mut hasher);
         // `write` takes the bytes as one stream, in any pieces: the letters up to each gap, then
-        // its run.
+        // its run, both through one piece. One: the reader inlines the mark into the end of every
+        // record (`FastaReader::assemble_seq`), whose frame every record enters with or without
+        // `-parse_deflines`, and a second 4 KiB piece there is a second stack probe per record.
         let mut piece = [0u8; 4096];
-        // The piece of the gaps' runs, filled at the first gap (`write_run`).
-        let mut run = None;
         let mut from = 0;
         for (position, length) in gaps {
             // The reader's gaps are in order and within the letters; another caller's are
             // clamped there.
             let position = (position as usize).clamp(from, letters.len());
             Self::write_letters(&mut hasher, &mut piece, &letters[from..position], protein);
-            Self::write_run(&mut hasher, &mut run, gap_letter(protein), length as usize);
+            Self::write_run(
+                &mut hasher,
+                &mut piece,
+                gap_letter(protein),
+                length as usize,
+            );
             from = position;
         }
         Self::write_letters(&mut hasher, &mut piece, &letters[from..], protein);
@@ -113,17 +114,12 @@ impl RecordMark {
         }
     }
 
-    /// A run of `length` letters `letter` into the mark's stream, through `run`: a piece of
-    /// `letter`s filled at the record's first gap and kept for its next ones (the letter is the
-    /// record's), so a record of many short gaps fills it once.
+    /// A run of `length` letters `letter` into the mark's stream, through `piece`, whose first
+    /// `length` bytes (at most all of it) it fills with `letter`: no more than the run's own
+    /// letters, which the hash reads after it.
     #[cold]
-    fn write_run(
-        hasher: &mut DefaultHasher,
-        run: &mut Option<[u8; 4096]>,
-        letter: u8,
-        length: usize,
-    ) {
-        let piece = run.get_or_insert_with(|| [letter; 4096]);
+    fn write_run(hasher: &mut DefaultHasher, piece: &mut [u8; 4096], letter: u8, length: usize) {
+        piece[..length.min(piece.len())].fill(letter);
         let mut left = length;
         while left > 0 {
             let part = left.min(piece.len());

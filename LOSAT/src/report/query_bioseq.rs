@@ -21,10 +21,10 @@
 //! reports that read the sequence's Bioseq ask it by the query and the ordinal id
 //! ([`FoundFrom::of`]); runs without such a sequence keep it empty and ask nothing else. It also
 //! holds the pairs whose batch's scope finds the sequence by a generated id (`lcl|Query_N`, queries
-//! read without `-parse_deflines`, [`FoundShown::note_generated`]): no Bioseq is kept for them
+//! read without `-parse_deflines`, [`FoundShown::note_generated_to`]): no Bioseq is kept for them
 //! (the reports write the sequence's own record, which `check` compares with the query's), but the
 //! scope answers the sequence's id with that query all the same, so NCBI's data loader gives no
-//! other sequence's Bioseq for it ([`FoundShown::scope_finds`],
+//! other sequence's Bioseq for it ([`FoundFrom::scope_finds`],
 //! `common::database::ShownHolders::shown`).
 //!
 //! NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
@@ -38,7 +38,7 @@ use crate::report::db_subject::ParsedSubject;
 use crate::report::shown_bioseq::FoundBioseq;
 
 /// A query record as the programs give it to [`FoundShown::note_found`] and
-/// [`FoundShown::note_generated`]: its ids (`-parse_deflines`; `None` without the option: its
+/// [`FoundShown::note_generated_to`]: its ids (`-parse_deflines`; `None` without the option: its
 /// generated local id `local_id` then, `Query_N` or a PSSM query's local id), title, the length
 /// and the letters of the whole record (empty where the caller has none).
 #[derive(Clone, Copy, Debug)]
@@ -140,7 +140,7 @@ pub(crate) struct ScopeNotes {
     /// The pairs of a searched query and a database sequence that the query's scope finds by a
     /// generated id (`query_batch::GeneratedQueries::found`, noted by `check`); those whose
     /// caller gives the found query's record also have its Bioseq in `pairs`
-    /// ([`FoundShown::note_generated`]).
+    /// ([`FoundShown::note_generated_to`]).
     generated: rustc_hash::FxHashSet<(usize, u32)>,
     /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence's
     /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
@@ -237,16 +237,19 @@ impl FoundShown {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
-    /// The query Bioseq of [`FoundShown::of`], with whether it is the searched query `query`'s
-    /// own (line RG item X7-3): the one Bioseq made for the query (`made`), which `CAlnMix` tells
-    /// apart from the others by its handle, so that the query-anchored section of that query has
-    /// it on both rows (`query_anchored::Hsps::set_query_bioseq`).
+    /// [`FoundShown::of_with_own_in`] of the call's notes (the tests' view; the reports read
+    /// [`FoundFrom::of_with_own`]).
+    #[cfg(test)]
     pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&FoundBioseq, bool)> {
         self.of_with_own_in(&self.notes, query, ordinal)
     }
 
-    /// [`FoundShown::of_with_own`] of the notes `notes` (one scope's, [`FoundShown::notes_of`]).
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
+    /// The query Bioseq that the notes `notes` (one scope's, [`FoundShown::notes_of`]) hold for
+    /// the searched query `query` and the database sequence `ordinal`, with whether it is that
+    /// query's own (line RG item X7-3): the one Bioseq made for the query (`made`), which
+    /// `CAlnMix` tells apart from the others by its handle, so that the query-anchored section of
+    /// that query has it on both rows (`query_anchored::Hsps::set_query_bioseq`).
     fn of_with_own_in<'s>(
         &'s self,
         notes: &'s ScopeNotes,
@@ -295,12 +298,9 @@ impl FoundShown {
         self.notes.add_pair(query, ordinal, found);
     }
 
-    /// How the scopes of the reporting queries in `queries` (a call's queries that report the
-    /// database sequence `ordinal`) find a query for it ([`ScopeFinds`]): by a noted query Bioseq
-    /// or a generated id ([`FoundShown::note_generated`]). NCBI's scope finds that query before
-    /// calling the BLAST database data loader in each batch whose scope holds it. The one
-    /// predicate of "the scope answers the sequence's id with a query" for both kinds of ids
-    /// (`common::database::ShownHolders::shown`).
+    /// [`FoundFrom::scope_finds`] of the call's notes, by the run's searched queries `queries`
+    /// (the tests' view).
+    #[cfg(test)]
     pub fn scope_finds(
         &self,
         queries: impl IntoIterator<Item = usize>,
@@ -309,10 +309,8 @@ impl FoundShown {
         self.notes.scope_finds(queries, ordinal)
     }
 
-    /// Notes that the scope of the run's searched query `query` finds a query for the database
-    /// sequence `ordinal` by a generated id (`query_batch::GeneratedQueries::found`, `check`),
-    /// with that query's Bioseq (line RG item X7-2b) where the caller gives its record `found`
-    /// (`GeneratedQueries::found_record`), a protein query where `protein`.
+    /// [`FoundShown::note_generated_to`] the call's notes (the tests' notes).
+    #[cfg(test)]
     pub fn note_generated(
         &mut self,
         (query, ordinal): (usize, u32),
@@ -322,7 +320,11 @@ impl FoundShown {
         self.note_generated_to(NoteTo::Notes, (query, ordinal), found, protein);
     }
 
-    /// [`FoundShown::note_generated`] into the notes that `to` names (`check`, [`NoteTo`]).
+    /// Notes that the scope of the run's searched query `query` finds a query for the database
+    /// sequence `ordinal` by a generated id (`query_batch::GeneratedQueries::found`, `check`),
+    /// with that query's Bioseq (line RG item X7-2b) where the caller gives its record `found`
+    /// (`GeneratedQueries::found_record`), a protein query where `protein`; into the notes that
+    /// `to` names ([`NoteTo`]).
     fn note_generated_to(
         &mut self,
         to: NoteTo,
@@ -968,7 +970,7 @@ impl<'a> FoundFrom<'a> {
     }
 
     /// The query Bioseq of [`FoundFrom::of`], with whether it is the call's query `query`'s own
-    /// (`FoundShown::of_with_own`).
+    /// ([`FoundShown::of_with_own_in`]).
     #[inline]
     pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&'a FoundBioseq, bool)> {
         let seen = self.seen?;
@@ -1073,8 +1075,13 @@ impl<'a> FoundFrom<'a> {
         occurrences
     }
 
-    /// How the scopes of the reporting queries (in the call's numbering) in `queries` find a
-    /// query for `ordinal` (`FoundShown::scope_finds`).
+    /// How the scopes of the reporting queries (in the call's numbering) in `queries`, the
+    /// call's queries that report the database sequence `ordinal`, find a query for it
+    /// ([`ScopeFinds`]): by a noted query Bioseq or a generated id
+    /// ([`FoundShown::note_generated_to`]). NCBI's scope finds that query before calling the
+    /// BLAST database data loader in each batch whose scope holds it. The one predicate of "the
+    /// scope answers the sequence's id with a query" for both kinds of ids
+    /// (`common::database::ShownHolders::shown`).
     pub fn scope_finds(
         &self,
         queries: impl IntoIterator<Item = usize>,
@@ -1088,7 +1095,7 @@ impl<'a> FoundFrom<'a> {
 }
 
 /// How the scopes of a call's queries that report a database sequence find a query for its
-/// Seq-align id (`FoundShown::scope_finds`), which decides the record that the call's writers
+/// Seq-align id (`FoundFrom::scope_finds`), which decides the record that the call's writers
 /// write for it where its loads give another sequence's Bioseq
 /// (`common::database::ShownHolders::shown`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -2999,7 +3006,7 @@ pub(crate) fn span_skipped<'r, R>(
 ///   of the scope that the caller has,
 ///   or LOSAT does not write its tabular ids ([`NotNoted`]).
 /// - A generated id (`BatchQueries::Generated`), for the HSPs `hsps` of the sequence: noted in
-///   `seen` ([`FoundShown::note_generated`]: no holder is written for it); LOSAT's
+///   `seen` ([`FoundShown::note_generated_to`]: no holder is written for it); LOSAT's
 ///   refusal where a report differs for it (`FoundWriters::generated_effect`, with whether the
 ///   found query spells the id so, `GeneratedQueries::spells`), and where the run loads the
 ///   sequence (`SeenRun::loads_found`; NCBI loads nothing of it) where it has a taxid and the
@@ -3041,7 +3048,16 @@ pub(crate) fn check(
                     writers: Some(&part),
                     ..*run
                 };
-                check(seen, subject, named, (query, ordinal), hsps, queries, &run, program)?;
+                check(
+                    seen,
+                    subject,
+                    named,
+                    (query, ordinal),
+                    hsps,
+                    queries,
+                    &run,
+                    program,
+                )?;
             }
             return Ok(());
         }
@@ -4724,7 +4740,7 @@ pub(crate) fn database_may_hold_generated(lookup: &EarlierLookup<'_>, local_id: 
 /// `seen` for the run's searched query `query` and the sequence's ordinal id `ordinal` where it
 /// does and NCBI's scope at the batch's prefetch holds that query
 /// (`GeneratedQueries::held_at_prefetch`: not a later batch's of outfmt 5, which the prefetch
-/// looks up and loads, `common::database::PrefetchQueries::finds`) ([`FoundShown::note_generated`]:
+/// looks up and loads, `common::database::PrefetchQueries::finds`) ([`FoundShown::note_generated_to`]:
 /// the scope answers the id with that query, never with another sequence's Bioseq,
 /// `common::database::ShownHolders::shown`): the first step of `check`, which BLASTP also takes
 /// before it decides the holders of its reported subjects

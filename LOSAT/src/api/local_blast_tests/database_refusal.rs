@@ -511,12 +511,13 @@ fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
 
 // A database sequence whose Seq-align id, `gb|AAQ00001|`, NCBI BLAST+'s scope matches weakly to
 // the ids of several queries read with `-parse_deflines` (two versions of it), in every program.
-// Outfmt 5 alone keeps the run's scope, which holds them all, and LOSAT refuses the sequence; the
-// other formats alone keep one batch's scope and write or refuse as that batch alone finds it
-// (line RG item X7-2h, review RV2H-2 N2): both versions in the reporting batch (its find of
-// several queries: `refuse_id_of_a_query`'s text), one in it and one in an earlier batch (its
-// one query), none in it (nothing found). A call of outfmt 5 and outfmt 6, in either order,
-// judges each format as its run alone.
+// Outfmt 5 alone keeps the run's scope, which holds them all: BLASTP and BLASTN write the first
+// added of them (item b5-2 of line RG-KB); the other formats alone keep one batch's scope and
+// write or refuse as that batch alone finds it (line RG item X7-2h, review RV2H-2 N2): both
+// versions in the reporting batch, one in it and one in an earlier batch (its one query), none
+// in it (nothing found). A call of outfmt 5 and outfmt 6, in either order, writes or refuses each
+// format as its run alone: the call keeps the finds of the two scopes apart (decision
+// KB-65-PERFMT).
 #[test]
 fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
     const CASES: [&[(&str, bool, bool)]; 3] = [
@@ -540,9 +541,12 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
             eprintln!("{} case {case}", search.program);
             search.judged_with("gb|AAQ00001|", queries, &["-parse_deflines"], |argv| {
                 let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
-                assert!(refuses("5"), "outfmt 5 alone");
+                let xml = ("5", refuses("5"));
+                if matches!(search.program, "blastp" | "blastn") {
+                    assert!(!xml.1, "outfmt 5 alone writes the first added");
+                }
                 let table = ("6", refuses("6"));
-                for formats in [[table, ("5", true)], [("5", true), table]] {
+                for formats in [[table, xml], [xml, table]] {
                     assert_formats_as_alone(argv, &formats);
                 }
             });

@@ -1130,7 +1130,7 @@ pub(crate) fn database_label(
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
 /// Whether the `-subject` record `subject` is query `query`'s own Bioseq in the query's section,
 /// whose rows `CAlnMix` tells apart by their Bioseq handles: where NCBI's scope finds a query's
-/// Bioseq for the record (`found`: `FoundShown::of_with_own` of the call's query and the record's
+/// Bioseq for the record (`found`: `FoundFrom::of_with_own` of the call's query and the record's
 /// subject index, line RG-XT item X7-6; the callers without a find give `None`), whether that is
 /// the query's own; else whether the query is one record with the subject (the same definition
 /// line and letters, `BelievedIds::shared`) and the subject has its id.
@@ -1152,7 +1152,7 @@ pub(crate) fn subject_is_query_record(
 /// search's query `query` ([`aborted_section`]; `pairwise::section_aborts` decides): where the
 /// query is one record with a subject (`BelievedIds::shared`), or where NCBI's scope finds the
 /// query's own Bioseq for a subject that the query reports (`reports_own`, of
-/// [`subject_is_query_record`] with `FoundShown::of_with_own`, line RG-XT item X7-6), asked only
+/// [`subject_is_query_record`] with `FoundFrom::of_with_own`, line RG-XT item X7-6), asked only
 /// where the scope finds a query for some record (`finds`, as a database search's
 /// `finds_queries`; false for the callers without a find).
 pub(crate) fn subject_section_asked(

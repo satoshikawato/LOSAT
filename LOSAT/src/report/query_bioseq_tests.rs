@@ -117,7 +117,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &no_skipped),
         true,
-        OfSeveral::FirstAdded,
+        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     assert!(seen.describes_any());
@@ -144,7 +144,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &no_skipped),
         true,
-        OfSeveral::FirstAdded,
+        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     assert_eq!(
@@ -161,7 +161,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             span.clone(),
             (records(&queries), &no_skipped),
             true,
-            OfSeveral::FirstAdded,
+            (OfSeveral::FirstAdded, NoteTo::Notes),
         )
         .is_err());
     // Found by its Seq-align id first: the pair is the found query's, not a description's.
@@ -182,7 +182,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             span,
             (records(&queries), &no_skipped),
             true,
-            OfSeveral::FirstAdded,
+            (OfSeveral::FirstAdded, NoteTo::Notes),
         )
         .is_err());
     assert!(seen.described_query(0, 7).is_none());
@@ -234,7 +234,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &skipped),
         false,
-        OfSeveral::FirstAdded,
+        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     let found = seen.described_query(0, 4).unwrap();
@@ -248,7 +248,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &skipped),
         false,
-        OfSeveral::FirstAdded,
+        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     assert!(std::ptr::eq(
@@ -263,7 +263,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &skipped),
         false,
-        OfSeveral::FirstAdded,
+        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     assert_eq!(
@@ -279,7 +279,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             span.clone(),
             (records(&queries), &no_skipped),
             false,
-            OfSeveral::FirstAdded,
+            (OfSeveral::FirstAdded, NoteTo::Notes),
         ),
         Err(NotNoted::NoHolder)
     );
@@ -290,7 +290,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             (1..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped),
             false,
-            OfSeveral::FirstAdded,
+            (OfSeveral::FirstAdded, NoteTo::Notes),
         ),
         Err(NotNoted::NoHolder)
     );
@@ -336,7 +336,7 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped_after(after, covers)),
             false,
-            OfSeveral::FirstAdded,
+            (OfSeveral::FirstAdded, NoteTo::Notes),
         )
         .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
     };
@@ -386,7 +386,7 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped(covers)),
             false,
-            OfSeveral::FirstAdded,
+            (OfSeveral::FirstAdded, NoteTo::Notes),
         )
         .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
     };
@@ -400,7 +400,7 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
         (0..usize::MAX, 0..usize::MAX),
         (records(&queries), &no_skipped),
         false,
-        OfSeveral::FirstAdded,
+        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     assert_eq!(
@@ -481,7 +481,7 @@ fn a_run_that_skips_no_record_bounds_no_searched_query_of_a_span() {
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped(run_skipped)),
             false,
-            OfSeveral::FirstAdded,
+            (OfSeveral::FirstAdded, NoteTo::Notes),
         )
         .map(|()| seen.described_query(1, 4).map(FoundBioseq::length))
     };
@@ -578,7 +578,7 @@ fn a_walk_again_reads_the_scopes_queries_as_far_as_its_batch() {
             (run.clone(), run.clone()),
             (batch(1), &no_skipped),
             true,
-            OfSeveral::FirstAdded,
+            (OfSeveral::FirstAdded, NoteTo::Notes),
         ),
         Err(NotNoted::NoHolder)
     );
@@ -2070,7 +2070,7 @@ fn the_pairwise_report_writes_blastn_finds() {
         span,
         (records(&queries), &no_skipped),
         false,
-        OfSeveral::FirstAdded,
+        (OfSeveral::FirstAdded, NoteTo::Notes),
     )
     .unwrap();
     assert!(seen.is_empty());
@@ -2788,6 +2788,101 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
     assert!(seen.of(0, 7).is_none());
 }
 
+// Decision KB-65-PERFMT (#2011 item 3): the walks of a call whose formats keep both scopes, each of
+// one scope's formats (`FoundWriters::split`), note each scope's finds apart
+// (`FoundShown::notes_to`): outfmt 5's walk into the run's notes, made at the first such walk from
+// the call's notes as they stood, a batch format's walk into the call's. Outfmt 5 reads the run's
+// (`FoundFrom::in_scope`), every other report the call's. A later walk that does not split notes
+// into both where it keeps the run's scope, else into the call's, as do a `-subject` record's
+// finds and a walk without writers.
+#[test]
+fn a_split_call_notes_each_scope_apart_and_outfmt_5_reads_the_runs() {
+    use crate::blastinput::query_batch::QueryScopeSpan;
+    let record = |local_id: &'static str, letters: &'static [u8]| QueryRecordRef {
+        believed: None,
+        local_id,
+        title: b"",
+        length: 5,
+        letters,
+    };
+    let call_of = |formats, split| FoundWriters {
+        program: Program::Blastp,
+        writers: formats,
+        search_reads: SearchReads::None,
+        finds: WrittenFinds::All,
+        alone: false,
+        split,
+    };
+    let of = |seen: &FoundShown, scope, query, ordinal| {
+        seen.numbered_from(0)
+            .in_scope(scope)
+            .of(query, ordinal)
+            .map(|found| found.letters().to_vec())
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(5);
+    let named = Named::Database(&oid);
+    let both = call_of(vec![FoundWriter::Xml, FoundWriter::Table(None)], true);
+    let (xml, table) = (
+        both.view(|format| format == 0),
+        both.view(|format| format == 1),
+    );
+    assert!(xml.split && table.split);
+    let mut seen = FoundShown::default();
+    // A find of a walk before the first split walk: both scopes take it.
+    seen.note_generated((0, 2), Some(record("Query_1", b"mkLvA")), true);
+    // Outfmt 5's walk: into the run's notes, made from the call's; the table's: into the call's.
+    let to = seen.notes_to(named, Some(&xml));
+    assert_eq!(to, NoteTo::RunNotes);
+    seen.note_generated_to(to, (0, 3), Some(record("Query_2", b"wwwww")), true);
+    let to = seen.notes_to(named, Some(&table));
+    assert_eq!(to, NoteTo::Notes);
+    seen.note_generated_to(to, (0, 3), Some(record("Query_3", b"acdef")), true);
+    assert_eq!(
+        of(&seen, QueryScopeSpan::Run, 0, 3),
+        Some(b"WWWWW".to_vec())
+    );
+    assert_eq!(
+        of(&seen, QueryScopeSpan::Batch, 0, 3),
+        Some(b"ACDEF".to_vec())
+    );
+    let default_scope = seen
+        .numbered_from(0)
+        .of(0, 3)
+        .map(|found| found.letters().to_vec());
+    assert_eq!(default_scope, Some(b"ACDEF".to_vec()));
+    for scope in [QueryScopeSpan::Run, QueryScopeSpan::Batch] {
+        assert_eq!(of(&seen, scope, 0, 2), Some(b"MKLVA".to_vec()));
+    }
+    // A later batch's walk of both formats without the split (its union passes): into both.
+    let later = call_of(vec![FoundWriter::Xml, FoundWriter::Table(None)], false);
+    let to = seen.notes_to(named, Some(&later));
+    assert_eq!(to, NoteTo::Both);
+    seen.note_generated_to(to, (1, 4), Some(record("Query_4", b"kkkkk")), true);
+    for scope in [QueryScopeSpan::Run, QueryScopeSpan::Batch] {
+        assert_eq!(of(&seen, scope, 1, 4), Some(b"KKKKK".to_vec()));
+    }
+    // A walk of one batch's scope alone, a `-subject` record's find, a walk without writers: the
+    // call's notes.
+    let batch_alone = call_of(vec![FoundWriter::Table(None)], false);
+    assert_eq!(seen.notes_to(named, Some(&batch_alone)), NoteTo::Notes);
+    let record_id = id("lcl|kcd8");
+    assert_eq!(
+        seen.notes_to(Named::Record(&record_id), Some(&xml)),
+        NoteTo::Notes
+    );
+    assert_eq!(seen.notes_to(named, None), NoteTo::Notes);
+    // A call whose batch's scope finds nothing: outfmt 5's view still reads the run's notes
+    // (`FoundShown::numbered_from`).
+    let mut seen = FoundShown::default();
+    let to = seen.notes_to(named, Some(&xml));
+    seen.note_generated_to(to, (0, 3), Some(record("Query_2", b"wwwww")), true);
+    assert_eq!(
+        of(&seen, QueryScopeSpan::Run, 0, 3),
+        Some(b"WWWWW".to_vec())
+    );
+    assert_eq!(of(&seen, QueryScopeSpan::Batch, 0, 3), None);
+}
+
 /// `check`'s generated branch (line RG item X7-2b): where the reports write the found query's
 /// Bioseq (`FoundWriters::writes_found`) the find passes, unless psiblast's next PSSM reads letters
 /// that differ from the sequence's over an HSP (`AfterRoundReport`, given after the round's
@@ -3414,7 +3509,7 @@ fn a_description_line_finds_no_query_past_its_batchs_span() {
                 (span, run()),
                 (records(&queries), &no_skipped),
                 true,
-                OfSeveral::FirstAdded,
+                (OfSeveral::FirstAdded, NoteTo::Notes),
             ),
             noted,
             "{query}"
@@ -6725,31 +6820,39 @@ mod each_format_alone {
         }
     }
 
-    // Item b5-2 of line RG-KB: outfmt 5 alone writes a find of several queries of the run's scope
-    // (NCBI's first added), a table alone that of its batch's scope; the union refuses it
-    // (`common::database::run_scope_refusal`), and the call, which notes one find per sequence,
-    // fails outfmt 5 with that refusal, unwalked (its walk would note its find), and writes the
-    // table, as before item b5-2, when outfmt 5 alone refused it: under `FailsCall`, the call's
-    // error is the first refused format's in the list's order.
+    // Decision KB-65-PERFMT (#2011 item 3): outfmt 5 alone writes a find of several queries of the
+    // run's scope (NCBI's first added, item b5-2 of line RG-KB), a table alone that of its batch's
+    // scope; the union, which notes one find per sequence, refuses it
+    // (`common::database::run_scope_refusal`). The call then walks each format as its command line
+    // alone and the passing formats in one walk of both scopes, each noted apart
+    // (`FoundWriters::split`, `check`): it writes every format as alone, whether a format's
+    // refusal fails it alone (LOSAT Web) or the call (the library), in either list order. A
+    // passing format of one scope alone is walked without the split; a union error of another
+    // kind stays the call's.
     #[test]
-    fn a_union_refusal_of_the_run_scope_fails_outfmt_5_and_writes_the_batch_formats() {
-        // The walk: the union of outfmt 5 and another format refuses; each alone passes.
+    fn a_union_refusal_of_the_run_scope_writes_each_format_as_alone() {
+        // The walk: the union of outfmt 5 and another format refuses unless it notes each scope
+        // apart; each alone passes; `table_fails`: the table alone refuses.
         fn walk<'c>(
             oid: crate::seqdb::Oid,
-            calls: &'c std::cell::RefCell<Vec<FormatWalk>>,
+            table_fails: bool,
+            calls: &'c std::cell::RefCell<Vec<(FormatWalk, bool)>>,
         ) -> impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<usize> + 'c {
             move |writers, which| {
-                calls.borrow_mut().push(which);
+                calls.borrow_mut().push((which, writers.split));
                 let xml = writers
                     .writers
                     .iter()
                     .any(|writer| matches!(writer, FoundWriter::Xml));
-                if xml && writers.writers.len() > 1 {
+                if xml && writers.writers.len() > 1 && !writers.split {
                     return Err(crate::algorithm::common::database::run_scope_refusal(
                         oid,
                         "has several",
                         "BLASTP",
                     ));
+                }
+                if table_fails && !xml {
+                    return Err(anyhow::anyhow!("the table refuses"));
                 }
                 Ok(writers.writers.len())
             }
@@ -6763,47 +6866,68 @@ mod each_format_alone {
         ] {
             let table_at = 1 - xml_at;
             let writers = call(formats);
-            // LOSAT Web's formats: outfmt 5 fails alone, the table is written.
+            for fails_call in [false, true] {
+                let refusal = || match fails_call {
+                    true => FormatRefusal::FailsCall,
+                    false => FormatRefusal::FailsAlone,
+                };
+                let mut refusals = [refusal(), refusal()];
+                let calls = std::cell::RefCell::new(Vec::new());
+                let stays = per_format(&writers, &mut refusals[..], walk(oid, false, &calls));
+                assert_eq!(stays.unwrap(), 2, "fails the call: {fails_call}");
+                assert!(refusals.iter().all(|refusal| !refusal.refused()));
+                assert_eq!(
+                    *calls.borrow(),
+                    [
+                        (FormatWalk::Live, false),
+                        (FormatWalk::Alone(0), true),
+                        (FormatWalk::Alone(1), true),
+                        (FormatWalk::Passing, true),
+                    ]
+                );
+            }
+            // The table refuses alone: LOSAT Web's call writes outfmt 5 alone, unsplit; the
+            // library's fails with the table's error.
             let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
             let calls = std::cell::RefCell::new(Vec::new());
-            let stays = per_format(&writers, &mut refusals[..], walk(oid, &calls)).unwrap();
+            let stays = per_format(&writers, &mut refusals[..], walk(oid, true, &calls)).unwrap();
             assert_eq!(stays, 1);
-            assert!(refusals[xml_at].refused() && !refusals[table_at].refused());
-            assert_eq!(
-                refusals[xml_at].refused_error().map(ToString::to_string),
-                Some(text.clone())
-            );
-            assert_eq!(
-                *calls.borrow(),
-                [
-                    FormatWalk::Live,
-                    FormatWalk::Alone(table_at),
-                    FormatWalk::Passing
-                ]
-            );
-            // The command line's formats: the call fails with the refusal, after a table listed
-            // before outfmt 5 is walked alone.
+            assert!(refusals[table_at].refused() && !refusals[xml_at].refused());
+            assert_eq!(calls.borrow().last(), Some(&(FormatWalk::Passing, false)));
             let mut refusals = [FormatRefusal::FailsCall, FormatRefusal::FailsCall];
             let calls = std::cell::RefCell::new(Vec::new());
-            let error = per_format(&writers, &mut refusals[..], walk(oid, &calls)).unwrap_err();
-            assert_eq!(error.to_string(), text);
-            assert!(is_run_scope(&error));
-            let walked: &[FormatWalk] = if table_at == 0 {
-                &[FormatWalk::Live, FormatWalk::Alone(0)]
-            } else {
-                &[FormatWalk::Live]
-            };
-            assert_eq!(*calls.borrow(), walked);
+            let error = per_format(&writers, &mut refusals[..], walk(oid, true, &calls));
+            assert_eq!(error.unwrap_err().to_string(), "the table refuses");
+            // A union error of another kind than the run scope's: the call's (every format
+            // passes alone), unsplit.
+            let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
+            let calls = std::cell::RefCell::new(Vec::new());
+            let error = per_format(
+                &writers,
+                &mut refusals[..],
+                |writers: &FoundWriters<'_>, which| {
+                    calls.borrow_mut().push((which, writers.split));
+                    match writers.writers.len() {
+                        1 => Ok(1_usize),
+                        _ => Err(anyhow::anyhow!("refuses both")),
+                    }
+                },
+            )
+            .unwrap_err();
+            assert_eq!(error.to_string(), "refuses both");
+            assert!(calls.borrow().iter().all(|&(_, split)| !split));
         }
-        // Without a format of one batch's scope beside it, no format fails so: the union's error
-        // is the call's (every format passes alone).
+        // Without a format of one batch's scope beside it, no walk splits: the union's error is
+        // the call's (every format passes alone).
         let writers = call(vec![FoundWriter::Xml, FoundWriter::Xml]);
         let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
         let calls = std::cell::RefCell::new(Vec::new());
-        let error = per_format(&writers, &mut refusals[..], walk(oid, &calls)).unwrap_err();
+        let error = per_format(&writers, &mut refusals[..], walk(oid, false, &calls)).unwrap_err();
         assert_eq!(error.to_string(), text);
+        assert!(is_run_scope(&error));
         assert!(refusals.iter().all(|refusal| !refusal.refused()));
         assert_eq!(calls.borrow().len(), 3);
+        assert!(calls.borrow().iter().all(|&(_, split)| !split));
     }
 
     /// The old verdict, `shows_shown` of the call as one set (before line RG item X7-2h).

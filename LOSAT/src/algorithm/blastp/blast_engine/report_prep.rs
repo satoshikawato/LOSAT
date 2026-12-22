@@ -3883,7 +3883,7 @@ pub(super) fn refuse_unreportable(
         if let (Some(view), true) = (anchored_view.filter(|_| anchored), args.parse_deflines) {
             for (q_idx, record) in query_records.iter().enumerate() {
                 // A `-subject` record that the scope finds as a query is that query's own Bioseq
-                // where the find is the query itself (`FoundShown::of_with_own`, line RG-XT item
+                // where the find is the query itself (`FoundFrom::of_with_own`, line RG-XT item
                 // X7-6).
                 let is_query = |s_idx: u32| match own_found {
                     Some(titles) => titles
@@ -4365,7 +4365,7 @@ pub(super) struct HeldLetters {
     found_records: Vec<crate::report::pairwise::FoundRecord>,
     /// The pairs of `found` whose found query is the call's query of the pair itself, ascending:
     /// its query-anchored section (outfmt 1 to 4) has that one Bioseq on both rows (line RG item
-    /// X7-3, `report::query_bioseq::FoundShown::of_with_own`).
+    /// X7-3, `report::query_bioseq::FoundFrom::of_with_own`).
     own: Vec<(u32, u32)>,
 }
 

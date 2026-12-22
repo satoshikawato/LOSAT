@@ -4580,6 +4580,8 @@ wkfl3_Sx2_6	-archive in/wkfl3_Sx2.asn -outfmt "6 qseqid qlen sseqid"
 wkfl3_Sx2_17	-archive in/wkfl3_Sx2.asn -outfmt 17
 wkfl3_Qu_6	-archive in/wkfl3_Qu.asn -outfmt "6 qseqid sseqid sallseqid stitle"
 wkfl3_Qu_0	-archive in/wkfl3_Qu.asn -outfmt 0
+# Rows wkfl3_Qn_6 on (agent WKFL3-14c) of the design check of review 6 of item WKF-L3 (line RG-F3, ad-RG-F3-88, 2026-12-23): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes (remaining-gaps-20261112/F/f3/tmp/rwk2g/cells/tools/run.sh; archives by tools/mk2.py and tools/mk3.py). in/wkfl3_Qn.asn = in/wkfl3_Qx.asn with -subject S0 {prf||AB12}, S1 {gb||AB12}, S2 {gb|AB000001.1|} and the Seq-aligns pir|AB12| x gb|AB000001.1| then pir|AB12| x gb|AB000001.1|NAMEX: the prefetch makes the handle of the first id of each family alone (not NAMEX), so the location pir|AB12| takes S1 by the data source (wkfl3_Qn_6, rc 0, stderr empty).
+wkfl3_Qn_6	-archive in/wkfl3_Qn.asn -outfmt "6 qseqid sseqid"
 wkfl3_M1_0	-archive in/wkfl3_M1.asn -outfmt 0
 wkfl3_M2_c	-archive in/wkfl3_M2.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
 wkfl3_M8_c	-archive in/wkfl3_M8.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"

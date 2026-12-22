@@ -3203,6 +3203,10 @@ pub(super) struct Subjects<'db> {
     /// The subjects that `index_unread` admitted, whose load neither the loaders nor the handles
     /// have noted: their first read notes it (`subject_index`).
     unnoted: FxHashSet<usize>,
+    /// The Seq-align subject ids that the prefetch admitted without making their handles (not
+    /// the first of their family, `family_firsts`), where the handles are kept: the first read of
+    /// one (`index_of`) makes it (line RG-F3 item WKF-L3, design check C1).
+    unhandled: FxHashSet<ParsedSeqId>,
 }
 
 impl<'db> Subjects<'db> {
@@ -3234,7 +3238,12 @@ impl<'db> Subjects<'db> {
         id: &ParsedSeqId,
     ) -> Result<usize> {
         let index = match self.known(id) {
-            Some(index) => index,
+            Some(index) => {
+                if !self.unhandled.is_empty() && self.unhandled.remove(id) {
+                    scope.note_handles([id]);
+                }
+                index
+            }
             None => {
                 scope.note_handles([id]);
                 let source = self.loaded_source(inputs, scope, id)?;
@@ -5485,9 +5494,9 @@ impl SubjectScope {
     /// gives (`None`: `WriteArchive`'s, or a lookup again of an earlier object's locations: the
     /// locations alone), for the query locations `locations`; returns each location's answer.
     /// 1. The prefetch, where it runs: `s_ExtractSeqidsAndRanges` makes the handles of the
-    ///    subject ids of every Seq-align (cut rows too), and `GetBioseqHandles` resolves the
-    ///    first aligned id of each family that `CSeq_id::CompareOrdered` takes as one
-    ///    ([`ordered_key`]) by the data source ([`Self::find_by_source`]). Where one of NCBI's
+    ///    first subject id of each family that `CSeq_id::CompareOrdered` takes as one among
+    ///    every Seq-align (cut rows too, [`family_firsts`]), and `GetBioseqHandles` resolves
+    ///    them by the data source ([`Self::find_by_source`]). Where one of NCBI's
     ///    exceptions ends its reads, none (where LOSAT refuses them, `prefetch_object` refuses).
     /// 2. For each result set in order: its query location's lookup where the format makes one
     ///    (`plan.locations`; SAM does not), then of each Seq-align of the first `plan.cut`
@@ -5508,14 +5517,12 @@ impl SubjectScope {
         };
         if plan.runs {
             if let Ok(Some(ids)) = prefetch_reads(plan.sets, plan.alignments, format) {
+                let firsts = family_firsts(&ids);
                 if let Some(held) = &mut self.handles {
-                    held.add_ids(ids.iter().copied());
+                    held.add_ids(firsts.iter().copied());
                 }
-                let mut families = FxHashSet::default();
-                for id in ids {
-                    if families.insert(ordered_key(id)) {
-                        self.find_by_source(subjects, id);
-                    }
+                for id in firsts {
+                    self.find_by_source(subjects, id);
                 }
             }
         }
@@ -5875,6 +5882,19 @@ fn prefetch_reads<'a>(
         }
     }
     Ok(Some(ids))
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:666-697
+/// The ids of `ids` (`prefetch_reads`) whose handles the prefetch makes, in order: the first of
+/// each family that `CSeq_id::CompareOrdered` takes as one ([`ordered_key`]), the key of
+/// `s_ExtractSeqidsAndRanges`'s map, from which alone it makes its handles. A later id of a
+/// family gets its handle at its own lookup (line RG-F3 item WKF-L3, design check C1: cell `Qn`,
+/// NCBI BLAST+ 2.17.0 rc 0, twice).
+fn family_firsts<'i>(ids: &[&'i ParsedSeqId]) -> Vec<&'i ParsedSeqId> {
+    let mut families = FxHashSet::default();
+    (ids.iter().copied())
+        .filter(|id| families.insert(ordered_key(id)))
+        .collect()
 }
 
 /// How a stop on a Seq-align ends the object (`archive::stop_error`): NCBI's exceptions
@@ -6498,9 +6518,20 @@ pub(super) fn prefetch_object<'db, 'r>(
     let Some(mut ids) = prefetch_reads(sets, alignments, formats)? else {
         return Ok(PrefetchRun::THREW);
     };
-    // `s_ExtractSeqidsAndRanges` makes the handles of every Seq-align's subject id before the
-    // lookups (line RG-F3 item WKF, probe B7L: a later row's id blocks an earlier row's lookup).
-    scope.note_handles(ids.iter().copied());
+    // `s_ExtractSeqidsAndRanges` makes the handles of the first subject id of each family before
+    // the lookups (line RG-F3 item WKF, probe B7L: a later row's id blocks an earlier row's
+    // lookup); the other ids' handles come at their rows' lookups (design check C1, cell `Qn`).
+    let firsts = family_firsts(&ids);
+    scope.note_handles(firsts.iter().copied());
+    let unhandled: FxHashSet<ParsedSeqId> = if scope.keeps_handles() {
+        let firsts: FxHashSet<&ParsedSeqId> = firsts.iter().copied().collect();
+        (ids.iter().copied())
+            .filter(|id| !firsts.contains(id))
+            .cloned()
+            .collect()
+    } else {
+        FxHashSet::default()
+    };
     let aligns = || {
         sets.iter()
             .flat_map(|set| iter_set(&alignments[set.clone()], false))
@@ -6528,6 +6559,7 @@ pub(super) fn prefetch_object<'db, 'r>(
         )?
     {
         // The loads ran; no map is made.
+        subjects.unhandled = unhandled;
         return Ok(PrefetchRun {
             loaded: true,
             threw: true,
@@ -6536,6 +6568,8 @@ pub(super) fn prefetch_object<'db, 'r>(
     if let Some(made) = made {
         prefetch_maps(sets, alignments, subjects, inputs, scope, made)?;
     }
+    // The maps' reads of the ids make no handle.
+    subjects.unhandled = unhandled;
     Ok(PrefetchRun {
         loaded: true,
         threw: false,

@@ -177,3 +177,32 @@ fn x_table_sparse_counts_the_presence_bits() {
         "one cell fewer than half of {cells}"
     );
 }
+
+// No NCBI counterpart: the compact scan checks its range as the reference scan does
+// (`assert_scan_range_bounds`), where it read past the subject before.
+#[test]
+#[should_panic(expected = "subject scan range exceeds subject slice")]
+fn x_scan_compact_stops_on_a_range_past_the_subject() {
+    let code = GeneticCode::from_id(1);
+    let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
+    let queries = vec![generate_frames(
+        b"ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATT",
+        &code,
+    )];
+    let (mut compact, _) = build_ncbi_lookup(&queries, 13, &karlin, true);
+    let rank = x_compact(&mut compact);
+    let subject = [1u8; 10];
+    // A range of 12 letters on a subject of 10: its last word (at 9) ends past the subject.
+    let seq_ranges = [(0, 12)];
+    let mut pairs = vec![BlastOffsetPair::default(); 8 + X_SCAN_BF_SLACK];
+    let mut range = [0, 0, 12 - 3];
+    x_scan_subject_compact_in(
+        &compact,
+        &rank,
+        &subject,
+        &seq_ranges,
+        &mut pairs,
+        8,
+        &mut range,
+    );
+}

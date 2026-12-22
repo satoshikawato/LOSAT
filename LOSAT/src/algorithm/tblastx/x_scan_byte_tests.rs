@@ -713,3 +713,105 @@ fn one_protein_makes_a_sparse_table_and_many_do_not() {
         assert!(x_presence(XScanByte::Off, table).is_none());
     }
 }
+
+// No NCBI counterpart: no translated frame or database sequence holds a letter code above 27
+// (ncbistdaa has 28); the index from the letters directly equals the rolled index for any bytes
+// (module text), so every form gives the reference scan's pairs and `s_range[1]` on such bytes.
+#[test]
+fn x_scan_byte_equals_ncbi_scan_on_letters_past_the_alphabet() {
+    let mut rng = XorShift(0x0bad_5eed_1234_5678);
+    let forms: Vec<(bool, bool, bool)> = if avx2_detected() {
+        vec![
+            (false, false, false),
+            (true, false, false),
+            (true, true, true),
+        ]
+    } else {
+        vec![(false, false, false)]
+    };
+    let queries: Vec<Vec<u8>> = (0..3)
+        .map(|_| (0..300).map(|_| AMINO[rng.below(AMINO.len())]).collect())
+        .collect();
+    let lookup = lookup_for(&queries, 11);
+    let presence = x_build_presence(&lookup);
+    let longest = lookup.longest_chain.max(1) as usize;
+    let mut compared = 0usize;
+    for top_only in [true, false] {
+        let subject: Vec<u8> = (0..2_000)
+            .map(|_| {
+                if top_only {
+                    28 + rng.below(228) as u8
+                } else {
+                    rng.below(256) as u8
+                }
+            })
+            .collect();
+        let range = (0, subject.len() as i32 - 3);
+        for array_size in [longest, 4096 + longest] {
+            let want = calls(&lookup, &presence, &subject, range, array_size, None);
+            for &form in &forms {
+                let got = calls(&lookup, &presence, &subject, range, array_size, Some(form));
+                assert_eq!(got, want, "form {form:?} array_size {array_size}");
+            }
+            compared += want.iter().map(|(pairs, _)| pairs.len()).sum::<usize>();
+        }
+    }
+    assert!(compared > 1_000, "{compared} pairs compared");
+}
+
+/// One call of the plain form of `scan` with `presence` on `lookup`, `subject` and `range`.
+fn scan_once(
+    lookup: &BlastAaLookupTable,
+    presence: &XPresence,
+    subject: &[u8],
+    range: (i32, i32),
+) -> i32 {
+    let mut pairs = vec![BlastOffsetPair::default(); 8 + X_SCAN_BYTE_SLACK];
+    let mut scan_range = [0, range.0, range.1];
+    let mut held = XScanHeld::new();
+    scan(
+        false,
+        false,
+        false,
+        lookup,
+        presence,
+        subject,
+        &mut pairs,
+        8,
+        &mut scan_range,
+        &mut held,
+    )
+}
+
+// No NCBI counterpart: the scan checks its range as the reference scan does
+// (`assert_scan_range_bounds`); it took a negative first offset as an empty range before.
+#[test]
+#[should_panic(expected = "negative subject scan offset")]
+fn x_scan_byte_stops_on_a_negative_range() {
+    let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
+    let presence = x_build_presence(&lookup);
+    scan_once(&lookup, &presence, &[1u8; 10], (-1, 3));
+}
+
+#[test]
+#[should_panic(expected = "subject scan range exceeds subject slice")]
+fn x_scan_byte_stops_on_a_range_past_the_subject() {
+    let lookup = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
+    let presence = x_build_presence(&lookup);
+    scan_once(&lookup, &presence, &[1u8; 10], (0, 8));
+}
+
+// No NCBI counterpart: presence bytes made from a table of more backbone cells than the scanned
+// one (here its compacted copy) could list a candidate past the scanned backbone; the scan stops
+// before any read. The subject's words have no hit, so the scan before this check returned 0.
+#[test]
+#[should_panic(expected = "presence bytes of a table of")]
+fn x_scan_byte_stops_on_presence_bytes_of_a_larger_table() {
+    let query = b"MKTAYIAKQRQISFVKSHFSRQ".to_vec();
+    let lookup = lookup_for(std::slice::from_ref(&query), 11);
+    let presence = x_build_presence(&lookup);
+    let mut compact = lookup_for(&[query], 11);
+    let _rank = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut compact);
+    assert!(compact.backbone.len() < lookup.backbone.len());
+    scan_once(&compact, &presence, &[0u8; 10], (0, 7));
+}

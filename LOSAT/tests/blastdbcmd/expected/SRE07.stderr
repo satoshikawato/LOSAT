@@ -1,0 +1,2 @@
+Error: [blastdbcmd] Error reading CParam value SeqId/AvoidGi
+Error: [blastdbcmd] Cannot convert string 'junk' to Int8

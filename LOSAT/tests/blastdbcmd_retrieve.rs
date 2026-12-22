@@ -451,6 +451,70 @@ fn retrieval_is_ncbi_s_bytes() {
     }
 }
 
+/// The cases `SRE01`-`SRE09` (line DBID item seqrank-junk, 2026-12-23): NCBI BLAST+ 2.17.0
+/// blastdbcmd (the official release build on the developer machine, under `unshare -rn`) on
+/// `../db_search/sre/sp_mix` (`tests/db_search/README.md`, `sre/`) with `SEQ_ID_PREFER_ACCESSION_OVER_GI`
+/// or `SEQ_ID_AVOID_GI` set to a value NCBI cannot read (`junk`, or `99999999999`, beyond NCBI's
+/// `int`): id, the variable, its value, words, NCBI's exit status. NCBI reads the variable where
+/// it first ranks a gi; the failed read posts `Error reading CParam value SeqId/<name>` and the
+/// conversion's message, and the retrieval ends there (exit status 1) after the entries written
+/// before the first entry whose ids hold a gi (`SRE05`, `SRE06`: `in/sre_batch.txt` asks for
+/// `2XYZ_B`, then `111`); an entry whose ids hold no gi never reads it (`SRE09`).
+#[rustfmt::skip]
+const UNREADABLE_RANK: &[(&str, &str, &str, &[&str], i32)] = &[
+    ("SRE01", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry", "all"], 1),
+    ("SRE02", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry", "all", "-outfmt", "%a %i %g"], 1),
+    ("SRE03", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry", "all", "-outfmt", "%f"], 1),
+    ("SRE04", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry", "111"], 1),
+    ("SRE05", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry_batch", "in/sre_batch.txt"], 1),
+    ("SRE06", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry_batch", "in/sre_batch.txt", "-outfmt", "%a %i %g"], 1),
+    ("SRE07", "SEQ_ID_AVOID_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry", "all"], 1),
+    ("SRE08", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "99999999999", &["-db", "../db_search/sre/sp_mix", "-entry", "all"], 1),
+    ("SRE09", "SEQ_ID_PREFER_ACCESSION_OVER_GI", "junk", &["-db", "../db_search/sre/sp_mix", "-entry", "2XYZ_B", "-outfmt", "%a %t"], 0),
+];
+
+#[test]
+fn an_unreadable_rank_ends_the_retrieval_where_ncbi_first_ranks_a_gi() {
+    let dir = TestDir::new("unreadable_rank");
+    let out_dir = dir.0.to_str().unwrap();
+    for &(id, variable, value, words, status) in UNREADABLE_RANK {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+        for (name, _) in std::env::vars_os() {
+            let text = name.to_string_lossy();
+            if text.starts_with("LOSAT_")
+                || text.starts_with("NCBI_")
+                || text.starts_with("SEQ_ID_")
+                || text == "BLASTDB"
+            {
+                command.env_remove(&name);
+            }
+        }
+        let output = command
+            .env("NCBI_CONFIG_PATH", out_dir)
+            .env(variable, value)
+            .current_dir(tests_dir().join("blastdbcmd"))
+            .arg("blastdbcmd")
+            .args(words)
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&expected(&format!("{id}.stdout"))),
+            "{id} {variable}={value} {words:?}: stdout"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            String::from_utf8_lossy(&expected(&format!("{id}.stderr"))),
+            "{id} {variable}={value} {words:?}: stderr"
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(status),
+            "{id} {variable}={value} {words:?}: exit status"
+        );
+    }
+}
+
 /// The probe's cases of `-outfmt %d` (the definition lines as ASN.1 text: `Q101`-`Q144`), `%b`
 /// (the Bioseq as ASN.1 text: `Q201`-`Q244`) and both (`Q301`-`Q331`) that read no taxonomy
 /// database (line RG, item Dbc): id, words, NCBI's exit status. `{O}/Q126.out` and `{O}/Q238.out`

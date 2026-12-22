@@ -269,6 +269,40 @@ export function madeFormatterArgv(
   });
 }
 
+/**
+ * The hit-list options of blast_formatter that the made alignments set themselves (`alignmentsFormatterArgv`): the text
+ * lists every subject of the records in their order, so a search's own -max_target_seqs, -num_descriptions,
+ * -num_alignments, -sorthits and -sorthsps are not passed on.
+ */
+const ALIGNMENTS_OWN_FLAGS: readonly string[] = ['-max_target_seqs', '-num_descriptions', '-num_alignments', '-sorthits', '-sorthsps'];
+
+/**
+ * blast_formatter's argv that makes the outfmt 0 text from which the results screen reads the descriptions and the
+ * alignments of the subjects that the run's stored outfmt 0 does not show (DECISIONS 66): the run's formatting
+ * options (`formatterValues`: -line_length, -html, -show_gis, -parse_deflines, ...) without its hit-list options
+ * (`ALIGNMENTS_OWN_FLAGS`), and `-num_descriptions 0 -num_alignments <alignments>`, the largest hit list of one query
+ * (one round) of its records; the search's `-conffile` name where it read a registry file, as `madeFormatterArgv`.
+ */
+export function alignmentsFormatterArgv(
+  argv: readonly string[],
+  archiveName: string,
+  alignments: number,
+  description: ToolDescription | undefined,
+  conffile?: string,
+): readonly string[] {
+  const values: Record<string, FieldValue> = { ...formatterValues(argv, description) };
+  for (const flag of ALIGNMENTS_OWN_FLAGS) delete values[flag];
+  values['-num_descriptions'] = '0';
+  values['-num_alignments'] = String(alignments);
+  return buildBlastFormatterArgv({
+    archiveName,
+    outfmt: '0',
+    values,
+    ...(description === undefined ? {} : { description }),
+    ...(conffile === undefined ? {} : { extra: ['-conffile', conffile] }),
+  });
+}
+
 /** Count of changed options inside the collapsible "Formatting options" section (plus Additional options). */
 export function changedBlastFormatterOptionsCount(
   values: FormValues,

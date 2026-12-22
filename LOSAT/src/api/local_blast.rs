@@ -2019,7 +2019,7 @@ impl<'a> ReportOutputs<'a> {
         let mut first_copy = Posted::default();
         let (mut later_lines, mut later_posts) = (Posted::default(), Vec::new());
         // The first search's error, which a format of the later search may come before.
-        let mut first_failed: Option<((bool, usize), anyhow::Error)> = None;
+        let mut first_failed: Option<(usize, anyhow::Error)> = None;
         for later in [false, true] {
             // The formats of this search: those of the first format's span, then the others.
             let span = run_span[0] != later;

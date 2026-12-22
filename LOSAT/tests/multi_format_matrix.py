@@ -4,12 +4,13 @@
 No NCBI counterpart: NCBI runs one command line per format, so each format is judged alone there; the matrix
 measures LOSAT's calls of several formats (LOSAT Web's and the library's) against each format alone, as
 `multi_format_diff.py` does for the manifest's cells, over a cross product generated from the cells' data (line
-RG-XT's ONE_LIST_PLAN of 2026-12-17: the completion test drives the work, with the inputs where its blockers were
-found). Binding rule (X7-2h, P2): in a call of several formats each format writes or refuses as its run alone does
-(a format that fails alone, `FailsAlone`, fails alone and the others go on; where every format fails the call,
-`FailsCall`, the call fails with the lowest-position refused format's alone text, lead answer Q1), and a format of
-LOSAT Web's call that it writes posts what its run alone posts (POSTS-DIFFER otherwise: `multi_format_diff.
-web_posts`; line RG-XT X7-2h-GATE-STDERR).
+RG-XT's plan of 2026-12-17, in the line's records outside the repository: the completion test drives the work, with
+the inputs where its blockers were found). Binding rule (X7-2h, P2): in a call of several formats each format writes
+or refuses as its run alone does (a format that fails alone, `FailsAlone`, fails alone and the others go on; where
+every format fails the call, `FailsCall`, the call fails with the lowest-position refused format's alone text, lead
+answer Q1), and LOSAT Web's call posts for a format what its run alone posts, where the format writes, where it is
+refused in a call that completes and where its error fails the call (POSTS-DIFFER otherwise: `multi_format_diff.
+compared_posts`; line RG-XT X7-2h-GATE-STDERR).
 
 Cells (the data). The cells of `multi_format_diff.manifest_cases` over the families given (every family of the
 manifest by default), its scope cases and `finding_cells` (inputs of review findings that no manifest row has,
@@ -460,8 +461,9 @@ PDB_QUERY = b"pdb|1AB1|A query title"
 
 def finding_cells(env: dict[str, str], tools: Tools, programs: set[str], skipped: collections.Counter
                   ) -> list[diff.Case]:
-    """Inputs of review findings that no manifest row has (FINDING_CELLS.md maps each finding to its cells); an input
-    whose files the head does not have makes no cell (counted)."""
+    """Inputs of review findings that no manifest row has (each comment below names its finding; line RG-XT's
+    records outside the repository map the findings to their cells); an input whose files the head does not have
+    makes no cell (counted)."""
     cases: list[diff.Case] = []
     root = ENGINE / "tests/db_search"
 
@@ -686,7 +688,7 @@ def prepare(example: Path, data: Path, env: dict[str, str], programs: set[str], 
     matrix.skipped.update({f"cell: {name}": count for name, count in not_run.items()})
     findings = finding_cells(env, tools, programs, matrix.skipped) if axes != set() else []
     if axes == set():
-        matrix.skip("cell", "finding cells (FINDING_CELLS.md): with axes cells only (v0.2.1, DECISIONS 159)")
+        matrix.skip("cell", "finding cells (finding_cells): with axes cells only (v0.2.1, DECISIONS 159)")
     cells = [*manifest, *diff.scope_cases(env, data / "scope", programs, mkdir=True), *findings]
     cells = [case for case in cells if only in case.stem]
     if limit:
@@ -762,7 +764,8 @@ def finished(row: list[str], src: str, alone: diff.Result, multi: bytes, error: 
              posts: tuple[bytes, bytes] | None = None) -> list[str]:
     """`row` with the matrix's columns: src, the alone error's first line, and the detail: where the bytes differ
     (BYTES-DIFFER), the last lines of the call's error and of the format's error alone (ERROR-TEXT), or where the
-    format's posts differ (POSTS-DIFFER: `posts`, the run alone's and the call's, `multi_format_diff.web_posts`)."""
+    format's posts differ (POSTS-DIFFER: `posts`, the run alone's and the call's, `multi_format_diff.
+    compared_posts`)."""
     if row[3] == "BYTES-DIFFER":
         detail_text = detail(alone.streams[0], multi)
     elif row[3] == "ERROR-TEXT":
@@ -809,7 +812,7 @@ def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | Non
                 error = multi.refused[position] if multi.refused[position] is not None else (
                     multi.error if multi.rc else None)
                 result = results[call[position].outfmt]
-                posts = diff.web_posts(position, call, result, multi) if row[3] == "POSTS-DIFFER" else None
+                posts = diff.compared_posts(position, call, results, multi) if row[3] == "POSTS-DIFFER" else None
                 rows.append(finished(row, "web", result, multi.streams[position], error, posts))
         for formats in case.lists:
             results = {outfmt: one(outfmt) for outfmt in formats}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import collections
+import os
 import sys
 import tempfile
 import textwrap
@@ -193,8 +194,9 @@ class WebCallTests(unittest.TestCase):
         return [diff.classify_web(position, call, alone, multi) for position in range(len(call))]
 
     @staticmethod
-    def web(rc, streams, refused=None, error=b""):
-        return diff.WebResult(rc, list(streams), list(refused or [None] * len(streams)), error)
+    def web(rc, streams, refused=None, error=b"", diagnostics=b""):
+        return diff.WebResult(rc, list(streams), list(refused or [None] * len(streams)), error,
+                              diagnostics=diagnostics)
 
     def test_classes_of_a_call(self):
         alone = {"6": result(0, b"a"), "7": result(0, b"b"), "11": result(0, b"c"), "0": result(0, b"d")}
@@ -213,8 +215,10 @@ class WebCallTests(unittest.TestCase):
     def test_refusals_of_a_call(self):
         alone = {"6": result(1, b"", stderr=b"warning\nerror of 6\n"), "7": result(0, b"b"),
                  "11": result(0, b"c"), "0": result(1, b"", stderr=b"error of 0\n")}
-        # The own format refuses: the call fails with its alone error; the others are collateral or refuse too.
-        self.assertEqual(self.classes(alone, self.web(1, [b""] * 4, error=b"error of 6")),
+        # The own format refuses: the call fails with its alone error (and posts its run alone's standard error); the
+        # others are collateral or refuse too.
+        self.assertEqual(self.classes(alone, self.web(1, [b""] * 4, error=b"error of 6",
+                                                      diagnostics=b"warning\nerror of 6\n")),
                          ["BOTH-REFUSE", "COLLATERAL", "COLLATERAL", "BOTH-REFUSE"])
         self.assertEqual(self.classes(alone, self.web(1, [b""] * 4, error=b"error of 0"))[0], "ERROR-TEXT")
         # A format failing alone refuses alone in the call, with its alone error.
@@ -325,17 +329,62 @@ class PostsTests(unittest.TestCase):
         self.assertEqual(self.classes(first, alone, self.web(self.HANDLER + b"s\n", [b""] * 2, [b"b", b"c"])),
                          ["EQUAL"] * 2)
 
-    def test_formats_that_the_call_does_not_write_keep_their_classes(self):
-        call = (W("6", True), W("0", False))
-        alone = {"6": result(0, b"a", stderr=b"s\n"), "0": result(1, b"", stderr=b"s\nerror of 0\n")}
-        refused = self.web(b"other\n", [b"", b"x\n"], [b"a", b""], refused=[None, b"error of 0"])
-        self.assertEqual(self.classes(call, alone, refused), ["POSTS-DIFFER", "BOTH-REFUSE"])
-        # Bytes that differ stay BYTES-DIFFER.
-        self.assertEqual(self.classes(call, alone, self.web(b"other\n", [b"", b""], [b"x", b""],
-                                                            refused=[None, b"error of 0"]))[0], "BYTES-DIFFER")
-        alone = {"6": result(1, b"", stderr=b"e\n"), "0": result(0, b"d", stderr=b"s\n")}
-        self.assertEqual(self.classes(call, alone, self.web(b"t\n", [b"", b"x\n"], [b"", b""], rc=1)),
-                         ["BOTH-REFUSE", "COLLATERAL"])
+    def test_a_format_refused_in_a_call_that_completes_posts_what_its_run_alone_posts_before_its_error(self):
+        # LOSAT Web adds a refused later format's handler warnings and receiver, then its refusal (search_all).
+        call = (W("6", True), W("0", False, self.HANDLER))
+        alone = {"6": result(0, b"a", stderr=b"s\n"),
+                 "0": result(1, b"", stderr=self.HANDLER + b"s\nq\nerror of 0\n")}
+
+        def refused(receiver, refusal=b"error of 0", streams=(b"a", b"")):
+            return self.web(b"s\n", [b"", receiver], streams, refused=[None, refusal])
+
+        self.assertEqual(self.classes(call, alone, refused(b"q\n")), ["EQUAL", "BOTH-REFUSE"])
+        # Its queries' warning before the refusal lost, or a line that its run alone does not post.
+        self.assertEqual(self.classes(call, alone, refused(b""))[1], "POSTS-DIFFER")
+        self.assertEqual(self.classes(call, alone, refused(b"q\nr\n"))[1], "POSTS-DIFFER")
+        # Its formatting handler's warnings: without them from web_calls, LOSAT Web would not add them.
+        self.assertEqual(self.classes((W("6", True), W("0", False)), alone, refused(b"q\n"))[1], "POSTS-DIFFER")
+        # Another refusal is ERROR-TEXT whatever the posts; bytes that differ stay BYTES-DIFFER.
+        self.assertEqual(self.classes(call, alone, refused(b"", refusal=b"other"))[1], "ERROR-TEXT")
+        self.assertEqual(self.classes(call, alone, refused(b"q\n", streams=(b"x", b"")))[0], "BYTES-DIFFER")
+        self.assertEqual(diff.before_error(b"s\nq\nerror of 0\n\n", b"error of 0\n"), b"s\nq\n")
+        self.assertEqual(diff.before_error(b"error of 0\n", b"error of 0"), b"")
+
+    def test_a_first_format_refused_in_a_call_that_completes_posts_the_start_of_the_diagnostics(self):
+        # A call of the other hit list size (`[6,7]/own=5`) whose first format is refused alone: the diagnostics go on
+        # with the other formats' lines after its refusal.
+        call = (W("6", False), W("7", False))
+        alone = {"6": result(1, b"", stderr=b"s\nerror of 6\n"), "7": result(0, b"b", stderr=b"s\nq\n")}
+
+        def multi(diagnostics):
+            return self.web(diagnostics, [b"", b""], [b"", b"b"], refused=[b"error of 6", None])
+
+        self.assertEqual(self.classes(call, alone, multi(b"s\nq\n")), ["BOTH-REFUSE", "EQUAL"])
+        self.assertEqual(self.classes(call, alone, multi(b"t\nq\n"))[0], "POSTS-DIFFER")
+        self.assertEqual(self.classes(call, alone, multi(b""))[0], "POSTS-DIFFER")
+
+    def test_a_call_that_fails_with_its_own_formats_error_posts_its_run_alone(self):
+        # LOSAT Web: stream 3 up to the run's error, then the error (search_all); the example: its diagnostics, then
+        # the error.
+        call = (W("6", True), W("7", False), W("0", False))
+        alone = {"6": result(1, b"", stderr=b"s\nw\nerror of 6\n"), "7": result(0, b"b", stderr=b"s\n"),
+                 "0": result(1, b"", stderr=b"error of 0\n")}
+
+        def failed(diagnostics, error=b"error of 6"):
+            return diff.WebResult(1, [b""] * 3, [None, None, b"error of 0"], error, diagnostics=diagnostics,
+                                  posts=[b"", b"x\n", b"y\n"])
+
+        self.assertEqual(self.classes(call, alone, failed(b"s\nw\nerror of 6\n")),
+                         ["BOTH-REFUSE", "COLLATERAL", "BOTH-REFUSE"])
+        # A warning before the error lost, another format's line before it, or the error written twice.
+        for diagnostics in (b"s\nerror of 6\n", b"s\nw\nx\nerror of 6\n", b"s\nw\nerror of 6\nerror of 6\n"):
+            self.assertEqual(self.classes(call, alone, failed(diagnostics)), ["POSTS-DIFFER", "COLLATERAL",
+                                                                             "BOTH-REFUSE"], diagnostics)
+        # Another error is ERROR-TEXT, as before.
+        self.assertEqual(self.classes(call, alone, failed(b"s\nw\nerror of 0\n", b"error of 0"))[0], "ERROR-TEXT")
+        rows = diff.web_rows(diff.Case("c", "blastp", [], {}, [], owns=["6"]), "[6*,7,0]", call, alone,
+                             failed(b"s\nerror of 6\n"))
+        self.assertEqual([row[9] for row in rows], ["n", "-", "y"])
 
     def test_rows_stop_and_where_the_posts_differ(self):
         case = diff.Case("db.x7.bp.c", "blastp", [], {}, [], owns=["6"])
@@ -376,6 +425,63 @@ class PostsTests(unittest.TestCase):
             got = diff.run_web_call(fake, case, "6", (W("6", True), W("0", False)), folder)
         self.assertEqual((got.rc, got.streams, got.refused), (0, [b"report 1", b"report 2"], [None, None]))
         self.assertEqual((got.diagnostics, got.posts), (b"s\n", [b"", b"q\n"]))
+
+
+class AdapterRuleTests(unittest.TestCase):
+    """`multi_format_diff.added` and `format_posts` follow LOSAT Web's `Diagnostics` and `search_all`
+    (web/adapter/src/run.rs): the gate's copy of the adapter's rule is pinned to the adapter's code, so a change there
+    fails here until the copy follows it (the gate's rows would else be false or hide real ones without an error)."""
+
+    ADAPTER = Path(__file__).resolve().parents[2] / "web" / "adapter" / "src" / "run.rs"
+    # The code lines (stripped, without comments) of `Diagnostics::after`, `hold` and `warnings`.
+    AFTER = ["fn after(first: &'t [u8]) -> Self {", "let mut texts = Diagnostics {",
+             "lines: std::collections::HashMap::new(),", "errors: Vec::new(),", "};", "texts.hold(first);", "texts",
+             "}"]
+    HOLD = ["fn hold(&mut self, text: &'t [u8]) {", "for line in text.split_inclusive(|&byte| byte == b'\\n') {",
+            "*self.lines.entry(line).or_default() += 1;", "}", "}"]
+    WARNINGS = ["fn warnings(&mut self, text: &'t [u8], sink: &mut CallerSink<'_>) {",
+                "let mut copies: std::collections::HashMap<&'t [u8], usize> =", "std::collections::HashMap::new();",
+                "for line in text.split_inclusive(|&byte| byte == b'\\n') {",
+                "let copy = copies.entry(line).or_default();", "*copy += 1;",
+                "if *copy > self.lines.get(line).copied().unwrap_or(0) {", "sink.add(line);", "}", "}",
+                "for (line, copies) in copies {", "let held = self.lines.entry(line).or_default();",
+                "*held = (*held).max(copies);", "}", "}"]
+    # The lines of `search_all` that `format_posts` and `compared_posts` follow, in their order: the handler's
+    # warnings of each format, a failed run's stream 3 (the own search's warnings), the held text, then format by
+    # format the handler's warnings after the first, the receiver and the refusal.
+    SEARCH_ALL = [".map(|format| handler_warnings(program, &command, format.number))",
+                  "if position == own && !streamed {", "let _ = diagnostics.write_all(&warnings);",
+                  "let mut texts = Diagnostics::after(&outcomes[own].1);", "if index > 0 {",
+                  "texts.warnings(&handlers[position][index], diagnostics);",
+                  "texts.warnings(&done.later[index], diagnostics);", "let place = texts.error(refused, diagnostics);"]
+
+    @staticmethod
+    def code_of(text: str, head: str) -> list[str]:
+        """The code lines of the Rust function whose line starts with `head` (stripped, without `//` comments and
+        empty lines), to its closing brace."""
+        lines: list[str] = []
+        depth, opened = 0, False
+        for line in text[text.index(head):].splitlines():
+            code = line.split("//")[0].strip()
+            if not code:
+                continue
+            lines.append(code)
+            depth += code.count("{") - code.count("}")
+            opened |= "{" in code
+            if opened and depth == 0:
+                break
+        return lines
+
+    def test_the_rule_is_the_adapters(self):
+        text = self.ADAPTER.read_text()
+        for head, pinned in (("    fn after(", self.AFTER), ("    fn hold(", self.HOLD), ("    fn warnings(", self.WARNINGS)):
+            self.assertEqual(self.code_of(text, head), pinned,
+                             f"Diagnostics{head.strip()} of {self.ADAPTER} changed: make multi_format_diff.added "
+                             "follow it, then this pin")
+        body = iter(self.code_of(text, "fn search_all("))
+        for line in self.SEARCH_ALL:
+            self.assertIn(line, body, f"search_all of {self.ADAPTER} changed: make multi_format_diff.format_posts and "
+                          "compared_posts follow it, then this pin")
 
 
 class NotRunTests(unittest.TestCase):
@@ -423,6 +529,23 @@ class FileFormatTests(unittest.TestCase):
         self.assertIsNone(diff.families_of("all"))
         self.assertEqual(diff.families_of("x7"), diff.FAMILIES)
         self.assertEqual(diff.families_of("tchar,id"), ("tchar", "id"))
+
+    def test_the_families_without_the_option(self):
+        # The driver's own lists and LOSAT Web's calls take the item's families, as before the matrix; the completion
+        # matrix every family (the gate's recipe).
+        self.assertEqual(diff.families_for(None, False), diff.FAMILIES)
+        self.assertIsNone(diff.families_for(None, True))
+        self.assertIsNone(diff.families_for("all", False))
+        self.assertEqual(diff.families_for("x7", True), diff.FAMILIES)
+        self.assertEqual(diff.families_for("tchar", True), ("tchar",))
+        with tempfile.TemporaryDirectory() as work:
+            out = Path(work) / "argvs.tsv"
+            argv = ["multi_format_diff.py", "--dump-web-argvs", str(out), "--limit", "3"]
+            with mock.patch.object(sys, "argv", argv), mock.patch.dict(os.environ, {"TMPDIR": work}):
+                self.assertEqual(diff.main(), 0)
+            stems = {line.split(diff.WEB_KEY)[0] for line in out.read_text().splitlines()}
+        self.assertTrue(stems)
+        self.assertTrue(all(diff.fixtures.row_family(stem) in diff.FAMILIES for stem in stems), stems)
 
 
 class MatrixTests(unittest.TestCase):

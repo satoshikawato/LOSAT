@@ -192,6 +192,135 @@ class GithubYamlTests(unittest.TestCase):
         self.assertEqual(code, 1, text)
         self.assertIn("w.yml:7: key 'Name' is given twice in one mapping (first at line 6 as 'name')", text)
 
+    def test_a_key_given_twice_outside_the_workflows_names_pyyaml_only(self) -> None:
+        code, text = self.check({
+            ".github/dependabot.yml": "version: 2\nversion: 2\nupdates: []\n",
+            ".github/ISSUE_TEMPLATE/bug_report.yml": "name: Bug\nName: Other readers compare keys exactly\n",
+        })
+        self.assertEqual(code, 1, text)
+        self.assertIn(".github/dependabot.yml:2: key 'version' is given twice in one mapping (first at line 1 as "
+                      "'version'): PyYAML keeps the last value without a word\n", text)
+        self.assertNotIn("GitHub's workflow reader", text)
+        self.assertNotIn("bug_report.yml", text)
+
+    def test_a_merge_key_fails_at_its_line(self) -> None:
+        workflow = ("on: push\n"
+                    "jobs:\n"
+                    "  a: &base\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    steps:\n"
+                    "      - run: echo ok\n"
+                    "  b:\n"
+                    "    <<: *base\n"
+                    "    name: B\n")
+        code, text = self.check({".github/workflows/w.yml": workflow,
+                                 ".github/dependabot.yml": "x: &d {a: 1}\nversion: 2\nupdates:\n  - <<: *d\n"})
+        self.assertEqual(code, 1, text)
+        self.assertIn(".github/workflows/w.yml:8: the merge key '<<' is not expanded by GitHub's workflow reader, "
+                      "which reads it as a key", text)
+        self.assertIn(".github/dependabot.yml:4: the merge key '<<' is YAML 1.1 only", text)
+
+    def test_a_merge_key_and_a_key_of_its_anchor_fail_once_as_a_merge_key(self) -> None:
+        workflow = ("x-defaults: &d\n"
+                    "  runs-on: ubuntu-22.04\n"
+                    "on: push\n"
+                    "jobs:\n"
+                    "  a:\n"
+                    "    <<: *d\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    steps:\n"
+                    "      - run: echo ok\n")
+        code, text = self.check({".github/workflows/w.yml": workflow})
+        self.assertEqual(code, 1, text)
+        self.assertEqual(text.splitlines(), [
+            ".github/workflows/w.yml:6: " + github_yaml.merge_reason(workflow=True)], text)
+
+    def test_an_if_expression_cut_inside_a_string_fails(self) -> None:
+        code, text = self.check({".github/workflows/w.yml": step("run: echo ok").replace(
+            "name: Step", "if: github.event.label.name == 'a # b'")})
+        self.assertEqual(code, 1, text)
+        self.assertIn("w.yml:6: the plain scalar of if: leaves a string of its GitHub expression (an odd number "
+                      "of ') open and is followed by the comment \"# b'\"", text)
+
+    def test_an_expression_cut_before_its_braces_close_fails(self) -> None:
+        code, text = self.check({".github/workflows/w.yml": step("run: echo ok").replace(
+            "name: Step", "name: Build ${{ matrix.os == 'a # b' }}")})
+        self.assertEqual(code, 1, text)
+        self.assertIn("w.yml:6: the plain scalar of name: leaves a GitHub expression (${{ with no }} after it) "
+                      "open and is followed by the comment \"# b' }}\"", text)
+
+    def test_any_comment_after_a_plain_script_fails(self) -> None:
+        code, text = self.check({".github/workflows/w.yml": step(
+            "uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1\n"
+            "        with:\n"
+            "          script: core.setOutput('x', 'a # b')")})
+        self.assertEqual(code, 1, text)
+        self.assertIn("w.yml:9: the plain scalar of script: is followed by the comment \"# b')\"", text)
+        self.assertNotIn("uses:", text)
+
+    def test_closed_expressions_and_apostrophes_before_a_comment_pass(self) -> None:
+        workflow = ("on: push\n"
+                    "jobs:\n"
+                    "  a:\n"
+                    "    if: github.ref == 'refs/heads/main' && !cancelled()  # main only\n"
+                    "    runs-on: ${{ matrix.os }}  # the matrix\n"
+                    "    steps:\n"
+                    "      - name: Don't build twice  # an apostrophe outside if: is prose\n"
+                    "        if: ${{ github.event_name == 'push' }} # pushes\n"
+                    "        run: echo ok\n")
+        code, text = self.check({".github/workflows/w.yml": workflow})
+        self.assertEqual(code, 0, text)
+
+    def test_an_invalid_date_fails_at_its_line_without_a_traceback(self) -> None:
+        workflow = ("on: push\n"
+                    "jobs:\n"
+                    "  a:\n"
+                    "    runs-on: ubuntu-latest\n"
+                    "    env:\n"
+                    "      SINCE: 2026-02-30\n"
+                    "      AT: 2026-12-22 25:00:00\n"
+                    "    steps:\n"
+                    "      - run: echo \"$SINCE\"\n")
+        code, text = self.check({".github/workflows/w.yml": workflow})
+        self.assertEqual(code, 1, text)
+        self.assertEqual(text.splitlines(), [
+            ".github/workflows/w.yml:6: PyYAML's safe loader reads the value '2026-02-30' as a YAML 1.1 timestamp "
+            "and cannot build it (day is out of range for month); quote the value to keep it a string"], text)
+        code, text = self.check({".github/workflows/w.yml": workflow.replace("2026-02-30", "'2026-02-30'")})
+        self.assertEqual(code, 1, text)
+        self.assertIn("w.yml:7: PyYAML's safe loader reads the value '2026-12-22 25:00:00' as a YAML 1.1 timestamp",
+                      text)
+
+    def test_a_tab_is_named_as_the_cause(self) -> None:
+        for line in ("run: echo a\tb", "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\t# v7.0.1"):
+            with self.subTest(line=line):
+                code, text = self.check({".github/workflows/w.yml": step(line)})
+                self.assertEqual(code, 1, text)
+                self.assertIn("w.yml:7: does not parse as YAML (", text)
+                self.assertIn("PyYAML refuses a tab here", text)
+                self.assertNotIn('": "', text)
+
+    def test_a_line_break_that_only_yaml_counts_keeps_the_comment_on_its_line(self) -> None:
+        for character in ("\u2028", "\u2029", "\x85"):
+            with self.subTest(character=repr(character)):
+                code, text = self.check({
+                    ".github/w.yml": f'name: "x{character}y"\nrun: echo hi # lost\nother: z\n',
+                    ".github/v.yml": f'name: "x{character}y"\nrun: echo hi\nother: "#keep" #glued\nlast: q\n',
+                })
+                self.assertEqual(code, 1, text)
+                self.assertEqual(text.splitlines(), [
+                    ".github/w.yml:2: the plain scalar of run: is followed by the comment '# lost': YAML drops it "
+                    "from the command, which never sees it; write the command as a block scalar (run: |) or the "
+                    "comment on a line of its own"], text)
+
+    def test_the_summary_line_names_what_was_checked(self) -> None:
+        code, text = self.check({".github/workflows/ci.yml": GOOD_WORKFLOW})
+        self.assertEqual(code, 0, text)
+        self.assertEqual(text, "github yaml check: the 1 YAML files under .github/ load with PyYAML's safe loader, "
+                               "use no merge key and give no key twice; no comment follows a plain run: or script: "
+                               "value, and no comment after another plain value has its # glued to text or follows "
+                               "a double quote, a ${{ or (in if:) a single quote left open\n")
+
     def test_two_documents_do_not_parse(self) -> None:
         code, text = self.check({".github/workflows/w.yml": "on: push\n---\non: pull_request\n"})
         self.assertEqual(code, 1, text)

@@ -330,3 +330,59 @@ fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
         assert_eq!(kept_finds(&call, 1, None, no_batch), nothing, "{call:?}");
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1025-1033
+// Line DBID item s7v-mts: psiblast's cut to `-max_target_seqs` of the hit lists of `-subject`
+// records read with `-parse_deflines` (`records_joined_cut`) counts a following record whose
+// Seq-align id matches the one before it as the same subject, as NCBI BLAST+ 2.17.0 does (row
+// `db.x7.s7.v.ps.u.mts1`: `emb||LOCUSZ` after `gb||LOCUSZ` at `-max_target_seqs 1`, both
+// records' rows); an unrelated record that follows is cut.
+#[test]
+fn psiblast_cut_counts_following_matching_subject_records_as_one() {
+    use crate::algorithm::blastp::hsp::BlastpHspList;
+    use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+    // The records as `prefetch_call` gives them to `report_values` (`records_parsed`), by subject
+    // index: s_u.fa's two names (one name under two types), then an unrelated record.
+    let fasta = b">gb||LOCUSZ X\nACDE\n>emb||LOCUSZ Y\nACDE\n>lcl|rnd Z\nACDE\n";
+    let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
+    let mut source = FastaInputSource::from_bytes(&fasta[..], config);
+    let records = read_all(&mut source, &mut |_| Ok(())).unwrap();
+    let parsed = crate::report::db_subject::parsed_records(
+        records
+            .iter()
+            .map(|record| (record.believed(), record.title.as_slice())),
+        false,
+    );
+    assert_eq!(parsed.len(), 3);
+    // A query's hit list of the subjects `oids`, in that order.
+    let hit_list = |oids: &[u32]| {
+        let mut list = BlastpHitList::new(oids.len().max(1));
+        list.hsplist_array = (oids.iter())
+            .map(|&oid| BlastpHspList {
+                oid,
+                query_index: 0,
+                hsps: Vec::new(),
+                best_evalue: 0.0,
+            })
+            .collect();
+        list.hsplist_count = oids.len();
+        Some(list)
+    };
+    // Both records of the name at -max_target_seqs 1, in either order; the unrelated record after
+    // them is cut, and kept at -max_target_seqs 2.
+    assert_eq!(records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 1), [2]);
+    assert_eq!(records_joined_cut(&[hit_list(&[1, 0, 2])], &parsed, 1), [2]);
+    assert_eq!(records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 2), [3]);
+    // The records apart: the second subject is another sequence.
+    assert_eq!(records_joined_cut(&[hit_list(&[0, 2, 1])], &parsed, 1), [1]);
+    // A list within the cut, and a query without hits, keep the cut itself.
+    assert_eq!(
+        records_joined_cut(&[hit_list(&[2]), None], &parsed, 1),
+        [1, 1]
+    );
+    // Records without parsed ids are never joined.
+    assert_eq!(
+        records_joined_cut(&[hit_list(&[0, 1])], &[None, None], 1),
+        [1]
+    );
+}

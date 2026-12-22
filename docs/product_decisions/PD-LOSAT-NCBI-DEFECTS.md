@@ -1780,9 +1780,10 @@ do not build it in the tabular formats, and NCBI and LOSAT agree there, as excep
    block size; a pzstd file, which starts with a skippable frame, builds no database at all,
    `PD-LOSAT-NCBI-DEFECTS #2193`). A valid result exists and can be checked: the database
    makeblastdb builds from the same bytes in one stream, or from the plain file. LOSAT reads every
-   stream and frame (`blastinput::compressed`; a frame that libzstd refuses is refused,
-   `PD-LOSAT-NCBI-DEFECTS #2193`), so `losat makeblastdb -in parts.fna.bz2` equals
-   `makeblastdb -in parts.fna`; a single-stream file builds the same files as makeblastdb
+   stream and frame (`blastinput::compressed`; a frame whose window is over 128 MiB and that the
+   one-pass rule does not cover is refused, `PD-LOSAT-NCBI-DEFECTS #2193`), so
+   `losat makeblastdb -in parts.fna.bz2` equals `makeblastdb -in parts.fna`; a single-stream file
+   builds the same files as makeblastdb
    (`LOSAT/tests/cli_smoke.rs`, `makeblastdb_reads_compressed_inputs_as_makeblastdb_does`).
    Line GZ, DECISIONS 9 (Owner-delegated).
 

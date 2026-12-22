@@ -542,6 +542,28 @@ fn record(name: &str, letters: usize) -> Vec<u8> {
     text
 }
 
+/// `frame` (`windowed_frame`, with a 4-byte Frame_Content_Size) with a 2-byte field in place of
+/// that one, holding `field`: a content size of `field` and 256.
+fn with_two_byte_size(frame: &[u8], field: u16) -> Vec<u8> {
+    [
+        &frame[..4],
+        &[frame[4] & 0x3F | 0x40, frame[5]],
+        &field.to_le_bytes(),
+        &frame[10..],
+    ]
+    .concat()
+}
+
+/// A skippable frame (magic number 0x184D2A50) that holds `content`.
+fn skippable_frame(content: &[u8]) -> Vec<u8> {
+    [
+        &0x184D_2A50u32.to_le_bytes()[..],
+        &(content.len() as u32).to_le_bytes(),
+        content,
+    ]
+    .concat()
+}
+
 // Window_Descriptor values: window log 20 (1 MiB), 28 (256 MiB), 31 (2 GiB) and 32 (4 GiB).
 const WINDOW_LOG_20: u8 = 10 << 3;
 const WINDOW_LOG_28: u8 = 18 << 3;
@@ -580,7 +602,7 @@ fn zstd_frames_with_a_large_window_are_read_in_one_pass() {
         ],
     );
     assert_eq!((frame_e.len(), e.len()), (25, 16_384));
-    assert_eq!(checked(Compression::Zstd, &frame_e), Ok(e));
+    assert_eq!(checked(Compression::Zstd, &frame_e), Ok(e.clone()));
 
     // G: a frame of exactly 16,384 bytes (a header of 10 and a block of 3 + 16,371).
     let g = record("g1", 16_366);
@@ -609,19 +631,14 @@ fn zstd_frames_with_a_large_window_are_read_in_one_pass() {
         checked(Compression::Zstd, &frame_l),
         Ok([&i1[..], &i2[..]].concat())
     );
-    // Two in a row (the second one's header among the bytes gathered for the first), and one
-    // after a frame of 20,000 bytes and after a skippable frame.
+    // Two in a row (the second one's header right after the first's last block), and one after
+    // a frame of 20,000 bytes and after a skippable frame.
     assert_eq!(
         checked(Compression::Zstd, &[&frame_a[..], &frame_b[..]].concat()),
         Ok([&a[..], &a[..]].concat())
     );
     let long = record("n1", 20_000);
-    let skippable = [
-        &0x184D_2A50u32.to_le_bytes()[..],
-        &4u32.to_le_bytes(),
-        b"skip",
-    ]
-    .concat();
+    let skippable = skippable_frame(b"skip");
     assert_eq!(
         checked(
             Compression::Zstd,
@@ -631,17 +648,16 @@ fn zstd_frames_with_a_large_window_are_read_in_one_pass() {
     );
 
     // A Frame_Content_Size of 2 bytes (the field gives the size less 256) and of 8 bytes, and a
-    // size of 0 with an empty block.
+    // size of 0 with an empty block. E's content size in a 2-byte field: 16,128 (the probe's T1,
+    // "added 1 sequences"); one more is refused (below).
     let c = record("c1", 300);
     let four = sized_frame(WINDOW_LOG_28, &c);
-    let two = [
-        &four[..4],
-        &[0x40, WINDOW_LOG_28],
-        &((c.len() - 256) as u16).to_le_bytes(),
-        &four[10..],
-    ]
-    .concat();
+    let two = with_two_byte_size(&four, (c.len() - 256) as u16);
     assert_eq!(checked(Compression::Zstd, &two), Ok(c.clone()));
+    assert_eq!(
+        checked(Compression::Zstd, &with_two_byte_size(&frame_e, 16_128)),
+        Ok(e)
+    );
     let eight = [
         &four[..4],
         &[0xC0, WINDOW_LOG_28],
@@ -666,7 +682,8 @@ fn zstd_frames_with_a_large_window_are_read_in_one_pass() {
 
 // LOSAT: a frame of a window over 128 MiB that makeblastdb 2.17.0 does not read in one pass is
 // refused as before, with the window's words: the probe's C (no content size), F (a content size
-// of 16,385) and H (a frame of 16,385 bytes), each exit status 6 in makeblastdb ("Frame requires
+// of 16,385, also in a 2-byte field) and H (a frame of 16,385 bytes), each exit status 6 in
+// makeblastdb ("Frame requires
 // too much memory for decoding"); window log 32 (libzstd's largest is 31); the Reserved bit set
 // (makeblastdb: "Unsupported frame parameter", exit status 6); A cut short at every byte; a
 // block of the reserved type. A frame read in one pass whose content is not its content size
@@ -695,6 +712,12 @@ fn zstd_frames_not_read_in_one_pass_keep_the_window_refusal() {
     );
     assert_eq!(frame_f.len(), 25);
     refused(&frame_f, "F");
+    // F's content size in a 2-byte field: 16,129, the size 16,385 (the probe's T2, exit status 6,
+    // "Frame requires too much memory for decoding").
+    refused(
+        &with_two_byte_size(&frame_f, 16_129),
+        "F, a 2-byte content size",
+    );
     let frame_h = sized_frame(WINDOW_LOG_28, &record("h1", 16_367));
     assert_eq!(frame_h.len(), 16_385);
     refused(&frame_h, "H");
@@ -717,4 +740,83 @@ fn zstd_frames_not_read_in_one_pass_keep_the_window_refusal() {
     assert_eq!(cli[4], 0x04);
     let windowed = [&cli[..5], &[WINDOW_LOG_28], &cli[6..]].concat();
     refused(&windowed, "prot.faa.zst, window log 28");
+}
+
+// LOSAT: what follows a frame read in one pass is read from where that frame ends, as after a frame
+// of the same bytes and a window of log 20, which is read block by block: a skippable frame of 4
+// bytes, one that holds a frame, one whose bytes run past 16 KiB from the first frame's start;
+// a frame read in one pass or block by block, one of 20,000 letters after them; the end of the
+// file; a frame or a skippable frame cut short; bytes that are no frame. The first frame is A or
+// one of 16,380 bytes, after which a skippable frame's header runs past 16 KiB. makeblastdb 2.17.0
+// builds the first frame's database from such files and drops the rest (probe of 2026-12-22,
+// line RL4, item zstd-single-pass-window, fix round 1: A, a skippable frame of 4 bytes, A2; A, a
+// skippable frame of 4 bytes, a frame of window log 20, the frame of 20,000 letters; A, the
+// skippable frame past 16 KiB, a frame of window log 20; the frame of 16,380 bytes, a skippable
+// frame of 4 bytes, A2: each "added 1 sequences", the first frame's sequence); LOSAT reads every
+// frame (`PD-LOSAT-NCBI-DEFECTS`, exception 7).
+#[test]
+fn zstd_frames_after_one_read_in_one_pass_are_read_from_its_end() {
+    let (a, a2) = (record("a1", 100), record("a2", 100));
+    let frame_a = sized_frame(WINDOW_LOG_28, &a);
+    let frame_a2 = sized_frame(WINDOW_LOG_28, &a2);
+    let usual_a2 = sized_frame(WINDOW_LOG_20, &a2);
+    let long = record("n1", 20_000);
+    let usual_long = sized_frame(WINDOW_LOG_20, &long);
+    let skip4 = skippable_frame(b"skip");
+    let x = sized_frame(WINDOW_LOG_20, &record("x9", 50));
+    let holding_x = skippable_frame(&x);
+    let mut past_edge = x.clone();
+    past_edge.resize(16_400, 0);
+    let past_edge = skippable_frame(&past_edge);
+    assert!(frame_a.len() + 8 < 16_384 && frame_a.len() + past_edge.len() > 16_384);
+
+    assert_eq!(
+        checked(
+            Compression::Zstd,
+            &[&frame_a[..], &skip4, &frame_a2].concat()
+        ),
+        Ok([&a[..], &a2].concat())
+    );
+    assert_eq!(
+        checked(
+            Compression::Zstd,
+            &[&frame_a[..], &skip4, &usual_a2, &usual_long].concat()
+        ),
+        Ok([&a[..], &a2, &long].concat())
+    );
+    assert_eq!(
+        checked(
+            Compression::Zstd,
+            &[&frame_a[..], &past_edge, &usual_a2].concat()
+        ),
+        Ok([&a[..], &a2].concat())
+    );
+
+    let g = record("g1", 16_362);
+    assert_eq!(sized_frame(WINDOW_LOG_28, &g).len(), 16_380);
+    let tails = [
+        Vec::new(),
+        skip4.clone(),
+        [&skip4[..], &frame_a2].concat(),
+        [&skip4[..], &usual_a2, &usual_long].concat(),
+        [&holding_x[..], &usual_a2].concat(),
+        [&past_edge[..], &frame_a2].concat(),
+        [&usual_long[..], &frame_a2].concat(),
+        usual_a2[..usual_a2.len() - 1].to_vec(),
+        frame_a2[..12].to_vec(),
+        skip4[..10].to_vec(),
+        b"junk".to_vec(),
+    ];
+    for content in [&a, &g] {
+        let one_pass = sized_frame(WINDOW_LOG_28, content);
+        let usual = sized_frame(WINDOW_LOG_20, content);
+        for (i, tail) in tails.iter().enumerate() {
+            assert_eq!(
+                checked(Compression::Zstd, &[&one_pass[..], tail].concat()),
+                checked(Compression::Zstd, &[&usual[..], tail].concat()),
+                "a first frame of {} bytes, tail {i}",
+                one_pass.len()
+            );
+        }
+    }
 }

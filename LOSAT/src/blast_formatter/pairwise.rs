@@ -6467,11 +6467,19 @@ fn pairwise_hit(
         // The rows' residues shown as `-`, of every program's rows: a nucleotide row past the end
         // of the Bioseq that NCBI's scope finds for it shows them too. Where the row's letters
         // can be `-` (a protein's, a translation's, `RowSequence::gap_letters`), the letters say
-        // which (`stored_gap_columns`); else only the fills past the Bioseq's end are.
+        // which (`stored_gap_columns`); else only the fills past the Bioseq's end are. That key
+        // holds only while every reader of such a row gives no `-` and the map fills each of the
+        // row's letter segments with `-`: debug builds check it against the scan of the letters.
         let residue_gaps = |row: usize, letters_row: &[u8], fills: ColumnRuns| {
             if core.aln.width(row) != 1 || letters.gap_letters(row) {
                 stored_gap_columns(&core.aln, letters_row, row)
             } else {
+                debug_assert_eq!(
+                    fills,
+                    stored_gap_columns(&core.aln, letters_row, row),
+                    "row {row}: letters without `-` (`RowSequence::gap_letters`) show it only in \
+                     the fills"
+                );
                 fills
             }
         };
@@ -6589,7 +6597,10 @@ fn pairwise_hit(
 /// a mask by the map (`GetAlnPosFromSeqPos`, the row's starts and lengths), where these columns
 /// are residues (`blast_engine::set_row_masks`). The segments are the map's, in its order: those
 /// of the Dense-seg reversed where its first strand is minus (`hsp_core`, a minus-strand BLASTN
-/// HSP).
+/// HSP). `pairwise_hit` scans the letters so only for a row whose letters can be `-` (a row of
+/// width 3, or one whose `RowSequence::gap_letters` is set); a row whose letters hold no `-` takes
+/// its columns from the fills of `AlnMap::whole_aln_row` (`AlnRows::fills`), which debug builds
+/// check against this scan.
 fn stored_gap_columns(aln: &AlnMap<'_>, letters: &[u8], row: usize) -> ColumnRuns {
     if !letters.contains(&b'-') {
         return ColumnRuns::new();

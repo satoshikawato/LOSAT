@@ -473,7 +473,9 @@ pub struct PairwiseHit {
     /// NCBIstdaa 0, which makeblastdb stores for a `-` of a protein FASTA): residues of the
     /// subject that the row shows as the letter of a gap. In blast_formatter also a column that
     /// the Seq-align gives the row past the end of the Bioseq read for it, which the row shows as
-    /// `-` (`stored_gap_columns` there). Empty when the subject holds none.
+    /// `-`: from the fills of `AlnMap::whole_aln_row` for a row whose letters hold no `-`, else
+    /// from the scan of its letters (`stored_gap_columns` there). Empty when the subject holds
+    /// none.
     /// NCBI counts the coordinates of the rows by the Dense-seg, where these columns are
     /// residues (`write_hsp_rows`).
     pub subject_stored_gaps: crate::report::row_letters::ColumnRuns,
@@ -481,7 +483,8 @@ pub struct PairwiseHit {
     /// ncbieaa, 0 of ncbistdaa, which a PSSM query of `-in_pssm` can hold): residues of the query
     /// that the row shows as the letter of a gap, as `subject_stored_gaps` are the subject's.
     /// In blast_formatter also a column that the Seq-align gives the row past the end of the
-    /// Bioseq read for it (`stored_gap_columns` there). Empty when the query holds none.
+    /// Bioseq read for it, as for `subject_stored_gaps` (the fills of `AlnMap::whole_aln_row`, or
+    /// `stored_gap_columns` there). Empty when the query holds none.
     pub query_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// How the reports compare the letters of `query_seq` (`row_letters::QueryCase`): a record's
     /// row, whose lower case is a mask, or a PSSM query's Bioseq letters as they are.

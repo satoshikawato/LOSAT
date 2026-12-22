@@ -24,9 +24,10 @@ use crate::config::ScoringMatrix;
 /// Columns (0-based) of an alignment row as runs, each its first column and its count, in
 /// increasing order and apart (a run that would start where the one before ends extends it): the
 /// columns whose `-` is a residue (`pairwise::PairwiseHit::query_stored_gaps`,
-/// `subject_stored_gaps`). A row past the end of its record's letters shows them as one run per
-/// segment (`query_anchored::aln_vec::AlnMap::whole_aln_row`), which `contains` searches in
-/// `log2` of the runs, not of the columns.
+/// `subject_stored_gaps`). A row past the end of its record's letters shows them as at most one
+/// run per segment (adjacent filled segments make one run;
+/// `query_anchored::aln_vec::AlnMap::whole_aln_row`), which `contains` searches in `log2` of the
+/// runs, not of the columns.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ColumnRuns(Vec<(u32, u32)>);
 

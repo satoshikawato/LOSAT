@@ -1163,9 +1163,10 @@ impl<'d> AlnMap<'d> {
     /// `whole_aln_letters` of row `row`, with the columns of its segments where it has letters
     /// that the gap character fills past the letters that its sequence holds (`GetSeqString`
     /// gives fewer than the segment's length: a record shorter than the Seq-align's row) added to
-    /// `fills` (columns from the row's first; one run a segment, after the runs that `fills`
-    /// holds): blast_formatter's pairwise HSPs (`pairwise::read_aln_rows`), whose `-` there is a
-    /// residue of the row.
+    /// `fills` (columns from the row's first; at most one run a segment, as a run that starts
+    /// where the one before ends extends it, after the runs that `fills` holds):
+    /// blast_formatter's pairwise HSPs (`pairwise::read_aln_rows`), whose `-` there is a residue
+    /// of the row.
     pub(crate) fn whole_aln_row(
         &self,
         row: usize,

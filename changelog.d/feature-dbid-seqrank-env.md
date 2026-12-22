@@ -3,5 +3,5 @@
   accession in the Seq-align ids of `-outfmt 11`, `15` and `16`, and name a database entry with several definition
   lines by its accession's line (also in `-outfmt 0` and the tabular `sseqid` and `sacc`); `blast_formatter` names
   the `-subject` sequences of `-outfmt 15` and `16` the same way. A value that NCBI BLAST+ cannot read (`junk`)
-  ends the program where NCBI BLAST+ ends it, at its first rank of a gi, with the same message and exit status;
-  runs that rank no gi complete.
+  ends the program where NCBI BLAST+ ends it, at its first rank of a gi, with NCBI BLAST+'s message (naming the
+  environment variable) and exit status; runs that rank no gi complete.

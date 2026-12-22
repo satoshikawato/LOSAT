@@ -54,8 +54,13 @@ class LineMentionTest(unittest.TestCase):
 class FilesTest(unittest.TestCase):
     def test_its_example_lines_are_not_citations(self) -> None:
         # files() leaves this file out, as it leaves out the script itself: its example lines would
-        # count as citing lines in `list --all`.
+        # count as citing lines in `list --all`. The other files of both folders stay in.
         self.assertEqual(line_ids.TESTS, Path(__file__).resolve())
+        listed = set(line_ids.files(True))
+        self.assertEqual({line_ids.TESTS, line_ids.SELF} & listed, set())
+        folders = {path.parent for path in listed}
+        self.assertIn(line_ids.TESTS.parent, folders)
+        self.assertIn(line_ids.SELF.parent, folders)
 
 
 if __name__ == "__main__":

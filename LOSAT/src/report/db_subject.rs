@@ -177,14 +177,12 @@ pub fn forced_accession<'a>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-998
 /// What the reports that read a subject's Bioseq by its Seq-align id write of it
 /// ([`ParsedSubject::fetched_with_scope`]): its taxids or their names (`taxonomy`: outfmt 13 to
-/// 16, a table of taxonomy fields, the organism report of outfmt 18), and the subject where
-/// NCBI's scope gets no Bioseq for that id (`empty_handle`: every such report but the organism
-/// report, which leaves the HSPs of an empty handle out,
-/// `report::tax_report::TaxSubjects::throws`).
+/// 16, a table of taxonomy fields, the organism report of outfmt 18). A subject whose handle is
+/// empty (`ParsedSubject::empty_handle`) is written by every report as NCBI writes it, the
+/// organism report leaving its HSPs out (`report::tax_report::TaxSubjects::throws`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BioseqReads {
     pub taxonomy: bool,
-    pub empty_handle: bool,
 }
 
 /// What NCBI's lookup of a subject's Seq-align id in its database finds where that is not the
@@ -322,8 +320,10 @@ pub enum GivenBuild {
     /// A Bioseq that NCBI's scope does not get for the Seq-align id, so its handle is null: the
     /// data loader does not keep that sequence, or the line it builds the Bioseq of does not hold
     /// the id as the scope finds it (`gi|777` of `lcl|777 ^A gi|777`; `pdb|1ABC|` of
-    /// `pdb|1ABC|AB`, line RG-KB item 12i; `common::database::scope_bioseq`).
-    Null,
+    /// `pdb|1ABC|AB`, line RG-KB item 12i; `common::database::scope_bioseq`): that sequence's
+    /// length, which NCBI's `GetSequenceLength` reads by the Seq-align id without the Bioseq
+    /// (`ParsedSubject::given_length`).
+    Null(usize),
     /// A Bioseq that holds the Seq-align id (the scope finds it by an id of its definition line
     /// that holds the id or its local form, `scope_bioseq`'s `bioseq`): a holder whose record the
     /// writers write ([`ParsedSubject::lookup_gives_holder`]).
@@ -345,7 +345,20 @@ impl GivenBuild {
     pub fn thrown_length(self) -> Option<usize> {
         match self {
             GivenBuild::Throws(length) => Some(length),
-            GivenBuild::Unread | GivenBuild::Null | GivenBuild::Bioseq | GivenBuild::Unsure => None,
+            GivenBuild::Unread | GivenBuild::Null(_) | GivenBuild::Bioseq | GivenBuild::Unsure => {
+                None
+            }
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    /// The length that NCBI's `GetSequenceLength` reads of the sequence that the lookup gives,
+    /// where the formatters read no Bioseq of it for the Seq-align id: its build throws
+    /// ([`GivenBuild::Throws`]) or the scope gets none ([`GivenBuild::Null`]).
+    pub fn read_length(self) -> Option<usize> {
+        match self {
+            GivenBuild::Throws(length) | GivenBuild::Null(length) => Some(length),
+            GivenBuild::Unread | GivenBuild::Bioseq | GivenBuild::Unsure => None,
         }
     }
 }
@@ -5625,13 +5638,37 @@ impl ParsedSubject {
     /// Bioseq NCBI's scope does not get for that id (`FoundInstead::Sequence`,
     /// `GivenBuild::Null`, which `common::database` sets from that sequence's definition lines,
     /// never `GivenBuild::Unread`: `pdb|1ABC|` of `pdb|1ABC|AB`, line RG-KB item 12i): the Bioseq
-    /// handle that the formatters get is empty, as with `scope_finds_none`. The organism report
-    /// leaves its HSPs out (`report::tax_report::TaxSubjects::throws`); the other formats write
-    /// `Unknown` or the id's accession, a table with fields left from the row before, or stop,
-    /// which LOSAT refuses (`fetched_with_scope`).
+    /// handle that the formatters get is empty, as with `scope_finds_none` ([`Self::empty_handle`]),
+    /// while the loads read that sequence's blob (its header, its taxids).
     pub fn scope_finds_none_of_other(&self) -> bool {
         matches!(self.resolution.found, Some(FoundInstead::Sequence(_)))
-            && self.resolution.gives_build == GivenBuild::Null
+            && matches!(self.resolution.gives_build, GivenBuild::Null(_))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
+    /// Whether the Bioseq handle that NCBI's formatters get for the Seq-align id is empty: the
+    /// scope gets no Bioseq for the id where the lookup gives this sequence (`scope_finds_none`,
+    /// line RG-KB item 12) or another one first (`scope_finds_none_of_other`: `pdb|1ABC|` after
+    /// `pdb|1ABC|A`, line DBID item pdbblank, which supersedes the refusal of line RG-KB item 12i,
+    /// KB-12i-2 and KB-12i-c-1). The formatters cannot tell the two apart, so every format writer
+    /// asks this one predicate and writes the `catch` of its read, or skips the subject, as NCBI
+    /// does (outfmt 0 `Unknown` and `no longer exists in database`, XML `Unknown`, the tabular
+    /// rows of a failed lookup, `LookupFailure::empty_handle`, the organism report leaves its
+    /// HSPs out); the lengths that NCBI reads without the Bioseq are the lookup's
+    /// ([`Self::read_length`]). What is loaded differs, and the load side asks the two apart.
+    pub fn empty_handle(&self) -> bool {
+        self.scope_finds_none || self.scope_finds_none_of_other()
+    }
+
+    /// LOSAT's words for why the handle is empty (`empty_handle`), after the Seq-align id in a
+    /// refusal at a row where NCBI has no result (`report::tabular::failed_database_subject`).
+    pub fn empty_handle_cause(&self) -> String {
+        match &self.resolution.found {
+            Some(FoundInstead::Sequence(other)) if self.scope_finds_none_of_other() => format!(
+                "by which NCBI BLAST+'s lookup gives database sequence {other} first, whose Bioseq NCBI BLAST+'s scope does not get for that id"
+            ),
+            _ => "by which NCBI BLAST+'s scope gets no Bioseq (its data loader looks up the id with the PDB chain of the id's handle, which no stored id holds)".to_owned(),
+        }
     }
 
     /// The reason of LOSAT's refusal of this subject where the lookup of its Seq-align id gives
@@ -5649,11 +5686,11 @@ impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1576-1589
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:886-892
     /// Whether the outfmt 0 to 4 description line of the subject prints a GI that nothing set:
-    /// with an empty Bioseq handle (`scope_finds_none`) NCBI's description info keeps the GI it
+    /// with an empty Bioseq handle (`empty_handle`) NCBI's description info keeps the GI it
     /// was allocated with, which `-show_gis` prints when it is positive (a different number in
     /// each run; probe `probe_gis` of line RG-KB item 12).
     pub fn description_gi_unset(&self) -> bool {
-        self.scope_finds_none && self.show_gis
+        self.empty_handle() && self.show_gis
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
@@ -5715,13 +5752,16 @@ impl ParsedSubject {
     }
 
     /// The length of the sequence that NCBI's lookup of the Seq-align id gives where that is
-    /// another sequence whose Bioseq's build throws (`GivenBuild::Throws`), which NCBI
-    /// writes in place of this record's own after the `catch` of its load
-    /// ([`ParsedSubject::thrown_length`]; the `Hit` of XML2 and JSON,
-    /// `blast_xml::SubjectNames::of_thrown`). `None` for every other subject.
+    /// another sequence whose Bioseq's build throws (`GivenBuild::Throws`) or whose Bioseq the
+    /// scope does not get for the id (`GivenBuild::Null`, `scope_finds_none_of_other`), which
+    /// NCBI writes in place of this record's own where it reads the length without the Bioseq
+    /// ([`ParsedSubject::thrown_length`], [`ParsedSubject::read_length`]; the `Hit` of XML2 and
+    /// JSON, `blast_xml::SubjectNames::of_thrown` and `of_parsed`: probe pv4 of line DBID item
+    /// pdbblank, `len` 320 of `pdb|1ABC|A` for the 300 letters of `pdb|1ABC|`). `None` for every
+    /// other subject.
     pub fn given_length(&self) -> Option<usize> {
         match self.resolution.found {
-            Some(FoundInstead::Sequence(_)) => self.resolution.gives_build.thrown_length(),
+            Some(FoundInstead::Sequence(_)) => self.resolution.gives_build.read_length(),
             _ => None,
         }
     }
@@ -5947,22 +5987,14 @@ impl ParsedSubject {
     /// formatters do not find it (the lookup's answer is not read); every other subject
     /// (`HitLoad::Loaded`, `HitLoad::Refused`) is refused as above, a lookup that fails on a file
     /// among them (outfmt 17 here, before any byte is written; the reason of a run whose formats
-    /// refuse it, `HitLoad::Refused`), for reports that write a subject whose handle is empty
-    /// (`BioseqReads::empty_handle`).
+    /// refuse it, `HitLoad::Refused`). A subject whose handle is empty
+    /// (`ParsedSubject::empty_handle`) is no refusal: every report writes it.
     pub fn fetched(&self, taxonomy: bool, load: HitLoad) -> Result<(), String> {
-        self.fetched_with_scope(
-            BioseqReads {
-                taxonomy,
-                empty_handle: true,
-            },
-            load,
-            false,
-        )
+        self.fetched_with_scope(BioseqReads { taxonomy }, load, false)
     }
 
-    /// `fetched` with what the reports that read the subject's Bioseq write of it (`reads`:
-    /// where the organism report alone reads it, a subject whose Bioseq the scope does not get,
-    /// `scope_finds_none_of_other`, is left out as NCBI leaves it out) and `seen_by_scope`:
+    /// `fetched` with what the reports that read the subject's Bioseq write of it (`reads`) and
+    /// `seen_by_scope`:
     /// whether every reporting query's scope finds a query for this subject's Seq-align id
     /// (`report::query_bioseq::FoundShown::scope_finds`: a noted query Bioseq or a generated id),
     /// in which case NCBI's scope returns the query Bioseq before calling the BLAST database data
@@ -6126,9 +6158,6 @@ impl ParsedSubject {
         }
         match found {
             None => Ok(()),
-            // The organism report leaves out the HSPs of a subject whose Bioseq the scope does
-            // not get (`report::tax_report::TaxSubjects::throws`), as NCBI does.
-            Some(_) if !reads.empty_handle && self.scope_finds_none_of_other() => Ok(()),
             Some(found) => self
                 .found_reason(found, reads.taxonomy, refused)
                 .map_or(Ok(()), Err),
@@ -6162,9 +6191,9 @@ impl ParsedSubject {
             {
                 self.scope_unsure_reason(*other)
             }
-            FoundInstead::Sequence(other) if self.scope_finds_none_of_other() => format!(
-                "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives database sequence {other} first, whose Bioseq NCBI BLAST+'s scope does not get for that id (depending on the format and its fields, NCBI BLAST+ 2.17.0 writes Unknown or the id's accession for it with fields left from the row before, leaves it out, or stops; LOSAT does not write that yet)"
-            ),
+            // The formatters' handle is empty (`empty_handle`): every format writes it as NCBI
+            // does, and the loads read that sequence's blob (line DBID item pdbblank).
+            FoundInstead::Sequence(_) if self.scope_finds_none_of_other() => return None,
             FoundInstead::Sequence(other) => format!(
                 "has the Seq-align id {id}, by which NCBI BLAST+'s lookup gives database sequence {other} first (NCBI BLAST+ 2.17.0 writes that sequence's names and letters, or stops)"
             ),
@@ -6802,11 +6831,11 @@ impl ParsedSubject {
     /// Seq-id (`description_meets_lineless_line`).
     pub fn description_line(&self, protein: bool) -> (Vec<u8>, Defline, bool) {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:388-394
-        // The scope's Bioseq handle is empty (`scope_finds_none`): `x_FillDeflineAndId` returns at
+        // The scope's Bioseq handle is empty (`empty_handle`): `x_FillDeflineAndId` returns at
         // once, which leaves the Seq-align id and `Unknown` as the `catch` does (without the
         // `catch`'s links, `HtmlReport::description_links`; its GI is never set,
         // `description_gi_unset`).
-        let mut title = if self.scope_finds_none {
+        let mut title = if self.empty_handle() {
             let (start, title) = self.thrown_description();
             return (start, title, true);
         } else {
@@ -7067,7 +7096,7 @@ impl ParsedSubject {
         every_line: bool,
         html: Option<HtmlHeading<'_>>,
     ) -> std::io::Result<Result<Vec<u8>, Vec<u8>>> {
-        if self.scope_finds_none {
+        if self.empty_handle() {
             return Ok(Err(self.skipped_id().to_vec()));
         }
         let mut out = Vec::new();
@@ -7171,8 +7200,8 @@ impl ParsedSubject {
     pub fn heading_skipped_id(&self, protein: bool, every_line: bool) -> Option<Vec<u8>> {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1952-1981
         // `CAlnVec::GetBioseqHandle` throws on a subject whose Bioseq the scope does not get
-        // (`scope_finds_none`), before any heading.
-        if self.scope_finds_none || self.has_lineless_line() {
+        // (`empty_handle`), before any heading.
+        if self.empty_handle() || self.has_lineless_line() {
             return Some(self.skipped_id().to_vec());
         }
         let generated = self.set.deflines.iter().any(|defline| {

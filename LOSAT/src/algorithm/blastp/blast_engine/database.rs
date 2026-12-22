@@ -4835,9 +4835,9 @@ impl ListedTitles<'_> {
             let ordinal = self.listed.ordinals[rank];
             if let Some(subject) = self.parsed_subject(rank) {
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
-                // No ids where the scope gets no Bioseq (`scope_finds_none`) or the lookup throws
+                // No ids where the scope gets no Bioseq (`empty_handle`) or the lookup throws
                 // (`ParsedSubject::tabular_ids`).
-                let found = if subject.scope_finds_none() {
+                let found = if subject.empty_handle() {
                     None
                 } else {
                     match subject.tabular_ids(true) {

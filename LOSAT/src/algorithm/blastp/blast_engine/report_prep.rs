@@ -3002,14 +3002,6 @@ pub(super) fn subject_reads(
             BlastpReport::CustomTabular(spec) => spec.needs().taxonomy,
             _ => false,
         }),
-        // The organism report (outfmt 18, whose spec writes no rows) leaves out a subject whose
-        // handle is empty; every other report that reads the subjects writes it.
-        empty_handle: format_plans.iter().any(|outfmt| match outfmt {
-            BlastpReport::CustomTabular(spec) => {
-                spec.writes_rows() && spec.reads_subject(crate::blastinput::app::Program::Blastp)
-            }
-            report => report.reads_subjects(),
-        }),
     };
     let words = format_plans.iter().fold(
         crate::report::tabular::PrintedIds::default(),

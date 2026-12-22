@@ -6454,10 +6454,7 @@ fn a_found_hit_whose_load_throws_where_its_held_report_is_made_is_caught_or_refu
         crate::seqdb::GET_BIOSEQ_SITE,
         crate::seqdb::NO_TARGET_IN_HEADERS.as_bytes(),
     );
-    let reads = BioseqReads {
-        taxonomy: false,
-        empty_handle: true,
-    };
+    let reads = BioseqReads { taxonomy: false };
     let ordered = FormatThrow::from(Some(RunThrow::every_row(AfterThrow::EndsReport)));
     let mut wrong = Vec::new();
     for (case, call, arrives, loads_q) in cases {
@@ -7814,7 +7811,7 @@ fn a_lookup_that_gives_a_holder_writes_the_holder() {
     assert!(walk.take_held().is_empty());
     for (build, load) in [
         (GivenBuild::Throws(150), HitLoad::Throws),
-        (GivenBuild::Null, HitLoad::Loaded),
+        (GivenBuild::Null(150), HitLoad::Loaded),
     ] {
         let own = subject(build);
         assert!(!own.lookup_gives_holder(holder));
@@ -7824,12 +7821,14 @@ fn a_lookup_that_gives_a_holder_writes_the_holder() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:996-998
-// Line RG-KB item 12i: where the lookup of the Seq-align id gives another sequence first whose
-// Bioseq the scope does not get for that id (`GivenBuild::Null`: `pdb|1ABC|` of `pdb|1ABC|AB`),
-// the formatters' handle is empty. The reports that write such a subject refuse it with what
-// NCBI writes; the organism report alone, which leaves its HSPs out, does not refuse it.
+// NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+// Line RG-KB item 12i, line DBID item pdbblank: where the lookup of the Seq-align id gives another
+// sequence first whose Bioseq the scope does not get for that id (`GivenBuild::Null`: `pdb|1ABC|`
+// of `pdb|1ABC|AB`), the formatters' handle is empty (`empty_handle`), as where the scope gets
+// none for the subject's own record: every report writes it as NCBI does (no refusal), and the
+// length that NCBI reads without the Bioseq is that of the sequence the lookup gives.
 #[test]
-fn another_sequence_without_a_bioseq_is_left_out_by_the_organism_report_alone() {
+fn another_sequence_without_a_bioseq_is_an_empty_handle() {
     let other = DbSequence::of_unrestricted(0);
     let subject = |gives_build: GivenBuild| {
         sequence(vec![gb("AAA00001", 1)], 1).resolved(ScopeResolution {
@@ -7839,27 +7838,37 @@ fn another_sequence_without_a_bioseq_is_left_out_by_the_organism_report_alone() 
             ..ScopeResolution::default()
         })
     };
-    let organism_report = BioseqReads {
-        taxonomy: true,
-        empty_handle: false,
-    };
-    let null = subject(GivenBuild::Null);
+    let organism_report = BioseqReads { taxonomy: true };
+    let null = subject(GivenBuild::Null(150));
     assert!(null.scope_finds_none_of_other());
     assert!(!null.scope_finds_none());
-    assert!(null
-        .fetched(false, HitLoad::Loaded)
-        .unwrap_err()
-        .contains("writes Unknown or the id's accession for it with fields left"));
+    assert!(null.empty_handle());
+    assert_eq!(null.fetched(false, HitLoad::Loaded), Ok(()));
+    assert_eq!(null.fetched(true, HitLoad::Loaded), Ok(()));
     assert_eq!(
         null.fetched_with_scope(organism_report, HitLoad::Loaded, false),
         Ok(())
     );
+    // `GetSequenceLength` of the sequence that the lookup gives (probe pv4: `len` 320 of
+    // `pdb|1ABC|A` for the 300 letters of `pdb|1ABC|`), not a thrown length.
+    assert_eq!(null.given_length(), Some(150));
+    assert_eq!(null.read_length(7), 150);
+    assert_eq!(null.thrown_length(7), 0);
+    assert!(!null.bioseq_load_throws());
+    // The outfmt 0 description line and heading of the `catch`, as for an empty handle of the
+    // subject's own record.
+    let (_, title, caught) = null.description_line(true);
+    assert!(caught);
+    assert_eq!(title.text, b"Unknown");
+    assert!(null.heading(true, false, None).unwrap().is_err());
+    assert!(null.heading_skipped_id(true, false).is_some());
     // Where the other sequence's header holds no parsed Seq-ids (an ordinal header,
     // `gnl|BL_ORD_ID|` of its own number: NCBI's scope gets its Bioseq and writes it, review 1
     // F1 of item 12i), nothing is known of its build (`GivenBuild::Unread`): no empty handle, and
     // the organism report refuses it with the lookup's refusal, as the other reports do.
     let unread = subject(GivenBuild::Unread);
     assert!(!unread.scope_finds_none_of_other());
+    assert!(!unread.empty_handle());
     let refused = unread
         .fetched_with_scope(organism_report, HitLoad::Loaded, false)
         .unwrap_err();
@@ -7871,6 +7880,7 @@ fn another_sequence_without_a_bioseq_is_left_out_by_the_organism_report_alone() 
     // refusal of the load that throws (`bioseq_load_throws_reason`), as for any other report.
     let thrown = subject(GivenBuild::Throws(150));
     assert!(!thrown.scope_finds_none_of_other());
+    assert!(!thrown.empty_handle());
     let refused = thrown
         .fetched_with_scope(organism_report, HitLoad::Loaded, false)
         .unwrap_err();
@@ -7880,6 +7890,7 @@ fn another_sequence_without_a_bioseq_is_left_out_by_the_organism_report_alone() 
     // holder and no empty handle: every report, the organism report too, refuses it.
     let unsure = subject(GivenBuild::Unsure);
     assert!(!unsure.scope_finds_none_of_other());
+    assert!(!unsure.empty_handle());
     assert!(!unsure.lookup_gives_holder(other));
     for refused in [
         unsure.fetched(false, HitLoad::Loaded).unwrap_err(),
@@ -8078,10 +8089,7 @@ fn only_the_sequence_whose_build_throws_stops_a_load_by_the_id_alike() {
     assert!(failed.prefetch_stops().is_some());
     assert!(!failed.throws_alike_from(own));
     // L1: hidden by a query of the scope, X is not refused here (X7's refusal speaks), as the dual record.
-    let tables = BioseqReads {
-        taxonomy: false,
-        empty_handle: true,
-    };
+    let tables = BioseqReads { taxonomy: false };
     assert_eq!(x.fetched_with_scope(tables, HitLoad::Loaded, true), Ok(()));
     assert_eq!(
         dual().fetched_with_scope(tables, HitLoad::Loaded, true),

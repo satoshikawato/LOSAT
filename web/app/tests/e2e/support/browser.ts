@@ -122,7 +122,8 @@ export async function setQuota(page: Page, bytes: number | null): Promise<void> 
  * 44-61, the status not there yet, and in 4 of 9 new pages of a Firefox pinned to one CPU (line WUX, WUX-WMF-OPENAPP,
  * 2026-12-23). It bounds
  * this one step: the mount before it keeps Playwright's 5 s. `storageStarted` adds it to the test's time limit while it
- * waits (withStepTime), so that the test's own limit (Playwright's 30 s in most specs) does not cut it short.
+ * waits (withStepTime), so that the test's own limit (Playwright's 30 s in the specs that keep it, as storage.spec.ts and
+ * private-window.spec.ts) does not cut it short.
  */
 export const STORAGE_START_TIMEOUT = 60_000;
 

@@ -25,9 +25,11 @@ export type DescribedPanel = 'search-panel' | 'wm-panel' | 'ms-panel' | 'mk-pane
  * too) answers from the FakeEngine on the page's thread, and starts nothing in the Data worker: there `described` says
  * nothing of the Data worker. Its time follows the machine's load: 30 s ran out for the search form under a local load
  * average of 36-97 (masking-tool.spec.ts, WW4c R1 Firefox and WW4c final WebKit) where the same test passed alone, and the
- * tool tabs had waited 60 s. `described` adds it to the test's time limit while it waits (withStepTime): in a test with
- * Playwright's default 30 s, as about 450 of the e2e tests' 500 are, the test's limit had come first, and the describe
- * never had this time (line WUX, WUX-WMF-OPENAPP, 2026-12-23).
+ * tool tabs had waited 60 s. `described` adds it to the test's time limit while it waits (withStepTime), for every
+ * describe: after the page opens, after each change of the program or task (`program`), and in each tool tab. Each one
+ * waits for the engine, whose time follows the load, and not for the test's own work. In a test with Playwright's
+ * default 30 s (about 100 of the 599 tests that `playwright test --list` gives for Chromium keep it) the test's limit had
+ * come first, and the describe never had this time (line WUX, WUX-WMF-OPENAPP, 2026-12-23).
  */
 export const ENGINE_DESCRIBE_TIMEOUT = 60_000;
 
@@ -65,7 +67,8 @@ export type CheckAnswer = 'idle' | 'ok' | 'invalid' | 'unavailable';
  * takes its turn there after the run in progress. Playwright's 5 s ran out before the first check reached the worker
  * under a local load average of 60-97: in WebKit the two files took 3.0 s to arrive and the worker was created 5.0 s
  * after the check was asked (line WW, WW4j: seqdb-names.spec.ts in WebKit, window-masker-tool.spec.ts in Chromium).
- * `checked` adds it to the test's time limit while it waits (withStepTime), as `described` does ENGINE_DESCRIBE_TIMEOUT.
+ * `checked` adds it to the test's time limit while it waits (withStepTime), for every check of a tool tab's words and not
+ * only the first, as `described` does ENGINE_DESCRIBE_TIMEOUT: each waits for its turn on the Engine worker.
  */
 export const ENGINE_CHECK_TIMEOUT = 60_000;
 
@@ -108,14 +111,23 @@ export async function showDotPlot(page: Page): Promise<void> {
   await expect(section.getByTestId('dotplot-canvas')).toBeVisible();
 }
 
+/**
+ * How long a test waits for an input source to be read, and then for the engine's check of it (`settled`), each. Both
+ * add it to the test's time limit while they wait (withStepTime): above Playwright's default test limit of 30 s, a wait
+ * of a helper goes through withStepTime (tests/unit/e2e-waits.test.ts), since the specs of every limit call it.
+ */
+export const SOURCE_READ_TIMEOUT = 30_000;
+
 /** Waits until input source `index` of a role is read, and its engine check (if any) has answered. */
 export async function settled(page: Page, role: Role, index = 0): Promise<void> {
   const source = page.getByTestId(`${role}-source-${index}`);
-  await expect(source).toHaveAttribute('data-status', /ready|failed/, { timeout: 30_000 });
+  await withStepTime(SOURCE_READ_TIMEOUT, () => expect(source).toHaveAttribute('data-status', /ready|failed/, { timeout: SOURCE_READ_TIMEOUT }));
   if ((await source.getAttribute('data-status')) === 'ready') {
-    await expect(page.getByTestId(`${role}-source-${index}-check`)).not.toHaveAttribute('data-check', 'pending', {
-      timeout: 30_000,
-    });
+    await withStepTime(SOURCE_READ_TIMEOUT, () =>
+      expect(page.getByTestId(`${role}-source-${index}-check`)).not.toHaveAttribute('data-check', 'pending', {
+        timeout: SOURCE_READ_TIMEOUT,
+      }),
+    );
   }
 }
 
@@ -137,6 +149,12 @@ export async function openFiles(
 }
 
 /**
+ * How long a test waits for the FASTA files opened in a tool tab to be read (`openToolFasta`), which it adds to the test's
+ * time limit while it waits (withStepTime), as `settled` does SOURCE_READ_TIMEOUT.
+ */
+export const TOOL_FILES_READ_TIMEOUT = 60_000;
+
+/**
  * Opens FASTA files in WindowMasker (`wm`) or Masking (`ms`), and waits until all of the form are read: until then Run LOSAT
  * can start no run and say "Wait until the opened files finish reading." (application/fasta-tool-draft.ts, `runInputs`).
  */
@@ -144,7 +162,9 @@ export async function openToolFasta(page: Page, prefix: 'wm' | 'ms', files: Para
   await page.getByTestId(`${prefix}-fasta-files`).setInputFiles(files);
   const items = page.getByTestId(`${prefix}-fasta-list`).locator('[data-status]');
   await expect(items).not.toHaveCount(0);
-  await expect(items.and(page.locator(':not([data-status="ready"])'))).toHaveCount(0, { timeout: 60_000 });
+  await withStepTime(TOOL_FILES_READ_TIMEOUT, () =>
+    expect(items.and(page.locator(':not([data-status="ready"])'))).toHaveCount(0, { timeout: TOOL_FILES_READ_TIMEOUT }),
+  );
 }
 
 /** Opens the record list of a source (it starts closed). */
@@ -185,23 +205,34 @@ export async function submit(page: Page): Promise<void> {
   await page.getByTestId('run-losat').click();
 }
 
+/**
+ * How long a test waits for a run to end by default (`waitStatus`; a test with longer runs gives its own). The wait adds
+ * it to the test's time limit while it waits (withStepTime): with Playwright's default 30 s, the tests that wait for a run
+ * (smoke.spec.ts, unavailable.spec.ts and psiblast-ui.spec.ts among them) stopped at their own limit first, with "Test
+ * timeout of 30000ms exceeded" in place of the run's number and the browser's threads (line WUX, WUX-WMF-OPENAPP,
+ * 2026-12-23).
+ */
+export const RUN_END_TIMEOUT = 120_000;
+
 /** Waits until run `run` ends, and fails with its error if it ends otherwise than `status`. */
 export async function waitStatus(
   page: Page,
   run: number,
   status: 'completed' | 'cancelled' | 'failed',
-  timeout = 120_000,
+  timeout = RUN_END_TIMEOUT,
 ): Promise<void> {
   const option = page.getByTestId(`run-${run}-option`);
-  try {
-    await expect(option).toHaveAttribute('data-status', /^(completed|cancelled|failed)$/, { timeout });
-  } catch (error) {
-    // A run that did not end: whether the browser's threads run (a slow search) or wait, and where (browser-threads.ts).
-    const threads = await describeBrowserThreads();
-    if (threads === undefined || !(error instanceof Error)) throw error;
-    error.message = `${error.message}\n\n${threads}`;
-    throw error;
-  }
+  await withStepTime(timeout, async () => {
+    try {
+      await expect(option).toHaveAttribute('data-status', /^(completed|cancelled|failed)$/, { timeout });
+    } catch (error) {
+      // A run that did not end: whether the browser's threads run (a slow search) or wait, and where (browser-threads.ts).
+      const threads = await describeBrowserThreads();
+      if (threads === undefined || !(error instanceof Error)) throw error;
+      error.message = `${error.message}\n\n${threads}`;
+      throw error;
+    }
+  });
   const actual = await option.getAttribute('data-status');
   if (actual !== status) {
     const error = await runMessage(page, run);

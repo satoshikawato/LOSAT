@@ -11,7 +11,7 @@ import { BUILD_TIMEOUT } from './build-timeout';
 import { navigate } from './navigate';
 import { E2E_ORIGIN } from './origin';
 import { described, paste, showOutput, submit } from './search';
-import { addStepTime, test } from './test';
+import { test, withStepTime } from './test';
 
 export const ORIGIN = E2E_ORIGIN;
 
@@ -114,14 +114,15 @@ export async function setQuota(page: Page, bytes: number | null): Promise<void> 
  * the directories of ended sessions; the page asks for the status every 250 ms until the cleanup has ended
  * (coordinator.ts). The application bounds none of these steps (session.ts), so the step has no time of its own to adopt:
  * all but the first are the browser's own storage work, whose time follows the machine's load, and this bound is set
- * above what a loaded machine was seen to take. In the build without the engine (FakeEngine), where every number here
- * was measured: in Firefox the status came 0.5 to 27 s after the navigation at a local load average of 28-52 (line WUX,
- * 2026-12-09); the cleanup was done 0.45 to 5.0 s after `load` at 47-53 (median 2.5 s, 10 new pages; OPFS's root alone
- * up to 2.9 s) and at most 0.3 s after it at 34-39; in Chromium, and in WebKit (whose test contexts keep results in
- * memory), at most 0.35 s after it at 35-53. Playwright's 5 s ran out in Firefox under a load of 44-61, the status not
- * there yet, and in 4 of 9 new pages of a Firefox pinned to one CPU (line WUX, WUX-WMF-OPENAPP, 2026-12-23). It bounds
- * this one step: the mount before it keeps Playwright's 5 s. `storageStarted` adds it to the test's time limit
- * (addStepTime), so that the test's own limit (Playwright's 30 s in most specs) does not cut it short.
+ * above what a loaded machine was seen to take: in Firefox the status came 0.5 to 27 s after the navigation at a local
+ * load average of 28-52 (line WUX, 2026-12-09; which build, with the engine or without, is not recorded). In the build
+ * without the engine (FakeEngine): the cleanup was done 0.45 to 5.0 s after `load` in Firefox at 47-53 (median 2.5 s, 10
+ * new pages; OPFS's root alone up to 2.9 s) and at most 0.3 s after it at 34-39; in Chromium, and in WebKit (whose test
+ * contexts keep results in memory), at most 0.35 s after it at 35-53. Playwright's 5 s ran out in Firefox under a load of
+ * 44-61, the status not there yet, and in 4 of 9 new pages of a Firefox pinned to one CPU (line WUX, WUX-WMF-OPENAPP,
+ * 2026-12-23). It bounds
+ * this one step: the mount before it keeps Playwright's 5 s. `storageStarted` adds it to the test's time limit while it
+ * waits (withStepTime), so that the test's own limit (Playwright's 30 s in most specs) does not cut it short.
  */
 export const STORAGE_START_TIMEOUT = 60_000;
 
@@ -147,17 +148,18 @@ export async function appStarted(page: Page): Promise<void> {
 /**
  * Waits until the storage of the application of `page` has started after a page load, and returns where it keeps
  * results (`data-backend`: "opfs", or "memory"). The page has read its status (else "element(s) not found") and the
- * start-up cleanup has ended (else the state it stays in, `pending`), within STORAGE_START_TIMEOUT, which the call adds
- * to the test's time limit. The cleanup must end `done`: an end `unavailable` (no Web Locks, or the listing of ended
+ * start-up cleanup has ended (else the state it stays in, `pending`), within STORAGE_START_TIMEOUT, which the wait adds
+ * to the test's time limit (withStepTime). The cleanup must end `done`: an end `unavailable` (no Web Locks, or the listing of ended
  * sessions or a lock failed: session.ts) fails at once, naming it. The one wait in the e2e tests for the storage's start
  * (tests/unit/e2e-waits.test.ts); a later read of the status (its backend, the sessions it removed) needs no wait.
  */
 export async function storageStarted(page: Page): Promise<string | null> {
-  addStepTime(STORAGE_START_TIMEOUT);
   const status = page.getByTestId('storage-status');
-  await expect(status, 'the storage has started').toHaveAttribute('data-cleanup', /^(?:done|unavailable)$/, {
-    timeout: STORAGE_START_TIMEOUT,
-  });
+  await withStepTime(STORAGE_START_TIMEOUT, () =>
+    expect(status, 'the storage has started').toHaveAttribute('data-cleanup', /^(?:done|unavailable)$/, {
+      timeout: STORAGE_START_TIMEOUT,
+    }),
+  );
   expect(await status.getAttribute('data-cleanup'), 'the start-up cleanup is done').toBe('done');
   return status.getAttribute('data-backend');
 }

@@ -53,15 +53,25 @@ export const test = base.extend<{ stalledTest: void; uploadableOutputs: void }>(
 });
 
 /**
- * Adds `ms` to the time limit of the running test, for a step inside it that bounds its own wait by `ms` and whose time
- * follows the machine's load. The step then ends by its own bound, failing with its own name, and not by the test's
- * limit, which stays for what the test does in its own time (the browsers it starts, its pages, its searches). Each call
- * adds its step's time: a test that starts the application three times gets three starts' time. A test without a limit
- * (0) keeps none.
+ * Runs `step`, a wait inside the running test that bounds itself by `ms` and whose time follows the machine's load, with
+ * `ms` added to the test's time limit while it runs; once it has ended, the part of `ms` that it did not use is taken
+ * back. The step thus ends by its own bound, failing with its own name, and not by the test's limit; and the test's limit
+ * grows by the time the step took, so that the rest of it stays for what the test does in its own time (the browsers it
+ * starts, its pages, its searches), however many such steps it has. Each step adds its own time: a test that starts the
+ * application three times gets three starts' time, and steps that run at once (Promise.all) each add theirs. A test
+ * without a limit (0) keeps none.
  */
-export function addStepTime(ms: number): void {
-  const limit = test.info().timeout;
-  if (limit !== 0) test.setTimeout(limit + ms);
+export async function withStepTime<T>(ms: number, step: () => Promise<T>): Promise<T> {
+  const info = test.info();
+  if (info.timeout === 0) return step();
+  const start = performance.now();
+  info.setTimeout(info.timeout + ms);
+  try {
+    return await step();
+  } finally {
+    const unused = Math.floor(ms - (performance.now() - start));
+    if (unused > 0 && info.timeout !== 0) info.setTimeout(info.timeout - unused);
+  }
 }
 
 /** A wake lock that the browser grants at once and that ends on release(), as WakeLockSentinel does. */

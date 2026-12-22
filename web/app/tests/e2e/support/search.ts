@@ -7,6 +7,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { describeBrowserThreads } from './browser-threads';
 import { REPOSITORY } from './harness-server';
 import { navigate } from './navigate';
+import { withStepTime } from './test';
 import { parseShellWords } from '../walk/model';
 
 export type Role = 'query' | 'subject';
@@ -24,14 +25,16 @@ export type DescribedPanel = 'search-panel' | 'wm-panel' | 'ms-panel' | 'mk-pane
  * too) answers from the FakeEngine on the page's thread, and starts nothing in the Data worker: there `described` says
  * nothing of the Data worker. Its time follows the machine's load: 30 s ran out for the search form under a local load
  * average of 36-97 (masking-tool.spec.ts, WW4c R1 Firefox and WW4c final WebKit) where the same test passed alone, and the
- * tool tabs had waited 60 s.
+ * tool tabs had waited 60 s. `described` adds it to the test's time limit while it waits (withStepTime): in a test with
+ * Playwright's default 30 s, as about 450 of the e2e tests' 500 are, the test's limit had come first, and the describe
+ * never had this time (line WUX, WUX-WMF-OPENAPP, 2026-12-23).
  */
 export const ENGINE_DESCRIBE_TIMEOUT = 60_000;
 
 /**
  * Waits until the engine has answered the describe of `panel` (the search form's program, or a tool tab's `-xmlhelp`):
  * `answered` accepts either answer, `ready` or `failed` waits for that one. The one wait for the engine's describe in the
- * e2e tests (`ENGINE_DESCRIBE_TIMEOUT`). The search form's describe comes after the page opens (with the engine, once the
+ * e2e tests (`ENGINE_DESCRIBE_TIMEOUT`, which the wait adds to the test's time limit). The search form's describe comes after the page opens (with the engine, once the
  * Data worker has loaded its serial reactor) or the mode changes, and its help and task
  * move every control below "Task Selection" down. A click on such a control while it moves is lost: Firefox and WebKit
  * press and release some 20-300 ms apart, Playwright checks the target at the press only, and the release lands on the
@@ -42,9 +45,11 @@ export async function described(
   panel: DescribedPanel = 'search-panel',
   answer: 'answered' | 'ready' | 'failed' = 'answered',
 ): Promise<void> {
-  await expect(page.getByTestId(panel)).toHaveAttribute('data-describe', answer === 'answered' ? /^(ready|failed)$/ : answer, {
-    timeout: ENGINE_DESCRIBE_TIMEOUT,
-  });
+  await withStepTime(ENGINE_DESCRIBE_TIMEOUT, () =>
+    expect(page.getByTestId(panel)).toHaveAttribute('data-describe', answer === 'answered' ? /^(ready|failed)$/ : answer, {
+      timeout: ENGINE_DESCRIBE_TIMEOUT,
+    }),
+  );
 }
 
 /** The tool tabs, whose words the engine checks (`ToolEngine.validateTool`) and shows in `<prefix>-argv-validation`. */
@@ -60,21 +65,22 @@ export type CheckAnswer = 'idle' | 'ok' | 'invalid' | 'unavailable';
  * takes its turn there after the run in progress. Playwright's 5 s ran out before the first check reached the worker
  * under a local load average of 60-97: in WebKit the two files took 3.0 s to arrive and the worker was created 5.0 s
  * after the check was asked (line WW, WW4j: seqdb-names.spec.ts in WebKit, window-masker-tool.spec.ts in Chromium).
+ * `checked` adds it to the test's time limit while it waits (withStepTime), as `described` does ENGINE_DESCRIBE_TIMEOUT.
  */
 export const ENGINE_CHECK_TIMEOUT = 60_000;
 
 /**
  * Waits until the engine has answered the check of the words of a tool tab (`wm-panel`: WindowMasker, `ms-panel`:
  * Masking, `mk-panel`: makeblastdb, `bf-panel`: Format Archive): `answered` accepts any answer (no longer `checking`),
- * the others wait for that one. The one wait for a tool tab's check in the e2e tests (`ENGINE_CHECK_TIMEOUT`;
- * tests/unit/e2e-waits.test.ts holds the specs to it). A check asked within the last 150 ms (the draft's debounce) has
+ * the others wait for that one. The one wait for a tool tab's check in the e2e tests (`ENGINE_CHECK_TIMEOUT`, which the
+ * wait adds to the test's time limit; tests/unit/e2e-waits.test.ts holds the specs to it). A check asked within the last 150 ms (the draft's debounce) has
  * not started yet: until it does, the state is the answer to the words before (`idle` before the tab's first check),
  * which `answered` accepts.
  */
 export async function checked(page: Page, panel: CheckedPanel, answer: CheckAnswer | 'answered' = 'answered'): Promise<void> {
   const check = page.getByTestId(`${panel.slice(0, -'-panel'.length)}-argv-validation`);
   const state = answer === 'answered' ? /^(idle|ok|invalid|unavailable)$/ : answer;
-  await expect(check).toHaveAttribute('data-state', state, { timeout: ENGINE_CHECK_TIMEOUT });
+  await withStepTime(ENGINE_CHECK_TIMEOUT, () => expect(check).toHaveAttribute('data-state', state, { timeout: ENGINE_CHECK_TIMEOUT }));
 }
 
 /** Opens the application at its search form, once the form no longer moves (`described`). */

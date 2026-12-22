@@ -1,4 +1,5 @@
-// Two waits of the end-to-end tests go through one helper each, whose time limit allows for the work under load.
+// Two waits of the end-to-end tests go through one helper each, whose time limit allows for the work under load, and the
+// waits for the start-up steps add their time to the test's time limit.
 //
 // The end-to-end tests wait for the answer to a tool tab's check (the `data-state` of `wm-`, `ms-`, `mk-` or
 // `bf-argv-validation`) through `checked` alone (tests/e2e/support/search.ts), whose time limit allows for the start
@@ -14,6 +15,13 @@
 // test's limit alone (a helper of window-masker-taxid.spec.ts with 13 calls, and 17 reads in 6 specs; line WUX, WUX-WMF-OPENAPP,
 // 2026-12-23). A later read of the status through a name (its backend, the sessions it removed) is out of this test's
 // sight, as the reads of the specs that start the application first are.
+//
+// The waits for the application's start-up steps (the storage's start, the engine's describe, a tool tab's check) are
+// bounded by the step's own time (STORAGE_START_TIMEOUT, ENGINE_DESCRIBE_TIMEOUT, ENGINE_CHECK_TIMEOUT, 60 s each),
+// which each adds to the test's time limit while it waits (`withStepTime`, tests/e2e/support/test.ts). Without it, a
+// test with Playwright's default 30 s, as about 450 of 500 are, stopped at its own limit before the step's bound: the
+// step never had its time, and the test failed by "Test timeout of 30000ms exceeded" instead of the step's name (line
+// WUX, WUX-WMF-OPENAPP, 2026-12-23).
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -61,6 +69,16 @@ function ownWaits(text: string): string[] {
 const STORAGE_STATUS = /['"`]storage-status['"`]/;
 /** A wait for the storage's start: the status attached, its backend read, or the state of its start-up cleanup. */
 const START_WAIT = /\btoBeAttached\(|\bgetAttribute\(\s*['"`]data-backend['"`]|\bdata-cleanup\b/;
+
+/** The bounds of the start-up steps, which the waits add to the test's time limit (`withStepTime`). */
+const STEP_BOUNDS = ['STORAGE_START_TIMEOUT', 'ENGINE_DESCRIBE_TIMEOUT', 'ENGINE_CHECK_TIMEOUT'];
+
+/** The statements of `text` that wait within a start-up step's bound without adding that bound to the test's limit. */
+function unaddedStepTimes(text: string): string[] {
+  return STEP_BOUNDS.flatMap((bound) =>
+    statements(text, new RegExp(`\\btimeout:\\s*${bound}\\b`), (statement) => !new RegExp(`\\bwithStepTime\\(\\s*${bound}\\b`).test(statement)),
+  );
+}
 
 /** The statements of `text` that wait for the storage's start themselves, with their line numbers. */
 function ownStartWaits(text: string): string[] {
@@ -136,5 +154,36 @@ describe('the waits of the end-to-end tests for the storage’s start', () => {
       .filter((file) => file !== STORAGE_HELPER)
       .flatMap((file) => ownStartWaits(readFileSync(file, 'utf8')).map((wait) => `${file.slice(E2E.length + 1)}:${wait}`));
     expect(own).toEqual([]);
+  });
+});
+
+describe('the waits for the start-up steps', () => {
+  it('finds the forms that a helper could write', () => {
+    const found = [
+      "await expect(status).toHaveAttribute('data-cleanup', 'done', { timeout: STORAGE_START_TIMEOUT });",
+      "await expect(page.getByTestId(panel)).toHaveAttribute('data-describe', /^(ready|failed)$/, {\n  timeout: ENGINE_DESCRIBE_TIMEOUT,\n});",
+      "await expect(check).toHaveAttribute('data-state', state, { timeout: ENGINE_CHECK_TIMEOUT });",
+      // The time of another step added.
+      "await withStepTime(STORAGE_START_TIMEOUT, () => expect(check).toHaveAttribute('data-state', 'ok', { timeout: ENGINE_CHECK_TIMEOUT }));",
+    ];
+    for (const text of found) expect(unaddedStepTimes(text), text).toHaveLength(1);
+    const kept = [
+      "await withStepTime(STORAGE_START_TIMEOUT, () =>\n  expect(status).toHaveAttribute('data-cleanup', /^(?:done|unavailable)$/, {\n    timeout: STORAGE_START_TIMEOUT,\n  }),\n);",
+      "await withStepTime(ENGINE_CHECK_TIMEOUT, () => expect(check).toHaveAttribute('data-state', state, { timeout: ENGINE_CHECK_TIMEOUT }));",
+      'export const ENGINE_DESCRIBE_TIMEOUT = 60_000;',
+      "await expect(page.getByTestId('search-panel')).toHaveAttribute('data-describe', 'ready', { timeout: 30_000 });",
+    ];
+    for (const text of kept) expect(unaddedStepTimes(text), text).toEqual([]);
+  });
+
+  it('add the step’s time to the test’s limit in every e2e file', () => {
+    const all = files(E2E);
+    const own = all.flatMap((file) =>
+      unaddedStepTimes(readFileSync(file, 'utf8')).map((wait) => `${file.slice(E2E.length + 1)}:${wait}`),
+    );
+    expect(own).toEqual([]);
+    // Each bound is still waited on (a rename would leave this test nothing to hold).
+    const text = all.map((file) => readFileSync(file, 'utf8')).join('\n');
+    for (const bound of STEP_BOUNDS) expect(text, bound).toMatch(new RegExp(`\\bwithStepTime\\(\\s*${bound}\\b`));
   });
 });

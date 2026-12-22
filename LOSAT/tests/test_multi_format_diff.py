@@ -256,6 +256,21 @@ class NotRunTests(unittest.TestCase):
                                    f"rpsblast ({diff.NOT_RUN_PROGRAM})": 1})
         self.assertIn(f"blastp ({diff.NOT_RUN_PROCESS}): 1", diff.summary([], skipped, 0))
 
+    def test_the_split_record_cells_run_the_record_set_lists(self):
+        # Line DBID hlb 2c, review rv2c3 N1: the db.hlb cells (O2 and O3, blastp and psiblast) run the lists whose
+        # throw answers give two record sets, with a table in a later set.
+        cases, _ = diff.manifest_cases({}, set(diff.PROGRAMS))
+        hlb = [case for case in cases if case.stem.startswith("db.hlb.")]
+        self.assertEqual({case.program for case in hlb}, {"blastp", "psiblast"})
+        for shape in ("multidb/xpP", "multidb/s95pP"):
+            self.assertTrue(any(shape in " ".join(case.argv) for case in hlb), shape)
+        for case in hlb:
+            for one in diff.RECORD_SET_LISTS:
+                self.assertIn(one, case.lists, case.stem)
+            self.assertIn("PRE_FETCH_SEQS_LIMIT", case.env, case.stem)
+        self.assertTrue(all(one not in case.lists for case in cases if not case.stem.startswith("db.hlb.")
+                            for one in diff.RECORD_SET_LISTS[2:]))
+
     def test_no_cwd_row_of_the_manifest_is_run(self):
         rows = [row for row in diff.fixtures.read_manifest()[1]
                 if any(diff.fixtures.is_cwd_token(token) for token in diff.fixtures.extra_tokens(row))]

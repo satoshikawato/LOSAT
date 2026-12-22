@@ -277,6 +277,8 @@ export class KeptStore {
   private mine: OwnPiece[] = [];
   /** The FORGOT word as this thread last saw it. */
   private forgot: number;
+  /** Where this thread's last read of each file that gave its bytes ended (`read`, `asksAgain`). */
+  private readonly lastEnds = new Map<number, number>();
 
   /**
    * Takes a place in the run's store for this thread, the first that no thread of the run holds. A thread more than the
@@ -388,6 +390,7 @@ export class KeptStore {
         else if (piece < this.ownFirst || piece >= this.ownFirst + OWN_SLOTS) others = true;
       }
       this.mine = this.mine.filter((own) => own.file !== file);
+      this.lastEnds.delete(file);
       if (others) this.ints[FORGOT] = this.ints[FORGOT]! + 1;
     } finally {
       this.unlock();
@@ -420,6 +423,13 @@ export class KeptStore {
    */
   read(file: number, size: number, start: number, end: number, read: PieceRead, put: PiecePut): void {
     if (end <= start) return;
+    this.readFrom(file, size, start, end, read, put, this.lastEnds.get(file) ?? -1);
+    // The read gave its bytes (a read that fails is no read of the file): the thread's next read of it compares with it.
+    this.lastEnds.set(file, end);
+  }
+
+  /** `read`, where the thread's previous read of the file that gave its bytes ended at `previous` (-1: none). */
+  private readFrom(file: number, size: number, start: number, end: number, read: PieceRead, put: PiecePut, previous: number): void {
     let at = start;
     // How many bytes the read of the piece that this read goes on from took ahead: the last piece that holds some of its
     // bytes, or one that ends where it begins.
@@ -442,7 +452,7 @@ export class KeptStore {
         const own = this.ownAt(file, at);
         if (own === undefined || own.shadowed || Atomics.load(this.ints, this.piecesAt + own.piece * PIECE_INTS + SEQ) !== own.seq) break;
         // A piece asked again first changes its charges, under the lock.
-        if (!own.again && at < own.lastEnd - 1) break;
+        if (this.asksAgain(own, at, end, previous)) break;
         if (ownUse === 0) ownUse = this.stamp();
         own.used = ownUse;
         fromAhead = own.ahead;
@@ -466,7 +476,7 @@ export class KeptStore {
           const f = HEAD_FLOATS + piece * PIECE_FLOATS;
           const sharedReady = piece >= 0 && this.ints[i + STATE] === READY;
           if (own !== undefined && (!sharedReady || own.born < this.floats[f + PIECE_BORN]!)) {
-            if (!own.again && at < own.lastEnd - 1) this.askAgain(own);
+            if (this.asksAgain(own, at, end, previous)) this.askAgain(own);
             own.used = use;
             fromAhead = own.ahead;
             const until = Math.min(end, own.start + own.bytes.length);
@@ -528,6 +538,20 @@ export class KeptStore {
       put(data.subarray(at - from, end - from), at - start);
       return;
     }
+  }
+
+  /**
+   * Whether the read from `at` to `end` of the file, taking bytes of the thread's own piece `own` from `at`, asks again for
+   * bytes of it that a read took before, a piece not asked again yet: it does not go on from where the last read that took
+   * bytes of the piece ended (it begins before that end, less one byte, or takes no byte past it), and the thread's
+   * previous read of the file, which ended at `previous`, ended in another piece. A read in order, also one that begins at
+   * the NUL before a block of protein letters, goes on; the reads of one fetch of a subject (its last byte, its sequence,
+   * its last byte again) begin in the piece where the one before ended, as Linux counts a page's use once for the reads
+   * that begin in the page where the previous read of the file ended (mm/filemap.c `filemap_read`, `pos_same_folio`).
+   */
+  private asksAgain(own: OwnPiece, at: number, end: number, previous: number): boolean {
+    if (own.again || (at >= own.lastEnd - 1 && end > own.lastEnd)) return false;
+    return !(own.start < previous && previous <= own.start + own.bytes.length);
   }
 
   /** Puts the bytes `data` of a read into its shared piece (or frees the piece of a read that failed), and wakes its waiters. */

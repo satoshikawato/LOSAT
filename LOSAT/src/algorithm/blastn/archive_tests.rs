@@ -429,7 +429,7 @@ fn the_search_masks_give_the_archive_masks_with_the_lower_case() {
     ] {
         let args = search_args(extra);
         crate::utils::threading::with_search_pool(1, "blastn", |pool| {
-            let (masks, hits) = crate::algorithm::blastn::coordination::query_masks(
+            let (masks, hits, _) = crate::algorithm::blastn::coordination::query_masks(
                 &args,
                 &letters[..],
                 &mut [],
@@ -565,14 +565,14 @@ fn the_search_masks_give_the_archive_masks_with_the_repeat_hits() {
             } else {
                 Vec::new()
             };
-            let (masks, hits) = crate::algorithm::blastn::coordination::query_masks(
+            let (masks, hits, _) = crate::algorithm::blastn::coordination::query_masks(
                 &args,
                 &letters[..],
                 &mut outsides,
                 pool,
             )
             .map_err(|error| anyhow::anyhow!("{error:?}"))?;
-            let (joined, _) = crate::algorithm::blastn::coordination::query_masks(
+            let (joined, _, _) = crate::algorithm::blastn::coordination::query_masks(
                 &before,
                 &letters[..],
                 &mut [],
@@ -705,7 +705,7 @@ fn the_search_masks_give_the_archive_masks_at_random() {
     ] {
         let args = search_args(extra);
         crate::utils::threading::with_search_pool(1, "blastn", |pool| {
-            let (masks, _) = crate::algorithm::blastn::coordination::query_masks(
+            let (masks, _, _) = crate::algorithm::blastn::coordination::query_masks(
                 &args,
                 &letters[..],
                 &mut [],
@@ -795,7 +795,7 @@ fn the_search_masks_are_not_the_archives_of_a_repeated_or_bare_cut_query() {
     let letters: Vec<&[u8]> = records.iter().map(FastaRecord::seq).collect();
     let args = search_args(&["-lcase_masking"]);
     crate::utils::threading::with_search_pool(1, "blastn", |pool| {
-        let (masks, _) =
+        let (masks, _, _) =
             crate::algorithm::blastn::coordination::query_masks(&args, &letters[..], &mut [], pool)
                 .map_err(|error| anyhow::anyhow!("{error:?}"))?;
         let dust =
@@ -879,7 +879,7 @@ fn the_archive_reads_the_search_masks_where_they_serve_and_dust_made_again_elsew
             assert_eq!(serve, expected, "{extra:?}");
             for threads in [1, 2] {
                 crate::utils::threading::with_search_pool(threads, "blastn", |pool| {
-                    let (masks, _) = crate::algorithm::blastn::coordination::query_masks(
+                    let (masks, _, _) = crate::algorithm::blastn::coordination::query_masks(
                         &args,
                         &letters[..],
                         &mut [],

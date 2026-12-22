@@ -776,6 +776,13 @@ pub trait FormatObserver {
     /// size the next batch (`CBatchSizeMixer`). The other programs' batches have one size.
     fn batch_extensions(&mut self, _extensions: i32) {}
 
+    // No NCBI counterpart: NCBI's set-up reads the letters of every batch's records, which
+    // LOSAT does not keep (`query_batch::DustPairs::left`).
+    /// By query of BLASTN's query batch just searched, whether the DUST of its search found no
+    /// interval in it (empty where the search made no DUST, as with WindowMasker), for a caller
+    /// that keeps the query scopes of its batches itself (`QueryScopes::note_dust_left`).
+    fn batch_dust_left(&mut self, _left: &[bool]) {}
+
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // NCBI's reports read a subject's ids and length by the Seq-align's id; a database search's
     // hit list names its sequences by rank, and this event tells what the ranks are.

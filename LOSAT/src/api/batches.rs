@@ -142,6 +142,9 @@ struct BatchObserver {
     /// Where the run's own messages end in the diagnostics (`queries_begin`).
     queries_begin: Option<usize>,
     extensions: Option<i32>,
+    /// By searched query of the batch, where the DUST of BLASTN's search found no interval
+    /// (`batch_dust_left`), for the run's scope (`QueryScopes::note_dust_left`).
+    dust_left: Vec<bool>,
     /// The statistics, database ranks and rounds of the batch's search calls.
     parts: Parts,
 }
@@ -161,6 +164,10 @@ impl FormatObserver for BatchObserver {
 
     fn batch_extensions(&mut self, extensions: i32) {
         self.extensions = Some(extensions);
+    }
+
+    fn batch_dust_left(&mut self, left: &[bool]) {
+        self.dust_left = left.to_vec();
     }
 
     fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
@@ -622,6 +629,7 @@ impl Batches<'_> {
             diagnostics: diagnostics.position.clone(),
             queries_begin: None,
             extensions: None,
+            dust_left: Vec::new(),
             parts: Parts::new(),
         };
         let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
@@ -680,6 +688,11 @@ impl Batches<'_> {
         self.hsps_before += hsps.len();
         if let Some(extensions) = observer.extensions {
             self.sizes.searched(extensions);
+        }
+        // Where the DUST of the batch's search found no interval, for a repeat of one of its
+        // records in a later batch (`QueryScopes::note_dust_left`), as the command line's loop.
+        if let Some(scopes) = self.run_scopes.as_mut() {
+            scopes.note_dust_left(first_searched, &observer.dust_left);
         }
         Ok((
             Batch {

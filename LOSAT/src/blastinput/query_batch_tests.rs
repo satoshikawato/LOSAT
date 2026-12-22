@@ -102,6 +102,14 @@ fn dust_leaves() -> String {
         .collect()
 }
 
+/// Whether DUST (level 20, window 64, linker 1) finds no interval in `letters`: what BLASTN's
+/// search of a batch notes of a query of these letters (`QueryScopes::note_dust_left`).
+fn dust_left_of(letters: &[u8]) -> bool {
+    crate::utils::dust::DustMasker::new(20, 64, 1)
+        .mask_sequence(letters)
+        .is_empty()
+}
+
 /// `error` is NCBI's set-up failure (`cli::NativeError`, exit 3) with exactly the bytes
 /// `expected`, not LOSAT's refusal or another error.
 fn expect_native_error(error: &anyhow::Error, expected: &str) {
@@ -310,7 +318,8 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
 // version did not lift the refusal.
 #[test]
 fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() {
-    use super::{QueryScopeSpan, QueryScopes};
+    use super::{QueryMasks, QueryScopeSpan, QueryScopes};
+    use crate::blastinput::fasta_reader::FastaRecord;
     let low: &str = &"A".repeat(100);
     let records_of = |records: &[(&str, &str)]| {
         let mut fasta = String::new();
@@ -328,13 +337,17 @@ fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() 
             .with_dust(dust)
             .add_batch(records, skipped, 0)
     };
-    // A batch for each record in the run's one scope, each with its own letters alone.
-    let apart = |records: &[_], skipped: &[bool]| {
+    // A batch for each record in the run's one scope, each with its own letters alone, and after
+    // each batch searched what the DUST of its search found (`QueryScopes::note_dust_left`).
+    let apart = |records: &[FastaRecord], skipped: &[bool]| {
         let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_dust(dust);
         let mut searched = 0;
         let mut apart = Ok(());
         for (record, &skip) in records.iter().zip(skipped) {
             let batch = run.add_batch(std::slice::from_ref(record), &[skip], searched);
+            if batch.is_ok() && !skip {
+                run.note_dust_left(searched, &[dust_left_of(record.seq())]);
+            }
             searched += usize::from(!skip);
             apart = apart.and(batch);
         }
@@ -401,9 +414,10 @@ fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() 
     // Item b5-2w of line RG-KB (review rvb5w5 L1; NCBI BLAST+ 2.17.0, probe `eb_c_u_c` of review
     // rvb5w5 with `BATCH_SIZE=100`: exit 0, no message): a repeat of a record with the version in a
     // later batch of the run's one scope reads that record's letters, which LOSAT no longer holds.
-    // Where its interval is that record's own, the result noted as the record was added answers
-    // (`DustPairs::left`): DUST leaves it, nothing is refused. Read in another interval (fewer
-    // letters), or of a record that DUST masks, it is taken as masked: refused.
+    // Where its interval is that record's own, what the DUST of that record's batch's search found
+    // answers (`DustPairs::left`; review rvb5w7 M1): DUST leaves it, nothing is refused. Read in
+    // another interval (fewer letters), or of a record that DUST masks, it is taken as masked:
+    // refused (the refusal says LOSAT does not test those letters, review rvb5w7 L1).
     let clean = dust_leaves();
     let all = [false; 3];
     for (repeat, refused_apart) in [(clean.as_str(), false), (&clean[..300], true)] {
@@ -421,6 +435,41 @@ fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() 
     let added = apart(&records, &all);
     assert!(added.is_err());
     refusal(&added);
+    // A search that made no DUST (WindowMasker) notes nothing: the repeat is taken as masked.
+    let records = records_of(&[
+        (versioned, clean.as_str()),
+        (unversioned, "ACGT"),
+        (versioned, clean.as_str()),
+    ]);
+    let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_dust(dust);
+    for at in 0..2 {
+        run.add_batch(&records[at..at + 1], &[false], at).unwrap();
+        run.note_dust_left(at, &[]);
+    }
+    let added = run.add_batch(&records[2..], &[false], 2);
+    assert!(added.is_err());
+    refusal(&added);
+    // Read past its earlier record's end (review rvb5w7 L2; NCBI BLAST+ 2.17.0, probe `c_u_c600`
+    // with `BATCH_SIZE=100`: exit 3, `CSeqVector_CI: cannot locate segment at 560`): it is not
+    // taken as masked, and the batch gets NCBI's set-up failure, as in its batch.
+    let past = format!("{clean}{}", "ACGT".repeat(10));
+    let records = records_of(&[
+        (versioned, clean.as_str()),
+        (unversioned, "ACGT"),
+        (versioned, past.as_str()),
+    ]);
+    let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN")
+        .with_dust(dust)
+        .with_query_masks(QueryMasks::Reads {
+            then_repeats: false,
+        });
+    for at in 0..2 {
+        run.add_batch(&records[at..at + 1], &[false], at).unwrap();
+        run.note_dust_left(at, &[dust_left_of(records[at].seq())]);
+    }
+    let stop = run.add_batch(&records[2..], &[false], 2).unwrap_err();
+    let error = super::refused_batch_error(stop, false, |_| panic!("no set-up")).unwrap_err();
+    expect_native_error(&error, &past_first_failure(560));
 }
 
 // Item b5-2w of line RG-KB (review rvb5w3 H1; NCBI BLAST+ 2.17.0, probes `rvb5w3` `disp.*` and
@@ -506,12 +555,13 @@ fn blastn_binds_a_skipped_record_without_the_version_to_the_masked_one() {
         assert!(plain.dust_bound(0).is_empty());
     }
     // The run's one scope with a batch for each record (review rvb5w5 L1): a repeat of a record
-    // that DUST leaves, cut alike by the range (both past its end), reads the result noted of that
-    // record: it binds nothing and nothing is refused.
+    // that DUST leaves, cut alike by the range, reads what the DUST of that record's batch's search
+    // found in its interval (review rvb5w7 M1): it binds nothing and nothing is refused.
     let long_low = "A".repeat(600);
     let records = records_of(&[(v1, clean), (u, short), (v1, long_low.as_str())]);
     let mut run = scopes(QueryScopeSpan::Run);
     run.add_batch(&records[..1], &[false], 0).unwrap();
+    run.note_dust_left(0, &[dust_left_of(&clean.as_bytes()[199..500])]);
     run.add_batch(&records[1..2], &[true], 1).unwrap();
     run.add_batch(&records[2..], &[false], 1).unwrap();
     assert!(run.dust_bound(0).is_empty() && run.dust_bound(1).is_empty());

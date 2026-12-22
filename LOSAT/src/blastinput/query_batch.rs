@@ -1685,8 +1685,10 @@ enum SetUpRead {
 /// synonyms: it shares that record's binding and binds nothing of its own (LOSAT refuses one that
 /// would bind first; probe `rvb5w4`: `rep`). WindowMasker and the repeat search make no mapper.
 /// DUST tests only the letters of the batch's records: nothing of the letters is kept (decision
-/// KB-60-BNQ), only, in the run's one scope, the result of each record's own interval (`left`),
-/// which a repeat of it in a later batch reads (review rvb5w5 L1; decision KB-73-B5WL1).
+/// KB-60-BNQ), only, in the run's one scope, the result of each record's own interval that the
+/// DUST of its batch's search found (`left`, `QueryScopes::note_dust_left`), which a repeat of it
+/// in a later batch reads (review rvb5w5 L1, decision KB-73-B5WL1; review rvb5w7 M1, decision
+/// KB-74-B5WM1: no DUST of its own).
 #[derive(Debug)]
 struct DustPairs {
     /// DUST's level, window and linker.
@@ -1695,17 +1697,25 @@ struct DustPairs {
     /// range skips and that have an accession without a version: empty in a run without them.
     skipped: Vec<usize>,
     /// The searched records of the scope being added that repeat an earlier one (`Meets::Repeat`)
-    /// and have an accession with a version, each with that earlier record and its letters (both
+    /// and have an accession with a version, each with that earlier record and its length (both
     /// records by their number in the scope, ascending): NCBI's set-up reads each in its earlier
     /// record's letters (`SetUpRead::InFirst`, `DustPairs::masks`). Empty in a run without them.
     repeats: Vec<(usize, (usize, usize))>,
-    /// In the run's one scope (`QueryScopeSpan::Run`), one bit by record number: set where DUST
-    /// leaves the interval that NCBI's set-up reads of a searched record with an accession with a
-    /// version that repeats none (`DustPairs::note_own`, as the record is added), which a repeat
-    /// of it in a later batch reads where LOSAT no longer holds its letters (`masks`). Clear for
-    /// every other record. Grown to the last record that DUST leaves: empty in a run of a scope
-    /// per batch, and at most one bit per record of the scope (125 KB a million records).
+    /// In the run's one scope (`QueryScopeSpan::Run`), one bit by record number: set where the
+    /// DUST of the batch's search (`coordination::apply_dust_masking`, which dusts the record's own
+    /// letters in its own interval, on its strand, with these parameters) found no interval in a
+    /// searched record with an accession with a version that repeats none (`pending`,
+    /// `QueryScopes::note_dust_left`), which a repeat of it in a later batch reads where LOSAT no
+    /// longer holds its letters (`masks`). Clear for every other record, and for every record of
+    /// a batch whose search made no DUST (WindowMasker replaces it there). Grown to the last such
+    /// record: empty in a run of a scope per batch, and at most one bit per record of the scope
+    /// (125 KB a million records; up to twice that allocated, as the vector grows by doubling).
     left: Vec<u64>,
+    /// In the run's one scope, the records of the batch being added (by their number in the scope)
+    /// whose bit `left` takes from the batch's search, each with its searched query in the run:
+    /// the searched records with an accession with a version that repeat none. Emptied as the
+    /// search's result is noted and as the next batch is added.
+    pending: Vec<(usize, usize)>,
     /// The ids that the batches' set-ups bind ([`DustBound`]), in the order of the batches: empty
     /// in a run without a skipped record of an accession pair.
     bound: Vec<DustBound>,
@@ -1983,28 +1993,26 @@ impl DustPairs {
         }
     }
 
-    /// Notes, of the searched record `held` of the run's one scope (the input record `input`) that
-    /// has an accession with a version and repeats none, whether DUST leaves the interval that
-    /// NCBI's set-up reads of it (`masks`, of the batch whose first record is `start`), for a
-    /// repeat of it in a later batch (`left`).
-    fn note_own<'f>(
-        &mut self,
-        (input, held): (usize, usize),
-        start: usize,
-        reading: SetUpReading,
-        record_of: &impl Fn(usize) -> Option<(&'f FastaRecord, bool)>,
-    ) {
-        let held_letters = matches!(record_of(input), Some((_, true)));
-        if held_letters && !self.masks((input, held), start, reading, record_of) {
-            let word = held / 64;
-            if self.left.len() <= word {
-                self.left.resize(word + 1, 0);
+    /// Notes, of the records `pending` of the batch whose first searched query is `first_searched`,
+    /// those in which the DUST of the batch's search found no interval (`left`, by searched query
+    /// of the batch: `QueryScopes::note_dust_left`), for a repeat of them in a later batch.
+    fn note_left(&mut self, first_searched: usize, left: &[bool]) {
+        for (record, query) in self.pending.drain(..) {
+            let found = query
+                .checked_sub(first_searched)
+                .and_then(|at| left.get(at));
+            if found == Some(&true) {
+                let word = record / 64;
+                if self.left.len() <= word {
+                    self.left.resize(word + 1, 0);
+                }
+                self.left[word] |= 1 << (record % 64);
             }
-            self.left[word] |= 1 << (held % 64);
         }
     }
 
-    /// Whether DUST leaves the interval of the scope's record `record` that `note_own` noted.
+    /// Whether the DUST of its batch's search found no interval in the scope's record `record`
+    /// (`left`).
     fn leaves(&self, record: usize) -> bool {
         self.left
             .get(record / 64)
@@ -2017,12 +2025,14 @@ impl DustPairs {
     /// scope is `start`): its `-query_loc` interval, on `-strand minus` the interval's reverse
     /// complement, cut by its own length and read in its own letters, or in its earlier record's
     /// where it repeats one (`repeats`, `SetUpRead::InFirst`). One whose interval passes its
-    /// earlier record's end is not (NCBI's set-up fails at that read, `SetUpRead::PastFirst`, and
-    /// BLASTN's batch is refused there). Where the interval is the earlier record's own (both cut
-    /// alike: equal lengths, or both past the range's end), the result noted of that record as it
-    /// was added answers where DUST leaves it (`left`). LOSAT holds the letters of the batch's
-    /// records alone: a repeat of a record of an earlier batch read in another interval, or of one
-    /// that DUST masks, is taken as masked (refused where it decides).
+    /// earlier record's end is not (NCBI's set-up fails at that read, `SetUpRead::PastFirst`: the
+    /// batch gets NCBI's set-up failure, `setup_queries_failure`, where LOSAT follows the batch's
+    /// reads, else stays refused). Where the interval is the earlier record's own (both cut alike:
+    /// equal lengths, or both past the range's end), the DUST of that record's batch's search
+    /// answers where it found no interval (`left`). LOSAT holds the letters of the batch's records
+    /// alone: a repeat of a record of an earlier batch read in another interval, or of one in
+    /// which that search found an interval or made no DUST, is taken as masked (refused where it
+    /// decides).
     fn masks<'f>(
         &self,
         (input, held): (usize, usize),
@@ -2834,9 +2844,22 @@ impl QueryScopes {
             skipped: Vec::new(),
             repeats: Vec::new(),
             left: Vec::new(),
+            pending: Vec::new(),
             bound: Vec::new(),
         });
         self
+    }
+
+    /// Notes, of BLASTN's batch whose first searched query is `first_searched`, by its searched
+    /// query, where the DUST of its search found no interval (`left`: the search's own masks,
+    /// `coordination::query_masks`; empty where the search made no DUST, as with WindowMasker),
+    /// for the test of a repeat of one of its records in a later batch of the run's one scope
+    /// (`DustPairs::left`): after the batch's search, before the next batch is added. Nothing in
+    /// a run without DUST or of a scope per batch.
+    pub(crate) fn note_dust_left(&mut self, first_searched: usize, left: &[bool]) {
+        if let Some(pairs) = self.dust.as_mut() {
+            pairs.note_left(first_searched, left);
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-276 (`SaveSearchStrategy`
@@ -3097,6 +3120,11 @@ impl QueryScopes {
             self.starts.push(first_searched);
             self.scope_input = self.input_records;
         }
+        // The records of a batch before whose search's DUST was not noted take no bit
+        // (`DustPairs::pending`).
+        if let Some(pairs) = self.dust.as_mut() {
+            pairs.pending.clear();
+        }
         let scope = &mut self.adding;
         let before = scope.records;
         let mut message: Option<String> = None;
@@ -3226,15 +3254,11 @@ impl QueryScopes {
                         pairs.repeats.push((record, first))
                     }
                     Some(Meets::Repeat { first: None }) | None => {}
-                    // Its own result, for a repeat of it in a later batch of the run's one scope
-                    // (`DustPairs::left`).
-                    Some(Meets::New | Meets::Other) if self.span == QueryScopeSpan::Run => pairs
-                        .note_own(
-                            (self.scope_input + record, record),
-                            before,
-                            reading,
-                            &record_of,
-                        ),
+                    // Its result from the batch's search, for a repeat of it in a later batch of
+                    // the run's one scope (`DustPairs::pending`, `QueryScopes::note_dust_left`).
+                    Some(Meets::New | Meets::Other) if self.span == QueryScopeSpan::Run => {
+                        pairs.pending.push((record, first_searched + searched))
+                    }
                     Some(Meets::New | Meets::Other) => {}
                 }
                 let refusal = if other_form && !unexplained {

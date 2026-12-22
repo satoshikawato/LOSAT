@@ -3592,12 +3592,14 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
   record of its batch, or another record has the skipped id). A repeat of a record with the version reads its earlier
   record's letters, where DUST tests its interval, and shares that record's binding: where DUST leaves those letters it
   binds nothing, whatever its own letters are, and LOSAT writes the batch (review rvb5w4 L1''). Where that record is in
-  an earlier batch of the run's one scope (`-subject`, outfmt 5), LOSAT no longer holds its letters and reads instead the
-  result of DUST that it noted of the record's own interval as the record was added: where the repeat's interval is that
-  one (equal lengths, or both past the `-query_loc` range's end) and DUST leaves it, LOSAT writes the batch, as NCBI does
-  (probe `eb_c_u_c` of review rvb5w5 with `BATCH_SIZE=100`: exit 0, no message); a repeat of such a record read in
-  another interval, or of one that DUST masks, is taken as masked, and LOSAT refuses where that decides (review rvb5w5
-  L1).
+  an earlier batch of the run's one scope (`-subject`, outfmt 5), LOSAT no longer holds its letters and reads instead what
+  the DUST of that batch's search found in the record's own interval (review rvb5w7 M1: no DUST pass of its own): where
+  the repeat's interval is that one (equal lengths, or both past the `-query_loc` range's end) and DUST leaves it, LOSAT
+  writes the batch, as NCBI does (probe `eb_c_u_c` of review rvb5w5 with `BATCH_SIZE=100`: exit 0, no message); a repeat
+  of such a record read in another interval within its letters, or of one that DUST masks, or of one whose batch's search
+  made no DUST (`-window_masker_db`, `-window_masker_taxid`), is taken as masked, and LOSAT refuses where that decides
+  (review rvb5w5 L1); one read past its end gets NCBI's set-up failure (exit 3), as in its batch (probe `c_u_c600` of
+  review rvb5w7: `CSeqVector_CI: cannot locate segment at 560`).
 - Rows `db.x73.bn.wsev2.*` (23; review rvb5w M2 and L1 of item b5-2w, 2026-12-22, frozen from the local NCBI BLAST+
   2.17.0 oracle, three runs alike, one without network; queries `qnn_wsev2_<cell>.fna`, the subject `snn_wsev2.fna` of
   local ids): `1c_u`, `u_1c` (`gb|KCW91004.1|` and `gb|KCW91004|`, in either order, DUST masking neither: the record

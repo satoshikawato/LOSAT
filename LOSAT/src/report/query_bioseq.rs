@@ -1031,7 +1031,7 @@ impl FoundWriters<'_> {
     /// report (outfmt 0, also with `-html` and `-show_gis`) and the query-anchored formats
     /// (outfmt 1 to 4) write an own or weak find, every program's writers reading the found
     /// query's record for the description line, the heading and the rows' labels and its letters
-    /// and length for the rows ([`pairwise_reads_found`]); their generated-id finds keep
+    /// and length for the rows (each program's writers below); their generated-id finds keep
     /// [`PAIRWISE_EFFECT`] and [`QUERY_ANCHORED_EFFECT`] ([`Self::writes_found`]). The structured
     /// reports (BLAST XML, XML2 and JSON) answer [`WrittenFinds::Refused`] here: they write the
     /// found query only where every report of the call does ([`Self::writes_found`], line RG item

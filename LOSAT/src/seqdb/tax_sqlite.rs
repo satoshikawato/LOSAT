@@ -49,7 +49,11 @@
 //!   `index` or `table` ([`TaxonomySqlite::open`]);
 //! * the query of [`TaxonomySqlite::descendants`] seeks the index with SQLite's binary search and
 //!   steps through it entry by entry; the whole key of each entry is read (the end test and the
-//!   rowid, which is the taxid), then its first column.
+//!   rowid, which is the taxid), then its first column;
+//! * every b-tree page the reader steps onto gets the tests SQLite makes when it sets up a page:
+//!   its type, its number of cells against what a page can hold, its chain of free blocks and its
+//!   free space; a failed test is `[11]`, as in SQLite. A cell pointer is taken within the page
+//!   size, with no test that it points into the cells, as SQLite takes it.
 //!
 //! Of the bytes a read walks, only those the reader uses are kept (a name of the length of a name
 //! it looks for, the root page number, the decoded text of the index definition, a few bytes of
@@ -71,6 +75,10 @@
 //!   without a test that they lie within the record. Past the record, a record read whole into
 //!   memory is followed by whatever that memory held, and a record on its page near the end of
 //!   the page by memory past the page; this reader reads zeros in both places.
+//! * A cell whose bytes that SQLite reads lie past the end of its page (the child page number of
+//!   an interior cell, the header of a table cell, the payload size of an index cell, the number
+//!   of the first overflow page) is refused in LOSAT's own words ("the taxonomy file is damaged:
+//!   ... lies past the end of its page"); SQLite reads the memory that follows the page.
 //! * A walk of a b-tree whose pages are shared by several parents (not a tree, but within the
 //!   depth limit) stops after as many page visits as the file has pages plus 64; SQLite walks
 //!   every path.
@@ -407,6 +415,11 @@ fn cell_payload_size(b: &[u8; 9]) -> (u32, usize) {
 
 fn be_uint(b: &[u8]) -> u64 {
     b.iter().fold(0u64, |a, &c| (a << 8) | u64::from(c))
+}
+
+/// A 4-byte big-endian integer of the file format (a page number); `b` holds at least 4 bytes.
+fn be_u32(b: &[u8]) -> u32 {
+    u32::from_be_bytes([b[0], b[1], b[2], b[3]])
 }
 
 fn be_int(b: &[u8]) -> i64 {
@@ -848,7 +861,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // checks are SQLite's for the first statement (file format section 1.3,
     // "The Database Header"); a failure there reads "[26] file is not a database"
     // as in the wrapper's `Error preparing statement for "<sql>": [26] ...`.
-    // Before it, `PRAGMA journal_mode = OFF` loads the schema: SQLite reads the columns `name`,
+    // Before it, the statement with which the wrapper turns the journal off (flag `fJournalOff`,
+    // c++/src/db/sqlite/sqlitewrapp.cpp:531-533) loads the schema: SQLite reads the columns `name`,
     // `rootpage` and `sql` of every row of `sqlite_master` (SQLite 3.26.0: src/prepare.c:305).
     // The two count statements each read `type` of every row and `name` of the rows of their
     // type. One walk makes these reads, row by row with a new cursor for each statement; an error
@@ -1102,11 +1116,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             return Err(corrupt("more cells than a page holds").into());
         }
         self.check_free_space(&data, off, off + hs + 2 * ncells)?;
-        let right = if interior {
-            be_uint(&b[8..12]) as u32
-        } else {
-            0
-        };
+        let right = if interior { be_u32(&b[8..12]) } else { 0 };
         Ok(Page {
             data,
             kind,
@@ -1187,7 +1197,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             .data
             .get(c..c + 4)
             .ok_or_else(|| Self::past_page("the child page number of an interior cell"))?;
-        Ok(be_uint(b) as u32)
+        Ok(be_u32(b))
     }
 
     /// The largest payload an index cell holds on its page (`X` of [`Self::local_size`]).
@@ -1278,7 +1288,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                     .page
                     .get(at..at + 4)
                     .ok_or_else(|| Self::past_page("the first overflow page number of a cell"))?;
-                (0, be_uint(b) as u32)
+                (0, be_u32(b))
             }
         };
         let mut buf: Vec<u8> = Vec::new();
@@ -1299,7 +1309,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 sink(&buf[..n]);
                 amt -= n as u64;
                 off = 0;
-                pg = be_uint(&next) as u32;
+                pg = be_u32(&next);
             }
             idx += 1;
         }
@@ -1327,7 +1337,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         }
         let mut next = [0u8; 4];
         self.pager_read(pg, 0, &mut next)?;
-        Ok(be_uint(&next) as u32)
+        Ok(be_u32(&next))
     }
 
     /// The pointer-map page that holds the entry of page `pgno` (file format section 1.8.1
@@ -1337,7 +1347,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         if pgno < 2 {
             return 0;
         }
-        let per = (self.usable / 5 + 1) as u32;
+        let per = u32::try_from(self.usable / 5 + 1).unwrap_or(u32::MAX);
         let map = (pgno - 2) / per * per + 2;
         if u64::from(map) == self.lock_page() {
             map + 1
@@ -1360,7 +1370,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         if !(1..=5).contains(&entry[0]) {
             return Err(corrupt("pointer-map entry type").into());
         }
-        Ok((entry[0], be_uint(&entry[1..5]) as u32))
+        Ok((entry[0], be_u32(&entry[1..5])))
     }
 
     // -----------------------------------------------------------------------

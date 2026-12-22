@@ -224,7 +224,6 @@ db-u32	LOSAT/src/seqdb/seqidlist.rs	as i32	1	1
 db-u32	LOSAT/src/seqdb/seqidlist.rs	as u32	3	3	
 db-u32	LOSAT/src/seqdb/tax_files.rs	as u32	1	1	
 db-u32	LOSAT/src/seqdb/tax_sqlite.rs	as i32	1	1	
-db-u32	LOSAT/src/seqdb/tax_sqlite.rs	as u32	3	3	
 db-u32	LOSAT/src/seqdb/taxdb.rs	as i32	5	5	
 db-u32	LOSAT/src/seqdb/taxdb.rs	as u32	2	2	
 db-u32	LOSAT/src/seqdb/volume.rs	as i32	19	19	

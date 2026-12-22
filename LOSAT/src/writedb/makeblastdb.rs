@@ -1756,7 +1756,7 @@ pub(crate) fn run_in(
         crate::ncbi_exception::MainDiag::new(),
     )));
     // The run ranks Seq-ids with its start's rank of a `gi` (`seqid::rank`).
-    let _rank = crate::seqid::rank::enter(settings.gi_rank);
+    let _rank = crate::seqid::rank::enter(settings.gi_rank.clone());
     // No NCBI counterpart: enforce Linux's NAME_MAX/PATH_MAX on NCBI's opened paths during a
     // Receiver run (LOSAT Web), while leaving CLI runs (`OpenFiles::disk`) untouched; the
     // database's file streams note a failed write in the run's notes, which `finish` reads

@@ -14,7 +14,7 @@ use super::ncbi_registry::{
     RegistryEntry, RegistryRead,
 };
 use crate::report::diag_log::{Posts, CRITICAL, ERROR, WARNING};
-use crate::seqid::rank::GiRank;
+use crate::seqid::rank::{GiRank, RunRank};
 
 /// Registry entries (section, name; case-insensitive) that change no output of a search with
 /// `-subject`: the database and data-loader settings, the data directory, the directory of
@@ -1114,7 +1114,7 @@ pub struct ApplicationSettings {
     /// `SEQ_ID_RANK_VARIABLES` (`gi_rank_of`): the rank of the run that this start starts. The
     /// command line installs it for its process (`seqid::rank::install`, `cli::main_entry`); a
     /// library call enters it for the threads that run it (`seqid::rank::enter`).
-    pub gi_rank: GiRank,
+    pub gi_rank: RunRank,
     /// The one of `SEQ_ID_RANK_VARIABLES` whose value moved the GIs last (`gi_rank` is
     /// `GiRank::Last`) or that NCBI cannot read (`GiRank::Unreadable`), `None` with NCBI's
     /// default. A program that LOSAT does not run with that
@@ -1185,20 +1185,34 @@ fn bool_param_of(value: &[u8]) -> Result<Option<bool>, crate::ncbi_exception::Nc
 /// with the post and the exception's report (exit status 255; 1 where a handler of its own
 /// catches the exception: blastdbcmd, convert2blastmask, its FASTA reader of a `-parse_deflines`
 /// query with a `gi`), and a run that ranks no `gi` (`blastdbcmd -info`, `dustmasker`, `-dryrun`,
-/// ...) ends as without the value (`seqid::rank::RankError`; line DBID item seqrank-junk).
+/// ...) ends as without the value (`seqid::rank::RankError`; line DBID item seqrank-junk). The
+/// failed read is not made again: the parameter keeps its default (false), so NCBI's later
+/// ranks read `AvoidGi` (`UnreadableParam::then`; `seqid::rank::RunRank`).
 fn gi_rank_of(env: &dyn Fn(&str) -> Option<OsString>) -> (GiRank, Option<&'static str>) {
-    for (name, param) in SEQ_ID_RANK_VARIABLES {
-        let Some(value) = env(name) else {
-            continue;
+    let [prefer, avoid] = SEQ_ID_RANK_VARIABLES.map(|(name, param)| {
+        let read = match env(name) {
+            Some(value) => bool_param_of(&crate::utils::os_bytes::os_str_bytes(&value)),
+            None => Ok(None),
         };
-        let value = crate::utils::os_bytes::os_str_bytes(&value);
-        match bool_param_of(&value) {
-            Ok(Some(true)) => return (GiRank::Last, Some(name)),
-            Ok(_) => {}
-            Err(exception) => return (GiRank::unreadable(name, param, exception), Some(name)),
-        }
+        (name, param, read)
+    });
+    // The rank of `AvoidGi` alone, read after a `PreferAccessionOverGi` that gave false.
+    let avoid_rank = |(name, param, read): (&'static str, &'static str, _)| match read {
+        Ok(Some(true)) => (GiRank::Last, Some(name)),
+        Ok(_) => (GiRank::Default, None),
+        Err(exception) => (
+            GiRank::unreadable(name, param, exception, GiRank::Default),
+            Some(name),
+        ),
+    };
+    match prefer {
+        (name, _, Ok(Some(true))) => (GiRank::Last, Some(name)),
+        (_, _, Ok(_)) => avoid_rank(avoid),
+        (name, param, Err(exception)) => (
+            GiRank::unreadable(name, param, exception, avoid_rank(avoid).0),
+            Some(name),
+        ),
     }
-    (GiRank::Default, None)
 }
 
 /// LOSAT's refusal at the start of a run whose rank is `GiRank::Unreadable`, while a site that
@@ -1240,7 +1254,7 @@ impl Default for ApplicationSettings {
         Self {
             data_loaders: true,
             blastdb: None,
-            gi_rank: GiRank::Default,
+            gi_rank: RunRank::default(),
             seq_id_rank_variable: None,
             max_seqid_length: Ok(None),
             matrix_search: MatrixSearch::default(),
@@ -2361,12 +2375,13 @@ impl ApplicationStart {
         self.settings.clone()
     }
 
-    /// The rank of a `gi` of the run that this start starts (`ApplicationSettings::gi_rank`);
-    /// NCBI's default when LOSAT refuses the settings (the run then does not run).
-    pub(crate) fn gi_rank(&self) -> GiRank {
+    /// The rank of a `gi` of the run that this start starts (`ApplicationSettings::gi_rank`,
+    /// whose clones share the run's reads); NCBI's default when LOSAT refuses the settings (the
+    /// run then does not run).
+    pub(crate) fn gi_rank(&self) -> RunRank {
         self.settings
             .as_ref()
-            .map_or_else(|_| GiRank::default(), |settings| settings.gi_rank)
+            .map_or_else(|_| RunRank::default(), |settings| settings.gi_rank.clone())
     }
 
     /// The configuration load's messages on `target` (`stderr` for `cerr`): `Ok(None)` after a
@@ -2803,6 +2818,7 @@ fn settings_of(
     );
     let (gi_rank, seq_id_rank_variable) = gi_rank_of(env);
     unreadable_rank_refusal(gi_rank)?;
+    let gi_rank = RunRank::new(gi_rank);
     Ok(ApplicationSettings {
         data_loaders: data_loaders_of(
             env_data_loaders.as_deref().map(OsStr::as_encoded_bytes),

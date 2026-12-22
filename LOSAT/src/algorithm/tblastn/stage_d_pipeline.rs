@@ -915,6 +915,7 @@ pub(super) fn x_search_batches<'p>(
                 .enumerate()
                 .map(|(index, range)| {
                     let own = x_own_pool_threads(threads, pools, index);
+                    let rank = rank.clone();
                     scope.spawn(move || {
                         crate::seqid::rank::adopt(rank);
                         with_search_pool(own, "tblastn", |own_pool| match side {

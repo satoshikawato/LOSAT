@@ -574,10 +574,10 @@ fn subject_local_ids_are_shown_as_records() {
 // record is the record that a reading with that rank gives, its other fields kept.
 #[test]
 fn ids_ranked_again_are_the_ids_read_with_that_rank() {
-    use crate::seqid::rank::{enter, GiRank};
+    use crate::seqid::rank::{enter, GiRank, RunRank};
     let fasta = b">gi|42|ref|NP_0042.1| t\nACGT\n>ref|NP_0043.1| u\nACGA\n>v\nACGG\n";
     let read_with = |rank: GiRank| {
-        let _rank = enter(rank);
+        let _rank = enter(RunRank::new(rank));
         read(fasta, false).unwrap()
     };
     let default = read_with(GiRank::Default);
@@ -627,7 +627,7 @@ fn ids_ranked_again_are_the_ids_read_with_that_rank() {
     assert_eq!(ranked.best, kept.ids[1]);
     let bioseq = BelievedIds::of_bioseq(kept.ids.clone(), SeqLocStrand::Unknown);
     let bioseq_last = {
-        let _rank = enter(GiRank::Last);
+        let _rank = enter(RunRank::new(GiRank::Last));
         BelievedIds::of_bioseq(kept.ids.clone(), SeqLocStrand::Unknown)
     };
     assert_eq!(bioseq.ranked(GiRank::Last), Some(bioseq_last));

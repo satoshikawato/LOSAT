@@ -772,7 +772,7 @@ pub struct Inputs<'a> {
 
 /// The records of a call's inputs ranked with the call's rank of a `gi` (`CallStart::gi_rank`).
 /// A record read before the call (`read_fasta`, `read_input_records`, a strategy's) holds its
-/// Seq-ids ranked with the rank of the thread that read it (`seqid::rank::gi_rank`), and the
+/// Seq-ids ranked with the rank of the thread that read it (`seqid::rank::read`), and the
 /// call's run ranks with its own start's, read from the environment at the call's start: the run
 /// reads these in place of the inputs' records (`inputs`). Each role's records are copied only
 /// where one of them ranks otherwise (`fasta_reader::ranked_records`: `-parse_deflines` ids with a

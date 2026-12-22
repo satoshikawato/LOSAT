@@ -389,7 +389,7 @@ impl FastaRecord {
     /// its own (`BelievedIds::bare_id`), as its reader named it.
     pub(crate) fn ranked(&self, rank: crate::seqid::rank::GiRank) -> Option<FastaRecord> {
         let source = self.source.as_deref()?;
-        let _rank = crate::seqid::rank::enter(rank);
+        let _rank = crate::seqid::rank::enter(crate::seqid::rank::RunRank::new(rank));
         let believed = source.believed.as_deref().and_then(|ids| ids.ranked(rank));
         let own_ids = source.own_ids().flatten().and_then(|ids| ids.ranked(rank));
         if believed.is_none() && own_ids.is_none() {

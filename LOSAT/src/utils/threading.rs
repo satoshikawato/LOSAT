@@ -195,7 +195,7 @@ where
                         unsafe { callback.call() };
                     } else {
                         crate::ncbi_exception::MainDiag::adopt(diag.clone());
-                        crate::seqid::rank::adopt(rank);
+                        crate::seqid::rank::adopt(rank.clone());
                     }
                 })
                 .exit_handler(|_index| {

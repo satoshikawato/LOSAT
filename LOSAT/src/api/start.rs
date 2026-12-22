@@ -22,7 +22,7 @@ use crate::ncbi_app::args::Reading;
 use crate::ncbi_exception::MainDiagGuard;
 use crate::report::log_inputs::Supplied;
 use crate::report::run_files::RunFiles;
-use crate::seqid::rank::{GiRank, RankGuard};
+use crate::seqid::rank::{RankGuard, RunRank};
 
 /// A start whose `-logfile` file is open (`open`), before its configuration load (`load`).
 pub(super) struct Opened {
@@ -183,7 +183,7 @@ pub(crate) struct CallStart {
 impl CallStart {
     /// The calling thread runs this call until the guards are dropped: the call's posts read its
     /// own diagnostic stream (`ncbi_exception::main_diag_failbit`), not another call's, and its
-    /// Seq-ids rank with its own rank of a `gi` (`seqid::rank::gi_rank`, `gi_rank`).
+    /// Seq-ids rank with its own rank of a `gi` (`seqid::rank::read`, `gi_rank`).
     pub(super) fn enter(&self) -> (MainDiagGuard, RankGuard) {
         (
             crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone())),
@@ -198,15 +198,17 @@ impl CallStart {
     /// (`RankedInputs::inputs`).
     pub(super) fn rank(&self, inputs: &Inputs<'_>) -> (RankGuard, RankedInputs) {
         let rank = self.gi_rank();
+        let setting = rank.setting();
         (
             crate::seqid::rank::enter(rank),
-            RankedInputs::of(inputs, rank),
+            RankedInputs::of(inputs, setting),
         )
     }
 
-    /// The call's rank of a `gi` (`ApplicationSettings::gi_rank`).
-    pub(super) fn gi_rank(&self) -> GiRank {
-        self.settings.gi_rank
+    /// The call's rank of a `gi` (`ApplicationSettings::gi_rank`), whose clones share the
+    /// call's reads (`seqid::rank::RunRank`): every batch of the call enters this one.
+    pub(super) fn gi_rank(&self) -> RunRank {
+        self.settings.gi_rank.clone()
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (cited at

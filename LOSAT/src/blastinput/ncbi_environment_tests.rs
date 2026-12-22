@@ -2413,12 +2413,15 @@ fn the_gi_rank_follows_ncbis_two_parameters() {
     assert_eq!(rank(&[(A, "yes")]), (GiRank::Last, Some(A)));
     assert_eq!(rank(&[(P, "0"), (A, "1")]), (GiRank::Last, Some(A)));
     assert_eq!(rank(&[(P, "true"), (A, "junk")]), (GiRank::Last, Some(P)));
-    let unreadable: [(&[(&str, &str)], &str, &str, u32); 3] = [
-        (&[(P, "junk"), (A, "1")], P, "PreferAccessionOverGi", 861),
-        (&[(P, "0"), (A, "junk")], A, "AvoidGi", 861),
-        (&[(P, "99999999999")], P, "PreferAccessionOverGi", 640),
+    // The rank after the failed read (`then`): `AvoidGi`'s, read next (Seq_id.cpp:3404-3407).
+    let unreadable: [(&[(&str, &str)], &str, &str, u32, Option<&str>); 5] = [
+        (&[(P, "junk"), (A, "1")], P, "PreferAccessionOverGi", 861, None),
+        (&[(P, "0"), (A, "junk")], A, "AvoidGi", 861, None),
+        (&[(P, "99999999999")], P, "PreferAccessionOverGi", 640, None),
+        (&[(P, "junk")], P, "PreferAccessionOverGi", 861, None),
+        (&[(P, "junk"), (A, "junk")], P, "PreferAccessionOverGi", 861, Some(A)),
     ];
-    for (vars, variable, param, line) in unreadable {
+    for (vars, variable, param, line, then_unreadable) in unreadable {
         let (GiRank::Unreadable(read), Some(named)) = rank(vars) else {
             panic!("an unreadable rank of {vars:?}");
         };
@@ -2427,5 +2430,17 @@ fn the_gi_rank_follows_ncbis_two_parameters() {
             (variable, param, variable)
         );
         assert_eq!(read.exception.site().line, line);
+        let then = match read.then {
+            GiRank::Unreadable(next) => {
+                assert_eq!(next.then, GiRank::Default);
+                Some(next.variable)
+            }
+            GiRank::Last => {
+                assert_eq!(vars, &[(P, "junk"), (A, "1")]);
+                None
+            }
+            GiRank::Default => None,
+        };
+        assert_eq!(then, then_unreadable);
     }
 }

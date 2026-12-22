@@ -1,31 +1,41 @@
 //! Tests of `seqid::rank`'s two ranks of a `gi` id (`GiRank`).
 
-use super::super::model::{ParsedSeqId, TextseqId};
+use super::super::model::{ObjectId, ParsedSeqId, TextseqId};
 #[cfg(feature = "parallel")]
 use super::adopt;
 use super::{
-    adjust_score, base_best_rank_score, base_fasta_aa_score, base_fasta_na_score, base_text_score,
-    best_rank_score, enter, entered, find_best, gi_rank, GiRank, RankError,
+    best_rank_score, best_rank_score_with, enter, entered, fasta_aa_score, fasta_na_score,
+    find_best, read, text_score, text_score_with, GiRank, RankError, Ranked, RunRank,
 };
 
-/// `text_score` with the rank of a `gi` `rank`.
+/// `score` in a run of its own that starts with the rank of a `gi` `rank`.
+fn in_run(
+    score: fn(&ParsedSeqId) -> Result<i32, RankError>,
+) -> impl Fn(GiRank, &ParsedSeqId) -> Result<i32, RankError> {
+    move |rank, id| {
+        let _run = enter(RunRank::new(rank));
+        score(id)
+    }
+}
+
+/// `text_score` in a run of its own that starts with `rank`.
 fn text_score_in(rank: GiRank, id: &ParsedSeqId) -> Result<i32, RankError> {
-    Ok(adjust_score(id, base_text_score(|| rank, id)?))
+    in_run(text_score)(rank, id)
 }
 
-/// `best_rank_score` with the rank of a `gi` `rank`.
+/// `best_rank_score` in a run of its own that starts with `rank`.
 fn best_rank_score_in(rank: GiRank, id: &ParsedSeqId) -> Result<i32, RankError> {
-    Ok(adjust_score(id, base_best_rank_score(|| rank, id)?))
+    in_run(best_rank_score)(rank, id)
 }
 
-/// `fasta_aa_score` with the rank of a `gi` `rank`.
+/// `fasta_aa_score` in a run of its own that starts with `rank`.
 fn fasta_aa_score_in(rank: GiRank, id: &ParsedSeqId) -> Result<i32, RankError> {
-    Ok(adjust_score(id, base_fasta_aa_score(|| rank, id)?))
+    in_run(fasta_aa_score)(rank, id)
 }
 
-/// `fasta_na_score` with the rank of a `gi` `rank`.
+/// `fasta_na_score` in a run of its own that starts with `rank`.
 fn fasta_na_score_in(rank: GiRank, id: &ParsedSeqId) -> Result<i32, RankError> {
-    Ok(adjust_score(id, base_fasta_na_score(|| rank, id)?))
+    in_run(fasta_na_score)(rank, id)
 }
 
 fn embl(accession: &str, version: i32) -> ParsedSeqId {
@@ -89,18 +99,23 @@ fn the_accession_is_chosen_over_the_gi_with_gi_rank_last() {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3064, 3090, 3103, 3131
-/// Line DBID item seqrank-junk: with an unreadable value every rank of a `gi` fails and no other
-/// id's rank does (NCBI reads the parameters in the `e_Gi` arm alone), so a choice among ids
-/// without a `gi` is made and one with a `gi` fails at it, as NCBI 2.17.0 with
+/// Line DBID item seqrank-junk: with an unreadable value the first rank of a `gi` of a run fails
+/// and no other id's rank does (NCBI reads the parameters in the `e_Gi` arm alone), so a choice
+/// among ids without a `gi` is made and one with a `gi` fails at it, as NCBI 2.17.0 with
 /// `SEQ_ID_AVOID_GI=junk` writes the entries before the first with a `gi` (`blastdbcmd
 /// -entry_batch`). One value of the environment is one `UnreadableParam`.
 #[test]
 fn only_the_rank_of_a_gi_fails_with_an_unreadable_value() {
     let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
-    let rank = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception.clone());
+    let rank = GiRank::unreadable(
+        "SEQ_ID_AVOID_GI",
+        "AvoidGi",
+        exception.clone(),
+        GiRank::Default,
+    );
     assert_eq!(
         rank,
-        GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception)
+        GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception, GiRank::Default)
     );
     let GiRank::Unreadable(param) = rank else {
         panic!("an unreadable rank");
@@ -125,10 +140,59 @@ fn only_the_rank_of_a_gi_fails_with_an_unreadable_value() {
         find_best(&ids, |id| text_score_in(rank, id)),
         Err(RankError(param))
     );
+    // A rank read already does not fail.
+    assert_eq!(text_score_with(Ranked::Last, &ids[1]), Ok(1_000_000));
     assert_eq!(
         RankError(param).post(),
         "Error reading the environment variable SEQ_ID_AVOID_GI as the boolean SeqId/AvoidGi"
     );
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3404-3407
+/// NCBI fails the first read of an unreadable parameter only (`eState_Error`: not read again,
+/// its default kept): the first rank of a `gi` of a run fails, the later ones rank with the next
+/// parameter (`SEQ_ID_AVOID_GI`'s value, read then, whose own unreadable value fails the second
+/// rank) or the default (NCBI 2.17.0 blast_formatter: after the caught failure of outfmt 0's
+/// first description line, its other lines rank as unset). The clones of one run share its
+/// reads; a new run starts again.
+#[test]
+fn an_unreadable_value_fails_the_first_rank_of_a_run_only() {
+    let junk = || crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let avoid = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", junk(), GiRank::Default);
+    let gi = ParsedSeqId::Gi(111);
+    for (then, after) in [
+        (GiRank::Default, Ok(510)),
+        (GiRank::Last, Ok(1_000_000)),
+        (avoid, Ok(510)),
+    ] {
+        let prefer = GiRank::unreadable(
+            "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+            "PreferAccessionOverGi",
+            junk(),
+            then,
+        );
+        let GiRank::Unreadable(param) = prefer else {
+            panic!("an unreadable rank");
+        };
+        let run = RunRank::new(prefer);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let _run = enter(run.clone());
+                assert_eq!(best_rank_score(&ParsedSeqId::Local(ObjectId::Id(1))), Ok(800));
+                assert_eq!(best_rank_score(&gi), Err(RankError(param)));
+            });
+        });
+        let _run = enter(run.clone());
+        if let GiRank::Unreadable(second) = then {
+            assert_eq!(read(), Err(RankError(second)));
+        }
+        assert_eq!(best_rank_score(&gi), after);
+        assert_eq!(best_rank_score(&gi), after);
+        let _again = enter(RunRank::new(prefer));
+        assert_eq!(best_rank_score(&gi), Err(RankError(param)));
+        assert_eq!(best_rank_score_with(Ranked::Default, &gi), Ok(510));
+    }
 }
 
 /// NCBI's default where no rank was installed (LOSAT Web, the unit tests).
@@ -144,18 +208,18 @@ fn the_default_rank_is_ncbis_default() {
 fn a_thread_ranks_with_the_rank_it_entered_until_the_guard_drops() {
     std::thread::spawn(|| {
         assert_eq!(entered(), None);
-        assert_eq!(gi_rank(), GiRank::Default);
+        assert_eq!(read(), Ok(Ranked::Default));
         let gi = ParsedSeqId::Gi(111);
         {
-            let _call = enter(GiRank::Last);
-            assert_eq!(gi_rank(), GiRank::Last);
+            let _call = enter(RunRank::new(GiRank::Last));
+            assert_eq!(read(), Ok(Ranked::Last));
             assert_eq!(best_rank_score(&gi), Ok(1_000_000));
             {
-                let _inner = enter(GiRank::Default);
-                assert_eq!(entered(), Some(GiRank::Default));
+                let _inner = enter(RunRank::new(GiRank::Default));
+                assert_eq!(entered(), Some(RunRank::new(GiRank::Default)));
                 assert_eq!(best_rank_score(&gi), Ok(510));
             }
-            assert_eq!(entered(), Some(GiRank::Last));
+            assert_eq!(entered(), Some(RunRank::new(GiRank::Last)));
         }
         assert_eq!(entered(), None);
         assert_eq!(best_rank_score(&gi), Ok(510));
@@ -170,25 +234,28 @@ fn a_thread_ranks_with_the_rank_it_entered_until_the_guard_drops() {
 fn two_calls_at_once_rank_with_their_own_ranks() {
     let both = std::sync::Barrier::new(2);
     std::thread::scope(|scope| {
-        for rank in [GiRank::Default, GiRank::Last] {
+        for (rank, read_as) in [
+            (GiRank::Default, Ranked::Default),
+            (GiRank::Last, Ranked::Last),
+        ] {
             let both = &both;
             scope.spawn(move || {
-                let _call = enter(rank);
+                let _call = enter(RunRank::new(rank));
                 both.wait();
-                assert_eq!(gi_rank(), rank);
+                assert_eq!(read(), Ok(read_as));
                 #[cfg(feature = "parallel")]
                 {
                     let call = entered();
                     std::thread::spawn(move || {
-                        assert_eq!(gi_rank(), GiRank::Default);
+                        assert_eq!(read(), Ok(Ranked::Default));
                         adopt(call);
-                        assert_eq!(gi_rank(), rank);
+                        assert_eq!(read(), Ok(read_as));
                     })
                     .join()
                     .unwrap();
                 }
                 both.wait();
-                assert_eq!(gi_rank(), rank);
+                assert_eq!(read(), Ok(read_as));
             });
         }
     });

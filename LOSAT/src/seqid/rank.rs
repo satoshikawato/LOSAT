@@ -6,17 +6,24 @@
 //! `SEQ_ID_PREFER_ACCESSION_OVER_GI` and `SEQ_ID_AVOID_GI` set (Seq_id.cpp:3393-3413): when either
 //! is true, a `gi` id is the worst of each rank here (`GiRank::Last`). NCBI reads them once, at
 //! their first use, for the whole process, which is one run. LOSAT's rank is a setting of a run:
-//! the application start's (`blastinput::ncbi_environment::ApplicationSettings::gi_rank`), which
-//! the command line's process installs for itself (`install`, `cli::main_entry`) and a library
-//! call enters for the threads that run it (`enter`: `api::start::CallStart::enter`, the tools'
-//! `ncbi_app::run_app` and makeblastdb's run; `utils::threading::with_search_pool` hands it to the
-//! workers of the call's searches, `adopt`). Two calls in one process, one after the other or at
-//! once on several threads, each rank with their own start's value. LOSAT Web, which has no
-//! environment, ranks with NCBI's default (`GiRank::Default`). (The registry spellings of the two
-//! parameters are refused by `ncbi_environment`.)
+//! the application start's (`blastinput::ncbi_environment::ApplicationSettings::gi_rank`, a
+//! `RunRank`), which the command line's process installs for itself (`install`,
+//! `cli::main_entry`) and a library call enters for the threads that run it (`enter`:
+//! `api::start::CallStart::enter`, the tools' `ncbi_app::run_app` and makeblastdb's run;
+//! `utils::threading::with_search_pool` hands it to the workers of the call's searches, `adopt`).
+//! Two calls in one process, one after the other or at once on several threads, each rank with
+//! their own start's value. LOSAT Web, which has no environment, ranks with NCBI's default
+//! (`GiRank::Default`). (The registry spellings of the two parameters are refused by
+//! `ncbi_environment`.)
+//!
+//! A value that NCBI cannot read fails its first read only (`RunRank`): the run's first rank of a
+//! `gi` fails (`RankError`), and every later one reads the next parameter or the default, as
+//! NCBI's do (line DBID item seqrank-junk). A rank read already (`Ranked`) cannot fail; a site
+//! that ranks takes its rank from a `RankSource`: the run's (`Run`) or one read already.
 
-use std::cell::Cell;
-use std::sync::OnceLock;
+use std::cell::RefCell;
+use std::convert::Infallible;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use super::model::ParsedSeqId;
 
@@ -32,8 +39,9 @@ pub enum GiRank {
     /// after every other id.
     Last,
     /// The first of the two variables that NCBI reads holds a value that it cannot read as a
-    /// boolean (`junk`, `99999999999`): NCBI throws where it first ranks a `gi`, so each rank of a
-    /// `gi` fails here (`RankError`) and the ranks of other ids read no setting.
+    /// boolean (`junk`, `99999999999`): NCBI throws where it first ranks a `gi`, so the first
+    /// rank of a `gi` of a run fails here (`RankError`, `RunRank`), its later ones rank with
+    /// `UnreadableParam::then`, and the ranks of other ids read no setting.
     Unreadable(&'static UnreadableParam),
 }
 
@@ -47,6 +55,11 @@ pub struct UnreadableParam {
     pub param: &'static str,
     /// The exception of the conversion of the value.
     pub exception: crate::ncbi_exception::NcbiException,
+    /// The rank of a `gi` that NCBI's reads after the failed one give: its parameter keeps its
+    /// default (false) and is not read again (`eState_Error`), so `PreferAccessionOverGi` reads
+    /// `AvoidGi` next (Seq_id.cpp:3404-3407): `GiRank::Default`, `GiRank::Last`, or the
+    /// unreadable value of `SEQ_ID_AVOID_GI` after that of `SEQ_ID_PREFER_ACCESSION_OVER_GI`.
+    pub then: GiRank,
 }
 
 /// The values of `GiRank::Unreadable` made so far, one per variable and exception: a run setting
@@ -58,16 +71,18 @@ static UNREADABLE: std::sync::Mutex<Vec<&'static UnreadableParam>> =
 
 impl GiRank {
     /// The rank of a run whose variable `variable` (NCBI's parameter `param`) holds a value whose
-    /// conversion fails with `exception`.
+    /// conversion fails with `exception`, and whose reads after that failure give `then`.
     pub fn unreadable(
         variable: &'static str,
         param: &'static str,
         exception: crate::ncbi_exception::NcbiException,
+        then: GiRank,
     ) -> GiRank {
         let wanted = UnreadableParam {
             variable,
             param,
             exception,
+            then,
         };
         let mut known = UNREADABLE
             .lock()
@@ -82,9 +97,10 @@ impl GiRank {
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
-/// The failure of a rank of a `gi` in a run whose rank is `GiRank::Unreadable`: NCBI posts
-/// `Error reading CParam value SeqId/<param>` and throws the conversion's exception, which ends
-/// the program where its handler catches it (`post`, `exception`).
+/// The failure of the first rank of a `gi` in a run whose rank is `GiRank::Unreadable`: NCBI
+/// posts `Error reading CParam value SeqId/<param>` and throws the conversion's exception, which
+/// ends the program where its handler catches it (`post`, `exception`), or which a formatter
+/// catches, its run going on with the ranks of `UnreadableParam::then`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RankError(pub &'static UnreadableParam);
 
@@ -111,23 +127,142 @@ impl std::fmt::Display for RankError {
 
 impl std::error::Error for RankError {}
 
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+/// The rank of a `gi` of one run (the command line's process, a library call, a tool's run): its
+/// start's `GiRank`, and for an unreadable one the progress of NCBI's reads, which the threads of
+/// the run share. NCBI marks a parameter whose read failed `eState_Error` and does not read it
+/// again, so the run's first rank of a `gi` fails (`RankError`) and every later one ranks with
+/// `UnreadableParam::then` (`read`). One per run: each start makes its own (`new`), so the next
+/// library call, or LOSAT Web's next run, starts from its start's value again; the clones of one
+/// run (its settings', its threads') share its reads.
+#[derive(Clone, Debug, Default)]
+pub struct RunRank {
+    /// The start's value.
+    setting: GiRank,
+    /// The rank that the run's next read gives, shared by its clones: `Some` for an unreadable
+    /// `setting` only, whose reads move it.
+    now: Option<Arc<Mutex<GiRank>>>,
+}
+
+impl RunRank {
+    /// The rank of a run that starts with `setting`.
+    pub fn new(setting: GiRank) -> Self {
+        Self {
+            setting,
+            now: matches!(setting, GiRank::Unreadable(_)).then(|| Arc::new(Mutex::new(setting))),
+        }
+    }
+
+    /// The start's value of the run (`new`).
+    pub fn setting(&self) -> GiRank {
+        self.setting
+    }
+
+    /// One read of the run's rank of a `gi`: the first of an unreadable value fails and moves the
+    /// run on to `UnreadableParam::then`; a read that succeeds gives the same for the rest of the
+    /// run.
+    fn read(&self) -> Result<Ranked, RankError> {
+        let Some(now) = &self.now else {
+            return Ok(Ranked::of(self.setting));
+        };
+        let mut now = now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        match *now {
+            GiRank::Unreadable(param) => {
+                *now = param.then;
+                Err(RankError(param))
+            }
+            read => Ok(Ranked::of(read)),
+        }
+    }
+}
+
+/// Two runs rank alike when their starts' values are equal (the reads that one of them made are
+/// its progress, not its setting).
+impl PartialEq for RunRank {
+    fn eq(&self, other: &Self) -> bool {
+        self.setting == other.setting
+    }
+}
+
+impl Eq for RunRank {}
+
+/// A rank of a `gi` that a read of a run's rank gave (`Run`): once a read succeeds, every later
+/// read of the run gives the same, so a rank made with it cannot fail.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ranked {
+    /// NCBI's default: each rank gives a `gi` its own score.
+    #[default]
+    Default,
+    /// A `gi` is the last of every rank (`GiRank::Last`).
+    Last,
+}
+
+impl Ranked {
+    /// The rank that a read of `rank` gives where it does not fail (`GiRank::Unreadable` is never
+    /// read here: `RunRank::read` takes its `then` first).
+    fn of(rank: GiRank) -> Self {
+        match rank {
+            GiRank::Last => Ranked::Last,
+            GiRank::Default | GiRank::Unreadable(_) => Ranked::Default,
+        }
+    }
+
+    /// The run's rank of this value (`RunRank::new`), for a run that ranks with a rank read
+    /// already (`blastinput::fasta_reader::believed`).
+    pub fn run(self) -> RunRank {
+        RunRank::new(match self {
+            Ranked::Default => GiRank::Default,
+            Ranked::Last => GiRank::Last,
+        })
+    }
+}
+
+/// Where a site's rank of a `gi` comes from: the rank of the run whose code the thread runs
+/// (`Run`), whose first read can fail, or a rank read already (`Ranked`), which cannot
+/// (`Error = Infallible`). The ranks below read it for a `gi` alone, as NCBI reads its parameters
+/// in the `e_Gi` arm alone.
+pub trait RankSource: Copy {
+    /// The failure of a read: `RankError` for the run's, `Infallible` for a rank read already.
+    type Error;
+    /// The rank of a `gi`.
+    fn read(self) -> Result<Ranked, Self::Error>;
+}
+
+impl RankSource for Ranked {
+    type Error = Infallible;
+    fn read(self) -> Result<Ranked, Infallible> {
+        Ok(self)
+    }
+}
+
+/// The rank of the run whose code this thread runs (`read`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Run;
+
+impl RankSource for Run {
+    type Error = RankError;
+    fn read(self) -> Result<Ranked, RankError> {
+        read()
+    }
+}
+
 /// The rank of the command line's process, its one run (`install`).
-static PROCESS: OnceLock<GiRank> = OnceLock::new();
+static PROCESS: OnceLock<RunRank> = OnceLock::new();
 
 thread_local! {
     /// The rank of the library call whose code this thread runs (`enter`, `adopt`).
-    static CURRENT: Cell<Option<GiRank>> = const { Cell::new(None) };
+    static CURRENT: RefCell<Option<RunRank>> = const { RefCell::new(None) };
 }
 
 /// Installs `rank` as the rank of the command line's process, its one run (`cli::main_entry`,
 /// after the start); the first call holds, as NCBI keeps the value of its first read.
-pub fn install(rank: GiRank) {
+pub fn install(rank: RunRank) {
     let _ = PROCESS.set(rank);
 }
 
 /// This thread runs a run of the rank `rank` (a library call's) until the guard is dropped,
 /// which gives the thread back the rank it had.
-pub fn enter(rank: GiRank) -> RankGuard {
+pub fn enter(rank: RunRank) -> RankGuard {
     RankGuard {
         before: CURRENT.with(|current| current.replace(Some(rank))),
     }
@@ -136,54 +271,56 @@ pub fn enter(rank: GiRank) -> RankGuard {
 /// The guard of `enter`.
 #[must_use]
 pub struct RankGuard {
-    before: Option<GiRank>,
+    before: Option<RunRank>,
 }
 
 impl Drop for RankGuard {
     fn drop(&mut self) {
-        CURRENT.with(|current| current.set(self.before));
+        let before = self.before.take();
+        CURRENT.with(|current| current.replace(before));
     }
 }
 
 /// The rank of the library call that this thread runs (`None`: the command line's), to hand to
 /// the threads that work for the same run (`adopt`).
-pub fn entered() -> Option<GiRank> {
-    CURRENT.with(Cell::get)
+pub fn entered() -> Option<RunRank> {
+    CURRENT.with(|current| current.borrow().clone())
 }
 
 /// A thread made for one search of a run (a worker of its pool, `with_search_pool`) takes that
 /// run's rank (`entered` on the thread that made it) for the rest of its life. A build without
 /// threads makes no such thread.
 #[cfg(feature = "parallel")]
-pub fn adopt(rank: Option<GiRank>) {
-    CURRENT.with(|current| current.set(rank));
+pub fn adopt(rank: Option<RunRank>) {
+    CURRENT.with(|current| current.replace(rank));
 }
 
-/// The rank of the run whose code this thread runs: the library call's that it entered, else
-/// the command line's process's, else NCBI's default (LOSAT Web, unit tests).
-pub fn gi_rank() -> GiRank {
-    entered()
-        .or_else(|| PROCESS.get().copied())
-        .unwrap_or_default()
+/// A read of the rank of a `gi` of the run whose code this thread runs: the library call's that
+/// it entered, else the command line's process's, else NCBI's default (LOSAT Web, unit tests).
+/// The first read of an unreadable value fails (`RunRank`).
+pub fn read() -> Result<Ranked, RankError> {
+    CURRENT.with(|current| match current.borrow().as_ref() {
+        Some(rank) => rank.read(),
+        None => PROCESS.get().map_or(Ok(Ranked::Default), RunRank::read),
+    })
 }
 
 // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:733
 /// One more than `kMaxScore`, the score of a `gi` in each rank with `GiRank::Last`.
 const GI_LAST_SCORE: i32 = 99_999 + 1;
 
-/// The base score `default` of a `gi` id in a rank, or `GI_LAST_SCORE` with `GiRank::Last`: the
-/// one place that reads the run's rank (`rank`, called for a `gi` only, as NCBI reads its
-/// parameters in the `e_Gi` arm alone), so that the ranks of other ids read no setting.
-fn gi_score(rank: impl FnOnce() -> GiRank, default: i32) -> Result<i32, RankError> {
-    match rank() {
-        GiRank::Default => Ok(default),
-        GiRank::Last => Ok(GI_LAST_SCORE),
-        GiRank::Unreadable(param) => Err(RankError(param)),
-    }
+/// The base score `default` of a `gi` id in a rank, or `GI_LAST_SCORE` with `Ranked::Last`: the
+/// one place that reads a rank (`rank`, called for a `gi` only, as NCBI reads its parameters in
+/// the `e_Gi` arm alone), so that the ranks of other ids read no setting.
+fn gi_score<R: RankSource>(rank: R, default: i32) -> Result<i32, R::Error> {
+    Ok(match rank.read()? {
+        Ranked::Default => default,
+        Ranked::Last => GI_LAST_SCORE,
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3039-3077
-fn base_text_score(rank: impl FnOnce() -> GiRank, id: &ParsedSeqId) -> Result<i32, RankError> {
+fn base_text_score<R: RankSource>(rank: R, id: &ParsedSeqId) -> Result<i32, R::Error> {
     Ok(match id {
         ParsedSeqId::Other(_)
         | ParsedSeqId::Swissprot(_)
@@ -205,7 +342,7 @@ fn base_text_score(rank: impl FnOnce() -> GiRank, id: &ParsedSeqId) -> Result<i3
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3080-3093
-fn base_best_rank_score(rank: impl FnOnce() -> GiRank, id: &ParsedSeqId) -> Result<i32, RankError> {
+fn base_best_rank_score<R: RankSource>(rank: R, id: &ParsedSeqId) -> Result<i32, R::Error> {
     Ok(match id {
         ParsedSeqId::General(_) | ParsedSeqId::Local(_) => 80,
         ParsedSeqId::Gibbsq(_) | ParsedSeqId::Gibbmt(_) | ParsedSeqId::Giim(_) => 70,
@@ -242,18 +379,28 @@ fn adjust_score(id: &ParsedSeqId, base_score: i32) -> i32 {
 
 // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:753-779
 /// `CSeq_id::Score` (= `WorstRank`, `TextScore`) with the run's rank of a `gi`
-/// (`gi_rank`): lower is better.
+/// (`read`): lower is better.
 pub fn text_score(id: &ParsedSeqId) -> Result<i32, RankError> {
-    Ok(adjust_score(id, base_text_score(gi_rank, id)?))
+    text_score_with(Run, id)
+}
+
+/// `text_score` with the rank of `rank` (a rank read already cannot fail).
+pub fn text_score_with<R: RankSource>(rank: R, id: &ParsedSeqId) -> Result<i32, R::Error> {
+    Ok(adjust_score(id, base_text_score(rank, id)?))
 }
 
 /// `CSeq_id::BestRank` (`BestRankScore`) with the run's rank of a `gi`: lower is better.
 pub fn best_rank_score(id: &ParsedSeqId) -> Result<i32, RankError> {
-    Ok(adjust_score(id, base_best_rank_score(gi_rank, id)?))
+    best_rank_score_with(Run, id)
+}
+
+/// `best_rank_score` with the rank of `rank` (a rank read already cannot fail).
+pub fn best_rank_score_with<R: RankSource>(rank: R, id: &ParsedSeqId) -> Result<i32, R::Error> {
+    Ok(adjust_score(id, base_best_rank_score(rank, id)?))
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3126-3153
-fn base_fasta_aa_score(rank: impl FnOnce() -> GiRank, id: &ParsedSeqId) -> Result<i32, RankError> {
+fn base_fasta_aa_score<R: RankSource>(rank: R, id: &ParsedSeqId) -> Result<i32, R::Error> {
     Ok(match id {
         ParsedSeqId::Giim(_) => 255,
         ParsedSeqId::Local(_) => 230,
@@ -279,7 +426,7 @@ fn base_fasta_aa_score(rank: impl FnOnce() -> GiRank, id: &ParsedSeqId) -> Resul
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3096-3124
-fn base_fasta_na_score(rank: impl FnOnce() -> GiRank, id: &ParsedSeqId) -> Result<i32, RankError> {
+fn base_fasta_na_score<R: RankSource>(rank: R, id: &ParsedSeqId) -> Result<i32, R::Error> {
     Ok(match id {
         ParsedSeqId::Giim(_)
         | ParsedSeqId::Pir(_)
@@ -307,12 +454,22 @@ fn base_fasta_na_score(rank: impl FnOnce() -> GiRank, id: &ParsedSeqId) -> Resul
 /// `CSeq_id::FastaAARank` (`FastaAAScore`) with the run's rank of a `gi`: the id
 /// `CFastaOstream` writes first for a protein; lower is better.
 pub fn fasta_aa_score(id: &ParsedSeqId) -> Result<i32, RankError> {
-    Ok(adjust_score(id, base_fasta_aa_score(gi_rank, id)?))
+    fasta_aa_score_with(Run, id)
+}
+
+/// `fasta_aa_score` with the rank of `rank` (a rank read already cannot fail).
+pub fn fasta_aa_score_with<R: RankSource>(rank: R, id: &ParsedSeqId) -> Result<i32, R::Error> {
+    Ok(adjust_score(id, base_fasta_aa_score(rank, id)?))
 }
 
 /// `CSeq_id::FastaNARank` (`FastaNAScore`): the same for a nucleotide.
 pub fn fasta_na_score(id: &ParsedSeqId) -> Result<i32, RankError> {
-    Ok(adjust_score(id, base_fasta_na_score(gi_rank, id)?))
+    fasta_na_score_with(Run, id)
+}
+
+/// `fasta_na_score` with the rank of `rank` (a rank read already cannot fail).
+pub fn fasta_na_score_with<R: RankSource>(rank: R, id: &ParsedSeqId) -> Result<i32, R::Error> {
+    Ok(adjust_score(id, base_fasta_na_score(rank, id)?))
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/ncbiutil.hpp:224-258

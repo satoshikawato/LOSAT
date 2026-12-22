@@ -18,7 +18,7 @@ fn fixture(name: &str) -> String {
 fn a_seq_id_variable_opens_a_database_with_parsed_seqids() {
     let settings = ApplicationSettings {
         seq_id_rank_variable: Some("SEQ_ID_AVOID_GI"),
-        gi_rank: crate::seqid::rank::GiRank::Last,
+        gi_rank: crate::seqid::rank::RunRank::new(crate::seqid::rank::GiRank::Last),
         ..ApplicationSettings::default()
     };
     let parsed = BlastxDatabase::open(fixture("prot_ids_v4"), &settings)

@@ -73,6 +73,8 @@ mod entry_names;
 mod exit_reports;
 #[path = "../export_search_strategy.rs"]
 mod export_search_strategy;
+#[path = "../formatter_name_reopening.rs"]
+mod formatter_name_reopening;
 #[path = "../function_size_limit.rs"]
 mod function_size_limit;
 #[path = "../gi_mask_read.rs"]

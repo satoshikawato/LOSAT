@@ -6656,29 +6656,42 @@ pub(crate) fn library_subject(
     }
     .map_err(|error| database_error(error, program))?;
     let id = match parsed {
-        // No `saccver`: the lookup throws; the library names it as one without parsed ids.
-        Some(subject) => subject
-            .tabular_saccver(protein)
-            .ok()
-            .flatten()
-            .map(|id| id.to_vec()),
+        Some(subject) => library_parsed_id(subject, title, protein),
         None => tabular_subject_id(title, source, db.oid(ordinal), protein, program)
             .ok()
             .filter(|id| !matches!(id, TabularSubjectId::Unknown(_)))
-            .map(|id| id.accession().into_owned()),
-    }
-    .unwrap_or_else(|| {
-        title
-            .split(|&byte| byte == b' ')
-            .next()
-            .unwrap_or_default()
-            .to_vec()
-    });
+            .map_or_else(|| title_word(title), |id| id.accession().into_owned()),
+    };
     Ok(crate::api::local_blast::ReportedSubject {
         oid: db.oid(ordinal).get(),
         id: crate::api::Id::new(&id),
         length,
     })
+}
+
+/// The id that the library's records give a sequence with the parsed Seq-ids `subject` whose
+/// record's title is `title` (`library_subject`): its `saccver`, else (no `saccver`: the lookup
+/// throws) the first word of the title, as for one without parsed ids.
+pub(crate) fn library_parsed_id(
+    subject: &crate::report::db_subject::ParsedSubject,
+    title: &[u8],
+    protein: bool,
+) -> Vec<u8> {
+    subject
+        .tabular_saccver(protein)
+        .ok()
+        .flatten()
+        .map_or_else(|| title_word(title), |id| id.to_vec())
+}
+
+/// The first word of a stored title, the library's id of a sequence whose tabular id LOSAT
+/// refuses (`library_subject`).
+fn title_word(title: &[u8]) -> Vec<u8> {
+    title
+        .split(|&byte| byte == b' ')
+        .next()
+        .unwrap_or_default()
+        .to_vec()
 }
 
 /// `library_subject` of each reported sequence of a nucleotide database, by rank: `records` hold

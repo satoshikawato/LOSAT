@@ -254,6 +254,44 @@ impl<'a> ShownSubjects<'a> {
         records
     }
 
+    /// The library's records of the pairs of `hits` whose query's batch alone writes a holder's
+    /// record for the subject (`scoped_at`): the holder's id and length, as the tables write them
+    /// (`tabular::values_at`; the id as `common::database::library_subject` names a sequence),
+    /// one per pair of adjacent HSPs. Empty where no subject has one (no heap is taken).
+    pub(super) fn scoped_subjects(
+        &self,
+        hits: &[PairwiseHit],
+    ) -> Vec<crate::api::local_blast::FoundSubject> {
+        let Self::Database { reported, .. } = *self else {
+            return Vec::new();
+        };
+        if reported.scoped.is_empty() {
+            return Vec::new();
+        }
+        let mut subjects: Vec<crate::api::local_blast::FoundSubject> = Vec::new();
+        for hit in hits {
+            let pair = (hit.hit.q_idx, hit.hit.s_idx);
+            if subjects.last().is_some_and(|last| last.pair == pair) {
+                continue;
+            }
+            if let Some((_, held)) = reported.scoped_at(pair.0 as usize, pair.1 as usize) {
+                let record = &held.bioseq.record;
+                subjects.push(crate::api::local_blast::FoundSubject {
+                    pair,
+                    id: crate::api::Id::new(
+                        &crate::algorithm::common::database::library_parsed_id(
+                            record,
+                            record.first_title(),
+                            false,
+                        ),
+                    ),
+                    length: held.length,
+                });
+            }
+        }
+        subjects
+    }
+
     /// The archive's listing of the run's `-subject` records; each its own for a database.
     pub(super) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {
         match *self {
@@ -744,19 +782,30 @@ pub(super) fn render(
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
         // A database sequence that the scope finds as a query of the report has that query's id
-        // and length in the tables (`common::tabular::TabularSubjects`), and so in the caller's
-        // records (`FormatObserver::found_subjects`).
+        // and length in the tables (`common::tabular::TabularSubjects`), and one for which the
+        // query's batch alone writes a holder's record has the holder's (`tabular::values_at`);
+        // so in the caller's records (`FormatObserver::found_subjects`), in one call.
         if let (ShownSubjects::Database { reported, seen, .. }, Some(observer)) =
             (shown, outputs.observer.as_deref_mut())
         {
-            if seen.any() {
-                let subjects =
-                    crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, rank| {
-                        seen.of(q, *reported.ordinals.get(rank)?)
-                    });
-                if !subjects.is_empty() {
-                    observer.found_subjects(subjects);
-                }
+            let mut subjects = if seen.any() {
+                crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, rank| {
+                    seen.of(q, *reported.ordinals.get(rank)?)
+                })
+            } else {
+                Vec::new()
+            };
+            let scoped = shown.scoped_subjects(pairwise_hits);
+            if !scoped.is_empty() {
+                // The found query's first: the tables write it where the scope finds one
+                // (`values_at` reads the holder only where `seen_at` finds none); a stable sort
+                // keeps it first of its pair.
+                subjects.extend(scoped);
+                subjects.sort_by_key(|subject| subject.pair);
+                subjects.dedup_by_key(|subject| subject.pair);
+            }
+            if !subjects.is_empty() {
+                observer.found_subjects(subjects);
             }
         }
         if let Some(observer) = outputs.observer.as_deref_mut() {
@@ -1912,8 +1961,12 @@ fn pairwise_hits(
                     positives: Some(report_positives),
                     gaps: Some(payload.gap_letters),
                     subject_length: Some(subject_length),
+                    // The record that the query's batch writes for the subject: a holder's of
+                    // that batch alone (`held`), else the one in the subject's place.
                     subject_title: crate::blastinput::fasta_reader::hit_subject_title(
-                        &subject.title,
+                        held.map_or(subject.title.as_slice(), |(_, held)| {
+                            held.bioseq.record.first_title()
+                        }),
                     ),
                     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:331-342:
                     // eDontAdjustMatrix -> 0; eCompoScaleOldMatrix -> 1;

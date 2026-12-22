@@ -993,15 +993,19 @@ pub struct ReportedSubject {
     pub length: usize,
 }
 
-/// A subject of a search's final hit list that NCBI's scope finds as a query, whose rows the
-/// reports read from that query's Bioseq (`FormatObserver::found_subjects`).
+/// A pair of a search's final hit list whose subject the reports of its query write with
+/// another sequence's record (`FormatObserver::found_subjects`): a query that NCBI's scope finds
+/// for the subject, whose rows the reports read from that query's Bioseq, or (tblastn with query
+/// batches) the database sequence whose record the scope of that query's batch alone holds for
+/// the subject's Seq-align id (its holder in that batch only; a holder of every batch is the
+/// subject's `ReportedSubject` already).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundSubject {
     /// The pair's `Hit::q_idx` and `Hit::s_idx` in the hit list.
     pub pair: (u32, u32),
-    /// The found query's `saccver`, as the tables write it for the subject.
+    /// The `saccver` of the sequence whose record that is, as the tables write it for the subject.
     pub id: crate::api::Id,
-    /// The found query's letters, the tables' `slen`.
+    /// That sequence's letters, the tables' `slen`.
     pub length: usize,
 }
 
@@ -1112,9 +1116,11 @@ pub trait FormatObserver {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:837-842
     // NCBI's tables read a subject's id and length from the Bioseq that the scope finds for the
     // Seq-align's id, a query's where the scope holds one of that id.
-    /// The subjects of the final hit list (`ReportOutputs::hits`) that the scope finds as queries,
-    /// whose ids and lengths the tables write for them. The call comes once, with
-    /// `ReportOutputs::hits` only, and only from a search with such subjects.
+    /// The pairs of the final hit list (`ReportOutputs::hits`) whose subjects the reports write
+    /// with another sequence's record (`FoundSubject`): a query that the scope finds for the
+    /// subject, or a holder of the query's batch alone, whose ids and lengths the tables write for
+    /// them. The call comes once, with `ReportOutputs::hits` only, and only from a search with
+    /// such pairs.
     fn found_subjects(&mut self, _subjects: Vec<FoundSubject>) {}
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546

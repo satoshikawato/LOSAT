@@ -941,3 +941,87 @@ fn tblastn_tables_write_each_query_batchs_record_of_a_subject() {
         "{refused}"
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// The library's records of the same split
+// (`tblastn_tables_write_each_query_batchs_record_of_a_subject`; line DBID hlb step 2e-1, review
+// rv2e1 N6): each HSP record gives the id and length that its row of the table writes, and each
+// hit the title, so a pair whose query's batch alone writes a holder's record for the subject
+// (qp1's pair with vnN) is one record, the holder's (`FormatObserver::found_subjects`,
+// `ShownSubjects::scoped_subjects`), not the holder's length with the id and title of the record
+// in the subject's place.
+#[test]
+fn tblastn_library_records_of_a_query_batchs_holder_are_the_holders() {
+    let test = "tblastn_library_records_of_a_query_batchs_holder_are_the_holders";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !super::lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let query_name = "tests/db_search/multidb/pq_12.faa";
+    let database = "tests/db_search/multidb/xnN tests/db_search/multidb/vnN";
+    let outfmt = "6 qseqid saccver slen stitle";
+    let search = crate::api::validate(crate::api::Program::Tblastn, &[]).unwrap();
+    let query = std::fs::read(query_name).unwrap();
+    let (records, _) = crate::api::read_inputs(&search, &query, b"").unwrap();
+    let outcome = crate::api::run_collect(
+        &search,
+        crate::api::Inputs::database(&records, database),
+        &[outfmt],
+    )
+    .unwrap();
+    let table = String::from_utf8(outcome.reports[0].bytes.clone()).unwrap();
+    let rows: Vec<Vec<&str>> = table
+        .lines()
+        .map(|line| line.split('\t').collect())
+        .collect();
+    assert!(
+        rows.iter()
+            .any(|row| row[0] == "qp1" && row[3] == "xtitle holder with the letters of qp1"),
+        "the split writes the holder's record in qp1's batch: {table}"
+    );
+    // Each HSP record's query, subject id and length, as the rows write them (one row per HSP).
+    let mut written: Vec<(String, String, usize)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row[0].to_owned(),
+                row[1].to_owned(),
+                row[2].parse().unwrap(),
+            )
+        })
+        .collect();
+    let mut recorded: Vec<(String, String, usize)> = outcome
+        .hsps
+        .iter()
+        .map(|hsp| {
+            (
+                hsp.query_id.to_string_lossy().into_owned(),
+                hsp.subject_id.to_string_lossy().into_owned(),
+                hsp.subject_length,
+            )
+        })
+        .collect();
+    written.sort();
+    recorded.sort();
+    assert_eq!(
+        recorded, written,
+        "the HSP records' ids and lengths: {table}"
+    );
+    // Each hit's title (`Hit::subject_title`: the title after its first word), as the rows'
+    // `stitle`.
+    let argv = ["losat", "tblastn", "-query", query_name, "-db", database];
+    let called = super::support::search_called(&argv, &[(outfmt, false)], true, None, None);
+    called.result.unwrap();
+    let mut titles: Vec<Option<String>> = called
+        .hit_records
+        .iter()
+        .map(|hit| hit.subject_title.clone())
+        .collect();
+    let mut stitles: Vec<Option<String>> = rows
+        .iter()
+        .map(|row| row[3].split_once(' ').map(|(_, rest)| rest.to_owned()))
+        .collect();
+    titles.sort();
+    stitles.sort();
+    assert_eq!(titles, stitles, "the hits' titles: {table}");
+}

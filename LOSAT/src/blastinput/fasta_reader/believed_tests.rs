@@ -574,7 +574,7 @@ fn subject_local_ids_are_shown_as_records() {
 // record is the record that a reading with that rank gives, its other fields kept.
 #[test]
 fn ids_ranked_again_are_the_ids_read_with_that_rank() {
-    use crate::seqid::rank::{enter, GiRank, RunRank};
+    use crate::seqid::rank::{enter, GiRank, Ranked, RunRank};
     let fasta = b">gi|42|ref|NP_0042.1| t\nACGT\n>ref|NP_0043.1| u\nACGA\n>v\nACGG\n";
     let read_with = |rank: GiRank| {
         let _rank = enter(RunRank::new(rank));
@@ -586,26 +586,26 @@ fn ids_ranked_again_are_the_ids_read_with_that_rank() {
     assert_eq!(ids_of(&default[0]).best, ParsedSeqId::Gi(42));
     assert_eq!(ids_of(&last[0]).best, ids_of(&last[0]).ids[1]);
     assert_ne!(default[0], last[0]);
-    assert_eq!(default[0].ranked(GiRank::Last).as_ref(), Some(&last[0]));
-    assert_eq!(last[0].ranked(GiRank::Default).as_ref(), Some(&default[0]));
+    assert_eq!(default[0].ranked(Ranked::Last).as_ref(), Some(&last[0]));
+    assert_eq!(last[0].ranked(Ranked::Default).as_ref(), Some(&default[0]));
     // Ids without a `gi`, a record without ids and a record of the same rank stay as they are:
     // the rank moves only a `gi`'s score (Seq_id.cpp:3393-3413), so ids without one, read with
     // either rank, are the same ids.
     assert_eq!(default[1..], last[1..]);
     for record in &default[1..] {
-        assert_eq!(record.ranked(GiRank::Last), None);
+        assert_eq!(record.ranked(Ranked::Last), None);
     }
-    assert_eq!(default[0].ranked(GiRank::Default), None);
+    assert_eq!(default[0].ranked(Ranked::Default), None);
     assert_eq!(
-        super::super::ranked_records(&default, GiRank::Last),
+        super::super::ranked_records(&default, Ranked::Last),
         Some(last.clone())
     );
     assert_eq!(
-        super::super::ranked_records(&default, GiRank::Default),
+        super::super::ranked_records(&default, Ranked::Default),
         None
     );
     assert_eq!(
-        super::super::ranked_records(&default[1..], GiRank::Last),
+        super::super::ranked_records(&default[1..], Ranked::Last),
         None
     );
     // The fields that do not rank the ids stay; `of_bioseq` keeps the first id as `best`.
@@ -614,7 +614,7 @@ fn ids_ranked_again_are_the_ids_read_with_that_rank() {
     kept.written_ids = false;
     kept.ranged = true;
     kept.named_molecule = Some(true);
-    let ranked = kept.ranked(GiRank::Last).unwrap();
+    let ranked = kept.ranked(Ranked::Last).unwrap();
     assert_eq!(
         (
             ranked.shown,
@@ -630,6 +630,6 @@ fn ids_ranked_again_are_the_ids_read_with_that_rank() {
         let _rank = enter(RunRank::new(GiRank::Last));
         BelievedIds::of_bioseq(kept.ids.clone(), SeqLocStrand::Unknown)
     };
-    assert_eq!(bioseq.ranked(GiRank::Last), Some(bioseq_last));
+    assert_eq!(bioseq.ranked(Ranked::Last), Some(bioseq_last));
     assert_eq!(bioseq.best, ParsedSeqId::Gi(42));
 }

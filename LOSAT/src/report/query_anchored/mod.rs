@@ -1348,6 +1348,10 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
 /// also a subject, `aln_mix::MixError::NcbiThrows`) fails the section with NCBI's exception before
 /// its first byte, as NCBI's leaves `DisplaySeqalign` there (`NcbiException::into_io_error`; the
 /// program's report ends with it, `cli::NativeError::of_writer`).
+///
+/// The tests' plain section: a report writes its section with `write_decorated_section` or, where
+/// its row labels read the run's rank, `write_section_posting`.
+#[cfg(test)]
 #[inline(always)]
 pub(crate) fn write_section<W: Write + ?Sized>(
     writer: &mut W,

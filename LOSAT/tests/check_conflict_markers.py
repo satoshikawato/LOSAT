@@ -4,13 +4,16 @@
 No NCBI counterpart: this checks the repository's own files, not ported behavior.
 
 Rule: a line, without its line end (LF or CR LF), is a conflict marker when it starts with exactly
-seven `<`, `|` or `>` followed by a space or by nothing, or when it is exactly seven `=` and lies in
-a conflict: the last `<<<<<<<` or `>>>>>>>` marker line before it is a `<<<<<<<` one, and a
-`>>>>>>>` marker line comes after it. These are the lines Git's merge writes (git merge, merge-tree,
-rebase, cherry-pick, stash; the `|||||||` line with merge.conflictStyle diff3 or zdiff3). The files
-read are those `git ls-files` lists under --root, except symlinks and the files Git's merge writes
-no markers into: those whose `merge` attribute is unset or `binary` (the `binary` attribute macro
-unsets it), and those with a NUL byte in their first 8000 bytes (Git's test for binary content).
+N `<`, `|` or `>` followed by a space or by nothing, or when it is exactly N `=` and lies in a
+conflict: the last `<` or `>` marker line before it is a `<` one, and a `>` marker line comes after
+it. N is the file's marker size: its `conflict-marker-size` attribute when that is a decimal number
+from 1 to 2147483647, as Git 2.48 and later read it, else Git's default, 7. These are the lines
+Git's merge writes (git merge, merge-tree, rebase, cherry-pick, stash; the `|` line with
+merge.conflictStyle diff3 or zdiff3). The files read are those `git ls-files` lists under --root,
+except symlinks, files whose `merge` attribute is unset or `binary` (the `binary` attribute macro
+unsets it), and files with a NUL byte in their first 8000 bytes (Git's test for binary content,
+which Git's merge applies to each version it merges; here it is applied to the file as it is).
+Files with `merge=union` are read.
 
 Why: `git merge-tree --write-tree` exits 1 on a conflict and still writes a tree whose files hold
 the markers. #2168 passed such a tree to `git commit-tree` without reading that status; its six
@@ -23,14 +26,16 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import Sequence
 
-SIZE = 7  # Git's conflict-marker size.
-# The lines that start with a marker's seven characters; `marker_kind` decides which are markers.
-CANDIDATES = "^(<{7}|[|]{7}|>{7}|={7})"
+SIZE = 7  # Git's default conflict-marker size (DEFAULT_CONFLICT_MARKER_SIZE).
+INT_MAX = 2**31 - 1
+# What Git's strtol_i takes: white space, a sign, decimal digits, nothing after.
+SIZE_VALUE = re.compile(rb"[ \t\n\v\f\r]*([+-]?[0-9]+)")
 KINDS = {
     "<": "<<<<<<< conflict start",
     "|": "||||||| common ancestor (diff3, zdiff3)",
@@ -44,16 +49,36 @@ class GitError(Exception):
     """A git command failed."""
 
 
-def marker_kind(line: bytes) -> str | None:
-    """The marker character of `line` (`<`, `|`, `=` or `>`), or None. `=` still needs a conflict."""
+def marker_size(value: bytes) -> int:
+    """The marker size of a file whose `conflict-marker-size` attribute `git check-attr` prints as
+    `value`, as Git's merge reads it since Git 2.48 (merge-ll.c: strtol_i, then 7 for a size at or
+    below 0): a decimal number from 1 to 2147483647, else 7 (also for `unspecified`, `set` and
+    `unset`). Git before 2.48 read it with atoi, which took `10x` as 10."""
+    match = SIZE_VALUE.fullmatch(value)
+    number = int(match.group(1)) if match else 0
+    return number if 0 < number <= INT_MAX else SIZE
+
+
+def candidates(size: int) -> str:
+    """The pattern of the lines that start with `size` marker characters; `marker_kind` decides
+    which are markers."""
+    return f"^(<{{{size}}}|[|]{{{size}}}|>{{{size}}}|={{{size}}})"
+
+
+def marker_kind(line: bytes, size: int = SIZE) -> str | None:
+    """The marker character of `line` (`<`, `|`, `=` or `>`) at marker size `size`, or None. `=`
+    still needs a conflict."""
     if line.endswith(b"\r"):
         line = line[:-1]
-    head, rest = line[:SIZE], line[SIZE:]
-    if head == b"=" * SIZE:
+    mark = line[:1]
+    if not mark or mark not in b"<|=>":
+        return None
+    rest = line.lstrip(mark)
+    if len(line) - len(rest) != size:
+        return None
+    if mark == b"=":
         return "=" if not rest else None
-    if head in (b"<" * SIZE, b"|" * SIZE, b">" * SIZE) and rest[:1] in (b"", b" "):
-        return head[:1].decode()
-    return None
+    return mark.decode() if rest[:1] in (b"", b" ") else None
 
 
 def git(top: Path, args: Sequence[str], stdin: bytes | None = None, ok: Sequence[int] = (0,)) -> bytes:
@@ -65,11 +90,11 @@ def git(top: Path, args: Sequence[str], stdin: bytes | None = None, ok: Sequence
     return done.stdout
 
 
-def candidate_lines(root: Path) -> dict[bytes, list[tuple[int, bytes]]]:
+def candidate_lines(root: Path, size: int) -> dict[bytes, list[tuple[int, bytes]]]:
     """Per tracked file under `root` (path from the top of the work tree), the lines that start with
-    seven marker characters, with their numbers. `git grep` reads the tracked files, not symlinks."""
+    `size` marker characters, with their numbers. `git grep` reads the tracked files, not symlinks."""
     out = git(root, ["grep", "-a", "-n", "-z", "--full-name", "--no-color", "--no-column", "-E",
-                     "-e", CANDIDATES, "--"], ok=(0, 1))
+                     "-e", candidates(size), "--"], ok=(0, 1))
     found: dict[bytes, list[tuple[int, bytes]]] = {}
     at = 0
     while at < len(out):  # path NUL line-number NUL text LF; only the path may hold a LF
@@ -83,32 +108,46 @@ def candidate_lines(root: Path) -> dict[bytes, list[tuple[int, bytes]]]:
     return found
 
 
-def merge_writes_no_markers(top: Path, paths: Sequence[bytes]) -> set[bytes]:
-    """The paths whose `merge` attribute is unset or `binary`, or that start with binary content."""
-    out = git(top, ["check-attr", "-z", "--stdin", "merge"], stdin=b"".join(p + b"\0" for p in paths))
-    fields = out.split(b"\0")
-    skipped = {fields[i] for i in range(0, len(fields) - 2, 3) if fields[i + 2] in (b"unset", b"binary")}
-    for path in paths:
-        with open(top / os.fsdecode(path), "rb") as handle:
-            if b"\0" in handle.read(BINARY_TEST_BYTES):
-                skipped.add(path)
-    return skipped
+def file_attributes(root: Path, top: Path) -> tuple[set[bytes], dict[bytes, int]]:
+    """For the tracked files under `root` (paths from `top`): those whose `merge` attribute is unset
+    or `binary`, and the marker size of each (`marker_size`). One `git check-attr` call reads both
+    attributes of every file that `git ls-files` lists."""
+    paths = git(root, ["ls-files", "-z", "--full-name"])
+    out = git(top, ["check-attr", "-z", "--stdin", "merge", "conflict-marker-size"], stdin=paths)
+    fields = out.split(b"\0")  # path NUL attribute NUL value NUL, per path and attribute
+    unmerged: set[bytes] = set()
+    sizes: dict[bytes, int] = {}
+    for at in range(0, len(fields) - 2, 3):
+        path, name, value = fields[at:at + 3]
+        if name == b"merge":
+            if value in (b"unset", b"binary"):
+                unmerged.add(path)
+        else:
+            sizes[path] = marker_size(value)
+    return unmerged, sizes
+
+
+def starts_binary(top: Path, path: bytes) -> bool:
+    """Whether the first 8000 bytes of the file hold a NUL byte."""
+    with open(top / os.fsdecode(path), "rb") as handle:
+        return b"\0" in handle.read(BINARY_TEST_BYTES)
 
 
 def markers(root: Path) -> list[tuple[str, int, str]]:
     """(path, line number, marker character) of each conflict-marker line, path by path, in order."""
     top = Path(os.fsdecode(git(root, ["rev-parse", "--show-toplevel"]).rstrip(b"\n")))
-    found = candidate_lines(root)
-    skipped = merge_writes_no_markers(top, sorted(found)) if found else set()
+    unmerged, sizes = file_attributes(root, top)
+    found = candidate_lines(root, min([SIZE, *sizes.values()]))
     hits = []
     for path in sorted(found):
-        if path in skipped:
+        if path in unmerged or starts_binary(top, path):
             continue
+        size = sizes.get(path, SIZE)
         name = "".join(c if c.isprintable() else repr(c)[1:-1] for c in path.decode("utf-8", "backslashreplace"))
         in_conflict = False
         separators: list[int] = []
         for number, text in sorted(found[path]):
-            kind = marker_kind(text)
+            kind = marker_kind(text, size)
             if kind == "=":
                 if in_conflict:
                     separators.append(number)

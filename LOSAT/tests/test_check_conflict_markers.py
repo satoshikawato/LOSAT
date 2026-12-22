@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Tests for the conflict-marker check (`check_conflict_markers.py`).
 
-No NCBI counterpart: the checker reads the repository's own files. Each test makes a Git repository
-in a temporary directory, with Git's configuration of the machine left out.
+No NCBI counterpart: the checker reads the repository's own files. Each repository test makes a Git
+repository in a temporary directory, with Git's configuration of the machine left out: no system or
+global config file is read, and HOME and XDG_CONFIG_HOME point into the temporary directory, so
+that no git/attributes or git/ignore of the machine is read either.
 """
 
 from __future__ import annotations
@@ -64,6 +66,34 @@ class LineRuleTests(unittest.TestCase):
             with self.subTest(line=line):
                 self.assertIsNone(checker.marker_kind(line.encode()))
 
+    def test_markers_at_another_size(self) -> None:
+        for size in (1, 3, 10):
+            for mark in "<|>":
+                for line in (mark * size, f"{mark * size} label", f"{mark * size}\r"):
+                    with self.subTest(size=size, line=line):
+                        self.assertEqual(checker.marker_kind(line.encode(), size), mark)
+                for line in (mark * (size + 1), f"{mark * (size - 1)} x", f"{mark * size}x"):
+                    with self.subTest(size=size, line=line):
+                        self.assertIsNone(checker.marker_kind(line.encode(), size))
+            self.assertEqual(checker.marker_kind(b"=" * size, size), "=")
+            self.assertIsNone(checker.marker_kind(b"=" * (size + 1), size))
+        for marker in (START, BASE, SEP, END):  # seven characters are no marker at size 10
+            with self.subTest(marker=marker):
+                self.assertIsNone(checker.marker_kind(f"{marker} x".encode(), 10))
+                self.assertIsNone(checker.marker_kind(marker.encode(), 10))
+
+    def test_marker_size_values(self) -> None:
+        # As `git check-attr` prints the attribute; Git 2.48 and later read it with strtol_i and
+        # take 7 for a value that is not a whole decimal number fitting a C int, or is 0 or less.
+        # (Git before 2.48 read it with atoi: `3a` was 3 and `4294967306` was 10 there.)
+        cases = {b"10": 10, b"3": 3, b"1": 1, b"+10": 10, b"010": 10, b"2147483647": 2147483647,
+                 b"unspecified": 7, b"set": 7, b"unset": 7, b"": 7, b"abc": 7, b"0": 7, b"-3": 7,
+                 b"-0": 7, b"3a": 7, b"0x10": 7, b"1_0": 7, b"10 ": 7, "\u0661\u0660".encode(): 7,
+                 b"2147483648": 7, b"4294967306": 7, b"99999999999999999999": 7}
+        for value, size in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(checker.marker_size(value), size)
+
 
 class RepositoryTests(unittest.TestCase):
     def setUp(self) -> None:
@@ -75,9 +105,15 @@ class RepositoryTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.tmp = Path(os.path.realpath(tmp.name))
-        # Git looks for no repository above the temporary directory.
+        # Git looks for no repository above the temporary directory, and for no git/attributes or
+        # git/ignore (core.attributesFile and core.excludesFile) of the machine.
         os.environ["GIT_CEILING_DIRECTORIES"] = str(self.tmp)
-        self.root = self.tmp / "repo"
+        os.environ["HOME"] = str(self.tmp / "home")
+        os.environ["XDG_CONFIG_HOME"] = str(self.tmp / "home" / ".config")
+        self.new_repository("repo")
+
+    def new_repository(self, name: str) -> None:
+        self.root = self.tmp / name
         self.root.mkdir()
         self.git("init", "-q", "-b", "main")
 
@@ -270,6 +306,35 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(self.hits(), [("f.txt", 2, "<"), ("f.txt", 4, "="), ("f.txt", 6, ">")])
         code, text = self.run_checker()
         self.assertEqual(code, 1, text)
+
+    def test_git_merge_with_a_larger_marker_size(self) -> None:
+        # The attribute set in the base commit; seven.txt holds seven-character lines at size 10.
+        self.write(".gitattributes", "f.txt conflict-marker-size=10\nseven.txt conflict-marker-size=10\n")
+        self.write("seven.txt", CONFLICT)
+        self.diverge()
+        self.git("merge", "-q", "side", ok=(1,))
+        self.assertEqual((self.root / "f.txt").read_text().splitlines()[1], "<" * 10 + " HEAD")
+        self.assert_committed_conflict()
+
+    def test_git_merge_with_a_smaller_marker_size(self) -> None:
+        # plain.txt keeps Git's default size, 7: its three-character lines are no markers.
+        self.write(".gitattributes", "f.txt conflict-marker-size=3\n")
+        self.write("plain.txt", "<<< a\nx\n===\ny\n>>> b\n")
+        self.diverge()
+        self.git("merge", "-q", "side", ok=(1,))
+        self.assertEqual((self.root / "f.txt").read_text().splitlines()[1:6:2], ["<<< HEAD", "===", ">>> side"])
+        self.assert_committed_conflict()
+
+    def test_git_merge_with_an_invalid_marker_size(self) -> None:
+        # Values that every Git version reads as no size: it writes markers of seven characters.
+        for value in ("abc", "0", "-3"):
+            with self.subTest(value=value):
+                self.new_repository(f"repo-{value}")
+                self.write(".gitattributes", f"f.txt conflict-marker-size={value}\n")
+                self.diverge()
+                self.git("merge", "-q", "side", ok=(1,))
+                self.assertEqual((self.root / "f.txt").read_text().splitlines()[1], f"{START} HEAD")
+                self.assert_committed_conflict()
 
     def test_git_cherry_pick(self) -> None:
         self.diverge()

@@ -540,13 +540,18 @@ target directory and are counted again; `cargo llvm-cov clean --profraw-only` re
 `check_conflict_markers.py` (tested by `test_check_conflict_markers.py`) fails `rust lint`, as its
 first check, and the dev quick check when a line of a file Git tracks is a conflict marker as Git's
 merge writes it: a line that starts with exactly seven `<`, `|` or `>` and then a space or nothing,
-or a line of exactly seven `=` inside such a conflict (a line end of CR LF counts as LF). It prints
-`file:line:` and the kind of each marker. It reads the files `git ls-files` lists, but not symlinks
-and not the files Git's merge writes no markers into: those whose `merge` attribute is unset or
-`binary` (the `binary` attribute macro unsets it), and those with a NUL byte in their first 8000
-bytes. A Markdown or reStructuredText underline of seven `=` outside a conflict passes. Resolve the
-conflict and commit; a script that runs `git merge-tree --write-tree` reads its exit status first
-(1 means conflicts, and the tree it wrote holds the markers).
+or a line of exactly seven `=` inside such a conflict (a line end of CR LF counts as LF). Seven is
+Git's default marker size; in a file whose `conflict-marker-size` attribute is a decimal number from
+1 to 2147483647 (as Git 2.48 and later read it), that number takes its place. It prints
+`file:line:` and the kind of each marker. It reads the files `git ls-files` lists, except symlinks,
+files whose `merge` attribute is unset or `binary` (the `binary` attribute macro unsets it), and
+files with a NUL byte in their first 8000 bytes (Git's test for binary content, which Git's merge
+applies to each version it merges; the check applies it to the file as it is). Files with
+`merge=union` are read. A Markdown or reStructuredText underline of seven `=` outside a conflict
+passes. A file that must keep such lines (a fixture, a document that shows a conflict) gets
+`-merge` or `binary` in a `.gitattributes`, which the check skips. Resolve the conflict and
+commit; a script that runs `git merge-tree --write-tree` reads its exit status first (1 means
+conflicts, and the tree it wrote holds the markers).
 
 ## Python tool tests
 

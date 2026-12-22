@@ -2248,6 +2248,69 @@ fn after_a_heading_that_throws_the_next_subject_s_hsp_tries_its_own_heading() {
     }
 }
 
+// Review r4 of line WQA D63-sh1, M1 (showalign.cpp:1976-1981): an HSP skipped before the display
+// (`PairwiseHit::skips_pairwise_hsp`) writes NCBI's line with the id of its own Seq-align's
+// subject. In a hit of two `-subject` records whose ids `Match`, where the report holds no
+// Seq-align ids (a search, `AlignIds::NONE`), the second record's skipped HSP names that record
+// (`Subject_2`), not the hit's heading subject (`Subject_1`, before the fix), under a heading
+// (`write_subject_alignments_part`) and without one (`write_continued_subject_part`).
+#[test]
+fn a_skipped_hsp_of_a_joined_hit_names_its_own_subject() {
+    let owned: Vec<PairwiseHit> = [0, 1]
+        .into_iter()
+        .map(|s_idx| {
+            let mut hit = PairwiseHit::from(make_hit());
+            hit.hit.s_idx = s_idx;
+            hit.subject_length = Some(59);
+            if s_idx == 1 {
+                hit.edge = PairwiseEdge::NullbSkipTranslate;
+            }
+            hit
+        })
+        .collect();
+    let hits: Vec<&PairwiseHit> = owned.iter().collect();
+    let indices: Vec<HspIndex> = (0..hits.len()).collect();
+    let skipped = "Sequence with id Subject_2 no longer exists in database...alignment skipped\n";
+    let titles: [&[u8]; 2] = [b"one", b"two"];
+    let heading_of =
+        |s_idx: u32| SubjectHeading::Record(RecordTitle::of(titles[s_idx as usize], &[], s_idx));
+    let mut out = Vec::new();
+    let mut at = |_: crate::report::query_warnings::ReportPlace,
+                  _: &mut Vec<u8>|
+     -> io::Result<()> { Ok(()) };
+    let mut hook = crate::report::query_warnings::ReportHooks::new(&mut at, false);
+    write_subject_alignments_part(
+        &mut out,
+        None,
+        &heading_of,
+        true,
+        (&[], None),
+        AlignIds::NONE,
+        (&hits, &indices),
+        0..2,
+        None,
+        &mut hook,
+        |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
+    )
+    .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out),
+        format!("> one\nLength=59\n\n<hsp 0>\n{skipped}")
+    );
+    let mut out = Vec::new();
+    write_continued_subject_part(
+        &mut out,
+        None,
+        (AlignIds::NONE, (&[], None)),
+        &hits,
+        &indices,
+        0..2,
+        |writer, _, hsp_index| writeln!(writer, "<hsp {hsp_index}>"),
+    )
+    .unwrap();
+    assert_eq!(String::from_utf8_lossy(&out), format!("<hsp 0>\n{skipped}"));
+}
+
 #[test]
 fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
     use crate::report::x_pairwise_par::{QueryGroup, QuerySections};

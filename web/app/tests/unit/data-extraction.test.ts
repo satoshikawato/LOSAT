@@ -47,22 +47,36 @@ async function source(data: DataService, content: string, reader = NUCLEOTIDE): 
 /** A Blob that adds up the bytes that are read of it. */
 class CountingBlob extends Blob {
   read = 0;
+  slices = 0;
   override slice(start = 0, end = this.size, type?: string): Blob {
     this.read += end - start;
+    this.slices++;
     return super.slice(start, end, type);
   }
 }
 
+/** A reading with its own bytes. */
+type Reading = Omit<ResidueRead, 'start' | 'end'> & { readonly bytes: Blob };
+
+/** The bytes of readings and the readings as `openResidues` takes them: one Blob, each reading a range of it; the Blob of a reading given again is not put in it again. */
+function oneBlob(reads: readonly Reading[]): [Blob, ResidueRead[]] {
+  const blobs = [...new Set(reads.map(({ bytes }) => bytes))];
+  const starts = new Map<Blob, number>();
+  blobs.reduce((at, blob) => (starts.set(blob, at), at + blob.size), 0);
+  const ranges = reads.map(({ bytes, ...read }) => ({ ...read, start: starts.get(bytes)!, end: starts.get(bytes)! + bytes.size }));
+  return [blobs.length === 1 ? blobs[0]! : new Blob(blobs), ranges];
+}
+
 /** What to read for `intervals` of the record at `position` of a run's input: the record's own bytes. */
-const recordRead = (input: RunInput, position: number, intervals?: readonly Interval[], reader = NUCLEOTIDE): ResidueRead => {
+const recordRead = (input: RunInput, position: number, intervals?: readonly Interval[], reader = NUCLEOTIDE): Reading => {
   const length = input.records[position]!.length;
   const bytes = new CountingBlob([input.bytes.slice(input.recordStarts[position], input.recordEnds[position])]);
   return { reader, bytes, records: [{ record: 0, length, intervals: intervals ?? [{ from: 1, to: length }] }] };
 };
 
-async function lettersOf(data: DataService, reads: readonly ResidueRead[]): Promise<string> {
+async function lettersOf(data: DataService, reads: readonly Reading[]): Promise<string> {
   let out = '';
-  for await (const part of residues(data, reads)) out += text(part);
+  for await (const part of residues(data, ...oneBlob(reads))) out += text(part);
   return out;
 }
 
@@ -192,7 +206,7 @@ describe('the letters of records', () => {
       const data = service({ ...(readChunkBytes === undefined ? {} : { readChunkBytes }), letters: new FakeLetterReader(chunkLetters) });
       const input = await data.buildRunInput([await source(data, writer.toString())]);
       const other = await data.buildRunInput([await source(data, amino.toString(), PROTEIN)]);
-      const reads: ResidueRead[] = [];
+      const reads: Reading[] = [];
       let expected = '';
       for (const position of [4, 0, 5, 1, 2, 3]) {
         const { letters } = writer.records[position]!;
@@ -243,17 +257,32 @@ describe('the letters of records', () => {
     const data = service({ letters: reader });
     const lines = (mib: number) => '\n'.repeat(mib * 1024 * 1024);
     const one = [{ from: 1, to: 1 }];
-    const wide: ResidueRead = { reader: NUCLEOTIDE, bytes: new Blob(['A', lines(3), 'C', lines(14), 'G', lines(1), 'T', lines(8)]), records: [0, 3, 5, 8].map((record) => ({ record, length: 1, intervals: one })) };
-    const small = [...'ACG'].map((letter): ResidueRead => ({ reader: NUCLEOTIDE, bytes: new Blob([letter]), records: [{ record: 0, length: 1, intervals: one }] }));
-    const parts = async (reads: readonly ResidueRead[]) => {
+    const wide: Reading = { reader: NUCLEOTIDE, bytes: new Blob(['A', lines(3), 'C', lines(14), 'G', lines(1), 'T', lines(8)]), records: [0, 3, 5, 8].map((record) => ({ record, length: 1, intervals: one })) };
+    const small = [...'ACG'].map((letter): Reading => ({ reader: NUCLEOTIDE, bytes: new Blob([letter]), records: [{ record: 0, length: 1, intervals: one }] }));
+    const parts = async (reads: readonly Reading[]) => {
       const out: string[] = [];
-      for await (const part of residues(data, reads)) out.push(text(part));
+      for await (const part of residues(data, ...oneBlob(reads))) out.push(text(part));
       return out;
     };
     // Letters are given with the first one that comes after 8 MiB more.
     expect(await parts([wide])).toEqual(['ACG', 'T']);
     expect(await parts(small)).toEqual(['ACG']);
     expect(await parts([...small, wide])).toEqual(['ACGACG', 'T']);
+  });
+
+  it('reads readings that follow one another in a Blob in one pass, and a reading that steps back from its start', async () => {
+    const data = service({ readChunkBytes: 16 });
+    const bytes = new CountingBlob(['>a\nAC\n', '>b\nGTT\n', '>c\nTTTT\n']);
+    const read = (start: number, end: number, length: number) => ({ reader: NUCLEOTIDE, start, end, records: [{ record: 0, length, intervals: [{ from: 1, to: length }] }] });
+    const letters = async (reads: readonly ResidueRead[]) => {
+      let out = '';
+      for await (const part of residues(data, bytes, reads)) out += text(part);
+      return out;
+    };
+    expect(await letters([read(0, 6, 2), read(6, 13, 3), read(13, 21, 4)])).toBe('ACGTTTTTT');
+    expect([bytes.read, bytes.slices]).toEqual([21, 2]);
+    expect(await letters([read(13, 21, 4), read(0, 6, 2)])).toBe('TTTTAC');
+    expect([bytes.read, bytes.slices]).toEqual([21 + 8 + 16, 4]);
   });
 
   it('gives a gap line of the record as the letters that the reader counts for it', async () => {
@@ -287,8 +316,8 @@ describe('the letters of records', () => {
     const line = `${'ACGTTGCA'.repeat(8)}\n`;
     const bytes = new CountingBlob([`>big\n${line.repeat(5 * 16 * 1024)}`]);
     const length = 64 * 5 * 16 * 1024;
-    const read: ResidueRead = { reader: NUCLEOTIDE, bytes, records: [{ record: 0, length, intervals: [{ from: 1, to: length }] }] };
-    const reading = await data.openResidues([read, read]);
+    const read: Reading = { reader: NUCLEOTIDE, bytes, records: [{ record: 0, length, intervals: [{ from: 1, to: length }] }] };
+    const reading = await data.openResidues(...oneBlob([read, read]));
     expect([bytes.read, reader.events]).toEqual([0, []]);
     let given = 0;
     for (let part = await data.nextResidues(reading); part !== undefined; part = await data.nextResidues(reading)) {
@@ -308,7 +337,7 @@ describe('the letters of records', () => {
   it('gives a short interval without the rest of the chunk that it was cut from', async () => {
     const data = service();
     const input = await data.buildRunInput([await source(data, `>a\n${'ACGT'.repeat(1000)}\n`)]);
-    const part = await data.nextResidues(await data.openResidues([recordRead(input, 0, [{ from: 6, to: 8 }])]));
+    const part = await data.nextResidues(await data.openResidues(...oneBlob([recordRead(input, 0, [{ from: 6, to: 8 }])])));
     // A view of a larger buffer would cross to the page with the whole of it.
     expect([text(part!), part!.buffer.byteLength]).toEqual(['CGT', 3]);
   });
@@ -318,15 +347,15 @@ describe('the letters of records', () => {
     const data = service({ readChunkBytes: 256 * 1024, letters: reader });
     const length = 3 * 1024 * 1024;
     const bytes = new CountingBlob([`>a\n${'A'.repeat(length)}\n`]);
-    const read: ResidueRead = { reader: NUCLEOTIDE, bytes, records: [{ record: 0, length, intervals: [{ from: 1, to: length }] }] };
-    for await (const part of residues(data, [read])) {
+    const read: Reading = { reader: NUCLEOTIDE, bytes, records: [{ record: 0, length, intervals: [{ from: 1, to: length }] }] };
+    for await (const part of residues(data, ...oneBlob([read]))) {
       expect(part.length).toBeGreaterThan(0);
       break;
     }
     expect(reader.events).toEqual(['open 0', 'close 0']);
     expect(bytes.read).toBeLessThan(length / 2);
     // Closed before its first part, no record was opened.
-    const unread = await data.openResidues([read]);
+    const unread = await data.openResidues(...oneBlob([read]));
     await data.closeResidues(unread);
     await expect(data.nextResidues(unread)).rejects.toThrow('this reading of records has ended');
     expect(reader.events).toHaveLength(2);
@@ -348,8 +377,8 @@ describe('the letters of records', () => {
     }
     const bytes = new ClosingBlob([`>a\n${'A'.repeat(length)}\n`]);
     // Its only letter is the last one: the part that has it takes the whole pass.
-    const read: ResidueRead = { reader: NUCLEOTIDE, bytes, records: [{ record: 0, length, intervals: [{ from: length, to: length }] }] };
-    const reading: string = await data.openResidues([read, read]);
+    const read: Reading = { reader: NUCLEOTIDE, bytes, records: [{ record: 0, length, intervals: [{ from: length, to: length }] }] };
+    const reading: string = await data.openResidues(...oneBlob([read, read]));
     await expect(data.nextResidues(reading)).rejects.toThrow('this reading of records has ended');
     await closed;
     expect(bytes.read).toBe(3 * chunk);
@@ -361,7 +390,7 @@ describe('the letters of records', () => {
     const never = new Promise<never>(() => undefined);
     const store = { openResidues: vi.fn(async () => 'r'), nextResidues: vi.fn((): Promise<Uint8Array | undefined> => never), closeResidues: vi.fn((): Promise<void> => never) };
     const stop = new AbortController();
-    const reading = residues(store, [], stop.signal).next();
+    const reading = residues(store, new Blob(), [], stop.signal).next();
     await until(() => store.nextResidues.mock.calls.length === 1);
     stop.abort(new Error('stopped'));
     await expect(reading).rejects.toThrow('stopped');
@@ -371,7 +400,7 @@ describe('the letters of records', () => {
     let opened!: (reading: string) => void;
     store.openResidues.mockImplementation(() => new Promise((resolve) => (opened = resolve)));
     const late = new AbortController();
-    const waiting = residues(store, [], late.signal).next();
+    const waiting = residues(store, new Blob(), [], late.signal).next();
     late.abort(new Error('stopped too'));
     await expect(waiting).rejects.toThrow('stopped too');
     expect(store.closeResidues).toHaveBeenCalledTimes(1);
@@ -386,7 +415,7 @@ describe('the letters of records', () => {
     const input = await data.buildRunInput([await source(data, '>a\nAAAA\n')]);
     const { signal } = new AbortController();
     const [add, remove] = [vi.spyOn(signal, 'addEventListener'), vi.spyOn(signal, 'removeEventListener')];
-    for await (const part of residues(data, [recordRead(input, 0)], signal)) expect(text(part)).toBe('AAAA');
+    for await (const part of residues(data, ...oneBlob([recordRead(input, 0)]), signal)) expect(text(part)).toBe('AAAA');
     // The opening, the part and the end.
     expect(add).toHaveBeenCalledTimes(3);
     expect(remove.mock.calls.map(([, listener]) => listener)).toEqual(add.mock.calls.map(([, listener]) => listener));
@@ -395,7 +424,7 @@ describe('the letters of records', () => {
   it('keeps readings that go on at the same time apart', async () => {
     const data = service();
     const input = await data.buildRunInput([await source(data, '>a\nAAAA\n>b\nCCC\n')]);
-    const [a, b] = [await data.openResidues([recordRead(input, 0)]), await data.openResidues([recordRead(input, 1)])];
+    const [a, b] = [await data.openResidues(...oneBlob([recordRead(input, 0)])), await data.openResidues(...oneBlob([recordRead(input, 1)]))];
     const parts = await Promise.all([data.nextResidues(b), data.nextResidues(a)]);
     expect(parts.map((part) => text(part!))).toEqual(['CCC', 'AAAA']);
     expect(await Promise.all([data.nextResidues(a), data.nextResidues(b)])).toEqual([undefined, undefined]);
@@ -405,7 +434,7 @@ describe('the letters of records', () => {
     const data = service();
     const input = await data.buildRunInput([await source(data, '>a\nACGT\n>b\nAC\n')]);
     for (const length of [1, 3]) {
-      const reading = await data.openResidues([recordRead(input, 0), { ...recordRead(input, 1), records: [{ record: 0, length, intervals: [{ from: 1, to: 1 }] }] }]);
+      const reading = await data.openResidues(...oneBlob([recordRead(input, 0), { ...recordRead(input, 1), records: [{ record: 0, length, intervals: [{ from: 1, to: 1 }] }] }]));
       await expect(data.nextResidues(reading)).rejects.toThrow(`the engine read 2 letters in a record of ${length}`);
       await expect(data.nextResidues(reading)).rejects.toThrow('this reading of records has ended');
     }
@@ -437,7 +466,7 @@ describe('an extraction from the bytes of its runs', () => {
     let reads = 0;
     const read: ReadResidues = (requests) => {
       reads += requests.length;
-      return residues(data, requests.map(({ runId, source: role, position, intervals }) => recordRead(inputOf(runId)[role as 'query' | 'subject'], position, intervals)));
+      return residues(data, ...oneBlob(requests.map(({ runId, source: role, position, intervals }) => recordRead(inputOf(runId)[role as 'query' | 'subject'], position, intervals))));
     };
     const expected = plan.pieces
       // Records without a title: NCBI's header keeps the space after the ID (BLAST+ 2.17.0 blastdbcmd `>rec2 `).

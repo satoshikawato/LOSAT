@@ -7,7 +7,10 @@ import { firstWord, type ReadResidues, type ResidueRequest } from '../domain/ext
 import type { RunRecord, RunSnapshot } from '../domain/run';
 import type { DataGateway, DatasetStore, InputIndex, ResidueRead } from '../ports/data';
 
-/** The Data worker is given readings of inputs together up to this many bytes, so that one reading at most is copied beyond it, and up to this many readings. */
+/**
+ * The Data worker is given readings of inputs together up to this many bytes, so that one reading at most is copied beyond
+ * it, and up to this many readings: their bytes as one Blob (`readingsBlob`).
+ */
 const READ_BYTES = 8 << 20;
 const READINGS = 1_000;
 
@@ -31,14 +34,14 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
   const whole = wholeInputs();
   return {
     async *read(requests, onTitle) {
-      let readings: ResidueRead[] = [];
+      let readings: Reading[] = [];
       let bytes = 0;
       const given = (): AsyncIterable<Uint8Array> => {
         signal?.throwIfAborted();
-        const reads = readings;
+        const { blob, reads } = readingsBlob(readings);
         readings = [];
         bytes = 0;
-        return residues(sources.data, reads, signal);
+        return residues(sources.data, blob, reads, signal);
       };
       let next = 0;
       for (const together of byInput(requests)) {
@@ -48,13 +51,39 @@ export function openRunResidues(sources: ResidueSources, signal?: AbortSignal): 
         const titleOf = (k: number, title: Uint8Array): void => onTitle?.(first + k, title);
         for await (const reading of inputReadings(sources, together, whole, titleOf, signal)) {
           readings.push(reading);
-          bytes += reading.bytes.size;
+          bytes += sizeOf(reading.bytes);
           if (bytes >= READ_BYTES || readings.length === READINGS) yield* given();
         }
       }
       if (readings.length > 0) yield* given();
     },
   };
+}
+
+/** A reading of `inputReadings`: the bytes of one record of an input, or the input's bytes as one Blob for a reading of it whole. */
+type Reading = Omit<ResidueRead, 'start' | 'end'> & { readonly bytes: Uint8Array<ArrayBuffer> | Blob };
+
+const sizeOf = (bytes: Uint8Array | Blob): number => (bytes instanceof Blob ? bytes.size : bytes.length);
+
+/**
+ * The bytes of readings as one Blob, and each reading as the range of it that has its bytes: the bytes of a record are
+ * copied into it, and a Blob is put in it once (the browser keeps one copy of an input that is read whole).
+ */
+function readingsBlob(readings: readonly Reading[]): { readonly blob: Blob; readonly reads: ResidueRead[] } {
+  const parts: (Uint8Array<ArrayBuffer> | Blob)[] = [];
+  const placed = new Map<Blob, number>();
+  let size = 0;
+  const reads = readings.map(({ bytes, ...read }) => {
+    let start = bytes instanceof Blob ? placed.get(bytes) : undefined;
+    if (start === undefined) {
+      start = size;
+      parts.push(bytes);
+      size += sizeOf(bytes);
+      if (bytes instanceof Blob) placed.set(bytes, start);
+    }
+    return { ...read, start, end: start + sizeOf(bytes) };
+  });
+  return { blob: new Blob(parts), reads };
 }
 
 /** The requests on one input together, in their order. */
@@ -141,14 +170,14 @@ async function inputPlaces(
   return { reader, bytes, places };
 }
 
-/** What the Data worker reads for requests on one input of a run, in their order. Each reading is made as it is taken, since it copies its bytes. */
+/** What the Data worker reads for requests on one input of a run, in their order: the bytes of a record are a view of the input's. */
 async function* inputReadings(
   sources: ResidueSources,
   requests: readonly ResidueRequest[],
   whole: (bytes: Uint8Array) => Blob,
   onTitle: (k: number, title: Uint8Array) => void,
   signal: AbortSignal | undefined,
-): AsyncGenerator<ResidueRead, void, void> {
+): AsyncGenerator<Reading, void, void> {
   const { reader, bytes, places } = await inputPlaces(sources, requests, whole, signal);
   places.forEach(({ start, end }, k) => onTitle(k, definitionTitle(bytes.subarray(start, end))));
   let at = 0;
@@ -156,7 +185,7 @@ async function* inputReadings(
     const wanted = requests.slice(at, (at += records.length));
     yield {
       reader,
-      bytes: start === 0 && end === bytes.length ? whole(bytes) : new Blob([bytes.subarray(start, end) as Uint8Array<ArrayBuffer>]),
+      bytes: start === 0 && end === bytes.length ? whole(bytes) : (bytes.subarray(start, end) as Uint8Array<ArrayBuffer>),
       records: records.map((record, i) => ({ record, length: wanted[i]!.length, intervals: wanted[i]!.intervals })),
     };
   }
@@ -182,15 +211,16 @@ export async function untilAborted<T>(call: Promise<T>, signal: AbortSignal | un
 }
 
 /**
- * The letters of `reads` (`DatasetStore.openResidues`), read as they are taken; leaving the loop ends the reading, and so
- * does `signal`, with its reason, also while the Data worker reads.
+ * The letters of `reads`, ranges of `bytes` (`DatasetStore.openResidues`), read as they are taken; leaving the loop ends
+ * the reading, and so does `signal`, with its reason, also while the Data worker reads.
  */
 export async function* residues(
   store: Pick<DatasetStore, 'openResidues' | 'nextResidues' | 'closeResidues'>,
+  bytes: Blob,
   reads: readonly ResidueRead[],
   signal?: AbortSignal,
 ): AsyncGenerator<Uint8Array, void, void> {
-  const opening = store.openResidues(reads);
+  const opening = store.openResidues(bytes, reads);
   try {
     const reading = await untilAborted(opening, signal);
     for (;;) {

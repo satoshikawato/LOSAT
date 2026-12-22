@@ -2637,7 +2637,7 @@ fn the_crash_models_cut_a_joined_subject_family_as_the_report() {
     type Parsed = [Option<Arc<crate::report::db_subject::ParsedSubject>>];
     let group = |parsed: &Parsed| {
         blastp_report_group(
-            view.report_sort(sort),
+            (view.report_sort(sort), false),
             0,
             (&rows, &[], &[]),
             &titles,
@@ -2697,7 +2697,7 @@ fn the_modelled_section_group_sorts_by_the_seq_scores_that_sorthits_3_compares()
     };
     let none = |_: u32, _: u32| false;
     let order = |seq: &[(u32, [f64; 2])]| {
-        blastp_report_group(sort, 0, (&rows, seq, &[]), &titles, (none, none))
+        blastp_report_group((sort, false), 0, (&rows, seq, &[]), &titles, (none, none))
             .expect("hits")
             .aligned(3)
             .to_vec()
@@ -2744,12 +2744,12 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
     };
     let ids = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
     let none = |_: u32, _: u32| false;
-    let joined =
-        blastp_report_group(sort, 0, (&rows, &[], &ids), &titles, (none, none)).expect("hits");
+    let joined = blastp_report_group((sort, false), 0, (&rows, &[], &ids), &titles, (none, none))
+        .expect("hits");
     assert_eq!(joined.aligned(3), [0, 1]);
     assert_eq!(joined.subject_hits[&0].len(), 2);
-    let apart =
-        blastp_report_group(sort, 0, (&rows, &[], &[]), &titles, (none, none)).expect("hits");
+    let apart = blastp_report_group((sort, false), 0, (&rows, &[], &[]), &titles, (none, none))
+        .expect("hits");
     assert_eq!(apart.aligned(3), [0, 2, 1]);
 }
 
@@ -2907,7 +2907,7 @@ fn blastn_sections_read_the_found_record_in_a_subjects_place() {
     let is_query = |s_idx: u32| s_idx == 0;
     let section = |found: FoundRecords<'_>| {
         let group = blastp_report_group(
-            view.report_sort(sort),
+            (view.report_sort(sort), false),
             0,
             (&rows, &[], &[]),
             &titles,

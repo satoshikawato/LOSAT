@@ -1136,8 +1136,11 @@ impl ScopedSubject {
 /// tables (outfmt 6, 7, 10 and the custom ones) whose fields read no taxonomy
 /// (`TabularNeeds::taxonomy`: its taxids and names are the rank's, `ReportedSubjects::parsed`).
 /// Those read the record, letters and length by the pair of a query and a rank
-/// (`ReportedSubjects::scoped_at`). The one place that line DBID hlb's later steps narrow as each
-/// other format reads a subject's record by query.
+/// (`ReportedSubjects::scoped_at`). The Seq-align formats and the archive (outfmt 8, 9, 11 and 12)
+/// read no subject record, so a call of those alone has no scoped subject and never comes here; a
+/// call that pairs them with a format that keeps the scopes (a library call) is refused by the
+/// `_` arm. The one place that line DBID hlb's later steps narrow as each other format reads a
+/// subject's record by query.
 fn refuse_scoped_records(
     database: &TblastnDatabase,
     (ordinal, held): (u32, &ScopedSubject),
@@ -2038,28 +2041,10 @@ pub(super) fn reported_subjects(
                     }
                 }
                 // The record in the subject's place: the one of every scope, else its own (the
-                // records of some query batches only are kept apart, `scoped`).
-                let kept = scoped.len();
+                // records of some query batches only are kept apart, `scoped`). No batch finds a
+                // subject as a query here: TBLASTN's walk reads no query records
+                // (`CallReads::default()`, `HitLoads::found` empty), unlike BLASTP's `keep_shown`.
                 let place = ScopedSubject::keep(&mut scoped, rank, first, &mut others);
-                for held in &scoped[kept..] {
-                    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
-                    // `ParsedSubject::hidden_by_query`)
-                    // A batch that finds the subject as a query writes that query's record there
-                    // (`HitLoads::found_in`), not a loaded holder's (as BLASTP's `keep_shown`).
-                    if held
-                        .scopes
-                        .iter()
-                        .any(|&scope| loads.found_in(loads.scope_reports(scope), ordinal as usize))
-                    {
-                        return Err(shared::shown_holder_refusal(
-                            database.db.oid(ordinal),
-                            subject,
-                            held.bioseq.source,
-                            "in a query batch that has a query with the subject's Seq-align id",
-                            PROGRAM,
-                        ));
-                    }
-                }
                 let record = match place {
                     Some((bioseq, recount)) => {
                         if recount {

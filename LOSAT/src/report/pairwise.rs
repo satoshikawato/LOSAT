@@ -7393,7 +7393,8 @@ struct TblastxSections<'a> {
     anchored: Option<&'a dyn super::query_anchored::ReportSequences>,
     /// The rows' masks of the HSPs under `-html` (outfmt 0).
     row_masks: HtmlRowMasks<'a>,
-    /// What the reports' loads do at each subject, by subject (`thrown_load`).
+    /// What the reports' loads do at each subject: by subject (`thrown_load`), and by the
+    /// query's report for its description lines (`HitLoads::describes_thrown_in`).
     loads: &'a crate::report::db_subject::HitLoads,
 }
 

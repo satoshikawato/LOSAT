@@ -187,6 +187,20 @@ impl ShownSubjects<'_> {
     }
 }
 
+/// The letters that a query's report reads of subject `rank`: those of the holder whose record
+/// that query's batch alone writes for it (`held`, `ShownSubjects::scoped_at` of the pair), else
+/// the subject's as `letters` gives them. A caller asks `scoped_at` once per pair and reuses it.
+pub(super) fn held_letters<'a>(
+    held: Option<(usize, &'a super::database::ScopedSubject)>,
+    letters: SubjectLetters<'a>,
+    rank: usize,
+) -> SubjectNt<'a> {
+    match held {
+        Some((_, held)) => SubjectNt::Packed(&held.store),
+        None => letters.nt(rank),
+    }
+}
+
 impl<'a> ShownSubjects<'a> {
     /// The record that the report of the call's query `q_idx` writes for the database sequence of
     /// rank `rank` where it is one of some query batches only, with its place among them
@@ -211,20 +225,6 @@ impl<'a> ShownSubjects<'a> {
                 .scoped_at(q_idx, rank)
                 .map_or(rank, |(place, _)| reported.ordinals.len() + place),
             Self::Fasta { .. } => rank,
-        }
-    }
-
-    /// The letters that the report of the call's query `q_idx` reads of subject `rank`, as
-    /// `letters` gives them, or those of the holder whose record it writes there (`scoped_at`).
-    pub(super) fn letters_at(
-        &self,
-        letters: SubjectLetters<'a>,
-        q_idx: usize,
-        rank: usize,
-    ) -> SubjectNt<'a> {
-        match self.scoped_at(q_idx, rank) {
-            Some((_, held)) => SubjectNt::Packed(&held.store),
-            None => letters.nt(rank),
         }
     }
 
@@ -1756,7 +1756,7 @@ fn pairwise_hits(
             // the translations and the rows below read windows: those of the holder whose record
             // the query's batch alone writes for it, at its places (`ShownSubjects::scoped_at`).
             let held = shown.scoped_at(q_idx, oid);
-            let subject_seq = shown.letters_at(subject_letters, q_idx, oid);
+            let subject_seq = held_letters(held, subject_letters, oid);
             // Whether the rows' Seq-ids match (`seqid::relation::row_matches`): a query mask that
             // misses the query's row then goes through the subject's (`query_row_masks`).
             let pair = !report_masks.is_empty()

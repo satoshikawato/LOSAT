@@ -25,7 +25,7 @@ use anyhow::{ensure, Context, Result};
 use super::search_gapped::TargetTranslation;
 use super::stage_d_results::KappaResultHitList;
 use super::stage_e_report::{
-    aligned_sequences_into, record_coordinates, ReportRanges, ShownSubjects,
+    aligned_sequences_into, held_letters, record_coordinates, ReportRanges, ShownSubjects,
 };
 use super::x_subject_store::SubjectLetters;
 use crate::algorithm::common::tabular::{TabularSubjects, COUNTS_BLOCK};
@@ -160,10 +160,9 @@ fn values_at<'a>(
         .scoped_at(q_idx, s_idx)
         .and_then(|(_, held)| Some((held, shown.oid(s_idx)?)));
     if let Some((held, oid)) = scoped {
-        let thrown = subjects
-            .loads()
-            .is_some_and(|loads| loads.thrown(s_idx).is_some());
-        if !thrown && subjects.seen_at(q_idx, s_idx).is_none() {
+        // A scoped record is one that a scope wrote (`HitLoads::writes_shown_records_in`): its
+        // load threw in no batch, so `values_for`'s thrown values never take its place.
+        if subjects.seen_at(q_idx, s_idx).is_none() {
             // The record's length where `slen` reads it, as a rank's (`record_length`).
             let length = if spec.has(TabularField::SubjectLength) {
                 held.length
@@ -529,6 +528,10 @@ pub(super) fn write_tblastn_tabular(
                 i32::try_from(query_length)?,
             );
             let mut translation = None;
+            // The letters of the record that the query's batch writes for the subject (`held`),
+            // taken once per list and only where some row is read (a report that reads no rows
+            // holds only the lengths, `SubjectLetters::Lengths`).
+            let mut subject_letters = None;
             for (linked, payload) in list.hsps.hsps.iter().zip(&list.payloads) {
                 if let Some(coding) = tab.query_other_coding.filter(|_| spec.reads_sequences()) {
                     return Err(crate::report::tabular::query_sequence_end(
@@ -666,10 +669,8 @@ pub(super) fn write_tblastn_tabular(
                     && (needs.rows
                         || (nident_alone && engine_ident > 0 && payload.report_num_ident == 0));
                 if rows_read {
-                    // The letters of the record that the query's batch writes for the subject,
-                    // read only where the rows are (a report that reads no rows holds only the
-                    // lengths, `SubjectLetters::Lengths`).
-                    let subject_nt = tab.shown.letters_at(tab.letters, q_idx, oid);
+                    let subject_nt = *subject_letters
+                        .get_or_insert_with(|| held_letters(held, tab.letters, oid));
                     let translation =
                         translation.get_or_insert_with(|| TargetTranslation::of(subject_nt, &code));
                     // The rows without the lower case of the masks (`CAlnVec` of the query's

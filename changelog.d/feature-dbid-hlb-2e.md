@@ -2,9 +2,11 @@
   batches in one call (`BATCH_SIZE`): where a subject's record differs between the batches, the
   pairwise report (outfmt 0) and the tables (outfmt 6, 7 and 10, and custom field lists without
   taxonomy fields) now give NCBI BLAST+'s output, the ids, titles, lengths, letters and identities
-  of each batch's record, instead of refusing; outfmt 1 to 4, XML2 and JSON (outfmt 13 to 16), the
-  Seq-align formats and the archive (outfmt 8, 9, 11 and 12), outfmt 17 and 18 and tables with
-  taxonomy fields still refuse those subjects (frozen NCBI BLAST+ 2.17.0 rows
-  `db.hlb.tn.o2.q12.0`, `db.hlb.tn.o2.q21.0`, `db.hlb.tn.o2.q12.6`, `db.hlb.tn.o2.q12.7`,
-  `db.hlb.tn.o2.q12.10`, `db.hlb.tn.o2.q12.c6`, `db.hlb.tn.o2.q21.6`, `db.hlb.tn.o2.q12.p0.6` and
-  `db.hlb.tn.o3.q21.0`) (line DBID hlb).
+  of each batch's record, instead of refusing; the Seq-align formats and the archive (outfmt 8, 9,
+  11 and 12) read no subject record and give NCBI BLAST+'s output as before; outfmt 1 to 4, XML2
+  and JSON (outfmt 13 to 16), outfmt 18 and tables with taxonomy fields still refuse those
+  subjects (frozen NCBI BLAST+ 2.17.0 rows `db.hlb.tn.o2.q12.0`, `db.hlb.tn.o2.q21.0`,
+  `db.hlb.tn.o2.q12.6`, `db.hlb.tn.o2.q12.7`, `db.hlb.tn.o2.q12.10`, `db.hlb.tn.o2.q12.c6`,
+  `db.hlb.tn.o2.q21.6`, `db.hlb.tn.o2.q12.p0.6` and `db.hlb.tn.o3.q21.0`; guard rows
+  `db.hlb.tn.o2.q12.8`, `db.hlb.tn.o2.q12.9`, `db.hlb.tn.o2.q12.11` and `db.hlb.tn.o2.q12.12`)
+  (line DBID hlb).

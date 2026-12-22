@@ -536,9 +536,9 @@ impl DeltaRun {
     /// The domain search of a query batch's queries (`CDeltaBlast::x_FindDomainHits`: one
     /// `CLocalBlast` of the batch's query factory), before the first query's PSSM: each query's
     /// letters and final hit list, which its PSSM is made of (`cdd_pssm`). A query whose letters
-    /// give no Karlin-Altschul parameters is not searched (the RPS engine searches no invalid
-    /// query, and the redo reads the batch's first valid query: the others' hits do not depend on
-    /// it) and fails at its own place (`cdd_pssm`).
+    /// give no Karlin-Altschul parameters has no hit list (the RPS engine searches no invalid
+    /// query, and the redo reads the batch's first valid query) and fails at its own place
+    /// (`cdd_pssm`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:89-90
     #[allow(clippy::too_many_arguments)]
     pub(super) fn cdd_domains(
@@ -570,26 +570,18 @@ impl DeltaRun {
             .iter()
             .map(|letters| query_ungapped_block(side.args.scoring.matrix, letters).is_some())
             .collect();
-        let searched: Vec<&CddQuery<'_>> = queries
-            .iter()
-            .zip(&valid)
-            .filter(|(_, valid)| **valid)
-            .map(|(query, _)| query)
-            .collect();
-        let (lists, gapped_ks) = if searched.is_empty() {
-            (Vec::new(), Vec::new())
-        } else {
-            side.search(&searched, range_length, pool, diagnostics)?
-        };
+        // Every query of the batch goes to the domain search, as NCBI's `CLocalBlast` of the
+        // batch's query factory: its set-up (the RPS files, the score block of the `.aux`'s
+        // matrix) fails for the batch whatever its queries' validity, an `.aux` without a matrix
+        // name with each query's error and reader messages (`rps_hooks::rps_search`), and the
+        // RPS engine searches no invalid query.
+        let (lists, gapped_ks) = side.search(queries, range_length, pool, diagnostics)?;
         let mut lists = lists.into_iter();
         let mut gapped_ks = gapped_ks.into_iter();
         let mut domains = Vec::with_capacity(queries.len());
         for (letters, valid) in letters.into_iter().zip(valid) {
-            let (list, gapped_k) = if valid {
-                (lists.next().flatten(), gapped_ks.next())
-            } else {
-                (None, None)
-            };
+            let list = lists.next().flatten().filter(|_| valid);
+            let gapped_k = gapped_ks.next().filter(|_| valid);
             domains.push(CddDomains {
                 side: Arc::clone(&side),
                 letters,
@@ -697,11 +689,15 @@ impl DeltaRun {
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:220-236
             // There NCBI's `x_FillHitsData` opens `-rpsdb` again before it crashes: the lines of
             // that open where it builds the OID list (no hit to look up; probes `e2ax`, `e2xa` of
-            // O4-9 of line RG-F3), then LOSAT's refusal.
+            // O4-9 of line RG-F3), then the profile files (`CBlastRPSInfo` of `fDeltaBlast`),
+            // whose failure is NCBI's error (an RPS-only `-rpsdb` without `.wcounts`: NCBI 2.17.0
+            // probe `xs` of line RL4 item deltablast-rpsdb-nomatrix-row, row
+            // `db.dl.rpsonly.xs.6`), then LOSAT's refusal.
             crate::report::diag_log::Posts::cerr(
                 side.database.seqdb().reopen_cerr().lines_if(false),
             )
             .write(&mut *diagnostics, args.archive.as_ref())?;
+            side.profile_files()?;
             bail!(
                 "a query whose letters give no Karlin-Altschul parameters read together with other queries (with one round or -num_iterations 0 queries are read together up to 10000 letters; NCBI BLAST+'s deltablast crashes there) is not supported by LOSAT's DELTABLAST"
             );
@@ -824,7 +820,7 @@ impl DomainSide {
     /// range read their records.
     fn search(
         &self,
-        queries: &[&CddQuery<'_>],
+        queries: &[CddQuery<'_>],
         range_length: Option<usize>,
         pool: &crate::utils::threading::SearchPool<'_>,
         diagnostics: &mut (dyn std::io::Write + Send),

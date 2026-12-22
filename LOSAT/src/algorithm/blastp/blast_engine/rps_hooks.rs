@@ -25,6 +25,8 @@ use crate::algorithm::tblastx::lookup::{
     prepare_blosum62_lookup_query_for_word_size, QueryContext,
 };
 use crate::algorithm::tblastx::translation::QueryFrame;
+use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::query_batch::QueryScopesFrom;
 use crate::stats::KarlinParams;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux_priv.cpp:158-164
@@ -178,6 +180,11 @@ pub(super) fn rps_contexts(
 /// The per-run values of the search that `run_call` computed for blastp.
 pub(super) struct RpsSearchRun<'a> {
     pub(super) contexts: &'a [QueryContext],
+    /// The searched queries (`run_call`'s `query_records`, one per context) and their scopes
+    /// (`BlastpReports::query_scopes`): the reader's messages of each query of the first batch
+    /// in the error of an `.aux` without a matrix name.
+    pub(super) query_records: &'a [FastaRecord],
+    pub(super) query_scopes: Option<QueryScopesFrom<'a>>,
     /// `kbp_gap_std`: BLOSUM62 11/1's table values.
     pub(super) gapped_params: &'a KarlinParams,
     /// Whether the search has the Gumbel block (none with `-searchsp`, at any value, or
@@ -407,12 +414,17 @@ pub(super) fn rps_search(
         let files = match setup.open_in_pool(volume, cbs > 0, Some(pool), rps.domain_search)? {
             Ok(files) => files,
             Err(RpsVolumeError::Files(text)) => return Err(RpsEngineError(text).into()),
-            // N2 of review A (PS12a): the score block of each query of the first batch fails.
+            // N2 of review A (PS12a): the score block of each query of the first batch fails,
+            // with blastp's error of a matrix that it cannot load: each query's error, then its
+            // reader's messages (the O warning, `Sequence contains no data`, or the failure of a
+            // read past an earlier record, `unknown_matrix_message`), valid or not.
             Err(RpsVolumeError::NoMatrix) => {
-                let queries = run.batches.first().map_or(0, |batch| batch.len());
+                let first = run.batches.first().cloned().unwrap_or_default();
                 return Err(RpsEngineError(
-                    crate::algorithm::common::unknown_matrix::unknown_matrix_message_of(
-                        (0..queries).map(|_| Vec::new()),
+                    super::unknown_matrix_message(
+                        &run.query_records[first.clone()],
+                        run.query_scopes,
+                        first.start,
                     )
                     .into_bytes(),
                 )

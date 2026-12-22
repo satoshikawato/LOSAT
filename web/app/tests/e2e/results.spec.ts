@@ -2446,7 +2446,7 @@ async function expectFocusLeft(page: Page, prefix: string): Promise<void> {
   expect(id).not.toBe('BODY');
 }
 
-test('the Descriptions and HSP tables are grids: one Tab stop each, arrow keys between rows, Enter or Space selects; axe finds nothing in them', async ({
+test('the Descriptions and HSP tables are grids: one row is a Tab stop, with its check box, arrow keys between rows, Enter or Space selects; axe finds nothing in them', async ({
   page,
 }) => {
   // WA2-AX-01 (a Tab stop per row), WA2-AX-02 (rows without a table), WA2-SC-04 (the HSP count).
@@ -2464,14 +2464,30 @@ test('the Descriptions and HSP tables are grids: one Tab stop each, arrow keys b
     await expect(row.getByRole('gridcell')).toHaveCount(columns);
   }
 
-  // One Tab stop: from the last sort button to the selected row, and on out of the table.
+  // One row takes the Tab key: from the last sort button to the selected row, its check box, and on out of the table.
   const selected = rows.and(page.locator('[aria-selected="true"]'));
   const first = await subjectIndex(selected);
+  const firstMark = page.getByTestId(`subject-mark-${first}`);
   await page.getByTestId('subject-sort-length').focus();
   await page.keyboard.press('Tab');
   await expect(selected).toBeFocused();
   await page.keyboard.press('Tab');
-  await expectFocusLeft(page, 'subject-row-');
+  await expect(firstMark).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expectFocusLeft(page, 'subject-(row|mark)-');
+  await page.keyboard.press('Shift+Tab');
+  await expect(firstMark).toBeFocused();
+  // The arrow keys go from check box to check box; Space marks the row's sequence and does not select the row.
+  await page.keyboard.press('ArrowDown');
+  const secondMark = page.getByTestId(`subject-mark-${await subjectIndex(rows.nth(1))}`);
+  await expect(secondMark).toBeFocused();
+  await page.keyboard.press(' ');
+  await expect(secondMark).toBeChecked();
+  await expect(rows.nth(1)).toHaveAttribute('aria-selected', 'false');
+  await page.keyboard.press(' ');
+  await expect(secondMark).not.toBeChecked();
+  await page.keyboard.press('ArrowUp');
+  await expect(firstMark).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   await expect(selected).toBeFocused();
   // Down moves the focus, not the selection; Enter selects; Home and Space select the first again.

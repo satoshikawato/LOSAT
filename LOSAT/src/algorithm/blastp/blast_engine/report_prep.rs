@@ -745,6 +745,26 @@ pub(super) fn phi_result_warnings(
         })
         .collect()
 }
+/// How the pairwise reports (outfmt 0 to 4) of `format_plans` read each query's subjects, as their
+/// writers read them: the first pairwise format's view (`PairwiseView::reading` of `-sorthits`,
+/// `-sorthsps`, `-num_descriptions` and `-num_alignments`; the formats of a run whose loads they
+/// make share one view's order, `FormatThrow::and`); `None` without one.
+fn pairwise_reading(
+    args: &ResolvedBlastpArgs,
+    format_plans: &[BlastpReport],
+) -> Option<crate::report::pairwise::PairwiseReading> {
+    format_plans.iter().find_map(|outfmt| match outfmt {
+        BlastpReport::Pairwise(view) => Some(view.reading(
+            args.sort,
+            crate::report::db_subject::Shown {
+                descriptions: args.num_descriptions,
+                alignments: args.num_alignments,
+            },
+        )),
+        _ => None,
+    })
+}
+
 /// What query `query`'s pairwise report (outfmt 0 to 4) of its hit list `shown` reads, by rank
 /// (`QueryGroup::read_order` of the rows' hits as the writer reads them, `reading`; psiblast's
 /// later round's two-part table, `found_before`).
@@ -1134,16 +1154,7 @@ pub(super) fn prefetch_reported_subjects(
     // writers read them (`PairwiseView::reading`; the formats of a run whose loads they make share
     // one view's order, `FormatThrow::and`), and psiblast's later round's previous set (its
     // two-part table, `psiblast_round`).
-    let pairwise_reading = format_plans.iter().find_map(|outfmt| match outfmt {
-        BlastpReport::Pairwise(view) => Some(view.reading(
-            args.sort,
-            crate::report::db_subject::Shown {
-                descriptions: args.num_descriptions,
-                alignments: args.num_alignments,
-            },
-        )),
-        _ => None,
-    });
+    let pairwise_reading = pairwise_reading(args, format_plans);
     let found_before = psi_found_before
         .as_ref()
         .map(|found| found.found.as_slice());
@@ -3403,6 +3414,26 @@ fn check_answer_reports(
     // the cut, where a PSSM is made; a reported subject that no PSSM reads and no format reads is
     // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
     let (reads, words, tables) = subject_reads(format_plans);
+    // Where a pairwise report sorts the hits (`-sorthits` 1 to 4), each query's hits in that order
+    // as its writer reads them (the loads' `pairwise_read_order`).
+    let sorted_reading =
+        pairwise_reading(args, format_plans).filter(|reading| reading.sort.sorts_hits());
+    let found_before = prep
+        .psi_found_before
+        .as_ref()
+        .map(|found| found.found.as_slice());
+    let sorted = |query: usize| {
+        sorted_reading.map(|reading| {
+            pairwise_read_order(
+                titles,
+                std::slice::from_ref(&reported_lists[query]),
+                query,
+                prep.engine_counts,
+                reading,
+                found_before,
+            )
+        })
+    };
     let shown_records = titles.check_parsed_reports(
         database,
         reported_lists,
@@ -3412,10 +3443,7 @@ fn check_answer_reports(
             BlastpReport::CustomTabular(spec) => spec.needs().joins_subjects(),
             _ => false,
         }),
-        args.sort.sorts_hits()
-            && format_plans
-                .iter()
-                .any(|outfmt| matches!(outfmt, BlastpReport::Pairwise(_))),
+        &sorted,
         reads,
         (hit_loads, domain_records),
         (words, tables, writers),

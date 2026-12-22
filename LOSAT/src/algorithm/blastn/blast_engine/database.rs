@@ -2968,21 +2968,31 @@ pub(super) fn reported_subjects(
         shared::keep_source(&mut sources, rank, ordinals.len(), source);
     }
     if shown.joined && !parsed.is_empty() {
-        for (query, hit_list) in hit_lists.iter().enumerate() {
-            let Some(hit_list) = hit_list else {
+        let subject = |rank: usize| Some((ordinals[rank], parsed[rank].as_deref()?));
+        for (query, listed) in hit_lists.iter().enumerate() {
+            let Some(hit_list) = listed else {
                 continue;
             };
+            // Where a pairwise report sorts the hits, their order as its writer reads them (the
+            // loads' `pairwise_read_order`, as `hit_loads` above takes it).
+            let sorted = pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
+                pairwise_read_order(
+                    std::slice::from_ref(listed),
+                    |_| placements.offset(query),
+                    !gapped,
+                    reading,
+                    |rank| parsed.get(rank as usize).and_then(Option::as_deref),
+                )
+            });
             shared::refuse_joined_hits(
                 first_query + query,
                 hit_list
                     .hsplist_array
                     .iter()
                     .filter(|hsp_list| !hsp_list.hsps.is_empty())
-                    .map(|hsp_list| {
-                        let rank = hsp_list.oid as usize;
-                        Some((ordinals[rank], parsed[rank].as_deref()?))
-                    }),
-                shown.sorted_pairwise,
+                    .map(|hsp_list| hsp_list.oid as usize),
+                subject,
+                sorted.as_ref(),
                 db.oid_map(),
                 database.program,
             )?;

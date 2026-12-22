@@ -5019,9 +5019,10 @@ impl ListedTitles<'_> {
     /// 6, 7, 13 to 16; `ParsedSubject::fetched`), two of them that follow each
     /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
     /// but for copies of one record, which those reports show in one hit (`joined`,
-    /// `shared::refuse_joined_hits`; where outfmt 0 sorts the hits, `sorted_pairwise`:
-    /// `-sorthits` 1 to 4, also an empty handle that the sort can put next to a hit whose
-    /// Seq-align id matches), and a word of a title made from the taxids that a table
+    /// `shared::refuse_joined_hits`; where a pairwise report, outfmt 0 to 4, sorts the hits with
+    /// `-sorthits` 1 to 4, `sorted` gives a query's hits in that order, by rank, and an empty
+    /// handle that the sort puts next to a hit whose Seq-align id matches is refused too), and a
+    /// word of a title made from the taxids that a table
     /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
     /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
     /// their names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose
@@ -5044,7 +5045,7 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
         joined: bool,
-        sorted_pairwise: bool,
+        sorted: &dyn Fn(usize) -> Option<crate::report::db_subject::PairwiseReads>,
         reads: crate::report::db_subject::BioseqReads,
         (loads, domain): (
             &HitLoads,
@@ -5167,12 +5168,14 @@ impl ListedTitles<'_> {
                 let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
                 shared::refuse_joined_hits(
                     query,
-                    hit_list.hsplist_array[..count].iter().map(|hsp_list| {
-                        let rank = hsp_list.oid as usize;
+                    hit_list.hsplist_array[..count]
+                        .iter()
+                        .map(|hsp_list| hsp_list.oid as usize),
+                    |rank| {
                         self.parsed_subject(rank)
                             .map(|subject| (self.listed.ordinals[rank], subject))
-                    }),
-                    sorted_pairwise,
+                    },
+                    sorted(query).as_ref(),
                     self.oids,
                     self.program,
                 )?;

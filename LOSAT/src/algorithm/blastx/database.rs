@@ -919,25 +919,43 @@ impl ReportedSubjects {
                     }),
                 &shared::PrefetchQueries::new(0, read.batch, prefetch_scope),
             ));
-        // Whether the pairwise report sorts the hits (`-sorthits` 1 to 4: `refuse_joined_hits`).
-        let sorted_pairwise = pairwise
-            && after
-                .1
-                .as_ref()
-                .is_some_and(|reading| reading.sort.sorts_hits());
+        // A copy of a subject with parsed Seq-ids joins the hit before (`pairwise_read_order`).
+        let joins = |previous: u32, oid: u32| match (
+            parsed.get(&(previous as usize)),
+            parsed.get(&(oid as usize)),
+        ) {
+            (Some(earlier), Some(later)) => {
+                crate::report::db_subject::joins_as_copy(earlier, later)
+            }
+            _ => false,
+        };
+        // Where the pairwise report sorts the hits (`-sorthits` 1 to 4), each query's hits in that
+        // order as its writer reads them (`pairwise_read_order`; `refuse_joined_hits`).
+        let sorted_reading = after
+            .1
+            .filter(|reading| pairwise && reading.sort.sorts_hits());
         if reports && joined && !parsed.is_empty() {
             for batch in batches.iter() {
                 for (qidx, lists) in batch.queries.iter().enumerate() {
+                    let sorted = sorted_reading
+                        .map(|reading| {
+                            pairwise_read_order(
+                                batch.cut_lists(qidx, cut),
+                                batch.prepared.original_lengths[qidx],
+                                gapped,
+                                joins,
+                                reading,
+                            )
+                        })
+                        .transpose()?;
                     shared::refuse_joined_hits(
                         batch.query_ordinal + qidx,
                         lists
                             .iter()
                             .filter(|list| super::report::reported(list, gapped))
-                            .map(|list| {
-                                let ordinal = u32::try_from(list.oid).ok()?;
-                                Some((ordinal, parsed.get(&list.oid)?.as_ref()))
-                            }),
-                        sorted_pairwise,
+                            .map(|list| list.oid),
+                        |oid| Some((u32::try_from(oid).ok()?, parsed.get(&oid)?.as_ref())),
+                        sorted.as_ref(),
                         database.db.oid_map(),
                         database.program,
                     )?;
@@ -996,15 +1014,7 @@ impl ReportedSubjects {
                         batch.cut_lists(index, cut),
                         batch.prepared.original_lengths[index],
                         gapped,
-                        |previous, oid| match (
-                            parsed.get(&(previous as usize)),
-                            parsed.get(&(oid as usize)),
-                        ) {
-                            (Some(earlier), Some(later)) => {
-                                crate::report::db_subject::joins_as_copy(earlier, later)
-                            }
-                            _ => false,
-                        },
+                        joins,
                         reading,
                     )?);
                 }

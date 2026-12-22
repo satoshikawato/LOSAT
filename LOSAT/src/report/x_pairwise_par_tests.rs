@@ -1428,8 +1428,8 @@ fn continued(ids: &[Option<&str>], starts: &[HeadingStarts], skips: &[bool]) -> 
         .collect();
     let same_ids = |a: HspIndex, b: HspIndex| matches!((&parsed[a], &parsed[b]), (Some(a), Some(b)) if compare(a, b) == Sic::Yes);
     let group = QueryGroup::new(&query_hits, &titles(), |_, _| false).unwrap();
-    let starts_of = |key: HitKey| {
-        let s = group.heading_subject(key) as usize;
+    let starts_of = |_: HitKey, s: u32| {
+        let s = s as usize;
         match ids[s] {
             None => HeadingStarts::Never,
             Some(_) => starts[s],

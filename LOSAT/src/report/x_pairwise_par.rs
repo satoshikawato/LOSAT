@@ -118,6 +118,46 @@ pub(crate) enum HeadingStarts {
     Never,
 }
 
+/// Where NCBI's display stands, before one HSP of a hit that does not continue the alignment it
+/// showed last (`QueryGroup::heading`), with the hit's headings (`heading_state`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum HeadingState {
+    /// No heading made yet: each heading tried threw (the HSPs' `starts` were `EachAlignment`, or
+    /// `Never` for those whose load throws), `.0` of them started (NCBI's `m_cur_align` counts
+    /// them), `.1` the subject of the last one tried. The HSP tries its own subject's heading.
+    Tried(usize, Option<u32>),
+    /// A heading was made, at the `.0`-th start: the HSP is shown without one (its Seq-align id
+    /// `Match`es `previousId`, the id of the hit's HSP shown before it).
+    Made(usize),
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
+/// NCBI's display before the HSP `at` of the hit `hits` (`HeadingState`): each Seq-align of the
+/// display tries the heading of its own subject (`CAlnVec::GetSeqId(1)`'s Bioseq) while
+/// `previousId` does not `Match` it; a heading that throws (the HSP's subject's `starts`, `starts`
+/// by subject index: its title cannot be made, `EachAlignment`, or its load throws, `Never`) sets
+/// no `previousId`, so the next Seq-align tries its own subject's heading again, another
+/// subject's in a hit of subjects whose ids `Match` (`QuerySections::joins`); the first heading
+/// made sets it, and the hit's later Seq-aligns `Match` it and are shown without a heading. HSPs
+/// skipped before the display (`PairwiseHit::skips_pairwise_hsp`) try none. The one owner of the
+/// hit's headings: its writer (`pairwise::write_subject_hsps`) and its ranks (`heading`) ask it.
+pub(crate) fn heading_state(
+    hits: &[&PairwiseHit],
+    at: usize,
+    starts: impl Fn(u32) -> HeadingStarts,
+) -> HeadingState {
+    let (mut started, mut last) = (0, None);
+    for hit in hits[..at].iter().filter(|hit| !hit.skips_pairwise_hsp()) {
+        match starts(hit.hit.s_idx) {
+            HeadingStarts::Once => return HeadingState::Made(started + 1),
+            HeadingStarts::EachAlignment => started += 1,
+            HeadingStarts::Never => {}
+        }
+        last = Some(hit.hit.s_idx);
+    }
+    HeadingState::Tried(started, last)
+}
+
 /// One hit of a query's report (`QueryGroup`): its subject's index (`QueryGroup::subject`), or,
 /// for the second and later hits of one subject, a key past every subject's. NCBI's readers of a
 /// sorted Seq-align set start a hit where a Seq-align's id does not `Match` the one before it
@@ -300,7 +340,14 @@ impl<'h> QueryGroup<'h> {
     /// description line (`subject_titles`), or that of another subject the hit shows
     /// (`other_titles`).
     pub(crate) fn heading_title(&self, key: HitKey) -> &[u8] {
-        let s_idx = self.heading_subject(key);
+        self.subject_title(key, self.heading_subject(key))
+    }
+
+    /// The title of subject `s_idx`, one whose HSPs hit `key` shows (the heading of the HSPs that
+    /// try their own subject's heading after one that throws, `heading_state`): that of the hit's
+    /// description line (`subject_titles`), or that of another subject the hit shows
+    /// (`other_titles`).
+    pub(crate) fn subject_title(&self, key: HitKey, s_idx: u32) -> &[u8] {
         if s_idx == self.description_subject(key) {
             return &self.subject_titles[&key];
         }
@@ -377,9 +424,11 @@ impl<'h> QueryGroup<'h> {
     /// Hit `key`'s alignment heading in NCBI's display (`heading_subject`'s). `rank`:
     /// NCBI's `m_cur_align`, the `blast_rank` of its `-html` links, from 1 for each query:
     /// `x_PrintDefLine` counts each
-    /// heading it starts (`starts`): once for a subject, once for each alignment of a subject
-    /// whose heading throws (its title cannot be made, or with `-html` the registry's read; NCBI
-    /// tries again at each alignment, as `write_hsps_or_skips` notes), and never for a subject
+    /// heading it starts (`starts` of the hit and an HSP's subject, `heading_state`): once for a
+    /// subject, once for each alignment of a subject whose heading throws (its title cannot be
+    /// made, or with `-html` the registry's read; NCBI tries again at each alignment, the heading
+    /// of the alignment's own subject, which in a hit of subjects whose ids `Match` can be
+    /// another's whose heading is made), and never for a subject
     /// whose load throws (the display's load of the alignment's subject fails before the heading
     /// is started; line RG T4a2 review N1), nor for its HSPs skipped before the display
     /// (`PairwiseHit::skips_pairwise_hsp`, which throw in the same `try` before
@@ -401,7 +450,7 @@ impl<'h> QueryGroup<'h> {
         &self,
         key: HitKey,
         same_ids: impl Fn(HspIndex, HspIndex) -> bool,
-        starts: impl Fn(HitKey) -> HeadingStarts,
+        starts: impl Fn(HitKey, u32) -> HeadingStarts,
     ) -> HeadingPlace {
         let headings = self.headings.get_or_init(|| {
             let (mut started, mut shown_last) = (0, None);
@@ -409,28 +458,29 @@ impl<'h> QueryGroup<'h> {
                 .iter()
                 .map(|&hit| {
                     let rank = started + 1;
-                    let starts = starts(hit);
-                    let mut shown = self.subject_hits[&hit]
+                    let hits = &self.subject_hits[&hit];
+                    let mut shown = hits
                         .iter()
                         .zip(&self.subject_hit_indices[&hit])
                         .filter(|(hit, _)| !hit.skips_pairwise_hsp())
-                        .map(|(_, &index)| index);
+                        .map(|(hsp, &index)| (hsp.hit.s_idx, index));
                     let first = shown.next();
-                    let (shown_hsps, last) = shown.fold(
-                        (usize::from(first.is_some()), first),
-                        |(count, _), index| (count + 1, Some(index)),
-                    );
-                    let continued = starts != HeadingStarts::Never
-                        && first
-                            .zip(shown_last)
-                            .is_some_and(|(first, last)| same_ids(last, first));
-                    started += match starts {
-                        _ if continued || shown_hsps == 0 => 0,
-                        HeadingStarts::Once => 1,
-                        HeadingStarts::EachAlignment => shown_hsps,
-                        HeadingStarts::Never => 0,
-                    };
-                    if continued || starts == HeadingStarts::Once {
+                    let last = shown.last().or(first).map(|(_, index)| index);
+                    let continued = first.zip(shown_last).is_some_and(|((s_idx, first), last)| {
+                        starts(hit, s_idx) != HeadingStarts::Never && same_ids(last, first)
+                    });
+                    let made = continued
+                        || match heading_state(hits, hits.len(), |s_idx| starts(hit, s_idx)) {
+                            HeadingState::Made(count) => {
+                                started += count;
+                                true
+                            }
+                            HeadingState::Tried(count, _) => {
+                                started += count;
+                                false
+                            }
+                        };
+                    if made {
                         shown_last = last.or(shown_last);
                     }
                     (hit, HeadingPlace { rank, continued })
@@ -569,7 +619,12 @@ impl<'h> QueryGroup<'h> {
     /// The number of the HSPs of hit `key` that are those of the subject of its alignment heading
     /// (`heading_subject`), not those of the other subjects shown in its hit.
     pub(crate) fn own_hsps(&self, key: HitKey) -> usize {
-        let s_idx = self.heading_subject(key);
+        self.subject_hsps(key, self.heading_subject(key))
+    }
+
+    /// The number of HSPs of subject `s_idx` that hit `key` shows (`own_hsps` of another subject
+    /// whose heading the hit tries, `heading_state`).
+    pub(crate) fn subject_hsps(&self, key: HitKey, s_idx: u32) -> usize {
         self.subject_hits[&key]
             .iter()
             .filter(|hit| hit.hit.s_idx == s_idx)

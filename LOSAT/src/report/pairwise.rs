@@ -1159,144 +1159,123 @@ pub fn write_subject_header<W: Write>(
 /// `s_idx + 1` (every subject record keeps its index). The probe gets an empty heading.
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
-/// The alignments of the HSPs `part` of the subject's (the heading with the first); the parts of
-/// `0..hits.len()` in order write its bytes (`x_pairwise_par`'s pieces).
+/// The alignments of the HSPs `part` of the hit's (`hits`, `hsp_indices`; the heading with the
+/// first); the parts of `0..hits.len()` in order write its bytes (`x_pairwise_par`'s pieces). The
+/// heading of each subject is `heading_of` of its index (a `-subject` record's, as above, or a
+/// database sequence's, `write_database_subject_alignments_part`). Each HSP shown tries the heading
+/// of its own subject until one is made (`x_pairwise_par::heading_state`, the one owner of the
+/// hit's headings): in a hit of subjects whose ids `Match` (`QuerySections::joins`), the HSPs of
+/// another subject after a heading that throws try that subject's heading, which may be made. A
+/// later part starts where the parts before it leave the hit (`heading_state` of `part.start`).
+/// An HSP skipped before the display (`PairwiseHit::skips_pairwise_hsp`: BLASTN class N
+/// `QueryLeftOfRecord`, TBLASTN `NullbSkipTranslate`, or `blast_formatter`'s `NullbSkipTranslate`
+/// where `GetAlnScores` throws or the row cannot be translated; showalign.cpp:3956-3981) tries
+/// none and writes NCBI's line (`write_hsp_skipped`). `probe` marks the heading of each subject
+/// tried (an empty one where it throws), not the same subject's tries again.
 ///
-/// With `-html` (`html`) the heading is `>`, the link of `lcl|Subject_N` (the registry's `[LOCAL_ID]
-/// TOOL_URL`, if any) and `</a>` after one, `<a name=Subject_N></a>`, a space and the
-/// HTML-encoded title wrapped (`HtmlHeading::unparsed_start`; the link precedes the title,
-/// `x_FillAlnDispParams` with the Bioseq's handle), and where the registry throws NCBI's line is
-/// written in place of each alignment too (`HtmlHeading::skips`).
+/// With `-html` (`html`, the heading subject's, `rank` that of the hit's first heading) the
+/// heading is `>`, the link of `lcl|Subject_N` (the registry's `[LOCAL_ID] TOOL_URL`, if any) and
+/// `</a>` after one, `<a name=Subject_N></a>`, a space and the HTML-encoded title wrapped
+/// (`HtmlHeading::unparsed_start`; the link precedes the title, `x_FillAlnDispParams` with the
+/// Bioseq's handle), and where the registry throws NCBI's line is written in place of each
+/// alignment too (`HtmlHeading::skips`). Each try is made with its subject and its rank (NCBI's
+/// `m_cur_align`, one more for each heading started before it), and the reads of the registries
+/// that its links make are written at `place` before it (`place_heading_posts`).
 #[allow(clippy::too_many_arguments)]
-fn write_subject_alignments_part<W: Write>(
+fn write_subject_alignments_part<'h, W: Write>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
-    (s_idx, align_ids): (u32, AlignIds<'_>),
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    title: &[u8],
+    heading_of: &dyn Fn(u32) -> SubjectHeading<'h>,
     protein: bool,
-    hits: &[&PairwiseHit],
-    hsp_indices: &[HspIndex],
+    (parsed, oids): (ParsedSubjects<'_>, Option<&[u32]>),
+    align_ids: AlignIds<'_>,
+    (hits, hsp_indices): (&[&PairwiseHit], &[HspIndex]),
     part: std::ops::Range<usize>,
     html: Option<HtmlHeading<'_>>,
     place: super::query_warnings::ReportHook<'_, '_, W>,
-    write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
+    mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
-    let record = RecordTitle::of(title, parsed, s_idx);
-    if hits.iter().any(|hit| hit.skips_pairwise_hsp()) {
-        return write_subject_with_skips(
-            writer,
-            probe,
-            SubjectHeading::Record(record),
-            protein,
-            parsed,
-            None,
-            (s_idx, align_ids),
-            hits,
-            hsp_indices,
-            part,
-            html,
-            place,
-            write_hsp,
-        );
-    }
-    let first_index = hsp_indices[0];
-    let heading = record.heading(protein);
-    let attempt = |html: HtmlHeading<'_>| record_html_lines(&heading, html, parsed, s_idx);
-    let skipped = match html {
-        Some(html) if part.start == 0 => {
-            if let Some(probe) = probe.as_mut() {
-                writer.flush()?;
-                probe.subject_begin(first_index);
-            }
-            let attempted = attempt(html);
-            place_heading_posts(html, true, writer, &mut *place)?;
-            let skipped = match attempted? {
-                Ok(lines) => {
-                    write_heading_lines(writer, &lines, hits[0].subject_length)?;
-                    None
-                }
-                Err(id) => Some(id),
-            };
-            if let Some(probe) = probe.as_mut() {
-                writer.flush()?;
-                probe.subject_end(first_index);
-            }
-            skipped
-        }
-        Some(html) => {
-            let skipped = attempt(html).map(Result::err);
-            later_part_posts(html, &skipped, writer, &mut *place)?;
-            skipped?
-        }
-        None => {
-            if part.start == 0 {
-                if let Some(probe) = probe.as_mut() {
-                    writer.flush()?;
-                    probe.subject_begin(first_index);
-                }
-                if let Ok(heading) = &heading {
-                    write_subject_header(writer, heading, None, hits[0].subject_length)?;
-                }
-                if let Some(probe) = probe.as_mut() {
-                    writer.flush()?;
-                    probe.subject_end(first_index);
-                }
-            }
-            heading
-                .as_ref()
-                .err()
-                .map(|_| subject_skipped_id(parsed, None, s_idx))
-        }
-    };
-    let retry = html.map(|html| {
-        let retry = move || -> io::Result<Option<Vec<u8>>> { Ok(attempt(html)?.err()) };
-        (retry, html)
+    use super::x_pairwise_par::{HeadingStarts, HeadingState};
+    let html_throws = html.is_some_and(|html| html.report.links.registry.throws());
+    let mut state = super::x_pairwise_par::heading_state(hits, part.start, |s_idx| {
+        heading_of(s_idx).starts(protein, html_throws)
     });
-    write_hsps_or_skips(
-        writer,
-        probe,
-        hits,
-        hsp_indices,
-        part,
-        (skipped, align_ids),
-        retry,
-        place,
-        write_hsp,
-    )
-}
-
-/// Writes at `place` the reads of NCBI's formatter registries that the heading links of `html`
-/// made (`HtmlHeading::take_posts`, `ReportPlace::Html`), before the heading's bytes or NCBI's
-/// line in place of its alignment; `made` false drops them (a heading made by a later piece of
-/// the subject's alignments only to tell whether they are skipped, `later_part_posts`).
-fn place_heading_posts<W: Write>(
-    html: HtmlHeading<'_>,
-    made: bool,
-    writer: &mut W,
-    place: super::query_warnings::ReportHook<'_, '_, W>,
-) -> io::Result<()> {
-    for post in html.take_posts() {
-        if made {
-            place.at(super::query_warnings::ReportPlace::Html(post), writer)?;
+    for (&hit, &hsp_index) in hits[part.clone()].iter().zip(&hsp_indices[part]) {
+        if hit.skips_pairwise_hsp() {
+            if let Some(probe) = probe.as_mut() {
+                writer.flush()?;
+                probe.begin(hsp_index);
+            }
+            write_hsp_skipped(writer, (align_ids, (parsed, oids)), (hit, hsp_index))?;
+            if let Some(probe) = probe.as_mut() {
+                writer.flush()?;
+                probe.end(hsp_index);
+            }
+            continue;
+        }
+        let mut skipped = None;
+        if let HeadingState::Tried(started, last) = state {
+            let s_idx = hit.hit.s_idx;
+            let heading = heading_of(s_idx);
+            let marked = last != Some(s_idx);
+            if let Some(probe) = probe.as_mut().filter(|_| marked) {
+                writer.flush()?;
+                probe.subject_begin(hsp_index);
+            }
+            let html = html.map(|html| HtmlHeading {
+                s_idx,
+                rank: html.rank + started,
+                ..html
+            });
+            skipped = heading.write_heading(
+                writer,
+                protein,
+                hit.subject_length,
+                html,
+                parsed,
+                s_idx,
+                &mut *place,
+            )?;
+            if let Some(probe) = probe.as_mut().filter(|_| marked) {
+                writer.flush()?;
+                probe.subject_end(hsp_index);
+            }
+            state = match skipped {
+                None => HeadingState::Made(started + 1),
+                Some(_) => {
+                    let never = heading.starts(protein, html_throws) == HeadingStarts::Never;
+                    HeadingState::Tried(started + usize::from(!never), Some(s_idx))
+                }
+            };
+        }
+        if let Some(probe) = probe.as_mut() {
+            writer.flush()?;
+            probe.begin(hsp_index);
+        }
+        match &skipped {
+            None => write_hsp(writer, hit, hsp_index)?,
+            Some(id) => write_skipped_alignment(writer, (align_ids, hsp_index), id)?,
+        }
+        if let Some(probe) = probe.as_mut() {
+            writer.flush()?;
+            probe.end(hsp_index);
         }
     }
     Ok(())
 }
 
-/// The reads of the registries of the heading that a later part of a subject's alignments
-/// (EXPERIMENT LOSAT_X_PAIRWISEPAR's pieces) makes to tell whether they are skipped (`skipped`,
-/// or its error): the serial writer makes that heading again only for a skipped subject
-/// (`write_hsps_or_skips`' retry of the part's first HSP), so its reads are written only then, or
-/// before an error that ends the report.
-fn later_part_posts<W: Write>(
+/// Writes at `place` the reads of NCBI's formatter registries that the heading links of `html`
+/// made (`HtmlHeading::take_posts`, `ReportPlace::Html`), before the heading's bytes or NCBI's
+/// line in place of its alignment.
+fn place_heading_posts<W: Write>(
     html: HtmlHeading<'_>,
-    skipped: &io::Result<Option<Vec<u8>>>,
     writer: &mut W,
     place: super::query_warnings::ReportHook<'_, '_, W>,
 ) -> io::Result<()> {
-    let made = !matches!(skipped, Ok(None));
-    place_heading_posts(html, made, writer, place)
+    for post in html.take_posts() {
+        place.at(super::query_warnings::ReportPlace::Html(post), writer)?;
+    }
+    Ok(())
 }
 
 /// HTML heading lines of a `-subject` record without parsed Seq-ids or of a record shown by its
@@ -1398,9 +1377,7 @@ impl SubjectHeading<'_> {
         let throws = match self {
             SubjectHeading::Database(DatabaseHeading::Skipped(_)) => return HeadingStarts::Never,
             _ if html_throws => true,
-            SubjectHeading::Database(heading) => {
-                matches!(heading.skipped_id(protein, None), Ok(Some(_)))
-            }
+            SubjectHeading::Database(heading) => heading.skipped_id(protein).is_some(),
             SubjectHeading::Record(record) => record.heading(protein).is_err(),
         };
         if throws {
@@ -1437,7 +1414,7 @@ impl SubjectHeading<'_> {
                 match html {
                     Some(html) => {
                         let attempted = record_html_lines(&defline, html, parsed, s_idx);
-                        place_heading_posts(html, true, writer, place)?;
+                        place_heading_posts(html, writer, place)?;
                         match attempted? {
                             Ok(lines) => {
                                 write_heading_lines(writer, &lines, subject_length)?;
@@ -1459,34 +1436,11 @@ impl SubjectHeading<'_> {
             }
         }
     }
-
-    /// Checks whether the heading throws (for a later split part or an `-html` retry).
-    fn skipped_id(
-        self,
-        protein: bool,
-        html: Option<HtmlHeading<'_>>,
-        parsed: ParsedSubjects<'_>,
-        s_idx: u32,
-    ) -> io::Result<Option<Vec<u8>>> {
-        match self {
-            SubjectHeading::Database(db_heading) => db_heading.skipped_id(protein, html),
-            SubjectHeading::Record(record) => {
-                let generated = record.heading(protein);
-                match html {
-                    Some(html) => {
-                        record_html_lines(&generated, html, parsed, s_idx).map(Result::err)
-                    }
-                    None => Ok(generated
-                        .err()
-                        .map(|_| subject_skipped_id(parsed, None, s_idx))),
-                }
-            }
-        }
-    }
 }
 
-/// The heading of hit `key` of `group` (that of the subject of its first shown HSP,
-/// `QueryGroup::heading_subject`, and its title, `QueryGroup::heading_title`) in a report whose
+/// The heading of subject `s_idx` in hit `key` of `group` (that of the subject of its first shown
+/// HSP, `QueryGroup::heading_subject`, or of another subject the hit shows whose HSP tries its own
+/// heading, `x_pairwise_par::heading_state`; its title, `QueryGroup::subject_title`) in a report whose
 /// subjects' parsed Seq-ids are `parsed` (by subject index): the definition lines of one with them
 /// (`DatabaseHeading::loaded` with `gapped`, `Skipped` where its load throws: `thrown` of the
 /// subject, `QuerySections::thrown`), else a database sequence's stored title (`database`, the
@@ -1499,14 +1453,14 @@ fn group_heading<'g>(
     database: bool,
     gapped: bool,
     thrown: impl FnOnce(u32) -> bool,
-    key: HitKey,
+    (key, s_idx): (HitKey, u32),
 ) -> SubjectHeading<'g> {
-    let (title, s_idx) = (group.heading_title(key), group.heading_subject(key));
+    let title = group.subject_title(key, s_idx);
     match parsed_subject(parsed, s_idx) {
         Some(subject) => SubjectHeading::Database(DatabaseHeading::loaded(
             subject,
             gapped,
-            group.own_hsps(key),
+            group.subject_hsps(key, s_idx),
             thrown(s_idx),
         )),
         None => match titled_record(parsed, s_idx) {
@@ -1524,9 +1478,10 @@ fn group_heading<'g>(
 
 /// The alignments of the HSPs `part` of hit `key` of `group` (its heading with the first): the
 /// heading, that of the subject of the hit's first shown HSP (`QueryGroup::heading_subject`), is
-/// `heading_of(key)` (a database heading or a `-subject` record's,
+/// `heading_of(key, s_idx)` of that subject `s_idx` (a database heading or a `-subject` record's,
 /// `write_database_subject_alignments_part`, `write_subject_alignments_part`; `records`: the
-/// `-subject` records' parsed Seq-ids), each HSP by `write_hsp`. With `-html` (`config.html`, the
+/// `-subject` records' parsed Seq-ids), or of another subject the hit shows whose HSP tries its
+/// own heading after one that throws (`x_pairwise_par::heading_state`), each HSP by `write_hsp`. With `-html` (`config.html`, the
 /// report's links) the heading's rank counts the headings of the subjects before it
 /// (`QueryGroup::heading` with `heading_of`), made only then. A subject whose first shown HSP's
 /// Seq-align id `Match`es that of the alignment the display showed last (`config.seq_align_ids`,
@@ -1543,7 +1498,7 @@ fn write_subject_part<'h, W: Write>(
     config: &PairwiseConfig,
     records: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
-    heading_of: impl Fn(HitKey) -> SubjectHeading<'h>,
+    heading_of: impl Fn(HitKey, u32) -> SubjectHeading<'h>,
     place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -1552,12 +1507,12 @@ fn write_subject_part<'h, W: Write>(
         group.heading(
             key,
             |a, b| config.seq_align_ids_match(a, b),
-            |subject| {
+            |hit, s_idx| {
                 let html_throws = config
                     .html
                     .as_ref()
                     .is_some_and(|report| report.links.registry.throws());
-                heading_of(subject).starts(protein, html_throws)
+                heading_of(hit, s_idx).starts(protein, html_throws)
             },
         )
     };
@@ -1584,38 +1539,19 @@ fn write_subject_part<'h, W: Write>(
         rank: heading(key).rank,
         posts: &posts,
     });
-    let align_ids = config.align_ids();
-    match heading_of(key) {
-        SubjectHeading::Database(heading) => write_database_subject_alignments_part(
-            writer,
-            probe,
-            heading,
-            protein,
-            records,
-            oids,
-            (s_idx, align_ids),
-            hits,
-            indices,
-            part,
-            html,
-            place,
-            write_hsp,
-        ),
-        SubjectHeading::Record(record) => write_subject_alignments_part(
-            writer,
-            probe,
-            (s_idx, align_ids),
-            records,
-            record.title,
-            protein,
-            hits,
-            indices,
-            part,
-            html,
-            place,
-            write_hsp,
-        ),
-    }
+    write_subject_alignments_part(
+        writer,
+        probe,
+        &|s_idx| heading_of(key, s_idx),
+        protein,
+        (records, oids),
+        config.align_ids(),
+        (hits, indices),
+        part,
+        html,
+        place,
+        write_hsp,
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
@@ -1624,8 +1560,7 @@ fn write_subject_part<'h, W: Write>(
 /// (`showDefLine` is false), so none is made or tried and its registries are not read; each HSP
 /// is written by `write_hsp`, or, where it is skipped before the display
 /// (`PairwiseHit::skips_pairwise_hsp`), as NCBI's line with the id of the HSP's own subject
-/// (`write_hsp_skipped`). Also the alignments of a subject each of whose HSPs is skipped so
-/// (`write_subject_with_skips`), which start no heading.
+/// (`write_hsp_skipped`).
 fn write_continued_subject_part<W: Write>(
     writer: &mut W,
     mut probe: Option<&mut FormatProbe<'_>>,
@@ -1683,7 +1618,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
             true,
             parsed_subjects,
             config.unreadable_query_oids(),
-            (s_idx, AlignIds::NONE),
+            AlignIds::NONE,
             &group.subject_hits[&key],
             &group.subject_hit_indices[&key],
             part,
@@ -1702,7 +1637,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
         config,
         parsed_subjects,
         None,
-        |key| {
+        |key, s_idx| {
             group_heading(
                 group,
                 parsed_subjects,
@@ -1710,7 +1645,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
                 database,
                 true,
                 |subject| thrown_load(loads, parsed_subjects, subject).is_some(),
-                key,
+                (key, s_idx),
             )
         },
         place,
@@ -1735,53 +1670,6 @@ fn write_heading_lines<W: Write>(
     writeln!(writer)
 }
 
-/// The HSPs `part` of a subject (`hits`, `hsp_indices`) after its heading: each by `write_hsp`,
-/// or NCBI's line in place of each where the heading was not made (`skipped`, the Seq-id text of
-/// the line; showalign.cpp:1976-1981, cited at `write_subject_alignments_part`). NCBI sets
-/// `previousId` only after a heading, so each alignment of a skipped subject makes its heading
-/// again: with `-html` the next one's attempt is `retry` with the heading's `-html` data (its id
-/// links, whose reads of the registries `place` writes before the line, `place_heading_posts`).
-/// Each line names its HSP's Seq-align id where the report holds it (`align_ids`), else `skipped`.
-#[allow(clippy::too_many_arguments)]
-fn write_hsps_or_skips<W: Write>(
-    writer: &mut W,
-    mut probe: Option<&mut FormatProbe<'_>>,
-    hits: &[&PairwiseHit],
-    hsp_indices: &[HspIndex],
-    part: std::ops::Range<usize>,
-    (mut skipped, align_ids): (Option<Vec<u8>>, AlignIds<'_>),
-    mut retry: Option<(impl FnMut() -> io::Result<Option<Vec<u8>>>, HtmlHeading<'_>)>,
-    place: super::query_warnings::ReportHook<'_, '_, W>,
-    mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
-) -> io::Result<()> {
-    for (at, (hit, &hsp_index)) in hits[part.clone()]
-        .iter()
-        .zip(&hsp_indices[part])
-        .enumerate()
-    {
-        if let Some(probe) = probe.as_mut() {
-            writer.flush()?;
-            probe.begin(hsp_index);
-        }
-        if at > 0 && skipped.is_some() {
-            if let Some((retry, html)) = retry.as_mut() {
-                let retried = retry();
-                place_heading_posts(*html, true, writer, &mut *place)?;
-                skipped = retried?;
-            }
-        }
-        match &skipped {
-            None => write_hsp(writer, hit, hsp_index)?,
-            Some(id) => write_skipped_alignment(writer, (align_ids, hsp_index), id)?,
-        }
-        if let Some(probe) = probe.as_mut() {
-            writer.flush()?;
-            probe.end(hsp_index);
-        }
-    }
-    Ok(())
-}
-
 /// The alignments of one database subject (an `-db` search) in outfmt 0: each HSP by
 /// `write_hsp`, the first one after the subject's heading. The heading of a sequence that
 /// has a BLAST definition line with the id `gnl|BL_ORD_ID|n` is `>` and the stored title
@@ -1800,20 +1688,18 @@ fn write_hsps_or_skips<W: Write>(
 /// (`DatabaseHeading::skipped_id`). `protein` is the database's molecule type (BLASTP and
 /// BLASTN share this heading).
 ///
-/// The alignments of the HSPs `part` of the subject's (the heading with the first), as
-/// `write_subject_alignments_part`. The part with the heading makes its title
-/// once (`write_database_subject_heading`), which also tells whether the alignments are skipped;
-/// a later part (EXPERIMENT LOSAT_X_PAIRWISEPAR's pieces) asks only that
-/// (`DatabaseHeading::skipped_id`).
+/// The alignments of the HSPs `part` of the subject's (the heading `title` with the first) by
+/// `write_subject_alignments_part`, every HSP's heading `title` (one subject's hit, or every
+/// alignment's line where the query cannot be read, `DatabaseHeading::Skipped`).
 #[allow(clippy::too_many_arguments)]
 fn write_database_subject_alignments_part<W: Write>(
     writer: &mut W,
-    mut probe: Option<&mut FormatProbe<'_>>,
+    probe: Option<&mut FormatProbe<'_>>,
     title: DatabaseHeading<'_>,
     protein: bool,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     oids: Option<&[u32]>,
-    (s_idx, align_ids): (u32, AlignIds<'_>),
+    align_ids: AlignIds<'_>,
     hits: &[&PairwiseHit],
     hsp_indices: &[HspIndex],
     part: std::ops::Range<usize>,
@@ -1821,170 +1707,19 @@ fn write_database_subject_alignments_part<W: Write>(
     place: super::query_warnings::ReportHook<'_, '_, W>,
     write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
 ) -> io::Result<()> {
-    if hits.iter().any(|hit| hit.skips_pairwise_hsp()) {
-        return write_subject_with_skips(
-            writer,
-            probe,
-            SubjectHeading::Database(title),
-            protein,
-            parsed,
-            oids,
-            (s_idx, align_ids),
-            hits,
-            hsp_indices,
-            part,
-            html,
-            place,
-            write_hsp,
-        );
-    }
-    let first_index = hsp_indices[0];
-    let skipped = if part.start == 0 {
-        if let Some(probe) = probe.as_mut() {
-            writer.flush()?;
-            probe.subject_begin(first_index);
-        }
-        let skipped = write_database_subject_heading(
-            writer,
-            title,
-            protein,
-            (s_idx, hits[0].subject_length),
-            html,
-            &mut *place,
-        )?;
-        if let Some(probe) = probe.as_mut() {
-            writer.flush()?;
-            probe.subject_end(first_index);
-        }
-        skipped
-    } else {
-        let skipped = title.skipped_id(protein, html);
-        if let Some(html) = html {
-            later_part_posts(html, &skipped, writer, &mut *place)?;
-        }
-        skipped?
-    };
-    let retry = html.map(|html| (move || title.skipped_id(protein, Some(html)), html));
-    write_hsps_or_skips(
+    write_subject_alignments_part(
         writer,
         probe,
-        hits,
-        hsp_indices,
+        &|_| SubjectHeading::Database(title),
+        protein,
+        (parsed, oids),
+        align_ids,
+        (hits, hsp_indices),
         part,
-        (skipped, align_ids),
-        retry,
+        html,
         place,
         write_hsp,
     )
-}
-
-/// Per-HSP skip handling for a subject (`Database` or `Record` heading) that contains at least
-/// one HSP skipped inside NCBI's per-HSP `try` block before `x_PrintDefLine`
-/// (`PairwiseHit::skips_pairwise_hsp`: BLASTN class N `QueryLeftOfRecord`, TBLASTN
-/// `NullbSkipTranslate`, or `blast_formatter`'s `NullbSkipTranslate` where `GetAlnScores` throws
-/// or the row cannot be translated). Each skipped HSP writes NCBI's `...alignment skipped` line without
-/// starting a heading or updating `previousId`; the first non-skipped HSP writes the heading
-/// (and sets `previousId`), and a later skipped HSP leaves `previousId` unchanged so subsequent
-/// non-skipped HSPs do not repeat the heading. Handles split parts (`part.start > first_shown`)
-/// and `-html` heading posts (`later_part_posts` and retries) uniformly for both heading kinds.
-///
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
-/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:3956-3981
-#[cold]
-#[inline(never)]
-#[allow(clippy::too_many_arguments)]
-fn write_subject_with_skips<W: Write>(
-    writer: &mut W,
-    mut probe: Option<&mut FormatProbe<'_>>,
-    heading: SubjectHeading<'_>,
-    protein: bool,
-    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    oids: Option<&[u32]>,
-    (s_idx, align_ids): (u32, AlignIds<'_>),
-    hits: &[&PairwiseHit],
-    hsp_indices: &[HspIndex],
-    part: std::ops::Range<usize>,
-    html: Option<HtmlHeading<'_>>,
-    place: super::query_warnings::ReportHook<'_, '_, W>,
-    mut write_hsp: impl FnMut(&mut W, &PairwiseHit, HspIndex) -> io::Result<()>,
-) -> io::Result<()> {
-    let Some(first_shown) = hits.iter().position(|hit| !hit.skips_pairwise_hsp()) else {
-        // Every HSP is skipped: no heading, each HSP NCBI's line.
-        return write_continued_subject_part(
-            writer,
-            probe,
-            (align_ids, (parsed, oids)),
-            hits,
-            hsp_indices,
-            part,
-            write_hsp,
-        );
-    };
-    let mut heading_done = part.start > first_shown;
-    let mut heading_skipped: Option<Vec<u8>> = None;
-    let mut seen_shown_in_part = false;
-    for idx in part {
-        let (hit, hsp_index) = (hits[idx], hsp_indices[idx]);
-        if hit.skips_pairwise_hsp() {
-            if let Some(probe) = probe.as_mut() {
-                writer.flush()?;
-                probe.begin(hsp_index);
-            }
-            write_hsp_skipped(writer, (align_ids, (parsed, oids)), (hit, hsp_index))?;
-            if let Some(probe) = probe.as_mut() {
-                writer.flush()?;
-                probe.end(hsp_index);
-            }
-            continue;
-        }
-        if !heading_done {
-            if let Some(probe) = probe.as_mut() {
-                writer.flush()?;
-                probe.subject_begin(hsp_index);
-            }
-            heading_skipped = heading.write_heading(
-                writer,
-                protein,
-                hit.subject_length,
-                html,
-                parsed,
-                s_idx,
-                &mut *place,
-            )?;
-            if let Some(probe) = probe.as_mut() {
-                writer.flush()?;
-                probe.subject_end(hsp_index);
-            }
-            heading_done = true;
-            seen_shown_in_part = true;
-        } else if !seen_shown_in_part {
-            let skipped = heading.skipped_id(protein, html, parsed, s_idx);
-            if let Some(html) = html {
-                later_part_posts(html, &skipped, writer, &mut *place)?;
-            }
-            heading_skipped = skipped?;
-            seen_shown_in_part = true;
-        } else if heading_skipped.is_some() {
-            if let Some(html) = html {
-                let retried = heading.skipped_id(protein, Some(html), parsed, s_idx);
-                place_heading_posts(html, true, writer, &mut *place)?;
-                heading_skipped = retried?;
-            }
-        }
-        if let Some(probe) = probe.as_mut() {
-            writer.flush()?;
-            probe.begin(hsp_index);
-        }
-        match &heading_skipped {
-            None => write_hsp(writer, hit, hsp_index)?,
-            Some(id) => write_skipped_alignment(writer, (align_ids, hsp_index), id)?,
-        }
-        if let Some(probe) = probe.as_mut() {
-            writer.flush()?;
-            probe.end(hsp_index);
-        }
-    }
-    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
@@ -2012,8 +1747,7 @@ impl<'a> AlignIds<'a> {
 /// the HSP's own subject (`hit.s_idx`, `subject_skipped_id` of the report's parsed subjects and
 /// OIDs) where the report holds no Seq-align id of it (`align_ids`). In a hit of sequences
 /// whose ids `Match` (`QuerySections::joins`, `rejoins`) that subject can be another than the
-/// heading's (`QueryGroup::heading_subject`); a subject whose load throws has its own id there
-/// too (`DatabaseHeading::loaded`).
+/// heading's (`QueryGroup::heading_subject`).
 fn write_hsp_skipped<W: Write>(
     writer: &mut W,
     (align_ids, (parsed, oids)): (AlignIds<'_>, (ParsedSubjects<'_>, Option<&[u32]>)),
@@ -2030,9 +1764,10 @@ fn write_hsp_skipped<W: Write>(
 /// (showalign.cpp:1976-1981, cited at `write_subject_alignments_part`), the one owner of its id:
 /// NCBI names the subject row of that alignment's own Seq-align (`CAlnVec::GetSeqId` of row 1,
 /// `GetSeqIdString`), so the line names the Seq-align id where the report holds it
-/// (`align_ids`), else `id`, the Seq-id text of the HSP's subject: its own for an HSP skipped
-/// before the display (`write_hsp_skipped`), the heading's where the heading cannot be made
-/// (`DatabaseHeading::skipped_id`, `Subject_N` of a `-subject` record).
+/// (`align_ids`), else `id`, the Seq-id text of the HSP's own subject: for an HSP skipped before
+/// the display (`write_hsp_skipped`), or for one whose try of its own subject's heading throws
+/// (`write_subject_alignments_part`, `DatabaseHeading::skipped_id`, `Subject_N` of a `-subject`
+/// record).
 fn write_skipped_alignment<W: Write>(
     writer: &mut W,
     (align_ids, hsp): (AlignIds<'_>, HspIndex),
@@ -2072,24 +1807,16 @@ impl<'a> DatabaseHeading<'a> {
     /// at `ParsedSubject::heading_skipped_id`) where the heading's generated title throws: an empty
     /// stored title made from a name that NCBI cannot decode (`SourceTaxname::undecodable_id`), or
     /// the generated title of a sequence with parsed Seq-ids (`heading_skipped_id`). With `-html`
-    /// (`html`) the heading is made (`html_lines`: its id links come first and the registry can
-    /// throw), as NCBI makes it for each alignment until it succeeds.
-    fn skipped_id(
-        self,
-        protein: bool,
-        html: Option<HtmlHeading<'_>>,
-    ) -> io::Result<Option<Vec<u8>>> {
-        if let Some(html) = html {
-            return Ok(self.html_lines(protein, html)?.err());
-        }
-        Ok(match self {
+    /// the heading's id links come first and the registry can throw too (`SubjectHeading::starts`).
+    fn skipped_id(self, protein: bool) -> Option<Vec<u8>> {
+        match self {
             DatabaseHeading::Title([], source) => source.undecodable_id().map(<[u8]>::to_vec),
             DatabaseHeading::Title(..) => None,
             DatabaseHeading::Parsed(subject, every_line) => {
                 subject.heading_skipped_id(protein, every_line)
             }
             DatabaseHeading::Skipped(id) => Some(id.to_vec()),
-        })
+        }
     }
 
     /// The `-html` heading's lines (`write_lines`' with links, anchors and HTML-encoded titles),
@@ -2141,7 +1868,7 @@ impl<'a> DatabaseHeading<'a> {
         let lines = match (self, html) {
             (_, Some(html)) => {
                 let lines = self.html_lines(protein, html);
-                place_heading_posts(html, true, writer, place)?;
+                place_heading_posts(html, writer, place)?;
                 lines?
             }
             (DatabaseHeading::Parsed(subject, every_line), None) => {
@@ -6999,7 +6726,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             config,
             parsed,
             report.subject_oids.as_deref(),
-            |key| {
+            |key, s_idx| {
                 group_heading(
                     group,
                     parsed,
@@ -7007,7 +6734,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
                     database,
                     gapped,
                     |subject| self.thrown(subject).is_some(),
-                    key,
+                    (key, s_idx),
                 )
             },
             place,
@@ -7763,7 +7490,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             config,
             parsed,
             None,
-            |key| {
+            |key, s_idx| {
                 group_heading(
                     group,
                     parsed,
@@ -7771,7 +7498,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
                     database,
                     false,
                     |subject| self.thrown(subject).is_some(),
-                    key,
+                    (key, s_idx),
                 )
             },
             place,
@@ -8158,7 +7885,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 false,
                 self.parsed_subjects,
                 config.unreadable_query_oids(),
-                (s_idx, AlignIds::NONE),
+                AlignIds::NONE,
                 &group.subject_hits[&key],
                 &group.subject_hit_indices[&key],
                 part,
@@ -8184,7 +7911,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             .clone()
             .find(|&hsp| hits[hsp].edge == PairwiseEdge::NullbStdSegLengths);
         let written = part.start..stop.unwrap_or(part.end);
-        let heading = |key| {
+        let heading = |key, s_idx| {
             group_heading(
                 group,
                 parsed,
@@ -8192,7 +7919,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 database,
                 self.report.gapped,
                 |subject| self.thrown(subject).is_some(),
-                key,
+                (key, s_idx),
             )
         };
         if !written.is_empty() {
@@ -8633,13 +8360,12 @@ impl BlastxSections<'_> {
             Some((_, _, parsed, _)) => parsed,
             None => self.records_parsed,
         };
-        let heading_of = |key: HitKey| {
-            let s_idx = group.heading_subject(key);
+        let heading_of = |key: HitKey, s_idx: u32| {
             match (parsed_subject(subjects, s_idx), self.database) {
                 (Some(subject), _) => SubjectHeading::Database(DatabaseHeading::loaded(
                     subject,
                     self.options.gapped,
-                    group.own_hsps(key),
+                    group.subject_hsps(key, s_idx),
                     super::x_pairwise_par::QuerySections::thrown(self, s_idx).is_some(),
                 )),
                 (None, Some((_, titles, _, sources))) => SubjectHeading::Database(

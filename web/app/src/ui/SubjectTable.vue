@@ -6,7 +6,7 @@
 // outfmt 0 heading, counts, and the subject's ID last (NCBI's Accession). Sorting uses the
 // engine's values; ties keep the engine's order.
 import { computed, onMounted, ref, watch } from 'vue';
-import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
+import type { OccurrenceEntry, ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
 import { formatCount } from './format';
@@ -14,10 +14,16 @@ import SortButton from './SortButton.vue';
 import { focusPressed } from './useSideScroll';
 import VirtualRows from './VirtualRows.vue';
 
-const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
+const props = defineProps<{
+  results: ResultsBrowser;
+  state: ResultsState;
+  /** psiblast's PHI-BLAST round: the pattern occurrence whose description table this is (NCBI's outfmt 0 has one each). */
+  occurrence?: OccurrenceEntry;
+}>();
 const ROW_PX = 28;
 const MAX_ROWS = 10;
-const selectedPosition = computed(() => props.state.subjects.findIndex((subject) => subject.sIdx === props.state.sIdx));
+const subjects = computed(() => props.occurrence?.subjects ?? props.state.subjects);
+const selectedPosition = computed(() => subjects.value.findIndex((subject) => subject.sIdx === props.state.sIdx));
 const unit = computed(() => props.state.loaded?.units.subject ?? '');
 const scroller = ref<HTMLElement>();
 const gutter = ref(0);
@@ -28,12 +34,12 @@ function sortBy(key: SubjectSortKey, descending: boolean): void {
 
 // The descriptions are read from outfmt 0 for the subjects in view (and a screenful more).
 watch(
-  () => [props.state.subjects, props.state.qIdx, props.state.round] as const,
+  () => [subjects.value, props.state.qIdx, props.state.round] as const,
   ([subjects]) => props.results.requestHeadings(subjects.slice(0, 3 * MAX_ROWS).map((subject) => subject.sIdx)),
   { immediate: true },
 );
 function onScroll(position: number): void {
-  props.results.requestHeadings(props.state.subjects.slice(position, position + 2 * MAX_ROWS).map((s) => s.sIdx));
+  props.results.requestHeadings(subjects.value.slice(position, position + 2 * MAX_ROWS).map((s) => s.sIdx));
 }
 
 /** The HSP count of a subject's row: the HSPs shown, and of how many when the view filters hide some. */
@@ -55,14 +61,14 @@ function measureIds(): void {
   if (element === undefined) return;
   measurer ??= document.createElement('canvas').getContext('2d');
   if (measurer === null) return;
-  const subjects = props.state.subjects;
+  const shown = subjects.value;
   let longest = 0;
-  for (const subject of subjects) longest = Math.max(longest, subject.first.sseqid.length);
+  for (const subject of shown) longest = Math.max(longest, subject.first.sseqid.length);
   const style = getComputedStyle(element);
   measurer.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
   let width = 0;
   let measured = 0;
-  for (const subject of subjects) {
+  for (const subject of shown) {
     if (subject.first.sseqid.length < longest - 4) continue;
     width = Math.max(width, measurer.measureText(subject.first.sseqid).width);
     if (++measured === 64) break;
@@ -70,7 +76,7 @@ function measureIds(): void {
   idWidth.value = `${Math.ceil(width) + 1}px`;
 }
 onMounted(measureIds);
-watch(() => props.state.subjects, measureIds, { flush: 'post' });
+watch(subjects, measureIds, { flush: 'post' });
 
 function description(sIdx: number, inOutfmt0: boolean): string {
   if (!inOutfmt0) return 'not in outfmt 0';
@@ -80,19 +86,26 @@ function description(sIdx: number, inOutfmt0: boolean): string {
 </script>
 
 <template>
-  <div class="result-table subject-table" data-testid="subject-table">
+  <div class="result-table subject-table" data-testid="subject-table" :data-occurrence="occurrence?.occurrence">
     <div class="tool-band">
       <h3>
         Sequences producing significant alignments
-        <span class="muted small" data-testid="subject-count">{{ formatCount(state.subjects.length) }} shown</span>
+        <span v-if="occurrence !== undefined" data-testid="subject-occurrence"
+          >for pattern occurrence {{ occurrence.occurrence
+          }}<template v-if="occurrence.position !== undefined"> at position {{ occurrence.position }}</template></span
+        >
+        <span class="muted small" data-testid="subject-count">{{ formatCount(subjects.length) }} shown</span>
       </h3>
     </div>
+    <p v-if="occurrence !== undefined && occurrence.total === 0" class="muted small" data-testid="subject-none">
+      No hits found for this pattern occurrence.
+    </p>
     <div
       ref="scroller"
       class="table-scroll"
       role="grid"
       aria-label="Subjects"
-      :aria-rowcount="state.subjects.length + 1"
+      :aria-rowcount="subjects.length + 1"
       :style="{ '--row-gutter': `${gutter}px`, '--id-width': idWidth }"
     >
       <div class="table-head subject-grid" role="row" aria-rowindex="1">
@@ -132,7 +145,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
         <span data-col="sseqid" role="columnheader">Subject ID</span>
       </div>
       <VirtualRows
-        :count="state.subjects.length"
+        :count="subjects.length"
         :row-px="ROW_PX"
         :max-rows="MAX_ROWS"
         :reveal="selectedPosition"
@@ -145,7 +158,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
       >
         <template #row="{ position, tabindex }">
           <div
-            v-for="subject in [state.subjects[position]!]"
+            v-for="subject in [subjects[position]!]"
             :key="subject.sIdx"
             role="row"
             :aria-rowindex="position + 2"

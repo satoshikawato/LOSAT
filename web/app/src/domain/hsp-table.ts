@@ -29,6 +29,8 @@ export interface HspSummary {
   readonly round?: number | null;
   /** psiblast's PHI-BLAST round: the pattern occurrence (1-based) whose result holds the HSP (abi_v2.md §8). */
   readonly occurrence?: number | null;
+  /** With `occurrence`: the 1-based query positions of every occurrence of the pattern, as outfmt 0 writes them (abi_v2.md §8). */
+  readonly occurrences?: readonly number[] | null;
 }
 
 /**
@@ -65,10 +67,13 @@ export interface HspTable {
   readonly round: Int32Array;
   /** 1-based pattern occurrence of a PHI-BLAST round's HSP (NCBI's table per occurrence), 0 for the others. */
   readonly occurrence: Int32Array;
+  /** The query positions of every pattern occurrence (`occurrences`), by the row of each PHI-BLAST HSP that gives them. */
+  readonly patternPositions: ReadonlyMap<number, readonly number[]>;
 }
 
 export function hspTable(records: readonly HspSummary[]): HspTable {
   const count = records.length;
+  const patternPositions = new Map<number, readonly number[]>();
   const table = {
     count,
     index: new Int32Array(count),
@@ -94,6 +99,7 @@ export function hspTable(records: readonly HspSummary[]): HspTable {
     out0SubjectEnd: new Float64Array(count),
     round: new Int32Array(count),
     occurrence: new Int32Array(count),
+    patternPositions,
   };
   records.forEach((record, i) => {
     table.index[i] = record.index;
@@ -119,6 +125,7 @@ export function hspTable(records: readonly HspSummary[]): HspTable {
     table.out0SubjectEnd[i] = record.out0_subject?.[1] ?? -1;
     table.round[i] = record.round ?? 0;
     table.occurrence[i] = record.occurrence ?? 0;
+    if (record.occurrences != null) patternPositions.set(i, record.occurrences);
   });
   return table;
 }

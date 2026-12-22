@@ -1373,6 +1373,9 @@ struct RecordedPart {
     /// psiblast's PHI-BLAST call (`-phi_pattern`): the pattern occurrence (1-based) of each HSP of
     /// the hit list, by its index there (`FormatObserver::phi_occurrences`); `None` otherwise.
     occurrences: Option<Vec<u32>>,
+    /// psiblast's PHI-BLAST call: the 1-based positions of every occurrence of the pattern in
+    /// each searched query, by the engine's query index (`FormatObserver::phi_pattern_positions`).
+    pattern_positions: Vec<(usize, Vec<u64>)>,
     out6: Vec<Option<(u64, u64)>>,
     out0: Vec<Option<(u64, u64)>>,
     out0_subject: Vec<Option<(u64, u64)>>,
@@ -1387,6 +1390,7 @@ impl RecordedPart {
             found: Vec::new(),
             subject_scores: Vec::new(),
             occurrences: None,
+            pattern_positions: Vec::new(),
             out6: Vec::new(),
             out0: Vec::new(),
             out0_subject: Vec::new(),
@@ -1535,6 +1539,14 @@ impl FormatObserver for RangeRecorder {
     // `HspRecord::occurrence` does: NCBI's outfmt 0 has a description table per occurrence.
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
         self.current_mut().occurrences = Some(occurrences);
+    }
+
+    // With them the records give each occurrence's position, and the occurrences without HSPs,
+    // whose description tables NCBI's outfmt 0 writes empty.
+    fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+        self.current_mut()
+            .pattern_positions
+            .push((query, positions));
     }
 
     fn hsp_begin(&mut self, format: usize, hsp: HspIndex) {
@@ -3229,6 +3241,20 @@ fn emit_hit_records(
                 .and_then(|occurrences| occurrences.get(local_index))
             {
                 let _ = write!(lines, ",\"occurrence\":{occurrence}");
+                if let Some((_, positions)) = part
+                    .pattern_positions
+                    .iter()
+                    .find(|(query, _)| *query == hit.q_idx as usize)
+                {
+                    lines.push_str(",\"occurrences\":[");
+                    for (at, position) in positions.iter().enumerate() {
+                        if at > 0 {
+                            lines.push(',');
+                        }
+                        let _ = write!(lines, "{position}");
+                    }
+                    lines.push(']');
+                }
             }
             lines.push_str("}\n");
             if lines.len() >= crate::emit::CHUNK {

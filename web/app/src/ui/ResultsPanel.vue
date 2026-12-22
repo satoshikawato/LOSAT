@@ -584,7 +584,11 @@ function clearFilters(): void {
             </section>
             <section class="hits-section" data-testid="section-descriptions">
               <h3 class="section-heading">Descriptions</h3>
-              <SubjectTable :results="results" :state="state" />
+              <!-- PHI-BLAST's round: a table per occurrence of the pattern, as NCBI's outfmt 0 writes them. -->
+              <template v-if="state.occurrences.length > 0">
+                <SubjectTable v-for="o in state.occurrences" :key="o.occurrence" :results="results" :state="state" :occurrence="o" />
+              </template>
+              <SubjectTable v-else :results="results" :state="state" />
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>

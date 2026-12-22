@@ -442,6 +442,8 @@ prints them.
 | `out0` | [integer, integer] or null | byte range [start, end) of this HSP's section in the stream 0 text: its score lines and alignment. The subject heading that precedes the first HSP of each subject is not part of any section; null if outfmt 0 does not show the HSP (for example BLASTX shows alignments for the first 250 subjects by default). In a run of two searches (§7) outfmt 0 has its own hit list: the range is set only where outfmt 0 shows exactly the HSPs that the records hold for that query and subject (the same count and every field of each HSP equal, in order; the subject has a heading in stream 0), else null (for example when outfmt 0 shows only some of the pair's HSPs, or other HSPs besides), and stream 0 may hold sections and headings that no record points to |
 | `out0_subject` | [integer, integer] or null | byte range [start, end) of the heading of this HSP's subject in the stream 0 text: the defline and the `Length=` line that NCBI's `x_ShowAlnvecInfo` writes before the first HSP of each subject (`showalign.cpp:3613-3632`). Every HSP of the subject in that query has the same range |
 | `round` | integer (optional) | 1-based PSI-BLAST iteration round number, present for `psiblast` searches (since version 16) |
+| `occurrence` | integer (optional) | `psiblast`'s PHI-BLAST search (`-phi_pattern`; line WUX's WUX-WEB-PHI, 2026-12-22): in its first round, PHI-BLAST's, the 1-based occurrence of the pattern in the query whose result holds the HSP (`FormatObserver::phi_occurrences`, the library's `HspRecord::occurrence`); NCBI's outfmt 0 writes a description table and the alignments of each occurrence (`Significant alignments for pattern occurrence N at position P`), and the HSPs of the round are those of its occurrences one after the other, by `index` |
+| `occurrences` | array of integers (optional) | with `occurrence`: the 1-based positions in the query of every occurrence of the pattern, in order, those without HSPs included, as outfmt 0 writes them (`at position(s)` and `at position P`; `FormatObserver::phi_pattern_positions`); the same in each record of the query's round, so an occurrence without HSPs, whose description table outfmt 0 writes empty, is known wherever the round has HSPs (a query whose round has none has `No hits found`) |
 
 The ranges come from formatter observer events: a formatter reports when it starts and
 ends the row or section of an HSP, identified by its `index`, and the heading of a
@@ -488,7 +490,8 @@ calculates none of them. The records do not carry them: they belong to a subject
 - In `psiblast`'s PHI-BLAST search (`-phi_pattern`, line WUX's WUX-WEB-PHI, 2026-12-22), the HSP records of its first round,
   PHI-BLAST's (round 1, or no `round` in a search of one round), have no objects: NCBI's outfmt 0 has a description table
   for each occurrence of the pattern in the query, so a subject can have more than one row, and the engine gives no values
-  for that round (`FormatObserver::subject_scores`). The later rounds, PSI-BLAST's, have theirs.
+  for that round (`FormatObserver::subject_scores`). The later rounds, PSI-BLAST's, have theirs. The application's table of each
+  occurrence takes its rows from the HSP records (`occurrence`, `occurrences`): each subject's first HSP in the occurrence.
 - `blastn -task rmblastn` writes no description table in NCBI, so there is no NCBI output to compare its values with; they
   come from the same functions.
 - A run of a tool, `blast_formatter` included, has no HSP records and no stream 15.
@@ -523,6 +526,10 @@ calculates none of them. The records do not carry them: they belong to a subject
 `losat_web2_abi_version` returns `21`. Any incompatible change to a signature, a stream,
 or a JSON field increments the version, and the application refuses a module whose
 version it does not know.
+
+The HSP record's `occurrence` and `occurrences` (§8; line WUX's WUX-WEB-PHI, 2026-12-22) kept version 21: they are optional
+fields of the records of a PHI-BLAST search, which a module of 21 before them refused (`-phi_pattern is not supported`), so no
+host meets such a search without them, and a host that does not read them shows the round's subjects in one table.
 
 Version 21 (line WPUB item COL1, 2026-12-21) adds stream 15, the values of NCBI's description table of each subject of the
 HSP records (§5, §8). A module of 20 never sends it, so a host of 21 refuses it: its table would have empty columns.

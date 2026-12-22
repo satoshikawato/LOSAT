@@ -151,6 +151,10 @@ export interface HspRecord {
   readonly out0_subject: readonly [number, number] | null;
   /** 1-based PSI-BLAST iteration round number, present for multi-round `psiblast` searches. */
   readonly round?: number;
+  /** psiblast's PHI-BLAST round (`-phi_pattern`): the 1-based pattern occurrence whose result holds the HSP. */
+  readonly occurrence?: number;
+  /** With `occurrence`: the 1-based query positions of every occurrence of the pattern, as outfmt 0 writes them. */
+  readonly occurrences?: readonly number[];
 }
 
 /**

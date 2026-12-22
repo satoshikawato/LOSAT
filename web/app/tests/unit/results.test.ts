@@ -30,6 +30,7 @@ import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 import { NO_HSP_TEXT } from '../../src/ui/no-hsp-text';
 import { archiveLostParts, NO_WARNINGS, placeParts, placeText, warningsPlaceParts, warningsPlaceText } from '../../src/ui/message-place-text';
 import ResultsPanel from '../../src/ui/ResultsPanel.vue';
+import SubjectTable from '../../src/ui/SubjectTable.vue';
 import { optionText, renderHtml } from './support/ssr';
 
 // --- a small run: two queries (the second without hits), three subjects ----------------------
@@ -38,6 +39,8 @@ interface Spec {
   readonly q: number;
   readonly s: number;
   readonly round?: number;
+  /** psiblast's PHI-BLAST round: the HSP's pattern occurrence and the positions of every occurrence. */
+  readonly occurrence?: readonly [number, readonly number[]];
   readonly bits: number;
   readonly e: number;
   readonly coords: readonly [number, number, number, number];
@@ -69,7 +72,8 @@ function makeRun(specs: readonly Spec[] = SPECS) {
     out6 += row;
     const shown = spec.shown ?? true;
     const round = spec.round ?? 0;
-    const key = `${spec.q}:${round}:${spec.s}`;
+    // A PHI-BLAST round's outfmt 0 has a subject's heading in each occurrence's alignments.
+    const key = `${spec.q}:${round}:${spec.occurrence?.[0] ?? 0}:${spec.s}`;
     if (shown && !headings.has(key)) {
       const heading = spec.out0?.heading ?? `> s${spec.s} subject number ${spec.s}\nLength=500\n\n`;
       headings.set(key, [out0.length, out0.length + heading.length]);
@@ -101,6 +105,7 @@ function makeRun(specs: readonly Spec[] = SPECS) {
       out0: shown ? [sectionStart, out0.length] : null,
       out0_subject: shown ? headings.get(key)! : null,
       ...(spec.round === undefined ? {} : { round: spec.round }),
+      ...(spec.occurrence === undefined ? {} : { occurrence: spec.occurrence[0], occurrences: spec.occurrence[1] }),
     });
   });
   return { records, out6: new TextEncoder().encode(out6), out0: new TextEncoder().encode(out0) };
@@ -222,6 +227,80 @@ describe('the HSP table and its index', () => {
     expect(orientation(framed, 0, nucleotide)).toBe('reverse');
     const both = hspTable(makeRun([{ q: 0, s: 0, bits: 1, e: 1, coords: [30, 1, 90, 61], frames: [-1, -3] }]).records);
     expect(orientation(both, 0, nucleotide)).toBe('forward');
+  });
+});
+
+// psiblast's PHI-BLAST round (line WUX's WUX-WEB-PHI, D-71-P2): the pattern has three occurrences in the query (at 20,
+// 209 and 300), the third without HSPs; subject 2 is in the first two, with other values in each. Round 2 is PSI-BLAST's.
+const PHI_AT = [20, 209, 300] as const;
+const PHI: readonly Spec[] = [
+  { q: 0, s: 1, round: 1, occurrence: [1, PHI_AT], bits: 116, e: 2e-34, coords: [1, 50, 101, 150] },
+  { q: 0, s: 2, round: 1, occurrence: [1, PHI_AT], bits: 3.6, e: 1.2, coords: [10, 40, 11, 41] },
+  { q: 0, s: 2, round: 1, occurrence: [2, PHI_AT], bits: 5.8, e: 0.25, coords: [200, 230, 51, 81] },
+  { q: 0, s: 0, round: 1, occurrence: [2, PHI_AT], bits: 2.7, e: 2.1, coords: [205, 220, 5, 20] },
+  { q: 0, s: 1, round: 2, bits: 120, e: 1e-35, coords: [1, 52, 101, 152] },
+];
+const PHI_ARGV = ['psiblast', '-query', 'q.fa', '-subject', 's.fa', '-phi_pattern', 'p.pat', '-num_iterations', '2'];
+
+describe("PHI-BLAST's round: a description table per pattern occurrence", () => {
+  it('groups the HSPs of each occurrence, with every occurrence of the pattern in the query, those without HSPs too', () => {
+    const table = hspTable(makeRun(PHI).records);
+    const [first, second] = buildResultIndex(table).queries.get(0)!.rounds;
+    expect(first!.subjects.map((s) => s.sIdx)).toEqual([1, 2, 0]);
+    expect(first!.occurrences.map((o) => [o.occurrence, o.position, o.subjects.map((s) => s.sIdx), o.hspCount])).toEqual([
+      [1, 20, [1, 2], 2],
+      [2, 209, [2, 0], 2],
+      [3, 300, [], 0],
+    ]);
+    expect(second!.occurrences).toEqual([]);
+  });
+
+  it('lists each occurrence with the values, order and HSP count of its own, and the round once for the other views', async () => {
+    const { results } = setup({ specs: PHI, argv: [...PHI_ARGV, '-max_target_seqs', '3'] });
+    await results.open('r1');
+    results.selectRound(1);
+    let state = results.state.get();
+    // The Graphic Summary, Alignments and Dot Plot show each subject once, with its HSPs of every occurrence.
+    expect(state.subjects.map((s) => [s.sIdx, s.first.bitscore, s.hspCount])).toEqual([
+      [1, '116', 1],
+      [2, '3.6', 2],
+      [0, '2.7', 1],
+    ]);
+    const tables = state.occurrences.map((o) => ({
+      occurrence: o.occurrence,
+      position: o.position,
+      total: o.total,
+      rows: o.subjects.map((s) => [s.order, s.sIdx, s.first.bitscore, s.first.evalue, s.hspCount]),
+    }));
+    expect(tables).toEqual([
+      { occurrence: 1, position: 20, total: 2, rows: [[1, 1, '116', '2e-34', 1], [2, 2, '3.6', '1.2', 1]] },
+      { occurrence: 2, position: 209, total: 2, rows: [[1, 2, '5.8', '0.25', 1], [2, 0, '2.7', '2.1', 1]] },
+      { occurrence: 3, position: 300, total: 0, rows: [] },
+    ]);
+    // The hit list limit is each occurrence's: three subjects in the round, at most two in an occurrence.
+    expect(state.atSubjectLimit).toBe(false);
+    // The sort orders each table.
+    results.setSubjectSort({ key: 'bitScore', descending: false });
+    expect(results.state.get().occurrences[0]!.subjects.map((s) => s.sIdx)).toEqual([2, 1]);
+    results.selectRound(2);
+    state = results.state.get();
+    expect(state.occurrences).toEqual([]);
+    expect(state.subjects.map((s) => s.sIdx)).toEqual([1]);
+  });
+
+  it("captions each table with its occurrence and position, and says that an occurrence's table has no hits", async () => {
+    const { results } = setup({ specs: PHI, argv: PHI_ARGV });
+    await results.open('r1');
+    results.selectRound(1);
+    const state = results.state.get();
+    const second = await renderHtml(SubjectTable, { results, state, occurrence: state.occurrences[1]! });
+    expect(second).toContain('data-occurrence="2"');
+    expect(second.replace(/<!--.*?-->/g, '')).toMatch(/data-testid="subject-occurrence"[^>]*>for pattern occurrence 2 at position 209</);
+    expect(second).not.toContain('subject-none');
+    const third = await renderHtml(SubjectTable, { results, state, occurrence: state.occurrences[2]! });
+    expect(third).toContain('No hits found for this pattern occurrence.');
+    const round = await renderHtml(SubjectTable, { results, state });
+    expect(round).not.toContain('subject-occurrence');
   });
 });
 

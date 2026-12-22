@@ -23,7 +23,9 @@ import {
   type HitLimits,
   type HspSortKey,
   type Orientation,
+  type FilteredQuery,
   type ResultIndex,
+  type RoundGroup,
   type SortSpec,
   type SubjectGroup,
   type SubjectSortKey,
@@ -71,6 +73,18 @@ export interface SubjectEntry {
   readonly inOutfmt0: boolean;
   /** The subject has as many HSPs as -max_hsps keeps. */
   readonly atHspLimit: boolean;
+}
+
+/** A pattern occurrence of psiblast's PHI-BLAST round, whose description table is its own (NCBI's outfmt 0). */
+export interface OccurrenceEntry {
+  /** 1-based pattern occurrence in the query. */
+  readonly occurrence: number;
+  /** 1-based position of the occurrence in the query, as outfmt 0 writes it. */
+  readonly position?: number;
+  /** The occurrence's subjects that pass the view filters, in the subject sort order, with the values of their first HSP in the occurrence. */
+  readonly subjects: readonly SubjectEntry[];
+  /** The occurrence's subjects before the view filters (0: the occurrence has no HSPs). */
+  readonly total: number;
 }
 
 export interface HspEntry {
@@ -169,6 +183,12 @@ export interface ResultsState {
   readonly round?: number;
   /** Subjects of the query that pass the view filters, in the subject sort order. */
   readonly subjects: readonly SubjectEntry[];
+  /**
+   * psiblast's PHI-BLAST round: a description table per occurrence of the pattern in the query, in the query's order,
+   * as NCBI's outfmt 0 writes them (a subject can be in more than one; an occurrence without HSPs has an empty one);
+   * empty in other rounds and searches.
+   */
+  readonly occurrences: readonly OccurrenceEntry[];
   /** The selected query's subjects and HSPs before the view filters. */
   readonly queryTotals?: { readonly subjects: number; readonly hsps: number };
   readonly hidden: { readonly subjects: number; readonly hsps: number };
@@ -201,6 +221,7 @@ const INITIAL: ResultsState = Object.freeze<ResultsState>({
   queries: [],
   rounds: [],
   subjects: [],
+  occurrences: [],
   hidden: { subjects: 0, hsps: 0 },
   atSubjectLimit: false,
   outfmt0Subjects: 0,
@@ -616,7 +637,7 @@ export class ResultsBrowser {
     const state = this.state.get();
     const loaded = state.loaded;
     if (loaded === undefined || state.qIdx === undefined) {
-      this.set({ subjects: [], hsps: [], ranges: [], hidden: { subjects: 0, hsps: 0 }, queryTotals: undefined, atSubjectLimit: false, outfmt0Subjects: 0 });
+      this.set({ subjects: [], occurrences: [], hsps: [], ranges: [], hidden: { subjects: 0, hsps: 0 }, queryTotals: undefined, atSubjectLimit: false, outfmt0Subjects: 0 });
       return;
     }
     const { table } = loaded.index;
@@ -624,6 +645,7 @@ export class ResultsBrowser {
     if (query === undefined) {
       this.set({
         subjects: [],
+        occurrences: [],
         hsps: [],
         ranges: [],
         hidden: { subjects: 0, hsps: 0 },
@@ -633,6 +655,55 @@ export class ResultsBrowser {
       });
       return;
     }
+    const { subjects, filtered, unfiltered } = this.listSubjects(loaded, query, state);
+    // PHI-BLAST's round: each pattern occurrence's table lists its own subjects, the values of their first HSP in it,
+    // and their order in it (NCBI's outfmt 0 has a table per occurrence).
+    const occurrences = query.occurrences.map((group) => ({
+      occurrence: group.occurrence,
+      ...(group.position === undefined ? {} : { position: group.position }),
+      subjects: this.listSubjects(loaded, group, state).subjects,
+      total: group.subjects.length,
+    }));
+    const selected = subjects.find((s) => s.sIdx === state.sIdx);
+    const hsps = selected === undefined ? [] : selected.rows.map((row) => this.hspEntry(loaded, row));
+    const ranges = selected === undefined ? [] : this.rangeEntries(loaded, unfiltered.get(selected.sIdx)!, new Set(selected.rows));
+    const limit = loaded.limits.maxTargetSeqs;
+    // A PHI-BLAST round keeps up to the limit's subjects in each occurrence's hit list.
+    const lists = query.occurrences.length > 0 ? query.occurrences : [query];
+    this.set({
+      subjects,
+      occurrences,
+      hsps,
+      ranges,
+      hidden: { subjects: filtered.hiddenSubjects, hsps: filtered.hiddenHsps },
+      queryTotals: { subjects: query.subjects.length, hsps: query.hspCount },
+      atSubjectLimit: limit !== undefined && lists.some((list) => list.subjects.length > 0 && list.subjects.length >= limit),
+      outfmt0Subjects: query.subjects.filter((s) => out0SubjectRange(table, s.rows[0]!) !== undefined).length,
+    });
+  }
+
+  /** After a filter change, keeps the selected HSP if it is still shown, else selects the first shown. */
+  private keepSelection(): void {
+    const state = this.state.get();
+    if (state.hsps.some((hsp) => sameHsp(hsp.id, state.hsp))) return;
+    const subject = state.subjects.find((s) => s.sIdx === state.sIdx) ?? state.subjects[0];
+    if (subject === undefined) {
+      this.set({ sIdx: undefined, hsps: [], ranges: [], hsp: undefined, detail: undefined });
+      return;
+    }
+    this.selectSubject(subject.sIdx);
+  }
+
+  /**
+   * The subjects of `group` (a round, or a PHI-BLAST occurrence of one) that pass the view filters, in the subject
+   * sort order, each with the values of its first HSP in `group` and its place in the group's engine order.
+   */
+  private listSubjects(
+    loaded: LoadedRun,
+    query: Pick<RoundGroup, 'subjects'>,
+    state: ResultsState,
+  ): { subjects: SubjectEntry[]; filtered: FilteredQuery; unfiltered: Map<number, SubjectGroup> } {
+    const { table } = loaded.index;
     const subjectRecords = runInputRecords(loaded.run, 'subject');
     const byScore = state.filters.maxEValue !== undefined || state.filters.minBitScore !== undefined;
     if (byScore) this.scores ??= shownScores(table, loaded.out6);
@@ -656,30 +727,8 @@ export class ResultsBrowser {
       },
     );
     const subjects = sorted.map((all) => this.subjectEntry(loaded, shown.get(all.sIdx)!, all, order.get(all.sIdx)!, state.hspSort));
-    const selected = subjects.find((s) => s.sIdx === state.sIdx);
-    const hsps = selected === undefined ? [] : selected.rows.map((row) => this.hspEntry(loaded, row));
-    const ranges = selected === undefined ? [] : this.rangeEntries(loaded, unfiltered.get(selected.sIdx)!, new Set(selected.rows));
-    this.set({
-      subjects,
-      hsps,
-      ranges,
-      hidden: { subjects: filtered.hiddenSubjects, hsps: filtered.hiddenHsps },
-      queryTotals: { subjects: query.subjects.length, hsps: query.hspCount },
-      atSubjectLimit: loaded.limits.maxTargetSeqs !== undefined && query.subjects.length > 0 && query.subjects.length >= loaded.limits.maxTargetSeqs,
-      outfmt0Subjects: query.subjects.filter((s) => out0SubjectRange(table, s.rows[0]!) !== undefined).length,
-    });
-  }
 
-  /** After a filter change, keeps the selected HSP if it is still shown, else selects the first shown. */
-  private keepSelection(): void {
-    const state = this.state.get();
-    if (state.hsps.some((hsp) => sameHsp(hsp.id, state.hsp))) return;
-    const subject = state.subjects.find((s) => s.sIdx === state.sIdx) ?? state.subjects[0];
-    if (subject === undefined) {
-      this.set({ sIdx: undefined, hsps: [], ranges: [], hsp: undefined, detail: undefined });
-      return;
-    }
-    this.selectSubject(subject.sIdx);
+    return { subjects, filtered, unfiltered };
   }
 
   private subjectEntry(

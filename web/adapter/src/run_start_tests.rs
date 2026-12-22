@@ -3345,7 +3345,8 @@ fn phi_records_name_the_occurrences(
             None => format!("{} -", hsp.index),
         })
         .collect();
-    let records = String::from_utf8(streams.get(&STREAM_HITS).cloned().unwrap_or_default()).unwrap();
+    let records =
+        String::from_utf8(streams.get(&STREAM_HITS).cloned().unwrap_or_default()).unwrap();
     let field = |record: &str, name: &str| {
         let key = format!("\"{name}\":");
         record.find(&key).map(|at| {
@@ -3357,7 +3358,10 @@ fn phi_records_name_the_occurrences(
         .lines()
         .map(|record| {
             let index = field(record, "index").unwrap();
-            format!("{index} {}", field(record, "occurrence").unwrap_or_else(|| "-".into()))
+            format!(
+                "{index} {}",
+                field(record, "occurrence").unwrap_or_else(|| "-".into())
+            )
         })
         .collect();
     assert_eq!(given, expected, "{words:?}: the records' occurrences");
@@ -3365,6 +3369,27 @@ fn phi_records_name_the_occurrences(
         expected.iter().any(|line| line.ends_with(" 2")),
         "{words:?}: the query has two occurrences with HSPs"
     );
+    // Each record of an occurrence gives the positions of all the query's occurrences, those that
+    // outfmt 0 writes (`Significant alignments for pattern occurrence N at position P`).
+    let text = String::from_utf8(streams.get(&0).cloned().unwrap_or_default()).unwrap();
+    let written: Vec<&str> = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("Significant alignments for pattern occurrence "))
+        .map(|rest| rest.split_once(" at position ").unwrap().1)
+        .collect();
+    assert_eq!(
+        written,
+        ["20", "209"],
+        "{words:?}: the occurrences of outfmt 0"
+    );
+    let positions = format!("\"occurrences\":[{}]", written.join(","));
+    for record in records.lines() {
+        assert_eq!(
+            record.contains(&positions),
+            field(record, "occurrence").is_some(),
+            "{words:?}: {record}"
+        );
+    }
 }
 
 // Line WUX's WUX-WEB-PHI: psiblast's PHI-BLAST search (`-phi_pattern`, line PS's PS8a) on LOSAT
@@ -3401,7 +3426,14 @@ fn psiblast_phi_pattern_runs_as_the_cli_does() {
                 outfmt,
             )
         });
-        phi_records_name_the_occurrences(&words, &streams, &options, &pattern, &read(query), &absolute);
+        phi_records_name_the_occurrences(
+            &words,
+            &streams,
+            &options,
+            &pattern,
+            &read(query),
+            &absolute,
+        );
     }
 
     let (query_bytes, subject) = (read(query), read("tests/fasta/psiblast/ps5_subj_two.faa"));

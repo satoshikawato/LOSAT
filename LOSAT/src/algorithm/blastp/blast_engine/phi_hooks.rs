@@ -291,7 +291,8 @@ impl PhiCall {
     // `split_occurrences`)
     /// The rows of the call's hit list that the library's records read (`ReportOutputs::hits`,
     /// item PS8b): each batch's occurrences' lists one after the other, as the reports write them
-    /// (`report::phi_round`), and the occurrence of each row for the records
+    /// (`report::phi_round`), the positions of each searched query's occurrences, all of them
+    /// (`FormatObserver::phi_pattern_positions`), and the occurrence of each row for the records
     /// (`FormatObserver::phi_occurrences`).
     #[cold]
     #[inline(never)]
@@ -304,12 +305,20 @@ impl PhiCall {
         ) -> Result<Vec<crate::report::PairwiseHit>>,
         observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send + '_)>,
     ) -> Result<Vec<crate::report::PairwiseHit>> {
-        let (mut rows, mut occurrences) = (Vec::new(), Vec::new());
-        for batch in self
-            .batches
-            .iter()
-            .filter(|batch| self.search_of(batch).is_some())
-        {
+        let (mut rows, mut occurrences, mut positions) = (Vec::new(), Vec::new(), Vec::new());
+        for batch in self.batches.iter() {
+            let Some(search) = self.search_of(batch) else {
+                continue;
+            };
+            // The positions that outfmt 0 writes (`report::phi_round`'s `PhiQueryInfo`).
+            positions.push((
+                batch.searched,
+                search
+                    .occurrences
+                    .iter()
+                    .map(|occurrence| 1 + u64::from(occurrence.offset as u32))
+                    .collect(),
+            ));
             for (occurrence, list) in self.occurrence_lists(batch.searched).iter().enumerate() {
                 if list.is_none() {
                     continue;
@@ -322,6 +331,9 @@ impl PhiCall {
             }
         }
         if let Some(observer) = observer {
+            for (query, positions) in positions {
+                observer.phi_pattern_positions(query, positions);
+            }
             observer.phi_occurrences(occurrences);
         }
         Ok(rows)

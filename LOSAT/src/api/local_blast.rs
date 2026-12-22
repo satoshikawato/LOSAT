@@ -1162,6 +1162,14 @@ pub trait FormatObserver {
     /// of each HSP of the call's hit list (`ReportOutputs::hits`), by its index there. The call
     /// comes before the hit list is handed over, only in a PHI-BLAST call.
     fn phi_occurrences(&mut self, _occurrences: Vec<u32>) {}
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2196
+    /// psiblast's PHI-BLAST search (`-phi_pattern`): the 1-based positions of the pattern's
+    /// occurrences in the searched query `query` (the `q_idx` of its HSPs), every one of them,
+    /// those without HSPs included, as outfmt 0 writes them (`at position(s)` and `Significant
+    /// alignments for pattern occurrence N at position P`). It comes for each searched query of
+    /// a PHI-BLAST call, before `phi_occurrences`.
+    fn phi_pattern_positions(&mut self, _query: usize, _positions: Vec<u64>) {}
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1970-1973
@@ -1467,6 +1475,10 @@ impl FormatObserver for PlacedObserver<'_> {
 
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
         self.observer.phi_occurrences(occurrences);
+    }
+
+    fn phi_pattern_positions(&mut self, query: usize, positions: Vec<u64>) {
+        self.observer.phi_pattern_positions(query, positions);
     }
 }
 

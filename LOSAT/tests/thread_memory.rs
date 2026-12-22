@@ -318,14 +318,12 @@ enum Shape {
     Grows,
 }
 
-/// The shape of each task on dev (module header). A `Grows` row guards only the cap per added
-/// thread (`PER_THREAD`): the test passes while the extra grows. dc-megablast's `Grows` rests on
-/// the step from 4 to 16 units (4,443 KiB against a threshold of about 3,240 KiB), so a later
-/// change can turn it either way. A change of memory per thread should read the printed table, not
-/// only pass or fail.
+/// The shape of each task (module header). A `Grows` row guards only the cap per added thread
+/// (`PER_THREAD`): the test passes while the extra grows. A change of memory per thread should read
+/// the printed table, not only pass or fail.
 const TASKS: [(&str, Shape); 3] = [
-    ("blastn", Shape::Grows),
-    ("dc-megablast", Shape::Grows),
+    ("blastn", Shape::Flat),
+    ("dc-megablast", Shape::Flat),
     ("megablast", Shape::Flat),
 ];
 

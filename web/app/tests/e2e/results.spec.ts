@@ -723,9 +723,10 @@ for (const c of PROGRAM_CASES) {
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('results-download-menu')).toHaveCount(0);
 
-    // The Descriptions: NCBI's heading and order of columns, the Subject ID last.
+    // The Descriptions: NCBI's heading and order of columns, the check box first and the Subject ID last.
     await expect(page.getByTestId('subject-table').locator('.tool-band h3')).toContainText('Sequences producing significant alignments');
     expect(await page.getByTestId('subject-table').locator('.table-head > *').evaluateAll((cells) => cells.map((cell) => (cell as HTMLElement).dataset['col']))).toEqual([
+      'mark',
       'order',
       'description',
       'maxscore',
@@ -2457,7 +2458,7 @@ test('the Descriptions and HSP tables are grids: one Tab stop each, arrow keys b
   expect(count).toBeGreaterThanOrEqual(2);
   await expect(grid).toHaveAttribute('aria-rowcount', String(count + 1));
   const columns = await grid.getByRole('columnheader').count();
-  expect(columns).toBe(9);
+  expect(columns).toBe(10);
   for (const [i, row] of (await rows.all()).entries()) {
     await expect(row).toHaveAttribute('aria-rowindex', String(i + 2));
     await expect(row.getByRole('gridcell')).toHaveCount(columns);
@@ -2674,6 +2675,42 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   await expect(byOrder(509)).toBeInViewport();
 });
 
+test('phones: the Descriptions show the E value without a sideways scroll, whatever the width of the letters', async ({ page }) => {
+  const c = PROGRAM_CASES.find((programCase) => programCase.id === 'blastn')!;
+  await openFiles(page, 'query', [{ name: basename(c.query), text: fasta(c.query) }]);
+  await openFiles(page, 'subject', [{ name: basename(c.subject), text: fasta(c.subject) }]);
+  await submit(page);
+  await waitStatus(page, 1, 'completed');
+  await show(page, 'hits');
+  const scroll = tableLocator(page, 'subject-table').locator('.table-scroll');
+  // The width of "0" (1ch) is 8.0 px or 8.28 px here, by whether the browser rounds it to whole pixels.
+  for (const [width, letters] of [[390, [7, 8, 8.28, 9, 9.5]], [360, [7, 8, 8.28, 8.5]]] as const) {
+    await page.setViewportSize({ width, height: 844 });
+    for (const letter of letters) {
+      const subject = await scroll.evaluate((element, wanted) => {
+        const probe = document.createElement('span');
+        probe.style.cssText = 'position:absolute;visibility:hidden;width:100ch';
+        // The browser may round the letter's width: the largest type size whose letter is no wider than the one wanted.
+        const ch = () => {
+          element.append(probe);
+          const one = probe.getBoundingClientRect().width / 100;
+          probe.remove();
+          return one;
+        };
+        element.style.fontSize = '20px';
+        for (let size = (20 * wanted) / ch() + 0.5; size > 8; size -= 0.05) {
+          element.style.fontSize = `${size}px`;
+          if (ch() <= wanted) break;
+        }
+        return element.querySelector('.table-row [data-field="sseqid"]')!.getBoundingClientRect().width / ch();
+      }, letter);
+      const at = `${width} px, 1ch = ${letter} px`;
+      expect((await columnsInView(page, 'subject-table')).slice(0, 5), at).toEqual(['mark', 'order', 'sseqid', 'maxscore', 'evalue']);
+      expect(subject, `${at}: Subject`).toBeGreaterThan(7.95);
+    }
+  }
+});
+
 test('narrow screens: the results are no wider than the screen; "Run LOSAT" opens them; the tables show the key values first', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   // A translated search (frames) of files with long names: the run's label in the run picker is long.
@@ -2692,7 +2729,7 @@ test('narrow screens: the results are no wider than the screen; "Run LOSAT" open
   await expectNoSideScroll(page, 'descriptions');
 
   // The key values first; the tables say that they scroll sideways.
-  expect((await columnsInView(page, 'subject-table')).slice(0, 4)).toEqual(['order', 'sseqid', 'maxscore', 'evalue']);
+  expect((await columnsInView(page, 'subject-table')).slice(0, 5)).toEqual(['mark', 'order', 'sseqid', 'maxscore', 'evalue']);
   // The Subject column is at least 12ch wide, so that IDs with a common prefix stay apart.
   const subjectWidth = await page
     .getByTestId('subject-table')

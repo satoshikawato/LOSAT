@@ -2361,11 +2361,13 @@ label.inline {
   overflow-anchor: none;
 }
 
+/* "Subject N of M" sits on the line of the buttons' words (their first baseline), also while the list of "Download"
+   is open under them: centred on the buttons and the list, it went down by half the list's height. */
 .alignments-nav {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: center;
+  align-items: baseline;
   gap: 6px 12px;
 }
 
@@ -2642,6 +2644,26 @@ pre.range-text > .output-chunk {
      Score, Length, Description. The Subject ID column keeps 12ch, so that IDs with a common prefix stay apart (second screen review). */
   .subject-grid {
     grid-template-columns: var(--mark-column,) 4ch minmax(12ch, 1fr) 9.5ch 9.5ch 8ch 7ch 9.5ch 8.25ch minmax(16ch, 2fr);
+  }
+
+  /* With the check boxes (24 px) the key values still fit a phone (wpub-s14's form): the columns are 4 px apart, the
+     rows start 4 px in, # has room for the table's last number (--n-digits, by SubjectTable; 3ch at least; a digit of
+     tabular-nums is a little wider than 1ch, and a whole pixel wider where the browser rounds a letter's width), and
+     where that still leaves less beside the mark, #, Max Score and E value (100cqi, the width of the table's box, less
+     their columns, the gaps, the border and the padding), Subject has what is left, down to 8ch, so that the E value is
+     in view. With 6 px gaps, 8 px padding and a 4ch # the E value ended 15 px past the edge of a 390 px screen in
+     Firefox and WebKit (5 px in Chromium). */
+  .table-scroll.marks {
+    container-type: inline-size;
+  }
+
+  .table-scroll.marks .subject-grid {
+    --n-width: max(3ch, var(--n-digits, 1) * (1ch + 1px));
+    gap: 4px;
+    padding-left: 4px;
+    grid-template-columns:
+      24px var(--n-width) minmax(clamp(8ch, 100cqi - 24px - var(--n-width) - 2 * 9.5ch - 4 * 4px - 4px - 1px, 12ch), 1fr)
+      9.5ch 9.5ch 8ch 7ch 9.5ch 8.25ch minmax(16ch, 2fr);
   }
 
   .subject-grid > [data-col='sseqid'],

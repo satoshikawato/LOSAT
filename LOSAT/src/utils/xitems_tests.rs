@@ -35,10 +35,11 @@ impl Started {
 
     fn wait(&self) {
         let started = self.started.lock().unwrap_or_else(|e| e.into_inner());
-        let (_, wait) = self
+        let (started, wait) = self
             .wake
             .wait_timeout_while(started, Duration::from_secs(60), |started| !*started)
             .unwrap_or_else(|e| e.into_inner());
+        drop(started);
         if wait.timed_out() {
             self.gave_up.store(true, Ordering::SeqCst);
         }

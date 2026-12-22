@@ -125,13 +125,14 @@ fn a_panic_reaches_the_caller_and_stops_the_other_threads() {
                         searched.lock().unwrap().push(i);
                         if i + 1 < threads {
                             let (released, wake) = &*release;
-                            let (_, wait) = wake
+                            let (guard, wait) = wake
                                 .wait_timeout_while(
                                     released.lock().unwrap(),
                                     std::time::Duration::from_secs(60),
                                     |open| !*open,
                                 )
                                 .unwrap();
+                            drop(guard);
                             if wait.timed_out() {
                                 gave_up.store(true, Ordering::SeqCst);
                             }

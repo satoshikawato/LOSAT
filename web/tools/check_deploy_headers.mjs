@@ -248,15 +248,9 @@ class OtherBuildError extends Error {}
 async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs, build) {
   const started = Date.now();
   let lastError;
-<<<<<<< c7b3c5ab1daa97b243a801eb09f6d6243f4cd0d7
   let otherBuild;
   for (let attempt = 1; attempt <= retries; attempt += 1) {
     otherBuild = undefined;
-=======
-  let other;
-  const found = await retryUntil(retries, retryDelayMs, async (attempt) => {
-    other = undefined;
->>>>>>> 308aada395
     try {
       const response = await getUnderDeadline(fetchImpl, baseUrl, '/', undefined, timeoutMs);
       if (response.status === 200) {
@@ -271,7 +265,6 @@ async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs,
     } catch (error) {
       lastError = error;
     }
-<<<<<<< c7b3c5ab1daa97b243a801eb09f6d6243f4cd0d7
     if (attempt < retries) {
       await new Promise((done) => setTimeout(done, retryDelayMs * attempt));
     }
@@ -282,13 +275,6 @@ async function waitForRoot(fetchImpl, baseUrl, retries, retryDelayMs, timeoutMs,
     throw new OtherBuildError(
       `the live site does not serve the build of ${build.indexPath} after ${retries} attempts over ${seconds} s: GET / ${loads}, not ${otherBuild.missing.join(', ')}`,
     );
-=======
-    return undefined;
-  });
-  if (found) return found;
-  if (other) {
-    throw new OtherReleaseError(`the live site does not serve release ${release} after ${retries} attempts over ${secondsSince(started)} s: GET / ${other}`);
->>>>>>> 308aada395
   }
   throw lastError ?? new Error(`GET ${baseUrl}/ failed after ${retries} attempts`);
 }
@@ -439,15 +425,10 @@ export async function checkDeployedSite(baseUrl, options = {}) {
 }
 
 /**
-<<<<<<< c7b3c5ab1daa97b243a801eb09f6d6243f4cd0d7
  * The checks after `/` answered (`root`, as waitForRoot gives it): its headers, the bundle, the engine files, the
- * public files and the 404 route. Adds what it finds to `errors`; a failed request throws (getUnderDeadline).
-=======
- * The checks after `/` answered (`root`, as waitForRoot gives it): its headers, the release's list and service worker,
- * the bundle, the engine files, the public files and the 404 route. Adds what it finds to `errors`; a failed request
- * throws (getUnderDeadline). The GETs of the bundle, the engine files and the public files, and the conditional
- * requests, are asked again on 404 (getRetrying404).
->>>>>>> 308aada395
+ * public files and the 404 route. Adds what it finds to `errors`; a failed request throws (getUnderDeadline). The GETs
+ * of the bundle, the engine files and the public files, and the conditional requests, are asked again on 404
+ * (getRetrying404).
  */
 async function checkServedBuild(context) {
   const { fetchImpl, normalizedBase, rules, distDir, expectNoindex, timeoutMs, root, errors, checkedPaths } = context;

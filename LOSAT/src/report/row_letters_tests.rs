@@ -155,12 +155,13 @@ fn display_positives_with_ops_treats_end_gaps_as_spaces() {
 fn column_runs_merge_adjacent_columns_and_find_them() {
     let mut runs = ColumnRuns::new();
     assert!(runs.is_empty() && !runs.contains(0));
+    assert_eq!(runs, std::iter::empty().collect::<ColumnRuns>());
     runs.push(2);
     runs.push(3);
     runs.push_run(4, 600);
     runs.push(700);
     runs.push_run(701, 0);
-    assert_eq!(runs, ColumnRuns(vec![(2, 602), (700, 1)]));
+    assert_eq!(runs, ColumnRuns(Some(Box::new(vec![(2, 602), (700, 1)]))));
     assert_eq!(runs.columns().count(), 603);
     for (column, held) in [(0, false), (1, false), (2, true), (603, true), (604, false)] {
         assert_eq!(runs.contains(column), held, "{column}");
@@ -168,6 +169,6 @@ fn column_runs_merge_adjacent_columns_and_find_them() {
     assert!(runs.contains(700) && !runs.contains(699) && !runs.contains(701));
     assert_eq!(
         [2, 3, 4, 9].into_iter().collect::<ColumnRuns>(),
-        ColumnRuns(vec![(2, 3), (9, 1)])
+        ColumnRuns(Some(Box::new(vec![(2, 3), (9, 1)])))
     );
 }

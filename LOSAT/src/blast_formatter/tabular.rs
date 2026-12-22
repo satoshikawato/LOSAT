@@ -6222,7 +6222,7 @@ fn map_sequence<'m>(map: Option<&'m SeqMap<'m>>) -> RowSequence<'m> {
             letters: RowSource::Map(map),
             size: u64::from(map.length().unwrap_or(0)),
             protein: map.is_protein(),
-            gap_letters: map.is_protein() || map.raw_nucleotides(),
+            gap_letters: map.gap_letters(),
         },
         None => RowSequence::NONE,
     }

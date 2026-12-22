@@ -27,20 +27,29 @@ use crate::config::ScoringMatrix;
 /// `subject_stored_gaps`). A row past the end of its record's letters shows them as at most one
 /// run per segment (adjacent filled segments make one run;
 /// `query_anchored::aln_vec::AlnMap::whole_aln_row`), which `contains` searches in `log2` of the
-/// runs, not of the columns.
+/// runs, not of the columns. Held as one pointer, null without a run (every row of a record
+/// without a stored gap that its Seq-align keeps within the record): a hit that holds two moves
+/// and drops them as two words, and a row without a run allocates nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ColumnRuns(Vec<(u32, u32)>);
+#[allow(clippy::box_collection)] // the box keeps the runs one pointer in every moved hit
+pub struct ColumnRuns(Option<Box<Vec<(u32, u32)>>>);
 
 impl ColumnRuns {
     /// No column.
     pub const fn new() -> Self {
-        ColumnRuns(Vec::new())
+        ColumnRuns(None)
+    }
+
+    /// The runs, in order (none where `ColumnRuns(None)`; a held list is never empty).
+    #[inline]
+    fn runs(&self) -> &[(u32, u32)] {
+        self.0.as_deref().map(Vec::as_slice).unwrap_or_default()
     }
 
     /// Whether the runs hold no column.
     #[inline]
     pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+        self.0.is_none()
     }
 
     /// Adds the `count` columns from `first` on, after the columns held.
@@ -49,7 +58,8 @@ impl ColumnRuns {
         if count == 0 {
             return;
         }
-        match self.0.last_mut() {
+        let runs = self.0.get_or_insert_with(Box::default);
+        match runs.last_mut() {
             Some((start, len)) if start.checked_add(*len) == Some(first) => *len += count,
             last => {
                 debug_assert!(
@@ -58,7 +68,7 @@ impl ColumnRuns {
                     ),
                     "runs in increasing order"
                 );
-                self.0.push((first, count));
+                runs.push((first, count));
             }
         }
     }
@@ -72,15 +82,16 @@ impl ColumnRuns {
     /// Whether `column` is one of the runs' columns.
     #[inline]
     pub fn contains(&self, column: u32) -> bool {
-        let after = self.0.partition_point(|&(first, _)| first <= column);
+        let runs = self.runs();
+        let after = runs.partition_point(|&(first, _)| first <= column);
         after
             .checked_sub(1)
-            .is_some_and(|run| column - self.0[run].0 < self.0[run].1)
+            .is_some_and(|run| column - runs[run].0 < runs[run].1)
     }
 
     /// The columns, in order.
     pub fn columns(&self) -> impl Iterator<Item = u32> + '_ {
-        self.0
+        self.runs()
             .iter()
             .flat_map(|&(first, count)| first..first + count)
     }

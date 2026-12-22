@@ -220,12 +220,35 @@ pub(crate) struct MapBuffers {
 /// `insert_lens`: `RowString::inserts`) and, where asked (`fills`), the columns of the row's
 /// segments that the gap character fills past the letters that its sequence holds
 /// (`AlnMap::whole_aln_row`).
-struct Letters<'a> {
+struct Letters<'a, F> {
     sequences: &'a dyn Sequences,
     buffer: &'a mut Vec<u8>,
     inserts: &'a mut VecDeque<(u32, u32, u32)>,
     wide: &'a mut Option<Box<WideRowCoords>>,
-    fills: Option<&'a mut ColumnRuns>,
+    fills: F,
+}
+
+/// Where `aln_seq_string` notes the columns of a segment that the gap character fills past the
+/// letters that its sequence holds (`Letters::fills`): nowhere (`()`: every caller but
+/// `AlnMap::whole_aln_row`, whose instance of the body is the one without it), or a row's
+/// `ColumnRuns`.
+trait FillSink {
+    /// Notes the `count` columns from `first` on (counted from the buffer's first byte).
+    fn fill(&mut self, first: u32, count: u32);
+}
+
+impl FillSink for () {
+    #[inline(always)]
+    fn fill(&mut self, _first: u32, _count: u32) {}
+}
+
+impl FillSink for &mut ColumnRuns {
+    // Out of the segment loop's line: a segment is filled only past the end of its record.
+    #[cold]
+    #[inline(never)]
+    fn fill(&mut self, first: u32, count: u32) {
+        self.push_run(first, count);
+    }
 }
 
 /// The letters, insertions and per-line coordinates of one row (`GetWholeAlnSeqString`); a
@@ -886,7 +909,7 @@ impl<'d> AlnMap<'d> {
         &self,
         row: usize,
         scrn_width: u32,
-        mut letters: Option<Letters<'_>>,
+        mut letters: Option<Letters<'_, impl FillSink>>,
         mut sink: impl ScreenSink,
     ) -> io::Result<()> {
         let (mut aln_pos, mut scrn_pos, mut prev_len, mut ttl_len) = (0u32, 0u32, 0u32, 0u32);
@@ -902,16 +925,11 @@ impl<'d> AlnMap<'d> {
         let width = self.width(row);
         let scrn_width = self.screen_unit(row, scrn_width);
         let record_coords = scrn_width != 0;
-        // The first byte of the row in the buffer (the columns of `Letters::fills` count from it).
-        let row_first = match letters.as_mut() {
-            Some(letters) => {
-                letters
-                    .buffer
-                    .reserve(self.aln_stop().wrapping_add(1) as usize);
-                letters.buffer.len()
-            }
-            None => 0,
-        };
+        if let Some(letters) = letters.as_mut() {
+            letters
+                .buffer
+                .reserve(self.aln_stop().wrapping_add(1) as usize);
+        }
         let (left_seg, right_seg) = (self.b.left_segs[row], self.b.right_segs[row]);
         let num_rows = self.num_rows;
         let starts = &self.ds.starts[..self.num_segs * num_rows];
@@ -993,10 +1011,9 @@ impl<'d> AlnMap<'d> {
                 let buf_len = (buff.len() as u32).min(seg_len);
                 letters.buffer.extend_from_slice(&buff);
                 if buf_len < seg_len {
-                    if let Some(fills) = letters.fills.as_deref_mut() {
-                        fills
-                            .push_run((letters.buffer.len() - row_first) as u32, seg_len - buf_len);
-                    }
+                    letters
+                        .fills
+                        .fill(letters.buffer.len() as u32, seg_len - buf_len);
                     let new_len = letters.buffer.len() + (seg_len - buf_len) as usize;
                     letters.buffer.resize(new_len, fill_ch);
                 }
@@ -1104,7 +1121,7 @@ impl<'d> AlnMap<'d> {
             buffer: &mut buffer,
             inserts: &mut inserts,
             wide: &mut wide_inserts,
-            fills: None,
+            fills: (),
         };
         let sink = RowScreens {
             row,
@@ -1156,17 +1173,17 @@ impl<'d> AlnMap<'d> {
         sequences: &dyn Sequences,
         out: &mut Vec<u8>,
     ) -> io::Result<()> {
-        self.letters_into(row, sequences, out, None)
+        self.letters_into(row, sequences, out, ())
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-299
     /// `whole_aln_letters` of row `row`, with the columns of its segments where it has letters
     /// that the gap character fills past the letters that its sequence holds (`GetSeqString`
     /// gives fewer than the segment's length: a record shorter than the Seq-align's row) added to
-    /// `fills` (columns from the row's first; at most one run a segment, as a run that starts
-    /// where the one before ends extends it, after the runs that `fills` holds):
-    /// blast_formatter's pairwise HSPs (`pairwise::read_aln_rows`), whose `-` there is a residue
-    /// of the row.
+    /// `fills` (columns from the row's first, the first byte of `out`, which it empties; at most
+    /// one run a segment, as a run that starts where the one before ends extends it, after the
+    /// runs that `fills` holds): blast_formatter's pairwise HSPs (`pairwise::read_aln_rows`),
+    /// whose `-` there is a residue of the row.
     pub(crate) fn whole_aln_row(
         &self,
         row: usize,
@@ -1175,18 +1192,19 @@ impl<'d> AlnMap<'d> {
         fills: &mut ColumnRuns,
     ) -> io::Result<()> {
         out.clear();
-        self.letters_into(row, sequences, out, Some(fills))
+        self.letters_into(row, sequences, out, fills)
     }
 
     /// `aln_letters_into`, with the columns that the gap character fills past the sequence's
-    /// letters added to `fills` where given (`whole_aln_row`): one body for both, whose `fills`
-    /// is read only where a segment is filled.
+    /// letters noted in `fills` (`whole_aln_row`, whose `out` is empty: its columns count from
+    /// its first byte; `()` notes none): one body, whose instance without fills is
+    /// `aln_letters_into`'s, and whose `fills` is called only where a segment is filled.
     fn letters_into(
         &self,
         row: usize,
         sequences: &dyn Sequences,
         out: &mut Vec<u8>,
-        fills: Option<&mut ColumnRuns>,
+        fills: impl FillSink,
     ) -> io::Result<()> {
         let mut inserts = VecDeque::new();
         let mut wide = None;
@@ -1246,7 +1264,7 @@ impl<'d> AlnMap<'d> {
         scrn_width: u32,
         emit: impl FnMut(u64, u64),
     ) -> io::Result<()> {
-        self.aln_seq_string(row, scrn_width, None, FnScreenSink(emit))
+        self.aln_seq_string(row, scrn_width, None::<Letters<'_, ()>>, FnScreenSink(emit))
     }
 
     /// `GetSeqString` of `buffer`, `row`, `seq_from` and `seq_to`: the letters `seq_from..=seq_to` of the row's

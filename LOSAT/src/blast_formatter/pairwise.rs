@@ -6465,26 +6465,9 @@ fn pairwise_hit(
         let positives = (!context.nucleotide)
             .then(|| row_positives(&query_row, &subject_row, context.matrix, query_case));
         // The rows' residues shown as `-`, of every program's rows: a nucleotide row past the end
-        // of the Bioseq that NCBI's scope finds for it shows them too. Where the row's letters
-        // can be `-` (a protein's, a translation's, `RowSequence::gap_letters`), the letters say
-        // which (`stored_gap_columns`); else only the fills past the Bioseq's end are. That key
-        // holds only while every reader of such a row gives no `-` and the map fills each of the
-        // row's letter segments with `-`: debug builds check it against the scan of the letters.
-        let residue_gaps = |row: usize, letters_row: &[u8], fills: ColumnRuns| {
-            if core.aln.width(row) != 1 || letters.gap_letters(row) {
-                stored_gap_columns(&core.aln, letters_row, row)
-            } else {
-                debug_assert_eq!(
-                    fills,
-                    stored_gap_columns(&core.aln, letters_row, row),
-                    "row {row}: letters without `-` (`RowSequence::gap_letters`) show it only in \
-                     the fills"
-                );
-                fills
-            }
-        };
-        let q_gaps = residue_gaps(0, &query_row, query_fills);
-        let s_gaps = residue_gaps(1, &subject_row, subject_fills);
+        // of the Bioseq that NCBI's scope finds for it shows them too (`residue_gaps`).
+        let q_gaps = residue_gaps(&core.aln, letters, 0, &query_row, query_fills);
+        let s_gaps = residue_gaps(&core.aln, letters, 1, &subject_row, subject_fills);
         let q_seq = String::from_utf8_lossy(&query_row).into_owned();
         let s_seq = String::from_utf8_lossy(&subject_row).into_owned();
         (
@@ -6585,6 +6568,33 @@ fn pairwise_hit(
     })
 }
 
+/// The columns of row `row` of the map `aln` whose `-` is a residue (`stored_gap_columns`),
+/// `row_letters` its letters and `fills` the columns that the map filled past the end of its
+/// Bioseq (`read_aln_rows`). Where the row's letters can be `-` (a protein's, a translation's,
+/// `RowSequence::gap_letters`), the letters say which (`stored_gap_columns`); else only the fills
+/// are, which the row then takes as they are, so that a row without a fill (every row of a record
+/// that holds its Seq-align's row) moves one null pointer. That key holds only while every reader
+/// of such a row gives no `-` and the map fills each of the row's letter segments with `-`: debug
+/// builds check it against the scan of the letters.
+#[inline(always)]
+fn residue_gaps(
+    aln: &AlnMap<'_>,
+    letters: &RowLetters<'_>,
+    row: usize,
+    row_letters: &[u8],
+    fills: ColumnRuns,
+) -> ColumnRuns {
+    if aln.width(row) != 1 || letters.gap_letters(row) {
+        return stored_gap_columns(aln, row_letters, row);
+    }
+    debug_assert_eq!(
+        fills,
+        stored_gap_columns(aln, row_letters, row),
+        "row {row}: letters without `-` (`RowSequence::gap_letters`) show it only in the fills"
+    );
+    fills
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-299
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:527-557
@@ -6597,7 +6607,7 @@ fn pairwise_hit(
 /// a mask by the map (`GetAlnPosFromSeqPos`, the row's starts and lengths), where these columns
 /// are residues (`blast_engine::set_row_masks`). The segments are the map's, in its order: those
 /// of the Dense-seg reversed where its first strand is minus (`hsp_core`, a minus-strand BLASTN
-/// HSP). `pairwise_hit` scans the letters so only for a row whose letters can be `-` (a row of
+/// HSP). `residue_gaps` scans the letters so only for a row whose letters can be `-` (a row of
 /// width 3, or one whose `RowSequence::gap_letters` is set); a row whose letters hold no `-` takes
 /// its columns from the fills of `AlnMap::whole_aln_row` (`AlnRows::fills`), which debug builds
 /// check against this scan.

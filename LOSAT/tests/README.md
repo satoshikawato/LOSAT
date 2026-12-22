@@ -549,7 +549,8 @@ not read. Add the step that runs a new test file in the same pull request, and d
 together with the tool it tests. `check_github_yaml.py` (tested by `test_check_github_yaml.py`)
 fails `rust lint` when a YAML file under `.github/` does not load with PyYAML's safe loader, uses a
 YAML merge key (`<<`, which GitHub's workflow reader does not expand), gives a key twice in one
-mapping (in a workflow without regard to case, as GitHub compares keys), or holds a plain scalar
+mapping (in a workflow or a composite action's `action.yml` without regard to case, as GitHub
+compares keys), or holds a plain scalar
 followed by a comment that reads as text cut from it: any comment after a plain `run:` or `script:`
 value, and after another plain value a comment whose `#` is glued to text (`#1459`) or that follows
 a double quote, a `${{` or (in `if:`) a single quote left open. CI installs PyYAML from

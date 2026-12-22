@@ -203,6 +203,23 @@ class GithubYamlTests(unittest.TestCase):
         self.assertNotIn("GitHub's workflow reader", text)
         self.assertNotIn("bug_report.yml", text)
 
+    def test_a_composite_action_is_read_as_github_reads_it(self) -> None:
+        # The runner reads a composite action's action.yml with its workflow reader: keys are compared
+        # without regard to case, and '<<' is a key there (review round 2 of #2175, N1).
+        code, text = self.check({
+            ".github/actions/a/action.yml": ("name: A\nName: B\nruns:\n  using: composite\n  steps: []\n"),
+            ".github/actions/b/action.yaml": ("x: &x {using: composite}\nruns:\n  <<: *x\n  steps: []\n"),
+        })
+        self.assertEqual(code, 1, text)
+        self.assertIn(".github/actions/a/action.yml:2: key 'Name' is given twice in one mapping (first at line 1 as "
+                      "'name')", text)
+        self.assertIn(".github/actions/b/action.yaml:3: " + github_yaml.merge_reason(workflow=True), text)
+
+    def test_the_merge_reason_outside_github_s_reader_claims_no_reader_s_behaviour(self) -> None:
+        reason = github_yaml.merge_reason(workflow=False)
+        self.assertNotIn("do not", reason)
+        self.assertIn("readers differ", reason)
+
     def test_a_merge_key_fails_at_its_line(self) -> None:
         workflow = ("on: push\n"
                     "jobs:\n"
@@ -218,7 +235,7 @@ class GithubYamlTests(unittest.TestCase):
         self.assertEqual(code, 1, text)
         self.assertIn(".github/workflows/w.yml:8: the merge key '<<' is not expanded by GitHub's workflow reader, "
                       "which reads it as a key", text)
-        self.assertIn(".github/dependabot.yml:4: the merge key '<<' is YAML 1.1 only", text)
+        self.assertIn(".github/dependabot.yml:4: " + github_yaml.merge_reason(workflow=False), text)
 
     def test_a_merge_key_and_a_key_of_its_anchor_fail_once_as_a_merge_key(self) -> None:
         workflow = ("x-defaults: &d\n"

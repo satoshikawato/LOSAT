@@ -22,10 +22,11 @@ So every `.yml` and `.yaml` file under `.github/` (workflows, dependabot.yml, IS
    reader does not (actions/runner#1182; src/Sdk/WorkflowParser/Conversion/YamlObjectReader.cs has
    no merge handling) and reads `<<` as a key, "Unexpected value '<<'". Merge keys are not part of
    YAML 1.2 either. Anchors and aliases themselves are fine.
-3. gives no key twice in one mapping. In `.github/workflows/` keys are compared without regard to
-   ASCII case: GitHub's workflow reader compares them so and refuses such a file ("'name' is
-   already defined"; actions/runner src/Sdk/WorkflowParser/ObjectTemplating/TemplateReader.cs).
-   Other readers read the other files, so there keys are compared exactly. PyYAML keeps the last
+3. gives no key twice in one mapping. In the files GitHub's workflow reader reads (`.github/workflows/`
+   and a composite action's `action.yml` or `action.yaml` under `.github/`) keys are compared without
+   regard to ASCII case: that reader compares them so and refuses such a file ("'name' is already
+   defined"; actions/runner src/Sdk/WorkflowParser/ObjectTemplating/TemplateReader.cs). Other readers
+   read the other files, so there keys are compared exactly. PyYAML keeps the last
    value without a word.
 4. no plain scalar is followed on its line by a comment that reads as text cut from it:
    - the value of `run:` (a shell command) or `script:` (as actions/github-script takes it): no
@@ -62,6 +63,7 @@ except ImportError:  # pragma: no cover - the message is the point
 
 GITHUB_DIR = ".github"
 WORKFLOW_DIR = ".github/workflows/"
+ACTION_FILES = ("action.yml", "action.yaml")
 MERGE_TAG = "tag:yaml.org,2002:merge"
 COMMAND_KEYS = ("run", "script")
 # PyYAML ends a line at each of these (yaml/reader.py), and its buffer ends with "\0".
@@ -206,12 +208,12 @@ def merge_reason(workflow: bool) -> str:
         return ("the merge key '<<' is not expanded by GitHub's workflow reader, which reads it as a key "
                 "(\"Unexpected value '<<'\"; actions/runner#1182), while PyYAML merges its mapping in; "
                 "write the keys out in this mapping")
-    return ("the merge key '<<' is YAML 1.1 only: PyYAML merges its mapping in, YAML 1.2 readers do not; "
-            "write the keys out in this mapping")
+    return ("the merge key '<<' is a YAML 1.1 type outside YAML 1.2's schemas: PyYAML merges its mapping "
+            "in, and readers differ on it; write the keys out in this mapping")
 
 
 def duplicate_finding(key_node, first_node, text: str, workflow: bool) -> tuple[int, str]:
-    """A key given twice: compared without regard to case in a workflow, as GitHub's workflow reader
+    """A key given twice: compared without regard to case in a file GitHub's workflow reader reads, as it
     compares keys, and exactly in the other files."""
     why = ("GitHub's workflow reader compares keys without regard to case and refuses the file, and PyYAML "
            "keeps the last value without a word" if workflow else "PyYAML keeps the last value without a word")
@@ -253,7 +255,13 @@ def check_file(path: Path, root: Path) -> list[str]:
     except UnicodeDecodeError as error:
         return [f"{relative}:1: is not UTF-8 ({error.reason})"]
     return [f"{relative}:{line}: {reason}"
-            for line, reason in check_text(text, workflow=relative.startswith(WORKFLOW_DIR))]
+            for line, reason in check_text(text, workflow=workflow_read(relative))]
+
+
+def workflow_read(relative: str) -> bool:
+    """Whether GitHub's workflow reader reads the file at `relative` (a path under the root): a
+    workflow, or a composite action's metadata file, which the runner reads with the same reader."""
+    return relative.startswith(WORKFLOW_DIR) or relative.rsplit("/", 1)[-1] in ACTION_FILES
 
 
 def main(argv: Sequence[str] | None = None) -> int:

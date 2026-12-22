@@ -10,7 +10,7 @@ import { test } from './support/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
-import { chooseRun, inputNames, madeName, openParameters, openSearch, openToolTab, paste, program, submit, waitStatus } from './support/search';
+import { checked, chooseRun, inputNames, madeName, openParameters, openSearch, openToolTab, paste, program, submit, waitStatus } from './support/search';
 import { resultsFiles, storedZipEntries } from './support/zip';
 import { parseShellWords } from './walk/model';
 
@@ -400,7 +400,7 @@ test("blastp -db: Format Archive's 0 and 6 with sseq and sscinames of the search
       await page.getByTestId('bf-outfmt-select').selectOption('other');
       await page.getByTestId('bf-outfmt-custom').fill(outfmt);
     }
-    await expect(page.getByTestId('bf-argv-validation')).toHaveAttribute('data-state', 'ok');
+    await checked(page, 'bf-panel', 'ok');
     await page.getByTestId('bf-run-losat').click();
     const option = page.getByTestId(`run-${run}-option`);
     await expect(option).toHaveAttribute('data-status', /^(completed|cancelled|failed)$/, { timeout: 120_000 });

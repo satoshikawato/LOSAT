@@ -1495,11 +1495,13 @@ impl std::error::Error for AloneStop {}
 /// The sink of a format's run alone whose bytes are not the format's (its error only,
 /// `ReportOutputs::alone_stop_errors`): `scratch`, of the kind of the format's sink `sink` (review
 /// RV-PORTS0 M6 of line RG-XT X7-2h): where `sink` gives the side files of outfmt 13 and 14 to the
-/// caller's receiver (`OutputSink::Files`, LOSAT Web's), the run alone gives them to a receiver of
-/// the same names that keeps none (`SideFileSink::discarding`), so that it checks and names them as
-/// the format's run in the call does (a writer without them stopped at NCBI's XInclude error,
-/// "Please provide a file name", where the format's own run goes on); every other sink is a
-/// writer, as the caller's writers are and as the library's files of the call are written.
+/// caller's receiver (`OutputSink::Files`), the run alone gives them to a receiver of the same
+/// names that keeps none (`SideFileSink::discarding`), so that it checks and names them as the
+/// format's run in the call does (a writer without them stopped at NCBI's XInclude error, "Please
+/// provide a file name", where the format's own run goes on); every other sink is a writer, as the
+/// caller's writers are and as the library's files of the call are written. Only a caller of the
+/// program's entries meets it: LOSAT Web gives that sink only to the argv's own format, the first
+/// of its search, whose batches this stop never meets, and the library's calls have none.
 fn alone_sink<'s>(sink: &OutputSink<'_>, scratch: &'s mut (dyn Write + Send)) -> OutputSink<'s> {
     match sink.side_files() {
         Some(side) => OutputSink::Files(scratch, side.discarding()),

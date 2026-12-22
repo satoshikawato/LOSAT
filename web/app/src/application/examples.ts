@@ -109,10 +109,10 @@ export interface ExamplesDeps {
   readonly availability?: Pick<Availability, 'state' | 'recheck'>;
 }
 
-/** What a load says of itself, on the row of its set. */
 /** What the end of a Delete tells: why it failed (`note`), or nothing. */
 type Told = Pick<ExamplesState, 'note'>;
 
+/** What a load says of itself, on the row of its set. */
 interface LoadReport {
   readonly progress: (next: ExampleLoad) => void;
   /** With `again`, the button to press again (ExampleLoad). */

@@ -390,6 +390,20 @@ describe('blast-db domain discovery & directory assembly', () => {
     ]);
   });
 
+  it("mounts the files of the form's options (psiblast -phi_pattern) at root by name, as the filter lists, and refuses a second file of the same name", () => {
+    const pattern = new File(['ID  PLOOP\nPA  [AG]-x(4)-G-K-[ST]\n'], 'ploop.pat');
+    const seqidList = new File(['seq1\n'], 'keep.ids', { type: 'text/plain' });
+    const assembled = assembleSearchDirectory({ filterFiles: { '-seqidlist': seqidList }, optionFiles: { '-phi_pattern': pattern } });
+    expect(assembled.files.map((entry) => [entry.name, entry.file])).toEqual([
+      ['keep.ids', seqidList],
+      ['ploop.pat', pattern],
+    ]);
+    // A name that is not a path of the run's directory, and two different files under one name.
+    expect(() => assembleSearchDirectory({ optionFiles: { '-phi_pattern': new File(['x'], '..') } })).toThrow('Invalid file name: "..".');
+    const other = new File(['PA  G-K-[ST]\n'], 'keep.ids');
+    expect(() => assembleSearchDirectory({ filterFiles: { '-seqidlist': seqidList }, optionFiles: { '-phi_pattern': other } })).toThrow(/keep\.ids/);
+  });
+
   it("finds taxonomy files in the selected DB's folder (and the folders above it), never a sibling folder's, and omits blastdbEnv for root picks or folders without taxonomy files (F1)", async () => {
     const nested = await discoverBlastDatabases([
       fileWithRelPath('root/subA/a.pin', 'a'),

@@ -6,9 +6,9 @@
 // (losat/ports: run-output.ts), not through these methods. In the page, a sink posts each message
 // to the Data worker itself (data-worker/gateway.ts).
 import { failureName } from 'losat/domain';
-import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKey, RunOutput, StoredOutput } from 'losat/domain';
+import type { CUSTOM_OUTPUT, FastaReader, OutputFormat, OutputPlace, RecordKeys, RunOutput, StoredOutput } from 'losat/domain';
 import type { HspRecord, InputCheck, RunOutputSink, SubjectScores } from 'losat/ports';
-import { OVER_MAX_FASTA, type DatasetRevision } from '../domain/dataset';
+import { OVER_MAX_FASTA, type DatasetRevision, type RevisionSelection } from '../domain/dataset';
 import type { HspTable } from '../domain/hsp-table';
 import { withUnit } from '../domain/units';
 
@@ -25,8 +25,8 @@ export interface RunInput {
   readonly bytes: Uint8Array;
   /** Lower-case hex SHA-256 of `bytes`. */
   readonly sha256: string;
-  /** ID and length of each record from the per-file record tables, in order. */
-  readonly records: readonly RecordKey[];
+  /** ID and length of each record from the per-file record tables, in order, as columns. */
+  readonly records: RecordKeys;
   /**
    * Whether `bytes` was assembled from parts (several sources joined, or a source with records
    * left out; line WQA's D17). Absent for a single unmodified source.
@@ -100,8 +100,8 @@ export interface DatasetStore {
     onRead?: (read: number, size: number) => void,
     signal?: AbortSignal,
   ): Promise<DatasetRevision>;
-  /** A new revision of the same record table that leaves out the records `excluded`. */
-  reviseDataset(revisionId: string, excluded: readonly number[]): Promise<DatasetRevision>;
+  /** A new revision of the same record table that leaves out the records `excluded`, without the table, which the caller has. */
+  reviseDataset(revisionId: string, excluded: readonly number[]): Promise<RevisionSelection>;
   /**
    * The engine input made of the included records of the revisions, in order. A revision
    * that includes every record contributes its source unchanged; a newline is added after

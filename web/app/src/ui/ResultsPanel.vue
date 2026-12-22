@@ -19,7 +19,7 @@ import { shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
-import { isTerminal, runInputRecords } from '../domain/run';
+import { isTerminal, runInputRecord, runInputRecords } from '../domain/run';
 import { toolLabel, toolRunTitle, toolStageLabel } from '../domain/tools';
 import { withUnit } from '../domain/units';
 import { useStore } from './useStore';
@@ -327,12 +327,18 @@ const units = computed(() => {
   return program === undefined ? { query: '', subject: '' } : { query: residueUnit(program.query), subject: residueUnit(program.subject) };
 });
 const plural = (count: number, one: string) => `${formatCount(count)} ${count === 1 ? one : `${one}s`}`;
-const queryRecords = computed(() => (selectedSearch.value === undefined ? [] : runInputRecords(selectedSearch.value, 'query')));
-const subjectRecords = computed(() => (selectedSearch.value === undefined ? [] : runInputRecords(selectedSearch.value, 'subject')));
+/** The record of a role of the selected run when the role has only one (the summary shows its ID and letters). */
+const onlyRecord = (role: 'query' | 'subject') => {
+  const run = selectedSearch.value;
+  return run === undefined || runInputRecords(run, role).count !== 1 ? undefined : runInputRecord(run, role, 0);
+};
+const onlyQuery = computed(() => onlyRecord('query'));
+const onlySubject = computed(() => onlyRecord('subject'));
+const subjectCount = computed(() => (selectedSearch.value === undefined ? 0 : runInputRecords(selectedSearch.value, 'subject').count));
 const readDiffOf = (run: RunView, role: 'query' | 'subject'): string | undefined =>
   readDifferenceText(run.snapshot[role].records, run.record.readRecords?.[role], run.snapshot[role].from?.length ?? 1);
 /** "Results for" (the query list) is for runs of more than one query, as NCBI's. */
-const multiQuery = computed(() => (loaded.value === undefined ? 0 : runInputRecords(loaded.value.run, 'query').length) > 1);
+const multiQuery = computed(() => (loaded.value === undefined ? 0 : runInputRecords(loaded.value.run, 'query').count) > 1);
 
 /** "Show alignment" of the Graphic Summary and the Dot Plot: the Alignments, with the HSP's Range in view. */
 async function toAlignments(id: HspId): Promise<void> {
@@ -460,26 +466,26 @@ function clearFilters(): void {
                   {{ shellWords([selectedSearch.snapshot.queryFile.flag, selectedSearch.snapshot.queryFile.name]) }}
                 </dd>
               </template>
-              <template v-else-if="queryRecords.length === 1">
+              <template v-else-if="onlyQuery !== undefined">
                 <dt>Query ID</dt>
-                <dd data-testid="results-query-id">{{ recordName(queryRecords[0]!.id, 'query', 0, selectedSearch.record.shownIds) }}</dd>
+                <dd data-testid="results-query-id">{{ recordName(onlyQuery.id, 'query', 0, selectedSearch.record.shownIds) }}</dd>
                 <dt>Query Length</dt>
-                <dd data-testid="results-query-length">{{ withUnit(formatCount(queryRecords[0]!.length), units.query) }}</dd>
+                <dd data-testid="results-query-length">{{ withUnit(formatCount(onlyQuery.length), units.query) }}</dd>
               </template>
               <template v-if="selectedSearch.snapshot.database">
                 <dt>Database</dt>
                 <dd data-testid="results-database">{{ selectedSearch.snapshot.database.name }}</dd>
               </template>
-              <template v-else-if="subjectRecords.length === 1">
+              <template v-else-if="onlySubject !== undefined">
                 <dt>Subject ID</dt>
-                <dd data-testid="results-subject-id">{{ recordName(subjectRecords[0]!.id, 'subject', 0, selectedSearch.record.shownIds) }}</dd>
+                <dd data-testid="results-subject-id">{{ recordName(onlySubject.id, 'subject', 0, selectedSearch.record.shownIds) }}</dd>
                 <dt>Subject Length</dt>
-                <dd data-testid="results-subject-length">{{ withUnit(formatCount(subjectLength(subjectRecords[0]!.length, 0, selectedSearch.record.shownIds)), units.subject) }}</dd>
+                <dd data-testid="results-subject-length">{{ withUnit(formatCount(subjectLength(onlySubject.length, 0, selectedSearch.record.shownIds)), units.subject) }}</dd>
               </template>
               <template v-else>
                 <dt>Subjects</dt>
                 <dd data-testid="results-subjects">
-                  {{ inputLabel(selectedSearch.snapshot.subject) }}, {{ plural(subjectRecords.length, 'record') }}
+                  {{ inputLabel(selectedSearch.snapshot.subject) }}, {{ plural(subjectCount, 'record') }}
                 </dd>
               </template>
               <template v-if="state.phase === 'ready' && state.rounds.length > 1">

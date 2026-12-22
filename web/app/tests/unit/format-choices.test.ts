@@ -2,7 +2,7 @@
 // for a completed search, every format of its program by BLAST+'s names, the run's own value first in the Outputs and in
 // its place (or last, with words) in "Download All"; for a failed run, the outputs that it kept.
 import { describe, expect, it } from 'vitest';
-import { CUSTOM_OUTPUT, type ProgramId } from 'losat/domain';
+import { CUSTOM_OUTPUT, recordKeys, type ProgramId } from 'losat/domain';
 import type { RunView } from '../../src/application/coordinator';
 import { downloadFormats, formatChoices } from '../../src/application/format-choices';
 import { archiveOf, keptOutputOf } from '../../src/application/run-kept';
@@ -17,7 +17,7 @@ import type { ArchiveLoss, FailedOutput } from '../../src/ports/data';
 function view(
   options: { program?: ProgramId; outfmt?: string; status?: RunView['status']; failed?: readonly FailedOutput[]; archiveLost?: ArchiveLoss; archiveBytes?: number | null } = {},
 ): RunView {
-  const input = { name: 'x.fa', bytes: new Uint8Array(), sha256: '0', revisionIds: [], records: [{ id: 'q', length: 4 }] };
+  const input = { name: 'x.fa', bytes: new Uint8Array(), sha256: '0', revisionIds: [], records: recordKeys([{ id: 'q', length: 4 }]) };
   const program = options.program ?? 'blastn';
   const argv = [program, '-query', 'q.fa', '-subject', 's.fa', ...(options.outfmt === undefined ? [] : ['-outfmt', options.outfmt])];
   const archiveBytes = options.archiveLost === undefined ? (options.archiveBytes === undefined ? 8 : options.archiveBytes) : null;

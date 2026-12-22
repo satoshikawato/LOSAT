@@ -14,6 +14,7 @@
 import {
   ARCHIVE_STREAM,
   failureText,
+  recordKeys,
   WINDOW_MASKER_FLAG,
   WINDOW_MASKER_TAXID_FLAG,
   type DirectoryFile,
@@ -820,7 +821,7 @@ export class Coordinator {
   /** The input of a run that reads none (one that prints the command line's help or version): no bytes, no records. */
   private async noInput(name: string): Promise<InputSnapshot> {
     const bytes = new Uint8Array(0);
-    return Object.freeze({ name, bytes, sha256: await this.deps.digest(bytes), revisionIds: Object.freeze([]), records: Object.freeze([]) });
+    return Object.freeze({ name, bytes, sha256: await this.deps.digest(bytes), revisionIds: Object.freeze([]), records: recordKeys([]) });
   }
 
   /**
@@ -1228,7 +1229,7 @@ export class Coordinator {
       }
       const { bytes, sha256, records, assembled } = await runInput;
       // Pasted text is a file that LOSAT made, named by the run (`inputName`): the page offers it with the run (line WQA's D22, DECISIONS 44).
-      const from = 'dataset' in input ? input.dataset.from : 'text' in input ? [{ name: 'pasted text', records: records.length, leftOut: [], leftOutCount: 0 }] : undefined;
+      const from = 'dataset' in input ? input.dataset.from : 'text' in input ? [{ name: 'pasted text', records: records.count, leftOut: [], leftOutCount: 0 }] : undefined;
       return Object.freeze({
         name,
         bytes,

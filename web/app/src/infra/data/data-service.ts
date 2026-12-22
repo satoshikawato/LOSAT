@@ -19,7 +19,7 @@ import {
   type FastaReader,
   type RecordColumns,
   type OutputPlace,
-  type RecordKey,
+  type RecordKeys,
   type RunOutput,
   type StoredOutput,
 } from 'losat/domain';
@@ -40,13 +40,16 @@ import {
   type SubjectScores,
 } from 'losat/ports';
 import {
-  includedRecords,
+  copyRecordTable,
+  forEachIncluded,
+  includedCount,
+  kindCode,
   MAX_FASTA_BYTES,
   normalizeExclusion,
-  recordKey,
   sameReader,
-  type DatasetRecord,
   type DatasetRevision,
+  type RecordTable,
+  type RevisionSelection,
 } from '../../domain/dataset';
 import { fastaParser, programById } from '../../domain/programs';
 import { estimateKind } from '../../domain/sequence-kind';
@@ -303,7 +306,8 @@ export class DataService implements DataGateway {
       excluded: Object.freeze([]),
       ...(stop === undefined ? {} : { readerError: Object.freeze({ offset: stop.offset, defline: stop.defline, message: stop.message }) }),
     });
-    return revision;
+    // The page gets the table in buffers of its own, which the Data worker's channel moves (rpc.ts): this one stays for runs.
+    return Object.freeze({ ...revision, records: copyRecordTable(revision.records) });
   }
 
   /**
@@ -318,14 +322,15 @@ export class DataService implements DataGateway {
     return first.scanned.value;
   }
 
-  async reviseDataset(revisionId: string, excluded: readonly number[]): Promise<DatasetRevision> {
+  async reviseDataset(revisionId: string, excluded: readonly number[]): Promise<RevisionSelection> {
     const base = this.revision(revisionId);
-    const revision = this.keep({
+    const { records, ...selection } = this.keep({
       ...base,
       revisionId: this.deps.newToken(),
-      excluded: normalizeExclusion(excluded, base.records.length),
+      excluded: normalizeExclusion(excluded, base.records.count),
     });
-    return revision;
+    void records;
+    return selection;
   }
 
   async buildRunInput(revisionIds: readonly string[]): Promise<RunInput> {
@@ -348,18 +353,17 @@ export class DataService implements DataGateway {
    */
   private async assembleRunInput(
     revisionIds: readonly string[],
-  ): Promise<{ readonly bytes: Uint8Array; readonly records: readonly RecordKey[]; readonly assembled: boolean }> {
+  ): Promise<{ readonly bytes: Uint8Array; readonly records: RecordKeys; readonly assembled: boolean }> {
     if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');
     this.checkRunInputBytes(revisionIds);
     const parts: Uint8Array[] = [];
-    const records: RecordKey[] = [];
+    const read: DatasetRevision[] = [];
     let assembled = revisionIds.length > 1;
     let hasLf = false;
     let hasCr = false;
     for (const revisionId of revisionIds) {
       const revision = this.revision(revisionId);
       const file = this.source(revision.sourceId);
-      const included = includedRecords(revision);
       const stop = revision.readerError?.offset;
       if (revision.excluded.length > 0) assembled = true;
       const bytes = await readRanges(file, runInputRanges(revision, file.size));
@@ -380,12 +384,12 @@ export class DataService implements DataGateway {
         if (!hasLf && bytes.includes(LF)) hasLf = true;
         if (!hasCr && bytes.includes(CR)) hasCr = true;
       }
-      for (const record of included) records.push(recordKey(record));
+      read.push(revision);
       if (stop !== undefined) break;
     }
     // The line ends added between the parts count too.
     if (parts.reduce((sum, part) => sum + part.length, 0) > this.maxInputBytes) throw new InputTooLargeError(true);
-    return { bytes: concatBytes(parts), records: Object.freeze(records), assembled };
+    return { bytes: concatBytes(parts), records: includedKeys(read), assembled };
   }
 
   /** Refuses the revisions whose parts of a run input hold too much together, by their sizes: nothing is read. */
@@ -1103,15 +1107,14 @@ function pageMemory(error: unknown): unknown {
 }
 
 /**
- * The record table of a revision, made in one pass over the index scan's columns: each record's fields
- * without its letter counts, and the kind that they suggest (`estimateKind`). Rejects a record table
- * whose offsets do not describe ordered records inside the source, and the offset of a reader's error
- * (`stop`) that is not after them inside the source. Only a first record without a defline starts its
- * sequence at its header offset (both 0).
+ * The record table of a revision, made in one pass over the index scan's columns: its IDs, lengths and offsets as the scan
+ * gives them, and the kind that each record's letter counts suggest (`estimateKind`) in place of the counts. Rejects a record
+ * table whose offsets do not describe ordered records inside the source, and the offset of a reader's error (`stop`) that is
+ * not after them inside the source. Only a first record without a defline starts its sequence at its header offset (both 0).
  */
-function recordTable(columns: RecordColumns, size: number, stop: number | undefined): readonly DatasetRecord[] {
-  const { ids, lengths, headerOffsets, sequenceOffsets, endOffsets, countEnds, countLetters, countValues } = columns;
-  const table: DatasetRecord[] = [];
+function recordTable(columns: RecordColumns, size: number, stop: number | undefined): RecordTable {
+  const { headerOffsets, sequenceOffsets, endOffsets, countEnds, countLetters, countValues } = columns;
+  const kinds = new Uint8Array(columns.count);
   let previousEnd = 0;
   let countStart = 0;
   for (let i = 0; i < columns.count; i++) {
@@ -1122,24 +1125,45 @@ function recordTable(columns: RecordColumns, size: number, stop: number | undefi
       previousEnd <= header && (header < sequence || (i === 0 && header === 0 && sequence === 0)) && sequence <= end && end <= size;
     if (!ordered) throw new Error(`the index scan returned an invalid record table (record ${i + 1})`);
     previousEnd = end;
-    const entry: { -readonly [K in keyof DatasetRecord]: DatasetRecord[K] } = {
-      index: i,
-      id: ids[i]!,
-      header_offset: header,
-      sequence_offset: sequence,
-      end_offset: end,
-      length: lengths[i]!,
-    };
     const countEnd = countEnds[i]!;
-    const kind = estimateKind(countLetters, countValues, countStart, countEnd);
+    kinds[i] = kindCode(estimateKind(countLetters, countValues, countStart, countEnd));
     countStart = countEnd;
-    if (kind !== undefined) entry.kind = kind;
-    table.push(Object.freeze(entry));
   }
   if (stop !== undefined && !(Number.isSafeInteger(stop) && previousEnd <= stop && stop <= size)) {
     throw new Error('the index scan returned an invalid offset of the reader\'s error');
   }
-  return Object.freeze(table);
+  const { count, idBytes, idEnds, lengths } = columns;
+  return Object.freeze({ count, idBytes, idEnds, lengths, headerOffsets, sequenceOffsets, endOffsets, kinds });
+}
+
+/**
+ * The IDs and lengths of the records that the revisions include, in order (`RunInput.records`): the bytes of their IDs copied
+ * from the tables, no string per record.
+ */
+function includedKeys(revisions: readonly DatasetRevision[]): RecordKeys {
+  let count = 0;
+  let idLength = 0;
+  for (const { records: table, excluded } of revisions) {
+    count += includedCount(table, excluded);
+    forEachIncluded(table, excluded, (i) => (idLength += table.idEnds[i]! + 1 - (i === 0 ? 0 : table.idEnds[i - 1]! + 1)));
+  }
+  const idBytes = new Uint8Array(idLength);
+  const idEnds = new Float64Array(count);
+  const lengths = new Float64Array(count);
+  let record = 0;
+  let at = 0;
+  for (const { records: table, excluded } of revisions) {
+    forEachIncluded(table, excluded, (i) => {
+      const start = i === 0 ? 0 : table.idEnds[i - 1]! + 1;
+      const end = table.idEnds[i]! + 1;
+      idBytes.set(table.idBytes.subarray(start, end), at);
+      at += end - start;
+      idEnds[record] = at - 1;
+      lengths[record] = table.lengths[i]!;
+      record++;
+    });
+  }
+  return Object.freeze({ count, idBytes, idEnds, lengths });
 }
 
 /**
@@ -1169,11 +1193,16 @@ async function* readChunks(
  */
 function runInputRanges(revision: DatasetRevision, size: number): ReadonlyArray<readonly [number, number]> {
   if (revision.excluded.length === 0) return [[0, size]];
-  const stop = revision.readerError?.offset;
-  return [
-    ...includedRecords(revision).map((record) => [record.header_offset, record.end_offset] as const),
-    ...(stop === undefined ? [] : [[stop, size] as const]),
-  ];
+  const { records: table, excluded, readerError } = revision;
+  // Ranges that touch are one range: a range for each run of included records, not for each record.
+  const ranges: Array<[number, number]> = [];
+  forEachIncluded(table, excluded, (i) => {
+    const last = ranges[ranges.length - 1];
+    if (last !== undefined && last[1] === table.headerOffsets[i]) last[1] = table.endOffsets[i]!;
+    else ranges.push([table.headerOffsets[i]!, table.endOffsets[i]!]);
+  });
+  if (readerError !== undefined) ranges.push([readerError.offset, size]);
+  return ranges;
 }
 
 async function readRange(file: Blob, start: number, end: number): Promise<Uint8Array> {

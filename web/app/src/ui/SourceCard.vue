@@ -4,14 +4,13 @@
 // card's words after its name; "Remove" and "Put each accession on its own line" ask the role's
 // block, which moves the focus on, and the buttons that rewrite the box keep it on the card (rewrite).
 import { computed, nextTick, ref, watch } from 'vue';
-import type { InputRole } from 'losat/domain';
+import { recordId, type InputRole } from 'losat/domain';
 import type { DraftSource, DraftState, SearchDraft, SubjectForDatabase } from '../application/draft';
 import type { SubjectDatabase } from '../application/subject-database';
-import { cannotFollow, cannotFollowText, includedOf, noSequenceOf, queryEndBefore } from '../application/draft';
+import { cannotFollow, cannotFollowText, includedCountOf, noSequenceOf, queryEndBefore } from '../application/draft';
 import { accessionsOnALine, isSeqIdReason, pointsToFetch } from '../domain/accession';
-import { duplicateIds, MAKE_IN_TOOLS } from '../domain/dataset';
+import { duplicateCount as duplicatesIn, duplicateMarks, includedLetters, includedOfKind, MAKE_IN_TOOLS } from '../domain/dataset';
 import { programById, residueUnit, sequenceKind } from '../domain/programs';
-import { looksLikeOtherKind } from '../domain/sequence-kind';
 import { withUnit } from '../domain/units';
 import { announce } from './announcer';
 import { formatBytes, formatCount } from './format';
@@ -34,13 +33,15 @@ defineEmits<{ remove: []; splitAccessions: [] }>();
 
 const kind = computed(() => sequenceKind(programById(props.state.program), props.role));
 const unit = computed(() => residueUnit(kind.value));
-const records = computed(() => props.source.base?.records ?? []);
-const included = computed(() => includedOf(props.source));
-const totalLength = computed(() => included.value.reduce((sum, record) => sum + record.length, 0));
-const duplicates = computed(() => duplicateIds(records.value));
-const duplicateCount = computed(() => records.value.filter((record) => duplicates.value.has(record.id)).length);
-const otherKind = computed(
-  () => included.value.filter((record) => looksLikeOtherKind(record.kind, kind.value)).length,
+// The record table's columns: each count below is one pass over them, and a record's ID is read only where it is shown.
+const table = computed(() => props.source.base?.records);
+const recordCount = computed(() => table.value?.count ?? 0);
+const includedCount = computed(() => includedCountOf(props.source));
+const totalLength = computed(() => (table.value === undefined ? 0 : includedLetters(table.value, props.source.excluded)));
+const duplicates = computed(() => (table.value === undefined ? new Uint8Array(0) : duplicateMarks(table.value)));
+const duplicateCount = computed(() => (table.value === undefined ? 0 : duplicatesIn(table.value)));
+const otherKind = computed(() =>
+  table.value === undefined ? 0 : includedOfKind(table.value, props.source.excluded, kind.value === 'nucleotide' ? 'protein' : 'nucleotide'),
 );
 /** The line while the source is read: the share of its bytes the scan has taken, once the first chunk is read (line WUX, 2026-12-01). */
 const readingText = computed(() =>
@@ -152,7 +153,7 @@ const followsNotText = computed(() => `This input ${cannotFollowText(props.sourc
 const stopsAtStart = computed(
   () =>
     (props.source.status === 'failed' && !unread.value) ||
-    (props.source.status === 'ready' && props.source.base?.readerError !== undefined && records.value.length === 0),
+    (props.source.status === 'ready' && props.source.base?.readerError !== undefined && recordCount.value === 0),
 );
 /**
  * A pasted text of accessions only that are not one per line (WA2-OP-04): Fetch takes them one per line, so the card offers
@@ -266,7 +267,7 @@ const verdict = computed(() => {
     endedBy.value?.key,
     sourcesAfter.value,
     followsNot.value,
-    included.value.length === 0,
+    includedCount.value === 0,
     noSequence.value,
     otherKind.value,
     otherKind.value > 0 ? kind.value : '',
@@ -359,8 +360,8 @@ watch(verdict, (now) => {
     </template>
     <template v-else>
       <p class="summary" :data-testid="`${testid}-summary`">
-        {{ formatCount(records.length) }} {{ records.length === 1 ? 'record' : 'records' }}
-        <template v-if="included.length !== records.length">({{ formatCount(included.length) }} included)</template>
+        {{ formatCount(recordCount) }} {{ recordCount === 1 ? 'record' : 'records' }}
+        <template v-if="includedCount !== recordCount">({{ formatCount(includedCount) }} included)</template>
         · {{ withUnit(formatCount(totalLength), unit) }}
       </p>
 
@@ -421,7 +422,7 @@ watch(verdict, (now) => {
           :data-testid="`${testid}-exclude-refused`"
           @click="draft.setIncluded(role, source.key, [refusedRecord], false)"
         >
-          Exclude record #{{ refusedRecord + 1 }} ({{ records[refusedRecord]?.id }})
+          Exclude record #{{ refusedRecord + 1 }} ({{ table !== undefined && refusedRecord < table.count ? recordId(table, refusedRecord) : undefined }})
         </button>
       </div>
       <p v-else-if="source.check?.state === 'error' && source.check.unavailable" class="muted" :data-testid="`${testid}-check`" data-check="error">

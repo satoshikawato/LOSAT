@@ -1,6 +1,6 @@
 // The words for what an input that is not the user's file as given is made of (InputSnapshot.from; line WQA's D22,
 // 2026-11-23): the run's Run details, its header and its Outputs say which records a file left out.
-import type { RecordKey } from 'losat/domain';
+import { recordKeyAt, sameRecordId, type RecordKey, type RecordKeys } from 'losat/domain';
 import type { InputPart } from './run';
 
 /** The most IDs a sentence names, and a part keeps; the rest are counted. */
@@ -64,31 +64,29 @@ export function inputLabel(input: { readonly name: string; readonly from?: reado
  * parts (line WQA's D17). Undefined when they agree.
  */
 export function readDifferenceText(
-  tableRecords: readonly RecordKey[],
-  readRecords: readonly RecordKey[] | undefined,
+  tableRecords: RecordKeys,
+  readRecords: RecordKeys | undefined,
   partCount: number,
 ): string | undefined {
   if (readRecords === undefined) return undefined;
   const multiple = partCount > 1;
-  if (readRecords.length !== tableRecords.length) {
+  if (readRecords.count !== tableRecords.count) {
     if (multiple) {
-      return `Read as one file, as the command line reads it, these give ${records(readRecords.length)} (${count(tableRecords.length)} when each file is read alone).`;
+      return `Read as one file, as the command line reads it, these give ${records(readRecords.count)} (${count(tableRecords.count)} when each file is read alone).`;
     }
-    return `Read as one file, as the command line reads it, this selection gives ${records(readRecords.length)} (${count(tableRecords.length)} in the record table).`;
+    return `Read as one file, as the command line reads it, this selection gives ${records(readRecords.count)} (${count(tableRecords.count)} in the record table).`;
   }
   let diffCount = 0;
   let first = -1;
-  for (let i = 0; i < tableRecords.length; i++) {
-    const want = tableRecords[i]!;
-    const got = readRecords[i]!;
-    if (want.id !== got.id || want.length !== got.length) {
+  for (let i = 0; i < tableRecords.count; i++) {
+    if (tableRecords.lengths[i] !== readRecords.lengths[i] || !sameRecordId(tableRecords, i, readRecords, i)) {
       if (first < 0) first = i;
       diffCount++;
     }
   }
   if (diffCount === 0) return undefined;
-  const want = tableRecords[first]!;
-  const got = readRecords[first]!;
+  const want = recordKeyAt(tableRecords, first);
+  const got = recordKeyAt(readRecords, first);
   const nameOf = (record: RecordKey) => (record.id === '' ? 'untitled' : `"${record.id}"`);
   const detail =
     want.id === got.id

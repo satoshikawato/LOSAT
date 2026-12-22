@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { EngineAllocationError, EngineStoppedError, RunOutputWriter, sha256Hex, UnavailableError } from 'losat';
-import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
+import { ARCHIVE_STREAM, CUSTOM_OUTPUT, OUTPUT_FORMATS, recordColumns, recordKeyAt, recordKeyList, recordKeys, type FastaReader, type IndexedRecord, type StoredOutput } from 'losat/domain';
 import type { Compression, FileInflater, RecordScanner } from 'losat/ports';
 import { MEMORY_FULL_MESSAGE, RESULTS_REMOVED_MESSAGE, StorageRemovedError } from '../../src/infra/data/block-store';
+import { tableRecord, type RecordTable } from '../../src/domain/dataset';
 import { DataService, STORED_CHECK_READS, type DataServiceDeps } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { REFUSED_REASON } from '../../src/infra/data/session';
@@ -37,6 +38,8 @@ function service(overrides: Partial<DataServiceDeps> & { store?: MemoryBlockStor
   return { data, store };
 }
 
+const rows = (t: RecordTable) => Array.from({ length: t.count }, (_, i) => tableRecord(t, i));
+
 const THREE = '>a one\nACGT\nAC\n>b\nGG\n>c three\nTTT';
 /** The engine's readers of kinds 1 and 2: BLASTN's query and BLASTP's query, with NCBI's data loaders on. */
 const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false };
@@ -52,12 +55,12 @@ describe('DataService sources and record tables', () => {
     expect(Object.isFrozen(revision)).toBe(true);
     expect(Object.isFrozen(revision.records)).toBe(true);
     expect(revision.excluded).toEqual([]);
-    expect(revision.records).toEqual([
+    expect(rows(revision.records)).toEqual([
       { index: 0, id: 'a', header_offset: 0, sequence_offset: 7, end_offset: 15, length: 6, kind: 'nucleotide' },
       { index: 1, id: 'b', header_offset: 15, sequence_offset: 18, end_offset: 21, length: 2, kind: 'nucleotide' },
       { index: 2, id: 'c', header_offset: 21, sequence_offset: 30, end_offset: 33, length: 3, kind: 'nucleotide' },
     ]);
-    for (const record of revision.records) expect(Object.isFrozen(record)).toBe(true);
+    for (const record of rows(revision.records)) expect(Object.isFrozen(record)).toBe(true);
   });
 
   // Line WUX (2026-12-01): NCBI pdbaa as a subject (100.9 MB, 156,894 records, deflines up to 168,784 characters, with ^A
@@ -68,7 +71,7 @@ describe('DataService sources and record tables', () => {
     const { data } = service({ readChunkBytes: 7 });
     const source = await data.addSource(new File(['>a\nACGT\n>b\nMKLV\n>c\n*\n>d\nACGTN\n'], 'mixed.fa'));
     const revision = await data.indexSource(source.sourceId, PROTEIN);
-    expect(revision.records).toEqual([
+    expect(rows(revision.records)).toEqual([
       { index: 0, id: 'a', header_offset: 0, sequence_offset: 3, end_offset: 8, length: 4, kind: 'nucleotide' },
       { index: 1, id: 'b', header_offset: 8, sequence_offset: 11, end_offset: 16, length: 4, kind: 'protein' },
       { index: 2, id: 'c', header_offset: 16, sequence_offset: 19, end_offset: 21, length: 1 },
@@ -89,9 +92,9 @@ describe('DataService sources and record tables', () => {
     const reads: Array<readonly [number, number]> = [];
     const revision = await data.indexSource(source.sourceId, PROTEIN, (read, size) => reads.push([read, size]));
     expect(digested).toEqual([]);
-    expect(revision.records).toHaveLength(count);
-    expect(revision.records[7]!.id).toBe(long.slice(0, long.indexOf(' ')));
-    for (const record of revision.records) {
+    expect(revision.records.count).toBe(count);
+    expect(tableRecord(revision.records, 7).id).toBe(long.slice(0, long.indexOf(' ')));
+    for (const record of rows(revision.records)) {
       expect(Object.keys(record).sort()).toEqual(
         record.index === 3
           ? ['end_offset', 'header_offset', 'id', 'index', 'length', 'sequence_offset']
@@ -110,12 +113,12 @@ describe('DataService sources and record tables', () => {
     const text = '>dup First Header\nacgtACGT\n>dup second\nGGCC\n';
     const source = await data.addSource(new File([text], 'dup.fa'));
     const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
-    expect(revision.records.map((r) => [r.index, r.id, r.length])).toEqual([
+    expect(rows(revision.records).map((r) => [r.index, r.id, r.length])).toEqual([
       [0, 'dup', 8],
       [1, 'dup', 4],
     ]);
     // The reader stores residues upper case; the extracted record keeps the original bytes.
-    expect(revision.records[0]!.kind).toBe('nucleotide');
+    expect(tableRecord(revision.records, 0).kind).toBe('nucleotide');
     const second = await data.reviseDataset(revision.revisionId, [0]);
     const input = await data.buildRunInput([second.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>dup second\nGGCC\n');
@@ -129,8 +132,8 @@ describe('DataService sources and record tables', () => {
     const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
     const excluded = await data.reviseDataset(revision.revisionId, [0]);
     const input = await data.buildRunInput([excluded.revisionId]);
-    expect(input.records).toHaveLength(count - 1);
-    expect(input.records[0]).toEqual({ id: 'r1', length: 1 });
+    expect(input.records.count).toBe(count - 1);
+    expect(recordKeyAt(input.records, 0)).toEqual({ id: 'r1', length: 1 });
     expect(await data.checkInput(NUCLEOTIDE, [excluded.revisionId])).toMatchObject({ ok: true });
   }, 60_000);
 
@@ -141,7 +144,7 @@ describe('DataService sources and record tables', () => {
     const text = '>a\nACGT\n>b\nAC\n>c\n$$$$\n>d\nACGT\n';
     const source = await data.addSource(new File([text], 'stop.fa'));
     const revision = await data.indexSource(source.sourceId, NUCLEOTIDE);
-    expect(revision.records.map((record) => record.id)).toEqual(['a', 'b']);
+    expect(rows(revision.records).map((record) => record.id)).toEqual(['a', 'b']);
     expect(revision.readerError).toEqual({
       offset: 14,
       defline: true,
@@ -149,7 +152,7 @@ describe('DataService sources and record tables', () => {
     });
     const whole = await data.buildRunInput([revision.revisionId]);
     expect(decoder.decode(whole.bytes)).toBe(text);
-    expect(whole.records).toEqual([
+    expect(recordKeyList(whole.records)).toEqual([
       { id: 'a', length: 4 },
       { id: 'b', length: 2 },
     ]);
@@ -157,15 +160,15 @@ describe('DataService sources and record tables', () => {
     expect(excluded.readerError).toEqual(revision.readerError);
     const input = await data.buildRunInput([excluded.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>b\nAC\n>c\n$$$$\n>d\nACGT\n');
-    expect(input.records).toEqual([{ id: 'b', length: 2 }]);
+    expect(recordKeyList(input.records)).toEqual([{ id: 'b', length: 2 }]);
     const later = await data.addSource(new File(['>e\nACGT\n'], 'later.fa'));
     const laterRevision = await data.indexSource(later.sourceId, NUCLEOTIDE);
     const joined = await data.buildRunInput([revision.revisionId, laterRevision.revisionId]);
     expect(decoder.decode(joined.bytes)).toBe(text);
-    expect(joined.records).toHaveLength(2);
+    expect(joined.records.count).toBe(2);
     expect(await data.checkInput(NUCLEOTIDE, [excluded.revisionId])).toEqual({
       ok: true,
-      records: [{ id: 'b', length: 2 }],
+      records: recordKeys([{ id: 'b', length: 2 }]),
       readerError: "LOSAT query error: FASTA input: Near line 4, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.",
     });
     expect(await data.checkInput({ program: 'blastn', role: 'subject', dataLoaders: true, parseDeflines: false }, [revision.revisionId])).toMatchObject({ ok: false });
@@ -225,7 +228,7 @@ describe('DataService sources and record tables', () => {
     const input = await data.buildRunInput([revision.revisionId]);
     expect(decoder.decode(input.bytes)).toBe(text);
     expect(input.sha256).toBe(sha256(text));
-    expect(input.records).toEqual([
+    expect(recordKeyList(input.records)).toEqual([
       { id: 'a', length: 6 },
       { id: 'b', length: 2 },
       { id: 'c', length: 3 },
@@ -238,7 +241,7 @@ describe('DataService sources and record tables', () => {
     const revision = await data.reviseDataset((await data.indexSource(source.sourceId, NUCLEOTIDE)).revisionId, [1]);
     const input = await data.buildRunInput([revision.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>a one\nACGT\nAC\n>c three\nTTT');
-    expect(input.records).toEqual([
+    expect(recordKeyList(input.records)).toEqual([
       { id: 'a', length: 6 },
       { id: 'c', length: 3 },
     ]);
@@ -250,7 +253,7 @@ describe('DataService sources and record tables', () => {
     const second = await data.indexSource((await data.addSource(new File(['>y\nGG\n'], 'y.fa'))).sourceId, NUCLEOTIDE);
     const input = await data.buildRunInput([first.revisionId, second.revisionId, first.revisionId]);
     expect(decoder.decode(input.bytes)).toBe('>x\nAC\n>y\nGG\n>x\nAC');
-    expect(input.records.map((r) => r.id)).toEqual(['x', 'y', 'x']);
+    expect(recordKeyList(input.records).map((r) => r.id)).toEqual(['x', 'y', 'x']);
     // A source whose records are all left out adds nothing, not even the newline.
     const none = await data.reviseDataset(second.revisionId, [0]);
     expect(decoder.decode((await data.buildRunInput([first.revisionId, none.revisionId])).bytes)).toBe('>x\nAC');
@@ -279,13 +282,13 @@ describe('DataService sources and record tables', () => {
     // Single unmodified source: not assembled, no rescan.
     const single = await data.buildRunInput([crFinal.revisionId]);
     expect(single.assembled).toBeUndefined();
-    expect(single.records).toEqual([{ id: 'c', length: 4 }]);
+    expect(recordKeyList(single.records)).toEqual([{ id: 'c', length: 4 }]);
 
     // Pure-CR without trailing CR + pure-CR gets a CR separator (not LF) and is marked assembled.
     const crJoined = await data.buildRunInput([crNoFinal.revisionId, crFinal.revisionId]);
     expect(decoder.decode(crJoined.bytes)).toBe('>a\rACGT\r>b\rGGCC\r>c\rTTTT\r');
     expect(crJoined.assembled).toBe(true);
-    expect(crJoined.records.map((r) => [r.id, r.length])).toEqual([
+    expect(recordKeyList(crJoined.records).map((r) => [r.id, r.length])).toEqual([
       ['a', 4],
       ['b', 4],
       ['c', 4],
@@ -308,7 +311,7 @@ describe('DataService sources and record tables', () => {
     const selected = await data.reviseDataset(crNoFinal.revisionId, [0]);
     const selectedInput = await data.buildRunInput([selected.revisionId]);
     expect(selectedInput.assembled).toBe(true);
-    expect(selectedInput.records).toEqual([{ id: 'b', length: 4 }]);
+    expect(recordKeyList(selectedInput.records)).toEqual([{ id: 'b', length: 4 }]);
 
     // buildRunInput never calls the scanner again.
     expect(scans).toBe(5);
@@ -1039,14 +1042,14 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     expect(scans).toBe(1);
     const inOnePass = await data.indexSource(source.sourceId, NUCLEOTIDE);
     expect(scans).toBe(1);
-    expect(inOnePass.records.map((record) => record.id)).toEqual(['first', 'late', 'last']);
+    expect(rows(inOnePass.records).map((record) => record.id)).toEqual(['first', 'late', 'last']);
     // The same table as a scan of the inflated file, which every later index of the source makes; the file is not inflated again.
     const again = await data.indexSource(source.sourceId, NUCLEOTIDE);
     expect(scans).toBe(2);
-    expect(again.records).toEqual(inOnePass.records);
+    expect(rows(again.records)).toEqual(rows(inOnePass.records));
     expect(calls.filter((call) => call.startsWith('open'))).toEqual(['open x.fa.gz']);
     // The inflated bytes stay readable by their place: the letters of a late record.
-    const late = inOnePass.records[1]!;
+    const late = tableRecord(inOnePass.records, 1);
     const { bytes } = await data.buildRunInput([(await data.reviseDataset(inOnePass.revisionId, [0, 2])).revisionId]);
     expect(decoder.decode(bytes)).toBe(LARGE.slice(late.header_offset, late.end_offset));
     expect(decoder.decode(bytes)).toBe('>late one\nGGCCTTAA\n');
@@ -1057,7 +1060,7 @@ describe('DataService sources named .gz, .bz2 or .zst (the inflation port)', () 
     const { data } = service({ inflater });
     const source = await data.addSource(new File([THREE], 'x.fa.gz'), PROTEIN);
     expect((await data.indexSource(source.sourceId, NUCLEOTIDE)).parser).toBe(1);
-    expect((await data.indexSource(source.sourceId, PROTEIN)).records).toHaveLength(3);
+    expect((await data.indexSource(source.sourceId, PROTEIN)).records.count).toBe(3);
   });
 
   it("keeps a source whose scan failed, with the scan's error for its index, unless the file itself is damaged", async () => {

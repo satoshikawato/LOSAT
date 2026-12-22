@@ -3,9 +3,10 @@
 // each of which returns a promise. Errors keep their name and message (`failureText`: fixed words for a reason that
 // cannot be read).
 //
-// Transfer rule, one for both ways: a typed array (a Uint8Array, or a column of an HSP table) that owns its whole buffer,
-// given as an argument of a call or of an update, or as its result, or as a property of one of them, is transferred
-// instead of copied; everything else is copied. A caller therefore passes, and a served object returns, buffers that it
+// Transfer rule, one for both ways: a typed array (a Uint8Array, or a column of an HSP table or of a record table) that owns
+// its whole buffer, given as an argument of a call or of an update, or as its result, or as a property of one of them or of a
+// plain object among their properties (a revision's record table, a run input's records), is transferred instead of copied;
+// everything else is copied. A caller therefore passes, and a served object returns, buffers that it
 // does not keep: a chunk of a tool run's output (DataGateway.toolOutput), a part of a counts file
 // (CountsStore.appendCounts), the bytes of a read. Until line WQA's D49b (2026-12-04) arguments were copied: a tool run's
 // output, whose buffers moved over a MessagePort before #1899, was copied on its way to the Data worker.
@@ -255,7 +256,10 @@ export function rpcClient<T extends object>(endpoint: RpcEndpoint, methods: read
   return client as T;
 }
 
-/** The buffers of a message to transfer (the transfer rule above): those of `values`, and of their properties, that own them whole. */
+/**
+ * The buffers of a message to transfer (the transfer rule above): those of `values`, of their properties, and of the properties
+ * of plain objects among these, at any depth, that own them whole. Arrays below `values` are not looked into.
+ */
 function transferables(values: readonly unknown[]): Transferable[] {
   const found: Transferable[] = [];
   const add = (item: unknown) => {
@@ -270,10 +274,17 @@ function transferables(values: readonly unknown[]): Transferable[] {
       found.push(item.buffer);
     }
   };
+  const addPlain = (item: unknown) => {
+    add(item);
+    if (typeof item !== 'object' || item === null) return;
+    const prototype = Object.getPrototypeOf(item);
+    if (prototype !== Object.prototype && prototype !== null) return;
+    for (const inner of Object.values(item)) addPlain(inner);
+  };
   for (const value of values) {
     add(value);
     if (typeof value === 'object' && value !== null && !ArrayBuffer.isView(value)) {
-      for (const item of Object.values(value)) add(item);
+      for (const item of Object.values(value)) addPlain(item);
     }
   }
   return found;

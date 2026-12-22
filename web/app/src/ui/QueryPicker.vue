@@ -12,7 +12,7 @@ const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
 const ROW_PX = 30;
 const selectedPosition = computed(() => props.state.queries.findIndex((query) => query.qIdx === props.state.qIdx));
 const unit = computed(() => props.state.loaded?.units.query ?? '');
-const total = computed(() => (props.state.loaded === undefined ? 0 : runInputRecords(props.state.loaded.run, 'query').length));
+const total = computed(() => (props.state.loaded === undefined ? 0 : runInputRecords(props.state.loaded.run, 'query').count));
 
 function setText(event: Event): void {
   const queryText = (event.target as HTMLInputElement).value;

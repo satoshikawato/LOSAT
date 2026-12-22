@@ -129,13 +129,13 @@ pub(super) fn print_object(
     }
     let mut scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, SAM_FORMAT)?;
+    scope.replay_subjects(&aligns, SAM_FORMAT, None)?;
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
     let prefetches = aligns.runs;
     let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None, None))
+        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched_subjects = subjects.sources.len();

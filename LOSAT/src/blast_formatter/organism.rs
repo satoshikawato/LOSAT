@@ -209,10 +209,10 @@ pub(super) fn print_object(
     // no prolog); `INT_MAX` prefetches as no value does (rows of18_prefetch_max*).
     prefetch_limit?;
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, ORGANISM_FORMAT)?;
+    scope.replay_subjects(&aligns, ORGANISM_FORMAT, None)?;
     let prefetches = aligns.runs;
     let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None, None))
+        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched = prefetch.loaded;

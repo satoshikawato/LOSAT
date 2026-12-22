@@ -215,12 +215,12 @@ fn xml2_readded_subject_scope_conflicts_for_a_location_no_lookup_kept() {
         version: Some(1),
         ..TextseqId::default()
     });
-    let keys: FxHashSet<FoundKey> = FoundKey::of(&gb1).into_iter().collect();
+    let keys = KeptAnswers::of_keys(FoundKey::of(&gb1));
     let readded = QueryScope::new(None, &[], &[], Some(&keys));
     assert!(readded.conflicted(None, Some(&gb3)));
     assert!(!readded.conflicted(None, Some(&gb1)));
     assert!(!readded.conflicted(None, None));
-    let keys: FxHashSet<FoundKey> = FoundKey::of(&gb3).into_iter().collect();
+    let keys = KeptAnswers::of_keys(FoundKey::of(&gb3));
     let readded = QueryScope::new(None, &[], &[], Some(&keys));
     assert!(!readded.conflicted(None, Some(&emb3)));
     let before = QueryScope::new(None, &[], &[], None);

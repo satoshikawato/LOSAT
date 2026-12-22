@@ -755,6 +755,19 @@ impl FormatRefusal {
         matches!(self, FormatRefusal::Diverged(_))
     }
 
+    /// Whether the format ends in its run alone after a call's shared search whose run ends with
+    /// `result` (`api::alone`): an error diverged it (`Diverged`), or the run's error is the shared
+    /// search's own, which diverges it (`Diverges`, `Diverging::diverged_by`). The shared search
+    /// writes nothing of it at the run's end (the BLAST archive's error archive, `finish_archive`):
+    /// its run alone writes its end after the bytes that the shared search wrote before.
+    pub(crate) fn ends_alone(&self, result: &anyhow::Result<()>) -> bool {
+        match (self, result) {
+            (FormatRefusal::Diverged(_), _) => true,
+            (FormatRefusal::Diverges(diverging), Err(error)) => diverging.diverged_by(error),
+            _ => false,
+        }
+    }
+
     /// The position of the first of `refusals` (those of a call's formats, in their order) whose
     /// run has not stopped (`stopped`): the call's first format where it is still written or its
     /// run alone goes on (a diverged format keeps its place), else the next. The one owner of "the
@@ -1206,6 +1219,13 @@ pub trait FormatObserver {
     /// numbers start again at 0. A search without rounds never calls it.
     fn round_begin(&mut self, _query: usize, _round: u32) {}
 
+    /// The search's `nth` round (from 0: the `nth` call of `round_begin`) begins again: the run
+    /// alone of a format of a call, after the call's shared search, gives the events of the
+    /// format's rows in that round (`api::alone`, line RG-XT X7-2h unit U1b). The HSP and subject
+    /// events after it belong to that round, whose hit list and own events the call gave
+    /// before. It comes only after that round's `round_begin`.
+    fn round_again(&mut self, _nth: usize) {}
+
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:525-528
     /// The rounds of the searched query `query` converged (NCBI's `HasConverged`): every subject
     /// below `-inclusion_ethresh` in its last round was below it in the round before too. It
@@ -1601,9 +1621,10 @@ impl<'a> ReportOutputs<'a> {
         for index in archives {
             handle.set_format(index, true);
             let format = &mut self.formats[index];
-            // An archive that diverged in a call's shared search ends in its run alone, which
-            // writes its error archive (`api::alone`): the shared search writes none of it.
-            if format.refusal.diverged() {
+            // An archive that diverged in a call's shared search, or that the shared search's own
+            // error diverges, ends in its run alone, which writes its error archive
+            // (`api::alone`): the shared search writes none of it.
+            if format.refusal.ends_alone(&result) {
                 continue;
             }
             // `PrintErrorArchive` reads this archive's `-outfmt` text.

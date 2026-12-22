@@ -34,12 +34,52 @@ fn alone(argv: &[&str], outfmts: &[&str]) -> Vec<(Result<Vec<u8>, String>, Vec<u
 /// fails with the error of its first format that fails the call and whose run alone fails, and
 /// else each format writes its alone bytes or, failing alone, holds its alone error.
 fn assert_owned_as_alone(argv: &[&str], outfmts: &[&str]) {
-    assert_owned_as_alone_in(argv, outfmts, &[true, false]);
+    assert_alike(owned_unlike_alone(argv, outfmts, &[true, false]));
 }
 
 /// [`assert_owned_as_alone`] in the forms `forms` (`true`: LOSAT Web's, `false`: the library's).
 fn assert_owned_as_alone_in(argv: &[&str], outfmts: &[&str], forms: &[bool]) {
+    assert_alike(owned_unlike_alone(argv, outfmts, forms));
+}
+
+/// Fails with every call that `unlike` names (`owned_unlike_alone`, of one or more calls).
+fn assert_alike(unlike: Vec<String>) {
+    assert!(
+        unlike.is_empty(),
+        "{} unlike alone:\n{}",
+        unlike.len(),
+        unlike.join("\n")
+    );
+}
+
+/// Where `written` first differs from `alone` (their lengths, the first byte that differs and the
+/// text around it in each), for a failing comparison that does not print whole reports.
+fn first_difference(written: &[u8], alone: &[u8]) -> String {
+    let at = written
+        .iter()
+        .zip(alone)
+        .position(|(a, b)| a != b)
+        .unwrap_or(written.len().min(alone.len()));
+    let around = |bytes: &[u8]| {
+        let start = at.saturating_sub(120);
+        String::from_utf8_lossy(&bytes[start.min(bytes.len())..(at + 240).min(bytes.len())])
+            .into_owned()
+    };
+    format!(
+        "{} bytes, alone {}, first difference at byte {at}:\n--- written\n{}\n--- alone\n{}",
+        written.len(),
+        alone.len(),
+        around(written),
+        around(alone)
+    )
+}
+
+/// The calls of [`assert_owned_as_alone`] in the forms `forms` (`true`: LOSAT Web's, `false`: the
+/// library's): what each call does unlike each format's command line alone, one line each (empty
+/// where every call is alike), so that a test of several calls names every one that fails.
+fn owned_unlike_alone(argv: &[&str], outfmts: &[&str], forms: &[bool]) -> Vec<String> {
     let alone = alone(argv, outfmts);
+    let mut unlike = Vec::new();
     for &web in forms {
         let formats: Vec<(&str, bool)> = outfmts
             .iter()
@@ -53,34 +93,37 @@ fn assert_owned_as_alone_in(argv: &[&str], outfmts: &[&str], forms: &[bool]) {
             .enumerate()
             .filter(|&(at, _)| !web || at == 0)
             .find_map(|(_, (result, _))| result.clone().err());
-        assert_eq!(called.result.clone().err(), call_error, "{label}: the call");
+        if called.result.clone().err() != call_error {
+            unlike.push(format!(
+                "{label}: the call {:?}, alone {call_error:?}",
+                called.result
+            ));
+            continue;
+        }
         if called.result.is_err() {
             continue;
         }
         for (at, (sink, (result, _))) in called.sinks.iter().zip(&alone).enumerate() {
             let outfmt = outfmts[at];
             match result {
-                Ok(bytes) => {
-                    assert_eq!(
-                        called.refused[at], None,
-                        "{label}: outfmt {outfmt} is written"
-                    );
-                    assert!(
-                        sink == bytes,
-                        "{label}: outfmt {outfmt} as alone ({} bytes, alone {}):\n{}",
-                        sink.len(),
-                        bytes.len(),
-                        String::from_utf8_lossy(sink)
-                    );
-                }
-                Err(error) => assert_eq!(
-                    called.refused[at].as_ref(),
-                    Some(error),
-                    "{label}: outfmt {outfmt} fails alone"
-                ),
+                Ok(_) if called.refused[at].is_some() => unlike.push(format!(
+                    "{label}: outfmt {outfmt} refused ({:?}) where it writes alone",
+                    called.refused[at]
+                )),
+                Ok(bytes) if sink != bytes => unlike.push(format!(
+                    "{label}: outfmt {outfmt} as alone ({})",
+                    first_difference(sink, bytes)
+                )),
+                Ok(_) => {}
+                Err(error) if called.refused[at].as_ref() != Some(error) => unlike.push(format!(
+                    "{label}: outfmt {outfmt} holds {:?} where it fails alone with {error:?}",
+                    called.refused[at]
+                )),
+                Err(_) => {}
             }
         }
     }
+    unlike
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
@@ -164,7 +207,7 @@ fn each_format_reads_a_stored_title_as_alone_k1() {
         "tests/db_search/tchar/tc_q1.fna",
         "-html",
     ];
-    assert_owned_as_alone(&argv, &["0", "6", "7", "11"]);
+    let mut unlike = owned_unlike_alone(&argv, &["0", "6", "7", "11"], &[true, false]);
     for (program, db, query) in [
         ("blastn", "tc_ps_n", "tc_q1.fna"),
         ("blastp", "tc_ps_p", "tc_q1.faa"),
@@ -174,9 +217,11 @@ fn each_format_reads_a_stored_title_as_alone_k1() {
         let db = format!("tests/db_search/tchar/{db}");
         let query = format!("tests/db_search/tchar/{query}");
         let argv = ["losat", program, "-db", &db, "-query", &query];
-        assert_owned_as_alone(&argv, &["8", "6"]);
-        assert_owned_as_alone(&argv, &["6", "8"]);
+        for outfmts in [["8", "6"], ["6", "8"]] {
+            unlike.extend(owned_unlike_alone(&argv, &outfmts, &[true, false]));
+        }
     }
+    assert_alike(unlike);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
@@ -205,6 +250,7 @@ fn each_format_ends_at_a_throwing_lookup_as_alone_k2() {
 // -2lk: the call was refused in every format, although each format writes alone; lead answer L14).
 #[test]
 fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_k3() {
+    let mut unlike = Vec::new();
     for (program, query, volumes) in [
         ("blastn", "qxh.fna", ["dlnA", "dlnB", "dlnC"]),
         ("tblastx", "qxh.fna", ["dlnA", "dlnB", "dlnC"]),
@@ -218,9 +264,10 @@ fn formats_that_end_apart_after_a_throw_write_a_holders_subject_as_alone_k3() {
         let query = format!("tests/db_search/hr2dl/{query}");
         let argv = ["losat", program, "-query", &query, "-db", &db];
         for outfmts in [["6", "15"], ["15", "6"], ["0", "6"], ["6", "0"]] {
-            assert_owned_as_alone(&argv, &outfmts);
+            unlike.extend(owned_unlike_alone(&argv, &outfmts, &[true, false]));
         }
     }
+    assert_alike(unlike);
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:379-424
@@ -358,6 +405,7 @@ fn an_error_of_the_own_formats_writer_fails_the_call_at_once() {
 #[test]
 fn a_format_beside_one_that_does_not_prefetch_writes_its_own_answers_subjects_k3() {
     let db = "tests/db_search/hr2dl/dlnA tests/db_search/hr2dl/dlnB tests/db_search/hr2dl/dlnC";
+    let mut unlike = Vec::new();
     for program in ["blastn", "tblastx"] {
         let argv = [
             "losat",
@@ -380,9 +428,10 @@ fn a_format_beside_one_that_does_not_prefetch_writes_its_own_answers_subjects_k3
             ["6", "12"],
             ["18", "8"],
         ] {
-            assert_owned_as_alone(&argv, &outfmts);
+            unlike.extend(owned_unlike_alone(&argv, &outfmts, &[true, false]));
         }
     }
+    assert_alike(unlike);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
@@ -404,7 +453,7 @@ fn formats_of_one_or_two_answers_write_or_refuse_joined_hits_as_alone_k3() {
         "-query",
         "tests/seqid/fasta/qnucl.fa",
     ];
-    assert_owned_as_alone(&blastn, &columns);
+    let mut unlike = owned_unlike_alone(&blastn, &columns, &[true, false]);
     let tblastn = [
         "losat",
         "tblastn",
@@ -427,9 +476,10 @@ fn formats_of_one_or_two_answers_write_or_refuse_joined_hits_as_alone_k3() {
     ];
     for argv in [&tblastn, &blastx] {
         for outfmts in [["6", "5"], ["5", "6"], columns] {
-            assert_owned_as_alone(argv, &outfmts);
+            unlike.extend(owned_unlike_alone(argv, &outfmts, &[true, false]));
         }
     }
+    assert_alike(unlike);
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
@@ -500,7 +550,9 @@ fn a_format_that_fails_alone_on_its_subject_ids_is_read_by_no_other_k3() {
     let each = alone(&argv, &[reads, plain]);
     assert!(each[0].0.is_err(), "{reads} refuses alone");
     assert!(each[1].0.is_ok(), "{plain} writes alone");
+    let mut unlike = Vec::new();
     for outfmts in [[plain, reads], [reads, plain]] {
-        assert_owned_as_alone(&argv, &outfmts);
+        unlike.extend(owned_unlike_alone(&argv, &outfmts, &[true, false]));
     }
+    assert_alike(unlike);
 }

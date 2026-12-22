@@ -129,26 +129,41 @@ impl CallDiverging {
 /// The mark of a format of a call of several formats in the call's shared search
 /// (`FormatRefusal::Diverges`, and `FormatRefusal::Diverged` once an error diverged it): its
 /// place in the call, whether the caller's refusal fails the call (`FormatRefusal::FailsCall`,
-/// else `FailsAlone`), and the call's state (`CallDiverging`).
+/// else `FailsAlone`), and the call's state (`CallDiverging`). One pointer, so that a refusal
+/// keeps the size of its error and tag (as `CallPlace`).
 #[doc(hidden)]
 #[derive(Clone, Debug)]
-pub struct Diverging {
+pub struct Diverging(Arc<DivergingFormat>);
+
+/// What a `Diverging` points to.
+#[derive(Debug)]
+struct DivergingFormat {
     call: Arc<CallDiverging>,
     place: usize,
     fails_call: bool,
 }
 
 impl Diverging {
+    /// The mark of the format at `place` of the call whose state is `call`; `fails_call`: the
+    /// caller's refusal of it fails the call.
+    fn new(call: &Arc<CallDiverging>, place: usize, fails_call: bool) -> Self {
+        Diverging(Arc::new(DivergingFormat {
+            call: Arc::clone(call),
+            place,
+            fails_call,
+        }))
+    }
+
     /// Whether the caller's refusal of the format fails the call (`FormatRefusal::FailsCall`).
     pub(super) fn fails_call(&self) -> bool {
-        self.fails_call
+        self.0.fails_call
     }
 
     /// The mark of the format once an error diverged it (`FormatRefusal::Diverged`): where it is
     /// the call's first format or fails the call, the call's diagnostics are held from here on.
     pub(super) fn diverge(&self) -> Self {
-        if self.fails_call || self.place == 0 {
-            self.call.holds.store(true, Ordering::SeqCst);
+        if self.0.fails_call || self.0.place == 0 {
+            self.0.call.holds.store(true, Ordering::SeqCst);
         }
         self.clone()
     }
@@ -157,7 +172,19 @@ impl Diverging {
     /// format's place: its run alone ends with it alike, so the format is not searched again
     /// (`ReportOutputs::search_formats_alone`).
     pub(super) fn fail_call(&self) {
-        self.call.failed_at.fetch_min(self.place, Ordering::SeqCst);
+        self.0
+            .call
+            .failed_at
+            .fetch_min(self.0.place, Ordering::SeqCst);
+    }
+
+    /// Whether the run's error `error` diverges the format: an error of the shared search itself,
+    /// not one of a format's own writer that failed the call (`fail_call`), which diverges every
+    /// format that the search did not refuse (`ReportOutputs::search_formats_alone`), but NCBI's
+    /// silent end (`cli::is_silent_end`), with which the call's run ends well (`api::run`'s
+    /// `run_end`, LOSAT Web's search).
+    pub(super) fn diverged_by(&self, error: &anyhow::Error) -> bool {
+        self.0.call.failed_at().is_none() && !crate::cli::is_silent_end(error)
     }
 
     /// The error that diverges a format of a call's shared search where a walk held its refusal
@@ -408,13 +435,16 @@ impl FormatObserver for CountedObserver<'_> {
 /// format's) after the `shared` that the call's searches gave (`Given`), counted in `passed`: a
 /// run alone is a search of the call's search group, whose own events are the call's, so each
 /// comes once, from the search that gives it first (the shared search, else a run alone where the
-/// shared search ended at an error of its own).
+/// shared search ended at an error of its own). A round of psiblast that the call's searches gave
+/// begins again for the events of the format's rows in it (`FormatObserver::round_again`, the
+/// `rounds`th round of the run alone), whose part the call's observer fills then.
 struct AloneObserver<'o> {
     observer: &'o mut (dyn FormatObserver + Send),
     place: usize,
     skip: usize,
     shared: usize,
     passed: usize,
+    rounds: usize,
 }
 
 impl AloneObserver<'_> {
@@ -518,9 +548,13 @@ impl FormatObserver for AloneObserver<'_> {
     }
 
     fn round_begin(&mut self, query: usize, round: u32) {
-        if self.after_given() {
-            self.observer.round_begin(query, round);
+        // A round that the call's searches gave begins again: the events of the format's rows
+        // after it fill its part.
+        match self.after_given() {
+            true => self.observer.round_begin(query, round),
+            false => self.observer.round_again(self.rounds),
         }
+        self.rounds += 1;
     }
 
     fn rounds_converged(&mut self, query: usize) {
@@ -772,11 +806,9 @@ impl<'a> ReportOutputs<'a> {
                 _ => None,
             };
             let refusal = match kind {
-                Some(fails_call) => FormatRefusal::Diverges(Diverging {
-                    call: call_state.clone(),
-                    place,
-                    fails_call,
-                }),
+                Some(fails_call) => {
+                    FormatRefusal::Diverges(Diverging::new(&call_state, place, fails_call))
+                }
                 None => std::mem::take(&mut format.refusal),
             };
             kinds.push(kind);
@@ -1065,6 +1097,7 @@ impl<'a> ReportOutputs<'a> {
             skip: spliced.events,
             shared: given.events,
             passed: 0,
+            rounds: 0,
         });
         let mut lists = PassedLists {
             skip: given.lists,

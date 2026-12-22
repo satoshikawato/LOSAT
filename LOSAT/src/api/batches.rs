@@ -176,6 +176,10 @@ impl FormatObserver for BatchObserver {
         self.parts.round_begin(query, round);
     }
 
+    fn round_again(&mut self, nth: usize) {
+        self.parts.round_again(nth);
+    }
+
     fn rounds_converged(&mut self, query: usize) {
         self.parts.rounds_converged(query);
     }

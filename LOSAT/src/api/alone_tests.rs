@@ -378,7 +378,7 @@ fn scripted(
             }
             match place {
                 None => outputs.diagnostics.write_all(b"Warning: last\n")?,
-                Some(place) => write!(outputs.diagnostics, "Warning: alone {place}\n")?,
+                Some(place) => writeln!(outputs.diagnostics, "Warning: alone {place}")?,
             }
             Ok(())
         });
@@ -766,5 +766,105 @@ fn the_runs_alone_give_the_calls_hit_list_and_events_once() {
         assert!(result.is_ok(), "{before:?}: {result:?}");
         assert_eq!(lists, 2, "{before:?}: each hit list once");
         assert_eq!(stats.0, [0, 1], "{before:?}: each query's statistics once");
+    }
+}
+
+/// An observer that files the start of each HSP's row under its format and the part of its round
+/// (the search's `nth` round, from 0), as the library's records do (`api::run`'s `RangeRecorder`:
+/// `FormatObserver::round_begin` begins the next part, `round_again` the part of a round again).
+#[derive(Default)]
+struct Rounds {
+    parts: usize,
+    current: usize,
+    rows: Vec<(usize, usize, HspIndex)>,
+}
+
+impl FormatObserver for Rounds {
+    fn hsp_begin(&mut self, format: usize, hsp: HspIndex) {
+        self.rows.push((self.current, format, hsp));
+    }
+
+    fn hsp_end(&mut self, _format: usize, _hsp: HspIndex) {}
+
+    fn round_begin(&mut self, _query: usize, _round: u32) {
+        self.current = self.parts;
+        self.parts += 1;
+    }
+
+    fn round_again(&mut self, nth: usize) {
+        self.current = nth;
+    }
+}
+
+// The run alone of a diverged format of a search of rounds (psiblast's) gives the events of its
+// rows in the rounds that the call's searches gave (`FormatObserver::round_again`), each once and
+// in its round: after the shared search, in whose first round the second format diverged, and
+// after an error of the shared search before any round, where the first format's run alone gives
+// the rounds (the later run alone's rows of round 1 went to round 2 before: the library's call of
+// psiblast `-phi_pattern` [0, 6] with `-line_length`, "HSP 0 was reported twice in one format").
+#[test]
+fn the_runs_alone_give_their_rows_in_their_rounds() {
+    for run_error in [false, true] {
+        let mut sinks = vec![Vec::new(); 2];
+        let mut posts = Vec::new();
+        let mut rounds = Rounds::default();
+        let result = {
+            let mut outputs = ReportOutputs {
+                other_outfmts: &[],
+                html_posts: None,
+                formats: sinks
+                    .iter_mut()
+                    .zip([(&b"6"[..], false), (&b"7"[..], true)])
+                    .map(|(sink, (outfmt, fails_alone))| FormatOutput {
+                        outfmt,
+                        sink: OutputSink::Writer(sink),
+                        refusal: match fails_alone {
+                            true => FormatRefusal::FailsAlone,
+                            false => FormatRefusal::FailsCall,
+                        },
+                    })
+                    .collect(),
+                diagnostics: &mut posts,
+                later_warnings: None,
+                hits: None,
+                observer: Some(&mut rounds),
+            };
+            outputs.search_formats_alone(&mut |place, outputs| {
+                if place.is_none() && run_error {
+                    anyhow::bail!("the run's own error");
+                }
+                let ReportOutputs {
+                    formats, observer, ..
+                } = &mut *outputs;
+                for round in 1..=2 {
+                    if let Some(observer) = observer.as_deref_mut() {
+                        observer.round_begin(0, round);
+                    }
+                    for (at, format) in formats.iter_mut().enumerate() {
+                        if format.refusal.refused() {
+                            continue;
+                        }
+                        if let Some(observer) = observer.as_deref_mut() {
+                            observer.hsp_begin(at, 0);
+                            observer.hsp_end(at, 0);
+                        }
+                        let checked = match (place, at, round) {
+                            (None, 1, 1) => Err(anyhow::anyhow!("the call's model of format 1")),
+                            _ => Ok(()),
+                        };
+                        format.refusal.check(checked)?;
+                    }
+                }
+                Ok(())
+            })
+        };
+        assert!(result.is_ok(), "{run_error}: {result:?}");
+        assert_eq!(rounds.parts, 2, "{run_error}: each round's part once");
+        rounds.rows.sort_unstable();
+        assert_eq!(
+            rounds.rows,
+            [(0, 0, 0), (0, 1, 0), (1, 0, 0), (1, 1, 0)],
+            "{run_error}: each row once, in its round"
+        );
     }
 }

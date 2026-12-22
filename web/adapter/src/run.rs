@@ -1565,6 +1565,9 @@ struct RangeRecorder {
     positions: Vec<Arc<AtomicU64>>,
     open: Vec<Option<(HspIndex, u64)>>,
     parts: Vec<RecordedPart>,
+    /// The part that the events now fill: the last, or the part of a round that began again
+    /// (`round_again`: a format's run alone, the library's `ReportOutputs::search_formats_alone`).
+    current: usize,
     rounds: bool,
     /// The start of the heading being written, and the last complete heading.
     subject_start: Option<u64>,
@@ -1581,6 +1584,7 @@ impl RangeRecorder {
             positions,
             open: vec![None; len],
             parts: vec![RecordedPart::new(0, None)],
+            current: 0,
             rounds: false,
             subject_start: None,
             subject: None,
@@ -1593,9 +1597,7 @@ impl RangeRecorder {
     }
 
     fn current_mut(&mut self) -> &mut RecordedPart {
-        self.parts
-            .last_mut()
-            .expect("recorder has at least one part")
+        &mut self.parts[self.current]
     }
 
     /// Checks that the collected hit lists match the recorded parts (one per call / round), as
@@ -1653,9 +1655,20 @@ impl FormatObserver for RangeRecorder {
     fn round_begin(&mut self, query: usize, round: u32) {
         if self.rounds {
             self.parts.push(RecordedPart::new(query, Some(round)));
+            self.current = self.parts.len() - 1;
         } else {
             self.rounds = true;
             self.parts[0] = RecordedPart::new(query, Some(round));
+        }
+        self.subject_start = None;
+        self.subject = None;
+    }
+
+    // A format's run alone gives the events of its rows in a round that the search gave before
+    // (`FormatObserver::round_again`): they fill that round's part.
+    fn round_again(&mut self, nth: usize) {
+        if nth < self.parts.len() {
+            self.current = nth;
         }
         self.subject_start = None;
         self.subject = None;

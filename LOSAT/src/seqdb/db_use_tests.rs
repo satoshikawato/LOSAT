@@ -1,6 +1,6 @@
 use std::ffi::OsStr;
 
-use super::{DbUse, HeldIdKinds, IndexRead};
+use super::{DbUse, HeldIdKinds, IndexRead, MaskUse};
 use crate::seqdb::id_list::IdListKind;
 
 /// The use of `program` with the options `options` (a name and its value, `None` for a flag),
@@ -303,6 +303,28 @@ fn a_search_that_ends_at_the_xinclude_error_reads_only_its_opening() {
             let held = if ends { No } else { UnlessUnheld };
             let rows = id_reads(db_use, false, &complete);
             assert_eq!(reads(&rows, held), complete, "{what}");
+            // The RPS files are opened at the search (rpsblast) or with the search's units
+            // (rpstblastn), after the XInclude check; rpsblast's check of composition-based
+            // statistics only looks whether `.freq` is there, as NCBI's does.
+            let rps = matches!(program, "rpsblast" | "rpstblastn");
+            for ext in ["rps", "loo", "aux", "freq"] {
+                assert_eq!(db_use.reads_rps_file(ext), rps && !ends, "{what} {ext}");
+            }
+            assert!(!db_use.reads_cdd_delta(), "{what}");
+            // The formatter's resolution of a mask option reads the algorithm tables before the
+            // XInclude check; the ranges (and a GI-masked database's `.nog`) only the search.
+            for mask in ["db_soft_mask", "db_hard_mask"] {
+                let mut masked = options.to_vec();
+                masked.push((mask, Some("11")));
+                let masked = use_of(program, &masked);
+                let want = if ends {
+                    MaskUse::Algorithms
+                } else {
+                    MaskUse::Ranges
+                };
+                assert_eq!(masked.masks(), want, "{what} -{mask}");
+                assert_eq!(masked.masks().files(true), (false, true, !ends), "{what}");
+            }
 
             let mut listed = options.to_vec();
             listed.push(("seqidlist", Some("ids.txt")));

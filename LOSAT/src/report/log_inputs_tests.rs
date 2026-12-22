@@ -2788,10 +2788,13 @@ fn a_search_that_ends_at_the_xinclude_error_refuses_its_opening_alone() {
         "n",
         &["nin", "nhr", "nsq", "nsi", "nsd", "nni", "nnd"],
     );
+    let rps = ["rps", "loo", "aux", "freq"];
     write_volume_files(
         &dir,
         "p",
-        &["pin", "phr", "psq", "psi", "psd", "pni", "pnd"],
+        &[
+            "pin", "phr", "psq", "psi", "psd", "pni", "pnd", rps[0], rps[1], rps[2], rps[3],
+        ],
     );
     for (program, db) in [
         ("blastn", "n"),
@@ -2825,6 +2828,16 @@ fn a_search_that_ends_at_the_xinclude_error_refuses_its_opening_alone() {
                     let name = dir.join(format!("{db}.{db}{ext}"));
                     assert!(!refused(program, &words, &name), "{what} {ext}");
                 }
+            }
+            // The RPS files: opened after the XInclude check, `.freq` only looked at before it.
+            let rps_search = matches!(program, "rpsblast" | "rpstblastn");
+            for ext in rps {
+                let name = dir.join(format!("{db}.{ext}"));
+                assert_eq!(
+                    refused(program, &words, &name),
+                    rps_search && !ends,
+                    "{what} {ext}"
+                );
             }
         }
     }

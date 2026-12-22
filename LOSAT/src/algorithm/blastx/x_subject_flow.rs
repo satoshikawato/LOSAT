@@ -571,7 +571,7 @@ impl XSetups<'_> {
     // while the loop's thread makes it (a setup takes a few milliseconds), the helper taking parts
     // of its lookup table's build from the board meanwhile.
     fn get(&self, c: usize) -> XGot {
-        let mut idle = 0u32;
+        let (mut idle, mut drained) = (0u32, 0usize);
         loop {
             match &*x_lock(&self.slots[c]) {
                 XSetupState::Ready(ready) => return XGot::Ready(std::sync::Arc::clone(ready)),
@@ -580,7 +580,7 @@ impl XSetups<'_> {
                 // `Empty` is not met: the slot is `Building` before the chunk's tasks are offered.
                 XSetupState::Empty | XSetupState::Building => {}
             }
-            if self.board.join() {
+            if self.board.join(&mut drained) {
                 idle = 0;
                 continue;
             }

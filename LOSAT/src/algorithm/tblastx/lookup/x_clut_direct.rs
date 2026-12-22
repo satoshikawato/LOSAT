@@ -177,7 +177,7 @@ impl XBuildBoard {
         Self
     }
 
-    pub(crate) fn join(&self) -> bool {
+    pub(crate) fn join(&self, _drained: &mut usize) -> bool {
         false
     }
 

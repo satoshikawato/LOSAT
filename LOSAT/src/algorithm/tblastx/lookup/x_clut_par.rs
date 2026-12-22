@@ -1040,18 +1040,21 @@ impl XGang {
     }
 
     /// A build board's joiner (`XBuildBoard::join`): takes items of the open pass, if any, until
-    /// none is left; returns whether it took one. The poster waits for it (`inside`) before the
-    /// pass's loop is dropped.
-    fn join(&self) -> bool {
-        if !self.open.load(Ordering::Acquire) {
+    /// none is left; returns whether it took one. `drained` is the generation of the last pass this
+    /// joiner ran to its end (none is left of it), which it does not join again, so that a joiner
+    /// waiting for the build does not take the lock again and again while the pass's last items
+    /// run. The poster waits for it (`inside`) before the pass's loop is dropped.
+    fn join(&self, drained: &mut usize) -> bool {
+        if !self.open.load(Ordering::Acquire) || self.generation.load(Ordering::Acquire) == *drained
+        {
             return false;
         }
-        let take = {
+        let (take, generation) = {
             let slot = self.lock();
             match slot.take {
                 Some(take) => {
                     self.inside.fetch_add(1, Ordering::AcqRel);
-                    take
+                    (take, slot.generation)
                 }
                 None => return false,
             }
@@ -1061,7 +1064,10 @@ impl XGang {
         let _in_pass = XInPass::enter();
         // SAFETY: the joiner joined the pass while it was open (above, under the lock), and the
         // poster (`XGang::post`) keeps the loop alive until `inside` is 0.
-        unsafe { (*take.0)() }
+        let took = unsafe { (*take.0)() };
+        // The loop returns once no item of the pass is left.
+        *drained = generation;
+        took
     }
 }
 
@@ -1188,10 +1194,11 @@ impl XBuildBoard {
         Self(XGang::new(1))
     }
 
-    /// Takes items of the pass open on the board, if any; returns whether it took one.
-    pub(crate) fn join(&self) -> bool {
+    /// Takes items of the pass open on the board, if any; returns whether it took one. `drained`
+    /// (0 at first) is the joiner's own: the last pass it ran out of items (`XGang::join`).
+    pub(crate) fn join(&self, drained: &mut usize) -> bool {
         let _board = XOnBoard::set(&self.0);
-        self.0.join()
+        self.0.join(drained)
     }
 
     /// `f` (a build on this thread) with its passes posted on the board.

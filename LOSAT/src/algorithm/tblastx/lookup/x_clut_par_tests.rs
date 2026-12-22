@@ -1766,8 +1766,9 @@ fn a_build_board_shares_its_passes_with_the_threads_waiting_for_the_build() {
                 std::thread::scope(|scope| {
                     for _ in 0..joiners {
                         scope.spawn(|| {
+                            let mut drained = 0;
                             while !done.load(Ordering::Acquire) {
-                                if !board.join() {
+                                if !board.join(&mut drained) {
                                     std::thread::yield_now();
                                 }
                             }

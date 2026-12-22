@@ -13,8 +13,8 @@ the newest failed build. Only the newest commit of `main` is published. The buil
 pushes come close together or when somebody retries it, ends green and publishes nothing; its log names the
 newer commit. Each push to `main` must therefore be built: set no build watch paths in Cloudflare.
 
-Pull requests and other branches publish nothing. `.github/workflows/web-deploy.yml` only tests these
-scripts and checks.
+Pull requests and other branches publish nothing. The job `deploy-tools` of `.github/workflows/web.yml`
+tests these scripts and checks.
 
 `site.ts` holds the Worker's name, the domain and the Google Analytics ID
 ([docs/web/analytics.md](../../docs/web/analytics.md)); `cloudflare.config.ts` is the host's configuration.

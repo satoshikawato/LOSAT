@@ -121,6 +121,38 @@ jobs:
           echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
           echo "adapter=$adapter" >> "$GITHUB_OUTPUT"
 
+  # The tools that publish LOSAT Web (web/deploy/README.md), without credentials: their tests, and the configuration
+  # as the pinned cf reads it. `result` needs this job, so an update of cf that cannot read it does not merge into dev.
+  deploy-tools:
+    needs: [changes]
+    if: needs.changes.outputs.relevant == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/deploy/.node-version
+      - name: Run the tests of the scripts for Cloudflare Workers Builds
+        run: node --test web/tools/test_web_deploy_build.js
+      # A dry run sends nothing to Cloudflare. The last line sees that cf read cloudflare.config.ts, which it can do without.
+      - name: Read the configuration with the pinned cf
+        working-directory: web/deploy
+        env:
+          CF_SEND_TELEMETRY: "false"
+          CLOUDFLARE_DEPENDENCIES_INSTRUMENTATION: "false"
+        run: |
+          set -euo pipefail
+          npm ci
+          mkdir "$RUNNER_TEMP/tiny-site"
+          echo '<!doctype html><title>LOSAT Web</title>' > "$RUNNER_TEMP/tiny-site/index.html"
+          node_modules/.bin/cf deploy "$RUNNER_TEMP/tiny-site" --dry-run
+          grep -F '"workersDev":false' .cloudflare/output/v1/workers/default/worker.config.json
+      - name: Run the tests of the checks
+        run: node --test web/tools/test_web_deploy_tools.js
+
   # The application built with the FakeEngine: its unit tests, lint and build (`npm run check`,
   # in the Chromium job), and the E2E tests in one job per browser. Until 2026-11-12 one job ran
   # the three browsers (13.1 min, p50 of 7 runs), which became the longest path once the
@@ -743,7 +775,7 @@ jobs:
   result:
     name: ${{ github.event_name == 'pull_request' && 'web result' || format('web result ({0})', github.event_name) }}
     if: always()
-    needs: [changes, app, engine-web-api, adapter, reactors, native, v-abi, browser-engine, platform-native, platforms]
+    needs: [changes, deploy-tools, app, engine-web-api, adapter, reactors, native, v-abi, browser-engine, platform-native, platforms]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

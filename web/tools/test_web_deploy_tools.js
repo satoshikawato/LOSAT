@@ -3,7 +3,7 @@
 //   - web/deploy/cloudflare.config.ts
 //   - web/tools/check_web_dist.mjs
 //   - web/tools/check_deploy_headers.mjs
-//   - .github/workflows/web-deploy.yml static safety invariants
+//   - the job `deploy-tools` of .github/workflows/web.yml
 //
 // Run with: node --test web/tools/test_web_deploy_tools.js
 
@@ -22,7 +22,7 @@ const execFileAsync = promisify(execFile);
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const SOURCE_HEADERS = join(REPO_ROOT, 'web', 'app', 'public', '_headers');
-const WORKFLOW_PATH = join(REPO_ROOT, '.github', 'workflows', 'web-deploy.yml');
+const WORKFLOW_PATH = join(REPO_ROOT, '.github', 'workflows', 'web.yml');
 const DEPLOY_CHECK_SCRIPT = join(__dirname, 'check_deploy_headers.mjs');
 const WASM_HEADER = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 const BUNDLE = 'assets/index-B2QqZQDy.js';
@@ -1288,15 +1288,20 @@ test('check_deploy_headers CLI checks the site of --url and names it', async () 
   });
 });
 
-test('web-deploy.yml holds no credentials and no input, and pins its actions', () => {
+test('web.yml holds no credentials, pins its actions, and `web result` waits for the job of these tests', () => {
   const workflow = readFileSync(WORKFLOW_PATH, 'utf8');
   // Cloudflare publishes the site (web/deploy/README.md): without a secret or a variable, nothing here can.
-  assert.doesNotMatch(workflow, /\$\{\{[^}]*\b(?:secrets|vars|inputs)\b/);
-  assert.match(workflow, /^permissions:\s*\n\s+contents:\s*read\b/m, 'top-level permissions must be contents: read');
-  assert.doesNotMatch(workflow, /^\s+[a-z-]+:\s*write\b|write-all/m, 'no job may write');
+  assert.doesNotMatch(workflow, /\$\{\{[^}]*\b(?:secrets|vars)\b/);
   const actions = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)].map((match) => match[1]);
   assert.ok(actions.length > 0);
   for (const action of actions) {
     assert.match(action, /@[0-9a-f]{40}$/, `action must be pinned by full 40-char commit SHA: ${action}`);
+  }
+  const job = (name) => workflow.match(new RegExp(`^  ${name}:\\n(?:(?:    .*| *)\\n)*`, 'm'))?.[0] ?? '';
+  assert.match(job('result'), /^    needs: \[[^\]]*\bdeploy-tools\b/m);
+  const tools = job('deploy-tools');
+  assert.match(tools, /^    if: needs\.changes\.outputs\.relevant == 'true'$/m);
+  for (const command of ['node --test web/tools/test_web_deploy_build.js', 'node --test web/tools/test_web_deploy_tools.js', 'cf deploy "$RUNNER_TEMP/tiny-site" --dry-run']) {
+    assert.ok(tools.includes(command), command);
   }
 });

@@ -306,3 +306,7 @@ btd.dl.asym	deltablast	pc	qab.faa	-rpsdb|dta|-show_domain_hits|-outfmt|6 qseqid 
 btd.dl.nsym	deltablast	pc	qab.faa	-rpsdb|dtn|-show_domain_hits|-outfmt|6 qseqid evalue bitscore	btd	0	lcl|qa\t1.38e-14\t44.5\nlcl|qa\t5.00e-13\t40.5\nlcl|zzq\t1.32e-11\t37.0\nlcl|zzq\t1.63e-10\t34.0\n	Warning: [deltablast] Error pre-fetching sequence data\n	same
 btd.dl.masym	deltablast	dta	qab.faa	-rpsdb|dm2|-outfmt|6 qseqid evalue bitscore	btd	0	lcl|qa\t7.31e-13\t40.5\nlcl|zzq\t2.39e-10\t34.0\n	Warning: [deltablast] Error pre-fetching sequence data\n	same
 btd.dl.mnsym	deltablast	dtn	qab.faa	-rpsdb|dm2|-outfmt|6 qseqid evalue bitscore	btd	0	lcl|qa\t7.31e-13\t40.5\nlcl|zzq\t2.39e-10\t34.0\n	Warning: [deltablast] Error pre-fetching sequence data\n	same
+btd.dl.fa	deltablast	pc	qfa.faa	-rpsdb|dta|-show_domain_hits|-parse_deflines|-outfmt|6 qseqid evalue bitscore	btd	0	qa\t1.38e-14\t44.5\nqa\t5.00e-13\t40.5\ngnl|TST|a2\t1.32e-11\t37.0\ngnl|TST|a2\t1.63e-10\t34.0\n	\e	same
+btd.dl.fb	deltablast	pc	qfb.faa	-rpsdb|dta|-show_domain_hits|-parse_deflines|-outfmt|6 qseqid evalue bitscore	btd	0	gnl|TST|a2\t1.38e-14\t44.5\ngnl|TST|a2\t5.00e-13\t40.5\nzzq\t1.32e-11\t37.0\nzzq\t1.63e-10\t34.0\n	\e	same
+btd.dl.mfa	deltablast	dta	qfa.faa	-rpsdb|dm2|-parse_deflines|-outfmt|6 qseqid evalue bitscore	btd	0	qa\t7.31e-13\t40.5\ngnl|TST|a2\t2.39e-10\t34.0\n	\e	same
+btd.dl.mfb	deltablast	dta	qfb.faa	-rpsdb|dm2|-parse_deflines|-outfmt|6 qseqid evalue bitscore	btd	0	gnl|TST|a2\t7.31e-13\t40.5\nzzq\t2.39e-10\t34.0\n	\e	same

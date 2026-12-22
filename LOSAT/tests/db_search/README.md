@@ -3687,6 +3687,12 @@ name, so they are not stored again. `qab.faa` against `pc` with `-show_domain_hi
 `btd.dl.mnsym`): NCBI writes the warning once for the batch, whichever query's hits hold the subject with a positive taxid (it
 catches the load's exception at the batch's one prefetch, blast_app_util.cpp:768-790); dev on 2026-12-22 wrote it once
 for each section (sym, nsym, mnsym: 2 lines) or not at all (masym).
+`qfa.faa` (`lcl|qa`, then `gnl|TST|a2` with `qab.faa`'s second letters) and `qfb.faa` (`gnl|TST|a2` with `qab.faa`'s
+first letters, then `lcl|zzq`) with `-parse_deflines`, against `pc` with `-show_domain_hits -rpsdb dta` (`btd.dl.fa`,
+`btd.dl.fb`) and against `-db dta -rpsdb dm2` (`btd.dl.mfa`, `btd.dl.mfb`): the only reported sequence with a positive
+taxid (`gnl|TST|a2`) is a query of the batch, which NCBI's one scope finds, so the batch's prefetch loads nothing that
+looks a taxid up and NCBI writes no warning (also where only the call of the other query reports it, `fb`, `mfb`); LOSAT
+before fix round 9 of line DBID item dlzpdb (2026-12-22) wrote one (probes in `blastdb-ids-20261021/R/ad116/dlz/f8c/`).
 
 ## `x7s7/`: `-subject` records whose ids NCBI takes for one sequence (line DBID item S7)
 

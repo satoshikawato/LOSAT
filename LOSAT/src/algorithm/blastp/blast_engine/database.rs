@@ -2413,33 +2413,6 @@ impl HeldTitles {
         self.prefetch_warning = warning;
     }
 
-    /// Whether the prefetch of the call's reported subjects of ranks `ranks` (listed as
-    /// `listed`) of `database` writes NCBI's warning of its failure
-    /// (`shared::BatchPrefetch::warns_among`, of the database's taxonomy database), for the
-    /// share of a batch's one prefetch (`psi_round`'s `shared_prefetch`).
-    pub(super) fn prefetch_warns(
-        &self,
-        database: &BlastpDatabase,
-        listed: &ListedSubjects,
-        ranks: impl IntoIterator<Item = usize>,
-    ) -> Result<bool> {
-        let subjects: Vec<(u32, Option<&ParsedSubject>)> = ranks
-            .into_iter()
-            .map(|rank| {
-                (
-                    listed.ordinals[rank],
-                    self.parsed.get(rank).and_then(Option::as_deref),
-                )
-            })
-            .collect();
-        shared::BatchPrefetch::warns_among(
-            &database.db,
-            &database.taxdb,
-            &subjects,
-            database.program,
-        )
-    }
-
     /// The reported subjects with parsed Seq-ids by rank.
     pub(super) fn parsed(&self) -> &[Option<Arc<ParsedSubject>>] {
         &self.parsed
@@ -3364,7 +3337,7 @@ impl ListedTitles<'_> {
             })
     }
 
-    /// The query Bioseqs noted so far (`seen`, `seen_first`), which `blast_engine::pass_subjects`
+    /// The query Bioseqs noted so far (`seen`, `seen_first`), which `blast_engine::call_share`
     /// gives back (`restore_seen`) after it asks the call's finds before the call's own steps do.
     pub(super) fn seen_state(&self) -> (crate::report::query_bioseq::FoundShown, usize) {
         (self.seen.clone(), self.seen_first)
@@ -3487,7 +3460,7 @@ impl ListedTitles<'_> {
     }
 
     /// `domain_shown`'s subjects without its asks of the run's `LoaderAnswers`, for the batch's
-    /// prefetch pass (`blast_engine::pass_subjects`), which leaves the subjects of a later call of
+    /// prefetch pass (`blast_engine::call_share`), which leaves the subjects of a later call of
     /// the batch that the domain loader serves out of `-db`'s pass before that call's report asks
     /// for them (`domain_shown`, which records each ask once, in the run's order). NCBI's one
     /// prefetch of the batch (`BlastFormatter_PreFetchSequenceData`, `LoadSequencesToScope` of
@@ -4618,6 +4591,41 @@ impl ListedTitles<'_> {
                 )
             })
             .cloned()
+    }
+
+    /// Whether the prefetch of the call's batches (`scopes.query_batches`, the call's hit lists
+    /// `hit_lists`) of `database` writes NCBI's warning of its failure
+    /// (`shared::BatchPrefetch::warns_among`, of the database's taxonomy database): of each batch's
+    /// reported subjects, in the batch's scope (`BatchScopes::batch_scope`, as the call's own
+    /// prefetch makes it) with the finds noted in these titles (`seen`), which the caller asks
+    /// after the call's finds (`blast_engine::call_share`), for the share of a batch's one
+    /// prefetch (`psi_round`'s `shared_prefetch`). The number of the batch in the run's record is
+    /// not asked: the selection notes nothing.
+    pub(super) fn prefetch_warns(
+        &self,
+        database: &BlastpDatabase,
+        hit_lists: &[Option<BlastpHitList>],
+        scopes: super::report_prep::BatchScopes<'_>,
+    ) -> Result<bool> {
+        for batch in scopes.query_batches {
+            let span = batch.searched.clone();
+            let Some(lists) = hit_lists.get(span.clone()) else {
+                continue;
+            };
+            let scope = || scopes.batch_scope(&span, false);
+            let queries = shared::PrefetchQueries::new(span.start, None, &scope)
+                .finding(self.seen(), span.clone());
+            if shared::BatchPrefetch::warns_among(
+                &database.db,
+                &database.taxdb,
+                Self::reported_ranks(lists).map(|rank| self.prefetch_subject(rank)),
+                database.program,
+                &queries,
+            )? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// The subject of rank `rank` as a batch's prefetch reads it (a protein has no strand).

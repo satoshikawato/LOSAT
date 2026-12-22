@@ -11040,7 +11040,7 @@ struct BlastpReports<'a> {
 /// `-db` and a `-subject` batch. The warning of the batch's failed prefetch, also where a load
 /// throws because a file of the taxonomy database does not open, is the call's titles'
 /// (`shared::PrefetchWarning`, which `shared_prefetch` sets by
-/// `shared::BatchPrefetch::warns_among`).
+/// `shared::BatchPrefetch::warns_among` of each later call, with its finds: `call_share`).
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct BatchOthers {
     /// Whether a subject of theirs throws on its id at the prefetch
@@ -13806,36 +13806,47 @@ fn search_call<'a>(
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364,489-490
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:673-678
-/// deltablast's round 1 of a batch of several queries, where NCBI's one prefetch of the batch's
-/// results (`BlastFormatter_PreFetchSequenceData`) loads the subjects of every query's results
-/// in one pass: the subjects of `searched`'s results (a later call of the batch than the one that
-/// takes them, `db_subject::CallReads::batch_pass`) that the call's own prefetch would load from
-/// `-db` (`ListedTitles::pass_subjects`), but those of ordinal ids in `skip` (taken by a call
-/// before), which it takes. The call's finds are the call's own steps' (`resolve_seen_queries`,
-/// `report_prep::note_generated_ids`, `ListedTitles::found_keys`, and
-/// `ListedTitles::domain_served`, the walk of the `ListedTitles::domain_shown` that
-/// `report_prep::call_domain_records` asks, without its asks of the run's `LoaderAnswers`, which
-/// that call records once), asked before them on the same values (`xml`: whether a format of the
-/// run is XML, as `prefetch_call` gives it); the query Bioseqs they note are given back after
-/// (`ListedTitles::restore_seen`), so that the call's own steps run as before. They read the run's
-/// formats (`formats`) as the call's own steps do: a format that fails alone is left out of the
-/// walks that note the finds (`query_bioseq::HeldRefusals`, whose held errors the call's own step
-/// makes again); where a format fails the call, the call's own step refuses the same before any
-/// report: no subject of the call is taken. LOSAT's refusal where an earlier ask of a subject's
-/// handle shows another sequence (`ListedTitles::joined_ask`) is the call's report's alone.
-fn pass_subjects(
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
+/// What a later call of a deltablast batch whose one prefetch LOSAT holds as a call for each query
+/// (`psi_round`'s `batch_pass` of the round-1 calls, and its domain sections of one round) gives
+/// that prefetch, asked with the call's finds (`resolve_seen_queries`,
+/// `report_prep::note_generated_ids`) before the call's own steps make them, on the same values
+/// (`xml`: whether a format of the run is XML, as `prefetch_call` gives it); the query Bioseqs they
+/// note are given back after (`ListedTitles::restore_seen`), so that the call's own steps run as
+/// before. Returns:
+/// - whether the call's subjects fail the batch's prefetch, so that the batch's writer writes the
+///   warning (`ListedTitles::prefetch_warns`, `shared::BatchPrefetch::warns_among`): of the
+///   subjects that the call's own prefetch reaches, not one that a query of the batch's scope
+///   takes (NCBI's one scope finds it; line DBID item dlzpdb, fix round 9: rows btd.dl.fa,
+///   btd.dl.fb, btd.dl.mfa, btd.dl.mfb, where the writer had written the warning of a subject
+///   that only another call reported, found as a query);
+/// - with `pass` (`skip`: the ordinal ids taken by a call before, which it takes), the subjects of
+///   the call's results (`db_subject::CallReads::batch_pass`) that its own prefetch would load from
+///   `-db` (`ListedTitles::pass_subjects`): not those that the scope finds as a query
+///   (`ListedTitles::found_keys`) or that the domain database serves
+///   (`ListedTitles::domain_served`, the walk of the `ListedTitles::domain_shown` that
+///   `report_prep::call_domain_records` asks, without its asks of the run's `LoaderAnswers`, which
+///   that call records once).
+///
+/// The finds read the run's formats (`formats`) as the call's own steps do: a format that fails
+/// alone is left out of the walks that note the finds (`query_bioseq::HeldRefusals`, whose held
+/// errors the call's own step makes again); where a format fails the call, the call's own step
+/// refuses the same before any report: no subject of the call is taken, and its warning is asked
+/// with no find noted. LOSAT's refusal where an earlier ask of a subject's handle shows another
+/// sequence (`ListedTitles::joined_ask`) is the call's report's alone.
+fn call_share(
     searched: &mut SearchedCall<'_>,
     query_records: &[FastaRecord],
     (database, xml): (&database::BlastpDatabase, bool),
     (ranges, reports): (&BlastpRanges<'_>, &BlastpReports<'_>),
     formats: &[crate::api::local_blast::FormatOutput<'_>],
-    skip: &mut std::collections::HashSet<u32>,
-) -> Vec<crate::report::db_subject::PassSubject> {
+    pass: Option<&mut std::collections::HashSet<u32>>,
+) -> Result<(bool, Vec<crate::report::db_subject::PassSubject>)> {
     let Some(listed) = searched.listed_subjects.as_ref() else {
-        return Vec::new();
+        return Ok((false, Vec::new()));
     };
     let Some(held) = searched.titles.take() else {
-        return Vec::new();
+        return Ok((false, Vec::new()));
     };
     let mut titles = held.listed(listed, database);
     let seen = titles.seen_state();
@@ -13855,38 +13866,47 @@ fn pass_subjects(
     // The refusals of the run's formats as the call's own step reads them (`prefetch_call`): a
     // format that fails the call leaves no subject taken; one that fails alone is left out.
     let mut refusals = crate::report::query_bioseq::HeldRefusals::of(formats);
-    let mut pass = || -> Result<Vec<crate::report::db_subject::PassSubject>> {
-        resolve_seen_queries(
-            (Some(&mut titles), Some(database)),
-            hit_lists,
-            query_records,
-            args,
-            (&searched.requested_formats, &mut refusals),
-            (batch_scopes, prefetch_limit),
-            ranges.query_input.range_length.is_none(),
-        )?;
+    let noted = resolve_seen_queries(
+        (Some(&mut titles), Some(database)),
+        hit_lists,
+        query_records,
+        args,
+        (&searched.requested_formats, &mut refusals),
+        (batch_scopes, prefetch_limit),
+        ranges.query_input.range_length.is_none(),
+    )
+    .is_ok();
+    if noted {
         report_prep::note_generated_ids(Some(&mut titles), hit_lists, batch_scopes);
-        let found = titles.found_keys(hit_lists, &[]);
-        let (records, ordinals) = match args.delta.as_deref().and_then(DeltaRun::scope_domain) {
-            Some(side) => {
-                titles.domain_served(hit_lists, (&[], &[]), (side.database(), database))?
-            }
-            None => Default::default(),
-        };
-        let domain = |rank: usize| {
-            records
-                .binary_search_by_key(&rank, |&(shown, _)| shown)
-                .is_ok()
-                || ordinals
+    } else {
+        titles.restore_seen(seen.clone());
+    }
+    let subjects = match pass.filter(|_| noted) {
+        Some(skip) => (|| -> Result<Vec<crate::report::db_subject::PassSubject>> {
+            let found = titles.found_keys(hit_lists, &[]);
+            let (records, ordinals) = match args.delta.as_deref().and_then(DeltaRun::scope_domain) {
+                Some(side) => {
+                    titles.domain_served(hit_lists, (&[], &[]), (side.database(), database))?
+                }
+                None => Default::default(),
+            };
+            let domain = |rank: usize| {
+                records
                     .binary_search_by_key(&rank, |&(shown, _)| shown)
                     .is_ok()
-        };
-        Ok(titles.pass_subjects(hit_lists, (&found, &domain), skip))
+                    || ordinals
+                        .binary_search_by_key(&rank, |&(shown, _)| shown)
+                        .is_ok()
+            };
+            Ok(titles.pass_subjects(hit_lists, (&found, &domain), skip))
+        })()
+        .unwrap_or_default(),
+        None => Vec::new(),
     };
-    let subjects = pass().unwrap_or_default();
+    let warns = titles.prefetch_warns(database, hit_lists, batch_scopes);
     titles.restore_seen(seen);
     searched.titles = Some(titles.held());
-    subjects
+    Ok((warns?, subjects))
 }
 
 /// A call's prefetch (`run_call`): NCBI's `BlastFormatter_PreFetchSequenceData` before its

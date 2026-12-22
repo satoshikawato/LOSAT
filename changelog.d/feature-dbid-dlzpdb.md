@@ -28,4 +28,6 @@
 - `deltablast` with `-db`, where a file of the taxonomy database cannot be read: the main search prefetches a query
   batch's results once, and NCBI BLAST+ 2.17.0 writes its `Error pre-fetching sequence data` once for the batch, which
   LOSAT now does too. It wrote it for each query where `-db` holds no parsed Seq-ids, and not at all where only a
-  query after the batch's first one with hits had a reported sequence with a taxid.
+  query after the batch's first one with hits had a reported sequence with a taxid. In the main search and the domain
+  sections alike, no such warning is written, as before, where NCBI BLAST+'s scope takes that sequence for a query of
+  the batch (`-parse_deflines`), whichever query's hits report it.

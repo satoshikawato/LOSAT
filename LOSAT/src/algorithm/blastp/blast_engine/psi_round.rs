@@ -1224,7 +1224,7 @@ impl DeltaCall<'_> {
 /// makes it, the batch's first (whose arrival makes the report that the batch before held, after
 /// NCBI's prefetch, also where its query has no hit) where a subject of the batch has parsed
 /// Seq-ids, and the subjects of the calls after it that its walk loads with its own
-/// (`db_subject::CallReads::batch_pass`, `blast_engine::pass_subjects`; `xml`: whether a format
+/// (`db_subject::CallReads::batch_pass`, `blast_engine::call_share`; `xml`: whether a format
 /// of the run is XML; `formats`: the run's formats, whose refusals the calls' own steps read),
 /// and, for each call, what the other calls give the prefetch
 /// (`BlastpReports::batch_others`, `shared_prefetch`): NCBI decides once for the batch whether
@@ -1245,10 +1245,14 @@ fn batch_pass(
     let Some(database) = run.subject_source.database().filter(|_| held.len() > 1) else {
         return Ok((0, Vec::new(), vec![Default::default(); held.len()]));
     };
-    let (others, parsed) = shared_prefetch(&mut *held, database)?;
-    if !parsed {
-        return Ok((0, Vec::new(), others));
-    }
+    // Whether a call's titles hold a parsed Seq-id: else the walk takes no subject of the later
+    // calls.
+    let parsed = held.iter().any(|(_, searched)| {
+        searched
+            .titles
+            .as_ref()
+            .is_some_and(|titles| titles.parsed().iter().any(Option::is_some))
+    });
     // NCBI's prefetch comes before the batch's first report, whose arrival makes the report that
     // the batch before held, also where the first query has no hit: the first call's walk takes
     // it.
@@ -1256,16 +1260,24 @@ fn batch_pass(
     let (taker, later) = held.split_at_mut(first + 1);
     // The subjects that the taker's own walk takes (or leaves to another place than `-db`).
     let taker = &taker[first].1;
-    let mut skip: std::collections::HashSet<u32> = taker
-        .listed_subjects
-        .iter()
-        .flat_map(|listed| {
-            super::database::ListedTitles::walked_subjects(&taker.hit_lists, &[])
-                .map(move |(_, rank)| listed.ordinals[rank])
-        })
-        .collect();
+    let mut skip: std::collections::HashSet<u32> = if parsed {
+        taker
+            .listed_subjects
+            .iter()
+            .flat_map(|listed| {
+                super::database::ListedTitles::walked_subjects(&taker.hit_lists, &[])
+                    .map(move |(_, rank)| listed.ordinals[rank])
+            })
+            .collect()
+    } else {
+        Default::default()
+    };
+    // Each later call's share of the batch's one prefetch, with its finds (`call_share`): the
+    // first call has no reported subject where it is not the writer (`shared_prefetch`), and its
+    // own prefetch decides where it is.
+    let mut warns = vec![false; held.len()];
     let mut pass = Vec::new();
-    for (call, searched) in later {
+    for ((call, searched), share) in later.iter_mut().zip(&mut warns[first + 1..]) {
         let reports = round_reports(
             &[],
             (call.formatted, run.apart),
@@ -1277,39 +1289,42 @@ fn batch_pass(
             Some(run.xml2_carries),
             run.record_hits,
         );
-        pass.extend(super::pass_subjects(
+        let (call_warns, subjects) = super::call_share(
             searched,
             std::slice::from_ref(&run.searched_queries[call.query]),
             (database, xml),
             (&call.ranges(run.query_records), &reports),
             formats,
-            &mut skip,
-        ));
+            parsed.then_some(&mut skip),
+        )?;
+        *share = call_warns;
+        pass.extend(subjects);
     }
+    let others = shared_prefetch(&mut *held, &warns);
     Ok((first, pass, others))
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
 /// The one prefetch of a deltablast batch whose results LOSAT holds as a call for each query
-/// (`held`, its subjects of `database`): the batch's round-1 calls (`batch_pass`), or its domain
-/// sections of one round (`search_delta_batch`, NCBI's one prefetch of the batch's domain
-/// results, `DomainPrefetch`). NCBI decides once for the batch whether that prefetch fails, and
-/// writes the warning of its failure once, before the batch's first report: the batch's first
-/// call with a reported subject writes it (`shared::PrefetchWarning::Taker`, set in each call's
-/// titles), where a call's subjects fail it by the warning's one predicate
-/// (`HeldTitles::prefetch_warns`, `shared::BatchPrefetch::warns_among`: a lookup that throws on
-/// the id, or a load that throws where a file of the taxonomy database does not open), with
-/// parsed Seq-ids or without. For each call, what the other calls give its prefetch's loads
-/// (`BlastpReports::batch_others`): whether a subject of theirs throws on its id, after which
-/// the reports load what it did not (`shared::BatchPrefetch::loads_one_by_one`, which a load that
-/// throws on the taxonomy database leaves as it is in every call: such a load writes no text).
-/// Also whether a call's titles hold a parsed Seq-id (`false`: `batch_pass` takes no
-/// subject of the later calls).
+/// (`held`): the batch's round-1 calls (`batch_pass`), or its domain sections of one round
+/// (`search_delta_batch`, NCBI's one prefetch of the batch's domain results, `DomainPrefetch`).
+/// NCBI decides once for the batch whether that prefetch fails, and writes the warning of its
+/// failure once, before the batch's first report: the batch's first call with a reported subject
+/// writes it (`shared::PrefetchWarning::Taker`, set in each call's titles), where another call's
+/// subjects fail it (`warns`, 1:1 with the calls: `blast_engine::call_share` of each call after
+/// the first, with its finds, by the warning's one predicate `shared::BatchPrefetch::warns_among`:
+/// a lookup that throws on the id, or a load that throws where a file of the taxonomy database does
+/// not open, of a subject that no query of the batch's scope takes; the first call has no reported
+/// subject where it is not the writer), with parsed Seq-ids or without. Returns, for each call,
+/// what the other calls give its prefetch's loads (`BlastpReports::batch_others`): whether a
+/// subject of theirs throws on its id, after which the reports load what it did not
+/// (`shared::BatchPrefetch::loads_one_by_one`, which a load that throws on the taxonomy database
+/// leaves as it is in every call: such a load writes no text).
 fn shared_prefetch<C>(
     held: &mut [(C, super::SearchedCall<'_>)],
-    database: &super::database::BlastpDatabase,
-) -> Result<(Vec<super::BatchOthers>, bool)> {
+    warns: &[bool],
+) -> Vec<super::BatchOthers> {
     use super::database::ListedTitles;
     use crate::algorithm::common::database::{BatchPrefetch, PrefetchWarning};
     let own: Vec<bool> = held
@@ -1324,16 +1339,6 @@ fn shared_prefetch<C>(
         })
         .collect();
     let others = super::BatchOthers::of_calls(&own);
-    let mut warns = Vec::with_capacity(held.len());
-    for (_, searched) in held.iter() {
-        let ranks = ListedTitles::reported_ranks(&searched.hit_lists);
-        warns.push(
-            match (searched.titles.as_ref(), searched.listed_subjects.as_ref()) {
-                (Some(titles), Some(listed)) => titles.prefetch_warns(database, listed, ranks)?,
-                _ => false,
-            },
-        );
-    }
     let writer = held.iter().position(|(_, searched)| {
         searched.titles.is_some()
             && ListedTitles::reported_ranks(&searched.hit_lists)
@@ -1355,13 +1360,7 @@ fn shared_prefetch<C>(
             }
         }
     }
-    let parsed = held.iter().any(|(_, searched)| {
-        searched
-            .titles
-            .as_ref()
-            .is_some_and(|titles| titles.parsed().iter().any(Option::is_some))
-    });
-    Ok((others, parsed))
+    others
 }
 
 /// A domain section of a deltablast batch with `-show_domain_hits` (`search_delta_batch`): the
@@ -1986,6 +1985,9 @@ fn search_delta_batch(
     } else {
         [true, false]
     };
+    let xml = crate::blastinput::query_batch::outfmts_have_xml(
+        outputs.formats.iter().map(|format| format.outfmt),
+    );
     for domain_phase in phases {
         if domain_phase {
             let Some(domain) = domain_reports.as_ref() else {
@@ -1997,7 +1999,25 @@ fn search_delta_batch(
             // written once (`shared_prefetch`, as the round-1 calls' `batch_pass`).
             let others = match domain.subject_source().database() {
                 Some(database) if one_round && domain_held.len() > 1 => {
-                    shared_prefetch(&mut domain_held, database)?.0
+                    // Each later section's share, with its finds (`call_share`), as its own
+                    // `prefetch_call` makes them on the domain database.
+                    let mut warns = vec![false; domain_held.len()];
+                    for ((call, searched), share) in domain_held.iter_mut().zip(&mut warns).skip(1)
+                    {
+                        *share = super::call_share(
+                            searched,
+                            std::slice::from_ref(&searched_queries[call.query]),
+                            (database, xml),
+                            (
+                                &call.ranges(query_records),
+                                &call.reports(batches, searched_queries, scope_records, None),
+                            ),
+                            &outputs.formats,
+                            None,
+                        )?
+                        .0;
+                    }
+                    shared_prefetch(&mut domain_held, &warns)
                 }
                 _ => Vec::new(),
             };
@@ -2023,9 +2043,6 @@ fn search_delta_batch(
             }
             continue;
         }
-        let xml = crate::blastinput::query_batch::outfmts_have_xml(
-            outputs.formats.iter().map(|format| format.outfmt),
-        );
         let (pass_call, pass, others) =
             batch_pass(run, scope_records, &mut held, (xml, &outputs.formats))?;
         let last = held.len().saturating_sub(1);

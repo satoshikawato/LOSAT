@@ -639,6 +639,15 @@ _CASES += [
     ("imx.p_dc_intmax", f"{P} -task dc-megablast -gapopen 2147483647 -gapextend 2147483647 -outfmt 6", ""),
     ("imx.p_dc_sum1", f"{P} -task dc-megablast -gapopen 1073741823 -gapextend 1073741824 -outfmt 6", ""),
     ("imx.p_dc_5e8", f"{P} -task dc-megablast -gapopen 500000000 -gapextend 500000000 -outfmt 6", ""),
+    # The same item: gap costs between 2^30 and 2^31 (2 * (gapopen + gapextend) + gapextend), where NCBI's Int4
+    # sums fit, with scores near NCBI's limit for one letter (BlastScoreChk: INT2): NCBI's own run, as everywhere
+    # its sums fit. The *_edge cases take the smallest gap extensions NCBI's tables allow for their scores and
+    # gapopen + gapextend within 30000 of 2^30, where NCBI's MININT (-2^30) plus a match can reach the X-drop
+    # threshold.
+    ("imx.p_band_bn", f"{P} -task blastn -reward 24000 -penalty -32000 -gapopen 1000000000 -gapextend 30000000 -outfmt 6", ""),
+    ("imx.p_band_bn_edge", f"{P} -task blastn -reward 30000 -penalty -20000 -gapopen 1073663824 -gapextend 50000 -outfmt 6", ""),
+    ("imx.p_band_dc_edge", f"{P} -task dc-megablast -reward 24000 -penalty -32000 -gapopen 1073697824 -gapextend 24000 -outfmt 6", ""),
+    ("imx.p_band_bs_edge", f"{P} -task blastn-short -reward 30000 -penalty -20000 -gapopen 1073663824 -gapextend 50000 -outfmt 6", ""),
 ]
 CASES = [(*case, *[""] * (5 - len(case))) for case in _CASES]
 # NCBI's arguments of the cases of an approved exception that is an argument (see above).

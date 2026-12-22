@@ -180,9 +180,10 @@ pub(crate) struct Hsps {
     /// (`set_other_query_row`). Each gives its rows' `Hsp::query_protein` (`Hsps::hsp`), by which
     /// the merge sets the rows' widths (`aln_mix::merge`).
     other_queries: Vec<(SeqKey, bool)>,
-    /// The program, in LOSAT's words, of the report of a query whose letters NCBI's display
-    /// cannot read (`set_query_unreadable`), whose merge failures are refused in those words
-    /// (`merge_error`, `MergeOf::PssmOther`); `None` for any other query.
+    /// The program run, in LOSAT's words, of the report of a query whose letters NCBI's display
+    /// cannot read (`set_query_unreadable`, `pairwise::UnreadableQuery::program`), whose merge
+    /// failures are refused in its name (`merge_error`, `MergeOf::PssmOther`); `None` for any
+    /// other query.
     unreadable_program: Option<Box<str>>,
 }
 
@@ -302,10 +303,11 @@ impl Hsps {
         self.query_bioseq = Some(subject);
     }
 
-    /// Marks the query as one whose letters NCBI's display cannot read in the report of `program`
-    /// (in LOSAT's words, as `PSIBLAST`; `unreadable_program`): a PSSM query of the molecule
-    /// `other` (`pairwise::UnreadableQuery`), whose Dense-seg rows are those of a protein query and
-    /// whose Bioseq is not a protein (`other_queries`). The writer (`write_unreadable_section`)
+    /// Marks the query as one whose letters NCBI's display cannot read in the report of the
+    /// program run `program` (in LOSAT's words, as `PSIBLAST` or blast_formatter's
+    /// `BLAST_FORMATTER`; `unreadable_program`): a PSSM query of the molecule `other`
+    /// (`pairwise::UnreadableQuery`), whose Dense-seg rows are those of a protein query and whose
+    /// Bioseq is not a protein (`other_queries`). The writer (`write_unreadable_section`)
     /// and blast_formatter's checks before the object's first byte (`refuse_other_row_merge`,
     /// `merge_stop`) mark the same section so, and refuse its failed merge in one text.
     pub(crate) fn set_query_unreadable(&mut self, program: &str) {
@@ -1502,8 +1504,8 @@ pub(crate) struct UnreadableMergeRefusal {
 /// The section whose merge NCBI cannot finish (`UnreadableMergeRefusal`).
 #[derive(Debug)]
 enum MergeOf {
-    /// A PSSM query of the molecule `other` in the report of the program, in LOSAT's words
-    /// (`PSIBLAST`, `write_unreadable_section`).
+    /// A PSSM query of the molecule `other` in the report of the program run, in LOSAT's words
+    /// (`PSIBLAST`, `BLAST_FORMATTER`; `write_unreadable_section`).
     PssmOther(String),
     /// An archive's query row of the other molecule than the subjects' or the section's rows', a
     /// protein if `protein` (`Hsps::set_other_query_row`, `write_section`).

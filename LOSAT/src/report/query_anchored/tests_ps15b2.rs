@@ -50,13 +50,20 @@ const INFINITE_LOOP_SITE: ThrowSite = ThrowSite {
 const INFINITE_LOOP_MSG: &[u8] =
     b"CAlnMixSegments::Build(): Internal error: Infinite loop detected.";
 
-/// The HSPs of `rows` (subject, qstart, sstart, BTOP) of a query whose Bioseq is not a protein.
+/// The HSPs of `rows` (subject, qstart, sstart, BTOP) of psiblast's query whose Bioseq is not a
+/// protein.
 fn unreadable(rows: &[(u32, u32, u32, &str)]) -> Hsps {
+    unreadable_in(rows, "PSIBLAST")
+}
+
+/// `unreadable(rows)` whose failed merge is refused in the name of `program`
+/// (`UnreadableQuery::program`).
+fn unreadable_in(rows: &[(u32, u32, u32, &str)], program: &str) -> Hsps {
     let mut hsps = Hsps::default();
     for &(subject, qstart, sstart, btop) in rows {
         push_btop(&mut hsps, subject, qstart, sstart, btop);
     }
-    hsps.set_query_unreadable("PSIBLAST");
+    hsps.set_query_unreadable(program);
     hsps
 }
 
@@ -350,8 +357,8 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
 /// Review rvbfpsi F1: blast_formatter's check before the object's first byte
 /// (`refuse_other_row_merge`) of a query that NCBI's display cannot read
 /// (`Hsps::set_query_unreadable`, a PSSM query of the molecule `other`) refuses the merge that
-/// NCBI cannot finish in the writer's words, and lets NCBI's exception and a finished merge pass
-/// to the writer. NCBI BLAST+ 2.17.0 blast_formatter `-outfmt 1` on psiblast's archives of the
+/// NCBI cannot finish in the writer's words, naming the program run (`BLAST_FORMATTER`, review
+/// rvbfpsi2 F6), and lets NCBI's exception and a finished merge pass to the writer. NCBI BLAST+ 2.17.0 blast_formatter `-outfmt 1` on psiblast's archives of the
 /// PSSM of `tests/fixtures/pssm/ps6c_other_iupacaa.asn.gz` against the PSSM's query with its 11th
 /// letter deleted (rows `psotherd10_1`: SIGSEGV after 19 bytes), its 21st letter deleted
 /// (`psotherd20_1`: the merge's `CAlnException`, exit 255) or a letter inserted after its 20th
@@ -360,7 +367,7 @@ fn a_failed_merge_of_a_query_row_of_the_other_molecule_is_refused() {
 #[test]
 fn a_failed_merge_of_an_unread_pssm_query_is_refused_before_the_first_byte() {
     // Starts 0,0 10,-1 11,10; lens 10,1,49.
-    let del10 = unreadable(&[(0, 1, 1, "10G-49")]);
+    let del10 = unreadable_in(&[(0, 1, 1, "10G-49")], "BLAST_FORMATTER");
     let early = refuse_other_row_merge(&del10).unwrap_err();
     let refusal = early
         .get_ref()
@@ -370,8 +377,8 @@ fn a_failed_merge_of_an_unread_pssm_query_is_refused_before_the_first_byte() {
     assert_eq!(
         early.to_string(),
         "-outfmt 1 to 4 with a PSSM query of the molecule other is not supported by LOSAT's \
-         PSIBLAST where NCBI BLAST+ 2.17.0 cannot merge the query's alignments (it reads such a \
-         query as a nucleotide sequence there, and crashes)"
+         BLAST_FORMATTER where NCBI BLAST+ 2.17.0 cannot merge the query's alignments (it reads \
+         such a query as a nucleotide sequence there, and crashes)"
     );
     let mut out = Vec::new();
     let writer = write_unreadable_section(&mut out, &del10).unwrap_err();
@@ -379,11 +386,11 @@ fn a_failed_merge_of_an_unread_pssm_query_is_refused_before_the_first_byte() {
     assert_eq!(early.to_string(), writer.to_string());
     // Starts 0,0 20,-1 21,20; lens 20,1,39: NCBI's exception, which the writer writes after the
     // report's bytes before the section, as NCBI does.
-    let del20 = unreadable(&[(0, 1, 1, "20L-39")]);
+    let del20 = unreadable_in(&[(0, 1, 1, "20L-39")], "BLAST_FORMATTER");
     assert!(refuse_other_row_merge(&del20).is_ok());
     assert_throws(&del20, START_ITERATOR_SITE, START_ITERATOR_MSG);
     // Starts 0,0 -1,20 20,21; lens 20,1,40.
-    let ins20 = unreadable(&[(0, 1, 1, "20-W40")]);
+    let ins20 = unreadable_in(&[(0, 1, 1, "20-W40")], "BLAST_FORMATTER");
     assert!(refuse_other_row_merge(&ins20).is_ok());
     assert_eq!(section(&ins20), line_feed());
 }

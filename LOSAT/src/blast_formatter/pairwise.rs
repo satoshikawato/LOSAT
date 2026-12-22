@@ -1504,7 +1504,6 @@ pub(super) fn print_object(
                 rows,
                 ungapped,
                 matrix,
-                program,
             )?;
             Ok((
                 shown,
@@ -1769,6 +1768,7 @@ pub(super) fn print_object(
         // Seq-ids is named by its OID (`run_values`).
         config.unreadable_query = unread_queries[q].then(|| UnreadableQuery {
             oids: subject_oids.clone(),
+            program: PROGRAM.into(),
         });
 
         // The alignment display's exception at the query's first Seq-align that does not convert
@@ -3095,7 +3095,8 @@ fn other_rows_of(other_rows: &OtherRows, q: usize) -> &[(SeqKey, bool)] {
 /// whether NCBI's display reads none of the letters of each query's alignments, by its index in
 /// `planned` (`read_query_bioseq`: every read of the query rows' letters throws; the writer's
 /// `PairwiseConfig::unreadable_query`), whose query-anchored sections are checked as the writer
-/// merges them in the report of `program` (`PairwiseConfig::program`).
+/// merges them, a failed merge refused in blast_formatter's name (`PROGRAM`,
+/// `UnreadableQuery::program`).
 #[allow(clippy::too_many_arguments)]
 fn validate_object_hits<'r>(
     planned: &[PlannedQuery<'_>],
@@ -3118,7 +3119,6 @@ fn validate_object_hits<'r>(
     translated: Option<Translated>,
     ungapped: bool,
     matrix: ScoringMatrix,
-    program: &str,
 ) -> Result<(OtherRows, Vec<bool>)> {
     // The sequences that the rows read, each checked whole once before its first row
     // (`read_bioseq_map`: a read that throws is refused; a query location's database sequence,
@@ -3375,9 +3375,6 @@ fn validate_object_hits<'r>(
         let mut q_subject_titles: Vec<Arc<[u8]>> = Vec::new();
         let mut q_run_parsed: Vec<Option<Arc<ParsedSubject>>> = Vec::new();
         let mut q_found: Vec<bool> = Vec::new();
-        // The program in LOSAT's words, as the writer names it in the refusal of a failed merge
-        // of a query whose letters NCBI's display cannot read (`write_anchored_section`).
-        let unreadable_program = program.to_ascii_uppercase();
         for (q, pq) in planned.iter().enumerate() {
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
             // A translated section (BLASTX, RPSTBLASTN, read as BLASTX's: `Translated::of`;
@@ -3426,8 +3423,10 @@ fn validate_object_hits<'r>(
             // (blast_formatter row `psotherd10_1`: NCBI crashes after its stream's first bytes), so
             // the checks below ask the same merge before the object's first byte. `other_rows`
             // has none of its rows (`other_query_rows` reads such a Bioseq as a protein), and the
-            // writer reads none of them.
-            let unreadable = unread_queries[q].then_some(unreadable_program.as_str());
+            // writer reads none of them. The refusal names the program run, blast_formatter, as
+            // the writer's (`UnreadableQuery::program`) and its other refusals do, not the
+            // archive's program.
+            let unreadable = unread_queries[q].then_some(PROGRAM);
             if !has_self_hit && !check_frees && other_rows.is_empty() && unreadable.is_none() {
                 continue;
             }

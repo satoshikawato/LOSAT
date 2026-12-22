@@ -2497,7 +2497,7 @@ impl RefusedRow {
             ),
             "MergePssmOther" => (
                 "-outfmt 1 to 4 with a PSSM query of the molecule other is not supported by \
-                 LOSAT's ",
+                 LOSAT's BLAST_FORMATTER",
                 " where NCBI BLAST+ 2.17.0 cannot merge the query's alignments",
             ),
             "NotInDatabase" => (

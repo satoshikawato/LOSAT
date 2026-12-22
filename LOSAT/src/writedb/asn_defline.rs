@@ -810,8 +810,10 @@ pub(crate) fn annots_record_features(annots: &[Value]) -> bool {
     })
 }
 
-/// Whether the Seq-annots `annots` of a Bioseq hold a CDS with a product in a feature table: one
-/// that `GetCDSForProduct` may find for the Bioseq (`asn_source::FeatureTables`).
+/// Whether the Seq-annots `annots` of a Bioseq hold a CDS with a product in a feature table: what
+/// a CDS that `GetCDSForProduct` may find for the Bioseq needs, read before the TSE feature index
+/// tells whether that product is the Bioseq (`TseFeatureIndex::has_cds_for_product`,
+/// `asn_source::TableRows`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2580
 pub(crate) fn annots_hold_product_cds(annots: &[Value]) -> bool {
@@ -3537,6 +3539,19 @@ impl TseFeatureIndex {
 
     pub(crate) fn has_autodef(&self) -> bool {
         self.autodef.is_some()
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2558-2580
+    /// Whether a CDS of the TSE has a product on the Bioseq `bio_idx`: one that `GetCDSForProduct`
+    /// may find for it (`first_cds_by_product` picks among them).
+    pub(crate) fn has_cds_for_product(&self, bio_idx: usize) -> bool {
+        self.cds_by_product.contains_key(&bio_idx)
+    }
+
+    /// Whether a source feature of the TSE names the taxname of its organism, which
+    /// `x_GetSourceFeatViaCDS` may give a protein's title (`source_taxname_via_cds`).
+    pub(crate) fn has_source_taxname(&self) -> bool {
+        self.biosrcs.iter().any(|src| src.taxname.is_some())
     }
 
     pub(crate) fn enable_autodef(&mut self) {

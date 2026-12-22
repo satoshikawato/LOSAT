@@ -22,6 +22,9 @@ pub(crate) trait RunFailure: Sized {
     /// A `std::exception` that leaves NCBI's `Run` (`AppMain`'s error post `ERR_POST_X` with
     /// subcode 7, exit status 3), with its `what()`.
     fn std_exception(what: String) -> Self;
+    /// The failed rank of a `gi` (`seqid::rank::RankError`): its exception leaves NCBI's `Run`,
+    /// whose handler ends the program as the tool's (`Failure::Rank`).
+    fn rank(error: crate::seqid::rank::RankError) -> Self;
     /// Whether the run stops writing at this failure: LOSAT's refusal comes before NCBI's run
     /// would end, and a closed pipe ends it where SIGPIPE ends NCBI's.
     fn stops_writing(&self) -> bool;
@@ -38,6 +41,7 @@ pub(crate) fn write_failure<F: RunFailure>(error: WriteError, program: &str) -> 
         WriteError::Io(error) if ends_like_sigpipe(&error) => F::closed_pipe(),
         WriteError::Io(error) => F::refused(format!("writing the output failed: {error}")),
         WriteError::Refused(what) => F::refused(unsupported(&what, program)),
+        WriteError::Rank(error) => F::rank(error),
     }
 }
 

@@ -57,6 +57,10 @@ impl RunFailure for Failure {
         Failure::Refused(message)
     }
 
+    fn rank(error: crate::seqid::rank::RankError) -> Self {
+        Failure::Rank(error)
+    }
+
     fn closed_pipe() -> Self {
         Failure::ClosedPipe
     }

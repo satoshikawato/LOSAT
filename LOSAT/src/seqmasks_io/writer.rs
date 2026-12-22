@@ -66,11 +66,20 @@ pub(crate) enum WriteError {
     /// A case LOSAT does not reproduce: what it is, as a noun phrase that the tool completes
     /// with "is not supported by LOSAT's `<program>`".
     Refused(String),
+    /// The failed rank of a `gi` of `-parse_seqids`' Seq-ids (`id_to_string`), whose exception
+    /// leaves NCBI's `Run` (`seqid::rank::RankError`).
+    Rank(crate::seqid::rank::RankError),
 }
 
 impl From<io::Error> for WriteError {
     fn from(error: io::Error) -> Self {
         WriteError::Io(error)
+    }
+}
+
+impl From<crate::seqid::rank::RankError> for WriteError {
+    fn from(error: crate::seqid::rank::RankError) -> Self {
+        WriteError::Rank(error)
     }
 }
 
@@ -504,7 +513,7 @@ fn encode<E: Encoder>(enc: &mut E, document: &Document<'_>) -> Option<SerialErro
 fn id_to_string(seq: &MaskedBioseq<'_>, parsed_id: bool) -> Result<Vec<u8>, WriteError> {
     let mut text = vec![b'>'];
     if parsed_id {
-        crate::seqid::rank::unmigrated::infallible(bioseq_fasta(seq.ids, seq.protein, &mut text));
+        bioseq_fasta(seq.ids, seq.protein, &mut text)?;
         text.push(b' ');
     }
     let mut facts = bioseq_facts(seq.ids);

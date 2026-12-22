@@ -6871,7 +6871,9 @@ impl ParsedSubject {
                 .described_record()
                 .bioseq_title(self.description_protein(protein), true)
             {
-                Ok(title) if matches!(self.description_meets_lineless_line(&title.text), Ok(false)) => {
+                Ok(title)
+                    if matches!(self.description_meets_lineless_line(&title.text), Ok(false)) =>
+                {
                     title
                 }
                 _ => {
@@ -7369,7 +7371,9 @@ impl ParsedSubject {
         // `catch` (probe of line DBID seqrank-junk s5/fmt q5: `Unknown`, `Unknown`, 0).
         let (id, def) = self.set.hit_id_and_def(self.rank, true).ok()?;
         let mut accession = Vec::new();
-        if let Some(best) = find_best(&self.target().ids, |id| text_score_with(self.rank, id)).ok()? {
+        if let Some(best) =
+            find_best(&self.target().ids, |id| text_score_with(self.rank, id)).ok()?
+        {
             label::format_label(best, false, &mut accession);
         }
         Some((id, def, accession))
@@ -7447,7 +7451,10 @@ impl ParsedSubject {
         };
         if self.record {
             return vec![TaxDefline {
-                label: label_of(unmigrated::find_best(&self.target().ids, unmigrated::text_score)),
+                label: label_of(unmigrated::find_best(
+                    &self.target().ids,
+                    unmigrated::text_score,
+                )),
                 title: generated(),
                 taxid: 0,
             }];

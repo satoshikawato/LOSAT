@@ -1369,11 +1369,9 @@ impl<S: ResidueStore> RecordState<S> {
             // `FindBestChoice` ranks a `gi` of the ids, which fails in a run whose rank is
             // unreadable (`ReadError::Rank`).
             if has_range {
-                let old_id = crate::seqid::rank::find_best(
-                    &self.ids,
-                    crate::seqid::rank::best_rank_score,
-                )?
-                .cloned();
+                let old_id =
+                    crate::seqid::rank::find_best(&self.ids, crate::seqid::rank::best_rank_score)?
+                        .cloned();
                 self.ids.clear();
                 self.ids
                     .push(ParsedSeqId::Local(ObjectId::Id(*id_counter as i32)));

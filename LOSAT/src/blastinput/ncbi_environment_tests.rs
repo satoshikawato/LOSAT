@@ -2415,11 +2415,23 @@ fn the_gi_rank_follows_ncbis_two_parameters() {
     assert_eq!(rank(&[(P, "true"), (A, "junk")]), (GiRank::Last, Some(P)));
     // The rank after the failed read (`then`): `AvoidGi`'s, read next (Seq_id.cpp:3404-3407).
     let unreadable: [(&[(&str, &str)], &str, &str, u32, Option<&str>); 5] = [
-        (&[(P, "junk"), (A, "1")], P, "PreferAccessionOverGi", 861, None),
+        (
+            &[(P, "junk"), (A, "1")],
+            P,
+            "PreferAccessionOverGi",
+            861,
+            None,
+        ),
         (&[(P, "0"), (A, "junk")], A, "AvoidGi", 861, None),
         (&[(P, "99999999999")], P, "PreferAccessionOverGi", 640, None),
         (&[(P, "junk")], P, "PreferAccessionOverGi", 861, None),
-        (&[(P, "junk"), (A, "junk")], P, "PreferAccessionOverGi", 861, Some(A)),
+        (
+            &[(P, "junk"), (A, "junk")],
+            P,
+            "PreferAccessionOverGi",
+            861,
+            Some(A),
+        ),
     ];
     for (vars, variable, param, line, then_unreadable) in unreadable {
         let (GiRank::Unreadable(read), Some(named)) = rank(vars) else {

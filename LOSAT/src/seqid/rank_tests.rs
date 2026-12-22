@@ -132,7 +132,9 @@ fn only_the_rank_of_a_gi_fails_with_an_unreadable_value() {
         assert_eq!(score(rank, &accession), score(GiRank::Default, &accession));
     }
     assert_eq!(
-        find_best(std::slice::from_ref(&accession), |id| text_score_in(rank, id)),
+        find_best(std::slice::from_ref(&accession), |id| text_score_in(
+            rank, id
+        )),
         Ok(Some(&accession))
     );
     let ids = [accession, gi];
@@ -179,7 +181,10 @@ fn an_unreadable_value_fails_the_first_rank_of_a_run_only() {
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 let _run = enter(run.clone());
-                assert_eq!(best_rank_score(&ParsedSeqId::Local(ObjectId::Id(1))), Ok(800));
+                assert_eq!(
+                    best_rank_score(&ParsedSeqId::Local(ObjectId::Id(1))),
+                    Ok(800)
+                );
                 assert_eq!(best_rank_score(&gi), Err(RankError(param)));
             });
         });

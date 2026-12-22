@@ -165,7 +165,9 @@ impl RunRank {
         let Some(now) = &self.now else {
             return Ok(Ranked::of(self.setting));
         };
-        let mut now = now.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut now = now
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         match *now {
             GiRank::Unreadable(param) => {
                 *now = param.then;
@@ -266,9 +268,7 @@ impl SubjectRank {
     /// (`gi_score`); a read that succeeds gives the same for the rest of the run
     /// (`RunRank::read`), so each later rank of these ids gives what its own read would. Where
     /// none is a `gi` nothing is read, and the run's rank stays for any rank that meets one.
-    pub fn at_load<'a>(
-        ids: impl IntoIterator<Item = &'a ParsedSeqId>,
-    ) -> Result<Self, RankError> {
+    pub fn at_load<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>) -> Result<Self, RankError> {
         Ok(if ids.into_iter().any(|id| id.gi().is_some()) {
             SubjectRank::Ranked(read()?)
         } else {

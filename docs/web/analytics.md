@@ -4,8 +4,8 @@ The site https://losat.app counts its visits with Google Analytics 4 (GA4). It l
 the tag's default settings.
 
 Only a site built with a measurement ID does this. Its page has one sentence at the bottom that says so, with a link to
-Google's description of how it uses the data. Every other build (tests, previews, a build of your own) has neither the
-sentence nor the tag, and loads nothing from Google.
+Google's description of how it uses the data. Every other build (tests, a build of your own) has neither the sentence nor
+the tag, and loads nothing from Google.
 
 ## What goes to Google
 
@@ -31,10 +31,11 @@ GA4's "enhanced measurement" is on for losat.app. With it the tag also looks for
 | a search on the site | the search term, where the page's address holds one |
 | a YouTube video in the page | its title and address (LOSAT has none) |
 
-Measured on 2026-12-21 with Google's script for losat.app in Chromium, Firefox and WebKit, every request caught before it left
-the computer: the events held the page's address and title, the address and the words of the pressed links (licences, Google's
-page), the address of a form and the kind of its first field, times and browser data. Sequences, their headers (with an e-mail address, a phone number and a postal address in one), file names, job
-titles, database names, accessions and search options were in none of them, as text, encoded or hashed.
+Measured on 2026-12-21 on the development version of LOSAT Web, whose page also links its licences, with Google's script for
+losat.app in Chromium, Firefox and WebKit, every request caught before it left the computer: the events held the page's address
+and title, the address and the words of the pressed links (licences, Google's page), the address of a form and the kind of its
+first field, times and browser data. Sequences, their headers (with an e-mail address, a phone number and a postal address in
+one), file names, job titles, database names, accessions and search options were in none of them, as text, encoded or hashed.
 
 Sequences, their names, file names, job titles, search options and results do not go to Google. The tag runs in LOSAT's page and
 reads the page's address and title and the links that are pressed in it, so LOSAT puts nothing of the user's into these: the
@@ -53,10 +54,12 @@ counted.
 
 ## Where it is turned on and off
 
-The measurement ID stands in `.github/workflows/web-deploy.yml`, which gives it to the build of every target but `preview`. It is
-no secret: the page shows it to everyone. The visits are in [Google Analytics](https://analytics.google.com/), under Reports.
+The measurement ID stands in `web/deploy/site.ts` (`analyticsId`). `web/deploy/build.mjs` gives it to the build of `main`, which
+Cloudflare publishes at losat.app after a push to `main`, and to no other. The preview on which that build is checked first
+holds it too. It is no secret: the page shows it to everyone. The visits are in
+[Google Analytics](https://analytics.google.com/), under Reports.
 
-To stop, take the ID out of the workflow and deploy the site again (Actions > Web deploy > Run workflow, target `production`).
+To stop, set `analyticsId` to `''` there and bring the change to `main`: the push publishes the site without the tag.
 
 For a build of your own, set the environment variable `LOSAT_WEB_GA_MEASUREMENT_ID` for `npm run build` in `web/app`. A value that
 is not a measurement ID stops the build.

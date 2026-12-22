@@ -386,7 +386,9 @@ FOUND_QUERY_PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psi
 # three, the search fails as the CLI's run of outfmt 0 fails (`FOUND_QUERY_FAILS`), before any output where the CLI
 # refuses the subject file as it reads it (`FOUND_QUERY_FAILS_EARLY`: two records of one accession with and without a
 # version). Every other search writes outfmt 0, its own. v_abi.js stops at a search whose CLI run of its own -outfmt
-# fails or succeeds otherwise ("native ... failed"), which names the search to move when LOSAT's refusals change.
+# fails or succeeds otherwise ("native ... failed"), which names the search to move when LOSAT's refusals change: at
+# #2186 (line RG-XT qloc-ownid, 2026-12-23) BLASTP writes its located query found by a subject's id in all three
+# (`blastp.qloc`, out of `FOUND_QUERY_FAILS`); every other search's formats 0, 6 and 7 do at its head what they do at dev.
 FOUND_QUERY_OWN_6 = {
     "blastn.disp_several", "blastp.disp_several", "blastx.disp.p1", "blastx.disp.p2", "blastx.qloc_nohit",
     "blastx.qloc_skip", "blastx.weak_pir.p2.num_descriptions.2.num_alignments.1", "tblastn.disp.p1",
@@ -397,7 +399,7 @@ FOUND_QUERY_OWN_6 = {
     "tblastx.weak_name.p2", "tblastx.weak_pir.p2", "tblastx.weak_unver.p2",
 }
 FOUND_QUERY_FAILS = {
-    "blastp.qloc", "blastp.several", "blastp.weak_superset", "blastx.order.p1", "blastx.own_lcl.p1",
+    "blastp.several", "blastp.weak_superset", "blastx.order.p1", "blastx.own_lcl.p1",
     "blastx.own_nonbest.p1", "blastx.qloc", "blastx.skip_lcl.p1", "blastx.weak_pir.p1", "blastx.weak_pir.p2",
     "blastx.weak_pir.p2.num_descriptions.1", "blastx.weak_unver.p2", "psiblast.own_lcl.p1.it2", "tblastn.own_lcl.p1",
     "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1", "tblastn.weak_pir.p2",

@@ -5,6 +5,19 @@
   </picture>
 </p>
 
+<p align="center">
+  <a href="https://losat.app/"><img alt="LOSAT webapp" src="https://img.shields.io/badge/LOSAT%20webapp-8A2BE2"></a>
+  <a href="https://github.com/satoshikawato/LOSAT/releases/latest"><img alt="Latest GitHub release" src="https://img.shields.io/github/v/release/satoshikawato/LOSAT"></a>
+  <a href="https://crates.io/crates/losat"><img alt="losat on crates.io" src="https://img.shields.io/crates/v/losat"></a>
+  <a href="https://pypi.org/project/pylosat/"><img alt="pylosat on PyPI" src="https://img.shields.io/pypi/v/pylosat?label=PyPI%20pylosat"></a>
+  <a href="https://bioconda.github.io/recipes/losat/README.html"><img alt="Install with Bioconda" src="https://img.shields.io/badge/install%20with-bioconda-brightgreen.svg?style=flat"></a>
+  <a href="https://anaconda.org/bioconda/losat"><img alt="Bioconda version" src="https://anaconda.org/bioconda/losat/badges/version.svg"></a>
+  <a href="https://anaconda.org/bioconda/losat"><img alt="Bioconda platforms" src="https://anaconda.org/bioconda/losat/badges/platforms.svg"></a>
+  <a href="https://anaconda.org/bioconda/losat"><img alt="Bioconda latest release date" src="https://anaconda.org/bioconda/losat/badges/latest_release_date.svg"></a>
+  <a href="https://anaconda.org/bioconda/losat"><img alt="Bioconda downloads" src="https://anaconda.org/bioconda/losat/badges/downloads.svg"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://anaconda.org/bioconda/losat/badges/license.svg"></a>
+</p>
+
 <h3 align="center">LOSAT: LOcal Sequence Alignment Tool. NCBI BLAST+ 2.17.0's local searches, written in Rust, for the command line, Rust, Python and the browser</h3>
 
 <p align="center">

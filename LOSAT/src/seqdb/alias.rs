@@ -666,7 +666,7 @@ impl OutputFolder {
     // look-ups must find: a volume there is neither removed nor taken for absent, as on dev.
     /// The files of the database `listed` that its removal takes (its volumes and alias files:
     /// all of them, or of a database found `outside` this folder those in it, [`Self::split`]),
-    /// and the files kept that the run's later look-ups of the name take for absent: those that
+    /// and the files kept that the run's later look-ups take for absent: those that
     /// [`Self::split`] keeps, and each volume of the current directory that NCBI's removal takes
     /// first ([`OldDbFiles::local_copies`]) that is neither in this folder nor a volume removed
     /// (beside its alias file, the current directory's own).
@@ -2360,7 +2360,7 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //   remove are those the alias file sits beside (PD-LOSAT-NCBI-DEFECTS
 //   exception #2199-2). The volumes of the current directory that NCBI takes
 //   are noted (`LocalCopy::Noted`, `OldDbFiles::local_copies`): the removal
-//   keeps them, and the run's later look-ups of the name take them for absent
+//   keeps them, and the run's later look-ups take them for absent
 //   (`OutputFolder::removal`), as NCBI's run finds them gone; a volume that is
 //   there only is found, as NCBI finds it, so an alias file that names it is
 //   removed with the volumes beside it.

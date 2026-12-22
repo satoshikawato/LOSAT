@@ -440,10 +440,10 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   directory. NCBI takes a volume of the same name in the current directory
 //   first, and so removes files that do not belong to the database being
 //   replaced. LOSAT keeps those (PD-LOSAT-NCBI-DEFECTS exception #2199-2),
-//   and the run's later look-ups of the name take them for absent, as NCBI's
-//   run finds them gone (`OutputFolder::removal`); a volume that is there
-//   only is NCBI's, found, so the alias file that names it and the volumes
-//   beside it are removed.
+//   and the run's later look-ups (of the name, and makeblastdb's open of an
+//   input database) take them for absent, as NCBI's run finds them gone
+//   (`OutputFolder::removal`); a volume that is there only is NCBI's, found,
+//   so the alias file that names it and the volumes beside it are removed.
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) is this one after its RPS
 // files; of its relative `-out`, a database found outside the output's folder
@@ -458,7 +458,7 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 /// of one of their names, with its contents), found along the search path that `search` makes
 /// (`find_volume_paths`), of one found outside the output's folder what the program's rule
 /// `rule` takes; whether one was removed, and the files that NCBI's removal takes and
-/// LOSAT keeps, which the run's later look-ups of the name take for absent
+/// LOSAT keeps, which the run's later look-ups take for absent
 /// (`OutputFolder::removal`; none, with nothing allocated, where nothing is kept). A database
 /// that the path does not hold, or whose name does not resolve (NCBI's ignored exception), loses
 /// its LMDB files only; one whose files LOSAT cannot list stops the build before anything is

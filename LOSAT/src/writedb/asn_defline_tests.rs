@@ -4208,3 +4208,30 @@ fn autodef_options_on_the_reference_chain_are_refused_only_where_cautodef_runs()
         other => panic!("{other:?}"),
     }
 }
+
+/// A reference chain walked against a chain walked before (`ChainWalk`) is `None` only where it
+/// reaches the same Bioseqs in the same order; one that stops early, goes on further or turns
+/// elsewhere is copied whole, and a Bioseq reached twice (or the Bioseq it starts from) is a
+/// cycle, whether or not it is one of the known chain's.
+#[test]
+fn a_chain_walk_is_none_only_where_it_reaches_the_known_chain() {
+    let walk = |known: &[usize], reached: &[usize]| {
+        let mut walk = ChainWalk::new(1, known);
+        for &next in reached {
+            walk.reach(next)?;
+        }
+        Ok::<_, RefChainEnd>(walk.end())
+    };
+    assert_eq!(walk(&[], &[]), Ok(None));
+    assert_eq!(walk(&[], &[3, 5]), Ok(Some(vec![3, 5])));
+    assert_eq!(walk(&[3, 5], &[3, 5]), Ok(None));
+    assert_eq!(walk(&[3, 5], &[]), Ok(Some(vec![])));
+    assert_eq!(walk(&[3, 5], &[3]), Ok(Some(vec![3])));
+    assert_eq!(walk(&[3, 5], &[3, 5, 6]), Ok(Some(vec![3, 5, 6])));
+    assert_eq!(walk(&[3, 5], &[3, 7, 9]), Ok(Some(vec![3, 7, 9])));
+    assert_eq!(walk(&[3, 5], &[4]), Ok(Some(vec![4])));
+    assert_eq!(walk(&[], &[1]), Err(RefChainEnd::Cycle));
+    assert_eq!(walk(&[3, 5], &[3, 3]), Err(RefChainEnd::Cycle));
+    assert_eq!(walk(&[3, 5], &[3, 7, 3]), Err(RefChainEnd::Cycle));
+    assert_eq!(walk(&[3, 5], &[3, 5, 1]), Err(RefChainEnd::Cycle));
+}

@@ -656,10 +656,11 @@ fn match_key_values(id: &ParsedSeqId, mut key: impl FnMut(&[&[u8]], KeyFields<'_
 /// scan does.
 #[derive(Default)]
 pub(crate) struct MatchIndex {
-    /// Each key's last node (`nodes`), by the key's tag.
+    /// Each key's chain, by the key's tag: the key's one entry with [`MatchIndex::ONE`] set, or
+    /// its last node (`nodes`) where it has two or more.
     chains: rustc_hash::FxHashMap<u32, u32>,
-    /// Each entry under one of its keys: the entry and the key's next node, a ring (after the
-    /// key's last node its first).
+    /// The entries of the keys of two or more entries, each under one of its keys: the entry and
+    /// the key's next node, a ring (after the key's last node its first).
     nodes: Vec<(u32, u32)>,
 }
 
@@ -791,11 +792,12 @@ impl PartKeys {
 }
 
 impl MatchIndex {
-    /// An index for `entries` entries of one key each (more keys grow it).
+    /// An index for `entries` entries of one key each (more keys grow it; nodes are made for
+    /// keys of two or more entries alone).
     pub(crate) fn with_capacity(entries: usize) -> Self {
         MatchIndex {
             chains: rustc_hash::FxHashMap::with_capacity_and_hasher(entries, Default::default()),
-            nodes: Vec::with_capacity(entries),
+            nodes: Vec::new(),
         }
     }
 
@@ -831,9 +833,17 @@ impl MatchIndex {
         (key ^ (key >> 32)) as u32
     }
 
-    /// An entry or a node as a `u32` (a list of 2^32 Seq-ids is far beyond any archive).
+    /// The mark of a chain ([`MatchIndex::chains`]) that is its key's one entry.
+    const ONE: u32 = 1 << 31;
+
+    /// An entry or a node as a `u32` below [`MatchIndex::ONE`]: 2^31 Seq-ids would take an
+    /// index table of at least 18 GiB (`chains`: 8 bytes and a control byte per bucket) and,
+    /// from an archive, more than 100 GiB of its text (a Bioseq's text is far above 50 bytes).
     fn small(n: usize) -> u32 {
-        u32::try_from(n).expect("a MatchIndex holds fewer than 2^32 entries and nodes")
+        u32::try_from(n)
+            .ok()
+            .filter(|&n| n < Self::ONE)
+            .expect("a MatchIndex holds fewer than 2^31 entries and nodes")
     }
 
     /// Adds the entry `entry` under the key `key` ([`MatchIndex::add`]).
@@ -852,25 +862,36 @@ impl MatchIndex {
         matches: &mut impl FnMut(usize) -> bool,
     ) {
         let MatchIndex { chains, nodes } = self;
-        let (node, entry) = (Self::small(nodes.len()), Self::small(entry));
+        let entry = Self::small(entry);
         match chains.entry(Self::tag(key)) {
             std::collections::hash_map::Entry::Vacant(chain) => {
-                chain.insert(node);
-                nodes.push((entry, node));
+                chain.insert(entry | Self::ONE);
             }
             std::collections::hash_map::Entry::Occupied(mut chain) => {
-                let last = chain.get_mut();
+                let chain = chain.get_mut();
                 if walk {
-                    Self::walk_from(nodes, *last, least, matches);
+                    Self::walk_chain(nodes, *chain, least, matches);
                 }
-                let at = *last as usize;
-                if nodes[at].0 == entry {
-                    return;
+                let node = Self::small(nodes.len() + 1) - 1;
+                if *chain & Self::ONE != 0 {
+                    // The key's one entry and `entry`: a ring of two nodes, `entry`'s the last.
+                    let first = *chain & !Self::ONE;
+                    if first == entry {
+                        return;
+                    }
+                    debug_assert!(first < entry, "entries are added in order");
+                    nodes.extend([(first, node + 1), (entry, node)]);
+                    *chain = node + 1;
+                } else {
+                    let at = *chain as usize;
+                    if nodes[at].0 == entry {
+                        return;
+                    }
+                    debug_assert!(nodes[at].0 < entry, "entries are added in order");
+                    nodes.push((entry, nodes[at].1));
+                    nodes[at].1 = node;
+                    *chain = node;
                 }
-                debug_assert!(nodes[at].0 < entry, "entries are added in order");
-                nodes.push((entry, nodes[at].1));
-                nodes[at].1 = node;
-                *last = node;
             }
         }
     }
@@ -885,7 +906,7 @@ impl MatchIndex {
         mut matches: impl FnMut(usize) -> bool,
     ) -> Option<usize> {
         // No entry: none, as a scan of an empty list finds (`id`'s keys are not hashed).
-        if self.nodes.is_empty() {
+        if self.chains.is_empty() {
             return None;
         }
         let mut least: Option<usize> = None;
@@ -900,18 +921,26 @@ impl MatchIndex {
     /// Tests the entries of the key `key` in order up to the first for which `matches` holds,
     /// which becomes `least`, or one not below `least` ([`MatchIndex::first`]).
     fn walk(&self, key: u64, least: &mut Option<usize>, matches: &mut impl FnMut(usize) -> bool) {
-        if let Some(&last) = self.chains.get(&Self::tag(key)) {
-            Self::walk_from(&self.nodes, last, least, matches);
+        if let Some(&chain) = self.chains.get(&Self::tag(key)) {
+            Self::walk_chain(&self.nodes, chain, least, matches);
         }
     }
 
-    /// [`MatchIndex::walk`] of the key whose last node is `last`.
-    fn walk_from(
+    /// [`MatchIndex::walk`] of the key whose chain is `chain` ([`MatchIndex::chains`]).
+    fn walk_chain(
         nodes: &[(u32, u32)],
-        last: u32,
+        chain: u32,
         least: &mut Option<usize>,
         matches: &mut impl FnMut(usize) -> bool,
     ) {
+        if chain & Self::ONE != 0 {
+            let entry = (chain & !Self::ONE) as usize;
+            if least.is_none_or(|least| entry < least) && matches(entry) {
+                *least = Some(entry);
+            }
+            return;
+        }
+        let last = chain;
         let mut node = nodes[last as usize].1;
         loop {
             let (entry, next) = nodes[node as usize];

@@ -74,18 +74,9 @@
 //! it: each worker zeroes its own lines at the start of its part, and every line is written. So a
 //! fill of P workers writes P times that, all resident: at `lut_word_length` 12, 2.5 / 1.5 MiB at 16
 //! threads, 20 / 12 MiB at 128 and 40 / 24 MiB at 255 (the parts are at most 255); at 11, 2.1 /
-//! 1.1, 17 / 9 and 34 / 18 MiB. On Linux with glibc the buffer is kept for the next fill and never
-//! freed (`SPARE_LINES`: freeing it raised glibc's mmap threshold and with it the search's max RSS),
-//! with a capacity of at least 32 MiB + 4 KiB (`lines_capacity`), so that glibc maps it and a buffer
-//! that is freed after all (one too small for a fill, or one whose fill found the lock taken at its
-//! end) never moves the threshold; the lines no fill wrote are never touched and not resident. What
-//! the process keeps, for `n` threads and `s` the largest per-worker size of its tables: resident,
-//! at most `n x s` from the fills on the whole pool, and a fill that finds the lock taken can add
-//! one more kept buffer; address space, 32 MiB + 4 KiB per kept buffer (`n x s` when that is
-//! larger: 255 threads at 160 KiB). At 64 threads and 160 KiB that is 10 MiB resident in one
-//! mapping of 32 MiB + 4 KiB. Elsewhere (macOS, Windows, musl, wasm32) the buffer has the fill's
-//! size and is freed at the end of the fill: those allocators return large blocks themselves, and
-//! there is no threshold to keep low.
+//! 1.1, 17 / 9 and 34 / 18 MiB. The buffer has the fill's size and is freed at the end of the
+//! fill: LOSAT's allocator (`utils::x_alloc`) keeps a freed large block in its idle list for the
+//! next large request, and glibc's mmap threshold does not move.
 //!
 //! EXPERIMENT (LOSAT_X_MBLUTONCE; in the strict set since 2026-10-18: on unless it is `0`): `fill`
 //! hands the table to the read-once fill of `x_mb_lookup_once.rs` (its first dispatch), in which
@@ -358,110 +349,28 @@ pub(super) struct Line([u32; 16]);
 const _: () = assert!(std::mem::size_of::<Line>() == 64 && std::mem::align_of::<Line>() == 64);
 const _: () = assert!(std::mem::size_of::<PvArrayType>() == std::mem::size_of::<u32>());
 
-/// No NCBI counterpart (LOSAT_X_MBLUTONCE): Linux with glibc, where the buffers of the copies are
-/// kept from fill to fill (`SPARE_LINES`) and given at least 32 MiB + 4 KiB (`lines_capacity`).
-const GLIBC: bool = cfg!(all(target_os = "linux", target_env = "gnu"));
-
-/// No NCBI counterpart (LOSAT_X_MBLUTONCE): a list of kept buffers (`SPARE_LINES`; the tests use
-/// lists of their own).
-type SpareLines = std::sync::Mutex<Vec<Vec<Line>>>;
-
-/// No NCBI counterpart (LOSAT_X_MBLUTONCE): the line buffers of finished fills, kept for the next
-/// fills and never freed, on Linux with glibc only (`GLIBC`). glibc raises its mmap threshold to the
-/// size of a mapped block of up to 32 MiB when the block is freed, after which the search's other
-/// allocations of up to that size stay in malloc's arenas: on the workstation (megablast of 31,168
-/// cDNAs at 64 threads, 6 MiB of copies per fill) freeing the buffer after each fill gave max RSS
-/// 263-305 MiB against 221-225 without the switch, and 228-232 with the threshold fixed
-/// (`MALLOC_MMAP_THRESHOLD_`). A fill takes the largest kept buffer when it is large enough and
-/// gives it back at its end. A kept buffer is never grown: `Line` is aligned to 64 bytes, more than
-/// malloc's 16, so std's `realloc` of it allocates a new block, copies the old one on the calling
-/// thread and frees it (`realloc_fallback`; glibc's `mremap` is never reached), which is the
-/// threshold effect again. A buffer too small for a fill is freed and a new one made instead, and
-/// every buffer is made with at least 32 MiB + 4 KiB (`lines_capacity`), above glibc's largest
-/// dynamic threshold: freeing it never moves the threshold, and a fill needs a larger buffer only
-/// above 32 MiB of copies (205 workers or more at 160 KiB each). The lock is only ever tried, never
-/// waited for (`try_lock`: no fill waits for another's bookkeeping): a fill that finds it taken
-/// uses a new buffer, which it keeps only if the lock is free at its end, so each such fill can add
-/// one kept buffer. Elsewhere nothing is kept: macOS, Windows and musl return large blocks to the
-/// system when they are freed, and wasm32's dlmalloc has no such threshold, so a kept buffer would
-/// only hold memory (in the Web engine for the life of a reactor reused across searches).
-static SPARE_LINES: SpareLines = std::sync::Mutex::new(Vec::new());
-
-/// No NCBI counterpart (LOSAT_X_MBLUTONCE): the capacity, in lines, of a new buffer for `n` lines. On
-/// Linux with glibc at least glibc's largest dynamic mmap threshold (`DEFAULT_MMAP_THRESHOLD_MAX`, 32
-/// MiB on 64-bit) and one page more, the rule of `x_frame_capacity` in
-/// `tblastn/x_subject_translate.rs` (LOSAT_X_TBNSTORE): glibc maps such a block and unmaps it when it
-/// is freed without moving its threshold, and the pages beyond the lines the fills write are never
-/// touched, so not resident. Elsewhere `n`.
-pub(super) fn lines_capacity(n: usize) -> usize {
-    if GLIBC {
-        n.max(((32 << 20) + 4096) / std::mem::size_of::<Line>())
-    } else {
-        n
-    }
-}
-
-/// No NCBI counterpart (LOSAT_X_MBLUTONCE): an empty buffer with room for `n` lines. On Linux with
-/// glibc the largest buffer kept in `spare` when its lock is free and the buffer is large enough;
-/// one too small is freed here, never grown (`SPARE_LINES`). Otherwise a new buffer of
-/// `lines_capacity(n)` lines.
-fn take_lines(spare: &SpareLines, n: usize) -> Vec<Line> {
-    if GLIBC {
-        let kept = spare.try_lock().ok().and_then(|mut spare| {
-            let largest = (0..spare.len()).max_by_key(|&i| spare[i].capacity())?;
-            Some(spare.swap_remove(largest))
-        });
-        if let Some(mut lines) = kept {
-            if lines.capacity() >= n {
-                lines.clear();
-                return lines;
-            }
-            // Too small: freed (after the lock is released), not grown.
-            drop(lines);
-        }
-    }
-    Vec::with_capacity(lines_capacity(n))
-}
-
 /// No NCBI counterpart (LOSAT_X_MBLUTONCE): the private copies of all workers in one buffer of the
-/// calling thread, not zeroed by it (one buffer per fill, on Linux with glibc kept from fill to fill:
-/// `SPARE_LINES`; so the workers' own malloc arenas take nothing), `stride` lines per worker: first
-/// the copy of `helper_array` (`counter_lines`), then that of `pv_array`. Each worker's lines start
-/// on a line boundary and are a whole number of lines, so no two workers' copies share a line; each
-/// worker zeroes its own lines (`Unready::zeroed`). `spare`: where the buffer comes from and goes back to (`SPARE_LINES`).
+/// calling thread, not zeroed by it (one buffer per fill, freed at its end; so the workers' own
+/// malloc arenas take nothing), `stride` lines per worker: first the copy of `helper_array`
+/// (`counter_lines`), then that of `pv_array`. Each worker's lines start on a line boundary and are
+/// a whole number of lines, so no two workers' copies share a line; each worker zeroes its own
+/// lines (`Unready::zeroed`).
 pub(super) struct Copies {
     lines: Vec<Line>,
     counter_lines: usize,
     stride: usize,
     parts: usize,
-    spare: &'static SpareLines,
 }
 
 impl Copies {
     pub(super) fn new(parts: usize, helper_len: usize, pv_len: usize) -> Self {
-        Self::with_spare(&SPARE_LINES, parts, helper_len, pv_len)
-    }
-
-    /// `new` with the kept buffers of `spare` (the tests use lists of their own).
-    fn with_spare(
-        spare: &'static SpareLines,
-        parts: usize,
-        helper_len: usize,
-        pv_len: usize,
-    ) -> Self {
         let (counter_lines, pv_lines) = (helper_len.div_ceil(16), pv_len.div_ceil(16));
         let stride = counter_lines + pv_lines;
-        let n = stride * parts;
         Self {
-            lines: if n == 0 {
-                Vec::new()
-            } else {
-                take_lines(spare, n)
-            },
+            lines: Vec::with_capacity(stride * parts),
             counter_lines,
             stride,
             parts,
-            spare,
         }
     }
 
@@ -477,18 +386,6 @@ impl Copies {
                 counter_lines,
             }
         })
-    }
-}
-
-impl Drop for Copies {
-    /// On Linux with glibc gives the buffer back for the next fill when the lock is free
-    /// (`SPARE_LINES`); otherwise the buffer is freed with `lines`.
-    fn drop(&mut self) {
-        if GLIBC && self.lines.capacity() > 0 {
-            if let Ok(mut spare) = self.spare.try_lock() {
-                spare.push(std::mem::take(&mut self.lines));
-            }
-        }
     }
 }
 

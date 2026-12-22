@@ -109,16 +109,12 @@
 //! arena. Until 2026-10-18 the chunk was 2^19 positions at every P, and the k query-batch slots of
 //! LOSAT_X_QBATCHPAR (removed on 2026-10-28) held about k x 8 MiB: megablast of three E. coli
 //! genomes (15.9 Mb) against LC738868 at 16 threads, 3 slots of 5 threads, max RSS +25 MiB against
-//! the loop's fill (v4-D session 4, ws window w1). On Linux with
-//! glibc its capacity is at least 32 MiB + 4 KiB (`x_mb_lookup_par::lines_capacity`, the rule of
-//! `x_frame_capacity` in `tblastn/x_subject_translate.rs`), so glibc maps it and unmaps it when it
-//! is freed at the end of the fill without moving its mmap threshold, and only the touched part is
-//! resident; elsewhere (and on wasm32, whose linear memory never shrinks) it has its exact size and
-//! is freed at the end of the fill. The ranges of the stream (`segments`) are a `Vec` of the
+//! the loop's fill (v4-D session 4, ws window w1). The arena has its exact size and is freed at
+//! the end of the fill. The ranges of the stream (`segments`) are a `Vec` of the
 //! calling thread with one `Segment` (48 bytes on 64-bit targets) per unmasked range read (0.1-0.3
 //! MB for the megablast tables of 31,168 cDNAs; a query masked into tens of thousands of ranges
 //! takes more), freed at the end of the fill. The private copies are those of
-//! `x_mb_lookup_par::Copies` (kept from fill to fill on glibc), one set per worker of each fill.
+//! `x_mb_lookup_par::Copies`, one set per worker of each fill.
 //! The per-range list of the loop's re-threading of `ascending_cells` (8 bytes a word) is not
 //! needed.
 //!
@@ -204,8 +200,8 @@ use super::x_disc_lookup_par::{
     PAGE_ELEMS_SHIFT, PREFAULT_MIN_WORDS_PER_PAGE,
 };
 use super::x_mb_lookup_par::{
-    flush_private, lines_capacity, plan, timing_on, Copies, Line, Private, Shared, SharedTables,
-    Tables, Unready, WordCounts, Words, K_COMPRESSION_FACTOR_SHIFT,
+    flush_private, plan, timing_on, Copies, Line, Private, Shared, SharedTables, Tables, Unready,
+    WordCounts, Words, K_COMPRESSION_FACTOR_SHIFT,
 };
 use super::{build_unmasked_ranges, x_range_words, PvArrayType, PV_ARRAY_MASK};
 use std::cell::UnsafeCell;
@@ -1268,7 +1264,7 @@ fn fill_chunked(
     );
     // A chunk holds at most `min(chunk, total)` positions: a small query gets a small arena.
     let shape = Shape::new(chunk.min(total), parts);
-    let mut arena: Vec<Line> = Vec::with_capacity(lines_capacity(shape.lines()));
+    let mut arena: Vec<Line> = Vec::with_capacity(shape.lines());
     let chunks = total.div_ceil(chunk);
     // Chunk `k` of the processing order: the chunks in stream order, last to first for
     // `ascending_cells`.
@@ -1695,7 +1691,7 @@ fn csr_on_pool(
     // The reading-only `Fill`: `read::<false, false, false>` and `subrange` use only the words, the segments,
     // the owners and the arena.
     let shape = Shape::new(chunk.min(total), parts);
-    let mut arena: Vec<Line> = Vec::with_capacity(lines_capacity(shape.lines()));
+    let mut arena: Vec<Line> = Vec::with_capacity(shape.lines());
     let copies = Slots(Vec::new());
     let touched = Slots(Vec::new());
     let mut marks = PageBits::new(0, parts);

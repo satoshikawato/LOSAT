@@ -12,14 +12,7 @@
 //! What is measured. The global allocator of this binary counts the bytes of the live blocks and
 //! their most at once (`HELD`); a search runs through the library API (`losat::api::run`, outfmt 6)
 //! on a thread of its own, and its peak is the most bytes held during the call beyond those held
-//! before it. On 64-bit Linux with glibc LOSAT asks for 32 MiB and one page, rounded up to a whole
-//! element, for a buffer that it wants glibc to map (`utils/x_mapped.rs` `X_MAPPED_BYTES`,
-//! `algorithm/blastn/x_mb_lookup_par.rs` `lines_capacity`) and never touches the pages beyond what
-//! it uses. A block of that size (`RESERVE`) is counted apart (`RESERVED`), not in the peak: the
-//! allocator cannot see how much of it is used. On dev at these inputs that leaves out the lookup
-//! fill's arena of a search of two threads or more and, at 64 units, the ungapped hits of the
-//! one-thread search (1.4 MiB used, measured with `LOSAT_X_BNMAPPED=0`), so the 64-unit blastn extra
-//! below is about 1.4 MiB above what the two searches use.
+//! before it.
 //!
 //! The inputs (`inputs`), one query and one subject (the pair path of one chunk), are units of
 //! 25,000 random letters each (fixed seed): in each unit a 6,000-letter piece of the query is planted
@@ -74,7 +67,6 @@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::Write;
-use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
@@ -120,27 +112,10 @@ impl Counter {
     }
 }
 
-/// No NCBI counterpart: every block outside `RESERVE`.
+/// No NCBI counterpart: every live block.
 static HELD: Counter = Counter::new();
-/// No NCBI counterpart: the blocks of `RESERVE`.
-static RESERVED: Counter = Counter::new();
 
-/// No NCBI counterpart: the sizes of the blocks that LOSAT asks glibc to map on 64-bit Linux:
-/// `(32 << 20) + 4096` bytes (`X_MAPPED_BYTES`, `lines_capacity`) rounded up to a whole element of
-/// at most 64 bytes (BLASTN's elements: letters, ungapped hits of 44 bytes, lines of 64). A copy of
-/// private constants of the library, which this file cannot read: `X_MAPPED_BYTES`
-/// (`src/utils/x_mapped.rs:37`) and `lines_capacity` (`src/algorithm/blastn/x_mb_lookup_par.rs:403-405`).
-const RESERVE: Range<usize> = (32 << 20) + 4096..(32 << 20) + 4096 + 64;
-
-fn counter(bytes: usize) -> &'static Counter {
-    if RESERVE.contains(&bytes) {
-        &RESERVED
-    } else {
-        &HELD
-    }
-}
-
-/// No NCBI counterpart: the system allocator, counting (`HELD`, `RESERVED`).
+/// No NCBI counterpart: the system allocator, counting (`HELD`).
 struct Counting;
 
 // SAFETY: every call goes to `System` with the caller's arguments unchanged; the counters are
@@ -150,7 +125,7 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: the caller's contract for `alloc` is `System.alloc`'s.
         let block = unsafe { System.alloc(layout) };
         if !block.is_null() {
-            counter(layout.size()).add(layout.size());
+            HELD.add(layout.size());
         }
         block
     }
@@ -159,7 +134,7 @@ unsafe impl GlobalAlloc for Counting {
         // SAFETY: as `alloc`.
         let block = unsafe { System.alloc_zeroed(layout) };
         if !block.is_null() {
-            counter(layout.size()).add(layout.size());
+            HELD.add(layout.size());
         }
         block
     }
@@ -167,15 +142,15 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn dealloc(&self, block: *mut u8, layout: Layout) {
         // SAFETY: `block` came from this allocator, so from `System`, with `layout`.
         unsafe { System.dealloc(block, layout) };
-        counter(layout.size()).sub(layout.size());
+        HELD.sub(layout.size());
     }
 
     unsafe fn realloc(&self, block: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         // SAFETY: as `dealloc`, and `new_size` is the caller's.
         let moved = unsafe { System.realloc(block, layout, new_size) };
         if !moved.is_null() {
-            counter(layout.size()).sub(layout.size());
-            counter(new_size).add(new_size);
+            HELD.sub(layout.size());
+            HELD.add(new_size);
         }
         moved
     }
@@ -354,10 +329,9 @@ const TASKS: [(&str, Shape); 3] = [
     ("megablast", Shape::Flat),
 ];
 
-/// One search: its peak (`HELD`), the reserve blocks' peak (`RESERVED`) and its report.
+/// One search: its peak (`HELD`) and its report.
 struct Searched {
     peak: usize,
-    reserve: usize,
     report: Vec<u8>,
 }
 
@@ -371,7 +345,7 @@ fn search(task: &str, threads: usize, query: &[FastaRecord], subject: &[FastaRec
             .spawn(|| {
                 let mut report: Vec<u8> = Vec::new();
                 let mut diagnostics: Vec<u8> = Vec::new();
-                let (held, reserved) = (HELD.start(), RESERVED.start());
+                let held = HELD.start();
                 {
                     let mut reports: [(&str, &mut (dyn Write + Send)); 1] = [("6", &mut report)];
                     run(
@@ -382,30 +356,24 @@ fn search(task: &str, threads: usize, query: &[FastaRecord], subject: &[FastaRec
                     )
                     .expect("the search");
                 }
-                let (peak, reserve) = (HELD.peak_since(held), RESERVED.peak_since(reserved));
+                let peak = HELD.peak_since(held);
                 assert!(
                     diagnostics.is_empty(),
                     "{}",
                     String::from_utf8_lossy(&diagnostics)
                 );
-                Searched {
-                    peak,
-                    reserve,
-                    report,
-                }
+                Searched { peak, report }
             })
             .join()
             .expect("the search thread")
     })
 }
 
-/// One size: the one-thread peak and the median four-thread peak, and the reserves'.
+/// One size: the one-thread peak and the median four-thread peak.
 struct Row {
     units: usize,
     one: usize,
     four: usize,
-    one_reserve: usize,
-    four_reserve: usize,
 }
 
 impl Row {
@@ -420,8 +388,8 @@ fn kib(bytes: i64) -> i64 {
 
 fn table(task: &str, rows: &[Row]) -> String {
     let mut text = format!(
-        "{task}: peaks in KiB (reserve blocks apart), extra = T4 - T1\n\
-         units  T1  T4(median of {REPEATS})  extra  extra/3  growth  reserve(T1, T4)\n"
+        "{task}: peaks in KiB, extra = T4 - T1\n\
+         units  T1  T4(median of {REPEATS})  extra  extra/3  growth\n"
     );
     for (i, row) in rows.iter().enumerate() {
         let growth = match i {
@@ -429,14 +397,12 @@ fn table(task: &str, rows: &[Row]) -> String {
             _ => format!("{:.2}", row.extra() as f64 / rows[i - 1].extra() as f64),
         };
         text.push_str(&format!(
-            "{}  {}  {}  {}  {}  {growth}  {}, {}\n",
+            "{}  {}  {}  {}  {}  {growth}\n",
             row.units,
             kib(row.one as i64),
             kib(row.four as i64),
             kib(row.extra()),
             kib(row.extra() / 3),
-            kib(row.one_reserve as i64),
-            kib(row.four_reserve as i64),
         ));
     }
     text
@@ -472,8 +438,6 @@ fn check(task: &str, expected: Shape) {
             units,
             one: one.peak,
             four: median.peak,
-            one_reserve: one.reserve,
-            four_reserve: median.reserve,
         });
     }
     let table = table(task, &rows);
@@ -484,9 +448,7 @@ fn check(task: &str, expected: Shape) {
     for row in &rows {
         assert!(
             row.extra() <= 3 * PER_THREAD,
-            "{task}, {} units: {} KiB per added thread, more than {} KiB\n\
-             If a padded block's size or count changed (`X_MAPPED_BYTES`, `lines_capacity`), check \
-             `RESERVE` first: a block it no longer matches is counted in the peak.\n{table}",
+            "{task}, {} units: {} KiB per added thread, more than {} KiB\n{table}",
             row.units,
             kib(row.extra() / 3),
             kib(PER_THREAD)

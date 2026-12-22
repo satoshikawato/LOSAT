@@ -85,12 +85,12 @@ pub fn build_blastna_matrix(reward: i32, penalty: i32) -> BlastnaMatrix {
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:56-62 (BlastGapDP)
 #[derive(Clone, Copy)]
 struct BlastGapDP {
-    best: i32,
-    best_gap: i32,
+    best: i64,
+    best_gap: i64,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:857-860 (MININT initialization)
-const GAP_MININT: i32 = i32::MIN / 2;
+const GAP_MININT: i64 = i64::MIN / 2;
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_util.h:358-364
 const FENCE_SENTRY: u8 = 201;
@@ -1037,6 +1037,7 @@ fn blast_align_packed_nucl_scalar(
     gap_scratch: &mut GapAlignScratch,
 ) -> (usize, usize, i32, usize) {
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3063-3074
+    let (gap_open, gap_extend, x_drop) = (i64::from(gap_open), i64::from(gap_extend), i64::from(x_drop));
     let gap_open_extend = gap_open + gap_extend;
     let mut x_dropoff = x_drop;
     if x_dropoff < gap_open_extend {
@@ -1076,7 +1077,7 @@ fn blast_align_packed_nucl_scalar(
         b_size = i + 1;
     }
 
-    let mut best_score = 0i32;
+    let mut best_score = 0i64;
     let mut a_offset = 0usize;
     let mut b_offset = 0usize;
     let mut first_b_index = 0usize;
@@ -1145,7 +1146,7 @@ fn blast_align_packed_nucl_scalar(
             };
             let score_gap_col = score_array[b_index].best_gap;
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3150
-            let next_score = score_array[b_index].best + score_matrix[row + q_code];
+            let next_score = score_array[b_index].best + i64::from(score_matrix[row + q_code]);
 
             if score_val < score_gap_col {
                 score_val = score_gap_col;
@@ -1214,7 +1215,7 @@ fn blast_align_packed_nucl_scalar(
         }
     }
 
-    (b_offset, a_offset, best_score, dp_cells)
+    (b_offset, a_offset, best_score as i32, dp_cells)
 }
 
 // =============================================================================
@@ -1429,6 +1430,7 @@ fn extend_gapped_one_direction_with_traceback_scalar(
     // This is the traceback-capturing version (with `score_only` disabled).
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:423-426
+    let (gap_open, gap_extend, x_drop) = (i64::from(gap_open), i64::from(gap_extend), i64::from(x_drop));
     let gap_open_extend = gap_open + gap_extend;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:428-429
@@ -1500,7 +1502,7 @@ fn extend_gapped_one_direction_with_traceback_scalar(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:492-494
-    let mut best_score = 0i32;
+    let mut best_score = 0i64;
     let mut a_offset = 0usize;
     let mut b_offset = 0usize;
     let mut first_b_index = 0usize;
@@ -1600,7 +1602,7 @@ fn extend_gapped_one_direction_with_traceback_scalar(
             // was handled above before indexing the BLASTNA matrix.
             let match_score = unsafe { *score_matrix.get_unchecked(row + (sc as usize)) };
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578
-            let next_score = cell.best + match_score;
+            let next_score = cell.best + i64::from(match_score);
 
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:588-599
             // Determine script based on which path gives best score
@@ -1737,7 +1739,7 @@ fn extend_gapped_one_direction_with_traceback_scalar(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:686-687
     if fence_hit {
         super::x_fence::x_fence_met();
-        return (a_offset, b_offset, best_score, 0, 0, 0, 0, Vec::new());
+        return (a_offset, b_offset, best_score as i32, 0, 0, 0, 0, Vec::new());
     }
 
     if best_score <= 0 {
@@ -1838,7 +1840,7 @@ fn extend_gapped_one_direction_with_traceback_scalar(
     (
         q_consumed,
         s_consumed,
-        best_score,
+        best_score as i32,
         matches,
         mismatches,
         gap_opens,
@@ -1993,6 +1995,7 @@ fn extend_gapped_one_direction_with_traceback_ex_with_scratch(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:423-426
+    let (gap_open, gap_extend, x_drop) = (i64::from(gap_open), i64::from(gap_extend), i64::from(x_drop));
     let gap_open_extend = gap_open + gap_extend;
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:428-429
@@ -2050,7 +2053,7 @@ fn extend_gapped_one_direction_with_traceback_ex_with_scratch(
         b_size = i + 1;
     }
 
-    let mut best_score = 0i32;
+    let mut best_score = 0i64;
     let mut a_offset = 0usize;
     let mut b_offset = 0usize;
     let mut first_b_index = 0usize;
@@ -2138,7 +2141,7 @@ fn extend_gapped_one_direction_with_traceback_ex_with_scratch(
             // was handled above before indexing the BLASTNA matrix.
             let match_score = unsafe { *score_matrix.get_unchecked(row + (sc as usize)) };
             // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:578
-            let next_score = cell.best + match_score;
+            let next_score = cell.best + i64::from(match_score);
 
             let mut script = SCRIPT_SUB;
             let script_col = SCRIPT_EXTEND_GAP_B;
@@ -2251,7 +2254,7 @@ fn extend_gapped_one_direction_with_traceback_ex_with_scratch(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:686-687
     if fence_hit {
         super::x_fence::x_fence_met();
-        return (a_offset, b_offset, best_score, 0, 0, 0, 0, Vec::new());
+        return (a_offset, b_offset, best_score as i32, 0, 0, 0, 0, Vec::new());
     }
 
     if best_score <= 0 {
@@ -2333,7 +2336,7 @@ fn extend_gapped_one_direction_with_traceback_ex_with_scratch(
     (
         q_consumed,
         s_consumed,
-        best_score,
+        best_score as i32,
         matches,
         mismatches,
         gap_opens,
@@ -2522,12 +2525,12 @@ pub(crate) fn extend_gapped_heuristic_with_traceback_with_scratch(
                 GapEditOp::Sub(_) => break,
                 GapEditOp::Del(n) => {
                     let n = n as usize;
-                    total_score += gap_open + gap_extend * (n as i32);
+                    total_score = (i64::from(total_score) + i64::from(gap_open) + i64::from(gap_extend) * n as i64) as i32;
                     final_ss = final_ss.saturating_add(n);
                 }
                 GapEditOp::Ins(n) => {
                     let n = n as usize;
-                    total_score += gap_open + gap_extend * (n as i32);
+                    total_score = (i64::from(total_score) + i64::from(gap_open) + i64::from(gap_extend) * n as i64) as i32;
                     final_qs = final_qs.saturating_add(n);
                 }
             }
@@ -2540,12 +2543,12 @@ pub(crate) fn extend_gapped_heuristic_with_traceback_with_scratch(
                 GapEditOp::Sub(_) => break,
                 GapEditOp::Del(n) => {
                     let n = n as usize;
-                    total_score += gap_open + gap_extend * (n as i32);
+                    total_score = (i64::from(total_score) + i64::from(gap_open) + i64::from(gap_extend) * n as i64) as i32;
                     final_se = final_se.saturating_sub(n);
                 }
                 GapEditOp::Ins(n) => {
                     let n = n as usize;
-                    total_score += gap_open + gap_extend * (n as i32);
+                    total_score = (i64::from(total_score) + i64::from(gap_open) + i64::from(gap_extend) * n as i64) as i32;
                     final_qe = final_qe.saturating_sub(n);
                 }
             }

@@ -4593,6 +4593,28 @@ impl ListedTitles<'_> {
             .cloned()
     }
 
+    /// Whether the prefetch of the call's batches `query_batches` (the call's hit lists
+    /// `hit_lists`) of `database` can write NCBI's warning of its failure at all
+    /// (`shared::BatchPrefetch::may_warn_among` of the batches' reported subjects, which
+    /// `prefetch_warns` asks): where it is false, so is `prefetch_warns`, whatever finds these
+    /// titles note, and `blast_engine::call_share` makes none for a call that takes no subject.
+    pub(super) fn prefetch_may_warn(
+        &self,
+        database: &BlastpDatabase,
+        hit_lists: &[Option<BlastpHitList>],
+        query_batches: &[crate::blastinput::seq_range::RangedBatch],
+    ) -> bool {
+        shared::BatchPrefetch::may_warn_among(
+            &database.db,
+            &database.taxdb,
+            query_batches
+                .iter()
+                .filter_map(|batch| hit_lists.get(batch.searched.clone()))
+                .flat_map(Self::reported_ranks)
+                .map(|rank| self.parsed_subject(rank)),
+        )
+    }
+
     /// Whether the prefetch of the call's batches (`scopes.query_batches`, the call's hit lists
     /// `hit_lists`) of `database` writes NCBI's warning of its failure
     /// (`shared::BatchPrefetch::warns_among`, of the database's taxonomy database): of each batch's

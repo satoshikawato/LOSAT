@@ -13828,6 +13828,8 @@ fn search_call<'a>(
 ///   `report_prep::call_domain_records` asks, without its asks of the run's `LoaderAnswers`, which
 ///   that call records once).
 ///
+/// A call without `pass` whose reported subjects cannot fail the prefetch (no lookup throws on an
+/// id and no load throws: `ListedTitles::prefetch_may_warn`) makes no finds: its warning is false.
 /// The finds read the run's formats (`formats`) as the call's own steps do: a format that fails
 /// alone is left out of the walks that note the finds (`query_bioseq::HeldRefusals`, whose held
 /// errors the call's own step makes again); where a format fails the call, the call's own step
@@ -13849,6 +13851,15 @@ fn call_share(
         return Ok((false, Vec::new()));
     };
     let mut titles = held.listed(listed, database);
+    // A call that takes no subject (`pass` is `None`) and whose reported subjects cannot fail the
+    // batch's prefetch (`ListedTitles::prefetch_may_warn`, before the finds: the selection only
+    // leaves some out) gives nothing: its finds decide nothing and are not made.
+    if pass.is_none()
+        && !titles.prefetch_may_warn(database, &searched.hit_lists, &searched.query_batches)
+    {
+        searched.titles = Some(titles.held());
+        return Ok((false, Vec::new()));
+    }
     let seen = titles.seen_state();
     let hit_lists = &searched.hit_lists;
     let args = &searched.args;

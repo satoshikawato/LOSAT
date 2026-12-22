@@ -3607,6 +3607,20 @@ impl BatchPrefetch {
             .any(crate::report::db_subject::ParsedSubject::prefetch_fails)
     }
 
+    /// Whether the prefetch of a batch whose reported subjects have the parsed Seq-ids `subjects`
+    /// (of `db`) can fail at all, before the scope's finds and the prefetch's selection
+    /// ([`BatchPrefetch::warns_among`]): where a subject's lookup throws on its id
+    /// ([`BatchPrefetch::prefetch_fails_among`]) or a load throws where a file of the run's
+    /// taxonomy database (`run`) does not open ([`TaxdbRun::load_throws`]). Where it is false, so
+    /// is the warning of every selection of those subjects (the selection only leaves some out).
+    pub(crate) fn may_warn_among<'s>(
+        db: &SeqDb,
+        run: &TaxdbRun,
+        subjects: impl IntoIterator<Item = Option<&'s crate::report::db_subject::ParsedSubject>>,
+    ) -> bool {
+        run.load_throws(db) || Self::prefetch_fails_among(subjects)
+    }
+
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788 (cited at
     // `PrefetchWarning`)
     // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
@@ -3633,9 +3647,7 @@ impl BatchPrefetch {
         let subjects: Vec<PrefetchSubject<'s>> = subjects.into_iter().collect();
         // Where no subject's lookup throws on its id and no load throws, none of those reached
         // does: the selection is not made.
-        if !run.load_throws(db)
-            && !Self::prefetch_fails_among(subjects.iter().map(|subject| subject.parsed))
-        {
+        if !Self::may_warn_among(db, run, subjects.iter().map(|subject| subject.parsed)) {
             return Ok(false);
         }
         let reached = prefetch_selection(db, run, (subjects, &|_| true), queries).subjects;

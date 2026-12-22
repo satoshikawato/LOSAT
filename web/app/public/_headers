@@ -12,8 +12,12 @@
 # (tests/unit/headers.test.ts; web/tools/check_web_dist.mjs checks the built site).
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
-# The engine modules (build/reactors.ts): their file names carry their SHA-256, so a changed
-# module gets a new URL and a browser may keep these for good. Chromium then keeps the code it
-# compiled from them too (web/packages/losat/src/infra/reactor/instance.ts, loadReactor).
+# The engine modules, stored as gzip files (build/reactors.ts): their file names carry the
+# SHA-256 of the module, so a changed module gets a new URL and a browser may keep these for
+# good; a later visit reads them from the browser's HTTP cache. The page decompresses them itself
+# (web/packages/losat/src/infra/reactor/instance.ts, loadReactor), so no rule here may mark them
+# Content-Encoding (tests/unit/headers.test.ts). Their names end in `.gzip`, which Cloudflare
+# gives no type, so this rule gives the type.
 /engine/*
   Cache-Control: public, max-age=31536000, immutable
+  Content-Type: application/gzip

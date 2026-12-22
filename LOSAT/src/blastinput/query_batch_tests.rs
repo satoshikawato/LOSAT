@@ -3034,9 +3034,15 @@ fn the_pssm_engine_fails_at_the_first_query_without_letters_or_read_past_its_ear
     let bad = "LOSAT engine error: Bad argument to function detected\n";
     let full = batch([b"MKV", b"MKV", b"MKV"]);
     let past = |query: usize| [repeat_of(query, Some(2), 0, 2)];
+    // The error comes with its query, counted from the batch's first (`SetUpStop::at`).
+    let at = |result: Option<(usize, anyhow::Error)>, query: usize| {
+        let (at, error) = result.expect("the batch's set-up error");
+        assert_eq!(at, query);
+        error
+    };
     // The batch starts at the run's query 5: its second query is the run's 6.
     expect_native_error(
-        &super::deltablast_pssm_error(&full, 5, &past(6), None).unwrap(),
+        &at(super::deltablast_pssm_error(&full, 5, &past(6), None), 1),
         gap,
     );
     // A repeat of another batch, or one read within its earlier record's letters, is no failure.
@@ -3046,12 +3052,18 @@ fn the_pssm_engine_fails_at_the_first_query_without_letters_or_read_past_its_ear
     // The first in batch order fails: the repeat before the empty record, or the reverse.
     let empty_after = batch([b"MKV", b"MKV", b""]);
     expect_native_error(
-        &super::deltablast_pssm_error(&empty_after, 5, &past(6), None).unwrap(),
+        &at(
+            super::deltablast_pssm_error(&empty_after, 5, &past(6), None),
+            1,
+        ),
         gap,
     );
     let empty_before = batch([b"MKV", b"", b"MKV"]);
     expect_native_error(
-        &super::deltablast_pssm_error(&empty_before, 5, &past(7), None).unwrap(),
+        &at(
+            super::deltablast_pssm_error(&empty_before, 5, &past(7), None),
+            1,
+        ),
         bad,
     );
     // Where the scopes refused the batch, the known reads decide in the batch's order, up to the
@@ -3061,10 +3073,10 @@ fn the_pssm_engine_fails_at_the_first_query_without_letters_or_read_past_its_ear
         super::deltablast_pssm_error(batch, 0, &[], Some(reads))
     };
     expect_native_error(
-        &known(&[Letters, Empty, Unknown], &empty_before).unwrap(),
+        &at(known(&[Letters, Empty, Unknown], &empty_before), 1),
         bad,
     );
-    expect_native_error(&known(&[Letters, PastEnd, Unknown], &full).unwrap(), gap);
+    expect_native_error(&at(known(&[Letters, PastEnd, Unknown], &full), 1), gap);
     assert!(known(&[Letters, Unknown, Empty], &empty_before).is_none());
     assert!(known(&[Letters, Letters, Letters], &full).is_none());
 }
@@ -3171,7 +3183,7 @@ fn scoped_batches(fasta: &[u8], batch: usize) -> super::QueryBatches {
         stop_batch: None,
         query_scopes: Some(scopes),
         scope_refusal: false,
-        stop_set_up: false,
+        stop_set_up: None,
         xml_refusals: Vec::new(),
     }
 }

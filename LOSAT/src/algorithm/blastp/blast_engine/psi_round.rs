@@ -129,25 +129,29 @@ pub(super) fn search_rounds(
             // is `Some`), `CDeltaBlast::Run` opens `-rpsdb` and checks the domain search options
             // before the query splitter (`CHUNK_SIZE`) and before `BlastSetup_Validate`
             // (`Sequence contains no data` / `Bad argument to function detected`). A batch that
-            // its PSSM engine fails (`QueryBatches::stop_set_up`) has its domain search set up
-            // first: its RPS files and score block (`DeltaRun::domain_set_up`; an `.aux` without
-            // a matrix name, NCBI 2.17.0 probes `rep.pd`, `mixe2` of line RL4 item
+            // its PSSM engine fails (`QueryBatches::stop_set_up`) has what comes before that
+            // error first: its domain search's set-up, each query's profile files up to the failing
+            // one, and the search of the queries before it (`DeltaRun::domain_set_up`; an `.aux`
+            // without a matrix name, NCBI 2.17.0 probes `rep.pd`, `mixe2` of line RL4 item
             // deltablast-rpsdb-nomatrix-row, rows `db.dl.emptyaux.rep.6` and
             // `db.dl.emptyaux.nolet_mid.6`).
             if let Some((delta, span)) = args.delta.as_deref().zip(batches.stop_batch.clone()) {
                 outputs.diagnostics.write_all(warnings)?;
                 write_stop_request()?;
                 super::write_request_posts(args, &mut *outputs.diagnostics)?;
-                if batches.stop_set_up {
-                    delta.domain_set_up(
+                match batches.stop_set_up {
+                    Some(stop) => delta.domain_set_up(
+                        args,
                         &searched_queries[span.clone()],
                         crate::blastinput::query_batch::run_scopes(batches.query_scopes.as_ref()),
                         span.start,
+                        stop,
+                        subject_source.database(),
                         &mut *outputs.diagnostics,
-                        args.archive.as_ref(),
-                    )?;
-                } else {
-                    delta.open_domain_side(&mut *outputs.diagnostics, args.archive.as_ref())?;
+                    )?,
+                    None => {
+                        delta.open_domain_side(&mut *outputs.diagnostics, args.archive.as_ref())?
+                    }
                 }
                 return Err(batches.stop.expect("stop").1);
             }

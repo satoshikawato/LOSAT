@@ -3838,6 +3838,21 @@ pub(crate) fn names_unshown_in(
     })
 }
 
+/// A batch's stop at the program's set-up error of its queries (`QueryBatches::stop_set_up`):
+/// deltablast's PSSM engine, which NCBI runs for each query of the batch in turn after the
+/// batch's domain search (`DeltaRun::domain_set_up`).
+#[derive(Debug)]
+pub(crate) struct SetUpStop {
+    /// The query of the batch (counted from the batch's first) whose set-up fails.
+    pub(crate) at: usize,
+    /// LOSAT's refusal of the batch's records that the scopes made and that the error replaced
+    /// (`ScopeRefusal::pssm_reads`): the messages of the batch's reads are then not all known, so
+    /// an error of NCBI's before the engine's that holds them (the score block of an `.aux`
+    /// without a matrix name) is this refusal, as rpsblast's of such a batch
+    /// (`BatchSetUp::Unknown`).
+    pub(crate) refusal: Option<anyhow::Error>,
+}
+
 /// The query batches as NCBI's batch loop reads them, up to the batch that stops the run.
 pub(crate) struct QueryBatches {
     /// The reader's messages of each batch's records (skipped ones too), before the
@@ -3865,11 +3880,10 @@ pub(crate) struct QueryBatches {
     /// round 4, 2026-11-20: psiblast's query without Karlin-Altschul parameters, blastp's
     /// subjects too short for `-searchsp`); the caller's own stops of an earlier batch replace it.
     pub(crate) scope_refusal: bool,
-    /// Whether `stop` is the program's set-up error of its batch's queries (`read_batches`'
-    /// `set_up_error`: deltablast's PSSM engine), which NCBI raises after the batch's domain
-    /// search has set up its RPS files and score block (`DeltaRun::domain_set_up`: an `.aux`
-    /// without a matrix name fails the batch there first). False for every other stop.
-    pub(crate) stop_set_up: bool,
+    /// Where `stop` is the program's set-up error of its batch's queries (`read_batches`'
+    /// `set_up_error`: deltablast's PSSM engine), what NCBI meets before it
+    /// (`DeltaRun::domain_set_up`). `None` for every other stop.
+    pub(crate) stop_set_up: Option<SetUpStop>,
     /// LOSAT's refusals of two queries of one scope with one id that the run's XML failure for its
     /// matrix name may take (`ScopeRefusal::xml_takes`), each with its batch (in `starts`): the
     /// reading went on past them, and the program's set-up of each batch decides whether the run
@@ -4007,7 +4021,7 @@ impl QueryBatches {
         self.searched_done = start.1;
         self.stop_batch = None;
         self.scope_refusal = false;
-        self.stop_set_up = false;
+        self.stop_set_up = None;
         self.stop = Some((warnings, error));
     }
 
@@ -4064,7 +4078,7 @@ impl QueryBatches {
                 self.searched_done = start.1;
                 self.stop_batch = None;
                 self.scope_refusal = !error.is::<crate::cli::NativeError>();
-                self.stop_set_up = false;
+                self.stop_set_up = None;
                 self.stop = Some((warnings, error));
                 return;
             }
@@ -4091,7 +4105,7 @@ impl QueryBatches {
         let error = refused_batch_error(refusal, export, |first| setup(start, first))
             .expect_err("a refusal that the XML failure takes does not stop the reading");
         self.scope_refusal = !error.is::<crate::cli::NativeError>();
-        self.stop_set_up = false;
+        self.stop_set_up = None;
         self.stop = Some((warnings, error));
     }
 
@@ -4417,15 +4431,16 @@ pub(crate) fn read_deltablast_query_batches(
     )
 }
 
-/// A program's set-up error of a batch: its searched queries, the run's number of the first, the
-/// repeats among them (`QueryScopes::repeats_in`), and, where the scopes refused the batch, what is
-/// known of the engine's reading of each query (`ScopeRefusal::pssm_reads`).
+/// A program's set-up error of a batch, with the query that fails (counted from the batch's
+/// first): its searched queries, the run's number of the first, the repeats among them
+/// (`QueryScopes::repeats_in`), and, where the scopes refused the batch, what is known of the
+/// engine's reading of each query (`ScopeRefusal::pssm_reads`).
 type SetUpError = dyn Fn(
     &[FastaRecord],
     usize,
     &[(usize, RepeatQuery)],
     Option<&[PssmKnown]>,
-) -> Option<anyhow::Error>;
+) -> Option<(usize, anyhow::Error)>;
 
 /// `read_query_batches`, where the batch errors after those of NCBI's batch reader (a reader
 /// error, `Empty CBlastQueryVector`) are `batch_error` of the batch's searched queries, then, once
@@ -4517,7 +4532,7 @@ fn read_batches(
                 stop_batch,
                 query_scopes,
                 scope_refusal: false,
-                stop_set_up: false,
+                stop_set_up: None,
                 xml_refusals,
             };
         }
@@ -4545,13 +4560,21 @@ fn read_batches(
                     // NCBI's set-up of the batch fails before the scopes could matter (DELTABLAST),
                     // as the set-up of a batch that is not refused fails (below).
                     let known = ScopeRefusal::of(&refusal).and_then(ScopeRefusal::pssm_reads);
-                    let (error, stop_batch, scope_refusal) = match known.and_then(|known| {
-                        set_up_error(&searched[start..end], start, &[], Some(&known))
-                    }) {
-                        Some(error) => (error, Some(start..end), false),
-                        None => (refusal, None, true),
-                    };
-                    let stop_set_up = !scope_refusal;
+                    let (error, stop_batch, scope_refusal, stop_set_up) =
+                        match known.and_then(|known| {
+                            set_up_error(&searched[start..end], start, &[], Some(&known))
+                        }) {
+                            Some((at, error)) => (
+                                error,
+                                Some(start..end),
+                                false,
+                                Some(SetUpStop {
+                                    at,
+                                    refusal: Some(refusal),
+                                }),
+                            ),
+                            None => (refusal, None, true, None),
+                        };
                     return QueryBatches {
                         warnings,
                         input_done: input_start,
@@ -4569,7 +4592,7 @@ fn read_batches(
         }
         // NCBI made the batch's query factory before this set-up (`stop_batch`).
         let repeats = QueryScopes::repeats_in(query_scopes.as_ref(), start..end);
-        if let Some(error) = (!refused)
+        if let Some((at, error)) = (!refused)
             .then(|| set_up_error(&searched[start..end], start, repeats, None))
             .flatten()
         {
@@ -4582,7 +4605,7 @@ fn read_batches(
                 stop_batch: Some(start..end),
                 query_scopes,
                 scope_refusal: false,
-                stop_set_up: true,
+                stop_set_up: Some(SetUpStop { at, refusal: None }),
                 xml_refusals,
             };
         }
@@ -4599,7 +4622,7 @@ fn read_batches(
         stop_batch: None,
         query_scopes,
         scope_refusal: false,
-        stop_set_up: false,
+        stop_set_up: None,
         xml_refusals,
     }
 }
@@ -4632,13 +4655,15 @@ fn no_data_batch_error(batch: &[FastaRecord]) -> Option<anyhow::Error> {
 /// cannot know (`PssmKnown::Unknown`); else the refusal stays (line RG-KB item 7d, finding A-F4:
 /// NCBI's domain search of the batch passes, a record whose ids meet an earlier record's in part
 /// does not stop the engine by itself, and a query without letters before it, or a past-first
-/// repeat, fails it).
+/// repeat, fails it). The failing query comes with the error (counted from the batch's first:
+/// `SetUpStop::at`); the queries before it, whose letters this reading does not judge, have their
+/// own steps first (`DeltaRun::domain_set_up`).
 fn deltablast_pssm_error(
     batch: &[FastaRecord],
     first: usize,
     repeats: &[(usize, RepeatQuery)],
     known: Option<&[PssmKnown]>,
-) -> Option<anyhow::Error> {
+) -> Option<(usize, anyhow::Error)> {
     let reads = |at: usize| match known {
         Some(known) => known.get(at).copied().unwrap_or(PssmKnown::Unknown),
         None if repeats
@@ -4655,13 +4680,15 @@ fn deltablast_pssm_error(
             return None;
         }
         if record.seq().is_empty() {
-            return Some(crate::blastinput::app::engine_error(
-                "Bad argument to function detected",
+            return Some((
+                at,
+                crate::blastinput::app::engine_error("Bad argument to function detected"),
             ));
         }
         if read == PssmKnown::PastEnd {
-            return Some(crate::blastinput::app::engine_error(
-                "Gap found in query sequence",
+            return Some((
+                at,
+                crate::blastinput::app::engine_error("Gap found in query sequence"),
             ));
         }
     }

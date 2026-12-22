@@ -301,38 +301,40 @@ fn rps_volume_error(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
-// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:157-182
-/// The RPS set-up of a query batch that the search never reaches (`records`, `scopes`, `start` as
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-526
+/// The RPS set-up of a query batch whose search never comes (`records`, `scopes`, `start` as
 /// `rps_volume_error`'s): deltablast's batch whose PSSM engine fails (`DeltaRun::domain_set_up`),
-/// after NCBI's domain search of the batch has set up its RPS files and score block. Each volume's
-/// files open as `rps_search` opens them, in the search's order; the first that fails gives NCBI's
-/// error of the batch (`rps_volume_error`), which the run reports as it is (no report of the batch
-/// comes before it).
+/// after NCBI's domain search of the batch has set up its RPS files and score block. NCBI's
+/// domain search opens the first volume alone (`CBlastRPSInfo` of the database's first volume
+/// path, the search's first volume: `RpsVolumeSet::first`), whose error is the batch's
+/// (`rps_volume_error`), reported as it is (no report of the batch comes before it). Where the
+/// scopes refused the batch (`refusal`, `SetUpStop::refusal`), the error of an `.aux` without a
+/// matrix name, which holds each query's reader messages, is that refusal, as rpsblast's
+/// (`BatchSetUp::Unknown`); the error of a file holds none. LOSAT's refusals are those of what
+/// the set-up reads (`RpsVolumeSetup::set_up`); those of what the search runs do not apply.
 pub(super) fn rps_set_up(
     args: &ResolvedBlastpArgs,
     database: &database::BlastpDatabase,
     records: &[FastaRecord],
     scopes: Option<QueryScopesFrom<'_>>,
     start: usize,
+    refusal: Option<anyhow::Error>,
 ) -> Result<()> {
     let (Some(rps), Some(units)) = (args.rps_search.as_deref(), database.rps_units()) else {
         return Ok(());
     };
-    let RpsVolumeSet { volumes, order, .. } =
-        RpsVolumeSet::with_order(database.seqdb(), units.order().to_vec());
-    let mut state = database.rps_state();
-    let setup = state.setup.get_or_insert_with(|| {
-        RpsVolumeSetup::new(rps.program()).with_database(database.name(), volumes.len())
-    });
-    for &index in &order {
-        if let Err(error) =
-            setup.open_in_pool(&volumes[index], cbs_mode(args) > 0, None, rps.domain_search)?
-        {
+    let volumes = RpsVolumeSet::with_order(database.seqdb(), units.order().to_vec());
+    let setup =
+        RpsVolumeSetup::new(rps.program()).with_database(database.name(), volumes.volumes.len());
+    match setup.set_up(volumes.first(), cbs_mode(args) > 0, rps.domain_search)? {
+        Ok(()) => Ok(()),
+        Err(RpsVolumeError::NoMatrix) if refusal.is_some() => Err(refusal.expect("refusal")),
+        Err(error) => {
             let RpsEngineError(text) = rps_volume_error(error, records, scopes, start);
-            return Err(crate::blastinput::app::engine_error(text));
+            Err(crate::blastinput::app::engine_error(text))
         }
     }
-    Ok(())
 }
 
 /// The RPS search of every query of the run against each volume of the database in turn: the

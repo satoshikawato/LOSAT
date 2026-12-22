@@ -423,11 +423,20 @@ test.describe('engine build', () => {
       await page.getByTestId('subject-count').click();
       await expect(menu).toHaveCount(0);
     }
+    // The words of each band stay on their line, beside or above the button, when its list opens under the button.
+    const bandWords = {
+      'subject-download': page.getByTestId('subject-marked'),
+      'alignments-download': page.getByTestId('alignments-subject').getByText(/^Subject [\d,]+ of [\d,]+$/),
+    };
+    const wordsAbove = async (place: keyof typeof bandWords) =>
+      (await page.getByTestId(place).boundingBox())!.y - (await bandWords[place].boundingBox())!.y;
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 844 });
       for (const place of ['subject-download', 'alignments-download'] as const) {
+        const closed = await wordsAbove(place);
         await page.getByTestId(place).click();
         await expect(page.getByTestId(`${place}-menu`)).toBeVisible();
+        expect(await wordsAbove(place), `${place} at ${width} px`).toBeCloseTo(closed, 0);
         expect(await axeViolations(page, ['[data-testid="section-descriptions"]', '[data-testid="section-alignments"]']), `${place} at ${width} px`).toEqual([]);
         await page.keyboard.press('Escape');
       }

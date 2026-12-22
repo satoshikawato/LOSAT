@@ -2361,11 +2361,13 @@ label.inline {
   overflow-anchor: none;
 }
 
+/* "Subject N of M" sits on the line of the buttons' words (their first baseline), also while the list of "Download"
+   is open under them: centred on the buttons and the list, it went down by half the list's height. */
 .alignments-nav {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
-  align-items: center;
+  align-items: baseline;
   gap: 6px 12px;
 }
 

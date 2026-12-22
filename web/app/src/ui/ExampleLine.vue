@@ -82,8 +82,9 @@ const lookedUp = (set: ExampleSet) => set.kind === 'bundled' || state.value.save
  * A Delete of the set's copy runs, this tab's or another tab's that holds the copy: the copy in the state is the one before
  * the Delete, which the line neither opens nor offers (Save, Delete) until the store has answered, or for another tab's
  * Delete until the copy was read again after it (review r3 L2 of #2023; dev said "Opening the saved copy…" of it when the
- * set was pressed meanwhile; for another tab's Delete, WUX-WMF-XTAB). The set's button cannot be pressed meanwhile: pressed, it showed "Deleting
- * the saved copy…" with Cancel, which stopped the press but not the Delete (review r4 L1 of #2023).
+ * set was pressed meanwhile; for another tab's Delete, WUX-WMF-XTAB). The set's button cannot be pressed meanwhile:
+ * pressed, it showed "Deleting the saved copy…" with Cancel, which stopped the press but not the Delete (review r4 L1 of
+ * #2023).
  */
 const deleting = (set: ExampleSet) => set.kind === 'download' && state.value.deleting[set.id] === true;
 /** The row shows the storage's answer for the set: looked up, and no Delete of it running. */

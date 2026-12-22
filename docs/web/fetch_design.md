@@ -210,16 +210,23 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    copy…」と言い、Save・Delete を出さず、組のボタンは押せない（aria-disabled。押しても何も始まらず、Cancel も出ない。押せたときの
    Cancel は押した読み込みを止めるだけで、削除は止めなかった）。読み込みが削除の後にしか始まらない（消える写しを draft に渡さない）
    ことは読み込みの側（`ExampleLoader`）でも守る。削除の間とは、このタブの削除なら押してから store が答えるまで、他のタブの削除なら
-   そのタブの store が写しの lock を握ってから、このタブが写しを読み直すまで（WUX-WMF-XTAB、#2023 review 4 の (a)）。削除するタブは
-   lock を握った時（`deleteExample` の `onHeld`、何も消す前）に同じ channel で `{deleting: id}` を送り（前の release のタブは
-   `deleted` しか読まないので無視する）、受けたタブは自分の押下と同じことをする（その組の読み込みを終え、source を外し、組の注記を消し、
-   印を付ける）。印は lock が空いた時に外れる：同じ名前の Web Lock を shared で頼み（削除するタブの exclusive の後に与えられる。削除が
-   終わっても、失敗しても、そのタブが閉じても）、写しを読み直し、その答えを出す変更で印を外す（timer なし）。読み込みは lock を取らない
-   （counts で読む側が lock を握ると同時の Delete が「a search uses it」と断られ、待つ読み込みは他のタブの取得を何分も待つ。Example
-   だけが取れば形が 2 つになる）。残る窓は、message が届く
-   までの間に他のタブで押すことだけで、そこで読んだものは message で捨てる（読み込みを終え、draft から外す）。BroadcastChannel の無い
-   ブラウザでは何も届かず（前と同じ）、OPFS か Web Locks の無いブラウザでは store が何も持たないので知らせることも無い。行は削除前の答えの高さを保つが、それを測ったときのページの幅の間だけで、削除の
-   間に幅が変われば（電話の向き、窓の大きさ）行は自分の高さになる（#2023）。保存中に Cancel しても写しは残るので、行は「Saved in this browser」になる。
+   そのタブの store が写しを握ってから、このタブが写しを読み直すまで（WUX-WMF-XTAB、#2023 review 4 の (a)）。削除するタブは写しの lock
+   （`losat-web:example:<id>`）を握り、その中で削除の lock（同じ名前に `:removal` を付けたもの。counts も同じ規則、
+   `domain/saved-copy-locks.ts`）を exclusive で握った時（`deleteExample` の `onHeld`、何も消す前）に同じ channel で `{deleting: id}` を送り
+   （前の release のタブは `deleted` しか読まないので無視する）、消し終えるか失敗した時に削除の lock を放す。受けたタブは自分の押下と同じ
+   ことをする（その組の読み込みを終え、source を外し、組の注記を消し、印を付ける）。印は削除の lock が空いた時に外れる：その lock を
+   shared で頼み（削除するタブの exclusive の後に与えられる。削除が終わっても、失敗しても、そのタブが閉じても）、写しを読み直し、
+   その答えを出す変更で印を外す（timer なし）。読み直しの間やこのタブの削除の終わりに次の `deleting` が届けば（失敗した削除が押し直された、
+   3 つ目のタブの削除が待っていた）、印を付け直し、聞いた最後の削除の後に読み直す（#2197 review 1 の L1）。待つタブが頼むのは削除の lock
+   だけで、写しの lock は頼まない：counts の store は写しの lock を shared で持つものを写しを読む run と数え、その ID の Delete・Download・
+   Continue・作成した counts の保存を「a run that reads the counts for <taxid> was queued or running.」と断るので、写しの lock の許可は、
+   待つタブがそれを走らせ終えるまで（忙しいタブでは長く）偽りの断りを出させる（#2197 review 1 の L2）。削除の lock の許可が遅らせるのは
+   同じ写しの次の削除だけで、待つタブがその許可を走らせ終えるまでである。読み込みは lock を取らない（counts で読む側が写しの lock を握ると、
+   同時の Delete が同じ理由で断られ、待つ読み込みは他のタブの取得を何分も待つ。Example だけが取れば形が 2 つになる）。残る窓は、message
+   が届くまでの間に他のタブで押すことだけで、そこで読んだものは message で捨てる（読み込みを終え、draft から外す）。BroadcastChannel の
+   無いブラウザでは何も届かず（前と同じ）、OPFS か Web Locks の無いブラウザでは store が何も持たないので知らせることも無い。行は削除前の
+   答えの高さを保つが、それを測ったときのページの幅の間だけで、削除の間に幅が変われば（電話の向き、窓の大きさ）行は自分の高さになる
+   （#2023）。保存中に Cancel しても写しは残るので、行は「Saved in this browser」になる。
    他の説明は「?」の後ろ。
 7. **Example は両方の欄を置き換える**（EBI の「Use example sequence」と同じ）：query の欄に表の query、subject は組の写しだけ。
    他の source と範囲（subrange）は外れる。読み込みは 1 つずつで、別のボタン、Cancel、その組の無い mode への切り替え、失敗で
@@ -347,8 +354,8 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
      同じ ID の Download / Continue を押した場合は断らず、前の取得が ID を放すまで、保存済みの一部があれば「Opening the saved counts…」、無ければ「Looking for saved counts…」を表示して待ち、その後に取得を始める
      （待っている間に Cancel された場合は要求を出さずに終える）。Delete が保存済みを消している間は（このタブの Delete、または lock を
      握った他のタブの Delete。§9-6 と同じ形で、受けたタブはその ID の取得を終え、draft とタブのファイルを手放し、断りや注記を消して印を
-     付け、lock が空いてから読み直して印を外す）、行は「Deleting the saved
-     counts…」と言い、Download・Continue・Delete を出さない（Continue の場所は隠して保ち、行の高さも、それを測ったときのページの幅の間は保つ）。消えるコピーを
+     付け、削除の lock（`losat-web:windowmasker:<taxid>:removal`）が空いてから読み直して印を外す。読み直しの間に次の削除を聞けば
+     印を付け直す）、行は「Deleting the saved counts…」と言い、Download・Continue・Delete を出さない（Continue の場所は隠して保ち、行の高さも、それを測ったときのページの幅の間は保つ）。消えるコピーを
      「Opening the saved counts…」とは言わない（#2023）。差し替えが始まると書いているタブ自身の `-ustat` / `-in` 選択一覧からも
      置き換え中のコピーを外し、完了後に新しいコピーを並べる。
      途中で途切れた作成コピー（`complete: false`）は再開せず、次の読み取り時に削除する。

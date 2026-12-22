@@ -405,7 +405,8 @@ class PostsTests(unittest.TestCase):
         def refused(diagnostics):
             return self.web(diagnostics, [b""] * 3, [b"", b"", b"d"], refused=[b"error of 6", b"e7", None])
 
-        self.assertEqual(self.classes(three, alone, refused(b"s\nq1\nq2\nq3\n")), ["BOTH-REFUSE", "BOTH-REFUSE", "EQUAL"])
+        self.assertEqual(self.classes(three, alone, refused(b"s\nq1\nq2\nq3\n")),
+                         ["BOTH-REFUSE", "BOTH-REFUSE", "EQUAL"])
         self.assertEqual(self.classes(three, alone, refused(b"s\nq1\nX\nq2\nq3\n"))[2], "POSTS-DIFFER")
 
     def test_a_call_that_writes_no_format_accounts_for_each_line_of_the_rest(self):

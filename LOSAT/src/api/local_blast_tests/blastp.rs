@@ -1002,7 +1002,7 @@ fn outfmt_0_of_a_query_that_is_also_a_subject_with_masks_is_written() {
         &std::fs::read(&query.0).unwrap(),
         &std::fs::read(&subject.0).unwrap(),
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| crate::api::Error::from(error).to_string())
     .unwrap();
     assert!(queries[0]
         .believed()

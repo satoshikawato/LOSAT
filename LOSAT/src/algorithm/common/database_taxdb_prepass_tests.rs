@@ -4444,9 +4444,9 @@ fn a_failed_lookup_that_surely_comes_first_ends_the_prefetch_before_the_stop() {
     };
     assert!(!batch_stops(&db, batch(198), &queries));
     assert!(batch_stops(&db, batch(199), &queries));
-    // The prefetch that reads the text tag and the dual record alone: the warning of the failure,
-    // where NCBI's map of the 200 ids is known; with one more id that it does not read, the map is
-    // not known, and the batch stops and is refused.
+    // The prefetch of the whole batch (the dual record, the text tag and the unparsed sequences):
+    // the warning of the failure, where NCBI's map of the 200 ids is known; with one more id, the
+    // map is not known, and the batch stops and is refused.
     let run = TaxdbRun::default();
     let prefetch = |others: usize| {
         batch_prefetch(

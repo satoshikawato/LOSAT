@@ -1048,6 +1048,11 @@ fn search_cli(
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:267-270
     // The XInclude formats written to standard output fail after the formatter is made.
     crate::blastinput::app::xinclude_check_for(choice, args.out.as_deref())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`TblastnDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    if let Some(database) = &database {
+        database.read_at_formatter()?;
+    }
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:275-277
     // The records are read here, and their messages are written batch by batch
     // (`read_query_batches`). What ends the reading (the end of the input, an `eEOF`, a
@@ -1143,6 +1148,11 @@ fn search_pssm_query(
     let mut resolved = resolved;
     resolve_db_mask(args, &mut resolved, database, outputs.diagnostics)?;
     outputs.xinclude_check(args.out.as_deref())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`TblastnDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    if let Some(database) = database {
+        database.read_at_formatter()?;
+    }
     if let Some(observer) = outputs.observer.as_deref_mut() {
         observer.pssm_query(&records[0]);
     }
@@ -1489,6 +1499,9 @@ fn search_database(
     let mut resolved = resolved;
     resolve_db_mask(&args, &mut resolved, Some(&database), outputs.diagnostics)?;
     outputs.xinclude_check(args.out.as_deref())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`TblastnDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    database.read_at_formatter()?;
     search(
         &args,
         resolved,

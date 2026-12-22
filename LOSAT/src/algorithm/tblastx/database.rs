@@ -54,8 +54,9 @@ pub(crate) struct TblastxDatabase {
     /// it (line RG T8n).
     statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
-    /// Whether the first header of some volume holds parsed Seq-ids (`shared::check_seqids`).
-    parsed: bool,
+    /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
+    /// whether the first header of some volume holds parsed Seq-ids.
+    formatter_reads: shared::FormatterReads,
     /// The taxonomy database of the run and the taxids its volumes have looked up (XML2 and
     /// JSON, and the batches' prefetch of outfmt 0, 5, 6 and 7), kept across the query batches
     /// of the run.
@@ -126,10 +127,11 @@ impl TblastxDatabase {
 
     /// Opens the nucleotide database `name` as NCBI's `CSearchDatabase` opens it
     /// (`common::database::open_database`). The total length is NCBI's `Int8`, which the engine
-    /// holds as such (`SubjectSetNumbers::total`) on every target.
+    /// holds as such (`SubjectSetNumbers::total`) on every target. The reads at the formatter
+    /// are made too (`read_at_formatter`), as a search makes them before it searches.
     #[cfg(test)]
     pub(crate) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
-        Self::open_restricted(
+        let database = Self::open_restricted(
             name.as_ref(),
             settings,
             None,
@@ -137,7 +139,9 @@ impl TblastxDatabase {
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Tblastx,
             None,
-        )
+        )?;
+        database.read_at_formatter()?;
+        Ok(database)
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
@@ -148,7 +152,9 @@ impl TblastxDatabase {
     /// TBLASTX's where the run is another program's strategy). `opened` is the database's opening
     /// before the search (`shared::open_for_total`: BLASTN's application running a TBLASTX
     /// strategy, whose mixer reads the database's total for its first size), which it takes in
-    /// place of its own, its error too: one opening per search (`shared::open_database_or`).
+    /// place of its own, its error too: one opening per search (`shared::open_database_or`). No
+    /// header is read: the search reads the first headers where NCBI makes its formatter
+    /// (`read_at_formatter`).
     pub(crate) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -160,14 +166,12 @@ impl TblastxDatabase {
     ) -> Result<Self> {
         let mut db =
             shared::open_database_or(opened, name, SeqType::Nucleotide, settings, app.name())?;
-        // A database with parsed Seq-ids is read (line DBID, ID2b).
-        let parsed = shared::restrict_database(
+        shared::restrict_database(
             &mut db,
             name,
             list,
             mask,
             diagnostics,
-            settings,
             app.name(),
             app.ncbi_name(),
             true,
@@ -183,10 +187,17 @@ impl TblastxDatabase {
             db,
             statistics,
             name: name.to_vec(),
-            parsed,
+            formatter_reads: shared::FormatterReads::of(settings),
             taxdb: shared::TaxdbRun::running(app.ncbi_name()),
             program: app.name(),
         })
+    }
+
+    /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
+    /// the check of its Seq-ids; a database with parsed Seq-ids is read, line DBID ID2b): once,
+    /// right after the search's check of the XInclude formats (`run_impl::check_report_formats`).
+    pub(crate) fn read_at_formatter(&self) -> Result<()> {
+        self.formatter_reads.read(&self.db, self.program)
     }
 
     /// The `-db` value (outfmt 7's `# Database:` line).
@@ -231,9 +242,9 @@ impl TblastxDatabase {
     }
 
     /// Whether the database has parsed Seq-ids, whose subjects NCBI's prefetch can fail at
-    /// (`batch_prefetch`).
+    /// (`batch_prefetch`), as read at the formatter (`read_at_formatter`).
     pub(crate) fn parsed_seqids(&self) -> bool {
-        self.parsed
+        self.formatter_reads.parsed_seqids()
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:164-168,183-187

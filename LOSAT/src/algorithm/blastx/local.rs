@@ -1706,6 +1706,9 @@ fn search_database(
     // NCBI's error of an XInclude format without a file name, where the command line gives it
     // (`native::run_inner`, blastx_app.cpp:251).
     outputs.xinclude_check(args.out.as_deref())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`BlastxDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    database.read_at_formatter()?;
     app::check_search_environment(args.app().name(), false)?;
     let pairwise = database.pairwise_database_masked(
         resolved

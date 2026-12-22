@@ -134,8 +134,9 @@ pub(super) struct Rule<'a> {
     pub hit_records: bool,
     /// The run writes the search strategy, whose requests hold the queries' letters.
     pub strategy: bool,
-    /// The run searches a database with parsed Seq-ids (`BlastnDatabase::parsed_seqids`): a
-    /// reported sequence can have a query's id (generated, or its own under `-parse_deflines`),
+    /// The run searches a database, which can have parsed Seq-ids (`BlastnDatabase::parsed_seqids`,
+    /// read after this decision where NCBI makes its formatter, line D35-E1: every database counts):
+    /// a reported sequence can have a query's id (generated, or its own under `-parse_deflines`),
     /// whose letters a report reads in its place (`BlastnOutputFormat::reads_found_letters`, line
     /// RG item X7-2b: SAM's SEQ of the found query). A sequence with such an id in a volume whose
     /// first header has none finds no letters kept, and LOSAT refuses it there

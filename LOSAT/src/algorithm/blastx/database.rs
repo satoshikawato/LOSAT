@@ -64,8 +64,9 @@ pub(crate) struct BlastxDatabase {
     /// JSON, and the batches' prefetch of outfmt 0, 5, 6 and 7), kept across the query batches
     /// of the run.
     taxdb: shared::TaxdbRun,
-    /// Whether the database has parsed Seq-ids (`shared::check_seqids`).
-    parsed_seqids: bool,
+    /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
+    /// whether the database has parsed Seq-ids.
+    formatter_reads: shared::FormatterReads,
     /// The program that LOSAT's refusals of the database name (`args::ProgramName::refusal`:
     /// BLASTX, RPSTBLASTN, or the running application where it runs a BLASTX strategy), also
     /// those of its stream's reads and of a subject's length (`x_db_stream::XStreamDb`,
@@ -120,17 +121,20 @@ impl BlastxDatabase {
     }
 
     /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
-    /// with the command line's errors.
+    /// with the command line's errors. The reads at the formatter are made too
+    /// (`read_at_formatter`), as a search makes them before it searches.
     #[cfg(test)]
     pub(crate) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
-        Self::open_restricted(
+        let database = Self::open_restricted(
             name.as_ref(),
             settings,
             None,
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             super::args::ProgramName::BLASTX,
-        )
+        )?;
+        database.read_at_formatter()?;
+        Ok(database)
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
@@ -138,7 +142,8 @@ impl BlastxDatabase {
     /// `-db_hard_mask`; series NP, M4b) (`shared::restrict_database`, whose warnings go to
     /// `diagnostics`), for the program `program`: the run's posts have the prefix
     /// `ProgramName::app` (NCBI's lower-case name of the running application), LOSAT's refusals
-    /// name `ProgramName::refusal` (`BlastxDatabase::program`).
+    /// name `ProgramName::refusal` (`BlastxDatabase::program`). No header is read: the search
+    /// reads the first headers where NCBI makes its formatter (`read_at_formatter`).
     pub(crate) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -149,18 +154,7 @@ impl BlastxDatabase {
     ) -> Result<Self> {
         let (refusal, posts) = (program.refusal, program.app);
         let mut db = shared::open_database(name, SeqType::Protein, settings, refusal)?;
-        // A database with parsed Seq-ids is read (line DBID, ID2a).
-        let parsed_seqids = shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            diagnostics,
-            settings,
-            refusal,
-            posts,
-            true,
-        )?;
+        shared::restrict_database(&mut db, name, list, mask, diagnostics, refusal, posts, true)?;
         // The statistics, with the setup's read of OID 0 for a total that is not positive.
         let statistics = db
             .statistics()
@@ -170,9 +164,16 @@ impl BlastxDatabase {
             statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::running(posts),
-            parsed_seqids,
+            formatter_reads: shared::FormatterReads::of(settings),
             program: refusal,
         })
+    }
+
+    /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
+    /// the check of its Seq-ids; a database with parsed Seq-ids is read, line DBID ID2a): once,
+    /// right after the search's check of the XInclude formats (`native::run`, `local`).
+    pub(crate) fn read_at_formatter(&self) -> Result<()> {
+        self.formatter_reads.read(&self.db, self.program)
     }
 
     /// The prefix of the run's posts (`shared::TaxdbRun::prefix`): the running application's name.
@@ -201,17 +202,17 @@ impl BlastxDatabase {
         self.db.list_gis()
     }
 
-    /// Whether the database has parsed Seq-ids: a batch can then refuse one of its subjects
-    /// (`ReportedSubjects::for_batch`).
+    /// Whether the database has parsed Seq-ids, as read at the formatter (`read_at_formatter`): a
+    /// batch can then refuse one of its subjects (`ReportedSubjects::for_batch`).
     pub(crate) fn parsed_seqids(&self) -> bool {
-        self.parsed_seqids
+        self.formatter_reads.parsed_seqids()
     }
 
     /// Whether a batch's prefetch can stop at a lookup that fails on a file with NCBI's exception
     /// (`shared::TaxdbRun::prefetch_can_stop`, decided once for the run): a database with parsed
     /// Seq-ids whose lookups can fail so.
     pub(crate) fn prefetch_can_stop(&self) -> bool {
-        self.parsed_seqids && self.taxdb.prefetch_can_stop(&self.db)
+        self.parsed_seqids() && self.taxdb.prefetch_can_stop(&self.db)
     }
 
     /// The `-db` value as NCBI keeps it.

@@ -262,9 +262,10 @@ pub(super) struct BlastnDatabase {
     /// The batch whose reports the loop writes next (LOSAT_X_RPTSTREAM, `before_batch`; empty
     /// without it, where the loop records nothing), for `reported_subjects`.
     written_batch: std::sync::Mutex<WrittenBatch>,
-    /// Whether the database has parsed Seq-ids (`shared::check_seqids`), whose subjects NCBI's
-    /// prefetch can fail at (`batch_prefetch`).
-    parsed_seqids: bool,
+    /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
+    /// whether the database has parsed Seq-ids, whose subjects NCBI's prefetch can fail at
+    /// (`batch_prefetch`).
+    formatter_reads: shared::FormatterReads,
     /// The name in LOSAT's refusals: the running application's (`Program::name`), BLASTN's or
     /// that of the application that runs a BLASTN strategy (`BlastnArgs::app`).
     program: &'static str,
@@ -577,10 +578,11 @@ impl BlastnDatabase {
     /// with the command line's errors. The total length is NCBI's `Int8`, which the engine holds
     /// as such (`SubjectMetadata::db_len_total`) on every target. The tests' opening: a search
     /// opens its database with its list (`open_restricted`), BLASTN's mixer for its first size
-    /// (`shared::open_for_total`).
+    /// (`shared::open_for_total`). The reads at the formatter are made too
+    /// (`read_at_formatter`), as a search makes them before it searches.
     #[cfg(test)]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
-        Self::open_restricted(
+        let database = Self::open_restricted(
             name.as_ref(),
             settings,
             None,
@@ -588,7 +590,9 @@ impl BlastnDatabase {
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             crate::blastinput::app::Program::Blastn,
             None,
-        )
+        )?;
+        database.read_at_formatter()?;
+        Ok(database)
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
@@ -598,7 +602,8 @@ impl BlastnDatabase {
     /// of the run's posts and the upper-case one LOSAT's refusals', neither BLASTN's where the run
     /// is another program's strategy). `opened` is the database's opening before the search
     /// (`shared::open_for_total`), which it takes in place of its own, its error too: one opening
-    /// per search (`shared::open_database_or`).
+    /// per search (`shared::open_database_or`). No header is read: the search reads the first
+    /// headers where NCBI makes its formatter (`read_at_formatter`).
     pub(super) fn open_restricted(
         name: impl AsRef<[u8]>,
         settings: &ApplicationSettings,
@@ -611,14 +616,12 @@ impl BlastnDatabase {
         let name = name.as_ref();
         let mut db =
             shared::open_database_or(opened, name, SeqType::Nucleotide, settings, app.name())?;
-        // A database with parsed Seq-ids is read (line DBID, ID2b).
-        let parsed_seqids = shared::restrict_database(
+        shared::restrict_database(
             &mut db,
             name,
             list,
             mask,
             diagnostics,
-            settings,
             app.name(),
             app.ncbi_name(),
             true,
@@ -642,7 +645,7 @@ impl BlastnDatabase {
             metadata,
             taxdb: shared::TaxdbRun::running(app.ncbi_name()),
             written_batch: Default::default(),
-            parsed_seqids,
+            formatter_reads: shared::FormatterReads::of(settings),
             program: app.name(),
             mt_threads: 1,
             overruns: Default::default(),
@@ -701,10 +704,17 @@ impl BlastnDatabase {
         }
     }
 
+    /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
+    /// the check of its Seq-ids; a database with parsed Seq-ids is read, line DBID ID2b): once,
+    /// right after the search's check of the XInclude formats.
+    pub(super) fn read_at_formatter(&self) -> Result<()> {
+        self.formatter_reads.read(&self.db, self.program)
+    }
+
     /// Whether NCBI's prefetch of a batch can fail at a subject (a database with parsed
-    /// Seq-ids, `batch_prefetch`).
+    /// Seq-ids, `batch_prefetch`), as read at the formatter (`read_at_formatter`).
     pub(super) fn parsed_seqids(&self) -> bool {
-        self.parsed_seqids
+        self.formatter_reads.parsed_seqids()
     }
 
     /// Whether a batch's prefetch can stop at a lookup that fails on a file with NCBI's exception
@@ -712,7 +722,7 @@ impl BlastnDatabase {
     /// Seq-ids whose lookups can fail so. The gate of the outfmt 5 scope of the batches before,
     /// as BLASTX's (`blastx::native::BatchScopes`).
     pub(super) fn prefetch_can_stop(&self) -> bool {
-        self.parsed_seqids && self.taxdb.prefetch_can_stop(&self.db)
+        self.parsed_seqids() && self.taxdb.prefetch_can_stop(&self.db)
     }
 
     /// The Blast-def-line taxid of each reported sequence by rank (`ordinals`: the ordinal id of

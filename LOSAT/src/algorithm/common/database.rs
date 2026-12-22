@@ -271,10 +271,11 @@ pub(crate) fn open_database_or(
 /// The one owner of the order of a search database's errors, which is NCBI's (probes p4c_e*,
 /// p4c_f2 of line RG D1a-2): the alias files' tree and ranges (`open_database`), the list, the
 /// alias files' counts (`SeqDb::check_alias_values`), the id of a database mask (`mask`, BLASTN's
-/// `-db_soft_mask` / `-db_hard_mask`: `DbMaskOption::validate_at_open`), the formatter's
-/// reopening of each name (`SeqDb::read_name_records`), then the first headers (`check_seqids`,
-/// whose answer it returns: whether the database has parsed Seq-ids; the reopening's lines where
-/// a formatter makes it, `formatter`). A version 5 list that mixes
+/// `-db_soft_mask` / `-db_hard_mask`: `DbMaskOption::validate_at_open`), then the formatter's
+/// reopening of each name (`SeqDb::read_name_records`; its lines where a formatter makes it,
+/// `formatter`). It reads no header: the first headers (`check_seqids`) are read where NCBI makes
+/// its formatter, after the check of the XInclude formats ([`FormatterReads`], line D35-E1).
+/// A version 5 list that mixes
 /// files with and without the accession table opens as in NCBI: the lookup of a parsed Seq-id
 /// fails only where a report or the prefetch looks it up (`FoundInstead::Failed`).
 pub(crate) fn restrict_database(
@@ -283,11 +284,10 @@ pub(crate) fn restrict_database(
     list: Option<&crate::seqdb::DbList>,
     mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
     diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
-    settings: &ApplicationSettings,
     program: &str,
     app: &str,
     formatter: bool,
-) -> Result<bool> {
+) -> Result<()> {
     if let Some(list) = list {
         apply_list(db, list, diagnostics, program, app)?;
     }
@@ -318,9 +318,64 @@ pub(crate) fn restrict_database(
         write_cerr_lines(diagnostics, lines)?;
     }
     read.map_err(|error| database_error(error, program))?;
-    // A database with parsed Seq-ids is read (line DBID), unless a variable changes NCBI's choice
-    // of its Seq-ids.
-    check_seqids(db, settings, program)
+    Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:255-258
+/// The reads of a search's database that LOSAT makes where NCBI makes its formatter (after the
+/// check of the XInclude formats, `UseXInclude`, and before the prolog), not at its opening
+/// (`restrict_database`): the check of its Seq-ids (`check_seqids`). A search that ends before
+/// that point (an empty query, the error of an XInclude format written to standard output) reads
+/// no header of its database, as NCBI (line D35-E1). Each search program's database holds one
+/// and reads it once (`read`), right after its XInclude check; whatever asks whether the
+/// database has parsed Seq-ids (`parsed_seqids`) comes later.
+pub(crate) struct FormatterReads {
+    /// The variable that changes NCBI's choice of the Seq-ids of a database with parsed Seq-ids
+    /// (`ApplicationSettings::seq_id_rank_variable`), taken with the settings at the opening.
+    rank_variable: Option<&'static str>,
+    /// Whether the database has parsed Seq-ids, once `read` has run. A `OnceLock`: the searches
+    /// that read it hold the database shared (BLASTP's `search`, TBLASTN's PSSM search).
+    parsed_seqids: std::sync::OnceLock<bool>,
+}
+
+impl FormatterReads {
+    /// The reads of a database opened with the settings `settings`, not made yet.
+    pub(crate) fn of(settings: &ApplicationSettings) -> Self {
+        Self {
+            rank_variable: settings.seq_id_rank_variable,
+            parsed_seqids: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Makes the reads on the database `db` of the search program `program` (whose name LOSAT's
+    /// refusals give): once per search, right after its check of the XInclude formats; a later
+    /// call returns at once. A database with parsed Seq-ids is read (line DBID), unless a
+    /// variable changes NCBI's choice of its Seq-ids: then LOSAT's refusal.
+    pub(crate) fn read(&self, db: &SeqDb, program: &str) -> Result<()> {
+        if self.parsed_seqids.get().is_none() {
+            let parsed = check_seqids(db, self.rank_variable, program)?;
+            // A search that reads its database on several threads reads the same answer.
+            let _ = self.parsed_seqids.set(parsed);
+        }
+        Ok(())
+    }
+
+    /// Whether the database has parsed Seq-ids. LOSAT's internal error (a panic) where `read`
+    /// has not run: the path that asks skipped the point where NCBI makes its formatter.
+    pub(crate) fn parsed_seqids(&self) -> bool {
+        *self.parsed_seqids.get().expect(
+            "LOSAT internal error: a database's Seq-ids were asked for before the reads at its formatter (`FormatterReads::read`)",
+        )
+    }
+
+    /// The reads made, with the answer `parsed`: the tests' databases built by hand.
+    #[cfg(test)]
+    pub(crate) fn filled(parsed: bool) -> Self {
+        Self {
+            rank_variable: None,
+            parsed_seqids: std::sync::OnceLock::from(parsed),
+        }
+    }
 }
 
 /// Writes the lines `lines` that NCBI's reads of a database's alias files insert into `cerr`
@@ -5446,17 +5501,18 @@ pub(crate) fn parsed_records_refusal(text: String) -> anyhow::Error {
     anyhow::Error::new(ParsedRefusal::of(text))
 }
 
-/// The check of a search program's database at the end of its opening (`restrict_database`):
-/// the first header of each volume is read, as before line DBID, and only a header with parsed
+/// The check of a search program's database where NCBI makes its formatter
+/// (`FormatterReads::read`, after the XInclude check; not at the opening, line D35-E1): the
+/// first header of each volume is read, as before line DBID, and only a header with parsed
 /// Seq-ids is let through (`SeqDb::has_parsed_seqids`; every search program reads such a
 /// database). Returns whether the database has parsed Seq-ids; such a database is LOSAT's refusal
-/// where a variable changes NCBI's choice of its Seq-ids
-/// (`ApplicationSettings::seq_id_rank_variable`).
-fn check_seqids(db: &SeqDb, settings: &ApplicationSettings, program: &str) -> Result<bool> {
+/// where a variable changes NCBI's choice of its Seq-ids (`rank_variable`,
+/// `ApplicationSettings::seq_id_rank_variable`).
+fn check_seqids(db: &SeqDb, rank_variable: Option<&'static str>, program: &str) -> Result<bool> {
     let parsed = db
         .has_parsed_seqids()
         .map_err(|error| database_error(error, program))?;
-    if let (true, Some(name)) = (parsed, settings.seq_id_rank_variable) {
+    if let (true, Some(name)) = (parsed, rank_variable) {
         bail!(
             "the environment variable {name}, which changes the Seq-ids that NCBI BLAST+ chooses for a database with parsed Seq-ids, is not supported by LOSAT's {program}"
         );

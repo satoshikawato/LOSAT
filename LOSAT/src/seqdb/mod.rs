@@ -3489,17 +3489,19 @@ impl SeqDb {
     // (`x_GetHdrAsn1Binary`, seqdbvol.cpp:2302-2310): a search program reads
     // the first one after its search, so a header file that is missing or
     // cannot be opened fails there, not here (`Volume::lazy_file`).
-    /// Whether the database holds parsed Seq-ids, which a search program asks right after
-    /// opening it: the first header of every volume is decoded with the ordinal-id decoder
-    /// (`deflines`), whose error for any other Seq-id is `SeqDbError::Unsupported`
-    /// (`SeqDbError::is_parsed_seqids`). `Ok(true)` when some volume's first header holds
-    /// parsed Seq-ids; any other error of a first header is returned. A volume whose header
-    /// file cannot be opened, mapped or read (missing, an `open` that fails, a first byte that
-    /// the system does not give: [`SeqDbError::Map`], or a later read: [`SeqDbError::Read`]) is
-    /// not checked: NCBI opens and maps a header file at its first read, and its error, or its
-    /// SIGBUS, comes there (after the outfmt 0 prolog; line WQA D18). NCBI reads no header when
-    /// it opens a database: a header that its read fails on (`SeqDbError::Ncbi`) fails where a
-    /// report reads it, so the volume is classified by its next header (`first_deflines`).
+    /// Whether the database holds parsed Seq-ids, which a search program asks where NCBI makes its
+    /// formatter, after the check of the XInclude formats
+    /// (`algorithm::common::database::FormatterReads`): the first header of every volume is decoded
+    /// with the ordinal-id decoder (`deflines`), whose error for any other Seq-id is
+    /// `SeqDbError::Unsupported` (`SeqDbError::is_parsed_seqids`). `Ok(true)` when some volume's
+    /// first header holds parsed Seq-ids; any other error of a first header is returned. A volume
+    /// whose header file cannot be opened, mapped or read (missing, an `open` that fails, a first
+    /// byte that the system does not give: [`SeqDbError::Map`], or a later read:
+    /// [`SeqDbError::Read`]) is not checked: NCBI opens and maps a header file at its first read,
+    /// and its error, or its SIGBUS, comes there (after the outfmt 0 prolog; line WQA D18). NCBI
+    /// reads no header when it opens a database: a header that its read fails on
+    /// (`SeqDbError::Ncbi`) fails where a report reads it, so the volume is classified by its next
+    /// header (`first_deflines`).
     pub fn has_parsed_seqids(&self) -> Result<bool, SeqDbError> {
         let mut parsed = false;
         for (at, range) in self.volume_ranges.iter().enumerate() {

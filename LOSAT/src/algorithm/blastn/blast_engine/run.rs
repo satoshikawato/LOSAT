@@ -7177,10 +7177,9 @@ fn search_cli(
         // A `-subject` record read under `-parse_deflines` can be found as a query too: its finds
         // are resolved before each batch's search (`resolve_subject_finds`; line RG-XT item X7-6),
         // and the batch keeps the letters of the queries found alone
-        // (`SubjectFindRun::kept_letters`).
-        found_queries: database
-            .as_ref()
-            .is_some_and(database::BlastnDatabase::parsed_seqids),
+        // (`SubjectFindRun::kept_letters`). Whether the database has parsed Seq-ids is read after
+        // this decision, where NCBI makes its formatter (line D35-E1): every database counts.
+        found_queries: database.is_some(),
     }
     .acts();
     let x_store_acts = !x_opening.acts() && x_query_drop::on() && x_store_rule;
@@ -8003,6 +8002,11 @@ fn search(
     // The XInclude formats written to standard output fail after the formatter is made (a
     // format 13 or 14 to a file takes the file name as the base of its side files).
     outputs.xinclude_check(args.out.as_deref())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`BlastnDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    if let Subjects::Database(database) = subjects {
+        database.read_at_formatter()?;
+    }
     // NCBI reads the queries after `Query is Empty!`, one batch at a time, with its
     // reader's warnings (`run_in_pool`).
     // NCBI's x_CleanAndCompress reads past the end of some titles of punctuation (NCBI

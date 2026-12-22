@@ -7947,6 +7947,12 @@ fn search(
     if let Some(choice) = xinclude {
         crate::blastinput::app::xinclude_check(choice)?;
     }
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database, for every
+    // caller (`BlastpDatabase::read_at_formatter`): a search that ended before reads none (line
+    // D35-E1).
+    if let Some(database) = database {
+        database.read_at_formatter()?;
+    }
     // `PrintProlog`: outfmt 20's formatter warns here when its field list asks for a name of the
     // taxonomy database that it cannot find (`tabular::write_tabular_prolog_warning`); its line
     // of the field names comes with outfmt 0 to 4's prolog (`write_pairwise_prologs`), after

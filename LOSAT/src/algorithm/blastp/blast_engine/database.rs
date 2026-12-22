@@ -107,6 +107,9 @@ pub(super) struct BlastpDatabase {
     taxdb: shared::TaxdbRun,
     /// The program that LOSAT's refusals name: BLASTP or PSIBLAST (`BlastpApp::name`).
     program: &'static str,
+    /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
+    /// the check of the database's Seq-ids, whose only effect here is LOSAT's refusal.
+    formatter_reads: shared::FormatterReads,
     /// rpsblast: the search units of the database and their statistics, built once per run where
     /// the database opens (`rps_hooks::with_units`); `None` for every other search.
     rps_units: Option<crate::algorithm::rps_search::volumes::RpsUnits>,
@@ -514,14 +517,15 @@ impl BlastpDatabase {
     }
 
     /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
-    /// with the command line's errors, which name `program`.
+    /// with the command line's errors, which name `program`. The reads at the formatter are made
+    /// too (`read_at_formatter`), as a search makes them before it searches.
     #[cfg(test)]
     pub(super) fn open(
         name: impl AsRef<[u8]>,
         settings: &ApplicationSettings,
         program: &'static str,
     ) -> Result<Self> {
-        Self::open_restricted(
+        let database = Self::open_restricted(
             name.as_ref(),
             settings,
             program,
@@ -529,13 +533,17 @@ impl BlastpDatabase {
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
             true,
-        )
+        )?;
+        database.read_at_formatter()?;
+        Ok(database)
     }
 
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
     /// line, and with the id of the database mask `mask` checked (`-db_soft_mask`,
     /// `-db_hard_mask`; series NP, M4b) (`shared::restrict_database`, whose warnings go to
-    /// `diagnostics`; the formatter's lines where the run makes one, `formatter`).
+    /// `diagnostics`; the formatter's lines where the run makes one, `formatter`). No header is
+    /// read: the search reads the first headers where NCBI makes its formatter
+    /// (`read_at_formatter`).
     pub(super) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -546,14 +554,12 @@ impl BlastpDatabase {
         formatter: bool,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Protein, settings, program)?;
-        // A database with parsed Seq-ids (line DBID): BLASTP (ID2a) and psiblast read it.
         shared::restrict_database(
             &mut db,
             name,
             list,
             mask,
             diagnostics,
-            settings,
             program,
             program,
             formatter,
@@ -568,9 +574,18 @@ impl BlastpDatabase {
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
             program,
+            formatter_reads: shared::FormatterReads::of(settings),
             rps_units: None,
             rps_state: Default::default(),
         })
+    }
+
+    /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:
+    /// the check of its Seq-ids; a database with parsed Seq-ids, line DBID: BLASTP (ID2a) and
+    /// psiblast read it): once, right after the search's check of the XInclude formats
+    /// (`search`), or where deltablast opens its domain database (`delta_hooks::open_side`).
+    pub(super) fn read_at_formatter(&self) -> Result<()> {
+        self.formatter_reads.read(&self.db, self.program)
     }
 
     /// The opened database: rpsblast reads its volume's path and its profiles' consensus

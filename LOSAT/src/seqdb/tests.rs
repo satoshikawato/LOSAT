@@ -3262,8 +3262,8 @@ fn check_search_path_row(
     let (ncbi, title, sequences, volumes, error, status) =
         (&row[0], &row[1], &row[2], &row[3], &row[4], &row[5]);
     // The tables hold the value of blastp's `-db`, which the program trims. A
-    // search program reads the first header of each volume right after it opens the
-    // database (`algorithm::common::database::check_seqids`).
+    // search program reads the first header of each volume where NCBI makes its formatter,
+    // after the check of the XInclude formats (`algorithm::common::database::FormatterReads`).
     let name = db_argument_name(name);
     let opened = SeqDb::open_in(name.as_bytes(), SeqType::Protein, search)
         .and_then(|db| db.has_parsed_seqids().map(|parsed| (db, parsed)));

@@ -1976,6 +1976,11 @@ fn search(
         _ => None,
     };
     check_report_formats(outputs, args.out.as_deref(), args.app())?;
+    // Where NCBI makes the formatter, LOSAT reads the first headers of the database
+    // (`TblastxDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
+    if let SubjectSource::Database(database) = &source {
+        database.read_at_formatter()?;
+    }
     // LOSAT's refusals of the masked search (`-db_hard_mask`) come where NCBI starts the search,
     // after its checks.
     if let (SubjectSource::Database(database), Some(mask)) = (&source, db_mask.as_ref()) {

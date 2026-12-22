@@ -1113,6 +1113,7 @@ fn a_failed_read_of_the_query_ids_rank_shows_the_caught_id_in_the_header_alone()
     // BLAST+ 2.17.0 with SEQ_ID_PREFER_ACCESSION_OVER_GI=junk): the header's `GetSeqIdString`
     // makes the run's first read, whose `catch` writes the location's Seq-id and no title after
     // the read's post; the `Iteration`'s read gives the rank that every later read gives.
+    use super::records::QueryIdRead;
     use crate::seqid::rank::{enter, GiRank, PrintedRank, RunRank};
     let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
     let unreadable = GiRank::unreadable(

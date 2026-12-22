@@ -8616,10 +8616,11 @@ enum SubjectSource<'a> {
 }
 
 impl<'a> SubjectSource<'a> {
-    /// The number of sequences and the total length (the real ones, also with `-dbsize`).
-    fn metadata(self) -> &'a SubjectMetadata {
+    /// The number of sequences and the total length (the real ones, also with `-dbsize`): a
+    /// database's, as read at the formatter (`BlastnDatabase::metadata`).
+    fn metadata(self) -> SubjectMetadata {
         match self {
-            SubjectSource::Prepared(prepared) => &prepared.metadata,
+            SubjectSource::Prepared(prepared) => prepared.metadata.clone(),
             SubjectSource::Database(database) => database.metadata(),
         }
     }
@@ -12982,7 +12983,7 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1401-1427
     let subject_records: Option<&[FastaRecord]> =
         subjects.prepared().map(|prepared| prepared.records);
-    let subject_metadata = subjects.metadata().clone();
+    let subject_metadata = subjects.metadata();
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1409-1475
     //

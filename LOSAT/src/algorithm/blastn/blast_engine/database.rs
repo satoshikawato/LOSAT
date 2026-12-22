@@ -251,9 +251,6 @@ pub(super) use shared::OpenedDatabase;
 pub(super) struct BlastnDatabase {
     pub(crate) db: SeqDb,
     name: Vec<u8>,
-    /// The statistics' number of sequences and total length (`metadata`), taken from the
-    /// statistics read at the formatter (`FormatterReads::statistics`) at their first use.
-    metadata: std::sync::OnceLock<SubjectMetadata>,
     /// The taxonomy database of this run, opened at the first name asked for (outfmt 15 and 16,
     /// and the batches' prefetch of outfmt 0, 5, 6, 7 and 17).
     taxdb: shared::TaxdbRun,
@@ -628,7 +625,6 @@ impl BlastnDatabase {
         Ok(Self {
             db,
             name: name.to_vec(),
-            metadata: std::sync::OnceLock::new(),
             taxdb: shared::TaxdbRun::running(app.ncbi_name()),
             written_batch: Default::default(),
             formatter_reads: shared::FormatterReads::of(settings),
@@ -1106,19 +1102,18 @@ impl BlastnDatabase {
     }
 
     /// The number of sequences and the total length that the statistics read
-    /// (`SeqDb::statistics`): the real numbers, also with `-dbsize`.
-    pub(super) fn metadata(&self) -> &SubjectMetadata {
+    /// (`SeqDb::statistics`): the real numbers, also with `-dbsize`; as read at the formatter
+    /// (`statistics`), their one owner.
+    pub(super) fn metadata(&self) -> SubjectMetadata {
         // BLASTN has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
         // (`context_statistics`, `shared::check_setup_count`).
         // The setup's total is not negative (`DbStatistics::setup_total`).
-        self.metadata.get_or_init(|| {
-            let statistics = self.statistics();
-            SubjectMetadata {
-                db_len_total: statistics.setup_total,
-                db_num_seqs: statistics.setup_count,
-            }
-        })
+        let statistics = self.statistics();
+        SubjectMetadata {
+            db_len_total: statistics.setup_total,
+            db_num_seqs: statistics.setup_count,
+        }
     }
 
     /// What the `Database:` lines of the pairwise report show

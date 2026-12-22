@@ -27,23 +27,30 @@ const MARKS = [SORT_MARKS.ascending, SORT_MARKS.descending];
  * cells, in Chromium).
  * The list is measured when the table is mounted, when one of `keys` changes (the sources of the
  * list's texts, not the array: the list is rebuilt also where its texts stay), when a face of the
- * type arrives, and in the animation frame after a sample changes size. The samples are the texts
- * "0" of a `.column-probe` that the table keeps hidden in its scroller (`samples`: taking no room
- * on the page and not shown, out of the accessibility tree): one inherits the cells' type from the
- * scroller as they do, and one (`.head-sample`) takes the type of the headers' labels, smaller than
- * the cells', from the labels' own rule (styles.css, `.table-head > *`); the columns cannot change
- * their sizes. Then the list is measured if the table was hidden (`v-show`) when it was to be
- * measured, or if the samples are shown at sizes other than those of the last measurement: the
- * cells' or the labels' type was enlarged or reduced while the page is open, and the texts' widths
- * in px with it. That is a text-only zoom (such as Firefox's View > Zoom > Zoom Text Only), a
- * change of the page's base size, or a browser's minimum font size set, changed or removed while
- * the page is open where it is above the labels' type before or after (one set before the page
- * opens is in the first measurement). A page zoom (the browsers' Ctrl + and - by default) scales px
- * with the type, so the widths in px hold; where a browser's text at the zoomed size is a fraction
- * of a px wider or narrower in px, the samples' sizes move with it and the list is measured again.
+ * type arrives, and when the band or a sample changes size: at once when the band does, in the
+ * next animation frame when only samples do. The band (`band`) is an element beside the scroller,
+ * shown and hidden with the table, in the page's type, whose size the columns cannot change (the
+ * table's heading). The samples are the texts "0" of a `.column-probe` that the table keeps hidden
+ * in its scroller (`samples`: taking no room on the page and not shown, out of the accessibility
+ * tree): one inherits the cells' type from the scroller as they do, and one (`.head-sample`) takes
+ * the type of the headers' labels, smaller than the cells', from the labels' own rule (styles.css,
+ * `.table-head > *`); the columns cannot change their sizes. Then the list is measured if the table
+ * was hidden (`v-show`) when it was to be measured, or if the samples are shown at sizes other
+ * than those of the last measurement: the cells' or the labels' type was enlarged or reduced while
+ * the page is open, and the texts' widths in px with it. A table shown and a text-only zoom (such
+ * as Firefox's View > Zoom > Zoom Text Only) or a change of the page's base size change the band's
+ * size with the samples', so the table is measured in the frame that shows it at that type; a
+ * browser's minimum font size set, changed or removed while the page is open where it is above
+ * the labels' type before or after changes the tables' type alone (not the heading's), so the
+ * table is measured one frame later, and that frame is painted with the widths before (one set
+ * before the page opens is in the first measurement). A page zoom (the browsers' Ctrl + and - by
+ * default) scales px with the type, so the widths in px hold; where a browser's text at the zoomed
+ * size is a fraction of a px wider or narrower in px, the samples' sizes move with it and the list
+ * is measured again.
  */
 export function useColumnWidths<T>(
   scroller: Ref<HTMLElement | undefined>,
+  band: Ref<HTMLElement | undefined>,
   samples: Ref<HTMLElement | undefined>,
   items: () => readonly T[],
   columns: readonly MeasuredColumn<T>[],
@@ -100,27 +107,40 @@ export function useColumnWidths<T>(
     probe.remove();
     widths.value = measured;
   }
+  /** Measures the list if the table was unmeasured or its type changed size since the last measurement. */
+  function check(): void {
+    const type = typeOf();
+    if (unmeasured || (type !== '' && type !== measuredType)) measure();
+  }
   let observer: ResizeObserver | undefined;
   /** The animation frame that is to look at the samples' new sizes (0: none). */
   let frame = 0;
   onMounted(() => {
     measure();
-    // The observer measures in the next animation frame, not in its callback: the widths change the
-    // table's box and the box of its rows' list, which VirtualRows observes and which lies no deeper
-    // in the page than the samples, so a change made in the callback would end the frame with
-    // "ResizeObserver loop completed with undelivered notifications." (an uncaught page error in
-    // WebKit). Made in the next frame's animation callbacks, before that frame's layout, it reaches
-    // the observers as a new size. The samples' sizes cannot change with the columns' widths, so a
-    // measurement calls for no other. They are 0 x 0 while the table is hidden: hidden, or shown
-    // again at the sizes of the last measurement, they measure nothing.
-    observer = new ResizeObserver(() => {
-      if (frame !== 0) return;
-      frame = requestAnimationFrame(() => {
-        frame = 0;
-        const type = typeOf();
-        if (unmeasured || (type !== '' && type !== measuredType)) measure();
-      });
+    // The widths change the table's box and the box of its rows' list (`.virtual-rows`, a child of
+    // the scroller), which VirtualRows observes. In a frame, the observers report a new size again
+    // only of an element deeper in the page than the shallowest one of their last reports. The band
+    // lies at the scroller's depth, above the rows' list, so a change made in a callback that holds
+    // the band reaches VirtualRows in the same frame: the observer measures at once. The samples lie
+    // deeper than the rows' list: a change made in a callback of samples alone would end the frame
+    // with "ResizeObserver loop completed with undelivered notifications." (an uncaught page error
+    // in WebKit), so it measures in the next frame's animation callbacks, before that frame's
+    // layout, where it reaches the observers as a new size (one frame pending at a time). The
+    // scroller itself is not observed: its height changes when a header's label wraps otherwise
+    // after a measurement, and its width with the window's. Neither the band's nor the samples'
+    // sizes can change with the columns' widths, so a measurement calls for no other. A change of
+    // the band's width alone (the window resized) measures nothing, nor does the table hidden (the
+    // samples are then 0 x 0) or shown again at the sizes of the last measurement.
+    observer = new ResizeObserver((entries) => {
+      if (entries.some(({ target }) => target === band.value)) check();
+      // The other elements observed are the samples.
+      else if (frame === 0)
+        frame = requestAnimationFrame(() => {
+          frame = 0;
+          check();
+        });
     });
+    if (band.value !== undefined) observer.observe(band.value);
     for (const text of samples.value?.children ?? []) observer.observe(text);
     // A face of Inter that arrives later changes the texts' widths.
     document.fonts.addEventListener('loadingdone', measure);

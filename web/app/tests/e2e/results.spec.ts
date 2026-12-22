@@ -2916,20 +2916,28 @@ async function openOnPhone(page: Page, query: string): Promise<() => Promise<str
     await expect(tableLocator(page, table).locator('.table-scroll')).toHaveAttribute('style', new RegExp(`--w-${column}:`));
     expect(await columnsCut(page, table, []), `${table} as first measured`).toEqual([]);
   }
+  const errors = await windowErrors(page);
+  return async () => [...(await errors()), ...uncaught];
+}
+
+/**
+ * Watches from now on the errors that reach the window, such as "ResizeObserver loop completed with
+ * undelivered notifications." (as the Dot Plot's test watches them); the returned reader gives them
+ * two frames later.
+ */
+async function windowErrors(page: Page): Promise<() => Promise<string[]>> {
   await page.evaluate(() => {
     const errors: string[] = [];
     (window as unknown as { __windowErrors: string[] }).__windowErrors = errors;
     window.addEventListener('error', (event) => errors.push(event.message));
   });
-  return async () => [
-    ...(await page.evaluate(
+  return () =>
+    page.evaluate(
       () =>
         new Promise<string[]>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve((window as unknown as { __windowErrors: string[] }).__windowErrors))),
         ),
-    )),
-    ...uncaught,
-  ];
+    );
 }
 
 /** The values of the columns of numbers that the Descriptions and the HSPs cut, as columnsCut gives them. */
@@ -3014,6 +3022,72 @@ test("on a phone, the headers' labels enlarged alone while the results are open:
   await expect.poll(() => cutInBoth(page), { message: "the headers' labels at 13 px" }).toEqual([]);
   expect(await errors()).toEqual([]);
 });
+
+for (const width of [390, 1280]) {
+  test(`at ${width} px, results opened on Outputs: "Hits" shows the Descriptions and the HSPs measured in the frame that shows them`, async ({ page }) => {
+    test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+    // RH4 N1 (2026-12-23): the results' view is kept when another run opens (AppView), so after
+    // "Run LOSAT" from Outputs the tables of the new run are hidden (v-show) when they are to be
+    // measured: they have no widths of their own, or those of the run before. They are measured
+    // when "Hits" shows them, in the frame that shows them: in the second frame after the click
+    // they have the widths that they keep, and no value is cut. Run 1 searches a query whose values
+    // are "0", run 2 one whose values are wide.
+    const uncaught: string[] = [];
+    page.on('pageerror', (error) => uncaught.push(String(error)));
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await program(page, 'blastn');
+    await paste(page, 'query', `>q1\n${dna(61, 120)}\n`);
+    await paste(page, 'subject', `>s1\n${dna(62, 200)}\n`);
+    await run(page, 1);
+    await openRun(page, 1);
+    await show(page, 'outputs');
+    await page.getByTestId('tab-search').click();
+    await paste(page, 'query', `>${WIDE_QUERY}\n${dna(61, 120)}\n`);
+    await submit(page);
+    await waitStatus(page, 2, 'completed');
+    await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', '2');
+    await expect(page.getByTestId(TABS.outputs)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('results-hits')).toBeHidden();
+    for (const table of ['subject-table', 'hsp-table'] as const) await expect(tableLocator(page, table).locator('.table-row').first()).toBeAttached();
+    const errors = await windowErrors(page);
+    /** Each table's widths (its scroller's `--w-<field>` of the columns of numbers) and the values those columns cut, in the second frame after now, after a click of "Hits" if `click`. */
+    const tables = (click: boolean) =>
+      page.evaluate(
+        ([click, hits, tables]) => {
+          if (click) document.querySelector<HTMLElement>(`[data-testid="${hits}"]`)!.click();
+          const read = () =>
+            tables.map(([selector, fields]) => {
+              const scroll = document.querySelector<HTMLElement>(selector)!;
+              const widths = fields.map((field) => `${field} ${scroll.style.getPropertyValue(`--w-${field}`)}`);
+              const cut = [...scroll.querySelectorAll<HTMLElement>('.table-row')].flatMap((row) =>
+                fields.flatMap((field) => {
+                  const cell = row.querySelector<HTMLElement>(`[data-field="${field}"]`);
+                  return cell !== null && cell.scrollWidth > cell.clientWidth ? [`${field}: "${cell.textContent}" is cut`] : [];
+                }),
+              );
+              return { selector, widths, cut };
+            });
+          return new Promise<ReturnType<typeof read>>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(read()))));
+        },
+        [
+          click,
+          TABS.hits,
+          [
+            ['[data-testid="subject-table"] .table-scroll', numberColumns('subject-table')],
+            ['[data-testid="section-alignments"] [data-testid="hsp-table"] .table-scroll', numberColumns('hsp-table')],
+          ],
+        ] as const,
+      );
+    const first = await tables(true);
+    const kept = await tables(false);
+    for (const { selector, widths, cut } of kept) {
+      expect(widths.filter((width) => !/ \d+px$/.test(width)), `${selector}: measured`).toEqual([]);
+      expect(cut, `${selector}: kept`).toEqual([]);
+    }
+    expect(first, 'in the second frame after the click').toEqual(kept);
+    expect([...(await errors()), ...uncaught]).toEqual([]);
+  });
+}
 
 test('narrow screens: the results are no wider than the screen; "Run LOSAT" opens them; the tables show the key values first', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

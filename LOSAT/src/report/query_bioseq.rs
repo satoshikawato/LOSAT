@@ -1236,12 +1236,14 @@ impl FoundWriters<'_> {
         self.writers.iter().any(|writer| match *writer {
             FoundWriter::Pairwise
             | FoundWriter::Anchored
+            | FoundWriter::Xml
             | FoundWriter::Structured
             | FoundWriter::TaxReport => true,
             FoundWriter::Table(spec) => {
                 spec.is_some_and(|spec| spec.kind == crate::report::tabular::TabularKind::TaxReport)
             }
-            FoundWriter::Sam { .. } | FoundWriter::Annots => false,
+            // The `-subject` archive writes the found query's Bioseq, not a title made of it.
+            FoundWriter::Sam { .. } | FoundWriter::Annots | FoundWriter::SubjectArchive => false,
         })
     }
 }

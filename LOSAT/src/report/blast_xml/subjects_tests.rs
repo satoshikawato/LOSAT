@@ -684,6 +684,7 @@ fn the_hit_of_a_found_subject_record_has_the_query_bioseqs_names() {
             title: b"query title",
             length: 148,
             letters: b"ACGT",
+            source: None,
         }),
         false,
     );

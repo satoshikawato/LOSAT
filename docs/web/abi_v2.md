@@ -495,8 +495,12 @@ calculates none of them. The records do not carry them: they belong to a subject
   occurrence whose result holds it, with the values of its HSPs in that occurrence, from the same functions
   (`SubjectScores::of_occurrences`, `FormatObserver::subject_scores`); the objects of one occurrence stand together, in the
   order of the occurrences. Of these values psiblast's outfmt 0 writes Max Score and E value (its `Score (Bits)` and `E
-  Value`, row by row); no NCBI program writes Total Score, Query Cover and Per. Ident per occurrence, as none writes them for
-  psiblast's other rounds. The later rounds, PSI-BLAST's, have objects without `occurrence`.
+  Value`, row by row), except for a query whose first occurrence has no HSPs: its report says `No hits found` and writes no
+  table, whatever the other occurrences found (`write_phi_round_report`), while the objects of those occurrences are there;
+  no NCBI program writes Total Score, Query Cover and Per. Ident per occurrence, as none writes them for psiblast's other
+  rounds. Per. Ident is 0.00 % in every row of the round: NCBI's PHI-BLAST traceback counts no identities
+  (`s_PHITracebackFromHSPList`; LOSAT's `EngineCounts::of_call`), so each HSP's Seq-align has `num_ident` 0, which the
+  table's function reads (`GetSeqAlignSetCalcParams`). The later rounds, PSI-BLAST's, have objects without `occurrence`.
 - `blastn -task rmblastn` writes no description table in NCBI, so there is no NCBI output to compare its values with; they
   come from the same functions.
 - A run of a tool, `blast_formatter` included, has no HSP records and no stream 15.

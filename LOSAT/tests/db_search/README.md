@@ -137,6 +137,15 @@ FASTA files:
   (`gen_sets.py 11 30`), whose HSPs of length 0 with `-strand minus` make segments of length 0 of a query row,
   where NCBI's `FillUnalignedRegions` frees one that it still reads.
 
+- The database `bx_html_ver` (rows `bx_html_ver_c3_*` of `LOSAT/tests/blast_formatter/cases.tsv`, line WQA item D64-x5,
+  2026-12-23; title `bx html ver subjects`, `-parse_seqids -blastdb_version 4`) is the two subjects
+  `tests/fasta/outfmt0/bx_html_ver.faa`, two versions of one accession (`gb|ABC00001.1|` and `gb|ABC00001.2|`),
+  with the query `bx_html_ver_q.fna` there; NCBI's blastx `-outfmt 11` archive of the pair, its third Seq-align
+  cut, is `LOSAT/tests/blast_formatter/in/bx_html_ver_c3.asn`:
+
+        makeblastdb -in tests/fasta/outfmt0/bx_html_ver.faa -dbtype prot -parse_seqids \
+            -out tests/db_search/bx_html_ver -title "bx html ver subjects" -blastdb_version 4
+
 - The database `x2d_a0m` (rows `db.x2d.*`, line RG item X2d; title `x2d a0m subjects`, `-blastdb_version 4`) is the
   two subjects `LOSAT/tests/fasta/outfmt0/x2d_a0m_s.fna`: `x2d_a0_r0`, whose frame +1 ends with the word W V K and
   two letters, and `x2d_motif`, a match of the PSSM `LOSAT/tests/fixtures/pssm/x2d_d50.asn.gz`'s rows 18 to 29 (rows from 0).

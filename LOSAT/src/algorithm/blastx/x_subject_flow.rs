@@ -35,6 +35,7 @@ use crate::algorithm::blastx::{
     seed::{BxLookup, Diagonals},
     subjects::Subjects,
 };
+use crate::algorithm::tblastx::lookup::compressed::x_clut_direct::XBuildBoard;
 use anyhow::Result;
 use std::sync::OnceLock;
 
@@ -481,15 +482,15 @@ struct XChunkReady {
     table: std::sync::Mutex<Option<Diagonals>>,
 }
 
-// No NCBI counterpart: the state of one chunk's setup in the flow across chunks. `Failed` keeps the
-// error until the loop's thread reaches the chunk and returns it; `Ended`: the loop has ended the
-// chunk and dropped its setup.
+// No NCBI counterpart: the state of one chunk's setup in the flow across chunks. `Failed`: making it
+// returned an error (the loop's thread returns it) or unwound; `Ended`: the loop has ended the chunk
+// and dropped its setup.
 enum XSetupState {
     Empty,
     Building,
     Ready(std::sync::Arc<XChunkReady>),
     Skipped,
-    Failed(Option<anyhow::Error>),
+    Failed,
     Ended,
 }
 
@@ -507,87 +508,80 @@ fn x_lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-// No NCBI counterpart: the setups of the chunks of one flow across chunks, each made once by the
-// first thread that needs it (`get`) or that starts it ahead (`start`).
+// No NCBI counterpart: the setups of the chunks of one flow across chunks, each made by the loop's
+// thread when it reaches the chunk (`make`), the passes of its lookup table's build posted on
+// `board` for the threads that wait for that setup (`get`).
 struct XSetups<'s> {
     slots: Vec<std::sync::Mutex<XSetupState>>,
-    make: &'s (dyn Fn(usize, usize) -> Result<Option<XChunkSetup>> + Sync),
+    make: &'s (dyn Fn(usize) -> Result<Option<XChunkSetup>> + Sync),
     options: &'s ResolvedOptions,
+    board: XBuildBoard,
 }
 
-// No NCBI counterpart: puts a chunk's setup back to `Empty` if making it unwinds, so that the next
-// thread that needs it makes it again (and meets the same panic) instead of waiting forever.
+// No NCBI counterpart: marks a chunk's setup `Failed` if making it unwinds, so that the threads
+// waiting for it stop waiting (the loop's thread passes the panic on).
 struct XUnbuilt<'a>(&'a std::sync::Mutex<XSetupState>, bool);
 
 impl Drop for XUnbuilt<'_> {
     fn drop(&mut self) {
         if self.1 {
-            *x_lock(self.0) = XSetupState::Empty;
+            *x_lock(self.0) = XSetupState::Failed;
         }
     }
 }
 
 impl XSetups<'_> {
-    // No NCBI counterpart: makes chunk `c`'s setup on this thread (its slot is `Building`), its
-    // lookup table in `parts`.
-    fn make(&self, c: usize, parts: usize) {
+    // No NCBI counterpart: makes chunk `c`'s setup on the loop's thread; `None`: the chunk has no
+    // valid context. Its slot is `Building` before `opened` offers the chunk's tasks, so a helper
+    // that takes one waits for the setup in `get` and meanwhile takes parts of its lookup table's
+    // build from the board.
+    fn make(&self, c: usize, opened: impl FnOnce()) -> Result<Option<std::sync::Arc<XChunkReady>>> {
         let slot = &self.slots[c];
+        *x_lock(slot) = XSetupState::Building;
         let mut unbuilt = XUnbuilt(slot, true);
-        let state = match (self.make)(c, parts) {
+        opened();
+        let (state, made) = match self.board.build(|| (self.make)(c)) {
             Ok(Some(setup)) => {
                 let ratio = crate::algorithm::blastx::seed::x_seed_diag::x_shared_table_ratio(
                     &setup.lookup,
                     self.options,
                 );
-                XSetupState::Ready(std::sync::Arc::new(XChunkReady {
+                let ready = std::sync::Arc::new(XChunkReady {
                     params: setup.params,
                     lookup: setup.lookup,
                     xdrop: setup.xdrop,
                     ratio,
                     length: setup.length,
                     table: std::sync::Mutex::new(Some(setup.table)),
-                }))
+                });
+                (
+                    XSetupState::Ready(std::sync::Arc::clone(&ready)),
+                    Ok(Some(ready)),
+                )
             }
-            Ok(None) => XSetupState::Skipped,
-            Err(error) => XSetupState::Failed(Some(error)),
+            Ok(None) => (XSetupState::Skipped, Ok(None)),
+            Err(error) => (XSetupState::Failed, Err(error)),
         };
         unbuilt.1 = false;
         *x_lock(slot) = state;
+        made
     }
 
-    // No NCBI counterpart: starts chunk `c`'s setup on this thread if nobody has (a helper ahead of
-    // the chunk), its lookup table in `parts`; returns at once if it is being made or made.
-    fn start(&self, c: usize, parts: usize) {
-        {
-            let mut state = x_lock(&self.slots[c]);
-            if !matches!(*state, XSetupState::Empty) {
-                return;
-            }
-            *state = XSetupState::Building;
-        }
-        self.make(c, parts);
-    }
-
-    // No NCBI counterpart: chunk `c`'s setup: made here if nobody has started it, else the one
-    // another thread makes (waited for: a setup takes a few milliseconds).
+    // No NCBI counterpart: chunk `c`'s setup for a helper that took one of its tasks, waited for
+    // while the loop's thread makes it (a setup takes a few milliseconds), the helper taking parts
+    // of its lookup table's build from the board meanwhile.
     fn get(&self, c: usize) -> XGot {
         let mut idle = 0u32;
         loop {
-            let mine = {
-                let mut state = x_lock(&self.slots[c]);
-                match &*state {
-                    XSetupState::Ready(ready) => return XGot::Ready(std::sync::Arc::clone(ready)),
-                    XSetupState::Skipped => return XGot::Skipped,
-                    XSetupState::Failed(_) | XSetupState::Ended => return XGot::Failed,
-                    XSetupState::Building => false,
-                    XSetupState::Empty => {
-                        *state = XSetupState::Building;
-                        true
-                    }
-                }
-            };
-            if mine {
-                self.make(c, 1);
+            match &*x_lock(&self.slots[c]) {
+                XSetupState::Ready(ready) => return XGot::Ready(std::sync::Arc::clone(ready)),
+                XSetupState::Skipped => return XGot::Skipped,
+                XSetupState::Failed | XSetupState::Ended => return XGot::Failed,
+                // `Empty` is not met: the slot is `Building` before the chunk's tasks are offered.
+                XSetupState::Empty | XSetupState::Building => {}
+            }
+            if self.board.join() {
+                idle = 0;
                 continue;
             }
             idle = idle.saturating_add(1);
@@ -596,14 +590,6 @@ impl XSetups<'_> {
             } else {
                 std::thread::yield_now();
             }
-        }
-    }
-
-    // No NCBI counterpart: the error of chunk `c`'s setup, once.
-    fn error(&self, c: usize) -> Option<anyhow::Error> {
-        match &mut *x_lock(&self.slots[c]) {
-            XSetupState::Failed(error) => error.take(),
-            _ => None,
         }
     }
 
@@ -662,24 +648,23 @@ impl XCrossScratch {
 /// EXPERIMENT (LOSAT_X_BXCHUNKCROSS, in the strict set): the chunk loop of a split query whose chunks
 /// `search::search_core` searches one after another, each with the subject flow
 /// (`LOSAT_X_BXCHUNKFLOW`), as one flow of tasks across the chunks. Task `c * tasks + t` is task `t`
-/// (at most `k` subjects, `XTasks`) of chunk `c`; the helpers search up to a window ahead of this thread across a
-/// chunk's end, so they do not wait while this thread hands the last tasks of a chunk to the sink
-/// and the next chunk is set up; the tasks offered are those of this thread's chunk and the next.
-/// A chunk's setup (`make(c, parts)`: `search_core`'s statements before the chunk's subject loop, a
-/// function of the chunk alone) is made once, by the first thread that needs it or ahead by a
-/// helper near the end of this thread's chunk, on one thread (so at most two chunks' setups are
-/// alive at a time), and the first chunk's on the pool before the helpers start (its lookup table
-/// in `first_parts`, `LOSAT_X_BXBUILDPAR`). This thread makes the sink calls of the loop in
-/// its order: per chunk `chunk_start`, the subjects as `run` hands them, `chunk_end`; a chunk
-/// without a valid context gets `chunk_start` only; a setup that failed returns its error after
-/// that chunk's `chunk_start`. A task's value depends on its chunk and subjects alone (module
+/// (at most `k` subjects, `XTasks`) of chunk `c`. This thread makes each chunk's setup (`make(c)`:
+/// `search_core`'s statements before the chunk's subject loop, a function of the chunk alone) when
+/// it reaches the chunk, once it has ended the chunk before, so one chunk's setup is alive at a
+/// time; the parts of its lookup table's build (`LOSAT_X_BXBUILDPAR`) are taken by this thread and
+/// by the helpers that wait for the setup, on a build board (`XBuildBoard`, `x_clut_par.rs`), for
+/// every chunk alike. The helpers search up to a window ahead of this thread within its chunk: the
+/// tasks offered are those of this thread's chunk only, offered once its setup is being made, so
+/// that the helpers that take the first of them wait for the setup there and take its parts. This
+/// thread makes the sink calls of the loop in its order: per chunk `chunk_start`, the subjects as
+/// `run` hands them, `chunk_end`; a chunk without a valid context gets `chunk_start` only; a setup
+/// that fails returns its error after that chunk's `chunk_start`. A task's value depends on its chunk and subjects alone (module
 /// comment), so only which thread computes what, and when, changes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_chunks(
     k: usize,
     chunks: &[crate::algorithm::blastx::split::QueryChunk],
-    make: &(dyn Fn(usize, usize) -> Result<Option<XChunkSetup>> + Sync),
-    first_parts: usize,
+    make: &(dyn Fn(usize) -> Result<Option<XChunkSetup>> + Sync),
     subjects: Subjects<'_>,
     options: &ResolvedOptions,
     helpers: usize,
@@ -698,19 +683,9 @@ pub(super) fn run_chunks(
             .collect(),
         make,
         options,
+        board: XBuildBoard::new(),
     };
-    // The first chunk's setup while the pool is idle, before the helpers start: the parts of its
-    // lookup table's build (`first_parts`) go to the other threads. A setup made later is made on
-    // one thread: inside a helper, a build in parts could, waiting at its end for a part another
-    // thread took, run a helper's loop that is not started yet and wait there for this very setup.
-    setups.start(0, first_parts);
-    // A helper this many tasks before the end of the loop's chunk makes the next chunk's setup.
-    let lead = 2 * (helpers + 1);
     let window = options.window_size;
-    // The chunk the loop's thread is at: the tasks offered are those of this chunk and the next
-    // (`x_announce_until`), and only the next chunk's setup is made ahead, so at most two chunks'
-    // setups are alive at a time.
-    let at_chunk = std::sync::atomic::AtomicUsize::new(0);
     let compute = |index: usize, scratch: &mut XCrossScratch| -> Task {
         let (c, task) = (index / tasks, index % tasks);
         // A chunk without a valid context (or whose setup failed) has no task to search; the loop
@@ -718,12 +693,6 @@ pub(super) fn run_chunks(
         let XGot::Ready(ready) = setups.get(c) else {
             return (Vec::new(), None);
         };
-        if task + lead >= tasks
-            && c + 1 < chunks.len()
-            && c == at_chunk.load(std::sync::atomic::Ordering::Relaxed)
-        {
-            setups.start(c + 1, 1);
-        }
         crate::algorithm::blastx::seed::x_seed_diag::x_take_table_ratio(&ready.lookup, ready.ratio);
         let range = bounds.range(task);
         let table = match scratch.get(ready.length, window) {
@@ -767,17 +736,16 @@ pub(super) fn run_chunks(
     let mut own = XCrossScratch::Owned(0, None);
     let result = crate::utils::xahead::with_helpers(Some(&ahead), scratches, &compute, || {
         for (c, chunk) in chunks.iter().enumerate() {
-            at_chunk.store(c, std::sync::atomic::Ordering::Relaxed);
             sink.chunk_start(chunk)?;
-            let ready = match setups.get(c) {
-                XGot::Ready(ready) => ready,
+            // The tasks offered are this chunk's only (`x_announce_until`), so that no thread
+            // waits for a setup this thread does not make yet (this thread too takes offered tasks
+            // while it waits for one, `Ahead::take`); the indexes left below `first` (the tasks of
+            // a chunk without a valid context not yet offered) are closed.
+            let (first, end) = (c * tasks, (c + 1) * tasks);
+            let offer = |at: usize| ahead.x_announce_until(at, end, total, |index| index >= first);
+            let Some(ready) = setups.make(c, || offer(first))? else {
                 // No valid context: the serial loop goes on to the next chunk.
-                XGot::Skipped => continue,
-                XGot::Failed => {
-                    return Err(setups
-                        .error(c)
-                        .expect("a failed setup keeps its error until the loop reaches it"))
-                }
+                continue;
             };
             if !own.fits(ready.length, window) {
                 if let Some(table) = x_lock(&ready.table).take() {
@@ -787,8 +755,8 @@ pub(super) fn run_chunks(
             let batch = &chunk.prepared;
             let params = &ready.params;
             for task in 0..tasks {
-                let index = c * tasks + task;
-                ahead.x_announce_until(index, ((c + 2) * tasks).min(total), total, |_| true);
+                let index = first + task;
+                offer(index);
                 let (kept, error) = match ahead.take(index, &mut own, &compute) {
                     Some(value) => value,
                     None => compute(index, &mut own),

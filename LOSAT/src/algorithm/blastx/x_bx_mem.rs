@@ -534,13 +534,12 @@ pub(crate) fn build_parts(
     parts
 }
 
-/// No NCBI counterpart (scheduling only, `LOSAT_X_BXBUILDPAR`): the parts of the first chunk's lookup
-/// table in the flow across chunks (`LOSAT_X_BXCHUNKCROSS`, `x_subject_flow::run_chunks`), built
-/// before the helpers start: one per thread (at most `X_MOST_PARTS` = 8, `x_lut_direct.rs`). Outside
-/// the capped batch flow the other threads of the pool are idle then; inside it they may be
-/// searching other batches, so the caller builds the parts they do not claim, and the scope's wait
-/// at the end may run another batch's work first (time only: nothing there waits for this
-/// setup). The later chunks' tables are built on one thread.
+/// No NCBI counterpart (scheduling only, `LOSAT_X_BXBUILDPAR`): the parts of each chunk's lookup
+/// table in the flow across chunks (`LOSAT_X_BXCHUNKCROSS`, `x_subject_flow::run_chunks`): one per
+/// thread (at most `X_MOST_PARTS` = 8, `x_lut_direct.rs`). Each chunk's table is built when the
+/// loop's thread reaches the chunk, its parts taken by that thread and by the flow's helpers that
+/// wait for the chunk's setup (`XBuildBoard`, `x_clut_par.rs`); the loop's thread builds the parts
+/// nobody else takes.
 pub(crate) fn cross_build_parts(pool: &crate::utils::threading::SearchPool<'_>) -> usize {
     if !build_par_on() {
         return 1;

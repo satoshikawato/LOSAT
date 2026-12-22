@@ -193,8 +193,8 @@ impl<R> Ahead<R> {
     }
 
     // No NCBI counterpart (scheduling only): `announce` of a loop of `len` indexes that offers none
-    // at or past `until` yet (the flow across BLASTX chunks offers the tasks of the loop's chunk and
-    // the next one only, `blastx/x_subject_flow.rs` `run_chunks`). Helpers that leave do so once
+    // at or past `until` yet (the flow across BLASTX chunks offers the tasks of the loop's chunk
+    // only, `blastx/x_subject_flow.rs` `run_chunks`). Helpers that leave do so once
     // every index below `len` is claimed, as with `announce`.
     #[cfg_attr(
         not(any(feature = "parallel", test)),
@@ -496,9 +496,17 @@ where
                 // Set when the loop is over, also when it unwinds: the scope
                 // waits for the helpers.
                 let _finish = Finish(ahead);
+                // A helper that starts on this thread (inside a wait of the pool in `body`, which
+                // takes this thread's own tasks first) would wait for the loop's end on the loop's
+                // own thread, so it does nothing there.
+                let owner = rayon::current_thread_index();
                 let mut spawned = false;
                 for mut scratch in scratches {
-                    scope.spawn(move |_| ahead.work(&mut scratch, compute));
+                    scope.spawn(move |_| {
+                        if rayon::current_thread_index() != owner {
+                            ahead.work(&mut scratch, compute);
+                        }
+                    });
                     spawned = true;
                 }
                 if spawned {

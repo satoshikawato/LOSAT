@@ -1739,3 +1739,118 @@ fn a_refused_allocation_ends_the_parallel_build_out_of_memory() {
     }
     assert!(refused_seen > 0 && built_seen > 0);
 }
+
+// Item M8-FIX-DPPX7 of line RG-X: on a build board (`XBuildBoard`) the one-latch passes, the gang's
+// passes and `x_take_on_board`'s loops make each item once, in order, while threads that wait for
+// the build (as the flow's helpers wait for a chunk's setup) take items of the open pass; a pass an
+// item would post runs on that item's thread alone; a panic in an item passes on and leaves no
+// thread waiting. Outside a build nothing is posted on a board.
+#[test]
+fn a_build_board_shares_its_passes_with_the_threads_waiting_for_the_build() {
+    struct Done<'a>(&'a AtomicBool);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::Release);
+        }
+    }
+    assert!(!x_take_on_board(&|| true), "no board outside a build");
+    for joiners in [0usize, 1, 3, 7] {
+        for bad in [None, Some(0usize), Some(37)] {
+            let board = XBuildBoard::new();
+            let done = AtomicBool::new(false);
+            let builder = std::thread::current().id();
+            let elsewhere = AtomicUsize::new(0);
+            let extra_runs: Vec<AtomicUsize> = (0..5).map(|_| AtomicUsize::new(0)).collect();
+            let parts: Vec<AtomicUsize> = (0..24).map(|_| AtomicUsize::new(0)).collect();
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                std::thread::scope(|scope| {
+                    for _ in 0..joiners {
+                        scope.spawn(|| {
+                            while !done.load(Ordering::Acquire) {
+                                if !board.join() {
+                                    std::thread::yield_now();
+                                }
+                            }
+                        });
+                    }
+                    let _done = Done(&done);
+                    board.build(|| {
+                        // An item on the building thread waits (a minute at most) until a joiner
+                        // has made one, so that the joiners are seen to take items.
+                        let item = |index: usize| {
+                            if std::thread::current().id() != builder {
+                                elsewhere.fetch_add(1, Ordering::Relaxed);
+                            } else if joiners > 0 {
+                                let deadline =
+                                    std::time::Instant::now() + std::time::Duration::from_secs(60);
+                                while elsewhere.load(Ordering::Relaxed) == 0
+                                    && std::time::Instant::now() < deadline
+                                {
+                                    std::thread::yield_now();
+                                }
+                            }
+                            assert_ne!(Some(index), bad, "item {index} fails");
+                            index * 3
+                        };
+                        let latched = x_one_latch_pass(
+                            8,
+                            40,
+                            5,
+                            || (),
+                            |_, index| item(index),
+                            |index| {
+                                extra_runs[index].fetch_add(1, Ordering::Relaxed);
+                            },
+                        );
+                        let ganged = x_with_gang(8, |gang| {
+                            let first = gang.pass(64, false, || (), |_, index| item(index));
+                            let last = gang.pass(
+                                16,
+                                true,
+                                || (),
+                                |_, index| {
+                                    let inner =
+                                        x_one_latch_pass(4, 4, 0, || (), |_, j| j + index, |_| {});
+                                    assert_eq!(inner, (index..index + 4).collect::<Vec<_>>());
+                                    item(index)
+                                },
+                            );
+                            (first, last)
+                        });
+                        let next = AtomicUsize::new(0);
+                        let posted = x_take_on_board(&|| {
+                            let mut took = false;
+                            loop {
+                                let index = next.fetch_add(1, Ordering::Relaxed);
+                                if index >= parts.len() {
+                                    return took;
+                                }
+                                took = true;
+                                item(index);
+                                parts[index].fetch_add(1, Ordering::Relaxed);
+                            }
+                        });
+                        (latched, ganged, posted)
+                    })
+                })
+            }));
+            let case = format!("joiners {joiners}, bad {bad:?}");
+            match (bad, outcome) {
+                (None, Ok((latched, (first, last), posted))) => {
+                    let made = |items: usize| (0..items).map(|i| i * 3).collect::<Vec<_>>();
+                    assert_eq!(latched, made(40), "{case}");
+                    assert_eq!(first, made(64), "{case}");
+                    assert_eq!(last, made(16), "{case}");
+                    assert!(posted, "{case}");
+                    let once = |runs: &[AtomicUsize]| {
+                        runs.iter().all(|runs| runs.load(Ordering::Relaxed) == 1)
+                    };
+                    assert!(once(&extra_runs) && once(&parts), "{case}");
+                    assert_eq!(elsewhere.load(Ordering::Relaxed) > 0, joiners > 0, "{case}");
+                }
+                (Some(_), Err(_)) => {}
+                (_, outcome) => panic!("{case}: passed {}", outcome.is_ok()),
+            }
+        }
+    }
+}

@@ -3397,7 +3397,8 @@ impl DroppedFind {
     /// header's, which NCBI shows for a query `gnl|BL_ORD_ID|n` as `BL_ORD_ID:n` with the
     /// sequence's title, probe `o1.15` of slice M5 of line RG item X7-2c; such a query id is
     /// refused where it is read, `believed::refused_id`). A sequence without such a line is no
-    /// find: its load throws ([`Served::Throws`]). Refused: a title that NCBI makes of the
+    /// find: its load throws ([`Served::Throws`]), and a read of it is LOSAT's internal error.
+    /// Refused: a title that NCBI makes of the
     /// taxonomy database's name of its source (`defline::bioseq_title_from_source`), a title
     /// whose generation fails or reads past its end, and a letter outside NCBIstdaa; the refusal
     /// names the sequence with the database's words (`ScopeDatabase::sequence`).
@@ -3424,10 +3425,14 @@ impl DroppedFind {
         let set = crate::algorithm::common::database::bioseq_lines(seqdb, ordinal)?;
         let loader_id = crate::report::db_subject::loader_seq_id(query_id);
         // `ScopeDatabase::serves` answers `Served::Kept` only where this line exists
-        // (`common::database::kept_bioseq` of the same lines and Seq-id), else `Served::Throws`.
-        let line = set
-            .bioseq_defline(&loader_id)
-            .expect("the loader builds a kept sequence's Bioseq of a line that holds the id");
+        // (`common::database::kept_bioseq` of the same lines and Seq-id), else `Served::Throws`:
+        // a read of a sequence without it is a caller's error, not an answer of NCBI's.
+        let line = set.bioseq_defline(&loader_id).ok_or_else(|| {
+            anyhow::anyhow!(
+                "LOSAT internal error: the query {label} was read as the {sequence} {oid}, none \
+                 of whose definition lines holds its Seq-id"
+            )
+        })?;
         let defline = &set.deflines[line];
         let mut id = Vec::new();
         crate::seqid::label::seq_id_string(&defline.ids, &mut id);

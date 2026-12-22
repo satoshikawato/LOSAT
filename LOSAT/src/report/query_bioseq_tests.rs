@@ -1118,7 +1118,8 @@ fn a_dropped_query_is_found_in_the_first_database_that_holds_its_id_alone() {
 /// (`ScopeDatabase::other_holder`): once another batch's search has loaded the other holder,
 /// NCBI's scope can take it for the id. A sequence that holds the id alone is the find either way.
 /// `DroppedFind::read` takes the ids and title of the definition line that holds the id and the
-/// sequence's letters.
+/// sequence's letters; of a sequence none of whose lines holds the id, it answers LOSAT's internal
+/// error.
 #[test]
 fn a_dropped_querys_find_is_the_lookups_first_holder_with_that_definition_line() {
     use crate::seqdb::{SeqDb, SeqType};
@@ -1187,13 +1188,14 @@ fn a_dropped_querys_find_is_the_lookups_first_holder_with_that_definition_line()
         )
     );
     assert!(find.letters.starts_with(b"MGTCPCVDKMANSESAEEEPEHVETCSCID"));
+    // No definition line of OID 3 holds `lcl|555`: the loader never gives it for that id (the
+    // lookup gives OID 0, above), and where it gives such a sequence, its load throws
+    // (`Served::Throws`), so a read of it is LOSAT's internal error, no refusal.
     let none = read(3, "lcl|555").unwrap_err().to_string();
-    assert!(
-        none.starts_with(
-            "the query lcl|555 has the Seq-id of the database sequence 3, which no definition \
-             line of it holds"
-        ),
-        "{none}"
+    assert_eq!(
+        none,
+        "LOSAT internal error: the query lcl|555 was read as the database sequence 3, none of \
+         whose definition lines holds its Seq-id"
     );
 }
 

@@ -34,11 +34,12 @@
 //!   run makes;
 //! - its command keeps every option of the call's and writes no PSSM file (`rerun_command`).
 //!
-//! The call's arguments are copied only for a format that takes its run alone (PLAN_X72H rule 4):
-//! the later search of the split takes a copy only where the spans are searched apart, a run alone
-//! of a format whose error is its own takes one only for such a format (BLASTP's search keeps the
-//! call's arguments for it), and the archive's rerun takes the call's command only where an
-//! archive stopped.
+//! The call's arguments are copied for a format's run alone only where the call has one to make
+//! (PLAN_X72H rule 4): the later search of the split takes a copy only where the spans are searched
+//! apart, a run alone of a format whose error is its own takes one only for such a format (BLASTP's
+//! search keeps the call's arguments for it), and the library's rerun of an archive takes the
+//! call's command only where an archive stopped (`api::run` keeps it). LOSAT Web's search takes its
+//! command, so the adapter keeps a copy for the rerun where the archive joins a search of rounds.
 //!
 //! No NCBI counterpart: NCBI's applications write one format per run.
 

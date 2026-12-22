@@ -4052,7 +4052,7 @@ impl<'d> ScopeLookups<'d> {
 }
 
 /// What a BLAST database's data loader serves NCBI's scope for a Seq-id
-/// ([`ScopeDatabase::serves`]).
+/// ([`ScopeDatabase::serves_loading`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Served {
     /// Nothing, and the scope asks its next loader: the lookup gives no sequence, `x_GetOid` does
@@ -4073,7 +4073,7 @@ pub(crate) enum Served {
     Unsure(Unsure),
 }
 
-/// Why [`ScopeDatabase::serves`] cannot decide what the data loader serves ([`Served::Unsure`]),
+/// Why [`ScopeDatabase::serves_loading`] cannot decide what the data loader serves ([`Served::Unsure`]),
 /// with the sequence that NCBI's loader may serve or whose header it reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Unsure {
@@ -4120,7 +4120,7 @@ pub(crate) enum Unsure {
 }
 
 /// What LOSAT knows, before the search, of the loads of a database's data loader that NCBI's
-/// scope asks for a dropped query's Seq-id ([`ScopeDatabase::serves`]): where it does not know
+/// scope asks for a dropped query's Seq-id ([`ScopeDatabase::serves_loading`]): where it does not know
 /// them, another sequence that holds an id of the Seq-id's handle may answer it from the loader's
 /// `m_Ids` (`ScopeDatabase::other_holder`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -4139,6 +4139,16 @@ pub(crate) enum LoaderLoads {
     /// does not give is `-db`'s loader's to answer), which no record holds
     /// (`Unsure::DomainReports`).
     DomainReports,
+}
+
+impl Served {
+    /// The sequence that the loader gives for the id, whether its load throws or not.
+    pub(crate) fn given(self) -> Option<u32> {
+        match self {
+            Served::Kept(oid) | Served::Throws(oid) => Some(oid),
+            Served::Nothing | Served::Unsure(_) => None,
+        }
+    }
 }
 
 impl LoaderLoads {
@@ -4185,13 +4195,16 @@ impl ScopeDatabase<'_, '_> {
     /// one batch are known after the search alone, which asks them then (`loaded_holder`). LOSAT
     /// is unsure too where the lookup fails, where the loader's lookup reads a header that posts
     /// NCBI's warning of a UTF8String (`Unsure::Utf8`), and where the rest of the run's handles
-    /// decide whether the scope takes the kept sequence for the id (`Unsure::KeptFind`). `Err`:
-    /// the read of a sequence's header fails.
-    pub(crate) fn serves(
+    /// decide whether the scope takes the kept sequence for the id (`Unsure::KeptFind`). With it,
+    /// the sequence whose load registers its ids in the loader (`RegisterIds`) at this ask, if
+    /// any: the one that `x_GetOid` keeps, where its load does not throw, whether the scope then
+    /// takes it for the id or not (`Served::Kept`, or `Served::Nothing` of a Bioseq that does not
+    /// hold the id); `None` where LOSAT is unsure. `Err`: the read of a sequence's header fails.
+    pub(crate) fn serves_loading(
         &self,
         id: &crate::seqid::ParsedSeqId,
         loads: LoaderLoads,
-    ) -> Result<Served, crate::seqdb::SeqDbError> {
+    ) -> Result<(Served, Option<u32>), crate::seqdb::SeqDbError> {
         let served = self.served(id, loads);
         // LOSAT's own lookups (`other_holder`, `indexed`) read what NCBI's loader does not: their
         // notes of a UTF8String read are no post of NCBI's (as at `database_may_hold`).
@@ -4201,15 +4214,25 @@ impl ScopeDatabase<'_, '_> {
         served
     }
 
-    /// [`Self::serves`] before LOSAT's own lookups drop their notes.
-    fn served(
+    /// What [`Self::serves_loading`] answers, without the sequence whose load registers its ids.
+    #[cfg(test)]
+    pub(crate) fn serves(
         &self,
         id: &crate::seqid::ParsedSeqId,
         loads: LoaderLoads,
     ) -> Result<Served, crate::seqdb::SeqDbError> {
+        Ok(self.serves_loading(id, loads)?.0)
+    }
+
+    /// [`Self::serves_loading`] before LOSAT's own lookups drop their notes.
+    fn served(
+        &self,
+        id: &crate::seqid::ParsedSeqId,
+        loads: LoaderLoads,
+    ) -> Result<(Served, Option<u32>), crate::seqdb::SeqDbError> {
         use crate::algorithm::common::database::LoaderOid;
         let Some(lookup) = self.lookup else {
-            return Ok(Served::Unsure(Unsure::LookupFails));
+            return Ok((Served::Unsure(Unsure::LookupFails), None));
         };
         // NCBI posts its warning of a UTF8String once per process: by either database of the
         // scope.
@@ -4223,27 +4246,27 @@ impl ScopeDatabase<'_, '_> {
             &loader_id,
             utf8_posted,
         )?;
-        let (holders, served) = match answer {
+        let (holders, served, loaded) = match answer {
             LoaderOid::LookupUtf8(record) | LoaderOid::HeaderUtf8(record) => {
-                return Ok(Served::Unsure(Unsure::Utf8(record)));
+                return Ok((Served::Unsure(Unsure::Utf8(record)), None));
             }
             LoaderOid::LookupFails(error)
                 if error.ncbi_message().as_deref()
                     == Some(crate::seqdb::tax_files::NO_ACCESSION_INFO.as_bytes()) =>
             {
                 let Some(indexed) = self.indexed else {
-                    return Ok(Served::Unsure(Unsure::LookupFails));
+                    return Ok((Served::Unsure(Unsure::LookupFails), None));
                 };
                 match indexed.seqid_to_oids(id, true) {
                     Ok(oids) => match oids.first() {
-                        None => (indexed, Served::Nothing),
-                        Some(&oid) => return Ok(Served::Unsure(Unsure::Unindexed(oid))),
+                        None => (indexed, Served::Nothing, None),
+                        Some(&oid) => return Ok((Served::Unsure(Unsure::Unindexed(oid)), None)),
                     },
-                    Err(_) => return Ok(Served::Unsure(Unsure::LookupFails)),
+                    Err(_) => return Ok((Served::Unsure(Unsure::LookupFails), None)),
                 }
             }
-            LoaderOid::LookupFails(_) => return Ok(Served::Unsure(Unsure::LookupFails)),
-            LoaderOid::NotFound | LoaderOid::NotKept => (lookup, Served::Nothing),
+            LoaderOid::LookupFails(_) => return Ok((Served::Unsure(Unsure::LookupFails), None)),
+            LoaderOid::NotFound | LoaderOid::NotKept => (lookup, Served::Nothing, None),
             LoaderOid::Kept(kept) => {
                 let (_, read) = kept
                     .header
@@ -4253,7 +4276,7 @@ impl ScopeDatabase<'_, '_> {
                 // scope takes the kept sequence for the id (`LoadedFind::Unsure`, line RG-KB
                 // item 12i-c).
                 let Some(read) = read.sure() else {
-                    return Ok(Served::Unsure(Unsure::KeptFind(kept.oid)));
+                    return Ok((Served::Unsure(Unsure::KeptFind(kept.oid)), None));
                 };
                 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/cached_sequence.cpp:58
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1354
@@ -4266,20 +4289,18 @@ impl ScopeDatabase<'_, '_> {
                 } else {
                     Served::Nothing
                 };
-                (lookup, served)
+                // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:266-272
+                // The load registers the sequence's ids (`RegisterIds`) once the Bioseq's build,
+                // which throws first, is done: whether the scope then takes it for the id or not.
+                (lookup, served, (!read.throws).then_some(kept.oid))
             }
         };
         if loads != LoaderLoads::AfterSearch {
-            // The sequence that the loader gives for the id, whether its load throws or not.
-            let given = match served {
-                Served::Kept(oid) | Served::Throws(oid) => Some(oid),
-                Served::Nothing | Served::Unsure(_) => None,
-            };
-            if let Some(unsure) = self.other_holder(holders, id, given, loads)? {
-                return Ok(Served::Unsure(unsure));
+            if let Some(unsure) = self.other_holder(holders, id, served.given(), loads)? {
+                return Ok((Served::Unsure(unsure), None));
             }
         }
-        Ok(served)
+        Ok((served, loaded))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
@@ -4287,7 +4308,7 @@ impl ScopeDatabase<'_, '_> {
     /// The length that this database's data loader gives NCBI's scope for the Seq-id `id`
     /// without a Bioseq (`GetSequenceLength`, which the scope asks where it holds no Bioseq for
     /// the id): that of the sequence whose OID the lookup gives first (`SeqidToOid`), whether
-    /// `x_GetOid` keeps it or not and whether its Bioseq's build throws ([`Self::serves`]'s
+    /// `x_GetOid` keeps it or not and whether its Bioseq's build throws ([`Self::serves_loading`]'s
     /// `Served::Kept`, `Served::Throws` and `Served::Nothing` of a sequence that the loader does
     /// not keep alike); `None` where the lookup gives none, and the scope asks its next loader.
     /// Refused (`program`'s words) where LOSAT cannot tell it: the lookup fails, a sequence of the

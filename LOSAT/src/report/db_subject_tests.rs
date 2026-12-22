@@ -6293,8 +6293,8 @@ fn a_found_hit_handed_on_after_its_batch_is_dropped_is_loaded() {
 }
 
 // Line PS, PS-DLTX (review 1, S2): the walk of a run whose formats refuse a throw
-// (`FormatThrow::Refused`, `HitLoads::unordered`: a library call of psiblast that writes outfmt 15
-// and 6) reads a found `Hit` where the making of its held report loads it, as the ordered walk
+// (`FormatThrow::Refused`, `HitLoads::unordered`; no psiblast call refuses one since each search
+// answers as its formats' runs alone, the walk's rule being one for every holder) reads a found `Hit` where the making of its held report loads it, as the ordered walk
 // does (`CallReads::making_reads`, one rule): the epilog's making, a later call's after NCBI
 // drops the batch, an arrival's whose scope finds no query for it. The query's held report has
 // the `Hit` Q, whose Seq-align id the scope of its batch finds as a query (`CallReads::found`).
@@ -6382,7 +6382,7 @@ fn both_walks_read_a_found_hit_where_its_held_report_is_made() {
 // id). Where the making of the held report loads Q (`CallReads::making_reads`), that load asks
 // the database's loader, which the scope's find does not spare (`HitLoads::load_seen`): the
 // walk of a run of one format (outfmt 15 alone) gives NCBI's catch, and a call whose formats
-// refuse a throw (`ThrowRefusal::Mixed`: a library call of psiblast that writes outfmt 15 and 6)
+// refuse a throw (`ThrowRefusal::Mixed`, the walk's one rule for every call that refuses one)
 // refuses Q before any byte, with the words of every other subject whose Bioseq load throws in
 // such a call. Where no making loads Q (a later call that makes the report in the batch's scope,
 // a scope that finds Q, no making), nothing throws and the find spares Q its lookup.

@@ -1723,17 +1723,17 @@ fn a_format_searched_apart_in_later_rounds_adds_no_records_to_the_call() {
     }
 }
 
-// A library call of psiblast whose searches by hit list size refuse a lookup that throws together
-// (outfmt 0 beside the organism report, `FormatThrow::of_search`) gives that refusal to the answers
-// of formats that read the subjects only: outfmt 8, which reads none, by batches of its own that
-// read one by one beside formats that prefetch (after them or first), keeps its own answer, whose
-// run alone loads no subject in its reports (`FormatAnswers::refused`). Its PSSM then reads each
-// included subject as that run does; the walk of the refusal, which loads every subject in an
-// order LOSAT does not know, made the read of `prf||NM1_X`, which database sequences 12 and 26 both
-// hold, a refusal of the call (line RG item X7-2h, FIX2 of ad-RG-XT-97; the archive's cases are
-// `psiblast_archive_join`'s `held_*_18_11`).
+// A library call of psiblast of outfmt 0 beside the organism report and outfmt 8 (searched apart,
+// `api::run::search_groups`) writes each format as its call alone: each search answers a lookup
+// that throws as its own formats' runs alone (`blastp::report_prep::run_answers`), so outfmt 8,
+// which reads none, by batches of its own that read one by one beside formats that prefetch
+// (after them or first), keeps the walk of its run alone, which loads no subject in its reports.
+// Its PSSM then reads each included subject as that run does; a walk that loads every subject in
+// an order LOSAT does not know (`HitLoads::unordered`) made the read of `prf||NM1_X`, which
+// database sequences 12 and 26 both hold, a refusal of the call (the archive's cases are
+// `psiblast_archive_join`'s `held_*_18_11` and `pairwise_after_archive`).
 #[test]
-fn a_format_that_reads_no_subject_keeps_its_own_run_beside_formats_that_refuse_a_throw_together() {
+fn a_format_beside_the_formats_of_other_searches_keeps_its_own_run() {
     let directory =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/psiblast_held_reads/prf");
     let options = [
@@ -3119,4 +3119,20 @@ fn the_hit_records_of_a_found_subject_under_subject_loc_are_the_tables_rows() {
         "tests/db_search/x76/kcp.fa",
         "5-100",
     );
+}
+
+// SCRATCH PROBE W1 (not for commit): psiblast [11,18] -save_pssm_after_last_round on the s5053
+// inputs; 18 refuses alone, 11 writes alone; FailsAlone keeps 11 whole.
+#[test]
+fn scratch_probe_w1() {
+    let (Ok(db), Ok(query)) = (std::env::var("W1_DB"), std::env::var("W1_QUERY")) else {
+        return;
+    };
+    let argv = [
+        "losat", "psiblast", "-db", &db, "-query", &query, "-num_iterations", "3", "-evalue", "1",
+        "-inclusion_ethresh", "1e-30", "-max_target_seqs", "2", "-num_threads", "2",
+        "-comp_based_stats", "1", "-save_pssm_after_last_round",
+    ];
+    assert_formats_as_alone(&argv, &[("11", false), ("18", true)]);
+    eprintln!("W1: FailsAlone and FailsCall as alone");
 }

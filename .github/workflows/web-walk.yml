@@ -12,7 +12,9 @@ name: Web random walk
 #
 # nightly.yml calls it (job `web-walk`); a dispatch runs it alone on a branch, with a seed or a
 # browser of its own; a pull request that changes the walk or this file runs it, the full walk being
-# the only test of the full-only steps. Each nightly or dispatched run walks a new seed (line WQA's
+# the only test of the full-only steps. That run is not a required check (dev requires `rust`, `fast
+# output regressions` and `web result`): auto-merge does not wait for it, so whoever readies such a
+# pull request reads its result first. Each nightly or dispatched run walks a new seed (line WQA's
 # DECISIONS 233: the same walks every night would find nothing new after the first), printed in the
 # job log, the run's summary and the failure artifact with the lines that replay it; a pull request's
 # run walks the pull-request seed (PR_SEED of walk/plan.ts), so its result is the change's. The jobs
@@ -46,6 +48,14 @@ on:
 
 permissions:
   contents: read
+
+# A newer push to a pull request cancels the walk of the push before it, as ci.yml does; a nightly or
+# dispatched run waits for the one before it on its branch. The group names the event and the ref, not
+# github.workflow, which is "Nightly" in nightly.yml's call (nightly's own group: the call would wait
+# on itself, codeql.yml's note).
+concurrency:
+  group: web-walk-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   reactors:
@@ -95,9 +105,14 @@ jobs:
     name: walk (${{ inputs.browser || 'chromium' }}, full)
     needs: [reactors, native]
     runs-on: ubuntu-24.04
-    # The full plan holds 16 or 17 walks of up to 60 steps, about 955 steps (walk/plan.ts, 2026-12-22);
-    # sweep 4 of line WQA walked 16 walks in 29 min in Chromium on a loaded machine (2026-11-27). A
-    # failing walk is shrunk for up to 15 min.
+    # The full plan holds 16 or 17 walks of up to 60 steps, about 955 steps (walk/plan.ts, 2026-12-22).
+    # No measured time of a full walk that passes yet: the first two runs here (2026-12-22, runs
+    # 50959379660 and 50959471694) took 9.5 and 13 min with 15 and 13 of their 20 tests failing early,
+    # and sweep 4 of line WQA (2026-11-27) walked 441 steps in 29 min in Chromium (15 of 16 walks
+    # failed early) and 451 steps in 70 min in Firefox. A walk's test may take up to 22 min (6 min for 60
+    # steps, 15 min of shrinking a failing walk, 1 min), 2 at a time, so a night where most walks fail,
+    # or a Firefox or WebKit dispatch, can pass this limit: Playwright's --global-timeout (130 min)
+    # ends the walk first, so that the steps after it still write and upload what it found.
     timeout-minutes: 150
     # Playwright's image, as web.yml's `app` job runs it (see there; web.yml's "Playwright image
     # matches" step checks this file's tag too).
@@ -162,10 +177,11 @@ jobs:
           echo "The walk's seed: $seed. The whole run again: $replay"
           { echo "Full random walk, $BROWSER, seed $seed. The whole run again:"; echo; echo "    $replay"; } >> "$GITHUB_STEP_SUMMARY"
       - name: The full random walk (${{ env.BROWSER }})
-        run: npx playwright test random-walk.spec.ts --project="$BROWSER"
+        run: npx playwright test random-walk.spec.ts --project="$BROWSER" --global-timeout=7800000
       # A failing walk's test holds walk-steps.json and walk-shrunk.json (LOSAT_WEB_WALK_REPLAY=<file>
-      # replays one walk); walk-seed.txt beside them gives the seed and the whole run's line.
-      - if: failure()
+      # replays one walk); walk-seed.txt beside them gives the seed and the whole run's line. Also
+      # after a cancel (the job's limit, a newer push).
+      - if: failure() || cancelled()
         run: |
           mkdir -p test-results
           { echo "seed $LOSAT_WEB_WALK_SEED, browser $BROWSER, level full"
@@ -173,7 +189,7 @@ jobs:
             echo "one walk: cd web/app && LOSAT_WEB_REACTORS=<reactors> LOSAT_WEB_NATIVE=<native losat> LOSAT_WEB_WALK_REPLAY=<its walk-shrunk.json or walk-steps.json> npx playwright test random-walk.spec.ts --project=$BROWSER"
           } > test-results/walk-seed.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
+        if: failure() || cancelled()
         with:
           name: walk-results-${{ env.BROWSER }}
           path: web/app/test-results/

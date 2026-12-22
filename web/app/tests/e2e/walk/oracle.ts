@@ -6,15 +6,98 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, relative, sep } from 'node:path';
 
 /**
- * Which comparisons a command of a run gets besides its output's bytes: the warnings and the run's files (-logfile,
- * -export_search_strategy, -out_pssm, -out_ascii_pssm) are those of the run's own command (`own`, the one that Run details
- * shows) only. The page ran that command; the CLI writes other warnings and another strategy for another -outfmt where an
- * option's effect depends on the format (NCBI 2.17.0 blast_args.cpp CFormattingArgs::ExtractAlgorithmOptions: -num_descriptions
- * is ignored above outfmt 4, so `-num_descriptions 5 -num_alignments 3` writes a hitlist of 5 at outfmt 0 and of 3 at outfmt 6).
+ * Which comparisons a command of a run gets besides its output's bytes: the run's files (-logfile, -export_search_strategy,
+ * -out_pssm, -out_ascii_pssm) are those of the run's own command (`own`, the one that Run details shows) only. The page ran that
+ * command; the CLI writes another strategy for another -outfmt where an option's effect depends on the format (NCBI 2.17.0
+ * blast_args.cpp CFormattingArgs::ExtractAlgorithmOptions: -num_descriptions is ignored above outfmt 4, so `-num_descriptions 5
+ * -num_alignments 3` writes a hitlist of 5 at outfmt 0 and of 3 at outfmt 6). The warnings start with the own command's standard
+ * error, and the other outputs add theirs to it (expectedWarnings).
  */
-export function nativeChecksOf(format: string, own: string): { readonly warnings: boolean; readonly runFiles: boolean } {
-  const isOwn = format === own;
-  return { warnings: isOwn, runFiles: isOwn };
+export function nativeChecksOf(format: string, own: string): { readonly runFiles: boolean } {
+  return { runFiles: format === own };
+}
+
+/** The lines of a text, each with its line end (the last one without, where the text does not end with one). */
+export function linesOf(text: string): string[] {
+  return text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+}
+
+/** The key, among a run's formats, of the archive that every search run writes besides its outputs (ABI v2 §5 stream 13). */
+export const ARCHIVE = '11';
+
+/** The value of the last `-outfmt` of a command's words (`-outfmt V` or `-outfmt=V`), or undefined where it has none. */
+function outfmtOf(words: readonly string[]): string | undefined {
+  let value: string | undefined;
+  for (const [at, word] of words.entries()) {
+    if (word === '-outfmt') value = words[at + 1];
+    else if (word.startsWith('-outfmt=')) value = word.slice('-outfmt='.length);
+  }
+  return value;
+}
+
+/**
+ * The CLI's command of a completed run's archive (ABI v2 §5 stream 13, since version 19): every run that searches writes it, the
+ * bytes of the CLI's `losat <argv> -outfmt 11`, with no word of the argv asking for it. It is the run's own command (`words`, as
+ * the page shows it) with `-outfmt 11` in place of its -outfmt; none (undefined) where its own -outfmt is 11, the archive then
+ * being that output.
+ */
+export function archiveCommand(words: readonly string[]): string[] | undefined {
+  if ((outfmtOf(words) ?? '0').trim().split(/\s+/)[0] === ARCHIVE) return undefined;
+  const kept = words.filter((word, at) => word !== '-outfmt' && words[at - 1] !== '-outfmt' && !word.startsWith('-outfmt='));
+  return [...kept, '-outfmt', ARCHIVE];
+}
+
+/**
+ * The order in which the other outputs of a completed run add what their CLI runs write to its warnings, after the run's own
+ * output (`own`, of the command `ownWords`), among those it has (`formats`: 0, 6, 7, custom and ARCHIVE): ABI v2 §5 stream 3,
+ * "the argv's search first and each search's formats in its order (the tabular ones, then those up to 4)", the archive "in the
+ * tabular search after 6 and 7, and before 0 where 0 shares that search and is not the argv's own format". For an own format of
+ * 0 or above 4 (all that the walk's runs have: walk/steps.ts EXTRAS draws -outfmt 10 and custom columns of 6 and 7) this is 6, 7,
+ * custom, the archive, 0, with one search or two (§7: the tabular search and that of format 0, the argv's own first). For an own
+ * format of 1 to 4 it would depend on whether the run makes two searches (§7), which the walk does not compute: it throws, as a
+ * walk that draws such a format needs this order extended first.
+ */
+export function warningsOrder(formats: readonly string[], own: string, ownWords: readonly string[]): string[] {
+  const number = Number((outfmtOf(ownWords) ?? '0').trim().split(/\s+/)[0]);
+  if (number >= 1 && number <= 4) throw new Error(`the walk's order of the warnings has no rule for an own -outfmt ${number} (1 to 4): ${ownWords.join(' ')}`);
+  return ['6', '7', 'custom', ARCHIVE, '0'].filter((format) => format !== own && formats.includes(format));
+}
+
+/**
+ * The warnings that Run details shows for a completed run (ABI v2 §5 stream 3), from what the CLI writes for each of the run's
+ * outputs alone: the standard error of the run's own command (`own.stderr`), then, output by output in the ABI's order
+ * (`others`, warningsOrder: each output's messages), the lines that the output writes more often than the text holds them, the
+ * own command's messages counted (`own.messages`: its standard error, and in TBLASTX with `-logfile NAME` the file, which holds
+ * them in place of the standard error), so that each text comes once and a post that the output writes several times (the
+ * archive writer's `Bad char` post of each byte of a title that it cannot encode) comes as many times.
+ */
+export function expectedWarnings(own: { readonly stderr: string; readonly messages: string }, others: readonly string[]): string {
+  const held = new Map<string, number>();
+  for (const line of linesOf(own.messages)) held.set(line, (held.get(line) ?? 0) + 1);
+  let text = own.stderr;
+  for (const messages of others) {
+    const written = new Map<string, number>();
+    for (const line of linesOf(messages)) {
+      const times = (written.get(line) ?? 0) + 1;
+      written.set(line, times);
+      if (times > (held.get(line) ?? 0)) {
+        text += line;
+        held.set(line, times);
+      }
+    }
+  }
+  return text;
+}
+
+/** Where a page's text (`shown`) first differs from the CLI's (`expected`): that line of each, whole; undefined where they are equal. */
+export function firstDifference(shown: string, expected: string): string | undefined {
+  if (shown === expected) return undefined;
+  const page = linesOf(shown);
+  const cli = linesOf(expected);
+  const say = (line: string | undefined): string => (line === undefined ? 'nothing (the text ends)' : JSON.stringify(line));
+  let at = 0;
+  while (page[at] === cli[at]) at += 1;
+  return `line ${at + 1} of the page's ${page.length} is ${say(page[at])}; line ${at + 1} of the CLI's ${cli.length} is ${say(cli[at])}`;
 }
 
 /**

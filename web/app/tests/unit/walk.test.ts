@@ -21,16 +21,22 @@ import {
   type ModelSource,
 } from '../e2e/walk/model';
 import {
+  ARCHIVE,
+  archiveCommand,
   cliError,
   DATABASE_OPTIONS,
   databaseArgvProblems,
   databaseNames,
+  expectedWarnings,
   failureWordsProblem,
   filesUnder,
+  firstDifference,
+  linesOf,
   nativeChecksOf,
   RUN_FOLDER,
   runFileProblems,
   saveWalkFile,
+  warningsOrder,
   writtenPath,
 } from '../e2e/walk/oracle';
 import { BARRIER_KINDS, coverageOf, coverageTargets, createRandom, FULL_ONLY_KINDS, OPENING, planWalk, PR_KINDS, PR_SEED, stepCount, WALK_KINDS } from '../e2e/walk/plan';
@@ -267,11 +273,82 @@ describe('walk oracle', () => {
   });
   const bytes = (text: string): Buffer => Buffer.from(text, 'utf8');
 
-  it("compares the warnings and the run's files of the run's own command only, not of the other formats' commands", () => {
-    // NCBI writes another strategy (and other warnings) for another -outfmt with -num_descriptions.
-    expect(nativeChecksOf('0', '0')).toEqual({ warnings: true, runFiles: true });
-    expect(nativeChecksOf('6', '0')).toEqual({ warnings: false, runFiles: false });
-    expect(nativeChecksOf('0', '7')).toEqual({ warnings: false, runFiles: false });
+  it("compares the run's files of the run's own command only, not of the other formats' commands", () => {
+    // NCBI writes another strategy for another -outfmt with -num_descriptions.
+    expect(nativeChecksOf('0', '0')).toEqual({ runFiles: true });
+    expect(nativeChecksOf('6', '0')).toEqual({ runFiles: false });
+    expect(nativeChecksOf('0', '7')).toEqual({ runFiles: false });
+  });
+
+  it('splits a text into its lines, each with its line end, and loses nothing', () => {
+    expect(linesOf('')).toEqual([]);
+    expect(linesOf('a\n\nb\n')).toEqual(['a\n', '\n', 'b\n']);
+    expect(linesOf('a\nb')).toEqual(['a\n', 'b']);
+    for (const text of ['', '\n', 'x', 'a\n\nb', 'W \nE\n']) expect(linesOf(text).join('')).toBe(text);
+  });
+
+  it("gives the archive's command: the run's own command with -outfmt 11 in place of its -outfmt, none for an own -outfmt 11", () => {
+    expect(ARCHIVE).toBe('11');
+    expect(archiveCommand(['losat', 'blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '0'])).toEqual(['losat', 'blastn', '-query', 'q.fa', '-subject', 's.fa', '-outfmt', '11']);
+    expect(archiveCommand(['losat', 'psiblast', '-query', 'q.fa', '-num_iterations', '2'])).toEqual(['losat', 'psiblast', '-query', 'q.fa', '-num_iterations', '2', '-outfmt', '11']);
+    expect(archiveCommand(['losat', 'blastp', '-outfmt', '6 qseqid sseqid pident', '-evalue', '1e-3'])).toEqual(['losat', 'blastp', '-evalue', '1e-3', '-outfmt', '11']);
+    expect(archiveCommand(['losat', 'blastp', '-outfmt=10', '-subject', 's.fa'])).toEqual(['losat', 'blastp', '-subject', 's.fa', '-outfmt', '11']);
+    expect(archiveCommand(['BLASTDB=/d', 'losat', 'blastn', '-db', 'nuc4', '-outfmt', '7'])).toEqual(['BLASTDB=/d', 'losat', 'blastn', '-db', 'nuc4', '-outfmt', '11']);
+    expect(archiveCommand(['losat', 'blastn', '-outfmt', '11'])).toBeUndefined();
+  });
+
+  it('orders the outputs that add to the warnings as ABI v2 §5 stream 3 does: 6, 7, custom, the archive, then 0', () => {
+    const all = ['0', '6', '7', ARCHIVE];
+    expect(warningsOrder(all, '0', ['losat', 'blastn', '-outfmt', '0'])).toEqual(['6', '7', ARCHIVE]);
+    expect(warningsOrder(all, '6', ['losat', 'blastn', '-outfmt', '6'])).toEqual(['7', ARCHIVE, '0']);
+    expect(warningsOrder([...all, 'custom'], 'custom', ['losat', 'blastn', '-outfmt', '10'])).toEqual(['6', '7', ARCHIVE, '0']);
+    expect(warningsOrder([...all, 'custom'], 'custom', ['losat', 'blastn', '-outfmt', '7 std qlen slen'])).toEqual(['6', '7', ARCHIVE, '0']);
+    expect(warningsOrder(['0', '6', '7'], '0', ['losat', 'blastn', '-outfmt', '11'])).toEqual(['6', '7']);
+    // Formats 1 to 4 would need the run's count of searches (§7), which the walk does not draw.
+    expect(() => warningsOrder([...all, 'custom'], 'custom', ['losat', 'blastn', '-outfmt', '3'])).toThrow('1 to 4');
+  });
+
+  // T-WALK1 (ad-WQA-76), runs 50959379660 and 50959471694: every failure of the first two full walks was the old check, the own
+  // command's standard error alone, against the page's warnings, which add the archive's messages (the runs' artifacts).
+  const W = 'Warning: [psiblast] Query_1 pq1 protein: Composition-based score adjustment conditioned on sequence properties and unconditional composition-based score adjustment is not supported with PSSMs, resetting to default value of standard composition-based statistics \n';
+  const EMPTY = 'LOSAT engine error: Empty reference for the search database.\n';
+  const TITLE = 'nq4 unrelated 配列 é\n';
+  const BAD_CHARS = [...Buffer.from('配列é', 'utf8')]
+    .map((byte) => `Error: (803.7) [blastn] Blast4-archive.request.body.queue-search.queries.bioseq-set.seq-set.E.seq.descr.E.title\nBad char [0x${byte.toString(16).toUpperCase()}] in string at line 77\n${TITLE}`)
+    .join('');
+
+  it("composes the warnings of psiblast -subject at rounds 2 and 3: the own command's, then the error of the archive, which fails alone", () => {
+    const page = W + EMPTY;
+    const own = { stderr: W, messages: W };
+    // The archive's run writes its error after the warning or alone; the tabular outputs write the warning again.
+    for (const archive of [W + EMPTY, EMPTY]) expect(expectedWarnings(own, [W, W, archive])).toBe(page);
+    // The old check: the own command's standard error alone.
+    expect(expectedWarnings(own, [])).not.toBe(page);
+  });
+
+  it("composes the warnings of blastn with the é title: the archive writer's Bad char post of each byte, each with the title", () => {
+    expect(Buffer.byteLength(BAD_CHARS, 'utf8')).toBe(1384);
+    expect(linesOf(BAD_CHARS).filter((line) => line === TITLE)).toHaveLength(8);
+    expect(expectedWarnings({ stderr: '', messages: '' }, ['', '', BAD_CHARS])).toBe(BAD_CHARS);
+    expect(expectedWarnings({ stderr: '', messages: '' }, [])).toBe('');
+  });
+
+  it('adds a line that several outputs write once, and in TBLASTX with -logfile NAME counts the own messages of the file', () => {
+    const handler = 'Warning: [blastn] The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output\n';
+    const query = 'Warning: [blastn] Query_1 q1: Sequence contains no data\n';
+    expect(expectedWarnings({ stderr: query, messages: query }, [handler + query, handler + query, handler + query + BAD_CHARS])).toBe(query + handler + BAD_CHARS);
+    // TBLASTX writes its warnings to the file of -logfile: Run details shows only what the other outputs add.
+    expect(expectedWarnings({ stderr: '', messages: query }, [handler + query, handler + query, query])).toBe(handler);
+  });
+
+  it('says where the warnings first differ, with both lines whole (no cut at 200 characters)', () => {
+    expect(firstDifference(W + EMPTY, W + EMPTY)).toBeUndefined();
+    const said = firstDifference(W + EMPTY, W)!;
+    expect(said).toContain(`line 2 of the page's 2 is ${JSON.stringify(EMPTY)}`);
+    expect(said).toContain("line 2 of the CLI's 1 is nothing (the text ends)");
+    const longer = firstDifference(W, W.replace('standard', 'other'))!;
+    expect(longer).toContain(JSON.stringify(W));
+    expect(longer).toContain('line 1 of');
   });
 
   it("finds a run's file where the CLI, run in its folder, writes it", () => {

@@ -31,7 +31,21 @@ import { navigate, reload } from '../support/navigate';
 import { described, showDotPlot, storedOutputs } from '../support/search';
 import { walkData, type Molecule } from './databases';
 import { alphabetOf, pickFor, type FixtureLibrary } from './fixtures';
-import { databaseArgvProblems, databaseNames, failureWordsProblem, filesUnder, nativeChecksOf, RUN_FOLDER, runFileProblems, writtenPath } from './oracle';
+import {
+  ARCHIVE,
+  archiveCommand,
+  databaseArgvProblems,
+  databaseNames,
+  expectedWarnings,
+  failureWordsProblem,
+  filesUnder,
+  firstDifference,
+  nativeChecksOf,
+  RUN_FOLDER,
+  runFileProblems,
+  warningsOrder,
+  writtenPath,
+} from './oracle';
 import {
   emptyModel,
   expectedInputs,
@@ -1203,11 +1217,13 @@ function runNative(directory: string, words: readonly string[], rename: (word: s
 
 /**
  * Runs each command of run `run` (format → its words, as the page shows them: `runDetails`) with the native CLI on `files`, and
- * compares what it writes with the run's stored output of that format (`stored`), the warnings that Run details shows with what the
- * command of the run's own output writes to its standard error (`warnings`; '' where the page shows none: the CLI then writes none,
- * also where the run's -logfile takes its messages), and the files that the run wrote besides its outputs, which the page offers
- * (`offered`: -logfile, -export_search_strategy, -out_pssm, -out_ascii_pssm; runFilesOf), with those that the own command writes in
- * the CLI, both ways (runFileProblems): the warnings and the files are those of the run's own command only (nativeChecksOf). The CLI
+ * compares what it writes with the run's stored output of that format (`stored`), the warnings that Run details shows (`warnings`;
+ * '' where the page shows none) byte for byte with those that ABI v2 §5 stream 3 composes from the CLI runs of the run's outputs
+ * (expectedWarnings: the standard error of the run's own command, then what each other output adds, the archive among them, which
+ * every search run writes with no word of the argv asking for it: the own command with -outfmt 11, archiveCommand, run here too,
+ * which may fail alone), and the files that the run wrote besides its outputs, which the page offers (`offered`: -logfile,
+ * -export_search_strategy, -out_pssm, -out_ascii_pssm; runFilesOf), with those that the own command writes in the CLI, both ways
+ * (runFileProblems): the files are those of the run's own command only (nativeChecksOf). The CLI
  * reads the inputs under the names the command gives, which may hold characters CI's artifact upload refuses (a fixture's `<svg …>.fa`):
  * it runs in a folder outside the test's output directory (RUN_FOLDER of a new folder for each command), and a failed comparison
  * copies what it read and wrote there under names the upload keeps (keepEvidence). Windows holds no file of such a name: there the CLI
@@ -1225,15 +1241,25 @@ function compareWithNative(
   const names = new Set(files.map((file) => file.name));
   const rename = (word: string): string => (names.has(word) ? readableName(word) : word);
   const asNamed = (bytes: Buffer): Buffer => files.reduce<Buffer>((output, file) => withName(output, file.name, readableName(file.name)), bytes);
-  if (!commands.has(warnings.format)) throw new StepFailure('command', `run ${run}: the run's own output ${warnings.format} has no command among ${[...commands.keys()].join(' ')}`);
-  for (const [format, words] of commands) {
-    const checks = nativeChecksOf(format, warnings.format);
+  const own = commands.get(warnings.format);
+  if (own === undefined) throw new StepFailure('command', `run ${run}: the run's own output ${warnings.format} has no command among ${[...commands.keys()].join(' ')}`);
+  // What each output's CLI run writes as its messages (format → messages), from which the warnings are composed.
+  const messages = new Map<string, { readonly stderr: string; readonly messages: string }>();
+  // Runs `words` with the CLI in RUN_FOLDER of a new folder that holds the inputs, hands the result to `use`, and removes the folder.
+  const inFolder = (words: readonly string[], use: (cli: SpawnSyncReturns<Buffer>, folder: string) => void): void => {
     const folder = nativeFolder(`losat-walk-run-${run}-`);
     const directory = join(folder, RUN_FOLDER);
     try {
       mkdirSync(directory);
       for (const file of files) writeFileSync(join(directory, readableName(file.name)), file.bytes);
-      const cli = runNative(directory, words, rename);
+      use(runNative(directory, words, rename), folder);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  };
+  for (const [format, words] of commands) {
+    const checks = nativeChecksOf(format, warnings.format);
+    inFolder(words, (cli, folder) => {
       if (cli.status !== 0) {
         const kept = keepEvidence(walker, `run-${run}`, files, { [`web.${format}.out`]: stored.get(format) ?? '', [`native.${format}.stderr`]: cli.stderr ?? '' });
         throw new StepFailure(
@@ -1250,15 +1276,7 @@ function compareWithNative(
           `run ${run}: the stored outfmt ${format} (${web?.length ?? 'none'} bytes) differs from the CLI's (${written.length} bytes) for ${words.join(' ')} (files in ${kept})`,
         );
       }
-      // Line WQA's sweep 4: the page's warnings are the CLI's standard error, byte for byte.
-      const said = asNamed(cli.stderr ?? Buffer.alloc(0)).toString('utf8');
-      if (checks.warnings && said !== warnings.text) {
-        const kept = keepEvidence(walker, `run-${run}`, files, { 'web.warnings.txt': warnings.text, [`native.${format}.stderr`]: said });
-        throw new StepFailure(
-          'native-warnings',
-          `run ${run}: the warnings that Run details shows (${JSON.stringify(warnings.text.slice(0, 200))}) are not the CLI's standard error (${JSON.stringify(said.slice(0, 200))}) for ${words.join(' ')} (files in ${kept})`,
-        );
-      }
+      messages.set(format, messagesOf(cli, folder, words, asNamed));
       if (checks.runFiles) {
         // Neither the inputs that the walk wrote nor an output that the command names with -out is a file of the run's.
         const outs = words.flatMap((word, at) => (word === '-out' && words[at + 1] !== undefined ? [words[at + 1]!] : []));
@@ -1274,10 +1292,46 @@ function compareWithNative(
         }
       }
       walker.counts.compared += 1;
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
+    });
   }
+  // Line WQA's sweep 4 and T-WALK1 (ad-WQA-76): the page's warnings are those that the CLI's runs of the run's outputs compose,
+  // byte for byte; the archive's run may fail alone (psiblast -subject at round 2 or more: `Empty reference for the search
+  // database.`), its error then being one of them.
+  const archive = archiveCommand(own);
+  if (archive !== undefined) {
+    inFolder(archive, (cli, folder) => {
+      if (cli.status === null) throw new StepFailure('native-refuses', `run ${run}: the CLI's run of its archive does not end (${cli.signal ?? cli.error?.message}): ${archive.join(' ')}`);
+      messages.set(ARCHIVE, messagesOf(cli, folder, archive, asNamed));
+    });
+  }
+  const order = warningsOrder([...messages.keys()], warnings.format, own);
+  const expected = expectedWarnings(messages.get(warnings.format)!, order.map((format) => messages.get(format)!.messages));
+  const difference = firstDifference(warnings.text, expected);
+  if (difference !== undefined) {
+    const kept = keepEvidence(walker, `run-${run}`, files, {
+      'web.warnings.txt': warnings.text,
+      'native.warnings.txt': expected,
+      ...Object.fromEntries([...messages].map(([format, said]) => [`native.${format}.messages`, said.messages])),
+    });
+    throw new StepFailure(
+      'native-warnings',
+      `run ${run}: the warnings that Run details shows are not those of the CLI's runs of its outputs (ABI v2 §5 stream 3: ${[warnings.format, ...order].join(', ')}; ${ARCHIVE} = ${archive?.join(' ') ?? 'none'}): ${difference}, for ${own.join(' ')} (files in ${kept})`,
+    );
+  }
+}
+
+/**
+ * What a CLI run of `words` (run in RUN_FOLDER of `folder`) writes as its messages: its standard error (`stderr`), and `messages`,
+ * which is the standard error after, in TBLASTX with `-logfile NAME`, the file of NAME, which takes the run's warnings in place of
+ * the standard error (ABI v2 §5 stream 10; LOSAT's own refusals stay on the standard error). The walk's -logfile names are
+ * relative (LOGFILES), so the file is in `folder`. `asNamed` gives the inputs the page's names again.
+ */
+function messagesOf(cli: SpawnSyncReturns<Buffer>, folder: string, words: readonly string[], asNamed: (bytes: Buffer) => Buffer): { stderr: string; messages: string } {
+  const stderr = asNamed(cli.stderr ?? Buffer.alloc(0)).toString('utf8');
+  const step = words.slice(words.lastIndexOf('losat'));
+  const name = step[1] === 'tblastx' ? valueAfter(step, '-logfile') : undefined;
+  const file = name === undefined || name.startsWith('/') ? undefined : fileIfAny(join(folder, writtenPath(name)));
+  return { stderr, messages: (file === undefined ? '' : asNamed(file).toString('utf8')) + stderr };
 }
 
 /** The bytes of a file, or undefined where there is none. */

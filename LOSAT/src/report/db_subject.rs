@@ -12896,6 +12896,25 @@ impl HitLoads {
         self.throws.get(&key)
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `ParsedSubject::hidden_by_query`)
+    /// The exception that the load of subject `key` throws in the report `report` (`thrown`):
+    /// none where the scope of that report's batch finds the subject as a query
+    /// ([`HitLoads::found`]), which asks no loader for it, so nothing of it is loaded there and
+    /// its rows are the found query's. One subject can throw in one query's report and be found
+    /// in another's (psiblast reads one query per batch: the batch of the query that holds the
+    /// subject's id finds it, the others load it), whatever the order of the queries.
+    pub fn thrown_in(
+        &self,
+        report: usize,
+        key: usize,
+    ) -> Option<&crate::ncbi_exception::NcbiException> {
+        if self.found(report, key) {
+            return None;
+        }
+        self.thrown(key)
+    }
+
     /// Whether the throw at subject `key` ends the query's report or the run
     /// (`AfterThrow::EndsReport` or `EndsRun` in `HitLoads::after`; `false` for
     /// `bioseq_load_throws` in XML2 and JSON, which write the caught `Hit` and go on).

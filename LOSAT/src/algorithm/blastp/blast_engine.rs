@@ -2980,11 +2980,14 @@ fn write_blastp_tabular_hit_lists_with<'f, const HAS_FOUND: bool>(
                 None
             };
             // The subject's load throws where the query's batch has its prefetch off
-            // (`report::db_subject::HitLoads`): each row is written as the catch leaves it.
-            let thrown = hsp_list
-                .hsps
-                .first()
-                .is_some_and(|first| loads.thrown(first.s_idx as usize).is_some());
+            // (`report::db_subject::HitLoads`): each row is written as the catch leaves it. Not
+            // in a report whose scope finds the subject as a query (`HitLoads::thrown_in`): its
+            // rows are the found query's, as in the custom tables (`TabularSubjects::values_for`).
+            let thrown = hsp_list.hsps.first().is_some_and(|first| {
+                loads
+                    .thrown_in(first.q_idx as usize, first.s_idx as usize)
+                    .is_some()
+            });
             // The subject's lookups that fail at its rows' `saccver` (`TabularRows::default_stop`).
             let failure = hsp_list.hsps.first().and_then(|first| {
                 crate::algorithm::common::tabular::default_failure(

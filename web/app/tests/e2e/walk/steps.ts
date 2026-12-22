@@ -31,6 +31,7 @@ import { navigate, reload } from '../support/navigate';
 import { described, showDotPlot, storedOutputs } from '../support/search';
 import { walkData, type Molecule } from './databases';
 import { alphabetOf, pickFor, type FixtureLibrary } from './fixtures';
+import { databaseArgvProblems, databaseNames, failureWordsProblem, filesUnder, nativeChecksOf, RUN_FOLDER, runFileProblems, writtenPath } from './oracle';
 import { accessionLines } from '../../../src/domain/accession';
 import {
   emptyModel,
@@ -53,8 +54,6 @@ const WIDTHS = Object.freeze([320, 390, 768, 1024, 1280, 1920]);
 const FORMATS = Object.freeze([0, 6, 7] as const);
 const RUN_TIMEOUT = 120_000;
 const SETTLE_TIMEOUT = 30_000;
-/** The form's pause before it checks an edit (300 ms in draft.ts), and time for the check to begin. */
-const FORM_PAUSE_MS = 900;
 
 /** A step as a walk ran it: its kind, the draws it made, and what it did. */
 export interface RecordedStep {
@@ -304,16 +303,6 @@ async function settle(page: Page): Promise<void> {
   } catch {
     throw new StepFailure('stuck', 'the form was still reading or checking after 30 s');
   }
-}
-
-/**
- * The form's state once it has checked the latest edit: the form checks the words, and asks the engine what they print, 300 ms
- * after the last edit (draft.ts `debounce`), and until then the line under Additional options and Run LOSAT show the check of
- * the words before (Run LOSAT checks again when it is pressed). A step that reads that check waits past the pause.
- */
-async function formChecked(page: Page): Promise<void> {
-  await page.waitForTimeout(FORM_PAUSE_MS);
-  await settle(page);
 }
 
 /** The sources of a role that the page shows, in order, with their status. */
@@ -1004,6 +993,18 @@ interface CliFile {
   readonly made: boolean;
 }
 
+/** The walk's input of each role of run number `at` of the press's group: the draft makes the group with the query outer and the subject inner (src/application/draft.ts `prepareAndEnqueue`). */
+function ownInputs(before: Submitted, at: number): Record<Role, ExpectedInput | undefined> {
+  const subjects = Math.max(1, before.inputs.subject.length);
+  return { query: before.inputs.query[Math.floor(at / subjects)], subject: before.inputs.subject[at % subjects] };
+}
+
+/** The word after the first `flag` of `words`, if any. */
+function valueAfter(words: readonly string[], flag: string): string | undefined {
+  const at = words.indexOf(flag);
+  return at < 0 ? undefined : words[at + 1];
+}
+
 /**
  * The file of each role that the command line names, for the native CLI, for run number `at` of the press's group (the draft makes
  * the group with the query outer and the subject inner: src/application/draft.ts `prepareAndEnqueue`). The walk's model says, from what
@@ -1014,11 +1015,7 @@ interface CliFile {
  * file is the run's prefix and the role (`madeNameOf`), built here from the walk's own record of the run.
  */
 async function filesOf(walker: Walker, run: number, before: Submitted, at: number, shown: Record<Role, string>): Promise<Record<Role, CliFile> | undefined> {
-  const subjects = Math.max(1, before.inputs.subject.length);
-  const expected: Record<Role, ExpectedInput | undefined> = {
-    query: before.inputs.query[Math.floor(at / subjects)],
-    subject: before.inputs.subject[at % subjects],
-  };
+  const expected = ownInputs(before, at);
   const userNames = new Set(ROLES.flatMap((role) => walker.model[role].sources.filter((source) => source.origin === 'file').map((source) => source.name)));
   const files = {} as Record<Role, CliFile>;
   for (const role of ROLES) {
@@ -1082,32 +1079,45 @@ async function filesOf(walker: Walker, run: number, before: Submitted, at: numbe
 /**
  * Checks a run that ended: a completed one against the native CLI and the form; a failed one must
  * be one that the native CLI refuses too. Returns its outputs (format → bytes) when it completed.
- * `runFiles` are the files that a completed run wrote besides its outputs (`runFilesOf`): each must
- * be the file that the CLI writes for each command.
+ * The files that a completed run wrote besides its outputs (`runFilesOf`) are those that the CLI's own command writes, both ways
+ * (compareWithNative).
  */
 async function verifyRun(
   walker: Walker,
   run: number,
   before: Submitted,
   at: number,
-  runFiles: Readonly<Record<string, Buffer>> = {},
 ): Promise<Map<string, Buffer> | undefined> {
   const { page } = walker;
   const status = await runStatus(page, run);
   walker.counts[status as 'completed' | 'failed' | 'cancelled'] += 1;
   if (status === 'cancelled') return undefined;
   if (status === 'failed') {
-    // The form checks its options and inputs with the engine before a search starts: a search that
-    // it let through and that then fails is a defect (or a check the form lacks).
+    // The form checks its options and inputs with the engine before a search starts: a search that it let through and that then
+    // fails is a defect (or a check the form lacks), but for a run of an input of its own that starts with a byte order mark, which
+    // the CLI reads as a line that is not FASTA (line WQA's D10, D13): that run fails as the CLI fails its command on the same inputs.
     await pickRun(page, run);
     const text = ((await page.getByTestId('results-status').textContent()) ?? '').trim();
-    // Line WQA's D10, D13: the CLI reads a byte order mark as a line that is not FASTA, and a run of such an input ends with its error.
-    const bom = ROLES.some((role) => before.inputs[role].some((input) => input.bytes[0] === 0xef && input.bytes[1] === 0xbb && input.bytes[2] === 0xbf));
-    if (bom && /CFastaReader: Near line \d+, there's a line that doesn't look like plausible data/.test(text)) {
-      walker.notes.push(`run ${run}: failed with the reader's error on an input that starts with a byte order mark (as the CLI does)`);
+    const own = ownInputs(before, at);
+    const bom = ROLES.some((role) => {
+      const bytes = own[role]?.bytes;
+      return bytes !== undefined && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+    });
+    if (!bom) throw new StepFailure('run-failed', `run ${run} failed: ${text}`);
+    if (NATIVE === undefined) {
+      if (!/CFastaReader: Near line \d+, there's a line that doesn't look like plausible data/.test(text)) throw new StepFailure('run-failed', `run ${run} failed: ${text}`);
+      walker.notes.push(`run ${run}: failed with the reader's error on an input of its own that starts with a byte order mark (no native CLI to compare)`);
       return undefined;
     }
-    throw new StepFailure('run-failed', `run ${run} failed: ${text}`);
+    const inputsOf = (words: readonly string[]): NamedBytes[] =>
+      ROLES.flatMap((role) => {
+        const name = valueAfter(words, `-${role}`);
+        const input = own[role];
+        return name === undefined || input === undefined ? [] : [{ name, bytes: input.bytes }];
+      });
+    const { error } = await failedAsNative(walker, run, inputsOf, text);
+    walker.notes.push(`run ${run}: an input of its own starts with a byte order mark; it failed as the CLI does: ${error.slice(0, 160)}`);
+    return undefined;
   }
   const details = await runDetails(page, run);
   // The options of the argv: the changed fields, the words of Additional options and the subranges.
@@ -1140,7 +1150,7 @@ async function verifyRun(
   if (query.name === subject.name && Buffer.compare(Buffer.from(query.bytes), Buffer.from(subject.bytes)) !== 0) {
     throw new StepFailure('command-names', `run ${run}: the command line names ${query.name} for both inputs, which differ`);
   }
-  compareWithNative(walker, run, [query, subject], details.commands, stored, { format: details.own, text: warnings }, runFiles);
+  compareWithNative(walker, run, [query, subject], details.commands, stored, { format: details.own, text: warnings }, await runFilesOf(page, run));
   return stored;
 }
 
@@ -1181,12 +1191,13 @@ function runNative(directory: string, words: readonly string[], rename: (word: s
  * Runs each command of run `run` (format → its words, as the page shows them: `runDetails`) with the native CLI on `files`, and
  * compares what it writes with the run's stored output of that format (`stored`), the warnings that Run details shows with what the
  * command of the run's own output writes to its standard error (`warnings`; '' where the page shows none: the CLI then writes none,
- * also where the run's -logfile takes its messages), and each file that the run wrote besides (`runFiles`: -out_pssm,
- * -export_search_strategy) with the file of that name that the CLI writes. The CLI reads the inputs under
- * the names the command gives, which may hold characters CI's artifact upload refuses (a fixture's `<svg …>.fa`): it runs in a
- * folder outside the test's output directory, a new one for each command, and a failed comparison copies what it read and wrote
- * there under names the upload keeps (keepEvidence). Windows holds no file of such a name: there the CLI reads it under its
- * readableName.
+ * also where the run's -logfile takes its messages), and the files that the run wrote besides its outputs, which the page offers
+ * (`offered`: -logfile, -export_search_strategy, -out_pssm, -out_ascii_pssm; runFilesOf), with those that the own command writes in
+ * the CLI, both ways (runFileProblems): the warnings and the files are those of the run's own command only (nativeChecksOf). The CLI
+ * reads the inputs under the names the command gives, which may hold characters CI's artifact upload refuses (a fixture's `<svg …>.fa`):
+ * it runs in a folder outside the test's output directory (RUN_FOLDER of a new folder for each command), and a failed comparison
+ * copies what it read and wrote there under names the upload keeps (keepEvidence). Windows holds no file of such a name: there the CLI
+ * reads it under its readableName.
  */
 function compareWithNative(
   walker: Walker,
@@ -1195,15 +1206,18 @@ function compareWithNative(
   commands: ReadonlyMap<string, readonly string[]>,
   stored: ReadonlyMap<string, Buffer>,
   warnings: { readonly format: string; readonly text: string },
-  runFiles: Readonly<Record<string, Buffer>> = {},
+  offered: Readonly<Record<string, Buffer>>,
 ): void {
   const names = new Set(files.map((file) => file.name));
   const rename = (word: string): string => (names.has(word) ? readableName(word) : word);
   const asNamed = (bytes: Buffer): Buffer => files.reduce<Buffer>((output, file) => withName(output, file.name, readableName(file.name)), bytes);
   if (!commands.has(warnings.format)) throw new StepFailure('command', `run ${run}: the run's own output ${warnings.format} has no command among ${[...commands.keys()].join(' ')}`);
   for (const [format, words] of commands) {
-    const directory = nativeFolder(`losat-walk-run-${run}-`);
+    const checks = nativeChecksOf(format, warnings.format);
+    const folder = nativeFolder(`losat-walk-run-${run}-`);
+    const directory = join(folder, RUN_FOLDER);
     try {
+      mkdirSync(directory);
       for (const file of files) writeFileSync(join(directory, readableName(file.name)), file.bytes);
       const cli = runNative(directory, words, rename);
       if (cli.status !== 0) {
@@ -1224,26 +1238,30 @@ function compareWithNative(
       }
       // Line WQA's sweep 4: the page's warnings are the CLI's standard error, byte for byte.
       const said = asNamed(cli.stderr ?? Buffer.alloc(0)).toString('utf8');
-      if (format === warnings.format && said !== warnings.text) {
+      if (checks.warnings && said !== warnings.text) {
         const kept = keepEvidence(walker, `run-${run}`, files, { 'web.warnings.txt': warnings.text, [`native.${format}.stderr`]: said });
         throw new StepFailure(
           'native-warnings',
           `run ${run}: the warnings that Run details shows (${JSON.stringify(warnings.text.slice(0, 200))}) are not the CLI's standard error (${JSON.stringify(said.slice(0, 200))}) for ${words.join(' ')} (files in ${kept})`,
         );
       }
-      for (const [name, bytes] of Object.entries(runFiles)) {
-        const native = fileIfAny(join(directory, readableName(name)));
-        if (native === undefined || !native.equals(bytes)) {
-          const kept = keepEvidence(walker, `run-${run}`, files, { [`web.file.${uploadableName(name)}`]: bytes, [`native.file.${uploadableName(name)}`]: native ?? '' });
-          throw new StepFailure(
-            'native-run-file',
-            `run ${run}: the run's file ${name} (${bytes.length} bytes) differs from the CLI's (${native?.length ?? 'none'} bytes) for ${words.join(' ')} (files in ${kept})`,
-          );
+      if (checks.runFiles) {
+        // Neither the inputs that the walk wrote nor an output that the command names with -out is a file of the run's.
+        const outs = words.flatMap((word, at) => (word === '-out' && words[at + 1] !== undefined ? [words[at + 1]!] : []));
+        const skip = new Set([...files.map((file) => writtenPath(readableName(file.name))), ...outs.map(writtenPath)]);
+        const written = Object.fromEntries(Object.entries(filesUnder(folder, skip)).map(([path, bytes]) => [path, asNamed(bytes)]));
+        const problems = runFileProblems(offered, written);
+        if (problems.length > 0) {
+          const kept = keepEvidence(walker, `run-${run}`, files, {
+            ...Object.fromEntries(Object.entries(offered).map(([name, bytes]) => [`web.file.${uploadableName(name)}`, bytes])),
+            ...Object.fromEntries(Object.entries(written).map(([path, bytes]) => [`native.file.${uploadableName(path)}`, bytes])),
+          });
+          throw new StepFailure('native-run-file', `run ${run}: the run's files are not those that the CLI writes for ${words.join(' ')}: ${problems.join('; ')} (files in ${kept})`);
         }
       }
       walker.counts.compared += 1;
     } finally {
-      rmSync(directory, { recursive: true, force: true });
+      rmSync(folder, { recursive: true, force: true });
     }
   }
 }
@@ -1317,7 +1335,6 @@ const startRun: StepBody = async (walker) => {
   const { runs, refused } = await pressRun(walker, before);
   if (refused !== undefined) return `refused: ${refused}`;
   walker.pending.push({ runs, before });
-  // Back to the form at once, as a user who goes on editing does (half of the time).
   return `started ${runs.join(', ')}`;
 };
 
@@ -1564,8 +1581,10 @@ const failrun: StepBody = async (walker, draws) => {
   const command = commandShown !== '' ? commandShown : `losat blastp -query query.fa -subject subject.fa${outfmt === '' ? '' : ` -outfmt '${outfmt}'`}`;
   const cli = nativeFailed(parseShellWords(command), query, subject);
   if (cli !== undefined && !cli.stderr.includes(message)) throw new StepFailure('failrun-native-message', `the CLI says ${JSON.stringify(cli.stderr)}; the test expected ${JSON.stringify(message)} for ${command}`);
-  if (cli !== undefined && !text.includes(cli.stderr.trim().replace(/^Error: /, ''))) {
-    throw new StepFailure('failrun-words', `run ${run} says ${JSON.stringify(text)}; the CLI's error is ${JSON.stringify(cli.stderr)}`);
+  if (cli !== undefined) {
+    const warned = page.getByTestId('results-failed-diagnostics');
+    const problem = failureWordsProblem(text, (await warned.count()) > 0 ? ((await warned.textContent()) ?? '') : '', cli.stderr);
+    if (problem !== undefined) throw new StepFailure('failrun-words', `run ${run}: ${problem}`);
   }
   const outputs = page.getByTestId('results-failed-outputs');
   const shown = (await outputs.count()) > 0;
@@ -1623,10 +1642,26 @@ const printed: StepBody = async (walker, draws) => {
   const before = { ...(await submitted(walker)), expectedRuns: 1 };
   const { runs, refused } = await pressRun(walker, before, true);
   if (refused !== undefined) {
+    // A word that the page refuses is one that the CLI refuses, with the CLI's error (`blastn --help`: NCBI 2.17.0 exits 1 with its
+    // usage and `Unknown argument: "-help"`; the other words of PRINTED print, exit status 0, with inputs or without).
+    let cliNote = '';
+    if (NATIVE !== undefined) {
+      const directory = nativeFolder('losat-walk-printed-');
+      try {
+        const cli = runNative(directory, ['losat', id, word]);
+        if (cli.status === 0) throw new StepFailure('printed-refused', `${id} ${word}: the page refuses (${JSON.stringify(refused.slice(0, 200))}); the CLI prints ${cli.stdout.length} bytes, exit status 0`);
+        const problem = failureWordsProblem(refused, '', String(cli.stderr));
+        if (problem !== undefined) throw new StepFailure('printed-refusal-words', `${id} ${word}: the CLI refuses it too (${cli.status ?? cli.signal}), but ${problem}`);
+        cliNote = ` (the CLI refuses it: ${cli.status ?? cli.signal})`;
+      } finally {
+        rmSync(directory, { recursive: true, force: true });
+      }
+      walker.counts.compared += 1;
+    }
     await showTab(page, 'search');
     await page.getByTestId('param-extra').fill('');
     await settle(page);
-    return `${id} ${word}: refused: ${refused}`;
+    return `${id} ${word}: refused: ${refused}${cliNote}`;
   }
   const run = runs[0]!;
   const status = await runStatus(page, run);
@@ -1676,27 +1711,38 @@ const printed: StepBody = async (walker, draws) => {
 
 const LOGFILES = Object.freeze(['walk.log', './walk.log', 'a b.log', 'sub/dir/walk.log', 'dir/', '.', 'walk.log/', '../walk.log', "it's.log", '日本語.log', '-x.log', 'a'.repeat(260)]);
 
-/** `-logfile` with names of every shape (line WQA's D11): the run must give the CLI's bytes, or the CLI's refusal. */
+/**
+ * `-logfile` with names of every shape (line WQA's D11): the page runs the name where the CLI runs it, and its run's file of the name
+ * is the CLI's (verifyRun), or it refuses the name where the CLI refuses it, with the CLI's error.
+ */
 const logfile: StepBody = async (walker, draws) => {
   const { page } = walker;
   await showTab(page, 'search');
   await settle(page);
   await openParameters(page);
-  // Only -logfile is under test: the form's other fields and options (which the walk may have made invalid) go back to their defaults.
+  // Only -logfile is under test: the form's other fields and options (which the walk may have made invalid) go back to their
+  // defaults, and the inputs are ones that hit in the mode, so that the press decides on the name alone.
   await page.getByTestId('restore-defaults').click();
   await settle(page);
+  await setInputs(walker, {
+    query: pickFor(walker.fixtures.texts, [], alphabetOf(walker.program, 'query'), 0, 0).text,
+    subject: pickFor(walker.fixtures.texts, [], alphabetOf(walker.program, 'subject'), 0, 0.99).text,
+  });
   const name = draws.pick(LOGFILES);
   const quoted = /[\s']/.test(name) ? (name.includes("'") ? `"${name}"` : `'${name}'`) : name;
+  await openParameters(page);
   await page.getByTestId('param-extra').fill(`-logfile ${quoted}`);
-  await formChecked(page);
-  const validation = ((await page.getByTestId('argv-validation').textContent()) ?? '').trim();
-  const state = await page.getByTestId('argv-validation').getAttribute('data-state');
-  let cliNote = '';
+  // Run LOSAT checks the words before it starts a run (src/application/draft.ts prepareAndEnqueue: validationSettled), so the press
+  // is the form's verdict on the name: runs, or a refusal.
+  await settle(page);
+  const before = await submitted(walker);
+  const { runs, refused } = await pressRun(walker, before);
+  let note = `${JSON.stringify(name.slice(0, 40))}: ${refused === undefined ? `runs ${runs.join(', ')}` : `refused ${JSON.stringify(refused.slice(0, 120))}`}`;
   if (NATIVE !== undefined) {
     // What does the CLI say for this name, on a tiny search? It runs a folder down in a temporary folder, so that a name in the
     // folder above (../walk.log) stays in the temporary folder.
     const folder = nativeFolder('losat-walk-logfile-');
-    const directory = join(folder, 'run');
+    const directory = join(folder, RUN_FOLDER);
     let cli: SpawnSyncReturns<Buffer>;
     try {
       mkdirSync(directory);
@@ -1705,12 +1751,17 @@ const logfile: StepBody = async (walker, draws) => {
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
-    cliNote = ` cli rc ${cli.status}${cli.status === 0 ? '' : ` ${String(cli.stderr).trim().slice(0, 120)}`}`;
-    if ((cli.status === 0) !== (state === 'ok') && !name.includes('..')) {
-      throw new StepFailure('logfile-validation', `-logfile ${JSON.stringify(name)}: the CLI ${cli.status === 0 ? 'runs' : `refuses (${String(cli.stderr).trim().slice(0, 160)})`}; the form says ${state}: ${JSON.stringify(validation.slice(0, 200))}`);
+    note += ` cli rc ${cli.status}${cli.status === 0 ? '' : ` ${String(cli.stderr).trim().slice(0, 120)}`}`;
+    if ((cli.status === 0) !== (refused === undefined) && !name.includes('..')) {
+      throw new StepFailure('logfile-validation', `-logfile ${JSON.stringify(name)}: the CLI ${cli.status === 0 ? 'runs' : `refuses (${String(cli.stderr).trim().slice(0, 160)})`}; the page ${refused === undefined ? 'runs' : `refuses: ${JSON.stringify(refused.slice(0, 200))}`}`);
+    }
+    if (refused !== undefined && cli.status !== 0) {
+      const problem = failureWordsProblem(refused, '', String(cli.stderr));
+      if (problem !== undefined) throw new StepFailure('logfile-words', `-logfile ${JSON.stringify(name)}: both refuse, but ${problem}`);
     }
   }
-  return `${JSON.stringify(name.slice(0, 40))}: ${state}${cliNote}`;
+  for (const [at, run] of runs.entries()) await verifyRun(walker, run, before, at);
+  return note;
 };
 
 /**
@@ -1879,9 +1930,6 @@ async function pressRunOne(walker: Walker): Promise<{ run?: number; refused?: st
   const { page } = walker;
   await showTab(page, 'search');
   await settle(page);
-  if (await page.getByTestId('run-losat').isDisabled()) {
-    return { refused: `Run LOSAT is disabled: ${((await page.getByTestId('argv-validation').textContent()) ?? '').trim().slice(0, 200)}` };
-  }
   await page.getByTestId('run-losat').click();
   await expect
     .poll(async () => ((await tabShown(page, 'results')) ? 'started' : (await page.getByTestId('search-message').count()) > 0 ? 'refused' : 'waiting'), { timeout: 15_000 })
@@ -1915,19 +1963,25 @@ async function runFilesOf(page: Page, run: number): Promise<Record<string, Buffe
 }
 
 /**
- * A database run that failed must be one that the native CLI fails too: the command that Run details shows, on the same files.
- * Returns the CLI's error; a run that the CLI completes is a failure of the step.
+ * A run that failed must be one that the native CLI fails too, saying the same: the command that Run details shows, on the run's
+ * files (`inputsOf` the command's words, under the names it gives them). The warnings that the page shows before its error are the
+ * start of the CLI's standard error, and the page's message (`text`) carries the CLI's error (failureWordsProblem): a run that the
+ * page fails for a reason of its own (a file it did not mount) fails the step even where the CLI fails for another. Returns the
+ * CLI's error and the command's words.
  */
-async function failedAsNative(walker: Walker, run: number, files: readonly NamedBytes[], query: Uint8Array, text: string): Promise<string> {
+async function failedAsNative(walker: Walker, run: number, inputsOf: (words: readonly string[]) => NamedBytes[], text: string): Promise<{ error: string; words: string[] }> {
   const { page } = walker;
+  const warned = page.getByTestId('results-failed-diagnostics');
+  const shown = (await warned.count()) > 0 ? ((await warned.textContent()) ?? '') : '';
   if ((await page.getByTestId('results-view-details').count()) > 0) await page.getByTestId('results-view-details').click();
-  const shown = page.locator('[data-testid^="run-command-"]');
-  if ((await shown.count()) === 0) throw new StepFailure('run-failed', `run ${run} failed and Run details shows no command: ${text}`);
-  const words = parseShellWords(((await shown.first().textContent()) ?? '').trim());
-  // The pasted query, under the name that the command gives it.
-  const inputs = words.includes('-query') ? [...files, { name: words[words.indexOf('-query') + 1] ?? '', bytes: query }] : files;
-  const directory = nativeFolder(`losat-walk-run-${run}-`);
+  const commands = page.locator('[data-testid^="run-command-"]');
+  if ((await commands.count()) === 0) throw new StepFailure('run-failed', `run ${run} failed and Run details shows no command: ${text}`);
+  const words = parseShellWords(((await commands.first().textContent()) ?? '').trim());
+  const inputs = inputsOf(words);
+  const folder = nativeFolder(`losat-walk-run-${run}-`);
+  const directory = join(folder, RUN_FOLDER);
   try {
+    mkdirSync(directory);
     for (const file of inputs) writeFileSync(join(directory, readableName(file.name)), file.bytes);
     const names = new Set(inputs.map((file) => file.name));
     const cli = runNative(directory, words, (word) => (names.has(word) ? readableName(word) : word));
@@ -1935,9 +1989,15 @@ async function failedAsNative(walker: Walker, run: number, files: readonly Named
       const kept = keepEvidence(walker, `run-${run}`, inputs, { 'native.out': cli.stdout, 'native.stderr': cli.stderr });
       throw new StepFailure('run-failed', `run ${run} failed (${text}); the CLI completes its command ${words.join(' ')} (files in ${kept})`);
     }
-    return String(cli.stderr).trim();
+    const said = inputs.reduce<Buffer>((output, file) => withName(output, file.name, readableName(file.name)), cli.stderr ?? Buffer.alloc(0)).toString('utf8');
+    const problem = failureWordsProblem(text, shown, said);
+    if (problem !== undefined) {
+      const kept = keepEvidence(walker, `run-${run}`, inputs, { 'web.status.txt': text, 'web.warnings.txt': shown, 'native.stderr': said });
+      throw new StepFailure('failed-words', `run ${run} failed as the CLI does, but ${problem} for ${words.join(' ')} (files in ${kept})`);
+    }
+    return { error: said.trim(), words };
   } finally {
-    rmSync(directory, { recursive: true, force: true });
+    rmSync(folder, { recursive: true, force: true });
   }
 }
 
@@ -1963,32 +2023,47 @@ const database: StepBody = async (walker, draws) => {
   await expect(page.getByTestId('subject-db-meta')).toBeVisible({ timeout: SETTLE_TIMEOUT });
   const files: NamedBytes[] = db.files.map((path) => ({ name: basename(path), bytes: readFileSync(path) }));
   let note = db.label;
+  // The database that the run searches: the one drawn among those that the picker offers, or the folder's only one.
+  let chosen: string;
   const select = page.getByTestId('subject-db-select');
   if ((await select.count()) > 0) {
-    const name = draws.pick(await select.locator('option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value)));
-    await select.selectOption(name);
-    note += ` ${name}`;
+    chosen = draws.pick(await select.locator('option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value)));
+    await select.selectOption(chosen);
+    note += ` ${chosen}`;
+  } else {
+    const names = databaseNames(files.map((file) => file.name));
+    if (names.length !== 1) throw new StepFailure('database-choice', `the folder ${db.label} holds the databases ${names.join(' ')}; the page offers no choice among them`);
+    chosen = names[0]!;
   }
+  // The options that the filter or mask set puts in the argv, with their values (databaseArgvProblems).
+  const options: Array<[string, string]> = [];
   // A mask is set only on a database that holds masks: a mask algorithm that the database lacks is a filter of another kind.
   const set = filter === 'mask' ? (db.maskAlgorithm === undefined ? 'none' : 'mask') : filter;
   note += ` ${set}`;
   if (set !== 'none') {
     const details = page.getByTestId('subject-db-filters');
     if (!(await details.evaluate((element) => (element as HTMLDetailsElement).open))) await page.getByTestId('subject-db-filters-toggle').click();
-    if (set === 'taxids' || set === 'negative_taxids') await page.getByTestId(`db-filter-${set}`).fill('9606');
-    else if (set === 'seqidlist') {
+    if (set === 'taxids' || set === 'negative_taxids') {
+      await page.getByTestId(`db-filter-${set}`).fill('9606');
+      options.push([`-${set}`, '9606']);
+    } else if (set === 'seqidlist') {
       const list = data.seqidLists[kind];
       await page.getByTestId('db-filter-seqidlist-input').setInputFiles(list);
       files.push({ name: basename(list), bytes: readFileSync(list) });
+      options.push(['-seqidlist', basename(list)]);
     } else {
       const mode = draws.pick(['soft', 'hard'] as const);
       await page.getByTestId('db-mask-mode').selectOption(mode);
       await page.getByTestId('db-mask-algorithm').fill(db.maskAlgorithm!);
+      options.push([`-db_${mode}_mask`, db.maskAlgorithm!]);
       note += ` ${mode} ${db.maskAlgorithm}`;
     }
   }
-  await formChecked(page);
+  // Run LOSAT checks the words before it starts a run (src/application/draft.ts prepareAndEnqueue: validationSettled).
+  await settle(page);
   const { run, refused } = await pressRunOne(walker);
+  // A refusal is not judged here: the form holds the fields that the walk's steps left, which may be invalid in the mode, and the
+  // words of a refused press have no command to run in the CLI.
   if (refused !== undefined) note += ` refused: ${refused.slice(0, 160)}`;
   else {
     const status = await runStatus(page, run!);
@@ -1997,9 +2072,19 @@ const database: StepBody = async (walker, draws) => {
       await pickRun(page, run!);
       const text = ((await page.getByTestId('results-status').textContent()) ?? '').trim();
       const query = expectedInputs(walker.model.query, [0])[0]?.bytes ?? new Uint8Array();
-      note += ` run ${run} failed as the CLI does: ${(await failedAsNative(walker, run!, files, query, text)).slice(0, 160)}`;
+      const named = (words: readonly string[]): NamedBytes[] => {
+        const name = valueAfter(words, '-query');
+        return name === undefined ? files : [...files, { name, bytes: query }];
+      };
+      const { error, words } = await failedAsNative(walker, run!, named, text);
+      const problems = databaseArgvProblems(words, chosen, options);
+      if (problems.length > 0) throw new StepFailure('database-argv', `database run ${run}: its command ${words.join(' ')} says ${problems.join('; ')}`);
+      note += ` run ${run} failed as the CLI does: ${error.slice(0, 160)}`;
     } else if (status === 'completed') {
       const details = await runDetails(page, run!);
+      const words = details.commands.get(details.own)!;
+      const problems = databaseArgvProblems(words, chosen, options);
+      if (problems.length > 0) throw new StepFailure('database-argv', `database run ${run}: its command ${words.join(' ')} says ${problems.join('; ')}`);
       const { stored, warnings } = await runOutputs(page, run!, details.commands);
       // The pasted query is a file of LOSAT's that the page offers under the command's name, holding the pasted text's bytes.
       const offered = await offeredInput(page, 'query');
@@ -2008,7 +2093,7 @@ const database: StepBody = async (walker, draws) => {
       if (expected !== undefined && Buffer.compare(Buffer.from(expected.bytes), offered.bytes) !== 0) {
         throw new StepFailure('offered-bytes', `database run ${run}: the query file ${offered.name} that the page offers (${offered.bytes.length} bytes) is not the pasted text (${expected.bytes.length} bytes)`);
       }
-      if (NATIVE !== undefined) compareWithNative(walker, run!, [...files, offered], details.commands, stored, { format: details.own, text: warnings });
+      if (NATIVE !== undefined) compareWithNative(walker, run!, [...files, offered], details.commands, stored, { format: details.own, text: warnings }, await runFilesOf(page, run!));
       note += ` run ${run} completed`;
     }
   }
@@ -2054,22 +2139,21 @@ const psiround: StepBody = async (walker, draws) => {
     await page.getByTestId('param-out_pssm').fill('walk.pssm');
     await page.getByTestId('param-out_ascii_pssm').fill('walk.ascii');
   }
-  await formChecked(page);
+  // Run LOSAT checks the words before it starts a run (src/application/draft.ts prepareAndEnqueue: validationSettled).
+  await settle(page);
   const before = await submitted(walker);
   const { runs, refused } = await pressRun(walker, before);
   let note = `rounds ${rounds}${pssm ? ' +pssm' : ''}`;
   if (refused !== undefined) note += ` refused: ${refused.slice(0, 160)}`;
   for (const [at, run] of runs.entries()) {
-    const runFiles = pssm && (await runStatus(page, run)) === 'completed' ? await runFilesOf(page, run) : {};
-    const stored = await verifyRun(walker, run, before, at, runFiles);
+    // verifyRun compares the run's files (walk.pssm, walk.ascii) with those that the CLI's command writes, both ways.
+    const stored = await verifyRun(walker, run, before, at);
     if (stored === undefined) continue;
     // The page's round picker holds as many rounds as outfmt 0 reports for the query shown (the first): outfmt 0 prints "Results
     // from round N" before each query's "Query=" line.
     await pickRun(page, run);
     await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', String(run), { timeout: SETTLE_TIMEOUT });
     await page.getByTestId('results-view-hits').click();
-    await page.getByTestId('results-round').waitFor({ timeout: 5_000 }).catch(() => undefined);
-    const picker = await page.getByTestId('results-round').evaluateAll((list) => list.map((select) => (select as HTMLSelectElement).options.length));
     const roundsOf = new Map<string, Set<string>>();
     let round = '';
     let firstName: string | undefined;
@@ -2082,6 +2166,11 @@ const psiround: StepBody = async (walker, draws) => {
       }
     }
     const headings = firstName === undefined ? 0 : (roundsOf.get(firstName)?.size ?? 0);
+    // The rounds that outfmt 0 reports decide what to wait for: a picker where there are several, none where there is one.
+    const round = page.getByTestId('results-round');
+    if (headings > 1) await expect(round.first()).toBeVisible({ timeout: SETTLE_TIMEOUT }).catch(() => undefined);
+    else await expect(round).toHaveCount(0, { timeout: SETTLE_TIMEOUT }).catch(() => undefined);
+    const picker = await round.evaluateAll((list) => list.map((select) => (select as HTMLSelectElement).options.length));
     if (((picker[0] ?? 0) > 1 || headings > 1) && (picker[0] ?? 0) !== headings) {
       throw new StepFailure('psi-rounds', `run ${run}: the round picker has ${picker[0] ?? 0} rounds; outfmt 0 reports ${headings}`);
     }
@@ -2102,7 +2191,7 @@ const psiround: StepBody = async (walker, draws) => {
   return note;
 };
 
-/** -export_search_strategy NAME on the form as the walk left it: checked as every run, and the strategy file is the CLI's, byte for byte. */
+/** -export_search_strategy NAME on the form as the walk left it: checked as every run, whose files (the strategy file) verifyRun compares with the CLI's, both ways. */
 const strategy: StepBody = async (walker, draws) => {
   const { page } = walker;
   await showTab(page, 'search');
@@ -2112,19 +2201,14 @@ const strategy: StepBody = async (walker, draws) => {
   const extra = page.getByTestId('param-extra');
   const kept = await extra.inputValue();
   await extra.fill(`${kept} -export_search_strategy ${name.includes(' ') ? `'${name}'` : name}`.trim());
-  await formChecked(page);
+  // Run LOSAT checks the words before it starts a run (src/application/draft.ts prepareAndEnqueue: validationSettled).
+  await settle(page);
   const before = await submitted(walker);
   const { runs, refused } = await pressRun(walker, before);
   let note = name;
   if (refused !== undefined) note += ` refused: ${refused.slice(0, 160)}`;
   for (const [at, run] of runs.entries()) {
-    let runFiles: Record<string, Buffer> = {};
-    if ((await runStatus(page, run)) === 'completed') {
-      const written = await runFilesOf(page, run);
-      if (written[name] === undefined) throw new StepFailure('strategy-file', `run ${run}: no file ${name} among the run's files (${Object.keys(written).join(', ')})`);
-      runFiles = { [name]: written[name] };
-    }
-    await verifyRun(walker, run, before, at, runFiles);
+    await verifyRun(walker, run, before, at);
     note += ` run ${run} ${await page.getByTestId(`run-${run}-option`).getAttribute('data-status')}`;
   }
   await showTab(page, 'search');

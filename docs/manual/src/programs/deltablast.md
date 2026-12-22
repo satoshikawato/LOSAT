@@ -72,6 +72,7 @@ Writes `-outfmt` `0`–`16`, `18`, and `20` (custom fields on `6`, `7`, `10`, `2
   - under `-show_domain_hits`: `-rpsdb` ID collisions (pre-search in one-batch runs when `-rpsdb` or `-db` holds an unserved matching/equivalent ID, or in a batch-ending report when a hit ID may be served by `-rpsdb` and matches a batch query; other `-rpsdb`-held hits write the domain sequence), damaged taxonomy DBs logging messages on `-rpsdb` (or `-db` with rounds), or failed `-rpsdb` loads in deferred reports;
   - in a batch-ending report showing the query as a `-db` sequence: a reported `-db` hit matching a next-batch query ID;
   - with rounds and `-parse_deflines`: a batch whose first query shares the ID of the prior batch's first query or trailing matching-Seq-id run when either batch holds multiple queries.
+- **`-outfmt` `6` and `7` with `-db` and `-show_domain_hits`**: an `slen` row (with no field that names the subject or reads its title, taxonomy, or strand) on a `-db` hit that loads normally from `-db` while `-rpsdb`'s lookup of its ID gives a sequence of another length, when prefetch is off (`PRE_FETCH_SEQS_LIMIT=0`) in a later round (`-num_iterations` 2 or more), prefetch fails, or the row also has a field that reads the aligned letters (such as `qseq`, `sseq`, `pident`, `mismatch`, `positive`, `ppos`, `btop`, or `nident`).
 
 ## Examples
 

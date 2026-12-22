@@ -3858,7 +3858,8 @@ handle that the id matches weakly (`IsBetter`), and every report shows that quer
 - `qpp_wpir_ab.faa`: `pir||KCPIR7` twice (`qpp_weak_pir_2` then `_1`), which `pir|KCPIR7|` matches weakly.
 - `qpp_wver_12.faa`, `qnn_wver_12.fna`: `gb|KCW91004.1|` then `gb|KCW91004.2|` (`q*_weak_unver_1` then `_2`);
   `qpp_wver_21.faa` the two ids the other way: `gb|KCW91004|` matches both weakly and shows as the query of the later
-  version.
+  version. In psiblast's BLAST XML, one query a batch, NCBI shows `gb|KCW91004.1|` for both, the first query's lookup,
+  which its scope keeps for the run; LOSAT refuses it there (row `db.x72g.ps.wver_12.f5.reject`).
 - `qpp_wname_ab.faa`: `gb||KCNAMEE` twice (`qpp_weak_name_2` then `_1`), which `gb|KCW91005.1|KCNAMEE` matches weakly.
 - `qpp_disp_ab.faa`, `qnn_disp_ab.fna`: `lcl|kcd8` twice (`../x76/qpp_disp_2` then `_1`, `../kb12c/qnn_disp_2` then
   `_1`), the display id of `gi|91008|lcl|kcd8`: its description line (outfmt 0) writes the first query's title.

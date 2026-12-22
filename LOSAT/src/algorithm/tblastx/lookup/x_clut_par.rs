@@ -1219,11 +1219,44 @@ fn x_with_board<R>(f: impl FnOnce(Option<&XGang>) -> R) -> R {
 /// `par_iter` or `rayon::join` in an item would wait in the pool, and none is reachable there) and
 /// depends only on its inputs, and a joiner takes only items of a pass that is open. An item that
 /// panics on a joiner makes the building thread panic too once the pass has closed (`XGang::post`).
-pub(crate) struct XBuildBoard(XGang);
+/// A thread that finds no pass to take waits on the board (`wait`) instead of spinning: a pass
+/// posted, or the end of the build it waits for (`wake`), wakes it.
+pub(crate) struct XBuildBoard(XGang, AtomicUsize);
 
 impl XBuildBoard {
     pub(crate) fn new() -> Self {
-        Self(XGang::new(1))
+        Self(XGang::new(1), AtomicUsize::new(0))
+    }
+
+    /// The board's generation: raised by each pass posted and by each `wake`. Read before a
+    /// waiting thread looks at what it waits for, it is what that thread's `wait` waits past.
+    pub(crate) fn generation(&self) -> usize {
+        self.0.generation.load(Ordering::Acquire)
+    }
+
+    /// Sleeps until the board's generation is no longer `seen` (`generation`): a pass is posted or
+    /// a build's end is announced (`wake`) after `seen` was read. It returns at once if one was.
+    pub(crate) fn wait(&self, seen: usize) {
+        let mut slot = self.0.lock();
+        while slot.generation == seen {
+            slot = self
+                .0
+                .posted
+                .wait(slot)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    /// Wakes the threads waiting on the board (`wait`), with no pass posted: the end of a build,
+    /// told after the state those threads wait for is set, so that they look at it again.
+    pub(crate) fn wake(&self) {
+        {
+            let mut slot = self.0.lock();
+            slot.generation += 1;
+            self.1.fetch_add(1, Ordering::Relaxed);
+            self.0.generation.store(slot.generation, Ordering::Release);
+        }
+        self.0.posted.notify_all();
     }
 
     /// Takes items of the pass open on the board, if any; returns whether it took one. `drained`
@@ -1239,10 +1272,11 @@ impl XBuildBoard {
         f()
     }
 
-    /// The passes posted on the board so far (its generation: a board is never closed), for the
-    /// flow's `LOSAT_TIMING` line (`blastx/x_timing.rs` `subject_flow`).
+    /// The passes posted on the board so far (its generation less the `wake`s: a board is never
+    /// closed), for the flow's `LOSAT_TIMING` line (`blastx/x_timing.rs` `subject_flow`).
     pub(crate) fn posted_passes(&self) -> usize {
-        self.0.generation.load(Ordering::Acquire)
+        let _slot = self.0.lock();
+        self.0.generation.load(Ordering::Acquire) - self.1.load(Ordering::Relaxed)
     }
 }
 

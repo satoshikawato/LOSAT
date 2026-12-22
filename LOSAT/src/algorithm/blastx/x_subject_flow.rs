@@ -518,14 +518,15 @@ struct XSetups<'s> {
     board: XBuildBoard,
 }
 
-// No NCBI counterpart: marks a chunk's setup `Failed` if making it unwinds, so that the threads
-// waiting for it stop waiting (the loop's thread passes the panic on).
-struct XUnbuilt<'a>(&'a std::sync::Mutex<XSetupState>, bool);
+// No NCBI counterpart: marks a chunk's setup `Failed` if making it unwinds, and wakes the threads
+// waiting for it on the board, so that they stop waiting (the loop's thread passes the panic on).
+struct XUnbuilt<'a>(&'a std::sync::Mutex<XSetupState>, &'a XBuildBoard, bool);
 
 impl Drop for XUnbuilt<'_> {
     fn drop(&mut self) {
-        if self.1 {
+        if self.2 {
             *x_lock(self.0) = XSetupState::Failed;
+            self.1.wake();
         }
     }
 }
@@ -538,7 +539,7 @@ impl XSetups<'_> {
     fn make(&self, c: usize, opened: impl FnOnce()) -> Result<Option<std::sync::Arc<XChunkReady>>> {
         let slot = &self.slots[c];
         *x_lock(slot) = XSetupState::Building;
-        let mut unbuilt = XUnbuilt(slot, true);
+        let mut unbuilt = XUnbuilt(slot, &self.board, true);
         opened();
         let (state, made) = match self.board.build(|| (self.make)(c)) {
             Ok(Some(setup)) => {
@@ -562,18 +563,25 @@ impl XSetups<'_> {
             Ok(None) => (XSetupState::Skipped, Ok(None)),
             Err(error) => (XSetupState::Failed, Err(error)),
         };
-        unbuilt.1 = false;
+        unbuilt.2 = false;
         *x_lock(slot) = state;
+        // The helpers waiting on the board for this setup look at its slot again.
+        self.board.wake();
         made
     }
 
     // No NCBI counterpart: chunk `c`'s setup for a helper that took one of its tasks, waited for
     // while the loop's thread makes it (a large chunk's table takes seconds even in parts), the
-    // helper taking items of its lookup table's build from the board meanwhile, and spinning, then
-    // yielding, through the build's serial steps.
+    // helper taking items of its lookup table's build from the board meanwhile, and through the
+    // build's serial steps spinning a little, then sleeping on the board until a pass is posted or
+    // the setup is made (`XBuildBoard::wait`). A wait that spun, then yielded, held a CPU per
+    // helper there (31 helpers at 32 threads, fly 2L 50 kb x the fly proteins: 0.8 s of system
+    // time against 0.1 s when the next chunk's setup was made ahead), beside the threads building.
     fn get(&self, c: usize) -> XGot {
         let (mut idle, mut drained) = (0u32, 0usize);
         loop {
+            // Read before the slot: a pass posted or the setup's end after it ends the wait below.
+            let seen = self.board.generation();
             match &*x_lock(&self.slots[c]) {
                 XSetupState::Ready(ready) => return XGot::Ready(std::sync::Arc::clone(ready)),
                 XSetupState::Skipped => return XGot::Skipped,
@@ -589,7 +597,8 @@ impl XSetups<'_> {
             if idle < 128 {
                 std::hint::spin_loop();
             } else {
-                std::thread::yield_now();
+                self.board.wait(seen);
+                idle = 0;
             }
         }
     }

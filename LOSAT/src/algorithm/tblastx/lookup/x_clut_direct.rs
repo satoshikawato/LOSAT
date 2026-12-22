@@ -189,6 +189,15 @@ impl XBuildBoard {
         f()
     }
 
+    pub(crate) fn generation(&self) -> usize {
+        0
+    }
+
+    // No thread waits on a board without the pool's threads.
+    pub(crate) fn wait(&self, _seen: usize) {}
+
+    pub(crate) fn wake(&self) {}
+
     pub(crate) fn posted_passes(&self) -> usize {
         0
     }

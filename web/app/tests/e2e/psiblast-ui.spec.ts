@@ -183,7 +183,8 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
       // The CLI's `psiblast -query tk.faa -subject ps5_subj_two.faa -phi_pattern ploop.pat -outfmt 0`: its two description
       // tables ("Significant alignments for pattern occurrence N at position P") with each row's Score (Bits) and E Value
       // (Max Score and E value here), and the occurrence's alignments of each subject: the sum of their bit scores (Total
-      // Score), the part of the 398 query letters they cover (Query Cover) and the identities of the first (Per. Ident).
+      // Score) and the part of the 398 query letters they cover (Query Cover). Per. Ident is 0.00%: NCBI's PHI-BLAST
+      // traceback counts no identities, so the Seq-align that NCBI's table reads has `num_ident` 0 (docs/web/abi_v2.md §8).
       await expect(page.getByTestId('subject-table')).toHaveCount(2);
       type Row = readonly [sseqid: string, max: string, total: string, cover: string, evalue: string, ident: string];
       const expectTable = async (occurrence: number, position: number, rows: readonly Row[]) => {
@@ -210,17 +211,16 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
         // Every row has its values: none reads "No value".
         await expect(table.locator('.visually-hidden', { hasText: 'No value' })).toHaveCount(0);
       };
-      // Occurrence 1: BDT63550.1 one alignment (query 10-191, 79/188); BDT63556.1 two (3.6 bits, query 20-33, 6/14;
-      // 1.3 bits, query 18-29).
+      // Occurrence 1: BDT63550.1 one alignment (query 10-191); BDT63556.1 two (3.6 bits, query 20-33; 1.3 bits, query
+      // 18-29).
       await expectTable(1, 20, [
-        ['BDT63550.1', '116', '116', '46%', '7e-35', '42.02%'],
-        ['BDT63556.1', '3.6', '4.9', '4%', '0.50', '42.86%'],
+        ['BDT63550.1', '116', '116', '46%', '7e-35', '0.00%'],
+        ['BDT63556.1', '3.6', '4.9', '4%', '0.50', '0.00%'],
       ]);
-      // Occurrence 2: BDT63556.1 two (5.8 bits, query 207-284, 16/85; 4.5 bits, query 207-223); BDT63550.1 one (query
-      // 200-217, 7/18).
+      // Occurrence 2: BDT63556.1 two (5.8 bits, query 207-284; 4.5 bits, query 207-223); BDT63550.1 one (query 200-217).
       await expectTable(2, 209, [
-        ['BDT63556.1', '5.8', '10.3', '20%', '0.11', '18.82%'],
-        ['BDT63550.1', '3.9', '3.9', '5%', '0.40', '38.89%'],
+        ['BDT63556.1', '5.8', '10.3', '20%', '0.11', '0.00%'],
+        ['BDT63550.1', '3.9', '3.9', '5%', '0.40', '0.00%'],
       ]);
     }
   });

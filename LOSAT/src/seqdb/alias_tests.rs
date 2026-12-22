@@ -2125,6 +2125,106 @@ fn the_split_reads_each_folder_once_and_keeps_the_others() {
     assert!(!super::AbsentFiles::default().contains(&b.join("db.pin")));
 }
 
+// PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
+/// The removal of a database found in the output's folder takes all its listed files and keeps
+/// the volumes of the working directory that NCBI's removal takes for those its alias file names
+/// (`OldDbFiles::local_copies`), which the run's later look-ups take for absent: a volume's entry
+/// finds the files that NCBI's removal names for it, however the folder is spelled. A local copy
+/// in the output's folder (where the run writes its own volumes) and one that is a volume
+/// removed (the same folder and name, another spelling) are not kept. Of a database found
+/// outside the output's folder the split keeps its own files outside it as well.
+#[test]
+fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
+    let dir = crate::utils::test_dir::TempDir::unique("losat-2199-local");
+    let (b, cwd, other) = (dir.join("b"), dir.join("w"), dir.join("o"));
+    for folder in [&b, &cwd, &other] {
+        std::fs::create_dir_all(folder).unwrap();
+    }
+    let text = |path: PathBuf| path.into_os_string().into_string().unwrap().into_bytes();
+    let listed = |volumes: &[PathBuf], alias_files: &[PathBuf], local: &[PathBuf]| {
+        let bytes = |paths: &[PathBuf]| paths.iter().cloned().map(text).collect::<Vec<_>>();
+        super::OldDbFiles {
+            files: (bytes(volumes), bytes(alias_files)),
+            local_copies: bytes(local),
+        }
+    };
+    let mut output = super::OutputFolder::of(&text(b.join("db")));
+    let (removed, kept) = output.removal(
+        listed(
+            &[b.join("db.00"), b.join("db.01")],
+            &[b.join("db.pal")],
+            &[cwd.join("db.00"), cwd.join("db.01")],
+        ),
+        false,
+        SeqType::Protein,
+    );
+    assert_eq!(
+        removed,
+        (
+            vec![text(b.join("db.00")), text(b.join("db.01"))],
+            vec![text(b.join("db.pal"))]
+        )
+    );
+    for held in [
+        cwd.join("db.00.pin"),
+        cwd.join("db.01.phr"),
+        b.join("..").join("w").join("db.00.psq"),
+    ] {
+        assert!(kept.contains(&held), "{held:?}");
+    }
+    for other_file in [
+        b.join("db.00.pin"),
+        b.join("db.pal"),
+        cwd.join("db.pal"),
+        cwd.join("db.02.pin"),
+        cwd.join("db.00.nin"),
+    ] {
+        assert!(!kept.contains(&other_file), "{other_file:?}");
+    }
+
+    // The working directory is the output's folder, or the local copy is the volume removed.
+    let mut output = super::OutputFolder::of(&text(cwd.join("db")));
+    let (_, kept) = output.removal(
+        listed(&[other.join("v")], &[cwd.join("db.pal")], &[cwd.join("v")]),
+        false,
+        SeqType::Protein,
+    );
+    assert_eq!(kept, super::AbsentFiles::default());
+    let mut output = super::OutputFolder::of(&text(b.join("db")));
+    std::fs::create_dir_all(cwd.join("x")).unwrap();
+    let (_, kept) = output.removal(
+        listed(
+            &[cwd.join("x").join("..").join("u")],
+            &[b.join("db.pal")],
+            &[cwd.join("u")],
+        ),
+        false,
+        SeqType::Protein,
+    );
+    assert_eq!(kept, super::AbsentFiles::default());
+
+    // Found outside the output's folder: the split keeps that database's own files outside it.
+    let mut output = super::OutputFolder::of(&text(b.join("db")));
+    let (removed, kept) = output.removal(
+        listed(
+            &[other.join("db.00"), b.join("db.01")],
+            &[other.join("db.pal")],
+            &[cwd.join("db.00")],
+        ),
+        true,
+        SeqType::Protein,
+    );
+    assert_eq!(removed, (vec![text(b.join("db.01"))], Vec::new()));
+    for held in [
+        other.join("db.00.pin"),
+        other.join("db.pal"),
+        cwd.join("db.00.pin"),
+    ] {
+        assert!(kept.contains(&held), "{held:?}");
+    }
+    assert!(!kept.contains(&b.join("db.01.pin")));
+}
+
 // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
 /// The look-up tells, as it walks the search path, whether it found a name by its spelling
 /// (`Found::by_spelling`): a relative name along the working directory's part of the search path,

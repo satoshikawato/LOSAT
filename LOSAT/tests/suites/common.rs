@@ -107,6 +107,8 @@ mod makeblastdb_closed_pipe;
 mod makeblastdb_failed_index;
 #[path = "../makeblastdb_gi_mask.rs"]
 mod makeblastdb_gi_mask;
+#[path = "../makeblastdb_kept_volumes.rs"]
+mod makeblastdb_kept_volumes;
 #[path = "../makeblastdb_long_cwd.rs"]
 mod makeblastdb_long_cwd;
 #[path = "../makeblastdb_ncbi_exceptions.rs"]

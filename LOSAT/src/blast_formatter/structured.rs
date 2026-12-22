@@ -1021,7 +1021,11 @@ impl Document {
         };
         let mut lookups = QueryLookups::new();
         let mut blocks: Vec<usize> = Vec::with_capacity(sets.len());
+        // The FASTA ids of the hits' subjects that no Bioseq holds, in the order first seen, and
+        // each one's place among them.
         let mut unscoped: Vec<Vec<u8>> = Vec::new();
+        let mut unscoped_at: rustc_hash::FxHashMap<Vec<u8>, usize> =
+            rustc_hash::FxHashMap::default();
         let formats = inputs.formats();
         let unheld = |id: &ParsedSeqId| -> Result<bool> {
             Ok(inputs.database.is_none() && scope.holds_none(id, formats)?)
@@ -1089,11 +1093,12 @@ impl Document {
                     } else {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
-                        let at = unscoped.iter().position(|seen| *seen == fasta_id);
-                        HitSubject::Unscoped(at.unwrap_or_else(|| {
-                            unscoped.push(fasta_id);
-                            unscoped.len() - 1
-                        }))
+                        let next = unscoped.len();
+                        let at = *unscoped_at.entry(fasta_id).or_insert_with_key(|fasta_id| {
+                            unscoped.push(fasta_id.clone());
+                            next
+                        });
+                        HitSubject::Unscoped(at)
                     };
                     groups.push(HitGroup {
                         subject,

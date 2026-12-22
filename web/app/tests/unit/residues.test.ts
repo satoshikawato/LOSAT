@@ -333,9 +333,29 @@ describe('the titles of the records of a run', () => {
     const runId = await search(coordinator, { program: 'blastp', query: { text: fasta }, subject: { text: '>s1 of the subject\nMKVLAA\n' }, parameters: [], requestedThreads: 'auto' });
     const file = open();
     const requests = lines.map((_, position) => query(runId, position, 6, 1, 6));
-    expect(await titlesOf(file, [...requests, { ...query(runId, 0, 6, 1, 6), source: 'subject' }])).toEqual(['first  title', '', '', 'one', 'three', '', 'of the subject']);
+    expect(await titlesOf(file, [...requests, { ...query(runId, 0, 6, 1, 6), source: 'subject' }])).toEqual(['first  title', '', '', 'one', '  three', '', 'of the subject']);
     // As a file of some of them asks.
-    expect(await titlesOf(file, [requests[0]!, requests[4]!])).toEqual(['first  title', 'three']);
+    expect(await titlesOf(file, [requests[0]!, requests[4]!])).toEqual(['first  title', '  three']);
+  });
+
+  it("are the titles that NCBI's reader keeps of a -subject record, after the ID and its space", async () => {
+    // BLAST+ 2.17.0 `blastn -query q.fa -subject s.fa -outfmt 11` (2026-12-22): the `title` of each subject Bioseq, which
+    // begins with the ID that the results show (outfmt 6 sseqid). The spaces around the line go; those in it stay; a TAB
+    // ends the line that the reader keeps.
+    const ncbi: ReadonlyArray<readonly [defline: string, title: string]> = [
+      ['>s1   spaced   title  ', 's1   spaced   title'],
+      ['>s2\ttabbed\ttitle\t', 's2'],
+      ['> s3 after a space', 's3 after a space'],
+      ['>s4', 's4'],
+      ['>s5 plain title', 's5 plain title'],
+      ['>s6  ', 's6'],
+    ];
+    const { coordinator, open } = setup();
+    const subject = ncbi.map(([defline]) => `${defline}\nACGTACGTAC\n`).join('');
+    const runId = await search(coordinator, { program: 'blastn', query: { text: '>q1\nACGTACGTAC\n' }, subject: { text: subject }, parameters: [], requestedThreads: 'auto' });
+    const requests = ncbi.map((_, position) => ({ ...query(runId, position, 10, 1, 10), source: 'subject' as const }));
+    // The file's header is `>{id} {title}` (DECISIONS 69): NCBI's title without its first word and the space after it.
+    expect(await titlesOf(open(), requests)).toEqual(ncbi.map(([, title]) => title.slice(title.split(' ')[0]!.length + 1)));
   });
 
   it('are none for a record without a definition line', async () => {

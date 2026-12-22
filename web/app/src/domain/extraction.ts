@@ -455,12 +455,17 @@ function withoutSpaces(text: Uint8Array): Uint8Array {
   return text.subarray(from, to);
 }
 
-/** The first word of a definition line, its ID, and what follows it, its title (a view), without the spaces around either. */
+/**
+ * The first word of a definition line, its ID, and what follows it, its title (a view), as NCBI's FASTA reader keeps the
+ * line of a `-subject` record (BLAST+ 2.17.0 -outfmt 11: `>s1   spaced   title  ` has the title `s1   spaced   title`): the
+ * line goes without the spaces around it, and the title is what follows the ID and the one space after it, with the spaces
+ * in it as they are, so that `>{id} {title}` gives the line back.
+ */
 export function firstWord(definition: Uint8Array): { readonly word: string; readonly rest: Uint8Array } {
   const text = withoutSpaces(definition);
   let end = 0;
   while (end < text.length && text[end]! > SPACE) end++;
-  return { word: decoder.decode(text.subarray(0, end)), rest: withoutSpaces(text.subarray(end)) };
+  return { word: decoder.decode(text.subarray(0, end)), rest: text.subarray(Math.min(end + 1, text.length)) };
 }
 
 /**

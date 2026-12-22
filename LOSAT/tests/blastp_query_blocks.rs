@@ -494,10 +494,9 @@ fn subject_database(tag: &str) -> PathBuf {
 }
 
 // `-db`: the database's subjects are searched one after the other on one diagonal table
-// (exactness argument in `x_query_blocks.rs`), and the blocks are searched only when no
-// definition line of the database can fail a batch (`x_titles_allow_blocks`, on the pool at four
-// threads). The combinations of lookup table, threads and block letters that `-subject` does not
-// run above.
+// (exactness argument in `x_query_blocks.rs`), and each block's call checks the definition lines
+// of the subjects it reports before its own first byte (decision X-98-1). The combinations of
+// lookup table, threads and block letters that `-subject` does not run above.
 #[test]
 fn database_blocks_write_the_rows_of_the_search_of_all_queries() {
     let db = subject_database("rows");

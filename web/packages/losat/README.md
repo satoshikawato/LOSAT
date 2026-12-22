@@ -202,7 +202,7 @@ workers: the bytes that it needs and, for a file read in order, up to 1 MiB ahea
 about a millisecond whatever its size, so a file read in small pieces is read in fewer, larger ones). A
 run's threads keep what their reads took, as an OS cache keeps it. A read that neither goes on from kept bytes nor
 begins at a file's start takes the whole 64 KiB blocks of the file that hold its bytes, which cost no more to read.
-Each thread keeps the last 8 MiB of what it read once (at most 128 pieces), as before, and up to 24 MiB besides of what
+Each thread keeps the last 8 MiB of what it read once, as before, in at most 128 pieces, and up to 24 MiB besides of what
 a later read of the thread asked for again (not a read that goes on in order, nor one that takes bytes of the piece
 where the thread's previous read of the file ended, as one subject's reads do), which what it reads once does not push
 out: blast_formatter of a `-db` search's archive fetches its subjects in the order of their scores, again and again.

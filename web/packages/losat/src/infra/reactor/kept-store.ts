@@ -255,7 +255,7 @@ interface OwnPiece {
    */
   readonly shadowed: boolean;
   used: number;
-  /** Whether a read asked again for its bytes (it begins before where the last read that took bytes of it ended, less one). */
+  /** Whether a read asked again for its bytes (`asksAgain`): it is among the thread's pieces asked again. */
   again: boolean;
   /** Where the last read that took bytes of it ended. */
   lastEnd: number;

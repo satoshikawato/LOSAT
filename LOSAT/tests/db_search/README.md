@@ -3569,12 +3569,29 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
   and LOSAT fails alike. `db.x73.ps.wsev.v12.*` and `ps.wsev.u1.*` (`psiblast`, formats `0` and `f6t`): as in BLASTP.
 - Still refused, where NCBI writes the record: `pir||KCPIR7` beside `gb|KCPIR7.1|` in BLASTP (handles of two trees,
   whose choice follows NCBI's heap addresses), and these ids in `tblastn` and `blastx` (a protein query with the id of a
-  DNA database sequence, made-up input). No row is frozen for them. Item b5-2w: two queries of a name with and without an
-  accession (`gb||KCNAMEE` and `gb|KCW91005.1|KCNAMEE`, cells `na`, `an`, in any program; rows `db.x73.bp.wsev.na.*` and
+  DNA database sequence, made-up input). No row is frozen for them. Item b5-2w: two queries of a name with and without
+  an accession (`gb||KCNAMEE` and `gb|KCW91005.1|KCNAMEE`, cells `na`, `an`, in any program; rows `db.x73.bp.wsev.na.*` and
   `an.*`, formats `0`, `5`, `f6t`, the queries `qpp_wsev_na.faa` and `qpp_wsev_an.faa`) and BLASTN's two queries of an
-  accession with and without its version (`u1`, `1u`) are two records, as NCBI writes them; BLASTN refuses such a pair
-  only where DUST masks letters of the searched record with the version (NCBI then writes a warning of its scope, or
-  reads the other record's letters and fails, by their order); the default query store and `LOSAT_X_BNQPACK=0` (Records mode) give that one answer, for a batch split or not).
+  accession with and without its version (`u1`, `1u`) are two records, as NCBI writes them. BLASTN refuses such a pair
+  only where DUST masks letters of the searched interval of the record with the version and NCBI's set-up does not read
+  each record with its own letters: where the record without the version comes before it in its batch, or in an
+  earlier batch of the run's one scope (with `-subject` or outfmt `5`), NCBI writes a warning of its scope
+  (`CScope::GetSynonyms: ... is resolved to another Bioseq`); where it comes after it in the same batch and is searched,
+  NCBI reads the other record's letters and fails (exit 3) where they are fewer, else writes the record under the
+  other's id and letters. The default query store and
+  `LOSAT_X_BNQPACK=0` (Records mode) give that one answer. Where the masked record with the version is in an earlier
+  batch (its set-up meets no handle of the id without the version), or where `-query_loc` skips the one record without
+  the version (NCBI never sets it up), NCBI writes each searched record with its own letters, and LOSAT writes them.
+- Rows `db.x73.bn.wsev2.*` (22; review rvb5w M2 and L1 of item b5-2w, 2026-12-22, frozen from the local NCBI BLAST+
+  2.17.0 oracle, three runs alike, one without network; queries `qnn_wsev2_<cell>.fna`, the subject `snn_wsev2.fna` of
+  local ids): `1c_u`, `u_1c` (`gb|KCW91004.1|` and `gb|KCW91004|`, in either order, DUST masking neither) and `1c_uA`,
+  `uA_1c` (DUST masking only the record without the version) against `kcn` (formats `0`, `5`, `f6t`): two records, each
+  with its own letters. Against `-subject`: `s.1c_u.b100`, `s.1c_uA.b100` and `s.1d_u.b100` (a batch for each record,
+  `BATCH_SIZE=100`; in `1d_u` DUST masks the record with the version, which comes first), `s.n_na` and `s.n_an` (a name
+  with and without an accession), `s.us_1d.ql` and `s.1d_us.ql` (`-query_loc 200-500` skipping the 100 letters of the
+  record without the version) and `s.us_w_1d.ql.b100` (that record in an earlier batch): NCBI writes each searched
+  record with its own letters, and LOSAT writes them. The `losat-rejection` rows `s.u_1d.reject` (NCBI's warning) and
+  `s.1d_u.reject` (NCBI exit 3) hold the masked pair in one batch: LOSAT refuses.
 - Rows `db.x73.bp.wsevs.na.*` and `wsevs.an.*` (fix `b5w8` of item b5-2w, 2026-12-22, frozen from the local NCBI
   BLAST+ 2.17.0 oracle, three runs alike, one without network; formats `0` and `f6t`): the same query files against
   `-subject spp_wsevs_name.faa` (the letters of `kcp`'s `gb|KCW91005.1|` and `kcb4` under the local ids `kcs4s` and

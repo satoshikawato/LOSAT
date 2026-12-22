@@ -3,8 +3,9 @@
 //! `-outfmt 0` for a refusal at the search the start of the report, which every program writes before its first
 //! query batch, where NCBI writes it (line RG item T4b-f). NCBI runs the commands of the first group to their end (the rows of
 //! `tests/db_search_manifest/deltablast.tsv` freeze its bytes for the cases that LOSAT writes); with those of the
-//! second group (PS13a fix round 1) NCBI crashes or stops with a C++ exception. The refusal of a Seq-id that is
-//! not local or general is a unit test of `rps_search::cdd_input`.
+//! second group (PS13a fix round 1) NCBI crashes or stops with a C++ exception. The refusals of two domain hits
+//! whose ids NCBI orders by their addresses in memory (patent ids of one sequence number of two patents) or finds
+//! to be one domain but sorts as two (or the reverse) are unit tests of `rps_search::cdd_input`.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;

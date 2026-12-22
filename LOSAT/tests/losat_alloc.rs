@@ -136,12 +136,13 @@ fn zeroed_blocks_read_zero_after_reuse() {
     let peak = 24 * MIB;
     // SAFETY: nonzero sizes; each block is freed with its own layout.
     let anchor = unsafe {
-        let big = alloc(lay(peak));
+        // (black_box: an allocation that nothing reads may be removed by the optimizer)
+        let big = std::hint::black_box(alloc(lay(peak)));
         assert!(!big.is_null());
         std::ptr::write_bytes(big, 1, peak);
-        let anchor = alloc(lay(128 * KIB));
+        let anchor = std::hint::black_box(alloc(lay(128 * KIB)));
         assert!(!anchor.is_null());
-        dealloc(big, lay(peak));
+        dealloc(std::hint::black_box(big), lay(peak));
         anchor
     };
     let mut reused = 0;
@@ -382,11 +383,12 @@ fn freed_blocks_do_not_pile_up() {
         let l = layout(size, 8);
         // SAFETY: a nonzero size; the block is freed with its layout.
         unsafe {
-            let p = alloc(l);
+            // (black_box: an allocation that nothing reads may be removed by the optimizer)
+            let p = std::hint::black_box(alloc(l));
             assert!(!p.is_null());
             *p = 1;
             *p.add(size - 1) = 2;
-            dealloc(p, l);
+            dealloc(std::hint::black_box(p), l);
         }
     }
     let grown = vm_size_kib().saturating_sub(before);
@@ -428,10 +430,11 @@ fn large_event(size: usize) {
     let l = layout(size, 8);
     // SAFETY: a nonzero size; the block is freed with its layout.
     unsafe {
-        let p = alloc(l);
+        // (black_box: an allocation that nothing reads may be removed by the optimizer)
+        let p = std::hint::black_box(alloc(l));
         assert!(!p.is_null());
         std::ptr::write_bytes(p, 3, size);
-        dealloc(p, l);
+        dealloc(std::hint::black_box(p), l);
     }
 }
 
@@ -468,6 +471,21 @@ fn forked_child_reads_its_own_statm() {
 fn forked_child_allocates_while_parent_threads_held_the_lock() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let _one = serial();
+    // A long idle list (2,048 blocks), so that each event's scans hold the lock a while and a fork
+    // often lands while a thread holds it.
+    let small = layout(128 * KIB, 8);
+    let blocks: Vec<usize> = (0..2048)
+        .map(|_| {
+            // SAFETY: a nonzero size.
+            let p = unsafe { alloc(small) };
+            assert!(!p.is_null());
+            p as usize
+        })
+        .collect();
+    for p in blocks {
+        // SAFETY: each block with its layout.
+        unsafe { dealloc(p as *mut u8, small) };
+    }
     let stop = AtomicBool::new(false);
     std::thread::scope(|s| {
         for t in 0..4usize {
@@ -496,7 +514,7 @@ fn forked_child_allocates_while_parent_threads_held_the_lock() {
             });
         }
         let mut hung = 0;
-        for _ in 0..200 {
+        for _ in 0..500 {
             // SAFETY: the child only allocates large blocks and exits with `_exit`.
             let pid = unsafe { libc::fork() };
             assert!(pid >= 0, "fork");

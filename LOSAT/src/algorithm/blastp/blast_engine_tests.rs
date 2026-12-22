@@ -4257,12 +4257,12 @@ fn the_display_id_refusals_read_each_batch_holder_with_the_calls_holders() {
     assert_eq!(second[1], (3, b));
 }
 
-// The pairwise report and the query-anchored formats (outfmt 0 to 4; line DBID hlb step 2b-2)
-// and the tables whose fields look no taxonomy name up (outfmt 6, 7, 10 and the custom ones; step
-// 2c) read a subject's record by the pair of a query and the subject: with any other format the
-// records of some query batches only are refused (`report_prep::refuse_scoped_records`): the
-// organism report (18), a table of a taxonomy name, BLAST XML (5), XML2 and JSON (13 to 16), the
-// Seq-align formats and the archive (8, 9, 11 and 12).
+// The pairwise report and the query-anchored formats (outfmt 0 to 4; line DBID hlb step 2b-2),
+// the tables (outfmt 6, 7, 10 and the custom ones; step 2c), their taxonomy names and the organism
+// report (18; step 2c-tax) read a subject's record by the pair of a query and the subject, and the
+// Seq-align formats and the archive (8, 9, 11 and 12; step 2c-sa) the subject's own ids: with BLAST
+// XML (5), XML2 and JSON (13 to 16), which read the names of each rank, the records of some query
+// batches only are refused (`report_prep::refuse_scoped_records`).
 #[test]
 fn the_records_of_some_batches_only_are_refused_where_a_format_reads_them_by_rank() {
     use crate::algorithm::blastp::tabular::custom_tabular_spec;
@@ -4278,13 +4278,10 @@ fn the_records_of_some_batches_only_are_refused_where_a_format_reads_them_by_ran
         BlastpReport::CustomTabular(custom_tabular_spec(outfmt, app).expect("a field list"))
     };
     assert!(!reads_records_by_rank(&[]));
-    assert!(!reads_records_by_rank(&[
-        BlastpReport::Pairwise(PairwiseView::Pairwise),
-        BlastpReport::Pairwise(anchored),
-    ]));
     for app in [BlastpApp::Blastp, BlastpApp::Psiblast] {
-        assert!(!reads_records_by_rank(&[
+        let by_pair = [
             BlastpReport::Pairwise(PairwiseView::Pairwise),
+            BlastpReport::Pairwise(anchored),
             BlastpReport::Text(OutputFormat::Tabular),
             BlastpReport::Text(OutputFormat::TabularWithComments),
             custom("10", app),
@@ -4292,35 +4289,33 @@ fn the_records_of_some_batches_only_are_refused_where_a_format_reads_them_by_ran
                 "6 qseqid sseqid sacc saccver sallseqid stitle salltitles slen sgi staxid staxids",
                 app,
             ),
-        ]));
-        for names in [
-            "18",
-            "6 sseqid sscinames",
-            "7 scomname",
-            "10 sblastnames",
-            "6 sskingdoms",
-        ] {
+            custom("18", app),
+            custom("6 sseqid sscinames", app),
+            custom("7 scomname", app),
+            custom("10 sblastnames", app),
+            custom("6 sskingdoms", app),
+            BlastpReport::Seqalign(SerialFormat::AsnText),
+            BlastpReport::Seqalign(SerialFormat::AsnBinary),
+            BlastpReport::Seqalign(SerialFormat::Json),
+            BlastpReport::Archive,
+        ];
+        for outfmt in &by_pair {
             assert!(
-                reads_records_by_rank(&[
-                    BlastpReport::Text(OutputFormat::Tabular),
-                    custom(names, app)
-                ]),
-                "{names}"
+                !reads_records_by_rank(std::slice::from_ref(outfmt)),
+                "{outfmt:?}"
             );
         }
-    }
-    for by_rank in [
-        BlastpReport::Xml,
-        BlastpReport::Xml2(Xml2Kind::Single16),
-        BlastpReport::Xml2(Xml2Kind::Files13),
-        BlastpReport::Seqalign(SerialFormat::AsnText),
-        BlastpReport::Seqalign(SerialFormat::Json),
-        BlastpReport::Archive,
-    ] {
-        assert!(
-            reads_records_by_rank(&[BlastpReport::Pairwise(PairwiseView::Pairwise), by_rank]),
-            "{by_rank:?}"
-        );
+        assert!(!reads_records_by_rank(&by_pair));
+        for by_rank in [
+            BlastpReport::Xml,
+            BlastpReport::Xml2(Xml2Kind::Single16),
+            BlastpReport::Xml2(Xml2Kind::Files13),
+        ] {
+            assert!(
+                reads_records_by_rank(&[custom("18", app), by_rank]),
+                "{by_rank:?}"
+            );
+        }
     }
 }
 

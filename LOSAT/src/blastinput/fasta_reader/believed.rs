@@ -95,12 +95,16 @@ enum Ranking {
 }
 
 impl Ranking {
-    fn of(rank: GiRank, first: bool) -> Self {
-        match (rank, first) {
-            (GiRank::Default, false) => Ranking::BestDefault,
-            (GiRank::Last, false) => Ranking::BestLast,
-            (GiRank::Default, true) => Ranking::FirstDefault,
-            (GiRank::Last, true) => Ranking::FirstLast,
+    /// The ranking of fields made with the rank of a `gi` `GiRank::Last` (`last`) or
+    /// `GiRank::Default`, `best` the first id where `first`. Fields are never made with
+    /// `GiRank::Unreadable`, whose rank of a `gi` fails (`seqid::rank::RankError`) and of other
+    /// ids is `GiRank::Default`'s.
+    fn of(last: bool, first: bool) -> Self {
+        match (last, first) {
+            (false, false) => Ranking::BestDefault,
+            (true, false) => Ranking::BestLast,
+            (false, true) => Ranking::FirstDefault,
+            (true, true) => Ranking::FirstLast,
         }
     }
 
@@ -172,7 +176,7 @@ impl BelievedIds {
         } else {
             GiRank::Default
         };
-        let ranking = Ranking::of(rank, first);
+        let ranking = Ranking::of(rank == GiRank::Last, first);
         let best = if first {
             ids.first().cloned().expect("a Bioseq with a Seq-id")
         } else {

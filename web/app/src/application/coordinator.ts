@@ -335,6 +335,12 @@ export interface FormatJobView {
   readonly alignments?: true;
 }
 
+/**
+ * Which job of `AppState.formats` a cancel ends (`Coordinator.cancelFormat`): an output of the run (its -outfmt value), or
+ * the results screen's outfmt 0 text of the run (`alignments`), as `FormatJobView` shows it.
+ */
+export type FormatJobKey = Pick<FormatJobView, 'runId' | 'value' | 'alignments'>;
+
 /** What `Coordinator.formatted` knows of -outfmt `value` of a run without making it: served, refused, or not made yet. */
 export type FormatKnown = FormatServed | { readonly kind: 'refused'; readonly error: unknown };
 
@@ -1117,16 +1123,21 @@ export class Coordinator {
     return outfmts;
   }
 
-  /** Cancels the making of -outfmt `value` of a run (`format`), queued or running; its request rejects, and a later one makes it again. */
-  cancelFormat(runId: string, value: string): void {
-    const job = this.made.get(madeKey(runId, value));
+  /**
+   * Cancels a job of `AppState.formats`, queued or running: the making of an output of a run (`format`; FormatProgress's
+   * Cancel), or of the results screen's outfmt 0 text of a run (`alignments`; the Cancel of the results' notice and
+   * Alignments, review MAIN N2). Its request rejects (`RunCancelledError`), a later one makes it again, and the queue goes on.
+   */
+  cancelFormat(target: FormatJobKey): void {
+    const key = keyOf(target);
+    const job = this.made.get(key);
     if (job === undefined || !this.formatJobs.has(job.id)) return;
     const error = new RunCancelledError(job.id);
     const queued = this.queue.indexOf(job.id);
     if (queued >= 0) {
       this.queue.splice(queued, 1);
       this.formatJobs.delete(job.id);
-      this.made.delete(madeKey(runId, value));
+      this.made.delete(key);
       job.reject(error);
       this.publishFormats();
       return;
@@ -1552,7 +1563,7 @@ export class Coordinator {
    * through the tool path of Tools (`runStagedTool`), its outputs kept with the run (`openToolRun`'s `madeFrom`).
    */
   private async executeFormat(job: MadeJob): Promise<void> {
-    const key = job.alignments === undefined ? madeKey(job.runId, job.value) : alignmentsKey(job.runId);
+    const key = keyOf(job);
     try {
       const view = this.findSearch(job.runId);
       if (view === undefined) throw new Error('run has no outputs');
@@ -1799,6 +1810,11 @@ function madeKey(runId: string, value: string): string {
 /** The key of the results screen's outfmt 0 text of a run (`Coordinator.alignments`): its id, which has no line break, as every `madeKey` has. */
 function alignmentsKey(runId: string): string {
   return runId;
+}
+
+/** The key in `Coordinator.made` of a job (`MadeJob`), or of the job that a view of it names (`FormatJobKey`). */
+function keyOf(job: { readonly runId: string; readonly value: string; readonly alignments?: number | true | undefined }): string {
+  return job.alignments === undefined ? madeKey(job.runId, job.value) : alignmentsKey(job.runId);
 }
 
 /** A request that the engine validated, with its argv, the names of its inputs, and what the engine's start read of it. */

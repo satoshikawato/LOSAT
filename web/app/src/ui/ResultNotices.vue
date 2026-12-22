@@ -14,9 +14,13 @@ import OptionName from './OptionName.vue';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
 
-/** `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`). */
-const props = defineProps<{ state: ResultsState; waiting?: string | undefined }>();
-defineEmits<{ clear: [] }>();
+/**
+ * `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`);
+ * `cancellable`: that job is queued or making, and its Cancel (`cancel`) ends it (review MAIN N2). `retry`: Try again after
+ * a failure that is not the run's answer (a cancel, a failure of the page's side; `ResultsBrowser.retryMade`).
+ */
+const props = defineProps<{ state: ResultsState; waiting?: string | undefined; cancellable?: boolean | undefined }>();
+defineEmits<{ clear: []; cancel: []; retry: [] }>();
 
 const totals = computed(() => props.state.queryTotals);
 const limit = computed(() => props.state.loaded?.limits.maxTargetSeqs);
@@ -163,6 +167,12 @@ const withheldBy = computed(() => negativeList(props.state.loaded?.run.snapshot.
           >.</template
         >
         {{ madeWords }}
+        <template v-if="cancellable && state.made?.phase === 'making'">
+          <button type="button" class="link" data-testid="made-cancel" @click="$emit('cancel')">Cancel</button></template
+        >
+        <template v-if="state.made?.phase === 'failed' && !state.made.final">
+          <button type="button" class="link" data-testid="made-retry" @click="$emit('retry')">Try again</button></template
+        >
         <template v-if="state.withheldHeadings > 0"
           >The definition lines of {{ plural(state.withheldHeadings, 'subject') }} are not shown: with <OptionName :name="withheldBy" /> the
           search's output may leave some of {{ state.withheldHeadings === 1 ? 'its' : 'their' }} lines out, and blast_formatter writes them

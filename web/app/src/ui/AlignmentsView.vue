@@ -20,8 +20,12 @@ import LosatLoader from './LosatLoader.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
 
-/** `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`). */
-const props = defineProps<{ results: ResultsBrowser; state: ResultsState; waiting?: string | undefined }>();
+/**
+ * `waiting`: what the job that makes the text from the run's archive waits for while it is in the queue (`alignmentsWaiting`);
+ * `cancellable`: that job is queued or making, and its Cancel (`cancel`) ends it (review MAIN N2).
+ */
+const props = defineProps<{ results: ResultsBrowser; state: ResultsState; waiting?: string | undefined; cancellable?: boolean | undefined }>();
+const emit = defineEmits<{ cancel: [] }>();
 
 /** Ranges shown on each side of the selected one, and added by "Show earlier/later matches". */
 const REACH = 25;
@@ -284,7 +288,16 @@ watch(
   { immediate: true },
 );
 
-/** The made text could not be made, for a reason that a later request may not give (a failure of the page's side). */
+// The sections that could not be read without the made text are read again once it is made (the notice's Try again after
+// a cancel or a failure of the page's side; review MAIN N2): they are read as they are in view.
+watch(
+  () => props.state.made?.phase,
+  (phase) => {
+    if (phase === 'ready') for (const [k, text] of [...sections]) if (text === null) sections.delete(k);
+  },
+);
+
+/** The made text could not be made, for a reason that a later request may not give (a failure of the page's side, a cancel). */
 const retryable = computed(() => subject.value?.text === 'missing' && props.state.made?.phase === 'failed' && !props.state.made.final);
 /** Makes the text again: the first Range's section asks for it; the sections that could not be read are read again. */
 function retryMade(): void {
@@ -327,7 +340,9 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
       </p>
       <p v-else-if="subject.text === 'making' && state.made?.phase === 'making'" class="muted" aria-busy="true" data-testid="alignments-making">
         <LosatLoader /><template v-if="waiting !== undefined">{{ waiting }} before making</template><template v-else>Making</template> the
-        description and alignments of this subject from the run's archive (blast_formatter)…
+        description and alignments of this subject from the run's archive (blast_formatter)…<template v-if="cancellable">
+          <button type="button" class="link" data-testid="alignments-cancel" @click="emit('cancel')">Cancel</button></template
+        >
       </p>
       <!-- The fields on one line of the template: the spaces between them are part of the text. -->
       <p class="alignments-summary" data-testid="alignments-summary">

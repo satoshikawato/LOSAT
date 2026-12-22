@@ -1803,7 +1803,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     const queued = coordinator.format(runId, '5');
     // Queued once the program's describe is read (`format` decides then, R4-1).
     while ((coordinator.state.get().formats ?? []).length === 0) await tick();
-    coordinator.cancelFormat(runId, '5');
+    coordinator.cancelFormat({ runId, value: '5' });
     await expect(queued).rejects.toBeInstanceOf(RunCancelledError);
     engine.finish(running);
     await waitFor(coordinator, running, 'completed');
@@ -1813,7 +1813,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     engine.hold = true;
     const active = coordinator.format(runId, '5');
     while (engine.toolRuns.length === 0) await tick();
-    coordinator.cancelFormat(runId, '5');
+    coordinator.cancelFormat({ runId, value: '5' });
     await expect(active).rejects.toBeInstanceOf(RunCancelledError);
     engine.hold = false;
     expect((await coordinator.format(runId, '5')).kind).toBe('made');
@@ -1832,7 +1832,7 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     engine.abortError = new Error('The engine stopped');
     const active = coordinator.format(runId, '5');
     while (engine.toolRuns.length === 0) await tick();
-    coordinator.cancelFormat(runId, '5');
+    coordinator.cancelFormat({ runId, value: '5' });
     await expect(active).rejects.toBeInstanceOf(RunCancelledError);
     expect(coordinator.formatted(runId, '5')).toBeUndefined();
   });
@@ -2015,6 +2015,44 @@ describe("Coordinator.alignments: the results screen's outfmt 0 text of every su
     expect(new TextDecoder().decode(await data.readToolOutputRange(made.id, 'stdout', 33, made.stdoutSize))).toBe(text.slice(33));
   });
 
+  // Review MAIN N2: the job is stopped where its progress is shown, through the one stop of the outputs made from a run's
+  // archive (`cancelFormat` of the job as `AppState.formats` shows it); a search queued behind it then starts.
+  it('cancels it queued or running as an output is cancelled (cancelFormat of its job); a later request makes it again; the queue goes on', async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const runId = await completedSearch(engine, coordinator);
+    const running = (await coordinator.enqueue(request)).runId!;
+    await waitFor(coordinator, running, 'running');
+    const queued = coordinator.alignments(runId, 3);
+    const [waiting] = coordinator.state.get().formats!;
+    expect(waiting).toEqual({ runId, runNumber: 1, value: '0', alignments: true });
+    // outfmt 0 as an output of the run is another job: its cancel leaves this one.
+    coordinator.cancelFormat({ runId, value: '0' });
+    expect(coordinator.state.get().formats).toEqual([waiting]);
+    coordinator.cancelFormat(waiting!);
+    await expect(queued).rejects.toBeInstanceOf(RunCancelledError);
+    expect(coordinator.state.get().formats).toEqual([]);
+    engine.finish(running);
+    await waitFor(coordinator, running, 'completed');
+    await tick();
+    expect(engine.toolRuns).toHaveLength(0);
+
+    engine.hold = true;
+    const active = coordinator.alignments(runId, 3);
+    while (engine.toolRuns.length === 0) await tick();
+    const behind = (await coordinator.enqueue(request)).runId!;
+    expect(statusOf(coordinator, behind)).toBe('queued');
+    coordinator.cancelFormat(coordinator.state.get().formats![0]!);
+    await expect(active).rejects.toBeInstanceOf(RunCancelledError);
+    await waitFor(coordinator, behind, 'running');
+    expect(coordinator.state.get().formats).toEqual([]);
+    engine.finish(behind);
+    await waitFor(coordinator, behind, 'completed');
+    engine.hold = false;
+    expect((await coordinator.alignments(runId, 3)).kind).toBe('made');
+    expect(engine.toolRuns).toHaveLength(2);
+  });
+
   it("tries a failure of the page's side again at the next request", async () => {
     const engine = new ToolEngine();
     let opened = 0;
@@ -2051,7 +2089,7 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
       { runId, runNumber: 1, value: '6 qseqid' },
     ]);
     // A queued one that is cancelled goes at once.
-    coordinator.cancelFormat(runId, '6 qseqid');
+    coordinator.cancelFormat({ runId, value: '6 qseqid' });
     await expect(other).rejects.toBeInstanceOf(RunCancelledError);
     expect(coordinator.state.get().formats).toEqual([{ runId, runNumber: 1, value: '5' }]);
     engine.hold = true;
@@ -2087,7 +2125,7 @@ describe('Coordinator: the outputs being made, and what is known of a value', ()
     const cancelled = coordinator.format(runId, '7 qseqid');
     while (engine.toolRuns.length < 3) await tick();
     expect(coordinator.formatted(runId, '7 qseqid')).toBeUndefined();
-    coordinator.cancelFormat(runId, '7 qseqid');
+    coordinator.cancelFormat({ runId, value: '7 qseqid' });
     await expect(cancelled).rejects.toBeInstanceOf(RunCancelledError);
     expect(coordinator.formatted(runId, '7 qseqid')).toBeUndefined();
     expect(engine.toolRuns).toHaveLength(3);

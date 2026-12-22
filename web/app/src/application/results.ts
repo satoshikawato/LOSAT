@@ -5,7 +5,7 @@
 // moved on is dropped. Values shown come from the stored outputs and the HSP records
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
 import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
-import type { ProgramDescription } from 'losat/ports';
+import { RunCancelledError, type ProgramDescription } from 'losat/ports';
 import { recordName, subjectLength } from '../domain/dataset';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
 import { largestHitList, MadeOutfmt0Indexer, mapMadeOutfmt0, type MadeMap } from '../domain/made-outfmt0';
@@ -721,6 +721,17 @@ export class ResultsBrowser {
     if (this.headingReader !== this.loadToken) void this.readHeadings(this.loadToken);
   }
 
+  /**
+   * Makes the made text of the loaded run again after a failure that is not the run's answer (`MadeTextState.final`): a
+   * cancel of its job, or a failure of the page's side (the notice's Try again); the lists then read the headings in view.
+   * Nothing while the text is made or being made, before it is first asked, or after the run's answer.
+   */
+  retryMade(): void {
+    const { loaded, made } = this.state.get();
+    if (loaded === undefined || made?.phase !== 'failed' || made.final) return;
+    this.madeText(loaded, true).catch(() => undefined);
+  }
+
   private async readHeadings(token: number): Promise<void> {
     this.headingReader = token;
     try {
@@ -872,7 +883,11 @@ export class ResultsBrowser {
     const before = this.state.get().made;
     if (!again && before?.phase === 'failed') return Promise.reject(new Error(before.reason));
     const token = this.loadToken;
-    const read = this.makeText(token, loaded);
+    // A cancel of its job (`Coordinator.cancelFormat`: the Cancel of the notice or the Alignments) is said in words of its
+    // own, not in those of the job's run id (review MAIN N2); it is not the run's answer, so a later request makes it again.
+    const read = this.makeText(token, loaded).catch((error: unknown) => {
+      throw error instanceof RunCancelledError ? new Error(MADE_CANCELLED) : error;
+    });
     this.madeRead = read;
     this.set({ made: { phase: 'making' } });
     if (before?.phase === 'failed') this.refresh();
@@ -1182,6 +1197,8 @@ export class ResultsBrowser {
 
 /** Why a subject has no made text: it does not show the subject's HSPs as the records hold them (`mapMadeOutfmt0`). */
 const UNMATCHED = "its alignments in blast_formatter's text are not those of the run's HSPs";
+/** Why the made text is not shown after a cancel of its job (`madeText`). */
+const MADE_CANCELLED = "making blast_formatter's text from the run's archive was cancelled";
 
 /** The title of a subject's Description, and its Alignments' notice, where its text is `missing`. */
 function notShown(reason: string): string {

@@ -202,6 +202,18 @@ const madeWaiting = computed(() => {
   const runId = loaded.value?.run.snapshot.runId;
   return runId === undefined ? undefined : alignmentsWaiting(runId, app.value.runs, app.value.formats);
 });
+/**
+ * The job that makes the text of the loaded run's archive for the results screen, while it is queued or making
+ * (`Coordinator.alignments`): the Cancel of the notice and of the Alignments ends it through the one stop of the jobs of
+ * `AppState.formats` (`cancelFormat`, as FormatProgress's Cancel ends an output; review MAIN N2).
+ */
+const madeJob = computed(() => {
+  const runId = loaded.value?.run.snapshot.runId;
+  return (app.value.formats ?? []).find((job) => job.alignments === true && job.runId === runId);
+});
+function cancelMade(): void {
+  if (madeJob.value !== undefined) props.coordinator.cancelFormat(madeJob.value);
+}
 const downloadsOpen = ref(false);
 const downloadsId = useId();
 const downloadsButton = ref<HTMLButtonElement>();
@@ -582,7 +594,14 @@ function clearFilters(): void {
       <template v-if="state.phase === 'ready' && loaded">
         <!-- A dry run (-dryrun), and a run that printed the command line's help or version, searched no query: its notice says so. -->
         <QueryPicker v-if="multiQuery && !loaded.run.snapshot.dryRun && !loaded.run.snapshot.prints" :results="results" :state="state" />
-        <ResultNotices :state="state" :waiting="madeWaiting" @clear="clearFilters" />
+        <ResultNotices
+          :state="state"
+          :waiting="madeWaiting"
+          :cancellable="madeJob !== undefined"
+          @clear="clearFilters"
+          @cancel="cancelMade"
+          @retry="results.retryMade()"
+        />
 
         <TabList v-model="view" class="results-tabs" label="Results view" :tabs="TABS" />
 
@@ -599,7 +618,14 @@ function clearFilters(): void {
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>
-              <AlignmentsView ref="alignments" :results="results" :state="state" :waiting="madeWaiting" />
+              <AlignmentsView
+                ref="alignments"
+                :results="results"
+                :state="state"
+                :waiting="madeWaiting"
+                :cancellable="madeJob !== undefined"
+                @cancel="cancelMade"
+              />
             </section>
             <section
               v-if="state.hsps.length > 0"

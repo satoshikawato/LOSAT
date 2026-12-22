@@ -3,7 +3,7 @@
 // verification badge, and the ResultsBrowser's selection by HSP identity.
 import { describe, expect, it, vi } from 'vitest';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
-import type { HspRecord, ProgramDescription } from 'losat/ports';
+import { RunCancelledError, type HspRecord, type ProgramDescription } from 'losat/ports';
 import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { noHspReason, optionGrammar, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
@@ -1184,6 +1184,62 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
     await settle();
     await settle();
     expect(await renderHtml(AlignmentsView, { results: page.results, state: page.results.state.get() })).toContain('data-testid="alignments-retry"');
+  });
+
+  // Review MAIN N2: the job that makes the text is cancelled where its progress is shown (the notice's line, the Alignments'),
+  // through the one stop of the outputs made from a run's archive (ResultsPanel: `Coordinator.cancelFormat` of the job);
+  // the subjects then say that it was cancelled, in words without a run's id, and Try again makes it again.
+  it('a cancelled making: Cancel where it is shown; the subjects say that it was cancelled; Try again makes it again', async () => {
+    const { results, holdMade, releaseMade, setMade, madeAsked } = setup({
+      made: madeText(),
+      result: { runId: 'r1', byteLengths: { 0: 1, 6: 1, 7: 1 }, hitCount: 4, failed: [], archiveByteLength: 8 },
+    });
+    await results.open('r1');
+    await settle();
+    holdMade(true);
+    results.selectSubject(2);
+    await settle();
+    // While its job is queued or making (ResultsPanel's `cancellable`), both lines carry its Cancel.
+    const noticeHtml = (cancellable: boolean) => renderHtml(ResultNotices, { state: results.state.get(), cancellable });
+    const alignmentsHtml = (cancellable: boolean) => renderHtml(AlignmentsView, { results, state: results.state.get(), cancellable });
+    expect(await noticeHtml(true)).toMatch(/data-kind="outfmt0-partial"[^>]*>[^]*data-testid="made-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
+    expect(await noticeHtml(false)).not.toContain('data-testid="made-cancel"');
+    expect(await alignmentsHtml(true)).toMatch(/data-testid="alignments-making"[^>]*>[^]*data-testid="alignments-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
+    expect(await alignmentsHtml(false)).not.toContain('data-testid="alignments-cancel"');
+    // The cancel rejects the request as a cancel (`RunCancelledError` of the job's id).
+    setMade(new RunCancelledError('job-7'));
+    holdMade(false);
+    releaseMade();
+    await settle();
+    await settle();
+    const CANCELLED = "making blast_formatter's text from the run's archive was cancelled";
+    const state = results.state.get();
+    expect(state.made).toEqual({ phase: 'failed', reason: CANCELLED, final: false });
+    expect(state.subjects.find((subject) => subject.sIdx === 2)).toMatchObject({
+      text: 'missing',
+      noHeading: `The description and alignments of this subject are not shown: ${CANCELLED}.`,
+    });
+    expect(state.detail).toMatchObject({ state: 'failed', error: CANCELLED });
+    expect(await notice(results)).toBe(`${STORED} The description and alignments of subject 3 are not shown: ${CANCELLED}. Try again`);
+    expect(await noticeHtml(false)).toContain('data-testid="made-retry"');
+    expect(await noticeHtml(false)).not.toContain('job-7');
+    expect(await alignmentsHtml(false)).toContain('data-testid="alignments-retry"');
+    expect(await alignmentsHtml(false)).not.toContain('job-7');
+    // The headings that the lists ask for make nothing again; the notice's Try again does, and the subject is shown.
+    results.requestHeadings([0, 1, 2]);
+    await settle();
+    expect(madeAsked).toHaveLength(1);
+    setMade(madeText());
+    results.retryMade();
+    await settle();
+    await settle();
+    expect(madeAsked).toHaveLength(2);
+    expect(results.state.get().made).toEqual({ phase: 'ready' });
+    expect(await notice(results)).toBe(`${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter.`);
+    // Once made, Try again asks nothing.
+    results.retryMade();
+    await settle();
+    expect(madeAsked).toHaveLength(2);
   });
 });
 

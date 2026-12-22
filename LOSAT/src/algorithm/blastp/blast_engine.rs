@@ -8202,6 +8202,7 @@ fn search(
                 .as_ref()
                 .map(|scopes| scopes.numbered_from(0)),
             all_searched_queries: None,
+            x_run_queries: None,
             run_batches: Some(&batches),
             scope_records: None,
             strategy_next: next,
@@ -8476,6 +8477,17 @@ fn search(
                     .iter_mut()
                     .map(|format| XBlockSink::new(&mut format.sink))
                     .collect();
+                let mut writers = XBlockWriters {
+                    other_outfmts,
+                    sinks: &mut sinks,
+                    outfmts: &outfmts,
+                    side_sinks: &side_sinks,
+                    diagnostics: &mut **diagnostics,
+                    later_warnings: later_warnings.as_deref_mut(),
+                    html_posts: html_posts
+                        .as_deref_mut()
+                        .map(|posts| posts as &mut (dyn std::io::Write + Send)),
+                };
                 // The HSPs of the blocks before: the first index of the block's HSPs in the list
                 // of all queries.
                 let mut x_hsps_before: HspIndex = 0;
@@ -8506,6 +8518,10 @@ fn search(
                                 .as_ref()
                                 .map(|scopes| scopes.numbered_from(block.start)),
                             all_searched_queries: None,
+                            x_run_queries: Some(XRunQueries {
+                                input_records: &query_records,
+                                searched: &searched_queries,
+                            }),
                             run_batches: Some(&batches),
                             scope_records: None,
                             strategy_next: None,
@@ -8550,32 +8566,14 @@ fn search(
                         first_query: block.start,
                         subject_scores: x_scores.as_mut(),
                     });
-                    let mut block_outputs = ReportOutputs {
-                        other_outfmts,
-                        formats: sinks
-                            .iter_mut()
-                            .zip(&outfmts)
-                            .zip(&side_sinks)
-                            .map(|((output, &outfmt), side)| {
-                                crate::api::local_blast::FormatOutput {
-                                    outfmt,
-                                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                                    sink: output.block_sink(side.as_ref()),
-                                }
-                            })
-                            .collect(),
-                        diagnostics: &mut **diagnostics,
-                        later_warnings: later_warnings.as_deref_mut(),
-                        html_posts: html_posts
-                            .as_deref_mut()
-                            .map(|posts| posts as &mut (dyn std::io::Write + Send)),
-                        hits: x_want_records.then_some(
+                    let mut block_outputs = writers.call(
+                        x_want_records.then_some(
                             &mut x_collect as &mut crate::api::local_blast::HitsSink<'_>,
                         ),
-                        observer: x_offset
+                        x_offset
                             .as_mut()
                             .map(|offset| offset as &mut (dyn FormatObserver + Send)),
-                    };
+                    );
                     // The run's state at the block's start, from which a failed batch's batches
                     // before it in the block are searched again (`BlastpDatabase::run_mark`).
                     x_mark = database.map(database::BlastpDatabase::run_mark);
@@ -8640,151 +8638,38 @@ fn search(
                     }
                     return Ok(true);
                 };
-                // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-302
-                // NCBI's failure in a batch of the block: NCBI wrote the reports of the batches
-                // before it (the blocks before and the block's own), then the batch's reader
-                // messages and posts, then the error (its `CATCH_ALL`). The block's batches
-                // before the failed one are searched again as one call, from the run's state at
-                // the block's start (`BlastpDatabase::restore_run`: the lookups, the loads'
-                // texts and the models of the header reads that the failed call made are
-                // undone), as the search of all queries searches the batches before a failed one
-                // again from the run's start (`restart_taxonomy`). That search can fail at an
-                // earlier batch of the block (`-use_sw_tback`'s order of failures, below), which
-                // is searched again in turn.
-                let mut failed = block.start + failure.query.expect("a failure of a batch");
-                let mut failure = failure;
-                let failed_start = loop {
-                    let (_, searched_start) = batches.start_of(failed);
-                    if searched_start <= block.start {
-                        break searched_start;
-                    }
-                    if let (Some(database), Some(mark)) = (database, x_mark.take()) {
-                        database.restore_run(mark);
-                        x_mark = Some(database.run_mark());
-                    }
-                    let span = block.start..searched_start;
-                    let span_input = x_block_input_of(
+                let failure = x_search_block_again(
+                    (index, block, failure),
+                    (&args, subject_source, subject_label, pool),
+                    (
+                        &query_records,
                         &searched_queries,
-                        (&query_input, &all_batches, x_repeat),
-                        &span,
-                    );
-                    let mut span_outputs = ReportOutputs {
-                        other_outfmts,
-                        formats: sinks
-                            .iter_mut()
-                            .zip(&outfmts)
-                            .zip(&side_sinks)
-                            .map(|((output, &outfmt), side)| {
-                                crate::api::local_blast::FormatOutput {
-                                    outfmt,
-                                    refusal: crate::api::local_blast::FormatRefusal::FailsCall,
-                                    sink: output.block_sink(side.as_ref()),
-                                }
-                            })
-                            .collect(),
-                        diagnostics: &mut **diagnostics,
-                        later_warnings: later_warnings.as_deref_mut(),
-                        html_posts: html_posts
-                            .as_deref_mut()
-                            .map(|posts| posts as &mut (dyn std::io::Write + Send)),
-                        hits: None,
-                        observer: None,
-                    };
-                    let again = run_resolved_in_pool(
-                        args.clone(),
-                        &searched_queries[span.clone()],
-                        subject_source,
-                        "",
-                        subject_label,
-                        &mut span_outputs,
-                        pool,
-                        None,
-                        &BlastpRanges::searched(
-                            &query_records[span.clone()],
-                            &span_input,
-                            &subjects.placements,
-                            span.start,
-                        ),
-                        // The failed batch's request (`-export_search_strategy`) follows the
-                        // reports of the batches before it (`NextRequest`).
-                        &BlastpReports {
-                            strategy_next: Some(NextRequest {
-                                first_query: searched_start,
-                                records: &searched_queries[batches.searched_span(failed)],
-                                placement: query_input.placements.get(searched_start),
-                            }),
-                            ..block_reports(&span, index == 0, true, false)
-                        },
-                        x_lookup_ahead::XAheadBlock::none(),
-                    );
-                    drop(span_outputs);
-                    match again {
-                        Ok(()) => break searched_start,
-                        Err(error) => match error
-                            .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
-                        {
-                            Ok(earlier) if earlier.query.is_some() => {
-                                failed = block.start + earlier.query.expect("checked above");
-                                failure = earlier;
-                            }
-                            Ok(earlier) => return Err(earlier.into()),
-                            Err(error) => return Err(error),
-                        },
-                    }
-                };
+                        &query_input,
+                        &subjects.placements,
+                    ),
+                    (&batches, &all_batches, x_repeat),
+                    (database, x_mark.take()),
+                    &mut writers,
+                    &block_reports,
+                )?;
                 for sink in &mut sinks {
                     sink.flush()?;
                 }
                 drop(sinks);
-                Err(XBlockFailure {
-                    failed,
-                    searched_start: failed_start,
-                    again: failed_start > block.start,
-                    failure,
-                }
-                .into())
+                Err(failure.into())
             });
         let searched_in_blocks = match searched_in_blocks {
             Err(error) if error.is::<XBlockFailure>() => {
-                let XBlockFailure {
-                    failed,
-                    searched_start,
-                    again,
-                    failure,
-                } = error
+                let failure = error
                     .downcast::<XBlockFailure>()
                     .expect("the error was checked to be an XBlockFailure");
-                // As the search of all queries below: where no batch of the run was searched
-                // before the failed one, the prologs' checks; the failed batch's request
-                // (`-export_search_strategy`) where no search again released it, after the
-                // requests of the blocks before; then its messages and posts, then its error.
-                if searched_start == 0 {
-                    write_pairwise_prologs(&args, subject_source, subject_label, outputs, false)?;
-                    outputs.end_if_all_failed()?;
-                }
-                if !again {
-                    if let Some(strategy) = args.strategy.as_ref() {
-                        let span = batches.searched_span(failed);
-                        super::archive::requests(
-                            subject_source
-                                .database()
-                                .is_none()
-                                .then(|| subject_source.fasta_records()),
-                            args.lcase_masking,
-                            args.psi_search.as_ref().and_then(|psi| psi.request_pssm()),
-                        )
-                        .write(
-                            strategy,
-                            span.start,
-                            &searched_queries[span.clone()],
-                            query_input.placements.get(span.start),
-                        )?;
-                    }
-                }
-                let messages = batches.warnings[searched_start].as_slice();
-                let failed_end = batches.searched_span(failed).end;
-                write_failed_batch(&args, outputs, database, messages, failed_end, &failure)?;
-                return Err(failure.error);
+                x_write_block_failure(
+                    &args,
+                    (subject_source, subject_label, outputs),
+                    (database, &batches, &searched_queries, &query_input),
+                    &failure,
+                )?;
+                return Err(failure.failure.error);
             }
             other => other?,
         };
@@ -9268,6 +9153,220 @@ impl std::fmt::Display for XBlockFailed {
 }
 
 impl std::error::Error for XBlockFailed {}
+
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): the run's outputs as the calls of the block search (`search`)
+/// write them: each requested format's sink over the run's (`XBlockSink`, `-outfmt` values
+/// `outfmts`, the side files of outfmt 13 and 14 `side_sinks`) and the run's messages and posts.
+struct XBlockWriters<'w, 's> {
+    other_outfmts: &'w [&'w str],
+    sinks: &'w mut [super::x_query_blocks::XBlockSink<'s>],
+    outfmts: &'w [&'w [u8]],
+    side_sinks: &'w [Option<crate::report::blast_xml2::SideFileSink>],
+    diagnostics: &'w mut (dyn std::io::Write + Send),
+    later_warnings: Option<&'w mut [Vec<u8>]>,
+    html_posts: Option<&'w mut (dyn std::io::Write + Send)>,
+}
+
+impl XBlockWriters<'_, '_> {
+    /// The outputs of one call, whose every format fails the call, with the call's `hits` and
+    /// `observer`.
+    fn call<'c>(
+        &'c mut self,
+        hits: Option<&'c mut crate::api::local_blast::HitsSink<'c>>,
+        observer: Option<&'c mut (dyn FormatObserver + Send)>,
+    ) -> ReportOutputs<'c> {
+        ReportOutputs {
+            other_outfmts: self.other_outfmts,
+            formats: self
+                .sinks
+                .iter_mut()
+                .zip(self.outfmts)
+                .zip(self.side_sinks)
+                .map(
+                    |((output, &outfmt), side)| crate::api::local_blast::FormatOutput {
+                        outfmt,
+                        refusal: crate::api::local_blast::FormatRefusal::FailsCall,
+                        sink: output.block_sink(side.as_ref()),
+                    },
+                )
+                .collect(),
+            diagnostics: &mut *self.diagnostics,
+            later_warnings: self.later_warnings.as_deref_mut(),
+            html_posts: self
+                .html_posts
+                .as_deref_mut()
+                .map(|posts| posts as &mut (dyn std::io::Write + Send)),
+            hits,
+            observer,
+        }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-302
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): the search again of the block `index` (the searched queries
+/// `block`) of the block search (`search`) whose call failed in one of its batches (`failure`,
+/// `ErrorAfterBatchReports`, naming the call's query of its batch), on the run's outputs
+/// `writers`, with the block's reports `block_reports`. NCBI's failure in a batch of the block:
+/// NCBI wrote the reports of the batches before it (the blocks before and the block's own), then
+/// the batch's reader messages and posts, then the error (its `CATCH_ALL`). The block's batches
+/// before the failed one are searched again as one call, from the run's state at the block's
+/// start (`x_mark`, `BlastpDatabase::restore_run`: the lookups, the loads' texts and the models of
+/// the header reads that the failed call made are undone), as the search of all queries searches
+/// the batches before a failed one again from the run's start (`restart_taxonomy`). That search
+/// can fail at an earlier batch of the block (`-use_sw_tback`'s order of failures), which is
+/// searched again in turn. The failed batch (`XBlockFailure`), whose messages and error the run
+/// writes next (`x_write_block_failure`).
+#[allow(clippy::too_many_arguments)]
+fn x_search_block_again<'r>(
+    (index, block, failure): (
+        usize,
+        std::ops::Range<usize>,
+        crate::blastinput::app::ErrorAfterBatchReports,
+    ),
+    (args, subject_source, subject_label, pool): (
+        &ResolvedBlastpArgs,
+        BlastpSubjectSource<'_>,
+        &str,
+        &crate::utils::threading::SearchPool<'_>,
+    ),
+    (query_records, searched_queries, query_input, placements): (
+        &[FastaRecord],
+        &'r [FastaRecord],
+        &'r seq_range::QueryInput,
+        &seq_range::Placements,
+    ),
+    (batches, all_batches, x_repeat): (
+        &crate::blastinput::query_batch::QueryBatches,
+        &[seq_range::RangedBatch],
+        bool,
+    ),
+    (database, mut x_mark): (Option<&database::BlastpDatabase>, Option<database::RunMark>),
+    writers: &mut XBlockWriters<'_, '_>,
+    block_reports: &dyn Fn(&std::ops::Range<usize>, bool, bool, bool) -> BlastpReports<'r>,
+) -> Result<XBlockFailure> {
+    let mut failed = block.start + failure.query.expect("a failure of a batch");
+    let mut failure = failure;
+    let failed_start = loop {
+        let (_, searched_start) = batches.start_of(failed);
+        if searched_start <= block.start {
+            break searched_start;
+        }
+        if let (Some(database), Some(mark)) = (database, x_mark.take()) {
+            database.restore_run(mark);
+            x_mark = Some(database.run_mark());
+        }
+        let span = block.start..searched_start;
+        let span_input = x_block_input_of(
+            &searched_queries,
+            (&query_input, &all_batches, x_repeat),
+            &span,
+        );
+        let mut span_outputs = writers.call(None, None);
+        let again = run_resolved_in_pool(
+            args.clone(),
+            &searched_queries[span.clone()],
+            subject_source,
+            "",
+            subject_label,
+            &mut span_outputs,
+            pool,
+            None,
+            &BlastpRanges::searched(
+                &query_records[span.clone()],
+                &span_input,
+                placements,
+                span.start,
+            ),
+            // The failed batch's request (`-export_search_strategy`) follows the
+            // reports of the batches before it (`NextRequest`).
+            &BlastpReports {
+                strategy_next: Some(NextRequest {
+                    first_query: searched_start,
+                    records: &searched_queries[batches.searched_span(failed)],
+                    placement: query_input.placements.get(searched_start),
+                }),
+                ..block_reports(&span, index == 0, true, false)
+            },
+            x_lookup_ahead::XAheadBlock::none(),
+        );
+        drop(span_outputs);
+        match again {
+            Ok(()) => break searched_start,
+            Err(error) => {
+                match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
+                    Ok(earlier) if earlier.query.is_some() => {
+                        failed = block.start + earlier.query.expect("checked above");
+                        failure = earlier;
+                    }
+                    Ok(earlier) => return Err(earlier.into()),
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+    };
+    Ok(XBlockFailure {
+        failed,
+        searched_start: failed_start,
+        again: failed_start > block.start,
+        failure,
+    })
+}
+
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): what the block search (`search`) writes of its failed batch
+/// (`failure`, `x_search_block_again`) before the batch's error ends the run, on the run's
+/// `outputs`, as the search of all queries writes it.
+fn x_write_block_failure(
+    args: &ResolvedBlastpArgs,
+    (subject_source, subject_label, outputs): (
+        BlastpSubjectSource<'_>,
+        &str,
+        &mut ReportOutputs<'_>,
+    ),
+    (database, batches, searched_queries, query_input): (
+        Option<&database::BlastpDatabase>,
+        &crate::blastinput::query_batch::QueryBatches,
+        &[FastaRecord],
+        &seq_range::QueryInput,
+    ),
+    failure: &XBlockFailure,
+) -> Result<()> {
+    let XBlockFailure {
+        failed,
+        searched_start,
+        again,
+        ref failure,
+    } = *failure;
+    // As the search of all queries (`search`): where no batch of the run was searched before the
+    // failed one, the prologs' checks; the failed batch's request (`-export_search_strategy`)
+    // where no search again released it, after the requests of the blocks before; then its
+    // messages and posts (its error follows).
+    if searched_start == 0 {
+        write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+        outputs.end_if_all_failed()?;
+    }
+    if !again {
+        if let Some(strategy) = args.strategy.as_ref() {
+            let span = batches.searched_span(failed);
+            super::archive::requests(
+                subject_source
+                    .database()
+                    .is_none()
+                    .then(|| subject_source.fasta_records()),
+                args.lcase_masking,
+                args.psi_search.as_ref().and_then(|psi| psi.request_pssm()),
+            )
+            .write(
+                strategy,
+                span.start,
+                &searched_queries[span.clone()],
+                query_input.placements.get(span.start),
+            )?;
+        }
+    }
+    let messages = batches.warnings[searched_start].as_slice();
+    let failed_end = batches.searched_span(failed).end;
+    write_failed_batch(args, outputs, database, messages, failed_end, failure)
+}
 
 // No NCBI counterpart: the failed batch of the block search, after the reports of the batches
 // before it; it does not change any value NCBI computes.
@@ -10861,6 +10960,7 @@ fn reports_then_batch_error(
         stopped_pssms: None,
         query_scopes: reports.query_scopes,
         all_searched_queries: reports.all_searched_queries,
+        x_run_queries: reports.x_run_queries,
         run_batches: reports.run_batches,
         scope_records: reports.scope_records,
         strategy_next: None,
@@ -11034,6 +11134,24 @@ struct DeltaResult<'a> {
     last: bool,
 }
 
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): the queries of the run whose block a call of the block search
+/// reports (`BlastpReports::x_run_queries`): its input records and its searched queries, as the
+/// search of all queries holds them (`BlastpRanges::input_records`, `query_records`), numbered as
+/// the run's `query_scopes` number them. The run reads every query before its first block, so a
+/// block's walks of NCBI's scope read them as the search of all queries' walks do: in outfmt 5,
+/// whose scope the formatter keeps for the run, a block's reported sequence finds a query of an
+/// earlier block (`resolve_seen_queries`, `check_subject_finds`: the queries the call has,
+/// `SeenRun::known`, are the run's), and the own-record check of another batch's query reads the
+/// run's record (`report_prep::BatchScopes::run_record`). A later block's query stays out of a
+/// batch's scope as in the search of all queries: each batch's walk holds the queries up to its
+/// last (`held`), and the find of a later one keeps LOSAT's refusal but where it is the sequence's
+/// own record (`query_bioseq::own_record_of_another_batch`; decision XT-X7-2c-6).
+#[derive(Clone, Copy)]
+struct XRunQueries<'a> {
+    input_records: &'a [FastaRecord],
+    searched: &'a [FastaRecord],
+}
+
 /// What the reports of the searched batches need besides the search: the reader's
 /// messages before each query's report (`read_query_batches`) and whether the reports end
 /// with the epilog.
@@ -11089,6 +11207,10 @@ struct BlastpReports<'a> {
     /// a deltablast batch's scope holds every query of its batch); `None` when `query_records`
     /// holds the call's queries from `query_scopes.first()`.
     all_searched_queries: Option<&'a [FastaRecord]>,
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): a call of one block of the block search, the run's queries
+    /// (`XRunQueries`), of which the call's are those from `query_scopes.first()`; `None` for
+    /// every other call.
+    x_run_queries: Option<XRunQueries<'a>>,
     /// The run's query batches, whose searched queries the call's are from
     /// `BlastpRanges::searched_base`: the batch whose result makes a held XML2 and JSON report
     /// (`held_report_maker`, `refuse_dropped_hits`); `None` for a call that reports nothing.
@@ -11304,6 +11426,7 @@ impl<'a> BlastpReports<'a> {
             stopped_pssms: None,
             query_scopes: None,
             all_searched_queries: None,
+            x_run_queries: None,
             run_batches: None,
             scope_records: None,
             strategy_next: None,
@@ -12347,6 +12470,39 @@ fn live_reports(
     (xml2, others)
 }
 
+/// The searched queries that a call's walk of NCBI's scope (`query_bioseq::SeenRun`) reads, by
+/// their number in the run (`query_scopes`, whose first is the call's `first`): `record(query)`
+/// of each, and the queries that the call has (`SeenRun::known`, ending `usize::MAX` where they
+/// reach the run's last). The call's `query_records` from `first`; the run's every searched query
+/// in psiblast's rounds (`all_searched_queries`) and, EXPERIMENT (LOSAT_X_BPQBLOCK), in a block
+/// of the block search (`XRunQueries`), whose walks then read the queries of the blocks before
+/// as the search of all queries does.
+fn seen_queries<'a: 'r, 'r>(
+    reports: &BlastpReports<'a>,
+    query_records: &'r [FastaRecord],
+    first: usize,
+) -> (
+    impl Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>> + 'r,
+    std::ops::Range<usize>,
+) {
+    let run = reports
+        .all_searched_queries
+        .or(reports.x_run_queries.map(|run| run.searched));
+    let known = match run {
+        Some(_) => 0..usize::MAX,
+        None if reports.last_call => first..usize::MAX,
+        None => first..first + query_records.len(),
+    };
+    let record = move |query: usize| {
+        let found = match run {
+            Some(run) => run.get(query)?,
+            None => query_records.get(query.checked_sub(first)?)?,
+        };
+        Some(crate::report::query_bioseq::QueryRecordRef::of(found))
+    };
+    (record, known)
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:836-866
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:293-381
@@ -12385,22 +12541,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
         return Ok(());
     };
     let all_queries = reports.all_searched_queries;
-    let record = |query: usize| {
-        let found = match all_queries {
-            Some(all) => all.get(query)?,
-            None => query_records.get(query.checked_sub(scopes.first())?)?,
-        };
-        Some(crate::report::query_bioseq::QueryRecordRef::of(found))
-    };
-    let known = if all_queries.is_some() {
-        0..usize::MAX
-    } else {
-        scopes.first()..if reports.last_call {
-            usize::MAX
-        } else {
-            scopes.first() + query_records.len()
-        }
-    };
+    let (record, known) = seen_queries(reports, query_records, scopes.first());
     // The call's writers (of the psiblast or deltablast round `reports.psi_round`): whether they
     // show NCBI's bytes for a subject that the scope finds as a query of its batch by its
     // `-parse_deflines` id (`FoundWriters::shows_shown`, which holds the programs' rules:
@@ -12526,22 +12667,7 @@ fn check_subject_finds(
         return Ok(None);
     };
     let all_queries = reports.all_searched_queries;
-    let record = |query: usize| {
-        let found = match all_queries {
-            Some(all) => all.get(query)?,
-            None => query_records.get(query.checked_sub(scopes.first())?)?,
-        };
-        Some(crate::report::query_bioseq::QueryRecordRef::of(found))
-    };
-    let known = if all_queries.is_some() {
-        0..usize::MAX
-    } else {
-        scopes.first()..if reports.last_call {
-            usize::MAX
-        } else {
-            scopes.first() + query_records.len()
-        }
-    };
+    let (record, known) = seen_queries(reports, query_records, scopes.first());
     // As `resolve_seen_queries`'s: the call's writers, which `found_writers` gives the `-subject`
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);

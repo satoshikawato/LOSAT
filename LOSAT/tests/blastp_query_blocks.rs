@@ -572,10 +572,16 @@ fn database_search_with_the_exact_blastp_experiments() {
 }
 
 /// One blastp run of `query` against the database `tests/db_search/nz_reppo` (line DBID L1d) with
-/// `BLASTDB` the taxonomy database `taxdb` of `tests/seqdb/taxdb`, one query per batch, blocks of
-/// one batch (`LOSAT_X_BPQBLOCK=1`, the default is on) and outfmt `outfmt`: the exit status, the
-/// standard output, the standard error and the number of `[TIMING] blastp_total` lines.
-fn blastp_xml2_cache(query: &Path, taxdb: &str, outfmt: &str) -> (bool, Vec<u8>, String, usize) {
+/// `BLASTDB` the taxonomy database `taxdb` of `tests/seqdb/taxdb`, one query per batch,
+/// `LOSAT_X_BPQBLOCK` = `blocks` (`1`: blocks of one batch, the default is on; `0`: the search of
+/// all queries) and outfmt `outfmt`: the exit code, the standard output, the standard error
+/// without its `[TIMING]` lines and the number of `[TIMING] blastp_total` lines.
+fn blastp_xml2_cache(
+    query: &Path,
+    taxdb: &str,
+    outfmt: &str,
+    blocks: &str,
+) -> (Option<i32>, Vec<u8>, String, usize) {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
@@ -598,29 +604,35 @@ fn blastp_xml2_cache(query: &Path, taxdb: &str, outfmt: &str) -> (bool, Vec<u8>,
         .args(["-num_threads", "1", "-outfmt", outfmt])
         .env("BLASTDB", root.join("tests/seqdb/taxdb").join(taxdb))
         .env("BATCH_SIZE", "1")
-        .env("LOSAT_X_BPQBLOCK", "1")
+        .env("LOSAT_X_BPQBLOCK", blocks)
         .env("LOSAT_TIMING", "1")
         .output()
         .expect("run LOSAT");
-    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr);
     let searches = stderr
         .lines()
         .filter(|line| line.starts_with("[TIMING] blastp_total:"))
         .count();
-    (output.status.success(), output.stdout, stderr, searches)
+    let messages = stderr
+        .lines()
+        .filter(|line| !line.starts_with("[TIMING]"))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    (output.status.code(), output.stdout, messages, searches)
 }
 
 /// Line DBID L1d review 1 Low 1: the XML2 and JSON reports (outfmt 13 to 16) on a volume that
 /// holds 99990, the damaged last entry of `offset_last_past_end`, and 150 of its slot of NCBI's
 /// taxonomy cache (`nz_reppo`) follow that slot through the loads of every batch, and may be
-/// refused at a batch whose prefetch NCBI orders by addresses, which can be in a later block:
-/// such a run takes the search of all queries. `qx` (no hits) then `qN` (a1, 99990) make two
-/// blocks; with a healthy taxonomy database the run searches them block by block. Since line NP
-/// item O4b2-6 the damaged one writes NCBI BLAST+ 2.17.0's two offset errors (its ordinal ids
-/// fix the order of the loads; row `db.nz.cq.x.bp.reppo.b1.qx.16` freezes NCBI's bytes of this
-/// run) instead of a refusal.
+/// refused at a batch whose prefetch NCBI orders by addresses, which can be in a later block.
+/// `qx` (no hits) then `qN` (a1, 99990) make two blocks. Since line NP item O4b2-6 the damaged one
+/// writes NCBI BLAST+ 2.17.0's two offset errors (its ordinal ids fix the order of the loads; row
+/// `db.nz.cq.x.bp.reppo.b1.qx.16` freezes NCBI's bytes of this run) instead of a refusal. Since
+/// the block search runs on every database (line RG-X item BP-MANYQ-MEM), the run searches the two
+/// blocks one by one, with the exit code, bytes and messages of the search of all queries
+/// (`LOSAT_X_BPQBLOCK=0`), on the damaged taxonomy database and on a healthy one.
 #[test]
-fn an_xml2_run_on_the_taxonomy_cache_slot_takes_the_search_of_all_queries() {
+fn an_xml2_run_on_the_taxonomy_cache_slot_is_searched_in_blocks_as_in_one_search() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = std::env::temp_dir().join(format!("losat-bpqblock-xml2cache-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -634,15 +646,30 @@ fn an_xml2_run_on_the_taxonomy_cache_slot_takes_the_search_of_all_queries() {
         .collect();
     assert!(q_n.starts_with(">qN\n"), "{q_n}");
     std::fs::write(&query, qx + &q_n).unwrap();
-    let (ok, _, stderr, searches) = blastp_xml2_cache(&query, "good", "16");
-    assert!(ok, "{stderr}");
-    assert_eq!(searches, 2, "the healthy taxonomy database: two blocks");
-    for outfmt in ["15", "16"] {
-        let (ok, stdout, stderr, searches) =
-            blastp_xml2_cache(&query, "offset_last_past_end", outfmt);
-        assert!(ok, "outfmt {outfmt}: {stderr}");
-        assert_eq!(searches, 1, "outfmt {outfmt}: the search of all queries");
-        assert!(!stdout.is_empty(), "outfmt {outfmt}");
+    for (taxdb, outfmt) in [
+        ("good", "16"),
+        ("offset_last_past_end", "15"),
+        ("offset_last_past_end", "16"),
+    ] {
+        let (code, stdout, stderr, searches) = blastp_xml2_cache(&query, taxdb, outfmt, "1");
+        let (one_code, one_stdout, one_stderr, one_searches) =
+            blastp_xml2_cache(&query, taxdb, outfmt, "0");
+        assert_eq!(code, Some(0), "{taxdb} outfmt {outfmt}: {stderr}");
+        assert_eq!(searches, 2, "{taxdb} outfmt {outfmt}: two blocks");
+        assert_eq!(
+            one_searches, 1,
+            "{taxdb} outfmt {outfmt}: the search of all queries"
+        );
+        assert_eq!(code, one_code, "{taxdb} outfmt {outfmt}");
+        assert!(
+            stdout == one_stdout,
+            "{taxdb} outfmt {outfmt}: the bytes differ"
+        );
+        assert_eq!(stderr, one_stderr, "{taxdb} outfmt {outfmt}");
+        assert!(!stdout.is_empty(), "{taxdb} outfmt {outfmt}");
+        if taxdb == "good" {
+            continue;
+        }
         assert_eq!(
             stderr.matches("Offset error at end of taxdb file.").count(),
             2,

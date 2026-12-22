@@ -1,0 +1,179 @@
+{
+"BlastOutput2": [
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "AB000001.1",
+          "AB000002.1",
+          "AB000003.1"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "AB000001.1",
+            "query_title": "s0 title",
+            "query_len": 105,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "gb|AB000002.1|",
+                    "accession": "AB000002",
+                    "title": "s1 title"
+                  }
+                ],
+                "len": 105,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 204.527,
+                    "score": 519,
+                    "evalue": 6.69898e-75,
+                    "identity": 99,
+                    "positive": 100,
+                    "query_from": 1,
+                    "query_to": 105,
+                    "hit_from": 1,
+                    "hit_to": 105,
+                    "align_len": 105,
+                    "gaps": 0,
+                    "qseq": "MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVKALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                    "hseq": "MKTAYIAKQRQISFVWSHFSRQLEERLGLIEVQAPILSRVGDGTQWNLSGAEKAVQVKVKALPDAQFEVVHSLAKYKRQTLGQHDFSAGEGLYTHMKALRPDEDR",
+                    "midline": "MKTAYIAKQR ISFV SHFSRQLEERLGLIEVQAPILSRV DGTQ NLSGAEKAVQVKVKALPDAQFEVV SLAK+KRQTLGQHDFSAGEGLYTHMKALRPDEDR"
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 16,
+              "eff_space": 15842,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+,
+{
+    "report": {
+      "program": "blastp",
+      "version": "BLASTP 2.17.0+",
+      "reference": "Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), \"Gapped BLAST and PSI-BLAST: a new generation of protein database search programs\", Nucleic Acids Res. 25:3389-3402.",
+      "search_target": {
+        "subjects": [
+          "AB000001.1",
+          "AB000002.1",
+          "AB000003.1"
+        ]
+      },
+      "params": {
+        "matrix": "BLOSUM62",
+        "expect": 10,
+        "gap_open": 11,
+        "gap_extend": 1,
+        "filter": "F",
+        "cbs": 2
+      },
+      "results": {
+        "bl2seq": [
+          {
+            "query_id": "gb|AB000003.1|",
+            "query_len": 105,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "gb|AB000002.1|",
+                    "accession": "AB000002",
+                    "title": "s1 title"
+                  }
+                ],
+                "len": 105,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 204.527,
+                    "score": 519,
+                    "evalue": 6.69898e-75,
+                    "identity": 99,
+                    "query_from": 0,
+                    "query_to": 0,
+                    "hit_from": 0,
+                    "hit_to": 0,
+                    "qseq": "",
+                    "hseq": ""
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 16,
+              "eff_space": 15842,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          },
+          {
+            "query_id": "gb|AB000003.1|",
+            "query_len": 105,
+            "hits": [
+              {
+                "num": 1,
+                "description": [
+                  {
+                    "id": "gb|AB000002.1|",
+                    "accession": "AB000002",
+                    "title": "s1 title"
+                  }
+                ],
+                "len": 105,
+                "hsps": [
+                  {
+                    "num": 1,
+                    "bit_score": 204.527,
+                    "score": 519,
+                    "evalue": 6.69898e-75,
+                    "identity": 99,
+                    "query_from": 0,
+                    "query_to": 0,
+                    "hit_from": 0,
+                    "hit_to": 0,
+                    "qseq": "",
+                    "hseq": ""
+                  }
+                ]
+              }
+            ],
+            "stat": {
+              "hsp_len": 16,
+              "eff_space": 15842,
+              "kappa": 0.041,
+              "lambda": 0.267,
+              "entropy": 0.14
+            }
+          }
+        ]
+      }
+    }
+  }
+]
+}

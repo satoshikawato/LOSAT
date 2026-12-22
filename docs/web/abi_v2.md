@@ -455,7 +455,8 @@ formatted from the raw values (plan §4.4).
 ### Values of a subject (stream 15)
 
 Since version 21 (line WPUB item COL1). One JSON object for each query and subject of the HSP records, and for each
-round where the records have one, in the order of the subjects' first records: the values of the row that NCBI's
+round where the records have one (and each pattern occurrence of a PHI-BLAST round, below), in the order of the subjects'
+first records: the values of the row that NCBI's
 description table has for the subject, which LOSAT's `-outfmt 0 -sorthits` writes
 (`CAlignFormatUtil::GetSeqAlignSetCalcParams`, `align_format_util.cpp:4247-4316`; `x_GetScoreInfoForTable`,
 `showdefline.cpp:1518-1560`). One producer gives the values to that table and to this stream
@@ -465,6 +466,7 @@ calculates none of them. The records do not carry them: they belong to a subject
 | Field | Type | Meaning |
 |---|---|---|
 | `q_idx`, `s_idx`, `round` | integer | those of the subject's HSP records; `round` only where the records have it |
+| `occurrence` | integer (optional) | `psiblast`'s PHI-BLAST round (line WUX's WUX-WEB-PHI, 2026-12-23): the 1-based pattern occurrence whose table the row is in, that of the subject's HSP records there (`occurrence`); absent elsewhere |
 | `max_score` | number or null | Max Score: the highest bit score of the subject's HSPs |
 | `total_score` | number or null | Total Score: the sum of the bit scores of the subject's HSPs |
 | `query_cover` | integer or null | Query Cover: the part of the query that the subject's HSPs cover together, in percent, rounded; 99 where the rounded value is above 100 |
@@ -487,11 +489,14 @@ calculates none of them. The records do not carry them: they belong to a subject
 - TBLASTX's identity is that of BLAST+: it divides by the length in nucleotides, so identical proteins have 33.33%.
 - `psiblast` writes no such columns itself; the values are those that NCBI's `blast_formatter -outfmt 0 -sorthits` writes
   for each round from the search's archive.
-- In `psiblast`'s PHI-BLAST search (`-phi_pattern`, line WUX's WUX-WEB-PHI, 2026-12-22), the HSP records of its first round,
-  PHI-BLAST's (round 1, or no `round` in a search of one round), have no objects: NCBI's outfmt 0 has a description table
-  for each occurrence of the pattern in the query, so a subject can have more than one row, and the engine gives no values
-  for that round (`FormatObserver::subject_scores`). The later rounds, PSI-BLAST's, have theirs. The application's table of each
-  occurrence takes its rows from the HSP records (`occurrence`, `occurrences`): each subject's first HSP in the occurrence.
+- In `psiblast`'s PHI-BLAST search (`-phi_pattern`, line WUX's WUX-WEB-PHI, 2026-12-23), NCBI's outfmt 0 has a description
+  table for each occurrence of the pattern in the query, so the objects of its first round, PHI-BLAST's (round 1, or no
+  `round` in a search of one round), are those of each occurrence's table, with `occurrence`: a subject has one in each
+  occurrence whose result holds it, with the values of its HSPs in that occurrence, from the same functions
+  (`SubjectScores::of_occurrences`, `FormatObserver::subject_scores`); the objects of one occurrence stand together, in the
+  order of the occurrences. Of these values psiblast's outfmt 0 writes Max Score and E value (its `Score (Bits)` and `E
+  Value`, row by row); no NCBI program writes Total Score, Query Cover and Per. Ident per occurrence, as none writes them for
+  psiblast's other rounds. The later rounds, PSI-BLAST's, have objects without `occurrence`.
 - `blastn -task rmblastn` writes no description table in NCBI, so there is no NCBI output to compare its values with; they
   come from the same functions.
 - A run of a tool, `blast_formatter` included, has no HSP records and no stream 15.
@@ -527,9 +532,10 @@ calculates none of them. The records do not carry them: they belong to a subject
 or a JSON field increments the version, and the application refuses a module whose
 version it does not know.
 
-The HSP record's `occurrence` and `occurrences` (§8; line WUX's WUX-WEB-PHI, 2026-12-22) kept version 21: they are optional
-fields of the records of a PHI-BLAST search, which a module of 21 before them refused (`-phi_pattern is not supported`), so no
-host meets such a search without them, and a host that does not read them shows the round's subjects in one table.
+The HSP record's `occurrence` and `occurrences` and stream 15's `occurrence` (§8; line WUX's WUX-WEB-PHI, 2026-12-22 and
+2026-12-23) kept version 21: they are optional fields of the records and values of a PHI-BLAST search, which a module of 21
+before them refused (`-phi_pattern is not supported`), so no host meets such a search without them, and a host that does not
+read them shows the round's subjects in one table.
 
 Version 21 (line WPUB item COL1, 2026-12-21) adds stream 15, the values of NCBI's description table of each subject of the
 HSP records (§5, §8). A module of 20 never sends it, so a host of 21 refuses it: its table would have empty columns.

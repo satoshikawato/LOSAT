@@ -75,7 +75,7 @@ fn run_on(
                 .extend_from_slice(bytes);
         }
     });
-    super::subject_scores_tests::assert_the_scores_of_the_run(words, &streams);
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     (result.unwrap(), streams)
 }
 

@@ -717,14 +717,58 @@ function phiReportedQueries(records) {
   });
 }
 
-function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false, phi = false) {
+// The PHI-BLAST tables compared with the CLI's (`checkPhiTables`).
+let phiTablesCompared = 0;
+
+// Stream 15 in psiblast's PHI-BLAST round (`objects`, abi_v2.md §8; line WUX's D-76-P3, 2026-12-23): every subject of an
+// occurrence's table has its row, and Max Score and E value of the objects of each occurrence are those of that occurrence's
+// table in outfmt 0 (`out0`, the run's stream 0, which the case compares with the CLI's), `Score (Bits)` and `E Value`, row by
+// row: the k-th table with rows of the reports' first rounds is the k-th occurrence with subjects, its rows the first
+// `-num_descriptions` of the occurrence's objects. Not compared under -html, without outfmt 0, or where outfmt 0 is another
+// search than outfmt 6 (abi_v2.md §7: its hit list can be another).
+function checkPhiTables(objects, out0, argv, html, label) {
+  for (const object of objects) {
+    assert.ok(Number.isInteger(object.occurrence) && object.occurrence >= 1 && object.text !== null, `${label}: the PHI round's subject ${object.s_idx} has its row in an occurrence's table`);
+  }
+  if (out0 === undefined || out0.length === 0 || html || hitListSize(argv, 0) !== hitListSize(argv, 6)) return;
+  const tables = [];
+  const lines = out0.toString().split("\n");
+  let round = 0;
+  for (let at = 0; at < lines.length; at++) {
+    const heading = /^Results from round (\d+)\s*$/.exec(lines[at]);
+    if (heading) round = Number(heading[1]);
+    else if (round === 1 && lines[at].startsWith("Sequences producing significant alignments:")) {
+      const rows = [];
+      for (at += 2; at < lines.length && lines[at] !== ""; at++) rows.push(lines[at].trim().split(/\s+/).slice(-2));
+      if (rows.length > 0) tables.push(rows);
+    }
+  }
+  const at = argv.lastIndexOf("-num_descriptions");
+  const shown = at < 0 ? 500 : Number(argv[at + 1]);
+  const groups = [];
+  for (const object of objects) {
+    const last = groups[groups.length - 1];
+    if (last !== undefined && last.q_idx === object.q_idx && last.occurrence === object.occurrence) last.objects.push(object);
+    else groups.push({ q_idx: object.q_idx, occurrence: object.occurrence, objects: [object] });
+  }
+  const described = shown > 0 ? groups : [];
+  assert.equal(tables.length, described.length, `${label}: a table with rows in outfmt 0 for each occurrence with subjects`);
+  described.forEach((group, i) => {
+    const values = group.objects.slice(0, shown).map(({ text }) => [text.max_score.trim(), text.e_value]);
+    assert.deepEqual(tables[i], values, `${label}: query ${group.q_idx}, occurrence ${group.occurrence}: Max Score and E value of stream 15 are the CLI's table`);
+  });
+  phiTablesCompared += described.length;
+}
+
+function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false, phi = false, argv = []) {
   const objects = (stream) => (streams.get(stream) || Buffer.alloc(0)).toString().split("\n").filter(Boolean).map((line) => JSON.parse(line));
   const records = objects(1);
   // Stream 15 (ABI version 21): the values of NCBI's description table, one object for each query, subject and round of the
   // records, in the order of their first records. In psiblast's PHI-BLAST search (`phi`, the argv's `-phi_pattern`), the
-  // records of its first round, PHI-BLAST's (round 1, or no `round` in a search of one round), have none and name the
-  // pattern occurrence of their HSP (`occurrence`); the records of the later rounds, and of every other search, do not
-  // (abi_v2.md §8). `phi` is false, or the query whose ID the reports show by registered query (`phiReportedQueries`).
+  // records of its first round, PHI-BLAST's (round 1, or no `round` in a search of one round), name the pattern occurrence
+  // of their HSP (`occurrence`), and the objects are one for each occurrence and subject, with the occurrence
+  // (`checkPhiTables`); the records of the later rounds, and of every other search, name none (abi_v2.md §8). `phi` is
+  // false, or the query whose ID the reports show by registered query (`phiReportedQueries`); `argv`, the run's words.
   const phiRound = ({ round }) => Boolean(phi) && (round === undefined || round === 1);
   const reportedQuery = (q_idx) => (phi && phi[q_idx] !== undefined ? phi[q_idx] : q_idx);
   for (const record of records) {
@@ -734,8 +778,10 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
       assert.equal(record.occurrence, undefined, `${label}: a record outside a PHI round names no occurrence`);
     }
   }
-  const pairOf = ({ q_idx, s_idx, round = 0 }) => `${q_idx}:${s_idx}:${round}`;
-  assert.deepEqual(objects(15).map(pairOf), [...new Set(records.filter((record) => !phiRound(record)).map(pairOf))], `${label}: the pairs of stream 15`);
+  const pairOf = ({ q_idx, s_idx, round = 0, occurrence = 0 }) => `${q_idx}:${s_idx}:${round}:${occurrence}`;
+  const scores = objects(15);
+  assert.deepEqual(scores.map(pairOf), [...new Set(records.map(pairOf))], `${label}: the pairs of stream 15`);
+  if (phi) checkPhiTables(scores.filter(phiRound), streams.get(0), argv, html, label);
   // A stream without bytes (a search without hits) is never emitted. A PHI-BLAST search writes a query's messages in its
   // report, each after an empty line, where the other searches write them to the standard error: a query without letters
   // ("Query_1 e1 empty: Sequence contains no data "), or every query where NCBI's PHI-BLAST table has no Karlin block for
@@ -2666,7 +2712,7 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         for (const [name, before] of inputs) {
           assert.equal(sha256(fs.readFileSync(path.join(losatDir, name))), before, `${label}: the input ${name}`);
         }
-        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false, c.extra.includes("-phi_pattern") && phiReportedQueries(qRecords));
+        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false, c.extra.includes("-phi_pattern") && phiReportedQueries(qRecords), baseArgv);
         if (releasePerThread) {
           if (runQHandle > 0) assert.equal(reactor.call("losat_web2_release", runQHandle).status, 0);
           if (runSHandle > 0) assert.equal(reactor.call("losat_web2_release", runSHandle).status, 0);
@@ -2922,7 +2968,7 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html"), search.argv.includes("-phi_pattern") && phiReportedQueries(queryRecords)) : null;
+        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html"), search.argv.includes("-phi_pattern") && phiReportedQueries(queryRecords), search.argv) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);
         console.log(`ok ${label}`);
@@ -2940,6 +2986,7 @@ async function main() {
   if (options.out) fs.writeFileSync(path.join(options.out, "v-abi-results.json"), JSON.stringify(results, null, 2) + "\n");
   const frozen = results.flatMap((row) => Object.entries(row.frozen).map(([format, same]) => ({ ...row, format, same })));
   const differing = [...new Set(frozen.filter((row) => !row.same).map((row) => `${row.cases.join(",")} outfmt ${row.format}`))];
+  if (phiTablesCompared > 0) console.log(`ok PHI-BLAST: ${phiTablesCompared} occurrence tables of stream 15 matched the CLI's outfmt 0 (Max Score, E value)`);
   console.log(`${results.length} runs matched the native CLI; frozen hashes: ${frozen.length - frozen.filter((row) => !row.same).length}/${frozen.length} equal${differing.length ? `, differing: ${differing.join("; ")}` : ""}`);
   fs.rmSync(scratch, { recursive: true, force: true });
 }

@@ -3417,10 +3417,11 @@ fn emit_hit_records(
     emit(STREAM_HITS, lines.as_bytes());
 }
 
-/// Emits one JSON object per query and subject (and round) of the HSP records on stream 15
-/// (docs/web/abi_v2.md §8), in the order of the pairs' first records and with their `q_idx`, `s_idx`
-/// and `round`: the numbers of the subject's row in NCBI's description table and, in `text`, what
-/// NCBI writes for each; all null where NCBI has no row for the subject (`SubjectScores::row`).
+/// Emits one JSON object per query and subject (and round, and PHI-BLAST pattern occurrence) of the
+/// HSP records on stream 15 (docs/web/abi_v2.md §8), in the order of the pairs' first records and
+/// with their `q_idx`, `s_idx`, `round` and `occurrence`: the numbers of the subject's row in NCBI's
+/// description table and, in `text`, what NCBI writes for each; all null where NCBI has no row for
+/// the subject (`SubjectScores::row`).
 fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
     let mut lines = String::new();
     for part in &recorder.parts {
@@ -3433,6 +3434,9 @@ fn emit_subject_scores(recorder: &RangeRecorder, ordinals: Option<&[usize]>) {
             );
             if let Some(round) = part.round {
                 let _ = write!(lines, ",\"round\":{round}");
+            }
+            if let Some(occurrence) = scores.occurrence {
+                let _ = write!(lines, ",\"occurrence\":{occurrence}");
             }
             let row = scores.row;
             // Each name goes out in one piece with the letters around it: a search of many

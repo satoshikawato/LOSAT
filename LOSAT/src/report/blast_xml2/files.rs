@@ -223,6 +223,34 @@ impl SideFileSink {
         }
     }
 
+    /// The same side files, each that the receiver takes counted in `given`: the side files of a
+    /// format in a call's shared search (`api::alone`), whose run alone, where the format diverges,
+    /// gives the receiver only the side files after those (`skipping`).
+    pub(crate) fn counting(&self, given: Arc<std::sync::atomic::AtomicUsize>) -> Self {
+        Self {
+            receiver: Arc::new(Counted {
+                inner: self.receiver.clone(),
+                count: given,
+                skips: false,
+            }),
+            ..self.clone()
+        }
+    }
+
+    /// The same side files, the first `given` of them handed to no one: the run alone of a format
+    /// that diverged in a call's shared search (`api::alone`), which gave the receiver those
+    /// already (`counting`).
+    pub(crate) fn skipping(&self, given: usize) -> Self {
+        Self {
+            receiver: Arc::new(Counted {
+                inner: self.receiver.clone(),
+                count: Arc::new(std::sync::atomic::AtomicUsize::new(given)),
+                skips: true,
+            }),
+            ..self.clone()
+        }
+    }
+
     /// The side files of a run of the kind `kind` (`Files14` or `Files13`).
     pub fn side_files(&self, kind: Xml2Kind) -> ReceivedSideFiles {
         ReceivedSideFiles {
@@ -268,6 +296,73 @@ impl FileReceiver for Discarded {
 
     fn outside_directory(&self) -> Option<PathBuf> {
         self.0.outside_directory()
+    }
+}
+
+/// The receiver of `SideFileSink::counting` (`skips` false: it counts each file it hands on in
+/// `count`) and of `SideFileSink::skipping` (`skips` true: it drops the first `count` files and
+/// hands on the rest). It answers what a run asks of its files as the receiver that it stands for.
+struct Counted {
+    inner: Arc<dyn FileReceiver>,
+    count: Arc<std::sync::atomic::AtomicUsize>,
+    skips: bool,
+}
+
+impl FileReceiver for Counted {
+    fn receive(&self, name: &[u8], bytes: &[u8]) -> io::Result<()> {
+        use std::sync::atomic::Ordering;
+        if self.skips {
+            let left = self.count.load(Ordering::SeqCst);
+            if left > 0 {
+                self.count.store(left - 1, Ordering::SeqCst);
+                return Ok(());
+            }
+            return self.inner.receive(name, bytes);
+        }
+        self.inner.receive(name, bytes)?;
+        self.count.fetch_add(1, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn receive_run_file(
+        &self,
+        option: crate::report::run_files::RunFileOption,
+        name: &[u8],
+        bytes: &[u8],
+    ) -> io::Result<()> {
+        self.inner.receive_run_file(option, name, bytes)
+    }
+
+    fn open(&self, name: &[u8]) -> Option<Box<dyn crate::report::run_files::FileStream>> {
+        self.inner.open(name)
+    }
+
+    fn registered_files(&self) -> &[Vec<u8>] {
+        self.inner.registered_files()
+    }
+
+    fn read_files(&self) -> &[Vec<u8>] {
+        self.inner.read_files()
+    }
+
+    fn query_files(&self) -> &[Vec<u8>] {
+        self.inner.query_files()
+    }
+
+    fn database_files(&self) -> &[Vec<u8>] {
+        self.inner.database_files()
+    }
+
+    fn output_read_files(&self) -> &[Vec<u8>] {
+        self.inner.output_read_files()
+    }
+
+    fn writes_working_directory(&self) -> bool {
+        self.inner.writes_working_directory()
+    }
+
+    fn outside_directory(&self) -> Option<PathBuf> {
+        self.inner.outside_directory()
     }
 }
 

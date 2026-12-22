@@ -2082,7 +2082,7 @@ fn search(
     mut command: Commands,
     formats: &[Output],
     inputs: RunInputs,
-    settings: &ApplicationSettings,
+    (settings, again): (&ApplicationSettings, &dyn Fn() -> Result<Commands, String>),
     diagnostics: &mut (dyn std::io::Write + Send),
 ) -> Result<Searched, Failed> {
     let RunInputs {
@@ -2291,7 +2291,25 @@ fn search(
                 Ok(())
             }
             command => {
-                let (result, searched) = run_search(command, &mut outputs);
+                // Each format that the search cannot serve takes its run alone (the library's
+                // `ReportOutputs::search_formats_alone`, as `api::run`'s searches), of the argv
+                // parsed again for it (`again`, with the run's files kept by no one) as that run's
+                // command (`alone_command`).
+                let mut command = Some(command);
+                let mut searched = None;
+                let result = outputs.search_formats_alone(&mut |place, outputs| match place {
+                    None => {
+                        let (result, ordinals) =
+                            run_search(command.take().expect("the search runs once"), outputs);
+                        searched = ordinals;
+                        result
+                    }
+                    Some(_) => {
+                        let mut alone = again().map_err(anyhow::Error::msg)?;
+                        set_id_scope(&mut alone, id_scope);
+                        run_search(losat::web_adapter::alone_command(alone), outputs).0
+                    }
+                });
                 ordinals = searched;
                 result
             }
@@ -2972,6 +2990,35 @@ fn search_all(
     let threads = num_threads(&command);
     let counts = window_masker_counts(&command);
     let mut command = Some(command);
+    // The command of a format's run alone in a search (`search`, the library's
+    // `ReportOutputs::search_formats_alone`): the argv parsed again, as the run's later searches
+    // take it, with the run's files kept by no one (its PSSM files and its search strategy, whose
+    // refusal it keeps); the engine writes that run's strategy nowhere (`alone_command`).
+    let again = || -> Result<Commands, String> {
+        let mut command = parse(words)?.1;
+        if let Commands::Psiblast(psi) = command {
+            let mut blastp = psi
+                .into_blastp_args()
+                .and_then(|args| {
+                    losat::web_adapter::refuse_psiblast_phi_pattern(&args)?;
+                    Ok(args)
+                })
+                .map_err(|error| format!("{error:#}"))?;
+            losat::web_adapter::give_pssm_run_files(&mut blastp, kept_by_no_one(run_files));
+            command = Commands::Blastp(blastp);
+        }
+        give_run_resources(&mut command, counts.as_ref(), settings);
+        let file = losat::web_adapter::open_strategy_file(&command, &kept_by_no_one(run_files))
+            .map_err(|error| format!("{error:#}"))?;
+        if let Some(file) = file {
+            losat::web_adapter::give_strategy(
+                &mut command,
+                file,
+                requested.number.map(|number| number as i32),
+            );
+        }
+        Ok(command)
+    };
     // The warnings of the argv's own search go to `diagnostics` whatever the outcome: as the first
     // search it writes them as it goes (with a copy, whose lines the other formats' repeat,
     // `Diagnostics`), else they are held until the searches end. Those of the other search are
@@ -3030,13 +3077,20 @@ fn search_all(
                     command,
                     group,
                     inputs,
-                    settings,
+                    (settings, &again),
                     &mut Kept {
                         sink: &mut *diagnostics,
                         copy: &mut warnings,
                     },
                 ),
-                false => search(program, command, group, inputs, settings, &mut warnings),
+                false => search(
+                    program,
+                    command,
+                    group,
+                    inputs,
+                    (settings, &again),
+                    &mut warnings,
+                ),
             };
             let ends = matches!(&result, Err(failed) if position == own || failed.fault);
             outcomes.push((result, warnings));

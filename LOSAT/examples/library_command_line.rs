@@ -430,7 +430,16 @@ fn web_call(
         .settings()
         .map_err(|message| Error::Argv(message.into()))?
         .clone();
-    let mut command = cli.command;
+    let command = cli.command;
+    // The argv's command as the call takes it (below), for a format's run alone
+    // (`ReportOutputs::search_formats_alone`, as the adapter's searches): parsed again.
+    let reparsed = |records: &losat::api::InputRecords| -> anyhow::Result<Commands> {
+        let argv = ["losat", name].into_iter().chain(words.iter().copied());
+        let command = losat::web_adapter::try_parse_cli(argv, None)
+            .map_err(|error| anyhow::Error::msg(losat::web_adapter::argv_message(&error)))?
+            .command;
+        call_command(command, &settings, records)
+    };
     let record_files = losat::web_adapter::RecordFiles::new(
         own.and_then(|own| own.split_whitespace().next()) == Some("11"),
         losat::web_adapter::export_search_strategy_of(&command).is_some(),
@@ -444,22 +453,8 @@ fn web_call(
         inputs.subject,
     )?;
     let database = inputs.database;
-    if let Commands::Psiblast(psi) = command {
-        let mut blastp = psi
-            .into_blastp_args()
-            .and_then(|args| {
-                losat::web_adapter::refuse_psiblast_phi_pattern(&args)?;
-                Ok(args)
-            })
-            .map_err(|error| Error::Search(error_bytes(&error)))?;
-        losat::web_adapter::give_pssm_run_files(&mut blastp, RunFiles::Disk);
-        command = Commands::Blastp(blastp);
-    }
-    if let Commands::Blastn(args) = &mut command {
-        losat::web_adapter::resolve_blastn_repeat_filter(args, &settings);
-    }
-    let scope = losat::web_adapter::input_id_scope(&records);
-    losat::web_adapter::set_id_scope(&mut command, scope.as_ref());
+    let command = call_command(command, &settings, &records)
+        .map_err(|error| Error::Search(error_bytes(&error)))?;
     let threads = match &command {
         Commands::Blastp(args) => args.num_threads,
         Commands::Tblastn(args) => args.num_threads,
@@ -501,28 +496,44 @@ fn web_call(
         observer: Some(&mut observer),
     };
     let (query, end, subject) = (&records.query[..], &records.query_end, &records.subject[..]);
-    let result = losat::web_adapter::with_run_pool(threads, name, || match command {
+    // The `run_local` call of a command into outputs, as the adapter's `run::search` makes it.
+    let run_search = |command: Commands, outputs: &mut ReportOutputs<'_>| match command {
         Commands::Blastp(args) if database => {
-            run_local_database_blastp(args, query, end, settings, &mut outputs)
+            run_local_database_blastp(args, query, end, settings.clone(), outputs)
         }
         Commands::Tblastn(args) if database => {
-            run_local_database_tblastn(args, query, end, settings, &mut outputs)
+            run_local_database_tblastn(args, query, end, settings.clone(), outputs)
         }
         Commands::Blastn(args) if database => {
-            run_local_database_blastn(args, query, end, settings, &mut outputs)
+            run_local_database_blastn(args, query, end, settings.clone(), outputs)
         }
         Commands::Tblastx(args) if database => {
-            run_local_database_tblastx(args, query, end, settings, &mut outputs)
+            run_local_database_tblastx(args, query, end, settings.clone(), outputs)
         }
         Commands::Blastx(args) if database => {
-            run_local_database_blastx(args, query, end, settings, &mut outputs)
+            run_local_database_blastx(args, query, end, settings.clone(), outputs)
         }
-        Commands::Blastp(args) => run_local_blastp(args, query, end, subject, "", "", &mut outputs),
-        Commands::Tblastn(args) => run_local_tblastn(args, query, end, subject, &mut outputs),
-        Commands::Blastn(args) => run_local_blastn(args, query, end, subject, &mut outputs),
-        Commands::Tblastx(args) => run_local_tblastx(args, query, end, subject, &mut outputs),
-        Commands::Blastx(args) => run_local_blastx(args, query, end, subject, &mut outputs),
+        Commands::Blastp(args) => run_local_blastp(args, query, end, subject, "", "", outputs),
+        Commands::Tblastn(args) => run_local_tblastn(args, query, end, subject, outputs),
+        Commands::Blastn(args) => run_local_blastn(args, query, end, subject, outputs),
+        Commands::Tblastx(args) => run_local_tblastx(args, query, end, subject, outputs),
+        Commands::Blastx(args) => run_local_blastx(args, query, end, subject, outputs),
         _ => unreachable!("api::Program admits the search programs only, psiblast's as BLASTP's"),
+    };
+    // Each format that the call cannot serve takes its run alone, of the argv parsed again
+    // (`reparsed`) as that run's command (`alone_command`), as the adapter's searches.
+    let mut command = Some(command);
+    let result = losat::web_adapter::with_run_pool(threads, name, || {
+        outputs.search_formats_alone(&mut |place, outputs| match place {
+            None => run_search(
+                command.take().expect("the call's search runs once"),
+                outputs,
+            ),
+            Some(_) => {
+                let alone = reparsed(&records)?;
+                run_search(losat::web_adapter::alone_command(alone), outputs)
+            }
+        })
     });
     // The refusals of the formats that failed alone, by format, also where the call failed.
     let refused: Vec<Option<anyhow::Error>> = outputs
@@ -556,6 +567,35 @@ fn web_call(
     let bytes = error_bytes(&error);
     write_file(&format!("{}.error", call.path), &bytes)?;
     Err(Error::Search(bytes))
+}
+
+/// The argv's command `command` as the call takes it, as LOSAT Web's adapter makes it: psiblast's
+/// as BLASTP's arguments (LOSAT Web's refusal of `-phi_pattern`; its PSSM files on the disk),
+/// blastn's repeat filter of `-filtering_db` found with the run's `settings`, and the ids of the
+/// records' reading (`records`).
+fn call_command(
+    command: losat::web_adapter::Commands,
+    settings: &losat::web_adapter::ApplicationSettings,
+    records: &losat::api::InputRecords,
+) -> anyhow::Result<losat::web_adapter::Commands> {
+    use losat::web_adapter::{Commands, RunFiles};
+    let mut command = match command {
+        Commands::Psiblast(psi) => {
+            let mut blastp = psi.into_blastp_args().and_then(|args| {
+                losat::web_adapter::refuse_psiblast_phi_pattern(&args)?;
+                Ok(args)
+            })?;
+            losat::web_adapter::give_pssm_run_files(&mut blastp, RunFiles::Disk);
+            Commands::Blastp(blastp)
+        }
+        command => command,
+    };
+    if let Commands::Blastn(args) = &mut command {
+        losat::web_adapter::resolve_blastn_repeat_filter(args, settings);
+    }
+    let scope = losat::web_adapter::input_id_scope(records);
+    losat::web_adapter::set_id_scope(&mut command, scope.as_ref());
+    Ok(command)
 }
 
 /// Writes `bytes` to the file `name`.

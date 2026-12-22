@@ -1344,7 +1344,16 @@ pub fn run(
                     hits: None,
                     observer: None,
                 };
-                let result = run_local(command, inputs, &mut outputs, &mut start);
+                // Each format that the search cannot serve takes its run alone, of a copy of the
+                // call's command made for it (`alone::alone_command`; `search_formats_alone`).
+                let mut command = Some(command);
+                let result = outputs.search_formats_alone(&mut |place, outputs| {
+                    let command = match place {
+                        None => command.take().expect("the call's search runs once"),
+                        Some(_) => alone::alone_command(start.command()),
+                    };
+                    run_local(command, inputs, outputs, &mut start).map(drop)
+                });
                 let refused: Vec<Option<(u64, anyhow::Error)>> = group
                     .iter()
                     .zip(outputs.formats.iter_mut())
@@ -1567,7 +1576,16 @@ fn collect_one(
             hits: Some(&mut on_hits),
             observer: Some(&mut recorder),
         };
-        let result = run_local(command, inputs, &mut outputs, start);
+        // Each format that the search cannot serve takes its run alone, of a copy of the call's
+        // command made for it (`alone::alone_command`; `search_formats_alone`).
+        let mut command = Some(command);
+        let result = outputs.search_formats_alone(&mut |place, outputs| {
+            let command = match place {
+                None => command.take().expect("the call's search runs once"),
+                Some(_) => alone::alone_command(start.command()),
+            };
+            run_local(command, inputs, outputs, &mut *start).map(drop)
+        });
         let refused: Vec<Option<(u64, anyhow::Error)>> = positions
             .iter()
             .zip(outputs.formats.iter_mut())

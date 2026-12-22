@@ -11,7 +11,7 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-use super::alone::CallPlace;
+use super::alone::{CallPlace, Diverging};
 // The posts of the split of the scope spans, which the tests of the split read here.
 #[cfg(test)]
 use super::alone::{new_posts, Posted};
@@ -618,6 +618,19 @@ pub enum FormatRefusal {
     /// place. The call gives the format `FailsCall` back after the search; a caller never sees it.
     #[doc(hidden)]
     FailsCallAt(CallPlace),
+    /// `FailsCall` or `FailsAlone` of a format of a call of several formats in the call's shared
+    /// search (`ReportOutputs::search_formats_alone`, `api::alone`): an error of the format
+    /// diverges it (`Diverged`): the format writes no more, the search goes on for the others,
+    /// and the format's run alone decides it after the search (line RG-XT item X7-2h, PLAN_X72H
+    /// rule 2). The call gives the format its own refusal back after the search; a caller never
+    /// sees it.
+    #[doc(hidden)]
+    Diverges(Diverging),
+    /// A format of a call's shared search that an error diverged (`Diverges`): it writes no more
+    /// (`refused`), and its run alone after the search makes its bytes, its posts and its error
+    /// (`api::alone`). The call gives the format its own refusal back after its run alone.
+    #[doc(hidden)]
+    Diverged(Diverging),
 }
 
 /// The count of the formats that failed alone so far in the process (`FormatRefusal::check`): the
@@ -654,6 +667,18 @@ impl std::error::Error for OrderedRefusal {
     }
 }
 
+impl OrderedRefusal {
+    /// Whether `error` is the stop of a joined archive (`api::alone::ArchiveDiverged`), also one
+    /// ordered before it was given to a check (`query_bioseq::HeldRefusals`).
+    fn is_archive_diverged(error: &anyhow::Error) -> bool {
+        use super::alone::ArchiveDiverged;
+        error.is::<ArchiveDiverged>()
+            || error
+                .downcast_ref::<OrderedRefusal>()
+                .is_some_and(|ordered| ordered.error.is::<ArchiveDiverged>())
+    }
+}
+
 impl FormatRefusal {
     /// `checked`, a check of the format's report before its rows or the result of (a query batch
     /// of) its report (`Err`: the error that stops the format): `Ok(true)` where the report is
@@ -664,14 +689,32 @@ impl FormatRefusal {
     /// make the refusals of a call's formats and `apply_alone` gives them to the formats) keeps
     /// its place in the order of the refusals: it is not ordered again, so that `refused_error`
     /// gives its own error.
+    ///
+    /// In a call's shared search (`Diverges`) an error diverges the format (`Diverged`,
+    /// `Ok(false)`): the shared search cannot tell that it is the error of the format's run alone,
+    /// whose run alone after the search decides it (`api::alone`; no refusal is marked as the
+    /// run alone's own, PLAN_X72H rule 5: an exact one costs a run alone more). A joined archive
+    /// that the round driver stopped (`api::alone::ArchiveDiverged`) fails alone as without the
+    /// divergence, for `api::alone::joined_ends`.
     pub(crate) fn check(&mut self, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
         match (checked, &*self) {
-            (_, FormatRefusal::Refused(_)) => Ok(false),
+            (_, FormatRefusal::Refused(_) | FormatRefusal::Diverged(_)) => Ok(false),
             (Ok(()), _) => Ok(true),
             (Err(error), FormatRefusal::FailsCall) => Err(error),
             (Err(error), FormatRefusal::FailsCallAt(place)) => {
                 place.note(&error);
                 Err(error)
+            }
+            (Err(error), FormatRefusal::Diverges(diverging))
+                if !diverging.fails_call() && OrderedRefusal::is_archive_diverged(&error) =>
+            {
+                *self = FormatRefusal::FailsAlone;
+                self.check(Err(error))
+            }
+            (Err(_), FormatRefusal::Diverges(diverging)) => {
+                let diverged = diverging.diverge();
+                *self = FormatRefusal::Diverged(diverged);
+                Ok(false)
             }
             (Err(error), FormatRefusal::FailsAlone) if error.is::<OrderedRefusal>() => {
                 *self = FormatRefusal::Refused(error);
@@ -685,10 +728,33 @@ impl FormatRefusal {
         }
     }
 
-    /// Whether the format failed alone (`Refused`): the call writes no more of its report
-    /// (`FailsAlone`).
+    /// Whether the format failed alone (`Refused`), or diverged in a call's shared search
+    /// (`Diverged`): the call writes no more of its report (`FailsAlone`).
     pub(crate) fn refused(&self) -> bool {
+        matches!(self, FormatRefusal::Refused(_) | FormatRefusal::Diverged(_))
+    }
+
+    /// Whether the format's run stopped where it failed alone (`Refused`): its run alone writes no
+    /// more either. A diverged format (`Diverged`) writes no more in the call's shared search, but
+    /// its run alone, after the search, goes on (`api::alone`).
+    pub(crate) fn stopped(&self) -> bool {
         matches!(self, FormatRefusal::Refused(_))
+    }
+
+    /// Whether an error diverged the format in a call's shared search (`Diverged`).
+    pub(crate) fn diverged(&self) -> bool {
+        matches!(self, FormatRefusal::Diverged(_))
+    }
+
+    /// The position of the first of `refusals` (those of a call's formats, in their order) whose
+    /// run has not stopped (`stopped`): the call's first format where it is still written or its
+    /// run alone goes on (a diverged format keeps its place), else the next. The one owner of "the
+    /// first live format" of a call (the queries' warnings, `ReportOutputs::first_writes_query_warnings`;
+    /// BLASTX's batches and epilogs; line RG item X7-2h PR 2, L2L4 part (a), PLAN_X72H U1b).
+    pub(crate) fn first_live<'r>(
+        refusals: impl IntoIterator<Item = &'r FormatRefusal>,
+    ) -> Option<usize> {
+        refusals.into_iter().position(|refusal| !refusal.stopped())
     }
 
     /// Whether an error of the format fails the call (`FailsCall`, and `FailsCallAt` of a format
@@ -1309,13 +1375,20 @@ impl<'a> ReportOutputs<'a> {
     /// Whether the first format writes the queries' result warnings with its reports (a call
     /// without formats too): a structured format does not (`ReportFormat::writes_query_warnings`),
     /// nor does a later search of its call (`later_search`), none of whose formats is the call's
-    /// first.
+    /// first. The first format is the first whose run has not stopped (`FormatRefusal::first_live`;
+    /// the first where every format's has): one that failed alone in an earlier batch writes no
+    /// more, and its run alone never reaches the later queries (line RG item X7-2h PR 2, lead item
+    /// L2L4, part (a) of its d4fcef86bc). A diverged first format (`FormatRefusal::Diverged`)
+    /// writes none in the call's shared search: its run alone writes its own, and the later
+    /// formats keep theirs for their receivers (`keeps_later_query_warnings`; PLAN_X72H U1b).
     pub(crate) fn first_writes_query_warnings(&self) -> bool {
+        let first = FormatRefusal::first_live(self.formats.iter().map(|format| &format.refusal))
+            .or((!self.formats.is_empty()).then_some(0));
         !self.later_search()
-            && self
-                .formats
-                .first()
-                .is_none_or(FormatOutput::writes_query_warnings)
+            && first.is_none_or(|at| {
+                let format = &self.formats[at];
+                !format.refusal.diverged() && format.writes_query_warnings()
+            })
     }
 
     /// Whether these outputs are a later search of their call (`html_posts` is given: `api::run`'s
@@ -1490,6 +1563,11 @@ impl<'a> ReportOutputs<'a> {
         for index in archives {
             handle.set_format(index, true);
             let format = &mut self.formats[index];
+            // An archive that diverged in a call's shared search ends in its run alone, which
+            // writes its error archive (`api::alone`): the shared search writes none of it.
+            if format.refusal.diverged() {
+                continue;
+            }
             // `PrintErrorArchive` reads this archive's `-outfmt` text.
             let handle = &handle.clone().with_outfmt_text(format.outfmt);
             // The error that failed the archive alone (`FormatRefusal::FailsAlone`: the joined

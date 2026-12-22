@@ -5,6 +5,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::blastinput::fasta_reader::{FastaInputSource, FastaRecord};
+use crate::core::blast_encoding::encode_subject_ncbi2na_packed;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::dust::MaskedInterval;
 use crate::utils::threading::SearchPool;
@@ -18,6 +19,75 @@ use super::coordination::collect_lowercase_masks;
 pub(crate) fn x_bnstore() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSTORE"))
+}
+
+// No NCBI counterpart: reads the LOSAT_X_BNPACKPAR variable once; it does not change any value
+// NCBI computes.
+/// EXPERIMENT (LOSAT_X_BNPACKPAR): a switch of the strict set (`utils/xswitch.rs`): on unless it
+/// is `0`.
+fn x_bnpackpar() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNPACKPAR"))
+}
+
+/// The packed letters of each record of `records`, in record order: `encode_subject_ncbi2na_packed`
+/// of each record's letters (`PreparedSubjects::prepare`, for a subject set whose records keep
+/// their letters).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:513-520
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_objmgr_tools.cpp:427-431
+///
+/// Each subject's packed letters are made from its own letters, its ambiguous letters resolved
+/// with a generator of its own (seeded with its length), so they do not depend on the other
+/// subjects or on the order in which the subjects are packed.
+///
+/// No NCBI counterpart for the threads: EXPERIMENT (LOSAT_X_BNPACKPAR, on unless it is `0`), the
+/// records are packed on the threads of `pool`, the run's search pool (`pack_records`).
+pub(crate) fn x_pack_records(records: &[FastaRecord], pool: &SearchPool<'_>) -> Vec<Vec<u8>> {
+    pack_records(records, pool, x_bnpackpar(), &|| {})
+}
+
+/// `x_pack_records` with the switch's value `on`. With `on` and a pool that has threads, the
+/// records are packed on the threads of `pool` (an indexed map, whose collect writes each
+/// record's vector into its slot of the result, allocated once with one slot per record, as the
+/// serial collect does; so the vectors are in record order whichever thread made them); without
+/// threads (a search of one thread, whose pool is its caller; a build without the `parallel`
+/// feature; WebAssembly without `wasm-threads`) and with the switch at `0`, one after another on
+/// this thread, as before. Every set of records takes the pool when it has threads: no size,
+/// count or option chooses the form. Only which thread packs a record changes; no byte does.
+/// `probe` is called once per record packed on the pool, on the thread that packs it;
+/// production passes `|| {}`, which the compiler removes (a unit test passes a closure that
+/// looks at the thread).
+fn pack_records<P: Fn() + Sync>(
+    records: &[FastaRecord],
+    pool: &SearchPool<'_>,
+    on: bool,
+    probe: &P,
+) -> Vec<Vec<u8>> {
+    #[cfg(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    ))]
+    if on && pool.enabled() {
+        use rayon::prelude::*;
+        POOL_PACKED.fetch_add(records.len() as u64, Ordering::Relaxed);
+        return pool.install(|| {
+            records
+                .par_iter()
+                .map(|record| {
+                    probe();
+                    encode_subject_ncbi2na_packed(record.seq())
+                })
+                .collect()
+        });
+    }
+    let _ = (pool, on, probe);
+    SERIAL_PACKED.fetch_add(records.len() as u64, Ordering::Relaxed);
+    records
+        .iter()
+        .map(|record| encode_subject_ncbi2na_packed(record.seq()))
+        .collect()
 }
 
 /// The records of a FASTA subject set and their letters, by subject index: the records' own, or
@@ -187,10 +257,17 @@ static BLASTNA_MADE: AtomicU64 = AtomicU64::new(0);
 /// The report rows whose subject letters were made from a packed subject (with `-db`, the reported
 /// sequences' stored data).
 static ROWS_MADE: AtomicU64 = AtomicU64::new(0);
+// No NCBI counterpart: counters for LOSAT_X_STATS that tell where the records of a subject set
+// that keeps its letters were packed (`x_pack_records`); they do not change any value NCBI
+// computes.
+/// Records packed on a search pool (EXPERIMENT, LOSAT_X_BNPACKPAR), and on the caller's thread.
+static POOL_PACKED: AtomicU64 = AtomicU64::new(0);
+static SERIAL_PACKED: AtomicU64 = AtomicU64::new(0);
 
-/// The summary line (printed by `main` at exit) with LOSAT_X_STATS: the subjects held packed, the
+/// The summary lines (printed by `main` at exit) with LOSAT_X_STATS: the subjects held packed, the
 /// bytes of their packed forms, the times their blastna letters were made and the report rows
-/// made from them.
+/// made from them; and the records of a subject set that keeps its letters packed on a search
+/// pool and on the caller's thread.
 // No NCBI counterpart: prints the counters above; it does not change any value NCBI computes.
 pub fn print_summary() {
     if std::env::var_os("LOSAT_X_STATS").is_some() {
@@ -201,5 +278,14 @@ pub fn print_summary() {
             BLASTNA_MADE.load(Ordering::Relaxed),
             ROWS_MADE.load(Ordering::Relaxed)
         );
+        crate::report::ostream::diag_line!(
+            "[X_STATS] BNPACKPAR pool_records={} serial_records={}",
+            POOL_PACKED.load(Ordering::Relaxed),
+            SERIAL_PACKED.load(Ordering::Relaxed)
+        );
     }
 }
+
+#[cfg(test)]
+#[path = "x_subject_store_tests.rs"]
+mod tests;

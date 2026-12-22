@@ -1,0 +1,180 @@
+use super::*;
+use crate::utils::threading::with_search_pool;
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// `len` random letters: with `ambiguous`, N runs, IUPAC codes (upper and lower case) and lower
+/// case bases among the bases; without, only `ACGT` and `acgt`.
+fn letters(rng: &mut Rng, len: usize, ambiguous: bool) -> Vec<u8> {
+    let mut seq = Vec::with_capacity(len);
+    while seq.len() < len {
+        match rng.below(if ambiguous { 10 } else { 4 }) {
+            0 => seq.push(b"acgt"[rng.below(4) as usize]),
+            4 => seq.extend(std::iter::repeat_n(b'N', 1 + rng.below(40) as usize)),
+            5 => seq.push(b"RYKMSWBDHVNrykmswbdhvn"[rng.below(22) as usize]),
+            _ => seq.push(b"ACGT"[rng.below(4) as usize]),
+        }
+    }
+    seq.truncate(len);
+    seq
+}
+
+fn records_of(seqs: &[Vec<u8>]) -> Vec<FastaRecord> {
+    seqs.iter()
+        .enumerate()
+        .map(|(index, seq)| FastaRecord::new(format!("Subject_{}", index + 1), b"s", seq))
+        .collect()
+}
+
+/// The subject sets of the tests: none; empty records only; every length from 1 to 9 (each
+/// remainder of 4); random records (none, a few or hundreds to thousands of letters, half of
+/// them with ambiguous letters, two of them empty); and one large record among small ones.
+fn sets() -> Vec<Vec<FastaRecord>> {
+    let mut rng = Rng(0x5eed_2026_1222_0b0e);
+    let mut sets = vec![
+        Vec::new(),
+        records_of(&std::iter::repeat_n(Vec::new(), 5).collect::<Vec<_>>()),
+        records_of(
+            &(1..=9)
+                .map(|len| letters(&mut rng, len, len % 2 == 1))
+                .collect::<Vec<_>>(),
+        ),
+    ];
+    let mut random: Vec<Vec<u8>> = (0..60)
+        .map(|_| {
+            let len = match rng.below(6) {
+                0 => rng.below(3) as usize,
+                1 => 3 + rng.below(40) as usize,
+                _ => 100 + rng.below(3000) as usize,
+            };
+            let ambiguous = rng.below(2) == 0;
+            letters(&mut rng, len, ambiguous)
+        })
+        .collect();
+    random.insert(0, Vec::new());
+    random.insert(30, Vec::new());
+    sets.push(records_of(&random));
+    let mut large: Vec<Vec<u8>> = (0..20)
+        .map(|index| {
+            let len = 1 + rng.below(500) as usize;
+            letters(&mut rng, len, index % 3 == 0)
+        })
+        .collect();
+    large.insert(7, letters(&mut rng, 300_001, true));
+    sets.push(records_of(&large));
+    sets
+}
+
+/// The loop the run used before the switch: each record packed in turn on this thread.
+fn serial(records: &[FastaRecord]) -> Vec<Vec<u8>> {
+    records
+        .iter()
+        .map(|record| encode_subject_ncbi2na_packed(record.seq()))
+        .collect()
+}
+
+/// At every thread count, with the switch on and off, the packed letters are the serial loop's,
+/// record for record, in record order.
+#[test]
+fn pool_packing_equals_the_serial_loop() {
+    let sets = sets();
+    let wants: Vec<Vec<Vec<u8>>> = sets.iter().map(|set| serial(set)).collect();
+    assert!(wants[3].iter().any(|packed| packed.is_empty()));
+    let threads: &[usize] = if cfg!(all(
+        feature = "parallel",
+        any(not(target_arch = "wasm32"), feature = "wasm-threads")
+    )) {
+        &[1, 2, 3, 8]
+    } else {
+        &[1]
+    };
+    for &threads in threads {
+        with_search_pool(threads, "blastn", |pool| {
+            for (set, want) in sets.iter().zip(&wants) {
+                assert_eq!(&x_pack_records(set, pool), want, "{threads} threads");
+                assert_eq!(&pack_records(set, pool, true, &|| {}), want);
+                assert_eq!(&pack_records(set, pool, false, &|| {}), want);
+            }
+            Ok(())
+        })
+        .unwrap();
+    }
+}
+
+/// With the switch on, the records are packed on the threads of the search pool, and on more
+/// than one of them: the probe the parallel map calls once per record sees a rayon worker of a
+/// pool of three threads, and the records are spread over at least two workers. (Each probe call
+/// waits until a second worker has called it; the first call that waits 10 s in vain ends all
+/// waiting, so that the spread does not depend on the scheduler; a serial loop has no second
+/// worker and fails after those 10 s.) With the switch off and on a pool of one thread, the
+/// probe is never called. Only where the pool has threads: wasm32 without `wasm-threads` has
+/// no second worker to find.
+#[cfg(all(
+    feature = "parallel",
+    any(not(target_arch = "wasm32"), feature = "wasm-threads")
+))]
+#[test]
+fn packing_runs_on_the_pool_threads() {
+    use std::collections::BTreeSet;
+    use std::sync::atomic::{AtomicBool, AtomicUsize};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+
+    let sets = sets();
+    let set = &sets[3];
+    let want = serial(set);
+    let calls = AtomicUsize::new(0);
+    let workers = Mutex::new(BTreeSet::new());
+    let in_pool_of_three = AtomicUsize::new(0);
+    let gave_up = AtomicBool::new(false);
+    let probe = || {
+        calls.fetch_add(1, Ordering::SeqCst);
+        if let Some(index) = rayon::current_thread_index() {
+            workers.lock().unwrap().insert(index);
+            if rayon::current_num_threads() == 3 {
+                in_pool_of_three.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let start = Instant::now();
+        while !gave_up.load(Ordering::SeqCst) && workers.lock().unwrap().len() < 2 {
+            if start.elapsed() > Duration::from_secs(10) {
+                gave_up.store(true, Ordering::SeqCst);
+            }
+            std::thread::yield_now();
+        }
+    };
+    with_search_pool(3, "blastn", |pool| {
+        assert_eq!(pack_records(set, pool, true, &probe), want);
+        assert_eq!(calls.load(Ordering::SeqCst), set.len());
+        assert_eq!(in_pool_of_three.load(Ordering::SeqCst), set.len());
+        {
+            let workers = workers.lock().unwrap();
+            assert!(
+                workers.len() >= 2 && workers.iter().all(|&index| index < 3),
+                "workers {workers:?}"
+            );
+        }
+        calls.store(0, Ordering::SeqCst);
+        assert_eq!(pack_records(set, pool, false, &probe), want);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        Ok(())
+    })
+    .unwrap();
+    with_search_pool(1, "blastn", |pool| {
+        assert_eq!(pack_records(set, pool, true, &probe), want);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        Ok(())
+    })
+    .unwrap();
+}

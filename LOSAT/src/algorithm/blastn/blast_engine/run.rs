@@ -12,8 +12,7 @@ use std::sync::Arc;
 
 use crate::config::NuclScoringSpec;
 use crate::core::blast_encoding::{
-    encode_iupac_to_blastna, encode_iupac_to_blastna_into, encode_subject_ncbi2na_packed,
-    COMPRESSION_RATIO,
+    encode_iupac_to_blastna, encode_iupac_to_blastna_into, COMPRESSION_RATIO,
 };
 
 // Import from parent blastn module (super::super:: because we're in blast_engine/)
@@ -82,7 +81,7 @@ use crate::core::blast_hits::reap_by_query_coverage;
 use crate::report::record::QueryNames;
 // EXPERIMENT (LOSAT_X_BNSTORE): the subjects' letters read from the records or from packed subjects.
 use super::super::x_subject_store::{
-    x_blastna_into_pool, x_bnstore, x_read_subject_stores, SubjectLetters,
+    x_blastna_into_pool, x_bnstore, x_pack_records, x_read_subject_stores, SubjectLetters,
 };
 use crate::blastinput::earlier_records::{EarlierRecords, Keep};
 use crate::blastinput::fasta_reader::{
@@ -8352,15 +8351,21 @@ struct PreparedSubjects<'a> {
     /// none); the preliminary stage reads their packed bytes.
     stores: Option<&'a [PackedNucleotide]>,
     metadata: SubjectMetadata,
-    /// The packed letters of each record; empty when `stores` holds them.
+    /// The packed letters of each record (made on the threads of the run's search pool,
+    /// EXPERIMENT LOSAT_X_BNPACKPAR: `x_pack_records`); empty when `stores` holds them.
     packed: Vec<Vec<u8>>,
 }
 
 impl<'a> PreparedSubjects<'a> {
     /// The subject set `subject_set` prepared once for the run's query batches (`run_in_pool`, at
-    /// its start): its metadata and, unless its letters are stored packed, the packed letters of
-    /// each record. `None` for a set without records, whose run writes no more.
-    fn prepare(subject_set: SubjectLetters<'a>) -> Option<Self> {
+    /// its start, on the thread that runs the batch loop): its metadata and, unless its letters are
+    /// stored packed, the packed letters of each record, made on the threads of the run's search
+    /// pool `pool` (EXPERIMENT, LOSAT_X_BNPACKPAR; `x_pack_records`). `None` for a set without
+    /// records, whose run writes no more.
+    fn prepare(
+        subject_set: SubjectLetters<'a>,
+        pool: &crate::utils::threading::SearchPool<'_>,
+    ) -> Option<Self> {
         let subject_records = subject_set.records();
         let metadata =
             subject_metadata_from_records(subject_records, |index| subject_set.len(index));
@@ -8374,10 +8379,7 @@ impl<'a> PreparedSubjects<'a> {
         let packed = if subject_set.stores().is_some() {
             Vec::new()
         } else {
-            subject_records
-                .iter()
-                .map(|record| encode_subject_ncbi2na_packed(record.seq()))
-                .collect()
+            x_pack_records(subject_records, pool)
         };
         crate::utils::xtiming::add(crate::utils::xtiming::Phase::Encode, t_encode);
         Some(PreparedSubjects {
@@ -10069,7 +10071,7 @@ fn run_in_pool(
     let prepared: PreparedSubjects<'_>;
     let source = match subjects {
         Subjects::Records(subject_set) => {
-            let Some(prepared_set) = PreparedSubjects::prepare(subject_set) else {
+            let Some(prepared_set) = PreparedSubjects::prepare(subject_set, parallel_pool) else {
                 // EXPERIMENT (LOSAT_X_QSTREAM): the records are read again for their warnings.
                 queries.write_input_warnings(outputs.diagnostics)?;
                 return Ok(());

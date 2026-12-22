@@ -388,8 +388,8 @@ impl FastaRecord {
     /// where its ids rank as they did. The local ID of a record that shows its ids is the best of
     /// its own (`BelievedIds::bare_id`), as its reader named it.
     pub(crate) fn ranked(&self, rank: crate::seqid::rank::GiRank) -> Option<FastaRecord> {
-        let _rank = crate::seqid::rank::enter(rank);
         let source = self.source.as_deref()?;
+        let _rank = crate::seqid::rank::enter(rank);
         let believed = source.believed.as_deref().and_then(|ids| ids.ranked(rank));
         let own_ids = source.own_ids().flatten().and_then(|ids| ids.ranked(rank));
         if believed.is_none() && own_ids.is_none() {

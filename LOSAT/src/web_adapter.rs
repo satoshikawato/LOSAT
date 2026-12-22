@@ -505,7 +505,10 @@ pub fn export_search_strategy_of(command: &Commands) -> Option<&std::path::Path>
 /// program's name), as the command line's (`cli::main_entry`) in an environment of the
 /// `variables` alone, with the registry files of `files` (`ApplicationStart::with_files`) and the
 /// file of `-logfile` going to `run_files` (`api::start::begin_with`): the messages that go to
-/// `cerr` are written to `diagnostics`.
+/// `cerr` are written to `diagnostics`. The variables of NCBI's rank of a `gi`
+/// (`ncbi_environment::SEQ_ID_RANK_VARIABLES`) are not read: the entries that LOSAT Web calls
+/// after this start (`run_local_<program>`, `run_local_database_<program>`) rank Seq-ids with
+/// NCBI's default, as LOSAT Web has no environment (`seqid::rank`).
 pub fn start_run(
     program: &str,
     words: &[&str],
@@ -514,8 +517,17 @@ pub fn start_run(
     run_files: &RunFiles,
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<CallerStart, String> {
+    let variables: Vec<(&str, &str)> = variables
+        .iter()
+        .copied()
+        .filter(|(name, _)| {
+            !crate::blastinput::ncbi_environment::SEQ_ID_RANK_VARIABLES
+                .iter()
+                .any(|(variable, _)| variable == name)
+        })
+        .collect();
     let start = crate::blastinput::ncbi_environment::ApplicationStart::with_files(
-        program, words, variables, files,
+        program, words, &variables, files,
     );
     crate::api::start::begin_with(start, words, run_files, diagnostics)
 }

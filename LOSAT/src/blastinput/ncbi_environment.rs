@@ -1179,8 +1179,11 @@ fn bool_param_of(value: &[u8]) -> Result<Option<bool>, crate::ncbi_exception::Nc
 /// Where NCBI ranks a `gi` (`GiRank`) under the variables of `env` (`SEQ_ID_RANK_VARIABLES`), and
 /// the variable that made it last: NCBI asks `PreferAccessionOverGi` first and `AvoidGi` only when
 /// it is false, so `SEQ_ID_AVOID_GI` is not read when `SEQ_ID_PREFER_ACCESSION_OVER_GI` is true. `Err` with LOSAT's refusal of a value
-/// that NCBI cannot convert (`bool_param_of`): NCBI ends the program at its first rank of a
-/// Seq-id with the post and the exception's report (exit status 255).
+/// that NCBI cannot convert (`bool_param_of`), when the program starts: NCBI reads it where it
+/// first ranks a `gi` and fails there, with the post and the exception's report (exit status 255;
+/// 1 where its FASTA reader catches the exception, a `-parse_deflines` query with a `gi`), and a
+/// run that ranks no `gi` (`blastdbcmd -info`, `dustmasker`, `-dryrun`, ...) ends as without the
+/// value. (Line DBID item seqrank-junk: fail where NCBI fails.)
 fn gi_rank_of(
     env: &dyn Fn(&str) -> Option<OsString>,
 ) -> Result<(GiRank, Option<&'static str>), String> {
@@ -1194,7 +1197,7 @@ fn gi_rank_of(
             Ok(_) => {}
             Err(_) => {
                 return Err(format!(
-                    "the value '{}' of the environment variable {name}, which NCBI BLAST+ cannot read as the boolean SeqId/{param} and on which it ends the program (exit status 255), is not supported by LOSAT",
+                    "the value '{}' of the environment variable {name}, which NCBI BLAST+ cannot read as the boolean SeqId/{param} (it fails where it first ranks a gi), is not supported by LOSAT",
                     String::from_utf8_lossy(&value)
                 ))
             }

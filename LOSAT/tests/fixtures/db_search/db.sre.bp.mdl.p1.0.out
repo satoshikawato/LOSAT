@@ -1,0 +1,88 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: sp_mdl
+           2 sequences; 185 total letters
+
+
+
+Query= q1 query
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+CAX00009.1 first title                                                217     5e-80
+AAX00007.1 other one                                                  163     6e-59
+
+
+>CAX00009.1 first title
+ NP_005555.1 second title
+ DAX00001.1 third
+Length=105
+
+ Score = 217 bits (552),  Expect = 5e-80, Method: Compositional matrix adjust.
+ Identities = 105/105 (100%), Positives = 105/105 (100%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>AAX00007.1 other one
+ CAX00010.1 other two
+Length=80
+
+ Score = 163 bits (412),  Expect = 6e-59, Method: Compositional matrix adjust.
+ Identities = 80/80 (100%), Positives = 80/80 (100%), Gaps = 0/80 (0%)
+
+Query  1   MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+           MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK
+Sbjct  1   MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+
+Query  61  ALPDAQFEVVWSLAKWKRQT  80
+           ALPDAQFEVVWSLAKWKRQT
+Sbjct  61  ALPDAQFEVVWSLAKWKRQT  80
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.131    0.397    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 13950
+
+
+  Database: sp_mdl
+    Posted date:  Dec 22, 2026  4:35 PM
+  Number of letters in database: 185
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

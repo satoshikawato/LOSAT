@@ -4,9 +4,29 @@ use super::super::model::{ParsedSeqId, TextseqId};
 #[cfg(feature = "parallel")]
 use super::adopt;
 use super::{
-    best_rank_score, best_rank_score_in, enter, entered, fasta_aa_score_in, fasta_na_score_in,
-    find_best, gi_rank, text_score_in, GiRank,
+    adjust_score, base_best_rank_score, base_fasta_aa_score, base_fasta_na_score, base_text_score,
+    best_rank_score, enter, entered, find_best, gi_rank, GiRank,
 };
+
+/// `text_score` with the rank of a `gi` `rank`.
+fn text_score_in(rank: GiRank, id: &ParsedSeqId) -> i32 {
+    adjust_score(id, base_text_score(|| rank, id))
+}
+
+/// `best_rank_score` with the rank of a `gi` `rank`.
+fn best_rank_score_in(rank: GiRank, id: &ParsedSeqId) -> i32 {
+    adjust_score(id, base_best_rank_score(|| rank, id))
+}
+
+/// `fasta_aa_score` with the rank of a `gi` `rank`.
+fn fasta_aa_score_in(rank: GiRank, id: &ParsedSeqId) -> i32 {
+    adjust_score(id, base_fasta_aa_score(|| rank, id))
+}
+
+/// `fasta_na_score` with the rank of a `gi` `rank`.
+fn fasta_na_score_in(rank: GiRank, id: &ParsedSeqId) -> i32 {
+    adjust_score(id, base_fasta_na_score(|| rank, id))
+}
 
 fn embl(accession: &str, version: i32) -> ParsedSeqId {
     ParsedSeqId::Embl(TextseqId {

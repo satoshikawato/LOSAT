@@ -5451,9 +5451,11 @@ pub(crate) fn parsed_records_refusal(text: String) -> anyhow::Error {
 ///
 /// A variable that moves a `gi` to the end of NCBI's ranks (`seqid::rank::GiRank::Last`,
 /// `SEQ_ID_PREFER_ACCESSION_OVER_GI`, `SEQ_ID_AVOID_GI`) changes the Seq-align id of such a
-/// sequence whose first id is not its best `gi` (`DeflineSet::alignment_id`), which the reports
-/// read through the ranks of the run; NCBI BLAST+ 2.17.0 writes no other byte differently
-/// (rows `db.sre.*` of line DBID item seqrank-env), so such a database is read under it too.
+/// sequence whose first id is not its best `gi` (`DeflineSet::alignment_id`), and with it, for an
+/// entry with several definition lines whose `gi` is not on the first, the definition line that
+/// the reports show for it (tabular `sseqid` and `sacc`, outfmt 0, 5 and 11); the reports read
+/// both through the ranks of the run (rows `db.sre.*` of line DBID item seqrank-env, such an
+/// entry in `db.sre.bp.mdl.*`), so such a database is read under it too.
 fn check_seqids(db: &SeqDb, program: &str) -> Result<bool> {
     db.has_parsed_seqids()
         .map_err(|error| database_error(error, program))

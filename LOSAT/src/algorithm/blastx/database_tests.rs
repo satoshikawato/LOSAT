@@ -11,12 +11,14 @@ fn fixture(name: &str) -> String {
 
 // Line DBID item seqrank-env (2026-12-14), in place of DECISIONS 3 Q8's refusal: a variable that
 // moves the GIs to the end of NCBI's ranks (SEQ_ID_PREFER_ACCESSION_OVER_GI, SEQ_ID_AVOID_GI)
-// changes only the Seq-align ids of a database with parsed Seq-ids, which LOSAT reads through
-// the ranks of the run (`common::database::check_seqids`): such a database opens under it.
+// changes the Seq-align ids of a database with parsed Seq-ids, and with them the definition line
+// that the reports show for an entry with several (`common::database::check_seqids`), which LOSAT
+// reads through the ranks of the run: such a database opens under it, with the rank it names.
 #[test]
 fn a_seq_id_variable_opens_a_database_with_parsed_seqids() {
     let settings = ApplicationSettings {
         seq_id_rank_variable: Some("SEQ_ID_AVOID_GI"),
+        gi_rank: crate::seqid::rank::GiRank::Last,
         ..ApplicationSettings::default()
     };
     let parsed = BlastxDatabase::open(fixture("prot_ids_v4"), &settings)

@@ -3852,3 +3852,7 @@ of NCBI's ranks (Seq-align ids in outfmt 11, 15 and 16), and these bytes are NCB
 The rows `db.sre.<bp|bx|bn|tn|tx|ps|dl>.db.*` (`<program>.sre.tsv`) search `sp_mix` (blastp, blastx, psiblast with
 `-num_iterations 2`, deltablast with `-rpsdb tests/db_search/delta/deltatest`) and `sn_mix` (blastn, tblastn, tblastx) with
 `-db` and `SEQ_ID_PREFER_ACCESSION_OVER_GI=1` in outfmt 11, 0, 6, 16 and 15, and `SEQ_ID_AVOID_GI=1` in outfmt 11.
+`sp_mdl.fa` (review 1 of 2026-12-22) has two entries with several definition lines whose gi is on the second line
+(`emb|CAX00009.1| first title` then `gi|55|ref|NP_005555.1| second title`, ...), and `sp_mdl` is NCBI 2.17.0's
+`makeblastdb -parse_seqids -title sp_mdl` database of it; the rows `db.sre.bp.mdl.*` search it with `-db` and the query
+`qm.faa`: a true value names each entry by its accession's line, not its gi's (outfmt 6 `sseqid` and `sacc`, 0 and 11).

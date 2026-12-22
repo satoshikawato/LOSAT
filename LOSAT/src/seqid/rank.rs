@@ -93,16 +93,18 @@ pub fn gi_rank() -> GiRank {
 /// One more than `kMaxScore`, the score of a `gi` in each rank with `GiRank::Last`.
 const GI_LAST_SCORE: i32 = 99_999 + 1;
 
-/// The base score `default` of a `gi` id in a rank, or `GI_LAST_SCORE` with `GiRank::Last`.
-fn gi_score(rank: GiRank, default: i32) -> i32 {
-    match rank {
+/// The base score `default` of a `gi` id in a rank, or `GI_LAST_SCORE` with `GiRank::Last`: the
+/// one place that reads the run's rank (`rank`, called for a `gi` only, as NCBI reads its
+/// parameters in the `e_Gi` arm alone), so that the ranks of other ids read no setting.
+fn gi_score(rank: impl FnOnce() -> GiRank, default: i32) -> i32 {
+    match rank() {
         GiRank::Default => default,
         GiRank::Last => GI_LAST_SCORE,
     }
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3039-3077
-fn base_text_score(rank: GiRank, id: &ParsedSeqId) -> i32 {
+fn base_text_score(rank: impl FnOnce() -> GiRank, id: &ParsedSeqId) -> i32 {
     match id {
         ParsedSeqId::Other(_)
         | ParsedSeqId::Swissprot(_)
@@ -124,7 +126,7 @@ fn base_text_score(rank: GiRank, id: &ParsedSeqId) -> i32 {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3080-3093
-fn base_best_rank_score(rank: GiRank, id: &ParsedSeqId) -> i32 {
+fn base_best_rank_score(rank: impl FnOnce() -> GiRank, id: &ParsedSeqId) -> i32 {
     match id {
         ParsedSeqId::General(_) | ParsedSeqId::Local(_) => 80,
         ParsedSeqId::Gibbsq(_) | ParsedSeqId::Gibbmt(_) | ParsedSeqId::Giim(_) => 70,
@@ -163,26 +165,16 @@ fn adjust_score(id: &ParsedSeqId, base_score: i32) -> i32 {
 /// `CSeq_id::Score` (= `WorstRank`, `TextScore`) with the run's rank of a `gi`
 /// (`gi_rank`): lower is better.
 pub fn text_score(id: &ParsedSeqId) -> i32 {
-    text_score_in(gi_rank(), id)
-}
-
-/// `text_score` with the rank of a `gi` `rank`.
-fn text_score_in(rank: GiRank, id: &ParsedSeqId) -> i32 {
-    adjust_score(id, base_text_score(rank, id))
+    adjust_score(id, base_text_score(gi_rank, id))
 }
 
 /// `CSeq_id::BestRank` (`BestRankScore`) with the run's rank of a `gi`: lower is better.
 pub fn best_rank_score(id: &ParsedSeqId) -> i32 {
-    best_rank_score_in(gi_rank(), id)
-}
-
-/// `best_rank_score` with the rank of a `gi` `rank`.
-fn best_rank_score_in(rank: GiRank, id: &ParsedSeqId) -> i32 {
-    adjust_score(id, base_best_rank_score(rank, id))
+    adjust_score(id, base_best_rank_score(gi_rank, id))
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3126-3153
-fn base_fasta_aa_score(rank: GiRank, id: &ParsedSeqId) -> i32 {
+fn base_fasta_aa_score(rank: impl FnOnce() -> GiRank, id: &ParsedSeqId) -> i32 {
     match id {
         ParsedSeqId::Giim(_) => 255,
         ParsedSeqId::Local(_) => 230,
@@ -208,7 +200,7 @@ fn base_fasta_aa_score(rank: GiRank, id: &ParsedSeqId) -> i32 {
 }
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3096-3124
-fn base_fasta_na_score(rank: GiRank, id: &ParsedSeqId) -> i32 {
+fn base_fasta_na_score(rank: impl FnOnce() -> GiRank, id: &ParsedSeqId) -> i32 {
     match id {
         ParsedSeqId::Giim(_)
         | ParsedSeqId::Pir(_)
@@ -236,22 +228,12 @@ fn base_fasta_na_score(rank: GiRank, id: &ParsedSeqId) -> i32 {
 /// `CSeq_id::FastaAARank` (`FastaAAScore`) with the run's rank of a `gi`: the id
 /// `CFastaOstream` writes first for a protein; lower is better.
 pub fn fasta_aa_score(id: &ParsedSeqId) -> i32 {
-    fasta_aa_score_in(gi_rank(), id)
-}
-
-/// `fasta_aa_score` with the rank of a `gi` `rank`.
-fn fasta_aa_score_in(rank: GiRank, id: &ParsedSeqId) -> i32 {
-    adjust_score(id, base_fasta_aa_score(rank, id))
+    adjust_score(id, base_fasta_aa_score(gi_rank, id))
 }
 
 /// `CSeq_id::FastaNARank` (`FastaNAScore`): the same for a nucleotide.
 pub fn fasta_na_score(id: &ParsedSeqId) -> i32 {
-    fasta_na_score_in(gi_rank(), id)
-}
-
-/// `fasta_na_score` with the rank of a `gi` `rank`.
-fn fasta_na_score_in(rank: GiRank, id: &ParsedSeqId) -> i32 {
-    adjust_score(id, base_fasta_na_score(rank, id))
+    adjust_score(id, base_fasta_na_score(gi_rank, id))
 }
 
 // NCBI reference (598d8ae6): c++/include/corelib/ncbiutil.hpp:224-258

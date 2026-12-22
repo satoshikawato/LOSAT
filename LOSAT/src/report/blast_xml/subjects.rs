@@ -226,12 +226,27 @@ impl SubjectNames {
         exception: crate::ncbi_exception::NcbiException,
     ) -> Self {
         if subject.bioseq_load_throws() {
-            return SubjectNames {
-                given_length: subject.given_length(),
-                ..Self::of_unloaded(subject.alignment_fasta())
-            };
+            return Self::of_caught_load(subject);
         }
         Self::of_lookup_throw(subject.alignment_fasta(), exception)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:412-417
+    // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
+    /// The names and length that XML2's and JSON's `catch` writes for the `Hit` of the database
+    /// sequence `subject` where its scope gets no Bioseq for the Seq-align id and
+    /// `sequence::GetLength` then reads the length by that id: the `HitDescr` of the id alone and
+    /// caught HSPs (`of_unloaded`), with the length of the sequence that the database's lookup of
+    /// the id gives where that is another sequence whose Bioseq's build throws
+    /// (`ParsedSubject::given_length`; the loader's `GetSequenceLength` of the OID that
+    /// `SeqidToOid` gives), else the record's own. The one form of the subject whose own load
+    /// throws (`of_thrown`) and of the subject that a dropped query's report ties to the query
+    /// (`SubjectNameCache::make_dropped`, `DroppedHit::Caught`).
+    fn of_caught_load(subject: &ParsedSubject) -> Self {
+        SubjectNames {
+            given_length: subject.given_length(),
+            ..Self::of_unloaded(subject.alignment_fasta())
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:373-407
@@ -856,8 +871,9 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
     }
 
     /// Makes, before the first byte, the names of subject `s_idx`'s `Hit` in the held report of
-    /// the dropped query `query` where it shows the catch's names (`caught`: its Seq-align id
-    /// alone, `SubjectNames::of_unknown`), which `held` reads where the report is made.
+    /// the dropped query `query` where it shows the catch's names and length (`caught`:
+    /// `SubjectNames::of_caught_load`, its Seq-align id alone and the length of the sequence that
+    /// the lookup of that id gives), which `held` reads where the report is made.
     pub(crate) fn make_dropped(
         &mut self,
         query: Option<&crate::report::query_bioseq::DroppedQuery>,
@@ -865,9 +881,7 @@ impl<'s, 'a> SubjectNameCache<'s, 'a> {
     ) {
         if let Some(subject) = self.caught(query, s_idx) {
             self.caught.entry(s_idx).or_insert_with(|| {
-                HitNames::Names(Box::new(SubjectNames::of_unknown(
-                    subject.alignment_fasta(),
-                )))
+                HitNames::Names(Box::new(SubjectNames::of_caught_load(subject)))
             });
         }
     }

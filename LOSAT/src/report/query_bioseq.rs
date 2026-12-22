@@ -3502,10 +3502,12 @@ pub(crate) enum DroppedHit {
     /// The database's names and length of the sequence (`SubjectNameCache::hit` of no query).
     Database,
     /// The names that the `catch` of the `Hit` writes where its scope's handle or
-    /// `GenerateDefline` threw (`Hit` of its Seq-align id alone; `SubjectNames::of_unknown`), with
-    /// the sequence's length: the scope no longer holds the query's Bioseq for the id, or the
-    /// load of the id throws (`DroppedLoad::Throws`, or the domain loader's `Served::Throws`;
-    /// `DroppedReport::hit`).
+    /// `GenerateDefline` threw (`Hit` of its Seq-align id alone;
+    /// `blast_xml::SubjectNames::of_caught_load`), with the length that `sequence::GetLength`
+    /// reads by that id (the sequence's own, or that of the sequence that the database's lookup
+    /// of the id gives where its Bioseq's build throws, `ParsedSubject::given_length`): the scope
+    /// no longer holds the query's Bioseq for the id, or the load of the id throws
+    /// (`DroppedLoad::Throws`, or the domain loader's `Served::Throws`; `DroppedReport::hit`).
     Caught,
     /// Refused: the scope of the query's batch found a query for the sequence's Seq-align id when
     /// the call loaded it, and the domain database's data loader (`DroppedReport::domain`) may
@@ -3672,7 +3674,10 @@ impl DroppedReport<'_> {
     ///   the loader again for the sequence's id, whose load throws as well (probes `o3.*` of line
     ///   PS item PS-FQB-O3; with two batches `two.ps.pz.*`, `two.ps.zp.*`, `two.dl.zp.*`, NCBI
     ///   BLAST+ 2.17.0: the `Hit` of `dual`, Seq-align id `pdb|1AB1|A`, for the query
-    ///   `pdb|1AB1|A`). So too where the domain loader's load of the Seq-align id throws
+    ///   `pdb|1AB1|A`; against `pdbdualx`, the `Hit` of X, whose Seq-align id `pdb|1AB1|A` the
+    ///   lookup gives `dual` for, for the query `pdb|1AB1|A` of X's letters, has `len` 220, the
+    ///   length of `dual`, row `db.fqb.o3.ps.qx.it1.15`). So too where the domain loader's load of
+    ///   the Seq-align id throws
     ///   (`Served::Throws` with `LoaderLoads::Domain`): the scope asks that loader first, the throw
     ///   ends its walk of the loaders, and the `Hit`'s `catch` writes the sequence (probes
     ///   `dom.dl.q.*` of PS-FQB-O3: deltablast `-show_domain_hits` with a domain database of

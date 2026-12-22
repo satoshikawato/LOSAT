@@ -6095,6 +6095,16 @@ fn write_description_row_start<W: Write>(
     // failed read posts there and writes the line of the `catch`.
     let (label, failed) = label.read_at_print();
     if let Some(error) = failed {
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:396,432-433
+        // `x_FillDeflineAndId` reads the subject's definition line once (`ExtractBlastDefline`,
+        // with the posts of its title's replaced bytes) before `GetDisplayIds` reads the rank,
+        // whose failure leaves for the `catch`: the `catch`'s row takes that one read alone.
+        if place.takes_titles() {
+            place.at(
+                super::query_warnings::ReportPlace::Titles(rank.0, 1),
+                writer,
+            )?;
+        }
         place.at(super::query_warnings::ReportPlace::Rank(error), writer)?;
     }
     match html {

@@ -255,6 +255,65 @@ fn a_description_rows_failed_rank_read_prints_the_catch_and_posts_it() {
     assert_eq!(caught.read_at_print(), (&caught, None));
 }
 
+/// The row of a description line whose read of the run's rank fails takes the one read of the
+/// subject's definition line that NCBI makes before that read (`ExtractBlastDefline`, before
+/// `GetDisplayIds`), then the read's post, then prints the `catch`'s line; a later row reads its
+/// definition line twice and posts nothing for the rank (line DBID seqrank-junk, hand-over 12
+/// Left 3, by source: showdefline.cpp:396,432-433).
+#[test]
+fn a_failed_rank_reads_row_takes_one_title_read_before_the_rank_post() {
+    use super::super::query_warnings::{ReportHooks, ReportPlace};
+    use crate::seqid::rank::{enter, GiRank, PrintedRank, RankError, RunRank};
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let gi = crate::seqid::ParsedSeqId::Gi(777);
+    let caught = DescriptionLabel {
+        id: b"gi|777 ".to_vec(),
+        title: b"Unknown".to_vec(),
+        caught: true,
+        read: None,
+    };
+    let label = DescriptionLabel {
+        id: b"mydb:xyz ".to_vec(),
+        title: b"subject 18".to_vec(),
+        caught: false,
+        read: Some((PrintedRank::of([&gi]), Box::new(caught))),
+    };
+    let _run = enter(RunRank::new(prefer));
+    let row = |places: &mut Vec<ReportPlace>| {
+        let mut out = Vec::new();
+        let mut at = |place: ReportPlace, _: &mut Vec<u8>| -> std::io::Result<()> {
+            places.push(place);
+            Ok(())
+        };
+        let mut hooks = ReportHooks::new(&mut at, true);
+        write_description_row_start(&mut out, &label, (3, 1), "40.0", 4, None, &mut hooks).unwrap();
+        String::from_utf8(out).unwrap()
+    };
+    let mut places = Vec::new();
+    let printed = row(&mut places);
+    assert!(printed.starts_with("gi|777 Unknown"), "{printed}");
+    assert_eq!(
+        places,
+        [
+            ReportPlace::Titles(3, 1),
+            ReportPlace::Rank(RankError(param))
+        ]
+    );
+    let mut places = Vec::new();
+    let printed = row(&mut places);
+    assert!(printed.starts_with("mydb:xyz subject 18"), "{printed}");
+    assert_eq!(places, [ReportPlace::Titles(3, 2)]);
+}
+
 /// The plain description label is the id text and the title as one string, cut to 68 columns
 /// or padded to them, wherever the parts split it (line RG, item T4a0).
 #[test]

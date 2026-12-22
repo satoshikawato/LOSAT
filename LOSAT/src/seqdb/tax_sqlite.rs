@@ -944,8 +944,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 let mut row = me.row(pl)?;
                 let mut kind = Small::new();
                 let t_kind = me.column(&mut row, 0, &mut |b| kind.push(b))?;
-                let (is_index, is_table) =
-                    (kind.is_text(t_kind, &index_kw), kind.is_text(t_kind, &table_kw));
+                let (is_index, is_table) = (
+                    kind.is_text(t_kind, &index_kw),
+                    kind.is_text(t_kind, &table_kw),
+                );
                 if is_index || is_table {
                     let mut name = Small::new();
                     let t_name = me.column(&mut row, 1, &mut |b| name.push(b))?;

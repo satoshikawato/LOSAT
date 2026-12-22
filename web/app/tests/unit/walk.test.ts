@@ -31,6 +31,7 @@ import {
   failedInputName,
   failedRunCommand,
   failedRunInputs,
+  failedRunMessages,
   failureWordsProblem,
   filesUnder,
   firstDifference,
@@ -411,24 +412,71 @@ describe('walk oracle', () => {
     expect(databaseArgvProblems(['-db', 'd', ...all], 'd', DATABASE_OPTIONS.map((flag) => [flag, 'x'] as const))).toEqual([]);
   });
 
-  it("reads the CLI's error from its standard error: the last line, without Error:, its spaces collapsed", () => {
-    // LOSAT's engine and NCBI end an argument error with two Error: lines.
+  it("reads the CLI's error after the warnings: every line, joined, its spaces collapsed, or NCBI's last Error: post", () => {
+    // LOSAT's engine and NCBI end an argument error with two Error: lines after the usage: the last post is the error.
     expect(cliError('USAGE\n  blastn ...\nError: Unknown argument: "-help"\nError:  (CArgException::eInvalidArg) Unknown argument: "-help"\n')).toBe(
       '(CArgException::eInvalidArg) Unknown argument: "-help"',
     );
-    expect(cliError('Warning: [blastn] Examining 5 or more matches is recommended\nBLAST query/options error: Database   not found\n\n')).toBe('BLAST query/options error: Database not found');
+    // A post goes on over lines from its Error: line.
+    expect(cliError('Error:  The -taxids command line option requires\n  additional data files.\n')).toBe('The -taxids command line option requires additional data files.');
+    expect(cliError('BLAST query/options error: Database   not found\n\n')).toBe('BLAST query/options error: Database not found');
+    // LOSAT's options error is two lines, both of the error.
+    expect(cliError('LOSAT query/options error: expect value or cutoff score must be greater than zero\nPlease refer to the LOSAT user manual.\n')).toBe(
+      'LOSAT query/options error: expect value or cutoff score must be greater than zero Please refer to the LOSAT user manual.',
+    );
     expect(cliError('')).toBe('');
   });
 
   it("checks a page's failure against the CLI's: the warnings shown start its standard error, and the message carries its error", () => {
     const stderr = 'Warning: [blastn] w1\nError:  The -taxids command line option requires\n  additional data files.\n';
-    expect(failureWordsProblem('The run failed: additional data files.', 'Warning: [blastn] w1\n', stderr)).toBeUndefined();
+    expect(failureWordsProblem('The run failed: The -taxids command line option requires additional data files.', 'Warning: [blastn] w1\n', stderr)).toBeUndefined();
+    // The whole post is the error: its last line alone is not (3220bb7539 took the last line).
+    expect(failureWordsProblem('The run failed: additional data files.', 'Warning: [blastn] w1\n', stderr)).toContain(
+      "the CLI's error is \"The -taxids command line option requires additional data files.\"",
+    );
     // A message that is not the CLI's error, as a page that fails for a reason of its own says (9ab9a8fca4 compared only the exit status).
-    expect(failureWordsProblem('The run failed: the file was not mounted', 'Warning: [blastn] w1\n', stderr)).toContain("the CLI's error is \"additional data files.\"");
+    expect(failureWordsProblem('The run failed: the file was not mounted', 'Warning: [blastn] w1\n', stderr)).toContain("the CLI's error is \"The -taxids");
     expect(failureWordsProblem('additional data files.', 'Warning: [blastn] w2\n', stderr)).toContain('are not the start of the CLI');
     expect(failureWordsProblem('anything', 'Warning: [blastn] w1\n', 'Warning: [blastn] w1\n')).toContain('the CLI writes no error after the warnings shown');
     // A refusal shows no warnings; the error's spaces and line ends count as one space on both sides.
     expect(failureWordsProblem('Unknown argument:\n  "-help"', '', 'Error:  Unknown argument:   "-help"\n')).toBeUndefined();
+  });
+
+  it("tells two of LOSAT's options errors apart by their reason, not by the manual's line that both end with (review r2 L2)", () => {
+    const cli = 'LOSAT query/options error: expect value or cutoff score must be greater than zero\nPlease refer to the LOSAT user manual.\n';
+    const same = 'Run 3 failed: LOSAT query/options error: expect value or cutoff score must be greater than zero Please refer to the LOSAT user manual. It keeps no outputs.';
+    const other = 'Run 3 failed: LOSAT query/options error: a reason of the page Please refer to the LOSAT user manual. It keeps no outputs.';
+    expect(failureWordsProblem(same, '', cli)).toBeUndefined();
+    expect(failureWordsProblem(other, '', cli)).toContain("the CLI's error is \"LOSAT query/options error: expect value");
+    // 3220bb7539 compared the last line only, which both messages carry.
+    expect(other).toContain('Please refer to the LOSAT user manual.');
+    // The same for a refusal of the press (printed, logfile) and with the warnings that the page shows before a failed run's error.
+    expect(refusalWordsProblem('LOSAT query/options error: a reason of the page\nPlease refer to the LOSAT user manual.', cli, true)).toContain("the CLI's error is");
+    expect(failureWordsProblem(`${same}`, 'Warning: [blastp] w1\n', `Warning: [blastp] w1\n${cli}`)).toBeUndefined();
+  });
+
+  it("reads a failed TBLASTX run's error from its -logfile after the file's warnings, then the standard error (review r2 L1)", () => {
+    // `losat tblastx -query bom.fa -subject s.fa -logfile x.log`: rc 1, standard error empty, the file holds the warnings and the
+    // error (ABI v2 §5 stream 10); the page shows no warnings before its error (stream 3 is empty) and keeps the file.
+    const reader = "LOSAT query error: CFastaReader: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.";
+    const logged = `Warning: [tblastx] Examining 5 or more matches is recommended\n${reader}\n`;
+    const page = `Run 4 failed: ${reader} It keeps the file of its -logfile, x.log.`;
+    expect(failedRunMessages(logged, '')).toBe(`${reader}\n`);
+    expect(failureWordsProblem(page, '', failedRunMessages(logged, ''))).toBeUndefined();
+    expect(failureWordsProblem('Run 4 failed: Could not mount the query. It keeps the file of its -logfile, x.log.', '', failedRunMessages(logged, ''))).toContain(
+      "the CLI's error is",
+    );
+    // Before this fix the standard error alone was read: no error after the warnings shown, on a correct page.
+    expect(failureWordsProblem(page, '', '')).toContain('the CLI writes no error after the warnings shown');
+    // The file's warnings are not the error: read with them, the error would carry a line that the page keeps in the file.
+    expect(failureWordsProblem(page, '', logged)).toContain("the CLI's error is \"Warning: [tblastx]");
+    // What stays on the standard error comes first: an alias file's id list lines, which the page shows before its error.
+    const idList = 'WARNING:  \f\f is not a valid seqid string.\n';
+    expect(failedRunMessages(logged, idList)).toBe(`${idList}${reader}\n`);
+    expect(failureWordsProblem(page, idList, failedRunMessages(logged, idList))).toBeUndefined();
+    // Without a -logfile file (every other run, and LOSAT's own refusals in TBLASTX), the standard error as it is.
+    expect(failedRunMessages('', `Warning: [blastp] w1\n${reader}\n`)).toBe(`Warning: [blastp] w1\n${reader}\n`);
+    expect(failedRunMessages(`\nWarning: [tblastx] w1\n\n${reader}\nWarning: [tblastx] w2\n`, 'x\n')).toBe(`x\n${reader}\nWarning: [tblastx] w2\n`);
   });
 
   it("takes a failed run's command from what the page shows of it, and its CLI error reaches the page's message (a byte order mark run)", () => {

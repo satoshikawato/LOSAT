@@ -40,6 +40,7 @@ import {
   failedInputName,
   failedRunCommand,
   failedRunInputs,
+  failedRunMessages,
   failureWordsProblem,
   filesUnder,
   firstDifference,
@@ -1241,7 +1242,7 @@ function compareWithNative(
 ): void {
   const names = new Set(files.map((file) => file.name));
   const rename = (word: string): string => (names.has(word) ? readableName(word) : word);
-  const asNamed = (bytes: Buffer): Buffer => files.reduce<Buffer>((output, file) => withName(output, file.name, readableName(file.name)), bytes);
+  const asNamed = asPageNamed(files);
   const own = commands.get(warnings.format);
   if (own === undefined) throw new StepFailure('command', `run ${run}: the run's own output ${warnings.format} has no command among ${[...commands.keys()].join(' ')}`);
   // What each output's CLI run writes as its messages (format → messages), from which the warnings are composed.
@@ -1322,17 +1323,25 @@ function compareWithNative(
 }
 
 /**
- * What a CLI run of `words` (run in RUN_FOLDER of `folder`) writes as its messages: its standard error (`stderr`), and `messages`,
- * which is the standard error after, in TBLASTX with `-logfile NAME`, the file of NAME, which takes the run's warnings in place of
- * the standard error (ABI v2 §5 stream 10; LOSAT's own refusals stay on the standard error). The walk's -logfile names are
- * relative (LOGFILES), so the file is in `folder`. `asNamed` gives the inputs the page's names again.
+ * What a CLI run of `words` (run in RUN_FOLDER of `folder`) writes as its messages: its standard error (`stderr`), the file of
+ * NAME in TBLASTX with `-logfile NAME` (`logged`, '' where none), which takes the run's warnings and its error in place of the
+ * standard error (ABI v2 §5 stream 10; LOSAT's own refusals stay on the standard error), and `messages`, the file's text then the
+ * standard error. The walk's -logfile names are relative (LOGFILES), so the file is in `folder`. `asNamed` gives the inputs the
+ * page's names again. The one reader of a CLI run's messages: of a completed run's outputs (compareWithNative) and of a failed run
+ * (failedAsNative).
  */
-function messagesOf(cli: SpawnSyncReturns<Buffer>, folder: string, words: readonly string[], asNamed: (bytes: Buffer) => Buffer): { stderr: string; messages: string } {
+function messagesOf(cli: SpawnSyncReturns<Buffer>, folder: string, words: readonly string[], asNamed: (bytes: Buffer) => Buffer): { stderr: string; logged: string; messages: string } {
   const stderr = asNamed(cli.stderr ?? Buffer.alloc(0)).toString('utf8');
   const step = words.slice(words.lastIndexOf('losat'));
   const name = step[1] === 'tblastx' ? valueAfter(step, '-logfile') : undefined;
   const file = name === undefined || name.startsWith('/') ? undefined : fileIfAny(join(folder, writtenPath(name)));
-  return { stderr, messages: (file === undefined ? '' : asNamed(file).toString('utf8')) + stderr };
+  const logged = file === undefined ? '' : asNamed(file).toString('utf8');
+  return { stderr, logged, messages: logged + stderr };
+}
+
+/** What a CLI run wrote (its output, standard error or file), with each file that the walk wrote for it (`files`) under its readableName named again as the page names it (withName). */
+function asPageNamed(files: readonly NamedBytes[]): (bytes: Buffer) => Buffer {
+  return (bytes) => files.reduce<Buffer>((output, file) => withName(output, file.name, readableName(file.name)), bytes);
 }
 
 /** The bytes of a file, or undefined where there is none. */
@@ -2218,9 +2227,11 @@ interface FailedRunInputs {
  * A run that failed must be one that the native CLI fails too, saying the same: the run's command (failedRunCommand: its kept
  * outputs' command, else the walk's program and input names with the options that the page's summary shows; a failed run has no
  * Run details), on the run's files (`given.files`, and the walk's bytes of each role under the name that the command gives it:
- * failedRunInputs). The warnings that the page shows before its error are the start of the CLI's standard error, and the page's
- * message (`text`) carries the CLI's error (failureWordsProblem): a run that the page fails for a reason of its own (a file it did
- * not mount) fails the step even where the CLI fails for another. Returns the CLI's error and the command's words.
+ * failedRunInputs). The CLI's messages are read as a completed run's are (messagesOf; the standard error, then, in TBLASTX with
+ * `-logfile NAME`, the file after its leading warnings: failedRunMessages). The warnings that the page shows before its error are
+ * the start of them, and the page's message (`text`) carries the CLI's error (failureWordsProblem): a run that the page fails for
+ * a reason of its own (a file it did not mount) fails the step even where the CLI fails for another. Returns the CLI's error and
+ * the command's words.
  */
 async function failedAsNative(walker: Walker, run: number, program: string, given: FailedRunInputs, text: string): Promise<{ error: string; words: string[] }> {
   const { page } = walker;
@@ -2239,10 +2250,12 @@ async function failedAsNative(walker: Walker, run: number, program: string, give
       const kept = keepEvidence(walker, `run-${run}`, inputs, { 'native.out': cli.stdout, 'native.stderr': cli.stderr });
       throw new StepFailure('run-failed', `run ${run} failed (${text}); the CLI completes its command ${words.join(' ')} (files in ${kept})`);
     }
-    const said = inputs.reduce<Buffer>((output, file) => withName(output, file.name, readableName(file.name)), cli.stderr ?? Buffer.alloc(0)).toString('utf8');
+    const asNamed = asPageNamed(inputs);
+    const { stderr, logged } = messagesOf(cli, folder, words, asNamed);
+    const said = failedRunMessages(logged, stderr);
     const problem = failureWordsProblem(text, shown, said);
     if (problem !== undefined) {
-      const kept = keepEvidence(walker, `run-${run}`, inputs, { 'web.status.txt': text, 'web.warnings.txt': shown, 'native.stderr': said });
+      const kept = keepEvidence(walker, `run-${run}`, inputs, { 'web.status.txt': text, 'web.warnings.txt': shown, 'native.stderr': stderr, ...(logged === '' ? {} : { 'native.logfile': logged }) });
       throw new StepFailure('failed-words', `run ${run} failed as the CLI does, but ${problem} for ${words.join(' ')} (files in ${kept})`);
     }
     return { error: said.trim(), words };

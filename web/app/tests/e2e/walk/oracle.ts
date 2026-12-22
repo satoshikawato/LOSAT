@@ -55,9 +55,19 @@ export function archiveCommand(words: readonly string[]): string[] | undefined {
  * "the argv's search first and each search's formats in its order (the tabular ones, then those up to 4)", the archive "in the
  * tabular search after 6 and 7, and before 0 where 0 shares that search and is not the argv's own format". For an own format of
  * 0 or above 4 (all that the walk's runs have: walk/steps.ts EXTRAS draws -outfmt 10 and custom columns of 6 and 7) this is 6, 7,
- * custom, the archive, 0, with one search or two (§7: the tabular search and that of format 0, the argv's own first). For an own
- * format of 1 to 4 it would depend on whether the run makes two searches (§7), which the walk does not compute: it throws, as a
- * walk that draws such a format needs this order extended first.
+ * custom, the archive, 0, with one search or two (§7: the tabular search and that of format 0, the argv's own first), but in one
+ * case: in psiblast, where the archive keeps a search of its own (§7: a PSSM file written, `-phi_pattern`, `-subject` with
+ * `-in_pssm` or `-in_msa`; with an own -outfmt 18, which the walk does not draw, it would join that one) and format 0 shares the
+ * tabular search, the engine (search_groups,
+ * web/adapter/src/run.rs) writes the own output, 6, 7, 0, then the archive. The walk keeps 0 last there too, as where it comes
+ * changes no text: sharing the own output's search, format 0 adds no line (expectedWarnings) - the search's lines (the queries')
+ * are the own output's, and format 0's handler writes none of the warnings that tell formats apart (of -num_descriptions,
+ * -line_length and -sorthits above format 4 only, of -sorthsps for formats other than 0: search_groups' comment,
+ * blast_args.cpp:2947-2989). Where
+ * format 0's hit list size differs, it searches apart, after the archive, as here. A walk that draws an option on which format 0
+ * alone warns needs this order to follow search_groups first (hit list sizes and psiblast's cuts). For an own format of 1 to 4 it
+ * would depend on whether the run makes two searches (§7), which the walk does not compute: it throws, as a walk that draws such a
+ * format needs this order extended first.
  */
 export function warningsOrder(formats: readonly string[], own: string, ownWords: readonly string[]): string[] {
   const number = Number((outfmtOf(ownWords) ?? '0').trim().split(/\s+/)[0]);
@@ -187,16 +197,44 @@ export function databaseArgvProblems(argv: readonly string[], db: string, set: R
 
 const collapsed = (text: string): string => text.replace(/\s+/g, ' ').trim();
 
-/** The CLI's error, as a page that fails or refuses the same words says it: the last line of its standard error, without a first `Error:`, its spaces collapsed. */
-export function cliError(stderr: string): string {
-  const lines = stderr.split('\n').filter((line) => line.trim() !== '');
-  return collapsed((lines[lines.length - 1] ?? '').trim().replace(/^Error:\s*/, ''));
+/**
+ * The CLI's error, as a page that fails or refuses the same words says it, from what the CLI writes after the warnings that the
+ * page shows (`text`): every non-empty line of it, joined, its spaces collapsed (LOSAT's options error is two lines, `LOSAT
+ * query/options error: <reason>` and `Please refer to the LOSAT user manual.`, and the reason is the line that tells two such
+ * errors apart); where NCBI's argument reader posts its error (the usage, then `Error: <post>` and `Error:  <post>`), the last
+ * post, from its `Error:` line on (a post may go on over lines), without its `Error:`.
+ */
+export function cliError(text: string): string {
+  const lines = text.split('\n').filter((line) => line.trim() !== '');
+  let post = lines.length - 1;
+  while (post >= 0 && !lines[post]!.startsWith('Error:')) post -= 1;
+  return collapsed((post < 0 ? lines : lines.slice(post)).join('\n').replace(/^Error:\s*/, ''));
 }
 
 /**
- * A page's failure (or refusal) against the CLI's standard error for the same words: the warnings that the page shows before its
- * error (`shown`, '' where none) are the start of the CLI's standard error as it wrote it, and the page's message carries the CLI's
- * error (`cliError`) that follows them. Returns what differs, or undefined.
+ * What the CLI writes for a failed run, read as compareWithNative reads a run's messages (steps.ts messagesOf: its standard error,
+ * `stderr`, and the file of TBLASTX's `-logfile NAME`, `logged`, '' where none): the standard error, then the file's text after
+ * its leading warning posts (its first lines that start with NCBI's `Warning:`). In TBLASTX with `-logfile NAME` the file holds the
+ * run's warnings and its error in place of the standard error (ABI v2 §5 stream 10), and the page shows the file among the run's
+ * files, not those warnings before its error; what stays on the standard error (LOSAT's own refusals, and the `WARNING:  <token> is
+ * not a valid seqid string.` lines of an alias file's id list, which the page shows before its error: LOSAT/src/api/start_tests.rs
+ * alias_list_lines_go_to_the_calls_diagnostics_with_a_logfile) comes first, so that the warnings shown are its start and the error
+ * that failureWordsProblem takes after them is the CLI's error, not the file's warnings. Elsewhere it is the standard error. The
+ * file's warnings are not judged here: the walk does not read a failed run's kept files (line WQA, coordinator's call on review
+ * r2 L1 of #2177, 2026-12-22).
+ */
+export function failedRunMessages(logged: string, stderr: string): string {
+  const lines = logged.split(/(?<=\n)/);
+  let at = 0;
+  while (at < lines.length && (lines[at]!.startsWith('Warning:') || lines[at]!.trim() === '')) at += 1;
+  return stderr + lines.slice(at).join('');
+}
+
+/**
+ * A page's failure (or refusal) against what the CLI writes for the same words (`stderr`: its standard error, or for a failed run
+ * failedRunMessages): the warnings that the page shows before its error (`shown`, '' where none) are the start of it as the CLI
+ * wrote it, and the page's message carries the CLI's error that follows them (`cliError`: every line of it, or NCBI's last
+ * argument post). Returns what differs, or undefined.
  */
 export function failureWordsProblem(message: string, shown: string, stderr: string): string | undefined {
   if (!stderr.startsWith(shown)) return `the warnings shown (${JSON.stringify(shown.slice(0, 200))}) are not the start of the CLI's standard error (${JSON.stringify(stderr.slice(0, 200))})`;

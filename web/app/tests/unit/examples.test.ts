@@ -623,14 +623,15 @@ describe('ExampleLoader', () => {
     const id = 'refseq-16s-bacteria';
     const store = new MemoryExampleStore();
     const channel = new FakeDeletionChannel(store.deletes);
-    let reads: Promise<void> | undefined;
+    // Tab B's reads of the copy wait while `slow.reads` is set (a loaded tab reads it back slowly).
+    const slow: { reads?: Promise<void> } = {};
     const a = setup({ store, deletions: channel.tab() });
     const b = setup({
       store,
       deletions: channel.tab(),
       wrapStore: (shared) => ({
         readExample: async (set, url) => {
-          await reads;
+          await slow.reads;
           return shared.readExample(set, url);
         },
         saveExample: (copy, data) => shared.saveExample(copy, data),
@@ -646,7 +647,7 @@ describe('ExampleLoader', () => {
     expect(b.examples.state.get().deleting).toEqual({ [id]: true });
     // Tab A's removal fails; tab B reads the copy back, slowly, and tab A presses Delete again meanwhile.
     let read = () => {};
-    reads = new Promise<void>((resolve) => (read = resolve));
+    slow.reads = new Promise<void>((resolve) => (read = resolve));
     fail(new Error('the entry is held'));
     await first;
     let release = () => {};

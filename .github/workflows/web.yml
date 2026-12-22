@@ -570,7 +570,7 @@ jobs:
       # step ran, whatever its result; a skipped step built nothing): each engine file
       # (engine/*.wasm.gzip) must decompress to the module its name carries and stay under the host's
       # per-file limit, so a pull request whose engine outgrows it fails here, not at deployment
-      # (web-deploy.yml runs the same check before it uploads). One shard is enough: every shard
+      # (web/deploy/build.mjs runs the same check for the site). One shard is enough: every shard
       # builds the same site.
       - name: Check the built site (engine files, per-file limit, _headers)
         if: ${{ !cancelled() && steps.e2e.outcome != 'skipped' && matrix.project == 'chromium' && matrix.shard == '1/2' }}

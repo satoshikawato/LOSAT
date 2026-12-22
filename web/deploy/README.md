@@ -26,6 +26,12 @@ It holds one archive for each version of the engine's source files (`engine.mjs`
 the archive after their Git object IDs). A push to `main` that brings the engine files of `dev` therefore
 finds the archive that was made on `dev`. Old archives are deleted; that of `main` and the newest 100 stay.
 
+The release was made by hand, once; the job only adds to it and fails when it is missing. To make it again
+(its text says that it is not a LOSAT release), then fill it with a run of the Web workflow on `main` with
+the input `engine_archive` ticked:
+
+    gh release create web-engine --prerelease --latest=false --target main --title '<title>' --notes '<text>'
+
 ### A build that says that the engine is not built yet
 
 The engine files of that commit were never built on GitHub, or their build has not finished. losat.app

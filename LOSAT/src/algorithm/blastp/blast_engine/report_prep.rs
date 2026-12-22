@@ -5962,8 +5962,8 @@ pub(super) fn prefetch_format(
 /// Which rows of the reports of a call's first format `first` (as its writer reads the subjects,
 /// `BlastpReport::read_as`; `None`: none, whose batches prefetch as `prefetch_format`) read the
 /// subjects' Bioseqs (`BlastpReport::report_rows`): the one answer for the loads of a database's
-/// subjects (`prefetch_reported_subjects`) and, but for a pairwise report, the reads of the
-/// `-subject` records (`format_report_reading`).
+/// subjects (`prefetch_reported_subjects`) and, for a call without a format, the reads of the
+/// `-subject` records (`report_values`).
 fn first_report_rows(
     first: Option<BlastpReport>,
     prefetch_format: crate::algorithm::common::database::PrefetchFormat,

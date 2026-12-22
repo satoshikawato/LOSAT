@@ -27,7 +27,7 @@ use rustix::fs::Access;
 ///
 /// Where Linux has no `faccessat2` (before 5.8, or behind a seccomp filter that answers it with
 /// `ENOSYS`), the question is `access`'s, not the open's: rustix asks `faccessat` (the real IDs,
-/// no capabilities) where the real and effective IDs are equal, and returns `ENOSYS` where they
+/// and capabilities as `access` takes them) where the real and effective IDs are equal, and returns `ENOSYS` where they
 /// differ, so only a set-user-ID or set-group-ID run reaches that error here, which then asks
 /// `access`: the real IDs, not the ones that its open uses. `access` is also asked where the call
 /// fails with `EPERM`, which a seccomp filter gives that answers the calls it does not know with

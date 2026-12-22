@@ -7670,7 +7670,9 @@ fn refuse_dropped_hits(
     query_records: &[FastaRecord],
     first: usize,
 ) -> Result<()> {
-    use crate::report::query_bioseq::{DroppedReport, ScopeLookups, DOMAIN_DATABASE_SEQUENCE};
+    use crate::report::query_bioseq::{
+        DroppedReport, ReportDomain, ScopeLookups, DOMAIN_DATABASE_SEQUENCE,
+    };
     if titles.parsed.is_empty() {
         return Ok(());
     }
@@ -7685,12 +7687,19 @@ fn refuse_dropped_hits(
             database.map(database::BlastpDatabase::seqdb),
         )
     });
-    titles.refuse_dropped_hits(hit_lists, |query| DroppedReport {
+    // Before the queries are set, `OtherBatches`: the domain loader's other holders refused alike.
+    let several_batches = !args.dropped_queries.one_batch();
+    let asks = titles.refuse_dropped_hits(hit_lists, |query| DroppedReport {
         query: query_records
             .get(query)
             .and_then(|_| args.dropped_queries.of(first + query)),
-        domain: domain.as_ref(),
-    })
+        domain: domain.as_ref().map(|database| ReportDomain {
+            database,
+            several_batches,
+        }),
+    })?;
+    args.dropped_queries.note_hit_asks(asks);
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:291-300, 423-431

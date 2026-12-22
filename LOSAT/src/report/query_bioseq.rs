@@ -3752,7 +3752,31 @@ pub(crate) struct DroppedReport<'a> {
     /// sequences that the scope of the query's batch found as a query when the call loaded them
     /// (`ListedTitles::refuse_dropped_hits`; the domain loader's answers for the others are the
     /// call's domain records, `ListedTitles::domain_shown`, which every report writes).
-    pub(crate) domain: Option<&'a ScopeDatabase<'a, 'a>>,
+    pub(crate) domain: Option<ReportDomain<'a>>,
+}
+
+/// deltablast's domain database of a dropped query's report ([`DroppedReport::domain`]), with
+/// whether the run searches several query batches: the domain loader's loads that LOSAT does not
+/// know before the search are then the other batches' too (`LoaderLoads::OtherBatches`), else the
+/// run's domain sections' and reports' (`LoaderLoads::Domain`), against which the run checks the
+/// report's asks at the end of the batch ([`DomainAsk`], `DroppedQueries::note_hit_asks`).
+#[derive(Clone, Copy)]
+pub(crate) struct ReportDomain<'a> {
+    /// The domain database.
+    pub(crate) database: &'a ScopeDatabase<'a, 'a>,
+    /// Whether the run searches several query batches (not `DroppedQueries::one_batch`).
+    pub(crate) several_batches: bool,
+}
+
+impl ReportDomain<'_> {
+    /// The domain loader's loads that LOSAT does not know before the search.
+    fn loads(self) -> LoaderLoads {
+        if self.several_batches {
+            LoaderLoads::OtherBatches
+        } else {
+            LoaderLoads::Domain
+        }
+    }
 }
 
 impl DroppedReport<'_> {
@@ -3788,8 +3812,8 @@ impl DroppedReport<'_> {
     /// `"title": "second q two"`, its `len` the query's; the held report's walk makes that record,
     /// `blastp::held_report::MadeRecord::of_found`, which takes this answer's place):
     /// - [`DroppedHit::Domain`] where the domain database's data loader may serve a sequence for
-    ///   the Seq-align id, or LOSAT cannot tell whether it does (`ScopeDatabase::serves` with
-    ///   `LoaderLoads::Domain`, other than `Served::Nothing`, `Served::Throws` of a sequence that
+    ///   the Seq-align id, or LOSAT cannot tell whether it does (`ScopeDatabase::serves_loading`
+    ///   with `LoaderLoads::Domain`, other than `Served::Nothing`, `Served::Throws` of a sequence that
     ///   the query's catch shows (below) and `Unsure::Utf8`; `x_GetOid`'s rule
     ///   is `ListedTitles::domain_shown`'s, `common::database::loader_oid`; asked only for a
     ///   sequence that the scope of the query's batch found as a query,
@@ -3841,29 +3865,56 @@ impl DroppedReport<'_> {
     ///   is refused ([`DroppedHit::Domain`]).
     /// - Else the database's ([`DroppedHit::Database`]).
     pub(crate) fn hit(&self, subject: &ParsedSubject) -> DroppedHit {
+        self.hit_asking(subject).0
+    }
+
+    /// [`Self::hit`], with the domain loader's answer for the sequence's Seq-align id where the
+    /// report shows the sequence past the domain loader in a run of one query batch (its ask
+    /// serves nothing, or a sequence whose load throws and whose catch the report writes): the
+    /// domain loader's loads, which no record holds before the search, may answer the id
+    /// otherwise, so the run checks it at the end of the batch ([`DomainAsk`]).
+    pub(crate) fn hit_asking(
+        &self,
+        subject: &ParsedSubject,
+    ) -> (DroppedHit, Option<(crate::seqid::ParsedSeqId, DomainAsk)>) {
         let keys = subject.reported_keys();
         let caught = self.query.is_some_and(|query| {
             query.find.is_none() && query.own.is_some_and(|own| keys.own.contains(&own))
         });
+        let mut ask = None;
         if let Some(domain) = self.domain {
-            match domain.serves(subject.alignment_id(), LoaderLoads::Domain) {
-                Ok(Served::Nothing) => {}
+            let loads = domain.loads();
+            let Ok((served, loaded)) = domain
+                .database
+                .serves_loading(subject.alignment_id(), loads)
+            else {
+                return (DroppedHit::Domain, None);
+            };
+            match served {
+                Served::Nothing => {}
                 // The catch of the domain loader's throw: the query's catch below writes it
                 // (`SubjectNameCache::caught`, which asks no domain database here), with the
                 // length that the domain loader gives (`SubjectNameCache::make_dropped`).
                 // Or the catch of the sequence's own load where `-db`'s load of the id throws
                 // alike (`DroppedHit::Database`, whose names are that catch's).
-                Ok(Served::Throws(_)) if caught || subject.bioseq_load_throws() => {}
-                Ok(Served::Unsure(Unsure::Utf8(record))) => {
-                    return DroppedHit::DomainUtf8(domain.seqdb.record_oid(record));
+                Served::Throws(_) if caught || subject.bioseq_load_throws() => {}
+                Served::Unsure(Unsure::Utf8(record)) => {
+                    let oid = domain.database.seqdb.record_oid(record);
+                    return (DroppedHit::DomainUtf8(oid), None);
                 }
-                _ => return DroppedHit::Domain,
+                _ => return (DroppedHit::Domain, None),
+            }
+            if loads == LoaderLoads::Domain {
+                let given = served.given();
+                ask = Some((subject.alignment_id().clone(), DomainAsk { given, loaded }));
             }
         }
-        if caught {
-            return DroppedHit::Caught;
-        }
-        DroppedHit::Database
+        let hit = if caught {
+            DroppedHit::Caught
+        } else {
+            DroppedHit::Database
+        };
+        (hit, ask)
     }
 }
 
@@ -3893,6 +3944,10 @@ pub(crate) struct DroppedQueries {
     /// The open batch's first searched query and the OIDs of `-db` that its calls have loaded so
     /// far (`refuse_batch_loads`); `None` between batches.
     batch_loads: std::sync::Mutex<Option<(usize, Vec<u32>)>>,
+    /// The domain loader's answers for the Seq-align ids of the domain database sequences that the
+    /// reports of the dropped queries show past that loader in a run of one query batch
+    /// (`note_hit_asks`), which the run checks at the end of the batch against its loads.
+    hit_asks: std::sync::Mutex<Vec<(crate::seqid::ParsedSeqId, DomainAsk)>>,
 }
 
 impl DroppedQueries {
@@ -3906,6 +3961,19 @@ impl DroppedQueries {
             "one entry per searched query"
         );
         let _ = self.queries.set((queries, one_batch));
+    }
+
+    /// Records the domain loader's answers `asks` of a call's checks of its dropped queries'
+    /// reports (`DroppedReport::hit_asking`, `blast_engine::refuse_dropped_hits`), which the run
+    /// checks at the end of the batch against the domain loader's loads ([`DomainAsk`]).
+    pub(crate) fn note_hit_asks(&self, asks: Vec<(crate::seqid::ParsedSeqId, DomainAsk)>) {
+        if asks.is_empty() {
+            return;
+        }
+        self.hit_asks
+            .lock()
+            .expect("the dropped queries' domain asks")
+            .extend(asks);
     }
 
     /// The dropped query whose number among the run's searched queries is `query`, if the run

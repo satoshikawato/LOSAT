@@ -2633,14 +2633,16 @@ impl ListedTitles<'_> {
     /// query when the call loaded them (`queries_finding`, `DroppedReport::narrowed`): the
     /// others' Bioseqs the owner of the domain loader's answers (`domain_shown`, which asks the
     /// domain database before `-db` as NCBI's scope does after the drop too) has decided for
-    /// every report of the call.
+    /// every report of the call. `Ok`: the domain loader's answers that the run checks at the end
+    /// of the batch (`DroppedReport::hit_asking`, `DroppedQueries::note_hit_asks`).
     pub(super) fn refuse_dropped_hits<'r>(
         &self,
         hit_lists: &[Option<BlastpHitList>],
         report: impl Fn(usize) -> crate::report::query_bioseq::DroppedReport<'r>,
-    ) -> Result<()> {
+    ) -> Result<Vec<(crate::seqid::ParsedSeqId, crate::report::query_bioseq::DomainAsk)>> {
+        let mut asks = Vec::new();
         if self.parsed.is_empty() {
-            return Ok(());
+            return Ok(asks);
         }
         for (query, hit_list) in hit_lists.iter().enumerate() {
             let Some(hit_list) = hit_list else {
@@ -2653,13 +2655,13 @@ impl ListedTitles<'_> {
                 if let Some(Some(subject)) = self.parsed.get(rank) {
                     let report =
                         report.narrowed(|| self.queries_finding(|| std::iter::once(query), rank));
-                    report
-                        .hit(subject)
-                        .refuse(|| self.oids.oid(self.listed.ordinals[rank]), self.program)?;
+                    let (hit, ask) = report.hit_asking(subject);
+                    hit.refuse(|| self.oids.oid(self.listed.ordinals[rank]), self.program)?;
+                    asks.extend(ask);
                 }
             }
         }
-        Ok(())
+        Ok(asks)
     }
 
     /// The OIDs of the subjects of ranks `ranks` (`report_prep::ReportedPrefetch::dropped_loads`, a

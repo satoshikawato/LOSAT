@@ -231,7 +231,7 @@ impl std::error::Error for KeptWriteFailure {}
 /// resolved (`fs::canonicalize`: its `.` and `..` parts and its links), so that `out.txt` and
 /// `./out.txt` name one file; the path as given where the folder cannot be resolved (it does not
 /// exist, and the file cannot be created).
-fn kept_key(path: &Path) -> std::path::PathBuf {
+pub(super) fn kept_key(path: &Path) -> std::path::PathBuf {
     let folder = match path.parent() {
         Some(folder) if !folder.as_os_str().is_empty() => folder,
         _ => Path::new("."),
@@ -692,11 +692,21 @@ impl FormatRefusal {
     ///
     /// In a call's shared search (`Diverges`) an error diverges the format (`Diverged`,
     /// `Ok(false)`): the shared search cannot tell that it is the error of the format's run alone,
-    /// whose run alone after the search decides it (`api::alone`; no refusal is marked as the
-    /// run alone's own, PLAN_X72H rule 5: an exact one costs a run alone more). A joined archive
-    /// that the round driver stopped (`api::alone::ArchiveDiverged`) fails alone as without the
-    /// divergence, for `api::alone::joined_ends`.
+    /// whose run alone after the search decides it (`api::alone`), but for an error of the
+    /// format's own writer with which its run alone ends alike (`AloneExact`, PLAN_X72H rule 5),
+    /// which fails the call at the format's place (`Diverging::fail_call`) or the format alone
+    /// (`Refused`), as without the divergence. A joined archive that the round driver stopped
+    /// (`api::alone::ArchiveDiverged`) fails alone so too, for `api::alone::joined_ends`. The mark
+    /// of an `AloneExact` error is taken off here (`AloneExact::take`): a check gives back or keeps
+    /// the error as its writer raised it.
     pub(crate) fn check(&mut self, checked: anyhow::Result<()>) -> anyhow::Result<bool> {
+        let (checked, own) = match checked {
+            Ok(()) => (Ok(()), false),
+            Err(error) => {
+                let (error, own) = AloneExact::take(error);
+                (Err(error), own)
+            }
+        };
         match (checked, &*self) {
             (_, FormatRefusal::Refused(_) | FormatRefusal::Diverged(_)) => Ok(false),
             (Ok(()), _) => Ok(true),
@@ -705,8 +715,13 @@ impl FormatRefusal {
                 place.note(&error);
                 Err(error)
             }
+            (Err(error), FormatRefusal::Diverges(diverging)) if own && diverging.fails_call() => {
+                diverging.fail_call();
+                Err(error)
+            }
             (Err(error), FormatRefusal::Diverges(diverging))
-                if !diverging.fails_call() && OrderedRefusal::is_archive_diverged(&error) =>
+                if !diverging.fails_call()
+                    && (own || OrderedRefusal::is_archive_diverged(&error)) =>
             {
                 *self = FormatRefusal::FailsAlone;
                 self.check(Err(error))
@@ -873,6 +888,48 @@ impl std::fmt::Display for FormatsAllFailed {
 }
 
 impl std::error::Error for FormatsAllFailed {}
+
+/// The mark of an error of a format's own writer with which the format's run alone ends alike
+/// (PLAN_X72H rule 5 of line RG-XT X7-2h, `AloneExact`): the exception of NCBI's object stream at a
+/// string of the query or of the run that a document cannot write (outfmt 5's header, a report of
+/// outfmt 13 or 14 outside its `Hit`s: `report::blast_xml::writer::RunEnding`), which the run of
+/// the format alone meets at the same byte, whatever the call's other formats read. In a call's
+/// shared search (`FormatRefusal::Diverges`) such an error fails the call, or the format alone, at
+/// once (`FormatRefusal::check`), so that the call is not searched again for it (the 6,560 ordinary
+/// variants of GRCA's gate whose own outfmt 5 or 14 meets a UTF-8 or Latin-1 query title, where
+/// NCBI BLAST+ 2.17.0 exits 255 too: R0 of PLAN_X72H). Every other error of a format diverges it,
+/// as the call's model of the format may differ from its run alone. The mark is the error's root
+/// cause under the `NativeError`, whose text and downcasts it leaves as they are; the format's
+/// check (`FormatRefusal::check`) and the end of a run (`ReportOutputs::run_records`) take it off,
+/// so that no caller sees it.
+#[derive(Debug)]
+pub(crate) struct AloneExact;
+
+impl std::fmt::Display for AloneExact {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the format's run alone ends with this error")
+    }
+}
+
+impl std::error::Error for AloneExact {}
+
+impl AloneExact {
+    /// `native`, an error of a format's own writer with which its run alone ends alike, marked so.
+    pub(crate) fn error(native: crate::cli::NativeError) -> anyhow::Error {
+        anyhow::Error::new(AloneExact).context(native)
+    }
+
+    /// `error` without the mark (`error`), and whether it had it.
+    pub(crate) fn take(error: anyhow::Error) -> (anyhow::Error, bool) {
+        if !error.root_cause().is::<AloneExact>() {
+            return (error, false);
+        }
+        match error.downcast::<crate::cli::NativeError>() {
+            Ok(native) => (anyhow::Error::new(native), true),
+            Err(error) => (error, true),
+        }
+    }
+}
 
 impl FormatOutput<'_> {
     /// The `-out` of this format: the one that the caller's receiver of side files names them by
@@ -1731,9 +1788,11 @@ impl<'a> ReportOutputs<'a> {
             };
             // A call whose formats have all failed alone has ended (`FormatsAllFailed`): its run
             // ends as one that searched every batch to the end, each format holding its refusal.
+            // A format's own error that no check took ends the run as its writer raised it
+            // (`AloneExact::take`).
             let result = match result {
                 Err(error) if error.is::<FormatsAllFailed>() => Ok(()),
-                result => result,
+                result => result.map_err(|error| AloneExact::take(error).0),
             };
             let result = crate::report::archive::strategy::end_run(
                 strategy,

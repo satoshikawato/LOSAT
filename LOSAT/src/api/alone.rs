@@ -3,7 +3,7 @@
 //! serve a format as its run alone does, the format is searched in a search of its own, by the
 //! program's own search of the call's arguments (each program's `run_local_database` ends in
 //! `ReportOutputs::search_spans_apart`, which holds them), so that its result is that run's.
-//! Three such runs are made here:
+//! Four such runs are made here:
 //! - the split of the scope spans (`ReportOutputs::search_spans_apart`, `search_apart`): outfmt 5,
 //!   whose scope NCBI's formatter keeps for the run, and the formats whose scope holds one query
 //!   batch, searched apart where a later batch reads a record that meets an earlier batch's (line
@@ -14,7 +14,12 @@
 //!   search of that format alone (`ReportOutputs::alone_stop_errors`), its sink of the kind of the
 //!   format's (`alone_sink`);
 //! - the rerun of psiblast's archive (`-outfmt 11`) that shared another format's search of rounds
-//!   and had to stop (`LOSAT_X_PSIARCH`, `BlastpArgs::archive_joins`), below.
+//!   and had to stop (`LOSAT_X_PSIARCH`, `BlastpArgs::archive_joins`), below;
+//! - the run alone of each format that a call's shared search cannot serve
+//!   (`ReportOutputs::search_formats_alone`, unit U1b): a format whose check meets an error in
+//!   the shared search diverges and writes no more, and its run alone after the search decides its
+//!   bytes, posts and error, but for an error of its own writer with which its run alone ends alike
+//!   (`local_blast::AloneExact`).
 //!
 //! The joined search writes the archive round by round and stops it at the first round boundary
 //! where the reads of the PSSM may differ from those of the archive's own run (`ArchiveDiverged`,
@@ -39,11 +44,14 @@
 //! apart, a run alone of a format whose error is its own takes one only for such a format (BLASTP's
 //! search keeps the call's arguments for it), and the library's rerun of an archive takes the
 //! call's command only where an archive stopped (`api::run` keeps it). LOSAT Web's search takes its
-//! command, so the adapter keeps a copy for the rerun where the archive joins a search of rounds.
+//! command, so the adapter parses the argv again for a run alone, only where one is made. The run
+//! alone of a diverged format takes a copy of the call's command only for such a format.
 //!
 //! No NCBI counterpart: NCBI's applications write one format per run.
 
 use std::io::{self, Write};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use super::local_blast::{
     FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HitsSink, HspIndex, OutputSink,
@@ -88,15 +96,37 @@ impl<'a> ReportOutputs<'a> {
 }
 
 // The run alone of each format that the call's shared search cannot serve (line RG-XT item X7-2h,
-// unit U1b; PLAN_X72H rules 2 and 3).
+// unit U1b; PLAN_X72H rules 2, 3 and 5).
 
-/// The state of a call's shared search that the marks of its formats share (`Diverging`):
-/// whether the call's diagnostics are held (`HeldPosts`), from the divergence of the call's first
-/// format or of a format that fails the call on: such a format's run alone may give the call's
-/// diagnostics after what the shared search wrote before (`ReportOutputs::search_formats_alone`).
-#[derive(Debug, Default)]
+/// The state of a call's shared search that the marks of its formats share (`Diverging`).
+#[derive(Debug)]
 struct CallDiverging {
-    holds: std::sync::atomic::AtomicBool,
+    /// Whether the call's diagnostics are held (`HeldPosts`): from the divergence of the call's
+    /// first format, or of a format that fails the call, on: such a format's run alone may give
+    /// the call's diagnostics after what the shared search wrote before
+    /// (`ReportOutputs::search_formats_alone`).
+    holds: AtomicBool,
+    /// The lowest place of a format that failed the call with an error of its own writer, with
+    /// which its run alone ends alike (`FormatRefusal::check` of an `AloneExact` error,
+    /// `Diverging::fail_call`); `usize::MAX` where none did.
+    failed_at: AtomicUsize,
+}
+
+impl Default for CallDiverging {
+    fn default() -> Self {
+        CallDiverging {
+            holds: AtomicBool::new(false),
+            failed_at: AtomicUsize::new(usize::MAX),
+        }
+    }
+}
+
+impl CallDiverging {
+    /// The place of the format whose own error failed the call (`failed_at`), if any.
+    fn failed_at(&self) -> Option<usize> {
+        let at = self.failed_at.load(Ordering::SeqCst);
+        (at != usize::MAX).then_some(at)
+    }
 }
 
 /// The mark of a format of a call of several formats in the call's shared search
@@ -106,7 +136,7 @@ struct CallDiverging {
 #[doc(hidden)]
 #[derive(Clone, Debug)]
 pub struct Diverging {
-    call: std::sync::Arc<CallDiverging>,
+    call: Arc<CallDiverging>,
     place: usize,
     fails_call: bool,
 }
@@ -121,11 +151,16 @@ impl Diverging {
     /// the call's first format or fails the call, the call's diagnostics are held from here on.
     pub(super) fn diverge(&self) -> Self {
         if self.fails_call || self.place == 0 {
-            self.call
-                .holds
-                .store(true, std::sync::atomic::Ordering::SeqCst);
+            self.call.holds.store(true, Ordering::SeqCst);
         }
         self.clone()
+    }
+
+    /// Notes that an error of the format's own writer (`AloneExact`) fails the call at the
+    /// format's place: its run alone ends with it alike, so the format is not searched again
+    /// (`ReportOutputs::search_formats_alone`).
+    pub(super) fn fail_call(&self) {
+        self.call.failed_at.fetch_min(self.place, Ordering::SeqCst);
     }
 
     /// The error that diverges a format of a call's shared search where a walk held its refusal
@@ -149,16 +184,34 @@ impl std::fmt::Display for DivergedMark {
 impl std::error::Error for DivergedMark {}
 
 /// The command of a format's run alone in a call (`ReportOutputs::search_formats_alone`), of the
-/// call's `command` (a copy of it, made only for that run): every option kept, as the command line
-/// of that format runs, but no file of the call written again: no PSSM file (`rerun_command`) and
-/// the search strategy written nowhere (`StrategyExport::later_search`, which keeps LOSAT's
-/// refusal of it, raised where the run alone raises it). The call's files are its shared search's,
-/// as those of V1's later search (`ReportOutputs::search_spans_apart`).
-pub fn alone_command(command: Commands) -> Commands {
+/// call's `command` (a copy of it, made only for that run): every option kept, as the command
+/// line of that format runs, and the search strategy written nowhere
+/// (`StrategyExport::later_search`, which keeps LOSAT's refusal of it, raised where the run alone
+/// raises it): the call's strategy file is its shared search's, of the same request. psiblast's
+/// PSSM files (`-out_pssm`, `-out_ascii_pssm`) are the run's of the call's first format: where
+/// `first` (the run alone of the first format of the search that writes the call's files), the
+/// run alone writes them again from their start, numbered anew (`PssmVersions`), as that format's
+/// command line writes them; any other run alone keeps none (`rerun_command`), as V1's later
+/// search (`ReportOutputs::search_spans_apart`).
+pub fn alone_command(command: Commands, first: bool) -> Commands {
+    use crate::algorithm::psiblast::pssm::PssmVersions;
     use crate::report::archive::strategy::StrategyExport;
-    match rerun_command(command) {
+    let command = match first {
+        true => command,
+        false => rerun_command(command),
+    };
+    match command {
+        Commands::Psiblast(mut args) => {
+            if first {
+                args.pssm_versions = PssmVersions::default();
+            }
+            Commands::Psiblast(args)
+        }
         Commands::Blastp(mut args) => {
-            args.later_search();
+            StrategyExport::later_search(&mut args.strategy);
+            if first {
+                args.renumber_pssm_files();
+            }
             Commands::Blastp(args)
         }
         Commands::Blastn(mut args) => {
@@ -181,25 +234,72 @@ pub fn alone_command(command: Commands) -> Commands {
     }
 }
 
+/// The start of the FNV-1a hash of `Streamed`.
+const FNV_START: u64 = 0xcbf2_9ce4_8422_2325;
+
+/// `hash` (FNV-1a, 64 bits) after `bytes`: the hash of a text written in pieces is that of the
+/// text (`Streamed`).
+fn fnv(mut hash: u64, bytes: &[u8]) -> u64 {
+    for &byte in bytes {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+/// The bytes of the call's diagnostics that its shared search wrote through (`HeldPosts`), by
+/// their count and hash, so that no copy of them is kept: a run alone's posts are placed after
+/// them where they begin with the same bytes (`rest`).
+#[derive(Clone, Copy, Debug)]
+struct Streamed {
+    len: usize,
+    hash: u64,
+}
+
+impl Default for Streamed {
+    fn default() -> Self {
+        Streamed {
+            len: 0,
+            hash: FNV_START,
+        }
+    }
+}
+
+impl Streamed {
+    /// Notes `written`, bytes written through.
+    fn note(&mut self, written: &[u8]) {
+        self.len += written.len();
+        self.hash = fnv(self.hash, written);
+    }
+
+    /// The posts of `posts` (a run alone's whole diagnostics) after the bytes written through,
+    /// where `posts` begin with them (their count and hash); `None` where they do not: the call's
+    /// diagnostics before the divergence then hold posts that the run alone does not make (a later
+    /// format's writer's own lines), and its posts cannot be placed after them.
+    fn rest<'p>(&self, posts: &'p [u8]) -> Option<&'p [u8]> {
+        let prefix = posts.get(..self.len)?;
+        (fnv(FNV_START, prefix) == self.hash).then(|| &posts[self.len..])
+    }
+}
+
 /// The call's diagnostics in its shared search (`ReportOutputs::search_formats_alone`): written
 /// through until the call holds them (`CallDiverging::holds`), then kept (`held`), each write as
 /// its search wrote it (`Posted`).
 struct HeldPosts<'d> {
     inner: &'d mut (dyn Write + Send),
     call: &'d CallDiverging,
-    /// The bytes written through.
-    streamed: usize,
+    streamed: Streamed,
     held: Posted,
 }
 
 impl Write for HeldPosts<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        if self.call.holds.load(std::sync::atomic::Ordering::SeqCst) {
+        if self.call.holds.load(Ordering::SeqCst) {
             self.held.note(buf);
             return Ok(buf.len());
         }
         let written = self.inner.write(buf)?;
-        self.streamed += written;
+        self.streamed.note(&buf[..written]);
         Ok(written)
     }
 
@@ -208,21 +308,112 @@ impl Write for HeldPosts<'_> {
     }
 }
 
+/// The call's observer in its shared search (`ReportOutputs::search_formats_alone`): every event
+/// passed on, and the events of each format's rows and headings counted by its place (`counts`),
+/// which a diverged format's run alone skips (`AloneObserver`). A count, not the bytes written: a
+/// held run (BLASTX's `blast_xml::HeldFormats`) gives its events before its bytes reach their
+/// sinks, and drops a diverged format's bytes with the hold.
+struct CountedObserver<'o> {
+    observer: &'o mut (dyn FormatObserver + Send),
+    counts: Vec<usize>,
+}
+
+impl CountedObserver<'_> {
+    fn count(&mut self, format: usize) {
+        if let Some(count) = self.counts.get_mut(format) {
+            *count += 1;
+        }
+    }
+}
+
+impl FormatObserver for CountedObserver<'_> {
+    fn hsp_begin(&mut self, format: usize, hsp: HspIndex) {
+        self.count(format);
+        self.observer.hsp_begin(format, hsp);
+    }
+
+    fn hsp_end(&mut self, format: usize, hsp: HspIndex) {
+        self.count(format);
+        self.observer.hsp_end(format, hsp);
+    }
+
+    fn subject_begin(&mut self, format: usize, first_hsp: HspIndex) {
+        self.count(format);
+        self.observer.subject_begin(format, first_hsp);
+    }
+
+    fn subject_end(&mut self, format: usize, first_hsp: HspIndex) {
+        self.count(format);
+        self.observer.subject_end(format, first_hsp);
+    }
+
+    fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
+        self.observer.query_stats(q_idx, stats);
+    }
+
+    fn queries_begin(&mut self) {
+        self.observer.queries_begin();
+    }
+
+    fn batch_extensions(&mut self, extensions: i32) {
+        self.observer.batch_extensions(extensions);
+    }
+
+    fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
+        self.observer.database_subjects(subjects);
+    }
+
+    fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
+        self.observer.found_subjects(subjects);
+    }
+
+    fn wants_subject_scores(&self) -> bool {
+        self.observer.wants_subject_scores()
+    }
+
+    fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
+        self.observer.subject_scores(scores);
+    }
+
+    fn pssm_query(&mut self, query: &FastaRecord) {
+        self.observer.pssm_query(query);
+    }
+
+    fn round_begin(&mut self, query: usize, round: u32) {
+        self.observer.round_begin(query, round);
+    }
+
+    fn rounds_converged(&mut self, query: usize) {
+        self.observer.rounds_converged(query);
+    }
+
+    fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
+        self.observer.phi_occurrences(occurrences);
+    }
+}
+
 /// The observer of a diverged format's run alone (`ReportOutputs::search_formats_alone`): the
-/// events of the rows and headings that it writes after the bytes that the shared search wrote
-/// (`skip`, its `SkippingWriter`'s count of those left), at the format's place in the call. Every
-/// other event is the shared search's (its hit list, statistics, rounds, subjects), whose rows the
-/// call's observer has (`ReportOutputs::observer`).
+/// events of its rows and headings after the `skip` that the shared search gave of the format
+/// (`CountedObserver`), at the format's place in the call. Every other event is the shared
+/// search's (its hit list, statistics, rounds, subjects), whose rows the call's observer has
+/// (`ReportOutputs::observer`).
 struct AloneObserver<'o> {
     observer: &'o mut (dyn FormatObserver + Send),
     place: usize,
-    skip: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    skip: usize,
 }
 
 impl AloneObserver<'_> {
-    /// Whether the run alone writes past the bytes of the shared search.
-    fn past(&self) -> bool {
-        self.skip.load(std::sync::atomic::Ordering::SeqCst) == 0
+    /// Whether this event of the run alone comes after those that the shared search gave (the
+    /// count of those left goes down).
+    fn past(&mut self) -> bool {
+        match self.skip {
+            0 => true,
+            _ => {
+                self.skip -= 1;
+                false
+            }
+        }
     }
 }
 
@@ -253,39 +444,57 @@ impl FormatObserver for AloneObserver<'_> {
 }
 
 /// A format of a call while its shared search runs (`ReportOutputs::search_formats_alone`): its
-/// `-outfmt` value, its writer counted (`Writer`, and `Files`'s master file), the receiver of its
-/// side files counted (`Files`), or its file (`File`), and its refusal.
+/// `-outfmt` value, its sink (`SharedSink`) and its refusal.
 struct SharedFormat<'f, 'a> {
     outfmt: &'a [u8],
-    writer: Option<CountingWriter<&'f mut (dyn Write + Send)>>,
-    side: Option<(
-        crate::report::blast_xml2::SideFileSink,
-        std::sync::Arc<std::sync::atomic::AtomicUsize>,
-    )>,
-    file: Option<&'a std::path::Path>,
+    sink: SharedSink<'f, 'a>,
     refusal: FormatRefusal,
+}
+
+/// The sink of a format of a call while its shared search runs (`SharedFormat`): its writer
+/// counted (`Writer`, and `Files`'s master file) with the receiver of its side files counted
+/// (`Files`), or its file (`File`), which its run alone writes anew.
+enum SharedSink<'f, 'a> {
+    Writer(
+        CountingWriter<&'f mut (dyn Write + Send + 'a)>,
+        Option<(crate::report::blast_xml2::SideFileSink, Arc<AtomicUsize>)>,
+    ),
+    File(&'a std::path::Path),
+}
+
+/// What the shared search wrote of a format whose refusal is the caller's
+/// (`ReportOutputs::search_formats_alone`): the refusal's kind (`fails_call`), the bytes `written`,
+/// the side files `given` and the events of its rows and headings (`CountedObserver`).
+#[derive(Clone, Copy, Debug)]
+struct Spliced {
+    fails_call: bool,
+    written: u64,
+    given: usize,
+    events: usize,
 }
 
 /// What a format's place in a call is after the call's shared search
 /// (`ReportOutputs::search_formats_alone`).
 enum Shared {
-    /// Its shared search wrote it, the bytes `written` and the side files `given`: whole, where
-    /// the search ended well; its refusal is the caller's again (`fails_call`).
-    Written {
-        fails_call: bool,
-        written: u64,
-        given: usize,
-    },
-    /// The shared search cannot serve it: its run alone decides it, after the bytes `written` and
-    /// the side files `given` that the shared search wrote of it.
-    Diverged {
-        fails_call: bool,
-        written: u64,
-        given: usize,
-    },
-    /// Its refusal as the shared search left it: a refusal made before the call, or the stop of a
-    /// joined archive (`joined_ends`).
+    /// Its shared search wrote it: whole, where the search ended well.
+    Written(Spliced),
+    /// The shared search cannot serve it: its run alone decides it, after what the shared search
+    /// wrote of it.
+    Diverged(Spliced),
+    /// Its refusal as the shared search left it: a refusal made before the call, one of the
+    /// format's own errors (`AloneExact`), or the stop of a joined archive (`joined_ends`).
     Kept(FormatRefusal),
+}
+
+/// What the shared search of `ReportOutputs::search_formats_alone` left: its result, each
+/// format's place after it, the bytes of the call's diagnostics written through, the posts held,
+/// and the place of the format whose own error failed the call (`Diverging::fail_call`).
+struct SharedEnd {
+    result: anyhow::Result<()>,
+    shared: Vec<Shared>,
+    streamed: Streamed,
+    held: Posted,
+    failed_at: Option<usize>,
 }
 
 /// The run alone of a diverged format (`ReportOutputs::search_formats_alone`): its result and its
@@ -309,14 +518,18 @@ impl<'a> ReportOutputs<'a> {
     ///
     /// 1. The shared search: each format whose refusal is the caller's (`FailsCall`,
     ///    `FailsAlone`) diverges at an error (`FormatRefusal::Diverges`): it writes no more and the
-    ///    search goes on for the others. Its bytes and side files are counted, and the call's
-    ///    diagnostics are written through until its first format or a format that fails the call
-    ///    diverges, then held (`HeldPosts`). An error of the shared search itself (no format's
-    ///    check gives one back) diverges every format that it did not refuse.
-    /// 2. The formats that fail the call, in their order, each in its run alone: the first whose
-    ///    run alone fails gives the call's error, and the call's diagnostics are then what the
-    ///    shared search wrote through and that run's posts after it, as its command line's
-    ///    standard error.
+    ///    search goes on for the others. Its bytes, side files and events are counted, and the
+    ///    call's diagnostics are written through until its first format or a format that fails the
+    ///    call diverges, then held (`HeldPosts`). An error of the format's own writer, with which
+    ///    its run alone ends alike (`AloneExact`), does not diverge it: it fails the call at the
+    ///    format's place, or the format alone, at once. An error of the shared search itself (no
+    ///    format's check gives one back) diverges every format that it did not refuse.
+    /// 2. The formats that fail the call, in their order (before the format whose own error failed
+    ///    the call, where one did), each in its run alone: the first whose run alone fails gives
+    ///    the call's error, else the own error that failed it. The call's diagnostics are then what
+    ///    the shared search wrote through and, where the failing run alone is the call's first
+    ///    format's, its posts after those bytes (as its command line's standard error), else the
+    ///    posts that the shared search held.
     /// 3. Else the formats that fail alone, in their order, each in its run alone, which writes
     ///    the format or refuses it (`FormatRefusal::Refused`); the call's diagnostics are the first
     ///    format's run alone's posts after what was written through, where it diverged, and the
@@ -327,8 +540,9 @@ impl<'a> ReportOutputs<'a> {
     ///
     /// A run alone writes the format to its sink after the bytes that the shared search wrote
     /// (`SkippingWriter`; the side files of outfmt 13 and 14 after those given; a `File` sink's
-    /// file anew), gives the call's observer the events of the rows after those bytes at the
-    /// format's place (`AloneObserver`), and no hit list: the call's is the shared search's.
+    /// file anew), gives the call's
+    /// observer the events of its rows after those that the shared search gave, at the format's
+    /// place (`AloneObserver`), and no hit list: the call's is the shared search's.
     pub fn search_formats_alone(
         &mut self,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
@@ -336,61 +550,81 @@ impl<'a> ReportOutputs<'a> {
         if !self.diverges() {
             return run(None, self);
         }
-        let (result, mut shared, streamed, held) = self.shared_search(run);
-        if let Err(error) = result {
+        let SharedEnd {
+            result,
+            mut shared,
+            streamed,
+            held,
+            failed_at,
+        } = self.shared_search(run);
+        let failed = match (result, failed_at) {
+            (Ok(()), _) => None,
+            // A format's own error failed the call at its place: only the formats before it that
+            // fail the call can come before it.
+            (Err(error), Some(at)) => Some((at, error)),
             // The shared search's own error: every format that it did not refuse diverges, after
             // what the search wrote of it.
-            let mut any = false;
-            for state in shared.iter_mut() {
-                if let Shared::Written {
-                    fails_call,
-                    written,
-                    given,
-                } = *state
-                {
-                    *state = Shared::Diverged {
-                        fails_call,
-                        written,
-                        given,
-                    };
+            (Err(error), None) => {
+                let mut any = false;
+                for state in shared.iter_mut() {
+                    if let Shared::Written(spliced) = *state {
+                        *state = Shared::Diverged(spliced);
+                    }
+                    any |= matches!(state, Shared::Diverged(_));
                 }
-                any |= matches!(state, Shared::Diverged { .. });
+                if !any {
+                    self.take_shared(shared);
+                    return Err(error);
+                }
+                None
             }
-            if !any {
-                self.take_shared(shared);
-                return Err(error);
-            }
-        }
-        self.end_alone(shared, run, streamed, held)
+        };
+        self.end_alone(shared, run, (streamed, held), failed)
     }
 
     /// Whether the formats of these outputs diverge in their search
     /// (`search_formats_alone`): a call of several formats, or one search of several of a call
-    /// (`other_outfmts`), whose every sink a run alone can go on (`Writer` and `Files`, after the
-    /// bytes written; `File`, written anew), with a format whose refusal is the caller's.
+    /// (`other_outfmts`), with a format whose refusal is the caller's, whose every sink a run alone
+    /// can go on: after the bytes written (`Writer` and `Files`: the library's and LOSAT Web's), or
+    /// written anew (`File`), where no other format's sink names that file
+    /// (`local_blast::kept_key`: the sinks of one name share it, `KeptFile::of`).
     fn diverges(&self) -> bool {
-        (self.formats.len() > 1 || !self.other_outfmts.is_empty())
-            && self.formats.iter().all(|format| {
-                matches!(
-                    format.sink,
-                    OutputSink::Writer(_) | OutputSink::Files(..) | OutputSink::File(_)
-                )
-            })
+        let shapes = (self.formats.len() > 1 || !self.other_outfmts.is_empty())
             && self.formats.iter().any(|format| {
                 matches!(
                     format.refusal,
                     FormatRefusal::FailsCall | FormatRefusal::FailsAlone
                 )
             })
+            && self.formats.iter().all(|format| {
+                matches!(
+                    format.sink,
+                    OutputSink::Writer(_) | OutputSink::Files(..) | OutputSink::File(_)
+                )
+            });
+        if !shapes {
+            return false;
+        }
+        let files: Vec<std::path::PathBuf> = self
+            .formats
+            .iter()
+            .filter_map(|format| match format.sink {
+                OutputSink::File(path) => Some(super::local_blast::kept_key(path)),
+                _ => None,
+            })
+            .collect();
+        files
+            .iter()
+            .enumerate()
+            .all(|(at, file)| !files[..at].contains(file))
     }
 
-    /// The shared search of `search_formats_alone`: its result, each format's place after it
-    /// (`Shared`), the bytes of the call's diagnostics written through, and the posts held.
+    /// The shared search of `search_formats_alone` (`SharedEnd`).
     fn shared_search(
         &mut self,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
-    ) -> (anyhow::Result<()>, Vec<Shared>, usize, Posted) {
-        let call_state = std::sync::Arc::new(CallDiverging::default());
+    ) -> SharedEnd {
+        let call_state = Arc::new(CallDiverging::default());
         let ReportOutputs {
             other_outfmts,
             formats,
@@ -418,35 +652,36 @@ impl<'a> ReportOutputs<'a> {
             };
             kinds.push(kind);
             let outfmt = format.outfmt;
-            let (writer, side, file) = match &mut format.sink {
+            let sink = match &mut format.sink {
                 OutputSink::Writer(writer) => {
-                    (Some(CountingWriter::new(&mut **writer)), None, None)
+                    SharedSink::Writer(CountingWriter::new(&mut **writer), None)
                 }
                 OutputSink::Files(writer, side) => {
-                    let given = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-                    (
-                        Some(CountingWriter::new(&mut **writer)),
+                    let given = Arc::new(AtomicUsize::new(0));
+                    SharedSink::Writer(
+                        CountingWriter::new(&mut **writer),
                         Some((side.counting(given.clone()), given)),
-                        None,
                     )
                 }
-                OutputSink::File(path) => (None, None, Some(*path)),
+                OutputSink::File(path) => SharedSink::File(*path),
                 _ => unreachable!("a call that diverges has these sinks only (`diverges`)"),
             };
             parts.push(SharedFormat {
                 outfmt,
-                writer,
-                side,
-                file,
+                sink,
                 refusal,
             });
         }
         let mut posts = HeldPosts {
             inner: &mut **diagnostics,
             call: &call_state,
-            streamed: 0,
+            streamed: Streamed::default(),
             held: Posted::default(),
         };
+        let mut counted = observer.as_deref_mut().map(|observer| CountedObserver {
+            observer,
+            counts: vec![0; parts.len()],
+        });
         let (result, refusals) = {
             let mut view = ReportOutputs {
                 other_outfmts: *other_outfmts,
@@ -454,13 +689,12 @@ impl<'a> ReportOutputs<'a> {
                     .iter_mut()
                     .map(|part| FormatOutput {
                         outfmt: part.outfmt,
-                        sink: match (part.writer.as_mut(), &part.side, part.file) {
-                            (Some(writer), Some((side, _)), _) => {
+                        sink: match &mut part.sink {
+                            SharedSink::Writer(writer, Some((side, _))) => {
                                 OutputSink::Files(writer, side.clone())
                             }
-                            (Some(writer), None, _) => OutputSink::Writer(writer),
-                            (None, _, Some(path)) => OutputSink::File(path),
-                            (None, _, None) => unreachable!("every sink is kept (`diverges`)"),
+                            SharedSink::Writer(writer, None) => OutputSink::Writer(writer),
+                            SharedSink::File(path) => OutputSink::File(*path),
                         },
                         refusal: std::mem::take(&mut part.refusal),
                     })
@@ -468,9 +702,9 @@ impl<'a> ReportOutputs<'a> {
                 diagnostics: &mut posts,
                 later_warnings: later_warnings.as_deref_mut(),
                 hits: hits.as_mut().map(|hits| &mut **hits as &mut HitsSink<'_>),
-                observer: observer
+                observer: counted
                     .as_mut()
-                    .map(|observer| &mut **observer as &mut (dyn FormatObserver + Send)),
+                    .map(|counted| counted as &mut (dyn FormatObserver + Send)),
                 html_posts: html_posts
                     .as_deref_mut()
                     .map(|posts| posts as &mut (dyn Write + Send)),
@@ -478,81 +712,110 @@ impl<'a> ReportOutputs<'a> {
             let result = run(None, &mut view);
             (result, view.into_refusals())
         };
+        let events = counted.map_or_else(|| vec![0; parts.len()], |counted| counted.counts);
         let shared = parts
             .iter()
             .zip(kinds)
             .zip(refusals)
-            .map(|((part, kind), refusal)| {
-                let written = part.writer.as_ref().map_or(0, CountingWriter::written);
-                let given = part.side.as_ref().map_or(0, |(_, given)| {
-                    given.load(std::sync::atomic::Ordering::SeqCst)
-                });
+            .zip(events)
+            .map(|(((part, kind), refusal), events)| {
+                let (written, given) = match &part.sink {
+                    SharedSink::Writer(writer, side) => (
+                        writer.written(),
+                        side.as_ref()
+                            .map_or(0, |(_, given)| given.load(Ordering::SeqCst)),
+                    ),
+                    SharedSink::File(_) => (0, 0),
+                };
+                let spliced = |fails_call| Spliced {
+                    fails_call,
+                    written,
+                    given,
+                    events,
+                };
                 match (kind, refusal) {
-                    (Some(fails_call), FormatRefusal::Diverged(_)) => Shared::Diverged {
-                        fails_call,
-                        written,
-                        given,
-                    },
-                    (Some(fails_call), FormatRefusal::Diverges(_)) => Shared::Written {
-                        fails_call,
-                        written,
-                        given,
-                    },
+                    (Some(fails_call), FormatRefusal::Diverged(_)) => {
+                        Shared::Diverged(spliced(fails_call))
+                    }
+                    (Some(fails_call), FormatRefusal::Diverges(_)) => {
+                        Shared::Written(spliced(fails_call))
+                    }
                     (_, refusal) => Shared::Kept(refusal),
                 }
             })
             .collect();
         let HeldPosts { streamed, held, .. } = posts;
-        (result, shared, streamed, held)
+        SharedEnd {
+            result,
+            shared,
+            streamed,
+            held,
+            failed_at: call_state.failed_at(),
+        }
     }
 
     /// Gives each format its refusal after the call (`search_formats_alone`): the caller's where
-    /// it was written (by the shared search or its run alone), the error of its run alone where it
-    /// fails alone (`FormatRefusal::check`: `Refused`, in the order of the refusals), its kept
-    /// refusal else.
+    /// it was written (by the shared search or its run alone), its kept refusal else; the error of
+    /// a format's run alone that fails alone is given to its check after this (`end_alone`).
     fn take_shared(&mut self, shared: Vec<Shared>) {
         for (format, state) in self.formats.iter_mut().zip(shared) {
             format.refusal = match state {
-                Shared::Written { fails_call, .. } | Shared::Diverged { fails_call, .. } => {
-                    match fails_call {
-                        true => FormatRefusal::FailsCall,
-                        false => FormatRefusal::FailsAlone,
-                    }
-                }
+                Shared::Written(spliced) | Shared::Diverged(spliced) => match spliced.fails_call {
+                    true => FormatRefusal::FailsCall,
+                    false => FormatRefusal::FailsAlone,
+                },
                 Shared::Kept(refusal) => refusal,
             };
         }
     }
 
     /// Steps 2 and 3 of `search_formats_alone`, after the shared search: `streamed` bytes of the
-    /// call's diagnostics written through, `held` the posts held after them.
+    /// call's diagnostics written through, `held` the posts held after them; `failed`: the place
+    /// of the format whose own error failed the call, and that error.
     fn end_alone(
         &mut self,
         shared: Vec<Shared>,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
-        streamed: usize,
-        held: Posted,
+        (streamed, held): (Streamed, Posted),
+        failed: Option<(usize, anyhow::Error)>,
     ) -> anyhow::Result<()> {
         let diverged = |shared: &[Shared], call: bool| -> Vec<usize> {
             (0..shared.len())
                 .filter(|&place| {
-                    matches!(shared[place], Shared::Diverged { fails_call, .. } if fails_call == call)
+                    matches!(shared[place], Shared::Diverged(spliced) if spliced.fails_call == call)
                 })
                 .collect()
         };
-        // 2. The formats that fail the call, in their order.
+        // 2. The formats that fail the call, in their order, before the place of the own error
+        // that failed it.
+        let before = failed.as_ref().map_or(usize::MAX, |&(at, _)| at);
         let mut posts: Vec<Option<AloneRun>> = (0..shared.len()).map(|_| None).collect();
-        for place in diverged(&shared, true) {
+        for place in diverged(&shared, true)
+            .into_iter()
+            .take_while(|&place| place < before)
+        {
             let alone = self.run_alone(place, &shared[place], run);
             if let Err(error) = alone.result {
-                // The call's error, with that run's posts after what was written through.
-                let rest = alone.posts.bytes.get(streamed..).unwrap_or_default();
-                let written = self.diagnostics.write_all(rest);
+                // The call's error, with the first format's run alone's posts after what was
+                // written through (its command line's standard error), else the held posts.
+                let rest = match place {
+                    0 => streamed.rest(&alone.posts.bytes),
+                    _ => None,
+                };
+                let written = self
+                    .diagnostics
+                    .write_all(rest.unwrap_or(held.bytes.as_slice()));
                 self.take_shared(shared);
                 written?;
                 return Err(error);
             }
             posts[place] = Some(alone);
+        }
+        if let Some((_, error)) = failed {
+            let written = self.diagnostics.write_all(&held.bytes);
+            self.take_shared(shared);
+            written?;
+            return Err(error);
         }
         // 3. The formats that fail alone, in their order.
         let mut refused: Vec<Option<anyhow::Error>> = (0..shared.len()).map(|_| None).collect();
@@ -571,21 +834,23 @@ impl<'a> ReportOutputs<'a> {
     }
 
     /// The posts of step 3 of `search_formats_alone`: the call's diagnostics after what was
-    /// written through (`streamed` bytes) and each later format's receiver, of the runs alone
-    /// `posts` (by place) and the posts `held`.
+    /// written through (`streamed`) and each later format's receiver, of the runs alone `posts`
+    /// (by place) and the posts `held`.
     fn alone_posts(
         &mut self,
         mut posts: Vec<Option<AloneRun>>,
-        streamed: usize,
+        streamed: Streamed,
         held: Posted,
     ) -> anyhow::Result<()> {
         match posts.first_mut().and_then(Option::take) {
-            Some(first) => {
-                let rest = first.posts.bytes.get(streamed..).unwrap_or_default();
-                self.diagnostics.write_all(rest)?;
-                self.diagnostics
-                    .write_all(&new_posts(&first.posts, &held))?;
-            }
+            Some(first) => match streamed.rest(&first.posts.bytes) {
+                Some(rest) => {
+                    self.diagnostics.write_all(rest)?;
+                    self.diagnostics
+                        .write_all(&new_posts(&first.posts, &held))?;
+                }
+                None => self.diagnostics.write_all(&held.bytes)?,
+            },
             None => self.diagnostics.write_all(&held.bytes)?,
         }
         if self.later_search() {
@@ -603,17 +868,18 @@ impl<'a> ReportOutputs<'a> {
 
     /// The run alone of the diverged format at `place` (`search_formats_alone`, `state` its
     /// `Shared::Diverged`): the format alone (no other format, `FailsCall`, no hit list), its sink
-    /// of its kind after what the shared search wrote, the call's observer at its place
-    /// (`AloneObserver`), its posts apart (`AloneRun::posts`); in a later search of the call
-    /// (`later_search`) as a later format (its queries' warnings to its receiver, which it writes
-    /// anew, or nowhere) with its `-html` posts given to the call's.
+    /// of its kind after what the shared search wrote, the call's observer at its place after the
+    /// events that the shared search gave (`AloneObserver`), its posts apart (`AloneRun::posts`).
+    /// In a later search of the call (`later_search`) it runs as a later format (its queries'
+    /// warnings to its receiver, which it writes anew, or nowhere) with its `-html` posts given to
+    /// the call's.
     fn run_alone(
         &mut self,
         place: usize,
         state: &Shared,
         run: &mut dyn FnMut(Option<usize>, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> AloneRun {
-        let Shared::Diverged { written, given, .. } = *state else {
+        let Shared::Diverged(spliced) = *state else {
             unreachable!("a diverged format's run alone")
         };
         let later_search = self.later_search();
@@ -625,16 +891,17 @@ impl<'a> ReportOutputs<'a> {
             ..
         } = self;
         let format = &mut formats[place];
-        let skip = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(written));
         let (writer, side, file) = match &mut format.sink {
             OutputSink::Writer(writer) => (Some(&mut **writer), None, None),
-            OutputSink::Files(writer, side) => {
-                (Some(&mut **writer), Some(side.skipping(given)), None)
-            }
+            OutputSink::Files(writer, side) => (
+                Some(&mut **writer),
+                Some(side.skipping(spliced.given)),
+                None,
+            ),
             OutputSink::File(path) => (None, None, Some(*path)),
             _ => unreachable!("a call that diverges has these sinks only (`diverges`)"),
         };
-        let mut skipping = writer.map(|writer| SkippingWriter::counted(writer, skip.clone()));
+        let mut skipping = writer.map(|writer| SkippingWriter::new(writer, spliced.written));
         let sink = match (skipping.as_mut(), side, file) {
             (Some(writer), Some(side), _) => OutputSink::Files(writer, side),
             (Some(writer), None, _) => OutputSink::Writer(writer),
@@ -644,10 +911,10 @@ impl<'a> ReportOutputs<'a> {
         let mut placed = observer.as_deref_mut().map(|observer| AloneObserver {
             observer,
             place,
-            skip,
+            skip: spliced.events,
         });
         // A later search's format writes its queries' warnings to its receiver anew.
-        let receiver = match later_search {
+        let mut receiver = match later_search {
             true => later_warnings
                 .as_deref_mut()
                 .and_then(|receivers| receivers.get_mut(place..=place)),
@@ -1375,45 +1642,36 @@ impl<W: Write> Write for CountingWriter<W> {
 
 /// A writer that drops its first `skip` bytes and passes the rest through: the archive's own run,
 /// whose first bytes the joined search wrote already, and a diverged format's run alone
-/// (`ReportOutputs::search_formats_alone`), whose observer reads the bytes left to drop
-/// (`AloneObserver`).
+/// (`ReportOutputs::search_formats_alone`).
 pub struct SkippingWriter<W: Write> {
     inner: W,
-    skip: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    skip: u64,
 }
 
 impl<W: Write> SkippingWriter<W> {
     /// Drops the first `skip` bytes written to it.
     pub fn new(inner: W, skip: u64) -> Self {
-        Self::counted(
-            inner,
-            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(skip)),
-        )
-    }
-
-    /// Drops the bytes that `skip` counts, which it counts down.
-    fn counted(inner: W, skip: std::sync::Arc<std::sync::atomic::AtomicU64>) -> Self {
         SkippingWriter { inner, skip }
     }
 }
 
 impl<W: Write> Write for SkippingWriter<W> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        use std::sync::atomic::Ordering;
-        let skip = self.skip.load(Ordering::SeqCst);
-        if skip == 0 {
+        if self.skip == 0 {
             return self.inner.write(buf);
         }
-        let dropped = buf.len().min(usize::try_from(skip).unwrap_or(usize::MAX));
+        let dropped = buf
+            .len()
+            .min(usize::try_from(self.skip).unwrap_or(usize::MAX));
         if dropped == buf.len() {
-            self.skip.store(skip - dropped as u64, Ordering::SeqCst);
+            self.skip -= dropped as u64;
             return Ok(dropped);
         }
         // The skip ends inside `buf`: it is spent only once the rest is taken, so a write of `buf`
         // again after an error of the inner writer (`write_all` after `Interrupted`) drops the
         // same bytes.
         let accepted = self.inner.write(&buf[dropped..])?;
-        self.skip.store(skip - dropped as u64, Ordering::SeqCst);
+        self.skip -= dropped as u64;
         Ok(dropped + accepted)
     }
 

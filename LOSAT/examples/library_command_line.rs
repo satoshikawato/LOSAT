@@ -529,9 +529,12 @@ fn web_call(
                 command.take().expect("the call's search runs once"),
                 outputs,
             ),
-            Some(_) => {
+            Some(place) => {
                 let alone = reparsed(&records)?;
-                run_search(losat::web_adapter::alone_command(alone), outputs)
+                run_search(
+                    losat::web_adapter::alone_command(alone, place == 0),
+                    outputs,
+                )
             }
         })
     });

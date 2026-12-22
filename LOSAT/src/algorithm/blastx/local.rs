@@ -1138,6 +1138,16 @@ fn write_run(
         // later search of the call the batch counts as warned: the call's first format, an
         // earlier search's, wrote them (`later_search`).
         let mut warned = later_search;
+        // A first format that diverged in the call's shared search writes none of the batch's
+        // warnings (its run alone writes them, `FormatRefusal::Diverged`): the later formats keep
+        // theirs for their receivers from that batch on, as the other programs read
+        // `ReportOutputs::keeps_later_query_warnings` at each batch.
+        let keeps_later = keeps_later
+            || (later.is_some()
+                && crate::api::local_blast::FormatRefusal::first_live(
+                    refusals.iter().map(|refusal| &**refusal),
+                )
+                .is_some_and(|at| refusals[at].diverged()));
         for (index, ((writer, options), refusal)) in writers
             .iter_mut()
             .zip(resolved)

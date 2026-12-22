@@ -518,6 +518,16 @@ impl BlastpArgs {
         }
     }
 
+    /// psiblast's PSSM files written where the call writes them, numbered in streams of their own
+    /// from the start (`PssmVersions`): the run alone of a call's first format
+    /// (`api::alone::alone_command`), which writes the call's PSSM files again from their start,
+    /// as its command line writes them.
+    pub(crate) fn renumber_pssm_files(&mut self) {
+        if let Some(pssm) = self.psiblast_pssm.as_mut() {
+            pssm.versions = crate::algorithm::psiblast::pssm::PssmVersions::default();
+        }
+    }
+
     // No NCBI counterpart: NCBI's programs read `CArgs` where their option handles take each value
     // (line RG DECISIONS K4i-3-1).
     /// The options of `args`, blastp's arguments as NCBI's argument reader read them

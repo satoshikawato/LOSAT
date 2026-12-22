@@ -2082,7 +2082,10 @@ fn search(
     mut command: Commands,
     formats: &[Output],
     inputs: RunInputs,
-    (settings, again): (&ApplicationSettings, &dyn Fn() -> Result<Commands, String>),
+    (settings, again): (
+        &ApplicationSettings,
+        &dyn Fn(bool) -> Result<Commands, String>,
+    ),
     diagnostics: &mut (dyn std::io::Write + Send),
 ) -> Result<Searched, Failed> {
     let RunInputs {
@@ -2121,15 +2124,14 @@ fn search(
     // the formats before it (`joined_archives_of`, the engine's one owner of that fact, which
     // `api::run` reads for its joined archives): the engine stops it where its own run may differ
     // from the shared search (`ArchiveDiverged`, or before round 1 where the rule refuses), and its
-    // run alone writes it whole after the search (`api::alone`). Its position in `formats` and the
-    // command of that run (the search takes the call's).
+    // run alone writes it whole after the search (`api::alone`). Its position in `formats`; the
+    // command of that run is made only where it stopped (`again`, below).
     let joined = match &command {
         Commands::Blastp(args) => {
             let numbers: Vec<i32> = formats.iter().map(|format| format.number as i32).collect();
             losat::web_adapter::joined_archives_of(args, &numbers)
                 .into_iter()
                 .find(|&position| !formats[position].requested)
-                .map(|position| (position, command.clone()))
         }
         _ => None,
     };
@@ -2293,8 +2295,9 @@ fn search(
             command => {
                 // Each format that the search cannot serve takes its run alone (the library's
                 // `ReportOutputs::search_formats_alone`, as `api::run`'s searches), of the argv
-                // parsed again for it (`again`, with the run's files kept by no one) as that run's
-                // command (`alone_command`).
+                // parsed again for it (`again`: the run's PSSM files for the first format of the
+                // argv's own search, which writes them, else kept by no one) as that run's command
+                // (`alone_command`).
                 let mut command = Some(command);
                 let mut searched = None;
                 let result = outputs.search_formats_alone(&mut |place, outputs| match place {
@@ -2304,10 +2307,14 @@ fn search(
                         searched = ordinals;
                         result
                     }
-                    Some(_) => {
-                        let mut alone = again().map_err(anyhow::Error::msg)?;
+                    Some(place) => {
+                        let mut alone = again(place == 0).map_err(anyhow::Error::msg)?;
                         set_id_scope(&mut alone, id_scope);
-                        run_search(losat::web_adapter::alone_command(alone), outputs).0
+                        run_search(
+                            losat::web_adapter::alone_command(alone, place == 0),
+                            outputs,
+                        )
+                        .0
                     }
                 });
                 ordinals = searched;
@@ -2330,31 +2337,41 @@ fn search(
     // writes the rest of it to the same stream. The standard error of that run is the archive's run
     // alone, from its start: it replaces what the shared search posted of the archive, for stream 3
     // (`Searched::later`). An error of that run fails the archive alone.
-    if let (Ok(()), Some((position, rerun))) = (&outcome, joined) {
+    if let (Ok(()), Some(position)) = (&outcome, joined) {
         let written = writers[position]
             .position()
             .load(std::sync::atomic::Ordering::SeqCst);
         let refused = refusals[position].take().map(|error| (0, error));
+        // The command of the archive's run alone, made only where it stopped (the argv parsed
+        // again, `again`; PLAN_X72H rule 4).
+        let rerun = || -> Result<Commands, String> {
+            let mut rerun = again(false)?;
+            set_id_scope(&mut rerun, id_scope);
+            Ok(rerun)
+        };
         match losat::web_adapter::joined_ends([(position, refused, written)]) {
             Err(error) => refusals[position] = Some(error),
             Ok(stopped) if stopped.is_empty() => {}
-            Ok(_) => {
-                let mut own = Vec::new();
-                let archive = (
-                    formats[position].outfmt.as_bytes(),
-                    &mut writers[position],
-                    written,
-                );
-                let result = losat::web_adapter::rerun_archives(
-                    rerun,
-                    vec![archive],
-                    &mut own,
-                    None,
-                    |command, outputs| run_search(command, outputs).0,
-                );
-                later[position] = own;
-                refusals[position] = result.err();
-            }
+            Ok(_) => match rerun() {
+                Err(error) => refusals[position] = Some(anyhow::Error::msg(error)),
+                Ok(rerun) => {
+                    let mut own = Vec::new();
+                    let archive = (
+                        formats[position].outfmt.as_bytes(),
+                        &mut writers[position],
+                        written,
+                    );
+                    let result = losat::web_adapter::rerun_archives(
+                        rerun,
+                        vec![archive],
+                        &mut own,
+                        None,
+                        |command, outputs| run_search(command, outputs).0,
+                    );
+                    later[position] = own;
+                    refusals[position] = result.err();
+                }
+            },
         }
     }
     // The archives: the master file after the side files and the central directory, on the
@@ -2992,9 +3009,11 @@ fn search_all(
     let mut command = Some(command);
     // The command of a format's run alone in a search (`search`, the library's
     // `ReportOutputs::search_formats_alone`): the argv parsed again, as the run's later searches
-    // take it, with the run's files kept by no one (its PSSM files and its search strategy, whose
-    // refusal it keeps); the engine writes that run's strategy nowhere (`alone_command`).
-    let again = || -> Result<Commands, String> {
+    // take it, with its search strategy kept by no one (whose refusal it keeps; the engine writes
+    // that run's strategy nowhere, `alone_command`), and its PSSM files the run's where `files`
+    // (the run alone of the first format of the argv's own search, which writes them), else kept
+    // by no one.
+    let again = |files: bool| -> Result<Commands, String> {
         let mut command = parse(words)?.1;
         if let Commands::Psiblast(psi) = command {
             let mut blastp = psi
@@ -3004,7 +3023,11 @@ fn search_all(
                     Ok(args)
                 })
                 .map_err(|error| format!("{error:#}"))?;
-            losat::web_adapter::give_pssm_run_files(&mut blastp, kept_by_no_one(run_files));
+            let pssm_files = match files {
+                true => run_files.clone(),
+                false => kept_by_no_one(run_files),
+            };
+            losat::web_adapter::give_pssm_run_files(&mut blastp, pssm_files);
             command = Commands::Blastp(blastp);
         }
         give_run_resources(&mut command, counts.as_ref(), settings);
@@ -3071,6 +3094,9 @@ fn search_all(
                 );
             }
             let mut warnings = Vec::new();
+            // The run alone of a format of this search: the run's PSSM files are the argv's own
+            // search's first format's (`again`).
+            let again = |first: bool| again(first && position == own);
             let result = match streamed && position == 0 {
                 true => search(
                     program,

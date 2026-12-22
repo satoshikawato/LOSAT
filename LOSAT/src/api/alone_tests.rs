@@ -259,3 +259,468 @@ fn the_sink_of_a_run_alone_keeps_the_kind_of_the_formats() {
     let alone = alone_sink(&OutputSink::Writer(&mut writer), &mut scratch);
     assert!(matches!(alone, OutputSink::Writer(_)));
 }
+
+// The run alone of each format that a call's shared search cannot serve
+// (`ReportOutputs::search_formats_alone`, line RG-XT X7-2h unit U1b), on a scripted search: each
+// format writes `<outfmt>:` then `0123`, `4567` in two parts with a check between them (and, where
+// `events`, its rows' events, HSP 0 and 1, around them); the shared search posts `Warning: first`
+// and `Warning: last`, a run alone `Warning: first` and `Warning: alone <place>`.
+
+/// What a scripted call of `search_formats_alone` gave (`scripted`): the call's result, each
+/// format's bytes and refusal, the call's diagnostics, the searches made (`None`: the shared
+/// search; `Some(place)`: the run alone of the format at `place`) and the observer's events.
+struct Scripted {
+    result: Result<(), String>,
+    sinks: Vec<Vec<u8>>,
+    refused: Vec<Option<String>>,
+    posts: Vec<u8>,
+    runs: Vec<Option<usize>>,
+    events: Vec<(usize, HspIndex, bool)>,
+}
+
+/// How the shared search of `scripted` meets each format: by place, `Diverge` (an error of the
+/// call's model at its check), `Own` (an error of its own writer, `AloneExact`), `Drop` (its bytes
+/// held and dropped, its events given: BLASTX's held formats), or `Run` (the run's own error before
+/// any format, given to no check).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Meets {
+    Diverge,
+    Own,
+    Drop,
+    Run,
+}
+
+/// The events of a scripted call: each HSP's start and end with its format's place.
+#[derive(Default)]
+struct Events(Vec<(usize, HspIndex, bool)>);
+
+impl FormatObserver for Events {
+    fn hsp_begin(&mut self, format: usize, hsp: HspIndex) {
+        self.0.push((format, hsp, true));
+    }
+
+    fn hsp_end(&mut self, format: usize, hsp: HspIndex) {
+        self.0.push((format, hsp, false));
+    }
+}
+
+/// The bytes that the run of the format `outfmt` alone writes in the scripted search.
+fn alone_bytes(outfmt: &[u8]) -> Vec<u8> {
+    [outfmt, b":01234567"].concat()
+}
+
+/// A call of `formats` (`-outfmt` value, whether it fails alone) whose shared search meets the
+/// formats as `meets` says (by place), and whose runs alone of the places `alone_fails` fail with
+/// `format <place> alone` at their check; `events`: with an observer.
+fn scripted(
+    formats: &[(&str, bool)],
+    meets: &[(usize, Meets)],
+    alone_fails: &[usize],
+    events: bool,
+) -> Scripted {
+    let mut sinks = vec![Vec::new(); formats.len()];
+    let mut posts = Vec::new();
+    let mut observed = Events::default();
+    let mut runs = Vec::new();
+    let meets_at = |place: usize| {
+        meets
+            .iter()
+            .find(|(at, _)| *at == place)
+            .map(|&(_, meets)| meets)
+    };
+    let (result, refused) = {
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: formats
+                .iter()
+                .zip(sinks.iter_mut())
+                .map(|(&(outfmt, fails_alone), sink)| FormatOutput {
+                    outfmt: outfmt.as_bytes(),
+                    sink: OutputSink::Writer(sink),
+                    refusal: match fails_alone {
+                        true => FormatRefusal::FailsAlone,
+                        false => FormatRefusal::FailsCall,
+                    },
+                })
+                .collect(),
+            diagnostics: &mut posts,
+            later_warnings: None,
+            hits: None,
+            observer: events.then_some(&mut observed as &mut (dyn FormatObserver + Send)),
+        };
+        let result = outputs.search_formats_alone(&mut |place, outputs| {
+            runs.push(place);
+            outputs.diagnostics.write_all(b"Warning: first\n")?;
+            if place.is_none() && meets.contains(&(0, Meets::Run)) {
+                anyhow::bail!("the run's own error");
+            }
+            for at in 0..outputs.formats.len() {
+                let meets = match place {
+                    None => meets_at(at),
+                    Some(_) => None,
+                };
+                let failing = place.is_some_and(|place| alone_fails.contains(&place));
+                let ReportOutputs {
+                    formats, observer, ..
+                } = &mut *outputs;
+                let format = &mut formats[at];
+                if format.refusal.refused() {
+                    continue;
+                }
+                let whole = alone_bytes(format.outfmt);
+                let (head, tail) = whole.split_at(whole.len() - 4);
+                let OutputSink::Writer(writer) = &mut format.sink else {
+                    panic!("the scripted call's writers")
+                };
+                if let Some(observer) = observer.as_deref_mut() {
+                    observer.hsp_begin(at, 0);
+                }
+                if meets != Some(Meets::Drop) {
+                    writer.write_all(head)?;
+                }
+                if let Some(observer) = observer.as_deref_mut() {
+                    observer.hsp_end(at, 0);
+                }
+                let checked = match (meets, failing) {
+                    (Some(Meets::Diverge | Meets::Drop), _) => {
+                        Err(anyhow::anyhow!("the call's model of format {at}"))
+                    }
+                    (Some(Meets::Own), _) => Err(crate::api::local_blast::AloneExact::error(
+                        crate::cli::NativeError {
+                            exit: 255,
+                            message: format!("Error: format {at}'s own\n").into_bytes(),
+                        },
+                    )),
+                    (_, true) => Err(anyhow::anyhow!("format {} alone", place.unwrap_or(at))),
+                    _ => Ok(()),
+                };
+                if !format.refusal.check(checked)? {
+                    continue;
+                }
+                if let Some(observer) = observer.as_deref_mut() {
+                    observer.hsp_begin(at, 1);
+                }
+                writer.write_all(tail)?;
+                if let Some(observer) = observer.as_deref_mut() {
+                    observer.hsp_end(at, 1);
+                }
+            }
+            match place {
+                None => outputs.diagnostics.write_all(b"Warning: last\n")?,
+                Some(place) => write!(outputs.diagnostics, "Warning: alone {place}\n")?,
+            }
+            Ok(())
+        });
+        let refused: Vec<Option<String>> = outputs
+            .formats
+            .iter_mut()
+            .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
+            .collect();
+        (result, refused)
+    };
+    Scripted {
+        result: result.map_err(|error| error.to_string()),
+        sinks,
+        refused,
+        posts,
+        runs,
+        events: observed.0,
+    }
+}
+
+// A call that the shared search serves whole is that search: no run alone, every format whole.
+#[test]
+fn a_call_served_whole_is_its_shared_search() {
+    let call = scripted(&[("6", false), ("7", true)], &[], &[], false);
+    assert_eq!(call.result, Ok(()));
+    assert_eq!(call.runs, [None]);
+    assert_eq!(call.sinks, [alone_bytes(b"6"), alone_bytes(b"7")]);
+    assert_eq!(call.refused, [None, None]);
+    assert_eq!(call.posts, b"Warning: first\nWarning: last\n");
+}
+
+// A format whose check meets an error of the call's model diverges: it writes no more in the shared
+// search, which goes on for the others, and its run alone writes the rest of its bytes after those
+// the shared search wrote, as its command line alone writes them (LOSAT Web's FailsAlone format and
+// the library's FailsCall format alike). The call's first format's run alone gives the call's
+// diagnostics after what the shared search wrote through, with the held posts it does not make.
+#[test]
+fn a_diverged_format_is_written_by_its_run_alone() {
+    for fails_alone in [true, false] {
+        let call = scripted(
+            &[("6", false), ("7", fails_alone)],
+            &[(1, Meets::Diverge)],
+            &[],
+            false,
+        );
+        assert_eq!(call.result, Ok(()), "{fails_alone}");
+        assert_eq!(call.runs, [None, Some(1)], "{fails_alone}");
+        assert_eq!(
+            call.sinks,
+            [alone_bytes(b"6"), alone_bytes(b"7")],
+            "{fails_alone}"
+        );
+        assert_eq!(call.refused, [None, None], "{fails_alone}");
+        // The later format's posts are its run alone's, which the call (without receivers) does
+        // not take: the call's are the shared search's.
+        assert_eq!(
+            call.posts, b"Warning: first\nWarning: last\n",
+            "{fails_alone}"
+        );
+    }
+    let first = scripted(
+        &[("6", false), ("7", false)],
+        &[(0, Meets::Diverge)],
+        &[],
+        false,
+    );
+    assert_eq!(first.result, Ok(()));
+    assert_eq!(first.runs, [None, Some(0)]);
+    assert_eq!(first.sinks, [alone_bytes(b"6"), alone_bytes(b"7")]);
+    assert_eq!(
+        first.posts,
+        b"Warning: first\nWarning: alone 0\nWarning: last\n"
+    );
+}
+
+// A diverged format whose run alone fails: under FailsAlone it holds that run's error and the call
+// goes on; under FailsCall the call fails with it, the first format of the call in place order
+// whose run alone fails giving the call's error, and the call's diagnostics are the first format's
+// run alone's.
+#[test]
+fn a_diverged_format_whose_run_alone_fails_fails_as_alone() {
+    let alone = scripted(
+        &[("6", false), ("7", true)],
+        &[(1, Meets::Diverge)],
+        &[1],
+        false,
+    );
+    assert_eq!(alone.result, Ok(()));
+    assert_eq!(alone.refused, [None, Some("format 1 alone".to_owned())]);
+    assert_eq!(alone.sinks[0], alone_bytes(b"6"));
+    let call = scripted(
+        &[("6", false), ("7", false), ("0", false)],
+        &[(0, Meets::Diverge), (2, Meets::Diverge)],
+        &[0, 2],
+        false,
+    );
+    assert_eq!(call.result, Err("format 0 alone".to_owned()));
+    assert_eq!(call.runs, [None, Some(0)]);
+    assert_eq!(call.posts, b"Warning: first\n");
+    let later = scripted(
+        &[("6", false), ("7", false), ("0", false)],
+        &[(1, Meets::Diverge), (2, Meets::Diverge)],
+        &[2],
+        false,
+    );
+    assert_eq!(later.result, Err("format 2 alone".to_owned()));
+    assert_eq!(later.runs, [None, Some(1), Some(2)]);
+    assert_eq!(later.sinks[1], alone_bytes(b"7"));
+}
+
+// An error of the run itself, which no format's check gave back, diverges every format: each
+// format's run alone decides it (PLAN_X72H rule 2: K10's archive bail, K12's parse error, TX17's
+// options error), and a format that fails the call fails it with its run alone's error.
+#[test]
+fn an_error_of_the_run_diverges_every_format() {
+    let call = scripted(
+        &[("6", false), ("7", true)],
+        &[(0, Meets::Run)],
+        &[1],
+        false,
+    );
+    assert_eq!(call.result, Ok(()));
+    assert_eq!(call.runs, [None, Some(0), Some(1)]);
+    assert_eq!(call.sinks[0], alone_bytes(b"6"));
+    assert_eq!(call.refused, [None, Some("format 1 alone".to_owned())]);
+    let fails = scripted(
+        &[("6", false), ("7", true)],
+        &[(0, Meets::Run)],
+        &[0],
+        false,
+    );
+    assert_eq!(fails.result, Err("format 0 alone".to_owned()));
+    assert_eq!(fails.runs, [None, Some(0)]);
+}
+
+// An error of a format's own writer, with which its run alone ends alike (`AloneExact`: R0's XML
+// header of a UTF-8 query title), fails the call or the format alone at once, without a run alone
+// of it: the call of a FailsCall format so fails with that error (its mark taken off), the error of
+// a FailsAlone format is its refusal. A FailsCall format before it that diverged still runs alone
+// first, and its failing run alone's error comes first.
+#[test]
+fn an_error_of_a_formats_own_writer_is_not_searched_again() {
+    let own = |result: &Result<(), String>, at: usize| {
+        result
+            .as_ref()
+            .err()
+            .is_some_and(|error| error.contains(&format!("format {at}'s own")))
+    };
+    let call = scripted(&[("5", false), ("6", true)], &[(0, Meets::Own)], &[], false);
+    assert!(own(&call.result, 0), "{:?}", call.result);
+    assert_eq!(call.runs, [None]);
+    let alone = scripted(&[("6", false), ("5", true)], &[(1, Meets::Own)], &[], false);
+    assert_eq!(alone.result, Ok(()));
+    assert_eq!(alone.runs, [None]);
+    assert_eq!(alone.refused[0], None);
+    assert!(
+        alone.refused[1]
+            .as_deref()
+            .is_some_and(|error| error.contains("format 1's own")),
+        "{:?}",
+        alone.refused
+    );
+    let before = scripted(
+        &[("6", false), ("5", false)],
+        &[(0, Meets::Diverge), (1, Meets::Own)],
+        &[0],
+        false,
+    );
+    assert_eq!(before.result, Err("format 0 alone".to_owned()));
+    assert_eq!(before.runs, [None, Some(0)]);
+    let passes = scripted(
+        &[("6", false), ("5", false)],
+        &[(0, Meets::Diverge), (1, Meets::Own)],
+        &[],
+        false,
+    );
+    assert!(own(&passes.result, 1), "{:?}", passes.result);
+    assert_eq!(passes.runs, [None, Some(0)]);
+    // The mark is the error's root cause under its `NativeError`, whose text and downcasts it
+    // leaves; a format's check takes it off.
+    let marked = crate::api::local_blast::AloneExact::error(crate::cli::NativeError {
+        exit: 255,
+        message: b"Error: own\n".to_vec(),
+    });
+    assert!(marked.to_string().contains("Error: own"));
+    assert_eq!(
+        marked
+            .downcast_ref::<crate::cli::NativeError>()
+            .map(|native| native.exit),
+        Some(255)
+    );
+    let mut refusal = FormatRefusal::FailsCall;
+    let given = refusal.check(Err(marked)).unwrap_err();
+    assert_eq!(given.chain().count(), 1);
+    assert!(given.downcast_ref::<crate::cli::NativeError>().is_some());
+}
+
+// The run alone of a diverged format gives the call's observer the events of its rows after those
+// that the shared search gave of the format, by their count: also where the shared search gave
+// the events of rows whose bytes it dropped (BLASTX's held formats, whose events come before
+// their bytes, and whose diverged format's bytes the hold drops), no event comes twice and none
+// is lost.
+#[test]
+fn a_diverged_formats_events_come_once() {
+    for meets in [Meets::Diverge, Meets::Drop] {
+        let call = scripted(&[("6", false), ("0", true)], &[(1, meets)], &[], true);
+        assert_eq!(call.result, Ok(()));
+        assert_eq!(call.sinks, [alone_bytes(b"6"), alone_bytes(b"0")]);
+        let mut of_later: Vec<(HspIndex, bool)> = call
+            .events
+            .iter()
+            .filter(|(format, ..)| *format == 1)
+            .map(|&(_, hsp, begin)| (hsp, begin))
+            .collect();
+        of_later.sort();
+        assert_eq!(
+            of_later,
+            [(0, false), (0, true), (1, false), (1, true)],
+            "each event of the diverged format once"
+        );
+    }
+}
+
+// The side files of outfmt 13 and 14 given to a receiver (`OutputSink::Files`, LOSAT Web's) of a
+// diverged format: its run alone gives the receiver only those after the ones that the shared
+// search gave, so each side file reaches it once.
+#[test]
+fn a_diverged_formats_side_files_reach_the_receiver_once() {
+    use crate::report::blast_xml2::{SideFileSink, SideFiles, Xml2Kind};
+    let received = std::sync::Arc::new(Received::default());
+    let mut master = Vec::new();
+    let mut other = Vec::new();
+    let mut posts = Vec::new();
+    let mut runs = Vec::new();
+    let result = {
+        let mut outputs = ReportOutputs {
+            other_outfmts: &[],
+            html_posts: None,
+            formats: vec![
+                FormatOutput {
+                    outfmt: b"6",
+                    sink: OutputSink::Writer(&mut other),
+                    refusal: FormatRefusal::FailsCall,
+                },
+                FormatOutput {
+                    outfmt: b"14",
+                    sink: OutputSink::Files(
+                        &mut master,
+                        SideFileSink::new("results", received.clone()),
+                    ),
+                    refusal: FormatRefusal::FailsAlone,
+                },
+            ],
+            diagnostics: &mut posts,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+        };
+        outputs.search_formats_alone(&mut |place, outputs| {
+            runs.push(place);
+            let at = outputs.formats.len() - 1;
+            let format = &mut outputs.formats[at];
+            let side = format.sink.side_files().expect("the receiver").clone();
+            let mut files = side.side_files(Xml2Kind::Files14);
+            files.write_file(1, b"<a/>")?;
+            let checked = match place {
+                None => Err(anyhow::anyhow!("the call's model of the second report")),
+                Some(_) => Ok(()),
+            };
+            if format.refusal.check(checked)? {
+                files.write_file(2, b"<b/>")?;
+            }
+            Ok(())
+        })
+    };
+    assert!(result.is_ok(), "{result:?}");
+    assert_eq!(runs, [None, Some(1)]);
+    assert_eq!(
+        *received.0.lock().unwrap(),
+        [b"results_1.xml".to_vec(), b"results_2.xml".to_vec()]
+    );
+}
+
+// The command of a format's run alone keeps every option and writes the search strategy nowhere;
+// psiblast's PSSM files are its first format's: that run writes them again from their start,
+// numbered anew, and any other run alone keeps none (PLAN_X72H rule 3; review RV_U1A finding 5).
+#[test]
+fn the_command_of_a_run_alone_writes_the_pssm_files_of_the_first_format_only() {
+    use crate::algorithm::psiblast::pssm::PssmVersions;
+    use crate::report::run_files::{PssmTarget, RunFileOption, RunFiles};
+    let call = psiblast(&[
+        "-num_iterations",
+        "2",
+        "-out_pssm",
+        "p.asn",
+        "-save_each_pssm",
+    ]);
+    take_next_file(&pssm_options(&call));
+    let Commands::Psiblast(first) = alone_command(Commands::Psiblast(call.clone()), true) else {
+        panic!("psiblast's command")
+    };
+    assert!(first.pssm_versions == PssmVersions::default());
+    assert!(first.pssm_versions != call.pssm_versions);
+    assert!(matches!(first.pssm_run_files, RunFiles::Disk));
+    let Commands::Psiblast(later) = alone_command(Commands::Psiblast(call.clone()), false) else {
+        panic!("psiblast's command")
+    };
+    assert!(later.pssm_versions == PssmVersions::default());
+    assert!(
+        later
+            .pssm_run_files
+            .pssm_target(RunFileOption::OutPssm.flag(), std::ffi::OsStr::new("p.asn"))
+            == PssmTarget::Discard
+    );
+}

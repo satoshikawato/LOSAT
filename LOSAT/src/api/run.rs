@@ -1345,12 +1345,15 @@ pub fn run(
                     observer: None,
                 };
                 // Each format that the search cannot serve takes its run alone, of a copy of the
-                // call's command made for it (`alone::alone_command`; `search_formats_alone`).
+                // call's command made for it (`alone::alone_command`; `search_formats_alone`):
+                // that of the first format of the first search writes the call's PSSM files.
                 let mut command = Some(command);
                 let result = outputs.search_formats_alone(&mut |place, outputs| {
                     let command = match place {
                         None => command.take().expect("the call's search runs once"),
-                        Some(_) => alone::alone_command(start.command()),
+                        Some(place) => {
+                            alone::alone_command(start.command(), place == 0 && ordinal == 0)
+                        }
                     };
                     run_local(command, inputs, outputs, &mut start).map(drop)
                 });
@@ -1554,6 +1557,9 @@ fn collect_one(
         positions.iter().map(|_| CountingWriter::new()).collect();
     let mut recorder = RangeRecorder::new(writers.iter().map(|w| w.position.clone()).collect());
     let mut collected: Vec<Arc<Vec<PairwiseHit>>> = Vec::new();
+    // The first search of the call (no later search's `-html` posts), whose first format's run
+    // alone writes the call's PSSM files (`alone::alone_command`).
+    let first_search = html_posts.is_none();
     let result = {
         let mut on_hits = |hits| collected.push(hits);
         let mut outputs = ReportOutputs {
@@ -1577,12 +1583,13 @@ fn collect_one(
             observer: Some(&mut recorder),
         };
         // Each format that the search cannot serve takes its run alone, of a copy of the call's
-        // command made for it (`alone::alone_command`; `search_formats_alone`).
+        // command made for it (`alone::alone_command`; `search_formats_alone`): that of the first
+        // format of the first search writes the call's PSSM files.
         let mut command = Some(command);
         let result = outputs.search_formats_alone(&mut |place, outputs| {
             let command = match place {
                 None => command.take().expect("the call's search runs once"),
-                Some(_) => alone::alone_command(start.command()),
+                Some(place) => alone::alone_command(start.command(), place == 0 && first_search),
             };
             run_local(command, inputs, outputs, &mut *start).map(drop)
         });

@@ -37,8 +37,7 @@ use std::path::Path;
 use anyhow::Result;
 
 use super::files::{run_side_files, SideFileSink};
-use crate::ncbi_exception::NcbiException;
-use crate::report::blast_xml::writer::{DocumentPost, DocumentPosts};
+use crate::report::blast_xml::writer::{DocumentPost, DocumentPosts, RunEnding};
 use crate::report::serial::xml::XML2_ROOT_ATTRIBUTES;
 
 /// What a report's writer hands the framing with the report's bytes (`Xml2Document::report`):
@@ -51,7 +50,7 @@ use crate::report::serial::xml::XML2_ROOT_ATTRIBUTES;
 #[must_use = "a report's posts and the side file's exception go to the framing (Xml2Document::report)"]
 pub struct MadeReport {
     pub posts: Vec<DocumentPost>,
-    pub ends_run: Option<Box<NcbiException>>,
+    pub ends_run: Option<Box<RunEnding>>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-410
@@ -753,7 +752,11 @@ impl<F: SideFiles> Xml2Document<F> {
             }
             Xml2Kind::Files14 | Xml2Kind::Files13 => {
                 self.file_left_empty()?;
-                self.posts.ends_run = Some(Box::new(exception));
+                // An exception of the report's making, not of its stream (`RunEnding::own`).
+                self.posts.ends_run = Some(Box::new(RunEnding {
+                    exception,
+                    own: false,
+                }));
                 Ok(())
             }
         }
@@ -1151,7 +1154,7 @@ impl<F: SideFiles> Xml2Document<F> {
     pub(crate) fn end_report(
         &mut self,
         out: &[u8],
-        ends_run: Option<Box<crate::ncbi_exception::NcbiException>>,
+        ends_run: Option<Box<RunEnding>>,
     ) -> Result<()> {
         use crate::report::ostream::{Cut, Site};
         if self.kind.is_files() {

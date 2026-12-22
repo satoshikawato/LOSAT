@@ -367,6 +367,7 @@ dependencies = [
  "flate2",
  "indicatif",
  "jiff",
+ "jiff-core",
  "libc",
  "rayon",
  "rustc-hash",

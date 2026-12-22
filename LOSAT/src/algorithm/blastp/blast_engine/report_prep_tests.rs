@@ -269,7 +269,7 @@ fn psiblast_cut_counts_following_matching_subject_records_as_one() {
     // gb|X| then gb|X.1| (one accession without and with a version), then an unrelated record.
     let parsed = records(b">gb|AAA00001| A\nACDE\n>gb|AAA00001.1| B\nACDE\n>lcl|rnd C\nACDE\n");
     assert_eq!(parsed.len(), 3);
-    // NCBI keeps both records of the family at -max_target_seqs 1 (probe R/ad73/s7v/probe2 mts1),
+    // NCBI keeps both records of the family at -max_target_seqs 1 (row db.x7.s7.v.ps.mts1),
     // and cuts the unrelated record that follows.
     assert_eq!(
         records_joined_cut(&[hit_list(&[0, 1, 2])], &parsed, 1),

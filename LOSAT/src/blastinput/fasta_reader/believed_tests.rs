@@ -198,11 +198,11 @@ fn an_accession_with_and_without_a_version_is_refused_by_blastn_only() {
     one_scope(fasta, "TBLASTX").unwrap();
 }
 
-// Line DBID items s7wk-a11 (probes `blastdb-ids-20261021/R/ad70/a11/i2/probe/`, s_v2 to s_v4 and
-// n_v4; of its fix round 1, `R/ad72/a11/fix1/probe/` nd to n2) and s7v (`R/ad73/s7v/NOTES.md`,
-// `R/ad75/s7vrv1/review.md`): two subjects of one accession with and without a version, or of one
-// name with and without an accession (either order), are read, BLASTN's too: every report shows
-// each as NCBI's scope reads it.
+// Line DBID items s7wk-a11 (NCBI BLAST+ 2.17.0's archives: rows db.x7.s7.bp.v3.f11, .bp.v4.f11,
+// .bn.v4.f11, .bp.nv.f11, .bp.nr.f11) and s7v (its tables: rows db.x7.s7.v.*, such as
+// db.x7.s7.v.bp.sn3.f7 and .tn.sn3.f6): two subjects of one accession with and without a
+// version, or of one name with and without an accession (either order), are read, BLASTN's too:
+// every report shows each as NCBI's scope reads it.
 #[test]
 fn subjects_of_a_weak_family_are_left_to_the_report() {
     for fasta in [

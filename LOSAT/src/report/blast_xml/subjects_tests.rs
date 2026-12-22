@@ -194,7 +194,7 @@ fn lists_of_joined_subjects_make_one_hit() {
     assert!(hit_ranges(&[None::<usize>], |list| *list, joins).is_empty());
 }
 
-// Line DBID s7v review 1 B1 (NCBI BLAST+ 2.17.0 probe `R/ad75/s7vrv1/work/probe`, sets t2 and t3):
+// Line DBID s7v review 1 B1 (NCBI BLAST+ 2.17.0, rows db.x7.s7.v.bp.t2.cov and .bp.t3.cov):
 // a later subject joins the hit of the range's FIRST subject, not of the one before it, as
 // `gb|X|` matches `gb|X.2|` and `gb|X.1|` while `gb|X.2|` and `gb|X.1|` do not match; an error of
 // an item ends the ranges after those read before it.

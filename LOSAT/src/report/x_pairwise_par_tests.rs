@@ -732,7 +732,7 @@ fn the_two_part_lines_split_the_first_hsps_by_their_subjects() {
     assert_eq!(repeated, [(6, vec![6]), (7, vec![7, 7])]);
 }
 
-// Line DBID item s7v (`blastdb-ids-20261021/R/ad73/s7v/NOTES.md`, fix round 1): deltablast
+// Line DBID item s7v (fix round 1, row db.x7.s7.v.dl.t1.it2.f0): deltablast
 // `-num_iterations 2` on `gb|X.1| A, gb|X.2| B, gb|X| M` (each Matches `gb|X|`, not each other):
 // round 2's Seq-aligns A (found before) then M (new) make the line A in the first part and the
 // line M in the new part, M's own (NCBI BLAST+ 2.17.0: `AAA00001 M`), though M joins A's hit in

@@ -46,6 +46,8 @@ Each mode has one standard search, with these options, `-outfmt 6` and `-num_thr
 
 **Figure 1.** Speed and peak memory of LOSAT `6739af03d` compared with BLAST+ 2.17.0 in 126 searches at 16 threads, grouped by mode (number of searches in parentheses), and in `makeblastdb` and `rpsbproc` at 1 thread. **a**, Speedup, faster to the right; the line at `1×` is BLAST+'s speed. **b**, LOSAT's peak memory as a share of BLAST+'s, the line at 100%. A point is one search and the tick the mode's median, also written on the right; the utilities' rows give their own value there. Values beside points mark the search that was slower than BLAST+ and the two that used more memory.
 
+[Figure 1 as one image with its title and caption](figures/captioned/fig1_suite_overview.png)
+
 Tables: [`snapshot/search_cases.tsv`](snapshot/search_cases.tsv), [`snapshot/standard_workloads.tsv`](snapshot/standard_workloads.tsv), [`snapshot/utilities.tsv`](snapshot/utilities.tsv), [`snapshot/identity_sweep.tsv`](snapshot/identity_sweep.tsv), [`snapshot/named_dbs.tsv`](snapshot/named_dbs.tsv). Summary: [Speed and memory by program](../../docs/manual/src/performance.md#speed-and-memory-by-program), [Many searches, one mode at a time](../../docs/manual/src/performance.md#many-searches-one-mode-at-a-time).
 
 <details>
@@ -105,6 +107,8 @@ Each value is one search with 2,000 simulated 250-nt reads against *E. coli* MG1
 
 **Figure 2.** Time and peak memory of 14 published tools in 21 complete runs with LOSAT `6739af03d`, as a share of the same runs with BLAST+ 2.17.0. **a**, Time of the whole run: the grey bar is the BLAST+ run (100%); in the LOSAT run's bar, the right part (strong orange) is time inside BLAST calls and the left part (muted) the rest of the tool. Beside it stand the speedup and both times, BLAST+ → LOSAT. **b**, Peak memory; the line at 100% is the BLAST+ run's. Tools in bold ran on full-size data, the others on their own test data.
 
+[Figure 2 as one image with its title and caption](figures/captioned/fig2_real_pipelines.png)
+
 Table: [`snapshot/whole_tool.tsv`](snapshot/whole_tool.tsv). Summary: [Inside published tools](../../docs/manual/src/performance.md#inside-published-tools).
 
 <details>
@@ -153,6 +157,8 @@ Bold: full-size data. Time in BLAST: share of the BLAST+ run during which at lea
 </p>
 
 **Figure 3.** Wall time (top) and peak memory (bottom) of LOSAT `6739af03d` (orange, filled) and BLAST+ 2.17.0 (grey, open, dashed), warm, on log scales. **a**, Database size at 16 threads: lines join parts of one database, from 1/128 to all of it, `ref_prok_rep_genomes` in `megablast` (circles) and UniRef50 in `blastp` (diamonds); `core_nt` in `megablast` is a database of its own. **b**, Number of queries at 16 threads in the same two modes. **c**, 1 to 16 threads in `blastp` and `tblastn` (triangles).
+
+[Figure 3 as one image with its title and caption](figures/captioned/fig3_scaling.png)
 
 Tables: [`snapshot/db_subsets.tsv`](snapshot/db_subsets.tsv), [`snapshot/named_dbs.tsv`](snapshot/named_dbs.tsv), [`snapshot/query_volume.tsv`](snapshot/query_volume.tsv), [`snapshot/thread_scaling.tsv`](snapshot/thread_scaling.tsv). Summary: [Threads](../../docs/manual/src/performance.md#threads), [Memory](../../docs/manual/src/performance.md#memory).
 
@@ -236,6 +242,8 @@ Figure 3c draws `blastp` and `tblastn`. At 16 threads the two programs scale ali
 
 **Figure 4.** LOSAT `6739af03d` (orange circles), BLAST+ 2.17.0 (grey squares), DIAMOND 2.2.9 (blue triangles) and MMseqs2 20.ae60e (purple diamonds) at 32 threads. **a**, SCOPe40: more sensitive (AUC1) to the right, faster per query upwards. Dotted lines join LOSAT to BLAST+ in the same mode. A point joined to a faint one ran 200,000 queries or more, and the faint point is the same setting on 10,000, the number of all other points; "indexed" is `-s 7.5` with a precomputed index, "max-seqs 100k" `-s 7.5 --max-seqs 100000`. **b**, UniRef50 with 1,000 queries: time, peak memory and, on the right, the share of BLAST+ `blastp`'s hits found.
 
+[Figure 4 as one image with its title and caption](figures/captioned/fig4_vs_heuristics.png)
+
 Tables: [`snapshot/scop_auc1.tsv`](snapshot/scop_auc1.tsv), [`snapshot/vs_heuristics_uniref50.tsv`](snapshot/vs_heuristics_uniref50.tsv), [`snapshot/vs_heuristics_silva.tsv`](snapshot/vs_heuristics_silva.tsv). Summary: [LOSAT or a faster aligner](../../docs/manual/src/performance.md#losat-or-a-faster-aligner).
 
 <details>
@@ -305,6 +313,8 @@ Tables: [`snapshot/scop_auc1.tsv`](snapshot/scop_auc1.tsv), [`snapshot/vs_heuris
 
 **Figure 5.** Time (**a**) and peak memory (**b**) at 16 threads of LOSAT in WebAssembly (`wasm32-wasip1-threads` in Node.js, teal triangles), native LOSAT (orange circles), both build `6739af03d`, and native BLAST+ 2.17.0 (grey squares) in 9 standard searches of §1; log scales, better to the left. The percentages are WebAssembly's speed as a share of native LOSAT's.
 
+[Figure 5 as one image with its title and caption](figures/captioned/fig5_webassembly.png)
+
 Table: [`snapshot/webassembly.tsv`](snapshot/webassembly.tsv). Summary: [WebAssembly](../../docs/manual/src/performance.md#webassembly).
 
 <details>
@@ -338,6 +348,8 @@ Table: [`snapshot/webassembly.tsv`](snapshot/webassembly.tsv). Summary: [WebAsse
 
 **Figure 6.** Time (**a**) and peak memory (**b**) of LOSAT v0.1.0 (open circles), LOSAT v0.2.0 (`6739af03d`, filled circles) and BLAST+ 2.17.0 (grey squares) in four searches at 16 threads; log scales, better to the left. Both LOSAT versions ran with `-subject` and BLAST+ with `-db`. The numbers are v0.2.0's speedup over v0.1.0 and its share of v0.1.0's memory. Asterisks mark the searches in which v0.1.0's output differed from BLAST+'s (`tblastx`, `megablast`).
 
+[Figure 6 as one image with its title and caption](figures/captioned/fig6_v01_to_v02.png)
+
 Table: [`snapshot/generations.tsv`](snapshot/generations.tsv). Summary: [Speed and memory since v0.1.0](../../docs/manual/src/from-losat-v0-1.md#speed-and-memory-since-v010).
 
 <details>
@@ -368,6 +380,6 @@ python3 -I benchmarks/v0.2.0/scripts/render_figures.py
 python3 scripts/check_manual_links.py docs/manual/src --repo-root . --check-figure-sync
 ```
 
-`--tier1` and `--suite-e` can be repeated; `build_snapshot.py --help` lists all inputs. The PNGs are byte-identical with Matplotlib 3.10.3, NumPy 2.2.5, Pillow 13.0.0 and Lato 2.015 (the Ubuntu package `fonts-lato` 2.015-1). `render_figures.py` writes 12 PNGs (six figures, light and dark) to `figures/` and copies them to `docs/manual/src/images/`.
+`--tier1` and `--suite-e` can be repeated; `build_snapshot.py --help` lists all inputs. The PNGs are byte-identical with Matplotlib 3.10.3, NumPy 2.2.5, Pillow 13.0.0 and Lato 2.015 (the Ubuntu package `fonts-lato` 2.015-1). `render_figures.py` writes 12 PNGs (six figures, light and dark) to `figures/` and copies them to `docs/manual/src/images/`. To `figures/captioned/` it writes the six light figures again, each with a title over it and its caption from this page under it; run it again after a caption changes.
 
 [All benchmark sets](../README.md)

@@ -15,7 +15,9 @@ was run, and the README's tables hold the values that no figure draws. Every fig
 FS_NOTE points or more, so that it stays readable at the width of a README. LOSAT is orange with filled round markers,
 BLAST+ grey; in Figure 3, where the marker's shape is the mode, BLAST+ is open and dashed.
 
-Writes benchmarks/v0.2.0/figures/ and mirrors the exact PNG bytes to docs/manual/src/images/.
+Writes benchmarks/v0.2.0/figures/ and mirrors the exact PNG bytes to docs/manual/src/images/. figures/captioned/ holds
+each light figure once more with a title above it and its README caption below, for places that show an image without
+the text around it.
 Deterministic bytes require Matplotlib 3.10.3, NumPy 2.2.5, Pillow 13.0.0 and the Lato 2.015 font (falls back to
 Liberation Sans / DejaVu Sans when Lato is unavailable).
 """
@@ -38,9 +40,11 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
+from matplotlib.font_manager import FontProperties, findfont
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.text import Text
+from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
 
 # ---------------------------------------------------------------------------
 # Colorblind-safe publication palette (Light & Dark)
@@ -734,6 +738,77 @@ RENDERERS = {"fig1": render_fig1, "fig2": render_fig2, "fig3": render_fig3, "fig
 FIG_PRECHECKS: dict[str, Callable[[Path], list[str]]] = {"fig6": lambda snap: fig6_rows(snap)[1]}
 
 
+# Titles of the captioned images; the captions come from the README.
+CAPTIONED_TITLES = {
+    "fig1": "LOSAT v0.2.0 vs. NCBI BLAST+ 2.17.0: speed and memory in 126 searches",
+    "fig2": "Published tools end to end, with LOSAT and with BLAST+",
+    "fig3": "LOSAT and BLAST+ by database size, number of queries, and threads",
+    "fig4": "LOSAT, BLAST+, DIAMOND, and MMseqs2: speed and sensitivity",
+    "fig5": "LOSAT in WebAssembly: speed and memory",
+    "fig6": "From LOSAT v0.1.0 to v0.2.0: speed and memory",
+}
+
+
+def standalone_caption(readme: Path, n: str) -> str:
+    """Figure n's README caption for an image on its own: the release's name for its commit, no README section."""
+    m = re.search(rf"^\*\*Figure {n}\.\*\* .+$", readme.read_text(encoding="utf-8"), re.M)
+    if not m:
+        sys.exit(f"render_figures: {readme} has no caption of Figure {n}")
+    commit = r"`[0-9a-f]{9}`"
+    text = re.sub(rf"(?<=v0\.2\.0 \(){commit}, ", "", m.group(0))
+    text = re.sub(rf"(build )?{commit}", "v0.2.0", text)
+    text = re.sub(r" of §\d+", "", text).replace("`", "")
+    if left := re.findall(r"§|\]\(|<[a-z]", text):
+        sys.exit(f"render_figures: caption of Figure {n} has text that needs the README around it: {left}")
+    return text
+
+
+def wrap_runs(text: str, regular: ImageFont.FreeTypeFont, bold: ImageFont.FreeTypeFont, width: int) -> list[list[tuple[str, ImageFont.FreeTypeFont]]]:
+    """Break text with **bold** parts into lines no wider than width; each line is a list of (text, font)."""
+    lines: list[list[tuple[str, ImageFont.FreeTypeFont]]] = [[]]
+    used = 0.0
+    for i, part in enumerate(text.split("**")):
+        font = bold if i % 2 else regular
+        for piece in re.findall(r"\S+|\s+", part):
+            w = font.getlength(piece)
+            if used + w > width and not piece.isspace():
+                lines.append([])
+                used = 0.0
+            if lines[-1] or not piece.isspace():
+                lines[-1].append((piece, font))
+                used += w
+    return lines
+
+
+def render_captioned(png: Path, readme: Path, fig_key: str, theme: dict[str, object]) -> Path:
+    """Write captioned/<name>: the figure with its title above and its caption below."""
+    def font(weight: str, points: float) -> ImageFont.FreeTypeFont:
+        return ImageFont.truetype(findfont(FontProperties(family=["Lato", "Liberation Sans", "DejaVu Sans"], weight=weight)), round(points * 200 / 72))
+
+    fig = Image.open(png).convert("RGB")
+    margin, gap = 50, 36
+    title_font, regular, bold = font("bold", 15.0), font("normal", FS_TEXT + 1), font("bold", FS_TEXT + 1)
+    title = wrap_runs(CAPTIONED_TITLES[fig_key], title_font, title_font, fig.width - 2 * margin)
+    caption = wrap_runs(standalone_caption(readme, fig_key.removeprefix("fig")), regular, bold, fig.width - 2 * margin)
+    title_h, line_h = round(title_font.size * 1.25), round(regular.size * 1.42)
+    top = margin + title_h * len(title) + gap
+    page = Image.new("RGB", (fig.width, top + fig.height + gap + line_h * len(caption) + margin), str(theme["surface"]))
+    page.paste(fig, (0, top))
+    draw = ImageDraw.Draw(page)
+    for lines, y0, step, color in ((title, margin, title_h, theme["ink"]), (caption, top + fig.height + gap, line_h, theme["ink2"])):
+        for i, line in enumerate(lines):
+            x = float(margin)
+            for text, f in line:
+                draw.text((x, y0 + i * step + f.getmetrics()[0]), text, font=f, fill=str(color), anchor="ls")
+                x += f.getlength(text)
+    out = png.parent / "captioned" / png.name
+    out.parent.mkdir(exist_ok=True)
+    info = PngImagePlugin.PngInfo()
+    info.add_text("Software", "LOSAT benchmark renderer v4")
+    page.save(out, dpi=(200, 200), pnginfo=info, optimize=True)
+    return out
+
+
 def missing_inputs(snap: Path, targets: list[str]) -> dict[str, list[str]]:
     meta = read_meta(snap)
     out: dict[str, list[str]] = {}
@@ -752,6 +827,8 @@ def main() -> int:
     ap.add_argument("--only", choices=list(RENDERERS), default=None)
     ap.add_argument("--manual-images", default=str(Path(__file__).resolve().parents[3] / "docs/manual/src/images"),
                     help="also copy every PNG here (the user manual's copy); '' to skip")
+    ap.add_argument("--readme", type=Path, default=Path(__file__).resolve().parent.parent / "README.md",
+                    help="the README whose captions go into captioned/")
     args = ap.parse_args()
 
     targets = [args.only] if args.only else list(FIG_INPUTS)
@@ -778,6 +855,9 @@ def main() -> int:
             if mirror:
                 shutil.copyfile(p, mirror / p.name)
             print(p.name, sha256_file(p)[:16])
+            if not dark:
+                c = render_captioned(p, args.readme, k, theme)
+                print(f"captioned/{c.name}", sha256_file(c)[:16])
     return 0
 
 

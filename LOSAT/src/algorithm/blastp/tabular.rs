@@ -737,6 +737,7 @@ pub(super) fn write_blastp_tax_report(
                 .query_titles
                 .get(q_idx)
                 .map_or(&b""[..], |title| title.as_ref()),
+            title_rank: crate::seqid::rank::PrintedRank::none(),
             length: record_lengths.get(q_idx).copied().unwrap_or_default(),
             // A query of a batch that NCBI did not search has no Seq-align-set.
             hsps: (!tab.unsearched.get(q_idx).copied().unwrap_or(false))
@@ -862,6 +863,7 @@ pub(super) fn write_phi_tax_report(
                     .query_titles
                     .get(*q_idx)
                     .map_or(&b""[..], |title| title.as_ref()),
+                title_rank: crate::seqid::rank::PrintedRank::none(),
                 length: record_lengths.get(*q_idx).copied().unwrap_or_default(),
                 hsps: (!batch.unsearched).then(|| tax_hsps(list.as_ref())),
             });

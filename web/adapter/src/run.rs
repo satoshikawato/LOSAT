@@ -718,7 +718,9 @@ struct SearchRunFiles {
 ///   `-window_masker_taxid` (`windowmasker/<taxid>/wmasker.obinary`) when registered as kind 1,
 ///   and the kind-2 registry files of `registry` that this run's start reads (`.ncbirc`, and
 ///   without a version word either the registered file of `-conffile` or `<program>.ini`);
-/// - `read`: with `-db`, the list files of its filters (`-gilist`, `-negative_gilist`,
+/// - `read`: the files of the run's directory that psiblast and tblastn read in place of a query
+///   (`-in_pssm`, `-in_msa`) and psiblast's PHI-BLAST pattern file (`-phi_pattern`), unless `-`;
+///   with `-db`, the list files of its filters (`-gilist`, `-negative_gilist`,
 ///   `-ipglist`, `-negative_ipglist`, `-seqidlist`, `-negative_seqidlist`, `-taxidlist`,
 ///   `-negative_taxidlist`), the database lookup files (`search_database_read_files`, including
 ///   BLASTN's `-filtering_db` even with `-subject`, and with `-import_search_strategy` the
@@ -810,7 +812,7 @@ fn search_run_files(words: &[&str], registry: &crate::files::RegisteredRegistry)
                 push_input(&mut queries, value);
             }
             "subject" => push_input(&mut registered, value),
-            "in_pssm" | "in_msa" if read => push_input(&mut read_always, value),
+            "in_pssm" | "in_msa" | "phi_pattern" if read => push_input(&mut read_always, value),
             "window_masker_db" if is_blastn => push_counts(&mut registered, value),
             "window_masker_taxid" if is_blastn => push_taxid(&mut registered, value),
             "db" => dbs.push(value.to_string()),
@@ -1254,7 +1256,6 @@ pub fn validate_with(
             .and_then(|()| {
                 with_own(&mut args.outfmt);
                 let blastp = args.into_blastp_args()?;
-                losat::web_adapter::refuse_psiblast_phi_pattern(&blastp)?;
                 losat::web_adapter::check_blastp_options(&blastp)?;
                 Ok(blastp)
             })
@@ -2835,10 +2836,6 @@ fn search_all(
             if let Commands::Psiblast(psi) = command {
                 let mut blastp = psi
                     .into_blastp_args()
-                    .and_then(|args| {
-                        losat::web_adapter::refuse_psiblast_phi_pattern(&args)?;
-                        Ok(args)
-                    })
                     .map_err(|error| format!("{error:#}"))?;
                 let pssm_files = if position == own {
                     run_files.clone()

@@ -28,7 +28,7 @@ Length=320
 Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
 
 JHT00002.1 record two                                                 216      372    61%    2e-72  82%       
-1ABC record one again                                                 216      531    47%    2e-72  82%       
+1ABC_A record one                                                     221      541    47%    1e-74  84%       
 
 
 >JHT00002.1 record two
@@ -86,8 +86,48 @@ Query  208  KMLFLRPQMGDQQSSKPQLTTKISVCW  234
 Sbjct  204  KMMFICTAIGNTQWMDDGSCEEIKACY  230
 
 
->1ABC record one again
-Length=320
+>1ABC_A record one
+Length=326
+
+ Score = 221 bits (564),  Expect = 1e-74, Method: Compositional matrix adjust.
+ Identities = 108/129 (84%), Positives = 113/129 (88%), Gaps = 7/129 (5%)
+
+Query  151  KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKML  210
+            KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLN+SNSFT PRSMW+KML
+Sbjct  1    KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNRSNSFTMPRSMWNKML  60
+
+Query  211  FLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH-------IVV  263
+            FLRPQMGDQQSSKPQLTTKI+VCWLWYKYML +QDCMRNAY  VQMANHH       IV 
+Sbjct  61   FLRPQMGDQQSSKPQLTTKINVCWLWYKYMLPLQDCMRNAYLHVQMANHHGDYCPERIVF  120
+
+Query  264  NWLTISDLI  272
+            N+ T   LI
+Sbjct  121  NYYTNGLLI  129
+
+
+ Score = 18.9 bits (37),  Expect = 0.43, Method: Compositional matrix adjust.
+ Identities = 8/20 (40%), Positives = 12/20 (60%), Gaps = 1/20 (5%)
+
+Query  50   QWVCDCGACTTLGTSYREDC  69
+            QW+ D G+C  +   YR +C
+Sbjct  216  QWMDD-GSCEEIKACYRSEC  234
+
+
+ Score = 18.1 bits (35),  Expect = 0.86, Method: Compositional matrix adjust.
+ Identities = 13/53 (25%), Positives = 20/53 (38%), Gaps = 7/53 (13%)
+
+Query  144  FWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKS  196
+             WN  +F +   GD    +       +V W  W +      Y  PL DC+  +
+Sbjct  55   MWNKMLFLRPQMGDQQSSKPQLTTKINVCW-LWYK------YMLPLQDCMRNA  100
+
+
+ Score = 15.8 bits (29),  Expect = 4.4, Method: Compositional matrix adjust.
+ Identities = 7/27 (26%), Positives = 13/27 (48%), Gaps = 0/27 (0%)
+
+Query  208  KMLFLRPQMGDQQSSKPQLTTKISVCW  234
+            KM+F+   +G+ Q        +I  C+
+Sbjct  204  KMMFICTAIGNTQWMDDGSCEEIKACY  230
+
 
  Score = 216 bits (549),  Expect = 2e-72, Method: Compositional matrix adjust.
  Identities = 106/129 (82%), Positives = 111/129 (86%), Gaps = 7/129 (5%)
@@ -129,46 +169,6 @@ Query  208  KMLFLRPQMGDQQSSKPQLTTKISVCW  234
 Sbjct  204  KMMFICTAIGNTQWMDDGSCEEIKACY  230
 
 
- Score = 213 bits (541),  Expect = 4e-71, Method: Compositional matrix adjust.
- Identities = 104/129 (81%), Positives = 110/129 (85%), Gaps = 7/129 (5%)
-
-Query  151  KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKML  210
-            K+DHQGDM FCEGNSHAHWDVAWSSWLEGGKQRPYRAPLW CLN+SNSFT PRSMW+KML
-Sbjct  1    KRDHQGDMRFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWKCLNRSNSFTMPRSMWNKML  60
-
-Query  211  FLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH-------IVV  263
-            FLRP MGDQQSSKPQLTTKI+VCWLWYKYML +QDCMRNAY  VQMANHH       IV 
-Sbjct  61   FLRPWMGDQQSSKPQLTTKINVCWLWYKYMLPLQDCMRNAYLHVQMANHHGDYCPERIVF  120
-
-Query  264  NWLTISDLI  272
-            N+ T   LI
-Sbjct  121  NYYTNGLLI  129
-
-
- Score = 18.9 bits (37),  Expect = 0.44, Method: Compositional matrix adjust.
- Identities = 8/20 (40%), Positives = 12/20 (60%), Gaps = 1/20 (5%)
-
-Query  50   QWVCDCGACTTLGTSYREDC  69
-            QW+ D G+C  +   YR +C
-Sbjct  216  QWMDD-GSCEEIKACYRSEC  234
-
-
- Score = 16.5 bits (31),  Expect = 3.0, Method: Compositional matrix adjust.
- Identities = 13/53 (25%), Positives = 20/53 (38%), Gaps = 7/53 (13%)
-
-Query  144  FWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKS  196
-             WN  +F +   GD    +       +V W  W +      Y  PL DC+  +
-Sbjct  55   MWNKMLFLRPWMGDQQSSKPQLTTKINVCW-LWYK------YMLPLQDCMRNA  100
-
-
- Score = 15.8 bits (29),  Expect = 4.4, Method: Compositional matrix adjust.
- Identities = 7/27 (26%), Positives = 13/27 (48%), Gaps = 0/27 (0%)
-
-Query  208  KMLFLRPQMGDQQSSKPQLTTKISVCW  234
-            KM+F+   +G+ Q        +I  C+
-Sbjct  204  KMMFICTAIGNTQWMDDGSCEEIKACY  230
-
-
 
 Lambda      K        H        a         alpha
    0.323    0.135    0.481    0.792     4.96 
@@ -181,7 +181,7 @@ Effective search space used: 245385
 
 
   Database: pv7
-    Posted date:  Dec 22, 2026  8:51 PM
+    Posted date:  Dec 22, 2026  10:42 PM
   Number of letters in database: 966
   Number of sequences in database:  3
 

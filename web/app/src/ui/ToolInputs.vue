@@ -26,6 +26,9 @@ const props = defineProps<{
   model: FormModel;
 }>();
 
+/** "Try again" in a counts picker after a failed read of the saved counts. */
+const emit = defineEmits<{ 'read-saved-counts': [] }>();
+
 const dragging = ref(false);
 
 const infmtField = computed(() => {
@@ -65,6 +68,7 @@ function onDrop(event: DragEvent): void {
           @select-saved="(e) => draft.setConvertSaved(e.taxid, e.size)"
           @choose-file="(file) => draft.setConvertFile(file)"
           @clear="draft.clearConvert()"
+          @read-again="emit('read-saved-counts')"
         />
       </div>
     </template>
@@ -91,6 +95,7 @@ function onDrop(event: DragEvent): void {
         @select-saved="(e) => draft.setUstatSaved(e.taxid, e.size)"
         @choose-file="(file) => draft.setUstatFile(file)"
         @clear="draft.clearUstat()"
+        @read-again="emit('read-saved-counts')"
       />
     </div>
   </fieldset>

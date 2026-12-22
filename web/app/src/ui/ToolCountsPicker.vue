@@ -2,8 +2,9 @@
 // Shared counts-file picker row used by WindowMasker Convert (-in) and Mask (-ustat): the row's name and its control.
 // The name labels the select when there is one; else it names the "Choose file…" button with the button's own words,
 // so that no label points to a control that is not there. Until the browser's saved counts have been read, the row says
-// so with the counts line's words, and it says why when they could not be read (`CountsListRead`, in data-saved-counts
-// too); before, a row still reading looked like one with nothing saved (WUX-WMF-USTAT).
+// so with the counts line's words, and it says why when they could not be read, with Try again, as a section of the
+// alignments that could not be read does (`CountsListRead`, in data-saved-counts too); before, a row still reading looked
+// like one with nothing saved (WUX-WMF-USTAT).
 import { computed, ref } from 'vue';
 import type { SessionCountsEntry } from '../application/coordinator';
 import type { CountsListRead } from '../application/counts';
@@ -29,9 +30,13 @@ const emit = defineEmits<{
   'select-saved': [entry: SavedCountsEntry];
   'choose-file': [file: File];
   clear: [];
+  /** "Try again" after a failed read of the saved counts. */
+  'read-again': [];
 }>();
 
 const fileInput = ref<HTMLInputElement | null>(null);
+const select = ref<HTMLSelectElement | null>(null);
+const chooseButton = ref<HTMLButtonElement | null>(null);
 const hasCounts = computed(() => props.sessionCounts.length > 0 || props.savedCounts.length > 0);
 
 function selectValue(choice: ToolCountsChoice): string {
@@ -54,6 +59,15 @@ function onSelectChange(value: string): void {
   if (savedMatch !== undefined) emit('select-saved', savedMatch);
 }
 
+/**
+ * "Try again": the row reads the saved counts again. The button goes as the read starts, so a focus on it goes to the
+ * row's control, not to the page (as the counts line hands it to its box).
+ */
+function readAgain(event: MouseEvent): void {
+  if (document.activeElement === event.currentTarget) (select.value ?? chooseButton.value)?.focus();
+  emit('read-again');
+}
+
 function onFileChange(event: Event): void {
   const target = event.target as HTMLInputElement;
   const file = target.files?.[0];
@@ -69,6 +83,7 @@ function onFileChange(event: Event): void {
     <span v-if="hasCounts" class="select-clip">
       <select
         :id="`wm-${prefix}-select`"
+        ref="select"
         :value="selectValue(source)"
         :data-testid="`wm-${prefix}-select`"
         @change="onSelectChange(($event.target as HTMLSelectElement).value)"
@@ -84,6 +99,7 @@ function onFileChange(event: Event): void {
     </span>
     <button
       :id="`wm-${prefix}-choose`"
+      ref="chooseButton"
       type="button"
       :aria-labelledby="hasCounts ? undefined : `wm-${prefix}-choose wm-${prefix}-label`"
       :data-testid="`wm-${prefix}-choose`"
@@ -108,6 +124,9 @@ function onFileChange(event: Event): void {
       <button type="button" class="link" :data-testid="`wm-${prefix}-clear`" @click="emit('clear')">Clear</button>
     </span>
     <span v-if="savedCountsRead.state === 'reading'" class="hint" :data-testid="`wm-${prefix}-saved-note`"><LosatLoader />Looking for saved counts…</span>
-    <span v-else-if="savedCountsRead.state === 'failed'" class="error" :data-testid="`wm-${prefix}-saved-note`">{{ savedCountsRead.message }}</span>
+    <span v-else-if="savedCountsRead.state === 'failed'" class="error" :data-testid="`wm-${prefix}-saved-note`"
+      >{{ savedCountsRead.message }}
+      <button type="button" class="link" :data-testid="`wm-${prefix}-saved-retry`" @click="readAgain">Try again</button></span
+    >
   </div>
 </template>

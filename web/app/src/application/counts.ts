@@ -164,8 +164,11 @@ export class CountsLoader {
   private readonly writing = new Map<number, ActiveWrite>();
   /** The files that this tab holds and the browser does not keep. */
   private readonly local = new Map<number, { readonly copy: CountsCopy; readonly file: File }>();
-  /** The number of the latest read of the list (reloadList): an earlier read that ends later is dropped. */
-  private listRead = 0;
+  /**
+   * The number of the latest read of the list (reloadList): an earlier read that ends later is dropped. Not the state's
+   * `listRead`, which says whether the list is known.
+   */
+  private listReads = 0;
   /** The number of the latest read or state update per taxonomy ID: an earlier read that ends later is dropped. */
   private readonly taxidRead = new Map<number, number>();
   /**
@@ -570,7 +573,7 @@ export class CountsLoader {
 
   /** The one producer of `list` and `listRead`. */
   private async reloadList(): Promise<void> {
-    const read = ++this.listRead;
+    const read = ++this.listReads;
     // A list that is not known (none read yet, or the last read failed) is being read from here on.
     if (this.state.get().listRead.state === 'failed') this.update({ listRead: LIST_READING });
     let persisted: readonly SavedCountsEntry[] = [];
@@ -581,7 +584,7 @@ export class CountsLoader {
       failure = failureText(error).message;
     }
     // A later read started while this one ran: its list is the newer one.
-    if (read !== this.listRead) return;
+    if (read !== this.listReads) return;
     const byTaxid = new Map<number, SavedCountsEntry>();
     for (const entry of persisted) {
       if (entry.origin === 'made' || entry.copy.url === countsUrl(entry.taxid)) {

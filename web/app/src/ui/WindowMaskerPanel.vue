@@ -16,7 +16,7 @@ import {
   WINDOWMASKER_STAGES,
   windowMaskerStageSummary,
 } from '../domain/tools';
-import { announceMessages } from './announcer';
+import { announce, announceMessages } from './announcer';
 import { windowMaskerFormModel, WM_REFUSAL_ID } from './form-model';
 import OptionName from './OptionName.vue';
 import ParameterField from './ParameterField.vue';
@@ -96,6 +96,16 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
 }
 
 announceMessages(() => state.value.message);
+// A failed read of the saved counts is told as an alert, as the app's other failures are; here, where the tab's state is,
+// once (the counts pickers mount with their stage). Like the form's message, the failure shown when the panel goes into
+// the page (its code loads after the first paint) is told then (WUX-WMF-USTAT).
+watch(
+  () => countsState.value.listRead,
+  (read) => {
+    if (read.state === 'failed') announce(read.message, 'alert');
+  },
+  { immediate: true },
+);
 
 </script>
 
@@ -131,6 +141,7 @@ announceMessages(() => state.value.message);
       :saved-counts="countsState.list"
       :saved-counts-read="countsState.listRead"
       :model="formModel"
+      @read-saved-counts="counts.refreshList()"
     />
 
     <fieldset class="search-block" data-testid="wm-output-block">

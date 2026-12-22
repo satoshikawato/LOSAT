@@ -5498,11 +5498,16 @@ pub(super) enum RowIds {
     RefTarget { subject_reference: bool },
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-900
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1050-1056
     /// The subject's alone, of every Seq-align of the result set (the organism report,
     /// `x_InitTaxInfoMap`, which no `PruneSeqalign` precedes): a subject id that
-    /// `CSeq_id::Match`es the last one whose lookup found a Bioseq is not looked up (line RG-F3
-    /// item WKF-L3, design check C5: cells `Qx_18`, `Q4_18`).
-    TaxSubjects,
+    /// `CSeq_id::Match`es the previous id is not looked up (line RG-F3 item WKF-L3, design check
+    /// C5: cells `Qx_18`, `Q4_18`). NCBI sets that id only where the HSP's whole step ends: its
+    /// lookup found a Bioseq (a `-subject` or query Bioseq, whose taxid is 0) and the taxonomy
+    /// database names taxid 0 (`taken`, `SubjectTaxdb::names_taxid_zero`; `GetTaxInfo` throws
+    /// otherwise, at every HSP). Without names for taxid 0, the normal case, every subject id is
+    /// looked up (cells `Oc1_n`, `Oc3_n` of WKFL3-16h; `Oc1_t` with them).
+    TaxSubjects { taken: bool },
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1522-1560
     /// The pairwise and query-anchored reports (`PrintOneResultSet`; design check C7): the
     /// description table's (`descriptions`, `-num_descriptions`; 0 under matrix-only scoring,
@@ -5527,7 +5532,7 @@ impl RowIds {
                 subject_reference: true,
             } => [Some(1), Some(0)],
             RowIds::Fields { query, subject } => [query.then_some(0), subject.then_some(1)],
-            RowIds::TaxSubjects => [Some(1), None],
+            RowIds::TaxSubjects { .. } => [Some(1), None],
         }
     }
 }
@@ -5852,7 +5857,7 @@ impl SubjectScope {
                     descriptions,
                     alignments,
                 } => self.pairwise_rows(held, set, descriptions, alignments),
-                RowIds::TaxSubjects => self.tax_rows(held, set),
+                RowIds::TaxSubjects { taken } => self.tax_rows(held, set, taken),
                 rows => self.rows_of(held, set, rows, plan.cut),
             };
             stopped = !read;
@@ -5885,9 +5890,10 @@ impl SubjectScope {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
     /// The organism report's lookups of the result set `set` ([`RowIds::TaxSubjects`]): the
-    /// subject id of each Seq-align, but one that matches the last id whose lookup found a
-    /// Bioseq (`previousId`, set only then; a query Bioseq's too); `false` where a read throws.
-    fn tax_rows(&mut self, held: ScopeHeld<'_, '_>, set: &[V<'_>]) -> bool {
+    /// subject id of each Seq-align, but one that matches the previous id (`previousId`): the
+    /// last id whose lookup found a Bioseq (a query Bioseq's too) where the taxonomy database
+    /// names taxid 0 (`taken`), none otherwise; `false` where a read throws.
+    fn tax_rows(&mut self, held: ScopeHeld<'_, '_>, set: &[V<'_>], taken: bool) -> bool {
         let mut previous: Option<&ParsedSeqId> = None;
         for align in iter_set(set, false) {
             let Ok(id) = align.seq_id(1) else {
@@ -5899,7 +5905,7 @@ impl SubjectScope {
             let found = self
                 .find_after_queries(held, id)
                 .is_none_or(|answer| matches!(answer.or_else(SubjectMiss::taken), Ok(Some(_))));
-            if found {
+            if found && taken {
                 previous = Some(id);
             }
         }

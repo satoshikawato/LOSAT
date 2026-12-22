@@ -178,6 +178,21 @@ pub(super) fn print_object(
     // The queries' sequences: the request's Bioseqs, or what NCBI's scope gives for the locations
     // of a `seq-loc-list` (`object_queries`, the one lookup of every format).
     let subject_bioseqs = request.subject.bioseqs();
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
+    // The taxonomy names: the run's database's (`TaxdbRun`, below), or for `-subject` sequences
+    // those of the `taxdb.bti` on the search path, which the report's lookups open
+    // (`SubjectTaxdb`). Whether it names taxid 0 decides which HSPs NCBI's report skips, and so
+    // its lookups (`RowIds::TaxSubjects`, which a run with a database does not replay).
+    let spec = TabularSpec {
+        kind: TabularKind::TaxReport,
+        fields: Vec::new(),
+        delimiter: Vec::new(),
+    };
+    let subject_taxdb = match db {
+        Some(_) => None,
+        None => subject_taxonomy(Some(&TaxdbSetting::of(inputs.settings)), [&spec]).taxdb,
+    };
+    let taken = (subject_taxdb.as_ref()).is_some_and(|taxdb| taxdb.names_taxid_zero());
     let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit();
     let aligns = PrefetchAligns {
         sets,
@@ -186,7 +201,7 @@ pub(super) fn print_object(
             .as_ref()
             .is_ok_and(|limit| prefetches(*limit, sets)),
         locations: true,
-        rows: RowIds::TaxSubjects,
+        rows: RowIds::TaxSubjects { taken },
         cut: inputs.hitlist,
         headers: None,
         kept: None,
@@ -277,6 +292,12 @@ pub(super) fn print_object(
         let mut distinct: BTreeSet<(&ParsedSeqId, usize)> = BTreeSet::new();
         let mut query_unread: Vec<usize> = Vec::new();
         let mut query_stops: Vec<Stop> = Vec::new();
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-997, 1030
+        // NCBI's previous id (`previousId`) and its subject: the last HSP whose lookup found a
+        // Bioseq where the taxonomy database names taxid 0 (`taken`, `RowIds::TaxSubjects`). An
+        // id that matches it is skipped before its lookup: the HSP is that subject's, which the
+        // report's walk skips (cells `Ob2_t`, `Ob5_t` of WKFL3-16h, NCBI BLAST+ 2.17.0 rc 0).
+        let mut previous: Option<(&ParsedSeqId, usize)> = None;
         for align in read_set(&alignments[set.clone()], ungapped && !set.is_empty()) {
             if align.variant() == "disc" {
                 return Err(refused("discontinuous Seq-aligns"));
@@ -294,7 +315,11 @@ pub(super) fn print_object(
                     break 'queries;
                 }
             };
-            let subject = subjects.index_of(inputs, &scope, id)?;
+            let skipped = previous.filter(|&(before, _)| compare(id, before) == Sic::Yes);
+            let subject = match skipped {
+                Some((_, subject)) => subject,
+                None => subjects.index_of(inputs, &scope, id)?,
+            };
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-995
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1030-1034
             // NCBI skips an HSP whose id matches the previous id before it reads its scores
@@ -335,6 +360,13 @@ pub(super) fn print_object(
                 return Err(refused(
                     "use_this_gi scores (the GIs of the definition lines that the report shows)",
                 ));
+            }
+            let found = matches!(
+                subjects.sources[subject],
+                SubjectSource::Bioseq(_) | SubjectSource::Query(_)
+            );
+            if taken && found && skipped.is_none() {
+                previous = Some((id, subject));
             }
             distinct.insert((id, subject));
             hsps.push(TaxHsp {
@@ -399,19 +431,10 @@ pub(super) fn print_object(
     for query in &pairs {
         check_skips(query, &parsed)?;
     }
-    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:90-141
-    // The taxonomy names: the run's database's (`TaxdbRun`), or for `-subject` sequences those of
-    // the `taxdb.bti` on the search path, which the report's lookups open (`SubjectTaxdb`).
-    let spec = TabularSpec {
-        kind: TabularKind::TaxReport,
-        fields: Vec::new(),
-        delimiter: Vec::new(),
-    };
+    // The taxonomy names (above).
     let names: Option<TabularNames> = match db {
         Some(db) => tabular_names(db, inputs.taxdb, &spec, std::iter::empty(), PROGRAM)?,
-        None => subject_taxonomy(Some(&TaxdbSetting::of(inputs.settings)), [&spec])
-            .taxdb
-            .map(|taxdb| taxdb.report_names(None)),
+        None => subject_taxdb.map(|taxdb| taxdb.report_names(None)),
     };
     let empty_source = SourceTaxname::default();
     // The titles of a nucleotide Bioseq whose titles LOSAT does not make (above): the report

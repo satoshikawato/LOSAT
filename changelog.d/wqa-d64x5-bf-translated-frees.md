@@ -7,6 +7,14 @@
   do not convert, now gives NCBI's report up to there and its exception when the letters of that
   query or of a later one cannot be read: NCBI's run ends before it reads them, where LOSAT refused
   the whole archive before (`... cannot read are not supported by LOSAT's BLAST_FORMATTER`, exit 1).
+- `blast_formatter`: an archive whose alignments need letters that it does not hold (a sequence
+  whose letters are cut short) now gives NCBI BLAST+'s report: the pairwise report (`-outfmt 0`)
+  writes NCBI's line `Sequence with id ... no longer exists in database...alignment skipped` in
+  place of each such alignment, a query-anchored report (`-outfmt` 1 to 4) writes the heading of
+  each such group of alignments alone (for a translated query, its line `For reading frame ... of
+  query sequence:`), and a report that shows no alignment (`-num_alignments 0`) reads none of
+  those letters, where LOSAT refused the whole archive before (`... cannot read are not supported
+  by LOSAT's BLAST_FORMATTER`, exit 1).
 - `blast_formatter`: a hand-made BLASTX archive with an alignment of length 0 is read as NCBI
   BLAST+'s `blast_formatter` reads it where the archive names no database (its alignments as
   written, without the `-subject` search's mapping of them) or its description table takes the

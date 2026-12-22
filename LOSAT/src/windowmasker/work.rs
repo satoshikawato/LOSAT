@@ -62,6 +62,11 @@ pub(super) enum Failure {
     /// An NCBI exception that leaves `Run`: reported by `NCBI_REPORT_EXCEPTION_X` (subcode 16,
     /// title "Application's execution failed"), exit status 3.
     Ncbi(NcbiException),
+    /// The rank of a `gi` failed (an unreadable `SEQ_ID_*` value, `seqid::rank::RankError`; the
+    /// best id of a database sequence of `-checkdup`): NCBI's post of the parameter, then the
+    /// report of `Ncbi` of the conversion's exception, exit status 3 (NCBI 2.17.0, probe
+    /// `blastdb-ids-20261021/R/ad116/sre/s2/p1` wmdb_pj).
+    Rank(crate::seqid::rank::RankError),
     /// A `std::exception` that leaves `Run`: posted by `ERR_POST_X` (subcode 7), exit status 3.
     Std(String),
     /// A case LOSAT does not reproduce.
@@ -70,6 +75,12 @@ pub(super) enum Failure {
     Arg(crate::ncbi_app::args::ArgException),
     /// A write found the pipe closed where SIGPIPE ends NCBI's process.
     ClosedPipe,
+}
+
+impl From<crate::seqid::rank::RankError> for Failure {
+    fn from(error: crate::seqid::rank::RankError) -> Self {
+        Failure::Rank(error)
+    }
 }
 
 impl From<WriteError> for Failure {
@@ -107,6 +118,15 @@ pub(super) fn report(failure: Failure, diag: &mut Diag) -> i32 {
     match failure {
         Failure::Ncbi(exception) => {
             diag.write_text(&exception.report_default_ex(
+                106,
+                16,
+                "Application's execution failed",
+            ));
+            3
+        }
+        Failure::Rank(error) => {
+            diag.err_post(&error.post());
+            diag.write_text(&error.exception().report_default_ex(
                 106,
                 16,
                 "Application's execution failed",

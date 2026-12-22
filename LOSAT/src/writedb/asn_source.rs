@@ -31,7 +31,7 @@ use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
 use crate::seqid::label;
 use crate::seqid::mask_handle::{mask_handle_key, TreeHandle};
 use crate::seqid::model::ParsedSeqId;
-use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
+use crate::seqid::rank::{best_rank_score, find_best};
 fn as_choice(val: &Value) -> Option<(usize, &Value)> {
     match val {
         Value::Choice(choice, inner) => Some((usize::from(*choice), inner.as_ref())),
@@ -1415,7 +1415,9 @@ fn ancestor_first_taxid(ancestors: &[&[Value]]) -> i32 {
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:292-325
 fn extract_hist_old_id(hist: &Value, bio_ids: &[ParsedSeqId]) -> Option<ParsedSeqId> {
-    let best_local = find_best(bio_ids, best_non_local_rank)?;
+    // A failed rank of a `gi` leaves the id unread here: NCBI ranks where `GetNonLocalId` is
+    // called (`deflines::non_local_id`, which fails on the same ids).
+    let best_local = find_best(bio_ids, best_non_local_rank).ok()??;
     if !matches!(best_local, ParsedSeqId::Local(_)) {
         return None;
     }
@@ -1570,7 +1572,7 @@ pub(crate) fn fix_asn_delta(bioseq: &mut AsnBioseq) -> Result<(), WriteDbError> 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_writer/build_db.cpp:297-304
     if !bioseq.is_na {
         let mut best = Vec::new();
-        if let Some(id) = find_best(&bioseq.ids, best_rank_score) {
+        if let Some(id) = find_best(&bioseq.ids, best_rank_score)? {
             label::fasta(id, &mut best);
         }
         return Err(ncbi_err(

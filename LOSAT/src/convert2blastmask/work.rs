@@ -11,7 +11,7 @@ use crate::ncbi_app::Diag;
 use crate::ncbi_exception::{err_post_x, NcbiException};
 use crate::seqdb::mask::FilterProgram;
 use crate::seqid::model::{ObjectId, ParsedSeqId};
-use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
+use crate::seqid::rank::{best_rank_score, find_best, RankError};
 use crate::seqmasks_io::run::{finish, serial_write_failure, write_failure, RunFailure};
 use crate::seqmasks_io::writer::{MaskInfoWriter, MaskWriter, Serial, WriteError};
 use crate::writedb::fasta_source::reader::{
@@ -23,6 +23,11 @@ enum Failure {
     /// An NCBI exception that `Run` catches: `Run` writes `e.what()` and a line end to `cerr`, exit
     /// status 1.
     Caught(NcbiException),
+    /// The rank of a record's `gi` failed (an unreadable `SEQ_ID_*` value,
+    /// `seqid::rank::RankError`): NCBI's post of the parameter, then `Run`'s catch of the
+    /// conversion's exception as for `Caught`, exit status 1 (NCBI 2.17.0 rows c2m_parse,
+    /// c2m_parse_int).
+    Rank(RankError),
     /// A `std::exception` that leaves `Run`: an error posted (`ERR_POST_X`, subcode 7) with
     /// "Application's execution failed: " and `e.what()`, exit status 3 (ncbiapp.cpp:675-679, cited
     /// at dustmasker's `report`).
@@ -33,6 +38,12 @@ enum Failure {
     /// run ends at once; the stop's status is 0, and the run's end makes it `BLAST failed to write
     /// output`, exit status 6 (`StreamEnd::Closed`, Q-RGT-PIPE=A, 2026-12-04).
     ClosedPipe,
+}
+
+impl From<RankError> for Failure {
+    fn from(error: RankError) -> Self {
+        Failure::Rank(error)
+    }
 }
 
 impl From<WriteError> for Failure {
@@ -119,6 +130,11 @@ fn report(result: Result<(), Failure>, diag: &mut Diag) -> i32 {
         Ok(()) => 0,
         Err(Failure::Caught(exception)) => {
             diag.cerr(&[exception.what().as_slice(), b"\n"].concat());
+            1
+        }
+        Err(Failure::Rank(error)) => {
+            diag.err_post(&error.post());
+            diag.cerr(&[error.exception().what().as_slice(), b"\n"].concat());
             1
         }
         Err(Failure::Std(what)) => {
@@ -291,7 +307,7 @@ impl<'a> MaskFromFasta<'a> {
             }
         })?;
         let best_id = if parses_ids {
-            find_best(&record.ids, best_rank_score)
+            find_best(&record.ids, best_rank_score)?
                 .expect("a record has an id")
                 .clone()
         } else {

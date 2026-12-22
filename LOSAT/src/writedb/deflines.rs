@@ -18,7 +18,7 @@ use crate::seqid::accguide::{identify_seq_id, parse_flags, F_NUC, F_PROT};
 use crate::seqid::label::content;
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::parse::{parse_ids, seq_id_from_text, set_typed, SeqIdError};
-use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
+use crate::seqid::rank::{best_rank_score, find_best, RankError};
 use crate::seqid::{BlastDefline, DeflineSet};
 
 /// `GetSeqIdString` with the version.
@@ -184,29 +184,33 @@ fn parse_second_ids(
 /// `s_BestNonLocalRank`: ranks every non-local Seq-id by `best_rank_score` and local ids last.
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:281-289
-pub(crate) fn best_non_local_rank(id: &ParsedSeqId) -> i32 {
+pub(crate) fn best_non_local_rank(id: &ParsedSeqId) -> Result<i32, RankError> {
     if matches!(id, ParsedSeqId::Local(_)) {
-        i32::MAX - 1
+        Ok(i32::MAX - 1)
     } else {
         best_rank_score(id)
     }
 }
 
 /// `CBioseq::GetNonLocalId()` of a Bioseq: its best id by `s_BestNonLocalRank` if that is not
-/// local, else the non-local row paired with its local id in `Seq-hist.assembly`.
+/// local, else the non-local row paired with its local id in `Seq-hist.assembly`; `Err` where the
+/// rank of a `gi` fails.
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:280-323
 fn non_local_id<'a>(
     ids: &'a [ParsedSeqId],
     hist_old_id: Option<&'a ParsedSeqId>,
-) -> Option<&'a ParsedSeqId> {
-    let best = find_best(ids, best_non_local_rank)?;
+) -> Result<Option<&'a ParsedSeqId>, RankError> {
+    let Some(best) = find_best(ids, best_non_local_rank)? else {
+        return Ok(None);
+    };
     if !matches!(best, ParsedSeqId::Local(_)) {
-        return Some(best);
+        return Ok(Some(best));
     }
-    let old = hist_old_id?;
-    let generated = ids.first()?;
-    (generated == best && !matches!(old, ParsedSeqId::Local(_))).then_some(old)
+    let (Some(old), Some(generated)) = (hist_old_id, ids.first()) else {
+        return Ok(None);
+    };
+    Ok((generated == best && !matches!(old, ParsedSeqId::Local(_))).then_some(old))
 }
 
 /// `s_UseFastaReaderDeflines` of the bioseq and its deflines (`long_seqid` false).
@@ -216,14 +220,22 @@ pub(crate) fn use_fasta_reader_deflines(
     ids: &[ParsedSeqId],
     hist_old_id: Option<&ParsedSeqId>,
     deflines: &DeflineSet,
-) -> bool {
-    match non_local_id(ids, hist_old_id) {
+) -> Result<bool, RankError> {
+    Ok(match non_local_id(ids, hist_old_id)? {
         None | Some(ParsedSeqId::Prf(_)) | Some(ParsedSeqId::Pir(_)) => true,
-        Some(_) => deflines.deflines.iter().any(|defline| {
-            find_best(&defline.ids, best_rank_score)
-                .is_some_and(|id| !matches!(id, ParsedSeqId::Local(_)))
-        }),
-    }
+        Some(_) => {
+            // `any` of NCBI's loop: the first line with a non-local best id ends it, and a failed
+            // rank ends it there.
+            for defline in &deflines.deflines {
+                if find_best(&defline.ids, best_rank_score)?
+                    .is_some_and(|id| !matches!(id, ParsedSeqId::Local(_)))
+                {
+                    return Ok(true);
+                }
+            }
+            false
+        }
+    })
 }
 
 /// `CWriteDB::ExtractBioseqDeflines` of the bioseq with `parse_ids` true, `long_ids` false and
@@ -235,22 +247,22 @@ pub(crate) fn use_fasta_reader_deflines(
 /// (`x_BuildDeflinesFromBioseq`: the one definition line of the Bioseq's ids and title
 /// descriptor; a FASTA Bioseq has no taxon.) The Bioseq always has an id, so the "No
 /// deflines" error does not occur.
-pub fn extract_bioseq_deflines(bioseq: &Bioseq, warn: Warn<'_>) -> DeflineSet {
+pub fn extract_bioseq_deflines(bioseq: &Bioseq, warn: Warn<'_>) -> Result<DeflineSet, RankError> {
     let parsed = bioseq
         .parsed
         .as_ref()
         .expect("a Bioseq read with -parse_seqids");
     if let Some(deflines) = second_parse(parsed, bioseq.is_aa, warn) {
-        if use_fasta_reader_deflines(&parsed.ids, parsed.hist_old_id.as_ref(), &deflines) {
-            return deflines;
+        if use_fasta_reader_deflines(&parsed.ids, parsed.hist_old_id.as_ref(), &deflines)? {
+            return Ok(deflines);
         }
     }
-    deflines_of_bioseq(
+    Ok(deflines_of_bioseq(
         parsed.ids.clone(),
         parsed.title_descr.clone().unwrap_or_default(),
         &[],
     )
-    .expect("a FASTA Bioseq has an id")
+    .expect("a FASTA Bioseq has an id"))
 }
 
 /// `x_BuildDeflinesFromBioseq` of a Bioseq of the ids `ids` whose descriptors give the title

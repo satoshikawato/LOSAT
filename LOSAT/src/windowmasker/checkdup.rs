@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 
 use crate::ncbi_app::Diag;
 use crate::seqid::label::both_version;
-use crate::seqid::rank::unmigrated::{find_best, text_score};
+use crate::seqid::rank::{find_best, text_score, RankError};
 use crate::seqid::ParsedSeqId;
 
 use super::counts::{post_after_output, GenomeInput};
@@ -195,15 +195,16 @@ impl Tracker<'_> {
 
 /// The label of a sequence's best id (`sequence::GetId` with `eGetId_Best`, the first id of
 /// the lowest `CSeq_id::Score`, then `GetLabel` in its default form: `lcl|1`,
-/// `gnl|BL_ORD_ID:0`).
+/// `gnl|BL_ORD_ID:0`); `Err` where the rank of a `gi` fails (a database's ids: NCBI's FASTA
+/// reader of `-checkdup` parses no ids).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:416-422,498-501
-fn best_id_label(ids: &[ParsedSeqId]) -> Vec<u8> {
+fn best_id_label(ids: &[ParsedSeqId]) -> Result<Vec<u8>, RankError> {
     let mut label = Vec::new();
-    if let Some(id) = find_best(ids, text_score) {
+    if let Some(id) = find_best(ids, text_score)? {
         both_version(id, &mut label);
     }
-    label
+    Ok(label)
 }
 
 /// `CheckDuplicates` over the input of `-mk_counts`: one read of every file, the reader's
@@ -218,7 +219,7 @@ pub(super) fn check_duplicates(input: &mut GenomeInput<'_, '_, '_>) -> Result<()
         if length < MIN_SEQ_LENGTH {
             return Ok(());
         }
-        let id = best_id_label(&record.ids);
+        let id = best_id_label(&record.ids)?;
         let data_len = (length - SAMPLE_SKIP) as usize;
         let mut tracker = Tracker {
             table: &table,

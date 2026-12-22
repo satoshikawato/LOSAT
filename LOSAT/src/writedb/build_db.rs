@@ -36,7 +36,7 @@ use crate::seqdb::alias::{DbFiles, Found};
 use crate::seqdb::column::MASK_DATA_TITLE;
 use crate::seqdb::{SearchPath, SeqDbError, SeqType};
 use crate::seqid::model::ObjectId;
-use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
+use crate::seqid::rank::{best_rank_score, find_best};
 use crate::seqid::{DeflineSet, ParsedSeqId};
 use crate::utils::os_bytes::path_of_bytes;
 
@@ -877,7 +877,7 @@ impl<'a> BuildDatabase<'a> {
                     // `x_EditHeaders` sets the taxids (`FixTaxId`); its other edits do
                     // nothing for makeblastdb's FASTA input (no GIs removed, no
                     // membership bits or leaf taxids given).
-                    let mut headers = deflines::extract_bioseq_deflines(&bioseq, &mut *warn);
+                    let mut headers = deflines::extract_bioseq_deflines(&bioseq, &mut *warn)?;
                     self.output_db.post_extracted_deflines(&headers);
                     self.post_extracted(&mut *warn)?;
                     self.taxids.fix_tax_id(&mut headers);
@@ -1232,7 +1232,7 @@ impl<'a> BuildDatabase<'a> {
                         &bioseq.ids,
                         bioseq.hist_old_id.as_ref(),
                         &set,
-                    ) {
+                    )? {
                         return Ok((set, false));
                     }
                 }
@@ -1524,7 +1524,7 @@ impl<'a> BuildDatabase<'a> {
                 let best_id = match &bioseq.parsed {
                     Some(parsed) => {
                         let mut out = Vec::new();
-                        if let Some(id) = find_best(&parsed.ids, best_rank_score) {
+                        if let Some(id) = find_best(&parsed.ids, best_rank_score)? {
                             crate::seqid::label::fasta(id, &mut out);
                         }
                         out

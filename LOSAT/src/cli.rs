@@ -789,6 +789,26 @@ impl NativeError {
     /// and `eMemoryMappingFailure` do not arise here (the reader's errors of those codes are
     /// `common::database::database_error`'s). The one producer of these reports: an exception of
     /// NCBI's that LOSAT raises where NCBI throws it becomes this error.
+    // NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+    /// The end of a run of `program` whose rank of a `gi` failed (`seqid::rank::RankError`, an
+    /// unreadable `SEQ_ID_*` value): NCBI's post of the parameter (`Error: [<program>] ...`; no
+    /// prefix for an empty name, `ncbi_exception::program_prefix`), then `CATCH_ALL`'s report of
+    /// the conversion's exception (`exception`: `Error: NCBI C++ Exception:` and its line T0,
+    /// exit status 255). The one producer of that end.
+    pub(crate) fn rank(program: &str, e: &crate::seqid::rank::RankError) -> NativeError {
+        let caught = NativeError::exception(e.exception());
+        let mut message = crate::ncbi_exception::error_post_line(
+            None,
+            crate::ncbi_exception::program_prefix(program),
+            e.post().as_bytes(),
+        );
+        message.extend_from_slice(&caught.message);
+        NativeError {
+            exit: caught.exit,
+            message,
+        }
+    }
+
     pub(crate) fn exception(e: &crate::ncbi_exception::NcbiException) -> NativeError {
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:216-229
         // NCBI reference (598d8ae6): c++/include/algo/blast/api/remote_blast.hpp:63-64

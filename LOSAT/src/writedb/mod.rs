@@ -187,6 +187,15 @@ pub enum WriteDbError {
     ClosedPipe,
 }
 
+impl From<crate::seqid::rank::RankError> for WriteDbError {
+    /// A failed rank of a `gi` (an unreadable `SEQ_ID_*` value) in makeblastdb's writer: NCBI's
+    /// post and `CATCH_ALL`'s report of the exception, exit status 255, the volumes written
+    /// before it kept (`cli::NativeError::rank`; NCBI 2.17.0 row mk_parse).
+    fn from(error: crate::seqid::rank::RankError) -> Self {
+        WriteDbError::Native(crate::cli::NativeError::rank("makeblastdb", &error))
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:248-259
 // NCBI's writer does not test whether an output file opened, a write succeeded or a
 // rename took place, so makeblastdb has no message for these failures, and LOSAT's writer

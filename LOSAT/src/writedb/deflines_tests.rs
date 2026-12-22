@@ -77,7 +77,7 @@ fn the_second_parse_splits_at_ctrl_a_and_keeps_the_spaces_of_titles() {
         parsed: Some(p),
         delta_fix: None,
     };
-    let set = extract_bioseq_deflines(&bioseq, &mut no_warn);
+    let set = extract_bioseq_deflines(&bioseq, &mut no_warn).expect("no gi rank fails");
     assert_eq!(
         titles_and_ids(&set),
         [(b"leading spaces".to_vec(), vec![refseq("NP_100008", 1)])]
@@ -118,7 +118,7 @@ fn ids_of_the_other_molecule_become_local() {
         parsed: Some(p),
         delta_fix: None,
     };
-    let set = extract_bioseq_deflines(&bioseq, &mut no_warn);
+    let set = extract_bioseq_deflines(&bioseq, &mut no_warn).expect("no gi rank fails");
     assert_eq!(
         titles_and_ids(&set),
         [(b"t".to_vec(), vec![ParsedSeqId::Local(ObjectId::Id(3))])]

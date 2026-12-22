@@ -1512,10 +1512,9 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// without cells is corrupt, but on page 1, whose rightmost child is taken. A page below the
     /// root holds at least one cell, and the search goes at most [`MAX_DEPTH`] levels deep.
     fn seek_rowid(&self, root: i32, x: i64) -> Result<Option<Payload>, ReadError> {
-        if root < 1 {
+        let Ok(root @ 1..) = u32::try_from(root) else {
             return Err(corrupt("root page of the table").into());
-        }
-        let root = root as u32;
+        };
         let mut p = self.page_hdr(root, &TABLE_KINDS)?;
         let mut depth = 0;
         let mut child = None;
@@ -1790,14 +1789,14 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // entry it reads the whole key again for the rowid, which is the taxid, and the first column
     // (OP_Column); the equality is not tested again. The second and third reads take the bytes of
     // the first, which walked the same pages.
-    /// The rowids of the index entries of parent `x`, appended to `out` in index order.
-    fn scan(&self, x: i64, out: &mut Vec<i64>) -> Result<(), ReadError> {
+    /// The rowids of the index entries of parent `x` in the index whose root page is `index_root`
+    /// (2 or more: `open_named`, `descendants`), appended to `out` in index order.
+    fn scan(&self, index_root: u32, x: i64, out: &mut Vec<i64>) -> Result<(), ReadError> {
         let mut cur = Cursor {
             levels: Vec::with_capacity(MAX_DEPTH),
             budget: self.page_count + 64,
         };
-        // 2 or more here (`open_named`, `descendants`)
-        let root = self.page_hdr(self.index_root as u32, &INDEX_KINDS)?;
+        let root = self.page_hdr(index_root, &INDEX_KINDS)?;
         if root.ncells == 0 {
             if root.kind == INDEX_LEAF {
                 return Ok(());
@@ -1926,9 +1925,9 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         }
         self.index_def.clone().map_err(ReadError::Format)?;
         let x = i64::from(taxid);
-        if self.index_root <= 0 {
+        let Ok(index_root @ 1..) = u32::try_from(self.index_root) else {
             return self.rowid_plan(x);
-        }
+        };
         // The queue and the output are the same list: `nodes[head..]` still to expand.
         let mut nodes: Vec<i64> = vec![x];
         // NCBI's `WITH RECURSIVE ... UNION ALL` (c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp) does not end for a start
@@ -1944,7 +1943,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             let cur = nodes[head];
             head += 1;
             kids.clear();
-            self.scan(cur, &mut kids)?;
+            self.scan(index_root, cur, &mut kids)?;
             for &k in &kids {
                 if seen.insert(k) {
                     nodes.push(k);

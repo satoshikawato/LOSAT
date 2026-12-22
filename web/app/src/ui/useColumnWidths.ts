@@ -27,25 +27,24 @@ const MARKS = [SORT_MARKS.ascending, SORT_MARKS.descending];
  * cells, in Chromium).
  * The list is measured when the table is mounted, when one of `keys` changes (the sources of the
  * list's texts, not the array: the list is rebuilt also where its texts stay), when a face of the
- * type arrives, and when `sample` changes size: a text "0" that the table keeps hidden in its
- * scroller (a `.column-probe`: no box on the page, out of the accessibility tree), which inherits
- * the cells' type from the scroller as they do and whose size the columns cannot change. Then the
- * list is measured if the table was hidden (`v-show`) when it was to be measured, or if the sample
- * is shown at a size other than the one of the last measurement: the cells' type was enlarged or
- * reduced while the page is open, and the texts' widths in px with it. That is a text-only zoom
- * (such as Firefox's View > Zoom > Zoom Text Only), a change of the page's base size, or a
- * browser's minimum font size set, changed or removed while the page is open where it is above the
- * cells' type before or after (one set before the page opens is in the first measurement). A page
- * zoom (the browsers' Ctrl + and - by default) scales px with the type, so the widths in px hold;
- * where a browser's text at the zoomed size is a fraction of a px wider or narrower in px, the
- * sample's size moves with it and the list is measured again. The headers' labels are set smaller
- * than the cells (styles.css, `.table-head > *`): a minimum font size between the two enlarges the
- * labels alone, which cuts no number, and a word of a label can then run past its column until the
- * list is measured again.
+ * type arrives, and when a sample changes size. The samples are the texts "0" of a `.column-probe`
+ * that the table keeps hidden in its scroller (`samples`: no box on the page, out of the
+ * accessibility tree): one inherits the cells' type from the scroller as they do, and one
+ * (`.head-sample`) takes the type of the headers' labels, smaller than the cells', from the labels'
+ * own rule (styles.css, `.table-head > *`); the columns cannot change their sizes. Then the list is
+ * measured if the table was hidden (`v-show`) when it was to be measured, or if the samples are
+ * shown at sizes other than those of the last measurement: the cells' or the labels' type was
+ * enlarged or reduced while the page is open, and the texts' widths in px with it. That is a
+ * text-only zoom (such as Firefox's View > Zoom > Zoom Text Only), a change of the page's base size,
+ * or a browser's minimum font size set, changed or removed while the page is open where it is above
+ * the labels' type before or after (one set before the page opens is in the first measurement). A
+ * page zoom (the browsers' Ctrl + and - by default) scales px with the type, so the widths in px
+ * hold; where a browser's text at the zoomed size is a fraction of a px wider or narrower in px, the
+ * samples' sizes move with it and the list is measured again.
  */
 export function useColumnWidths<T>(
   scroller: Ref<HTMLElement | undefined>,
-  sample: Ref<HTMLElement | undefined>,
+  samples: Ref<HTMLElement | undefined>,
   items: () => readonly T[],
   columns: readonly MeasuredColumn<T>[],
   keys: WatchSource[],
@@ -53,21 +52,27 @@ export function useColumnWidths<T>(
   const widths = ref<Record<string, string>>({});
   /** The table was hidden (`v-show`) when it was to be measured: it is measured when it is shown. */
   let unmeasured = false;
-  /** The sample's size at the last measurement: another one is another size of the cells' type. */
+  /** The samples' sizes at the last measurement: other ones are another size of the cells' or the labels' type. */
   let measuredType = '';
-  // Its laid-out size: its box on the screen (getBoundingClientRect) can differ in the last digits
-  // with its place on the page (Firefox).
-  const sizeOf = (element: HTMLElement | undefined): string => {
-    if (element === undefined) return '';
-    const { width, height } = getComputedStyle(element);
-    return `${width} ${height}`;
+  // The samples' laid-out sizes ('' while the table is hidden: they are not rendered); their boxes
+  // on the screen (getBoundingClientRect) can differ in the last digits with their place on the
+  // page (Firefox).
+  const typeOf = (): string => {
+    const texts = [...(samples.value?.children ?? [])];
+    if (texts.some((text) => text.getClientRects().length === 0)) return '';
+    return texts
+      .map((text) => {
+        const { width, height } = getComputedStyle(text);
+        return `${width} ${height}`;
+      })
+      .join(', ');
   };
   function measure(): void {
     const element = scroller.value;
     if (element === undefined) return;
     unmeasured = element.getClientRects().length === 0;
     if (unmeasured) return;
-    measuredType = sizeOf(sample.value);
+    measuredType = typeOf();
     const probe = document.createElement('div');
     probe.className = 'column-probe';
     probe.setAttribute('aria-hidden', 'true');
@@ -98,15 +103,15 @@ export function useColumnWidths<T>(
   let observer: ResizeObserver | undefined;
   onMounted(() => {
     measure();
-    // The sample's size cannot change with the columns' widths (they could change the table's box,
-    // which would end the observer's frame with undelivered notifications). It is 0 x 0 while the
-    // table is hidden: hidden, or shown again at the size of the last measurement, it measures
-    // nothing.
+    // The samples' sizes cannot change with the columns' widths (they could change the table's box,
+    // which would end the observer's frame with undelivered notifications). They are 0 x 0 while
+    // the table is hidden: hidden, or shown again at the sizes of the last measurement, they
+    // measure nothing.
     observer = new ResizeObserver(() => {
-      const element = sample.value;
-      if (unmeasured || (element !== undefined && element.getClientRects().length > 0 && sizeOf(element) !== measuredType)) measure();
+      const type = typeOf();
+      if (unmeasured || (type !== '' && type !== measuredType)) measure();
     });
-    if (sample.value !== undefined) observer.observe(sample.value);
+    for (const text of samples.value?.children ?? []) observer.observe(text);
     // A face of Inter that arrives later changes the texts' widths.
     document.fonts.addEventListener('loadingdone', measure);
   });

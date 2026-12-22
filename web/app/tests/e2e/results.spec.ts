@@ -2853,13 +2853,14 @@ test('on a phone the HSP table measures each subject chosen: the HSPs of a subje
 });
 
 /**
- * Opens on a phone (390 px) the results of the FakeEngine's wide values, measured: both tables'
- * scrollers carry their widths, and no value of their columns of numbers is cut.
+ * Opens on a phone (390 px) the FakeEngine's results for a query named `query` (WIDE_QUERY: its wide
+ * values), measured: both tables' scrollers carry their widths, and no value of their columns of
+ * numbers is cut.
  */
-async function openWideOnPhone(page: Page): Promise<void> {
+async function openOnPhone(page: Page, query: string): Promise<void> {
   await page.setViewportSize({ width: 390, height: 844 });
   await program(page, 'blastn');
-  await paste(page, 'query', `>${WIDE_QUERY}\n${dna(61, 120)}\n`);
+  await paste(page, 'query', `>${query}\n${dna(61, 120)}\n`);
   await paste(page, 'subject', `>s1\n${dna(62, 200)}\n`);
   await run(page, 1);
   await openRun(page, 1);
@@ -2884,7 +2885,7 @@ test('on a phone, type enlarged while the results are open: the columns of numbe
   // RH1 N6 (2026-12-22): a text-only zoom (Firefox's View > Zoom > Zoom Text Only) enlarges the type
   // and not the px; on a phone the columns of numbers are as wide as their values alone, so the
   // widths measured before cut them. Here the page's base size goes from 15 px to 20 px.
-  await openWideOnPhone(page);
+  await openOnPhone(page, WIDE_QUERY);
   await page.evaluate(() => (document.documentElement.style.fontSize = '20px'));
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('20px');
   await expect.poll(() => cutInBoth(page), { message: 'at 20 px' }).toEqual([]);
@@ -2895,7 +2896,7 @@ test("on a phone, the cells' type enlarged alone while the results are open: the
   // RH2 N1 (2026-12-23): a browser's minimum font size raised to 14 or 15 px while the results are
   // open enlarges the cells' type (13.125 px) and not the headings above the tables (15 px and
   // 15.75 px). Here the tables' type goes from 13.125 px to 15 px, the headings' stays.
-  await openWideOnPhone(page);
+  await openOnPhone(page, WIDE_QUERY);
   for (const table of ['subject-table', 'hsp-table'] as const) {
     const scroll = tableLocator(page, table).locator('.table-scroll');
     // A property of the element's style, which the table's own style binding keeps.
@@ -2903,6 +2904,46 @@ test("on a phone, the cells' type enlarged alone while the results are open: the
     await expect(scroll).toHaveCSS('font-size', '15px');
   }
   await expect.poll(() => cutInBoth(page), { message: "the tables' type at 15 px" }).toEqual([]);
+});
+
+test("on a phone, the headers' labels enlarged alone while the results are open: the columns of the Descriptions and the HSPs grow with their words", async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, 'the FakeEngine writes the values "0" and "FAKE", narrower than their headers');
+  // A browser's minimum font size of 12 or 13 px set while the results are open enlarges the
+  // headers' labels (0.86em of the cells' 13.125 px: 11.29 px) and neither the cells nor the
+  // headings; on a phone a column as wide as a word of its header ("Mismatches" over "0") is then
+  // narrower than the word. Here every element in the labels' type goes to 13 px, the measurer's
+  // copies of the labels too (a constructed style sheet: the page's CSP refuses a style element).
+  await openOnPhone(page, 'q1');
+  for (const table of ['subject-table', 'hsp-table'] as const) {
+    // The columns of numbers that a word of their header makes as wide as they are.
+    const fitted = await tableLocator(page, table)
+      .locator('.table-head')
+      .evaluate((head) =>
+        [...head.querySelectorAll<HTMLElement>('.num-head[data-col]')].flatMap((header) => {
+          const range = document.createRange();
+          const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
+          let widest = 0;
+          for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+            for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
+              range.setStart(node, word.index);
+              range.setEnd(node, word.index + word[0].length);
+              widest = Math.max(widest, range.getBoundingClientRect().width);
+            }
+          }
+          return widest >= header.getBoundingClientRect().width - 2 ? [header.dataset['col']] : [];
+        }),
+      );
+    expect(fitted, `${table}: columns as wide as a word of their header`).not.toEqual([]);
+  }
+  await page.evaluate(() => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync('.table-head > *, .column-probe > .head-sample { font-size: 13px; }');
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  });
+  for (const table of ['subject-table', 'hsp-table'] as const) {
+    await expect(tableLocator(page, table).locator('.table-head > [data-col]').first()).toHaveCSS('font-size', '13px');
+  }
+  await expect.poll(() => cutInBoth(page), { message: "the headers' labels at 13 px" }).toEqual([]);
 });
 
 test('narrow screens: the results are no wider than the screen; "Run LOSAT" opens them; the tables show the key values first', async ({ page }) => {

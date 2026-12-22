@@ -935,6 +935,10 @@ pub(crate) fn x_wide_give_back(table: &mut BlastAaLookupTable) {
 /// (`rayon::spawn`), they waited until a thread of the pool was idle, which in a search that keeps
 /// every thread busy is its end: the builds' scratch piled up (2.8x dev's max RSS).
 fn x_wide_free<G: Send + 'static>(g: G) {
+    if crate::utils::x_mapped::rgx96_inline() {
+        drop(g);
+        return;
+    }
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     {
         static TO_FREE: std::sync::OnceLock<Option<XWideFreeSender>> = std::sync::OnceLock::new();

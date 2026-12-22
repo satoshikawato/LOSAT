@@ -97,8 +97,17 @@ pub(crate) fn x_unthresholded_capacity(elements: usize, size: usize) -> usize {
 /// the capacity these buffers had when a pool took them (an `XPool` keeps only buffers of
 /// `X_MAPPED_FROM` bytes or more); the builds measured for the switch were made with it
 /// (`x_pair_lut_wide.rs` `X_WIDE_LISTS`), and none without it was measured.
+pub(crate) fn rgx96_nofloor() -> bool {
+    true
+}
+pub(crate) fn rgx96_inline() -> bool {
+    true
+}
 pub(crate) fn x_floored_capacity(elements: usize, size: usize) -> usize {
     let size = size.max(1);
+    if rgx96_nofloor() && elements.saturating_mul(size) < X_MAPPED_FROM {
+        return elements;
+    }
     if X_MAPPED_ALLOCATOR && elements.saturating_mul(size) < X_MAPPED_FROM {
         X_MAPPED_FROM.div_ceil(size)
     } else {

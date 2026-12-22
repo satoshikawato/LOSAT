@@ -985,16 +985,19 @@ impl SearchPath {
     // not read; a rooted name whose files are not there is in none of them.
     /// `SeqDB_FindBlastDBPath` of the database `dbname` (fixed delimiters) along the search path
     /// that `make` makes (`from_environment` or `current_dir`), made only where the answer
-    /// depends on its directories; `cwd_reads` says whether `CDir::GetCwd` reads the working
-    /// directory (the first directory of that path), asked for a rooted name that is there only.
-    /// Where the database is, with what `take` takes from where the look-up found it ([`Found`]:
-    /// also whether by the name's spelling, which the walk of the search path tells without
-    /// reading a directory's bytes again; the search path is dropped after `take`, before this
-    /// returns, as on dev), else that search path (`None`: a rooted name that is not there),
-    /// which NCBI's not-found message names.
+    /// depends on its directories. `cwd` holds the working directory as `CDir::GetCwd` reads it
+    /// (empty where it does not; the first directory of that path) once it is read: by the
+    /// caller, else here for a rooted name that is there (whether `GetCwd` reads it decides),
+    /// else it is the one that the made search path read, so that the look-up reads it once
+    /// (twice for a rooted name in a working directory that `GetCwd` does not read, as dev's);
+    /// it is read wherever the database is found. Where the database is, with what `take`
+    /// takes from where the look-up found it ([`Found`]: also whether by the name's spelling,
+    /// which the walk of the search path tells without reading a directory's bytes again; the
+    /// search path is dropped after `take`, before this returns, as on dev), else that search
+    /// path (`None`: a rooted name that is not there), which NCBI's not-found message names.
     pub(crate) fn find_db<T>(
         make: &dyn Fn() -> SearchPath,
-        cwd_reads: &dyn Fn() -> bool,
+        cwd: &std::cell::OnceCell<Vec<u8>>,
         dbname: Vec<u8>,
         seqtype: SeqType,
         take: impl FnOnce(&Found) -> T,
@@ -1010,7 +1013,10 @@ impl SearchPath {
             if !there {
                 return Err(None);
             }
-            if cwd_reads() {
+            if !cwd
+                .get_or_init(|| path_bytes(&ncbi_cwd()).into_owned())
+                .is_empty()
+            {
                 return Ok(Found {
                     path: dbname,
                     by_spelling: true,
@@ -1023,7 +1029,13 @@ impl SearchPath {
             .find_road(&dbname, Some(seqtype), None, None)
             .map(|(path, road)| (path, rooted || search.along_cwd(road)));
         match found {
-            Some((path, by_spelling)) => Ok(Found { path, by_spelling }.into_path(take)),
+            Some((path, by_spelling)) => {
+                let found = Found { path, by_spelling }.into_path(take);
+                // The working directory that the search path read (`from_environment`,
+                // `current_dir`), moved out of it, where the caller has not read it.
+                let _ = cwd.set(search.cwd);
+                Ok(found)
+            }
             None => Err(Some(search)),
         }
     }
@@ -1455,9 +1467,9 @@ struct Resolver<'a, 'r> {
     recurse: Vec<Vec<u8>>,
     /// The directory where a volume named in an alias file is looked for
     /// before the alias file's own directory: NCBI's "local copy", in the
-    /// current directory. `None`: the working directory, not read yet
-    /// ([`Self::local_dir`]).
-    local_dir: Option<Vec<u8>>,
+    /// current directory (the working directory as the look-up read it,
+    /// [`SearchPath::find_db`], or the directory that the caller gives).
+    local_dir: Vec<u8>,
     /// NCBI's search path, when the name is resolved as a search program
     /// resolves it (`resolve_in`). `None`: the name is the path of one
     /// database (`resolve_one_name`), and names are looked for where they
@@ -1529,17 +1541,6 @@ impl Resolver<'_, '_> {
             Some((host, shown)) => error.replace_path_prefix(host, shown),
             None => error,
         }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
-    // NCBI reads the working directory (`CDir::GetCwd`) for each volume that an alias file names,
-    // where it looks for the volume's local copy; the top-level name of a database of one volume
-    // skips the local copy (`m_SkipLocal`) and does not read it there.
-    /// The local copy's directory ([`Self::local_dir`]): the working directory as `CDir::GetCwd`
-    /// reads it ([`ncbi_cwd`]) is read here at the first volume that an alias file names, once.
-    fn local_dir(&mut self) -> &[u8] {
-        self.local_dir
-            .get_or_insert_with(|| path_bytes(&ncbi_cwd()).into_owned())
     }
 
     fn alias_path(&self, base: &[u8]) -> PathBuf {
@@ -1740,12 +1741,17 @@ impl Resolver<'_, '_> {
 
             let mut found = None;
             let mut noted = false;
+            // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
+            // NCBI reads the working directory (`CDir::GetCwd`) for each volume that an alias
+            // file names, where it looks for the volume's local copy; a top-level name with a
+            // path separator skips the local copy (`m_SkipLocal`, seqdbalias.cpp:255-259) and
+            // does not read it there. LOSAT reads it once for the whole look-up (`local_dir`).
             // The local copy, unless it is the volume beside the alias file as both are spelled
             // (the alias file's directory is the local copy's): that file is checked below, once.
             let local_base = if skip_local {
                 None
             } else {
-                Some(combine_path(self.local_dir(), base_name(entry)))
+                Some(combine_path(&self.local_dir, base_name(entry)))
                     .filter(|local_base| *local_base != base)
             };
             if let Some(local_base) = local_base {
@@ -2094,7 +2100,7 @@ pub(super) fn resolve_in_recording(
     let mut resolver = Resolver {
         seqtype,
         recurse: Vec::new(),
-        local_dir: Some(search.cwd.clone()),
+        local_dir: search.cwd.clone(),
         search: Some(search),
         record,
         display_dir: None,
@@ -2271,28 +2277,28 @@ fn resolve_one_found<T>(
     search: &dyn Fn() -> SearchPath,
     take: impl FnOnce(&Found) -> T,
 ) -> Result<(T, Result<AliasTree, SeqDbError>, Vec<Vec<u8>>), Option<SearchPath>> {
-    // The working directory is read at most once: at once as the local copy's directory of a
-    // look-up (`LocalCopy::CurrentDir`), else where `find_db` asks whether `GetCwd` reads it (a
-    // rooted name that is there) or, for the removal (`LocalCopy::Noted`), at the first volume
-    // that an alias file names ([`Resolver::local_dir`]): a removal that finds no old database,
-    // or one of one volume, reads it no more than dev's.
+    // The working directory is read once by the removal (`LocalCopy::Noted`), as by dev's (twice,
+    // as by dev's, for a rooted name in a working directory that `GetCwd` does not read): where
+    // `find_db` asks whether `GetCwd` reads it (a rooted name that is there), else by the search
+    // path that `find_db` makes (a relative name), and that read is the local copy's directory
+    // of the volumes that an alias file names. A look-up (`LocalCopy::CurrentDir`) reads it at
+    // once for the local copy, as dev's does (then its search path reads it again for a
+    // relative name, as on dev).
     let cwd = std::cell::OnceCell::new();
     if matches!(local_copy, LocalCopy::CurrentDir) {
         let _ = cwd.set(path_bytes(&ncbi_cwd()).into_owned());
     }
-    let cwd_reads = || {
-        !cwd.get_or_init(|| path_bytes(&ncbi_cwd()).into_owned())
-            .is_empty()
-    };
     let display_dir = host_display_dir(db_base, report_name);
-    let (found, taken) =
-        SearchPath::find_db(search, &cwd_reads, fix_delimiters(db_base), seqtype, take)?;
+    let (found, taken) = SearchPath::find_db(search, &cwd, fix_delimiters(db_base), seqtype, take)?;
     let mut resolver = Resolver {
         seqtype,
         recurse: Vec::new(),
         local_dir: match local_copy {
-            LocalCopy::CurrentDir | LocalCopy::Noted => cwd.into_inner(),
-            LocalCopy::Dir(dir) | LocalCopy::NotedIn(dir) => Some(dir.to_vec()),
+            // `find_db` has read it wherever it finds the name (the read here is not reached).
+            LocalCopy::CurrentDir | LocalCopy::Noted => cwd
+                .into_inner()
+                .unwrap_or_else(|| path_bytes(&ncbi_cwd()).into_owned()),
+            LocalCopy::Dir(dir) | LocalCopy::NotedIn(dir) => dir.to_vec(),
         },
         search: None,
         record: None,

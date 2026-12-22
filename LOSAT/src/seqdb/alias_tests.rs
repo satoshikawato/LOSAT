@@ -2277,10 +2277,12 @@ fn a_name_found_in_the_working_directory_is_placed_by_its_spelling() {
         std::fs::write(folder.join("db.pin"), b"").unwrap();
     }
     let text = |path: PathBuf| path.into_os_string().into_string().unwrap();
+    // `cwd_reads`: whether `GetCwd` reads the working directory, as the caller has read it.
     let find = |search: super::SearchPath, name: &str, cwd_reads: bool| {
+        let read = if cwd_reads { b"/".to_vec() } else { Vec::new() };
         super::SearchPath::find_db(
             &|| search.clone(),
-            &|| cwd_reads,
+            &std::cell::OnceCell::from(read),
             super::fix_delimiters(name.as_bytes()),
             SeqType::Protein,
             super::Found::clone,

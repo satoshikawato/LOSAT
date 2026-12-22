@@ -3848,3 +3848,15 @@ Owner-delegated, docs/decisions/OWNER_DECISIONS.d/2105.md; the criterion of Owne
 `self_p_title.faa` against `self_p` gives NCBI's XML with the database's title for v3p3's report (9,763 bytes, the
 bytes of `self_p.faa`'s run; one batch, without `BATCH_SIZE`, shows the query's own title, 9,781 bytes): LOSAT
 refuses it (row `db.x72h.bp.title.f5.reject`).
+
+## `hlbpx/`: PHI-BLAST's XML identities and query-anchored pattern rows (line DBID-HLB item hlb-phiout)
+
+- `qx1.faa`, `mqqk.pat`: a query whose round 1 with `-phi_pattern mqqk.pat` against
+  `multidb/s95pP multidb/pP multidb/pU` (prefetch off, `PRE_FETCH_SEQS_LIMIT=1`) reports hits whose lookup
+  throws: NCBI's BLAST XML writes those HSPs' Seq-align scores alone, `<Hsp_identity>0</Hsp_identity>` (PHI-BLAST's
+  search keeps a `num_ident` of 0; psiblast's makes it none, -1). Without the prefetch setting NCBI exits 2.
+- `qxy2.faa` (`qxy`, two occurrences of N-G-L-S-T) and `sp_yx.fa` (`pir|ABCD|` and `pir||ABCD`) with
+  `-parse_deflines -phi_pattern tests/fixtures/phi/nglst.pat`: every shown id is shorter than `pattern`, whose
+  length NCBI's ids' column takes (outfmt 2 and 3).
+- `q65.faa` (`qxy`'s first 65 residues, one occurrence) as its own subject with `-parse_deflines`: the subject's
+  row has the query's Seq-id, and NCBI writes the pattern row below it too (outfmt 1 and 3).

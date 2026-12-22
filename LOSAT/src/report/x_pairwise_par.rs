@@ -459,7 +459,7 @@ impl<'h> QueryGroup<'h> {
                         .filter(|(hit, _)| !hit.skips_pairwise_hsp())
                         .map(|(hsp, &index)| (hsp.hit.s_idx, index));
                     let first = shown.next();
-                    let last = shown.last().or(first).map(|(_, index)| index);
+                    let last = shown.next_back().or(first).map(|(_, index)| index);
                     let continued = first.zip(shown_last).is_some_and(|((s_idx, first), last)| {
                         starts(hit, s_idx) != HeadingStarts::Never && same_ids(last, first)
                     });

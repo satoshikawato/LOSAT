@@ -2528,6 +2528,15 @@ label.inline {
   gap: 6px;
 }
 
+/* The open list of "Download" is as wide as the buttons above it and gives the band no width of its own (contain), so
+   the buttons stay where they were when it opens, and a press on one of its items does not move it: the press keeps the
+   pressed item at least as wide as it is (press-hold.ts), and while the list's width came from the buttons' box, which the
+   list itself widened, that box became too wide for the line beside "Subject N of M", went under it, and the item went
+   down by a line between the press and its release, where it was no click (Chromium). */
+.alignments-buttons > .download-list {
+  contain: inline-size;
+}
+
 pre.subject-heading {
   max-height: none;
   margin: 8px 0 4px;

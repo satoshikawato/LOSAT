@@ -2894,9 +2894,14 @@ test('on a phone the HSP table measures each subject chosen: the HSPs of a subje
 /**
  * Opens on a phone (390 px) the FakeEngine's results for a query named `query` (WIDE_QUERY: its wide
  * values), measured: both tables' scrollers carry their widths, and no value of their columns of
- * numbers is cut.
+ * numbers is cut. Returns the errors of the page, read two frames later: the uncaught ones from the
+ * start, and those that reach the window from the end of this call, such as "ResizeObserver loop
+ * completed with undelivered notifications." (as the Dot Plot's test watches them; an uncaught page
+ * error in WebKit).
  */
-async function openOnPhone(page: Page, query: string): Promise<void> {
+async function openOnPhone(page: Page, query: string): Promise<() => Promise<string[]>> {
+  const uncaught: string[] = [];
+  page.on('pageerror', (error) => uncaught.push(String(error)));
   await page.setViewportSize({ width: 390, height: 844 });
   await program(page, 'blastn');
   await paste(page, 'query', `>${query}\n${dna(61, 120)}\n`);
@@ -2911,6 +2916,20 @@ async function openOnPhone(page: Page, query: string): Promise<void> {
     await expect(tableLocator(page, table).locator('.table-scroll')).toHaveAttribute('style', new RegExp(`--w-${column}:`));
     expect(await columnsCut(page, table, []), `${table} as first measured`).toEqual([]);
   }
+  await page.evaluate(() => {
+    const errors: string[] = [];
+    (window as unknown as { __windowErrors: string[] }).__windowErrors = errors;
+    window.addEventListener('error', (event) => errors.push(event.message));
+  });
+  return async () => [
+    ...(await page.evaluate(
+      () =>
+        new Promise<string[]>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve((window as unknown as { __windowErrors: string[] }).__windowErrors))),
+        ),
+    )),
+    ...uncaught,
+  ];
 }
 
 /** The values of the columns of numbers that the Descriptions and the HSPs cut, as columnsCut gives them. */
@@ -2924,10 +2943,11 @@ test('on a phone, type enlarged while the results are open: the columns of numbe
   // RH1 N6 (2026-12-22): a text-only zoom (Firefox's View > Zoom > Zoom Text Only) enlarges the type
   // and not the px; on a phone the columns of numbers are as wide as their values alone, so the
   // widths measured before cut them. Here the page's base size goes from 15 px to 20 px.
-  await openOnPhone(page, WIDE_QUERY);
+  const errors = await openOnPhone(page, WIDE_QUERY);
   await page.evaluate(() => (document.documentElement.style.fontSize = '20px'));
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('20px');
   await expect.poll(() => cutInBoth(page), { message: 'at 20 px' }).toEqual([]);
+  expect(await errors()).toEqual([]);
 });
 
 test("on a phone, the cells' type enlarged alone while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it", async ({ page }) => {
@@ -2935,7 +2955,7 @@ test("on a phone, the cells' type enlarged alone while the results are open: the
   // RH2 N1 (2026-12-23): a browser's minimum font size raised to 14 or 15 px while the results are
   // open enlarges the cells' type (13.125 px) and not the headings above the tables (15 px and
   // 15.75 px). Here the tables' type goes from 13.125 px to 15 px, the headings' stays.
-  await openOnPhone(page, WIDE_QUERY);
+  const errors = await openOnPhone(page, WIDE_QUERY);
   for (const table of ['subject-table', 'hsp-table'] as const) {
     const scroll = tableLocator(page, table).locator('.table-scroll');
     // A property of the element's style, which the table's own style binding keeps.
@@ -2943,6 +2963,7 @@ test("on a phone, the cells' type enlarged alone while the results are open: the
     await expect(scroll).toHaveCSS('font-size', '15px');
   }
   await expect.poll(() => cutInBoth(page), { message: "the tables' type at 15 px" }).toEqual([]);
+  expect(await errors()).toEqual([]);
 });
 
 test("on a phone, the headers' labels enlarged alone while the results are open: the columns of the Descriptions and the HSPs grow with their words", async ({ page }) => {
@@ -2952,7 +2973,7 @@ test("on a phone, the headers' labels enlarged alone while the results are open:
   // headings; on a phone a column as wide as a word of its header ("Mismatches" over "0") is then
   // narrower than the word. Here every element in the labels' type goes to 13 px, the measurer's
   // copies of the labels too (a constructed style sheet: the page's CSP refuses a style element).
-  await openOnPhone(page, 'q1');
+  const errors = await openOnPhone(page, 'q1');
   for (const table of ['subject-table', 'hsp-table'] as const) {
     // The columns of numbers that a word of their header makes as wide as they are.
     const fitted = await tableLocator(page, table)
@@ -2973,6 +2994,14 @@ test("on a phone, the headers' labels enlarged alone while the results are open:
         }),
       );
     expect(fitted, `${table}: columns as wide as a word of their header`).not.toEqual([]);
+    // The app's own rule sets the measurer's hidden text in the labels' type, at whatever size the
+    // labels take (the style sheet below names it only to raise it with them).
+    const type = (element: Element) => {
+      const { fontSize, fontWeight } = getComputedStyle(element);
+      return `${fontSize} ${fontWeight}`;
+    };
+    const label = await tableLocator(page, table).locator('.table-head > [data-col]').first().evaluate(type);
+    expect(await tableLocator(page, table).locator('.column-probe > .head-sample').evaluate(type), `${table}: the hidden text's type`).toBe(label);
   }
   await page.evaluate(() => {
     const sheet = new CSSStyleSheet();
@@ -2983,6 +3012,7 @@ test("on a phone, the headers' labels enlarged alone while the results are open:
     await expect(tableLocator(page, table).locator('.table-head > [data-col]').first()).toHaveCSS('font-size', '13px');
   }
   await expect.poll(() => cutInBoth(page), { message: "the headers' labels at 13 px" }).toEqual([]);
+  expect(await errors()).toEqual([]);
 });
 
 test('narrow screens: the results are no wider than the screen; "Run LOSAT" opens them; the tables show the key values first', async ({ page }) => {

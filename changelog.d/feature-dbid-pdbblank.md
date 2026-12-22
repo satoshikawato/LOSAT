@@ -17,8 +17,8 @@
   `lcl|CCC00003` after `gb|CCC00003.1|`, `gnl|BL_ORD_ID|4` of another sequence): NCBI BLAST+ gets no
   sequence for it either and writes it as above, and LOSAT refuses it where NCBI stops, as above.
   With `-sorthits` LOSAT also writes it where the sort puts no hit of a matching ID next to it
-  (`lcl|300` never matches `bbs|300`). Before, LOSAT refused such a sequence in every format; `losat
-  blast_formatter` still refuses it.
+  (`lcl|300` never matches `bbs|300`). Before, LOSAT refused such a sequence in every format but
+  `-outfmt 18`; `losat blast_formatter` still refuses it.
 - In `-outfmt 17` (SAM), such a sequence, a pdb ID without a chain and a sequence whose alignment
   `pdb` ID is looked up under another chain where no ID on the sequence matches (by which NCBI
   BLAST+ gets no sequence either) get no hard clip for the subject's letters after the alignment,

@@ -892,3 +892,52 @@ fn a_call_whose_formats_all_failed_at_the_reported_subject_finds_ends_there() {
         ("7", &[]),
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+// A subject whose Seq-align id finds another database sequence's record in some query batches only
+// (line DBID hlb step 2e-1, rows `db.hlb.tn.o2.*`): `BATCH_SIZE=1` and `PRE_FETCH_SEQS_LIMIT=1`,
+// pq_12 on xnN vnN, where the batch of qp1 loads xnN's record by vnN's Seq-align id and the batch of
+// qp2 vnN's own. NCBI's formatter empties its scope after each query batch, so the tables of each
+// query write the record that its batch loaded: the default and a custom table (ids, titles and
+// length) write NCBI BLAST+ 2.17.0's bytes (the rows' frozen outputs), where LOSAT refused the run
+// before. A table that reads the subject's taxonomy is still refused by name: its taxids and names
+// are the rank's, not the batch's (`tblastn::database::refuse_scoped_records`).
+#[test]
+fn tblastn_tables_write_each_query_batchs_record_of_a_subject() {
+    let test = "tblastn_tables_write_each_query_batchs_record_of_a_subject";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !super::lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let argv = [
+        "losat",
+        "tblastn",
+        "-query",
+        "tests/db_search/multidb/pq_12.faa",
+        "-db",
+        "tests/db_search/multidb/xnN tests/db_search/multidb/vnN",
+    ];
+    for (outfmt, row) in [
+        ("6", "db.hlb.tn.o2.q12.6"),
+        (
+            "6 qseqid sseqid sallseqid slen stitle pident",
+            "db.hlb.tn.o2.q12.c6",
+        ),
+    ] {
+        let (result, outputs, _) = super::support::search_refusing(&argv, &[(outfmt, false)]);
+        result.unwrap_or_else(|error| panic!("outfmt {outfmt}: {error}"));
+        let frozen = std::fs::read(format!("tests/fixtures/db_search/{row}.out")).expect(row);
+        assert_eq!(
+            String::from_utf8_lossy(&outputs[0]),
+            String::from_utf8_lossy(&frozen),
+            "outfmt {outfmt} (row {row})"
+        );
+    }
+    let refused = super::support::search_refusing(&argv, &[("6 qseqid sseqid staxids", false)])
+        .0
+        .expect_err("a table with the subject's taxids");
+    assert!(
+        refused.contains("for which the reports of some query batches only write the record"),
+        "{refused}"
+    );
+}

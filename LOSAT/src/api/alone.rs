@@ -432,7 +432,7 @@ impl AloneObserver<'_> {
 
     /// Whether this event of the search's own comes after those that the call's searches gave
     /// (`shared`, which goes down; else it is counted in `passed`).
-    fn passes(&mut self) -> bool {
+    fn after_given(&mut self) -> bool {
         match self.shared {
             0 => {
                 self.passed += 1;
@@ -472,31 +472,31 @@ impl FormatObserver for AloneObserver<'_> {
     }
 
     fn query_stats(&mut self, q_idx: usize, stats: XmlStats) {
-        if self.passes() {
+        if self.after_given() {
             self.observer.query_stats(q_idx, stats);
         }
     }
 
     fn queries_begin(&mut self) {
-        if self.passes() {
+        if self.after_given() {
             self.observer.queries_begin();
         }
     }
 
     fn batch_extensions(&mut self, extensions: i32) {
-        if self.passes() {
+        if self.after_given() {
             self.observer.batch_extensions(extensions);
         }
     }
 
     fn database_subjects(&mut self, subjects: Vec<ReportedSubject>) {
-        if self.passes() {
+        if self.after_given() {
             self.observer.database_subjects(subjects);
         }
     }
 
     fn found_subjects(&mut self, subjects: Vec<FoundSubject>) {
-        if self.passes() {
+        if self.after_given() {
             self.observer.found_subjects(subjects);
         }
     }
@@ -506,31 +506,31 @@ impl FormatObserver for AloneObserver<'_> {
     }
 
     fn subject_scores(&mut self, scores: Vec<SubjectScores>) {
-        if self.passes() {
+        if self.after_given() {
             self.observer.subject_scores(scores);
         }
     }
 
     fn pssm_query(&mut self, query: &FastaRecord) {
-        if self.passes() {
+        if self.after_given() {
             self.observer.pssm_query(query);
         }
     }
 
     fn round_begin(&mut self, query: usize, round: u32) {
-        if self.passes() {
+        if self.after_given() {
             self.observer.round_begin(query, round);
         }
     }
 
     fn rounds_converged(&mut self, query: usize) {
-        if self.passes() {
+        if self.after_given() {
             self.observer.rounds_converged(query);
         }
     }
 
     fn phi_occurrences(&mut self, occurrences: Vec<u32>) {
-        if self.passes() {
+        if self.after_given() {
             self.observer.phi_occurrences(occurrences);
         }
     }

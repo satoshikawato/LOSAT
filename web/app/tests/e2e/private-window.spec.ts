@@ -34,8 +34,8 @@
 // "Run 1 failed: The operation is insecure. A failed run keeps no results." The engine's host opened BroadcastChannels
 // on the page and in its workers to link its thread workers and the keeper of their memory to the page, and Firefox
 // refuses them there; they are MessageChannels now (packages/losat/src/infra/engine-worker/link.ts).
-import { rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { expect, type Browser, type BrowserContext, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, openApp } from './support/browser';
@@ -122,7 +122,15 @@ test('a site whose data the browser blocks keeps results in memory, with no note
 
 // A number and its unit stay on one line (line WQA's sweep, D9, 2026-11-19): at 390 px the note broke
 // "(at most 512" / "MB)". The size is joined to its unit by a no-break space, so that at no width of a
-// phone's screen (the widths below, the note's text reflowed at each) do its two words fall on two lines.
+// phone's screen, 280 to 520 px, do its two words fall on two lines. The page gives the note each width that those
+// screens give it, a pixel apart, and reflows the note's text at each, all in one call (splitsOfSize). The old sweep
+// resized the window to every fourth width and read the note at each: 122 calls, each resize a layout and a paint of
+// the whole page, which in WebKit on a busy machine passed the test's 30 s (WUX-WMF-PWIN, 2026-12-23). The note is as
+// wide as the window less the page's margins at its sides (32 px at each width of the old sweep, in each browser), and
+// no rule of the page changes its type or its margins between those widths; the test checks at the narrowest and the
+// widest window that the note grows by each pixel that the window grows.
+const PHONE_WIDTHS = { narrowest: 280, widest: 520 } as const;
+
 test("the storage note's size and its unit never fall on two lines", async ({ context }) => {
   await context.route('**/assets/data-worker-*.js', async (route) => {
     const response = await route.fetch();
@@ -135,23 +143,55 @@ test("the storage note's size and its unit never fall on two lines", async ({ co
   const page = await openApp(context);
   await expectMemoryNote(page, REFUSED_NOTE, 'SecurityError');
   const note = page.getByTestId('storage-memory-note');
-  for (let width = 280; width <= 520; width += 4) {
-    await page.setViewportSize({ width, height: 844 });
-    const lines = await note.evaluate((element) => {
-      const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+  await page.setViewportSize({ width: PHONE_WIDTHS.narrowest, height: 844 });
+  const narrowest = await note.evaluate((element) => element.getBoundingClientRect().width);
+  await page.setViewportSize({ width: PHONE_WIDTHS.widest, height: 844 });
+  const { widest, broken } = await note.evaluate(splitsOfSize, { narrowest, narrowestWindow: PHONE_WIDTHS.narrowest });
+  expect(widest - narrowest, 'the pixels that the note grows by from the narrowest window to the widest').toBe(
+    PHONE_WIDTHS.widest - PHONE_WIDTHS.narrowest,
+  );
+  expect(broken, 'the widths of the window at which "512 MB" is not on one line (lines 0: not found)').toEqual([]);
+});
+
+/**
+ * In the page: the storage note's text reflowed at each width from `narrowest` (the note's width in a window
+ * `narrowestWindow` px wide) to the note's own (the window's now), a pixel apart. Gives the note's own width, and each width of the window at
+ * which "512 MB" is not on one line, or at which the note did not take its width (`took`: the width it had). The note is
+ * left as it was.
+ */
+function splitsOfSize(
+  element: Element,
+  { narrowest, narrowestWindow }: { narrowest: number; narrowestWindow: number },
+) {
+  const note = element as HTMLElement;
+  const widest = note.getBoundingClientRect().width;
+  const broken: { window: number; lines: number; took?: number }[] = [];
+  note.style.boxSizing = 'border-box';
+  try {
+    for (let width = narrowest; width <= widest; width++) {
+      note.style.width = `${width}px`;
+      let lines = 0;
+      const walker = document.createTreeWalker(note, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
         const found = /512[\s\u00a0]MB/.exec(node.textContent ?? '');
         if (found === null) continue;
         const range = document.createRange();
         range.setStart(node, found.index);
         range.setEnd(node, found.index + found[0].length);
-        return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+        lines = new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+        break;
       }
-      return 0;
-    });
-    expect(lines, `lines of "512 MB" at ${width} px`).toBe(1);
+      const took = note.getBoundingClientRect().width;
+      if (lines !== 1 || took !== width) {
+        broken.push({ window: narrowestWindow + width - narrowest, lines, ...(took === width ? {} : { took }) });
+      }
+    }
+  } finally {
+    note.style.removeProperty('width');
+    note.style.removeProperty('box-sizing');
   }
-});
+  return { widest, broken };
+}
 
 test('a normal window whose storage fails keeps results in memory, and is not told it is a private window', async ({
   browserName,
@@ -159,12 +199,14 @@ test('a normal window whose storage fails keeps results in memory, and is not to
 }) => {
   const [folder, errorName] = STORAGE_FOLDER[browserName];
   const dir = test.info().outputPath('profile');
-  // The project's launch options (WebKit's launcher) come with `playwright`, as in support/profile.ts.
-  const options = { baseURL: test.info().project.use.baseURL! };
-  await (await playwright[browserName].launchPersistentContext(dir, options)).close();
-  await rm(join(dir, folder), { recursive: true, force: true });
+  // A new profile with a file where the folder for the sites' storage goes: the browser makes the rest of the profile
+  // and cannot make that folder. Each browser fails with the same error, word for word, as in a profile that it made
+  // itself and whose folder was then replaced by a file, which needed a start of the browser only to make the profile
+  // (WUX-WMF-PWIN, 2026-12-23: with that second start the test passed its 30 s in WebKit on a busy machine).
+  await mkdir(dirname(join(dir, folder)), { recursive: true });
   await writeFile(join(dir, folder), '');
-  const window = await playwright[browserName].launchPersistentContext(dir, options);
+  // The project's launch options (WebKit's launcher) come with `playwright`, as in support/profile.ts.
+  const window = await playwright[browserName].launchPersistentContext(dir, { baseURL: test.info().project.use.baseURL! });
   // Where the storage is not in the profile, the Data worker gets the refusal that a storage that fails gives.
   if (browserName === 'webkit' && process.platform === 'darwin') {
     await window.route('**/assets/data-worker-*.js', async (route) => {

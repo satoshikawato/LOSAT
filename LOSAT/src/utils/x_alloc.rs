@@ -12,8 +12,8 @@
 //! A freed large block goes to one idle list shared by every thread, from which the next large
 //! request of any thread takes the closest block, so that its resident pages are not faulted again
 //! (a longer block gives back its tail, a shorter one grows by `mremap`; a request for zeroed bytes
-//! hands the taken block's pages back with `madvise(MADV_DONTNEED)`, after which they read zero and
-//! are resident only where the new user touches them, as in a fresh mapping).
+//! hands the taken block's pages back to the kernel (`madvise`, `MADV_DONTNEED`), after which they
+//! read zero and are resident only where the new user touches them, as in a fresh mapping).
 //!
 //! The idle list's bounds come from the run itself, no number of LOSAT's:
 //! - capacity: the bytes of live and idle large blocks together never exceed the most bytes of live

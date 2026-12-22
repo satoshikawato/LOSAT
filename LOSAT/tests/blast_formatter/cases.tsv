@@ -4650,6 +4650,27 @@ wkfl3_Fi_13	-archive in/wkfl3_Fi.asn -outfmt 13 -out @OUT@/o.json
 wkfl3_Fi_14	-archive in/wkfl3_Fi.asn -outfmt 14 -out @OUT@/o.xml
 wkfl3_Fj_15	-archive in/wkfl3_Fj.asn -outfmt 15
 wkfl3_Fj_16	-archive in/wkfl3_Fj.asn -outfmt 16
+# Rows wkfl3_LFb_15 to wkfl3_LFm2_16 (agents WKFL3-16f and WKFL3-16g) of review 6 of item WKF-L3 (line RG-F3, ad-RG-F3-90, 2026-12-23): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes (remaining-gaps-20261112/F/f3/tmp/wkfl3/i16/f/tools/run.py; archives by i16/f/tools/mk_f.py from tmp/wkfl3/i13/cells/N2x.asn = in/wkfl3_LFa.asn to in/wkfl3_LFm2.asn; rc 0, stderr empty). The -subject Bioseqs of in/wkfl3_Fa.asn with QA {gb|AB000011.1|} and QB {gb|AB000012.1|} (the query letters) after them, in objects whose queries are the locations of a seq-loc-list (each a whole-length interval of QA or QB): XML2 and JSON add the -subject sequences again before each object 2..N, also of query locations, so a later object's lookup keeps the sequence that an earlier lookup resolved and finds two copies of any other, as with query Bioseqs. in/wkfl3_LFb.asn: object 1 [QA, QB] QA x gb1, QB x gb3, object 2 [QA] QA x NAMEX, gb3, gb1 (the third hit S0, kept from object 1); in/wkfl3_LFc.asn: object 1 QA x NAMEX, QB x gb3, then the same object 2 (the third hit two copies: the Seq-id alone, the data source's len; also at 13 and 14); in/wkfl3_LFd.asn: object 1 QA x NAMEX, gb3, gb1, QB x gb3, object 2 [QA] QA x gb1 (S1, kept); in/wkfl3_LFe.asn: object 1 [QB, QA] QB x QA, QA x NAMEX, gb3, gb1, object 2 [QA] QA x gb1 (object 1's held report of QA, written after object 2's re-add and prefetch, takes S0 for its third hit, which object 2's prefetch bound); in/wkfl3_LFm.asn: object 1 the query Bioseq Q1 x NAMEX, gb3, gb1, object 2 the location QA x gb1 (object 1's third hit S0 as in/wkfl3_Fi.asn; object 2's location, which no earlier lookup resolved, two copies: its report shows QA's Seq-id without a title and HSPs without alignment). The build before wrote other bytes for these. Unchanged by the re-add (guards): in/wkfl3_LFa.asn object 1 [QB, QA] QA x NAMEX, object 2 [QB] QB x gb1; in/wkfl3_LFa2.asn with QB x gb3 in object 1; in/wkfl3_LFf.asn object 1 [QA, QB] QA x gb3, QB x NAMEX, gb1 (the held report of QB two copies), object 2 [QA] QA x gb1; in/wkfl3_LFm2.asn object 1 the location QA x NAMEX, gb3, object 2 the query Bioseq Q1 x gb1.
+wkfl3_LFb_15	-archive in/wkfl3_LFb.asn -outfmt 15
+wkfl3_LFb_16	-archive in/wkfl3_LFb.asn -outfmt 16
+wkfl3_LFc_15	-archive in/wkfl3_LFc.asn -outfmt 15
+wkfl3_LFc_16	-archive in/wkfl3_LFc.asn -outfmt 16
+wkfl3_LFc_13	-archive in/wkfl3_LFc.asn -outfmt 13 -out @OUT@/o.json
+wkfl3_LFc_14	-archive in/wkfl3_LFc.asn -outfmt 14 -out @OUT@/o.xml
+wkfl3_LFd_15	-archive in/wkfl3_LFd.asn -outfmt 15
+wkfl3_LFd_16	-archive in/wkfl3_LFd.asn -outfmt 16
+wkfl3_LFe_15	-archive in/wkfl3_LFe.asn -outfmt 15
+wkfl3_LFe_16	-archive in/wkfl3_LFe.asn -outfmt 16
+wkfl3_LFm_15	-archive in/wkfl3_LFm.asn -outfmt 15
+wkfl3_LFm_16	-archive in/wkfl3_LFm.asn -outfmt 16
+wkfl3_LFa_15	-archive in/wkfl3_LFa.asn -outfmt 15
+wkfl3_LFa_16	-archive in/wkfl3_LFa.asn -outfmt 16
+wkfl3_LFa2_15	-archive in/wkfl3_LFa2.asn -outfmt 15
+wkfl3_LFa2_16	-archive in/wkfl3_LFa2.asn -outfmt 16
+wkfl3_LFf_15	-archive in/wkfl3_LFf.asn -outfmt 15
+wkfl3_LFf_16	-archive in/wkfl3_LFf.asn -outfmt 16
+wkfl3_LFm2_15	-archive in/wkfl3_LFm2.asn -outfmt 15
+wkfl3_LFm2_16	-archive in/wkfl3_LFm2.asn -outfmt 16
 wkfl3_Fs_15	-archive in/wkfl3_Fs.asn -outfmt 15
 wkfl3_Fs_16	-archive in/wkfl3_Fs.asn -outfmt 16
 # Rows of item XSUB (line RG-F3, agent XSUB-1 of ad-RG-F3-77, 2026-12-09): the subjects of the XML2 and JSON search target (-outfmt 13 to 16) of -subject archives whose definition lines carry two Seq-ids. NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each row run twice with identical bytes. The archives were written by NCBI BLAST+ 2.17.0's own searches with -parse_deflines -outfmt 11 (by remaining-gaps-20261112/F/f3/tmp/xsub/tools/mk_stage.py): in/xsub_bp_gA.asn (blastp, subject gi|123|gb|AAA00001.1|), in/xsub_bn_two.asn (blastn, subjects gi|123|gb|AAA00001.1| and ref|NM_000002.1|gb|AAB00002.1|), in/xsub_tn_gG.asn (tblastn, subject gi|123|gnl|mydb|abc1), in/xsub_bp_rA.asn (blastp, subject ref|NP_000001.1|gb|AAA00001.1|), in/xsub_bp_gL.asn (blastp, subject gi|123|lcl|loc1). NCBI names each subject by the id of its Seq-loc, the BestRank best of the Bioseq's ids (a gi before an accession, a GenBank accession before a RefSeq one), as its searches do.

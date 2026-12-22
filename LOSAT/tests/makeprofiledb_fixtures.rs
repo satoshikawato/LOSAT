@@ -1446,7 +1446,8 @@ fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds()
 /// exception #2199-2), with NCBI's messages and status: every file of the working directory is
 /// kept, byte for byte (the assertion that NCBI's result fails), and `b` holds the new volumes and
 /// their alias file, which opens in `b` (in the working directory the volumes there would be read
-/// first).
+/// first). The other database here holds the same two profiles, so the totals and the count of
+/// sequences cannot tell those of `b` from the working directory's (item D41OA-B4-TOT).
 #[cfg(target_os = "linux")]
 #[test]
 fn makeprofiledb_removes_the_volumes_beside_the_alias_file_of_the_database_it_replaces() {

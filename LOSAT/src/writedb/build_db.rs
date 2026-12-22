@@ -427,15 +427,16 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 // `tests/makeblastdb_replaced_database.rs`):
 //
 // * `dbpath` is one database name. NCBI's reader splits the name at spaces
-//   and double quotes, so where the absolute output path has a double quote,
-//   or resolves through a folder whose name has a space (a working directory
-//   `my data` and `-out db`), its look-up of the volumes fails and the failure
-//   is ignored: only the LMDB files removed before it are gone, the volume
-//   files stay, the new files are written over or beside them (an old alias
-//   file then hides the new database), and makeblastdb ends with exit status
-//   2 when it opens its result. LOSAT removes the whole existing database of
-//   that path and the build ends with status 0. A space typed in `-out`
-//   itself is refused at the option check, by NCBI and by LOSAT, before
+//   and double quotes, so where makeblastdb's absolute output name (the
+//   working directory and `-out`, links in `-out` not resolved) has a double
+//   quote, or a space from the working directory's path (`my data` and
+//   `-out db`), its look-up of the volumes fails and the failure is ignored:
+//   only the LMDB files removed before it are gone, the volume files stay,
+//   the new files are written over or beside them (an old alias file then
+//   hides the new database), and makeblastdb ends with exit status 2 when it
+//   opens its result. LOSAT removes the whole existing database of that path
+//   and the build ends with status 0. A space typed in `-out` itself is
+//   refused at makeblastdb's option check, by NCBI and by LOSAT, before
 //   anything is removed: not a departure.
 // * The volumes that an alias file names are those in the alias file's own
 //   directory. NCBI takes a volume of the same name in the current directory
@@ -444,7 +445,9 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   orphaned.
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
-// database the same way, so both points hold for it too.
+// database through the same look-up, with its name as typed; the first point
+// is not recorded for it (see "Not part of this exception: makeprofiledb" in
+// the record).
 /// `DeleteBlastDb`: removes the files of the database `dbpath` (and a directory
 /// of one of their names, with its contents), found along the search path that `search` makes
 /// (`find_volume_paths`); `true` when one was removed.

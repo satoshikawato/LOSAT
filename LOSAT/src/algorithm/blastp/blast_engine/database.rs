@@ -4786,16 +4786,31 @@ impl ListedTitles<'_> {
         hit_lists: &[Option<BlastpHitList>],
         rows: crate::report::tabular::SubjectFetch,
     ) -> impl Iterator<Item = usize> + '_ {
+        Self::fetched_ranks_by(hit_lists, rows, |_, hsp| hsp.num_ident)
+    }
+
+    /// `fetched_ranks` by the identities `num_ident((list index, HSP index), hsp)` of each HSP,
+    /// the indices in its hit list: the engine's counts of a `-subject` report's reads
+    /// (`EngineCounts::num_ident`, `RecordReads::add_report_reads`), the HSP's own elsewhere.
+    pub(super) fn fetched_ranks_by<'a>(
+        hit_lists: &'a [Option<BlastpHitList>],
+        rows: crate::report::tabular::SubjectFetch,
+        num_ident: impl Fn((u32, u32), &super::super::hsp::BlastpHsp) -> usize + Copy + 'a,
+    ) -> impl Iterator<Item = usize> + 'a {
         hit_lists.iter().flatten().flat_map(move |hit_list| {
             let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
             hit_list.hsplist_array[..count]
                 .iter()
-                .flat_map(move |hsp_list| {
+                .enumerate()
+                .flat_map(move |(list, hsp_list)| {
                     hsp_list
                         .hsps
                         .iter()
-                        .filter(move |hsp| rows.reads(hsp.num_ident))
-                        .map(|hsp| hsp.s_idx as usize)
+                        .enumerate()
+                        .filter(move |(index, hsp)| {
+                            rows.reads(num_ident((list as u32, *index as u32), hsp))
+                        })
+                        .map(|(_, hsp)| hsp.s_idx as usize)
                 })
         })
     }

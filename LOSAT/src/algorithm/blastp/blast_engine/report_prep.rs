@@ -5580,29 +5580,16 @@ fn seq_align_subjects(hit_list: &Option<BlastpHitList>) -> Vec<usize> {
 /// subject's own record where NCBI shows the record found before it), one for each HSP whose row
 /// reads its subject by the engine's identities (the Seq-align's `num_ident`,
 /// `EngineCounts::num_ident` of the HSP's place in the call's final hit list; PHI-BLAST's are 0,
-/// so a row of `nident` alone reads none of them).
+/// so a row of `nident` alone reads none of them), by the walk of every reader of the ranks
+/// (`ListedTitles::fetched_ranks_by`).
 fn report_reads<'l>(
     results: &'l [Option<BlastpHitList>],
     query: usize,
     engine_counts: &'l EngineCounts,
     rows: crate::report::tabular::SubjectFetch,
 ) -> impl Iterator<Item = usize> + 'l {
-    results.iter().flatten().flat_map(move |hit_list| {
-        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
-        hit_list.hsplist_array[..count]
-            .iter()
-            .enumerate()
-            .flat_map(move |(list, hsp_list)| {
-                hsp_list
-                    .hsps
-                    .iter()
-                    .enumerate()
-                    .filter(move |(index, hsp)| {
-                        let key = (query as u32, list as u32, *index as u32);
-                        rows.reads(engine_counts.num_ident(key, hsp.num_ident))
-                    })
-                    .map(|(_, hsp)| hsp.s_idx as usize)
-            })
+    database::ListedTitles::fetched_ranks_by(results, rows, move |(list, index), hsp| {
+        engine_counts.num_ident((query as u32, list, index), hsp.num_ident)
     })
 }
 

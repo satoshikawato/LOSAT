@@ -80,7 +80,9 @@ include the dual record), `q_n0_pdb1ab1.faa` the same two queries the other way 
 `q_z_pdb1ab1.faa` that query with `qz`, letters with no hit in `pdbdual`: PSIBLAST reads them in batches of one query,
 so the prefetch of `qn0`'s batch loads the dual record without the query that holds its Seq-align id and stops the run
 (exit 2), while with `qz` the query's report writes the dual record's `Hit` as the catch of its load (rows
-`db.fqb.o3.*`).
+`db.fqb.o3.*`). `q_pdb1ab1_x.faa` is the query `pdb|1AB1|A` of `pdbdualx`'s X letters: read with `-parse_deflines`, X's
+`Hit` is tied to the query, and its load throws as the lookup of `pdb|1AB1|A` gives the dual record, so its catch writes
+the dual record's length (rows `db.fqb.o3.ps.qx.*`).
 
 `q_pdbonly_two.faa` (line RG-KB item 12-exc, review L1) holds two queries: `qd4`, the letters of `pdbonly`'s `1AB4` record
 (chain 65, which loads), whose best hit is that record, then `pdq`, the duplicated record's letters, whose best hit is
@@ -585,7 +587,8 @@ def main(ncbi_bin, names):
     for name, line, letters_q in (
             ("q_dualxb.faa", "gb|AB999999.1|ABNAME|pdb|1AB1|A query title", alt_x),
             ("q_dualxd.faa", "gb|AB999997.1|ABNAMG|pdb|1AB1|A query three", record_letters(seq, 1) + alt_x),
-            ("q_dual2x.faa", "gb|AB999999.1|ABNAME|pdb|1AB1|A|pdb|1AB2|A query title", alt_x + alt_x2)):
+            ("q_dual2x.faa", "gb|AB999999.1|ABNAME|pdb|1AB1|A|pdb|1AB2|A query title", alt_x + alt_x2),
+            ("q_pdb1ab1_x.faa", "pdb|1AB1|A query of X's letters", alt_x)):
         with open(os.path.join(HERE, name), "w") as f:
             f.write(f">{line}\n{letters_q}\n")
     tags = fasta_records(TAGC)

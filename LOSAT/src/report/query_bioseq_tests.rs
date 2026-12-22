@@ -2797,6 +2797,7 @@ fn a_generated_id_find_carries_the_found_querys_bioseq() {
 // finds and a walk without writers.
 #[test]
 fn a_split_call_notes_each_scope_apart_and_outfmt_5_reads_the_runs() {
+    use crate::blastinput::app::Program;
     use crate::blastinput::query_batch::QueryScopeSpan;
     let record = |local_id: &'static str, letters: &'static [u8]| QueryRecordRef {
         believed: None,

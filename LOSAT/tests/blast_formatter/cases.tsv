@@ -4481,3 +4481,13 @@ alnmix_p167_1	-archive in/alnmix_p167.asn -outfmt 1
 alnmix_n458_1	-archive in/alnmix_n458.asn -outfmt 1
 alnmix_n209_1	-archive in/alnmix_n209.asn -outfmt 1
 alnmix_nend_1	-archive in/alnmix_nend.asn -outfmt 1
+# Rows from alnmix_m437_1 on (line RG-KB item aln-mix, fix round 1 of review rvalnmix3, agent fxaln3 of ad-RG-KB-70, 2026-12-22): NCBI BLAST+ 2.17.0, the official release build on the local machine, by remaining-gaps-20261112/K/kb/m69/fxaln3/freeze3.py (m66/alnmix2/freeze.py with the rows on its command line), every NCBI run three times with identical bytes under unshare -rn with BLAST_USAGE_REPORT=false. Hand-made BLASTN archives whose query Bioseq is a protein, by remaining-gaps-20261112/K/kb/m69/fxaln3/mk_arch.py (template c_wrap/gen/realn.asn, seed 2; rows from the review's model remaining-gaps-20261112/K/kb/m67/rvalnmix2/mergemodel.py): in/alnmix_m437.asn and in/alnmix_m717.asn, where a cut after 0 letters leaves the segment held (a start iterator names the other frame's start) and NCBI goes on to Build's exception (exit 255) after the report before the section, which LOSAT reproduces; in/alnmix_g13700.asn, in/alnmix_g5733.asn (Build's exception) and in/alnmix_g9911.asn (x_Merge's "Proper row not found"), where the second row's walk steps back from an iterator that lags behind its new start (start2_i--); in/alnmix_off36.asn (NCBI exit 255 with Build's exception) and in/alnmix_off53.asn (no end in 60 s, no record: WITHOUT_END), where a cut after 0 letters keeps a row's end() as a segment's start: LOSAT refuses (refused rows, REFUSED_ROWS, kind MergeQueryRow). The seven archives of the rows before this comment (alnmix_p106 to alnmix_nend) are written in the archive writer's form (remaining-gaps-20261112/K/kb/m69/fxaln3/asnform.py; the generators' long lines failed the round trip of read_tests.rs): one NCBI run of each of their rows gives the frozen records' bytes (alnmix_nend_1: no end in 60 s).
+alnmix_m437_1	-archive in/alnmix_m437.asn -outfmt 1
+alnmix_m437_4	-archive in/alnmix_m437.asn -outfmt 4
+alnmix_m717_1	-archive in/alnmix_m717.asn -outfmt 1
+alnmix_m717_4	-archive in/alnmix_m717.asn -outfmt 4
+alnmix_g13700_1	-archive in/alnmix_g13700.asn -outfmt 1
+alnmix_g5733_1	-archive in/alnmix_g5733.asn -outfmt 1
+alnmix_g9911_1	-archive in/alnmix_g9911.asn -outfmt 1
+alnmix_off36_1	-archive in/alnmix_off36.asn -outfmt 1
+alnmix_off53_1	-archive in/alnmix_off53.asn -outfmt 1

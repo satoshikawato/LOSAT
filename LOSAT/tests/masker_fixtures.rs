@@ -843,7 +843,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 182] = [
+const REFUSED_ROWS: [RefusedRow; 184] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -2451,7 +2451,9 @@ const REFUSED_ROWS: [RefusedRow; 182] = [
     // Item aln-mix (line RG-KB): hand-made BLASTN sections whose query id names a protein query
     // and whose rows mix the widths 1 and 3 (in/alnmix_n458.asn, in/alnmix_n209.asn): NCBI's merge
     // reads a segment it has freed and crashes (exit 139); in/alnmix_nend.asn: its merge walks a
-    // start that gives no letters again and again and never ends. LOSAT refuses before its first byte.
+    // start that gives no letters again and again and never ends; in/alnmix_off36.asn and
+    // in/alnmix_off53.asn: its merge keeps a row's end() as a segment's start and reads through it
+    // (exit 255 with Build's exception, and no end). LOSAT refuses before its first byte.
     RefusedRow {
         program: "blast_formatter",
         name: "alnmix_n458_1",
@@ -2471,6 +2473,22 @@ const REFUSED_ROWS: [RefusedRow; 182] = [
     RefusedRow {
         program: "blast_formatter",
         name: "alnmix_nend_1",
+        kind: "MergeQueryRow",
+        ncbi_status: WITHOUT_END,
+        ncbi_err: "",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_off36_1",
+        kind: "MergeQueryRow",
+        ncbi_status: 255,
+        ncbi_err: "CAlnMixSegments::Build(): Internal error: Infinite loop detected.",
+        losat_err: "a blastn alignment whose query id names a protein query sequence",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "alnmix_off53_1",
         kind: "MergeQueryRow",
         ncbi_status: WITHOUT_END,
         ncbi_err: "",

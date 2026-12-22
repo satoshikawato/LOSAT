@@ -1284,6 +1284,9 @@ pub fn run(
     if start.dry_run() {
         return start.take_log().end();
     }
+    // The call ranks Seq-ids with its own rank of a `gi`, those of the records read before it too.
+    let (_rank, ranked) = start.rank(&inputs);
+    let inputs = ranked.inputs(inputs);
     let mut log = start.take_log();
     let formats: Vec<&str> = reports.iter().map(|(outfmt, _)| *outfmt).collect();
     let (groups, threads, numbers) = searches(search, inputs, &formats, &start, &mut log)?;
@@ -1489,6 +1492,9 @@ pub fn run_to_file(
     if start.dry_run() {
         return start.take_log().end();
     }
+    // The call ranks Seq-ids with its own rank of a `gi`, those of the records read before it too.
+    let (_rank, ranked) = start.rank(&inputs);
+    let inputs = ranked.inputs(inputs);
     // tblastx writes the errors of an `-outfmt` value and of an `-out` it cannot make to its
     // `-logfile` file, as its other errors (`RunLog::failed`).
     let mut log = start.take_log();
@@ -1798,6 +1804,9 @@ pub fn run_collect(
             diagnostics,
         });
     }
+    // The call ranks Seq-ids with its own rank of a `gi`, those of the records read before it too.
+    let (_rank, ranked) = start.rank(&inputs);
+    let inputs = ranked.inputs(inputs);
     let mut log = start.take_log();
     let (groups, threads, numbers) = searches(search, inputs, formats, &start, &mut log)?;
     let mut searched: Vec<Searched> = Vec::new();

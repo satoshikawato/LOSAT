@@ -2,7 +2,8 @@
 
 use super::super::model::{ParsedSeqId, TextseqId};
 use super::{
-    best_rank_score_in, fasta_aa_score_in, fasta_na_score_in, find_best, text_score_in, GiRank,
+    adopt, best_rank_score, best_rank_score_in, enter, entered, fasta_aa_score_in,
+    fasta_na_score_in, find_best, gi_rank, text_score_in, GiRank,
 };
 
 fn embl(accession: &str, version: i32) -> ParsedSeqId {
@@ -69,4 +70,58 @@ fn the_accession_is_chosen_over_the_gi_with_gi_rank_last() {
 #[test]
 fn the_default_rank_is_ncbis_default() {
     assert_eq!(GiRank::default(), GiRank::Default);
+}
+
+// Line DBID item seqrank-env (fix round 1): the rank is a run's. A thread ranks with the rank it
+// entered (a library call's) until the guard drops, which gives back the rank it had; without one
+// it ranks with the command line's process's, else NCBI's default (the unit tests install none).
+#[test]
+fn a_thread_ranks_with_the_rank_it_entered_until_the_guard_drops() {
+    std::thread::spawn(|| {
+        assert_eq!(entered(), None);
+        assert_eq!(gi_rank(), GiRank::Default);
+        let gi = ParsedSeqId::Gi(111);
+        {
+            let _call = enter(GiRank::Last);
+            assert_eq!(gi_rank(), GiRank::Last);
+            assert_eq!(best_rank_score(&gi), 1_000_000);
+            {
+                let _inner = enter(GiRank::Default);
+                assert_eq!(entered(), Some(GiRank::Default));
+                assert_eq!(best_rank_score(&gi), 510);
+            }
+            assert_eq!(entered(), Some(GiRank::Last));
+        }
+        assert_eq!(entered(), None);
+        assert_eq!(best_rank_score(&gi), 510);
+    })
+    .join()
+    .unwrap();
+}
+
+/// Two calls at once on two threads each rank with their own rank, and a worker of a call's pool
+/// takes its call's (`adopt`, `utils::threading::with_search_pool`).
+#[test]
+fn two_calls_at_once_rank_with_their_own_ranks() {
+    let both = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for rank in [GiRank::Default, GiRank::Last] {
+            let both = &both;
+            scope.spawn(move || {
+                let _call = enter(rank);
+                both.wait();
+                assert_eq!(gi_rank(), rank);
+                let call = entered();
+                std::thread::spawn(move || {
+                    assert_eq!(gi_rank(), GiRank::Default);
+                    adopt(call);
+                    assert_eq!(gi_rank(), rank);
+                })
+                .join()
+                .unwrap();
+                both.wait();
+                assert_eq!(gi_rank(), rank);
+            });
+        }
+    });
 }

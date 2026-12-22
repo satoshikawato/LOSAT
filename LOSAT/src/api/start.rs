@@ -12,7 +12,7 @@ use std::ffi::OsStr;
 use std::io::Write;
 
 use super::error::Error;
-use super::input::Inputs;
+use super::input::{Inputs, RankedInputs};
 use super::search::Search;
 use crate::blastinput::ncbi_environment::{
     log_file, run_messages_follow_log, ApplicationSettings, ApplicationStart, DiagTarget, TextPlace,
@@ -179,10 +179,37 @@ pub(crate) struct CallStart {
 }
 
 impl CallStart {
-    /// The calling thread runs this call until the guard is dropped: the call's posts read its
-    /// own diagnostic stream (`ncbi_exception::main_diag_failbit`), not another call's.
-    pub(super) fn enter(&self) -> crate::ncbi_exception::MainDiagGuard {
-        crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone()))
+    /// The calling thread runs this call until the guards are dropped: the call's posts read its
+    /// own diagnostic stream (`ncbi_exception::main_diag_failbit`), not another call's, and its
+    /// Seq-ids rank with its own rank of a `gi` (`seqid::rank::gi_rank`, `gi_rank`).
+    pub(super) fn enter(
+        &self,
+    ) -> (
+        crate::ncbi_exception::MainDiagGuard,
+        crate::seqid::rank::RankGuard,
+    ) {
+        (
+            crate::ncbi_exception::MainDiag::enter(Some(self.diag.clone())),
+            crate::seqid::rank::enter(self.gi_rank()),
+        )
+    }
+
+    /// The calling thread ranks Seq-ids with the call's rank of a `gi` (`ApplicationSettings::
+    /// gi_rank`, of the start's environment) until the guard is dropped, the threads of the
+    /// call's pools with it (`utils::threading::with_run_pool`); and the records of `inputs`, read
+    /// before the call, ranked with it (`RankedInputs`), which the call reads in their place
+    /// (`RankedInputs::inputs`).
+    pub(super) fn rank(&self, inputs: &Inputs<'_>) -> (crate::seqid::rank::RankGuard, RankedInputs) {
+        let rank = self.gi_rank();
+        (
+            crate::seqid::rank::enter(rank),
+            RankedInputs::of(inputs, rank),
+        )
+    }
+
+    /// The call's rank of a `gi` (`ApplicationSettings::gi_rank`).
+    pub(super) fn gi_rank(&self) -> crate::seqid::rank::GiRank {
+        self.settings.gi_rank
     }
 
     // NCBI reference (598d8ae6): c++/src/corelib/ncbiapp.cpp:705-707 (cited at

@@ -1111,8 +1111,9 @@ pub struct ApplicationSettings {
     /// not: `utils::os_bytes`).
     pub blastdb: Option<Vec<u8>>,
     /// Where NCBI ranks a `gi` among the Seq-ids (`seqid::rank::GiRank`), of the variables
-    /// `SEQ_ID_RANK_VARIABLES` (`gi_rank_of`). The application start of the process installs it
-    /// for the process's ranks (`ApplicationStart::of_process`, `seqid::rank::install`).
+    /// `SEQ_ID_RANK_VARIABLES` (`gi_rank_of`): the rank of the run that this start starts. The
+    /// command line installs it for its process (`seqid::rank::install`, `cli::main_entry`); a
+    /// library call enters it for the threads that run it (`seqid::rank::enter`).
     pub gi_rank: GiRank,
     /// The one of `SEQ_ID_RANK_VARIABLES` whose value moved the GIs last (`gi_rank` is
     /// `GiRank::Last`), `None` with NCBI's default. A program that LOSAT does not run with that
@@ -2272,23 +2273,16 @@ impl ApplicationStart {
     ///
     /// `words` are the arguments after the program's name: the file of their last `-conffile`
     /// (`preparse`) is loaded in place of `<program>.ini`.
-    ///
-    /// The rank of a `gi` of its settings becomes the process's (`seqid::rank::install`): NCBI
-    /// reads its parameters once per process, and the first start's rank holds.
     pub fn of_process<S: AsRef<OsStr> + Clone>(program: &str, words: &[S]) -> ApplicationStart {
         let (conffile, is_version) = preparse_start(words);
-        let start = application_start(
+        application_start(
             program,
             conffile.as_deref(),
             is_version,
             std::env::vars_os(),
             &|name: &str| std::env::var_os(name),
             &ProcessFacts::of_this_process(),
-        );
-        if let Ok(settings) = &start.settings {
-            crate::seqid::rank::install(settings.gi_rank);
-        }
-        start
+        )
     }
 
     /// The application start of `program` in an environment of its own: the variables
@@ -2354,6 +2348,14 @@ impl ApplicationStart {
     /// of them (`settings_of` describes them).
     pub fn settings(&self) -> Result<ApplicationSettings, String> {
         self.settings.clone()
+    }
+
+    /// The rank of a `gi` of the run that this start starts (`ApplicationSettings::gi_rank`);
+    /// NCBI's default when LOSAT refuses the settings (the run then does not run).
+    pub(crate) fn gi_rank(&self) -> GiRank {
+        self.settings
+            .as_ref()
+            .map_or_else(|_| GiRank::default(), |settings| settings.gi_rank)
     }
 
     /// The configuration load's messages on `target` (`stderr` for `cerr`): `Ok(None)` after a

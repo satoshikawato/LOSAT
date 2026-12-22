@@ -101,6 +101,11 @@ fn run_main_entry() -> Result<()> {
         .map(|program| {
             crate::blastinput::ncbi_environment::ApplicationStart::of_process(program, &argv[2..])
         });
+    // The rank of a `gi` of the start is the rank of the process, its one run (`seqid::rank`):
+    // NCBI reads its parameters once per process. Nothing has ranked an id before this point.
+    if let Some(start) = &start {
+        crate::seqid::rank::install(start.gi_rank());
+    }
     // The start of the program `name`, which the entry made above when `argv` names it.
     let started = |name: &str| start.as_ref().filter(|start| start.program() == name);
     if let Some(start) = started("blastdbcmd") {

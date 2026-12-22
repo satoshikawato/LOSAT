@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use super::error::Error;
-use super::input::{Inputs, QueryEnd};
+use super::input::{Inputs, QueryEnd, RankedInputs};
 use super::local_blast::{
     FormatObserver, FormatOutput, FoundSubject, HspIndex, OutputSink, ReportOutputs,
     ReportedSubject,
@@ -194,6 +194,9 @@ impl FormatObserver for BatchObserver {
 pub struct Batches<'a> {
     search: &'a Search,
     inputs: Inputs<'a>,
+    /// The records of `inputs` ranked with the call's rank of a `gi` (`CallStart::rank`), which
+    /// the batches read in their place (`RankedInputs::inputs`).
+    ranked: RankedInputs,
     sizes: BatchSizes,
     /// The letters of each query record, which size the batches (one query of no letters for a
     /// PSSM query, one batch).
@@ -273,6 +276,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         return Ok(Batches {
             search,
             inputs,
+            ranked: RankedInputs::default(),
             sizes: BatchSizes::Fixed(0),
             skipped: vec![false; lengths.len()],
             run_scopes: None,
@@ -292,10 +296,14 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
             pssm_versions: Default::default(),
         });
     }
+    // The call ranks Seq-ids with its own rank of a `gi`, those of the records read before it too
+    // (`Batches::ranked`).
+    let (_rank, ranked) = start.rank(&inputs);
+    let call_inputs = ranked.inputs(inputs);
     // The batches' search writes the tabular format (`Batches::search_batch`), not the archive.
     check_inputs(
         search,
-        inputs,
+        call_inputs,
         &[crate::blastinput::app::output_format::TABULAR],
     )?;
     let command = start.command_ref();
@@ -303,7 +311,9 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
     // 208-221 reads it for a FASTA query only).
     let sizes = match inputs.query_file {
         Some(_) => BatchSizes::Fixed(1),
-        None => batch_sizes(command, inputs, &start).map_err(|error| Error::search(&error))?,
+        None => {
+            batch_sizes(command, call_inputs, &start).map_err(|error| Error::search(&error))?
+        }
     };
     let query_range = query_range_of(command);
     let skipped = lengths
@@ -313,11 +323,12 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
                 .is_some_and(|range| record_interval(&range, length) == RecordInterval::PastEnd)
         })
         .collect::<Vec<bool>>();
-    let run_scopes = run_scopes(search, inputs, command);
-    let count = batch_count(search, inputs);
+    let run_scopes = run_scopes(search, call_inputs, command);
+    let count = batch_count(search, call_inputs);
     Ok(Batches {
         search,
         inputs,
+        ranked,
         sizes,
         lengths,
         skipped,
@@ -478,7 +489,7 @@ impl Batches<'_> {
     /// batch follows either way).
     fn next_range(&mut self) -> (Range<usize>, bool) {
         let start = self.next_query;
-        let query = self.inputs.query;
+        let query = self.ranked.inputs(self.inputs).query;
         let (end, reached) = BatchCount::next_batch(
             self.count.as_mut(),
             &|record| query.get(record)?.believed_shared(),
@@ -505,8 +516,12 @@ impl Batches<'_> {
         range: Range<usize>,
         reads_on: bool,
     ) -> Result<(Batch, bool), Error> {
+        // The batch ranks Seq-ids with the call's rank of a `gi`, and reads the call's records
+        // ranked with it (`Batches::ranked`).
+        let _rank = crate::seqid::rank::enter(self.start.gi_rank());
+        let call_inputs = self.ranked.inputs(self.inputs);
         let ends_reading = reads_on && range.end == self.lengths.len();
-        let batch_query_end = self.inputs.query_end.filter(|_| ends_reading);
+        let batch_query_end = call_inputs.query_end.filter(|_| ends_reading);
         if ends_reading {
             self.end_pending = false;
         }
@@ -526,7 +541,7 @@ impl Batches<'_> {
         } else {
             match self.run_scopes.as_mut().map(|scopes| {
                 scopes.add_batch_records(
-                    self.inputs.query[range.clone()]
+                    call_inputs.query[range.clone()]
                         .iter()
                         .zip(&self.skipped[range.clone()])
                         .map(|(record, &skipped)| {
@@ -548,7 +563,7 @@ impl Batches<'_> {
                 |scopes| {
                     cross_batch_repeat_views(
                         scopes,
-                        self.inputs.query,
+                        call_inputs.query,
                         &self.skipped,
                         range.clone(),
                         first_searched,
@@ -561,14 +576,14 @@ impl Batches<'_> {
             (None, Vec::new())
         };
         self.searched_before += batch_searched;
-        let inputs = match self.inputs.query_file {
-            Some(_) => self.inputs,
+        let inputs = match call_inputs.query_file {
+            Some(_) => call_inputs,
             None => Inputs {
                 query: viewed_queries
                     .as_deref()
-                    .unwrap_or(&self.inputs.query[range.clone()]),
+                    .unwrap_or(&call_inputs.query[range.clone()]),
                 query_end: batch_query_end,
-                ..self.inputs
+                ..call_inputs
             },
         };
         let batch_scope = match scope_refusal {

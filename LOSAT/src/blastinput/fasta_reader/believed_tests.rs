@@ -567,3 +567,55 @@ fn subject_local_ids_are_shown_as_records() {
         );
     }
 }
+
+// Line DBID item seqrank-env (fix round 1): a record read before a library call holds its ids
+// ranked with the reading thread's rank of a `gi`; the call ranks them with its own
+// (`BelievedIds::ranked`, `FastaRecord::ranked`, `api::input::RankedInputs`). Ranked again, a
+// record is the record that a reading with that rank gives, its other fields kept.
+#[test]
+fn ids_ranked_again_are_the_ids_read_with_that_rank() {
+    use crate::seqid::rank::{enter, GiRank};
+    let fasta = b">gi|42|ref|NP_0042.1| t\nACGT\n>ref|NP_0043.1| u\nACGA\n>v\nACGG\n";
+    let read_with = |rank: GiRank| {
+        let _rank = enter(rank);
+        read(fasta, false).unwrap()
+    };
+    let default = read_with(GiRank::Default);
+    let last = read_with(GiRank::Last);
+    // The `gi` is the Seq-align id with NCBI's default, the accession with `GiRank::Last`.
+    assert_eq!(ids_of(&default[0]).best, ParsedSeqId::Gi(42));
+    assert_eq!(ids_of(&last[0]).best, ids_of(&last[0]).ids[1]);
+    assert_ne!(default[0], last[0]);
+    assert_eq!(default[0].ranked(GiRank::Last).as_ref(), Some(&last[0]));
+    assert_eq!(last[0].ranked(GiRank::Default).as_ref(), Some(&default[0]));
+    // Ids without a `gi`, a record without ids and a record of the same rank stay as they are.
+    for record in &default[1..] {
+        assert_eq!(record.ranked(GiRank::Last), None);
+    }
+    assert_eq!(default[0].ranked(GiRank::Default), None);
+    assert_eq!(
+        super::super::ranked_records(&default, GiRank::Last),
+        Some(last.clone())
+    );
+    assert_eq!(super::super::ranked_records(&default, GiRank::Default), None);
+    assert_eq!(super::super::ranked_records(&default[1..], GiRank::Last), None);
+    // The fields that do not rank the ids stay; `of_bioseq` keeps the first id as `best`.
+    let mut kept = ids_of(&default[0]).clone();
+    kept.shown = false;
+    kept.written_ids = false;
+    kept.ranged = true;
+    kept.named_molecule = Some(true);
+    let ranked = kept.ranked(GiRank::Last).unwrap();
+    assert_eq!(
+        (ranked.shown, ranked.written_ids, ranked.ranged, ranked.named_molecule),
+        (false, false, true, Some(true))
+    );
+    assert_eq!(ranked.best, kept.ids[1]);
+    let bioseq = BelievedIds::of_bioseq(kept.ids.clone(), SeqLocStrand::Unknown);
+    let bioseq_last = {
+        let _rank = enter(GiRank::Last);
+        BelievedIds::of_bioseq(kept.ids.clone(), SeqLocStrand::Unknown)
+    };
+    assert_eq!(bioseq.ranked(GiRank::Last), Some(bioseq_last));
+    assert_eq!(bioseq.best, ParsedSeqId::Gi(42));
+}

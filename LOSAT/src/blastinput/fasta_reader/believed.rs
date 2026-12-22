@@ -29,7 +29,7 @@ use crate::seqid::id_scope::{
 };
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
-use crate::seqid::rank::{best_rank_score, find_best, text_score};
+use crate::seqid::rank::{best_rank_score, find_best, gi_rank, text_score, GiRank};
 use crate::writedb::fasta_source::defline_ids::{parse_range, post_seq_id_warning_of, process_ids};
 use crate::writedb::fasta_source::reader::ReaderWarning;
 
@@ -71,15 +71,52 @@ pub struct BelievedIds {
     /// a reader that did not refuse it leaves the refusal to the archive's search
     /// (`api::input::archive_records_refusal`). Fits in the trailing padding, as `written_ids`.
     pub ranged: bool,
+    /// How the fields that rank the ids (`best`, `tabular`, `warning_id`, `local`) were made
+    /// (`ranked`). The last byte of the trailing padding.
+    ranking: Ranking,
+}
+
+/// How the fields of `BelievedIds` that rank its ids were made: with which rank of a `gi` (the
+/// run's, `seqid::rank::gi_rank`, where they were made), and whether `best` is the best of the
+/// ids by `BestRank` (`BelievedIds::new`) or the first (`BelievedIds::of_bioseq`). One byte.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ranking {
+    /// `best` by `BestRank`, with `GiRank::Default`.
+    BestDefault,
+    /// `best` by `BestRank`, with `GiRank::Last`.
+    BestLast,
+    /// `best` the first id, with `GiRank::Default`.
+    FirstDefault,
+    /// `best` the first id, with `GiRank::Last`.
+    FirstLast,
+}
+
+impl Ranking {
+    fn of(rank: GiRank, first: bool) -> Self {
+        match (rank, first) {
+            (GiRank::Default, false) => Ranking::BestDefault,
+            (GiRank::Last, false) => Ranking::BestLast,
+            (GiRank::Default, true) => Ranking::FirstDefault,
+            (GiRank::Last, true) => Ranking::FirstLast,
+        }
+    }
+
+    fn rank(self) -> GiRank {
+        match self {
+            Ranking::BestDefault | Ranking::FirstDefault => GiRank::Default,
+            Ranking::BestLast | Ranking::FirstLast => GiRank::Last,
+        }
+    }
+
+    fn first(self) -> bool {
+        matches!(self, Ranking::FirstDefault | Ranking::FirstLast)
+    }
 }
 
 impl BelievedIds {
-    /// The ids `ids` of a record.
+    /// The ids `ids` of a record, ranked with the run's rank of a `gi` (`seqid::rank::gi_rank`).
     pub(crate) fn new(ids: Vec<ParsedSeqId>, strand: SeqLocStrand) -> Self {
-        let best = find_best(&ids, best_rank_score)
-            .cloned()
-            .expect("a defline parse gives at least one id");
-        Self::with_alignment_id(ids, best, strand)
+        Self::ranked_as(ids, Ranking::of(gi_rank(), false), strand)
     }
 
     /// Records the molecule `CFastaReader::xSetSeqMol` inferred from the defline's parsed ids
@@ -95,11 +132,45 @@ impl BelievedIds {
     /// Seq), where a FASTA query's Seq-loc takes `FindBestChoice` of the ids it read
     /// (`new`).
     pub(crate) fn of_bioseq(ids: Vec<ParsedSeqId>, strand: SeqLocStrand) -> Self {
-        let first = ids.first().cloned().expect("a Bioseq with a Seq-id");
-        Self::with_alignment_id(ids, first, strand)
+        Self::ranked_as(ids, Ranking::of(gi_rank(), true), strand)
     }
 
-    fn with_alignment_id(ids: Vec<ParsedSeqId>, best: ParsedSeqId, strand: SeqLocStrand) -> Self {
+    /// These ids with the fields that rank them made with the rank of a `gi` `rank` (a library
+    /// call's, `api::input::RankedInputs`, for a record read before the call), `None` where they
+    /// are the same as these: the fields were made with `rank`, or no id is a `gi` (the only id
+    /// whose rank `rank` moves). The other fields stay.
+    pub(crate) fn ranked(&self, rank: GiRank) -> Option<Self> {
+        if self.ranking.rank() == rank
+            || !self.ids.iter().any(|id| matches!(id, ParsedSeqId::Gi(_)))
+        {
+            return None;
+        }
+        let _rank = crate::seqid::rank::enter(rank);
+        Some(Self {
+            shared: self.shared,
+            shown: self.shown,
+            named_molecule: self.named_molecule,
+            written_ids: self.written_ids,
+            ranged: self.ranged,
+            ..Self::ranked_as(
+                self.ids.clone(),
+                Ranking::of(rank, self.ranking.first()),
+                self.strand,
+            )
+        })
+    }
+
+    /// The ids `ids` (at least one), whose fields that rank them are made with the run's rank
+    /// of a `gi`, `ranking`'s.
+    fn ranked_as(ids: Vec<ParsedSeqId>, ranking: Ranking, strand: SeqLocStrand) -> Self {
+        debug_assert_eq!(ranking.rank(), gi_rank());
+        let best = if ranking.first() {
+            ids.first().cloned().expect("a Bioseq with a Seq-id")
+        } else {
+            find_best(&ids, best_rank_score)
+                .cloned()
+                .expect("a defline parse gives at least one id")
+        };
         let field = |kind| {
             let mut out = Vec::new();
             tabular_id(&ids, kind, &mut out);
@@ -127,6 +198,7 @@ impl BelievedIds {
             named_molecule: None,
             written_ids: false,
             ranged: false,
+            ranking,
         }
     }
 

@@ -985,6 +985,9 @@ fn run_app(
     run_files: &RunFiles,
     command_line: bool,
 ) -> i32 {
+    // The run ranks Seq-ids with its start's rank of a `gi` (`seqid::rank`): a library call's or
+    // LOSAT Web's run with its own, the command line's with its process's.
+    let _rank = crate::seqid::rank::enter(start.gi_rank());
     // The files that the run opens by name, which end when the run ends (`OpenFiles`), with the
     // run's command line (`OpenFiles::cmdline_args`): the process's, or LOSAT Web's words.
     let files = OpenFiles::new(run_files);

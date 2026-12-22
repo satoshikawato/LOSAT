@@ -331,6 +331,28 @@ impl RecordSource {
     }
 }
 
+/// `records` with their Seq-ids ranked with the rank of a `gi` `rank` (`FastaRecord::ranked`),
+/// `None` where every record's rank as they did (none read with `-parse_deflines`, or every one
+/// read with `rank`): the records of a library call's inputs (`api::input::RankedInputs`).
+pub(crate) fn ranked_records(
+    records: &[FastaRecord],
+    rank: crate::seqid::rank::GiRank,
+) -> Option<Vec<FastaRecord>> {
+    let mut ranked: Option<Vec<FastaRecord>> = None;
+    for (index, record) in records.iter().enumerate() {
+        let again = record.ranked(rank);
+        if again.is_some() && ranked.is_none() {
+            let mut before = Vec::with_capacity(records.len());
+            before.extend_from_slice(&records[..index]);
+            ranked = Some(before);
+        }
+        if let Some(out) = ranked.as_mut() {
+            out.push(again.unwrap_or_else(|| record.clone()));
+        }
+    }
+    ranked
+}
+
 // What the engine reads of a record: outside the library API (`api::FastaRecord`), whose types
 // these would bring along.
 #[doc(hidden)]
@@ -358,6 +380,42 @@ impl FastaRecord {
             Some(own) => own.filter(|ids| ids.shown),
             None => self.believed(),
         }
+    }
+
+    /// This record with its Seq-ids ranked with the rank of a `gi` `rank`
+    /// (`believed::BelievedIds::ranked`, its own ids' too, `RecordSource::own_ids`): a record read
+    /// before the library call whose run ranks with `rank` (`api::input::RankedInputs`); `None`
+    /// where its ids rank as they did. The local ID of a record that shows its ids is the best of
+    /// its own (`BelievedIds::bare_id`), as its reader named it.
+    pub(crate) fn ranked(&self, rank: crate::seqid::rank::GiRank) -> Option<FastaRecord> {
+        let _rank = crate::seqid::rank::enter(rank);
+        let source = self.source.as_deref()?;
+        let believed = source.believed.as_deref().and_then(|ids| ids.ranked(rank));
+        let own_ids = source
+            .own_ids()
+            .flatten()
+            .and_then(|ids| ids.ranked(rank));
+        if believed.is_none() && own_ids.is_none() {
+            return None;
+        }
+        let mut record = self.clone();
+        let named = match source.own_ids() {
+            Some(_) => own_ids.as_ref(),
+            None => believed.as_ref(),
+        };
+        if let Some(ids) = named.filter(|ids| ids.shown) {
+            record.local_id = ids.bare_id();
+        }
+        let kept = record.source.as_deref_mut().expect("the record's source");
+        if let Some(ids) = believed {
+            kept.believed = Some(std::sync::Arc::new(ids));
+        }
+        if let Some(ids) = own_ids {
+            let mut uncut = UncutSource::clone(kept.uncut.as_deref().expect("a repeated query"));
+            uncut.own_ids = Some(Some(std::sync::Arc::new(ids)));
+            kept.uncut = Some(std::sync::Arc::new(uncut));
+        }
+        Some(record)
     }
 
     /// `believed`, shared (for a reader of the records that does not hold them:

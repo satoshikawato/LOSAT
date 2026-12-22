@@ -179,8 +179,10 @@ where
         // have returned; failed construction never starts slot zero.
         let callback = unsafe { CallerCallback::new(&mut body) };
         // The workers run for the caller's run: they post to its diagnostic stream
-        // (`ncbi_exception::MainDiag`; a library call's own, or the command line's).
+        // (`ncbi_exception::MainDiag`; a library call's own, or the command line's) and rank
+        // Seq-ids with its rank of a `gi` (`seqid::rank::adopt`).
         let diag = crate::ncbi_exception::MainDiag::current();
+        let rank = crate::seqid::rank::entered();
         std::thread::scope(|scope| -> Result<()> {
             let mut caller = None;
             let pool = rayon::ThreadPoolBuilder::new()
@@ -193,6 +195,7 @@ where
                         unsafe { callback.call() };
                     } else {
                         crate::ncbi_exception::MainDiag::adopt(diag.clone());
+                        crate::seqid::rank::adopt(rank);
                     }
                 })
                 .exit_handler(|_index| {

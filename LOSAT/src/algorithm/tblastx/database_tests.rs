@@ -3,7 +3,7 @@ use super::*;
 // Line DBID item seqrank-env (2026-12-14), in place of DECISIONS 3 Q8's refusal: a variable that
 // moves the GIs to the end of NCBI's ranks (SEQ_ID_PREFER_ACCESSION_OVER_GI, SEQ_ID_AVOID_GI)
 // changes only the Seq-align ids of a database with parsed Seq-ids, which LOSAT reads through
-// the ranks of the process (`common::database::check_seqids`): such a database opens under it.
+// the ranks of the run (`common::database::check_seqids`): such a database opens under it.
 #[test]
 fn a_seq_id_variable_opens_a_database_with_parsed_seqids() {
     let path = |name: &str| {

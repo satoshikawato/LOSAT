@@ -720,6 +720,38 @@ pub struct Inputs<'a> {
     pub(crate) id_scope: Option<&'a std::sync::Arc<crate::seqid::id_scope::IdScope>>,
 }
 
+/// The records of a call's inputs ranked with the call's rank of a `gi` (`CallStart::gi_rank`).
+/// A record read before the call (`read_fasta`, `read_input_records`, a strategy's) holds its
+/// Seq-ids ranked with the rank of the thread that read it (`seqid::rank::gi_rank`), and the
+/// call's run ranks with its own start's, read from the environment at the call's start: the run
+/// reads these in place of the inputs' records (`inputs`). Each role's records are copied only
+/// where one of them ranks otherwise (`fasta_reader::ranked_records`: `-parse_deflines` ids with a
+/// `gi`, read with the other rank).
+#[derive(Default)]
+pub(super) struct RankedInputs {
+    query: Option<Vec<FastaRecord>>,
+    subject: Option<Vec<FastaRecord>>,
+}
+
+impl RankedInputs {
+    /// The records of `inputs` ranked with `rank`.
+    pub(super) fn of(inputs: &Inputs<'_>, rank: crate::seqid::rank::GiRank) -> Self {
+        Self {
+            query: crate::blastinput::fasta_reader::ranked_records(inputs.query, rank),
+            subject: crate::blastinput::fasta_reader::ranked_records(inputs.subject, rank),
+        }
+    }
+
+    /// `inputs` with the records ranked here in place of theirs.
+    pub(super) fn inputs<'r>(&'r self, inputs: Inputs<'r>) -> Inputs<'r> {
+        Inputs {
+            query: self.query.as_deref().unwrap_or(inputs.query),
+            subject: self.subject.as_deref().unwrap_or(inputs.subject),
+            ..inputs
+        }
+    }
+}
+
 impl<'a> Inputs<'a> {
     /// What the call's start reads of these inputs beyond the call's words (`Search::words`,
     /// which name each of them as the command line does) where it refuses a `-logfile` that names

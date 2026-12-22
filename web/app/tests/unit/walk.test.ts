@@ -1,7 +1,11 @@
 // The pure parts of the random walk (tests/e2e/random-walk.spec.ts): its plan covers what it
 // says, its shrinking finds a minimal reproduction within its budget, its model of the inputs
-// joins records as the data layer does, and its inputs have hits in every mode.
-import { describe, expect, it } from 'vitest';
+// joins records as the data layer does, its inputs have hits in every mode, and its oracle
+// (walk/oracle.ts) compares what the page says with what the native CLI does.
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
 import { alphabetOf, makeFixtures, pickFor, XSS_PAYLOAD } from '../e2e/walk/fixtures';
 import {
   emptyModel,
@@ -16,6 +20,19 @@ import {
   withPaste,
   type ModelSource,
 } from '../e2e/walk/model';
+import {
+  cliError,
+  DATABASE_OPTIONS,
+  databaseArgvProblems,
+  databaseNames,
+  failureWordsProblem,
+  filesUnder,
+  nativeChecksOf,
+  RUN_FOLDER,
+  runFileProblems,
+  saveWalkFile,
+  writtenPath,
+} from '../e2e/walk/oracle';
 import { BARRIER_KINDS, coverageOf, coverageTargets, createRandom, FULL_ONLY_KINDS, OPENING, planWalk, PR_KINDS, PR_SEED, stepCount, WALK_KINDS } from '../e2e/walk/plan';
 import { pairPhaseBudget, shrinkWalk } from '../e2e/walk/shrink';
 import { shellWords } from '../../src/domain/argv';
@@ -235,5 +252,109 @@ describe('walk fixtures', () => {
     expect(pickFor(fixtures.texts, fixtures.odd, 'protein', 0.1, 0.5).alphabet).toBe('protein');
     expect(pickFor(fixtures.texts, fixtures.odd, 'protein', 0.75, 0.5).alphabet).toBe('nucleotide');
     expect(fixtures.odd).toContain(pickFor(fixtures.texts, fixtures.odd, 'protein', 0.9, 0.5));
+  });
+});
+
+describe('walk oracle', () => {
+  const folders: string[] = [];
+  const folder = (): string => {
+    const made = mkdtempSync(join(tmpdir(), 'losat-walk-oracle-'));
+    folders.push(made);
+    return made;
+  };
+  afterEach(() => {
+    for (const made of folders.splice(0)) rmSync(made, { recursive: true, force: true });
+  });
+  const bytes = (text: string): Buffer => Buffer.from(text, 'utf8');
+
+  it("compares the warnings and the run's files of the run's own command only, not of the other formats' commands", () => {
+    // NCBI writes another strategy (and other warnings) for another -outfmt with -num_descriptions.
+    expect(nativeChecksOf('0', '0')).toEqual({ warnings: true, runFiles: true });
+    expect(nativeChecksOf('6', '0')).toEqual({ warnings: false, runFiles: false });
+    expect(nativeChecksOf('0', '7')).toEqual({ warnings: false, runFiles: false });
+  });
+
+  it("finds a run's file where the CLI, run in its folder, writes it", () => {
+    expect(RUN_FOLDER).toBe('run');
+    expect(writtenPath('walk.log')).toBe('run/walk.log');
+    expect(writtenPath('../walk.log')).toBe('walk.log');
+    expect(writtenPath('./out/s.asn')).toBe('run/out/s.asn');
+    expect(writtenPath('/abs/walk.log')).toBe('/abs/walk.log');
+  });
+
+  it('lists the files under a folder with / paths, but those skipped', () => {
+    const top = folder();
+    mkdirSync(join(top, 'run', 'deep'), { recursive: true });
+    writeFileSync(join(top, 'walk.log'), 'log');
+    writeFileSync(join(top, 'run', 'query.fa'), '>q\nACGT\n');
+    writeFileSync(join(top, 'run', 'deep', 'strategy.asn'), 'asn');
+    expect(Object.keys(filesUnder(top)).sort()).toEqual(['run/deep/strategy.asn', 'run/query.fa', 'walk.log']);
+    const found = filesUnder(top, new Set(['run/query.fa']));
+    expect(Object.keys(found).sort()).toEqual(['run/deep/strategy.asn', 'walk.log']);
+    expect(found['walk.log']!.toString()).toBe('log');
+  });
+
+  it("finds a run's file in both directions: offered and not written, written and not offered, and other bytes", () => {
+    const written = { 'run/strategy.asn': bytes('S'), 'walk.log': bytes('L') };
+    expect(runFileProblems({ 'strategy.asn': bytes('S'), '../walk.log': bytes('L') }, written)).toEqual([]);
+    // The CLI writes a file that the page does not offer (9ab9a8fca4 checked only the files offered).
+    const notOffered = runFileProblems({ 'strategy.asn': bytes('S') }, written);
+    expect(notOffered).toHaveLength(1);
+    expect(notOffered[0]).toContain('walk.log: the CLI writes it (1 bytes); the page offers no such file');
+    const notWritten = runFileProblems({ 'strategy.asn': bytes('S'), '../walk.log': bytes('L'), 'pssm.asn': bytes('P') }, written);
+    expect(notWritten).toEqual(['pssm.asn: the page offers it (1 bytes); the CLI writes no such file']);
+    const other = runFileProblems({ 'strategy.asn': bytes('T'), '../walk.log': bytes('L') }, written);
+    expect(other).toEqual(["strategy.asn: the page's 1 bytes differ from the CLI's 1"]);
+    // A name of the run's folder is not a name of the folder above.
+    expect(runFileProblems({ 'walk.log': bytes('L') }, { 'walk.log': bytes('L') })).toHaveLength(2);
+  });
+
+  it("names the databases of a folder's files", () => {
+    const files = ['nuc5.nin', 'nuc5.nhr', 'nuc5.nsq', 'nuc5.ntf', 'na.nal', 'nab.nal', 'prot5.pin', 'prot5.psq', 'ids.txt', 'taxdb.bti'];
+    expect(databaseNames(files)).toEqual(['na', 'nab', 'nuc5', 'prot5']);
+    expect(databaseNames(['ids.txt'])).toEqual([]);
+  });
+
+  it("checks that a database run's argv holds the database chosen and exactly the filters and masks set", () => {
+    const argv = ['blastn', '-query', 'q.fa', '-db', 'nuc5', '-taxids', '9606', '-outfmt', '0'];
+    expect(databaseArgvProblems(argv, 'nuc5', [['-taxids', '9606']])).toEqual([]);
+    expect(databaseArgvProblems(argv, 'nuc4', [['-taxids', '9606']])).toEqual(['-db "nuc5", not "nuc4"']);
+    expect(databaseArgvProblems(['blastn', '-db', 'nuc5'], 'nuc5', [['-taxids', '9606']])).toEqual(['-taxids missing, not "9606"']);
+    expect(databaseArgvProblems(argv, 'nuc5', [['-taxids', '9605']])).toEqual(['-taxids "9606", not "9605"']);
+    expect(databaseArgvProblems(argv, 'nuc5', [])).toEqual(['-taxids "9606", which the step did not set']);
+    expect(databaseArgvProblems(['blastn', '-query', 'q.fa'], 'nuc5', [])).toEqual(['-db null, not "nuc5"']);
+    // Every filter and mask of the step is judged, set or not.
+    const all = DATABASE_OPTIONS.flatMap((flag) => [flag, 'x']);
+    expect(databaseArgvProblems(['-db', 'd', ...all], 'd', [])).toHaveLength(DATABASE_OPTIONS.length);
+    expect(databaseArgvProblems(['-db', 'd', ...all], 'd', DATABASE_OPTIONS.map((flag) => [flag, 'x'] as const))).toEqual([]);
+  });
+
+  it("reads the CLI's error from its standard error: the last line, without Error:, its spaces collapsed", () => {
+    // LOSAT's engine and NCBI end an argument error with two Error: lines.
+    expect(cliError('USAGE\n  blastn ...\nError: Unknown argument: "-help"\nError:  (CArgException::eInvalidArg) Unknown argument: "-help"\n')).toBe(
+      '(CArgException::eInvalidArg) Unknown argument: "-help"',
+    );
+    expect(cliError('Warning: [blastn] Examining 5 or more matches is recommended\nBLAST query/options error: Database   not found\n\n')).toBe('BLAST query/options error: Database not found');
+    expect(cliError('')).toBe('');
+  });
+
+  it("checks a page's failure against the CLI's: the warnings shown start its standard error, and the message carries its error", () => {
+    const stderr = 'Warning: [blastn] w1\nError:  The -taxids command line option requires\n  additional data files.\n';
+    expect(failureWordsProblem('The run failed: additional data files.', 'Warning: [blastn] w1\n', stderr)).toBeUndefined();
+    // A message that is not the CLI's error, as a page that fails for a reason of its own says (9ab9a8fca4 compared only the exit status).
+    expect(failureWordsProblem('The run failed: the file was not mounted', 'Warning: [blastn] w1\n', stderr)).toContain("the CLI's error is \"additional data files.\"");
+    expect(failureWordsProblem('additional data files.', 'Warning: [blastn] w2\n', stderr)).toContain('are not the start of the CLI');
+    expect(failureWordsProblem('anything', 'Warning: [blastn] w1\n', 'Warning: [blastn] w1\n')).toContain('the CLI writes no error after the warnings shown');
+    // A refusal shows no warnings; the error's spaces and line ends count as one space on both sides.
+    expect(failureWordsProblem('Unknown argument:\n  "-help"', '', 'Error:  Unknown argument:   "-help"\n')).toBeUndefined();
+  });
+
+  it("writes a walk's record as a file of the test's output folder, which CI uploads", () => {
+    const top = folder();
+    const record = { seed: 1, walk: 2, steps: [{ kind: 'start' }] };
+    const path = saveWalkFile((name) => join(top, 'test-output', name), 'walk-shrunk.json', record);
+    expect(path).toBe(join(top, 'test-output', 'walk-shrunk.json'));
+    expect(readFileSync(path, 'utf8')).toBe(JSON.stringify(record, null, 1));
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toEqual(record);
   });
 });

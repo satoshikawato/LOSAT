@@ -4,8 +4,8 @@
 // request to another origin, no script of the inputs run, no page wider than its window, the form
 // as the walk left it; each completed run's stored outputs are the bytes that its command line
 // writes in the native CLI of the same commit, with LOSAT_WEB_NATIVE). A failing walk is shrunk to
-// a small reproduction (walk/shrink.ts), attached as walk-shrunk.json with the whole walk
-// (walk-steps.json).
+// a small reproduction (walk/shrink.ts), written to the test's output folder as walk-shrunk.json
+// beside the whole walk (walk-steps.json).
 //
 // LOSAT_WEB_WALK_LEVEL=full runs the long plan (the full-only kinds of walk/plan.ts too, and every
 // ordered pair also as adjacent steps; nightly.yml through web-walk.yml, with the engine and the native CLI),

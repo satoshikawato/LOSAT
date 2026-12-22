@@ -1,0 +1,2 @@
+Error: [blastp] Error reading CParam value SeqId/PreferAccessionOverGi
+BLAST query error: CFastaReader: Input doesn't start with a defline or comment around line 2

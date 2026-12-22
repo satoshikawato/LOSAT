@@ -1,0 +1,372 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>BLASTP 2.17.0+</b>
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=11452024&dopt=Citation">Reference for
+composition-based statistics</a>:</b>
+Alejandro A. Sch&auml;ffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: sp_mix
+           19 sequences; 1,995 total letters
+
+
+
+<b>Query=</b> q1 query one
+
+Length=105
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+Error: Error reading CParam value SeqId/PreferAccessionOverGi
+gi|777 Unknown                                                        205     2e-74
+loc2 subject 17                                                       <a href=#loc2>205</a>     2e-74
+loc3 subject 16                                                       <a href=#loc3>205</a>     2e-74
+<a title="Show report for XP_000008.1" href="https://www.ncbi.nlm.nih.gov/protein/XP_000008.1?report=genbank&log$=prottop&blast_rank=4&RID=" >XP_000008.1 </a>subject 15                                                <a href=#XP_000008.1>205</a>     2e-74
+<a title="Show report for XP_000007.2" href="https://www.ncbi.nlm.nih.gov/protein/XP_000007.2?report=genbank&log$=prottop&blast_rank=5&RID=" >XP_000007.2 </a>subject 14                                                <a href=#1003>205</a>     2e-74
+<a title="Show report for DAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/DAA00001.1?report=genbank&log$=prottop&blast_rank=6&RID=" >DAA00001.1 </a>subject 13                                                 <a href=#888>205</a>     2e-74
+<a title="Show report for AAA00006.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00006.1?report=genbank&log$=prottop&blast_rank=7&RID=" >AAA00006.1 </a>subject 12                                                 <a href=#1001>205</a>     2e-74
+<a title="Show report for BAA00002.1" href="https://www.ncbi.nlm.nih.gov/protein/BAA00002.1?report=genbank&log$=prottop&blast_rank=8&RID=" >BAA00002.1 </a>subject 11                                                 <a href=#BAA00002.1>205</a>     2e-74
+<a title="Show report for P12347" href="https://www.ncbi.nlm.nih.gov/protein/P12347?report=genbank&log$=prottop&blast_rank=9&RID=" >P12347 </a>subject 10                                                     <a href=#P12347>205</a>     2e-74
+<a title="Show report for CAA00002.1" href="https://www.ncbi.nlm.nih.gov/protein/CAA00002.1?report=genbank&log$=prottop&blast_rank=10&RID=" >CAA00002.1 </a>subject 9                                                  <a href=#CAA00002.1>205</a>     2e-74
+<a title="Show report for NP_000005.1" href="https://www.ncbi.nlm.nih.gov/protein/NP_000005.1?report=genbank&log$=prottop&blast_rank=11&RID=" >NP_000005.1 </a>subject 8                                                 <a href=#NP_000005.1>205</a>     2e-74
+<a title="Show report for NP_000003.1" href="https://www.ncbi.nlm.nih.gov/protein/NP_000003.1?report=genbank&log$=prottop&blast_rank=12&RID=" >NP_000003.1 </a>subject 7                                                 <a href=#555>205</a>     2e-74
+myseq subject 6                                                       <a href=#myseq>205</a>     2e-74
+<a title="Show report for P12346.1" href="https://www.ncbi.nlm.nih.gov/protein/P12346.1?report=genbank&log$=prottop&blast_rank=14&RID=" >P12346.1 </a>subject 5                                                    <a href=#444>205</a>     2e-74
+<a title="Show report for Q9XYZ1" href="https://www.ncbi.nlm.nih.gov/protein/Q9XYZ1?report=genbank&log$=prottop&blast_rank=15&RID=" >Q9XYZ1 </a>subject 4                                                      <a href=#Q9XYZ1>205</a>     2e-74
+<a title="Show report for 2XYZ_B" href="https://www.ncbi.nlm.nih.gov/protein/2XYZ_B?report=genbank&log$=prottop&blast_rank=16&RID=" >2XYZ_B </a>subject 3                                                      <a href=#2XYZ_B>205</a>     2e-74
+<a title="Show report for 1ABC_A" href="https://www.ncbi.nlm.nih.gov/protein/1ABC_A?report=genbank&log$=prottop&blast_rank=17&RID=" >1ABC_A </a>subject 2                                                      <a href=#333>205</a>     2e-74
+<a title="Show report for BAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/BAA00001.1?report=genbank&log$=prottop&blast_rank=18&RID=" >BAA00001.1 </a>subject 1                                                  <a href=#222>205</a>     2e-74
+<a title="Show report for CAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/CAA00001.1?report=genbank&log$=prottop&blast_rank=19&RID=" >CAA00001.1 </a>subject 0                                                  <a href=#111>205</a>     2e-74
+
+
+>mydb:xyz<a name=777></a> subject 18
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>loc2<a name=loc2></a> subject 17
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>loc3<a name=loc3></a> subject 16
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for XP_000008.1" href="https://www.ncbi.nlm.nih.gov/protein/XP_000008.1?report=genbank&log$=protalign&blast_rank=4&RID=0" >XP_000008.1</a><a name=XP_000008.1></a> subject 15
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for XP_000007.2" href="https://www.ncbi.nlm.nih.gov/protein/XP_000007.2?report=genbank&log$=protalign&blast_rank=5&RID=0" >XP_000007.2</a><a name=1003></a> subject 14
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for DAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/DAA00001.1?report=genbank&log$=protalign&blast_rank=6&RID=0" >DAA00001.1</a><a name=888></a> subject 13
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for AAA00006.1" href="https://www.ncbi.nlm.nih.gov/protein/AAA00006.1?report=genbank&log$=protalign&blast_rank=7&RID=0" >AAA00006.1</a><a name=1001></a> subject 12
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for BAA00002.1" href="https://www.ncbi.nlm.nih.gov/protein/BAA00002.1?report=genbank&log$=protalign&blast_rank=8&RID=0" >BAA00002.1</a><a name=BAA00002.1></a> subject 11
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for P12347" href="https://www.ncbi.nlm.nih.gov/protein/P12347?report=genbank&log$=protalign&blast_rank=9&RID=0" >P12347</a><a name=P12347></a> subject 10
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for CAA00002.1" href="https://www.ncbi.nlm.nih.gov/protein/CAA00002.1?report=genbank&log$=protalign&blast_rank=10&RID=0" >CAA00002.1</a><a name=CAA00002.1></a> subject 9
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for NP_000005.1" href="https://www.ncbi.nlm.nih.gov/protein/NP_000005.1?report=genbank&log$=protalign&blast_rank=11&RID=0" >NP_000005.1</a><a name=NP_000005.1></a> subject 8
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for NP_000003.1" href="https://www.ncbi.nlm.nih.gov/protein/NP_000003.1?report=genbank&log$=protalign&blast_rank=12&RID=0" >NP_000003.1</a><a name=555></a> subject 7
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+>myseq<a name=myseq></a> subject 6
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for P12346.1" href="https://www.ncbi.nlm.nih.gov/protein/P12346.1?report=genbank&log$=protalign&blast_rank=14&RID=0" >P12346.1</a><a name=444></a> subject 5
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for Q9XYZ1" href="https://www.ncbi.nlm.nih.gov/protein/Q9XYZ1?report=genbank&log$=protalign&blast_rank=15&RID=0" >Q9XYZ1</a><a name=Q9XYZ1></a> subject 4
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for 2XYZ_B" href="https://www.ncbi.nlm.nih.gov/protein/2XYZ_B?report=genbank&log$=protalign&blast_rank=16&RID=0" >2XYZ_B</a><a name=2XYZ_B></a> subject 3
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for 1ABC_A" href="https://www.ncbi.nlm.nih.gov/protein/1ABC_A?report=genbank&log$=protalign&blast_rank=17&RID=0" >1ABC_A</a><a name=333></a> subject 2
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for BAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/BAA00001.1?report=genbank&log$=protalign&blast_rank=18&RID=0" >BAA00001.1</a><a name=222></a> subject 1
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+><a title="Show report for CAA00001.1" href="https://www.ncbi.nlm.nih.gov/protein/CAA00001.1?report=genbank&log$=protalign&blast_rank=19&RID=0" >CAA00001.1</a><a name=111></a> subject 0
+Length=105
+
+ Score = 205 bits (522),  Expect = 2e-74, Method: Compositional matrix adjust.
+ Identities = 101/105 (96%), Positives = 101/105 (96%), Gaps = 0/105 (0%)
+
+Query  1    MKTAYIAKQRWISFVKSHFSRQLEERLGLIEVQAPILSRVWDGTQDNLSGAEKAVQVKVK  60
+            MKTAYIAKQRWISFVKSHFS QLEERLGLIEVQAPILSRVWDGTQDNLSG  KAVQVKVK
+Sbjct  1    MKTAYIAKQRWISFVKSHFSWQLEERLGLIEVQAPILSRVWDGTQDNLSGGGKAVQVKVK  60
+
+Query  61   ALPDAQFEVVWSLAKWKRQTLGQHDFSAGEGLYTHMKALRPDEDR  105
+            ALPDAQFEVVWSLAKWKRQT GQHDFSAGEGLYTHMKALRPDEDR
+Sbjct  61   ALPDAQFEVVWSLAKWKRQTPGQHDFSAGEGLYTHMKALRPDEDR  105
+
+
+
+Lambda      K        H
+   0.319    0.131    0.397 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 109744
+
+
+  Database: sp_mix
+    Posted date:  Dec 14, 2026  1:17 AM
+  Number of letters in database: 1,995
+  Number of sequences in database:  19
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

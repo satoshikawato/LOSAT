@@ -1,0 +1,25 @@
+# BLASTP 2.17.0+
+# Query: q1 query one
+# Database: ../db_search/sre/sp_mix
+# Fields: query id, evalue
+# 19 hits found
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+q1	1.80e-74
+# BLAST processed 1 queries

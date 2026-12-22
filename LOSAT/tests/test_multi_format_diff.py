@@ -363,6 +363,71 @@ class PostsTests(unittest.TestCase):
         self.assertEqual(self.classes(call, alone, multi(b"t\nq\n"))[0], "POSTS-DIFFER")
         self.assertEqual(self.classes(call, alone, multi(b""))[0], "POSTS-DIFFER")
 
+    def test_the_rest_of_the_diagnostics_after_a_refused_first_format_goes_with_the_first_written_format(self):
+        # Review RV_U7 R2-1: the search writes the diagnostics on after the refused first format's lines, for the
+        # formats after it (stream 3 shows them all). The first written format takes that rest: the lines that its run
+        # alone posts beyond the refused format's, against the rest with what LOSAT Web adds for it.
+        call = (W("6", False), W("7", False))
+        alone = {"6": result(1, b"", stderr=b"s\nerror of 6\n"), "7": result(0, b"b", stderr=b"s\nq\n")}
+
+        def multi(diagnostics, posts=(b"", b"")):
+            return self.web(diagnostics, list(posts), [b"", b"b"], refused=[b"error of 6", None])
+
+        self.assertEqual(self.classes(call, alone, multi(b"s\nq\n")), ["BOTH-REFUSE", "EQUAL"])
+        # The reviewer's probe: a line that no run alone posts, after or before the written format's.
+        for diagnostics in (b"s\nq\nX\n", b"s\nX\nq\n"):
+            self.assertEqual(self.classes(call, alone, multi(diagnostics)), ["BOTH-REFUSE", "POSTS-DIFFER"],
+                             diagnostics)
+        # The written format's line lost, written twice, or in its receiver instead (LOSAT Web adds it after the
+        # diagnostics: the same posts).
+        self.assertEqual(self.classes(call, alone, multi(b"s\n"))[1], "POSTS-DIFFER")
+        self.assertEqual(self.classes(call, alone, multi(b"s\nq\nq\n"))[1], "POSTS-DIFFER")
+        self.assertEqual(self.classes(call, alone, multi(b"s\n", posts=(b"", b"q\n"))), ["BOTH-REFUSE", "EQUAL"])
+        # A start that is not the refused format's is that format's row alone; the rest stays the written format's.
+        self.assertEqual(self.classes(call, alone, multi(b"t\nq\n")), ["POSTS-DIFFER", "EQUAL"])
+        rows = diff.web_rows(diff.Case("c", "blastp", [], {}, [], owns=["5"]), "[6,7]/own=5", call, alone,
+                             multi(b"s\nq\nX\n"))
+        self.assertEqual([row[9] for row in rows], ["y", "n"])
+        self.assertEqual(diff.compared_posts(1, call, alone, multi(b"s\nq\nX\n")), (b"q\n", b"q\nX\n"))
+        # The written format's handler's warnings, which LOSAT Web adds after the diagnostics: before the rest, where
+        # its run alone writes them; without them from web_calls, LOSAT Web would not add them.
+        alone["7"] = result(0, b"b", stderr=self.HANDLER + b"s\nq\n")
+        handled = (W("6", False), W("7", False, self.HANDLER))
+        self.assertEqual(self.classes(handled, alone, multi(b"s\nq\n")), ["BOTH-REFUSE", "EQUAL"])
+        self.assertEqual(self.classes(handled, alone, multi(b"s\nq\nX\n"))[1], "POSTS-DIFFER")
+        self.assertEqual(self.classes(call, alone, multi(b"s\nq\n"))[1], "POSTS-DIFFER")
+        # Several formats refused first ([6,7,0], 7 refused after the second query's warning): the first written one
+        # takes the rest, the refused later one is compared as before.
+        alone = {"6": result(1, b"", stderr=b"s\nq1\nerror of 6\n"), "7": result(1, b"", stderr=b"s\nq1\nq2\ne7\n"),
+                 "0": result(0, b"d", stderr=b"s\nq1\nq2\nq3\n")}
+        three = (W("6", False), W("7", False), W("0", False))
+
+        def refused(diagnostics):
+            return self.web(diagnostics, [b""] * 3, [b"", b"", b"d"], refused=[b"error of 6", b"e7", None])
+
+        self.assertEqual(self.classes(three, alone, refused(b"s\nq1\nq2\nq3\n")), ["BOTH-REFUSE", "BOTH-REFUSE", "EQUAL"])
+        self.assertEqual(self.classes(three, alone, refused(b"s\nq1\nX\nq2\nq3\n"))[2], "POSTS-DIFFER")
+
+    def test_a_call_that_writes_no_format_accounts_for_each_line_of_the_rest(self):
+        # Every format refused alone in a call that completes (the other search under -parse_deflines): no format
+        # takes the rest of the diagnostics, so each of its lines must be one that a later format's run alone posts
+        # beyond the first's (on the first format's row).
+        call = (W("6", False), W("7", False))
+        alone = {"6": result(1, b"", stderr=b"s\nq1\nerror of 6\n"), "7": result(1, b"", stderr=b"s\nq1\nq2\ne7\n")}
+
+        def multi(diagnostics):
+            return self.web(diagnostics, [b"", b""], [b"", b""], refused=[b"error of 6", b"e7"])
+
+        self.assertEqual(self.classes(call, alone, multi(b"s\nq1\nq2\n")), ["BOTH-REFUSE", "BOTH-REFUSE"])
+        for diagnostics in (b"s\nq1\nq2\nX\n", b"s\nq1\nq2\nq2\n", b"s\nq1\nq1\nq2\n"):
+            self.assertEqual(self.classes(call, alone, multi(diagnostics)), ["POSTS-DIFFER", "BOTH-REFUSE"],
+                             diagnostics)
+        self.assertEqual(diff.compared_posts(0, call, alone, multi(b"s\nq1\nq2\nX\n")), (b"s\nq1\n", b"s\nq1\nX\n"))
+        # A call of one format, refused: nothing may follow its posts.
+        one = (W("6", False),)
+        single = self.web(b"s\nq1\nq2\n", [b""], [b""], refused=[b"error of 6"])
+        self.assertEqual(self.classes(one, alone, single), ["POSTS-DIFFER"])
+
     def test_a_call_that_fails_with_its_own_formats_error_posts_its_run_alone(self):
         # LOSAT Web: stream 3 up to the run's error, then the error (search_all); the example: its diagnostics, then
         # the error.
@@ -385,6 +450,50 @@ class PostsTests(unittest.TestCase):
         rows = diff.web_rows(diff.Case("c", "blastp", [], {}, [], owns=["6"]), "[6*,7,0]", call, alone,
                              failed(b"s\nerror of 6\n"))
         self.assertEqual([row[9] for row in rows], ["n", "-", "y"])
+
+    def test_a_failed_call_of_the_other_search_posts_as_search_all_writes_it(self):
+        # Review RV_U7 R2-2: the other search's error (a call without a FailsCall format) does not end LOSAT Web's
+        # run; search_all writes that search's warnings, its later formats' handler warnings and its error, which
+        # stands for each of its formats.
+        call = (W("6", False), W("7", False))
+        alone = {"6": result(1, b"", stderr=b"s\nerror E\n"), "7": result(1, b"", stderr=b"s\nerror E\n")}
+
+        def failed(diagnostics, error=b"error E", refused=None, posts=(b"", b"")):
+            return diff.WebResult(1, [b""] * 2, list(refused or [None] * 2), error, diagnostics=diagnostics,
+                                  posts=list(posts))
+
+        self.assertEqual(self.classes(call, alone, failed(b"s\nerror E\n")), ["BOTH-REFUSE", "BOTH-REFUSE"])
+        # The reviewer's probe: another error, after a line that no run alone posts.
+        probe = failed(b"X\nerror OTHER\n", b"error OTHER")
+        self.assertEqual(self.classes(call, alone, probe), ["ERROR-TEXT", "ERROR-TEXT"])
+        rows = diff.web_rows(diff.Case("c", "blastp", [], {}, [], owns=["5"]), "[6,7]/own=5", call, alone, probe)
+        self.assertEqual([(row[9], row[10]) for row in rows], [("n", "error OTHER")] * 2)
+        self.assertEqual(diff.stop_rows(rows, web=True), rows)
+        # Its error with a line that no run alone posts, or without the line that they post.
+        self.assertEqual(self.classes(call, alone, failed(b"X\nerror E\n")), ["POSTS-DIFFER", "POSTS-DIFFER"])
+        self.assertEqual(self.classes(call, alone, failed(b"s\nX\nerror E\n"))[0], "POSTS-DIFFER")
+        self.assertEqual(self.classes(call, alone, failed(b"error E\n")), ["POSTS-DIFFER", "POSTS-DIFFER"])
+        # A later format's handler warnings: search_all adds them before the error; without them from web_calls, LOSAT
+        # Web would not add them.
+        alone["7"] = result(1, b"", stderr=self.HANDLER + b"s\nerror E\n")
+        handled = (W("6", False), W("7", False, self.HANDLER))
+        self.assertEqual(self.classes(handled, alone, failed(b"s\nerror E\n")), ["BOTH-REFUSE", "BOTH-REFUSE"])
+        self.assertEqual(self.classes(call, alone, failed(b"s\nerror E\n"))[1], "POSTS-DIFFER")
+        # A failed search's receivers are not shown: a later format's warning that only its receiver holds is lost.
+        alone["7"] = result(1, b"", stderr=b"s\nq\nerror E\n")
+        self.assertEqual(self.classes(call, alone, failed(b"s\nerror E\n", posts=(b"", b"q\n")))[1], "POSTS-DIFFER")
+        self.assertEqual(self.classes(call, alone, failed(b"s\nq\nerror E\n", posts=(b"", b"q\n"))),
+                         ["POSTS-DIFFER", "BOTH-REFUSE"])
+        # The search's error stands for a format refused in it: its refusal is not shown, so its error is the call's.
+        alone["7"] = result(1, b"", stderr=b"s\nerror E\n")
+        refused = failed(b"s\nerror E\n", refused=[b"error of 6", None])
+        self.assertEqual(self.classes(call, alone, refused), ["BOTH-REFUSE", "BOTH-REFUSE"])
+        alone["6"] = result(1, b"", stderr=b"s\nerror of 6\n")
+        self.assertEqual(self.classes(call, alone, refused), ["ERROR-TEXT", "BOTH-REFUSE"])
+        self.assertEqual(diff.shown_error(0, call, refused), b"error E")
+        # A format that passes alone is an over-refusal there, as before; the own search's failed call is unchanged.
+        alone["6"] = result(0, b"a", stderr=b"s\n")
+        self.assertEqual(self.classes(call, alone, failed(b"s\nerror E\n"))[0], "OVER-REFUSAL")
 
     def test_rows_stop_and_where_the_posts_differ(self):
         case = diff.Case("db.x7.bp.c", "blastp", [], {}, [], owns=["6"])
@@ -446,12 +555,18 @@ class AdapterRuleTests(unittest.TestCase):
                 "if *copy > self.lines.get(line).copied().unwrap_or(0) {", "sink.add(line);", "}", "}",
                 "for (line, copies) in copies {", "let held = self.lines.entry(line).or_default();",
                 "*held = (*held).max(copies);", "}", "}"]
-    # The lines of `search_all` that `format_posts` and `compared_posts` follow, in their order: the handler's
-    # warnings of each format, a failed run's stream 3 (the own search's warnings), the held text, then format by
-    # format the handler's warnings after the first, the receiver and the refusal.
+    # The lines of `search_all` that `format_posts`, `compared_posts` and `failed_posts` follow, in their order: the
+    # handler's warnings of each format; only the own search's error (or a fault) ends the run; a failed run's stream 3
+    # (the own search's warnings); the held text; the other search's warnings; a failed search's handler warnings after
+    # its first format and its error; then format by format the handler's warnings after the first, the receiver and
+    # the refusal.
     SEARCH_ALL = [".map(|format| handler_warnings(program, &command, format.number))",
+                  "let ends = matches!(&result, Err(failed) if position == own || failed.fault);",
                   "if position == own && !streamed {", "let _ = diagnostics.write_all(&warnings);",
-                  "let mut texts = Diagnostics::after(&outcomes[own].1);", "if index > 0 {",
+                  "let mut texts = Diagnostics::after(&outcomes[own].1);", "if position != own {",
+                  "texts.warnings(warnings, diagnostics);", "Err(failed) => {",
+                  "for handler in &handlers[position][1..] {", "texts.warnings(handler, diagnostics);",
+                  "let place = texts.error(failed, diagnostics);", "if index > 0 {",
                   "texts.warnings(&handlers[position][index], diagnostics);",
                   "texts.warnings(&done.later[index], diagnostics);", "let place = texts.error(refused, diagnostics);"]
 
@@ -480,8 +595,8 @@ class AdapterRuleTests(unittest.TestCase):
                              "follow it, then this pin")
         body = iter(self.code_of(text, "fn search_all("))
         for line in self.SEARCH_ALL:
-            self.assertIn(line, body, f"search_all of {self.ADAPTER} changed: make multi_format_diff.format_posts and "
-                          "compared_posts follow it, then this pin")
+            self.assertIn(line, body, f"search_all of {self.ADAPTER} changed: make multi_format_diff.format_posts, "
+                          "compared_posts and failed_posts follow it, then this pin")
 
 
 class NotRunTests(unittest.TestCase):

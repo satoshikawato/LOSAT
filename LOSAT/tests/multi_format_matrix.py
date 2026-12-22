@@ -809,8 +809,7 @@ def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | Non
                 counts.skipped[f"{case.program} call ({diff.NOT_RUN_WEB['silent']})"] += 1
                 continue
             for position, row in enumerate(diff.web_rows(case, text, call, results, multi)):
-                error = multi.refused[position] if multi.refused[position] is not None else (
-                    multi.error if multi.rc else None)
+                error = diff.shown_error(position, call, multi)
                 result = results[call[position].outfmt]
                 posts = diff.compared_posts(position, call, results, multi) if row[3] == "POSTS-DIFFER" else None
                 rows.append(finished(row, "web", result, multi.streams[position], error, posts))

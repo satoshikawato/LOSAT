@@ -28,7 +28,7 @@ export type DescribedPanel = 'search-panel' | 'wm-panel' | 'ms-panel' | 'mk-pane
  * tool tabs had waited 60 s. `described` adds it to the test's time limit while it waits (withStepTime), for every
  * describe: after the page opens, after each change of the program or task (`program`), and in each tool tab. Each one
  * waits for the engine, whose time follows the load, and not for the test's own work. In a test with Playwright's
- * default 30 s (102 of the 605 tests that `playwright test --list` gives for Chromium keep it) the test's limit had
+ * default 30 s (about a sixth of the tests that `playwright test --list` gives for Chromium keep it) the test's limit had
  * come first, and the describe never had this time (line WUX, WUX-WMF-OPENAPP, 2026-12-23).
  */
 export const ENGINE_DESCRIBE_TIMEOUT = 60_000;

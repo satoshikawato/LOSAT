@@ -22,7 +22,7 @@
 // (STORAGE_START_TIMEOUT, ENGINE_DESCRIBE_TIMEOUT, ENGINE_CHECK_TIMEOUT, 60 s each), an input source's read and its
 // check (SOURCE_READ_TIMEOUT, 30 s), a tool tab's files read (TOOL_FILES_READ_TIMEOUT, 60 s), a download
 // (DOWNLOAD_TIMEOUT, 60 s) and a run's end (RUN_END_TIMEOUT, 120 s, or the bound that the test gives `waitStatus`).
-// Without it, a test with Playwright's default 30 s (102 of the 605 tests that `playwright test --list` gives for
+// Without it, a test with Playwright's default 30 s (about a sixth of the tests that `playwright test --list` gives for
 // Chromium) stopped at its own limit before the step's bound: the step never had its time, and the test failed by "Test
 // timeout of 30000ms exceeded" instead of the step's name (line WUX, WUX-WMF-OPENAPP, 2026-12-23). A helper's wait whose
 // bound is 30 s or more is one of these: support/ names no such bound outside them.

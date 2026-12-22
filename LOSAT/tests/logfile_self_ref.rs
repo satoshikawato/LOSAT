@@ -2879,12 +2879,14 @@ fn a_running_executable_as_the_alias_file_is_read_as_its_open_to_write_says() {
 // RL4 item access-one-form (review S54 of #2036, finding I2): the `-logfile` check asks whether
 // the run's write of a new alias file opens with the IDs and the capabilities that the open has
 // (`utils::open_access::open_permits`, src/utils/open_access.rs), not with the real IDs and no
-// capabilities, which `access` uses for a user other than root (access(2)). A user namespace that
+// capabilities, which `access` uses for a user other than root (access(2)), where Linux has
+// `faccessat2` (5.8 and later; before, the check asks as `access` does). A user namespace that
 // keeps its capabilities (`unshare --user --map-current-user --keep-caps`) runs the test's user
 // with `CAP_DAC_OVERRIDE` over its own files, so that its open makes a file in a folder of mode
-// 0555, where `access` says that it does not (probe of 2026-12-22). The test is skipped where the
-// system makes no such namespace: no `unshare` (or one older than util-linux 2.38), or a profile
-// that refuses unprivileged user namespaces or their capabilities (AppArmor on Ubuntu may).
+// 0555, where `access` says that it does not (probe of 2026-12-22). The test is skipped on Linux
+// before 5.8 and where the system makes no such namespace: no `unshare` (or one older than
+// util-linux 2.38), or a profile that refuses unprivileged user namespaces or their capabilities
+// (AppArmor on Ubuntu may).
 #[cfg(target_os = "linux")]
 #[test]
 fn a_new_alias_file_is_read_as_the_open_with_the_run_s_capabilities_says() {
@@ -2902,6 +2904,17 @@ fn a_new_alias_file_is_read_as_the_open_with_the_run_s_capabilities_says() {
         let _ = fs::set_permissions(&sub, fs::Permissions::from_mode(0o755));
         let _ = fs::remove_dir_all(&dir);
     };
+    // Linux's version (`major.minor...`): `faccessat2` came in 5.8.
+    let has_faccessat2 = fs::read_to_string("/proc/sys/kernel/osrelease").is_ok_and(|release| {
+        let mut parts = release.split(|c: char| !c.is_ascii_digit());
+        let mut number = || parts.next().and_then(|part| part.parse::<u32>().ok());
+        (number(), number()) >= (Some(5), Some(8))
+    });
+    if !has_faccessat2 {
+        eprintln!("Linux older than 5.8 (no faccessat2): skipped");
+        remove();
+        return;
+    }
     let keeps_caps = Command::new("unshare")
         .args(KEEPS_CAPS)
         .arg("touch")

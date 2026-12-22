@@ -316,6 +316,27 @@ input[type='radio'] {
   color: var(--header-muted);
 }
 
+/* "Getting started", at the right end of the logo's row at every width. */
+.app-header button.link {
+  margin-left: auto;
+  color: var(--header-fg);
+}
+
+.app-header button.link:hover {
+  color: var(--header-muted);
+}
+
+.app-header button.link:focus-visible {
+  outline-color: var(--header-fg);
+}
+
+@media (max-width: 800px) {
+  .app-header .tagline {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+
 /* The logo (DW-43) in place of the heading's word, 24 px high. The header's row centres it on the
    tagline (Owner: on the tagline's baseline the logo looked lifted), which puts the middle of the
    logo at the middle of the tagline's capitals. */
@@ -541,6 +562,90 @@ input[type='radio'] {
 .page-footer ul {
   margin: 4px 0 0;
   padding-left: 20px;
+}
+
+/* What a button of the header or the footer opens beside the tabs: "Getting started", "Test this browser". */
+.page-part {
+  margin: 16px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--group);
+}
+
+.page-part-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.page-part h2 {
+  margin: 0;
+}
+
+.page-part ol {
+  margin: 6px 0 0;
+  padding-left: 1.6em;
+}
+
+.page-part li {
+  margin: 4px 0;
+}
+
+.page-part p {
+  margin: 8px 0;
+}
+
+/* Not flush with the window's edge when it is scrolled into view. */
+.self-test-controls {
+  scroll-margin-bottom: 10px;
+}
+
+.self-test-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.self-test-summary {
+  font-weight: 600;
+}
+
+.page-part .warning {
+  margin-bottom: 12px;
+}
+
+.page-part .warning p {
+  margin-top: 0;
+}
+
+.self-test-cases {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.self-test-cases :is(th, td) {
+  padding: 4px 12px 4px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+  white-space: nowrap;
+}
+
+/* The outcomes take the rest of the row, and a failure's message wraps in it. */
+.self-test-cases :is(th, td):last-child {
+  width: 100%;
+  padding-right: 0;
+  white-space: normal;
+}
+
+.page-part pre {
+  margin: 8px 0 0;
+  font-family: var(--mono);
+  font-size: 0.88em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* One column, as NCBI's pages: the search form or the results take the width, and LOSAT's

@@ -60,7 +60,7 @@ export interface ReleaseUpdatesDeps {
   readonly releases: ReleasePort;
   /** Settles once the engine's files have loaded, or could not: what a first visit downloads must not delay them. */
   readonly engineLoaded: () => Promise<unknown>;
-  /** The runs: one that is being prepared may still load a part of the engine. */
+  /** The runs and the self-test: one that is being prepared may still load a part of the engine. */
   readonly runs: Store<AppState>;
   readonly page: Pick<PagePort, 'onVisibilityChange'>;
   /** What a reload ends or loses, and the reload (application/attention.ts). */
@@ -174,7 +174,7 @@ export class ReleaseUpdates {
     const pinned = await releases.pinned();
     if (pinned.ok && pinned.value === undefined) {
       await this.deps.engineLoaded().catch(() => undefined);
-      await this.noRunIsPreparing();
+      await this.nothingIsPreparing();
     }
     this.deps.page.onVisibilityChange((visible) => {
       if (visible && this.deps.now() - this.askedAt >= (this.deps.askEveryMs ?? HOUR_MS)) void this.check();
@@ -262,8 +262,12 @@ export class ReleaseUpdates {
     this.deps.attention.reload();
   }
 
-  private noRunIsPreparing(): Promise<void> {
-    const preparing = () => this.deps.runs.get().runs.some((run) => run.status === 'preparing');
+  /** Until no run and no self-test is being prepared (`AppState.selfTest`): either may still load a part of the engine. */
+  private nothingIsPreparing(): Promise<void> {
+    const preparing = () => {
+      const app = this.deps.runs.get();
+      return app.selfTest === 'preparing' || app.runs.some((run) => run.status === 'preparing');
+    };
     if (!preparing()) return Promise.resolve();
     return new Promise((resolve) => {
       const stop = this.deps.runs.subscribe(() => {

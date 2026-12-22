@@ -2582,9 +2582,10 @@ fn arrival_finds<'p>(
 /// (`CallReads::later_found`), as the walk of the later call that makes it (`arrival_finds`)
 /// does. Where the making is in the batch's scope, which NCBI's loop keeps there (`dropped`
 /// false), the `Hit`s that the calls before handed on whose Seq-align id that scope finds
-/// (`kept_finds`), so that the prediction loads nothing of them either; the call's own `Hit` whose
-/// Seq-align id the scope of its call's query finds as a query (line RG item X7-2c) is one that
-/// the batch found (`CallReads::found`), and shows that query by the find that its rows read
+/// (`kept_finds`, which also says which of the two scopes is asked, or that neither is), so
+/// that the prediction loads nothing of them either; the call's own `Hit` whose Seq-align id the
+/// scope of its call's query finds as a query (line RG item X7-2c) is one that the batch found
+/// (`CallReads::found`), and shows that query by the find that its rows read
 /// (`XmlSubjects::found`, `SubjectNameCache::held`), not by a made record.
 fn later_finds(
     prep: &ReportPrep<'_, '_>,
@@ -2596,15 +2597,14 @@ fn later_finds(
 ) -> std::collections::HashSet<crate::report::db_subject::HeldKey> {
     use crate::report::db_subject::HeldKey;
     let mut finds = std::collections::HashSet::new();
-    if prep.database.is_none() || !call_reads.held || !call_reads.later {
+    if prep.database.is_none() {
         return finds;
     }
-    if !call_reads.dropped {
-        return kept_finds(
-            prep.in_pssm(),
-            || prep.batch_scopes().arrival_scope(0),
-            &call_reads.held_in,
-        );
+    let kept = kept_finds(call_reads, hit_lists.len(), prep.in_pssm(), || {
+        prep.batch_scopes().arrival_scope(0)
+    });
+    if let Some(kept) = kept {
+        return kept;
     }
     let Some(later) = prep.batch_scopes().later_scope() else {
         return finds;
@@ -2639,31 +2639,46 @@ fn later_finds(
 // asks its data loaders only for the ids that nothing there resolves. psiblast adds the PSSM's
 // query to the scope once, before its rounds, and its epilog comes with no reset between; the
 // loop of deltablast's batches resets the scope after a whole batch only.
-/// The `Hit`s that the calls before handed on (`held_in`) of the held report that a call hands
-/// on to a later making in its batch's scope, which NCBI's loop keeps until then
-/// (`CallReads::dropped` false), whose Seq-align id that scope finds as a query: the scope
-/// resolves them before any load, so the making loads nothing of them and nothing of them
-/// throws, whichever call carried them. The scope is the making's own, by its own lookup: with
-/// `-in_pssm` or `-in_msa` (`psi`) the rounds' epilog's, which holds the PSSM's query
-/// (`epilog_found`, by all of the query's ids, not only local ones), else that of the call's
-/// batch, where a later query of the batch makes the report at its arrival (`batch`, the scope of
-/// the call's first query, `MakingScope::lookup`, as `arrival_finds` asks it there; made only
-/// where a `Hit` asks it). Empty, with no lookup, where no carried `Hit` has a parsed subject.
+/// Which `Hit`s of the held report that the call hands on to a later call (`CallReads::later`)
+/// the prediction of the report's bytes loads nothing of (`CallReads::later_found`) where that
+/// making is in the call's batch's scope, which NCBI's loop keeps until then (`dropped` false):
+/// the `Hit`s that the calls before handed on (`held_in`) whose Seq-align id that scope finds as a
+/// query. The scope resolves them before any load, so the making loads nothing of them and
+/// nothing of them throws, whichever call carried them. The scope is the making's own, by its own
+/// lookup: with `-in_pssm` or `-in_msa` (`psi`) the rounds' epilog's, which holds the PSSM's
+/// query (`epilog_found`, by all of the query's ids, not only local ones), else that of the
+/// call's batch, where a later query of the batch makes the report at its arrival (`batch`, the
+/// scope of the call's first query, `MakingScope::lookup`, as `arrival_finds` asks it there; made
+/// only where a `Hit` asks it).
+///
+/// `None` where the making is after NCBI drops the call's batch (`dropped`): the scope of the
+/// batch whose query makes it is asked then (`later_finds`). Empty, with no lookup, where the call
+/// hands no held report on (`held`, `later`), where a making of the call's walk takes the carried
+/// `Hit`s before (`CallReads::makes_carried` of the call's `reports`: `arrival_finds` asks that
+/// arrival's scope for them), or where no carried `Hit` has a parsed subject.
 fn kept_finds<'s>(
+    call_reads: &crate::report::db_subject::CallReads,
+    reports: usize,
     psi: Option<&crate::algorithm::pssm_search::PsiSearch>,
     batch: impl FnOnce() -> MakingScope<'s>,
-    held_in: &[crate::report::db_subject::HeldHit],
-) -> std::collections::HashSet<crate::report::db_subject::HeldKey> {
+) -> Option<std::collections::HashSet<crate::report::db_subject::HeldKey>> {
     use crate::report::db_subject::HeldKey;
-    let mut carried = held_in
+    if !call_reads.held || !call_reads.later {
+        return Some(std::collections::HashSet::new());
+    }
+    if call_reads.dropped {
+        return None;
+    }
+    let mut carried = call_reads
+        .held_in
         .iter()
         .enumerate()
         .filter_map(|(place, hit)| Some((place, hit.subject.as_deref()?)))
         .peekable();
-    if carried.peek().is_none() {
-        return std::collections::HashSet::new();
+    if call_reads.makes_carried(reports) || carried.peek().is_none() {
+        return Some(std::collections::HashSet::new());
     }
-    match psi {
+    Some(match psi {
         Some(psi) => {
             let scope = psi.query_scope();
             carried
@@ -2678,7 +2693,7 @@ fn kept_finds<'s>(
                 .map(|(place, _)| HeldKey::Carried(place))
                 .collect()
         }
-    }
+    })
 }
 
 /// The lookup of the rounds' epilog for the Seq-align id of a `Hit`'s subject `subject` in its

@@ -234,14 +234,18 @@ fn the_held_reads_are_those_of_the_first_formats_walk() {
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3289-3299
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:534-562
 // Line PS, PS-DLTX-N3c: a round of psiblast's `-in_pssm` hands its held report on to the rounds'
-// epilog in the scope that keeps the PSSM's query (`CallReads::dropped` false). Of the `Hit`s
-// that the rounds before handed on, the one whose Seq-align id is the query's (`gb|AB600001.1|`,
-// not a local id, which a generated-id lookup of the batch would miss) is found by the epilog's
-// own lookup (`epilog_found`), the other is not, and the batch's scope is never made; without a
-// carried `Hit` nothing is looked up.
+// epilog in the scope that keeps the PSSM's query (`CallReads::dropped` false; its one report
+// joins the report, so the carried `Hit`s are still held there). Of the `Hit`s that the rounds
+// before handed on, the one whose Seq-align id is the query's (`gb|AB600001.1|`, not a local id,
+// which a generated-id lookup of the batch would miss) is found by the epilog's own lookup
+// (`epilog_found`), the other is not, and the batch's scope is never made. This is the routing of
+// `later_finds`: a kept scope must give these finds (a return of nothing there, as before, fails
+// the first assert), a dropped one must leave them to the later batch's scope (`None`). Where the
+// call hands nothing on, where an arrival of the call made the carried `Hit`s' report before,
+// or where no `Hit` is carried, nothing is looked up (`no_batch` would panic).
 #[test]
 fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
-    use crate::report::db_subject::{HeldHit, HeldKey, ParsedSubject};
+    use crate::report::db_subject::{CallReads, HeldHit, HeldKey, ParsedSubject};
     let gb = |accession: &str| {
         crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
             accession: Some(accession.as_bytes().to_vec()),
@@ -281,11 +285,46 @@ fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
         Vec::new(),
     );
     psi.query_ids = vec![gb("AB600001")];
-    let held_in = [carried("XX000001"), carried("AB600001")];
-    let no_batch = || -> MakingScope<'static> { unreachable!("the epilog's scope is asked") };
+    let round = CallReads {
+        held: true,
+        later: true,
+        held_in: vec![carried("XX000001"), carried("AB600001")],
+        joins: vec![true],
+        ..CallReads::default()
+    };
+    let no_batch = || -> MakingScope<'static> { unreachable!("no batch scope is asked") };
+    let none: Option<std::collections::HashSet<HeldKey>> = Some(Default::default());
     assert_eq!(
-        kept_finds(Some(&psi), no_batch, &held_in),
-        std::collections::HashSet::from([HeldKey::Carried(1)])
+        kept_finds(&round, 1, Some(&psi), no_batch),
+        Some(std::collections::HashSet::from([HeldKey::Carried(1)]))
     );
-    assert!(kept_finds(None, no_batch, &[]).is_empty());
+    let dropped = CallReads {
+        dropped: true,
+        ..round.clone()
+    };
+    assert_eq!(kept_finds(&dropped, 1, Some(&psi), no_batch), None);
+    for call in [
+        CallReads {
+            later: false,
+            ..round.clone()
+        },
+        CallReads {
+            held: false,
+            ..dropped.clone()
+        },
+        CallReads {
+            joins: vec![false],
+            ..round.clone()
+        },
+        CallReads {
+            held_made_first: true,
+            ..round.clone()
+        },
+        CallReads {
+            held_in: Vec::new(),
+            ..round.clone()
+        },
+    ] {
+        assert_eq!(kept_finds(&call, 1, None, no_batch), none, "{call:?}");
+    }
 }

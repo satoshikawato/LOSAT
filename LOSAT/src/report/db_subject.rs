@@ -10520,9 +10520,10 @@ pub struct CallReads {
     /// drops the call's batch (`dropped`), the queries of the batch of the first later query of
     /// another Seq-id, which makes it (psiblast's and deltablast's rounds), for the call's own
     /// `Hit`s and the carried ones; in the batch's kept scope (not `dropped`), for the carried ones
-    /// (`HeldKey::Carried`), by the making's own lookup (psiblast's PSSM query of `-in_pssm` or
-    /// `-in_msa`, which the epilog's scope holds; else the batch's queries), the call's own found
-    /// ones being [`CallReads::found`]; empty elsewhere. `hand_held_on` loads nothing of them
+    /// (`HeldKey::Carried`) that it still holds there ([`CallReads::makes_carried`] false), by the
+    /// making's own lookup (psiblast's PSSM query of `-in_pssm` or `-in_msa`, which the epilog's
+    /// scope holds; else the batch's queries), the call's own found ones being
+    /// [`CallReads::found`]; empty elsewhere. `hand_held_on` loads nothing of them
     /// ([`CallReads::later_found`]).
     pub later_found: std::collections::HashSet<HeldKey>,
     pub held_made_first: bool,
@@ -10755,6 +10756,15 @@ impl CallReads {
     /// it), and each the report of the call's own reports before it that no earlier one made.
     pub fn held_arrivals(&self, reports: usize) -> impl Iterator<Item = usize> + '_ {
         (0..reports).filter(|&report| self.arrival_makes_held(report))
+    }
+
+    /// Whether a making of the call's walk of its `reports` takes the `Hit`s that the calls
+    /// before handed on (`held_in`): the first arrival that makes the held report
+    /// ([`CallReads::held_arrivals`]), or the making as the walk enters the call's first batch
+    /// ([`CallReads::held_made_first`]). Else they are still held where the call hands the
+    /// report on (`HitLoads::hand_held_on`, [`CallReads::later_found`]).
+    pub fn makes_carried(&self, reports: usize) -> bool {
+        reports > 0 && (self.held_made_first || self.held_arrivals(reports).next().is_some())
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:356-360

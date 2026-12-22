@@ -6298,7 +6298,9 @@ fn a_found_hit_handed_on_after_its_batch_is_dropped_is_loaded() {
 // (`HeldKey::Carried`), whose Seq-align id that scope finds (the PSSM's query's,
 // `CallReads::later_found`), then the round's own B. NCBI's scope gives C the query and loads
 // nothing of it, so the prediction loads B and nothing throws. Where the scope found nothing,
-// C's load throws, which ends the report, and B loads nothing (`passed`).
+// C's load throws, which ends the report, and B loads nothing (`passed`). This pins the reader of
+// `later_found` in the hand-on; which carried `Hit`s a kept scope puts there is pinned by
+// report_prep_tests' `a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id` (`kept_finds`).
 #[test]
 fn a_carried_hit_that_the_kept_scope_finds_is_not_loaded() {
     let c = sequence(vec![gb("AA000001", 1)], 0).found_instead(Some(FoundInstead::Failed(

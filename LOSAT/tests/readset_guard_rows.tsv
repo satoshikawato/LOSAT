@@ -46,7 +46,7 @@ blastn-filtdb-13	1	-	blastn -db n5 -query nq.fa -filtering_db n4 -outfmt 13
 blastn-filtdb-sub-13	1	-	blastn -query nq.fa -subject n.fa -filtering_db n4 -outfmt 13
 deltablast-xi13	1	-	deltablast -db p5 -rpsdb deltatest -query pq.fa -outfmt 13
 deltablast-sdh-13	1	-	deltablast -db p5 -rpsdb deltatest -query pq.fa -show_domain_hits -outfmt 13
-blastn-seqidlist-13	1	-	blastn -db n5 -query nq.fa -outfmt 13 -seqidlist nids.txt
+blastn-seqidlist-13	1	over:n5.nos@D26	blastn -db n5 -query nq.fa -outfmt 13 -seqidlist nids.txt
 blastn-gimask-13	1	-	blastn -db gm -query nq.fa -db_soft_mask 0 -outfmt 13
 blast_formatter	0	-	blast_formatter -archive a.asn -outfmt 6
 blastdbcmd-all	0	-	blastdbcmd -db n5 -entry all

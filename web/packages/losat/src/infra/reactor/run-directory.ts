@@ -20,8 +20,9 @@
 // sequences and the last offset, again for every block), begins a block of protein letters one byte before where the
 // last block ended (the NUL before its first sequence), and fetches the sequences that it found more than once; each
 // place then goes on from the bytes kept there (line NP WW4g, 2026-11-28: blastp of 5 proteins against 600,000 made
-// 333 reads of the Blobs in Chromium, 95 with the bytes kept). A read elsewhere takes the whole 64 KiB blocks of the file
-// that hold its bytes, which cost no more to read, and the bytes that a run asks for again are kept besides, up to
+// 333 reads of the Blobs in Chromium, 95 with the bytes kept). A read elsewhere whose bytes lie in one 64 KiB block of the
+// file takes the whole block, which costs no more to read (one over more blocks reads its own bytes, as each byte more
+// costs its read there), and the bytes that a run asks for again are kept besides, up to
 // 24 MiB per thread: blast_formatter of a -db archive fetches its subjects' sequences in the order of their scores,
 // each in several reads and passes (line WPUB-COLTITLE M1B, 2026-12-22: 3,749 reads of the Blobs for 500 subjects of
 // the 16S database in Chromium, 5.2 s of the run's 6.2, where a read took only its own bytes). The kept bytes are one
@@ -644,8 +645,8 @@ export class RunDirectory {
    * when they lie in several pieces, and waits for those that another thread is reading ahead. Where the bytes are not all kept, the rest is read from
    * the Blob, and as an OS reads ahead: a read that goes on from kept bytes or begins at the file's start goes on in order
    * (FIRST_AHEAD_BYTES, then twice what the piece it goes on from took, at most AHEAD_BYTES), so that each place of a file,
-   * and the blocks that the run's threads take in turn, are read as streams; a read elsewhere takes the whole blocks of
-   * BLOCK_BYTES that hold its bytes.
+   * and the blocks that the run's threads take in turn, are read as streams; a read elsewhere whose bytes lie in one block
+   * of BLOCK_BYTES takes the whole block, one whose bytes lie in more blocks its own bytes.
    * Each part, kept or just read, goes to `put` as it is found, so that a hit is copied once, from the store into the
    * caller's destination. A file's number in the store is its number in the run's list, the same on every thread. The
    * kept bytes are the Blob's, which never changes; what the run writes is read from its chunks before this (`readNode`),

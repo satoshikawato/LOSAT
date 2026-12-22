@@ -150,13 +150,41 @@ describe("the kept bytes of a run's files", () => {
     expect(a!.reads).toEqual([[0, 0, BLOCK_BYTES]]);
   });
 
+  it("reads a read elsewhere whose bytes lie in more than one block as its own bytes: two threads' concurrent chunks read no block twice; one in one block takes the block", () => {
+    const [a, b] = threadsOf(2);
+    const size = 64 * BLOCK_BYTES;
+    // Two threads' chunks of 4 blocks that follow one another, not on a block's start, as a search's threads read a
+    // database's sequences (line WPUB-COLTITLE R1I, 2026-12-23): B reads while A's read of the Blob is in flight, so
+    // nothing is kept around B's bytes and each is a read elsewhere.
+    const first = 3 * BLOCK_BYTES + 1000;
+    const chunk = 4 * BLOCK_BYTES;
+    const aReads: Array<[number, number]> = [];
+    const bytes = readOf(a!.store, 0, size, first, first + chunk, (at, stop) => {
+      aReads.push([at, stop]);
+      b!.get(0, size, first + chunk, first + 2 * chunk);
+      return bytesOf(0, at, stop);
+    });
+    expect(Buffer.from(bytes).equals(Buffer.from(bytesOf(0, first, first + chunk)))).toBe(true);
+    // Each reads its own bytes: the block where A's chunk ends and B's begins is read once, by neither twice.
+    expect(aReads).toEqual([[first, first + chunk]]);
+    expect(b!.reads).toEqual([[0, first + chunk, first + 2 * chunk]]);
+    expect([a!.store.chargedBytes, b!.store.chargedBytes]).toEqual([chunk, chunk]);
+    // A read elsewhere of a few bytes that cross a block's end reads its own bytes too.
+    b!.get(0, size, 30 * BLOCK_BYTES - 50, 30 * BLOCK_BYTES + 50);
+    expect(b!.reads.at(-1)).toEqual([0, 30 * BLOCK_BYTES - 50, 30 * BLOCK_BYTES + 50]);
+    // A read elsewhere in one block takes the whole block, which keeps the bytes around it.
+    b!.get(0, size, 40 * BLOCK_BYTES + 100, 40 * BLOCK_BYTES + 200);
+    expect(b!.reads.at(-1)).toEqual([0, 40 * BLOCK_BYTES, 41 * BLOCK_BYTES]);
+    b!.get(0, size, 40 * BLOCK_BYTES + 60_000, 40 * BLOCK_BYTES + 61_000);
+    expect(b!.reads).toHaveLength(3);
+  });
+
   it("keeps a thread's own chunk while two other threads read more than KEEP_BYTES each in order", () => {
     const [a, b, c] = threadsOf(3);
     const chunk = Math.round(5.6 * AHEAD_BYTES);
-    // A read elsewhere: its whole blocks.
-    const blocks = Math.ceil((1 + chunk) / BLOCK_BYTES) * BLOCK_BYTES;
+    // A read elsewhere of more than one block: its own bytes.
     a!.get(0, 16 * AHEAD_BYTES, 1, 1 + chunk);
-    expect(a!.store.chargedBytes).toBe(blocks);
+    expect(a!.store.chargedBytes).toBe(chunk);
     for (let at = 0; at < 9 * AHEAD_BYTES; at += FIRST_AHEAD_BYTES) {
       b!.get(1, 16 * AHEAD_BYTES, at, at + 10);
       c!.get(2, 16 * AHEAD_BYTES, at, at + 10);
@@ -164,10 +192,10 @@ describe("the kept bytes of a run's files", () => {
       expect(a!.store.sharedBytes).toBeLessThanOrEqual(KEEP_BYTES);
     }
     a!.get(0, 16 * AHEAD_BYTES, 1, 1 + chunk);
-    expect(a!.reads).toEqual([[0, 0, blocks]]);
+    expect(a!.reads).toEqual([[0, 1, 1 + chunk]]);
     // A's read of file 0 before it ended in the chunk: the second read asks nothing again, and the chunk stays among A's
     // pieces used once, which the other threads' reads do not make go.
-    expect([a!.store.chargedBytes, a!.store.againBytes]).toEqual([blocks, 0]);
+    expect([a!.store.chargedBytes, a!.store.againBytes]).toEqual([chunk, 0]);
   });
 
   it("lets go of a thread's own piece used longest ago for one more than KEEP_PIECES, never another thread's", () => {
@@ -266,14 +294,14 @@ describe("the kept bytes of a run's files", () => {
     expect(a!.store.chargedBytes).toBe(1000);
     expect(b!.store.chargedBytes).toBeLessThanOrEqual(KEEP_BYTES);
     expect(a!.store.sharedBytes).toBeLessThanOrEqual(KEEP_BYTES);
-    // A's 7 MiB own read (its whole blocks) now fits beside its first piece (with A's shared pieces still charged, the
+    // A's 7 MiB own read (its own bytes: they lie in more than one block) now fits beside its first piece (with A's shared pieces still charged, the
     // piece would go). The re-read of the first piece, all of its file, begins where A's read of the file ended: it asks
     // nothing again.
     a!.get(3, 16 * AHEAD_BYTES, 1, 1 + 7 * AHEAD_BYTES);
     a!.reads.length = 0;
     a!.get(0, 1000, 5, 105);
     expect(a!.reads).toEqual([]);
-    expect([a!.store.chargedBytes, a!.store.againBytes]).toEqual([7 * AHEAD_BYTES + BLOCK_BYTES + 1000, 0]);
+    expect([a!.store.chargedBytes, a!.store.againBytes]).toEqual([7 * AHEAD_BYTES + 1000, 0]);
   });
 
   it("charges a shared piece its whole blocks: 64 KiB and 1 byte at a file's end take 2 blocks", () => {
@@ -556,8 +584,8 @@ describe("the kept bytes of a run's files", () => {
 
   it("takes bytes that a thread's own piece and an older shared piece both keep from the shared piece, as before", () => {
     // A's own block of 100 bytes, then its read ahead from the block's end (a shared piece); B's read from before both
-    // does not go on from anything, so it is B's own (its whole blocks), and holds bytes of A's shared piece, which was
-    // made first.
+    // does not go on from anything, so it is B's own (its own bytes: they lie in more than one block), and holds bytes
+    // of A's shared piece, which was made first.
     const buffer = makeStore(2, false);
     const [a, b] = [threadOf(buffer), threadOf(buffer)];
     a.get(0, 1_000_000, 100_000, 100_100);
@@ -567,12 +595,12 @@ describe("the kept bytes of a run's files", () => {
       [0, 2 * BLOCK_BYTES, 2 * BLOCK_BYTES + FIRST_AHEAD_BYTES],
     ]);
     b.get(0, 1_000_000, 60_000, 140_000);
-    expect(b.reads).toEqual([[0, 0, 3 * BLOCK_BYTES]]);
-    // Bytes of the shared piece come from the store's blocks, those before it from B's own array (compared as one
-    // boolean: a failing toBe of two buffers of megabytes would print them).
-    b.get(0, 1_000_000, 140_000, 140_010);
+    expect(b.reads).toEqual([[0, 60_000, 140_000]]);
+    // Bytes of the shared piece that B's piece holds too come from the store's blocks, those before it from B's own
+    // array (compared as one boolean: a failing toBe of two buffers of megabytes would print them).
+    b.get(0, 1_000_000, 135_000, 135_010);
     expect(b.parts.at(-1)!.buffer === buffer, 'bytes of the shared piece from the store').toBe(true);
-    b.get(0, 1_000_000, 59_500, 59_510);
+    b.get(0, 1_000_000, 60_500, 60_510);
     expect(b.parts.at(-1)!.buffer === b.arrays[0]!.buffer, "bytes before it from B's own array").toBe(true);
     expect(b.reads.length).toBe(1);
   });
@@ -661,13 +689,14 @@ describe("the kept bytes of a run's files", () => {
       get(0, size, size - 30, size - 5);
       get(0, size, 2 ** 31 - 5, 2 ** 31 + 5);
       get(0, size, 2 ** 31 + 5, 2 ** 31 + 50);
-      // A read elsewhere takes its whole blocks (the last one cut at the file's end), as run-directory.ts reads; a read
-      // that goes on from a block's end reads ahead.
+      // A read elsewhere in one block takes the whole block (cut at the file's end), one over a block's end its own
+      // bytes, as run-directory.ts reads; a read that goes on from where a piece ends reads ahead.
       expect(reads).toEqual([
         [0, 2 ** 32, 2 ** 32 + BLOCK_BYTES],
         [0, 2 ** 32 + BLOCK_BYTES, 2 ** 32 + BLOCK_BYTES + 64 * 1024],
         [0, 2 ** 33, size],
-        [0, 2 ** 31 - BLOCK_BYTES, 2 ** 31 + BLOCK_BYTES],
+        [0, 2 ** 31 - 5, 2 ** 31 + 5],
+        [0, 2 ** 31 + 5, 2 ** 31 + 5 + 64 * 1024],
       ]);
     });
 

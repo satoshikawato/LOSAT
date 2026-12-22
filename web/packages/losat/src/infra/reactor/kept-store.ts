@@ -20,11 +20,16 @@
 // nothing. An own piece is still written in the run's table (its file, place and read-ahead, not its bytes), so that a
 // read of another thread that goes on from there reads ahead as from a piece of its own: without it, the replay lost the
 // stream in 3 of 40 runs. A read elsewhere (one that neither goes on from kept bytes nor begins at the file's start)
-// takes the whole blocks of BLOCK_BYTES of the file that hold its bytes, the last one cut at the file's end, as an OS
-// reads a file's whole pages: a read of a Blob costs the same up to 64 KiB, and the runs that read at random ask for bytes
-// near those they asked for before (line WPUB-COLTITLE M1B, 2026-12-22: blast_formatter of a -db archive of 500 subjects
-// of the 16S database made 3,749 reads of the Blobs in Chromium, 5.2 s of its 6.2, where each read took only its own
-// bytes; 62-82 % of the reads of the logged runs asked for bytes read before).
+// whose bytes lie in one block of BLOCK_BYTES of the file takes the whole block, cut at the file's end, as an OS reads a
+// file's whole pages: a read of a Blob costs the same up to 64 KiB, and the runs that read at random ask for bytes near
+// those they asked for before (line WPUB-COLTITLE M1B, 2026-12-22: blast_formatter of a -db archive of 500 subjects of the
+// 16S database made 3,749 reads of the Blobs in Chromium, 5.2 s of its 6.2, where each read took only its own bytes;
+// 62-82 % of the reads of the logged runs asked for bytes read before). A read elsewhere whose bytes lie in more than one
+// block reads its own bytes, as before: past a block, each byte that a read adds costs its read, so the blocks around it
+// would cost bytes and gain no read (line WPUB-COLTITLE R1I, 2026-12-23: a search's 16 threads read a database's
+// sequences in chunks of 256 KiB that follow one another, each while the others' reads are in flight, so each is a read
+// elsewhere; taking their whole blocks read each block where two chunks meet twice, 25 % more bytes, and a file not in
+// the computer's cache yet takes its time by its bytes: 14.5 s instead of 8.8 s of the threads all waiting in Firefox).
 //
 // Each thread is charged its own pieces (their exact bytes) and the shared pieces that it read (their whole blocks), at
 // most KEEP_BYTES in KEEP_PIECES pieces, and lets go of those it used longest ago, of either kind, as each thread did
@@ -91,13 +96,15 @@ export const FIRST_AHEAD_BYTES = 64 * 1024;
  * read-ahead in each of the 8 places that a search's reads in OID order take at once (LOSAT/src/seqdb/file.rs
  * `IN_ORDER_WINDOWS`), and in one store the threads' places form one stream per place. It was each reading thread's bound
  * before line NP WW4m, and it is again. KEEP_PIECES lets the bytes decide: a piece holds a block at least (a read
- * elsewhere takes its whole blocks, a read ahead FIRST_AHEAD_BYTES at least from where it begins) but where a file's end
- * cuts it.
+ * elsewhere in one block takes the block, one over more blocks its own bytes, a read ahead FIRST_AHEAD_BYTES at least
+ * from where it begins) but where a file's end cuts it or a read elsewhere of less than a block crosses a block's end
+ * (0.1-0.3 % of the reads of M1B's logs).
  */
 export const KEEP_BYTES = 8 * AHEAD_BYTES;
 /**
- * The bytes of a block of a file: a read elsewhere takes the whole blocks of the file that hold its bytes, as a read of a
- * Blob costs the same up to 64 KiB (line WPUB-COLTITLE M1B, 2026-12-22: 1.1-1.4 ms in Chromium, 0.67 ms in Firefox). The
+ * The bytes of a block of a file: a read elsewhere whose bytes lie in one block takes the whole block, as a read of a Blob
+ * costs the same up to 64 KiB (line WPUB-COLTITLE M1B, 2026-12-22: 1.1-1.4 ms in Chromium, 0.67 ms in Firefox); one
+ * whose bytes lie in more blocks reads its own bytes, as each byte more costs its read there (R1I, 2026-12-23). The
  * shared pieces lie in blocks of this size too: a piece takes whole blocks, its last one in part. A shared piece reads
  * ahead FIRST_AHEAD_BYTES times a power of 2, so it fills its blocks but at a file's end.
  */
@@ -109,7 +116,7 @@ export const KEEP_PIECES = KEEP_BYTES / BLOCK_BYTES;
  * subjects' sequences that blast_formatter of a -db archive fetches in the order of their scores, each in several reads
  * and passes, and the index offsets and sequences that a search fetches again (M1B: 62-82 % of 3,749-51,762 reads, with a
  * median of 572-4,156 reads between). 24 MiB holds all that the logged runs asked again (their replay through the store
- * read 213-292 times and held at most 13.6-14.5 MiB asked again, of the 16S database's 14.2 MiB and the archive's file; a
+ * read 215-292 times and held at most 13.6-14.5 MiB asked again, of the 16S database's 14.2 MiB and the archive's file; a
  * model of the two lists read 213-294 times, where KEEP_BYTES alone read 372-2,590 times and 56 MiB no fewer): a database
  * of up to about that much is read once in such a run, a larger one keeps its places asked again last. A run that asks
  * nothing again (a file read in order, or one of more than KEEP_BYTES read in passes) keeps nothing more than KEEP_BYTES.
@@ -418,17 +425,19 @@ export class KeptStore {
    * bytes end, whichever thread read them) or begins at the file's start goes on in order, and takes, beyond its own
    * bytes, twice what the read of the piece it goes on from took (FIRST_AHEAD_BYTES after a piece of no more than its
    * own bytes, at most AHEAD_BYTES). Each place of a file thus has its read-ahead, however its reads alternate with the
-   * file's other places, and the blocks that a run's threads take in turn are read as one stream. A read elsewhere
-   * takes the whole blocks of the file (BLOCK_BYTES, the last one cut at the file's end) that hold its bytes, which cost
-   * no more to read than its own bytes, so that the reads here and there of a run that reads at random (a search's fetch
-   * of the sequences that it found, blast_formatter's of a -db archive's subjects in the order of their scores) find the
-   * bytes around them kept; a read that goes on from there reads ahead from FIRST_AHEAD_BYTES. What a read took is kept
-   * (unless it is more than KEEP_BYTES): as a shared piece where it read ahead and the run has other threads, else as
-   * the thread's own; the pieces used longest ago go. A thread's own piece of which a read asks again for bytes
-   * (`asksAgain`: the read does not go on from where the last read that took bytes of the piece ended, and the thread's
-   * previous read of the file ended in another piece) goes among its pieces asked again (at most AGAIN_BYTES, those used
-   * last), which the pieces used once (at most KEEP_BYTES) never make go: a file read in order asks nothing again and
-   * keeps what it kept before, and the places that a run reads again stay however much it reads once meanwhile.
+   * file's other places, and the blocks that a run's threads take in turn are read as one stream. A read elsewhere whose
+   * bytes lie in one block of the file (BLOCK_BYTES, cut at the file's end) takes the whole block, which costs no more to
+   * read than its own bytes, so that the reads here and there of a run that reads at random (a search's fetch of the
+   * sequences that it found, blast_formatter's of a -db archive's subjects in the order of their scores) find the bytes
+   * around them kept; a read that goes on from there reads ahead from FIRST_AHEAD_BYTES. A read elsewhere whose bytes lie
+   * in more blocks reads its own bytes: each byte more costs its read there, and its edge blocks would be read twice where
+   * other threads read the bytes beside it at the same time (a search's threads' chunks of a database's sequences). What
+   * a read took is kept (unless it is more than KEEP_BYTES): as a shared piece where it read ahead and the run has other
+   * threads, else as the thread's own; the pieces used longest ago go. A thread's own piece of which a read asks again
+   * for bytes (`asksAgain`: the read does not go on from where the last read that took bytes of the piece ended, and the
+   * thread's previous read of the file ended in another piece) goes among its pieces asked again (at most AGAIN_BYTES,
+   * those used last), which the pieces used once (at most KEEP_BYTES) never make go: a file read in order asks nothing
+   * again and keeps what it kept before, and the places that a run reads again stay however much it reads once meanwhile.
    */
   read(file: number, size: number, start: number, end: number, read: PieceRead, put: PiecePut): void {
     if (end <= start) return;
@@ -512,10 +521,13 @@ export class KeptStore {
             if (origin >= 0) fromAhead = this.ints[this.piecesAt + origin * PIECE_INTS + AHEAD]!;
           }
           ahead = fromAhead !== undefined || at === 0 ? Math.min(AHEAD_BYTES, Math.max(FIRST_AHEAD_BYTES, 2 * (fromAhead ?? 0))) : 0;
-          // A read elsewhere takes the whole blocks of the file that hold its bytes (no read-ahead: a read that goes on
-          // from them reads ahead from FIRST_AHEAD_BYTES).
-          from = ahead > 0 ? at : at - (at % BLOCK_BYTES);
-          stop = Math.min(size, ahead > 0 ? Math.max(end, at + ahead) : Math.ceil(end / BLOCK_BYTES) * BLOCK_BYTES);
+          // A read elsewhere whose bytes lie in one block takes the whole block (no read-ahead: a read that goes on from it
+          // reads ahead from FIRST_AHEAD_BYTES); one whose bytes lie in more blocks reads its own bytes, as each added byte
+          // costs its read there.
+          const block = at - (at % BLOCK_BYTES);
+          const inBlock = ahead === 0 && end <= block + BLOCK_BYTES;
+          from = inBlock ? block : at;
+          stop = Math.min(size, ahead > 0 ? Math.max(end, at + ahead) : inBlock ? block + BLOCK_BYTES : end);
           // A read ahead is for the run's other threads too (at most AHEAD_BYTES), where the run's shared pieces have room
           // for it (not where they are all being filled).
           if (ahead > 0 && stop > end && this.threads > 1) {

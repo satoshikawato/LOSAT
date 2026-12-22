@@ -268,7 +268,7 @@ describe("the run's working directory", () => {
     return { directory, reader, pread };
   }
 
-  it('takes the whole 64 KiB blocks of a read elsewhere, keeps them, and reads ahead from 64 KiB where a read goes on from them', () => {
+  it("takes the whole 64 KiB block of a read elsewhere in one block, keeps it, and reads ahead from 64 KiB where a read goes on from it; a read elsewhere over a block's end reads its own bytes", () => {
     const fasta = new Uint8Array(5 * AHEAD_BYTES + 123).map((_, i) => (i * 7) % 251);
     const { reader, pread } = preadOf('in.fa', fasta);
     const first = AHEAD_BYTES + 5;
@@ -279,13 +279,16 @@ describe("the run's working directory", () => {
     pread(second + 150, 50);
     pread(AHEAD_BYTES + BLOCK_BYTES, 100);
     pread(fasta.length - 100, 100);
-    // A read of a Blob costs the same up to 64 KiB (M1B, 2026-12-22: 1.1-1.4 ms in Chromium): a read elsewhere takes the
-    // blocks of the file that hold its bytes, the last one cut at the file's end; a read from where they end goes on.
+    pread(3 * AHEAD_BYTES - 50, 100);
+    // A read of a Blob costs the same up to 64 KiB (M1B, 2026-12-22: 1.1-1.4 ms in Chromium): a read elsewhere in one
+    // block takes the block, the last one cut at the file's end; a read from where it ends goes on. A read elsewhere
+    // over a block's end reads its own bytes: there each byte more costs its read (R1I, 2026-12-23).
     expect(reader.reads).toEqual([
       [AHEAD_BYTES, AHEAD_BYTES + BLOCK_BYTES],
       [AHEAD_BYTES - BLOCK_BYTES, AHEAD_BYTES],
       [AHEAD_BYTES + BLOCK_BYTES, AHEAD_BYTES + 2 * BLOCK_BYTES],
       [5 * AHEAD_BYTES, fasta.length],
+      [3 * AHEAD_BYTES - 50, 3 * AHEAD_BYTES + 50],
     ]);
     // Bytes read before are kept: a read of them again (a search fetches a sequence that it found more than once, an index's
     // last offset is read for each block) and a read across two pieces take no read of the Blob.
@@ -295,6 +298,7 @@ describe("the run's working directory", () => {
     pread(first - 10, 120);
     pread(second, 4096 + 100);
     pread(AHEAD_BYTES - BLOCK_BYTES, 10);
+    pread(3 * AHEAD_BYTES - 20, 40);
     expect(reader.reads).toEqual([]);
   });
 
@@ -677,31 +681,31 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
 
   it("counts a thread's own piece's exact bytes, as before WW4m: 63 pieces of 128 KiB and 2 bytes are all kept", () => {
     // R0 of WW4m counted the 4 KiB blocks that a piece takes: 62 of them filled KEEP_BYTES, and the 63rd was read again.
-    // A read elsewhere takes its whole blocks, the last one cut at the file's end: here each file whole.
+    // A read elsewhere whose bytes lie in more than one block reads its own bytes: here each file but its first byte.
     const length = 32 * 4096 + 1;
     const files: Record<string, Uint8Array> = {};
     for (let i = 0; i < 63; i++) files[`f${i}`] = new Uint8Array(length + 1).map((_, k) => (k * 3 + i) % 251);
     const { directory, reader } = binaryDirectoryOf(files);
     const g = guest(directory, 3);
     const fds = Object.keys(files).map((name) => g.open(name).fd);
-    // Reads elsewhere (from byte 1): each its whole file.
+    // Reads elsewhere (from byte 1): each its own bytes.
     fds.forEach((fd, i) => preadChecked(g, fd, files[`f${i}`]!, 1, length));
     expect(reader.reads.length).toBe(63);
-    expect(directory.keptBytes).toBe(63 * (length + 1));
+    expect(directory.keptBytes).toBe(63 * length);
     reader.reads.length = 0;
     preadChecked(g, fds[62]!, files.f62!, 1, length);
     preadChecked(g, fds[0]!, files.f0!, 1, length);
     expect(reader.reads).toEqual([]);
-    // A 64th piece of that size is past KEEP_BYTES by 128 bytes: the piece used longest ago (f0's) goes for it.
+    // A 64th piece of that size is past KEEP_BYTES by 64 bytes: the piece used longest ago (f0's) goes for it.
     files.f63 = new Uint8Array(length + 1).fill(3);
     const more = binaryDirectoryOf(files);
     const h = guest(more.directory, 3);
     const all = Object.keys(files).map((name) => h.open(name).fd);
     all.forEach((fd, i) => preadChecked(h, fd, files[`f${i}`]!, 1, length));
-    expect(more.directory.keptBytes).toBe(63 * (length + 1));
+    expect(more.directory.keptBytes).toBe(63 * length);
     more.reader.reads.length = 0;
     preadChecked(h, all[0]!, files.f0!, 1, length);
-    expect(more.reader.reads).toEqual([[0, length + 1]]);
+    expect(more.reader.reads).toEqual([[1, length + 1]]);
   });
 
   it('takes a read of more than KEEP_BYTES from its Blob each time, and keeps none of it nor lets other bytes go for it', () => {
@@ -713,11 +717,11 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     expect(g.read(small, 10).errno).toBe(ERRNO.SUCCESS);
     preadChecked(g, fd, big, 1, KEEP_BYTES + 1);
     preadChecked(g, fd, big, 1, KEEP_BYTES + 1);
-    // A read elsewhere takes its whole blocks: here the file whole, 3 bytes more than KEEP_BYTES.
+    // A read elsewhere whose bytes lie in more than one block reads its own bytes: KEEP_BYTES and 1.
     expect(reader.reads).toEqual([
       [0, 50],
-      [0, KEEP_BYTES + 3],
-      [0, KEEP_BYTES + 3],
+      [1, KEEP_BYTES + 2],
+      [1, KEEP_BYTES + 2],
     ]);
     expect(directory.keptBytes).toBe(50);
     expect(g.read(small, 10).errno).toBe(ERRNO.SUCCESS);

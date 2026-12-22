@@ -769,10 +769,131 @@ fn only_a_find_by_the_id_itself_is_sure() {
     // A weak find that NCBI makes too is not sure either (an accession without a version).
     assert!(!index.surely_finds(&reported("gb|AAQ00001|", None)));
     assert!(index.surely_finds(&reported("sp|P0C001|NAMEB_HUMAN", None)));
+    // Two queries of one id, in any letter case: the first added (line RG-XT item X7-2g-R3).
     let several = reported("lcl|Dup", None);
-    assert_eq!(index.found(&several), Some(Found::Several { weak: false }));
+    assert_eq!(
+        index.found(&several),
+        Some(Found::Query {
+            item: 2,
+            weak: false
+        })
+    );
     assert!(index.surely_finds(&several));
     assert!(!index.surely_finds(&reported("gb|AAQ00009.1|", None)));
+}
+
+/// What a scope of the queries `queries` (one id each, added in order) finds for the reported
+/// Seq-align id `text`, its keys' find ([`QueryIndex::found`]) told apart by the queries' handles
+/// where the keys find several ([`AddedHandles::resolve`]), as the readers that hold the queries'
+/// ids ask it.
+fn resolved(queries: &[ParsedSeqId], text: &str) -> Option<Found> {
+    let index = QueryIndex::of_shown(queries.iter().enumerate());
+    let ids_of = |item: usize| queries.get(item);
+    let handles = AddedHandles::of_items(0..queries.len(), ids_of);
+    let found = index.found(&reported(text, None))?;
+    Some(handles.resolve(found, &id(text), ids_of))
+}
+
+// Line RG-XT item X7-2g-R3 (NCBI BLAST+ 2.17.0, probe of 2026-12-22: blastp, blastn, tblastx,
+// psiblast and deltablast, two queries of one batch with the id of a database or `-subject`
+// sequence): NCBI's scope finds the first added query that holds the id's handle (`x_FindBestTSE`,
+// `x_IsBetter`), else the first of the better handle that the id matches weakly (`IsBetter`). The
+// keys tell the first where the own key is the handle (a local string tag, a PDB id, a name
+// alone); a key that holds other handles too (an accession, a tag of a number) and a weak find
+// keep `Several`, which the queries' handles tell apart.
+#[test]
+fn several_queries_of_an_id_find_the_first_that_ncbi_adds() {
+    let found = |queries: &[ParsedSeqId], text: &str| {
+        QueryIndex::of_shown(queries.iter().enumerate()).found(&reported(text, None))
+    };
+    let query = |item, weak| Some(Found::Query { item, weak });
+    // The keys alone: the first holder of a key that is the id's handle.
+    let lcl = ["lcl|kco1", "lcl|qz", "lcl|KCO1"].map(id);
+    assert_eq!(found(&lcl, "lcl|kco1"), query(0, false));
+    let pdb = ["pdb|9KC3|A", "pdb|9KC3|A"].map(id);
+    assert_eq!(found(&pdb, "pdb|9KC3|A"), query(0, false));
+    let name = ["gb||KCNAMEE", "gb||KCNAMEE"].map(id);
+    assert_eq!(found(&name, "gb||KCNAMEE"), query(0, false));
+    // A key that holds other handles too: several, the first of the id's handle by the handles.
+    let refs = ["ref|NP_912002.1|", "ref|NP_912002.1|"].map(id);
+    assert_eq!(
+        found(&refs, "ref|NP_912002.1|"),
+        Some(Found::Several { weak: false })
+    );
+    assert_eq!(resolved(&refs, "ref|NP_912002.1|"), query(0, false));
+    let named = ["gb|AB000011.1|NAMEQ", "gb|AB000011.1|"].map(id);
+    assert_eq!(resolved(&named, "gb|AB000011.1|"), query(1, false));
+    assert_eq!(resolved(&named, "gb|AB000011.1|NAMEQ"), query(0, false));
+    // Neither holds the handle and both are of its version: NCBI's pick follows its set's order.
+    assert_eq!(
+        resolved(&named, "gb|AB000011.1|OTHER"),
+        Some(Found::Several { weak: false })
+    );
+    let numbers = ["lcl|123", "lcl|123"].map(id);
+    assert_eq!(resolved(&numbers, "lcl|123"), query(0, false));
+    // Weakly: the better version in either order, the first of one handle.
+    let versions = ["gb|KCW91004.1|", "gb|KCW91004.2|"].map(id);
+    assert_eq!(
+        found(&versions, "gb|KCW91004|"),
+        Some(Found::Several { weak: true })
+    );
+    assert_eq!(resolved(&versions, "gb|KCW91004|"), query(1, true));
+    let reversed = ["gb|KCW91004.2|", "gb|KCW91004.1|"].map(id);
+    assert_eq!(resolved(&reversed, "gb|KCW91004|"), query(0, true));
+    let pir = ["pir||KCPIR7", "pir||KCPIR7"].map(id);
+    assert_eq!(
+        found(&pir, "pir|KCPIR7|"),
+        Some(Found::Several { weak: true })
+    );
+    assert_eq!(resolved(&pir, "pir|KCPIR7|"), query(0, true));
+    // Two handles of one version (no version better): several.
+    let alike = ["gb|AB000011.1|NAMEQ", "gb|AB000011.1|NAMER"].map(id);
+    assert_eq!(
+        resolved(&alike, "gb|AB000011|"),
+        Some(Found::Several { weak: true })
+    );
+    // The display id the same way.
+    let display = QueryIndex::of_shown(lcl.iter().enumerate())
+        .display_found(&reported("gi|91008", Some("lcl|kco1")));
+    assert_eq!(display, query(0, false));
+}
+
+// Line RG-XT item X7-2g-R3: an index whose queries were not added in NCBI's order (the holders of
+// a span add the records that a `-query_loc` range skips first, numbered past the searched ones)
+// does not tell the first of several; one query of a key stays found, and an index taken after
+// such an index keeps its order's mark.
+#[test]
+fn an_index_out_of_order_does_not_take_the_first_of_several() {
+    let mut index = QueryIndex::default();
+    index.add(1000, &id("lcl|kco1"));
+    index.add(0, &id("lcl|kco1"));
+    index.add(1, &id("lcl|qz"));
+    assert!(!index.added_in_order());
+    assert_eq!(
+        index.found(&reported("lcl|kco1", None)),
+        Some(Found::Several { weak: false })
+    );
+    assert_eq!(
+        index.found(&reported("lcl|qz", None)),
+        Some(Found::Query {
+            item: 1,
+            weak: false
+        })
+    );
+    let mut after = QueryIndex::of_shown([(0, &id("lcl|qa"))]);
+    assert!(after.added_in_order());
+    after.extend(&index);
+    assert!(!after.added_in_order());
+    // One query with several ids is in order.
+    let one = QueryIndex::of_shown([(0, &id("lcl|qa")), (0, &id("gi|5")), (1, &id("lcl|qa"))]);
+    assert!(one.added_in_order());
+    assert_eq!(
+        one.found(&reported("lcl|qa", None)),
+        Some(Found::Query {
+            item: 0,
+            weak: false
+        })
+    );
 }
 
 /// The first own key (`scope_keys`) of the FASTA id `text`.

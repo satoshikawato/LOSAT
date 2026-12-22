@@ -440,7 +440,7 @@ impl FoundShown {
     /// What `find` of the queries of `span` finds ([`SpanHolders`], as [`Self::span_holder`]
     /// reads them; a query by its holder's number, never a later batch's): `Err` where `known`
     /// does not hold the whole span. `find` gives the find and the id that it looks up: several
-    /// queries that the id matches weakly are the one that NCBI's scope takes by their ids
+    /// queries that the keys do not tell apart are the one that NCBI's scope takes by their ids
     /// ([`SpanHolders::resolve`]; line RG-XT item X7-2g-R3).
     fn span_find<'r, 'i>(
         &mut self,
@@ -562,7 +562,7 @@ struct SpanHolders {
     /// The next searched query to read (`read`).
     next: usize,
     /// The handles of the ids of the searched queries read (`resolve`), with the `next` that they
-    /// were made at; made at the first find of several queries that an id matches weakly.
+    /// were made at; made at the first find of several queries that the keys do not tell apart.
     handles: Option<(usize, crate::seqid::relation::AddedHandles)>,
 }
 
@@ -609,8 +609,9 @@ impl SpanHolders {
     }
 
     /// What NCBI's scope finds for the id `reported`, where the keys of the queries read find
-    /// `found`: of several queries that the id matches weakly, the one of the better handle
-    /// (`relation::AddedHandles::resolve`, by the ids of the searched queries read, `record`),
+    /// `found`: of several queries (`Found::Several`: of an id whose own key holds other handles
+    /// too, or that it matches weakly), the first of the id's handle, else of the better weak
+    /// handle (`relation::AddedHandles::resolve`, by the ids of the searched queries read, `record`),
     /// where the index holds the queries in NCBI's order (no record that a `-query_loc` range
     /// skips, which `from` adds first: LOSAT keeps its refusal there); any other find as it is.
     fn resolve<'r>(
@@ -619,7 +620,7 @@ impl SpanHolders {
         reported: &crate::seqid::model::ParsedSeqId,
         record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
     ) -> crate::seqid::relation::Found {
-        if !matches!(found, crate::seqid::relation::Found::Several { weak: true })
+        if !matches!(found, crate::seqid::relation::Found::Several { .. })
             || !self.index.added_in_order()
         {
             return found;
@@ -2784,9 +2785,9 @@ pub(crate) fn check(
     // record in the reports that keep one batch's scope (`FoundWriters::held_effect`; the found
     // query's letters and length count as apart, as LOSAT compares none for such a find). A
     // pair noted before that refusal is one that the call's outfmt 5 alone notes too
-    // (`per_format`). Several queries that the id matches weakly are noted as the one that NCBI's
-    // scope takes by their ids (`FoundShown::span_find`; line RG-XT item X7-2g-R3), but where the
-    // run's scope beside outfmt 5 does not tell their batches (`BatchOfFind::Untold`).
+    // (`per_format`). Several queries that the keys do not tell apart are noted as the one that
+    // NCBI's scope takes by their ids (`FoundShown::span_find`; line RG-XT item X7-2g-R3), but
+    // where the run's scope beside outfmt 5 does not tell their batches (`BatchOfFind::Untold`).
     if run.shows
         && batch != BatchOfFind::Untold
         && (!run.loads_found || subject.scope_utf8_read().is_none())

@@ -1398,15 +1398,15 @@ impl SubjectFinds {
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
         // its refusal names.
         let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
-        // The handles of the queries read, made at the first find of several queries that an id
-        // matches weakly (`RecordFound::resolve`).
+        // The handles of the queries read, made at the first find of several queries that the
+        // keys do not tell apart (`several_find`).
         let mut handles = None;
         for (index, subject) in subjects {
             let keys = subject.reported_keys();
             // `None`: no query of the call finds the record (`unseen`).
             let found = queries
                 .record_found(keys)
-                .map(|find| weakly_several_find(find, subject, read.end, record, &mut handles));
+                .map(|find| several_find(find, subject, read.end, record, &mut handles));
             let unseen = found.is_none();
             if unseen && read.start > 0 {
                 continue;
@@ -1540,11 +1540,11 @@ impl SubjectFinds {
 
 /// What NCBI's scope finds for the `-subject` record `subject` where the queries' keys find `find`
 /// (`QueryFinds::record_found`, by its Seq-align id where `find.own`, else by its display id): of
-/// several queries that the id matches weakly, the one that NCBI's scope takes by their ids
+/// several queries that the keys do not tell apart, the one that NCBI's scope takes by their ids
 /// (`relation::AddedHandles::resolve` of the queries read, `0..end`, each the record of its number
 /// in the scope, `record`; `handles` keeps them, made at the first such find; line RG-XT item
 /// X7-2g-R3); any other find as it is.
-fn weakly_several_find<'r>(
+fn several_find<'r>(
     find: crate::seqid::relation::RecordFound,
     subject: &crate::report::db_subject::ParsedSubject,
     end: usize,
@@ -1552,7 +1552,7 @@ fn weakly_several_find<'r>(
     handles: &mut Option<crate::seqid::relation::AddedHandles>,
 ) -> crate::seqid::relation::RecordFound {
     use crate::seqid::relation::{AddedHandles, Found, RecordFound};
-    let Found::Several { weak: true } = find.found else {
+    let Found::Several { .. } = find.found else {
         return find;
     };
     let reported = if find.own {

@@ -6502,40 +6502,18 @@ fn pairwise_hit(
     })
 }
 
-// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-299
-// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmap.cpp:527-557
 /// The columns (0-based) of the alignment `aln` (the map whose row `letters` of `row` is,
 /// `read_aln_rows`) where the row shows a residue as the gap character (`-`): a `-` in a segment
-/// where the row has letters. That is a PSSM query's gap residue, a database protein's stored
-/// gap, or a position that the row's Bioseq does not hold: `GetWholeAlnSeqString` fills the rest
-/// of a segment past the Bioseq's end with the gap character (a found record shorter than the
-/// Seq-align's row, as a database's record of an archive query's Seq-id). `x_FillLocList` places
-/// a mask by the map (`GetAlnPosFromSeqPos`, the row's starts and lengths), where these columns
-/// are residues (`blast_engine::set_row_masks`). The segments are the map's, in its order: those
-/// of the Dense-seg reversed where its first strand is minus (`hsp_core`, a minus-strand BLASTN
-/// HSP).
+/// where the row has letters (`row_letters::shown_gap_columns`, as BLASTN's search finds them
+/// from its edit script). Among them a position that the row's Bioseq does not hold: a found
+/// record shorter than the Seq-align's row, as a database's record of an archive query's Seq-id.
+/// `x_FillLocList` places a mask by the map (`GetAlnPosFromSeqPos`, the row's starts and
+/// lengths), where these columns are residues (`blast_engine::set_row_masks`). The segments are
+/// the map's, in its order: those of the Dense-seg reversed where its first strand is minus
+/// (`hsp_core`, a minus-strand BLASTN HSP).
 fn stored_gap_columns(aln: &AlnMap<'_>, letters: &[u8], row: usize) -> Vec<u32> {
-    if !letters.contains(&b'-') {
-        return Vec::new();
-    }
-    let mut columns = Vec::new();
-    for (start, len) in aln.letter_segments(row) {
-        let start = (start as usize).min(letters.len());
-        let end = start.saturating_add(len as usize).min(letters.len());
-        let segment = &letters[start..end];
-        if !segment.contains(&b'-') {
-            continue;
-        }
-        columns.extend(
-            segment
-                .iter()
-                .enumerate()
-                .filter(|&(_, &letter)| letter == b'-')
-                .map(|(at, _)| (start + at) as u32),
-        );
-    }
-    columns
+    crate::report::row_letters::shown_gap_columns(letters, aln.letter_segments(row))
 }
 
 /// The report's sink shared by the writer's stream (`StreamOut`) and its posts (`PostOut`), with

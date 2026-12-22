@@ -1570,15 +1570,15 @@ pub(crate) fn lower_row_masks(
         .as_deref()
         .map(str::as_bytes)
         .filter(|sseq| pair && !sseq.is_empty())
-        .map(|sseq| crate::report::query_anchored::LocRow {
-            letters: sseq,
-            // A stored `-` is a residue of the subject (in order).
-            residue: move |column: usize| {
-                sseq[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
-            },
-            seq_range: (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
-            plus: true,
-            width: 1,
+        // A stored `-` is a residue of the subject (in order).
+        .map(|sseq| {
+            crate::report::query_anchored::shown_loc_row(
+                sseq,
+                stored,
+                (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
+                true,
+                1,
+            )
         });
     if let Some(frame) = hit.query_frame {
         if let Some(row) = hit.query_seq.take() {

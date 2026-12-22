@@ -193,15 +193,13 @@ pub(super) fn x_set_subject_row_masks(
         masks.set_row(
             1,
             0,
-            LocRow {
-                letters: &letters,
-                residue: |column: usize| {
-                    letters[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
-                },
-                seq_range: (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
-                plus: true,
-                width: 1,
-            },
+            crate::report::query_anchored::shown_loc_row(
+                &letters,
+                stored,
+                (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
+                true,
+                1,
+            ),
             query,
             runs.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
         );

@@ -2047,6 +2047,34 @@ pub(crate) struct LocRow<'a, R> {
 #[cfg(test)]
 pub(crate) const NO_ROW: Option<LocRow<'static, fn(usize) -> bool>> = None;
 
+// NCBI reference (598d8ae6): c++/include/objtools/alnmgr/alnmap.hpp:665-686
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4299-4326
+/// The `LocRow` of a pairwise hit's shown row `letters`: its residues are its letters other than
+/// the gap character and the `-` at the columns `stored` (in order: residues that the row shows as
+/// `-`, `PairwiseHit::query_stored_gaps`, `subject_stored_gaps`, `row_letters::shown_gap_columns`),
+/// and its range `seq_range` is the Seq-align's row's (`GetSeqStart`, `GetSeqStop`: from the
+/// Dense-seg's starts and lengths, whatever the Bioseq read for the row holds), on strand `plus`,
+/// of width `width`. `x_FillLocList` places a mask that meets that range at the columns that the
+/// map gives its ends, a `-` of `stored` counted as the residue it is.
+#[inline(always)]
+pub(crate) fn shown_loc_row<'a>(
+    letters: &'a [u8],
+    stored: &'a [u32],
+    seq_range: (u64, u64),
+    plus: bool,
+    width: u32,
+) -> LocRow<'a, impl Fn(usize) -> bool + Copy + 'a> {
+    LocRow {
+        letters,
+        residue: move |column: usize| {
+            letters[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
+        },
+        seq_range,
+        plus,
+        width,
+    }
+}
+
 impl<R: Fn(usize) -> bool> LocRow<'_, R> {
     /// Whether the mask `from..=to` meets the row's range (`IntersectingWith`).
     #[inline(always)]

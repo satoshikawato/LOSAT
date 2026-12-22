@@ -49,13 +49,11 @@ use super::subjects::SubjectSetNumbers;
 /// (`TblastxArgs::database_name`: the `-db` value without white space at its ends).
 pub(crate) struct TblastxDatabase {
     pub(crate) db: SeqDb,
-    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
-    /// database: a total that is not positive reads the length of OID 0 there, the one read of
-    /// it (line RG T8n).
-    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
-    /// whether the first header of some volume holds parsed Seq-ids.
+    /// whether the first header of some volume holds parsed Seq-ids, and the numbers the
+    /// statistics read (`SeqDb::statistics`: a total that is not positive reads the length of
+    /// OID 0 there, line RG T8n).
     formatter_reads: shared::FormatterReads,
     /// The taxonomy database of the run and the taxids its volumes have looked up (XML2 and
     /// JSON, and the batches' prefetch of outfmt 0, 5, 6 and 7), kept across the query batches
@@ -176,16 +174,12 @@ impl TblastxDatabase {
             app.ncbi_name(),
             true,
         )?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, app.name()))?;
         // TBLASTX has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
-        // (`context_cutoffs`, `shared::check_setup_count`).
+        // (`context_cutoffs`, `shared::check_setup_count`); the statistics are read at the
+        // formatter (`read_at_formatter`).
         Ok(Self {
             db,
-            statistics,
             name: name.to_vec(),
             formatter_reads: shared::FormatterReads::of(settings),
             taxdb: shared::TaxdbRun::running(app.ncbi_name()),
@@ -252,7 +246,7 @@ impl TblastxDatabase {
     /// total and NCBI's `Int4` count, `BlastSeqSrcGetTotLen` for the linking, the average subject
     /// length), with `-dbsize`.
     pub(crate) fn numbers(&self, dbsize: Option<i64>) -> SubjectSetNumbers {
-        let statistics = self.statistics;
+        let statistics = self.statistics();
         SubjectSetNumbers {
             total: statistics.setup_total,
             count: i64::from(statistics.setup_count),
@@ -272,10 +266,10 @@ impl TblastxDatabase {
         self.db.filtered_empty()
     }
 
-    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
-    /// archive's database length reads them too.
+    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`), as read at the
+    /// formatter (`read_at_formatter`).
     pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.statistics
+        self.formatter_reads.statistics()
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).

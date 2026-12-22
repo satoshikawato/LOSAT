@@ -97,10 +97,6 @@ const BLOCKS_PER_THREAD: usize = 8;
 /// (`ResolvedBlastpArgs::db`: the `-db` value without white space at its ends).
 pub(super) struct BlastpDatabase {
     db: SeqDb,
-    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
-    /// database: a total that is not positive reads the length of OID 0 there, the one read of
-    /// it (line RG T8n).
-    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of this run, opened at the first name asked for (outfmt 15 and 16,
     /// and the batches' prefetch of outfmt 0, 5, 6 and 7).
@@ -108,7 +104,9 @@ pub(super) struct BlastpDatabase {
     /// The program that LOSAT's refusals name: BLASTP or PSIBLAST (`BlastpApp::name`).
     program: &'static str,
     /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
-    /// the check of the database's Seq-ids, whose only effect here is LOSAT's refusal.
+    /// the check of the database's Seq-ids, whose only effect here is LOSAT's refusal, and the
+    /// numbers the statistics read (`SeqDb::statistics`: a total that is not positive reads the
+    /// length of OID 0 there, line RG T8n).
     formatter_reads: shared::FormatterReads,
     /// rpsblast: the search units of the database and their statistics, built once per run where
     /// the database opens (`rps_hooks::with_units`); `None` for every other search.
@@ -564,13 +562,8 @@ impl BlastpDatabase {
             program,
             formatter,
         )?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, program))?;
         Ok(Self {
             db,
-            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
             program,
@@ -636,9 +629,21 @@ impl BlastpDatabase {
         self.db.min_length()
     }
 
-    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`).
+    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`), as read at the
+    /// formatter (`read_at_formatter`).
     pub(super) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.statistics
+        self.formatter_reads.statistics()
+    }
+
+    /// The numbers the statistics read (`SeqDb::statistics`), read now, with the error of their
+    /// read of OID 0: rpsblast's search units, built where the database opens
+    /// (`rps_hooks::with_units`, as each volume's own, `RpsUnit::of_volume`). A protein
+    /// database's length of OID 0 is its index's, so this opens no file that NCBI's formatter
+    /// does not; every other reader takes the statistics read at the formatter (`statistics`).
+    pub(super) fn statistics_at_open(&self) -> Result<crate::seqdb::DbStatistics> {
+        self.db
+            .statistics()
+            .map_err(|error| shared::database_error(error, self.program))
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-906

@@ -324,11 +324,15 @@ pub(crate) fn restrict_database(
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:255-258
 /// The reads of a search's database that LOSAT makes where NCBI makes its formatter (after the
 /// check of the XInclude formats, `UseXInclude`, and before the prolog), not at its opening
-/// (`restrict_database`): the check of its Seq-ids (`check_seqids`). A search that ends before
-/// that point (an empty query, the error of an XInclude format written to standard output) reads
-/// no header of its database, as NCBI (line D35-E1). Each search program's database holds one
-/// and reads it once (`read`), right after its XInclude check; whatever asks whether the
-/// database has parsed Seq-ids (`parsed_seqids`) comes later.
+/// (`restrict_database`): the check of its Seq-ids (`check_seqids`) and the statistics
+/// (`SeqDb::statistics`), whose total that is not positive reads the length of OID 0 (for a
+/// nucleotide database, from its sequence file; NCBI reads it at the setup, after its formatter).
+/// A search that ends before that point (an empty query, the error of an XInclude format written
+/// to standard output) reads no header and no sequence file of its database, as NCBI (line
+/// D35-E1). Each search program's database holds one and reads it once (`read`), right after
+/// its XInclude check; whatever asks whether the database has parsed Seq-ids (`parsed_seqids`)
+/// or for its statistics (`statistics`) comes later. Where the search opens its database, the
+/// requests take the numbers that read no sequence (`SeqDb::request_numbers`).
 pub(crate) struct FormatterReads {
     /// The variable that changes NCBI's choice of the Seq-ids of a database with parsed Seq-ids
     /// (`ApplicationSettings::seq_id_rank_variable`), taken with the settings at the opening.
@@ -336,6 +340,8 @@ pub(crate) struct FormatterReads {
     /// Whether the database has parsed Seq-ids, once `read` has run. A `OnceLock`: the searches
     /// that read it hold the database shared (BLASTP's `search`, TBLASTN's PSSM search).
     parsed_seqids: std::sync::OnceLock<bool>,
+    /// The statistics (`SeqDb::statistics`), once `read` has run.
+    statistics: std::sync::OnceLock<crate::seqdb::DbStatistics>,
 }
 
 impl FormatterReads {
@@ -344,18 +350,24 @@ impl FormatterReads {
         Self {
             rank_variable: settings.seq_id_rank_variable,
             parsed_seqids: std::sync::OnceLock::new(),
+            statistics: std::sync::OnceLock::new(),
         }
     }
 
     /// Makes the reads on the database `db` of the search program `program` (whose name LOSAT's
     /// refusals give): once per search, right after its check of the XInclude formats; a later
     /// call returns at once. A database with parsed Seq-ids is read (line DBID), unless a
-    /// variable changes NCBI's choice of its Seq-ids: then LOSAT's refusal.
+    /// variable changes NCBI's choice of its Seq-ids: then LOSAT's refusal. Then the statistics,
+    /// with the error of their read of OID 0 (`database_error`).
     pub(crate) fn read(&self, db: &SeqDb, program: &str) -> Result<()> {
-        if self.parsed_seqids.get().is_none() {
+        if self.statistics.get().is_none() {
             let parsed = check_seqids(db, self.rank_variable, program)?;
-            // A search that reads its database on several threads reads the same answer.
+            let statistics = db
+                .statistics()
+                .map_err(|error| database_error(error, program))?;
+            // A search that reads its database on several threads reads the same answers.
             let _ = self.parsed_seqids.set(parsed);
+            let _ = self.statistics.set(statistics);
         }
         Ok(())
     }
@@ -368,12 +380,22 @@ impl FormatterReads {
         )
     }
 
-    /// The reads made, with the answer `parsed`: the tests' databases built by hand.
+    /// The statistics of the database (`SeqDb::statistics`). LOSAT's internal error (a panic)
+    /// where `read` has not run, as `parsed_seqids`.
+    pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
+        *self.statistics.get().expect(
+            "LOSAT internal error: a database's statistics were asked for before the reads at its formatter (`FormatterReads::read`)",
+        )
+    }
+
+    /// The reads made, with the answers `parsed` and `statistics`: the tests' databases built by
+    /// hand.
     #[cfg(test)]
-    pub(crate) fn filled(parsed: bool) -> Self {
+    pub(crate) fn filled(parsed: bool, statistics: crate::seqdb::DbStatistics) -> Self {
         Self {
             rank_variable: None,
             parsed_seqids: std::sync::OnceLock::from(parsed),
+            statistics: std::sync::OnceLock::from(statistics),
         }
     }
 }
@@ -577,8 +599,9 @@ pub(crate) fn list_warning_line(
 /// Tells the BLAST archive of the run (`archive`, `None` without one) and its search strategy
 /// export (`strategy`) what the database's list and statistics make of their requests: the run's
 /// options handle, made once per run and shared by both
-/// (`report::archive::OptionsHandle::set_database_filter`). `statistics` are the database's
-/// (`SeqDb::statistics`),
+/// (`report::archive::OptionsHandle::set_database_filter`). `numbers` are the database's numbers
+/// of the statistics that read no sequence (`SeqDb::request_numbers`: the note comes where the
+/// search opens its database, before the formatter reads the length of OID 0),
 /// `translated` whether its subjects are translated (TBLASTN, TBLASTX). The requests'
 /// `EffectiveSearchSpace` is the search's own value where the statistics' length before the
 /// fallback to OID 0 (`DbStatistics::gumbel_db_length`) is positive or `searchsp` (`-searchsp`
@@ -597,7 +620,7 @@ pub(crate) fn note_archive_database_filter(
     filter: &crate::blastinput::db_filter::DbFilterArgs,
     list_gis: &[i64],
     list_taxids: &[i32],
-    statistics: &crate::seqdb::DbStatistics,
+    numbers: crate::seqdb::RequestNumbers,
     translated: bool,
     searchsp: bool,
     dbsize: bool,
@@ -606,7 +629,7 @@ pub(crate) fn note_archive_database_filter(
     if archive.is_none() && strategy.is_none() {
         return Ok(());
     }
-    let statistics_length = statistics.gumbel_db_length;
+    let statistics_length = numbers.gumbel_db_length;
     if statistics_length <= 0 && dbsize {
         let option = if archive.is_some() {
             "-outfmt 11"
@@ -633,7 +656,7 @@ pub(crate) fn note_archive_database_filter(
     } else {
         crate::report::archive::RequestLength::Lengths(crate::stats::setup::eff_lengths_database(
             statistics_length,
-            statistics.request_count,
+            numbers.request_count,
             0,
             false,
             translated,

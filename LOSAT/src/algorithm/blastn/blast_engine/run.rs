@@ -7035,7 +7035,7 @@ fn open_search_database(
                 &args.db_filter,
                 database.list_gis(),
                 database.list_taxids(),
-                &database.statistics(),
+                database.db.request_numbers(),
                 false,
                 args.searchsp.is_some_and(|space| space != 0),
                 args.dbsize.is_some_and(|size| size > 0),

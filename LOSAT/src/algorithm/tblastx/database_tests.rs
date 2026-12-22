@@ -93,8 +93,10 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     )
     .unwrap();
     TblastxDatabase {
-        formatter_reads: shared::FormatterReads::filled(db.has_parsed_seqids().unwrap()),
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(
+            db.has_parsed_seqids().unwrap(),
+            db.statistics().unwrap(),
+        ),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),

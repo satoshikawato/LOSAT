@@ -48,6 +48,48 @@ fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
     assert!(!unparsed.parsed_seqids());
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:925-938
+// An alias file's `LENGTH 0` makes the statistics read the length of OID 0 from the volume's
+// sequence file, which the search reads where NCBI makes its formatter (`read_at_formatter`, line
+// D35-E1): the opening of a database whose sequence file is missing succeeds, and the reads at the
+// formatter give the database error of that file; with the file, they hold its length and 1
+// sequence.
+#[test]
+fn a_total_of_0_reads_oid_0_at_the_formatter_not_at_the_opening() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/db");
+    let dir = crate::utils::test_dir::TempDir::unique("tblastn-total0");
+    for ext in ["nin", "nhr", "nsq"] {
+        std::fs::copy(
+            fixtures.join(format!("nucl_v4.{ext}")),
+            dir.join(format!("v.{ext}")),
+        )
+        .unwrap();
+    }
+    std::fs::write(dir.join("v0.nal"), b"TITLE v0\nDBLIST v\nLENGTH 0\n").unwrap();
+    let opened = || {
+        TblastnDatabase::open_restricted(
+            dir.join("v0").to_str().unwrap().as_bytes(),
+            &ApplicationSettings::default(),
+            None,
+            None,
+            &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
+        )
+    };
+    let database = opened().expect("a database of LENGTH 0 opens");
+    database
+        .read_at_formatter()
+        .expect("its reads at the formatter succeed");
+    let first = database.db.nucleotide_length_i64(0).unwrap();
+    assert_eq!(
+        (database.numbers().total_length, database.numbers().num_seqs),
+        (first, 1)
+    );
+    std::fs::remove_file(dir.join("v.nsq")).unwrap();
+    let database = opened().expect("the opening reads no sequence file");
+    let error = format!("{:#}", database.read_at_formatter().err().unwrap());
+    assert!(error.contains("v.nsq"), "{error}");
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_setup.c:904-911
 // An alias file's `LENGTH` of 2^32 letters or more over the 16 sequences of
 // `tests/db_search/taxfilter/tfn` (`tests/db_search/dbcounts`) is NCBI's `Int8` on every
@@ -92,11 +134,10 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Tb
     db.read_name_records(path.to_str().unwrap().as_bytes(), false)
         .unwrap();
     TblastnDatabase {
-        statistics: db.statistics().unwrap(),
+        formatter_reads: shared::FormatterReads::filled(true, db.statistics().unwrap()),
         db,
         name: name.as_bytes().to_vec(),
         taxdb: shared::TaxdbRun::default(),
-        formatter_reads: shared::FormatterReads::filled(true),
     }
 }
 

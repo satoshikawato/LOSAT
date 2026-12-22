@@ -1481,6 +1481,16 @@ pub struct DbStatistics {
     pub average: i32,
 }
 
+/// The numbers of the statistics that read no sequence (`SeqDb::request_numbers`), with NCBI's
+/// types: those of `DbStatistics` that the requests take where the search opens its database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RequestNumbers {
+    /// `DbStatistics::gumbel_db_length`: the setup's total before its fallback to OID 0.
+    pub gumbel_db_length: i64,
+    /// `DbStatistics::request_count`: `STATS_NSEQ`, else `GetNumSeqs`.
+    pub request_count: i32,
+}
+
 impl DbStatistics {
     /// Whether NCBI's preliminary search computes the statistics of each subject on its own
     /// (`db_length == 0`, blast_engine.c:1434).
@@ -3736,15 +3746,15 @@ impl SeqDb {
     /// (`DbStatistics`): the setup's total and count (`BLAST_GapAlignSetUp`), the Gumbel block's
     /// length, the engine's `BlastSeqSrcGetTotLen`, the shortest and the average length. A total
     /// that is not positive reads the length of OID 0 here, as NCBI's setup does: its error is
-    /// that read's (`SeqDb::first_oid_length`). The searches take them where they open their
-    /// database; nothing else reads them.
+    /// that read's (`SeqDb::first_oid_length`). The searches take them where NCBI makes its
+    /// formatter, not where they open their database
+    /// (`algorithm::common::database::FormatterReads`): a search that ends before reads no
+    /// sequence file (line D35-E1).
     pub fn statistics(&self) -> Result<DbStatistics, SeqDbError> {
-        let total = self.statistics_total_length();
-        let request_count = if self.stats_num_seqs > 0 {
-            self.stats_num_seqs
-        } else {
-            self.counts.num_seqs
-        };
+        let RequestNumbers {
+            gumbel_db_length: total,
+            request_count,
+        } = self.request_numbers();
         let (setup_total, setup_count) = if total > 0 {
             (total, request_count)
         } else {
@@ -3762,6 +3772,20 @@ impl SeqDb {
             min_length: self.counts.min_length,
             average: self.average_length(),
         })
+    }
+
+    /// The numbers of the statistics that read no sequence (`DbStatistics::gumbel_db_length`,
+    /// `DbStatistics::request_count`): what the BLAST archive's and the search strategy's requests
+    /// take where the search opens its database, before NCBI makes its formatter.
+    pub fn request_numbers(&self) -> RequestNumbers {
+        RequestNumbers {
+            gumbel_db_length: self.statistics_total_length(),
+            request_count: if self.stats_num_seqs > 0 {
+                self.stats_num_seqs
+            } else {
+                self.counts.num_seqs
+            },
+        }
     }
 
     /// The total length and the number of sequences that the statistics of a search read

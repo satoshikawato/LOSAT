@@ -55,17 +55,15 @@ const NCBISTDAA_TO_AMINOACID: &[u8; 28] = b"-ABCDEFGHIKLMNPQRSTVWXYZU*OJ";
 /// (`BlastxArgs::database_name`: the `-db` value without white space at its ends).
 pub(crate) struct BlastxDatabase {
     pub(crate) db: SeqDb,
-    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
-    /// database: a total that is not positive reads the length of OID 0 there, the one read of
-    /// it (line RG T8n).
-    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of the run and the taxids its volumes have looked up (XML2 and
     /// JSON, and the batches' prefetch of outfmt 0, 5, 6 and 7), kept across the query batches
     /// of the run.
     taxdb: shared::TaxdbRun,
     /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
-    /// whether the database has parsed Seq-ids.
+    /// whether the database has parsed Seq-ids, and the numbers the statistics read
+    /// (`SeqDb::statistics`: a total that is not positive reads the length of OID 0 there, line
+    /// RG T8n).
     formatter_reads: shared::FormatterReads,
     /// The program that LOSAT's refusals of the database name (`args::ProgramName::refusal`:
     /// BLASTX, RPSTBLASTN, or the running application where it runs a BLASTX strategy), also
@@ -155,13 +153,8 @@ impl BlastxDatabase {
         let (refusal, posts) = (program.refusal, program.app);
         let mut db = shared::open_database(name, SeqType::Protein, settings, refusal)?;
         shared::restrict_database(&mut db, name, list, mask, diagnostics, refusal, posts, true)?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, refusal))?;
         Ok(Self {
             db,
-            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::running(posts),
             formatter_reads: shared::FormatterReads::of(settings),
@@ -186,10 +179,10 @@ impl BlastxDatabase {
         self.db.filtered_empty()
     }
 
-    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`); the BLAST
-    /// archive's database length reads them too.
+    /// The numbers the statistics read, with NCBI's types (`SeqDb::statistics`), as read at the
+    /// formatter (`read_at_formatter`).
     pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        self.statistics
+        self.formatter_reads.statistics()
     }
 
     /// The taxids of the search's list (`SeqDb::list_taxids`).

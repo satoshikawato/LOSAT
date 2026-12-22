@@ -46,17 +46,14 @@ const PROGRAM: &str = "TBLASTN";
 /// (`TblastnArgs::database_name`: the `-db` value without white space at its ends).
 pub(super) struct TblastnDatabase {
     pub(crate) db: SeqDb,
-    /// The numbers the statistics read (`SeqDb::statistics`), taken where the search opens the
-    /// database: a total that is not positive reads the length of OID 0 there, the one read of
-    /// it (line RG T8n).
-    statistics: crate::seqdb::DbStatistics,
     name: Vec<u8>,
     /// The taxonomy database of the run, opened by the XML2 and JSON formats and by the
     /// batches' prefetch of outfmt 0, 5, 6 and 7 (`prefetch_messages`).
     taxdb: shared::TaxdbRun,
     /// The reads where NCBI makes its formatter (`shared::FormatterReads`, `read_at_formatter`):
     /// whether the database has parsed Seq-ids, whose subjects NCBI's prefetch can fail at
-    /// (`batch_prefetch`).
+    /// (`batch_prefetch`), and the numbers the statistics read (`SeqDb::statistics`: a total
+    /// that is not positive reads the length of OID 0 there, line RG T8n).
     formatter_reads: shared::FormatterReads,
 }
 
@@ -160,13 +157,8 @@ impl TblastnDatabase {
             PROGRAM,
             true,
         )?;
-        // The statistics, with the setup's read of OID 0 for a total that is not positive.
-        let statistics = db
-            .statistics()
-            .map_err(|error| shared::database_error(error, PROGRAM))?;
         Ok(Self {
             db,
-            statistics,
             name: name.to_vec(),
             taxdb: shared::TaxdbRun::default(),
             formatter_reads: shared::FormatterReads::of(settings),
@@ -195,9 +187,9 @@ impl TblastnDatabase {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:182-187
     /// The numbers of the statistics (`SeqDb::statistics`): the setup's total length and number
     /// of sequences, the Gumbel block's length and `CSeqDB::GetMinLength`; the real numbers, also
-    /// with `-dbsize`.
+    /// with `-dbsize`; as read at the formatter (`read_at_formatter`).
     pub(super) fn numbers(&self) -> DatabaseNumbers {
-        let statistics = self.statistics;
+        let statistics = self.formatter_reads.statistics();
         DatabaseNumbers {
             // The setup's total is not negative (a length of OID 0 where the total is not
             // positive).

@@ -159,9 +159,16 @@ describe('the outfmt 0 text of the results screen (alignmentsFormatterArgv)', ()
     expect(alignmentsFormatterArgv(argv, archive, 731, BF_DESC)).toEqual([
       'blast_formatter', '-archive', archive, '-show_gis', '-num_descriptions', '0', '-num_alignments', '731', '-line_length', '80', '-html', '-parse_deflines',
     ]);
-    expect(alignmentsFormatterArgv(['blastn', '-query', 'q.fa', '-db', 'nt', '-conffile', 'my.ncbirc'], archive, 3, BF_DESC, 'my.ncbirc')).toEqual([
-      'blast_formatter', '-archive', archive, '-num_descriptions', '0', '-num_alignments', '3', '-conffile', 'my.ncbirc',
+    expect(alignmentsFormatterArgv(['blastn', '-query', 'q.fa', '-db', 'nt', '-conffile', 'my.ncbirc'], archive, 7, BF_DESC, 'my.ncbirc')).toEqual([
+      'blast_formatter', '-archive', archive, '-num_descriptions', '0', '-num_alignments', '7', '-conffile', 'my.ncbirc',
     ]);
+  });
+  it('asks for a hit list of 5 at least: below 5 blast_formatter warns "Examining 5 or more matches is recommended", which a refusal would show', () => {
+    for (const alignments of [1, 3, 4, 5]) {
+      expect(alignmentsFormatterArgv(['blastn', '-query', 'q.fa', '-subject', 's.fa'], archive, alignments, BF_DESC)).toEqual([
+        'blast_formatter', '-archive', archive, '-num_descriptions', '0', '-num_alignments', '5',
+      ]);
+    }
   });
 });
 

@@ -1126,7 +1126,7 @@ test("a subject past the stored outfmt 0: its description and alignments from th
     // The FakeEngine's blast_formatter writes no outfmt 0: the subject's text is not shown, and the screen says why.
     await expect(description).toHaveText('');
     await expect(description).toHaveAttribute('title', /not shown: its alignments in blast_formatter's text are not those of the run's HSPs/);
-    await expect(partial).toContainText("their alignments in blast_formatter's text are not those of the run's HSPs");
+    await expect(partial).toContainText("The description and alignments of subject 3 are not shown: its alignments in blast_formatter's text are not those of the run's HSPs.");
     await expect(page.getByTestId('alignments-not-shown')).toBeVisible();
     await expect(page.getByTestId('detail-heading')).toHaveCount(0);
     await expect(page.getByTestId('detail-section')).toHaveCount(0);
@@ -1174,9 +1174,12 @@ test("a subject past the stored outfmt 0: its description and alignments from th
   }
 });
 
-test('-num_alignments 3: the records follow the tabular list, and the texts say only what is known of the outfmt 0 search', async ({ page }) => {
-  // numdesc.blastn.split_na3: outfmt 6 and 7 keep three subjects, outfmt 0 has a hit list of its own (500). The
-  // third subject of the tabular list has no alignment linked to it (as the FakeEngine's third subject has none).
+test("-num_alignments 3: the records follow the tabular list, and the subject whose alignment outfmt 0's own search does not show is blast_formatter's", async ({
+  page,
+}) => {
+  // numdesc.blastn.split_na3: outfmt 6 and 7 keep three subjects, outfmt 0 has a hit list of its own (500) and shows the
+  // alignments of two of them as outfmt 6 and 7 keep their HSPs. The third subject's heading and alignment are those of
+  // blast_formatter's outfmt 0 of the run's archive (DECISIONS 66); the FakeEngine's blast_formatter writes no outfmt 0.
   await program(page, 'blastn');
   await task(page, 'blastn');
   await openParameters(page);
@@ -1187,24 +1190,46 @@ test('-num_alignments 3: the records follow the tabular list, and the texts say 
   await openRun(page, 1);
   await expect(page.getByTestId('results-run-options')).toHaveText('-task blastn -num_alignments 3');
   await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', '3');
-  // The notice counts the subjects whose alignments are linked, and says that the search has a hit list of its own.
+  // The notice says what the run's outfmt 0 holds, that its search has a hit list of its own, and where the third subject's text is from.
   const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
-  await expect(partial).toContainText("outfmt 0's alignments are linked to 2 of this query's 3 subjects (-num_alignments: 3).");
-  await expect(partial).toContainText('Its search has a hit list of its own (500 subjects per query)');
-  await expect(partial).toContainText("a subject's HSPs are linked only where outfmt 0 shows the alignments of exactly the HSPs that outfmt 6 and 7 keep for it");
-  // The one-search notice reads "shows the alignments of 2 subjects"; the rule above says "shows the alignments of exactly".
-  expect(await text(partial)).not.toMatch(/\bshows the alignments of \d/);
+  await expect(partial).toHaveText(
+    "The run's outfmt 0 holds the alignments of 2 of this query's 3 subjects as outfmt 6 and 7 keep their HSPs (-num_alignments: 3): its " +
+      'search has a hit list of its own (500 subjects per query), because -num_descriptions and -num_alignments give it another size than ' +
+      'outfmt 6 and 7. ' +
+      (BUILD_HAS_ENGINE
+        ? "The other subject is shown from the run's archive, formatted by blast_formatter."
+        : "The description and alignments of the other subject are not shown: its alignments in blast_formatter's text are not those of the run's HSPs."),
+  );
+  await expect(partial).toHaveAttribute('data-made', 'ready');
   // The subject-limit notice is the tabular list's: three subjects is -num_alignments.
   expect(await noticeKinds(page)).toEqual(['subject-limit']);
-  // The third subject: no outfmt 0 alignment is linked to its HSP.
-  await subjectRows(page).last().click();
+  // The third subject: its description, heading and section are blast_formatter's, with its record's coordinates.
+  const third = subjectRows(page).last();
+  const description = third.locator('[data-field="description"]');
+  await expect(description).not.toHaveAttribute('aria-busy', 'true');
+  await third.click();
   await show(page, 'hits');
-  const separate = page.getByTestId('detail-not-in-outfmt0');
-  await expect(separate).toContainText('No outfmt 0 alignment is linked to this HSP. Its search has a hit list of its own (500 subjects per query)');
-  await expect(separate).toContainText('it shows the alignments of its first 3 subjects (-num_alignments).');
-  await expect(separate).toContainText('Those can be other subjects, or another set of HSPs of a subject (which may include this one), than outfmt 6 and 7 keep.');
-  expect(await text(separate)).not.toMatch(/did not find/);
-  await expect(page.getByTestId('detail-section')).toHaveCount(0);
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', /^(ready|failed)$/);
+  const fields = (await text(page.getByTestId('detail-row'))).replace(/\n$/, '').split('\t');
+  expect(fields[1]).toBe('D02');
+  if (BUILD_HAS_ENGINE) {
+    await expect(description).toHaveText('D02');
+    expect(await text(page.getByTestId('detail-heading'))).toBe('> D02\nLength=300\n\n');
+    const section = await text(page.getByTestId('detail-section'));
+    expect(section).toMatch(/^ Score = .*\n Identities = .*\n Strand=Plus\/Plus\n\n/);
+    expect(section).toMatch(new RegExp(`^Query  ${fields[6]}\\s`, 'm'));
+    expect(section).toMatch(new RegExp(`^Sbjct  ${fields[8]}\\s`, 'm'));
+    expect(section).toMatch(new RegExp(`\\s${fields[7]}\\n.*\\nSbjct  \\d+\\s+\\S+\\s+${fields[9]}\\n+$`));
+    await expect(page.getByTestId('alignments-not-shown')).toHaveCount(0);
+  } else {
+    await expect(description).toHaveText('');
+    await expect(page.getByTestId('alignments-not-shown')).toHaveText(
+      "The description and alignments of this subject are not shown: its alignments in blast_formatter's text are not those of the run's HSPs.",
+    );
+    await expect(page.getByTestId('detail-heading')).toHaveCount(0);
+    await expect(page.getByTestId('detail-section')).toHaveCount(0);
+  }
+  expect(await text(alignmentsSection(page))).not.toMatch(/outfmt 0 alignment|not in outfmt 0/);
 });
 
 test('-num_alignments 0: outfmt 6 and 7 have no hits, and the notice says so', async ({ page }) => {
@@ -1259,10 +1284,11 @@ test('outfmt 6 and 7 that could not be written: the notice says so, not that the
 // outfmt 0 that fails alone in the run's one search: BLASTP of a subject titled `, ,`, where NCBI BLAST+ 2.17.0 crashes in
 // outfmt 0 (`x_CleanAndCompress` reads past the title's end) and LOSAT refuses that format, while the CLI writes the argv's
 // -outfmt 6 (web/adapter/src/run.rs, a_blastp_title_of_punctuation_fails_stream_0_alone_where_the_argv_asks_for_another_format).
-// The engine reports the outputs that failed (ABI v2 §5, stream 9): the notices say that outfmt 0 could not be written and
-// that outfmt 6 and 7 hold the HSPs (parse-deflines.spec.ts showed them on a record that is both a query and a subject and
-// has masks until line RG-KB item 12d, 2026-11-29, wrote that outfmt 0).
-test('outfmt 0 that could not be written: the notices say so, and that outfmt 6 and 7 hold the HSPs', async ({ page }) => {
+// The engine reports the outputs that failed (ABI v2 §5, stream 9): the notice says that outfmt 0 could not be written, and
+// why the subject's description and alignments, which blast_formatter would make from the run's archive (DECISIONS 66), are
+// not shown either (parse-deflines.spec.ts showed them on a record that is both a query and a subject and has masks until
+// line RG-KB item 12d, 2026-11-29, wrote that outfmt 0).
+test("outfmt 0 that could not be written: the notice says so, and why blast_formatter writes no text of the subject either", async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes every output');
   const protein =
     'CFDYQGKGFISMYSLRLTSNPFPEIFSRVERPMRGRLALIDVRHRVPYACGDESHIVAGRPARPTLTRSVRHTISPDPFFVCRCRRDYSIQYMLQPRLLRPSENVESGTCANLVMRAVVKVSAYDFAVKTSNDFDGGVCERDKSYVTLIPSGLSTPFVNLVRHAMQLKVPSRLAACYTHLAALKGLGSPRLTEYNRCSTHSGRGLFEPESTLGDPSRVQIPLTETRCNSRLVTPITNYCTSKSREPRHSCNLVRVNVILICNSARGYLCKRSRGTEYHKFTSSEFSSPPWMNLTLVNYQN';
@@ -1273,14 +1299,25 @@ test('outfmt 0 that could not be written: the notices say so, and that outfmt 6 
   await page.getByTestId('param-extra').fill('-outfmt 6');
   await run(page, 1);
   await openRun(page, 1);
+  // blast_formatter refuses the subject's outfmt 0 too, in its words (its standard error, without a warning of the app's
+  // -num_alignments): the refusal is not tried again.
+  const refusal =
+    "Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a subject Bioseq with a title of punctuation that NCBI BLAST+'s " +
+    "definition line generator reads past the end of (NCBI BLAST+ 2.17.0 crashes in outfmt 0) are not supported by LOSAT's BLAST_FORMATTER.";
   const notice = page.locator('[data-testid="results-notice"][data-kind="outfmt0-failed"]');
   await expect(notice).toHaveText(
-    "outfmt 0 could not be written (its error is under Warnings in Run details), so no alignment is linked to this query's 1 subject. outfmt 6 and 7 hold the HSPs.",
+    `outfmt 0 could not be written (its error is under Warnings in Run details). The description and alignments of this query's subject are not shown: ${refusal}`,
   );
+  await expect(notice).toHaveAttribute('data-made', 'failed');
+  const description = subjectRows(page).first().locator('[data-field="description"]');
+  await expect(description).toHaveText('');
+  await expect(description).toHaveAttribute('title', `The description and alignments of this subject are not shown: ${refusal}`);
   await page.getByTestId('results-view-hits').click();
-  await expect(page.getByTestId('detail-not-in-outfmt0')).toHaveText(
-    'No outfmt 0 alignment is linked to this HSP: outfmt 0 could not be written, and its error is under Warnings in Run details. The outfmt 6 row below and outfmt 7 hold the HSP.',
-  );
+  await expect(page.getByTestId('alignments-not-shown')).toHaveText(`The description and alignments of this subject are not shown: ${refusal}`);
+  await expect(page.getByTestId('alignments-retry')).toHaveCount(0);
+  await expect(page.getByTestId('detail-heading')).toHaveCount(0);
+  await expect(page.getByTestId('detail-section')).toHaveCount(0);
+  await expect(page.getByTestId('detail-row')).toHaveText(/^q1\t,\t100\.000\t300\t/);
   await showOutput(page, 1, 0, false);
   await expect(page.getByTestId('outputs-not-written')).toHaveText('outfmt 0 could not be written: its error is under Warnings in Run details.');
   await showOutput(page, 1, 6, false);

@@ -45,30 +45,42 @@ const plural = (count: number, one: string, many = `${one}s`) => `${formatCount(
 /**
  * The subjects of the selected query whose text the run's outfmt 0 does not hold, in words: "subjects 251 to 500" where
  * it holds the first ones in the engine's order, else "the other 3 subjects", or "this query's 500 subjects" where it
- * could not be written; and whether they are several.
+ * could not be written (one subject: "subject 251", "the other subject", "this query's subject"); their number.
  */
 const others = computed(() => {
   const all = totals.value?.subjects ?? 0;
   const stored = props.state.outfmt0Subjects;
+  if (outfmt0Error.value !== undefined) return { words: all === 1 ? "this query's subject" : `this query's ${plural(all, 'subject')}`, count: all };
   const count = all - stored;
-  if (outfmt0Error.value !== undefined) return { words: `this query's ${plural(all, 'subject')}`, several: all !== 1 };
-  if (sorted.value || outfmt0.value?.separate === true) return { words: `the other ${plural(count, 'subject')}`, several: count !== 1 };
-  const words = count === 1 ? `subject ${formatCount(all)}` : `subjects ${formatCount(stored + 1)} to ${formatCount(all)}`;
-  return { words, several: count !== 1 };
+  if (sorted.value || outfmt0.value?.separate === true) return { words: count === 1 ? 'the other subject' : `the other ${plural(count, 'subject')}`, count };
+  return { words: count === 1 ? `subject ${formatCount(all)}` : `subjects ${formatCount(stored + 1)} to ${formatCount(all)}`, count };
 });
+const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+/** "description and alignments" of one subject, "descriptions and alignments" of several. */
+const what = (count: number) => (count === 1 ? 'description and alignments' : 'descriptions and alignments');
 /**
  * What the notice says of the text made from the run's archive (`ResultsState.made`): being made, not made and why, or
- * shown from it (also before it is first needed, where the run has an archive that can be read).
+ * shown from it (also before it is first needed, where the run has an archive that can be read), apart from the subjects
+ * whose alignments in it are not those of the run's HSPs (`ResultsState.madeUnmatched`), which are counted and not said
+ * to be shown.
  */
 const madeWords = computed(() => {
-  const { words, several } = others.value;
+  const { words, count } = others.value;
   const made = props.state.made;
-  if (made?.phase === 'making') return `Making the descriptions and alignments of ${words} from the run's archive (blast_formatter).`;
-  if (made?.phase === 'failed') return `The descriptions and alignments of ${words} are not shown: ${sentence(made.reason)}`;
+  if (made?.phase === 'making') return `Making the ${what(count)} of ${words} from the run's archive (blast_formatter).`;
+  if (made?.phase === 'failed') return `The ${what(count)} of ${words} are not shown: ${sentence(made.reason)}`;
   const loaded = props.state.loaded;
   const archive = loaded === undefined ? undefined : archiveOf(loaded.run);
   if (made === undefined && (archive === undefined || 'lost' in archive)) return '';
-  return `${words.charAt(0).toUpperCase()}${words.slice(1)} ${several ? 'are' : 'is'} shown from the run's archive, formatted by blast_formatter.`;
+  const unmatched = Math.min(props.state.madeUnmatched, count);
+  const notThose = (n: number) => `${n === 1 ? 'its' : 'their'} alignments in blast_formatter's text are not those of the run's HSPs.`;
+  if (unmatched === 0) return `${capital(words)} ${count === 1 ? 'is' : 'are'} shown from the run's archive, formatted by blast_formatter.`;
+  if (unmatched === count) return `The ${what(count)} of ${words} are not shown: ${notThose(count)}`;
+  const shown = count - unmatched;
+  return (
+    `Of ${words}, ${formatCount(shown)} ${shown === 1 ? 'is' : 'are'} shown from the run's archive, formatted by blast_formatter. ` +
+    `The ${what(unmatched)} of the other ${unmatched === 1 ? 'one' : formatCount(unmatched)} are not shown: ${notThose(unmatched)}`
+  );
 });
 /** The negative list whose made headings of several definition lines are not shown (`ResultsState.withheldHeadings`). */
 const withheldBy = computed(() => negativeList(props.state.loaded?.run.snapshot.argv ?? []) ?? '');
@@ -145,13 +157,10 @@ const withheldBy = computed(() => negativeList(props.state.loaded?.run.snapshot.
           >.</template
         >
         {{ madeWords }}
-        <template v-if="state.madeUnmatched > 0"
-          >The descriptions and alignments of {{ plural(state.madeUnmatched, 'subject') }} are not shown: their alignments in
-          blast_formatter's text are not those of the run's HSPs.</template
-        >
         <template v-if="state.withheldHeadings > 0"
           >The definition lines of {{ plural(state.withheldHeadings, 'subject') }} are not shown: <OptionName :name="withheldBy" /> leaves
-          some of their lines out of the search's output, and blast_formatter writes them all.</template
+          some of {{ state.withheldHeadings === 1 ? 'its' : 'their' }} lines out of the search's output, and blast_formatter writes them
+          all.</template
         >
       </p>
     </template>

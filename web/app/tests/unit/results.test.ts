@@ -972,7 +972,7 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
     expect(await descriptionCell(results, 2)).toMatchObject({ text: '', busy: true });
     expect((await descriptionCell(results, 2)).title).toBeUndefined();
     expect(await descriptionCell(results, 1)).toMatchObject({ text: 's1 subject number 1', busy: false });
-    expect(await notice(results)).toBe(`${STORED} Making the descriptions and alignments of subject 3 from the run's archive (blast_formatter).`);
+    expect(await notice(results)).toBe(`${STORED} Making the description and alignments of subject 3 from the run's archive (blast_formatter).`);
     holdMade(false);
     releaseMade();
     await settle();
@@ -992,7 +992,7 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
       title: 'The description and alignments of this subject are not shown: run 1 keeps no archive.',
       busy: false,
     });
-    expect(await notice(results)).toBe(`${STORED} The descriptions and alignments of subject 3 are not shown: run 1 keeps no archive.`);
+    expect(await notice(results)).toBe(`${STORED} The description and alignments of subject 3 are not shown: run 1 keeps no archive.`);
 
     const unmatched = setup({ made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
     await unmatched.results.open('r1');
@@ -1005,8 +1005,30 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
       title: "The description and alignments of this subject are not shown: its alignments in blast_formatter's text are not those of the run's HSPs.",
     });
     expect(await notice(unmatched.results)).toBe(
-      `${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter. The descriptions and alignments of 1 subject are not shown: their alignments in blast_formatter's text are not those of the run's HSPs.`,
+      `${STORED} The description and alignments of subject 3 are not shown: its alignments in blast_formatter's text are not those of the run's HSPs.`,
     );
+  });
+
+  it('the notice counts the subjects shown from the made text apart from those it could not be matched to, and says one subject in the singular', async () => {
+    const { results } = setup({ made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    const state = results.state.get();
+    // Subjects 3 to 6 past the stored two, of which some could not be matched: the shown ones are counted, not all four said to be shown.
+    const of = async (unmatched: number) => {
+      const html = await renderHtml(ResultNotices, { state: { ...state, queryTotals: { ...state.queryTotals, subjects: 6 }, madeUnmatched: unmatched } });
+      return shownText(/<p[^>]*data-kind="outfmt0-partial"[^>]*>([\s\S]*?)<\/p>/.exec(html)![1]!);
+    };
+    expect(await of(1)).toBe(
+      `${STORED} Of subjects 3 to 6, 3 are shown from the run's archive, formatted by blast_formatter. The description and alignments of the other one are not shown: its alignments in blast_formatter's text are not those of the run's HSPs.`,
+    );
+    expect(await of(3)).toBe(
+      `${STORED} Of subjects 3 to 6, 1 is shown from the run's archive, formatted by blast_formatter. The descriptions and alignments of the other 3 are not shown: their alignments in blast_formatter's text are not those of the run's HSPs.`,
+    );
+    expect(await of(4)).toBe(`${STORED} The descriptions and alignments of subjects 3 to 6 are not shown: their alignments in blast_formatter's text are not those of the run's HSPs.`);
   });
 
   it('Descriptions: a made heading of several definition lines in a run with a negative list is not shown, and the notice says why', async () => {
@@ -1024,7 +1046,7 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
       title: "The definition lines of this subject are not shown: -negative_seqidlist leaves some of them out of the search's output, and blast_formatter writes them all.",
     });
     expect(await notice(results)).toBe(
-      `${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter. The definition lines of 1 subject are not shown: -negative_seqidlist leaves some of their lines out of the search's output, and blast_formatter writes them all.`,
+      `${STORED} Subject 3 is shown from the run's archive, formatted by blast_formatter. The definition lines of 1 subject are not shown: -negative_seqidlist leaves some of its lines out of the search's output, and blast_formatter writes them all.`,
     );
   });
 

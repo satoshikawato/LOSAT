@@ -275,13 +275,20 @@ export function madeFormatterArgv(
  * -num_alignments, -sorthits and -sorthsps are not passed on.
  */
 const ALIGNMENTS_OWN_FLAGS: readonly string[] = ['-max_target_seqs', '-num_descriptions', '-num_alignments', '-sorthits', '-sorthsps'];
+/**
+ * The smallest hit list of the made text: below 5, blast_formatter (as BLAST+'s blast_args.cpp) warns "Examining 5 or
+ * more matches is recommended" of the size that the app chose, and a refusal's words (its standard error) would show it.
+ * A larger -num_alignments than a query's subjects lists them all, as the size itself would.
+ */
+const FEWEST_MATCHES = 5;
 
 /**
  * blast_formatter's argv that makes the outfmt 0 text from which the results screen reads the descriptions and the
  * alignments of the subjects that the run's stored outfmt 0 does not show (DECISIONS 66): the run's formatting
  * options (`formatterValues`: -line_length, -html, -show_gis, -parse_deflines, ...) without its hit-list options
  * (`ALIGNMENTS_OWN_FLAGS`), and `-num_descriptions 0 -num_alignments <alignments>`, the largest hit list of one query
- * (one round) of its records; the search's `-conffile` name where it read a registry file, as `madeFormatterArgv`.
+ * (one round) of its records, or 5 where that is fewer (`FEWEST_MATCHES`); the search's `-conffile` name where it read a
+ * registry file, as `madeFormatterArgv`.
  */
 export function alignmentsFormatterArgv(
   argv: readonly string[],
@@ -293,7 +300,7 @@ export function alignmentsFormatterArgv(
   const values: Record<string, FieldValue> = { ...formatterValues(argv, description) };
   for (const flag of ALIGNMENTS_OWN_FLAGS) delete values[flag];
   values['-num_descriptions'] = '0';
-  values['-num_alignments'] = String(alignments);
+  values['-num_alignments'] = String(Math.max(alignments, FEWEST_MATCHES));
   return buildBlastFormatterArgv({
     archiveName,
     outfmt: '0',

@@ -283,6 +283,7 @@ const writing = () =>
   import('./sequence-writing').catch((error: unknown) => {
     throw new UnavailableError(WRITING_NOT_LOADED, { cause: error });
   });
+type SequenceWriting = Awaited<ReturnType<typeof writing>>;
 
 const INITIAL: CandidatesState = Object.freeze<CandidatesState>({ candidates: Object.freeze([]), selected: new Set<string>(), lost: new Map<string, never>() });
 
@@ -389,11 +390,7 @@ export class Candidates {
    * A failure to read saves nothing, leaves the candidates as they were, and says why.
    */
   async extract(options: ExtractOptions): Promise<OutputResult<SequencesSummary>> {
-    return this.write('sequences', options.sources, async (chosen, signal, tell) => {
-      const { writeSequences } = await writing();
-      signal.throwIfAborted();
-      return writeSequences(this.deps, chosen, options, signal, tell);
-    });
+    return this.write('sequences', options.sources, ({ writeSequences }, chosen, signal, tell) => writeSequences(this.deps, chosen, options, signal, tell));
   }
 
   /**
@@ -402,11 +399,9 @@ export class Candidates {
    * a time; those of a run whose stored results cannot be read are listed, and the other runs' are written.
    */
   async exportAlignments(options: AlignmentOptions = {}): Promise<OutputResult<AlignmentsSummary>> {
-    return this.write('alignments', options.sources, async (chosen, signal, tell) => {
-      const { writeAlignments } = await writing();
-      signal.throwIfAborted();
-      return writeAlignments(this.deps, () => this.runs(), chosen, options, signal, tell);
-    });
+    return this.write('alignments', options.sources, ({ writeAlignments }, chosen, signal, tell) =>
+      writeAlignments(this.deps, () => this.runs(), chosen, options, signal, tell),
+    );
   }
 
   /** Ends the writing of the file being written, if one is: nothing is saved, and the candidates stay as they are. */
@@ -416,25 +411,30 @@ export class Candidates {
 
   /**
    * Writes one file at a time of the HSPs given or, without them, of the selected candidates. `write` tells how far it is as
-   * often as it likes: the state has it at most once in `PROGRESS_MS`.
+   * often as it likes: the state has it at most once in `PROGRESS_MS`. The file is under way from the call (`writing`; a
+   * second one is refused) and `busy` from when the code that writes it has loaded, in the same task as `write`'s first
+   * request: the screen says what the file does from `busy` and the engine's queue, so a database's letters that wait for a
+   * run are told as "Waiting for run N" first, not as "Reading the sequences…" while the code loads.
    */
   private async write<S extends SequencesSummary | AlignmentsSummary>(
     output: S['output'],
     sources: readonly CandidateSource[] | undefined,
-    write: (chosen: readonly CandidateSource[], signal: AbortSignal, tell: (read: number, records: number) => void) => Promise<S>,
+    write: (code: SequenceWriting, chosen: readonly CandidateSource[], signal: AbortSignal, tell: (read: number, records: number) => void) => Promise<S>,
   ): Promise<OutputResult<S>> {
     const state = this.state.get();
-    if (state.busy !== undefined) return this.refuse('Another FASTA file is being written. Wait until it ends.');
+    if (state.busy !== undefined || this.writing !== undefined) return this.refuse('Another FASTA file is being written. Wait until it ends.');
     const chosen = sources ?? state.candidates.filter((candidate) => state.selected.has(candidate.key));
     if (chosen.length === 0) return this.refuse('Select one or more candidates.');
     const refused = this.refusal(chosen);
     if (refused !== undefined) return this.refuse(refused);
-    this.set({ busy: output, message: undefined });
     const { signal } = (this.writing = new AbortController());
     const ended = { busy: undefined, progress: undefined };
-    const progress = lastOfEach<NonNullable<CandidatesState['progress']>>(this.deps.progressMs ?? PROGRESS_MS, (now) => this.set({ progress: now }));
     try {
-      const summary = await write(chosen, signal, (read, records) => progress.give({ read, records })).finally(progress.end);
+      const code = await writing();
+      signal.throwIfAborted();
+      this.set({ busy: output, message: undefined });
+      const progress = lastOfEach<NonNullable<CandidatesState['progress']>>(this.deps.progressMs ?? PROGRESS_MS, (now) => this.set({ progress: now }));
+      const summary = await write(code, chosen, signal, (read, records) => progress.give({ read, records })).finally(progress.end);
       this.set({ ...ended, last: summary });
       return { ok: true, summary };
     } catch (error) {

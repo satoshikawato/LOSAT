@@ -645,7 +645,8 @@ describe('the sequences of the candidates', () => {
     const before = candidates.state.get().candidates;
     fail.letters = 'the file is gone';
     const first = candidates.extract({ form: 'candidates' });
-    expect(candidates.state.get().busy).toBe('sequences');
+    // The file is under way from the call, and a second one is refused; `busy` comes with its writing, once its code has loaded.
+    expect(candidates.state.get()).not.toHaveProperty('busy');
     expect(await candidates.exportAlignments()).toEqual({ ok: false, message: 'Another FASTA file is being written. Wait until it ends.' });
     expect(await first).toEqual({ ok: false, message: 'The sequences could not be written: the file is gone' });
     expect(saved).toEqual([]);

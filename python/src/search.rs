@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use arrow_array::RecordBatch;
-use losat::api::{self, FastaRecord, HspRecord, Inputs, Program, QueryEnd, Role, Search};
+use losat::api::{self, HspRecord, InputRecords, Inputs, Program, Role, Search};
 use pyo3::prelude::*;
 use pyo3::pybacked::PyBackedBytes;
 use pyo3::types::{PyBytes, PyList, PySlice, PyTuple};
@@ -72,13 +72,13 @@ pub struct Loaded {
     search: Search,
     /// The PSSM or alignment file of a query that a file holds; the query records are then none.
     file: Option<QueryFile>,
-    /// The query records read before the end of the query input (`query_end`).
-    query: Vec<FastaRecord>,
-    /// How the reading of the query input ended after `query` (`api::read_input_records`): a
-    /// search of the records meets a reader error, or blank lines where a record should be, in
-    /// the query batch that reads it, after the batches before, as the command line does.
-    query_end: QueryEnd,
-    subject: Vec<FastaRecord>,
+    /// The records of the inputs (`api::read_input_records`), kept whole: the query records read
+    /// before the end of the query input and how that reading ended (a search of the records
+    /// meets a reader error, or blank lines where a record should be, in the query batch that
+    /// reads it, after the batches before, as the command line does), the subject records, and
+    /// with `-parse_deflines` the ids of their reading, which the search keeps as the command
+    /// line does (`InputRecords::inputs`; line RG-XT item X7-6).
+    records: InputRecords,
     query_name: String,
     subject_name: String,
     /// Whether `subject_name` is a database.
@@ -109,9 +109,7 @@ impl Loaded {
             return Ok(Self {
                 search,
                 file,
-                query: Vec::new(),
-                query_end: QueryEnd::Input,
-                subject: Vec::new(),
+                records: InputRecords::default(),
                 query_name,
                 subject_name,
                 database,
@@ -135,9 +133,7 @@ impl Loaded {
         Ok(Self {
             search,
             file,
-            query: records.query,
-            query_end: records.query_end,
-            subject: records.subject,
+            records,
             query_name,
             subject_name,
             database,
@@ -148,15 +144,13 @@ impl Loaded {
     fn inputs(&self) -> Inputs<'_> {
         let inputs = match (self.database, self.file.as_ref()) {
             (true, Some(QueryFile::Pssm(pssm))) => Inputs::pssm_database(pssm, &self.subject_name),
-            (false, Some(QueryFile::Pssm(pssm))) => Inputs::pssm(pssm, &self.subject),
+            (false, Some(QueryFile::Pssm(pssm))) => Inputs::pssm(pssm, &self.records.subject),
             (true, Some(QueryFile::Alignment(msa))) => {
                 Inputs::msa_database(msa, &self.subject_name)
             }
-            (false, Some(QueryFile::Alignment(msa))) => Inputs::msa(msa, &self.subject),
-            (true, None) => {
-                Inputs::database(&self.query, &self.subject_name).query_end(&self.query_end)
-            }
-            (false, None) => Inputs::new(&self.query, &self.subject).query_end(&self.query_end),
+            (false, Some(QueryFile::Alignment(msa))) => Inputs::msa(msa, &self.records.subject),
+            (true, None) => self.records.database(&self.subject_name),
+            (false, None) => self.records.inputs(),
         };
         let inputs = inputs.named(&self.query_name, &self.subject_name);
         match self.phi_pattern.as_deref() {

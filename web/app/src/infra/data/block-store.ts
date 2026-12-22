@@ -7,28 +7,36 @@ import { MEMORY_RESULTS_CAPACITY, type StorageBackend } from '../../ports/data';
 
 export interface BlockWriter {
   /**
-   * Appends a copy of `bytes`. Throws StorageFullError when the storage is full; the block
-   * can then only be discarded.
+   * Appends a copy of `bytes`. Throws StorageFullError when the storage is full, and the block is then as it was
+   * before the call, and open: once space is given back (another block's `discard`), the same append can succeed (the
+   * data layer drops a run's archive to keep its other outputs: data-service.ts `dropArchive`). Where the store cannot
+   * undo the write (the browser refuses to truncate the file back), the block can then only be discarded.
    */
   append(bytes: Uint8Array): void;
   /**
    * Writes a copy of `bytes` at byte `offset` (POSIX semantics: a write past the end leaves
-   * zero bytes between). Throws StorageFullError when the storage is full.
+   * zero bytes between). Throws StorageFullError when the storage is full; the block can then only be
+   * discarded (a failed write may have overwritten bytes, so it is not undone), also at the block's end.
    */
   writeAt(offset: number, bytes: Uint8Array): void;
   /**
    * Sets the block's length to `length`, truncating or zero-extending it. Throws StorageFullError
-   * when extending beyond capacity.
+   * when extending beyond capacity; the block can then only be discarded.
    */
   truncate(length: number): void;
   /**
-   * Drops every byte appended so far: the block stays open, empty, and gives the space back (a run
-   * output that the engine discards, docs/web/abi_v2.md §5).
+   * Drops every byte appended so far: the block stays open and empty (a run output that the engine discards,
+   * docs/web/abi_v2.md §5). It promises no space back to other blocks: OPFS keeps the file's space with its open
+   * access handle until the block closes (`discard`, `seal`; Chromium, line WUX's W3 notes, 2026-12-09).
    */
   clear(): void;
   /** Seals the block: it takes no more bytes and becomes readable. Resolves to its length. */
   seal(): Promise<number>;
-  /** Drops the block, sealed or not. */
+  /**
+   * Drops the block, sealed or not. An open block's space is given back before this returns (memory: the bytes are
+   * dropped; OPFS: the access handle closes before the first await), so that another block's append can use it at
+   * once (data-service.ts `dropArchive`); the promise settles when the block's entry is removed.
+   */
   discard(): Promise<void>;
 }
 

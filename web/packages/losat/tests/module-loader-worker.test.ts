@@ -9,7 +9,7 @@ import type { ReactorAsset } from '../src/infra/reactor/assets.ts';
 const loadReactor = vi.hoisted(() => vi.fn());
 vi.mock('../src/infra/reactor/instance.ts', () => ({ loadReactor }));
 
-const ASSET: ReactorAsset = { url: '/engine/losat-web-serial-0123.wasm', sha256: 'a'.repeat(64), size: 8, artifactSha256: 'b'.repeat(64) };
+const ASSET: ReactorAsset = { url: '/engine/losat-web-serial-0123.wasm.gzip', sha256: 'a'.repeat(64), size: 8, artifactSha256: 'b'.repeat(64) };
 
 const scope = {
   posted: [] as LoaderAnswer[],
@@ -34,6 +34,8 @@ describe("the module loader's worker", () => {
   beforeAll(async () => {
     vi.stubGlobal('self', scope);
     await import('../src/infra/engine-worker/module-loader-worker.ts');
+    // Before any command: the page then starts the next loader (module-loader.ts).
+    expect(scope.posted).toEqual([{ type: 'started' }]);
   });
   afterAll(() => vi.unstubAllGlobals());
   beforeEach(() => {

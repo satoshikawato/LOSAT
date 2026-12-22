@@ -49,7 +49,7 @@ fn run_inputs_of(
         subject,
         words,
         Some(true),
-        |queries, end, subjects| run(words, queries, end, subjects),
+        |queries, end, subjects, ids| run_with_ids(words, queries, end, subjects, ids),
     );
     crate::store::release(query).unwrap();
     crate::store::release(subject).unwrap();
@@ -325,6 +325,40 @@ fn a_run_that_fails_after_the_file_is_made_keeps_the_command_lines_file() {
     }
 }
 
+/// A run that writes the strategy file refuses a Seq-id with a range under `-parse_deflines` as the
+/// command line's reader of the argv refuses it, also where the run writes the archive that its
+/// argv does not ask for (stream 13): the reader leaves such a record to that archive alone only
+/// where the run writes neither the argv's own archive nor a strategy
+/// (`RecordFiles::for_unasked_archive_only`; `a_ranged_seq_id_runs_without_its_refused_archive`).
+#[test]
+fn a_strategy_run_refuses_a_ranged_seq_id_as_the_command_line() {
+    use super::tests::try_registered_streams;
+    let words = [
+        "blastn",
+        "-query",
+        "q",
+        "-subject",
+        "s",
+        "-parse_deflines",
+        "-outfmt",
+        "6",
+        "-export_search_strategy",
+        "s.asn",
+    ];
+    let good: &[u8] = b">s1 x\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
+    let ranged: &[u8] = b">rs:3-20 ranged\nACGTACGTACGTAAACCCGGGTTTACGTACGTACGTAAACCCGGGTTT\n";
+    for (query, subject, role) in [(ranged, good, "query"), (good, ranged, "subject")] {
+        assert_eq!(
+            try_registered_streams(&words, query, subject).unwrap_err(),
+            format!(
+                "a {role} Seq-id with a range under -parse_deflines in the BLAST archive is not \
+                 supported by LOSAT's BLASTN"
+            ),
+            "{role}"
+        );
+    }
+}
+
 /// SHA-256 of `bytes`, in hex.
 fn sha256(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
@@ -553,6 +587,12 @@ const PSIBLAST_WARNINGS: &str = "Warning: [psiblast] Examining 5 or more matches
     with PSSMs, resetting to default value of standard composition-based statistics \n\
     Warning: [psiblast] The parameter -num_descriptions is ignored for output formats > 4 . Use \
     -max_target_seqs to control output\n";
+/// NCBI's error of psiblast's `-outfmt 11` with `-subject` and `-num_iterations 2` (frozen
+/// db.ps15b.subj.tk.it2.11): round 2 is a PSSM search, whose archive NCBI does not write. The Web's
+/// runs of `psiblast_argv` write the archive too (stream 13, line WUX's WUX-3 W1): it is discarded,
+/// and stream 3 adds this error after `PSIBLAST_WARNINGS`, as it adds the lines of 6 and 7.
+const ARCHIVE_ROUND_2_ERR: &str =
+    include_str!("../../../LOSAT/tests/fixtures/db_search/db.ps15b.subj.tk.it2.11.err");
 /// NCBI's error of tblastx `-evalue 0`, in LOSAT's words, as the run ends with it.
 const EVALUE_0: &str =
     "LOSAT query/options error: expect value or cutoff score must be greater than zero\n\
@@ -598,6 +638,10 @@ fn a_strategy_file_that_another_run_file_names_is_the_command_lines_file() {
         argv.extend(["-num_threads", "1"]);
         argv
     };
+    let psiblast = format!(
+        "{PSIBLAST_WARNINGS}{}",
+        losat::web_adapter::losat_text(ARCHIVE_ROUND_2_ERR)
+    );
     let cases: Vec<(Vec<&str>, Option<&str>, Vec<_>, &str)> = vec![
         (
             protein(&["-logfile", "L", "-export_search_strategy", "L"]),
@@ -635,7 +679,7 @@ fn a_strategy_file_that_another_run_file_names_is_the_command_lines_file() {
             psiblast_argv(false, &["-export_search_strategy", "S", "-out_pssm", "S"]),
             None,
             vec![row("S", "out_pssm", PSSM)],
-            PSIBLAST_WARNINGS,
+            psiblast.as_str(),
         ),
         (
             psiblast_argv(
@@ -644,7 +688,7 @@ fn a_strategy_file_that_another_run_file_names_is_the_command_lines_file() {
             ),
             None,
             vec![row("S", "out_ascii_pssm", ASCII_ROUND_2)],
-            PSIBLAST_WARNINGS,
+            psiblast.as_str(),
         ),
         (
             psiblast_argv(
@@ -659,7 +703,7 @@ fn a_strategy_file_that_another_run_file_names_is_the_command_lines_file() {
             ),
             None,
             vec![row("E.1", "out_pssm", PSSM), row("E.2", "out_pssm", PSSM)],
-            PSIBLAST_WARNINGS,
+            psiblast.as_str(),
         ),
     ];
     for (argv, error, expected, diagnostics) in cases {
@@ -1017,25 +1061,621 @@ fn the_other_search_reads_names_against_the_runs_files() {
         let (program, command, requested) = parse_run(&words).unwrap();
         search_groups(&outputs(program, &requested), &command)
     };
-    assert_eq!(groups.len(), 2, "two searches");
+    // Two searches of the formats (sizes 3 and 2) and the archive's own (stream 13, line WUX's
+    // WUX-3 W1): with 2 rounds it keeps the uncut lists of its own search
+    // (`losat::web_adapter::psiblast_search_cuts`).
+    assert_eq!(groups.len(), 3, "three searches");
     validate(&words).unwrap();
     let (result, streams) = run_files_of(&words, words[2], words[4]);
     result.unwrap();
     let named: Vec<String> = files(&streams).into_iter().map(|(name, _)| name).collect();
     assert_eq!(named, ["psiblast/p.asn"]);
-    // The query's own file is a file of the run (registered) for both searches: LOSAT Web's
-    // refusal before either search writes an output.
-    let mut refused = words;
-    refused[13] = "psiblast/q1b_gi.faa";
+    // The query's own file is a file of the run (registered) for both searches: a PSSM file may have
+    // its name, and one that a numbered file (`-save_each_pssm`) would be is LOSAT Web's refusal
+    // before either search writes an output.
+    let mut same = words;
+    same[13] = "psiblast/q1b_gi.faa";
+    let (result, of_same) = run_files_of(&same, words[2], words[4]);
+    result.unwrap();
+    assert_eq!(
+        files(&of_same),
+        [(same[13].to_string(), files(&streams)[0].1.clone())]
+    );
+    let mut refused = words.to_vec();
+    refused[2] = "psiblast/p.asn.2";
+    refused.push("-save_each_pssm");
     let (result, streams) = run_files_of(&refused, words[2], words[4]);
     assert_eq!(
         result.unwrap_err(),
-        "an -out_pssm file 'psiblast/q1b_gi.faa' that is a file of the run's directory (the command \
-         line replaces it; LOSAT Web reads the run's files and writes none of them)"
+        numbered_query_refusal("out_pssm", "psiblast/p.asn", 2)
     );
     assert!(files(&streams).is_empty());
     for stream in [0, 6, 7] {
         assert!(streams.get(&stream).is_none_or(Vec::is_empty), "{stream}");
+    }
+}
+
+/// LOSAT Web's refusal of the file `name` of `option` whose numbered file `number`
+/// (`-save_each_pssm`) is the `-query` file.
+fn numbered_query_refusal(option: &str, name: &str, number: u32) -> String {
+    format!(
+        "an -{option} file '{name}' with -save_each_pssm, whose file '{name}.{number}' is the \
+         -query file (the command line writes it while it still reads the queries from it); give \
+         another -{option} name"
+    )
+}
+
+/// The working directory of the adapter's tests with a folder of the test's own in it, whose files
+/// are files of the run's folder; removed at the end.
+struct RunFolder(String);
+
+impl RunFolder {
+    fn new(name: &str) -> Self {
+        let folder = Self(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder.0);
+        std::fs::create_dir(&folder.0).unwrap();
+        folder
+    }
+
+    /// The name in the run's folder of a copy of the file `file` of `LOSAT/tests`.
+    fn copy(&self, file: &str) -> String {
+        let name = format!("{}/{}", self.0, file.rsplit('/').next().unwrap());
+        std::fs::copy(format!("{DB_ROOT}/tests/{file}"), &name).unwrap();
+        name
+    }
+}
+
+impl RunFolder {
+    /// The names of the files of a copy of the protein database `tfp` (of `LOSAT/tests/db_search/taxfilter`),
+    /// `tfp.phr` first.
+    fn database(&self) -> Vec<String> {
+        [
+            "phr", "pin", "psq", "pdb", "pos", "pog", "pot", "ptf", "pto",
+        ]
+        .iter()
+        .map(|extension| self.copy(&format!("db_search/taxfilter/tfp.{extension}")))
+        .collect()
+    }
+
+    /// The name of a file for `-in_pssm`: the PSSM of a run (`psiblast_argv`).
+    fn pssm(&self) -> String {
+        let name = format!("{}/in.asn", self.0);
+        let (result, streams) = psiblast_run(
+            &psiblast_argv(false, &["-out_pssm", "p.asn"]),
+            Some(&psiblast_query(false)),
+            Some(&fasta("psiblast/q1_subj_ids.faa")),
+        );
+        result.unwrap();
+        std::fs::write(&name, &files(&streams)[0].1).unwrap();
+        name
+    }
+}
+
+impl Drop for RunFolder {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The bytes of a psiblast run's `-query` and `-subject`, as `psiblast_run` takes them.
+type PsiblastInputs<'a> = (Option<&'a [u8]>, Option<&'a [u8]>);
+
+/// The result of `run` of the psiblast argv `words` and the bytes of each stream that it emitted,
+/// joined: `query` the bytes of its `-query` (`None`: `-in_pssm` or `-in_msa`), `subject` of its
+/// `-subject` (`None`: `-db`).
+fn psiblast_run(
+    words: &[&str],
+    query: Option<&[u8]>,
+    subject: Option<&[u8]>,
+) -> (Result<(), String>, BTreeMap<u32, Vec<u8>>) {
+    let loaders = data_loaders(words).unwrap();
+    let register = |kind: u32, bytes: Option<&[u8]>| {
+        bytes.map_or(0, |bytes| {
+            crate::store::register(words[0], kind, loaders, false, bytes)
+                .unwrap()
+                .0
+        })
+    };
+    let (query, subject) = (register(0, query), register(1, subject));
+    crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+    let result = crate::store::with_inputs(
+        Program::parse(words[0]).unwrap(),
+        query,
+        subject,
+        words,
+        Some(loaders),
+        |queries, end, subjects, ids| run_with_ids(words, queries, end, subjects, ids),
+    );
+    for handle in [query, subject] {
+        if handle != 0 {
+            crate::store::release(handle).unwrap();
+        }
+    }
+    let mut streams = BTreeMap::new();
+    crate::emit::EMITTED.with(|emitted| {
+        for (stream, bytes) in emitted.borrow().iter() {
+            streams
+                .entry(*stream)
+                .or_insert_with(Vec::new)
+                .extend_from_slice(bytes);
+        }
+    });
+    (result.unwrap(), streams)
+}
+
+/// psiblast's `-out_pssm` and `-out_ascii_pssm` with the name of a file that the run reads, but for
+/// those of its database and of the taxonomy database (the next tests): NCBI BLAST+ 2.17.0 removes
+/// the file and makes a new one, and reads what it has open on from the removed file, so its report
+/// and its PSSM are those of the run with another name (line WPUB's probes `eng1_probe.py` and
+/// `eng1b_probe.py`: the query, the subject, `-in_pssm`, `-in_msa`, `-conffile` and an ID list; exit
+/// status, standard output and error and the PSSM's bytes). LOSAT Web's run is that run too, its
+/// check of the argv accepts it, and the PSSM is the run's file (stream 8) under the command line's
+/// name; the input that the run was given stays as it is.
+#[test]
+fn a_pssm_file_named_as_an_input_is_the_run_of_another_name() {
+    let folder = RunFolder::new("pssm-name");
+    let in_msa = folder.copy("fixtures/msa/ps6_b_db_0.aln");
+    let list = folder.copy("db_search/seqidlist/sl_tfp.txt");
+    let database = folder.database();
+    let db = database[0].strip_suffix(".phr").unwrap();
+    // A file of the folder that the run does not read.
+    let unrelated = format!("{}/old.pssm", folder.0);
+    std::fs::write(&unrelated, b"old").unwrap();
+    let conffile = format!("{}/losat.ini", folder.0);
+    let _registered = start_tests::Registered::new(&conffile, b"[BLAST]\n");
+    let query = fasta("psiblast/q1b_gi.faa");
+    let subject = fasta("psiblast/q1_subj_ids.faa");
+    let db_query = std::fs::read(format!("{DB_ROOT}/tests/db_search/taxfilter/q.faa")).unwrap();
+    let in_pssm = folder.pssm();
+
+    let rounds = ["-num_iterations", "2", "-save_pssm_after_last_round"];
+    let one_round = ["-num_iterations", "1", "-save_pssm_after_last_round"];
+    let of = |words: &[&str], rounds: &[&str]| -> Vec<String> {
+        [&["psiblast"], words, rounds, &["-num_threads", "1"]]
+            .concat()
+            .iter()
+            .map(|word| word.to_string())
+            .collect()
+    };
+    let subjects = ["-subject", "in/s.faa"];
+    let fasta_argv = [&["-query", "in/q.faa"][..], &subjects].concat();
+    let db_argv = ["-query", "q.faa", "-db", db, "-seqidlist", &list];
+    let mut cases: Vec<(Vec<String>, PsiblastInputs, String)> = Vec::new();
+    for name in ["in/q.faa", "./in/q.faa", "in/../in/q.faa", "in/s.faa"] {
+        for rounds in [&rounds, &one_round] {
+            cases.push((
+                of(&fasta_argv, rounds),
+                (Some(&query), Some(&subject)),
+                name.to_string(),
+            ));
+        }
+    }
+    let conf_argv = [&fasta_argv[..], &["-conffile", &conffile]].concat();
+    cases.push((
+        of(&conf_argv, &rounds),
+        (Some(&query), Some(&subject)),
+        conffile.clone(),
+    ));
+    // A subject that the alignment finds: one of its own sequences.
+    let aligned = std::fs::read_to_string(&in_msa).unwrap();
+    let residues: String = aligned
+        .lines()
+        .filter_map(|line| line.strip_prefix("s1 "))
+        .flat_map(|row| row.chars().filter(char::is_ascii_uppercase))
+        .collect();
+    let msa_subject = format!(">s1\n{residues}\n").into_bytes();
+    for (option, name, subject) in [
+        ("-in_pssm", &in_pssm, &subject),
+        ("-in_msa", &in_msa, &msa_subject),
+    ] {
+        cases.push((
+            of(&[&[option, name][..], &subjects].concat(), &rounds),
+            (None, Some(subject)),
+            name.clone(),
+        ));
+    }
+    // Names of database files that no file has are those of new files.
+    let missing = [
+        format!("{db}.pal"),
+        format!("{db}.00.phr"),
+        format!("{db}.pjs"),
+        "taxonomy4blast.sqlite3".to_string(),
+    ];
+    for name in [&list, &unrelated].into_iter().chain(&missing) {
+        cases.push((of(&db_argv, &rounds), (Some(&db_query), None), name.clone()));
+    }
+    // The ID list of an alias file, read before the search.
+    let all = format!("{}/all", folder.0);
+    std::fs::write(
+        format!("{all}.pal"),
+        b"TITLE all\nDBLIST tfp\nSEQIDLIST sl_tfp.txt\n",
+    )
+    .unwrap();
+    let alias_argv = ["-query", "q.faa", "-db", &all];
+    cases.push((
+        of(&alias_argv, &rounds),
+        (Some(&db_query), None),
+        list.clone(),
+    ));
+    // A database's file is another file of the folder in a run without `-db`.
+    cases.push((
+        of(&fasta_argv, &rounds),
+        (Some(&query), Some(&subject)),
+        database[0].clone(),
+    ));
+    for (argv, (query, subject), name) in &cases {
+        for option in ["-out_pssm", "-out_ascii_pssm"] {
+            let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+            let on_disk = std::fs::read(name).ok();
+            let of_name = |name: &str| {
+                let words = [&argv[..], &[option, name]].concat();
+                validate(&words).unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                let (result, mut streams) = psiblast_run(&words, *query, *subject);
+                result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                let files = files(&streams);
+                streams.remove(&STREAM_RUN_FILES);
+                (files, streams)
+            };
+            let (other_files, other) = of_name("other.pssm");
+            let (same_files, same) = of_name(name);
+            let [(other_name, pssm)] = &other_files[..] else {
+                panic!("{argv:?} {option}: {} files", other_files.len());
+            };
+            assert_eq!(other_name, "other.pssm");
+            // The searches find hits, so their outputs depend on the inputs.
+            let has_hits = other.get(&6).is_some_and(|rows| !rows.is_empty());
+            assert!(!pssm.is_empty() && has_hits, "{argv:?}: no hits");
+            let plain = name.rsplit("./").next().unwrap();
+            assert!(
+                same_files == [(plain.to_string(), pssm.clone())],
+                "{argv:?} {option} {name}: the PSSM"
+            );
+            assert!(same == other, "{argv:?} {option} {name}: the outputs");
+            assert_eq!(std::fs::read(name).ok(), on_disk, "{name}");
+        }
+    }
+}
+
+/// LOSAT Web's refusal of the file `name` of `option`, which has the name of a file of the run's
+/// database or of the taxonomy database.
+fn database_file_refusal(option: &str, name: &str) -> String {
+    format!(
+        "an {option} file '{name}' with the name of a file of the run's database or of the taxonomy \
+         database (the command line may read the PSSM as that database); give another {option} name"
+    )
+}
+
+/// The two options of a psiblast PSSM file.
+const PSSM_OPTIONS: [&str; 2] = ["-out_pssm", "-out_ascii_pssm"];
+
+/// Asserts that the run of the psiblast argv `words` ends with `refusal` before it writes any byte
+/// of an output or a file, and leaves the file `name` of the folder as it is.
+fn assert_run_refused(words: &[&str], query: Option<&[u8]>, name: &str, refusal: &str) {
+    let on_disk = std::fs::read(name).ok();
+    let subject = words
+        .contains(&"-subject")
+        .then(|| fasta("psiblast/q1_subj_ids.faa"));
+    let (result, streams) = psiblast_run(words, query, subject.as_deref());
+    assert_eq!(result.err().as_deref(), Some(refusal), "{words:?}: run");
+    assert!(files(&streams).is_empty(), "{words:?}: a file");
+    for stream in [0, 6, 7] {
+        assert!(
+            streams.get(&stream).is_none_or(Vec::is_empty),
+            "{words:?}: stream {stream}"
+        );
+    }
+    assert_eq!(std::fs::read(name).ok(), on_disk, "{name}");
+}
+
+/// A PSSM file named as a file that the run has of its database is refused by the run before its
+/// search: NCBI BLAST+ 2.17.0 replaces that file and then may open the PSSM as its database
+/// (`-in_pssm`, whose PSSM it writes before the search: exit status 255 or 2, or signal 11; line
+/// WPUB's probes). The check of the argv, which sees the files here, refuses it in the same words.
+#[test]
+fn a_pssm_file_named_as_a_database_file_is_refused() {
+    let folder = RunFolder::new("pssm-db-name");
+    let database = folder.database();
+    let db = database[0].strip_suffix(".phr").unwrap();
+    let in_pssm = folder.pssm();
+    let query = std::fs::read(format!("{DB_ROOT}/tests/db_search/taxfilter/q.faa")).unwrap();
+    let from_query = ["-query", "q.faa", "-num_iterations", "2"];
+    let from_pssm = ["-in_pssm", &in_pssm, "-num_iterations", "1"];
+    let mut names = database.clone();
+    names.extend([
+        format!("./{db}.phr"),
+        format!("{0}/../{0}/tfp.psq", folder.0),
+    ]);
+    for (source, query) in [(from_query, Some(&query[..])), (from_pssm, None)] {
+        for name in &names {
+            for option in PSSM_OPTIONS {
+                let words = [
+                    &["psiblast"],
+                    &source[..],
+                    &["-db", db, option, name, "-save_pssm_after_last_round"],
+                    &["-num_threads", "1"],
+                ]
+                .concat();
+                let refusal = database_file_refusal(option, name);
+                assert_eq!(validate(&words).err(), Some(refusal.clone()), "{words:?}");
+                assert_run_refused(&words, query, name, &refusal);
+            }
+        }
+        // The other search of a run of two (`kept_by_no_one`) writes nothing either.
+        for outfmt in ["0", "5", "6", "7", "11", "13", "14"] {
+            let words = [
+                &["psiblast"],
+                &source[..],
+                &["-db", db, "-out_pssm", &names[0], "-outfmt", outfmt],
+                &["-save_pssm_after_last_round", "-num_threads", "1"],
+            ]
+            .concat();
+            let refusal = database_file_refusal("-out_pssm", &names[0]);
+            assert_eq!(validate(&words).err(), Some(refusal.clone()), "{words:?}");
+            assert_run_refused(&words, query, &names[0], &refusal);
+        }
+        // The files `<name>.N` of `-save_each_pssm` are none of the database's.
+        let words = [
+            &["psiblast"],
+            &source[..],
+            &["-db", db, "-out_pssm", &names[0], "-save_each_pssm"],
+            &["-save_pssm_after_last_round", "-num_threads", "1"],
+        ]
+        .concat();
+        validate(&words).unwrap();
+        let (result, streams) = psiblast_run(&words, query, None);
+        result.unwrap();
+        let written = files(&streams);
+        assert!(!written.is_empty(), "{words:?}");
+        for (file, _) in written {
+            let number = file.strip_prefix(&format!("{}.", names[0]));
+            assert!(number.is_some_and(|n| n.parse::<u32>().is_ok()), "{file}");
+        }
+    }
+    // A run that writes no PSSM reads no name of one.
+    let words = [
+        "psiblast",
+        "-query",
+        "q.faa",
+        "-num_iterations",
+        "1",
+        "-db",
+        db,
+        "-out_pssm",
+        &names[0],
+        "-num_threads",
+        "1",
+    ];
+    validate(&words).unwrap();
+    let (result, streams) = psiblast_run(&words, Some(&query), None);
+    result.unwrap();
+    assert!(files(&streams).is_empty());
+}
+
+/// A PSSM file named `taxdb.bti` or `taxdb.btd` is refused by the check of the argv and by the run,
+/// where the file is there and where it is not, with `-db` and with `-subject`, whatever `-outfmt`
+/// is: NCBI BLAST+ 2.17.0 can read the PSSM as its taxonomy database (line WPUB's probes), which ends
+/// its run with an error or changes its report, by the format. The check takes the same argv with
+/// another name. The names are those of the working directory and of the folder that `[BLAST]
+/// BLASTDB` names.
+#[test]
+fn a_pssm_file_with_a_name_of_the_taxonomy_database_is_refused_in_every_run() {
+    let folder = RunFolder::new("pssm-taxdb-name");
+    let database = folder.database();
+    let db = database[0].strip_suffix(".phr").unwrap();
+    let in_pssm = folder.pssm();
+    let conffile = format!("{}/losat.ini", folder.0);
+    let settings = format!("[BLAST]\nBLASTDB={}\n", folder.0);
+    let _registered = start_tests::Registered::new(&conffile, settings.as_bytes());
+    let query = std::fs::read(format!("{DB_ROOT}/tests/db_search/taxfilter/q.faa")).unwrap();
+    let there = ["taxdb.bti", "taxdb.btd"].map(|file| format!("{}/{file}", folder.0));
+    let sources = [
+        (["-query", "q.faa"], Some(&query[..])),
+        (["-in_pssm", &in_pssm], None),
+    ];
+    let mut refused = 0;
+    for present in [false, true] {
+        if present {
+            for name in &there {
+                std::fs::write(name, b"taxonomy").unwrap();
+            }
+        }
+        let names = [&there[0][..], &there[1], "taxdb.bti", "./taxdb.btd"];
+        for ((source, query), searched) in sources
+            .iter()
+            .flat_map(|source| [["-db", db], ["-subject", "s.faa"]].map(|last| (source, last)))
+        {
+            for outfmt in ["0", "6 std staxids sscinames", "8", "11", "13", "18"] {
+                let argv = |option, name| {
+                    [
+                        &["psiblast"],
+                        &source[..],
+                        &searched[..],
+                        &["-conffile", &conffile, "-num_iterations", "2"],
+                        &["-outfmt", outfmt, option, name, "-num_threads", "1"],
+                    ]
+                    .concat()
+                };
+                assert_eq!(validate(&argv("-out_pssm", "other.pssm")).err(), None);
+                for (option, name) in PSSM_OPTIONS
+                    .iter()
+                    .flat_map(|&option| names.map(|name| (option, name)))
+                {
+                    let words = argv(option, name);
+                    let refusal = database_file_refusal(option, name);
+                    assert_eq!(validate(&words).err(), Some(refusal.clone()), "{words:?}");
+                    assert_run_refused(&words, *query, name, &refusal);
+                    refused += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(refused, 2 * 4 * 6 * 8);
+}
+
+/// The check of an argv takes the name of a database file that is not there, as on the page, whose
+/// check has none of the run's files: in the working directory, in the directories of the registry's
+/// `[BLAST] BLASTDB`, of each database of a list.
+#[test]
+fn the_check_takes_the_names_of_database_files_that_are_not_there() {
+    let folder = RunFolder::new("pssm-no-db");
+    let conffile = format!("{}/losat.ini", folder.0);
+    let settings = format!("[BLAST]\nBLASTDB={}\n", folder.0);
+    let _registered = start_tests::Registered::new(&conffile, settings.as_bytes());
+    for (db, name) in [
+        ("nodb", "nodb.phr"),
+        ("nodb", "nodb.007.psq"),
+        ("nodb", "nodb.pal"),
+        ("nodb", &format!("{}/nodb.pin", folder.0)),
+        ("nodb", "taxonomy4blast.sqlite3"),
+        ("nodb \"with space\"", "with space.pal"),
+        ("nodb.00", "nodb.00.phr"),
+    ] {
+        let words = [
+            "psiblast",
+            "-query",
+            "q.faa",
+            "-conffile",
+            &conffile,
+            "-db",
+            db,
+            "-num_iterations",
+            "2",
+            "-out_pssm",
+            name,
+            "-num_threads",
+            "1",
+        ];
+        assert_eq!(validate(&words).err(), None, "{db}: {name}");
+    }
+}
+
+/// A database that only an alias file names: the page's check has no files, so it takes the name,
+/// and the run, which reads the alias file, refuses it in the words of the other refusals.
+#[test]
+fn the_run_refuses_a_database_file_that_only_an_alias_file_names() {
+    let folder = RunFolder::new("pssm-alias");
+    let database = folder.database();
+    let query = std::fs::read(format!("{DB_ROOT}/tests/db_search/taxfilter/q.faa")).unwrap();
+    let all = format!("{}/all", folder.0);
+    let argv = |option, name| {
+        [
+            "psiblast",
+            "-query",
+            "q.faa",
+            "-num_iterations",
+            "2",
+            "-db",
+            &all,
+            option,
+            name,
+            "-num_threads",
+            "1",
+        ]
+        .map(str::to_string)
+    };
+    let cases: Vec<(&str, &String, [String; 11])> = database
+        .iter()
+        .flat_map(|name| PSSM_OPTIONS.map(|option| (option, name, argv(option, name))))
+        .collect();
+    for (_, _, argv) in &cases {
+        let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+        validate(&words).unwrap_or_else(|error| panic!("{words:?}: {error}"));
+    }
+    std::fs::write(format!("{all}.pal"), b"TITLE all\nDBLIST tfp\n").unwrap();
+    for (option, name, argv) in &cases {
+        let words: Vec<&str> = argv.iter().map(String::as_str).collect();
+        assert_run_refused(
+            &words,
+            Some(&query),
+            name,
+            &database_file_refusal(option, name),
+        );
+    }
+    // The run finds the alias file's database: another name's run writes its PSSM.
+    let other = argv("-out_pssm", "p.asn");
+    let words: Vec<&str> = other.iter().map(String::as_str).collect();
+    let (result, streams) = psiblast_run(&words, Some(&query), None);
+    result.unwrap();
+    assert_eq!(files(&streams).len(), 1);
+}
+
+/// LOSAT Web's check of a psiblast argv (`validate`) refuses the PSSM names that its run refuses,
+/// with the run's words, and no others: with `-save_each_pssm` one whose numbered file is the
+/// `-query` file (NCBI writes it while it still reads the queries: the probes' runs of 3 and 33
+/// queries searched others than those of the file), any number of queries and rounds; a file of
+/// procfs. A run that writes no PSSM (one round without `-save_pssm_after_last_round`) reads no
+/// name. Each holds for `-outfmt` 6 and for 13 and 14, whose files LOSAT Web writes without `-out`.
+#[test]
+fn the_check_of_an_argv_refuses_the_pssm_names_that_its_run_refuses() {
+    let query = fasta("psiblast/q1b_gi.faa");
+    let subject = fasta("psiblast/q1_subj_ids.faa");
+    let last = "-save_pssm_after_last_round";
+    let each = "-save_each_pssm";
+    let procfs = |option: &str| {
+        Some(format!(
+            "an -{option} file '/proc/self/comm' that is a device or a file of procfs (LOSAT Web \
+             writes no such file)"
+        ))
+    };
+    let numbered = |option, name, number| Some(numbered_query_refusal(option, name, number));
+    for (query_name, words, refusal) in [
+        (
+            "p.1",
+            &["-num_iterations", "2", "-out_pssm", "p", each][..],
+            numbered("out_pssm", "p", 1),
+        ),
+        (
+            "p.7",
+            &["-num_iterations", "2", "-out_pssm", "p", each],
+            numbered("out_pssm", "p", 7),
+        ),
+        (
+            "p.2",
+            &["-out_ascii_pssm", "p", each, last],
+            numbered("out_ascii_pssm", "p", 2),
+        ),
+        (
+            "p.2",
+            &["-out_pssm", "x", "-out_ascii_pssm", "p", each, last],
+            numbered("out_ascii_pssm", "p", 2),
+        ),
+        ("p.1", &["-num_iterations", "2", "-out_pssm", "p"], None),
+        (
+            "p.1",
+            &["-num_iterations", "2", "-out_pssm", "p.1", each],
+            None,
+        ),
+        ("p.1", &["-out_pssm", "p", each], None),
+        (
+            "q",
+            &["-out_pssm", "/proc/self/comm", last],
+            procfs("out_pssm"),
+        ),
+        (
+            "q",
+            &["-num_iterations", "2", "-out_ascii_pssm", "/proc/self/comm"],
+            procfs("out_ascii_pssm"),
+        ),
+        ("q", &["-out_pssm", "/proc/self/comm"], None),
+    ] {
+        for outfmt in ["6", "13", "14"] {
+            let argv = [
+                &["psiblast", "-query", query_name, "-subject", "s"],
+                words,
+                &["-outfmt", outfmt, "-num_threads", "1"],
+            ]
+            .concat();
+            let checked = validate(&argv).err();
+            let (result, streams) = psiblast_run(&argv, Some(&query), Some(&subject));
+            assert_eq!(checked, refusal, "{argv:?}: validate");
+            assert_eq!(result.err(), refusal, "{argv:?}: run");
+            if refusal.is_some() {
+                assert!(files(&streams).is_empty(), "{argv:?}");
+                for stream in [0, 6, 7] {
+                    assert!(streams.get(&stream).is_none_or(Vec::is_empty), "{argv:?}");
+                }
+            }
+        }
     }
 }
 
@@ -1101,7 +1741,7 @@ fn database_run(words: &[&str], query: &str) -> (Result<(), String>, BTreeMap<u3
         0,
         &words,
         Some(loaders),
-        |queries, end, subjects| {
+        |queries, end, subjects, _| {
             assert!(subjects.is_empty());
             run(&words, queries, end, subjects)
         },

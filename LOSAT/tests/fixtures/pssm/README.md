@@ -103,3 +103,10 @@ tests/fasta/strategy/substart_s.faa -window_size 0 -word_size 3 -threshold 1 -ev
 -num_iterations 1 -save_pssm_after_last_round -out_pssm` under valgrind (`valgrind -q`; natively NCBI crashes in that
 round, PD-LOSAT-NCBI-DEFECTS exception 3), gzipped (`gzip -n -9`); LOSAT writes the same bytes. Its `-in_pssm` search
 of the same subject is `db.psp1.inpssm.6.reject` (line PS, item PSP1).
+
+`x76_kco1.asn.gz`: NCBI BLAST+ 2.17.0's `-out_pssm` of `psiblast -query tests/db_search/x76/qpp_own_lcl_1.faa -subject
+kcp.fa -outfmt 11 -num_iterations 2 -evalue 1e-10 -parse_deflines -num_threads 1`, where kcp.fa is
+tests/db_search/x76/kcp.fa with the subject record ids that collide with the queries renamed (NCBI exits 3 after round 1,
+`Empty reference for CSearchDatabase.`, and writes the PSSM), gzipped (`gzip -9 -n`): the PSSM query `lcl|kco1` of row
+`db.x76.psiblast.inpssm.f11.reject`, whose search of tests/db_search/x76/kcp.fa finds the subject record `lcl|kco1` as
+that query (line RG-XT item X7-6c, 2026-12-15).

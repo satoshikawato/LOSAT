@@ -857,12 +857,11 @@ fn xml_titles_that_ncbi_cannot_make_leave_the_search_of_all_queries() {
 // NCBI's 803.7 posts of the prefetch's load and of the Hit's read, line RG-KB 9b-2, which
 // `the_frozen_ncbi_rows_of_titles_outside_the_printable_range_are_written_with_blocks_on` checks
 // against NCBI's bytes; outfmt 8 those of its Seq-aligns, 9(b)) and on one without (all complete):
-// the block search is not used, and the run ends as the search of all queries does.
-// One case per path (CI time): with hits outfmt 5 and 8 (one check, `x_titles_read_allow_blocks`)
-// and 15 (the titles with the taxids, `x_titles_taxids_allow_blocks`), without hits 8 and 16; both
-// checks are unit tests at one and four threads (`database.rs`).
+// the blocks write the bytes of the search of all queries, the posts once, from the block that
+// reports the subject (decision X-98-1: no check of the whole database before the first block).
+// One case per path (CI time): with hits outfmt 5, 8 and 15, without hits 8 and 16.
 #[test]
-fn a_database_title_outside_the_printable_range_leaves_the_search_of_all_queries() {
+fn a_database_title_outside_the_printable_range_is_written_in_blocks_as_in_one_search() {
     let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-dbt-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let query = queries(&dir);
@@ -955,7 +954,7 @@ fn a_database_title_outside_the_printable_range_leaves_the_search_of_all_queries
                 &[BATCH, ("LOSAT_X_BPQBLOCK", "1")],
                 &os(&fmt),
             );
-            assert_same_outcome(&run, &reference, false, &what);
+            assert_same_outcome(&run, &reference, true, &what);
         }
     }
     std::fs::remove_dir_all(&dir).unwrap();
@@ -1293,12 +1292,11 @@ fn the_frozen_rows_of_a_database_length_of_0_are_written_by_blocks() {
 }
 
 // `-db` with a stored title of punctuation (`, ,`) on a subject with hits: outfmt 6 cannot make the
-// tabular id NCBI writes from it and refuses, so it leaves the blocks (`x_titles_allow_blocks`);
-// outfmt 8, 9, 12 and 5 write no id, so they run in blocks (`x_titles_read_allow_blocks`) and write
-// the bytes of the search of all queries, as do 15 and 16 (`x_titles_taxids_allow_blocks`). One
-// case per path (CI time); the checks' thread counts are unit tests in `database.rs`.
+// tabular id NCBI writes from it and refuses in the block that reports it, after the rows of the
+// blocks before (decision X-98-1); outfmt 8, 9, 12 and 5 write no id and write the bytes of the
+// search of all queries in blocks, as do 15 and 16. One case per path (CI time).
 #[test]
-fn a_punctuation_database_title_stops_outfmt_6_blocks_but_not_the_others() {
+fn a_punctuation_database_title_refuses_outfmt_6_in_its_block_but_not_the_others() {
     let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-punct-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let query = queries(&dir);
@@ -1356,7 +1354,49 @@ fn a_punctuation_database_title_stops_outfmt_6_blocks_but_not_the_others() {
         &[BATCH, ("LOSAT_X_BPQBLOCK", "1")],
         &os(&fmt),
     );
-    assert_same_outcome(&run, &reference, false, &what);
+    // Decision X-98-1: the block that reports the subject refuses it before its own first byte,
+    // after the rows of the blocks before, with the status and the standard error of the search
+    // of all queries (each message once). Those rows are a prefix, in whole lines, of the rows of
+    // the same database with a title that makes an id (`ok`): no query before the refusing block
+    // reports the subject (`subject_first_hit_late`), so every other row is the same.
+    assert_eq!(run.code, reference.code, "{what}: the status differs");
+    assert_eq!(
+        run.stderr, reference.stderr,
+        "{what}: standard error differs"
+    );
+    assert!(run.searches > 1, "{what}: {} searches", run.searches);
+    let plain = write_file(
+        &dir,
+        "plain.faa",
+        &subjects.replacen(&defline, &format!(">{hit} ok"), 1),
+    );
+    let plain_db = dir.join("plain");
+    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .arg("makeblastdb")
+        .arg("-in")
+        .arg(&plain)
+        .args(["-dbtype", "prot"])
+        .arg("-out")
+        .arg(&plain_db)
+        .output()
+        .expect("run LOSAT makeblastdb");
+    assert!(output.status.success());
+    let plain_rows = blastp(
+        &query,
+        &[OsStr::new("-db"), plain_db.as_os_str()],
+        threads,
+        &[BATCH, SWITCH_OFF],
+        &os(&fmt),
+    );
+    assert!(plain_rows.success, "{what}: {}", plain_rows.stderr);
+    assert!(
+        !run.stdout.is_empty()
+            && run.stdout.ends_with(b"\n")
+            && plain_rows.stdout.starts_with(&run.stdout)
+            && !String::from_utf8_lossy(&run.stdout).contains(&format!("\t{hit}\t")),
+        "{what}: the rows of the blocks before the refusal: {}",
+        String::from_utf8_lossy(&run.stdout)
+    );
     for (spec, threads) in [("5", 4), ("9", 1), ("16", 4)] {
         let fmt = outfmt(spec);
         let what = format!("outfmt {spec}, threads {threads}");
@@ -2227,5 +2267,72 @@ fn a_side_file_named_like_the_query_file_changes_nothing() {
     assert!(reference.0.success, "{}", reference.0.stderr);
     let blocks = run(&[BLOCK_80], "blocks");
     assert_same_files(&blocks, &reference, Some(true), "side file 1 is the query");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+// Decision X-98-1, NCBI's failure of a later batch (`ErrorAfterBatchReports`): a `-dbsize` that
+// only the last query's effective search space passes NCBI's `Int8` with (a query of three
+// copies of the others, `call_setup::overflow_failure`) fails that query's batch after the
+// reports of the batches before. The block search takes the run back to the failing block's start
+// (`BlastpDatabase::run_mark`), searches its batches before the failed one again and writes the
+// failure: the status, the report and standard error (each message once) are those of the search
+// of all queries, and the run is searched in more than one block. Outfmt 6 and 7 (whose comment
+// lines count the queries) at one thread, outfmt 7 at four.
+#[test]
+fn a_later_batch_failure_writes_the_bytes_of_the_search_of_all_queries() {
+    let dir = std::env::temp_dir().join(format!("losat-bpqblockfmt-late-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let records = query_records();
+    let letters: String = records
+        .iter()
+        .flat_map(|record| record.lines().skip(1))
+        .collect();
+    let long = format!(">long three copies\n{}\n", letters.repeat(3));
+    let query = write_file(&dir, "late.faa", &(records.concat() + &long));
+    let dbsize = (i64::MAX as f64 / (1.5 * letters.len() as f64)) as i64;
+    let db = dir.join("mejo");
+    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
+        .arg("makeblastdb")
+        .arg("-in")
+        .arg(fixture("MejoMJNV.faa"))
+        .args(["-dbtype", "prot"])
+        .arg("-out")
+        .arg(&db)
+        .output()
+        .expect("run LOSAT makeblastdb");
+    assert!(output.status.success());
+    let dbsize = OsString::from(dbsize.to_string());
+    let subject = [
+        OsStr::new("-db"),
+        db.as_os_str(),
+        OsStr::new("-dbsize"),
+        dbsize.as_os_str(),
+    ];
+    // Blocks of one batch, and of 1,200 letters, where the failing batch comes after other
+    // batches of its block, which are searched again.
+    for (spec, threads, block) in [
+        ("6", 1, "1"),
+        ("7", 1, "1"),
+        ("7", 4, "1"),
+        ("6", 1, "1200"),
+    ] {
+        let fmt = outfmt(spec);
+        let what = format!("outfmt {spec}, threads {threads}, blocks of {block}");
+        let reference = blastp(&query, &subject, threads, &[BATCH, SWITCH_OFF], &os(&fmt));
+        assert!(
+            !reference.success && !reference.stdout.is_empty(),
+            "{what}: the last batch fails after the reports before it: {}",
+            reference.stderr
+        );
+        let run = blastp(
+            &query,
+            &subject,
+            threads,
+            &[BATCH, ("LOSAT_X_BPQBLOCK", block)],
+            &os(&fmt),
+        );
+        assert_eq!(run.code, reference.code, "{what}: the status differs");
+        assert_same_outcome(&run, &reference, true, &what);
+    }
     std::fs::remove_dir_all(&dir).unwrap();
 }

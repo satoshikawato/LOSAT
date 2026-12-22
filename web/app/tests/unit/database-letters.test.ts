@@ -15,9 +15,18 @@ import {
   databaseTitleLines,
   databaseTitles,
   hasStopOrGap,
+  metadataVolumes,
+  NOT_THE_DATABASE,
+  oidList,
   titleNeedsDefinition,
+  volumeStartArgv,
+  volumeStartFiles,
+  volumeStarts,
+  volumesArgv,
   wantedLetters,
   type ByOid,
+  type DatabaseForm,
+  type MadeFile,
   type DatabaseRead,
   type DatabaseRun,
   type TitleForm,
@@ -88,51 +97,78 @@ describe('the runs of blastdbcmd for the letters of a database', () => {
     for (const [from, to] of [[8, 9], [7, 8], [0, 3], [4, 3]] as const) expect(runs(from, to)).toThrow(`${from}-${to} is not within the sequence of OID 2 (7 letters)`);
   });
 
+  const nt = { name: 'mydb/nt', kind: 'nucleotide' } as const;
   const several: DatabaseRun = { sequences: [{ oid: 0, length: 4, id: 'a' }, { oid: 11, length: 90, id: 'b' }, { oid: 12, length: 9, id: 'c' }], wanted: [] };
 
-  it('writes an alias file for each sequence, whose OIDs count from 1, beside the files of the run', () => {
-    expect(databaseFiles({ name: 'mydb/nt', kind: 'nucleotide' }, several, 'sequence_', 'fasta').slice(0, 2)).toEqual([
-      { name: 'sequence_0.nal', text: 'TITLE sequence_0\nDBLIST mydb/nt\nFIRST_OID 1\nLAST_OID 1\n' },
-      { name: 'sequence_11.nal', text: 'TITLE sequence_11\nDBLIST mydb/nt\nFIRST_OID 12\nLAST_OID 12\n' },
-    ]);
-    expect(databaseFiles({ name: 'mydb/nt', kind: 'nucleotide' }, several, 'sequence_', 'titles')).toHaveLength(3);
-    // The title of the line of the ID shown: the file of the IDs too, one a line, in the run's order.
-    expect(databaseFiles({ name: 'mydb/nt', kind: 'nucleotide' }, several, 'sequence_', 'shownTitle').slice(2)).toEqual([
-      { name: 'sequence_12.nal', text: 'TITLE sequence_12\nDBLIST mydb/nt\nFIRST_OID 13\nLAST_OID 13\n' },
-      { name: 'sequence_shown.txt', text: 'a\nb\nc\n' },
-    ]);
-    const [protein] = databaseFiles({ name: 'my dbs/nr', kind: 'protein' }, several, 'sequence2_', 'fasta');
-    expect(protein).toEqual({ name: 'sequence2_0.pal', text: 'TITLE sequence2_0\nDBLIST "my dbs/nr"\nFIRST_OID 1\nLAST_OID 1\n' });
-    // The titles of all the sequences by their IDs, from the database itself: the file of the IDs alone.
-    expect(databaseFiles({ name: 'mydb/nt', kind: 'nucleotide' }, several, 'sequence_', 'titlesByIds')).toEqual([{ name: 'sequence_shown.txt', text: 'a\nb\nc\n' }]);
+  it('gives blastdbcmd an alias file and an OID list for each volume that holds sequences of the run, however many they are', () => {
+    // A run of 150 sequences of one volume: two files, not one for each sequence.
+    const many: DatabaseRun = { sequences: Array.from({ length: 150 }, (_, k) => ({ oid: 3 * k, length: 10, id: `s${k}` })), wanted: [] };
+    const names = (form: DatabaseForm, starts: readonly number[]) => databaseFiles(nt, many, 'sequence_', form, starts).map(({ name }) => name);
+    expect(names('fasta', [0])).toEqual(['sequence_0.nal', 'sequence_0.msk']);
+    expect(names('shownTitle', [0])).toEqual(['sequence_0.nal', 'sequence_0.msk', 'sequence_shown.txt']);
+    // Volumes from OIDs 200, 300 and 600: the last holds none of them.
+    expect(names('fasta', [0, 200, 300, 600])).toEqual(['sequence_0.nal', 'sequence_0.msk', 'sequence_1.nal', 'sequence_1.msk', 'sequence_2.nal', 'sequence_2.msk']);
+    expect(databaseArgv(nt, many, 'sequence_', 'length', [0, 200, 300, 600]).slice(0, 3)).toEqual(['blastdbcmd', '-db', 'sequence_0 sequence_1 sequence_2']);
+  });
+
+  it('keeps the OIDs of a volume with its OID list, counted from its first OID, within their range in the alias file, counted from 1', () => {
+    const text = (file: MadeFile | undefined) => new TextDecoder().decode(file!.bytes);
+    const [alias0, mask0, alias1, mask1] = databaseFiles(nt, several, 'sequence_', 'fasta', [0, 11]);
+    expect([alias0!.name, text(alias0)]).toEqual(['sequence_0.nal', 'TITLE sequence_0\nDBLIST mydb/nt\nOIDLIST sequence_0.msk\nFIRST_OID 1\nLAST_OID 1\n']);
+    // The big-endian index of the last OID, then a bit for each OID, the first in the most significant, in whole 32-bit words.
+    expect([mask0!.name, [...mask0!.bytes]]).toEqual(['sequence_0.msk', [0, 0, 0, 0, 0x80, 0, 0, 0]]);
+    expect([alias1!.name, text(alias1)]).toEqual(['sequence_1.nal', 'TITLE sequence_1\nDBLIST mydb/nt\nOIDLIST sequence_1.msk\nFIRST_OID 12\nLAST_OID 13\n']);
+    expect([...mask1!.bytes]).toEqual([0, 0, 0, 1, 0xc0, 0, 0, 0]);
+    expect([...oidList([0, 40])]).toEqual([0, 0, 0, 40, 0x80, 0, 0, 0, 0, 0x80, 0, 0]);
+    const [protein] = databaseFiles({ name: 'my dbs/nr', kind: 'protein' }, several, 'sequence2_', 'fasta', [0]);
+    expect([protein!.name, text(protein)]).toEqual(['sequence2_0.pal', 'TITLE sequence2_0\nDBLIST "my dbs/nr"\nOIDLIST sequence2_0.msk\nFIRST_OID 1\nLAST_OID 13\n']);
+    // The title of the line of the ID shown: the file of the IDs too, one a line, in the run's order; alone for the titles of
+    // all the sequences by their IDs, from the database itself.
+    expect(text(databaseFiles(nt, several, 'sequence_', 'shownTitle', [0]).at(-1))).toBe('a\nb\nc\n');
+    expect(databaseFiles(nt, several, 'sequence_', 'titlesByIds', [0]).map(({ name }) => name)).toEqual(['sequence_shown.txt']);
     expect(databaseAliasPrefix([{ name: 'db/sequence_1.nin' }])).toBe('sequence_');
     expect(databaseAliasPrefix([{ name: 'sequence_nt.nin' }, { name: 'sequence2_7.nal' }])).toBe('sequence3_');
   });
 
-  it('names the alias files, the molecule type and the range, and asks for the letters of the longest sequence, or of the range, on one line', () => {
+  it('asks for the volumes of the database, then for the first OID of each with an alias file that names them too, which no list of the database restricts', () => {
+    const nr = { name: 'my dbs/nr', kind: 'protein' } as const;
+    expect(volumesArgv(nr)).toEqual(['blastdbcmd', '-db', '"my dbs/nr"', '-dbtype', 'prot', '-metadata']);
+    const metadata = (files: readonly string[]) => new TextEncoder().encode(JSON.stringify({ version: '1.2', dbname: 'nr', files }, null, 2));
+    const files = ['/w/my dbs/nr.00.phr', '/w/my dbs/nr.00.pin', '/w/my dbs/nr.01.pin', '/w/my dbs/nr.pal', '/w/my dbs/nr.pdb'];
+    expect(metadataVolumes(metadata(files), 'protein')).toEqual(['/w/my dbs/nr.00', '/w/my dbs/nr.01']);
+    for (const bad of [metadata([]), metadata(['/w/nt.nin']), new TextEncoder().encode('{')]) expect(() => metadataVolumes(bad, 'protein')).toThrow(NOT_THE_DATABASE);
+    const [alias, mask] = volumeStartFiles(nr, ['/w/my dbs/nr.00', '/w/my dbs/nr.01'], 's_');
+    expect([alias!.name, new TextDecoder().decode(alias!.bytes)]).toEqual(['s_volumes.pal', 'TITLE s_volumes\nDBLIST "my dbs/nr" "/w/my dbs/nr.00" "/w/my dbs/nr.01"\nOIDLIST s_volumes.msk\n']);
+    expect([mask!.name, [...mask!.bytes]]).toEqual(['s_volumes.msk', [0, 0, 0, 0, 0x80, 0, 0, 0]]);
+    expect(volumeStartArgv(nr, 's_')).toEqual(['blastdbcmd', '-db', 's_volumes', '-dbtype', 'prot', '-entry', 'all', '-outfmt', '%o']);
+    expect(volumeStarts(new TextEncoder().encode('0\n21\n40\n'))).toEqual([0, 21, 40]);
+    for (const bad of ['', '3\n', '0\n0\n', '0\nx\n']) expect(() => volumeStarts(new TextEncoder().encode(bad))).toThrow(NOT_THE_DATABASE);
+  });
+
+  it('names the alias file, the molecule type and the range, and asks for the letters of the longest sequence, or of the range, on one line', () => {
     const range: DatabaseRun = { sequences: [{ oid: 5, length: 90, id: 'a' }], range: { from: 11, to: 20 }, wanted: [] };
-    expect(databaseArgv({ name: 'mydb/nt', kind: 'nucleotide' }, several, 'sequence_', 'fasta')).toEqual([
-      'blastdbcmd', '-db', 'sequence_0 sequence_11 sequence_12', '-dbtype', 'nucl', '-entry', 'all', '-outfmt', '%f', '-ctrl_a', '-line_length', '90',
+    expect(databaseArgv({ name: 'mydb/nt', kind: 'nucleotide' }, several, 'sequence_', 'fasta', [0])).toEqual([
+      'blastdbcmd', '-db', 'sequence_0', '-dbtype', 'nucl', '-entry', 'all', '-outfmt', '%f', '-ctrl_a', '-line_length', '90',
     ]);
-    expect(databaseArgv({ name: 'my dbs/nr', kind: 'protein' }, range, 's', 'fasta')).toEqual([
-      'blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry', 'all', '-range', '11-20', '-outfmt', '%f', '-ctrl_a', '-line_length', '10',
+    expect(databaseArgv({ name: 'my dbs/nr', kind: 'protein' }, range, 's', 'fasta', [0])).toEqual([
+      'blastdbcmd', '-db', 's0', '-dbtype', 'prot', '-entry', 'all', '-range', '11-20', '-outfmt', '%f', '-ctrl_a', '-line_length', '10',
     ]);
-    expect(databaseArgv({ name: 'my dbs/nr', kind: 'protein' }, range, 's', 'longIds')).toEqual([
-      'blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry', 'all', '-range', '11-20', '-outfmt', '%f', '-long_seqids', '-line_length', '10',
+    expect(databaseArgv({ name: 'my dbs/nr', kind: 'protein' }, range, 's', 'longIds', [0])).toEqual([
+      'blastdbcmd', '-db', 's0', '-dbtype', 'prot', '-entry', 'all', '-range', '11-20', '-outfmt', '%f', '-long_seqids', '-line_length', '10',
     ]);
     // The length is that of the whole sequence, and its titles are not cut; a line has the letters of the range.
-    const fields = (form: 'length' | 'lines' | TitleForm) => databaseArgv({ name: 'my dbs/nr', kind: 'protein' }, range, 's', form);
-    const start = ['blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry', 'all'];
+    const fields = (form: 'length' | 'lines' | TitleForm) => databaseArgv({ name: 'my dbs/nr', kind: 'protein' }, range, 's', form, [0]);
+    const start = ['blastdbcmd', '-db', 's0', '-dbtype', 'prot', '-entry', 'all'];
     expect(fields('length')).toEqual([...start, '-outfmt', '%o %l']);
     expect(fields('lines')).toEqual([...start, '-range', '11-20', '-outfmt', '%o %l %s']);
     expect(fields('titles')).toEqual([...start, '-outfmt', '%o %a %t']);
     expect(fields('bareTitles')).toEqual([...start, '-outfmt', '%o %t']);
     // The line of the ID that the results show, from the file of the IDs (-entry would split an ID at a comma).
-    expect(fields('shownTitle')).toEqual(['blastdbcmd', '-db', 's5', '-dbtype', 'prot', '-entry_batch', 'sshown.txt', '-target_only', '-outfmt', '%o %t']);
+    expect(fields('shownTitle')).toEqual(['blastdbcmd', '-db', 's0', '-dbtype', 'prot', '-entry_batch', 'sshown.txt', '-target_only', '-outfmt', '%o %t']);
     // Every definition line of the sequences of the IDs, from the database itself, which no alias file names.
     expect(fields('titlesByIds')).toEqual(['blastdbcmd', '-db', '"my dbs/nr"', '-dbtype', 'prot', '-entry_batch', 'sshown.txt', '-outfmt', '%o %a %t']);
     // The letters of the range and the titles of every line, in one run.
-    expect(databaseArgv({ name: 'my dbs/nr', kind: 'protein' }, range, 's', 'linesTitles')).toEqual([...start, '-range', '11-20', '-outfmt', '%o %l %a %t %s']);
+    expect(databaseArgv({ name: 'my dbs/nr', kind: 'protein' }, range, 's', 'linesTitles', [0])).toEqual([...start, '-range', '11-20', '-outfmt', '%o %l %a %t %s']);
     expect(databaseLengths(range)).toBe('5 90\n');
     // The titles alone have no letters.
     expect(databaseOutputLimit(several, 'titlesByIds')).toBe(databaseOutputLimit({ sequences: [], wanted: [] }));

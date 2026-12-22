@@ -76,12 +76,19 @@ import {
 } from '../domain/run';
 import { databaseFilesHaveIds, primaryBlastDb } from '../domain/blast-db';
 import {
+  DATABASE_METADATA_BYTES,
   databaseAliasPrefix,
   databaseArgv,
   databaseFiles,
   databaseOutputLimit,
+  metadataVolumes,
+  volumeStartArgv,
+  volumeStartFiles,
+  volumeStarts,
+  volumesArgv,
   type DatabaseRun,
   type DatabaseSequences,
+  type MadeFile,
 } from '../domain/database-letters';
 import { tarArchive } from '../domain/tar';
 import { handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
@@ -96,6 +103,9 @@ import { archiveOf, isToolRun, keptOutputOf } from './run-kept';
 import type { SessionFiles } from './session-files';
 import { Store } from './store';
 import { ToolStorageSink } from './tool-storage-sink';
+
+/** Files made for a blastdbcmd (`databaseFiles`, `volumeStartFiles`), as files of its directory. */
+const madeFiles = (made: readonly MadeFile[]): DirectoryFile[] => made.map(({ name, bytes }) => ({ name, file: new Blob([bytes]), bytes }));
 
 /**
  * One input of a search: dataset revisions of the data layer (the search form's sources,
@@ -1681,9 +1691,11 @@ export class Coordinator {
 
   /**
    * Runs the blastdbcmds of a turn on the files of a run's directory and the alias files of the sequences asked for, or the
-   * file of their IDs, as `form` needs them (`databaseFiles`): each gives what `form` says of them (`databaseArgv`).
+   * file of their IDs, as `form` needs them (`databaseFiles`): each gives what `form` says of them (`databaseArgv`). The first
+   * OIDs of the database's volumes, which the alias files need, are asked for once a turn (`databaseStarts`).
    */
   private databaseOutput(job: LettersJob, runId: string): DatabaseOutput {
+    let starts: Promise<readonly number[]> | undefined;
     return async (run, form) => {
       const snapshot = this.findSearch(runId)?.snapshot;
       const files = this.runDirectories.get(runId);
@@ -1694,13 +1706,22 @@ export class Coordinator {
         this.publishLetters();
       }
       const prefix = databaseAliasPrefix(files);
-      const made = databaseFiles(database, run, prefix, form).map(({ name, text }) => {
-        const bytes = new TextEncoder().encode(text);
-        return { name, file: new Blob([bytes]), bytes };
-      });
-      const directory = [...files, ...made];
-      return this.blastdbcmdOutput(databaseArgv(database, run, prefix, form), directory, runCommandEnv(snapshot)?.blastdb, databaseOutputLimit(run, form));
+      const blastdb = runCommandEnv(snapshot)?.blastdb;
+      const volumes = form === 'titlesByIds' ? [0] : await (starts ??= this.databaseStarts(database, files, prefix, blastdb));
+      const directory = [...files, ...madeFiles(databaseFiles(database, run, prefix, form, volumes))];
+      return this.blastdbcmdOutput(databaseArgv(database, run, prefix, form, volumes), directory, blastdb, databaseOutputLimit(run, form));
     };
+  }
+
+  /**
+   * The first OID of each volume of a run's database: the volumes that blastdbcmd names (-metadata), and where there are
+   * several, the first OID of each, from an alias file over them (`volumeStartFiles`).
+   */
+  private async databaseStarts(database: DatabaseSnapshot, files: readonly DirectoryFile[], prefix: string, blastdb: string | undefined): Promise<readonly number[]> {
+    const volumes = metadataVolumes(await this.blastdbcmdOutput(volumesArgv(database), files, blastdb, DATABASE_METADATA_BYTES), database.kind);
+    if (volumes.length === 1) return [0];
+    const directory = [...files, ...madeFiles(volumeStartFiles(database, volumes, prefix))];
+    return volumeStarts(await this.blastdbcmdOutput(volumeStartArgv(database, prefix), directory, blastdb, volumes.length * 24));
   }
 
   /**

@@ -805,9 +805,8 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
     await results.open('r1');
     await settle();
     results.requestHeadings([2]);
-    // `htmlShownText` is loaded as the range is read.
-    for (let i = 0; i < 50 && !results.state.get().headings.has(2); i++) await settle();
-    expect(results.state.get().headings.get(2)).toBe('> s2 two & more\nLength=500\n\n');
+    // `htmlShownText` is loaded as the range is read: its first load may take longer than a few ticks on a loaded machine.
+    await expect.poll(() => results.state.get().headings.get(2), { timeout: 10_000 }).toBe('> s2 two & more\nLength=500\n\n');
   });
 
   it("gives a run opened while the made text of the run before is made none of that run's text", async () => {

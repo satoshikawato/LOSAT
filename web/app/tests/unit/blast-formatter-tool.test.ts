@@ -276,6 +276,36 @@ describe('BlastFormatterDraft', () => {
     expect(!bad.ok && bad.message).toMatch(/BLAST_FORMATTER|Choose|Paste/);
   });
 
+  // Line WPUB-COLTITLE, item COLTITLE-FASESSION (2026-12-22): the archive of a search of this session is read with the
+  // files and the BLASTDB of that search (`ToolRequest.archiveOf`, `Coordinator.archiveReads`); the command shows its BLASTDB.
+  it("names the search of a session archive in its request, and shows that search's BLASTDB before losat", async () => {
+    const { draft, queued } = setup();
+    const name = archiveFileName({ number: 1, program: 'blastp', queuedAt: 0 });
+    draft.useSessionArchive({ runId: 'r1', runNumber: 1, program: 'blastp', name, blastdb: 'protdb' });
+    await waitDescribed(draft);
+    draft.setOutfmt('6');
+    expect(draft.previewCommandWords()).toEqual(['BLASTDB=protdb', 'losat', 'blast_formatter', '-archive', name, '-outfmt', '6']);
+    expect((await draft.submit()).ok).toBe(true);
+    expect(queued[0]!.archiveOf).toBe('r1');
+    expect(queued[0]!.directory.map((entry) => entry.name)).toEqual([name]);
+    // A command that prints its help reads no archive: no BLASTDB.
+    draft.setExtra('-version');
+    await vi.waitFor(() => expect(draft.previewCommandWords()[0]).toBe('losat'));
+    draft.setExtra('');
+
+    // A search without one (-subject) gives no BLASTDB; its archive is still read with what it read.
+    draft.useSessionArchive({ runId: 'r2', runNumber: 2, program: 'blastp', name });
+    expect(draft.previewCommandWords()[0]).toBe('losat');
+    expect((await draft.submit()).ok).toBe(true);
+    expect(queued[1]!.archiveOf).toBe('r2');
+
+    // An archive chosen as a file or pasted is read with the run's own files only.
+    draft.setArchiveFile(new File(['Blast4-archive ::= {}'], 'bn.asn'));
+    expect(draft.previewCommandWords().slice(0, 4)).toEqual(['losat', 'blast_formatter', '-archive', 'bn.asn']);
+    expect((await draft.submit()).ok).toBe(true);
+    expect('archiveOf' in queued[2]!).toBe(false);
+  });
+
   it('keeps the chosen outfmt for the session archives of every program, translated searches included', async () => {
     for (const program of ['blastx', 'tblastn', 'tblastx', 'blastp'] as const) {
       const { draft, queued } = setup();

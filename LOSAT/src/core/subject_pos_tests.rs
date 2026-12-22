@@ -127,10 +127,10 @@ fn align_rows_hold_the_query_in_ncbis_int_and_the_subject_at_its_value() {
 // of 24 bytes, is dev's); XmlHit 96 unchanged (its length fills a padding); Segments 72 -> 96 (the
 // side list `wide` of its starts, once per scratch; the starts keep dev's 4 bytes each in its
 // `Vec`, seqalign_segments_tests.rs); SequenceBlock 136 equals dev, and so does the
-// `anyhow::Result` of its pooled read (`XPooledBlock`, the blastp redo's read of each subject):
+// `anyhow::Result` of its read (the blastp redo's read of each subject):
 // the error takes a niche of the block, so that read returns it with no copy through a
 // temporary; XChecked 24 -> 32 (once per search). The sizes are Linux's (x86-64 and aarch64), and
-// every type keeps them on each 64-bit platform but SequenceBlock and its pooled read, which hold
+// every type keeps them on each 64-bit platform but SequenceBlock and its read, which hold
 // the volume's path (`PathBuf`): its `Vec<u8>` of 24 bytes on Unix, 32 bytes on Windows, where
 // std's `OsString` is a WTF-8 buffer with a flag beside it (`Wtf8Buf { bytes, is_known_utf8 }`),
 // so 112 bytes and the path on every platform (136 on Unix, 144 on Windows).
@@ -167,7 +167,7 @@ fn widened_types_have_the_measured_sizes() {
     assert_eq!(size_of::<std::path::PathBuf>(), path);
     assert_eq!(size_of::<crate::seqdb::volume::SequenceBlock>(), 112 + path);
     assert_eq!(
-        size_of::<anyhow::Result<crate::seqdb::XPooledBlock>>(),
+        size_of::<anyhow::Result<crate::seqdb::volume::SequenceBlock>>(),
         112 + path
     );
     assert_eq!(

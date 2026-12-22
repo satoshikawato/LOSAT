@@ -202,13 +202,10 @@ fn a_stage_that_would_fill_the_list_leaves_it_full() {
     assert_eq!(below, want);
 }
 
-// No NCBI counterpart (LOSAT_X_BNMAPPED; review R2 F2 of RG-X C4): the merge of a stage grows
-// its list as `Vec` does (`x_reserve_ungapped` with `mapped` false), as before the bound, not to
-// a mapped buffer's capacity: 40,000 hits (1.25 MiB, past the 1 MiB from which a mapped buffer
-// takes 32 MiB and 4 KiB, `x_mapped::x_mapped_capacity`) put after an empty list on a pool of two
-// threads (`hits_by_strips_on_pool`), on this thread (`hits_by_strips_here`) and by `merge` give
-// a capacity of 40,000. Where buffers are mapped (64-bit glibc), a merge that took the seed
-// stages' growth (`x_bn_mapped()`) had a capacity of 1,048,704.
+// No NCBI counterpart (review R2 F2 of RG-X C4): the merge of a stage grows its list as `Vec`
+// does (`x_reserve_ungapped`), as before the bound: 40,000 hits put after an empty list on a pool
+// of two threads (`hits_by_strips_on_pool`), on this thread (`hits_by_strips_here`) and by
+// `merge` give a capacity of 40,000.
 #[test]
 fn the_merge_grows_its_list_as_vec_does() {
     let strips = 4;

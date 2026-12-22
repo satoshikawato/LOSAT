@@ -41,7 +41,6 @@ use crate::core::composition_adjustment::smith_waterman::{
 use crate::core::composition_adjustment::smith_waterman_match::{
     SwBatchStatus, SwRedoEndless, SwRedoFailed,
 };
-use crate::utils::x_mapped::X_BYTES;
 
 /// What psiblast's Smith-Waterman redo of a PSSM (`-use_sw_tback`) asks of the search besides the
 /// redo: the batch's status after each query (the subjects that NCBI's fetch excludes) and its
@@ -381,10 +380,9 @@ impl RedoMatch<'_> {
     ) -> Result<Option<(BlastpHspList, i32, f64)>, SwMatchFailure> {
         let alignments =
             self.redo_one_match_smith_waterman(run, scale, sw, heap, oid, hsps, subject);
-        // NCBI frees the range when the match is done (`s_SequenceDataRelease`): a window of
-        // `X_MAPPED_FROM` bytes or more (a long subject's, `range_between_sentinels`) goes back to
-        // the pool however the match ended; a shorter one stays for the next match.
-        X_BYTES.give(&mut sw.window);
+        // NCBI frees the range when the match is done (`s_SequenceDataRelease`); no NCBI
+        // counterpart (where the bytes are kept): the window's buffer stays in the scratch for
+        // the next match.
         Ok(self.evaluate(run, scale, oid, hsps, subject, alignments?))
     }
 

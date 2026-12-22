@@ -50,7 +50,6 @@ use crate::core::link_hsps::{link_in_place, EvenGapLinkParams, LinkContext, Link
 use crate::stats::KarlinParams;
 use crate::utils::matrix::ncbistdaa;
 use crate::utils::threading::SearchPool;
-use crate::utils::x_mapped::X_BYTES;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:676
 /// `SCALING_FACTOR`: the redo's scores, Lambda and gap costs are scaled by it.
@@ -1181,7 +1180,7 @@ impl RedoMatch<'_> {
             old_near_identical = near_identical;
         }
         // NCBI frees the range when the match is done (`s_SequenceDataRelease`).
-        X_BYTES.give(&mut subject_data);
+        drop(subject_data);
         alignments
     }
 
@@ -1496,11 +1495,8 @@ impl RedoMatch<'_> {
             }
             old_near_identical = near_identical;
         }
-        // NCBI frees the range when the match is done (`s_SequenceDataRelease`); a protein
-        // subject's range goes back to the pool (`subject_range`).
-        if !S::Instance::SUBJECT_IS_TRANSLATED {
-            X_BYTES.give(&mut subject_data);
-        }
+        // NCBI frees the range when the match is done (`s_SequenceDataRelease`).
+        drop(subject_data);
         alignments
     }
 
@@ -1601,15 +1597,13 @@ impl RedoMatch<'_> {
 /// layout of NCBI's range (`seqData->buffer`, with `seqData->data` one past its start), which the
 /// X-drop redo's range (`RedoMatch::subject_range`) and the Smith-Waterman redo's window read.
 /// NCBI allocates the range for each pass and frees it before the next; `data` keeps the previous
-/// pass's buffer, and a subject of `X_MAPPED_FROM` bytes or more takes its first one from the pool
-/// of mapped buffers (`X_BYTES`), so that the copy of a long subject in each round of a search
-/// does not map or grow the heap again. Its holder gives it back when the redo of the match is
-/// done (`redo_one_match`, `redo_window`, `redo_match_smith_waterman_pssm`).
+/// pass's buffer, grown as `Vec::reserve` grows it (no NCBI counterpart: where the bytes are
+/// kept).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1601-1606
 fn range_between_sentinels(subject: &[u8], data: &mut Vec<u8>) {
     data.clear();
-    X_BYTES.reserve(data, subject.len() + 2);
+    data.reserve(subject.len() + 2);
     data.push(0);
     data.extend_from_slice(subject);
     data.push(0);

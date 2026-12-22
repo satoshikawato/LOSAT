@@ -34,7 +34,6 @@ use super::search_seed::XSubjectPlan;
 use crate::algorithm::common::translated_chunks::{
     translated_chunk_scan_ranges, translated_db_mask_chunks, TranslatedChunk,
 };
-use crate::algorithm::common::x_db_stream::x_frames_pooled;
 use crate::algorithm::tblastx::constants::SENTINEL_BYTE;
 use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::core::blast_encoding::iupacna_to_ncbi4na;
@@ -420,7 +419,7 @@ pub(super) fn x_subject_plan(
 // frame of 128 KiB or more is a block that LOSAT's allocator maps and keeps idle or unmaps when it
 // is dropped (`utils::x_alloc`), wherever the frames of the next chromosome come from.
 /// EXPERIMENT (LOSAT_X_TBNSTORE, LOSAT_X_TBNUNITXLATE): the frames of a chromosome-sized subject
-/// (`x_frames_pooled`, `x_units_translate`).
+/// (`x_units_translate`).
 const X_MAPPED_FRAME: usize = 1 << 20;
 
 // No NCBI counterpart for the reuse (graduated 2026-10-27; the switch was
@@ -459,15 +458,10 @@ pub(super) fn x_kept_frames() -> usize {
 /// A frame of `length` bytes with a sentinel at both ends,
 /// whose other bytes the caller writes, every one of them. A frame of at most
 /// `X_REUSED_FRAME` bytes is one this thread kept (`x_reuse_frame`), its bytes not cleared, which
-/// saves the allocation and the zero fill of a new one; otherwise a new zeroed frame. While a
-/// `-db` stream is open, a frame of
-/// `X_MAPPED_FRAME` bytes or more is an idle buffer of `utils::x_mapped::X_BYTES` that touched at
-/// most twice its bytes, if it holds one (its pages resident), zeroed to `length`.
+/// saves the allocation and the zero fill of a new one; otherwise a new zeroed frame.
 fn x_frame_buffer(length: usize) -> Vec<u8> {
     let kept = if length <= X_REUSED_FRAME {
         X_FRAMES.with(|frames| frames.borrow_mut().pop())
-    } else if length >= X_MAPPED_FRAME && x_frames_pooled() {
-        crate::utils::x_mapped::X_BYTES.x_take_near(length)
     } else {
         None
     };
@@ -496,14 +490,8 @@ fn x_frame_buffer(length: usize) -> Vec<u8> {
 /// Keeps `frame`, a frame of a dropped subject plan, for
 /// this thread's next `x_frame_buffer`, if its capacity is at most
 /// `X_REUSED_FRAME` and the thread keeps fewer than `X_REUSED_FRAMES`; drops it otherwise.
-/// While a `-db` stream is open, a frame of a capacity of
-/// `X_MAPPED_FRAME` bytes or more goes to `utils::x_mapped::X_BYTES` instead (which frees the idle
-/// buffers beyond its bound).
-pub(super) fn x_reuse_frame(mut frame: Vec<u8>) {
+pub(super) fn x_reuse_frame(frame: Vec<u8>) {
     if frame.capacity() == 0 || frame.capacity() > X_REUSED_FRAME {
-        if frame.capacity() >= X_MAPPED_FRAME && x_frames_pooled() {
-            crate::utils::x_mapped::X_BYTES.give(&mut frame);
-        }
         return;
     }
     // A thread that is ending keeps nothing.
@@ -1093,8 +1081,7 @@ pub(super) fn x_unit_residues(
 /// frame `frame` of `store` (`aa_len` residues), made into `buffer` by one strand of one phase;
 /// returns the range of `buffer` that holds them, the codons read and those the vector loop read.
 /// `simd`: the vector loop where the CPU has it. The buffer only grows (its other bytes are left
-/// as they are), so a buffer is filled with zeros once; from 1 MiB on its capacity is one glibc
-/// maps (`utils::x_mapped::x_reserve_mapped`), so that its pages are returned when it is freed.
+/// as they are), so a buffer is filled with zeros once.
 #[allow(clippy::too_many_arguments)]
 fn x_frame_residues(
     store: &crate::sequence::packed_subject::PackedNucleotide,
@@ -1141,7 +1128,7 @@ fn x_frame_residues(
         .len()
         .min(byte + (first_base % 4 + 3 * count).div_ceil(4) + 32);
     if buffer.len() < count + 2 {
-        crate::utils::x_mapped::x_reserve_mapped(buffer, count + 2 - buffer.len());
+        buffer.reserve(count + 2 - buffer.len());
         buffer.resize(count + 2, 0);
     }
     let bytes = &packed[byte..end];

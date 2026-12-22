@@ -346,9 +346,7 @@ fn a_stored_sequence_reads_as_ncbis_reader_reads_it() {
                 assert_stored_forms(&store, packed, &codes, &format!("{name} {i}"));
                 // The store of the sequence read alone, in
                 // the buffer of its read, is the same.
-                let alone = db
-                    .x_read_sequence_mapped(range.first_ordinal + i as u32)
-                    .unwrap();
+                let alone = db.read_sequence(range.first_ordinal + i as u32).unwrap();
                 assert_eq!(
                     PackedNucleotide::x_from_stored_buffer(
                         alone.x_into_nucleotide_packed(),

@@ -312,17 +312,11 @@ impl Links {
 /// each buffer (`len`: an arena's blocks of `BLOCK` seeds), kept in the subject scratch from one
 /// stage to the next.
 ///
-/// Each buffer is one allocation whose capacity is above glibc's ceiling of the mmap threshold
-/// (`utils/x_mapped.rs` `x_unthresholded_capacity`), not initialized: glibc maps it, its free
-/// leaves the threshold as it is, and only the pages of the blocks pieces wrote are resident.
-/// (A store kept beyond its scratch, which lives for one query batch, held the union of the
-/// pages every batch wrote (a process-wide cache of dropped stores, 7373fb967): BLASTN cDNA x
-/// genome -subject at 16 threads, peak x1.13 of the strips stage against x0.90 for one store per
-/// batch, line EB s15j.) (An arena allocated by itself,
-/// 266-328 KiB of seeds, was mapped and its free raised glibc's threshold to its size, so that
-/// later blocks of up to that size came from the arenas of the heap and stayed resident there:
-/// BLASTN cDNA x genome -subject at 16 threads, peak x1.13-1.15 of the strips stage, x1.04 with
-/// the threshold held at 128 KiB, line EB s14u / s14w.)
+/// Each buffer is one allocation, not initialized (`uninit`): only the pages of the blocks pieces
+/// wrote are touched. (A store kept beyond its scratch, which lives for one query batch, held the
+/// union of the pages every batch wrote (a process-wide cache of dropped stores, 7373fb967):
+/// BLASTN cDNA x genome -subject at 16 threads, peak x1.13 of the strips stage against x0.90 for
+/// one store per batch, line EB s15j.)
 #[derive(Default)]
 pub(super) struct Store {
     seeds: Vec<MaybeUninit<Seed>>,
@@ -458,13 +452,10 @@ fn page_start<T>(v: &[T]) -> usize {
     }
 }
 
-/// `n` slots, not initialized (allocated, not written: the pages stay untouched until used), in
-/// a buffer whose free leaves glibc's mmap threshold as it is (`Store`).
+/// `n` slots, not initialized (allocated, not written: the pages stay untouched until used;
+/// `Store`).
 fn uninit<T>(n: usize) -> Vec<MaybeUninit<T>> {
-    let mut v = Vec::with_capacity(crate::utils::x_mapped::x_unthresholded_capacity(
-        n,
-        std::mem::size_of::<T>(),
-    ));
+    let mut v = Vec::with_capacity(n);
     // SAFETY: `MaybeUninit<T>` needs no initialization, and the capacity is at least `n`.
     unsafe { v.set_len(n) };
     v

@@ -33,16 +33,9 @@
 //!   in a search that keeps no plan of it) is read before its plan and held while its units
 //!   translate it, as a packed subject of the copy is (`search_seed::x_lean_subject`,
 //!   `search_gapped::x_preliminary_protein_hsps_by_unit`).
-//! - While a stream is open (`x_frames_pooled`), the frames of 1 MiB or more of a dropped subject
-//!   plan go to `X_BYTES` and the next frames and long reads take them with their pages resident
-//!   (`x_subject_translate::x_frame_buffer`, `x_reuse_frame`), as BLASTN's database reads do. The
-//!   frames go idle when their subject is searched, after the peak of the preliminary search, so
-//!   the composition redo and the reports read their sequences into them, and at one thread each
-//!   chromosome's frames are those of the one before (C. elegans genome: 6 chromosomes of 13.8 to
-//!   20.9 Mb, frames of 4.6 to 7 MB). A frame takes an idle buffer that touched at most twice its
-//!   bytes, since the pool does not count the pages of a lent buffer. No store is given to the
-//!   pool: the stores read for the plans of 8 and 16 threads, made at once, would stay idle across
-//!   the peak.
+//! - A frame of a dropped subject plan that its thread does not keep
+//!   (`x_subject_translate::x_reuse_frame`) is freed; LOSAT's allocator (`utils::x_alloc`) hands a
+//!   large freed block to the next large request, its pages resident.
 //!
 //! A read that fails during the search is an `XReadError` (`common/x_db_stream.rs`): the search of
 //! the batches is then made again one batch at a time, so that the batch that reads it fails after

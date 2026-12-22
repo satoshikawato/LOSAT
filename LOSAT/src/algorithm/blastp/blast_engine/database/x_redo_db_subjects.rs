@@ -1,7 +1,6 @@
 //! The listed subjects of a `-db` search without a copy of their residues; the redo reads each
 //! match's subject from the database (`blastp/x_redo_subjects.rs`).
 
-use std::marker::PhantomData;
 use std::sync::atomic::Ordering;
 
 use anyhow::Result;
@@ -12,7 +11,6 @@ use super::{
 };
 use crate::algorithm::blastp::x_redo_subjects::{XDbSubjects, XRedoSubjects};
 use crate::algorithm::common::database::database_error;
-use crate::utils::x_mapped::{XPool, X_BYTES};
 
 /// The residues that the reports of a search read
 /// (`ListedSubjects::x_read_shown`).
@@ -28,90 +26,6 @@ pub(in crate::algorithm::blastp::blast_engine) enum XShownResidues {
     Final,
     /// Those of every listed subject: the reports make records (`ListedSubjects::read_titles`).
     Listed,
-}
-
-/// The residues of the listed subjects that the reports read, by rank (`ListedSubjects::encoded`,
-/// filled by `x_read_shown`), each between two sentinel bytes in the buffer that its read wrote
-/// (no copy): an idle buffer of `utils::x_mapped::X_BYTES` that has touched the subject's bytes
-/// already where there is one (its pages are resident, so the subject adds none; the longest
-/// subjects take them first, `x_lend`), else a new buffer of exactly the subject's bytes. The
-/// reports hold them all until they are done (dropped): the pool's buffers go back to it, the
-/// others are freed.
-///
-/// No NCBI counterpart: where the bytes are kept; NCBI's formatter reads the residues of each
-/// subject from its scope (cited above `report_prep::read_shown_residues`), which keeps every
-/// subject of a query batch until its reports end.
-pub(in crate::algorithm::blastp::blast_engine) struct XShownEncoded<P: XShownPool = XBytesPool> {
-    pub(super) subjects: Vec<EncodedProtein>,
-    /// The ranks whose buffer `P`'s pool lent.
-    pub(super) lent: Vec<usize>,
-    pool: PhantomData<P>,
-}
-
-/// No NCBI counterpart: the pool of an `XShownEncoded`, a type rather than a field, so that the
-/// pool's address stays a constant in the code of every call of the pool (`XPool::give`,
-/// `XPool::x_take_resident`): `XBytesPool` in the program, a pool of its own in a test.
-pub(in crate::algorithm::blastp::blast_engine) trait XShownPool {
-    fn pool() -> &'static XPool<u8>;
-}
-
-/// `utils::x_mapped::X_BYTES`, the pool of the database's reads.
-pub(in crate::algorithm::blastp::blast_engine) struct XBytesPool;
-
-impl XShownPool for XBytesPool {
-    fn pool() -> &'static XPool<u8> {
-        &X_BYTES
-    }
-}
-
-impl<P: XShownPool> Default for XShownEncoded<P> {
-    fn default() -> Self {
-        Self {
-            subjects: Vec::new(),
-            lent: Vec::new(),
-            pool: PhantomData,
-        }
-    }
-}
-
-impl<P: XShownPool> XShownEncoded<P> {
-    /// `subjects` (by rank, with their lengths and no residues) with, for the ranks of `reads`,
-    /// the idle buffers of `P`'s pool that have touched a subject's bytes (its residues and two
-    /// sentinels) already (`XPool::x_take_resident`), given to the longest subjects first: in rank
-    /// order a short subject could take the one idle buffer that a longer one needed, which would
-    /// then take new pages.
-    pub(super) fn x_lend(mut subjects: Vec<EncodedProtein>, reads: &[usize]) -> Self {
-        let mut longest = reads.to_vec();
-        longest.sort_by_key(|&rank| std::cmp::Reverse(subjects[rank].aa_len));
-        let mut lent = Vec::new();
-        for rank in longest {
-            if let Some(buffer) = P::pool().x_take_resident(subjects[rank].aa_len + 2) {
-                subjects[rank].aa_seq = buffer;
-                lent.push(rank);
-            }
-        }
-        Self {
-            subjects,
-            lent,
-            pool: PhantomData,
-        }
-    }
-}
-
-impl<P: XShownPool> std::ops::Deref for XShownEncoded<P> {
-    type Target = [EncodedProtein];
-
-    fn deref(&self) -> &[EncodedProtein] {
-        &self.subjects
-    }
-}
-
-impl<P: XShownPool> Drop for XShownEncoded<P> {
-    fn drop(&mut self) {
-        for &rank in &self.lent {
-            P::pool().give(&mut self.subjects[rank].aa_seq);
-        }
-    }
 }
 
 impl ListedSubjects {
@@ -154,7 +68,7 @@ impl ListedSubjects {
         Ok(Self {
             x_recounted: ordinals.iter().map(|_| Default::default()).collect(),
             ordinals,
-            encoded: XShownEncoded::default(),
+            encoded: Vec::new(),
             x_lengths,
             fetched_utf8,
             earlier_utf8: Default::default(),
@@ -217,9 +131,9 @@ impl ListedSubjects {
                 reported[rank] && (kept[rank] || self.x_recounted[rank].load(Ordering::Relaxed))
             })
             .collect();
-        // The buffers of an earlier read go back first.
-        self.encoded = XShownEncoded::default();
-        let length_only = self
+        // The buffers of an earlier read are freed first.
+        self.encoded = Vec::new();
+        let mut shown: Vec<EncodedProtein> = self
             .x_lengths
             .iter()
             .map(|&length| EncodedProtein {
@@ -227,21 +141,17 @@ impl ListedSubjects {
                 aa_len: length as usize,
             })
             .collect();
-        let mut shown: XShownEncoded = XShownEncoded::x_lend(length_only, &reads);
         for &rank in &reads {
-            // A subject without a buffer of the pool gets one of exactly its bytes. (A sequence
-            // with a gap residue or a foreign byte never reaches a hit list:
-            // `prepare_search_block` rejects its block.)
-            let mut buffer = std::mem::take(&mut shown.subjects[rank].aa_seq);
-            if buffer.capacity() == 0 {
-                buffer.reserve_exact(shown.subjects[rank].aa_len + 2);
-            }
+            // Each subject read gets a buffer of exactly its bytes. (A sequence with a gap residue
+            // or a foreign byte never reaches a hit list: `prepare_search_block` rejects its
+            // block.)
+            let mut buffer = Vec::with_capacity(shown[rank].aa_len + 2);
             let stored = database
                 .db
                 .x_read_sequence_into(self.ordinals[rank], &mut buffer)
                 .map_err(|error| database_error(error, database.program))?;
             let aa_len = stored.protein(0).len();
-            shown.subjects[rank] = EncodedProtein {
+            shown[rank] = EncodedProtein {
                 aa_seq: stored.x_into_protein_between(NCBISTDAA_GAP),
                 aa_len,
             };

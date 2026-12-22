@@ -340,7 +340,6 @@ fn kept_query_buffer_equals_a_new_one() {
         vec![&b"ACGT"[..]],
     ];
     let mut keep = Vec::new();
-    let mut blocks = Vec::new();
     for queries in &batches {
         let (offsets, concat_len) = layout(&queries[..]);
         fill_query_blastna_buffer(&queries[..], &offsets, concat_len, &mut keep);
@@ -348,7 +347,6 @@ fn kept_query_buffer_equals_a_new_one() {
             keep,
             build_query_blastna_buffer(&queries[..], &offsets, concat_len)
         );
-        blocks.push((keep.as_ptr(), keep.capacity()));
         for strand in [QueryStrand::Plus, QueryStrand::Minus] {
             let mut kept = keep.clone();
             kept.extend_from_slice(b"stale bytes past the length");
@@ -358,18 +356,6 @@ fn kept_query_buffer_equals_a_new_one() {
                 build_strand_query_blastna_buffer(&queries[..], &offsets, concat_len, strand)
             );
         }
-    }
-    if crate::utils::x_mapped::X_MAPPED_ALLOCATOR {
-        // the 3 MiB batch made a mapped buffer; the shorter one of the same class, the batch
-        // below 1 MiB and the next 3 MiB batch wrote the same block again (it is not mapped
-        // again); the 34 MiB batch, past the ceiling, took a block of its own length, and the
-        // short batch after it did not keep that block
-        assert!(blocks[2].1 > 32 << 20);
-        assert_eq!(blocks[3], blocks[2]);
-        assert_eq!(blocks[4], blocks[2]);
-        assert_eq!(blocks[5], blocks[2]);
-        assert!(blocks[6].1 > blocks[2].1);
-        assert!(blocks[7].1 < 1 << 20);
     }
 }
 
@@ -2447,21 +2433,12 @@ fn x_sort_test_fields(hits: &[UngappedHit]) -> Vec<(u64, u64, u32, u32, u32)> {
         .collect()
 }
 
-// No NCBI counterpart (EXPERIMENT LOSAT_X_BNSORTINPLACE): the pool of the sort tests, apart from
-// `X_SORT`, which other tests of the process use.
-fn x_sort_test_idle_bytes() -> usize {
-    1 << 30
-}
-static X_SORT_TEST_POOL: crate::utils::x_mapped::XPool<UngappedHit> =
-    crate::utils::x_mapped::XPool::new(x_sort_test_idle_bytes);
-
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:306-310 (the sort by score,
 // glibc 2.39's stable qsort with `score_compare_match`, blast_extend.c:271-304)
 // EXPERIMENT (LOSAT_X_BNSORTINPLACE): the hits numbered and sorted in place on `(k1, k2,
-// ordinal)` come in the order of the stable sort with the comparator (`=0`'s, with `sort_by`'s
-// scratch and with a mapped one), for no hits, one, 100 with the same values, 200 and 40,000
-// (above the 1 MiB from which the stable sort's scratch is mapped) with two to four values per
-// key; and so does a chunk's sort (`x_sort_chunk_hits`, the switch's side). The hits' ordinals are
+// ordinal)` come in the order of the stable sort with the comparator (`=0`'s, `sort_by`), for no
+// hits, one, 100 with the same values, 200 and 40,000 with two to four values per key; and so
+// does a chunk's sort (`x_sort_chunk_hits`, the switch's side). The hits' ordinals are
 // stale before the sort (the reverse of their places), so a sort that left them out of its key or
 // did not number the hits first would reorder the hits with the same keys in the lists of 200 and
 // 40,000 random hits (the 100 hits with the same values are one run that the unstable sort leaves
@@ -2495,16 +2472,12 @@ fn the_hits_sorted_in_place_come_in_the_stable_sorts_order() {
 
         let mut in_place = hits.clone();
         x_number_hits(&mut in_place);
-        x_sort_ungapped_hits(&mut in_place, true, None);
+        x_sort_ungapped_hits(&mut in_place, true);
         assert_eq!(x_sort_test_fields(&in_place), expected, "{}", hits.len());
 
         let mut stable = hits.clone();
-        x_sort_ungapped_hits(&mut stable, false, None);
+        x_sort_ungapped_hits(&mut stable, false);
         assert_eq!(x_sort_test_fields(&stable), expected, "{}", hits.len());
-
-        let mut mapped = hits.clone();
-        x_sort_ungapped_hits(&mut mapped, false, Some(&X_SORT_TEST_POOL));
-        assert_eq!(x_sort_test_fields(&mapped), expected, "{}", hits.len());
 
         let mut chunk = hits.clone();
         x_sort_chunk_hits(&mut chunk);
@@ -2633,7 +2606,7 @@ fn each_querys_hits_sorted_in_its_group_are_the_chunks_sorted_hits_of_that_query
         let starts = x_qgroup_par::starts(&counts);
         for query in 0..5u32 {
             let slice = &mut grouped[starts[query as usize]..starts[query as usize + 1]];
-            x_sort_ungapped_hits(slice, x_bn_sort_in_place(), None);
+            x_sort_ungapped_hits(slice, x_bn_sort_in_place());
             let expected: Vec<UngappedHit> = whole
                 .iter()
                 .copied()
@@ -2674,17 +2647,15 @@ fn a_list_of_initial_hits_stops_full_at_the_bound() {
     );
     assert!(!x_grow_ungapped(&mut list), "a full list does not grow");
 
-    // a doubling past the bound is cut at it, for the seed stages' growth and the merge's
-    for mapped in [true, false] {
-        let mut list: Vec<UngappedHit> = Vec::with_capacity(600);
-        list.extend_from_slice(&hits[..600]);
-        x_reserve_ungapped(&mut list, 1, mapped);
-        assert!(
-            (601..=1_000).contains(&list.capacity()),
-            "mapped {mapped}: capacity {}",
-            list.capacity()
-        );
-    }
+    // a doubling past the bound is cut at it
+    let mut doubled: Vec<UngappedHit> = Vec::with_capacity(600);
+    doubled.extend_from_slice(&hits[..600]);
+    x_reserve_ungapped(&mut doubled, 1);
+    assert!(
+        (601..=1_000).contains(&doubled.capacity()),
+        "capacity {}",
+        doubled.capacity()
+    );
 
     // the largest list that is not full
     let mut chunk = hits[..999].to_vec();
@@ -2793,30 +2764,6 @@ fn a_search_with_a_full_list_ends_with_the_out_of_memory_report() {
         let output = String::from_utf8(output).unwrap();
         assert!(!reported(&output), "{label}: {output}");
     }
-}
-
-// No NCBI counterpart (EXPERIMENT LOSAT_X_BNSORTINPLACE): the in-place sort takes no scratch:
-// a list of 40,000 hits (1.25 MiB, whose stable sort takes a mapped scratch from the pool and
-// gives it back idle) leaves the pool without an idle buffer; the stable sort (`=0`) leaves one
-// where buffers are mapped (`X_MAPPED_ALLOCATOR`). An in-place side that took the stable sort's
-// path leaves one too.
-#[test]
-fn the_in_place_sort_takes_no_scratch_from_the_pool() {
-    static POOL: crate::utils::x_mapped::XPool<UngappedHit> =
-        crate::utils::x_mapped::XPool::new(x_sort_test_idle_bytes);
-    let contexts = x_sort_test_contexts(2, 1000);
-    let hits = x_sort_test_hits(40_000, &contexts, 23, false);
-    let mut in_place = hits.clone();
-    x_number_hits(&mut in_place);
-    x_sort_ungapped_hits(&mut in_place, true, Some(&POOL));
-    assert_eq!(POOL.x_idle_count(), 0);
-    let mut stable = hits;
-    x_sort_ungapped_hits(&mut stable, false, Some(&POOL));
-    assert_eq!(
-        POOL.x_idle_count(),
-        usize::from(crate::utils::x_mapped::X_MAPPED_ALLOCATOR)
-    );
-    assert_eq!(x_sort_test_fields(&in_place), x_sort_test_fields(&stable));
 }
 
 // Line RG-XT item X7-6, fix round F4 of #1991 (review RR3-b, N1 and N3): of the batches that the

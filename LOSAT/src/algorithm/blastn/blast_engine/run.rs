@@ -3104,23 +3104,10 @@ impl UngappedHit {
 
 // No NCBI counterpart: only where LOSAT keeps its buffers (no value changes).
 /// EXPERIMENT (LOSAT_X_BNMAPPED, a switch of the strict set, `utils/xswitch.rs`: on unless it is
-/// `0`): the large per-subject buffers of BLASTN (the
-/// blocks and sequences read from a database and their BLASTNA letters, `database.rs`; the
-/// ungapped hits of a subject as the seed stages push them, `x_push_ungapped`, and the scratch of
-/// their stable sort by score (LOSAT_X_BNSORTINPLACE at `0`), outside the per-query groups of
-/// `LOSAT_X_QGROUPPAR` and the merge of the
-/// folded strips, `x_pair_seed_part.rs`) are kept in buffers that glibc maps
-/// from 1 MiB on, so that they are returned when they are dropped instead of staying in the
-/// arena of the worker thread that freed them; the database's buffers and the sort's scratch go
-/// to shared pools (`utils::x_mapped::X_BYTES`, `X_SORT`) when they are done, so that the next
-/// thread that needs one takes it with its pages resident. A worker of the preliminary stage
-/// reads its blocks below 1 MiB into one buffer that it keeps from one block to the next, only its
-/// bytes past those of the last block zeroed (`database.rs` `x_read_block`; a block of 1 MiB or
-/// more, one long sequence, takes a buffer of the pool). The hits are not pooled: a thread
-/// keeps its scratch, and with it its hit buffer, from one subject to the next (as NCBI keeps its
-/// `init_hitlist`), so idle hit buffers in a pool only added to what was in use (Sakai x EDL933
-/// `-subject` blastn at 4 threads, max RSS 298-327 MiB with a pool of 64 MiB, 245-264 without,
-/// 238-261 with the switch off).
+/// `0`): a worker of the preliminary stage reads its database blocks below 1 MiB into one buffer
+/// that it keeps from one block to the next, only its bytes past those of the last block zeroed
+/// (`database.rs` `x_read_block`; a block of 1 MiB or more, one long sequence, takes a new buffer,
+/// freed after it).
 fn x_bn_mapped() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNMAPPED"))
@@ -3199,39 +3186,6 @@ pub(super) fn x_tb_range_min() -> usize {
     })
 }
 
-/// No NCBI counterpart: records for `LOSAT_X_REACH` whether a buffer of `bytes` takes
-/// LOSAT_X_BNMAPPED's own path (mapped, and pooled where it has a pool) or stays as `Vec` keeps
-/// it (below 1 MiB, or not glibc).
-pub(super) fn x_bn_mapped_reach(bytes: usize) {
-    crate::utils::xreach::x_reach!(
-        "LOSAT_X_BNMAPPED",
-        crate::utils::x_mapped::x_is_mapped(bytes)
-    );
-}
-
-/// No NCBI counterpart: EXPERIMENT (LOSAT_X_BNMAPPED) the pool of the scratch of the hits' sort
-/// by score (`x_mapped::x_sort_by_mapped`) where that sort is the stable one (LOSAT_X_BNSORTINPLACE
-/// at `0`; the in-place sort takes no scratch), whose idle buffers may hold `x_sort_idle_bytes`.
-/// Without it each sort maps its scratch again and touches every page of it (Sakai x EDL933
-/// `-subject` blastn, where the hits of one chunk are sorted at a time: x1.009-1.027 of the time
-/// with the switch off). The idle buffers are freed when a query batch's preliminary stage ends
-/// (`x_clear_idle` next to `x_lut_drop::after_prelim`); two searches of one process at once share
-/// the pool, so one's clear may free the other's idle buffer (time only).
-static X_SORT: crate::utils::x_mapped::XPool<UngappedHit> =
-    crate::utils::x_mapped::XPool::new(x_sort_idle_bytes);
-
-/// No NCBI counterpart: the built-in bound of `x_sort_idle_bytes`, in MiB: one scratch of the
-/// largest hit lists measured (Sakai x EDL933 `-subject` blastn sorts 10 lists of 1.0-11.4 MiB;
-/// with 8 each of the 5 above 9 MiB is mapped again, x1.009 of the time).
-const X_SORT_IDLE_MIB: usize = 16;
-
-/// No NCBI counterpart: the idle bound of `X_SORT` (`LOSAT_X_SORTIDLE` MiB, a tuning variable,
-/// 0 to 65,536; built-in `X_SORT_IDLE_MIB`).
-fn x_sort_idle_bytes() -> usize {
-    static IDLE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *IDLE.get_or_init(|| crate::utils::x_mapped::x_idle_bytes("LOSAT_X_SORTIDLE", X_SORT_IDLE_MIB))
-}
-
 /// No NCBI counterpart: LOSAT's bound of a list of initial hits (a chunk's, and a partition's of
 /// LOSAT_X_PAIRPARFOLD): a list holds fewer than `X_HITS_MAX` hits, so that their places
 /// (`x_number_hits`) and their counts and places by query (`x_qgroup_par::counts`,
@@ -3288,8 +3242,7 @@ fn x_hits_full(hits: &[UngappedHit]) -> bool {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:336-355
-/// `hits.push(hit)`, growing as `Vec` does; with LOSAT_X_BNMAPPED with the capacity of
-/// `x_mapped::x_reserve_mapped`. A full list (`X_HITS_MAX`) takes no more hits.
+/// `hits.push(hit)`, growing as `Vec` does. A full list (`X_HITS_MAX`) takes no more hits.
 #[inline(always)]
 fn x_push_ungapped(hits: &mut Vec<UngappedHit>, hit: UngappedHit) {
     if hits.len() == hits.capacity() && !x_grow_ungapped(hits) {
@@ -3298,41 +3251,33 @@ fn x_push_ungapped(hits: &mut Vec<UngappedHit>, hit: UngappedHit) {
     hits.push(hit);
 }
 
-/// The growth of a list of initial hits whose capacity is reached (`x_reserve_ungapped`, mapped
-/// with LOSAT_X_BNMAPPED), or `false`, having grown nothing, where the list is full
-/// (`X_HITS_MAX`).
+/// The growth of a list of initial hits whose capacity is reached (`x_reserve_ungapped`), or
+/// `false`, having grown nothing, where the list is full (`X_HITS_MAX`).
 #[cold]
 #[inline(never)]
 fn x_grow_ungapped(hits: &mut Vec<UngappedHit>) -> bool {
     if x_hits_full(hits) {
         return false;
     }
-    x_reserve_ungapped(hits, 1, x_bn_mapped());
+    x_reserve_ungapped(hits, 1);
     true
 }
 
 /// No NCBI counterpart: room for `additional` more hits in a list of initial hits, which the
-/// caller has checked fit (`hits.len() + additional <= X_HITS_MAX`): `Vec::reserve`, or with
-/// `mapped` (LOSAT_X_BNMAPPED, the seed stages' pushes, `x_grow_ungapped`)
-/// `x_mapped::x_reserve_mapped`, whose doubling is cut at the bound, so that the list's capacity
-/// never passes it (a push at the bound then reaches `x_grow_ungapped`). The merge of the folded
-/// strips (`x_pair_seed_part.rs`) grows its list as `Vec` does (`mapped` false).
-fn x_reserve_ungapped(hits: &mut Vec<UngappedHit>, additional: usize, mapped: bool) {
+/// caller has checked fit (`hits.len() + additional <= X_HITS_MAX`): `Vec::reserve`, whose
+/// doubling is cut at the bound, so that the list's capacity never passes it (a push at the bound
+/// then reaches `x_grow_ungapped`).
+fn x_reserve_ungapped(hits: &mut Vec<UngappedHit>, additional: usize) {
     let max = x_hits_max();
     let need = hits.len().saturating_add(additional);
     debug_assert!(need <= max, "the caller checked that the hits fit");
     if hits.capacity() >= need {
         return;
     }
-    // The capacity of `reserve` and `x_reserve_mapped`: twice the capacity, or `need` if more
-    // (Vec's first capacity, 4 hits, and a mapped buffer's least length, `x_mapped_capacity`,
-    // are far below the bound).
+    // The capacity of `reserve`: twice the capacity, or `need` if more (Vec's first capacity, 4
+    // hits, is far below the bound).
     if need.max(hits.capacity().saturating_mul(2)) <= max {
-        if mapped {
-            crate::utils::x_mapped::x_reserve_mapped(hits, additional);
-        } else {
-            hits.reserve(additional);
-        }
+        hits.reserve(additional);
     } else {
         hits.reserve_exact(max - hits.len());
     }
@@ -3370,8 +3315,7 @@ fn score_compare_ungapped_hits(a: &UngappedHit, b: &UngappedHit) -> std::cmp::Or
 /// the order in which they were saved. Two hits never have the same keys and place, so the
 /// order is the only one of that total order, the order of NCBI's stable sort with
 /// `score_compare_ungapped_hits` (whose values the keys hold, in its order). With `0` the stable
-/// sort of the same hits runs, its scratch from `X_SORT` with LOSAT_X_BNMAPPED (`sort_by`'s for
-/// the query groups of LOSAT_X_QGROUPPAR).
+/// sort of the same hits runs (`sort_by`).
 fn x_bn_sort_in_place() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_BNSORTINPLACE"))
@@ -3401,13 +3345,9 @@ fn x_number_hits(hits: &mut [UngappedHit]) {
 /// NCBI's sort of the initial hits by score (`Blast_InitHitListSortByScore`, glibc 2.39's stable
 /// qsort with `score_compare_match`): `in_place` (LOSAT_X_BNSORTINPLACE, `x_bn_sort_in_place`, read
 /// once by the caller) sorts in place on `(k1, k2, ordinal)`, the hits numbered by `x_number_hits`
-/// first; else the stable sort with `score_compare_ungapped_hits`, its scratch a mapped buffer of
-/// `mapped` (`x_mapped::x_sort_by_mapped`) or `sort_by`'s. The order is the same.
-fn x_sort_ungapped_hits(
-    hits: &mut [UngappedHit],
-    in_place: bool,
-    mapped: Option<&crate::utils::x_mapped::XPool<UngappedHit>>,
-) {
+/// first; else the stable sort with `score_compare_ungapped_hits` (`sort_by`). The order is the
+/// same.
+fn x_sort_ungapped_hits(hits: &mut [UngappedHit], in_place: bool) {
     if in_place {
         if crate::utils::xstats::on() {
             X_SORTS_IN_PLACE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3415,8 +3355,6 @@ fn x_sort_ungapped_hits(
                 .fetch_add(hits.len() as u64, std::sync::atomic::Ordering::Relaxed);
         }
         hits.sort_unstable_by_key(|hit| (hit.k1, hit.k2, hit.ordinal));
-    } else if let Some(pool) = mapped {
-        crate::utils::x_mapped::x_sort_by_mapped(hits, score_compare_ungapped_hits, pool);
     } else {
         hits.sort_by(score_compare_ungapped_hits);
     }
@@ -3424,22 +3362,13 @@ fn x_sort_ungapped_hits(
 
 /// The sort by score of a chunk's whole list of initial hits (a gapped search outside the query
 /// groups of LOSAT_X_QGROUPPAR, and an `-ungapped` one): numbered and sorted in place, or with
-/// LOSAT_X_BNSORTINPLACE at `0` the stable sort, whose scratch with LOSAT_X_BNMAPPED is a mapped
-/// buffer of `X_SORT`. Records for `LOSAT_X_REACH` whether the list is mapped (LOSAT_X_BNMAPPED's
-/// own path, `x_push_ungapped`; the scratch of `0`'s sort is as long).
+/// LOSAT_X_BNSORTINPLACE at `0` the stable sort.
 fn x_sort_chunk_hits(hits: &mut [UngappedHit]) {
     let in_place = x_bn_sort_in_place();
-    let mapped = x_bn_mapped();
-    if mapped {
-        x_bn_mapped_reach(
-            hits.len()
-                .saturating_mul(std::mem::size_of::<UngappedHit>()),
-        );
-    }
     if in_place {
         x_number_hits(hits);
     }
-    x_sort_ungapped_hits(hits, in_place, mapped.then_some(&X_SORT));
+    x_sort_ungapped_hits(hits, in_place);
 }
 
 /// Preliminary gapped HSP data for greedy traceback.
@@ -4459,31 +4388,17 @@ fn build_query_blastna_buffer<L: QueryLetters + ?Sized>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:500-603
 /// `buffer` as `length` sentinels: the query buffer of a batch before its contexts are written.
 /// NCBI allocates the buffer of each batch; LOSAT's batch loop keeps one buffer from batch to
-/// batch and each batch writes all of it again (LOSAT's memory). A buffer freed by each batch
-/// leaves a hole of its size under the blocks allocated after it, and glibc raises its mmap
-/// threshold to the size of the freed buffer: the next batch's buffer, a few KiB larger, did not
-/// fit the hole once small blocks had split it, was mapped on its own, and the 8.5 MiB hole stayed
-/// resident (31,168 cDNAs x 3 Mb, dc-megablast `-db`, 1 thread: +9.5 MiB in half the runs, set off
-/// by the length of the output file's name). The kept buffer has the capacity of
-/// `x_mapped_capacity`, so from 1 MiB glibc maps it and its free leaves the threshold as it is.
-/// A batch writes all of its bytes again while the kept buffer is long enough and no longer than
-/// the larger of the batch's own capacity and that of 1 MiB (glibc's 32 MiB ceiling and a page;
-/// 1 MiB elsewhere), and otherwise takes a new block: a batch below 1 MiB writes the mapped
-/// buffer of a longer batch again, while a batch shorter than one past the ceiling does not keep
-/// that batch's buffer. So the kept pages beyond a batch's length are at most 32 MiB, and pages
-/// fault once, when a batch first reaches them. (Taking a new block for each batch below 1 MiB
-/// mapped the buffer again for each longer batch after it: the cDNAs above, 16 threads: 18 maps of
-/// 32 MiB instead of 1, +40,000 minor faults, +5 % wall.) Bytes past the batch's length are not
-/// read.
+/// batch and each batch writes all of it again (LOSAT's memory). A batch writes all of its bytes
+/// again while the kept buffer is long enough and no longer than the larger of the batch's length
+/// and 1 MiB (`X_MAPPED_FROM`), and otherwise takes a new block of the batch's length: a batch
+/// below 1 MiB writes the buffer of a longer batch below 1 MiB again, while a batch does not keep
+/// a longer batch's buffer of 1 MiB or more. Bytes past the batch's length are not read.
 fn x_query_sentinels(buffer: &mut Vec<u8>, length: usize) {
-    use crate::utils::x_mapped::{x_mapped_capacity, X_MAPPED_FROM};
-    let capacity = x_mapped_capacity(length, 1);
-    if buffer.capacity() < length
-        || buffer.capacity() > capacity.max(x_mapped_capacity(X_MAPPED_FROM, 1))
-    {
+    use crate::utils::x_mapped::X_MAPPED_FROM;
+    if buffer.capacity() < length || buffer.capacity() > length.max(X_MAPPED_FROM) {
         // The old contents are not kept: the old block is freed first, then a new one, not a copy.
         drop(std::mem::take(buffer));
-        *buffer = Vec::with_capacity(capacity);
+        *buffer = Vec::with_capacity(length);
     } else {
         buffer.clear();
     }
@@ -13825,13 +13740,6 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
         lookup_tables,
         x_keep.filter(|_| stage.x_last_tables()).map(|keep| &**keep),
     );
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:111-114,1605
-    // NCBI frees the initial (ungapped) hit list at the end of its preliminary search. No NCBI
-    // counterpart (memory placement only): the idle scratch of the ungapped hits' sort (`X_SORT`)
-    // serves the preliminary stage only, so it is freed here and the traceback runs without its
-    // touched pages (Sakai x EDL933 `-subject` blastn: 11.4 MiB); the next batch's first sort maps
-    // one again.
-    X_SORT.x_clear_idle();
     // The traceback pass over the subjects (`SubjectPasses::traceback_pass`).
     let traced = passes.traceback_pass::<UNGAPPED>(prelim_lists);
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:277-279

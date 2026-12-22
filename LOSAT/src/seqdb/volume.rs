@@ -858,20 +858,6 @@ impl Volume {
         )
     }
 
-    /// No NCBI counterpart (only where the bytes are kept): `read_block` with the bytes in a
-    /// buffer of `DbFile::x_read_range_mapped` (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes
-    /// on 64-bit glibc; a new buffer otherwise). Used by `LOSAT_X_BNMAPPED` and
-    /// `SeqDb::x_read_sequence_pooled`.
-    pub fn x_read_block_mapped(
-        &self,
-        first: u32,
-        end: u32,
-        first_ordinal: u32,
-        first_oid: u32,
-    ) -> Result<SequenceBlock, SeqDbError> {
-        self.read_block_in(first, end, first_ordinal, first_oid, BlockBuffer::Mapped)
-    }
-
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): `read_block` with the bytes in the
     /// worker's buffer `kept` (`File::x_read_range_into`; `SequenceBlock::x_into_kept` gives the
     /// buffer back). Also `SeqDb::x_read_sequence_into`'s read.
@@ -1090,25 +1076,6 @@ impl Volume {
         )
     }
 
-    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1841,2350-2363
-    /// [`Self::read_nucleotide_search_block_mt`] into a mapped buffer for traceback / retrieval.
-    pub(super) fn x_read_nucleotide_search_block_mapped(
-        &self,
-        first: u32,
-        end: u32,
-        first_ordinal: u32,
-        first_oid: u32,
-    ) -> SeqBlockResult {
-        self.read_nucleotide_search_block_in(
-            first,
-            end,
-            first_ordinal,
-            first_oid,
-            BlockBuffer::Mapped,
-            false,
-        )
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1817-1839
     fn read_nucleotide_search_block_in(
         &self,
@@ -1305,7 +1272,6 @@ impl Volume {
         let file = self.seq_file()?;
         let data = match buffer {
             BlockBuffer::New => file.read_range(data_start, data_end)?,
-            BlockBuffer::Mapped => file.x_read_range_mapped(data_start, data_end)?,
             BlockBuffer::Given(kept) => file.x_read_range_into(data_start, data_end, kept)?,
         };
         let block = SequenceBlock {
@@ -2612,9 +2578,6 @@ pub(super) fn held_block_end(offsets: &[u32], first: u32, max_bytes: u64, lead: 
 enum BlockBuffer<'a> {
     /// A new buffer (`read_block`).
     New,
-    /// `DbFile::x_read_range_mapped`'s buffer (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes
-    /// on 64-bit glibc; a new buffer otherwise).
-    Mapped,
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): the worker's buffer
     /// (`File::x_read_range_into`).
     Given(&'a mut Vec<u8>),
@@ -3416,19 +3379,11 @@ fn x_decode_placed_ambiguity_runs<const LONG: bool>(
 }
 
 impl SequenceBlock {
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): gives the block's bytes to `utils::x_mapped::X_BYTES` (a
-    /// buffer of `File::x_read_range_mapped` of 1 MiB or more; smaller ones are dropped). No NCBI
-    /// counterpart: only where the bytes go.
-    pub fn x_recycle(mut self) {
-        self.x_give_back();
-    }
-
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): gives the buffer of a block of
-    /// `x_read_block_into` back for the worker's next block: into `kept` below 1 MiB, else to
-    /// `utils::x_mapped::X_BYTES` (`x_mapped::X_BYTES.x_keep`). No NCBI counterpart: only where
-    /// the bytes are kept.
+    /// `x_read_block_into` back for the worker's next block: into `kept` below 1 MiB, else it is
+    /// freed (`utils::x_mapped::x_keep`). No NCBI counterpart: only where the bytes are kept.
     pub fn x_into_kept(self, kept: &mut Vec<u8>) {
-        crate::utils::x_mapped::X_BYTES.x_keep(kept, self.data);
+        crate::utils::x_mapped::x_keep(kept, self.data);
     }
 
     /// No NCBI counterpart (only where the bytes are kept): the residues of the block's one
@@ -3438,7 +3393,7 @@ impl SequenceBlock {
     /// them, `Volume::block_start`; a search refuses such a protein) the buffer moves them one
     /// byte up, in place when its capacity holds one byte more (a buffer of
     /// `SeqDb::x_read_sequence_into` with room for the residues and two bytes), else growing as
-    /// `x_reserve_mapped` grows a buffer.
+    /// `Vec::reserve` grows a buffer.
     pub(crate) fn x_into_protein_between(mut self, sentinel: u8) -> Vec<u8> {
         self.expect(SeqType::Protein);
         assert_eq!(self.len(), 1, "the residues of a block of one protein");
@@ -3447,22 +3402,13 @@ impl SequenceBlock {
         // `[lead][residues][sentinel]`: the block reads its last protein's sentinel byte.
         let mut bytes = std::mem::take(&mut self.data);
         if self.data_start == start {
-            crate::utils::x_mapped::x_reserve_mapped(&mut bytes, 1);
+            bytes.reserve(1);
             bytes.insert(0, sentinel);
         }
         debug_assert_eq!(bytes.len(), residues + 2);
         bytes[0] = sentinel;
         bytes[residues + 1] = sentinel;
         bytes
-    }
-
-    /// No NCBI counterpart (only where the bytes are kept): gives the block's buffer to
-    /// `utils::x_mapped::X_BYTES` when its capacity is `X_MAPPED_FROM` bytes or more
-    /// (`XPool::give`; the block is left without bytes). Must only be called on a block read with
-    /// `BlockBuffer::Mapped` or `BlockBuffer::Given` (whose long buffer was mapped with
-    /// `x_mapped_capacity`), never on a cloned or `read_sequence` block.
-    fn x_give_back(&mut self) {
-        crate::utils::x_mapped::X_BYTES.give(&mut self.data);
     }
 
     /// The bytes of a block of one nucleotide cut to its 2-bit
@@ -3745,7 +3691,8 @@ impl SequenceBlock {
     /// restored, and the sentinel byte 15 before and after the bases (the
     /// buffer NCBI's traceback gets): `len + 2` bytes.
     pub fn nucleotide_blastna(&self, i: usize) -> Result<Vec<u8>, SeqDbError> {
-        self.nucleotide_blastna_in(i, false)
+        let (base_length, runs) = self.nucleotide_stored(i)?;
+        Ok(self.nucleotide_blastna_of(i, base_length, &runs))
     }
 
     // No NCBI counterpart: the formatter's letters of a database sequence (`CSeqVector`) as
@@ -3848,13 +3795,6 @@ impl SequenceBlock {
         Ok((base_length, runs, reach))
     }
 
-    /// EXPERIMENT (LOSAT_X_BNMAPPED): `nucleotide_blastna` in a buffer taken from or sized
-    /// by `utils::x_mapped::X_BYTES.reserve` (a mapped buffer from 1 MiB on, given back with
-    /// `x_mapped::X_BYTES.give`). No NCBI counterpart: only where the bytes are kept.
-    pub fn x_nucleotide_blastna_mapped(&self, i: usize) -> Result<Vec<u8>, SeqDbError> {
-        self.nucleotide_blastna_in(i, true)
-    }
-
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1565-1595
     // Each range is rebuilt in turn with its own end (`x_overlay_runs_in_ranges`): the runs are
     // read up to the last range's end, and each range's loop stops at the first run at or past
@@ -3864,10 +3804,9 @@ impl SequenceBlock {
     /// (`[from, to)`, sorted and disjoint, as NCBI's partial-fetch ranges are; a range past the
     /// end is cut there), with `FENCE_SENTRY` before and after
     /// each range that does not reach an end of the sequence (`GetAmbigPartialSeq`): `len + 2`
-    /// bytes, zero outside the ranges. The buffer is zeroed by the allocator; from
-    /// `x_mapped::X_MAPPED_FROM` on its capacity is above glibc's mmap ceiling, so glibc maps it
-    /// (unless an arena has a free chunk that large) and writes none of it: the pages outside the
-    /// ranges are not resident. Other allocators may zero the whole buffer (Wasm's dlmalloc does).
+    /// bytes, zero outside the ranges. The buffer is zeroed by the allocator, which may leave the
+    /// pages outside the ranges unwritten (a new mapping) or zero the whole buffer (Wasm's
+    /// dlmalloc does).
     pub fn x_nucleotide_blastna_ranges(
         &self,
         i: usize,
@@ -3880,8 +3819,7 @@ impl SequenceBlock {
         if base_length < 1 {
             return Err(self.format(i, "Error: could not get sequence or range."));
         }
-        let mut buffer = vec![0u8; crate::utils::x_mapped::x_mapped_capacity(base_length + 2, 1)];
-        buffer.truncate(base_length + 2);
+        let mut buffer = vec![0u8; base_length + 2];
         {
             let seq = &mut buffer[1..=base_length];
             let ranges = ranges
@@ -3914,30 +3852,17 @@ impl SequenceBlock {
         Ok(buffer)
     }
 
-    fn nucleotide_blastna_in(&self, i: usize, mapped: bool) -> Result<Vec<u8>, SeqDbError> {
-        let (base_length, runs) = self.nucleotide_stored(i)?;
-        Ok(self.nucleotide_blastna_of(i, mapped, base_length, &runs))
-    }
-
-    /// `nucleotide_blastna` (`mapped`: `x_nucleotide_blastna_mapped`) of nucleotide `i` from its
-    /// length and runs as `nucleotide_stored` reads them (with their errors), for a caller that
-    /// reads the runs first (the traceback of BLASTN: `na8_runs_descend`).
+    /// `nucleotide_blastna` of nucleotide `i` from its length and runs as `nucleotide_stored`
+    /// reads them (with their errors), for a caller that reads the runs first (the traceback of
+    /// BLASTN: `na8_runs_descend`).
     pub fn nucleotide_blastna_of(
         &self,
         i: usize,
-        mapped: bool,
         base_length: usize,
         runs: &[AmbiguityRun],
     ) -> Vec<u8> {
         let packed = self.nucleotide_packed(i);
-        let mut buffer = if mapped {
-            let mut buffer = Vec::new();
-            crate::utils::x_mapped::X_BYTES.reserve(&mut buffer, base_length + 2);
-            buffer.resize(base_length + 2, 0u8);
-            buffer
-        } else {
-            vec![0u8; base_length + 2]
-        };
+        let mut buffer = vec![0u8; base_length + 2];
         {
             let seq = &mut buffer[1..=base_length];
             if x_bn_decode() {
@@ -3949,44 +3874,6 @@ impl SequenceBlock {
         buffer[0] = BLASTNA_SENTINEL;
         buffer[base_length + 1] = BLASTNA_SENTINEL;
         buffer
-    }
-}
-
-/// No NCBI counterpart (only where the bytes are kept): a [`SequenceBlock`] returned by
-/// [`super::SeqDb::x_read_sequence_pooled`] for a transient single-sequence read. On 64-bit glibc,
-/// a read of `utils::x_mapped::X_MAPPED_FROM` bytes or more uses a mapped buffer from
-/// `utils::x_mapped::X_BYTES` and returns it to the pool on drop; smaller reads (and all reads on
-/// other targets) use a normal buffer that is freed on drop. Intentionally not `Clone` so an
-/// unpadded copy cannot enter `X_BYTES`.
-#[derive(Debug)]
-pub(crate) struct XPooledBlock(SequenceBlock);
-
-impl XPooledBlock {
-    /// Wraps a block produced by `Volume::x_read_block_mapped`.
-    pub(super) fn new(block: SequenceBlock) -> Self {
-        Self(block)
-    }
-}
-
-impl std::ops::Deref for XPooledBlock {
-    type Target = SequenceBlock;
-
-    #[inline]
-    fn deref(&self) -> &SequenceBlock {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for XPooledBlock {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut SequenceBlock {
-        &mut self.0
-    }
-}
-
-impl Drop for XPooledBlock {
-    fn drop(&mut self) {
-        self.0.x_give_back();
     }
 }
 

@@ -141,8 +141,8 @@ const BLASTNA_TO_IUPACNA: [u8; 16] = *b"ACGTRYMKWSBDHVN-";
 /// `SeqDb::read_block` (the preliminary stage's blocks). With LOSAT_X_BNMAPPED, into the worker's
 /// block buffer `kept` (`SeqDb::x_read_block_into`: below 1 MiB the worker's own buffer, kept from
 /// one block to the next; a block of 1 MiB or more, a long sequence or at one thread a block of
-/// exactly 1 MiB, in a buffer of `utils::x_mapped::X_BYTES`); `x_done_kept_block` gives the
-/// buffer back. Out of line, as the read of a block was before: inlined into the one-thread loop
+/// exactly 1 MiB, in a new buffer, freed after the block); `x_done_kept_block` gives the buffer
+/// back. Out of line, as the read of a block was before: inlined into the one-thread loop
 /// (`search_blocks_of`), its call of `Volume::read_block_in` with arguments on the stack made the
 /// loop pass the stack argument of every subject's `search_subject` call with pushes (+3
 /// instructions per subject on syn megablast).
@@ -160,8 +160,7 @@ fn x_read_block(
 }
 
 /// With LOSAT_X_BNMAPPED, gives the buffer of a block of `x_read_block` back for the worker's next
-/// block (`SequenceBlock::x_into_kept`: into `kept` below 1 MiB, else to
-/// `utils::x_mapped::X_BYTES`).
+/// block (`SequenceBlock::x_into_kept`: into `kept` below 1 MiB, else it is freed).
 fn x_done_kept_block(block: SequenceBlock, kept: &mut Vec<u8>) {
     if super::x_bn_mapped() {
         block.x_into_kept(kept);
@@ -190,40 +189,6 @@ impl<T> XWorker<T> {
             scratch,
             bytes: Vec::new(),
         }
-    }
-}
-
-/// `SeqDb::read_nucleotide_search_sequence`, mapped with LOSAT_X_BNMAPPED.
-fn x_read_sequence(db: &SeqDb, ordinal: u32) -> Result<SequenceBlock, SeqDbError> {
-    if super::x_bn_mapped() {
-        db.x_read_nucleotide_search_sequence_mapped(ordinal)
-    } else {
-        db.read_nucleotide_search_sequence(ordinal)
-    }
-}
-
-/// With LOSAT_X_BNMAPPED, gives a sequence read by `x_read_sequence` back to
-/// `utils::x_mapped::X_BYTES`.
-fn x_done_block(block: SequenceBlock) {
-    if super::x_bn_mapped() {
-        block.x_recycle();
-    }
-}
-
-/// With LOSAT_X_BNMAPPED, gives letters of `x_blastna` back to `utils::x_mapped::X_BYTES`.
-fn x_done_bytes(mut bytes: Vec<u8>) {
-    if super::x_bn_mapped() {
-        super::x_bn_mapped_reach(bytes.len());
-        crate::utils::x_mapped::X_BYTES.give(&mut bytes);
-    }
-}
-
-/// `SequenceBlock::nucleotide_blastna(0)`, mapped with LOSAT_X_BNMAPPED.
-fn x_blastna(block: &SequenceBlock) -> Result<Vec<u8>, SeqDbError> {
-    if super::x_bn_mapped() {
-        block.x_nucleotide_blastna_mapped(0)
-    } else {
-        block.nucleotide_blastna(0)
     }
 }
 
@@ -356,9 +321,12 @@ impl BlastnDatabase {
         use_letters: impl FnOnce(&[u8]) -> T,
     ) -> Result<T> {
         let read_error = |error| search_read_error(error, self.program);
-        let block = x_read_sequence(&self.db, ordinal).map_err(read_error)?;
+        let block = self
+            .db
+            .read_nucleotide_search_sequence(ordinal)
+            .map_err(read_error)?;
         let length = block.nucleotide_len(0).map_err(read_error)?;
-        let mut blastna = x_blastna(&block).map_err(read_error)?;
+        let mut blastna = block.nucleotide_blastna(0).map_err(read_error)?;
         if let Some(algo_id) = hard_mask {
             let mut masks = MaskBlock::default();
             let stored =
@@ -366,10 +334,7 @@ impl BlastnDatabase {
             mask_hard_letters(&mut blastna, stored, &[(0, length)]);
         }
         // The kernel's BLASTNA has a sentinel byte at each end.
-        let result = use_letters(&blastna[1..=length]);
-        x_done_bytes(blastna);
-        x_done_block(block);
-        Ok(result)
+        Ok(use_letters(&blastna[1..=length]))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:185
@@ -1693,7 +1658,9 @@ where
             Some(algo_id) => Some(hard_masks(ordinal, algo_id)?),
             None => None,
         };
-        let stored = x_read_sequence(db, ordinal).map_err(read_error)?;
+        let stored = db
+            .read_nucleotide_search_sequence(ordinal)
+            .map_err(read_error)?;
         let length = stored.nucleotide_len(0).map_err(read_error)?;
         let fetch_error =
             |error| shared::traceback_read_error(&error, db.oid(ordinal), mt_threads, program);
@@ -1729,7 +1696,6 @@ where
             drop(blastna);
             x_tb_range_count(length, &ranges, traced.is_none());
             if let Some(result) = traced {
-                x_done_block(stored);
                 return Ok(result.map(Traced::One));
             }
         }
@@ -1766,9 +1732,7 @@ where
                 traced.extend(traceback(scratch, ordinal, subject, &list));
             }
             drop(blastna);
-            if let Some(whole) = whole {
-                x_done_bytes(whole);
-            }
+            drop(whole);
             if let Some(reach) = reach {
                 let error = Arc::new(stored.overrun_error(0));
                 let overrun = Overrun {
@@ -1778,7 +1742,6 @@ where
                 };
                 database.overruns.insert(ordinal, overrun);
             }
-            x_done_block(stored);
             return Ok(Some(Traced::Lists(traced)));
         }
         if reach.is_some() {
@@ -1787,8 +1750,6 @@ where
         let blastna = x_blastna_whole(&stored, length, &runs, masks.as_deref());
         let subject = x_listed_subject(&stored, length, &blastna, None);
         let result = traceback(scratch, ordinal, subject, kept);
-        x_done_bytes(blastna);
-        x_done_block(stored);
         Ok(result.map(Traced::One))
     };
     #[cfg(all(
@@ -1883,7 +1844,7 @@ fn x_blastna_whole(
     runs: &[crate::seqdb::AmbiguityRun],
     hard_masks: Option<&[(u32, u32)]>,
 ) -> Vec<u8> {
-    let mut blastna = stored.nucleotide_blastna_of(0, super::x_bn_mapped(), length, runs);
+    let mut blastna = stored.nucleotide_blastna_of(0, length, runs);
     if let Some(masks) = hard_masks {
         mask_hard_letters(&mut blastna, masks, &[(0, length)]);
     }
@@ -3080,23 +3041,21 @@ fn x_shown_parts<'h>(
 /// 2-bit data and ambiguity runs (`PackedNucleotide::from_stored`, whose letters are those of
 /// `SequenceBlock::nucleotide_iupac`), with the errors of `nucleotide_iupac` in the same order
 /// (`SequenceBlock::nucleotide_stored`). The store is the read's buffer cut to the 2-bit data, a
-/// quarter of a byte per letter, as `common::database::x_read_nucleotide_store` keeps it: with
-/// LOSAT_X_BNMAPPED a buffer of 1 MiB or more is mapped and leaves at the store's drop (it is not
-/// given back to `x_mapped::X_BYTES`), and no copy is made in the heap. Where NCBI's data loader
+/// quarter of a byte per letter, as `common::database::x_read_nucleotide_store` keeps it: the
+/// buffer leaves at the store's drop, and no copy is made in the heap. Where NCBI's data loader
 /// gives other letters than the whole sequence's (`PackedNucleotide::loader`: a sequence of more
 /// than one slice whose runs' offsets decrease, only a damaged database), the store is the
 /// loader's. LOSAT's refusals of a read name `program` (`BlastnDatabase::program`).
 fn reported_store(db: &SeqDb, ordinal: u32, program: &str) -> Result<PackedNucleotide> {
     let read_error = |error| database_error(error, program);
-    let block = x_read_sequence(db, ordinal).map_err(read_error)?;
+    let block = db
+        .read_nucleotide_search_sequence(ordinal)
+        .map_err(read_error)?;
     // A sequence whose ambiguity data NCBI's rebuild of the whole sequence reads past is reported
     // only where its traceback and its reports read slices before the reach
     // (`check_overruns_read`); the loader's slices are rebuilt from every entry the data hold.
     let (length, runs, _) = block.nucleotide_stored_reach(0).map_err(read_error)?;
     let packed = block.x_into_nucleotide_packed();
-    if crate::utils::x_mapped::x_is_mapped(packed.capacity()) {
-        crate::utils::x_mapped::X_BYTES.x_disown(&packed);
-    }
     let store = PackedNucleotide::x_from_stored_buffer(packed, length, &runs);
     Ok(store.loader(&runs).unwrap_or(store))
 }

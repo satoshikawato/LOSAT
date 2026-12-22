@@ -1866,42 +1866,16 @@ fn lazy_count_too_large_keeps_the_full_batch_words() {
     }
 }
 
-// No NCBI counterpart: pins the take of a Pass 1 worker record (3a R5, take path). A record made
-// on a kept first block asks for no advice (`x_no_huge_pages`: a `madvise` that takes the
-// process's `mmap_lock` for writing, so it waits out the page return of the give that Pass 1
-// starts beside); a record made on a new block asks for it once, with `seg_pool` unlocked, so that
-// no other worker's take waits with it.
+// No NCBI counterpart: pins the take of a Pass 1 worker record (3a R5, take path): a record is made
+// on the kept first block while `seg_pool` holds one, and on a new block after it.
 #[test]
-fn a_worker_record_takes_a_kept_block_with_no_advice_and_maps_a_new_one_unlocked() {
-    use std::cell::Cell;
-    use std::rc::Rc;
+fn a_worker_record_takes_a_kept_block_first() {
     const B: usize = 64;
-    let seg_pool: Rc<Mutex<Vec<XFirst>>> =
-        Rc::new(Mutex::new(vec![XRecord::<B>::new(B).into_first()]));
-    let asked = Rc::new(Cell::new(0usize));
-    let asked_locked = Rc::new(Cell::new(0usize));
-    X_ADVICE_HOOK.set(Some(Box::new({
-        let (seg_pool, asked, asked_locked) =
-            (seg_pool.clone(), asked.clone(), asked_locked.clone());
-        move || {
-            asked.set(asked.get() + 1);
-            if seg_pool.try_lock().is_err() {
-                asked_locked.set(asked_locked.get() + 1);
-            }
-        }
-    })));
+    let seg_pool: Mutex<Vec<XFirst>> = Mutex::new(vec![XRecord::<B>::new(B).into_first()]);
     let on_kept = x_new_worker_record::<B>(&seg_pool, B);
-    let after_kept = asked.get();
     let pool_empty = seg_pool.lock().unwrap().is_empty();
     let on_new = x_new_worker_record::<B>(&seg_pool, B);
-    X_ADVICE_HOOK.set(None);
     assert!(pool_empty, "the kept block was taken");
-    assert_eq!(after_kept, 0, "a kept first block is taken with no advice");
-    assert_eq!(
-        (asked.get(), asked_locked.get()),
-        (1, 0),
-        "a new first block is advised once, with seg_pool unlocked"
-    );
     drop((on_kept, on_new));
 }
 
@@ -1942,7 +1916,7 @@ fn x_block_chain_refused(
         Vec::new(),
     )));
     let from_start = if refused_from == 0 { limit } else { usize::MAX };
-    x_refusing(from_start, false, parts, || {
+    x_refusing(from_start, parts, || {
         let (mut next_batch, mut max_batch, mut built) = (0usize, 0usize, 0usize);
         let (mut carry, mut carried): (Option<XBlockCarry<16>>, bool) = (None, false);
         while next_batch < batch_locs.len() {
@@ -2082,9 +2056,8 @@ fn a_refused_allocation_ends_the_block_chain_out_of_memory() {
 }
 
 // No NCBI counterpart: item X-wasmcell of line RG-X (3a merge). The block builder's (one part)
-// outcome where the allocator refuses its allocations of at least `limit` bytes and builds as
-// with an allocator other than 64-bit glibc's (`X_TEST_UNMAPPED`): out of memory, and one byte
-// above it `want`, so that the refused allocation is of exactly `limit` bytes and every other one
+// outcome where the allocator refuses its allocations of at least `limit` bytes: out of memory,
+// and one byte above it `want`, so that the refused allocation is of exactly `limit` bytes and every other one
 // of the build is smaller (made infallible, that allocation leaves the table).
 #[cfg(all(
     feature = "parallel",
@@ -2098,7 +2071,7 @@ fn x_block_refused_at(
 ) {
     for (limit, refused) in [(limit, true), (limit + 1, false)] {
         let what = format!("{what}, limit {limit}");
-        match (x_refusing(limit, true, 1, build), refused) {
+        match (x_refusing(limit, 1, build), refused) {
             (XFlatBuild::OutOfMemory, true) => {}
             (XFlatBuild::Table(built), false) => flat_table_eq(&built, want, &what),
             (XFlatBuild::Table(_), true) => panic!("{what}: a table"),
@@ -2285,7 +2258,7 @@ fn x_largest_refused_at(
     want: &XFlatCompressedLookup,
     build: &(dyn Fn() -> XFlatBuild + Sync),
 ) {
-    let built = |limit: usize| x_refusing(limit, true, 1, build);
+    let built = |limit: usize| x_refusing(limit, 1, build);
     let at = built(limit);
     let above = built(limit + 1);
     if let (XFlatBuild::OutOfMemory, XFlatBuild::Table(table)) = (&at, &above) {
@@ -2657,7 +2630,7 @@ fn a_refused_copy_of_carried_word_starts_ends_the_next_block_out_of_memory() {
         );
         (max_batch, carry)
     };
-    let carried = x_refusing(usize::MAX, true, 1, || {
+    let carried = x_refusing(usize::MAX, 1, || {
         let (_, carry) = block0(&x_full_spare(&header, 0));
         carry
             .records
@@ -2702,17 +2675,16 @@ fn a_refused_copy_of_carried_word_starts_ends_the_next_block_out_of_memory() {
     });
 }
 
-// No NCBI counterpart: RG-X 3a hs16 (T-f). Kept record buffers that Pass 1 left untaken are returned
-// before the partition and their resident extents credited to its hits debt (`x_return_untaken`):
-// each page returned there is one the partition need not return from what it reads.
+// No NCBI counterpart: RG-X 3a hs16 (T-f). The resident extents of kept record buffers that Pass 1
+// left untaken are credited to the partition's hits debt before it runs (`x_return_untaken`), and
+// each buffer is left with extent 0.
 #[test]
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn untaken_kept_buffers_are_returned_and_credited_to_the_hits_debt() {
-    let page = rustix::param::page_size();
+fn untaken_kept_buffers_are_credited_to_the_hits_debt() {
+    let page = 4096;
     let mut unused: Vec<XFirst> = [100usize, 37]
         .iter()
         .map(|&pages| {
-            let mut block = x_record_block(1 << 18).expect("room");
+            let mut block = x_try_with_capacity(1 << 18).expect("room");
             let extent = pages * page / 4;
             block.extend(0..extent as u32);
             (block, extent)
@@ -2725,18 +2697,7 @@ fn untaken_kept_buffers_are_returned_and_credited_to_the_hits_debt() {
         (1000 - 137) * page,
         "the extents are credited to the debt"
     );
-    for (block, extent) in &unused {
-        assert_eq!(*extent, 0, "a returned buffer keeps no extent");
-        // The whole pages inside the buffer only: glibc may serve it from a heap (its mmap
-        // threshold rises as other tests free large blocks), where the pages at its two ends
-        // also hold the allocator's neighbors.
-        let base = block.as_ptr() as usize;
-        let start = base.next_multiple_of(page);
-        let end = (base + block.capacity() * 4) / page * page;
-        assert_eq!(
-            super::super::tests::x_resident_pages(start as *const u32, end - start),
-            0,
-            "an untaken buffer's pages are returned"
-        );
+    for (_, extent) in &unused {
+        assert_eq!(*extent, 0, "an untaken buffer keeps no extent");
     }
 }

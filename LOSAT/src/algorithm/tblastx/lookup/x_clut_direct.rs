@@ -140,7 +140,7 @@
 use super::*;
 use crate::algorithm::tblastx::scan::OffsetPair;
 use crate::utils::threading::SearchPool;
-use crate::utils::x_mapped::{x_mapped_growth, x_pool_idle_bytes, XPool, X_MAPPED_BYTES};
+use crate::utils::x_mapped::X_MAPPED_BYTES;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -302,30 +302,11 @@ pub(crate) struct XDeadHits {
 )]
 impl XDeadHits {
     // No NCBI counterpart: memory placement only (above).
-    /// Lends `hits` (the spare's, which no search reads any more) in place of any hits lent
-    /// before: the pages past their written prefix are returned now (a later block may have
-    /// written fewer entries than an earlier one), and the whole pages of the prefix are lent.
-    /// Lends nothing where pages are not returned (`x_release_pages`: an allocation glibc does not
-    /// map, or another system).
-    pub(crate) fn lend(&self, hits: &Vec<i32>) {
+    /// Ends any lend made before. It lends no page of `hits`: LOSAT returns no page of them.
+    pub(crate) fn lend(&self, _hits: &Vec<i32>) {
         let mut lent = self.lent.write().unwrap_or_else(PoisonError::into_inner);
         *lent = (0, 0);
         self.pages.store(0, Ordering::Relaxed);
-        let _ = x_release_pages(hits, hits.len(), usize::MAX);
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        {
-            let bytes = hits.capacity() * std::mem::size_of::<i32>();
-            if crate::utils::x_mapped::x_is_mapped(bytes) && !hits.is_empty() {
-                let page = rustix::param::page_size();
-                let base = hits.as_ptr() as usize;
-                let first = base.next_multiple_of(page);
-                let end = (base + hits.len() * std::mem::size_of::<i32>()) / page * page;
-                if end > first {
-                    *lent = (base, first);
-                    self.pages.store((end - first) / page, Ordering::Relaxed);
-                }
-            }
-        }
     }
 
     // No NCBI counterpart: memory placement only (above).
@@ -427,7 +408,7 @@ impl XHitsDebt {
     }
 
     /// The debt left (bytes).
-    #[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+    #[cfg(test)]
     pub(super) fn left(&self) -> usize {
         self.0.load(Ordering::Relaxed)
     }
@@ -467,9 +448,7 @@ pub(super) type XFirst = (Vec<u32>, usize);
 /// touched, instead of faulting the pages of fresh mappings. A kept segment's values are not read: a
 /// piece writes every entry of its range before any is read. What the pool holds is at most the last
 /// build's appends (as many as the hits of the table that build made), or the last build's record
-/// first blocks (`keep_records`), in a list of their own: each was mapped with the advice that
-/// `x_no_huge_pages` gives (`x_record_block`), so a record takes it back with no system call
-/// (`take_all`), while a segment of appends is given that advice when a record takes it.
+/// first blocks (`keep_records`), in a list of their own.
 #[derive(Default)]
 pub(crate) struct XSegmentPool {
     /// Segments of packed appends (`take`, `keep`, `keep_whole`).
@@ -563,9 +542,8 @@ impl XSegmentPool {
 
     // No NCBI counterpart: buffer reuse for `x_buckets_with`'s per-worker `XRecord` first blocks.
     /// Takes every kept buffer out of the pool (leaving it empty), each as a record first block
-    /// that `XRecord::from_first` takes with no system call: the kept records' as they are (mapped
-    /// with the advice, `x_record_block`), the largest extent last (`x_new_worker_record` pops
-    /// from the back), and segments of appends emptied and given it here, with no extent.
+    /// that `XRecord::from_first` takes: the kept records' as they are, the largest extent last
+    /// (`x_new_worker_record` pops from the back), and segments of appends emptied, with no extent.
     fn take_all(&self) -> Vec<XFirst> {
         let segments = std::mem::take(&mut *x_lock(&self.segments));
         let records = std::mem::take(&mut *x_lock(&self.records));
@@ -573,7 +551,6 @@ impl XSegmentPool {
             .into_iter()
             .map(|mut segment| {
                 segment.clear();
-                x_no_huge_pages(&segment);
                 (segment, 0)
             })
             .chain(records)
@@ -584,13 +561,8 @@ impl XSegmentPool {
     /// Keeps every non-zero-capacity record buffer of `segments` with its extent (`XFirst`: the
     /// entries its last records or fill wrote whose pages are resident) in place of what the pool
     /// holds; `x_new_worker_record` takes those of the largest extents first, so the next records
-    /// write those pages before they fault fresh ones (and pay for none of them, `XDeadHits`).
-    /// The partition returns the pages of a record's first block that it read only as far as the
-    /// hits it writes must fault pages (`XHitsDebt`), so a buffer keeps at most what its last block
-    /// wrote: the kept extents hold at most one block's records (and fill parts), never a high
-    /// water mark of many. The next block takes a kept buffer instead of mapping a new one, and
-    /// this block does not unmap it (each map or unmap of a 32 MiB block takes the process's
-    /// `mmap_lock` for writing, and an unmap stops every thread for its TLB).
+    /// write those pages before they fault fresh ones. The next block takes a kept buffer instead
+    /// of allocating a new one.
     fn keep_records(&self, segments: Vec<XFirst>) {
         let mut new: Vec<XFirst> = segments
             .into_iter()
@@ -859,16 +831,6 @@ pub(crate) fn x_try_push<T>(vector: &mut Vec<T>, value: T) -> bool {
 thread_local! {
     pub(crate) static X_TEST_REFUSED_BYTES: std::cell::Cell<usize> =
         const { std::cell::Cell::new(usize::MAX) };
-}
-
-// No NCBI counterpart: where set, a test's builds on this thread run as with an allocator other
-// than 64-bit glibc's (WebAssembly's): no mapped first room (`x_mapped_entries` 0), so that a
-// record's first block, the hits of a build in waves and BLASTX's arena grow from their first
-// appends and a test meets the refusal of that growth (`X_TEST_REFUSED_BYTES`).
-#[cfg(test)]
-thread_local! {
-    pub(crate) static X_TEST_UNMAPPED: std::cell::Cell<bool> =
-        const { std::cell::Cell::new(false) };
 }
 
 /// `XRefused` where a test refuses an allocation of `bytes` (`X_TEST_REFUSED_BYTES`).
@@ -2526,101 +2488,8 @@ fn x_bucket_starts<'a>(records: impl Iterator<Item = &'a [u32]>, buckets: usize)
 
 // No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
 /// The entries of a block of `XRecord`, on every platform: more than glibc's largest dynamic mmap
-/// threshold (`x_mapped_record_entries`).
+/// threshold (`X_MAPPED_BYTES`).
 const X_RECORD_BLOCK: usize = X_MAPPED_BYTES / std::mem::size_of::<u32>();
-
-// No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
-/// Returns to the system the pages of `buffer` between entries `from` and `to` that lie whole inside, where
-/// `buffer` is a block glibc maps (`x_is_mapped`); their entries are never read again. glibc frees
-/// a mapped block only whole, and a record's first block (up to `X_MAPPED_BYTES`) is the whole record
-/// of a worker at the sizes of most builds, so without this the partition holds its record and the
-/// hits it writes from it at once (two appends of 4 bytes each, not one). Elsewhere (another allocator,
-/// a block in an arena) nothing is returned. Returns the entries from which the pages are returned.
-fn x_release_pages<T>(buffer: &Vec<T>, from: usize, to: usize) -> usize {
-    x_release_raw::<T>(buffer.as_ptr() as usize, buffer.capacity(), from, to)
-}
-
-// No NCBI counterpart: memory only (`x_release_pages`).
-/// `x_release_pages` on the buffer at address `base` of `capacity` entries (a record block read by
-/// the partition's run items, `XReadBlock`).
-fn x_release_raw<T>(base: usize, capacity: usize, from: usize, to: usize) -> usize {
-    let size = std::mem::size_of::<T>();
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        let to = to.min(capacity);
-        if !crate::utils::x_mapped::x_is_mapped(capacity * size) || from >= to {
-            return from;
-        }
-        let page = rustix::param::page_size();
-        let start = (base + from * size).next_multiple_of(page);
-        let end = (base + to * size) / page * page;
-        if end > start {
-            #[cfg(test)]
-            X_PAGES_RETURNED.with(|log| log.borrow_mut().push((start, end)));
-            // SAFETY: the range lies inside `buffer`, an allocation of this process that nothing
-            // else reads or writes (the caller owns it and reads no entry at or after `from`
-            // again); MADV_DONTNEED on private anonymous memory only drops its pages, which read
-            // as zeros if they are touched again.
-            let _ = unsafe {
-                rustix::mm::madvise(
-                    start as *mut std::ffi::c_void,
-                    end - start,
-                    rustix::mm::Advice::LinuxDontNeed,
-                )
-            };
-        }
-        (start - base).div_ceil(size)
-    }
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    {
-        let _ = (base, capacity, size, to);
-        from
-    }
-}
-
-// No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
-/// A record block (`XRecord`) with room for `cap` entries, its pages faulted one by one, not as
-/// transparent huge pages (`x_no_huge_pages`); `XRefused` where the allocator refuses the room
-/// (item X-wasmcell of line RG-X).
-fn x_record_block(cap: usize) -> Result<Vec<u32>, XRefused> {
-    let block = x_try_with_capacity(cap)?;
-    x_no_huge_pages(&block);
-    Ok(block)
-}
-
-// No NCBI counterpart: a test's hook, which `x_no_huge_pages` calls on its thread each time a
-// step asks for the advice, so that a test can pin which steps ask and that they hold no lock as
-// they do.
-#[cfg(test)]
-thread_local! {
-    static X_ADVICE_HOOK: std::cell::RefCell<Option<Box<dyn Fn()>>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-// No NCBI counterpart: memory only (line RG item X-bxmem-r); it changes no value NCBI computes.
-/// Asks the system (`x_mapped::x_advise_no_huge_pages`) to fault the pages that lie whole inside
-/// `buffer`, a record block glibc maps (`x_is_mapped`), one by one and not as transparent huge
-/// pages of 2 MiB; elsewhere (another allocator, a smaller block) nothing is asked. A worker fills
-/// its last record block only in part and the partition returns a block's pages as it reads them
-/// (`x_release_pages`): with huge pages, each block would hold up to 2 MiB that no entry uses (at
-/// 16 threads some 50 worker records, up to ~90 MiB beside the table the records are written into)
-/// and each return would split one. The advice changes how the pages are faulted, never what they
-/// hold. The advice is a system call that takes the process's `mmap_lock` for writing, so it waits
-/// for any page return another thread makes (as the give of the last block's table does while
-/// Pass 1 starts): a record block is given it once, when it is mapped or grown, and a kept one is
-/// taken back without it (`XSegmentPool`).
-fn x_no_huge_pages<T>(buffer: &Vec<T>) {
-    #[cfg(test)]
-    X_ADVICE_HOOK.with_borrow(|hook| {
-        if let Some(hook) = hook {
-            hook();
-        }
-    });
-    let bytes = buffer.capacity() * std::mem::size_of::<T>();
-    if crate::utils::x_mapped::x_is_mapped(bytes) {
-        crate::utils::x_mapped::x_advise_no_huge_pages(buffer.as_ptr().cast(), bytes);
-    }
-}
 
 // No NCBI counterpart: the room a refused record writes over (item X-wasmcell of line RG-X).
 /// The most entries an `XSink` call makes: `many`'s row of `BLASTAA_SIZE` letters or `many_coded`'s
@@ -2633,10 +2502,9 @@ const X_SINK_MOST: usize = if BLASTAA_SIZE > X_PAIR_GROUP {
 
 // No NCBI counterpart: memory only (line RG item X-wasmcell). The least room of a record's first
 // block: at least a sink call's (`X_SINK_MOST`, the room `void_room` writes over) and a power of
-// two, so that a record whose first room is 0 (a wasm build: the caller's count, not a mapped
-// block) grows 32, 64, 128, ... entries, dev's powers of two from 32 on (`XRecord::grow`), and not
-// 28, 56, 112, ... (0.875 to 1.75 times dev's capacity). Where the first room is not 0 (a 64-bit
-// glibc build maps a whole block) the floor changes nothing.
+// two, so that a record whose first room is 0 (the caller's count) grows 32, 64, 128, ... entries,
+// dev's powers of two from 32 on (`XRecord::grow`), and not 28, 56, 112, ... (0.875 to 1.75 times
+// dev's capacity).
 const X_RECORD_FIRST_FLOOR: usize = X_SINK_MOST.next_power_of_two();
 const _: () = assert!(
     X_RECORD_FIRST_FLOOR.is_power_of_two() && X_RECORD_FIRST_FLOOR >= X_SINK_MOST,
@@ -2645,9 +2513,9 @@ const _: () = assert!(
 
 // No NCBI counterpart: memory only (line RG item X-bxmem); it changes no value NCBI computes.
 /// The record of the bucket fill's appends (`x_buckets_with`), in blocks of `BLOCK` entries, each
-/// its own allocation: the first is allocated for the entries its builder gives it (a whole block
-/// where glibc maps one, `x_mapped_record_entries`; elsewhere the caller's count) and grows as a
-/// vector up to `BLOCK` entries past them, the others are allocated whole, `BLOCK` entries each,
+/// its own allocation: the first is allocated for the entries its builder gives it (the caller's
+/// count) and grows as a vector up to `BLOCK` entries past them, the others are allocated whole,
+/// `BLOCK` entries each,
 /// the last one too (the pages of a block's capacity that no entry reaches are never touched, so
 /// they are not resident), so that a block is never copied and no block smaller than the others can
 /// move glibc's mmap threshold when it is freed. The partition reads it by runs, each from its last
@@ -2696,9 +2564,7 @@ thread_local! {
 // No NCBI counterpart: a test's log of the moves (address from, to) of records' first blocks as
 // they grow (`XRecord::grow`), in the order they were made, on every thread, while a test holds it
 // (`Some`), so that a test can follow a kept first block (`XSegmentPool::keep_records`) through the
-// moves of its growth. A first block grows from the caller's count, and its allocator may move it,
-// where no whole block is mapped first (`x_mapped_record_entries` 0: every allocator but 64-bit
-// glibc's, `X_TEST_UNMAPPED`).
+// moves of its growth. A first block grows from the caller's count, and its allocator may move it.
 #[cfg(test)]
 static X_FIRST_BLOCK_MOVES: Mutex<Option<Vec<(usize, usize)>>> = Mutex::new(None);
 
@@ -2727,15 +2593,6 @@ impl XFirstMove {
     }
 }
 
-// No NCBI counterpart: a test's log of the page ranges (address from, to) returned to the system
-// (`x_release_raw`), on the thread that returned them, so that a test can pin that each record page
-// goes back once, after all its entries are read.
-#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
-thread_local! {
-    static X_PAGES_RETURNED: std::cell::RefCell<Vec<(usize, usize)>> =
-        const { std::cell::RefCell::new(Vec::new()) };
-}
-
 // No NCBI counterpart: a test's count of the appends that the runs of a bucket fill
 // (`x_buckets_with`, `x_bx_buckets_with`) had made when it returned `TooLarge` (0: none since the
 // test took it), on the thread that called it, so that a test can pin where the runs stop before the
@@ -2760,7 +2617,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
     /// appends, `record_offset`).
     fn new(first: usize) -> Self {
         let room = first.min(BLOCK).max(X_RECORD_FIRST_FLOOR.min(BLOCK));
-        let (last, refused) = match x_record_block(room) {
+        let (last, refused) = match x_try_with_capacity(room) {
             Ok(last) => (last, false),
             Err(XRefused) => (Vec::new(), true),
         };
@@ -2778,8 +2635,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         }
     }
 
-    /// An empty record reusing a kept first block (`XSegmentPool::take_all`), which already has
-    /// the advice of `x_no_huge_pages`: the take makes no system call. The entries below its extent
+    /// An empty record reusing a kept first block (`XSegmentPool::take_all`). The entries below its extent
     /// (`XFirst`) are resident: the record writes them before it faults (and pays for) fresh ones.
     fn from_first((mut first, extent): XFirst) -> Self {
         let resident = extent.min(first.capacity());
@@ -2908,7 +2764,6 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             x_try_reserve_exact(&mut self.last, grown - len)?;
             #[cfg(test)]
             moving.end(&self.last);
-            x_no_huge_pages(&self.last);
             return Ok(());
         }
         // The room of the last block's entry in `full` (one per block: it grows with the hits).
@@ -2922,7 +2777,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
                 let resident = reused.capacity();
                 (reused, resident)
             }
-            _ => (x_record_block(need)?, 0),
+            _ => (x_try_with_capacity(need)?, 0),
         };
         // The fresh entries of the block left that are not paid for yet are owed (`pay`).
         self.owed += len.saturating_sub(self.paid_to);
@@ -2951,10 +2806,9 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         }
     }
 
-    /// Before the partition's run items read the record (`XReadRecord::new`): unless `KEEP`, returns
-    /// the pages of the last block past its entries, which hold none of them (an earlier block's
-    /// records wrote them, below `resident`, or none did; those resident pay their share of
-    /// `debt`); gives each block's place, address, entries and capacity, in order
+    /// Before the partition's run items read the record (`XReadRecord::new`): unless `KEEP`, the
+    /// resident entries of the last block past its entries (an earlier block's records wrote them,
+    /// below `resident`) pay their share of `debt`; gives each block's place, address, entries and capacity, in order
     /// (`XReadBlock`), and the entries of the first block.
     fn read_start<const KEEP: bool>(
         &mut self,
@@ -2967,7 +2821,6 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
                 debt,
                 self.resident.saturating_sub(top) * std::mem::size_of::<u32>(),
             );
-            let _ = x_release_pages(&self.last, top, usize::MAX);
         }
         let mut start = 0;
         let blocks = self
@@ -3048,7 +2901,7 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
 
 // No NCBI counterpart: memory only (line RG-X 85, the partition's run items); it changes no value
 // NCBI computes.
-/// The bytes of a page (`XReadBlock`'s counts): the system's where `x_release_pages` returns pages.
+/// The bytes of a page (`XReadBlock`'s counts): the system's on Linux with glibc, else 4 KiB.
 fn x_read_page_bytes() -> usize {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     {
@@ -3188,10 +3041,9 @@ impl<'a> XReadPages<'a> {
         }
     }
 
-    /// Returns the pages read (`free`): those of a block after the first all (the block is freed
-    /// once the record is read, `read_end`; they pay their share of `debt`), those of the first as
-    /// many as `debt` claims, from the top of the range, so that the rest stay resident for the
-    /// next block's records (`into_first`, `first_released`).
+    /// Settles the pages read (`free`): those of a block after the first pay their share of `debt`
+    /// (the block is freed once the record is read, `read_end`), those of the first as many as
+    /// `debt` claims, from the top of the range, which `first_released` records (`into_first`).
     fn release(&mut self) {
         const SIZE: usize = std::mem::size_of::<u32>();
         let Some((b, lo, hi)) = self.free.take() else {
@@ -3204,14 +3056,9 @@ impl<'a> XReadPages<'a> {
             .1
             .min(block.cap);
         let claimed = XHitsDebt::claim(self.debt, (to - from) * SIZE) / SIZE;
-        if b == 0 {
-            if claimed == 0 {
-                return;
-            }
-            let from = x_release_raw::<u32>(block.addr, block.cap, to - claimed, to).min(to);
-            self.first_released.fetch_min(from, Ordering::Relaxed);
-        } else {
-            let _ = x_release_raw::<u32>(block.addr, block.cap, from, to);
+        if b == 0 && claimed != 0 {
+            self.first_released
+                .fetch_min(to - claimed, Ordering::Relaxed);
         }
     }
 
@@ -3317,13 +3164,12 @@ struct XFlatTableVectors<H = i32> {
 }
 
 impl<H> XFlatTableVectors<H> {
-    /// Of a table's vectors, those an arena would keep (`x_take_arena_sized`), taken; the others
-    /// stay with the caller, which drops them.
+    /// A table's vectors, taken (each left empty).
     fn arena_sized(starts: &mut Vec<u32>, hits: &mut Vec<H>, pv: &mut Vec<u32>) -> Self {
         Self {
-            starts: x_take_arena_sized(starts),
-            hits: x_take_arena_sized(hits),
-            pv: x_take_arena_sized(pv),
+            starts: std::mem::take(starts),
+            hits: std::mem::take(hits),
+            pv: std::mem::take(pv),
         }
     }
 }
@@ -3386,52 +3232,14 @@ fn x_flat_pool<H: XPooledOffset>() -> std::sync::MutexGuard<'static, XFlatPool<H
     H::x_pool().lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// No NCBI counterpart for the size: the record of a bucket fill's appends, one entry per hit of the
-// table, is needed only during the build. Kept between builds, three builds side by side held three
-// records through the search (ABRicate's call at 8 threads: 48 MiB instead of 40); freed from a
-// thread's arena, it stayed resident there, as the tables did. glibc maps an allocation of at least
-// its mmap threshold, but it raises the threshold to the size of each mapped block that is freed
-// (up to 32 MiB), so its capacity is above that ceiling: it is always mapped and returned when
-// dropped, and the pages beyond its length are never touched and are not resident (as
-// `tblastn/x_subject_translate.rs` `x_frame_capacity`). A build not pooled starts its record there
-// too: grown from empty by doubling in glibc's heap (TBLASTN's build counts no appends; 256 KiB to
-// 8 MiB in a TBLASTN search measured at its default threshold), each copy left a hole there, and
-// whether a small allocation then kept the heap's top decided about 2 MiB of its maximum RSS. Other
-// allocators return large blocks on their own, and a wasm memory would keep the capacity (there the
-// record starts at the caller's count). BLASTX's `u16` fill keeps no record; the chunks of its
-// appends (`XBucketChunks`, at most 63 entries more per bucket) are cut from an arena of this
-// capacity for the same reason, kept between builds by a pool (`X_BX_ARENAS`) up to its bound.
-/// The capacity, in entries, of the first block of a bucket fill's record (`XRecord`), pooled or
-/// not, and of BLASTX's arena of the chunks of its appends.
-fn x_mapped_record_entries() -> usize {
-    x_mapped_entries::<u32>()
-}
-
-// No NCBI counterpart: the most entries a worker may have recorded in its 32 MiB `XRecord` first
-// block for that buffer to be kept in `XSegmentPool` across blocks: a quarter of `X_MAPPED_BYTES`
-// (8 MiB) of entries over all `parts` workers. The buffer keeps its capacity, never below
-// `X_MAPPED_BYTES` (which would move glibc's dynamic mmap threshold). The partition has returned
-// the pages of a kept buffer (`XReadPages`), so what the cap decides is which workers' buffers
-// are pooled, not resident memory.
+// No NCBI counterpart: the most entries a worker may have recorded in its `XRecord` first block
+// for that buffer to be kept in `XSegmentPool` across blocks: a quarter of `X_MAPPED_BYTES`
+// (8 MiB) of entries over all `parts` workers.
 fn x_pool_keep_max_entries(parts: usize) -> usize {
     if parts <= 1 {
         usize::MAX
     } else {
         (X_MAPPED_BYTES / 4) / (std::mem::size_of::<u32>() * parts)
-    }
-}
-
-/// The fewest entries of type `T` that glibc maps whatever its dynamic mmap threshold (above), 0
-/// with another allocator (and in a test that builds as with one, `X_TEST_UNMAPPED`).
-fn x_mapped_entries<T>() -> usize {
-    #[cfg(test)]
-    if X_TEST_UNMAPPED.with(std::cell::Cell::get) {
-        return 0;
-    }
-    if crate::utils::x_mapped::X_MAPPED_ALLOCATOR {
-        X_MAPPED_BYTES / std::mem::size_of::<T>()
-    } else {
-        0
     }
 }
 
@@ -3556,22 +3364,6 @@ pub(crate) fn x_ensure_hits_room(table: &mut XFlatCompressedLookup, next_hits: u
     }
     table.hits = Vec::new();
     table.hits = x_try_with_capacity(next_hits.saturating_add(next_hits / 4)).unwrap_or_default();
-}
-
-// No NCBI counterpart: memory placement only (line NP, SC9d); NCBI frees the vectors.
-/// `vector`'s buffer taken for the pool (`vector` left empty), unless glibc maps a block of its
-/// capacity whatever its dynamic mmap threshold (more than its largest one,
-/// DEFAULT_MMAP_THRESHOLD_MAX on 64-bit): then nothing is taken (an empty vector), and the buffer,
-/// dropped with its table, goes back to the system. The pool is for the vectors that a pool thread's
-/// arena would keep after they are freed; kept, the larger ones stayed resident between builds
-/// (word size 7's 40 MB of starts per table: 800 cDNAs x scer_pep at 8 threads, 1.41-1.46 GB of
-/// maximum RSS with them in the pool, 1.06-1.15 GB without the pool).
-fn x_take_arena_sized<T>(vector: &mut Vec<T>) -> Vec<T> {
-    let bytes = vector.capacity().saturating_mul(std::mem::size_of::<T>());
-    if crate::utils::x_mapped::X_MAPPED_ALLOCATOR && bytes > 32 << 20 {
-        return Vec::new();
-    }
-    std::mem::take(vector)
 }
 
 // No NCBI counterpart: what a build gives the record fill besides its inputs; it changes no value
@@ -4862,9 +4654,9 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
     let appended = std::sync::atomic::AtomicUsize::new(0);
     let stopped = std::sync::atomic::AtomicBool::new(false);
     let first_cap = if parts > 1 {
-        x_mapped_record_entries()
+        0
     } else {
-        x_mapped_record_entries().max(fill.appends.min(max_appends + 1))
+        fill.appends.min(max_appends + 1)
     };
     let per_offset_cap = if fill.appends > 0 { query.len() } else { 0 };
     let record_pool: XRecordPool<BLOCK> = x_seed_record_pool(fill.segments);
@@ -5041,7 +4833,7 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
     let pooled = fill.pooled;
     let appended = std::sync::atomic::AtomicUsize::new(0);
     let stopped = std::sync::atomic::AtomicBool::new(false);
-    let first_cap = x_mapped_record_entries();
+    let first_cap = 0;
     let record_pool: XRecordPool<BLOCK> = x_seed_record_pool(fill.segments);
     let fill_pool: XFillScratchPool = Mutex::new(Vec::new());
     let empty_firsts: Mutex<Vec<XFirst>> = Mutex::new(Vec::new());
@@ -5101,8 +4893,7 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
         return XBucketBuild::Built(Some(stop.x_built()));
     }
 
-    // Hits vector: reuse pooled/spare buffer if it fits wave 0, else allocate a mapped block so later
-    // waves' `reserve_exact` moves pages in place (`mremap`) without copying or zeroing.
+    // Hits vector: reuse pooled/spare buffer if it fits wave 0, else allocate wave 0's entries.
     let hits = if kept_hits.capacity() != 0 && kept_hits.capacity() >= wave0_total {
         if fill.spare.is_some() {
             X_LKPFLAT_RECYCLED_HITS.fetch_add(1, Ordering::Relaxed);
@@ -5112,7 +4903,7 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
         Ok(reused)
     } else {
         drop(kept_hits);
-        x_try_with_capacity(wave0_total.max(x_mapped_entries::<i32>()))
+        x_try_with_capacity(wave0_total)
     };
     let Ok(mut hits) = hits else {
         drop(wave0_workers);
@@ -5494,32 +5285,12 @@ struct XBucketChunks {
     refused: bool,
 }
 
-// No NCBI counterpart: the idle arenas of `XBucketChunks`, kept between builds.
-/// The idle arenas of BLASTX's bucket fill, shared by all threads (`utils/x_mapped.rs` module
-/// header, idle bound `x_pool_idle_bytes`): a run takes its arena from here and gives it back
-/// when it is dropped, after the fill, so that a build maps, touches and unmaps no arena an earlier
-/// build left. Each mapped once per build (a run per thread, all threads on one table at K = 1),
-/// they cost BLASTX-fast of 800 cDNAs x 8 yeast proteins at 32 threads 1.46 s against 0.86 s with
-/// glibc's arenas reused (node 1, 2026-12-01): each map and unmap waits for every thread's page
-/// faults and stops them (sys 2.73 s against 1.89).
-static X_BX_ARENAS: XPool<u32> = XPool::new(x_pool_idle_bytes);
-
 impl XBucketChunks {
-    /// No buckets' chunks yet, cut from an idle arena of `X_BX_ARENAS`, else from one mapped
-    /// whichever thread fills it (`x_mapped_record_entries`; with another allocator, whose pool
-    /// lends none, one of a chunk's room, which `void_entry` writes over); `refused` where the
-    /// allocator refuses it (its part then makes no appends, `x_bx_buckets_with`).
+    /// No buckets' chunks yet, cut from an arena of a chunk's room, which `void_entry` writes
+    /// over; `refused` where the allocator refuses it (its part then makes no appends,
+    /// `x_bx_buckets_with`).
     fn new(buckets: usize) -> Self {
-        let first = x_mapped_record_entries();
-        let idle = if first == 0 {
-            None
-        } else {
-            X_BX_ARENAS.take(first)
-        };
-        let arena = match idle {
-            Some(arena) => Ok(arena),
-            None => x_try_with_capacity(first.max(X_BX_CHUNK as usize)),
-        };
+        let arena = x_try_with_capacity(X_BX_CHUNK as usize);
         let refused = arena.is_err();
         Self {
             arena: arena.unwrap_or_default(),
@@ -5547,21 +5318,14 @@ impl XBucketChunks {
         let chunk = self.link.len() as u32;
         let entries = self.arena.len() + X_BX_CHUNK as usize;
         if entries > self.arena.capacity() {
-            // The arena moves: the pool forgets the address it lent it at (`XPool::take`), so that
-            // a buffer at that address later does not inherit its touched bytes.
-            X_BX_ARENAS.x_disown(&self.arena);
             // `resize`'s growth.
             if x_try_reserve(&mut self.arena, X_BX_CHUNK as usize).is_err() {
                 return self.void_entry();
             }
         }
         self.arena.resize(entries, 0);
-        // No NCBI counterpart: map `link` once it reaches `X_MAPPED_FROM` bytes so large builds do
-        // not double and strand multi-MiB freed link tables in per-thread glibc arenas across units
-        // (`x_reserve_mapped`'s growth).
         if self.link.len() == self.link.capacity() {
-            let growth = x_mapped_growth(&self.link, 4);
-            if x_try_reserve_exact(&mut self.link, growth).is_err() {
+            if x_try_reserve(&mut self.link, 4).is_err() {
                 self.arena.truncate(entries - X_BX_CHUNK as usize);
                 return self.void_entry();
             }
@@ -5643,14 +5407,6 @@ impl XBucketChunks {
             n -= m;
         }
         *cursor = (chunk, at);
-    }
-}
-
-// No NCBI counterpart: the arena goes back to its pool.
-impl Drop for XBucketChunks {
-    /// The arena goes to `X_BX_ARENAS`, which frees it beyond its idle bound.
-    fn drop(&mut self) {
-        X_BX_ARENAS.give(&mut self.arena);
     }
 }
 
@@ -5905,8 +5661,8 @@ fn x_bucket_pieces(parts: usize) -> usize {
 // NCBI builds a query chunk's table on one thread before the search threads start
 // (c++/src/algo/blast/api/prelim_stage.cpp:145-188 starts them for the search).
 /// BLASTX's bucket fill: `x_buckets_with`'s table with offsets of type `H`, the words of `scores`,
-/// with `pooled` on vectors kept between builds (`LOSAT_X_BXCLUTPOOL`), its chunks cut from mapped
-/// arenas kept between builds (`X_BX_ARENAS`). An offset above a cell's
+/// with `pooled` on vectors kept between builds (`LOSAT_X_BXCLUTPOOL`), its chunks cut from an
+/// arena per worker (`XBucketChunks`). An offset above a cell's
 /// index in its bucket no longer fits 32 bits of a `u16` table's hits, so there is no packed copy of
 /// the appends in `hits`: each append goes as it is made to its bucket's chunks (`XBucketChunks`),
 /// in place of the record of the appends and its partition, and each bucket's cells are filled from
@@ -6231,7 +5987,7 @@ where
     );
     drop(slices);
     starts[backbone_size] = total as u32;
-    // The workers' arenas go back to `X_BX_ARENAS`.
+    // The workers' arenas are freed.
     drop(workers);
     drop(pieces);
     let nonempty_count: usize = statistics.iter().map(|&(count, _)| count).sum();

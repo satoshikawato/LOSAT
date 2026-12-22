@@ -42,13 +42,8 @@
 //!   of the neighbouring chunks share the block that the chunk's end cuts across.
 //! - A long sequence (a block of its own) is read once while anything holds it: the stages and
 //!   the query batches that run at the same time share it, and a thread that asks for it while
-//!   another reads it waits for that read (`XDbStream::read_shared`). With more than one thread
-//!   it is read into a buffer that glibc maps (`utils::x_mapped`), taken from the pool
-//!   `utils::x_mapped::X_BYTES` when it holds one, and its store is that buffer cut to the 2-bit
-//!   data, not a copy; dropped, its pages go back instead of staying in the worker's arena. At one
-//!   thread it is read into the heap, where a dropped store's pages serve the next read.
-//! - While a stream is open (`x_frames_pooled`), a search may give its idle large buffers to
-//!   `X_BYTES`. When the last stream of the process closes, the idle buffers are freed.
+//!   another reads it waits for that read (`XDbStream::read_shared`). Its store is the read's
+//!   buffer cut to the 2-bit data, not a copy.
 //! - TBLASTX makes the frames of a short subject from the bytes of its block, with the ambiguity
 //!   runs that its store would keep (`XSequence::with_view`), and keeps the block for the frames
 //!   of its letters when it has ambiguous bases; a long one is read alone (`read_shared`) for its
@@ -74,7 +69,9 @@
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, Weak};
 
 use anyhow::Result;
@@ -207,11 +204,6 @@ pub(crate) struct XDbStream<'a> {
     checked: shared::XChecked,
     /// The ordinal ids that the blocks start at, and the number of sequences (`x_block_grid`).
     grid: Vec<u32>,
-    /// Whether a sequence is read into a buffer that glibc maps (`x_read_nucleotide_store`): with
-    /// more than one thread. The freed stores of the workers stayed resident in their arenas; at
-    /// one thread the heap's freed store serves the next read without faults (TBLASTN, C. elegans
-    /// genome: 19 reads of its 7 sequences, against one read of the copy).
-    mapped: bool,
     /// The long sequences that something holds or a thread reads, by ordinal id (`read_shared`).
     stores: XSharedReads<PackedNucleotide>,
     /// The blocks that something holds or a thread reads, by their number in `grid` (`with_block`).
@@ -266,14 +258,12 @@ impl<'a> XDbStream<'a> {
         static STREAMS: AtomicU64 = AtomicU64::new(0);
         let checked = shared::x_check_nucleotide_stores(db, program)?;
         let grid = x_block_grid(db, PLAN_BLOCK_BYTES);
-        X_OPEN_STREAMS.fetch_add(1, Ordering::Relaxed);
         Ok(Self {
             db,
             program,
             id: STREAMS.fetch_add(1, Ordering::Relaxed),
             checked,
             grid,
-            mapped: threads > 1,
             stores: XSharedReads::new(),
             blocks: XSharedReads::new(),
             mask: None,
@@ -619,8 +609,7 @@ impl<'a> XDbStream<'a> {
         self.x_failed(ordinal..ordinal + 1)?;
         let oid = u32::try_from(ordinal).expect("a database ordinal id fits Uint4");
         let (store, fault, descending) =
-            shared::x_read_nucleotide_store(self.db, oid, self.program, self.mapped)
-                .map_err(XReadError)?;
+            shared::x_read_nucleotide_store(self.db, oid, self.program).map_err(XReadError)?;
         if let Some(fault) = fault {
             self.keep_fault(ordinal, fault);
         }
@@ -1025,14 +1014,8 @@ impl Drop for XDbStream<'_> {
     /// stream. The pool's other threads end with the pool.
     fn drop(&mut self) {
         let _ = X_PLAN_BLOCK.try_with(std::cell::Cell::take);
-        if X_OPEN_STREAMS.fetch_sub(1, Ordering::Relaxed) == 1 {
-            crate::utils::x_mapped::X_BYTES.x_clear_idle();
-        }
     }
 }
-
-/// The streams open in the process (`XDbStream::new` to its drop).
-static X_OPEN_STREAMS: AtomicUsize = AtomicUsize::new(0);
 
 /// A thread's readers of the stored masks of one stream (`XDbStream::with_stored_masks`).
 #[derive(Debug)]
@@ -1049,15 +1032,6 @@ thread_local! {
     /// The thread's readers of masks, for the last masked stream it read.
     static X_MASK_READERS: std::cell::RefCell<Option<XMaskReaders>> =
         const { std::cell::RefCell::new(None) };
-}
-
-/// Whether a `-db` stream is open in the process: then TBLASTN's large frames of a dropped subject
-/// plan go to `utils::x_mapped::X_BYTES`, from which the next frames and reads take them
-/// (`tblastn/x_db_stream.rs`). A `-subject` search that runs at the same time (library use) pools
-/// its frames too; a frame taken from the pool is zero-filled before it is written, so no report
-/// changes. No NCBI counterpart: only where the buffers go.
-pub(crate) fn x_frames_pooled() -> bool {
-    X_OPEN_STREAMS.load(Ordering::Relaxed) > 0
 }
 
 /// No NCBI counterpart: the bytes of the sequence file in a block of the grid

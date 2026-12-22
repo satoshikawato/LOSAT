@@ -139,8 +139,8 @@
 //!
 //! The stripes write the hits in place (`MaybeUninit`, each slot once; the length is set after each
 //! wave), so no page of the hits is touched before its stripe writes it; with more than one wave the
-//! vector is a block glibc maps (`x_mapped_entries`) and grows by each wave's hits (`mremap`); the
-//! segments of packed appends go from one wave to the next (`XSegmentPool`).
+//! vector grows by each wave's hits; the segments of packed appends go from one wave to the next
+//! (`XSegmentPool`).
 //!
 //! On with `LOSAT_X_BPCLUT` (a strict-set switch: on unless `=0`)
 //! where the search's pool has more than one thread; at one thread the serial builder runs.
@@ -2086,11 +2086,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     // The hits, written by the stripes in the vector's room past its length (each wave's slots once,
     // the length set after them): no slot is zeroed or read before its stripe writes it, and the
     // stripes, on the pool's threads, touch the pages first. A spare's vector is used when it has
-    // the first wave's room (its values are not read). With more than one wave a fresh vector has
-    // room for a block that glibc maps whatever its dynamic mmap threshold (`x_mapped_entries`), so
-    // that each wave's growth moves the block's pages (`mremap`) instead of copying the hits so far
-    // (a block in an arena is copied when the block after it is taken; the threshold rises to
-    // 32 MiB once a mapped block is freed).
+    // the first wave's room (its values are not read); a fresh vector has the first wave's room.
     let hits_reused = spare_hits.capacity() != 0 && spare_hits.capacity() >= first_total;
     let mut hits = if hits_reused {
         let mut reused = spare_hits;
@@ -2098,11 +2094,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
         reused
     } else {
         drop(spare_hits);
-        match x_try_with_capacity(if waves > 1 {
-            first_total.max(x_mapped_entries::<H>())
-        } else {
-            first_total
-        }) {
+        match x_try_with_capacity(first_total) {
             Ok(fresh) => fresh,
             Err(_) => return Some(XFlatBuild::OutOfMemory),
         }

@@ -1074,13 +1074,9 @@ pub(crate) fn x_nucleotide_length(db: &SeqDb, ordinal: u32, program: &str) -> Re
 /// `AmbiguityFault::reach`): the search reads its 2-bit data, and its fetch of the sequence's
 /// letters meets the error (`AmbiguityFetch`, `AmbiguityFault::meets`). The other errors are those of
 /// `read_nucleotide_stores` for the same sequence: the search's read of one sequence
-/// (`SeqDb::read_nucleotide_search_sequence`, a negative length a store of no bases). With
-/// `mapped`, the bytes are read into a buffer that glibc maps from 1 MiB on, taken from
-/// `utils::x_mapped::X_BYTES` when it holds one (`SeqDb::x_read_nucleotide_search_sequence_mapped`),
-/// and the store is that buffer cut to the 2-bit data (`PackedNucleotide::x_from_stored_buffer`): a
-/// long sequence read for a while and dropped gives its pages back (a store is not given to the
-/// pool, which forgets the buffer). Without it they are read into the heap of the thread, where a
-/// dropped store's pages serve the next read. With the store, the runs as stored when their
+/// (`SeqDb::read_nucleotide_search_sequence`, a negative length a store of no bases). The store
+/// is the read's buffer cut to the 2-bit data (`PackedNucleotide::x_from_stored_buffer`), not a
+/// copy. With the store, the runs as stored when their
 /// offsets decrease (`seqdb::na8_runs_descend`, only a damaged database: the slices of NCBI's
 /// partial fetch and of its data loader can have other letters than the store,
 /// `PackedNucleotide::x_slices`, `PackedNucleotide::loader`) or when NCBI's rebuild of the whole
@@ -1090,23 +1086,16 @@ pub(crate) fn x_read_nucleotide_store(
     db: &SeqDb,
     ordinal: u32,
     program: &str,
-    mapped: bool,
 ) -> Result<(
     PackedNucleotide,
     Option<AmbiguityFault>,
     Option<Vec<crate::seqdb::AmbiguityRun>>,
 )> {
-    let block = if mapped {
-        db.x_read_nucleotide_search_sequence_mapped(ordinal)
-    } else {
-        db.read_nucleotide_search_sequence(ordinal)
-    }
-    .map_err(|error| search_read_error(error, program))?;
+    let block = db
+        .read_nucleotide_search_sequence(ordinal)
+        .map_err(|error| search_read_error(error, program))?;
     let (length, StoredRuns { runs, fault }) = stored_parts(&block, 0, program)?;
     let packed = block.x_into_nucleotide_packed();
-    if crate::utils::x_mapped::x_is_mapped(packed.capacity()) {
-        crate::utils::x_mapped::X_BYTES.x_disown(&packed);
-    }
     let store_runs: &[crate::seqdb::AmbiguityRun] = match &fault {
         Some(fault) if fault.reach.is_none() => &[],
         _ => &runs,
@@ -4698,10 +4687,8 @@ impl<'a> HeaderReader<'a> {
             }
         }
         let same_letters = if protein {
-            let (Ok(block_a), Ok(block_b)) = (
-                self.db.x_read_sequence_pooled(a),
-                self.db.x_read_sequence_pooled(b),
-            ) else {
+            let (Ok(block_a), Ok(block_b)) = (self.db.read_sequence(a), self.db.read_sequence(b))
+            else {
                 return RecordCopy::Differs;
             };
             block_a.protein(0) == block_b.protein(0)
@@ -6421,7 +6408,7 @@ impl<'d> ShownHolders<'d> {
         if self.protein() {
             let letters = |ordinal: u32| {
                 self.db
-                    .x_read_sequence_pooled(ordinal)
+                    .read_sequence(ordinal)
                     .map(|block| block.protein(0).to_vec())
                     .map_err(|error| database_error(error, self.program))
             };

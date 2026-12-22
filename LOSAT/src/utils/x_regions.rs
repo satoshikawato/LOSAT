@@ -19,32 +19,21 @@
 //! mechanism of #1228, whose pinning blocks were the presence bytes).
 //!
 //! So the direct builders (`XPairLutQuery::x_build_group`, `x_build_tables_wide`) carve each
-//! table's backbone and overflow array at its exact size from the batch's `XRegions`. On 64-bit
-//! glibc a region takes at least `x_mapped::X_MAPPED_BYTES` (`x_unthresholded_capacity`): glibc
-//! maps it, its allocation and its free leave the mmap threshold as it is, and only the pages
-//! written are resident. A region is allocated zeroed (`calloc`, which writes nothing in a fresh
-//! mapping, as `vec![0; n]` did) and no byte of it is carved twice, so a block is zero until it
-//! is written (`XStore::x_zeroed`). Later blocks go on in the last region while it has room, so a
-//! batch reserves the address space of its arrays plus one region's unused tail per region (84 slice
-//! tables of 7 MB: 19 regions of 32 MiB), not 32 MiB per array. When a block does not fit and a
-//! new region is taken, the pages of the last one past its blocks are returned and kept off
-//! transparent huge pages (`x_mapped::x_return_unused`): where the kernel gives anonymous memory
-//! huge pages by default (`[always]`), the write of a region's last block faults the whole 2 MiB
-//! page that holds its end, about 1 MiB unused per region (MG1655 x AP027133 `-subject` at 8
-//! threads: max RSS 633 MiB against 612 MiB with the heap's vectors), while the
-//! blocks themselves keep their huge pages. So a batch holds at most one such page, in its last
-//! region, as a heap holds one at its top. Every block holds its batch's
-//! `Arc<XRegions>`, and the regions are freed when the last table of the batch is dropped, wherever
-//! the thread timing put the blocks around them. With other allocators, which return large blocks
-//! on their own, and in WebAssembly, which has no mapping, a region is the block asked for and at
-//! most `X_BLOCK_ALIGN` bytes more (from the heap, as the vector it replaces was): the same code,
-//! in effect one block per region (a later block shares one only when it fits in those bytes).
+//! table's backbone and overflow array at its exact size from the batch's `XRegions`. A region is
+//! the block asked for and at most `X_BLOCK_ALIGN` bytes more; a later block shares it only when it
+//! fits in those bytes, so in effect each block has a region of its own. A region is allocated
+//! zeroed (`alloc_zeroed`, which writes nothing in a fresh mapping, as `vec![0; n]` did) and no byte
+//! of it is carved twice, so a block is zero until it is written (`XStore::x_zeroed`). Every block
+//! holds its batch's `Arc<XRegions>`, and the regions are freed when the last table of the batch is
+//! dropped, wherever the thread timing put the blocks around them. On 64-bit Linux with glibc a
+//! large region is mapped by LOSAT's allocator (`utils::x_alloc`), whose frees leave glibc's mmap
+//! threshold as it is.
 //!
 //! The chains of a BLASTP lookup build where LOSAT_X_BPDBKEEP is on (`tblastx/lookup/backbone.rs`
 //! `XChainArena::x_allocate_unthresholded`) carve their slabs and long chains from an `XRegions`
 //! of their own in the same way, freed with the build's chains, and so do the temporaries of a
 //! TBLASTX group build (`x_pair_lut.rs` `x_build_group`), freed when the build ends: one owner of
-//! such regions, and their unused tails go back as the tables' do.
+//! such regions.
 
 use std::alloc::Layout;
 use std::mem::{ManuallyDrop, MaybeUninit};
@@ -139,7 +128,7 @@ impl XRegions {
 
 impl XRegionsInner {
     /// No NCBI counterpart: the start of `bytes` bytes aligned to `align`, in the last region
-    /// after its used bytes, or in a new zeroed region of `x_unthresholded_capacity` bytes.
+    /// after its used bytes, or in a new zeroed region of `bytes + align` bytes.
     fn x_room(&mut self, bytes: usize, align: usize) -> NonNull<u8> {
         if let Some(last) = self.regions.last() {
             let at = (last.start.as_ptr().addr() + self.used).next_multiple_of(align)
@@ -149,21 +138,13 @@ impl XRegionsInner {
                 // SAFETY: `at + bytes <= last.bytes`, so the block lies inside the region.
                 return unsafe { last.start.add(at) };
             }
-            // The last region takes no block more: its pages past its blocks go back (module doc).
-            if crate::utils::x_mapped::x_is_mapped(last.bytes) {
-                crate::utils::x_mapped::x_return_unused(
-                    last.start.as_ptr().wrapping_add(self.used),
-                    last.bytes - self.used,
-                );
-            }
         }
-        let need = bytes
+        let region_bytes = bytes
             .checked_add(align)
             .expect("a lookup table array's size in bytes fits usize");
-        let region_bytes = crate::utils::x_mapped::x_unthresholded_capacity(need, 1);
         let layout = Layout::from_size_align(region_bytes, X_REGION_ALIGN)
             .expect("a lookup table region's layout");
-        // SAFETY: `layout` has a nonzero size (`need > 0`).
+        // SAFETY: `layout` has a nonzero size (`region_bytes > 0`).
         let start = NonNull::new(unsafe { std::alloc::alloc_zeroed(layout) })
             .unwrap_or_else(|| std::alloc::handle_alloc_error(layout));
         let at = start.as_ptr().addr().next_multiple_of(align) - start.as_ptr().addr();

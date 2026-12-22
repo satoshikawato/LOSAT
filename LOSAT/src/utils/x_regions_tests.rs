@@ -1,9 +1,8 @@
 use super::*;
 use crate::algorithm::tblastx::lookup::AA_HITS_PER_CELL;
-use crate::utils::x_mapped::{X_MAPPED_ALLOCATOR, X_MAPPED_BYTES};
 
-// Blocks of one batch are aligned, disjoint, keep what was written into them while later blocks
-// are carved and after the batch's own handle is gone, and share regions on 64-bit glibc.
+// Blocks of one batch are aligned, disjoint, and keep what was written into them while later
+// blocks are carved and after the batch's own handle is gone.
 #[test]
 fn carved_blocks_are_aligned_disjoint_and_kept() {
     let regions = XRegions::new();
@@ -24,15 +23,10 @@ fn carved_blocks_are_aligned_disjoint_and_kept() {
         .collect();
     spans.sort_unstable();
     assert!(spans.windows(2).all(|w| w[0].1 <= w[1].0), "{spans:?}");
+    // A region is the block and at most `X_BLOCK_ALIGN` bytes more, which a small later block may
+    // take.
     let region_bytes = regions.x_region_bytes();
-    if X_MAPPED_ALLOCATOR {
-        // 4.5 MB of blocks in the first 32 MiB region.
-        assert_eq!(region_bytes, vec![X_MAPPED_BYTES]);
-    } else {
-        // A region is the block and at most `X_BLOCK_ALIGN` bytes more, which a small later block
-        // may take.
-        assert!(!region_bytes.is_empty() && region_bytes.len() <= blocks.len());
-    }
+    assert!(!region_bytes.is_empty() && region_bytes.len() <= blocks.len());
     drop(regions);
     blocks[2][4095] = -9;
     for (k, block) in blocks.iter().enumerate() {
@@ -42,79 +36,21 @@ fn carved_blocks_are_aligned_disjoint_and_kept() {
     }
 }
 
-// A block larger than a region takes a region of its own size (and at most `X_BLOCK_ALIGN` bytes
-// more); the next block, larger than that, goes into a new region.
+// A block takes a region of its own size and `X_BLOCK_ALIGN` bytes more; the next block, larger
+// than those bytes, goes into a new region.
 #[test]
 fn large_block_takes_its_own_region() {
     let regions = XRegions::new();
-    let big = X_MAPPED_BYTES / 4 + 1000;
+    let big = (1 << 20) + 1000;
     let a = XStore::x_filled(&regions, big, 5i32);
     let b = XStore::x_filled(&regions, 1000, 6i32);
     let bytes = regions.x_region_bytes();
-    if X_MAPPED_ALLOCATOR {
-        assert_eq!(bytes.len(), 2);
-        assert!(
-            bytes[0] >= big * 4 && bytes[1] == X_MAPPED_BYTES,
-            "{bytes:?}"
-        );
-    }
+    assert_eq!(
+        bytes,
+        vec![big * 4 + X_BLOCK_ALIGN, 1000 * 4 + X_BLOCK_ALIGN],
+        "{bytes:?}"
+    );
     assert!(a.iter().all(|&v| v == 5) && b.iter().all(|&v| v == 6));
-}
-
-// On 64-bit glibc a region that takes no block more returns its pages past its blocks and keeps
-// them off transparent huge pages (`x_return_unused`): from the first page after its last block
-// to the end of the 2 MiB page that holds that block's end, no page is resident and the mapping
-// carries the `nh` flag; the pages of its blocks keep huge pages. The block is given huge pages
-// first (as the kernel's default `[always]` gives them, where the kernel has one free), so that
-// the write of its end faults the 2 MiB page whole.
-#[test]
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
-fn a_region_left_returns_its_tail() {
-    use crate::utils::x_mapped::{x_page_resident, x_vm_flags_at};
-    if !X_MAPPED_ALLOCATOR || !std::path::Path::new("/sys/kernel/mm/transparent_hugepage").exists()
-    {
-        return;
-    }
-    let page = rustix::param::page_size();
-    let regions = XRegions::new();
-    let mut a = XStore::<MaybeUninit<u8>>::x_uninit(Some(&regions), X_MAPPED_BYTES / 2 + 1000);
-    let end = a.as_ptr().addr() + a.len();
-    let tail = end.next_multiple_of(page);
-    let from = a.as_ptr().addr().next_multiple_of(page);
-    // SAFETY: the range lies inside the region (16 MiB of it follow the block); the advice only
-    // lets the system back its pages with huge pages, and changes no value.
-    let _ = unsafe {
-        rustix::mm::madvise(
-            a.as_mut_ptr().with_addr(from).cast(),
-            end.next_multiple_of(2 << 20) - from,
-            rustix::mm::Advice::LinuxHugepage,
-        )
-    };
-    for element in a.iter_mut() {
-        element.write(1);
-    }
-    // SAFETY: every element was written above.
-    let a = unsafe { a.x_assume_init() };
-    assert_eq!(regions.x_region_bytes().len(), 1);
-    assert!(
-        !x_vm_flags_at(tail).iter().any(|flag| flag == "nh"),
-        "the last region keeps its tail"
-    );
-    let b = XStore::x_filled(&regions, X_MAPPED_BYTES / 2, 2u8);
-    assert_eq!(regions.x_region_bytes().len(), 2);
-    assert!(x_vm_flags_at(tail).iter().any(|flag| flag == "nh"));
-    let huge_end = end.next_multiple_of(2 << 20);
-    for at in (tail..huge_end).step_by(page) {
-        assert!(!x_page_resident(at), "{at:#x}");
-    }
-    assert!(x_page_resident(end - 1));
-    assert!(
-        !x_vm_flags_at(a.as_ptr().addr() + page)
-            .iter()
-            .any(|flag| flag == "nh"),
-        "a block keeps huge pages"
-    );
-    assert!(a.iter().all(|&v| v == 1) && b.iter().all(|&v| v == 2));
 }
 
 // Empty blocks allocate nothing; vectors round-trip without a copy; a block of regions converts
@@ -205,11 +141,11 @@ fn zeroed_blocks_read_zero_after_dirty_blocks() {
         element.write(0xA5);
     }
     let _dirty_bytes = unsafe { dirty_bytes.x_assume_init() };
-    // A zeroed block of each type, three times: the third round starts after a block larger than
-    // a region, which makes a new region.
+    // A zeroed block of each type, three times: the third round starts after a large block (4 MiB),
+    // which takes a new region.
     for round in 0..3 {
         if round == 2 {
-            let _big = XStore::x_filled(&regions, X_MAPPED_BYTES / 4 + 1000, -1i32);
+            let _big = XStore::x_filled(&regions, (1 << 20) + 1000, -1i32);
         }
         let a = XStore::<u32>::x_zeroed(&regions, 3001);
         let b = XStore::<i32>::x_zeroed(&regions, 17);

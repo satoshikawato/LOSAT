@@ -113,10 +113,9 @@ fn the_kway_merge_is_the_stable_sort_of_the_concatenation() {
 }
 
 // No NCBI counterpart: the merged list's capacity (module documentation, "Memory"). A list of
-// 1 MiB or more gets glibc's mapped capacity (on 64-bit glibc; elsewhere its length) and the
-// same elements as the stable sort.
+// 1 MiB or more has its length as its capacity and the same elements as the stable sort.
 #[test]
-fn the_kway_merge_of_a_large_frame_has_the_mapped_capacity() {
+fn the_kway_merge_of_a_large_frame_has_its_length_as_capacity() {
     let mut rng = Rng(0x5851_f42d_4c95_7f2d);
     let n = (1usize << 20).div_ceil(std::mem::size_of::<InitHSP>()) / 2 + 1;
     let lists: Vec<Vec<InitHSP>> = (0..2)
@@ -151,13 +150,7 @@ fn the_kway_merge_of_a_large_frame_has_the_mapped_capacity() {
     };
     let merged = x_kway(lists, &unit);
     assert_eq!(merged, expected);
-    let bytes = merged.capacity() * std::mem::size_of::<InitHSP>();
-    if crate::utils::x_mapped::X_MAPPED_ALLOCATOR {
-        assert!(bytes > 32 << 20, "{bytes}");
-    } else {
-        assert_eq!(merged.capacity(), 2 * n);
-    }
-    assert_eq!(x_frame_capacity::<InitHSP>(3), 3);
+    assert_eq!(merged.capacity(), 2 * n);
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:306-310

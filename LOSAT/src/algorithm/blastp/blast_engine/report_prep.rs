@@ -4483,8 +4483,7 @@ impl HeldLetters {
     /// positions that the rows and the recounts read in `lists` (the call's lists and
     /// PHI-BLAST's occurrence lists, `subject_read_end`), with the gap residue past the holder's
     /// end up to there (as `shown_residues` gives them), and the holder's length, in a buffer of
-    /// exactly those bytes (`SeqDb::x_read_protein_head`: none of the pool's, which the reports
-    /// keep for the subjects they show, no copy, and no letter past that end).
+    /// exactly those bytes (`SeqDb::x_read_protein_head`: no copy, and no letter past that end).
     fn holders<'l>(
         database: Option<(
             &database::BlastpDatabase,

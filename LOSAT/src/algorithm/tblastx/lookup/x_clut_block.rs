@@ -256,10 +256,8 @@ fn x_batch_run_pieces(parts: usize) -> usize {
 // batches so one `XRecord` per worker serves every accepted batch of the block.
 // No NCBI counterpart: memory only; it changes no value NCBI computes. A new worker record of Pass 1,
 // whose first block is, in this order, a kept first block of an earlier block's records
-// (`seg_pool`, `XSegmentPool`; its pages were returned when it was read), taken with no system
-// call, or a new one. `seg_pool` is locked only for the pop: a new block's map and advice wait for
-// the process's `mmap_lock` (behind the page return of the give, `x_no_huge_pages`), and no other
-// worker's take waits with them.
+// (`seg_pool`, `XSegmentPool`), or a new one. `seg_pool` is locked only for the pop, so that no
+// other worker's take waits for a new block's allocation.
 fn x_new_worker_record<const BLOCK: usize>(
     seg_pool: &Mutex<Vec<XFirst>>,
     first_cap: usize,
@@ -702,7 +700,7 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
     let stopped = AtomicBool::new(false);
     let claimed: Vec<AtomicBool> = (0..run_count).map(|_| AtomicBool::new(false)).collect();
     let workers_out: Mutex<Vec<XCutWorker<BLOCK>>> = Mutex::new(Vec::new());
-    let first_cap = x_mapped_record_entries();
+    let first_cap = 0;
 
     let init = || XCutCollector::<BLOCK>::new(&workers_out, seg_pool, first_cap);
     let claim = |collector: &mut XCutCollector<'_, BLOCK>, part: usize| {
@@ -1113,7 +1111,7 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         .rposition(|locs| !locs.is_empty())
         .unwrap_or(0);
     let counts = |batch: usize| WAVED && batch < decides;
-    let first_cap = x_mapped_record_entries();
+    let first_cap = 0;
     let run_pieces = x_batch_run_pieces(parts);
     let seg_pool: Mutex<Vec<XFirst>> =
         Mutex::new(segments.map(XSegmentPool::take_all).unwrap_or_default());
@@ -1541,14 +1539,12 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
 }
 
 // No NCBI counterpart: memory placement only (`XHitsDebt`); it changes no value NCBI computes.
-/// Returns the pages of the kept record buffers that Pass 1 left untaken (`unused`: no record of
-/// this block wrote them) before the partition, and credits their resident extents to its hits
-/// `debt`: each page returned here is one the partition need not return from what it reads. Each
+/// Credits the resident extents of the kept record buffers that Pass 1 left untaken (`unused`: no
+/// record of this block wrote them) to the partition's hits `debt`, before the partition. Each
 /// buffer is left with extent 0.
 fn x_return_untaken(unused: &mut [XFirst], debt: Option<&XHitsDebt>) {
-    for (segment, extent) in unused {
+    for (_, extent) in unused {
         let _ = XHitsDebt::claim(debt, *extent * std::mem::size_of::<u32>());
-        let _ = x_release_pages(segment, 0, usize::MAX);
         *extent = 0;
     }
 }
@@ -1643,14 +1639,8 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
         (stats, firsts)
     };
     if keep_segments {
-        let exact_cap = x_mapped_record_entries();
-        unused_segments.extend(
-            x_into_inner(fill_pool)
-                .into_iter()
-                .map(|(part, _, _)| part)
-                .chain(x_into_inner(firsts))
-                .filter(|(s, _)| s.capacity() == exact_cap),
-        );
+        drop(fill_pool);
+        drop(firsts);
         if let Some(pool) = fill.segments {
             pool.keep_records(unused_segments);
         }
@@ -1788,7 +1778,7 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
     // `x_pass1_close_block`).
     let later_runs: Vec<AtomicUsize> = (0..run_count).map(|_| AtomicUsize::new(0)).collect();
     let carry_out = res.carry;
-    let first_cap = x_mapped_record_entries();
+    let first_cap = 0;
     let record_pool: XRecordPool<BLOCK> = Mutex::new(
         res.unused_segments
             .into_iter()
@@ -1809,7 +1799,7 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
         reused
     } else {
         drop(kept_hits);
-        match x_try_with_capacity(wave0_total.max(x_mapped_entries::<i32>())) {
+        match x_try_with_capacity(wave0_total) {
             Ok(hits) => hits,
             Err(XRefused) => {
                 x_buckets_give_back(fill.pooled, starts, Vec::<i32>::new(), kept_pv);
@@ -2340,11 +2330,7 @@ pub(crate) fn x_bp_compressed_block_finish(
     } else {
         (XFlatTableVectors::default(), 0)
     };
-    // The resident pages of the hits that the first partition does not write (past its appends:
-    // an earlier, larger table's, or those of this block's later waves) are returned now, so that
-    // they are not held beside this block's records (`XDeadHits`: the rule).
     let first_total = res.total_appends;
-    let _ = x_release_pages(&kept.hits, first_total, resident);
     let resident = resident.min(first_total);
     let mut debt = 0;
     // Size `starts`, `pv`, and single-wave `hits` on the caller's thread before `pool.install` so

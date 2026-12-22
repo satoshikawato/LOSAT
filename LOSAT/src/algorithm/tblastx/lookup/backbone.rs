@@ -862,14 +862,8 @@ impl XChainArena {
 
     // No NCBI counterpart (LOSAT_X_BPDBKEEP): where the ints are allocated.
     /// `allocate(ints)` carved from `regions` (`utils/x_regions.rs`; the block is kept in
-    /// `blocks`), which take at least
-    /// `utils::x_mapped::X_MAPPED_BYTES` each on 64-bit glibc: glibc maps and unmaps them without
-    /// raising its mmap threshold, and only the pages written are resident. The slabs and long
-    /// chains are cut from the last region while it has room, so that a build reserves the address
-    /// space of one region per 32 MiB of chains, not one per slab (3,000 human proteins x
-    /// `BlastDBSpecies6` at one thread, blocks of 50,000 query letters: VmPeak 129 -> 97 MB,
-    /// RssAnon the same), and a region left for a new one returns its pages past its blocks
-    /// (`x_mapped::x_return_unused`). The ints are not written here: the regions are allocated
+    /// `blocks`): a region is the block and at most `X_BLOCK_ALIGN` bytes more, which a small later
+    /// block may take. The ints are not written here: the regions are allocated
     /// zeroed, `take`'s blocks have unspecified contents, and every chain writes all its ints
     /// before it is read (`LookupChain::x_zeroed8`, `LookupChain::x_resize`).
     #[inline(never)]
@@ -1005,14 +999,10 @@ impl LookupBackboneChains {
     }
 
     // No NCBI counterpart (LOSAT_X_BPDBKEEP): where the cells and the chains are allocated.
-    /// `new(backbone_size)` whose cells and slabs glibc maps and unmaps without raising its mmap
-    /// threshold (`utils::x_mapped::x_unthresholded_capacity`): a build's one-off 446 KiB of
-    /// cells (BLASTP's 28,540) and 256 KiB slabs would raise it to their size when they are freed.
+    /// `new(backbone_size)` whose slabs and long chains are carved from regions of their own
+    /// (`XChainArena::x_allocate_unthresholded`), freed with the build's chains.
     fn x_new_unthresholded(backbone_size: usize) -> Self {
-        let mut cells = Vec::with_capacity(crate::utils::x_mapped::x_unthresholded_capacity(
-            backbone_size,
-            std::mem::size_of::<Option<LookupChain>>(),
-        ));
+        let mut cells = Vec::with_capacity(backbone_size);
         cells.resize_with(backbone_size, || None);
         let mut arena = XChainArena::new();
         arena.x_unthresholded = Some(XRegions::new());

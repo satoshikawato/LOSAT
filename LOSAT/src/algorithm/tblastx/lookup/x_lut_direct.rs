@@ -253,27 +253,14 @@ fn x_zeroed<T: Default + Clone>(mut vector: Vec<T>, n: usize, slack: bool) -> Ve
 // No NCBI counterpart: the capacity of a pooled vector taken for `n` entries (`slack`: `n + n / 4`,
 // see `x_zeroed`): grown when short of `n`, and given back down to that when above it, so that a
 // kept vector holds the pages of the table it is taken for, not those of the largest table it
-// held (NCBI callocs each table and frees it with its search). A vector that grows to
-// `X_MAPPED_FROM` bytes is mapped (`x_mapped_capacity`, then given its room), and glibc resizes a
-// mapped allocation with `mremap`, both ways: the pages past a shrunk vector go back to the system,
-// and no mapped vector is freed (which would raise glibc's mmap threshold, see `x_zeroed`); other
-// allocators resize it with `realloc`. A smaller vector stays where the allocator puts it, as
-// before: mapping every vector from its first allocation gave the 112 KiB vectors of a build on
-// one thread pages of their own (the default path at 8 threads read +0.2-0.4 MiB against dev in 10
-// runs). At 64 threads, 800 cDNAs x 50 yeast proteins `-subject` kept eight tables' overflow
-// vectors of 2.1-4.2 MiB of pages (22.8 MiB) for tables of 1.82 MiB on average (the run's 184
-// tables, median 1.74 MiB).
+// held (NCBI callocs each table and frees it with its search). At 64 threads, 800 cDNAs x 50
+// yeast proteins `-subject` kept eight tables' overflow vectors of 2.1-4.2 MiB of pages
+// (22.8 MiB) for tables of 1.82 MiB on average (the run's 184 tables, median 1.74 MiB).
 fn x_fit<T>(vector: &mut Vec<T>, n: usize, slack: bool) {
     let want = if slack { n + n / 4 } else { n };
     if vector.capacity() < n {
-        let size = std::mem::size_of::<T>();
-        let room = if crate::utils::x_mapped::x_is_mapped(vector.capacity() * size) {
-            want
-        } else {
-            crate::utils::x_mapped::x_mapped_capacity(want, size)
-        };
         vector.clear();
-        vector.reserve_exact(room);
+        vector.reserve_exact(want);
     }
     if vector.capacity() > want {
         vector.truncate(n);
@@ -1337,9 +1324,8 @@ pub(super) fn x_bx_build_direct(
     })
 }
 
-/// EXPERIMENT (LOSAT_X_BPDBKEEP): [`x_build_direct_in`] for BLASTP, whose chains glibc maps and
-/// unmaps without raising its mmap threshold where the switch is on
-/// (`LookupBackboneChains::x_new_unthresholded`).
+/// EXPERIMENT (LOSAT_X_BPDBKEEP): [`x_build_direct_in`] for BLASTP, whose chains are carved from
+/// regions of their own where the switch is on (`LookupBackboneChains::x_new_unthresholded`).
 fn x_bp_build_direct(
     prepared: PreparedLookupQuery,
     threshold: i32,
@@ -1590,8 +1576,7 @@ fn x_build_direct_sel(
             chains.x_reset(backbone_size);
             chains
         }
-        // EXPERIMENT (LOSAT_X_BPDBKEEP): the chains' memory freed without raising glibc's mmap
-        // threshold.
+        // EXPERIMENT (LOSAT_X_BPDBKEEP): the chains carved from regions of their own.
         None if x_unthresholded => LookupBackboneChains::x_new_unthresholded(backbone_size),
         None => LookupBackboneChains::new(backbone_size),
     };
@@ -1832,9 +1817,7 @@ fn x_fill_pass<C: XCell>(
 // source order, into one vector (no memo outlives the build), the count pass runs as each list is
 // made, and the counts become the cells' fill positions once the layout has read them (0 in the
 // cell's own entries, or in its run of the overflow from the cell's cursor; `num_used` tells the
-// two apart). The table's backbone and overflow are mapped on
-// 64-bit glibc (`x_unthresholded_capacity`), so that a batch's table goes back when its search
-// ends. The appends are those of `x_build_direct_in`, in the same order (the module comment's
+// two apart). The appends are those of `x_build_direct_in`, in the same order (the module comment's
 // identity argument), so the table is the reference table.
 /// The table `build_lookup_from_prepared` returns, built without chains and without a neighbour
 /// memo, every temporary freed by the build (TBLASTN). `Err(prepared)` where `x_build_direct`
@@ -2038,22 +2021,11 @@ pub(super) fn x_build_lean_in(
             longest_chain = count as i32;
         }
     }
-    // The table lives as long as its query batch; its backbone and overflow are given a capacity
-    // that glibc maps whatever their size and that leaves its mmap threshold as it is
-    // (`x_unthresholded_capacity`; the capacity is what `Vec` would give elsewhere), so that their
-    // pages go back when the batch's search drops the table instead of staying in the building
-    // thread's arena, where the batches searched one after the other (`-db`) left a table's worth.
-    // Only the cells and entries written below are touched.
-    let mut backbone: Vec<BackboneCell> =
-        Vec::with_capacity(crate::utils::x_mapped::x_unthresholded_capacity(
-            backbone_size,
-            std::mem::size_of::<BackboneCell>(),
-        ));
+    // The table lives as long as its query batch; its backbone and overflow have their exact sizes.
+    let mut backbone: Vec<BackboneCell> = Vec::with_capacity(backbone_size);
     backbone.resize(backbone_size, BackboneCell::default());
     let mut pv: Vec<u32> = vec![0u32; pv_size];
-    let mut overflow: Vec<i32> = Vec::with_capacity(
-        crate::utils::x_mapped::x_unthresholded_capacity(overflow_size, std::mem::size_of::<i32>()),
-    );
+    let mut overflow: Vec<i32> = Vec::with_capacity(overflow_size);
     overflow.resize(overflow_size, 0);
     // The layout pass of `x_laid_out` (its own function: the loop's registers do not depend on
     // the rest of this build). A cell's count then tells how many of its entries the fill has

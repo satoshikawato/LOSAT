@@ -30,9 +30,6 @@ pub(crate) fn mapped_length(len: u64) -> u64 {
 enum RangeBuffer<'a> {
     /// A new buffer (`read_range`).
     New,
-    /// `x_read_range_mapped`'s buffer (pooled via `X_BYTES` from `X_MAPPED_FROM` bytes on
-    /// 64-bit glibc; a new buffer otherwise).
-    Mapped,
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): the worker's buffer (`x_read_range_into`).
     Given(&'a mut Vec<u8>),
 }
@@ -378,21 +375,11 @@ impl DbFile {
         self.read_range_in(start, end, RangeBuffer::New)
     }
 
-    /// No NCBI counterpart (only where the bytes are kept): `read_range` into a buffer taken from
-    /// or sized by `utils::x_mapped::X_BYTES.x_filled` when `x_is_mapped(len)` holds (a mapped
-    /// buffer from `X_MAPPED_FROM` bytes on 64-bit glibc, given back with `X_BYTES.give`, zeroed
-    /// only past the bytes it already held), and a new buffer (`vec![0u8; len]`) otherwise. Used
-    /// by `LOSAT_X_BNMAPPED` and by pooled single-sequence reads (`SeqDb::x_read_sequence_pooled`).
-    pub fn x_read_range_mapped(&self, start: u64, end: u64) -> Result<Vec<u8>, SeqDbError> {
-        self.read_range_in(start, end, RangeBuffer::Mapped)
-    }
-
     /// EXPERIMENT (LOSAT_X_BPDBKEEP, LOSAT_X_BNMAPPED): `read_range` into the buffer that a
     /// worker keeps from one read to the next, `kept` (taken, its capacity kept when it holds the
-    /// range; a range of 1 MiB or more that it does not hold goes to a buffer of
-    /// `utils::x_mapped::X_BYTES` instead and `kept` stays): `x_mapped::X_BYTES.x_filled_kept`.
-    /// The buffer goes back with `X_BYTES.x_keep`. No NCBI counterpart: only where the bytes are
-    /// kept.
+    /// range; a range of 1 MiB or more that it does not hold goes to a new buffer instead and
+    /// `kept` stays): `utils::x_mapped::x_filled_kept`. The buffer goes back with
+    /// `x_mapped::x_keep`. No NCBI counterpart: only where the bytes are kept.
     pub fn x_read_range_into(
         &self,
         start: u64,
@@ -411,16 +398,11 @@ impl DbFile {
         // Checked before the buffer is allocated: a corrupt offset must not
         // ask for gigabytes.
         let len = self.range_len(start, end)?;
-        // A buffer of the pool or of the worker keeps the bytes its last read left in it, and only
-        // the bytes past them are zeroed before the read writes them all.
+        // The worker's buffer keeps the bytes its last read left in it, and only the bytes past
+        // them are zeroed before the read writes them all.
         let mut buf = match buffer {
-            RangeBuffer::Mapped if crate::utils::x_mapped::x_is_mapped(len) => {
-                crate::utils::x_mapped::X_BYTES.x_filled(len, 0u8)
-            }
-            RangeBuffer::New | RangeBuffer::Mapped => vec![0u8; len],
-            RangeBuffer::Given(kept) => {
-                crate::utils::x_mapped::X_BYTES.x_filled_kept(kept, len, 0u8)
-            }
+            RangeBuffer::New => vec![0u8; len],
+            RangeBuffer::Given(kept) => crate::utils::x_mapped::x_filled_kept(kept, len, 0u8),
         };
         self.read_exact_at(&mut buf, start)?;
         Ok(buf)

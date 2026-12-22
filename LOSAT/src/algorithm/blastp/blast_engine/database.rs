@@ -69,9 +69,7 @@ mod x_redo_db_subjects;
 #[cfg(test)]
 pub(super) use x_listed_lean::x_assert_same_titles_and_letters;
 pub(super) use x_listed_lean::x_bp_listed_lean;
-#[cfg(test)]
-use x_redo_db_subjects::XShownPool;
-pub(super) use x_redo_db_subjects::{XShownEncoded, XShownResidues};
+pub(super) use x_redo_db_subjects::XShownResidues;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_encoding.c:115-119
 /// NCBIstdaa code of the gap character (`-`), which is also the sentinel byte.
@@ -1150,9 +1148,9 @@ pub(super) struct ListedSubjects {
     /// The sequences as stored (O stays O), between two sentinel bytes, by rank: empty
     /// until the redo has run (it reads each match's subject from the database, `x_list`), and
     /// then what the reports read (`x_read_shown`): a subject whose residues no report reads holds
-    /// its length only (`aa_seq` empty). Each subject read is in its read's buffer, without a
-    /// copy (`XShownEncoded`).
-    pub(super) encoded: XShownEncoded,
+    /// its length only (`aa_seq` empty). Each subject read is in its read's buffer, of exactly
+    /// its bytes, without a copy.
+    pub(super) encoded: Vec<EncodedProtein>,
     /// The number of residues of each subject, by rank (`x_list`).
     x_lengths: Vec<u32>,
     /// Whether a read of the redo or of the first Newton problems found a pyrrolysine (O) or a
@@ -4380,8 +4378,7 @@ impl ListedTitles<'_> {
             return Ok(None);
         }
         // In a buffer of exactly those letters and the sentinels (`SeqDb::x_read_protein_head`:
-        // none of the pool's, which the reports keep for the subjects they show, and none past
-        // the reads' end).
+        // none past the reads' end).
         database
             .db
             .x_read_protein_head(ordinal, end, (0, 0))

@@ -60,9 +60,8 @@ pub(super) fn ungapped_hsp_list(
     good_init_extends: &AtomicU64,
 ) -> Vec<PrelimHit> {
     // The same sort as the gapped search's (`sort_ungapped_hits_for_gapped`, review 2 S5;
-    // `x_sort_chunk_hits`: in place with LOSAT_X_BNSORTINPLACE, else stable with the scratch of
-    // LOSAT_X_BNMAPPED, a mapped buffer, not a plain `sort_by` scratch of up to 8 MB left in the
-    // thread's arena). The order is `sort_by`'s with the comparator. LOSAT_X_QGROUPPAR is not used
+    // `x_sort_chunk_hits`: in place with LOSAT_X_BNSORTINPLACE, else `sort_by`). The order is
+    // `sort_by`'s with the comparator. LOSAT_X_QGROUPPAR is not used
     // for an ungapped search.
     x_sort_chunk_hits(ungapped_hits);
     good_init_extends.fetch_add(
@@ -151,7 +150,7 @@ pub(super) fn sort_ungapped_hits_for_gapped(
             }
             x_qgroup_par::group_in_place(ungapped_hits, |hit| hit.query_idx(query_contexts), counts)
         }
-        // EXPERIMENT (LOSAT_X_BNSORTINPLACE, LOSAT_X_BNMAPPED): the same order as `sort_by`'s
+        // EXPERIMENT (LOSAT_X_BNSORTINPLACE): the same order as `sort_by`'s
         // with the comparator (`x_sort_chunk_hits`).
         _ => x_sort_chunk_hits(ungapped_hits),
     }
@@ -892,7 +891,7 @@ pub(super) fn gapped_hsp_list(
                     .expect("each query's hits are taken by one task");
                 // EXPERIMENT (LOSAT_X_BNSORTINPLACE): in place on the keys and the places that
                 // `sort_ungapped_hits_for_gapped` numbered before the grouping, else `sort_by`.
-                x_sort_ungapped_hits(&mut hits, x_in_place, None);
+                x_sort_ungapped_hits(&mut hits, x_in_place);
                 tree.reset();
                 let mut out = Vec::new();
                 let dbg = gapped_score_list(

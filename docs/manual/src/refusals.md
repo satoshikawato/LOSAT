@@ -393,7 +393,6 @@ Runs `-mk_counts` (with `-checkdup`), `-convert`, and `-ustat`, plus all `-help`
 | `-mk_counts` without unambiguous units (all `N`, or `-unit` with no kept `-ids` sequence) | Refused `[undef]` (NCBI prints `0/0` as `-nan`). |
 | `-mk_counts -infmt seqids` | Refused `[server]`. |
 | `-mk_counts` or `-convert` of 1–3-letter units to `oascii`/`obinary` when `-smem` is a multiple of `65536` | Refused `[undef]` (units >= 4 letters give NCBI's error). |
-| Counts `##pct:` line with library-dependent numbers (`inf`, `nan`, hex `0x10`, trailing letters `5x`, double overflow) under `-t_*_pct` or `-convert` | Refused `[undef]` (missing/non-numeric words read as `0`). |
 | `ascii` counts file with units >= 17 letters | Refused `[undef]`. |
 | Nucleotide FASTA record hitting `makeblastdb`'s 4,294,967,293–4,294,967,295-base packing overflow, or failed `maskinfo_*` write at `dustmasker`'s thresholds | Refused `[crash]`, as in `dustmasker`. A smaller `maskinfo_*` output reports its failed close, then exits `6` (NCBI exits `0`) or ends with the error that follows (a counts file or an input that does not open, a record that fails). |
 

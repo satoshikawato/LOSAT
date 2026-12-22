@@ -75,46 +75,45 @@ fn an_unsigned_int_is_negated_in_32_bits_and_fails_above_u32_max() {
     );
 }
 
-/// One `>>` of a `double` of `text`: the value's bits, the failed flag, whether libc++ reads the
-/// field otherwise, and where the read left the text.
-fn double(text: &[u8]) -> (u64, bool, bool, usize) {
+/// One `>>` of a `double` of `text`: the value's bits, the failed flag, and where the read left
+/// the text.
+fn double(text: &[u8]) -> (u64, bool, usize) {
     let mut at = 0;
     let read = extract_double(text, &mut at).unwrap();
-    (read.value.to_bits(), read.failed, read.libcxx_differs, at)
+    (read.value.to_bits(), read.failed, at)
 }
 
+// The values of the numbers that libc++ reads otherwise (`0x10`, `+inf`, `1e400`, `4e-320`, a
+// number with a letter after it) are libstdc++'s, which NCBI 2.17.0's Linux windowmasker reads
+// and writes back (`-convert`; `tests/windowmasker` rows `v_pct_lib`, `v_pct_lib_a` to `_c`).
 #[test]
 fn a_double_is_the_longest_prefix_of_its_form() {
     let bits = |value: f64| value.to_bits();
-    assert_eq!(
-        double(b" 4.163980e-02x"),
-        (bits(4.16398e-2), false, true, 13)
-    );
-    assert_eq!(double(b"190.5"), (bits(190.5), false, false, 5));
-    assert_eq!(double(b"-.5e+1 2"), (bits(-5.0), false, false, 6));
-    assert_eq!(double(b"5.e3"), (bits(5e3), false, false, 4));
-    assert_eq!(double(b"1.2.3"), (bits(1.2), false, false, 3));
-    assert_eq!(double(b"0x10"), (bits(0.0), false, true, 1));
-    assert_eq!(double(b"7,5"), (bits(7.0), false, false, 1));
-    assert_eq!(double(b"-0"), (bits(-0.0), false, false, 2));
-    // No whole number: 0, and the stream fails; libc++ fails alike unless the letters name an
-    // infinity or a NaN.
-    assert_eq!(double(b"1e"), (bits(0.0), true, false, 2));
-    assert_eq!(double(b"1e+x"), (bits(0.0), true, false, 3));
-    assert_eq!(double(b".e5"), (bits(0.0), true, false, 1));
-    assert_eq!(double(b"-x"), (bits(0.0), true, false, 1));
-    assert_eq!(double(b"+inf"), (bits(0.0), true, true, 1));
-    assert_eq!(double(b"NaN"), (bits(0.0), true, true, 0));
+    assert_eq!(double(b" 4.163980e-02x"), (bits(4.16398e-2), false, 13));
+    assert_eq!(double(b"190.5"), (bits(190.5), false, 5));
+    assert_eq!(double(b"-.5e+1 2"), (bits(-5.0), false, 6));
+    assert_eq!(double(b"5.e3"), (bits(5e3), false, 4));
+    assert_eq!(double(b"1.2.3"), (bits(1.2), false, 3));
+    assert_eq!(double(b"0x10"), (bits(0.0), false, 1));
+    assert_eq!(double(b"7,5"), (bits(7.0), false, 1));
+    assert_eq!(double(b"-0"), (bits(-0.0), false, 2));
+    // No whole number: 0, and the stream fails.
+    assert_eq!(double(b"1e"), (bits(0.0), true, 2));
+    assert_eq!(double(b"1e+x"), (bits(0.0), true, 3));
+    assert_eq!(double(b".e5"), (bits(0.0), true, 1));
+    assert_eq!(double(b"-x"), (bits(0.0), true, 1));
+    assert_eq!(double(b"+inf"), (bits(0.0), true, 1));
+    assert_eq!(double(b"NaN"), (bits(0.0), true, 0));
     assert_eq!(extract_double(b" \n", &mut 0), None);
 }
 
 #[test]
 fn a_double_beyond_the_range_stores_the_largest_and_fails_and_one_below_goes_on() {
     let bits = |value: f64| value.to_bits();
-    assert_eq!(double(b"1e400"), (bits(f64::MAX), true, true, 5));
-    assert_eq!(double(b"-1e400"), (bits(-f64::MAX), true, true, 6));
-    assert_eq!(double(b"1.6e308"), (bits(1.6e308), false, false, 7));
-    assert_eq!(double(b"4e-320"), (bits(4e-320), false, true, 6));
-    assert_eq!(double(b"1e-400"), (bits(0.0), false, true, 6));
-    assert_eq!(double(b"0e-400"), (bits(0.0), false, false, 6));
+    assert_eq!(double(b"1e400"), (bits(f64::MAX), true, 5));
+    assert_eq!(double(b"-1e400"), (bits(-f64::MAX), true, 6));
+    assert_eq!(double(b"1.6e308"), (bits(1.6e308), false, 7));
+    assert_eq!(double(b"4e-320"), (bits(4e-320), false, 6));
+    assert_eq!(double(b"1e-400"), (bits(0.0), false, 6));
+    assert_eq!(double(b"0e-400"), (bits(0.0), false, 6));
 }

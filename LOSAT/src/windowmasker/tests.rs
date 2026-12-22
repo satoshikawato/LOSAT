@@ -130,8 +130,10 @@ fn the_counts_modes_refuse_what_ncbi_gives_no_one_result_for() {
 }
 
 // What -convert refuses (review of line NP item M5b, 2026-11-21): the optimized formats of units
-// of 0 letters (NCBI's search for its table size never ends), units of 17 letters or more (NCBI's
-// reverse complement shifts past 32 bits) and a ##pct: word that C++ libraries read differently.
+// of 0 letters (NCBI's search for its table size never ends) and units of 17 letters or more
+// (NCBI's reverse complement shifts past 32 bits). A ##pct: word that C++ libraries read
+// differently, refused here until 2026-12-23, is read as NCBI's Linux build reads it: `inf` is 0,
+// as NCBI 2.17.0's windowmasker writes it back from this file (probe of 2026-12-23).
 #[test]
 fn the_convert_mode_refuses_what_ncbi_gives_no_one_result_for() {
     let refusal = |what: &str| format!("Error: {what} is not supported by LOSAT's WINDOWMASKER\n");
@@ -184,17 +186,14 @@ fn the_convert_mode_refuses_what_ncbi_gives_no_one_result_for() {
     assert_eq!(
         run_words(&["-convert", "-in", inf, "-sformat", "ascii"]),
         (
-            1,
-            String::new(),
-            format!(
-                "reading counts...\n{}",
-                refusal(&format!(
-                    "-convert of -in {inf}: the percentage line '##pct: 0 inf' of the counts \
-                     file holds a number that C++ libraries read differently (an infinity, a \
-                     NaN, a hexadecimal number, a number with letters after it, or one beyond \
-                     the range of a normal double), so LOSAT does not read it;"
-                ))
-            )
+            0,
+            "##windowmasker-statistics-format-version:ascii 1.1.0\n\
+             ##windowmasker-statistics-algorithm-version:1.0.0\n\
+             ##parameters:unit=4 t_low=1 t_high=100\n\
+             ##pct: 0 0\n4\n0 5\n\n\n>t_low 1\n>t_extend 5\n>t_threshold 6\n>t_high 100\n\n"
+                .to_string(),
+            "reading counts...\nconverting counts...\nconverting parameters...\nfinal processing...\n"
+                .to_string()
         )
     );
     let _ = std::fs::remove_dir_all(&dir);

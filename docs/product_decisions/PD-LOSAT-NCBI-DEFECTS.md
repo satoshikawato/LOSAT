@@ -3346,7 +3346,14 @@ file would differ, and NCBI's programs still could not open the database).
     `-mem` (one read per prefix and pass).
   - `-convert` of an ascii counts file whose unit size line is 0 (or a multiple of 256) to `ascii`
     or `binary`; a `##pct:` line whose value is missing, or whose word does not start a number,
-    reads as 0, as NCBI's `istringstream` stores it.
+    reads as 0, as NCBI's `istringstream` stores it. Its numbers (read with `-convert` or a
+    `-t_*_pct` option) are read as the `istringstream` of NCBI's Linux build (libstdc++) reads them,
+    on every platform, also those that libc++ (NCBI's macOS builds) reads otherwise: `inf` and `nan`
+    read as 0 and fail the read; a number ends at the first byte that does not continue it (`0x10`
+    is 0, `5x` is 5); one past the range of a double is the largest double with its sign and fails
+    the read; one below the range of a normal double is kept (`1e-320`); a failed read ends a binary
+    line's values, the rest staying 0 (fixture rows `p_pct_lib`, `v_pct_lib`, `v_pct_lib_a` to
+    `v_pct_lib_c`; an explicit rejection of version 1.72 until 2026-12-23).
   - A `-checkdup` interval whose start falls below 0 is printed as NCBI's `size_t` wrap.
 
 ## Explicit rejections (rule 3)
@@ -4903,11 +4910,10 @@ file would differ, and NCBI's programs still could not open the database).
   - `-convert` of an ascii counts file whose unit size line is 0 (or a multiple of 256) to `oascii`
     or `obinary`: NCBI's search for the size of its hash table never ends
     (`seq_masker_ostat_opt.cpp:217-223`).
-  - A counts file whose `##pct:` line holds a number that C++ libraries read differently (`inf`,
-    `nan`, a hexadecimal number, a number with letters after it, a number past the range of a
-    double), with `-convert` or a `-t_*_pct` option; and a `binary` or `obinary` file whose
-    `##pct:` line names 4294967295 or more as its largest count, where NCBI's table has no room for
-    it and its loop reads past the table.
+  - A `binary` or `obinary` counts file whose `##pct:` line names 4294967295 or more as its
+    largest count, where NCBI's table has no room for it and its loop reads past the table. (A
+    `##pct:` number that C++ libraries read differently, refused here until 2026-12-23, is read as
+    NCBI's Linux build reads it: the rule-2 item of `-mk_counts`, `-convert` and `-checkdup`.)
   - An optimized ascii counts file whose hash-parameter line leaves a value unread, which NCBI then
     checks uninitialised; an `obinary` file with units of 1 or 2 letters, whose empty array NCBI
     reads past. (A FASTA record of 4,294,967,296 letters or more, refused here until version 1.100,

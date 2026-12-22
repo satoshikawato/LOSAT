@@ -107,6 +107,9 @@ function measureIds(): void {
 onMounted(measureIds);
 watch(() => props.state.subjects, measureIds, { flush: 'post' });
 
+/** The digits of the table's last number: the # column of a phone has room for them (styles.css, --n-digits). */
+const lastDigits = computed(() => String(props.state.subjects.reduce((last, { order }) => Math.max(last, order), 1)).length);
+
 /** The cells of the values of NCBI's table: the `data-field` of each and its value in `text`. */
 const SCORE_CELLS = [
   ['maxscore', 'max_score'],
@@ -157,7 +160,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
       aria-label="Subjects"
       :aria-rowcount="state.subjects.length + 1"
       :class="{ marks: offers }"
-      :style="{ '--row-gutter': `${gutter}px`, '--id-width': idWidth }"
+      :style="{ '--row-gutter': `${gutter}px`, '--id-width': idWidth, '--n-digits': lastDigits }"
     >
       <div class="table-head subject-grid" role="row" aria-rowindex="1">
         <span v-if="offers" data-col="mark" role="columnheader"><span class="visually-hidden">Select</span></span>

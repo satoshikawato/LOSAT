@@ -14,7 +14,8 @@
 //! NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1593
 //! (`DeleteBlastDb`), c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:831-848
 //! (`x_ExpandAliases`: a volume of the working directory first, then the one beside the alias
-//! file), c++/src/app/blastdb/makeblastdb.cpp:1298-1300 (`CSeqDB sdb(new_db)`, the metadata).
+//! file), c++/src/app/blastdb/makeblastdb.cpp:1298-1300 (the open of the new database for its
+//! metadata file).
 //! Linux only, where the probe ran.
 #![cfg(target_os = "linux")]
 

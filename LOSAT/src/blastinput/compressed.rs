@@ -1396,7 +1396,9 @@ fn invalid_zstd(error: ruzstd::decoding::errors::FrameDecoderError) -> io::Error
         }
         Frame::FailedToReadBlockHeader(BlockHeader::BlockSizeError(
             BlockSizeError::BlockSizeTooLarge { size },
-        )) => format!("a zstd block's header gives {size} bytes, more than the 131072 a block holds"),
+        )) => format!(
+            "a zstd block's header gives {size} bytes, more than the {ZSTD_MAX_BLOCK_SIZE} a block holds"
+        ),
         Frame::FailedToReadBlockBody(Block::DecompressBlockError(_)) => {
             "a zstd block's data is damaged".to_string()
         }

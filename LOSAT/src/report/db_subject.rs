@@ -6275,11 +6275,21 @@ impl ParsedSubject {
                 self.bioseq_load_throws_reason(self.resolution.found.as_ref(), None),
             );
         }
+        // The prefetch reads no taxids and sorts nothing (`BioseqReads`).
         let reason = || {
             self.resolution
                 .found
                 .as_ref()
-                .and_then(|found| self.found_reason(found, false, None))
+                .and_then(|found| {
+                    self.found_reason(
+                        found,
+                        BioseqReads {
+                            taxonomy: false,
+                            sorted_pairwise: false,
+                        },
+                        None,
+                    )
+                })
                 .unwrap_or_default()
         };
         match &self.resolution.found {

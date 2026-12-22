@@ -3219,8 +3219,11 @@ pub(crate) fn set_row_masks(
             )
         });
         // TBLASTN's row in blast_formatter (a protein query, `query_frame` none, and a frame of the
-        // subject): its nucleotides on the frame's strand, three to a column, as the TBLASTN
-        // search places them (`tblastn::stage_e_report`).
+        // subject): its nucleotides on the strand of its ends, three to a column, as the TBLASTN
+        // search places them (`tblastn::stage_e_report`); `hsp_core` writes a minus frame's ends
+        // down from the high end. A row that the archive gives no strand (frame 0, which NCBI's
+        // programs do not write) is a plus-strand row, as NCBI's `IsPositiveStrand` reads it; it
+        // was a minus-strand row (`frame > 0`) before line RG-KB item bf-minus-loc.
         // Only a row with letters has a range (a row the formatter could not convert has none).
         let subject_loc = subject_row.map(|row| {
             let width = match (hit.query_frame, hit.subject_frame) {

@@ -291,6 +291,103 @@ fn blastn_minus_subject_row_takes_the_query_masks_of_its_record() {
     assert_eq!(html.len(), 1);
 }
 
+/// The query row of a BLASTN hit of the rows `query` (positions `q_ends`) and `subject`
+/// (positions `s_ends`, high to low on the minus strand, where `minus`) of the same Seq-id after
+/// `set_row_masks` with the query's masks `masks` (0-based), as `query_rows` sets it.
+fn blastn_query_row_with_masks(
+    (query, q_ends): (&str, (usize, usize)),
+    (subject, s_ends): (&str, (usize, usize)),
+    minus: bool,
+    masks: &[(i32, i32)],
+) -> String {
+    let mut hit = translated_query_hit(query, q_ends, 1);
+    hit.hit.query_frame = if minus { -1 } else { 1 };
+    (hit.hit.s_start, hit.hit.s_end) = s_ends;
+    (hit.query_frame, hit.subject_frame) = (None, None);
+    hit.subject_seq = Some(subject.to_string());
+    let masks = vec![masks.to_vec()];
+    let pairs = crate::seqid::relation::RowPairs::of(
+        [(0, 0)],
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+    );
+    let no_masks = HashMap::new();
+    let mut hits = vec![hit];
+    crate::algorithm::blastp::blast_engine::set_row_masks(
+        &mut hits,
+        Some(&masks),
+        [&no_masks, &no_masks],
+        &pairs,
+        None,
+    );
+    assert_eq!(hits[0].subject_seq.as_deref(), Some(subject));
+    hits.swap_remove(0).query_seq.expect("query row")
+}
+
+// A row built from its ends (`LocRow::of_ends`) meets a mask that ends exactly at its low end or
+// starts exactly at its high end (`IntersectingWith` is inclusive) and no mask one past either
+// end. On the minus strand the high end is the row's first column and the low end its last; on
+// the plus strand the other way round. A row of one residue (`s_start` equal to `s_end`, which
+// `of_ends` calls plus and NCBI's `IsPositiveStrand` minus on a minus-strand HSP) holds every
+// position that meets it in its one column on either strand (line RG-KB item bf-minus-loc, review
+// round 1 LOW-3).
+#[test]
+fn masks_at_a_subject_rows_ends_meet_it_on_either_strand() {
+    // The query row holds positions 11..=31 (0-based 10..=30), the subject row of the same Seq-id
+    // 51..=71 (0-based 50..=70), down from 71 on the minus strand. The masks miss the query row:
+    // 45..=50 ends at the subject row's low end, 70..=80 starts at its high end, 60..=61 lies
+    // inside it, and 40..=49 and 71..=80 lie one past its ends.
+    let query = ("ACGTACGTACGTACGTACGTA", (11, 31));
+    let subject = "TACGTAACGTACGTACGTACG";
+    let masks = [(45, 50), (70, 80), (60, 61), (40, 49), (71, 80)];
+    // Minus: 80..=70 column 0, 61..=60 columns 9 and 10, 50..=45 column 20.
+    assert_eq!(
+        blastn_query_row_with_masks(query, (subject, (71, 51)), true, &masks),
+        "aCGTACGTAcgTACGTACGTa"
+    );
+    // Plus: 45..=50 column 0, 60..=61 columns 10 and 11, 70..=80 column 20.
+    assert_eq!(
+        blastn_query_row_with_masks(query, (subject, (51, 71)), false, &masks),
+        "aCGTACGTACgtACGTACGTa"
+    );
+    // One residue at position 60 (0-based 59), the query's at 11: only a mask that holds 59 meets
+    // the subject row.
+    for minus in [true, false] {
+        let one = |masks: &[(i32, i32)]| {
+            blastn_query_row_with_masks(("A", (11, 11)), ("T", (60, 60)), minus, masks)
+        };
+        assert_eq!(one(&[(59, 59)]), "a", "minus {minus}");
+        assert_eq!(one(&[(55, 70)]), "a", "minus {minus}");
+        assert_eq!(one(&[(58, 58), (60, 60)]), "A", "minus {minus}");
+    }
+}
+
+// A BLASTX query row of a minus frame, whose ends blast_formatter writes down from the high end
+// (`hsp_core`), counts a mask's positions down from that end, three a residue
+// (`blastx::report::query_row_masks`, `LocRow::of_ends`; the same columns as from the frame's
+// sign). A row that the archive gives no strand (frame 0, ends ascending, which NCBI's programs
+// do not write) counts them up from its low end: NCBI's `IsPositiveStrand` is true for any strand
+// but minus (alnmap.hpp:600-603; it was a minus-strand row before line RG-KB item bf-minus-loc).
+#[test]
+fn a_minus_frame_query_row_counts_its_masks_from_its_high_end() {
+    let masks = [(3, 8, -1), (27, 29, -1), (3, 8, 0)];
+    let mut hits = vec![
+        translated_query_hit("ACDEFGHIKL", (30, 1), -1),
+        translated_query_hit("ACDEFGHIKL", (1, 30), 0),
+    ];
+    blastx_row_masks(
+        &mut hits,
+        &masks,
+        &crate::seqid::relation::RowPairs::default(),
+        None,
+    );
+    // Frame -1, 0-based 0..=29 from 29 down: 8..=3 are nucleotides 21..=26 of the row, residues 7
+    // and 8; 29..=27 residue 0.
+    assert_eq!(hits[0].query_seq.as_deref(), Some("aCDEFGHikL"));
+    // Frame 0, from 0 up: 3..=8, residues 1 and 2.
+    assert_eq!(hits[1].query_seq.as_deref(), Some("AcdEFGHIKL"));
+}
+
 /// A plan of one query whose Seq-aligns are in the runs `align_s_idx`, the sources of `runs` (the
 /// first `hits` the runs'), and the `joined_aligns`.
 fn plan_of(

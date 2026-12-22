@@ -1929,6 +1929,96 @@ fn html_rows_put_each_mask_of_the_rows_list_in_a_span() {
     assert!(HtmlRowMasks::new(None, 0).of(0).is_none());
 }
 
+// The query masks that a minus-strand BLASTN subject row of the same Seq-id takes (its columns
+// counted down from its high end, `LocRow::of_ends`), on rows that `-line_length 13` splits: a
+// mask across the line break is in lower case on both lines and under `-html` in a span on each
+// (the first line's, which runs past the line, closes at its last letter: `mask_span`,
+// `write_styled`), and the subject row's positions count down across the break. As in NCBI BLAST+
+// 2.17.0's rows bfml_g_0_ll13 and bfml_g_0_html_ll13 of tests/blast_formatter (line RG-KB item
+// bf-minus-loc, review round 1 LOW-3).
+#[test]
+fn a_minus_subject_rows_masks_cross_a_line_break() {
+    use crate::report::query_anchored::LocRow;
+    // Query positions 11..=31, subject positions 71 down to 51 (0-based 70..=50): 75..=66 are
+    // columns 0..=4, 59..=55 columns 11..=15 (across the break after column 12), 52..=45 columns
+    // 18..=20.
+    let (query, subject) = ("ACGTACGTACGTACGTACGTA", "TACGTAACGTACGTACGTACG");
+    let mut masks = crate::report::query_anchored::HspMasks::default();
+    masks.set_row(
+        0,
+        0,
+        LocRow::of_ends(query.as_bytes(), |_: usize| true, (11, 31), 1),
+        Some(LocRow::of_ends(
+            subject.as_bytes(),
+            |_: usize| true,
+            (71, 51),
+            1,
+        )),
+        [(45, 52, 0), (55, 59, 0), (66, 75, 0)],
+    );
+    let mut lowered = query.as_bytes().to_vec();
+    masks.lower_row(0, &mut lowered);
+    let lowered = String::from_utf8(lowered).unwrap();
+    assert_eq!(lowered, "acgtaCGTACGtacgtACgta");
+    let hit = Hit {
+        length: 21,
+        q_start: 11,
+        q_end: 31,
+        s_start: 71,
+        s_end: 51,
+        query_frame: -1,
+        gap_info: None,
+        ..make_hit()
+    };
+    let config = PairwiseConfig {
+        program: "blastn".into(),
+        line_length: 13,
+        ..PairwiseConfig::default()
+    };
+    let rows = |masks: Option<&crate::report::query_anchored::HspMasks>| {
+        let mut output = Vec::new();
+        write_alignment_with_sequences(
+            &mut output,
+            &hit,
+            &lowered,
+            subject,
+            Default::default(),
+            masks,
+            &config,
+            &PlainRows,
+        )
+        .unwrap();
+        String::from_utf8(output).unwrap()
+    };
+    let of_label = |text: &str, label: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| line.starts_with(label))
+            .map(String::from)
+            .collect()
+    };
+    let text = rows(None);
+    assert_eq!(
+        of_label(&text, "Query"),
+        ["Query  11  acgtaCGTACGta  23", "Query  24  cgtACgta  31"]
+    );
+    assert_eq!(
+        of_label(&text, "Sbjct"),
+        ["Sbjct  71  TACGTAACGTACG  59", "Sbjct  58  TACGTACG  51"]
+    );
+    const OPEN: &str = "<font color=\"#000000\">";
+    const CLOSE: &str = "</font>";
+    let html = rows(Some(&masks));
+    assert_eq!(
+        of_label(&html, "Query"),
+        [
+            format!("Query  11  {OPEN}acgta{CLOSE}CGTACG{OPEN}ta{CLOSE}  23"),
+            format!("Query  24  {OPEN}cgt{CLOSE}AC{OPEN}gta{CLOSE}  31"),
+        ]
+    );
+    // The spans are all that `-html` adds.
+    assert_eq!(html.replace(OPEN, "").replace(CLOSE, ""), text);
+}
+
 // Line PS item PS7c (review B3): the HSP whose values the description table and `-sorthits`'
 // identity show is the first that raises the highest bit score from 0 (`GetSeqAlignSetCalcParams`):
 // a first HSP of a NaN or negative bit score does not hide a later one above 0, and a subject

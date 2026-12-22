@@ -175,20 +175,20 @@ pub(super) fn x_set_subject_row_masks(
         // A stored `-` is a residue of the subject (`PairwiseHit::subject_stored_gaps`, in order).
         let stored = &hit.subject_stored_gaps;
         // Where the rows' Seq-ids match, `x_FillLocList` tries the query's row first: its
-        // nucleotides from the first to the last, three a residue, on the frame's strand.
+        // nucleotides from the first to the last, three a residue, on the strand of its ends
+        // (`LocRow::of_ends`): the search writes a minus frame's ends down from the high end
+        // (`query_endpoints`), so their direction is the frame's sign.
         let query = hit
             .query_seq
             .as_deref()
             .filter(|row| !row.is_empty() && pairs.matches(hit.hit.q_idx, hit.hit.s_idx))
-            .map(|row| LocRow {
-                letters: row.as_bytes(),
-                residue: move |column: usize| row.as_bytes()[column] != b'-',
-                seq_range: (
-                    hit.hit.q_start.min(hit.hit.q_end) as u64 - 1,
-                    hit.hit.q_start.max(hit.hit.q_end) as u64 - 1,
-                ),
-                plus: hit.query_frame.is_none_or(|frame| frame > 0),
-                width: 3,
+            .map(|row| {
+                LocRow::of_ends(
+                    row.as_bytes(),
+                    move |column: usize| row.as_bytes()[column] != b'-',
+                    (hit.hit.q_start, hit.hit.q_end),
+                    3,
+                )
             });
         masks.set_row(
             1,

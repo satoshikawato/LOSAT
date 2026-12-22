@@ -251,6 +251,93 @@ fn xml2_descriptions_stop_at_a_definition_line_without_a_seq_id() {
     assert!(!names.defline_thrown);
 }
 
+// Line DBID seqrank-junk (probes s5/fmt q5 and x5): blast_formatter's outfmt 5 `Hit` makes its
+// names with the run's settled rank before the report and reads the run's rank where it writes
+// the `Hit` (`SubjectNames::read_at_hit`): the run's first read of an unreadable value fails
+// there, the `Hit` is NCBI's `catch`'s (the Seq-align id, `Unknown`, `Unknown`, `Hit_len` 0) and
+// the failure is posted; a later read gives the names. A subject whose ids rank no `gi` reads
+// nothing, nor does a walk that throws at a line without a Seq-id before it ranks a `gi`.
+#[test]
+fn an_outfmt_5_hits_failed_rank_read_gives_the_catch_names_and_the_failure() {
+    use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let gb = |accession: &str| {
+        ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })
+    };
+    let line = |ids: Vec<ParsedSeqId>, title: &str| BlastDefline {
+        title: Some(title.as_bytes().to_vec()),
+        ids,
+        ..Default::default()
+    };
+    let loaded = |deflines: Vec<BlastDefline>| {
+        let id = deflines
+            .iter()
+            .flat_map(|l| &l.ids)
+            .next()
+            .cloned()
+            .unwrap();
+        ParsedSubject::of_seq_align_id(
+            DeflineSet {
+                deflines,
+                utf8: false,
+            },
+            Some(&id),
+        )
+        .unwrap()
+    };
+    let gi = ParsedSeqId::Gi(777);
+    let ranked = loaded(vec![line(vec![gi.clone(), gb("A00001")], "a")]);
+    let made = SubjectNames::of_parsed(&ranked, &[]);
+    assert_eq!(made.id, b"gi|777|gb|A00001.1|");
+    assert!(made.read.is_some());
+    let accession_only = SubjectNames::of_parsed(&loaded(vec![line(vec![gb("A00001")], "a")]), &[]);
+    assert!(accession_only.read.is_none());
+    // The walk ranks the first line's `gi`, then throws at the line without a Seq-id: a read,
+    // and the `catch`'s names either way.
+    let ranked_then_thrown = loaded(vec![
+        line(vec![gi.clone(), gb("A00001")], "a"),
+        line(vec![], "b"),
+    ]);
+    assert!(ranked_then_thrown.xml_hit().0.is_none());
+    assert!(SubjectNames::of_parsed(&ranked_then_thrown, &[])
+        .read
+        .is_some());
+    // The walk throws at the line without a Seq-id before the line with the `gi`: no read.
+    let thrown_first = loaded(vec![
+        line(vec![gb("A00001")], "a"),
+        line(vec![], "b"),
+        line(vec![gi.clone()], "c"),
+    ]);
+    let (hit, printed) = thrown_first.xml_hit();
+    assert!(hit.is_none());
+    assert_eq!(printed, crate::seqid::rank::PrintedRank::none());
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let _run = enter(RunRank::new(prefer));
+    let (caught, failed) = made.read_at_hit();
+    assert_eq!(failed, Some(RankError(param)));
+    assert_eq!(caught.id, ranked.alignment_fasta());
+    assert_eq!(
+        (&caught.title[..], &caught.accession[..]),
+        (&b"Unknown"[..], &b"Unknown"[..])
+    );
+    assert!(caught.defline_thrown);
+    let (names, failed) = made.read_at_hit();
+    assert!(std::ptr::eq(names, &made) && failed.is_none());
+}
+
 // Line PS, PS15b-7 (the arrival's scope finds a query): the names of a `Hit` that NCBI's scope
 // answers with a query's Bioseq (`SubjectNames::of_found_query`): one `HitDescr` of the query's
 // ids and title, with the accession of a best id that is not local and without one for a local

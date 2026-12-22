@@ -280,6 +280,7 @@ fn own_names() -> SubjectNames {
         unloaded: false,
         lookup_throws: None,
         given_length: None,
+        read: None,
     }
 }
 

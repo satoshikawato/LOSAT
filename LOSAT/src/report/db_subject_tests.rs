@@ -5618,7 +5618,7 @@ fn outfmt_5_catches_a_titled_line_without_a_seq_id_after_the_first_titled_line()
         ),
     ] {
         let shown = format!("{lines:?}");
-        assert_eq!(titled(lines).xml_hit().is_some(), named, "{shown}");
+        assert_eq!(titled(lines).xml_hit().0.is_some(), named, "{shown}");
     }
 }
 

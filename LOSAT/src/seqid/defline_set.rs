@@ -287,14 +287,16 @@ impl DeflineSet {
     /// `CShowBlastDefline::GetBioseqHandleDeflineAndId` (outfmt 5 `Hit_id` and `Hit_def`):
     /// the id list (`seqid_list_string`) of the first definition line with a title (of the
     /// last one when none has a title), and that title followed by ` >[gi|N|]<fasta> <title>`
-    /// for each later definition line with a title.
+    /// for each later definition line with a title. `None` where a later definition line with a
+    /// title (an empty one too) has no Seq-id: the walk throws there (the label of its null best
+    /// id, `FindBestChoice` of an empty list), after the ranks of the lines before it.
     /// `Err` where a rank of a `gi` of `rank` fails (`seqid::rank::RankSource`), as NCBI's
     /// `GetBioseqHandleDeflineAndId` throws there.
     pub fn hit_id_and_def<R: RankSource>(
         &self,
         rank: R,
         show_gi: bool,
-    ) -> Result<(Vec<u8>, Vec<u8>), R::Error> {
+    ) -> Result<Option<(Vec<u8>, Vec<u8>)>, R::Error> {
         let (mut id, mut title) = (Vec::new(), Vec::new());
         let mut is_first = true;
         for defline in &self.deflines {
@@ -306,6 +308,9 @@ impl DeflineSet {
                 continue;
             };
             if !is_first {
+                let Some(best) = defline.display_id_with(rank)? else {
+                    return Ok(None);
+                };
                 title.extend_from_slice(b" >");
                 let gi = defline.gi();
                 if show_gi && gi > 0 {
@@ -313,15 +318,13 @@ impl DeflineSet {
                     number(&mut title, gi);
                     title.push(b'|');
                 }
-                if let Some(best) = defline.display_id_with(rank)? {
-                    fasta(best, &mut title);
-                }
+                fasta(best, &mut title);
                 title.push(b' ');
             }
             title.extend_from_slice(text);
             is_first = false;
         }
-        Ok((id, title))
+        Ok(Some((id, title)))
     }
 }
 

@@ -7396,38 +7396,38 @@ impl ParsedSubject {
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:281-298
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:399-407
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-407
     // `GetBioseqHandleDeflineAndId` takes the id list of each line while no line had a title
     // (an empty list gives an empty string) and the label of the best id of each titled line
     // after the first titled one: a line without a Seq-id throws only there (its best id is
-    // null), and the `Hit`'s `catch` writes the Seq-align id, `Unknown`, `Unknown` and 0.
+    // null), and the `Hit`'s `catch` writes the Seq-align id, `Unknown`, `Unknown` and 0. A rank
+    // of a `gi` that fails throws into the same `catch` (probe of line DBID seqrank-junk s5/fmt
+    // q5: `Unknown`, `Unknown`, 0), after the read's post.
     /// The outfmt 5 `Hit_id` and `Hit_def` (`DeflineSet::hit_id_and_def` with the GIs shown;
     /// an empty `Hit_def` is written `No definition line`) and `Hit_accession` (the label of
-    /// the `Score`-best id of the subject Bioseq, without its version; a `general` id's tag).
-    /// `None` where a definition line without a Seq-id has a title (an empty one too) and comes
-    /// after the first line with a title: the `Hit` is NCBI's `catch`'s
-    /// (`blast_xml::SubjectNames::of_parsed`).
-    pub fn xml_hit(&self) -> Option<(Vec<u8>, Vec<u8>, Vec<u8>)> {
-        let mut titled = false;
-        for defline in &self.set.deflines {
-            if defline.title.is_none() {
-                continue;
+    /// the `Score`-best id of the subject Bioseq, without its version; a `general` id's tag),
+    /// made with the rank that the `Hit` makes them with (`SubjectRank::made_noting`, which reads
+    /// nothing), and the read of the run's rank that the `Hit`'s making makes where it ranks a
+    /// `gi` (`blast_xml::SubjectNames::read_at_hit`). The names are `None` where a definition line
+    /// without a Seq-id has a title (an empty one too) and comes after the first line with a title:
+    /// the `Hit` is NCBI's `catch`'s (`blast_xml::SubjectNames::of_parsed`), after the ranks of the
+    /// lines before it.
+    pub fn xml_hit(
+        &self,
+    ) -> (
+        Option<(Vec<u8>, Vec<u8>, Vec<u8>)>,
+        crate::seqid::rank::PrintedRank,
+    ) {
+        self.rank.made_noting(|rank| {
+            let Ok(names) = self.set.hit_id_and_def(rank, true);
+            let (id, def) = names?;
+            let mut accession = Vec::new();
+            let Ok(best) = find_best(&self.target().ids, |id| text_score_with(rank, id));
+            if let Some(best) = best {
+                label::format_label(best, false, &mut accession);
             }
-            if titled && defline.ids.is_empty() {
-                return None;
-            }
-            titled = true;
-        }
-        // A rank of a `gi` that fails (`SubjectRank::Run`) throws there too, into the same
-        // `catch` (probe of line DBID seqrank-junk s5/fmt q5: `Unknown`, `Unknown`, 0).
-        let (id, def) = self.set.hit_id_and_def(self.rank, true).ok()?;
-        let mut accession = Vec::new();
-        if let Some(best) =
-            find_best(&self.target().ids, |id| text_score_with(self.rank, id)).ok()?
-        {
-            label::format_label(best, false, &mut accession);
-        }
-        Some((id, def, accession))
+            Some((id, def, accession))
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:365-388

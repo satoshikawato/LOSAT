@@ -128,6 +128,12 @@ pub struct SubjectNames {
     /// (`XmlHit::of`): that of the sequence that the lookup of the Seq-align id gives, where its
     /// Bioseq's build throws (`of_thrown`, `ParsedSubject::given_length`); `None` for the others.
     pub given_length: Option<usize>,
+    /// The read of the run's rank that outfmt 5's making of the `Hit` makes, where it ranks a
+    /// `gi` (`ParsedSubject::xml_hit`: blast_formatter's subjects with parsed Seq-ids), with the
+    /// names of NCBI's `catch` that a failed read gives (`read_at_hit`); `None`: the making reads
+    /// nothing. XML2 and JSON do not read it (they write `descriptions`). Boxed: almost every
+    /// `Hit` reads nothing.
+    pub read: Option<Box<(crate::seqid::rank::PrintedRank, SubjectNames)>>,
 }
 
 impl SubjectNames {
@@ -161,6 +167,7 @@ impl SubjectNames {
             unloaded: false,
             lookup_throws: None,
             given_length: None,
+            read: None,
         })
     }
 
@@ -190,6 +197,7 @@ impl SubjectNames {
             unloaded: false,
             lookup_throws: None,
             given_length: None,
+            read: None,
         }
     }
 
@@ -332,6 +340,7 @@ impl SubjectNames {
             unloaded: false,
             lookup_throws: None,
             given_length: None,
+            read: None,
         })
     }
 
@@ -406,6 +415,7 @@ impl SubjectNames {
             unloaded: false,
             lookup_throws: None,
             given_length: None,
+            read: None,
         }
     }
 
@@ -454,10 +464,16 @@ impl SubjectNames {
             });
         }
         let volume_taxids = subject.volume_taxids();
-        let Some((id, title, accession)) = subject.xml_hit() else {
+        let (hit, printed) = subject.xml_hit();
+        // The `catch`'s names that a failed read of the run's rank gives (outfmt 5 alone reads
+        // `read`, so the XML2 descriptions are not kept twice).
+        let read = (printed != crate::seqid::rank::PrintedRank::none())
+            .then(|| Box::new((printed, Self::of_unknown(subject.alignment_fasta()))));
+        let Some((id, title, accession)) = hit else {
             return SubjectNames {
                 descriptions,
                 volume_taxids,
+                read,
                 ..Self::of_unknown(subject.alignment_fasta())
             };
         };
@@ -473,6 +489,23 @@ impl SubjectNames {
             unloaded: false,
             lookup_throws: None,
             given_length: None,
+            read,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-407
+    /// The names that outfmt 5's `Hit` writes, after the read of the run's rank that its making
+    /// makes (`read`): these, or where the read fails (the run's first of an unreadable value)
+    /// those of NCBI's `catch` (the Seq-align id, `Unknown`, `Unknown`, `Hit_len` 0) with the
+    /// failure, whose post NCBI writes inside the read, before the `Hit`.
+    pub fn read_at_hit(&self) -> (&SubjectNames, Option<crate::seqid::rank::RankError>) {
+        match &self.read {
+            Some(read) => match read.0.read() {
+                Ok(()) => (self, None),
+                Err(error) => (&read.1, Some(error)),
+            },
+            None => (self, None),
         }
     }
 }
@@ -523,6 +556,7 @@ impl HitNames {
             unloaded: names.unloaded,
             lookup_throws: names.lookup_throws.clone(),
             given_length: names.given_length,
+            read: None,
         }))
     }
 

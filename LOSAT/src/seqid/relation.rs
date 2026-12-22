@@ -1165,8 +1165,8 @@ pub(crate) struct AddedHandles {
 /// Items under the keys of their `CSeq_id_Handle`s (`hash_handle_bytes` of the `mask_handle_key`
 /// bytes): the first item of each key, and the first item of each other handle whose key an
 /// earlier handle took, as a key is only a hash of the handle, which two handles may share. The
-/// one form of finding a handle by its key, the item confirmed by the handle itself
-/// ([`AddedHandles`]: a Bioseq whose ids hold the handle; [`HandleSet`]: the handle's bytes).
+/// one form in which [`AddedHandles`] and [`HandleSet`] find a handle by its key, the item
+/// confirmed by the handle itself (a Bioseq whose ids hold the handle; the handle's bytes).
 #[derive(Debug, Default)]
 struct HandleKeys {
     /// The first item of each key.
@@ -1215,7 +1215,10 @@ impl HandleKeys {
 /// handles of a run's `@SQ` lines (`report::sam`). Each handle's bytes are kept once, after their
 /// length, in one buffer, found by the handle's key ([`HandleKeys`]) and compared whole: two
 /// handles whose keys are equal are two handles where their bytes differ. Nothing is allocated
-/// until a handle is added.
+/// until a handle is added. The set keeps the bytes because a search holds no other copy: the
+/// references of SAM's default mode are queries, which a search drops batch by batch, and an
+/// `@SQ` line's name does not tell its handle (`gb|AF000001.1|`, `gb|AF000001.1|NAME` and
+/// `lcl|AF000001.1` are three handles named `AF000001.1`).
 #[derive(Debug, Default)]
 pub(crate) struct HandleSet {
     /// The handles by their keys, each item the start of the handle in `bytes`.

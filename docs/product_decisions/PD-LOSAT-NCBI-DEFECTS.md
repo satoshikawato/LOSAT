@@ -1776,11 +1776,14 @@ do not build it in the tabular formats, and NCBI and LOSAT agree there, as excep
    `fAllowConcatenatedGZip`), but its bzip2 and zstd streams stop after the first stream or
    frame and drop the rest without a message: `cat a.fa.bz2 b.fa.bz2` and `cat a.fa.zst
    b.fa.zst` each build a database of the first file's sequence only (probe 2026-11-04,
-   `docs/evidence/compressed_input/README.md`; pbzip2 and pzstd write such files for any input
-   above their block size). A valid result exists and can be checked: the database makeblastdb
-   builds from the same bytes in one stream, or from the plain file. LOSAT reads every stream
-   and frame (`blastinput::compressed`), so `losat makeblastdb -in parts.fna.bz2` equals
-   `makeblastdb -in parts.fna`; a single-stream file builds the same files as makeblastdb
+   `docs/evidence/compressed_input/README.md`; pbzip2 writes such files for any input above its
+   block size; a pzstd file, which starts with a skippable frame, builds no database at all,
+   `PD-LOSAT-NCBI-DEFECTS #2193`). A valid result exists and can be checked: the database
+   makeblastdb builds from the same bytes in one stream, or from the plain file. LOSAT reads every
+   stream and frame (`blastinput::compressed`; a frame whose window is over 128 MiB and that the
+   one-pass rule does not cover is refused, `PD-LOSAT-NCBI-DEFECTS #2193`), so
+   `losat makeblastdb -in parts.fna.bz2` equals `makeblastdb -in parts.fna`; a single-stream file
+   builds the same files as makeblastdb
    (`LOSAT/tests/cli_smoke.rs`, `makeblastdb_reads_compressed_inputs_as_makeblastdb_does`).
    Line GZ, DECISIONS 9 (Owner-delegated).
 

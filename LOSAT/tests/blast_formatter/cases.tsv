@@ -4623,6 +4623,27 @@ wkfl3_N2_src_0	-archive in/wkfl3_N2_src.asn -outfmt 0
 wkfl3_N2t_5	-archive in/wkfl3_N2t.asn -outfmt 5
 wkfl3_N3_src_5	-archive in/wkfl3_N3_src.asn -outfmt 5
 wkfl3_N3t_0	-archive in/wkfl3_N3t.asn -outfmt 0
+# Rows wkfl3_Fa_15 to wkfl3_Fs_16 (agents WKFL3-16a and WKFL3-16b) of review 6 of item WKF-L3 (line RG-F3, ad-RG-F3-89, 2026-12-23): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes (remaining-gaps-20261112/F/f3/tmp/wkfl3/i16/tools/run.py; archives by i16/tools/mk.py from tmp/wkfl3/i13/cells/N2x.asn = in/wkfl3_Fa.asn to in/wkfl3_Fs.asn; rc 0, stderr empty). Query Bioseqs lcl|Query_k with the -subject Bioseqs S0 {gb|AB000001.1|}, S1 {gb|AB000001.1|NAMEX, gb|AB000004.1|} and S2 {gb|AB000003.1|} (equal letters), without a database, in the objects of one archive: XML2 and JSON format every object in one scope and add the -subject sequences again before each object 2..N, so that a later lookup of a subject Seq-id that an earlier lookup resolved (object 1's prefetch and the lookups of its reports written before, or an object's prefetch) keeps that sequence, also from an earlier object, and one that none resolved finds two copies: its hit shows the Seq-id alone with HSPs without alignment, its len the sequence's. in/wkfl3_Fa.asn: object 1 Q1 x NAMEX, object 2 Q2 x gb1 (each its prefetch's sequence); in/wkfl3_Fb.asn: Q1 x gb1, then Q2 x NAMEX, gb3, gb1 (the third hit S0, kept); in/wkfl3_Fc.asn: Q1 x NAMEX, then Q2 x NAMEX, gb3, gb1 (the third hit two copies); in/wkfl3_Fd.asn: Q1 x NAMEX, gb3, gb1 and Q3 x gb3, then Q2 x gb1 (S1, kept from object 1's first report); in/wkfl3_Fe.asn: as Fd with Q2 x gb3 (the family not split); in/wkfl3_Fg.asn: three objects Q1 x gb1, Q2 x gb3, Q3 x NAMEX, gb3, gb1 (the third hit S0, kept from object 1); in/wkfl3_Fh.asn: object 1 as Fd, then Q2 x gb3, Q3 x gb1 (S1); in/wkfl3_Fs.asn: one object Q2 x NAMEX, gb3, gb1 (the third hit S1, found before).
+wkfl3_Fa_15	-archive in/wkfl3_Fa.asn -outfmt 15
+wkfl3_Fa_16	-archive in/wkfl3_Fa.asn -outfmt 16
+wkfl3_Fb_15	-archive in/wkfl3_Fb.asn -outfmt 15
+wkfl3_Fb_16	-archive in/wkfl3_Fb.asn -outfmt 16
+wkfl3_Fb_13	-archive in/wkfl3_Fb.asn -outfmt 13 -out @OUT@/o.json
+wkfl3_Fb_14	-archive in/wkfl3_Fb.asn -outfmt 14 -out @OUT@/o.xml
+wkfl3_Fc_15	-archive in/wkfl3_Fc.asn -outfmt 15
+wkfl3_Fc_16	-archive in/wkfl3_Fc.asn -outfmt 16
+wkfl3_Fc_13	-archive in/wkfl3_Fc.asn -outfmt 13 -out @OUT@/o.json
+wkfl3_Fc_14	-archive in/wkfl3_Fc.asn -outfmt 14 -out @OUT@/o.xml
+wkfl3_Fd_15	-archive in/wkfl3_Fd.asn -outfmt 15
+wkfl3_Fd_16	-archive in/wkfl3_Fd.asn -outfmt 16
+wkfl3_Fe_15	-archive in/wkfl3_Fe.asn -outfmt 15
+wkfl3_Fe_16	-archive in/wkfl3_Fe.asn -outfmt 16
+wkfl3_Fg_15	-archive in/wkfl3_Fg.asn -outfmt 15
+wkfl3_Fg_16	-archive in/wkfl3_Fg.asn -outfmt 16
+wkfl3_Fh_15	-archive in/wkfl3_Fh.asn -outfmt 15
+wkfl3_Fh_16	-archive in/wkfl3_Fh.asn -outfmt 16
+wkfl3_Fs_15	-archive in/wkfl3_Fs.asn -outfmt 15
+wkfl3_Fs_16	-archive in/wkfl3_Fs.asn -outfmt 16
 # Rows of item XSUB (line RG-F3, agent XSUB-1 of ad-RG-F3-77, 2026-12-09): the subjects of the XML2 and JSON search target (-outfmt 13 to 16) of -subject archives whose definition lines carry two Seq-ids. NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each row run twice with identical bytes. The archives were written by NCBI BLAST+ 2.17.0's own searches with -parse_deflines -outfmt 11 (by remaining-gaps-20261112/F/f3/tmp/xsub/tools/mk_stage.py): in/xsub_bp_gA.asn (blastp, subject gi|123|gb|AAA00001.1|), in/xsub_bn_two.asn (blastn, subjects gi|123|gb|AAA00001.1| and ref|NM_000002.1|gb|AAB00002.1|), in/xsub_tn_gG.asn (tblastn, subject gi|123|gnl|mydb|abc1), in/xsub_bp_rA.asn (blastp, subject ref|NP_000001.1|gb|AAA00001.1|), in/xsub_bp_gL.asn (blastp, subject gi|123|lcl|loc1). NCBI names each subject by the id of its Seq-loc, the BestRank best of the Bioseq's ids (a gi before an accession, a GenBank accession before a RefSeq one), as its searches do.
 xsub_bp_gA_13	-archive in/xsub_bp_gA.asn -outfmt 13 -out @OUT@/o
 xsub_bp_gA_14	-archive in/xsub_bp_gA.asn -outfmt 14 -out @OUT@/o

@@ -6107,15 +6107,35 @@ mod each_format_alone {
         assert!(archive.shows_one(&FoundWriter::Annots));
         assert!(archive.shows_one(&FoundWriter::SubjectArchive));
         assert!(archive.shows_shown());
-        // Other programs keep their narrower rules for the pairwise report (`finds_of`): a writer
-        // that does not write the find still refuses it beside the others.
-        let tblastx = FoundWriters {
-            program: Program::Tblastx,
-            ..pairs(FoundWriter::Pairwise, FoundWriter::Table(None))
+        // Every program's pairwise report writes the find (`finds_of`, line RG item X7-3 PR-D:
+        // TBLASTX's `db.x73.tbx.own_lcl.mp2d.f0`, TBLASTN's `db.x73.tbn.own_lcl.mp2d.f0`, BLASTX's
+        // `db.x73.bx.own_lcl.mp2d.f0`), beside the others too; a writer that does not write the
+        // find still refuses it beside them: TBLASTN's BLAST XML, whose rows do not read the found
+        // query (`rows_read_found`), and its default table (`tabular_shows`).
+        for program in [Program::Tblastx, Program::Tblastn, Program::Blastx] {
+            let set = FoundWriters {
+                program,
+                ..pairs(FoundWriter::Pairwise, FoundWriter::Table(None))
+            };
+            assert!(set.shows_one(&FoundWriter::Pairwise), "{program:?}");
+            assert_eq!(
+                set.shows_one(&FoundWriter::Table(None)),
+                program == Program::Tblastx,
+                "{program:?}"
+            );
+            assert_eq!(
+                set.shows_shown(),
+                program == Program::Tblastx,
+                "{program:?}"
+            );
+        }
+        let tblastn = FoundWriters {
+            program: Program::Tblastn,
+            ..pairs(FoundWriter::Pairwise, FoundWriter::Structured)
         };
-        assert!(!tblastx.shows_one(&FoundWriter::Pairwise));
-        assert!(tblastx.shows_one(&FoundWriter::Table(None)));
-        assert!(!tblastx.shows_shown());
+        assert!(tblastn.shows_one(&FoundWriter::Pairwise));
+        assert!(!tblastn.shows_one(&FoundWriter::Structured));
+        assert!(!tblastn.shows_shown());
     }
 
     #[test]
@@ -6567,11 +6587,12 @@ mod each_format_alone {
             minus: false,
         };
         let oid = || crate::seqdb::Oid::of_unrestricted(5);
-        // TBLASTX's `[Annots, Pairwise]` fails as a set (its pairwise report writes no own-id find,
-        // `finds_of`, and no generated-id find, `PAIRWISE_EFFECT`), `Annots` passes.
+        // TBLASTN's `[Annots, Structured]` fails as a set (its BLAST XML writes no own-id find,
+        // `finds_of`, and no generated-id find, `XML_EFFECT`: its rows do not read the found
+        // query, `rows_read_found`), `Annots` passes.
         let set = FoundWriters {
-            program: Program::Tblastx,
-            ..call(vec![FoundWriter::Annots, FoundWriter::Pairwise])
+            program: Program::Tblastn,
+            ..call(vec![FoundWriter::Annots, FoundWriter::Structured])
         };
         for is_generated in [false, true] {
             let walk_of = |seen: &mut FoundShown, writers: &FoundWriters<'_>| {
@@ -6626,8 +6647,9 @@ mod each_format_alone {
     // `pir||AB12`: a `pir` accession that packs, which `relation::weak_match_holds` does not take)
     // and one found by several queries (`gb|AAQ00002|`) passes for a set of formats if and only if
     // it passes for each format of the set alone; a format that writes no own or weak find
-    // (TBLASTX's pairwise report) fails the own and weak finds alone and in its sets, and the
-    // `-subject` archive, which writes them (line RG-XT item X7-6c), passes them.
+    // (TBLASTN's BLAST XML, whose rows do not read the found query) fails the own and weak finds
+    // alone and in its sets, and the `-subject` archive, which writes them (line RG-XT item
+    // X7-6c), and TBLASTX's pairwise report, which writes them (line RG item X7-3 PR-D), pass them.
     #[test]
     fn an_own_weak_superset_or_several_find_passes_for_a_set_if_and_only_if_for_each_format() {
         use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
@@ -6686,6 +6708,10 @@ mod each_format_alone {
             program: Program::Tblastx,
             ..call(set)
         };
+        let tblastn = |set| FoundWriters {
+            program: Program::Tblastn,
+            ..call(set)
+        };
         let sets = [
             call(vec![FoundWriter::Annots, FoundWriter::SubjectArchive]),
             call(vec![FoundWriter::Annots, FoundWriter::Pairwise]),
@@ -6694,6 +6720,8 @@ mod each_format_alone {
             call(vec![FoundWriter::SubjectArchive, FoundWriter::Pairwise]),
             tblastx(vec![FoundWriter::Annots, FoundWriter::Pairwise]),
             tblastx(vec![FoundWriter::Pairwise, FoundWriter::SubjectArchive]),
+            tblastn(vec![FoundWriter::Annots, FoundWriter::Structured]),
+            tblastn(vec![FoundWriter::Structured, FoundWriter::Pairwise]),
         ];
         for writers in sets {
             for id in ids {
@@ -6709,11 +6737,12 @@ mod each_format_alone {
                 );
             }
         }
-        // TBLASTX's pairwise report writes no own or weak find: an own and a weak find fail in its
-        // sets and alone, and the other format passes alone; the archive of a `-subject` search
-        // writes them, alone and beside the Seq-annots.
-        let both = tblastx(vec![FoundWriter::Annots, FoundWriter::Pairwise]);
+        // TBLASTN's BLAST XML writes no own or weak find: an own and a weak find fail in its sets
+        // and alone, and the other format passes alone; the archive of a `-subject` search writes
+        // them, alone and beside the Seq-annots, and so does TBLASTX's pairwise report.
+        let both = tblastn(vec![FoundWriter::Annots, FoundWriter::Structured]);
         let archive = call(vec![FoundWriter::Annots, FoundWriter::SubjectArchive]);
+        let pairwise = tblastx(vec![FoundWriter::Annots, FoundWriter::Pairwise]);
         // `refuse_id_of_a_query`'s words: an own id's and a weak id's.
         for (id, words) in [
             ("gb|AAQ00001.1|", "has the Seq-id of"),
@@ -6722,6 +6751,11 @@ mod each_format_alone {
             assert!(checked(id, &archive).is_ok(), "{id}");
             assert!(
                 checked(id, &archive.view(|format| format == 1)).is_ok(),
+                "{id}"
+            );
+            assert!(checked(id, &pairwise).is_ok(), "{id}");
+            assert!(
+                checked(id, &pairwise.view(|format| format == 1)).is_ok(),
                 "{id}"
             );
             let refusal = checked(id, &both).unwrap_err();

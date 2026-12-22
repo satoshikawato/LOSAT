@@ -562,7 +562,9 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
 // record (the same ids, title and letters: LOSAT's own rule for `-db`, Owner-delegated, the
 // criterion of Owner decision 15, which X7-6 superseded for `-subject`, Q-X76-15=A) both are the
 // same bytes, and every format of LOSAT Web's call (outfmt 5 its own, then 6, 7, 11 and 0) writes
-// as its command line alone, in BLASTP, BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5;
+// as its command line alone, in BLASTP, BLASTN and TBLASTX (rows `db.x72h.*` hold NCBI's outfmt 5,
+// and TBLASTX's pairwise report, which writes each query's self-hit in its own batch from the
+// found query's record since line RG item X7-3 PR-D, `db.x72h.tx.self.f0`;
 // PSIBLAST's outfmt 5, which cuts the hit lists before each round's PSSM, is searched apart from
 // its other formats by LOSAT Web and the library, `BlastpApp::search_cuts`: its row
 // `db.x72h.ps.self.f5` checks it alone). Where the later query's title is another
@@ -576,21 +578,19 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
     }
     const FIXTURES: &str = "tests/db_search/x72h";
     // The formats of the call, each with whether its command line alone refuses.
-    let web = |xml: bool, pairwise: bool| {
+    let web = |xml: bool| {
         [
             ("5", xml),
             ("6", false),
             ("7", false),
             ("11", false),
-            ("0", pairwise),
+            ("0", false),
         ]
     };
-    // TBLASTX's pairwise report alone refuses the self-hit of each query in its own batch, which
-    // NCBI writes (Owner decision 19, a known difference that this item leaves).
-    for (program, query, database, pairwise) in [
-        ("blastp", "self_p.faa", "self_p", false),
-        ("blastn", "self_n.fna", "self_n", false),
-        ("tblastx", "self_n.fna", "self_n", true),
+    for (program, query, database) in [
+        ("blastp", "self_p.faa", "self_p"),
+        ("blastn", "self_n.fna", "self_n"),
+        ("tblastx", "self_n.fna", "self_n"),
     ] {
         eprintln!("{program}");
         let (query, database) = (
@@ -606,7 +606,7 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
             &database,
             "-parse_deflines",
         ];
-        assert_formats_as_alone_with(&argv, &web(false, pairwise), true);
+        assert_formats_as_alone_with(&argv, &web(false), true);
     }
     let query = format!("{FIXTURES}/self_p_title.faa");
     let database = format!("{FIXTURES}/self_p");
@@ -629,5 +629,5 @@ fn a_self_search_writes_each_format_where_a_later_batchs_query_is_the_sequences_
         ),
         "{refusal}"
     );
-    assert_formats_as_alone_with(&argv, &web(true, false), true);
+    assert_formats_as_alone_with(&argv, &web(true), true);
 }

@@ -5,12 +5,17 @@
 //! The rank of a `gi` id depends on two parameters of NCBI's, which the environment variables
 //! `SEQ_ID_PREFER_ACCESSION_OVER_GI` and `SEQ_ID_AVOID_GI` set (Seq_id.cpp:3393-3413): when either
 //! is true, a `gi` id is the worst of each rank here (`GiRank::Last`). NCBI reads them once, at
-//! their first use, for the whole process. LOSAT's one reader is the application start of the
-//! process (`blastinput::ncbi_environment::ApplicationStart::of_process`, the command line's and
-//! the library's), which installs the rank for the process here (`install`); LOSAT Web, which
-//! has no environment, installs none and keeps NCBI's default (`GiRank::Default`). (The registry
-//! spellings of the two parameters are refused by `ncbi_environment`.)
+//! their first use, for the whole process, which is one run. LOSAT's rank is a setting of a run:
+//! the application start's (`blastinput::ncbi_environment::ApplicationSettings::gi_rank`), which
+//! the command line's process installs for itself (`install`, `cli::main_entry`) and a library
+//! call enters for the threads that run it (`enter`: `api::start::CallStart::enter`, the tools'
+//! `ncbi_app::run_app` and makeblastdb's run; `utils::threading::with_search_pool` hands it to the
+//! workers of the call's searches, `adopt`). Two calls in one process, one after the other or at
+//! once on several threads, each rank with their own start's value. LOSAT Web, which has no
+//! environment, ranks with NCBI's default (`GiRank::Default`). (The registry spellings of the two
+//! parameters are refused by `ncbi_environment`.)
 
+use std::cell::Cell;
 use std::sync::OnceLock;
 
 use super::model::ParsedSeqId;
@@ -28,23 +33,58 @@ pub enum GiRank {
     Last,
 }
 
-/// The rank of the process (`install`), read where a rank is computed (`gi_rank`): NCBI's
-/// parameters are process-wide and read once. A write-once cell, as the crate keeps the other
-/// settings of a process's start (`ncbi_environment`'s `TERMINAL_STDERR`): every rank function
-/// reads it, and passing the value through each of their callers would change about 180 call
-/// sites without changing a result.
-static GI_RANK: OnceLock<GiRank> = OnceLock::new();
+/// The rank of the command line's process, its one run (`install`).
+static PROCESS: OnceLock<GiRank> = OnceLock::new();
 
-/// Installs `rank` as the rank of this process. Only the application start of the process calls
-/// it (`ApplicationStart::of_process`); the first call holds, as NCBI keeps the value its first
-/// read of the parameters gave.
-pub fn install(rank: GiRank) {
-    let _ = GI_RANK.set(rank);
+thread_local! {
+    /// The rank of the library call whose code this thread runs (`enter`, `adopt`).
+    static CURRENT: Cell<Option<GiRank>> = const { Cell::new(None) };
 }
 
-/// The installed rank, NCBI's default where none was installed (LOSAT Web, unit tests).
-fn gi_rank() -> GiRank {
-    GI_RANK.get().copied().unwrap_or_default()
+/// Installs `rank` as the rank of the command line's process, its one run (`cli::main_entry`,
+/// after the start); the first call holds, as NCBI keeps the value of its first read.
+pub fn install(rank: GiRank) {
+    let _ = PROCESS.set(rank);
+}
+
+/// This thread runs a run of the rank `rank` (a library call's) until the guard is dropped,
+/// which gives the thread back the rank it had.
+pub fn enter(rank: GiRank) -> RankGuard {
+    RankGuard {
+        before: CURRENT.with(|current| current.replace(Some(rank))),
+    }
+}
+
+/// The guard of `enter`.
+#[must_use]
+pub struct RankGuard {
+    before: Option<GiRank>,
+}
+
+impl Drop for RankGuard {
+    fn drop(&mut self) {
+        CURRENT.with(|current| current.set(self.before));
+    }
+}
+
+/// The rank of the library call that this thread runs (`None`: the command line's), to hand to
+/// the threads that work for the same run (`adopt`).
+pub fn entered() -> Option<GiRank> {
+    CURRENT.with(Cell::get)
+}
+
+/// A thread made for one search of a run (a worker of its pool, `with_search_pool`) takes that
+/// run's rank (`entered` on the thread that made it) for the rest of its life.
+pub fn adopt(rank: Option<GiRank>) {
+    CURRENT.with(|current| current.set(rank));
+}
+
+/// The rank of the run whose code this thread runs: the library call's that it entered, else
+/// the command line's process's, else NCBI's default (LOSAT Web, unit tests).
+pub fn gi_rank() -> GiRank {
+    entered()
+        .or_else(|| PROCESS.get().copied())
+        .unwrap_or_default()
 }
 
 // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:733
@@ -118,8 +158,8 @@ fn adjust_score(id: &ParsedSeqId, base_score: i32) -> i32 {
 }
 
 // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:753-779
-/// `CSeq_id::Score` (= `WorstRank`, `TextScore`) with the process's rank of a `gi`
-/// (`install`): lower is better.
+/// `CSeq_id::Score` (= `WorstRank`, `TextScore`) with the run's rank of a `gi`
+/// (`gi_rank`): lower is better.
 pub fn text_score(id: &ParsedSeqId) -> i32 {
     text_score_in(gi_rank(), id)
 }
@@ -129,7 +169,7 @@ fn text_score_in(rank: GiRank, id: &ParsedSeqId) -> i32 {
     adjust_score(id, base_text_score(rank, id))
 }
 
-/// `CSeq_id::BestRank` (`BestRankScore`) with the process's rank of a `gi`: lower is better.
+/// `CSeq_id::BestRank` (`BestRankScore`) with the run's rank of a `gi`: lower is better.
 pub fn best_rank_score(id: &ParsedSeqId) -> i32 {
     best_rank_score_in(gi_rank(), id)
 }
@@ -191,7 +231,7 @@ fn base_fasta_na_score(rank: GiRank, id: &ParsedSeqId) -> i32 {
     }
 }
 
-/// `CSeq_id::FastaAARank` (`FastaAAScore`) with the process's rank of a `gi`: the id
+/// `CSeq_id::FastaAARank` (`FastaAAScore`) with the run's rank of a `gi`: the id
 /// `CFastaOstream` writes first for a protein; lower is better.
 pub fn fasta_aa_score(id: &ParsedSeqId) -> i32 {
     fasta_aa_score_in(gi_rank(), id)

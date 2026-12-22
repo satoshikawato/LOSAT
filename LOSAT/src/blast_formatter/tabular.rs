@@ -3862,6 +3862,7 @@ fn subject_entries<'d>(
                         length: &*records.length_of,
                         parsed: &[],
                         records: &records.records,
+                        seen: Default::default(),
                     }
                     .values(index, spec, PROGRAM)?,
                 }

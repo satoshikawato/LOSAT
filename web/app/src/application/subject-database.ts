@@ -1,7 +1,7 @@
 // "Make database" on the Subject FASTA (line WUX, WUX-1b, 2026-12-01): a BLAST database of the subject, made in the browser by
 // makeblastdb, the engine of Tools > makeblastdb, and put into the form's Database field through the hand-over of "Use as Database
-// (-db)" (coordinator.madeDatabase, SearchDraft.setSubjectDatabaseFiles). Pressed only: no size rule, no suggestion, never
-// switched by itself. The database replaces the subject only when the run completes with the subject the press made it of
+// (-db)" (coordinator.madeDatabase, SearchDraft.setSubjectDatabaseFiles). Pressed only, never switched by itself: no size rule
+// among the inputs that can be searched as FASTA, and a suggestion only on one that is too large for it (DW-62). The database replaces the subject only when the run completes with the subject the press made it of
 // (sameSubject); otherwise it stays in Results ("Use as Database (-db)"). Removing an input of the subject cancels the run; any
 // other change lets it end.
 
@@ -10,7 +10,8 @@ import { buildMakeblastdbArgv } from '../domain/tool-argv';
 import { seqdbNameList } from '../domain/list-flags';
 import { isTerminal, type ToolRunRecord } from '../domain/run';
 import { failureSentence } from './availability';
-import { isToolRun, type AppState, type EnqueueResult, type MadeDatabase, type ToolRequest } from './coordinator';
+import type { AppState, EnqueueResult, MadeDatabase, ToolRequest } from './coordinator';
+import { isToolRun } from './run-kept';
 import { sameSubject, subjectForDatabase, type SearchDraft, type SubjectDatabaseInput, type SubjectForDatabase } from './draft';
 import { Store } from './store';
 
@@ -25,12 +26,14 @@ const STDERR_BYTES = 4096;
 
 /**
  * What the page shows of `Make database`: nothing (`idle`), a database being made of `subject` (`runId` once it is queued,
- * `waitingFor` the run ahead of it while it waits), or why the last one was not made. The page shows a job only beside the
- * subject it is for (sameSubject).
+ * `queued` while its run waits for the engine), or why the last one was not made. The page shows a job only beside the
+ * subject it is for (sameSubject), and says what it waits for from the coordinator's state (`runs`) by ui/run-phase.ts
+ * `makeDatabaseWaiting`, as a waiting run and output say it: a run, an output being made from an archive, or the self-test,
+ * while its run is queued and before it has one.
  */
 export type SubjectDatabaseState =
   | { readonly status: 'idle' }
-  | { readonly status: 'making'; readonly subject: SubjectForDatabase; readonly runId?: string; readonly waitingFor?: number }
+  | { readonly status: 'making'; readonly subject: SubjectForDatabase; readonly runId?: string; readonly queued?: true }
   | { readonly status: 'failed'; readonly subject: SubjectForDatabase; readonly message: string };
 
 export interface SubjectDatabaseDeps {
@@ -39,7 +42,8 @@ export interface SubjectDatabaseDeps {
   readonly runs: Pick<Store<AppState>, 'get' | 'subscribe'>;
   /** makeblastdb's options (`ToolEngine.describeTool`), for the Tools builder's order. */
   readonly describeTool: (tool: 'makeblastdb') => Promise<ToolDescription>;
-  readonly enqueueTool: (request: ToolRequest) => Promise<EnqueueResult>;
+  /** `Coordinator.enqueueTool`: `onQueued` gets the run's id in the step that puts the run into `runs`. */
+  readonly enqueueTool: (request: ToolRequest, onQueued: (runId: string) => void) => Promise<EnqueueResult>;
   readonly cancel: (runId: string) => void;
   readonly madeDatabase: (runId: string) => Promise<MadeDatabase>;
   readonly readToolOutputPreview: (runId: string, key: string, maxBytes: number) => Promise<{ readonly bytes: Uint8Array }>;
@@ -73,6 +77,11 @@ export class SubjectDatabase {
   private job: Job | undefined;
 
   constructor(private readonly deps: SubjectDatabaseDeps) {}
+
+  /** The coordinator's state (`SubjectDatabaseDeps.runs`): what has the engine while the job waits for it. */
+  get runs(): Pick<Store<AppState>, 'get' | 'subscribe'> {
+    return this.deps.runs;
+  }
 
   /**
    * Makes a database of the subject that the form offers it for (subjectForDatabase) and, when the run completes with that
@@ -116,22 +125,23 @@ export class SubjectDatabase {
       return;
     }
     if (job.cancelled || this.job !== job) return;
-    const queued = await this.deps.enqueueTool(request);
+    // The job follows its run from the step that queues it, before the run can start: otherwise the page would take the job's
+    // own run, once started, for one that the job waits for.
+    const queued = await this.deps.enqueueTool(request, (runId) => {
+      if (job.cancelled || this.job !== job) return;
+      job.runId = runId;
+      job.stops.push(this.deps.runs.subscribe((app) => this.follow(job, app)));
+      this.follow(job, this.deps.runs.get());
+    });
     if (job.cancelled) {
-      if (queued.ok) this.deps.cancel(queued.runId!);
+      // Cancelled before its run was queued: Cancel could not end it then.
+      if (queued.ok && job.runId === undefined) this.deps.cancel(queued.runId!);
       return;
     }
-    if (this.job !== job) return;
-    if (!queued.ok) {
-      this.fail(job, queued.message);
-      return;
-    }
-    job.runId = queued.runId!;
-    job.stops.push(this.deps.runs.subscribe((app) => this.follow(job, app)));
-    this.follow(job, this.deps.runs.get());
+    if (this.job === job && !queued.ok) this.fail(job, queued.message);
   }
 
-  /** Follows the job's run: the run ahead while it waits, then its end. */
+  /** Follows the job's run: whether it waits, then its end. */
   private follow(job: Job, app: AppState): void {
     if (this.job !== job) return;
     const view = app.runs.find((run) => run.snapshot.runId === job.runId);
@@ -144,11 +154,10 @@ export class SubjectDatabase {
       void (view.status === 'completed' ? this.completed(job) : this.failed(job, view.record));
       return;
     }
-    const ahead = view.status === 'queued' ? app.runs.find((other) => !isTerminal(other.status) && other.status !== 'queued') : undefined;
-    const waitingFor = ahead?.snapshot.number;
+    const queued = view.status === 'queued';
     const shown = this.state.get();
-    if (shown.status === 'making' && shown.runId === job.runId && shown.waitingFor === waitingFor) return;
-    this.state.set({ status: 'making', subject: job.subject, runId: job.runId!, ...(waitingFor === undefined ? {} : { waitingFor }) });
+    if (shown.status === 'making' && shown.runId === job.runId && (shown.queued === true) === queued) return;
+    this.state.set({ status: 'making', subject: job.subject, runId: job.runId!, ...(queued ? { queued } : {}) });
   }
 
   /** The run completed: the database replaces the subject in the form if the subject is still the one it was made of. */

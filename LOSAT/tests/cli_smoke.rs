@@ -379,6 +379,93 @@ fn blastp_ungapped_length_zero_hsp_at_subject_start_ends_with_ncbi_exception() {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637,1855-1860
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:459-463
+// NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:1403-1437
+// The search above with `-parse_deflines` and a subject that the scope finds weakly as the query
+// (`gb|KCW1|` for `gb|KCW1.1|`): NCBI remaps every `-subject` pair, also without `-subject_loc`
+// or with an interval from the first letter, and its mapper keeps this pair at the searched
+// coordinates, so the HSP of length 0 at the subject's first letter throws nothing (line WUX
+// items D-59-3, D-59-11; review 7 Medium-1). The official NCBI BLAST+ 2.17.0 binary exits 0 with
+// the same 701 rows (fixture `bp.len0.kept.6.out`) with no `-subject_loc`, with `1-134`, and
+// with one letter put before the subject and `2-135`; a subject that the remap moves (`lcl|other`)
+// still throws (exit 255, nothing on stdout).
+#[test]
+fn blastp_ungapped_length_zero_hsp_of_a_kept_pair_at_subject_start_throws_nothing() {
+    let rows = std::fs::read(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/outfmt0/bp.len0.kept.6.out"),
+    )
+    .expect("read NCBI's rows");
+    let query = temp_path("ungapped_len0_kept_query", "faa");
+    std::fs::write(
+        &query,
+        ">gb|KCW1.1| q\nNNYYFHDQPAKTWDMITVPYRPVIRQYEFCFLETFCAQWWAASFSGSHEYFIRCNKFWVP\nHTVFVADAGGSMRWCLEAWLNDSKNLECVEGDMETSDGF\n",
+    )
+    .unwrap();
+    let letters = "TLFYTYTTNWAVREVYEGEKANDINDQPATYRSVNSFCQLDGSTNFARNLMCHMTEFWCC\nYKKTSQRKEVGQQNLQVMCGPPVVKIDIWYNTEGCMIWCNFCPNPMRNCLHMHYNVSNFS\nTCLDVVKERDELPQ\n";
+    let subject = |stem: &str, header: &str, lead: &str| {
+        let path = temp_path(stem, "faa");
+        std::fs::write(&path, format!(">{header} s\n{lead}{letters}")).unwrap();
+        path
+    };
+    let kept = subject("ungapped_len0_kept_subject", "gb|KCW1|", "");
+    let kept_m = subject("ungapped_len0_kept_m_subject", "gb|KCW1|", "M");
+    let other_m = subject("ungapped_len0_other_m_subject", "lcl|other", "M");
+    let run = |subject: &PathBuf, location: Option<&str>, threads: &str| {
+        let mut command = clean_losat_command();
+        command
+            .args(["blastp", "-query"])
+            .arg(&query)
+            .arg("-subject")
+            .arg(subject)
+            .args([
+                "-window_size",
+                "0",
+                "-word_size",
+                "3",
+                "-threshold",
+                "1",
+                "-matrix",
+                "BLOSUM62",
+                "-evalue",
+                "1e5",
+                "-seg",
+                "no",
+                "-ungapped",
+                "-comp_based_stats",
+                "0",
+                "-parse_deflines",
+                "-outfmt",
+                "6",
+                "-num_threads",
+                threads,
+            ]);
+        if let Some(location) = location {
+            command.args(["-subject_loc", location]);
+        }
+        command
+            .output()
+            .expect("run blastp -ungapped -parse_deflines")
+    };
+    let outputs = [
+        ("no -subject_loc", run(&kept, None, "1")),
+        ("no -subject_loc, 4 threads", run(&kept, None, "4")),
+        ("1-134", run(&kept, Some("1-134"), "1")),
+        ("2-135 past a letter", run(&kept_m, Some("2-135"), "1")),
+    ];
+    let moved = run(&other_m, Some("2-135"), "1");
+    for path in [&query, &kept, &kept_m, &other_m] {
+        let _ = std::fs::remove_file(path);
+    }
+    for (case, output) in outputs {
+        assert_eq!(output.status.code(), Some(0), "{case}: {output:?}");
+        assert!(output.stderr.is_empty(), "{case}: {output:?}");
+        assert!(output.stdout == rows, "{case}: the rows differ from NCBI's");
+    }
+    assert_eq!(moved.status.code(), Some(255), "{moved:?}");
+    assert!(moved.stdout.is_empty(), "{moved:?}");
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input_aux.cpp:242-246
 #[test]
 fn missing_input_file_reports_ncbi_error() {

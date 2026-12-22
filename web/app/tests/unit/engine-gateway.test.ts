@@ -12,6 +12,7 @@ import {
   type RunOutputSink,
   type RuntimeInfo,
 } from 'losat/ports';
+import { INPUT_PIECE_BYTES } from '../../../packages/losat/src/infra/engine-worker/input-pieces';
 import { InstanceUse } from '../../../packages/losat/src/infra/engine-worker/instance-use';
 import { EngineSignals } from '../../../packages/losat/src/infra/engine-worker/signals';
 import {
@@ -32,7 +33,11 @@ class FakeWorker {
   onerror: ((event: ErrorEvent) => void) | null = null;
   onmessageerror: (() => void) | null = null;
 
-  postMessage(command: EngineCommand): void {
+  /** What each posted command moves (the transfer list of `postMessage`). */
+  readonly moved = new Map<EngineCommand, readonly Transferable[]>();
+
+  postMessage(command: EngineCommand, transfer: readonly Transferable[] = []): void {
+    this.moved.set(command, transfer);
     this.posted.push(command);
   }
 
@@ -189,6 +194,27 @@ async function prepared(worker: () => FakeWorker | undefined, count: number): Pr
 }
 
 describe('WasmEngine', () => {
+  // Posted whole and not moved, an input of 1.6 GB ended the tab in WebKit (line WPUB, 2026-12-21).
+  it('posts the inputs in pieces of bounded size, each with a buffer of its own that the message moves', async () => {
+    const { engine, workers } = setup();
+    const query = new Uint8Array([62, 113, 10, 65, 10]);
+    const subject = new Uint8Array(2 * INPUT_PIECE_BYTES + 3).map((_, i) => i % 251);
+    const input = (bytes: Uint8Array) => ({ ...request('r1').query!, bytes });
+    void engine.run({ ...request('r1'), query: input(query), subject: input(subject) }, output(), () => undefined).catch(() => undefined);
+    const worker = await posted(() => workers[0], 1);
+    const command = worker.runs[0]!;
+    expect(command.query!.pieces).toEqual([query]);
+    expect(command.subject!.pieces.map((piece) => piece.length)).toEqual([INPUT_PIECE_BYTES, INPUT_PIECE_BYTES, 3]);
+    expect(Buffer.compare(Buffer.concat(command.subject!.pieces), subject)).toBe(0);
+    const pieces = [...command.query!.pieces, ...command.subject!.pieces];
+    expect(worker.moved.get(command)).toEqual(pieces.map((piece) => piece.buffer));
+    for (const piece of pieces) expect(piece.buffer.byteLength).toBe(piece.length);
+    // The page keeps the input for its next search.
+    expect(new Set([query.buffer, subject.buffer, ...pieces.map((piece) => piece.buffer)]).size).toBe(6);
+    expect([query.length, subject.length]).toEqual([5, 2 * INPUT_PIECE_BYTES + 3]);
+    engine.cancel('r1');
+  });
+
   it('starts a generation, relays phases and resolves with the runtime of the search', async () => {
     const { engine, workers } = setup();
     const phases: string[] = [];

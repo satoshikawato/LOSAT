@@ -22,7 +22,7 @@ const TEXT_ON: ReadonlyArray<readonly [string, readonly string[]]> = [
   ['fg', [...GROUNDS, 'legend', 'panel']],
   ['fg-2', [...GROUNDS, 'panel']],
   ['muted', [...GROUNDS, 'panel']],
-  ['accent', ['group', 'band', 'bg', 'accent-bg', 'panel']],
+  ['accent', [...GROUNDS, 'accent-bg', 'panel']],
   ['ok', [...GROUNDS, 'ok-bg']],
   ['error', [...GROUNDS, 'error-bg', 'accent-bg', 'panel']],
   ['warn-fg', ['warn-bg']],

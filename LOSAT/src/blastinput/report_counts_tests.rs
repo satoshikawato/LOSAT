@@ -80,12 +80,13 @@ fn the_formatting_options_warn_in_ncbis_order() {
         sort_hits: Some(1),
         sort_hsps: Some(1),
         hitlist_start: None,
+        counts_given: false,
     };
     let (counts, warnings) =
         run_report_counts_with("rpsblast", &[7], Some(2), Some(3), None, &all).unwrap();
     assert_eq!(counts.hitlist_size, 2);
     assert_eq!(
-        String::from_utf8(warnings).unwrap(),
+        String::from_utf8(warnings.shown).unwrap(),
         "Warning: [rpsblast] The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output\n\
              Warning: [rpsblast] The parameter -line_length is not applicable for output formats > 4 .\n\
              Warning: [rpsblast] The parameter -sorthits is ignored for output formats > 4.\n\
@@ -96,7 +97,7 @@ fn the_formatting_options_warn_in_ncbis_order() {
     let (_, warnings) =
         run_report_counts_with("rpsblast", &[0], Some(2), None, None, &all).unwrap();
     assert_eq!(
-        String::from_utf8(warnings).unwrap(),
+        String::from_utf8(warnings.shown).unwrap(),
         "Warning: [rpsblast] Examining 5 or more matches is recommended\n"
     );
     // -sorthsps alone with outfmt 6, and -line_length 1 with outfmt 10.
@@ -140,16 +141,18 @@ fn a_hit_list_of_zero_is_the_no_hits_error() {
 
 #[test]
 fn formats_share_a_run_only_with_one_hit_list_size() {
+    let none = FormattingArgs::default();
     // -num_descriptions 3: the hit list is 250 for format 0 and 500 for format 6.
-    assert!(run_report_counts("blastp", &[0, 6], None, Some(3), None).is_err());
-    assert!(run_report_counts("blastp", &[6, 0], None, Some(3), None).is_err());
+    assert!(run_report_counts_with("blastp", &[0, 6], None, Some(3), None, &none).is_err());
+    assert!(run_report_counts_with("blastp", &[6, 0], None, Some(3), None, &none).is_err());
     // Neither option: format 0 shows 500 and 250, the tabular formats read the hit list.
-    let (counts, warnings) = run_report_counts("blastp", &[6, 0], None, None, None).unwrap();
+    let (counts, warnings) =
+        run_report_counts_with("blastp", &[6, 0], None, None, None, &none).unwrap();
     assert_eq!(counts, ReportCounts::default());
-    assert!(warnings.is_empty());
+    assert!(warnings.shown.is_empty());
     // -num_descriptions 3 -num_alignments 500: one hit list size of 500.
     let (counts, warnings) =
-        run_report_counts("blastp", &[6, 0], None, Some(3), Some(500)).unwrap();
+        run_report_counts_with("blastp", &[6, 0], None, Some(3), Some(500), &none).unwrap();
     assert_eq!(
         (
             counts.hitlist_size,
@@ -159,16 +162,17 @@ fn formats_share_a_run_only_with_one_hit_list_size() {
         (500, 3, 500)
     );
     assert_eq!(
-        String::from_utf8(warnings).unwrap(),
+        String::from_utf8(warnings.shown).unwrap(),
         "Warning: [blastp] The parameter -num_descriptions is ignored for output formats > 4 . Use -max_target_seqs to control output\n"
     );
-    let (counts, warnings) = run_report_counts("blastn", &[6, 7], Some(2), None, None).unwrap();
+    let (counts, warnings) =
+        run_report_counts_with("blastn", &[6, 7], Some(2), None, None, &none).unwrap();
     assert_eq!(counts.hitlist_size, 2);
     assert_eq!(
-        String::from_utf8(warnings).unwrap(),
+        String::from_utf8(warnings.shown).unwrap(),
         "Warning: [blastn] Examining 5 or more matches is recommended\n"
     );
-    assert!(run_report_counts("blastn", &[], None, None, None).is_err());
+    assert!(run_report_counts_with("blastn", &[], None, None, None, &none).is_err());
 }
 
 /// A hit list size above 500 in the options is kept by the pairwise formats when the command line
@@ -183,13 +187,12 @@ fn a_hit_list_above_500_in_the_options_is_kept_by_the_pairwise_formats() {
         num_alignments: 300,
     };
     for outfmt in 0..=4 {
-        assert_eq!(kept_hitlist_counts(600, outfmt, false, false), Some(kept));
+        assert_eq!(kept_hitlist_counts(600, outfmt, false), Some(kept));
         assert_eq!(report_counts_from(600, outfmt, Some(501), None, None), kept);
     }
-    assert_eq!(kept_hitlist_counts(500, 0, false, false), None);
-    assert_eq!(kept_hitlist_counts(600, 5, false, false), None);
-    assert_eq!(kept_hitlist_counts(600, 0, true, false), None);
-    assert_eq!(kept_hitlist_counts(600, 0, false, true), None);
+    assert_eq!(kept_hitlist_counts(500, 0, false), None);
+    assert_eq!(kept_hitlist_counts(600, 5, false), None);
+    assert_eq!(kept_hitlist_counts(600, 0, true), None);
     assert_eq!(
         report_counts_from(600, 0, None, None, Some(300)),
         ReportCounts {
@@ -198,6 +201,81 @@ fn a_hit_list_above_500_in_the_options_is_kept_by_the_pairwise_formats() {
             num_alignments: 300,
         }
     );
+    assert_eq!(
+        report_counts_from(600, 0, None, Some(3), None),
+        ReportCounts {
+            hitlist_size: 250,
+            num_descriptions: 3,
+            num_alignments: 250,
+        }
+    );
+}
+
+/// The handler's early return for a kept hit list size is the rule of each format: a run whose
+/// options start from 600 reads `-line_length`, `-sorthits` and `-sorthsps` for none of the
+/// formats 0 to 4 and warns of nothing there, and posts the warnings of the formats above 4
+/// (probes `Y.*.imp.f0.*` and `Y.*.imp.f6.*`), the archive's saved ones included; a given
+/// `-num_descriptions` or `-num_alignments` has the options read again.
+#[test]
+fn a_kept_hit_list_size_leaves_the_options_of_each_format() {
+    let given = FormattingArgs {
+        line_length: Some(30),
+        sort_hits: Some(1),
+        sort_hsps: Some(2),
+        hitlist_start: Some(600),
+        counts_given: false,
+    };
+    let options = |args: &FormattingArgs, outfmt| {
+        let read = args.of_format(outfmt);
+        (read.line_length, read.sort_hits, read.sort_hsps)
+    };
+    let lines = |args: &FormattingArgs, outfmts: &[i32], num_descriptions| {
+        let warnings =
+            run_report_counts_with("blastp", outfmts, None, num_descriptions, None, args)
+                .unwrap()
+                .1;
+        let count = |text: &[u8]| text.iter().filter(|&&byte| byte == b'\n').count();
+        (
+            count(&warnings.shown),
+            warnings.saved.map(|text| count(&text)),
+        )
+    };
+    for outfmt in 0..=4 {
+        assert!(given.returns_early(outfmt));
+        assert_eq!(options(&given, outfmt), (None, None, None));
+        assert_eq!(lines(&given, &[outfmt], None), (0, None));
+    }
+    assert_eq!(
+        given.line_length(),
+        crate::report::pairwise::DEFAULT_LINE_LENGTH
+    );
+    assert_eq!(given.report_sort(), Default::default());
+    for outfmt in [5, 6, 7, 11] {
+        assert!(!given.returns_early(outfmt));
+        assert_eq!(options(&given, outfmt), (None, None, None));
+        assert_eq!(lines(&given, &[outfmt], None), (3, None));
+    }
+    assert_eq!(lines(&given, &[6, 11], None), (3, Some(3)));
+    for read in [
+        FormattingArgs {
+            counts_given: true,
+            ..given
+        },
+        FormattingArgs {
+            hitlist_start: Some(500),
+            ..given
+        },
+    ] {
+        assert_eq!(options(&read, 0), (Some(30), Some(1), Some(2)));
+        assert_eq!(options(&read, 1), (Some(30), Some(1), None));
+        assert_eq!(options(&read, 6), (None, None, None));
+        assert_eq!(read.line_length(), 30);
+        assert_eq!(
+            (read.report_sort().hits, read.report_sort().hsps),
+            (Some(1), Some(2))
+        );
+        assert_eq!(lines(&read, &[1], Some(600)), (1, None));
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2894-2908: the hit list
@@ -221,4 +299,39 @@ fn the_hit_list_size_of_the_options_is_the_start() {
         String::from_utf8(c.posted_warnings(None, 6, false, &FormattingArgs::default())).unwrap(),
         "Warning: Examining 5 or more matches is recommended\n"
     );
+}
+
+// WUX-3 M7: the handler's lines of a run of several formats are the first format's (`shown`),
+// and, with the archive after another first format, those of `-outfmt 11` alone (`saved`); a
+// run without the archive, or with it first, saves what it writes (none).
+#[test]
+fn a_run_with_the_archive_after_another_format_keeps_the_archives_lines() {
+    let line_length = FormattingArgs {
+        line_length: Some(80),
+        ..FormattingArgs::default()
+    };
+    let archive_alone = run_report_counts_with("blastp", &[11], None, None, None, &line_length)
+        .unwrap()
+        .1;
+    assert_eq!(
+        String::from_utf8(archive_alone.shown.clone()).unwrap(),
+        "Warning: [blastp] The parameter -line_length is not applicable for output formats > 4 .\n"
+    );
+    assert!(archive_alone.saved.is_none());
+    let (_, lines) =
+        run_report_counts_with("blastp", &[0, 6, 11], None, None, None, &line_length).unwrap();
+    assert!(lines.shown.is_empty());
+    assert_eq!(lines.saved, Some(archive_alone.shown.clone()));
+    for outfmts in [&[11, 0][..], &[0, 6]] {
+        let (_, lines) =
+            run_report_counts_with("blastp", outfmts, None, None, None, &line_length).unwrap();
+        assert!(lines.saved.is_none(), "{outfmts:?}");
+    }
+    // blastp checks each format alone (`check_options_for_formats`): the counts and the shown
+    // lines of format 0, the archive's of the run.
+    let (counts, lines) =
+        report_counts_in_run("blastp", &[0], &[0, 11], None, None, None, &line_length).unwrap();
+    assert_eq!(counts, ReportCounts::default());
+    assert!(lines.shown.is_empty());
+    assert_eq!(lines.saved, Some(archive_alone.shown));
 }

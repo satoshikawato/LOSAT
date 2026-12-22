@@ -46,6 +46,9 @@ on:
       - 'LOSAT/Cargo.toml'
       - 'LOSAT/Cargo.lock'
       - 'LOSAT/build.rs'
+      - 'LOSAT/build/**'
+      - 'LOSAT/.cargo/**'
+      - 'rust-toolchain.toml'
       - '.github/workflows/platform-checks.yml'
       - 'LOSAT/tests/platform_checks.py'
       - 'LOSAT/tests/platform_check_cases.json'
@@ -146,7 +149,7 @@ jobs:
             else
               # Pattern = the former `pull_request: paths:` list (the `on.push.paths` list above), as
               # anchored extended regular expressions (`**` = .*, `*` = [^/]*).
-              pattern='^(LOSAT/src/.*|LOSAT/Cargo\.toml|LOSAT/Cargo\.lock|LOSAT/build\.rs|\.github/workflows/platform-checks\.yml|LOSAT/tests/platform_checks\.py|LOSAT/tests/platform_check_cases\.json)$'
+              pattern='^(LOSAT/src/.*|LOSAT/Cargo\.toml|LOSAT/Cargo\.lock|LOSAT/build\.rs|LOSAT/build/.*|LOSAT/\.cargo/.*|rust-toolchain\.toml|\.github/workflows/platform-checks\.yml|LOSAT/tests/platform_checks\.py|LOSAT/tests/platform_check_cases\.json)$'
               files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" -q '.[].filename')
               echo "Changed files:"
               printf '%s\n' "$files"
@@ -288,7 +291,7 @@ jobs:
           save-if: ${{ matrix.part == 'rest' }}
       # cargo-nextest runs the tests of all test binaries together (cargo test runs one binary at
       # a time), as in ci.yml.
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-nextest@0.9.148
       # Each part builds its test binaries in steps of their own and then runs them (the run

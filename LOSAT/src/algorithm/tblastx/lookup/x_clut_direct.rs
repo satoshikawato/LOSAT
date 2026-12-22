@@ -4816,11 +4816,9 @@ impl XBucketChunks {
             }
         }
         self.arena.resize(entries, 0);
-        if self.link.len() == self.link.capacity() {
-            if x_try_reserve(&mut self.link, 4).is_err() {
-                self.arena.truncate(entries - X_BX_CHUNK as usize);
-                return self.void_entry();
-            }
+        if self.link.len() == self.link.capacity() && x_try_reserve(&mut self.link, 4).is_err() {
+            self.arena.truncate(entries - X_BX_CHUNK as usize);
+            return self.void_entry();
         }
         self.link.push(u32::MAX);
         match self.last[b] {

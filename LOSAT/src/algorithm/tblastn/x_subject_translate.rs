@@ -476,11 +476,7 @@ fn x_frame_buffer(length: usize) -> Vec<u8> {
             }
             frame
         }
-        None => {
-            let mut frame = Vec::with_capacity(length);
-            frame.resize(length, 0);
-            frame
-        }
+        None => vec![0; length],
     };
     frame[0] = SENTINEL_BYTE;
     frame[length - 1] = SENTINEL_BYTE;

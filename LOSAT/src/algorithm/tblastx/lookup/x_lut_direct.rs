@@ -2025,8 +2025,7 @@ pub(super) fn x_build_lean_in(
     let mut backbone: Vec<BackboneCell> = Vec::with_capacity(backbone_size);
     backbone.resize(backbone_size, BackboneCell::default());
     let mut pv: Vec<u32> = vec![0u32; pv_size];
-    let mut overflow: Vec<i32> = Vec::with_capacity(overflow_size);
-    overflow.resize(overflow_size, 0);
+    let mut overflow: Vec<i32> = vec![0; overflow_size];
     // The layout pass of `x_laid_out` (its own function: the loop's registers do not depend on
     // the rest of this build). A cell's count then tells how many of its entries the fill has
     // still to write, so the fill's position in the cell's entries or its run of the overflow is

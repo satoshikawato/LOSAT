@@ -464,6 +464,32 @@ pub(super) fn search_refusing_posts_with(
     (called.result, called.sinks, called.refused, called.posts)
 }
 
+/// Red on dev (scratch of line RG-XT u1b-diverge, never merged): U1b's `diverge.rs` names
+/// `search_called_to` (each format's command line alone) and `search_owned` (the call through the
+/// owner of a format's run alone); on dev both are the engines' own call, which dev's library
+/// (`api::run`) and LOSAT Web's search make.
+pub(super) fn search_called_to(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+    later: Option<&mut [Vec<u8>]>,
+    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+    _side_files: bool,
+) -> Called {
+    search_called(argv, formats, hits, later, observer)
+}
+
+/// [`search_called_to`] in U1b's form of a call through the owner (dev has none).
+pub(super) fn search_owned(
+    argv: &[&str],
+    formats: &[(&str, bool)],
+    hits: bool,
+    later: Option<&mut [Vec<u8>]>,
+    observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send)>,
+) -> Called {
+    search_called(argv, formats, hits, later, observer)
+}
+
 /// What a call of [`search_called`] gave: its result, each format's bytes, the error of each
 /// format that failed alone, the call's posts, the hit lists it handed over and their hits.
 pub(super) struct Called {
@@ -496,7 +522,11 @@ pub(super) fn search_called(
     let argv: Vec<String> = argv
         .iter()
         .map(|word| match word.starts_with("tests/") {
-            true => manifest.join(word).display().to_string(),
+            true => word
+                .split(' ')
+                .map(|path| manifest.join(path).display().to_string())
+                .collect::<Vec<_>>()
+                .join(" "),
             false => (*word).to_owned(),
         })
         .collect();

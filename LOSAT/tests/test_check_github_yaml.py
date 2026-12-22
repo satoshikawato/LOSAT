@@ -7,6 +7,7 @@ No NCBI counterpart: the checker reads LOSAT's own GitHub workflows and configur
 from __future__ import annotations
 
 import contextlib
+import datetime
 import importlib.util
 import io
 import sys
@@ -298,11 +299,19 @@ class GithubYamlTests(unittest.TestCase):
                     "      AT: 2026-12-22 25:00:00\n"
                     "    steps:\n"
                     "      - run: echo \"$SINCE\"\n")
+        # PyYAML builds the date with `datetime.date`, whose message differs between Python versions
+        # (3.13: "day is out of range for month"; 3.14: "day 30 must be in range 1..28 for month 2 in year 2026").
+        try:
+            datetime.date(2026, 2, 30)
+        except ValueError as error:
+            reason = str(error)
+        else:
+            self.fail("datetime.date(2026, 2, 30) did not raise")
         code, text = self.check({".github/workflows/w.yml": workflow})
         self.assertEqual(code, 1, text)
         self.assertEqual(text.splitlines(), [
             ".github/workflows/w.yml:6: PyYAML's safe loader reads the value '2026-02-30' as a YAML 1.1 timestamp "
-            "and cannot build it (day is out of range for month); quote the value to keep it a string"], text)
+            f"and cannot build it ({reason}); quote the value to keep it a string"], text)
         code, text = self.check({".github/workflows/w.yml": workflow.replace("2026-02-30", "'2026-02-30'")})
         self.assertEqual(code, 1, text)
         self.assertIn("w.yml:7: PyYAML's safe loader reads the value '2026-12-22 25:00:00' as a YAML 1.1 timestamp",

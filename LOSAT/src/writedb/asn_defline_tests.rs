@@ -1486,6 +1486,53 @@ fn loc_of(text: &str, interner: &mut SeqIdInterner) -> CompactLoc {
     extract_loc(&loc.unwrap(), interner)
 }
 
+/// A `mix` and an `equiv` nest to any depth (the reader reads any depth): the reads of a
+/// location 100,000 levels deep around a minus-strand `int` (`loc_reads` of the location and of
+/// its reverse complement, and what `GetOverlappingFeatures` reads of each) are those of the
+/// `int` one level deep, on a thread of the test harness's default stack (2 MiB).
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn the_reads_of_a_location_nested_to_any_depth_are_those_of_one_level() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    const NEST: usize = 100_000;
+    for kind in ["mix", "equiv"] {
+        let reads_at = |depth: usize| {
+            let text = format!(
+                "Seq-loc ::= {}{}{}",
+                format!("{kind} {{ ").repeat(depth),
+                x_int(3, 9, "N", "minus"),
+                " }".repeat(depth)
+            );
+            std::thread::Builder::new()
+                .stack_size(2 << 20)
+                .spawn(move || {
+                    let (loc, posts) =
+                        read_document(text.as_bytes(), named::SEQ_LOC, Names::STRATEGY);
+                    assert!(posts.is_empty(), "{posts:?}");
+                    let loc = loc.unwrap();
+                    let reads = [loc_reads(&loc, false), loc_reads(&loc, true)];
+                    (reads, reads.map(|reads| query_reads(&loc, &reads)))
+                })
+                .unwrap()
+                .join()
+                .expect("the reads do not overflow the stack")
+        };
+        let (one, deep) = (reads_at(1), reads_at(NEST));
+        assert_eq!(deep, one, "{kind}");
+        // `GetStrand`: the `int`'s minus strand through a `mix`; an `equiv`'s throws.
+        let strand = if kind == "mix" {
+            Ok(2)
+        } else {
+            Err(LocThrow::EquivStrand)
+        };
+        assert_eq!(one.0[0].strand, strand, "{kind}");
+    }
+}
+
 /// The handles that `CHandleRangeMap::AddLocation` makes of the Seq-loc text `text`: per
 /// handle the union of its ranges and its flags (before, after, single, first minus, circular),
 /// or `None` for a location under one handle that is not circular.

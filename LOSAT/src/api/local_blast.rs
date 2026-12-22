@@ -558,8 +558,12 @@ impl Write for PostsFirst<'_> {
     }
 }
 
-/// The report of the `-outfmt` value `outfmt` (`None` for a value that NCBI's reading refuses).
-fn report_format_of(outfmt: impl AsRef<[u8]>) -> Option<crate::blastinput::app::ReportFormat> {
+/// The report of the `-outfmt` value `outfmt` (`None` for a value that NCBI's reading refuses):
+/// `FormatOutput::report_format`'s, and blastp's of a format as its writer reads the subjects
+/// (`BlastpReport::read_outfmt`).
+pub(crate) fn report_format_of(
+    outfmt: impl AsRef<[u8]>,
+) -> Option<crate::blastinput::app::ReportFormat> {
     use crate::blastinput::app::{parse_formatting_string, ReportFormat};
     parse_formatting_string(outfmt)
         .ok()

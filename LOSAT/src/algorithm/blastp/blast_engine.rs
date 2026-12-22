@@ -14705,8 +14705,16 @@ fn prefetch_call<'a>(
                     args.archive_after_prefetch(),
                 )
             });
+            // The format's lookups as its writer reads the records (`BlastpReport::read_as`,
+            // `read_outfmt`): PHI-BLAST's archive is its round's outfmt 0 report, which looks the
+            // records up as outfmt 0's does, one by one where the archive's prefetch is off (it
+            // asks none, `report_prep::prefetch_format`), and lists none (line DBID-HLB item
+            // hlb-b3, probe s7_xy_11: an archive's lookups refused nothing there).
+            let read_outfmt = outfmt
+                .read_as(args.phi.is_some())
+                .read_outfmt(format.outfmt);
             let lookups = crate::report::db_subject::RecordLookups::of(
-                format.report_format(),
+                crate::api::local_blast::report_format_of(&*read_outfmt),
                 match outfmt {
                     BlastpReport::CustomTabular(spec) => Some(*spec),
                     _ => None,

@@ -1745,6 +1745,7 @@ pub(super) fn write_pairwise(
         global: false,
         table_values: Vec::new(),
         seq_scores: Vec::new(),
+        strandless_query_rows: Vec::new(),
         seq_align_ids: Vec::new(),
         rows_nucleotide: None,
     };

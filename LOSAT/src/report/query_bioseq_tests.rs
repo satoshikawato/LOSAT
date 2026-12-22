@@ -117,6 +117,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &no_skipped),
         true,
+        OfSeveral::FirstAdded,
     )
     .unwrap();
     assert!(seen.describes_any());
@@ -143,6 +144,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &no_skipped),
         true,
+        OfSeveral::FirstAdded,
     )
     .unwrap();
     assert_eq!(
@@ -159,6 +161,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             span.clone(),
             (records(&queries), &no_skipped),
             true,
+            OfSeveral::FirstAdded,
         )
         .is_err());
     // Found by its Seq-align id first: the pair is the found query's, not a description's.
@@ -179,6 +182,7 @@ fn a_query_found_by_the_display_id_alone_is_noted_for_the_description() {
             span,
             (records(&queries), &no_skipped),
             true,
+            OfSeveral::FirstAdded,
         )
         .is_err());
     assert!(seen.described_query(0, 7).is_none());
@@ -230,6 +234,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &skipped),
         false,
+        OfSeveral::FirstAdded,
     )
     .unwrap();
     let found = seen.described_query(0, 4).unwrap();
@@ -243,6 +248,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &skipped),
         false,
+        OfSeveral::FirstAdded,
     )
     .unwrap();
     assert!(std::ptr::eq(
@@ -257,6 +263,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
         span.clone(),
         (records(&queries), &skipped),
         false,
+        OfSeveral::FirstAdded,
     )
     .unwrap();
     assert_eq!(
@@ -272,6 +279,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             span.clone(),
             (records(&queries), &no_skipped),
             false,
+            OfSeveral::FirstAdded,
         ),
         Err(NotNoted::NoHolder)
     );
@@ -282,6 +290,7 @@ fn a_skipped_record_found_by_the_display_id_is_noted_for_the_description() {
             (1..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped),
             false,
+            OfSeveral::FirstAdded,
         ),
         Err(NotNoted::NoHolder)
     );
@@ -327,6 +336,7 @@ fn a_repeated_display_id_names_the_first_record_of_the_input_skipped_or_searched
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped_after(after, covers)),
             false,
+            OfSeveral::FirstAdded,
         )
         .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
     };
@@ -376,6 +386,7 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped(covers)),
             false,
+            OfSeveral::FirstAdded,
         )
         .map(|()| seen.described_query(0, 4).map(FoundBioseq::length))
     };
@@ -389,6 +400,7 @@ fn a_display_id_of_one_searched_query_past_the_skipped_records_held_is_no_holder
         (0..usize::MAX, 0..usize::MAX),
         (records(&queries), &no_skipped),
         false,
+        OfSeveral::FirstAdded,
     )
     .unwrap();
     assert_eq!(
@@ -469,6 +481,7 @@ fn a_run_that_skips_no_record_bounds_no_searched_query_of_a_span() {
             (0..usize::MAX, 0..usize::MAX),
             (records(&queries), &skipped(run_skipped)),
             false,
+            OfSeveral::FirstAdded,
         )
         .map(|()| seen.described_query(1, 4).map(FoundBioseq::length))
     };
@@ -565,6 +578,7 @@ fn a_walk_again_reads_the_scopes_queries_as_far_as_its_batch() {
             (run.clone(), run.clone()),
             (batch(1), &no_skipped),
             true,
+            OfSeveral::FirstAdded,
         ),
         Err(NotNoted::NoHolder)
     );
@@ -854,7 +868,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     check(
         &mut versions,
         &db_record(&[("gb|AAQ00002|", "subject", None)]),
-        oid,
+        Named::Database(&oid),
         (0, 1),
         &hsps,
         &BatchQueries::Shown(&scopes),
@@ -2048,6 +2062,7 @@ fn the_pairwise_report_writes_blastn_finds() {
         span,
         (records(&queries), &no_skipped),
         false,
+        OfSeveral::FirstAdded,
     )
     .unwrap();
     assert!(seen.is_empty());
@@ -3382,6 +3397,7 @@ fn a_description_line_finds_no_query_past_its_batchs_span() {
                 (span, run()),
                 (records(&queries), &no_skipped),
                 true,
+                OfSeveral::FirstAdded,
             ),
             noted,
             "{query}"

@@ -266,7 +266,8 @@ export function requestEngine(root) {
     console.log(`${name} is missing; the Web workflow is under way on dev (${head.slice(0, 9)}): ${underWay.url}`);
     return;
   }
-  // A run that passed without leaving the archive was not asked for it (started by hand without the input).
+  // A run that passed without leaving the archive did not make one: started by hand without the input, or skipped by the
+  // job `changes`.
   const failed = runs.find(({ conclusion }) => conclusion !== 'success');
   if (failed) {
     throw new Error(

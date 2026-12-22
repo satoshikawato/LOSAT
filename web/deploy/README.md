@@ -30,13 +30,14 @@ engine files only, not a LOSAT release; without it no build of the site works.
 It holds one archive for each version of the engine's source files (`engine.mjs` lists them and names
 the archive after their Git object IDs). A push to `main` that brings the engine files of `dev` therefore
 finds the archive that was made on `dev`, once the Web workflow's run on `dev` has finished. No open pull
-request may have `dev` itself as its head: the workflow then skips the pushes to `dev`, and no archive is
-made. Old archives are deleted; that of `main` and the newest 500 stay.
+request should have `dev` itself as its head: the workflow then skips the pushes to `dev`, and the archive
+waits for Dev head (below). Old archives are deleted; that of `main` and the newest 500 stay.
 
 GitHub starts no run for a merge that Auto-merge made. Dev head (`.github/workflows/dev-head.yml`, job
 `engine`) therefore looks at the newest commit of `dev`, every four hours at most (GitHub drops many of these
-starts), and starts the Web workflow on `dev` when the engine of that commit has no archive. It fails when a
-run on that commit has failed. An engine that came and went between two looks has no archive.
+starts), and starts the Web workflow on `dev` when the engine of that commit has no archive. It fails instead
+when a run on that commit has failed and left none. An engine that came and went between two looks may have
+no archive.
 
 The release was made by hand, once; the job only adds to it and fails when it is missing. To make it again
 (its text says that it is not a LOSAT release), then fill it with a run of the Web workflow on `main` with

@@ -3696,6 +3696,9 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   (outfmt 6, 7, 10) and shows them as one hit in the pairwise report and BLAST XML (`db.x7.s7.v.bp.f0`, `.bp.f5`)
   and one Seq-align per record with its own id in the ASN.1 Seq-align set (`db.x7.s7.v.bp.f8`);
   psiblast's `-max_target_seqs 1` keeps both records' rows (`db.x7.s7.v.ps.mts1`; `s_u.fa`: `db.x7.s7.v.ps.u.mts1`).
+  With `PRE_FETCH_SEQS_LIMIT=0` (each subject of the report read by its id) psiblast and deltablast still write
+  `v_s1.fa`'s own rows (`db.x7.s7.v.ps.pf0`, `.dl.pf0`), while `v_sn3.fa`'s second record is read by its name and
+  NCBI shows `gb||LOCN` in its place, which LOSAT refuses (`db.x7.s7.v.ps.sn3.pf0.reject`, `.dl.sn3.pf0.reject`).
 - `v_t2.fa` (`gb|AAA00001|` part A, `gb|AAA00001.2|` part B, `gb|AAA00001.1|` = the last 75 letters of part A and the
   first 60 of part B), `v_t3.fa` (`gb|AAA00001.1|LOCN` part A, `gb||LOCN` part B, `gb|AAA00001|` the same 135 letters),
   `v_nt2.fa`, `v_nt3.fa` their nucleotide forms (line DBID item s7v, review 1 B1; rows `db.x7.s7.v.bp.t2.cov`,

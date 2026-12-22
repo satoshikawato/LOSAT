@@ -6468,8 +6468,8 @@ fn pairwise_hit(
         // of the Bioseq that NCBI's scope finds for it shows them too (`residue_gaps`).
         let q_gaps = residue_gaps(&core.aln, letters, 0, &query_row, query_fills);
         let s_gaps = residue_gaps(&core.aln, letters, 1, &subject_row, subject_fills);
-        let q_seq = String::from_utf8_lossy(&query_row).into_owned();
-        let s_seq = String::from_utf8_lossy(&subject_row).into_owned();
+        let q_seq = row_string(query_row);
+        let s_seq = row_string(subject_row);
         (
             num_ident,
             query_case,
@@ -6566,6 +6566,14 @@ fn pairwise_hit(
         // outfmt 0 skips the HSP in its per-HSP `try`.
         edge,
     })
+}
+
+/// The letters of an HSP's row (`read_aln_rows`) as the text that the display shows,
+/// `String::from_utf8_lossy`'s: in their own buffer where they are UTF-8 (a row's letters are ASCII
+/// but for the bytes of an IUPACna Bioseq read as they are), so that a row is not copied.
+fn row_string(letters: Vec<u8>) -> String {
+    String::from_utf8(letters)
+        .unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned())
 }
 
 /// The columns of row `row` of the map `aln` whose `-` is a residue (`stored_gap_columns`),

@@ -1088,11 +1088,11 @@ fn a_missing_sequence_file_is_the_readers_database_error() {
     );
 }
 
-// NCBI 2.17.0 (line RG item X7-1r, probe x71r ps.ox.save; rows db.x7.ps.ox.i1.save.reject and
-// db.x7.ps.o.i1.save): one round with -save_pssm_after_last_round saves each query's PSSM after
-// its report. With qo, then qx, whose database copy lcl|Query_2 NCBI's scope finds as that query,
-// LOSAT writes both reports, saves qo's PSSM (NCBI's bytes of qo alone) and refuses where NCBI
-// makes qx's PSSM from the found query's letters (`algorithm::psiblast::pssm::PssmStop`).
+// NCBI 2.17.0 (line RG item X7-1r, probe x71r ps.ox.save; row db.x7.ps.ox.i1.save.reject, NCBI's
+// bytes since line RG-XT item X7-2d): one round with -save_pssm_after_last_round saves each
+// query's PSSM after its report. With qo, then qx, whose database copy lcl|Query_2 NCBI's scope
+// finds as that query, LOSAT writes both reports and saves both PSSMs, qx's made from the found
+// query's letters as NCBI's (`blast_engine::psi_round::SubjectKeys::letters`): the file is NCBI's.
 #[test]
 fn one_round_saves_the_pssm_of_the_query_before_a_found_query() {
     let (_base, dir, home) = scratch("x7r_ox");
@@ -1115,33 +1115,25 @@ fn one_round_saves_the_pssm_of_the_query_before_a_found_query() {
         ])
         .output()
         .unwrap();
-    let frozen = |name: &str| {
-        std::fs::read(
-            Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("tests/fixtures/db_search")
-                .join(name),
-        )
-        .unwrap()
-    };
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(
         output.stdout,
-        losat::wording::losat_output_bytes(&frozen("db.x7.ps.ox.i1.save.reject.out")).into_owned()
+        losat::wording::losat_output_bytes(&frozen_db_search("db.x7.ps.ox.i1.save.reject.out"))
+            .into_owned()
     );
-    assert!(stderr.contains("has the Seq-id lcl|Query_2"), "{stderr}");
     assert_eq!(
         std::fs::read(&file).unwrap(),
-        frozen("db.x7.ps.o.i1.save.pssm")
+        frozen_db_search("db.x7.ps.ox.i1.save.reject.pssm")
     );
 }
 
-// NCBI 2.17.0 (line RG item X7-1r, probe x71r ps.xo.save; row db.x7.ps.xo.i1.save.reject): with
-// the found query first (qx, whose database copy lcl|Query_1 NCBI's scope finds as that query),
-// then qo, LOSAT writes qx's report and refuses where NCBI makes qx's PSSM from the found query's
-// letters, before any PSSM is saved: the file is not made (review 1 of X7-1r).
+// NCBI 2.17.0 (line RG item X7-1r, probe x71r ps.xo.save; row db.x7.ps.xo.i1.save.reject, NCBI's
+// bytes since line RG-XT item X7-2d): with the found query first (qx, whose database copy
+// lcl|Query_1 NCBI's scope finds as that query), then qo, LOSAT writes both reports and saves
+// qx's PSSM, made from the found query's letters, and qo's, as NCBI's.
 #[test]
-fn one_round_saves_no_pssm_where_the_first_query_is_found() {
+fn one_round_saves_the_pssm_of_a_found_first_query() {
     let (_base, dir, home) = scratch("x7r_xo");
     let file = dir.join("xo.pssm");
     let output = losat_psiblast(&home)
@@ -1162,19 +1154,27 @@ fn one_round_saves_no_pssm_where_the_first_query_is_found() {
         ])
         .output()
         .unwrap();
-    let frozen = std::fs::read(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/db_search/db.x7.ps.xo.i1.save.reject.out"),
-    )
-    .unwrap();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    assert_eq!(output.status.code(), Some(0), "{stderr}");
     assert_eq!(
         output.stdout,
-        losat::wording::losat_output_bytes(&frozen).into_owned()
+        losat::wording::losat_output_bytes(&frozen_db_search("db.x7.ps.xo.i1.save.reject.out"))
+            .into_owned()
     );
-    assert!(stderr.contains("has the Seq-id lcl|Query_1"), "{stderr}");
-    assert!(!file.exists(), "{}", file.display());
+    assert_eq!(
+        std::fs::read(&file).unwrap(),
+        frozen_db_search("db.x7.ps.xo.i1.save.reject.pssm")
+    );
+}
+
+/// The frozen NCBI file `name` of the `-db` fixture rows (`tests/fixtures/db_search`).
+fn frozen_db_search(name: &str) -> Vec<u8> {
+    std::fs::read(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/db_search")
+            .join(name),
+    )
+    .unwrap()
 }
 
 /// The 2,023-byte PSSM of row db.ps15b.dlpost.last (`-in_pssm` of `ps9_xml_bin_dl_ctrl.asnb`,

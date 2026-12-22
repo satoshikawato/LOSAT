@@ -69,7 +69,8 @@ fn run(input: &[u8], protein: bool, parse_seqids: bool) -> Run {
 /// as the masking programs write it in their id lines (`label::bioseq_fasta`: its gi and best id).
 fn fasta_ids(ids: &[ParsedSeqId], protein: bool) -> String {
     let mut out = Vec::new();
-    label::bioseq_fasta(ids, protein, &mut out);
+    // These tests install no rank: NCBI's default, whose ranks cannot fail.
+    label::bioseq_fasta(ids, protein, &mut out).expect("the default rank of a gi");
     String::from_utf8(out).unwrap()
 }
 

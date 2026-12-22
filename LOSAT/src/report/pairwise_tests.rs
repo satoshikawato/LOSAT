@@ -2624,6 +2624,7 @@ fn the_modelled_section_group_reads_its_hits_again_by_the_seq_align_ids() {
         hsps: None,
     };
     let ids = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
+    let none = |_: u32, _: u32| false;
     let joined =
         blastp_report_group(sort, 0, (&rows, &[], &ids), &titles, (none, none)).expect("hits");
     assert_eq!(joined.aligned(3), [0, 1]);

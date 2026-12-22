@@ -3714,7 +3714,8 @@ fn psiblast_phi_pattern_writes_each_format_as_the_cli_does() {
 // does not hold (NCBI's `File is not accessible`, [1]); a file without a pattern (`PHI pattern not
 // read`, [1]); an `ID` or `PA` line of two or three bytes (the standard exception of
 // `basic_string::substr`, [255]); a pattern that the query does not hold (row `db.phi.notq.6`,
-// NCBI's frozen standard error, [3]). `-phi_pattern` with `-in_msa` is the parser's error ([1]).
+// NCBI's frozen standard error, [3]). `-phi_pattern` with `-in_msa` or `-in_pssm` is the parser's
+// error ([1]).
 // The library's run of the same pattern bytes (`library_phi_search`) fails with the same error and
 // writes nothing to its diagnostics.
 #[test]
@@ -3796,23 +3797,26 @@ fn psiblast_phi_pattern_errors_are_the_cli_s() {
     }
     std::fs::remove_dir_all(&folder).unwrap();
 
-    let msa = [
-        "psiblast",
-        "-in_msa",
-        "m.aln",
-        "-db",
-        database,
-        "-phi_pattern",
-        PHI_PATTERN,
-    ];
-    let cli =
-        losat::web_adapter::try_parse_cli(std::iter::once("losat").chain(msa), None).unwrap_err();
-    let error = validate(&msa).err().unwrap();
-    assert_eq!(error, losat::web_adapter::argv_message(&cli));
-    assert!(
-        error.contains("Argument \"phi_pattern\". Incompatible with argument:  `in_msa'"),
-        "{error}"
-    );
+    for (option, file) in [("-in_msa", "m.aln"), ("-in_pssm", "q.pssm")] {
+        let words = [
+            "psiblast",
+            option,
+            file,
+            "-db",
+            database,
+            "-phi_pattern",
+            PHI_PATTERN,
+        ];
+        let cli = losat::web_adapter::try_parse_cli(std::iter::once("losat").chain(words), None)
+            .unwrap_err();
+        let error = validate(&words).err().unwrap();
+        assert_eq!(error, losat::web_adapter::argv_message(&cli), "{option}");
+        let incompatible = format!(
+            "Argument \"phi_pattern\". Incompatible with argument:  `{}'",
+            &option[1..]
+        );
+        assert!(error.contains(&incompatible), "{error}");
+    }
 }
 
 // A record with a range in its first word under `-parse_deflines` (`>rs:3-20`), as the subject, the

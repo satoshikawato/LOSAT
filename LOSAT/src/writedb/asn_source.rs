@@ -455,9 +455,10 @@ pub(crate) enum LoneTitleEnd {
     /// (the object manager's step over its annotations, or its title), or a title that NCBI
     /// picks by the order of Seq-id handles in memory (`AsnTitle::alternatives`).
     Makeblastdb,
-    /// A title that reads the features of the Bioseq where its annotations hold a Seq-table whose
-    /// rows NCBI's object manager makes into features (`annot_index::is_good_feat_table`), which
-    /// the TSE feature index does not record.
+    /// A title that asks the features of the Bioseq (`asn_defline::titles_ask_features`: one
+    /// made of the record, or a protein heading whose title ends in its organism) where its
+    /// annotations hold a Seq-table whose rows NCBI's object manager makes into features
+    /// (`annot_index::is_good_feat_table`), which the TSE feature index does not record.
     FeatureTable,
 }
 
@@ -489,23 +490,27 @@ impl LoneTitleEnd {
 /// table; their posts are not written, as the formatters' other titles write none. One input
 /// makes both titles without a feature index (`lone_titles_without_index`) unless the index can
 /// answer them (`LoneBioseq::index_answers`): they are made then with the index that makeblastdb
-/// builds (`lone_index_titles`), or end where the index would read the features of a Seq-table
-/// (`LoneTitleEnd::FeatureTable`). A PSSM's query Bioseq of `-in_pssm` is titled here as well, of
-/// the value its PSSM reader rebuilds without letters (`PssmQuery::bioseq_value_without_letters`).
+/// builds (`lone_index_titles`). They end where a title asks the features of a Bioseq whose
+/// annotations hold a Seq-table of them (`LoneTitleEnd::FeatureTable`); a Bioseq that keeps its
+/// title asks none, but for a protein heading whose title ends in its organism. A PSSM's query
+/// Bioseq of `-in_pssm` is titled here as well, of the value its PSSM reader rebuilds without
+/// letters (`PssmQuery::bioseq_value_without_letters`).
 pub(crate) fn lone_bioseq_titles(
     bio: &Value,
     ids: &[ParsedSeqId],
 ) -> Result<crate::report::defline::BioseqTitles, LoneTitleEnd> {
     let lone = LoneBioseq::of(bio);
-    let titles = lone_titles_without_index(ids, lone.descr, lone.inst, lone.shape, |has_autodef| {
-        lone.index_answers(bio, has_autodef)
-    });
+    let titles = lone_titles_without_index(
+        ids,
+        lone.descr,
+        lone.inst,
+        lone.shape,
+        lone.feature_tables,
+        |has_autodef| lone.index_answers(bio, has_autodef),
+    )?;
     match titles {
-        Ok(Some(titles)) => Ok(titles),
-        // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
-        Err(()) => Err(LoneTitleEnd::NullDescriptor),
-        Ok(None) if lone.feature_tables => Err(LoneTitleEnd::FeatureTable),
-        Ok(None) => lone_index_titles(bio, lone.shape),
+        Some(titles) => Ok(titles),
+        None => lone_index_titles(bio, lone.shape),
     }
 }
 
@@ -629,11 +634,12 @@ impl<'a> LoneBioseq<'a> {
     /// (`has_autodef`: the index's capture makes the AutoDef title), a feature that the index
     /// records (`features`: every other title query of the index reads the recorded features of
     /// the TSE, those of the Bioseq alone here, and the Seq-ids that other annotations add only
-    /// to find the Bioseq of such a feature's location), a Seq-table of features, which NCBI's
-    /// index reads as such features (`feature_tables`), or a sequence map other than its letters
-    /// (`map_of_letters`).
+    /// to find the Bioseq of such a feature's location), or a sequence map other than its letters
+    /// (`map_of_letters`). A Seq-table of features (`feature_tables`) ends the titles that ask
+    /// the features first (`LoneTitleEnd::FeatureTable`); titles that ask none read the index
+    /// alike with or without its rows.
     fn index_answers(&self, bio: &Value, has_autodef: bool) -> bool {
-        (has_autodef || self.features || self.feature_tables || !self.map_of_letters)
+        (has_autodef || self.features || !self.map_of_letters)
             && bioseq_needs_feature_index(bio, false)
     }
 }

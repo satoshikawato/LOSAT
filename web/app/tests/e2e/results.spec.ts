@@ -25,7 +25,7 @@ import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/br
 import { REPOSITORY } from './support/harness-server';
 import { E2E_ORIGIN } from './support/origin';
 import { NATIVE, NO_NATIVE_REASON } from './support/native';
-import { chooseRun, commandPattern, fasta, inputNames, madeName, openFiles, openParameters, openSearch, paste, program, showDotPlot, showOutput, submit, task, waitStatus } from './support/search';
+import { chooseRun, commandPattern, fasta, inputNames, madeName, openFiles, openParameters, openSearch, paste, pickRun, program, showDotPlot, showOutput, submit, task, waitStatus } from './support/search';
 import { repeats } from './support/synthetic';
 import { resultsFiles, storedZipEntries } from './support/zip';
 import { parseShellWords } from './walk/model';
@@ -1336,6 +1336,78 @@ test("subjects 251 to 260 past the stored outfmt 0: their descriptions, Graphic 
   }
 });
 
+test("subjects 251 to 260 past the stored outfmt 0: Cancel ends the making of their text while it waits for another run, and Try again makes it", async ({
+  page,
+}) => {
+  // The job that makes the text of subjects 251 to 260 from the run's archive (Coordinator.alignments) goes to the end of
+  // the queue of the runs, which starts nothing while a run has the engine: behind runs 2 to 4, TBLASTX of a 310 kbp genome
+  // against each of three E. coli genomes at one thread (22 s in Chromium for the 5.5 Mbp Sakai; review MAIN N2), it can
+  // neither start nor end before they end, which they do here by the test's Cancel. Run 2 still runs after each click on the
+  // job's Cancel and Try again. A job that makes the text of 260 subjects ends in 1 to 3 s, which a click on its Cancel races.
+  test.skip(!BUILD_HAS_ENGINE, "The FakeEngine's blast_formatter writes no outfmt 0.");
+  const data = (name: string) => readFileSync(join(PAST_ALIGNMENTS, name));
+  const last = outfmt0Subjects(gunzipSync(data('ncbi-blastn-subjects-251-260.txt.gz')).toString('utf8')).at(-1)!;
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: 'query.fa', text: data('query.fa') }]);
+  await openFiles(page, 'subject', [{ name: 'subjects.fa.gz', text: data('subjects.fa.gz') }]);
+  await run(page, 1);
+  await page.getByTestId('query-source-0-remove').click();
+  await page.getByTestId('subject-source-0-remove').click();
+  await program(page, 'tblastx');
+  await openFiles(page, 'query', [{ name: 'MjeNMV.fasta', text: fasta('MjeNMV.fasta') }]);
+  const genomes = ['MG1655.fna', 'Sakai.fna', 'EDL933.fna'];
+  await openFiles(page, 'subject', genomes.map((name) => ({ name, text: fasta(name) })));
+  await page.getByTestId('subject-mode-separate').check();
+  await page.getByTestId('threads').selectOption('1');
+  await expect(page.getByTestId('run-losat')).toHaveText('Run LOSAT (3 runs)');
+  await submit(page);
+  const run2 = page.getByTestId('run-2-option');
+  await expect(run2).toHaveAttribute('data-status', 'running', { timeout: 60_000 });
+  await expect(page.getByTestId('run-4-option')).toHaveAttribute('data-status', 'queued');
+
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  const sortOrder = page.getByTestId('subject-sort-order');
+  await expect(partial).toHaveAttribute('data-made', 'none');
+  // Subjects 260 to 251 head the list: their text is asked, and its job waits for run 2.
+  await sortOrder.click();
+  const waiting = "Waiting for run 2 before making the descriptions and alignments of subjects 251 to 260 from the run's archive (blast_formatter).";
+  await expect(partial).toContainText(waiting);
+  await expect(partial).toHaveAttribute('data-made', 'making');
+  const cancel = partial.getByTestId('made-cancel');
+  await expect(cancel).toHaveText('Cancel');
+  await expect(run2).toHaveAttribute('data-status', 'running');
+  await cancel.click();
+  await expect(partial).toContainText(
+    "The descriptions and alignments of subjects 251 to 260 are not shown: making blast_formatter's text from the run's archive was cancelled.",
+  );
+  await expect(partial).toHaveAttribute('data-made', 'failed');
+  await expect(cancel).toHaveCount(0);
+  await expect(run2).toHaveAttribute('data-status', 'running');
+
+  // Try again asks the text again: its job waits for runs 2 to 4, and makes it once they are cancelled.
+  const retry = partial.getByTestId('made-retry');
+  await expect(retry).toHaveText('Try again');
+  await retry.click();
+  await expect(partial).toContainText(waiting);
+  await expect(partial).toHaveAttribute('data-made', 'making');
+  await expect(retry).toHaveCount(0);
+  await expect(run2).toHaveAttribute('data-status', 'running');
+  await pickRun(page, 2);
+  await page.getByTestId('run-status-cancel-group').click();
+  for (const run of [2, 3, 4]) await waitStatus(page, run, 'cancelled');
+  // Run 1 shown again: the text of subjects 251 to 260, which they ask as they come into view, is the job's.
+  await openRun(page, 1);
+  await show(page, 'hits');
+  await sortOrder.click();
+  await expect(sortOrder.locator('..')).toHaveAttribute('aria-sort', 'descending');
+  await expect(partial).toContainText("Subjects 251 to 260 are shown from the run's archive, formatted by blast_formatter.", { timeout: 60_000 });
+  await expect(partial).toHaveAttribute('data-made', 'ready');
+  await expect(subjectRows(page).first()).toHaveAttribute('data-order', '260');
+  await expect.poll(() => text(subjectRows(page).first().locator('[data-field="description"]'))).toBe(last.title);
+});
+
 test("-num_alignments 3: the records follow the tabular list, and the subject whose alignment outfmt 0's own search does not show is blast_formatter's", async ({
   page,
 }) => {
@@ -1371,7 +1443,7 @@ test("-num_alignments 3: the records follow the tabular list, and the subject wh
   await expect(description).not.toHaveAttribute('aria-busy', 'true');
   await third.click();
   await show(page, 'hits');
-  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', /^(ready|failed)$/);
+  await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
   const fields = (await text(page.getByTestId('detail-row'))).replace(/\n$/, '').split('\t');
   // The FakeEngine's three subjects are the first three records, the third (D01) left out of its outfmt 0.
   expect(fields[1]).toBe(BUILD_HAS_ENGINE ? 'D02' : 'D01');

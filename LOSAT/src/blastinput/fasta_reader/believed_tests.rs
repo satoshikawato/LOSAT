@@ -597,8 +597,14 @@ fn ids_ranked_again_are_the_ids_read_with_that_rank() {
         super::super::ranked_records(&default, GiRank::Last),
         Some(last.clone())
     );
-    assert_eq!(super::super::ranked_records(&default, GiRank::Default), None);
-    assert_eq!(super::super::ranked_records(&default[1..], GiRank::Last), None);
+    assert_eq!(
+        super::super::ranked_records(&default, GiRank::Default),
+        None
+    );
+    assert_eq!(
+        super::super::ranked_records(&default[1..], GiRank::Last),
+        None
+    );
     // The fields that do not rank the ids stay; `of_bioseq` keeps the first id as `best`.
     let mut kept = ids_of(&default[0]).clone();
     kept.shown = false;
@@ -607,7 +613,12 @@ fn ids_ranked_again_are_the_ids_read_with_that_rank() {
     kept.named_molecule = Some(true);
     let ranked = kept.ranked(GiRank::Last).unwrap();
     assert_eq!(
-        (ranked.shown, ranked.written_ids, ranked.ranged, ranked.named_molecule),
+        (
+            ranked.shown,
+            ranked.written_ids,
+            ranked.ranged,
+            ranked.named_molecule
+        ),
         (false, false, true, Some(true))
     );
     assert_eq!(ranked.best, kept.ids[1]);

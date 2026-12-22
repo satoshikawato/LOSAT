@@ -391,10 +391,7 @@ impl FastaRecord {
         let _rank = crate::seqid::rank::enter(rank);
         let source = self.source.as_deref()?;
         let believed = source.believed.as_deref().and_then(|ids| ids.ranked(rank));
-        let own_ids = source
-            .own_ids()
-            .flatten()
-            .and_then(|ids| ids.ranked(rank));
+        let own_ids = source.own_ids().flatten().and_then(|ids| ids.ranked(rank));
         if believed.is_none() && own_ids.is_none() {
             return None;
         }

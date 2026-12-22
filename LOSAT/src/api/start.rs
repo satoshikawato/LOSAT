@@ -198,7 +198,10 @@ impl CallStart {
     /// (`RankedInputs::inputs`).
     pub(super) fn rank(&self, inputs: &Inputs<'_>) -> (RankGuard, RankedInputs) {
         let rank = self.gi_rank();
-        (crate::seqid::rank::enter(rank), RankedInputs::of(inputs, rank))
+        (
+            crate::seqid::rank::enter(rank),
+            RankedInputs::of(inputs, rank),
+        )
     }
 
     /// The call's rank of a `gi` (`ApplicationSettings::gi_rank`).

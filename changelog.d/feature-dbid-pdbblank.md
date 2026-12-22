@@ -11,3 +11,12 @@
   that hit), with `-show_gis` in `-outfmt 0` to `4`, in a minus-strand frame of `tblastn` and
   `tblastx` with an alignment field, and in `losat blast_formatter`, as NCBI's `blast_formatter`
   then asks NCBI's servers for the ID.
+- The search programs also write, as NCBI BLAST+ 2.17.0 writes it, a `-db` sequence whose
+  Seq-align ID's lookup first gives another sequence that does not hold that ID (`lcl|300` after
+  `bbs|300`, `lcl|CCC00003` after `gb|CCC00003.1|`, `gnl|BL_ORD_ID|4` of another sequence): NCBI
+  BLAST+ gets no sequence for it either and writes it as above, and LOSAT refuses it where NCBI
+  stops, as above. Before, LOSAT refused such a sequence in every format.
+- In `-outfmt 17` (SAM), such a sequence and a pdb ID without a chain get no hard clip for the
+  subject's letters after the alignment, and `SQ` writes `N` for its letters, as NCBI BLAST+ does;
+  `SR` (the subject as the reference) is refused, where NCBI BLAST+ stops with a null pointer
+  exception.

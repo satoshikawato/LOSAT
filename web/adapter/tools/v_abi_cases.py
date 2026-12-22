@@ -463,7 +463,7 @@ def found_queries() -> list[dict]:
                 or (row["kind"], row["rc"]) not in {("ncbi", "0"), ("losat-rejection", "1")} or ":" in row["query"]:
             continue
         extra = shlex.split(row["extra_args"])
-        if "=" in extra[0] or "-html" in extra:
+        if any(map(db_search_fixtures.is_env_token, extra)) or "-html" in extra:
             continue  # a run with an environment variable, and a report in HTML
         argv = [program, "-query", row["query"], "-subject", row["db"].removeprefix("subject:"), *extra]
         # The pattern file of -phi_pattern is a file of the run's directory, as the CLI opens it there (line WUX item
@@ -522,11 +522,14 @@ def phi_pattern(every_row: bool = True) -> list[dict]:
     from LOSAT/, whose pattern file the engine opens by the option's value in the run's directory, as the CLI does:
     a `-db` search with `"database"`, a `-subject` search with `"run_directory"` (the instance whose `/work` is LOSAT/).
     One search per argv: the rows of 0, 6 and 7 that the CLI writes share one, with NCBI's frozen hashes (`ncbi`, exit
-    status 0); a row of another format (or of 6 or 7 with fields) is a search with that `"outfmt"`, and a row whose run
+    status 0, but a row of a `device:` mode, whose hash is that of the device, such as standard output and standard
+    error in one file); a row of another format (or of 6 or 7 with fields) is a search with that `"outfmt"`, and a row whose run
     fails (NCBI's error or LOSAT's refusal) is a search of its own format with `"expect": "failure"`, compared with the
     native CLI's run. Left out: the rows with an environment variable (NCBI's BLASTDB, PRE_FETCH_SEQS_LIMIT), which
-    LOSAT Web does not have, and those of `-export_search_strategy`, whose file the PSW1 section of v_abi.js compares
-    (`checkPsiblastAndTblastnPssm`). The `msa:` row (`-in_msa` with `-phi_pattern`, LOSAT's refusal) runs with no
+    LOSAT Web does not have, those of `-export_search_strategy`, whose file the PSW1 section of v_abi.js compares
+    (`checkPsiblastAndTblastnPssm`), and those of the PSSM kinds (the manifest's `files`: `pssm`, `pssm-asn`,
+    `pssm-both`, whose PSSM files the db_search fixture tool asks for with options the argv does not hold), whose PSSM
+    files the PSW1 section compares (db.phi.b.it3.each; their reports are those of db.phi.b.it3.6). The `msa:` row (`-in_msa` with `-phi_pattern`, LOSAT's refusal) runs with no
     query, as the application runs `-in_msa`. Then the errors of the pattern file (a missing file, a file with no
     pattern, a pattern that NCBI's reader cuts) and `-in_pssm` with `-phi_pattern`, which the CLI's parser refuses.
     Without `every_row`, the rows of `PHI_QUICK_ROWS` and the error searches."""
@@ -536,7 +539,8 @@ def phi_pattern(every_row: bool = True) -> list[dict]:
     for row in db_search_fixtures.read_manifest()[1]:
         extra = shlex.split(row["extra_args"])
         if row["program"] != "psiblast" or "-phi_pattern" not in extra or row["row_id"].startswith("db.x76.") \
-                or "=" in extra[0] or "-export_search_strategy" in extra:
+                or any(map(db_search_fixtures.is_env_token, extra)) or "-export_search_strategy" in extra \
+                or row["files"].startswith("pssm"):
             continue
         if not every_row and row["row_id"] not in PHI_QUICK_ROWS:
             continue
@@ -553,7 +557,8 @@ def phi_pattern(every_row: bool = True) -> list[dict]:
             **({"expect": "failure"} if fails else {}),
             **({"files": True} if own in ("13", "14") else {}), **({"sam": True} if own == "17" else {})})
         search["cases"].append(row["row_id"])
-        if row["kind"] == "ncbi" and not fails and own not in ("13", "14", "17"):
+        if row["kind"] == "ncbi" and not fails and own not in ("13", "14", "17") \
+                and db_search_fixtures.device_mode(row) is None:
             search["frozen"]["custom" if own is not None else outfmt] = row["stdout_sha256"]
     found = list(searches.values())
     directory = Path("target/v_abi_phi")

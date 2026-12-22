@@ -620,7 +620,7 @@ impl OutputFolder {
     /// or, for a name with a `\` on Unix, hold the `\` in their own names, which no file of a
     /// database found does (its names are spelled with the delimiters fixed). A volume or alias
     /// file whose folder cannot be read is neither.
-    pub(crate) fn split(&mut self, files: DbFiles, seqtype: SeqType) -> (DbFiles, AbsentFiles) {
+    fn split(&mut self, files: DbFiles, seqtype: SeqType) -> (DbFiles, AbsentFiles) {
         let letter = seqtype.letter().as_bytes();
         let mut kept = Vec::new();
         let mut take = |paths: Vec<Vec<u8>>, volume: bool| -> Vec<Vec<u8>> {

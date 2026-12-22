@@ -2179,11 +2179,14 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //
 // The only caller is the removal of an existing database before a build
 // (`DeleteBlastDb`), and for that use LOSAT departs from NCBI on purpose in
-// two points:
+// two points (PD-LOSAT-NCBI-DEFECTS exceptions #<PR> and #<PR>-2, at
+// `writedb::build_db::delete_blast_db`):
 //
 // * `db_base` is one name (`resolve_one_name`). NCBI splits it at spaces and
 //   double quotes, fails to resolve the pieces of a path that has one, and
-//   so leaves the existing database in place.
+//   so removes only the LMDB files of the name, which it removes by the name
+//   before this look-up; the volume and alias files of the existing database
+//   stay.
 // * A volume named in an alias file is looked for in the alias file's own
 //   directory only (an absolute name as it is). NCBI looks in the current
 //   directory first ("local copy", seqdbalias.cpp:831-840, cited at

@@ -422,20 +422,29 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 // existing database of that kind stops the build before anything is removed.
 //
 // Two departures from `DeleteBlastDb`, both in how the existing database is
-// found (`crate::seqdb::alias::find_volume_paths`):
+// found (`crate::seqdb::alias::find_volume_paths`), recorded as
+// PD-LOSAT-NCBI-DEFECTS exceptions #<PR> and #<PR>-2 (tests:
+// `tests/makeblastdb_replaced_database.rs`):
 //
 // * `dbpath` is one database name. NCBI's reader splits the name at spaces
-//   and double quotes, so for an output path with such a character (a
-//   directory `my data`) the call above throws: only the LMDB files removed
-//   before it are gone, the volume files stay, the new files are written over
-//   or beside them (an old alias file then hides the new database), and
-//   makeblastdb ends with exit status 2 when it opens its result. LOSAT
-//   removes the whole existing database of that path and the build ends with
-//   status 0.
+//   and double quotes, so where the absolute output path has a double quote,
+//   or resolves through a folder whose name has a space (a working directory
+//   `my data` and `-out db`), its look-up of the volumes fails and the failure
+//   is ignored: only the LMDB files removed before it are gone, the volume
+//   files stay, the new files are written over or beside them (an old alias
+//   file then hides the new database), and makeblastdb ends with exit status
+//   2 when it opens its result. LOSAT removes the whole existing database of
+//   that path and the build ends with status 0. A space typed in `-out`
+//   itself is refused at the option check, by NCBI and by LOSAT, before
+//   anything is removed: not a departure.
 // * The volumes that an alias file names are those in the alias file's own
 //   directory. NCBI takes a volume of the same name in the current directory
-//   first, and so removes files that do not belong to the database being
-//   replaced.
+//   first, and so removes files of another database there, which do not
+//   belong to the database being replaced, and leaves volumes of that one
+//   orphaned.
+//
+// makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
+// database the same way, so both points hold for it too.
 /// `DeleteBlastDb`: removes the files of the database `dbpath` (and a directory
 /// of one of their names, with its contents), found along the search path that `search` makes
 /// (`find_volume_paths`); `true` when one was removed.

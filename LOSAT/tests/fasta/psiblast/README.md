@@ -183,4 +183,8 @@ Line DBID-HLB item hlb-b3 (2026-12-22) adds, for the rows `db.hlb.ps.phi.sp.*` o
 query, NGLST at 31 and 126: two pattern occurrences; its letters 1-65 are `x`'s, 66-190 `y`'s), `hlbb3_sp_xy.fa`
 (`pir||ABCD x`, 65 letters, found by occurrence 1, then `pir|ABCD| y`, 125 letters, found by occurrence 2 with the
 better E-value, so first in the query's merged hit list; NCBI's lookup by `pir|ABCD|` finds `pir||ABCD`, not the
-reverse) and `hlbb3_sp_yx.fa` (the same letters with the two names swapped).
+reverse) and `hlbb3_sp_yx.fa` (the same letters with the two names swapped). Review rvb3 (B1, S1) adds, for the rows
+`db.hlb.ps.phi.sp.nd_*` and `db.hlb.ps.phi.sp.ne_xy.0`, `hlbb3_nd_xy.fa` (`pir|EFGH| a`, `x`'s letters, and
+`pir|ABCD| b`, letters 21-55 of `x`, both found by occurrence 1; `pir||ABCD c`, `y`'s letters, found by occurrence 2),
+`hlbb3_nd_yx.fa` (the names of `b` and `c` swapped) and `hlbb3_ne_xy.fa` (`pir||ABCD c`, `y`'s letters, and
+`pir|ABCD| d`, letters 41-85 of `y`, both found by occurrence 2 alone).

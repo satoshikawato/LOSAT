@@ -114,6 +114,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
             hit_list.prune_by_size(1);
         }
     };
+    use super::super::report_prep::ReportReading;
     use crate::report::tabular::SubjectFetch;
     let reads = |pssm: bool, rows: SubjectFetch| {
         let mut hit_lists = uncut();
@@ -124,8 +125,9 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
         cut(&mut hit_lists);
         reads.add_report_reads(
             (&hit_lists, None, &EngineCounts::of_call(false)),
+            (&[], None),
             one_by_one,
-            [rows],
+            [ReportReading::Rows(rows)],
         );
         reads
     };
@@ -194,15 +196,21 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     cut(&mut hit_lists);
     formats.add_report_reads(
         (&hit_lists, None, &EngineCounts::of_call(false)),
+        (&[], None),
         one_by_one,
         [
             SubjectFetch::Never,
             SubjectFetch::Every,
             SubjectFetch::Never,
-        ],
+        ]
+        .map(ReportReading::Rows),
     );
-    let of = |rows| {
-        [0..1, 1..2, 0..2].map(|queries| formats.format_loads(queries, rows).collect::<Vec<_>>())
+    let of = |rows: Option<SubjectFetch>| {
+        [0..1, 1..2, 0..2].map(|queries| {
+            formats
+                .format_loads(queries, rows.map(ReportReading::Rows))
+                .collect::<Vec<_>>()
+        })
     };
     assert_eq!(of(None), [vec![2, 0], vec![], vec![2, 0]]);
     assert_eq!(of(Some(SubjectFetch::Never)), of(None));
@@ -214,7 +222,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     let later = formats.numbered_from(5);
     assert_eq!(
         later
-            .format_loads(1..2, Some(SubjectFetch::Every))
+            .format_loads(1..2, Some(ReportReading::Rows(SubjectFetch::Every)))
             .collect::<Vec<_>>(),
         [6]
     );

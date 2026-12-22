@@ -3488,9 +3488,9 @@ fn replace_local_ids(ids: &[ParsedSeqId], title: &[u8], keep: bool) -> Vec<Parse
 /// Whether `SetSubjectId` makes the title of a Bioseq of the ids `ids` titled `title`: of its ids,
 /// each local id replaced by `s_ReplaceLocalId` with the flag `parse_local` (`replace_local_ids`),
 /// `GetSeqIdList` replaces a `gnl|BL_ORD_ID` or `lcl|Subject_` id by the title's first word
-/// (`report::db_subject::replaces_an_id`).
+/// (`seqid::defline_set::replaces_an_id`).
 fn subject_id_reads_title(ids: &[ParsedSeqId], title: &[u8], parse_local: bool) -> bool {
-    crate::report::db_subject::replaces_an_id(&replace_local_ids(ids, title, parse_local))
+    crate::seqid::defline_set::replaces_an_id(&replace_local_ids(ids, title, parse_local))
 }
 
 /// Whether `bioseq` is no nucleotide sequence (`CSeq_inst::IsNa` of its `inst.mol` false): NCBI's

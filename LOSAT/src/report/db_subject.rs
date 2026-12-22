@@ -21,7 +21,8 @@
 
 use crate::seqdb::DbSequence;
 use crate::seqid::defline_set::{
-    alignment_line_id, compare, description_id, seq_id_list, tabular_id, Sic, TabularId,
+    alignment_line_id, compare, description_id, replaces_an_id, seq_id_list, tabular_id, Sic,
+    TabularId,
 };
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{find_best, text_score};
@@ -7484,12 +7485,6 @@ fn handle_lookup(set: &DeflineSet, id: &ParsedSeqId, own_line: usize) -> Option<
 pub struct AllTabularIds {
     pub ids: Vec<super::tabular::DeflineIds>,
     pub failed: bool,
-}
-
-/// Whether `GetSeqIdList` replaces one of `ids` with the first word of the generated title
-/// (`seq_id_list`: a `gnl|BL_ORD_ID` or `lcl|Subject_` id).
-pub(crate) fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
-    matches!(seq_id_list(ids, b"x"), std::borrow::Cow::Owned(_))
 }
 
 /// The tabular ids of one definition line after `seq_id_list` with `word`.

@@ -175,7 +175,9 @@ impl FoundShown {
     }
 
     /// The query Bioseq that the scope of the run's searched query `query` finds for the database
-    /// sequence `ordinal`, where it finds one.
+    /// sequence `ordinal`, where it finds one (the tests' view of the call's notes; the reports
+    /// read [`FoundFrom::of`]).
+    #[cfg(test)]
     pub fn of(&self, query: usize, ordinal: u32) -> Option<&FoundBioseq> {
         self.notes.of(query, ordinal)
     }

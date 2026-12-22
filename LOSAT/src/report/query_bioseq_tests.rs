@@ -818,7 +818,7 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     ];
     let record = records(&queries);
     let run = SeenRun {
-        shows: true,
+        can_show: true,
         known: 0..usize::MAX,
         record: &record,
         skipped: &no_skipped,
@@ -2952,7 +2952,7 @@ fn the_check_of_a_generated_find() {
                 unstraddled: true,
             };
         let run = SeenRun {
-            shows: false,
+            can_show: false,
             known: 0..usize::MAX,
             record: &record,
             skipped: &no_skipped,
@@ -3285,7 +3285,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         split: false,
     };
     let run = |loads_found| SeenRun {
-        shows: true,
+        can_show: true,
         known: 0..usize::MAX,
         record: &record,
         skipped: &no_skipped,
@@ -3401,7 +3401,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
     assert_eq!(scopes.span_of(0), 0..usize::MAX);
     let first_batch = |h: usize| record(h).filter(|_| h < 1);
     let run = SeenRun {
-        shows: xml.shows_shown(),
+        can_show: true,
         known: 0..usize::MAX,
         record: &first_batch,
         skipped: &no_skipped,
@@ -3643,7 +3643,7 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
     let both = blastp_writers(vec![FoundWriter::Xml, FoundWriter::Table(None)]);
     let xml = blastp_writers(vec![FoundWriter::Xml]);
     let run = |writers| SeenRun {
-        shows: true,
+        can_show: true,
         known: 0..usize::MAX,
         record: &record,
         skipped: &no_skipped,
@@ -3932,7 +3932,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
             BatchQueries::Shown(&scopes)
         };
         let run = SeenRun {
-            shows: true,
+            can_show: true,
             known: 0..usize::MAX,
             record: &record,
             skipped: &no_skipped,
@@ -3991,7 +3991,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
     for (writers, query) in [(&table, 6), (&pairwise, 6), (&table, 0)] {
         let checked = |call| {
             let run = SeenRun {
-                shows: true,
+                can_show: true,
                 known: 0..usize::MAX,
                 record: &record,
                 skipped: &no_skipped,
@@ -4041,7 +4041,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         ("pir|AB12|", &alone_5, 6, true, false),
     ] {
         let run = SeenRun {
-            shows,
+            can_show: shows,
             known: 0..usize::MAX,
             record: &record,
             skipped: &no_skipped,
@@ -5868,7 +5868,7 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
     ];
     let record = records(&queries);
     let run = SeenRun {
-        shows: true,
+        can_show: true,
         known: 0..usize::MAX,
         record: &record,
         skipped: &no_skipped,
@@ -5973,7 +5973,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     };
     assert!(writers.describes_found());
     let run = SeenRun {
-        shows: true,
+        can_show: true,
         known: 0..usize::MAX,
         record: &record,
         skipped: &no_skipped,
@@ -6440,7 +6440,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
     let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
     scopes.add_batch(&input, &[false; 2], 0).unwrap();
     let run = SeenRun {
-        shows: true,
+        can_show: true,
         known: 0..usize::MAX,
         record: &record,
         skipped: &no_skipped,
@@ -7151,7 +7151,7 @@ mod each_format_alone {
         for is_generated in [false, true] {
             let walk_of = |seen: &mut FoundShown, writers: &FoundWriters<'_>| {
                 let run = SeenRun {
-                    shows: writers.shows_shown(),
+                    can_show: true,
                     known: 0..usize::MAX,
                     record: &record,
                     skipped: &no_skipped,
@@ -7226,7 +7226,7 @@ mod each_format_alone {
         let oid = || crate::seqdb::Oid::of_unrestricted(5);
         let checked = |id: &str, writers: &FoundWriters<'_>| {
             let run = SeenRun {
-                shows: writers.shows_shown(),
+                can_show: true,
                 known: 0..usize::MAX,
                 record: &record,
                 skipped: &no_skipped,
@@ -7932,7 +7932,7 @@ fn check_finds_no_later_batchs_query_in_a_walk_of_one_batchs_formats() {
             &hsps,
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                shows: true,
+                can_show: true,
                 known: 0..usize::MAX,
                 record,
                 skipped: &no_skipped,
@@ -8073,7 +8073,7 @@ fn check_finds_what_the_reporting_batch_holds_of_several_queries_beside_outfmt_5
     let record = records(&queries);
     let table = blastp_writers(vec![FoundWriter::Table(None)]);
     let run = SeenRun {
-        shows: true,
+        can_show: true,
         known: 0..usize::MAX,
         record: &record,
         skipped: &no_skipped,
@@ -8191,7 +8191,7 @@ fn check_lets_a_later_batchs_query_through_where_it_is_the_sequences_own_record(
             &hsps,
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                shows: true,
+                can_show: true,
                 known: 0..usize::MAX,
                 record: &held,
                 skipped: &no_skipped,
@@ -8323,7 +8323,7 @@ fn check_keeps_the_refusal_of_a_later_batchs_query_found_weakly() {
             },
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                shows: true,
+                can_show: true,
                 known: 0..usize::MAX,
                 record: &held,
                 skipped: &no_skipped,
@@ -8437,7 +8437,7 @@ fn check_lets_an_earlier_batchs_query_through_where_it_is_the_sequences_own_reco
             &hsps,
             &BatchQueries::Shown(&scopes),
             &SeenRun {
-                shows: true,
+                can_show: true,
                 known: 0..usize::MAX,
                 record: &held,
                 skipped: &no_skipped,

@@ -822,6 +822,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
     const { coordinator, data } = makeCoordinator(engine);
     const results = new ResultsBrowser({
       data,
+      alignments: (runId, alignments) => coordinator.alignments(runId, alignments),
       describe: (p) => engine.describe(p),
       describeTool: (t) => engine.describeTool(t),
       runs: coordinator.state,
@@ -986,6 +987,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
     const serialCoord = makeCoord('serial');
     const results = new ResultsBrowser({
       data,
+      alignments: (runId, alignments) => serialCoord.alignments(runId, alignments),
       describe: (p) => engine.describe(p),
       describeTool: (t) => engine.describeTool(t),
       runs: serialCoord.state,
@@ -1027,6 +1029,7 @@ describe('Coordinator single queue and DataService tool storage', () => {
     const fakeCoord = makeCoord('fake');
     const fakeResults = new ResultsBrowser({
       data,
+      alignments: (runId, alignments) => fakeCoord.alignments(runId, alignments),
       describe: (p) => engine.describe(p),
       describeTool: (t) => engine.describeTool(t),
       runs: fakeCoord.state,

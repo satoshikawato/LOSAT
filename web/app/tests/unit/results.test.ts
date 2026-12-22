@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ARCHIVE_STREAM, CUSTOM_OUTPUT, type MessagePlace } from 'losat/domain';
 import type { HspRecord, ProgramDescription } from 'losat/ports';
-import type { AppState, Coordinator, RunView, ToolRunView } from '../../src/application/coordinator';
+import { NotMadeError, type AppState, type Coordinator, type MadeOutput, type RunView, type ToolRunView } from '../../src/application/coordinator';
 import { noHspReason, optionGrammar, ResultsBrowser, type ResultsDeps } from '../../src/application/results';
 import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-kept';
 import { Store } from '../../src/application/store';
@@ -482,9 +482,16 @@ function setup(
     snapshot?: Partial<RunSnapshot>;
     record?: Partial<RunRecord>;
     result?: RunView['result'];
+    /** blast_formatter's outfmt 0 text of the run's archive (`ResultsDeps.alignments`), or its rejection. */
+    made?: string | Error;
   } = {},
 ) {
   const run = makeRun(options.specs);
+  let made = options.made;
+  const madeAsked: Array<readonly [string, number]> = [];
+  const madeHeld: Array<() => void> = [];
+  let holdMade = false;
+  const madeReads: Array<readonly [number, number]> = [];
   const view: RunView = {
     snapshot: { ...snapshot('r1', options.argv), ...options.snapshot },
     status: options.status ?? 'completed',
@@ -513,10 +520,23 @@ function setup(
           else answer();
         }),
       readDiagnostics: async () => '',
+      readToolOutputRange: async (id, key, start, end) => {
+        if (id !== 'made-1' || key !== 'stdout' || typeof made !== 'string') throw new Error(`no tool output ${id} ${key}`);
+        madeReads.push([start, end]);
+        return new TextEncoder().encode(made).slice(start, end);
+      },
     },
     describe: async () => DESCRIPTION,
     runs,
     verification: async () => ({ ncbi: '2.17.0', sources: [], programs: {} }),
+    alignments: async (runId, alignments) => {
+      madeAsked.push([runId, alignments]);
+      if (holdMade) await new Promise<void>((resolve) => madeHeld.push(resolve));
+      if (made === undefined) throw new Error('no made text in this test');
+      if (made instanceof Error) throw made;
+      const output: MadeOutput = { kind: 'made', id: 'made-1', command: [], stdoutSize: new TextEncoder().encode(made).length, files: [] };
+      return output;
+    },
   };
   const results = new ResultsBrowser(deps);
   return {
@@ -532,8 +552,42 @@ function setup(
     tableReads: () => tableReads,
     rangeReads: () => rangeReads,
     failRanges: (on: boolean) => (failRanges = on),
+    /** The requests of the made text (run, -num_alignments) and the ranges of it read. */
+    madeAsked,
+    madeReads,
+    /** Holds the made text's requests until `releaseMade`; `setMade` changes what the next request answers. */
+    holdMade: (on: boolean) => (holdMade = on),
+    releaseMade: () => madeHeld.splice(0).forEach((resolve) => resolve()),
+    setMade: (next: string | Error | undefined) => (made = next),
   };
 }
+
+// --- the outfmt 0 text that blast_formatter makes from the run's archive (DECISIONS 66) ----------------------------------
+
+/** An HSP section of the made text: score lines, one alignment block, and the two blank lines after it. */
+function madeSection(q: readonly [number, number], s: readonly [number, number]): string {
+  return ` Score = 50.0 bits (25),  Expect = 1e-10\n Identities = 25/25 (100%)\n\nQuery  ${q[0]}  ACGTACGTAC  ${q[1]}\n       ||||||||||\nSbjct  ${s[0]}  ACGTACGTAC  ${s[1]}\n\n\n`;
+}
+const madeHeading = (lines: string) => `${lines}\nLength=500\n\n`;
+const MADE_FOOTER = '\nLambda      K        H\n    1.33    0.621     1.12 \n\nEffective search space used: 1000\n\n\n';
+/** The made text of SPECS: q0's subjects s1, s0 and s2 (s2 is not in the stored outfmt 0) in the records' order, then q1 without hits. */
+function madeText(s2: { heading?: string; section?: string } = {}): string {
+  return (
+    'BLASTN 2.17.0+\n\n\nQuery= q0\n\nLength=100\n\n\n' +
+    madeHeading('> s1 made heading of s1') +
+    madeSection([1, 50], [101, 150]) +
+    madeSection([60, 80], [300, 280]) +
+    madeHeading('> s0 made heading of s0') +
+    madeSection([5, 45], [1, 41]) +
+    madeHeading(s2.heading ?? '> s2 subject two, made') +
+    (s2.section ?? madeSection([7, 7], [9, 9])) +
+    MADE_FOOTER +
+    'Query= q1\n\nLength=100\n\n\n***** No hits found *****\n\n' +
+    MADE_FOOTER
+  );
+}
+const S2_RANK = { runId: 'r1', qIdx: 0, round: 0, rank: 3 } as const;
+const subjectOf = (results: ResultsBrowser, sIdx: number) => results.state.get().subjects.find((subject) => subject.sIdx === sIdx)!;
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -640,6 +694,178 @@ describe('archiveOf', () => {
   });
 });
 
+describe('ResultsBrowser: the headings and sections of the subjects past the stored outfmt 0, from the made text', () => {
+  it('reads them from the made text, made once for the run with its largest hit list; the stored ones stay', async () => {
+    const { results, madeAsked, madeReads } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    expect(results.state.get().made).toBeUndefined();
+    expect(subjectOf(results, 2).text).toBe('making');
+    // Two views ask at once: one request of the made text.
+    results.requestHeadings([0, 1, 2]);
+    const section = results.readSection(S2_RANK);
+    expect(results.state.get().made).toEqual({ phase: 'making' });
+    expect(await section).toBe(madeSection([7, 7], [9, 9]));
+    await settle();
+    expect(madeAsked).toEqual([['r1', 3]]);
+    const state = results.state.get();
+    expect(state.made).toEqual({ phase: 'ready' });
+    expect(state.headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+    // The stored outfmt 0's headings and sections are read from it, not from the made text.
+    expect(state.headings.get(1)).toBe('> s1 subject number 1\nLength=500\n\n');
+    expect(state.headings.get(0)).toBe('> s0 subject number 0\nLength=500\n\n');
+    expect(await results.readSection({ ...S2_RANK, rank: 0 })).toBe(' Score = 90 bits\n\nQuery  1  ACGT  50\n');
+    expect(subjectOf(results, 1).text).toBe('stored');
+    expect(subjectOf(results, 2)).toMatchObject({ text: 'made', inOutfmt0: false });
+    expect(subjectOf(results, 2).noHeading).toBeUndefined();
+    expect(state.madeUnmatched).toBe(0);
+    // Read whole once, in pieces; the sections and headings then by their ranges.
+    const length = new TextEncoder().encode(madeText()).length;
+    expect(madeReads[0]).toEqual([0, length]);
+    results.requestHeadings([2]);
+    await results.readSection(S2_RANK);
+    await settle();
+    expect(madeAsked).toHaveLength(1);
+  });
+
+  it("shows the selected HSP's heading and section from the made text in its detail", async () => {
+    const { results } = setup({ made: madeText() });
+    await results.open('r1');
+    await settle();
+    results.selectSubject(2);
+    await settle();
+    await settle();
+    expect(results.state.get().detail).toMatchObject({ state: 'ready', heading: madeHeading('> s2 subject two, made'), section: madeSection([7, 7], [9, 9]) });
+    expect(results.state.get().ranges[0]).toMatchObject({ text: 'made' });
+  });
+
+  it("says why there is no made text: the run's answer is not asked again, a failure of the page's side is", async () => {
+    const refusal = new NotMadeError('BLAST options error: not formatted');
+    const { results, madeAsked, holdMade, releaseMade } = setup({ made: refusal });
+    await results.open('r1');
+    await settle();
+    holdMade(true);
+    results.requestHeadings([2]);
+    await settle();
+    expect(results.state.get().made).toEqual({ phase: 'making' });
+    expect(subjectOf(results, 2).text).toBe('making');
+    holdMade(false);
+    releaseMade();
+    await settle();
+    expect(results.state.get().made).toEqual({ phase: 'failed', reason: 'BLAST options error: not formatted', final: true });
+    expect(subjectOf(results, 2)).toMatchObject({ text: 'missing', noHeading: 'BLAST options error: not formatted' });
+    expect(results.state.get().headings.has(2)).toBe(false);
+    await expect(results.readSection(S2_RANK)).rejects.toThrow('BLAST options error: not formatted');
+    results.requestHeadings([2]);
+    await settle();
+    expect(madeAsked).toHaveLength(1);
+    // The stored ones are read still.
+    results.requestHeadings([1]);
+    await settle();
+    expect(results.state.get().headings.get(1)).toBe('> s1 subject number 1\nLength=500\n\n');
+
+    const page = setup({ made: new Error('The Data worker stopped') });
+    await page.results.open('r1');
+    await settle();
+    page.results.requestHeadings([2]);
+    await settle();
+    expect(page.results.state.get().made).toEqual({ phase: 'failed', reason: 'The Data worker stopped', final: false });
+    expect(page.results.state.get().subjects.find((subject) => subject.sIdx === 2)).toMatchObject({ text: 'missing', noHeading: 'The Data worker stopped' });
+    page.setMade(madeText());
+    page.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(page.madeAsked).toHaveLength(2);
+    expect(page.results.state.get().made).toEqual({ phase: 'ready' });
+    expect(page.results.state.get().headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+  });
+
+  it('attaches no text to a subject whose sections do not show its records, and counts it', async () => {
+    const { results } = setup({ made: madeText({ section: madeSection([7, 8], [9, 10]) }) });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(results.state.get().made).toEqual({ phase: 'ready' });
+    expect(results.state.get().madeUnmatched).toBe(1);
+    expect(results.state.get().headings.has(2)).toBe(false);
+    expect(subjectOf(results, 2).text).toBe('missing');
+    expect(subjectOf(results, 2).noHeading).toBeDefined();
+    expect(await results.readSection(S2_RANK)).toBeUndefined();
+  });
+
+  // FINDINGS (d): with a negative list, blast_formatter's heading of an entry of several definition lines keeps the lines
+  // that the search left out.
+  it('shows no made heading of several definition lines in a run with a negative list; its sections, and one-line headings, stay', async () => {
+    const several = madeText({ heading: '> s2 subject two, made\n>s2b another line of it' });
+    for (const flag of ['-negative_seqidlist', '-negative_gilist', '-negative_taxids', '-negative_taxidlist']) {
+      const { results } = setup({ made: several, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', flag, 'x'] });
+      await results.open('r1');
+      await settle();
+      results.requestHeadings([2]);
+      await settle();
+      await settle();
+      expect(results.state.get().headings.has(2), flag).toBe(false);
+      expect(subjectOf(results, 2), flag).toMatchObject({ text: 'made' });
+      expect(subjectOf(results, 2).noHeading, flag).toContain(flag);
+      expect(results.state.get().withheldHeadings, flag).toBe(1);
+      expect(await results.readSection(S2_RANK), flag).toBe(madeSection([7, 7], [9, 9]));
+    }
+    const one = setup({ made: madeText(), argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-negative_seqidlist', 'x'] });
+    await one.results.open('r1');
+    await settle();
+    one.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(one.results.state.get().headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+    expect(one.results.state.get().withheldHeadings).toBe(0);
+    const none = setup({ made: several });
+    await none.results.open('r1');
+    await settle();
+    none.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(none.results.state.get().headings.get(2)).toBe(madeHeading('> s2 subject two, made\n>s2b another line of it'));
+  });
+
+  it('reads the text that the HTML shows of a run made with -html', async () => {
+    const html = madeText({ heading: '><a name="s2"></a> s2 two &amp; more' });
+    const { results } = setup({ made: html, argv: ['blastn', '-query', 'q.fa', '-subject', 's.fa', '-html'] });
+    await results.open('r1');
+    await settle();
+    results.requestHeadings([2]);
+    // `htmlShownText` is loaded as the range is read.
+    for (let i = 0; i < 50 && !results.state.get().headings.has(2); i++) await settle();
+    expect(results.state.get().headings.get(2)).toBe('> s2 two & more\nLength=500\n\n');
+  });
+
+  it("gives a run opened while the made text of the run before is made none of that run's text", async () => {
+    const { results, runs, view, holdMade, releaseMade, madeReads, madeAsked } = setup({ made: madeText() });
+    runs.set({ runs: [view, { ...view, snapshot: snapshot('r2') }] });
+    await results.open('r1');
+    await settle();
+    holdMade(true);
+    results.requestHeadings([2]);
+    const section = results.readSection(S2_RANK);
+    await settle();
+    await results.open('r2');
+    await settle();
+    holdMade(false);
+    releaseMade();
+    await settle();
+    await settle();
+    const state = results.state.get();
+    expect(madeAsked).toEqual([['r1', 3]]);
+    expect(state.runId).toBe('r2');
+    expect(state.made).toBeUndefined();
+    expect(state.headings.has(2)).toBe(false);
+    // The run left reads none of its text, and its section read gives nothing to another run.
+    expect(madeReads).toEqual([]);
+    expect(await section).toBeUndefined();
+  });
+});
+
 describe("the Run select's options (ResultsPanel)", () => {
   it('name each run by its number, its Job Title when it has one, the program and the inputs (B-4)', async () => {
     const { results } = setup();
@@ -721,15 +947,17 @@ describe('ResultsBrowser', () => {
   });
 
   it('follows an HSP of another subject, and shows a query without hits', async () => {
-    const { results } = setup();
+    const { results } = setup({ made: madeText() });
     await results.open('r1');
     results.selectHsp({ runId: 'r1', qIdx: 0, round: 0, rank: 3 });
+    await settle();
     await settle();
     let state = results.state.get();
     expect(state.sIdx).toBe(2);
     expect(state.hsps[0]!.orientation).toBe('unknown');
     expect(state.detail).toMatchObject({ state: 'ready' });
-    expect(state.detail!.section).toBeUndefined();
+    // Not in the stored outfmt 0: the made text's section (DECISIONS 66).
+    expect(state.detail!.section).toBe(madeSection([7, 7], [9, 9]));
     results.selectQuery(1);
     state = results.state.get();
     expect(state.queryTotals).toEqual({ subjects: 0, hsps: 0 });
@@ -1279,8 +1507,8 @@ describe('ResultsBrowser', () => {
     expect(results.state.get().ranges).toEqual([]);
   });
 
-  it('reads a section of outfmt 0 once per run, none for an HSP that outfmt 0 does not show, and again after a failed read', async () => {
-    const { results, runs, view, rangeReads, failRanges } = setup();
+  it("reads a section of outfmt 0 once per run, the made text's for an HSP that the stored one does not show, and again after a failed read", async () => {
+    const { results, runs, view, rangeReads, failRanges } = setup({ made: madeText() });
     runs.set({ runs: [view, { ...view, snapshot: snapshot('r2') }] });
     await results.open('r1');
     await settle();
@@ -1293,7 +1521,7 @@ describe('ResultsBrowser', () => {
       expect(await results.readSection(secondHsp)).toBe(' Score = 40 bits\n\nQuery  60  ACGT  80\n');
     }
     expect(rangeReads()).toBe(reads + 1);
-    expect(await results.readSection({ runId: 'r1', qIdx: 0, round: 0, rank: 3 })).toBeUndefined();
+    expect(await results.readSection({ runId: 'r1', qIdx: 0, round: 0, rank: 3 })).toBe(madeSection([7, 7], [9, 9]));
     expect(await results.readSection({ runId: 'r2', qIdx: 0, round: 0, rank: 1 })).toBeUndefined();
     expect(rangeReads()).toBe(reads + 1);
     // Another run reads its own sections.
@@ -1462,11 +1690,13 @@ describe('ResultsBrowser', () => {
       readOutput: async () => new Uint8Array(),
       readOutputRange: async () => new Uint8Array(),
       readDiagnostics: async () => '',
+      readToolOutputRange: async () => new Uint8Array(),
     };
 
     let describeCalls = 0;
     const results = new ResultsBrowser({
       data,
+      alignments: () => Promise.reject(new Error('no made text in this test')),
       describe: async () => DESCRIPTION,
       describeTool: async () => {
         describeCalls++;
@@ -1493,6 +1723,7 @@ describe('ResultsBrowser', () => {
     // Without describeTool at all, no badge is shown either.
     const noDescribe = new ResultsBrowser({
       data,
+      alignments: () => Promise.reject(new Error('no made text in this test')),
       describe: async () => DESCRIPTION,
       runs,
       verification,
@@ -1618,7 +1849,9 @@ function makeResultsBrowser(
       readOutput: async () => out6,
       readOutputRange: async () => new Uint8Array(),
       readDiagnostics: async () => '',
+      readToolOutputRange: async () => new Uint8Array(),
     },
+    alignments: () => Promise.reject(new Error('no made text in this test')),
     describe: async () => MOCK_DESCRIPTION,
     ...(describeTool === undefined ? {} : { describeTool }),
     runs,

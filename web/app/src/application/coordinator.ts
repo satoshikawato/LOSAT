@@ -306,9 +306,7 @@ export function madeAlignments(
  * no archive or lost it, or blast_formatter refused (its words on standard error). It is the run's answer: asking again
  * gives it again, and runs no tool. A cancel or a failure of the page's side is none: a later request makes it again.
  */
-export class NotMadeError extends Error {
-  override readonly name = 'NotMadeError';
-}
+export class NotMadeError extends Error {}
 
 /** The stored archive of a run (`archiveOf`), or why it cannot be read (`NotMadeError`): the one check of `getArchiveFile`, `format` and `alignments`. */
 function storedArchive(view: SearchRunView | undefined): Exclude<RunArchive, { readonly lost: unknown }> | NotMadeError {

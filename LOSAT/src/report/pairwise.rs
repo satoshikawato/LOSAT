@@ -7651,6 +7651,9 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
     row_masks: Option<&[super::query_anchored::HspMasks]>,
     loads: &crate::report::db_subject::HitLoads,
     subject_oids: Option<&[u32]>,
+    // The records that the reports of some query batches only write for subjects, by (query,
+    // subject) (`FoundRecords`; line DBID hlb step 2e).
+    found: FoundRecords<'_>,
 ) -> io::Result<()> {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-224:
     // an all-invalid Run() batch carries -1 Karlin sentinel blocks only for
@@ -7700,6 +7703,7 @@ pub fn write_tblastn_pairwise_report<W: crate::report::ostream::ReportWrite>(
             row_masks: HtmlRowMasks::new(row_masks, 0),
             loads,
             subject_oids,
+            found,
             has_nullb_denseg_edge,
         },
         0,
@@ -7740,6 +7744,12 @@ struct TblastnSections<'a> {
     loads: &'a crate::report::db_subject::HitLoads,
     /// Database OIDs by subject rank (`None` for `-subject`).
     subject_oids: Option<&'a [u32]>,
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// The records that the reports of some query batches only write for subjects (line DBID hlb
+    /// step 2e: NCBI's formatter empties its scope after each batch), which the description lines
+    /// and the headings read in the subjects' places (`parsed_of`, `parsed_at`); the rows, their
+    /// counts and `Length=` read the holder's letters and length (`PairwiseHit`).
+    found: FoundRecords<'a>,
     /// Whether any HSP in this report has a NULLB Dense-seg / CAlnVec throw edge
     /// (`NullbStdSegLengths` or `NullbEmptySubjectRow`).
     has_nullb_denseg_edge: bool,
@@ -7849,7 +7859,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             grouped,
             GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
             &group.subject_titles,
-            self.parsed_subjects,
+            &self.found.parsed_of(self.parsed_subjects, q_idx),
             self.subject_sources,
             self.report.show_linked_set_size,
             false,
@@ -7903,7 +7913,10 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         // A database sequence's heading is its stored title after `>` (as BLASTP's
         // and BLASTN's `-db` reports), or the lines of the definition lines of one with
         // parsed Seq-ids.
-        let (parsed, sources) = (self.parsed_subjects, self.subject_sources);
+        let parsed = self
+            .found
+            .parsed_at(self.parsed_subjects, || group_query(group), s_idx);
+        let (parsed, sources) = (&*parsed, self.subject_sources);
         let database = self.database.is_some();
         let hits = &group.subject_hits[&s_idx];
         let stop = part

@@ -2592,6 +2592,8 @@ fn write_query_range(
             row_masks,
             loads,
             subject_oids,
+            // An archive's subjects are those of one query batch's scope.
+            crate::report::pairwise::FoundRecords::default(),
         )?;
         if let Some(report) = blastn_epilog {
             return write_blastn_epilog(

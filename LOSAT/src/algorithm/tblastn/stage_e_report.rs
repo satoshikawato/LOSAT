@@ -228,6 +228,32 @@ impl<'a> ShownSubjects<'a> {
         }
     }
 
+    /// The records that the reports of the call's queries write for the subjects of `hits` (the
+    /// pairwise report's HSPs) where they are of some query batches only (`scoped_at`), by (query,
+    /// rank) ascending, as the pairwise report reads them in the subjects' places
+    /// (`pairwise::FoundRecords`). Empty where no subject has one (no heap is taken).
+    pub(super) fn scoped_records(
+        &self,
+        hits: &[PairwiseHit],
+    ) -> Vec<crate::report::pairwise::FoundRecord> {
+        let Self::Database { reported, .. } = *self else {
+            return Vec::new();
+        };
+        if reported.scoped.is_empty() {
+            return Vec::new();
+        }
+        let mut records = Vec::new();
+        for hit in hits {
+            let pair = (hit.hit.q_idx, hit.hit.s_idx);
+            if let Some((_, held)) = reported.scoped_at(pair.0 as usize, pair.1 as usize) {
+                records.push((pair, Arc::clone(&held.bioseq.record)));
+            }
+        }
+        records.sort_by_key(|&(pair, _)| pair);
+        records.dedup_by_key(|&mut (pair, _)| pair);
+        records
+    }
+
     /// The archive's listing of the run's `-subject` records; each its own for a database.
     pub(super) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {
         match *self {
@@ -1727,8 +1753,10 @@ fn pairwise_hits(
                 "TBLASTN report payload count mismatch"
             );
             // The subject's letters, or (EXPERIMENT, LOSAT_X_TBNSTORE) its packed form, of which
-            // the translations and the rows below read windows.
-            let subject_seq = subject_letters.nt(oid);
+            // the translations and the rows below read windows: those of the holder whose record
+            // the query's batch alone writes for it, at its places (`ShownSubjects::scoped_at`).
+            let held = shown.scoped_at(q_idx, oid);
+            let subject_seq = shown.letters_at(subject_letters, q_idx, oid);
             // Whether the rows' Seq-ids match (`seqid::relation::row_matches`): a query mask that
             // misses the query's row then goes through the subject's (`query_row_masks`).
             let pair = !report_masks.is_empty()
@@ -1829,7 +1857,10 @@ fn pairwise_hits(
                 // The report's frame comes from the record coordinate of the subject row's
                 // start and the record's length (the search's frame without
                 // `-subject_loc`).
-                let subject_length = ranges.subjects.length(oid, subject_seq.len());
+                let subject_length = held.map_or_else(
+                    || ranges.subjects.length(oid, subject_seq.len()),
+                    |(_, held)| held.length,
+                );
                 let subject_frame = if matches!(
                     edge,
                     crate::report::pairwise::PairwiseEdge::NullbEmptySubjectRow { .. }
@@ -2094,6 +2125,10 @@ fn write_pairwise(
     };
     // A subject set's subjects are all loaded.
     let every_loaded = crate::report::db_subject::HitLoads::default();
+    // The records that the reports of some query batches only write for subjects, by (query,
+    // rank) (`ShownSubjects::scoped_records`): the description lines and the headings read them in
+    // the subjects' places.
+    let scoped_records = shown.scoped_records(hits);
     write_tblastn_pairwise_report(
         hits,
         writer,
@@ -2117,6 +2152,7 @@ fn write_pairwise(
             ShownSubjects::Database { reported, .. } => &reported.loads,
         },
         subject_oids.as_deref(),
+        crate::report::pairwise::FoundRecords::new(&scoped_records),
     )
     // A subject whose load throws may end the run there (`x_pairwise_par::alignment_end`); a
     // sort or the description table may stop at a query row that starts with a gap

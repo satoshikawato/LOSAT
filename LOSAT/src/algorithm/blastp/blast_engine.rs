@@ -8527,7 +8527,7 @@ fn search(
                                 .map(|scopes| scopes.numbered_from(block.start)),
                             all_searched_queries: None,
                             x_run_queries: Some(XRunQueries {
-                                input_records: &query_records,
+                                input_records: query_records,
                                 searched: &searched_queries,
                             }),
                             run_batches: Some(&batches),
@@ -8650,7 +8650,7 @@ fn search(
                     (index, block, failure),
                     (&args, subject_source, subject_label, pool),
                     (
-                        &query_records,
+                        query_records,
                         &searched_queries,
                         &query_input,
                         &subjects.placements,
@@ -8777,10 +8777,9 @@ fn search(
                 let span = batches.searched_span(failed);
                 let failed_end = span.end;
                 if searched_start == 0 {
-                    write_pairwise_prologs(&args, subject_source, subject_label, outputs, false)?;
                     // Formats that have all failed alone (at their prologs' checks) end the call
-                    // there, as each one's run alone (`ReportOutputs::end_if_all_failed`).
-                    outputs.end_if_all_failed()?;
+                    // there, as each one's run alone (`write_first_failure_prologs`).
+                    write_first_failure_prologs(&args, subject_source, subject_label, outputs)?;
                     write_alone(span)?;
                     break (searched_start, failed_end);
                 }
@@ -9265,8 +9264,8 @@ fn x_search_block_again<'r>(
         }
         let span = block.start..searched_start;
         let span_input = x_block_input_of(
-            &searched_queries,
-            (&query_input, &all_batches, x_repeat),
+            searched_queries,
+            (query_input, all_batches, x_repeat),
             &span,
         );
         let mut span_outputs = writers.call(None, None);
@@ -9349,8 +9348,7 @@ fn x_write_block_failure(
     // where no search again released it, after the requests of the blocks before; then its
     // messages and posts (its error follows).
     if searched_start == 0 {
-        write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
-        outputs.end_if_all_failed()?;
+        write_first_failure_prologs(args, subject_source, subject_label, outputs)?;
     }
     if !again {
         if let Some(strategy) = args.strategy.as_ref() {
@@ -10150,6 +10148,22 @@ fn write_pairwise_prologs(
         }
     }
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:253
+/// The prologs where a query batch fails before any batch of the run was searched (they come with
+/// the first report, `write_pairwise_prologs`), then the end of a call whose formats have all
+/// failed alone at their prologs' checks, as each one's run alone
+/// (`ReportOutputs::end_if_all_failed`): one form for the search of all queries and the block
+/// search (`x_write_block_failure`).
+fn write_first_failure_prologs(
+    args: &ResolvedBlastpArgs,
+    subject_source: BlastpSubjectSource<'_>,
+    subject_label: &str,
+    outputs: &mut ReportOutputs<'_>,
+) -> Result<()> {
+    write_pairwise_prologs(args, subject_source, subject_label, outputs, false)?;
+    outputs.end_if_all_failed()
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:185-193

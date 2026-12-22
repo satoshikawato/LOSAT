@@ -313,8 +313,9 @@ pub(crate) fn type_info(ty: u16) -> &'static TypeInfo {
     &table::TYPES[usize::from(ty)]
 }
 
-/// [`resolved`] as the table's index, at compile time.
-pub(crate) const fn resolved_index(mut ty: u16) -> u16 {
+/// [`resolved`] as the table's index, at compile time (the walk that [`FACTS`] holds the answer
+/// of: a reader looks it up there, `read::alias_target`).
+const fn resolved_index(mut ty: u16) -> u16 {
     while (ty as usize) < table::TYPES.len() {
         match table::TYPES[ty as usize].kind {
             Kind::Alias(target) => ty = target,

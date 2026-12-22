@@ -785,9 +785,11 @@ pub(crate) struct TypedReader<I: Input, P: PostSink = Vec<Post>, C: Classes = No
 /// and blast_formatter's archive. A reader that keeps none (makeprofiledb's, a delayed member
 /// read again) refuses such a value (`TypedReader::other_type`), as does the reader of the mask
 /// data of makeblastdb's `-mask_data` ([`NotingClasses`]), which notes the classes of what it
-/// reads in the run's registry all the same. A program's streams read with one registry, as
-/// NCBI's registry is its process's (`&mut Built` is the registry of a stream that the program
-/// goes on with).
+/// reads all the same, in a set of its own that the run's registry takes after each of its reads
+/// (`MaskFileReader::noting`, [`Built::note_set`]). The classes that a program's streams note
+/// reach one registry, as NCBI's registry is its process's: a stream that keeps it notes them in
+/// it (`&mut Built` is the registry of a stream that the program goes on with), the mask data's
+/// stream through its set.
 pub(crate) trait Classes {
     /// Whether the registry is kept.
     const KEPT: bool;
@@ -919,7 +921,9 @@ impl Classes for Built {
 /// search strategy import and blast_formatter, the genetic code singleton's for the PSSM of
 /// `-in_pssm`; between two objects, the classes that the program builds at once are noted there
 /// ([`note_set`](Self::note_set), [`ClassSet`]: makeblastdb's after each entry and each sequence
-/// it adds, blast_formatter's after each archive it formats).
+/// it adds, blast_formatter's after each archive it formats), and so are the classes that the
+/// reader of makeblastdb's mask data noted in a set of its own, after each of its reads
+/// ([`NotingClasses`]).
 ///
 /// The hand grammar (`asn_text_reader::Reader`, `rpsbproc::archive`) knows the type of each value
 /// it reads where it reads it, so a value notes its own class as its read starts
@@ -1131,9 +1135,12 @@ impl Built {
         );
     }
 
-    /// The classes of `set` built at once by the program between two objects, at one of its build
-    /// points ([`ClassSet`]): noted as NCBI's reader would note each (`resolve`), so that the
-    /// classes noted by a hand grammar and those noted where NCBI's reader asks stay equal.
+    /// The classes of `set` noted at once between two objects ([`ClassSet`]): those that the
+    /// program builds at one of its build points, or those that the reader of makeblastdb's mask
+    /// data noted where NCBI's reader asks for them, after each of its reads ([`NotingClasses`],
+    /// `MaskFileReader::noting`). Each is noted as NCBI's reader would note it (`resolve`, in
+    /// `shadow` too), so that the classes noted by a hand grammar and those noted where NCBI's
+    /// reader asks stay equal.
     pub(crate) fn note_set(&mut self, set: &ClassSet) {
         for (word, built) in self.classes.iter_mut().zip(set.0) {
             *word |= built;
@@ -1145,17 +1152,21 @@ impl Built {
     }
 }
 
-/// Classes of the table that a program builds at once between the objects it reads (a build point
-/// of the program, [`Built::note_set`]), not where a reader asks for them: the classes that NCBI's
-/// walk of the types under a root builds ([`walk`](Self::walk)) and those whose type information a
-/// part of the program asks for ([`of`](Self::of)). The sets of NCBI 2.17.0's registry, logged at
-/// each `class not found`, are `tests/fixtures/asn1/built_sets.tsv` (`built_sets_tests.rs` checks
-/// each set against them).
+/// Classes of the table that the run's registry takes at once between the objects a program reads
+/// ([`Built::note_set`]). Either those that the program builds at a build point of its own, not
+/// where a reader asks for them: the classes that NCBI's walk of the types under a root builds
+/// ([`walk`](Self::walk)) and those whose type information a part of the program asks for
+/// ([`of`](Self::of)). Or those that the reader of makeblastdb's mask data notes where NCBI's
+/// reader asks for them, one at a time as it reads ([`insert`](Self::insert), [`NotingClasses`]),
+/// which the run's registry takes after each of its reads. The sets of NCBI 2.17.0's registry at
+/// the build points, logged at each `class not found`, are `tests/fixtures/asn1/built_sets.tsv`
+/// (`built_sets_tests.rs` checks each build point's set against them).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ClassSet([u64; BUILT_WORDS]);
 
 impl ClassSet {
-    /// No class (a build point that builds nothing: blast_formatter's error archive).
+    /// No class (a build point that builds nothing: blast_formatter's error archive; the mask
+    /// reader's set before its first read).
     pub(crate) const EMPTY: ClassSet = ClassSet([0; BUILT_WORDS]);
 
     /// The class `class` added ([`NO_TYPE`] adds none): a class noted by the mask reader
@@ -3375,7 +3386,8 @@ fn in_place(ty: u16, variant: bool) -> bool {
 }
 
 /// The type `ty` refers to after its aliases (the index of `resolved(ty)`,
-/// [`super::Facts::target`]): the type of its frames and of the hooks.
-pub(super) fn alias_target(ty: u16) -> u16 {
+/// [`super::Facts::target`]): the type of its frames and of the hooks, and what the hand grammar
+/// checks a frame's value by (`asn_text_reader::Frame`, debug builds).
+pub(crate) fn alias_target(ty: u16) -> u16 {
     super::FACTS[usize::from(ty)].target
 }

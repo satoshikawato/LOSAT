@@ -35,9 +35,9 @@
 //! `s_BlastAlignPackedNucl` (preliminary score on the packed subject) and `ALIGN_EX` on
 //! one byte per base (traceback). The vector kernels below run for all of these.
 //! (The scalar ports stay for the calls the kernels decline. blastn's ports compute in 64 bits
-//! where the gap costs pass `2 * (gap_open + gap_extend) + gap_extend <= 2^30`,
-//! `algorithm::blastn::alignment::gapped::dp_fits_int4`, PD-LOSAT-NCBI-DEFECTS exception #9999;
-//! there NCBI's `Int4` sums overflow from 2^31 on, and the kernels, where they accept such gap
+//! where `2 * (gap_open + gap_extend) + gap_extend` is above 2^30 (where
+//! `algorithm::blastn::alignment::gapped::dp_fits_int4` is false, PD-LOSAT-NCBI-DEFECTS exception
+//! #9999); NCBI's `Int4` sums overflow from 2^31 on, and the kernels, where they accept such gap
 //! costs, hold the same exact values.)
 //!
 //! How the module relates to that code. Each row of the DP is the same recurrence as the

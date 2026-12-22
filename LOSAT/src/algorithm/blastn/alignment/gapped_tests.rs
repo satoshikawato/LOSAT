@@ -322,12 +322,12 @@ fn packed_calls(
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:423-429,476-489,601-628
 // PD-LOSAT-NCBI-DEFECTS exception #9999 (Owner 2026-12-22 13:49 JST 「推奨通り」: Q-BN-INTMAX=A).
 // Gap costs whose sums pass `Int4` in NCBI's loops (2147483647/2147483647, 1073741823/1073741824,
-// 536870912/536870912, 500000000/500000000) give, in each scalar port and through the dispatch of
-// the vector kernels, the results of the nearby gap costs 100000000/100000000, which the `Int4`
-// instance holds: the same offsets, scores, cells and edit scripts, and traceback rows of the same
-// lengths (the band does not spread: the 64-bit minus infinity stays below every X-drop
-// threshold). Before the exception the sums overflowed: a debug build panicked at them, and NCBI
-// BLAST+ 2.17.0 writes no hits or aborts.
+// 536870912/536870912, 500000000/500000000) give, on these problems (whose scores stay far below
+// the gap costs), in each scalar port and through the dispatch of the vector kernels, the results
+// of the nearby gap costs 100000000/100000000, which the `Int4` instance holds: the same offsets,
+// scores, cells and edit scripts, and traceback rows of the same lengths (the band does not
+// spread: the 64-bit minus infinity stays below every X-drop threshold). Before the exception the
+// sums overflowed: a debug build panicked at them, and NCBI BLAST+ 2.17.0 writes no hits or aborts.
 #[test]
 fn scalar_ports_past_int4_give_the_results_of_nearby_gap_costs() {
     let matrix = super::build_blastna_matrix(2, -3);

@@ -8,8 +8,13 @@ and runs two scripts of this folder at each push to `main`:
 2. `npm run deploy` (`deploy.mjs`) puts the build on a Worker Preview and checks it there
    (`web/tools/check_deploy_headers.mjs`), then publishes it at losat.app and checks that too.
 
-When a step before the publishing fails, losat.app stays as it is. Pull requests and other branches
-publish nothing. `.github/workflows/web-deploy.yml` only tests these scripts and checks.
+When a step before the publishing fails, losat.app stays as it is: press Retry build in Cloudflare, on
+the newest failed build. Only the newest commit of `main` is published. The build of an older one, when two
+pushes come close together or when somebody retries it, ends green and publishes nothing; its log names the
+newer commit. Each push to `main` must therefore be built: set no build watch paths in Cloudflare.
+
+Pull requests and other branches publish nothing. `.github/workflows/web-deploy.yml` only tests these
+scripts and checks.
 
 `site.ts` holds the Worker's name, the domain and the Google Analytics ID
 ([docs/web/analytics.md](../../docs/web/analytics.md)); `cloudflare.config.ts` is the host's configuration.
@@ -24,7 +29,9 @@ engine files only, not a LOSAT release; without it no build of the site works.
 
 It holds one archive for each version of the engine's source files (`engine.mjs` lists them and names
 the archive after their Git object IDs). A push to `main` that brings the engine files of `dev` therefore
-finds the archive that was made on `dev`. Old archives are deleted; that of `main` and the newest 100 stay.
+finds the archive that was made on `dev`, once the Web workflow's run for that push to `dev` has finished.
+No open pull request may have `dev` itself as its head: the workflow then skips the pushes to `dev`, and no
+archive is made. Old archives are deleted; that of `main` and the newest 500 stay.
 
 The release was made by hand, once; the job only adds to it and fails when it is missing. To make it again
 (its text says that it is not a LOSAT release), then fill it with a run of the Web workflow on `main` with
@@ -38,16 +45,18 @@ The engine files of that commit were never built on GitHub, or their build has n
 stays as it is.
 
 1. On GitHub, open Actions > Web and wait until the run of that commit has finished its job
-   `engine-archive`. If there is no such run, start one: Run workflow, the branch `main`, and the input
-   `engine_archive` ticked.
-2. In the Cloudflare dashboard, open the failed build of the Worker `losat-web` and press Retry build.
+   `engine-archive`. If a job of it failed, press Re-run failed jobs. If there is no such run, start one:
+   Run workflow, the branch `main`, and the input `engine_archive` ticked.
+2. In the Cloudflare dashboard, open the newest failed build of the Worker `losat-web` and press Retry
+   build.
 
 To have the engine ready before a merge, start that run on the branch that goes into `main`.
 
 ## A deploy by hand
 
 For a day on which Cloudflare Workers Builds does not work. The scripts need Node.js 24, and the engine
-in the release `web-engine`. In a clean checkout of `main` (the site is built from the files as they are):
+in the release `web-engine`. In a clean checkout of the newest commit of `main` (the site is built from the
+files as they are, and `deploy.mjs` publishes no other commit):
 
     cd web/deploy
     npm ci

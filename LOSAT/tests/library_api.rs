@@ -3587,36 +3587,47 @@ fn a_pssm_query_is_the_command_lines() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
-/// Two `-subject` records of one weak id family under `-parse_deflines` (`gb|LOCUSV.1|`,
-/// `gb|LOCUSV.2|`, `gb|LOCUSV|`: one accession with and without a version): `read_inputs` reads
-/// them, as the command line's reader of a run that writes the archive does, and NCBI's archive of
-/// them is the row `db.x7.s7.bp.v3.f11` (`tests/db_search_fixtures.py check --library`); a search
-/// that writes another format refuses them with the message of the command line's reader of that
-/// format (line DBID item s7wk-a11), `run_batches` too, whose batches write the tabular format.
+/// Two `-subject` records of one weak id family under `-parse_deflines` (`gb|AAA00001|` and
+/// `gb|AAA00001.1|`, one accession without and with a version, `x7s7/v_s1.fa`): `read_inputs`
+/// reads them, and every search of them writes NCBI's bytes, as the command line does (line DBID
+/// item s7v): the table shows each record as itself (row `db.x7.s7.v.bp.f6`), alone and beside the
+/// archive (NCBI's archive of such records: row `db.x7.s7.bp.v3.f11`,
+/// `tests/db_search_fixtures.py check --library`), and `run_batches`, whose batches write the
+/// tabular format, searches them too.
 #[test]
 fn weak_id_family_subjects_by_format() {
-    const REFUSAL: &str = "two subject records have the accession of gb|LOCUSV| with and without \
-                           a version under -parse_deflines (NCBI BLAST+ shows them as one \
-                           sequence); this is not supported by LOSAT's BLASTP";
-    let search = validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    const TABLE: &str = "6 qseqid sseqid slen pident";
+    let search = validate(Program::Blastp, &["-parse_deflines", "-evalue", "1e-5"]).unwrap();
     let (queries, subjects) = read_inputs(
         &search,
-        &std::fs::read(engine_tests("db_search/x7s7/q.fa")).unwrap(),
-        &std::fs::read(engine_tests("db_search/x7s7/s_v3.fa")).unwrap(),
+        &std::fs::read(engine_tests("db_search/x7s7/v_q.fa")).unwrap(),
+        &std::fs::read(engine_tests("db_search/x7s7/v_s1.fa")).unwrap(),
     )
     .unwrap();
     let inputs = Inputs::new(&queries, &subjects);
-    for formats in [&["6"][..], &["11", "6"]] {
-        let error = run_collect(&search, inputs, formats).unwrap_err();
-        assert!(matches!(error, Error::Search(_)), "{formats:?}: {error:?}");
-        assert_eq!(error.to_string(), REFUSAL, "{formats:?}");
+    let frozen = std::fs::read(engine_tests("fixtures/db_search/db.x7.s7.v.bp.f6.out")).unwrap();
+    for formats in [&[TABLE][..], &["11", TABLE], &[TABLE, "11"]] {
+        let outcome = run_collect(&search, inputs, formats)
+            .unwrap_or_else(|error| panic!("{formats:?}: {error}"));
+        let table = outcome
+            .reports
+            .iter()
+            .find(|report| report.outfmt == TABLE)
+            .unwrap();
+        assert!(
+            table.bytes == frozen,
+            "{formats:?}\n{}",
+            String::from_utf8_lossy(&table.bytes)
+        );
     }
-    let Err(error) = run_batches(&search, inputs) else {
-        panic!("run_batches searched the records");
-    };
-    assert!(matches!(error, Error::Search(_)), "{error:?}");
-    assert_eq!(error.to_string(), REFUSAL);
-    run_collect(&search, inputs, &["11"]).unwrap();
+    let batches: Vec<_> = run_batches(&search, inputs)
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        batches.iter().map(|batch| batch.hsps.len()).sum::<usize>(),
+        2
+    );
 }
 
 /// A query alignment (line LIB item 1.6): `Inputs::msa` and `Inputs::msa_database`, the command

@@ -14312,23 +14312,18 @@ fn prefetch_call<'a>(
     // deltablast's prefetch of the batch comes before its reports: its posts are written here
     // (`posts_as_made`), after LOSAT's refusals of the call so a refused batch does not post its
     // own prefetch diagnostics before stopping; the others' go with their batch's first report.
-    // The titles' posts are the archive's too; the prefetch's only where a run of the archive
-    // alone prefetches too (`archive_prefetches`, as `query_warnings::query_posts` takes them):
-    // elsewhere the archive does not save them (`ArchiveHandle::unsaved`).
+    // The archive saves them as it saves the titles' posts: deltablast writes the archive alone
+    // (its command line writes one format; the library does not run it), whose batches prefetch
+    // only where a run of the archive alone does (`archive_prefetches`); elsewhere the posts here
+    // are the lines of the scope's alias id lists, which NCBI writes to standard error itself and
+    // no archive saves (`Posts::cerr`).
     if posts_as_made(&args) {
-        for (_, posts) in std::mem::take(&mut prefetched.title_posts) {
+        let title_posts = std::mem::take(&mut prefetched.title_posts);
+        for (_, posts) in title_posts
+            .into_iter()
+            .chain(std::mem::take(&mut prefetched.posts))
+        {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
-        }
-        for (_, posts) in std::mem::take(&mut prefetched.posts) {
-            match args
-                .archive
-                .as_ref()
-                .filter(|_| !prefetched.archive_prefetches)
-            {
-                Some(handle) => handle
-                    .unsaved(|| posts.write(&mut *outputs.diagnostics, args.archive.as_ref()))?,
-                None => posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?,
-            }
         }
     }
     // The batch whose search throws `subject_start_exception`. A batch after the call's first

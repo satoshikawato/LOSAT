@@ -11,8 +11,10 @@
 //! OID 0 first and reads its header); the second hits OID 0, whose Seq-aligns read its header.
 //! With one query batch both reads are of the first query's batch; under `BATCH_SIZE=1` the
 //! archive's own run makes its read at the second query. psiblast searches one query at a time
-//! (`tests/psiblast_archive_join.rs` `UTF8_LATER` holds its cases of rounds). Each environment
-//! runs in a child process of this test binary, as the variables are the process's.
+//! (`tests/psiblast_archive_join.rs` `UTF8_LATER` holds its cases of rounds). The searches of
+//! `FAILING` then fail at the second query: the archive is the error archive of outfmt 11 alone.
+//! Each environment runs in a child process of this test binary, as the variables are the
+//! process's.
 //!
 //! deltablast writes no archive after another format: the library does not run it and its
 //! command line writes one format. Its archive alone, whose posts its run of two rounds makes at
@@ -79,6 +81,70 @@ const PROGRAMS: [(Program, &str, [&str; 2]); 6] = [
     ),
 ];
 
+/// The options of `program`'s calls of `PROGRAMS`.
+fn options_of(program: Program) -> &'static [&'static str] {
+    match program {
+        Program::Psiblast => &["-evalue", "1e-5", "-num_iterations", "1"],
+        _ => &["-evalue", "1e-5"],
+    }
+}
+
+/// Searches of `PROGRAMS`' first query, then a second one whose batch fails after its read of
+/// OID 0's UTF8String title: NCBI's warning is in the error archive of outfmt 11 alone, which
+/// only the archive's own post of that read gives the archive of `[first, 11]` at `BATCH_SIZE=1`,
+/// where the first format's prefetch of the first query posted the warning before. Their options
+/// are those of each case. A subject listed after those of `PROGRAMS` whose header NCBI's read
+/// fails on, which the second query's Seq-aligns read after OID 0: `pz_dmg` (`make_t5.py
+/// --dmg-only`) for blastp and blastx, and record 1 of the version 4 `nhd_vstr` for tblastn
+/// (`make_t5.py --header-only`, its taxid tag a VisibleString). BLASTX's Smith-Waterman redo that
+/// fails the batch of `w.fna` after its fetch of a UTF8String title (`bnsw_fail`, as the manifest
+/// rows `db.t5d.blastx.nsw.fail.*`).
+const FAILING: [(Program, &str, [&str; 2], &[&str]); 4] = [
+    (
+        Program::Blastp,
+        "tests/db_search/t5/pdo_none tests/db_search/t5/pds tests/db_search/t5/pz_dmg",
+        [
+            "tests/db_search/t5/hd_q0.faa",
+            "tests/db_search/t5/hd_q1.faa",
+        ],
+        &["-evalue", "1e-5"],
+    ),
+    (
+        Program::Blastx,
+        "tests/db_search/t5/pdo_none tests/db_search/t5/pds tests/db_search/t5/pz_dmg",
+        [
+            "tests/db_search/t5/hd_q0.fna",
+            "tests/db_search/t5/hd_q1.fna",
+        ],
+        &["-evalue", "1e-5"],
+    ),
+    (
+        Program::Tblastn,
+        "tests/db_search/t5/ndo_none tests/db_search/t5/nds tests/db_search/t5/nhd_vstr",
+        [
+            "tests/db_search/t5/hd_q0.faa",
+            "tests/db_search/t5/hd_q1.faa",
+        ],
+        &["-evalue", "1e-5"],
+    ),
+    (
+        Program::Blastx,
+        "tests/db_search/t5/pdo_none tests/db_search/t5/pds tests/db_search/t5/bnsw_fail",
+        ["tests/db_search/t5/hd_q0.fna", "tests/fasta/x4b2/w.fna"],
+        &[
+            "-negative_seqidlist",
+            "tests/db_search/x4b2/neg.txt",
+            "-searchsp",
+            "1000",
+            "-evalue",
+            "1e4",
+            "-sum_stats",
+            "false",
+            "-use_sw_tback",
+        ],
+    ),
+];
+
 /// The formats written before the archive: tables that read no subject (`6` and `7` with a field
 /// list of the query and the scores), and the default table, which LOSAT refuses alone on these
 /// database lists (it writes the record of OID 0 for OID 1's id). The pairwise report (`0`) is
@@ -102,18 +168,14 @@ const ENVS: [(&str, &[(&str, &str)]); 4] = [
     ),
 ];
 
-/// The reports of `formats` of one call of `run` on the two queries of `program`'s database
-/// list, its diagnostics and its error text (empty without one).
+/// The reports of `formats` of one call of `run` with `options` on the two queries of
+/// `program`'s database list, its diagnostics and its error text (empty without one).
 fn call(
-    program: Program,
+    (program, options): (Program, &[&str]),
     database: &str,
     queries: &[&str; 2],
     formats: &[&str],
 ) -> (Vec<Vec<u8>>, Vec<u8>, String) {
-    let options: &[&str] = match program {
-        Program::Psiblast => &["-evalue", "1e-5", "-num_iterations", "1"],
-        _ => &["-evalue", "1e-5"],
-    };
     let search = validate(program, options).unwrap();
     let query: Vec<u8> = queries
         .iter()
@@ -138,9 +200,10 @@ fn call(
     (writers, diagnostics, error)
 }
 
-/// The calls of the environment the child runs in: of every program of `PROGRAMS`, the archive of
-/// each first format and outfmt 11 is that of outfmt 11 alone (where the first format alone does
-/// not fail), and the diagnostics and the error are those of the first format alone. Without
+/// The calls of the environment the child runs in: of every program of `PROGRAMS` and every
+/// search of `FAILING`, the archive of each first format and outfmt 11 is that of outfmt 11 alone
+/// (where the first format alone does not fail, or fails with the error of the archive alone: the
+/// search's), and the diagnostics and the error are those of the first format alone. Without
 /// `CHILD` it does nothing.
 #[test]
 fn child_calls() {
@@ -149,21 +212,32 @@ fn child_calls() {
     };
     let env = env.to_string_lossy();
     let mut differences = Vec::new();
-    for (program, database, queries) in PROGRAMS {
-        let (alone, _, alone_error) = call(program, database, &queries, &["11"]);
+    let searches = PROGRAMS
+        .iter()
+        .map(|&(program, database, queries)| (program, database, queries, options_of(program)))
+        .map(|search| (search, false))
+        .chain(FAILING.iter().map(|&search| (search, true)));
+    for ((program, database, queries, options), fails) in searches {
+        let run_formats = |formats: &[&str]| call((program, options), database, &queries, formats);
+        let (alone, _, alone_error) = run_formats(&["11"]);
         let posts = |bytes: &[u8]| String::from_utf8_lossy(bytes).matches("803.10").count();
         println!(
-            "{env} {program}: archive alone {} bytes, 803.10 x{}, error {alone_error:?}",
+            "{env} {program} on {database}: archive alone {} bytes, 803.10 x{}, error {alone_error:?}",
             alone[0].len(),
             posts(&alone[0])
         );
+        if fails && (alone_error.is_empty() || posts(&alone[0]) == 0) {
+            differences.push(format!(
+                "{env}, {program} on {database}: outfmt 11 alone does not fail after the warning"
+            ));
+        }
         for first in FIRST_FORMATS {
-            let context = format!("{env}, {program}, [{first}, 11]");
-            let (reports, diagnostics, error) = call(program, database, &queries, &[first, "11"]);
-            let (_, first_diagnostics, first_error) = call(program, database, &queries, &[first]);
-            // Where the first format alone fails (LOSAT's refusal of the record of OID 0 that
-            // its rows write), the call fails with its error before the archive.
-            if first_error.is_empty() && reports[1] != alone[0] {
+            let context = format!("{env}, {program} on {database}, [{first}, 11]");
+            let (reports, diagnostics, error) = run_formats(&[first, "11"]);
+            let (_, first_diagnostics, first_error) = run_formats(&[first]);
+            // Where the first format alone fails otherwise (LOSAT's refusal of the record of
+            // OID 0 that its rows write), the call fails with its error before the archive.
+            if (first_error.is_empty() || first_error == alone_error) && reports[1] != alone[0] {
                 differences.push(format!(
                     "{context}: the archive: {} bytes, alone {}, first difference at {:?}",
                     reports[1].len(),

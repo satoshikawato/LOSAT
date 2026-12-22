@@ -120,22 +120,49 @@ pub struct SubjectNames {
     /// (`ParsedSubject::scope_finds_none`): the names are the `catch`'s (`of_unknown`), and so is
     /// each `Hsp` (`writer::write_caught_hsp`).
     pub unloaded: bool,
-    /// The exception that NCBI's lookup of the database sequence's Seq-align id throws where its
-    /// `Hit` loads it (`of_thrown`, `db_subject::HitLoad::Throws`): the writer of each document
-    /// decides what the `Hit` is (`XmlHit::lookup_throws`).
-    pub lookup_throws: Option<crate::ncbi_exception::NcbiException>,
+    /// What the making of the `Hit` meets in NCBI's `try` past these names: the throw of the
+    /// lookup of its Seq-align id ([`SubjectNames::lookup_throws`]) or the reads of the run's rank
+    /// ([`SubjectNames::hit_read`]).
+    pub making: HitMaking,
     /// The length that the `Hit` of XML2 and JSON writes in place of the record's own
     /// (`XmlHit::of`): that of the sequence that the lookup of the Seq-align id gives, where its
     /// Bioseq's build throws (`of_thrown`, `ParsedSubject::given_length`); `None` for the others.
     pub given_length: Option<usize>,
-    /// The reads of the run's rank that the documents' making of the `Hit` makes where it ranks a
-    /// `gi` (blast_formatter's subjects with parsed Seq-ids), with the names of NCBI's `catch`
-    /// that a failed read gives (`read_at_hit`, `xml2_read_at_hit`); `None`: no making reads it.
-    /// Boxed: almost every `Hit` reads nothing.
-    pub read: Option<Box<HitRead>>,
 }
 
-/// The reads of the run's rank that the making of a `Hit` makes (`SubjectNames::read`).
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-407
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:359-371
+/// What the making of a `Hit` meets in NCBI's `try` past its names (`SubjectNames::making`). The
+/// `try` loads the subject by its Seq-align id (`GetBioseqHandle`) before it ranks any id, so a
+/// lookup that throws there reads no rank: one value holds either, in the room of the exception
+/// (a held `Hit`, `blast_formatter::structured::HeldHit`, keeps dev's size).
+#[derive(Clone)]
+pub enum HitMaking {
+    /// Neither: the names are the `Hit`'s.
+    Plain,
+    /// The exception that NCBI's lookup of the database sequence's Seq-align id throws where its
+    /// `Hit` loads it (`of_thrown`, `db_subject::HitLoad::Throws`): the writer of each document
+    /// decides what the `Hit` is (`XmlHit::lookup_throws`).
+    LookupThrows(crate::ncbi_exception::NcbiException),
+    /// The reads of the run's rank that the documents' making of the `Hit` makes where it ranks a
+    /// `gi` (blast_formatter's subjects with parsed Seq-ids), with the names of NCBI's `catch`
+    /// that a failed read gives (`read_at_hit`, `xml2_read_at_hit`). Boxed: almost every `Hit`
+    /// reads nothing.
+    Reads(Box<HitRead>),
+}
+
+impl HitMaking {
+    /// The reads `read` (`Reads`) where `reads`, else `Plain`; `read` is made only where `reads`.
+    fn reads_if(reads: bool, read: impl FnOnce() -> HitRead) -> Self {
+        if reads {
+            HitMaking::Reads(Box::new(read()))
+        } else {
+            HitMaking::Plain
+        }
+    }
+}
+
+/// The reads of the run's rank that the making of a `Hit` makes (`HitMaking::Reads`).
 #[derive(Clone)]
 pub struct HitRead {
     /// Outfmt 5's (`ParsedSubject::xml_hit`).
@@ -177,9 +204,8 @@ impl SubjectNames {
             volume_taxids: Vec::new(),
             defline_thrown: false,
             unloaded: false,
-            lookup_throws: None,
+            making: HitMaking::Plain,
             given_length: None,
-            read: None,
         })
     }
 
@@ -207,9 +233,8 @@ impl SubjectNames {
             volume_taxids: Vec::new(),
             defline_thrown: true,
             unloaded: false,
-            lookup_throws: None,
+            making: HitMaking::Plain,
             given_length: None,
-            read: None,
         }
     }
 
@@ -238,7 +263,7 @@ impl SubjectNames {
     /// (`ParsedSubject::bioseq_load_throws`, line DBID pfoff-9), XML2 and JSON catch the load
     /// throw, succeed in `sequence::GetLength`, and write the `HitDescr` of the id alone with the
     /// length that it reads (the record's own, or that of the sequence the lookup gives,
-    /// `given_length`) and caught HSPs (`unloaded: true`, `lookup_throws: None`), while outfmt 5
+    /// `given_length`) and caught HSPs (`unloaded: true`, `HitMaking::Plain`), while outfmt 5
     /// writes `Unknown`, `Hit_len` 0 and caught HSPs; otherwise XML2 and JSON raise `exception`
     /// (`lookup_throws`).
     pub fn of_thrown(
@@ -260,9 +285,9 @@ impl SubjectNames {
     /// The names of a subject whose `Hit` throws `exception` where it reads the subject's length
     /// or loads it, of the Seq-align id's FASTA form `fasta_id`: outfmt 5's `catch` (`of_unknown`:
     /// `Unknown`, `Hit_len` 0, the caught HSPs), while XML2 and JSON raise `exception`
-    /// (`lookup_throws`). A database sequence whose lookup throws (`of_thrown`), and a Bioseq of
-    /// the request that declares 4294967295 letters whose sequence map NCBI's scope has made
-    /// (`GetBioseqLength` is then the map's length, which throws at a segment of 4294967295
+    /// (`HitMaking::LookupThrows`). A database sequence whose lookup throws (`of_thrown`), and a
+    /// Bioseq of the request that declares 4294967295 letters whose sequence map NCBI's scope has
+    /// made (`GetBioseqLength` is then the map's length, which throws at a segment of 4294967295
     /// letters).
     pub fn of_lookup_throw(
         fasta_id: Vec<u8>,
@@ -270,7 +295,7 @@ impl SubjectNames {
     ) -> Self {
         SubjectNames {
             defline_thrown: false,
-            lookup_throws: Some(exception),
+            making: HitMaking::LookupThrows(exception),
             ..Self::of_unknown(fasta_id)
         }
     }
@@ -333,12 +358,10 @@ impl SubjectNames {
         // writes the Seq-align id (`HitRead`): outfmt 5's `Hit_id`, and XML2's and JSON's one
         // `HitDescr`, the first line of the walk.
         let printed = xml_ids.printed;
-        let read = printed.reads().then(|| {
-            Box::new(HitRead {
-                outfmt5: printed,
-                xml2: Some((0, printed)),
-                caught: Self::of_unknown(subject.alignment_fasta()),
-            })
+        let making = HitMaking::reads_if(printed.reads(), || HitRead {
+            outfmt5: printed,
+            xml2: Some((0, printed)),
+            caught: Self::of_unknown(subject.alignment_fasta()),
         });
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
         // The one XML2 `HitDescr` of a Bioseq without a Blast-def-line has the accession of the
@@ -362,9 +385,8 @@ impl SubjectNames {
             volume_taxids: Vec::new(),
             defline_thrown: false,
             unloaded: false,
-            lookup_throws: None,
+            making,
             given_length: None,
-            read,
         })
     }
 
@@ -437,9 +459,8 @@ impl SubjectNames {
             volume_taxids: Vec::new(),
             defline_thrown: false,
             unloaded: false,
-            lookup_throws: None,
+            making: HitMaking::Plain,
             given_length: None,
-            read: None,
         }
     }
 
@@ -495,19 +516,19 @@ impl SubjectNames {
         let (hit, printed) = subject.xml_hit();
         // The `catch`'s names that a failed read of the run's rank gives (XML2's and JSON's are
         // made from `descriptions` at the read, `xml2_read_at_hit`).
-        let read =
-            (printed != crate::seqid::rank::PrintedRank::none() || xml2.is_some()).then(|| {
-                Box::new(HitRead {
-                    outfmt5: printed,
-                    xml2,
-                    caught: Self::of_unknown(subject.alignment_fasta()),
-                })
-            });
+        let making = HitMaking::reads_if(
+            printed != crate::seqid::rank::PrintedRank::none() || xml2.is_some(),
+            || HitRead {
+                outfmt5: printed,
+                xml2,
+                caught: Self::of_unknown(subject.alignment_fasta()),
+            },
+        );
         let Some((id, title, accession)) = hit else {
             return SubjectNames {
                 descriptions,
                 volume_taxids,
-                read,
+                making,
                 ..Self::of_unknown(subject.alignment_fasta())
             };
         };
@@ -521,20 +542,37 @@ impl SubjectNames {
             volume_taxids,
             defline_thrown: false,
             unloaded: false,
-            lookup_throws: None,
+            making,
             given_length: None,
-            read,
+        }
+    }
+
+    /// The exception that NCBI's lookup of the database sequence's Seq-align id throws where its
+    /// `Hit` loads it (`HitMaking::LookupThrows`); `None` for the others.
+    pub fn lookup_throws(&self) -> Option<&crate::ncbi_exception::NcbiException> {
+        match &self.making {
+            HitMaking::LookupThrows(exception) => Some(exception),
+            HitMaking::Plain | HitMaking::Reads(_) => None,
+        }
+    }
+
+    /// The reads of the run's rank that the documents' making of the `Hit` makes
+    /// (`HitMaking::Reads`); `None`: no making reads it.
+    pub fn hit_read(&self) -> Option<&HitRead> {
+        match &self.making {
+            HitMaking::Reads(read) => Some(read),
+            HitMaking::Plain | HitMaking::LookupThrows(_) => None,
         }
     }
 
     // NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-407
     /// The names that outfmt 5's `Hit` writes, after the read of the run's rank that its making
-    /// makes (`read`): these, or where the read fails (the run's first of an unreadable value)
-    /// those of NCBI's `catch` (the Seq-align id, `Unknown`, `Unknown`, `Hit_len` 0) with the
-    /// failure, whose post NCBI writes inside the read, before the `Hit`.
+    /// makes (`hit_read`): these, or where the read fails (the run's first of an unreadable
+    /// value) those of NCBI's `catch` (the Seq-align id, `Unknown`, `Unknown`, `Hit_len` 0) with
+    /// the failure, whose post NCBI writes inside the read, before the `Hit`.
     pub fn read_at_hit(&self) -> (&SubjectNames, Option<crate::seqid::rank::RankError>) {
-        match &self.read {
+        match self.hit_read() {
             Some(read) => match read.outfmt5.read() {
                 Ok(()) => (self, None),
                 Err(error) => (&read.caught, Some(error)),
@@ -556,18 +594,20 @@ impl SubjectNames {
         std::borrow::Cow<'_, SubjectNames>,
         Option<crate::seqid::rank::RankError>,
     ) {
-        let Some((at, printed)) = self.read.as_ref().and_then(|read| read.xml2) else {
+        let Some((read, (at, printed))) = self
+            .hit_read()
+            .and_then(|read| read.xml2.map(|xml2| (read, xml2)))
+        else {
             return (std::borrow::Cow::Borrowed(self), None);
         };
         match printed.read() {
             Ok(()) => (std::borrow::Cow::Borrowed(self), None),
             Err(error) => {
-                let caught = &self.read.as_ref().expect("a read has its catch").caught;
                 let mut descriptions = self.descriptions[..at].to_vec();
-                descriptions.extend(caught.descriptions.iter().cloned());
+                descriptions.extend(read.caught.descriptions.iter().cloned());
                 let names = SubjectNames {
                     descriptions,
-                    read: None,
+                    making: HitMaking::Plain,
                     ..self.clone()
                 };
                 (std::borrow::Cow::Owned(names), Some(error))
@@ -620,9 +660,11 @@ impl HitNames {
             volume_taxids: names.volume_taxids.clone(),
             defline_thrown: names.defline_thrown,
             unloaded: names.unloaded,
-            lookup_throws: names.lookup_throws.clone(),
+            making: match &names.making {
+                HitMaking::LookupThrows(exception) => HitMaking::LookupThrows(exception.clone()),
+                HitMaking::Plain | HitMaking::Reads(_) => HitMaking::Plain,
+            },
             given_length: names.given_length,
-            read: None,
         }))
     }
 

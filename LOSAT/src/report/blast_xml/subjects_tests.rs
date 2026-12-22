@@ -59,7 +59,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
     // Made before the report (a refusal would be the error), the catch's names with the
     // exception, which the `Hit` carries.
     let held = cache.get(0, "BLASTP").unwrap().names().unwrap();
-    assert_eq!(held.lookup_throws.as_ref(), Some(&exception));
+    assert_eq!(held.lookup_throws(), Some(&exception));
     assert_eq!(held.id, b"gb|AAA00001.1|");
     assert_eq!(held.title, b"Unknown");
     assert_eq!(held.accession, b"Unknown");
@@ -67,7 +67,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
     let hit = crate::report::blast_xml::XmlHit::of(held, 10);
     assert_eq!(hit.lookup_throws, Some(&exception));
     let named = cache.get(1, "BLASTP").unwrap().names().unwrap();
-    assert!(named.lookup_throws.is_none());
+    assert!(named.lookup_throws().is_none());
     let unread = cache.get(2, "BLASTP").unwrap();
     assert!(matches!(unread, HitNames::Unread));
     assert!(unread.names().is_err());
@@ -90,7 +90,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
     );
     assert!(matches!(
         HitNames::of(&every, 0, parsed[0].as_deref(), || subjects.names(0, "BLASTP")),
-        Ok(HitNames::Names(names)) if names.lookup_throws.is_none()
+        Ok(HitNames::Names(names)) if names.lookup_throws().is_none()
     ));
     // Line DBID pfoff-9: a `bioseq_load_throws` subject (`GetBioseqNoData` throws while
     // `GetSequenceLength` succeeds) becomes `unloaded: true` with `lookup_throws: None`, so
@@ -115,7 +115,7 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
     .unwrap();
     let dual_names = SubjectNames::of_thrown(&dual, dual.lookup_throws().unwrap());
     assert!(dual_names.unloaded);
-    assert!(dual_names.lookup_throws.is_none());
+    assert!(dual_names.lookup_throws().is_none());
     assert_eq!(dual_names.id, b"pdb|1AB1|A");
     assert_eq!(dual_names.title, b"Unknown");
     assert_eq!(dual_names.accession, b"Unknown");
@@ -293,9 +293,9 @@ fn an_outfmt_5_hits_failed_rank_read_gives_the_catch_names_and_the_failure() {
     let ranked = loaded(vec![line(vec![gi.clone(), gb("A00001")], "a")]);
     let made = SubjectNames::of_parsed(&ranked, &[]);
     assert_eq!(made.id, b"gi|777|gb|A00001.1|");
-    assert!(made.read.is_some());
+    assert!(made.hit_read().is_some());
     let accession_only = SubjectNames::of_parsed(&loaded(vec![line(vec![gb("A00001")], "a")]), &[]);
-    assert!(accession_only.read.is_none());
+    assert!(accession_only.hit_read().is_none());
     // The walk ranks the first line's `gi`, then throws at the line without a Seq-id: a read,
     // and the `catch`'s names either way.
     let ranked_then_thrown = loaded(vec![
@@ -304,7 +304,7 @@ fn an_outfmt_5_hits_failed_rank_read_gives_the_catch_names_and_the_failure() {
     ]);
     assert!(ranked_then_thrown.xml_hit().0.is_none());
     assert!(SubjectNames::of_parsed(&ranked_then_thrown, &[])
-        .read
+        .hit_read()
         .is_some());
     // The walk throws at the line without a Seq-id before the line with the `gi`: no read.
     let thrown_first = loaded(vec![
@@ -383,7 +383,7 @@ fn an_xml2_hits_failed_rank_read_keeps_the_earlier_descriptions_and_the_catchs()
     let made = SubjectNames::of_parsed(&subject, &[]);
     assert_eq!(made.descriptions.len(), 2);
     assert_eq!(
-        made.read.as_ref().and_then(|read| read.xml2).map(|at| at.0),
+        made.hit_read().and_then(|read| read.xml2).map(|at| at.0),
         Some(1)
     );
     let thrown_first = loaded(vec![
@@ -392,7 +392,7 @@ fn an_xml2_hits_failed_rank_read_keeps_the_earlier_descriptions_and_the_catchs()
         line(vec![ParsedSeqId::Gi(777)], "c"),
     ]);
     let thrown = SubjectNames::of_parsed(&thrown_first, &[]);
-    assert!(thrown.read.as_ref().and_then(|read| read.xml2).is_none());
+    assert!(thrown.hit_read().and_then(|read| read.xml2).is_none());
     let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
     let prefer = GiRank::unreadable(
         "SEQ_ID_PREFER_ACCESSION_OVER_GI",
@@ -553,10 +553,10 @@ fn a_bioseq_record_s_hit_reads_the_run_s_rank_where_a_document_writes_it() {
     let names = SubjectNames::of_believed(&gi, title, true).unwrap();
     assert_eq!(names.id, b"gi|123|myword".to_vec());
     assert_eq!(names.accession, b"Subject_1".to_vec());
-    assert!(names.read.is_some());
+    assert!(names.hit_read().is_some());
     assert!(SubjectNames::of_believed(&local, b"w3 three", true)
         .unwrap()
-        .read
+        .hit_read()
         .is_none());
     let (shown, failed) = names.read_at_hit();
     assert!(failed.is_some());

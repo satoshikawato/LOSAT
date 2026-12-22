@@ -3,7 +3,7 @@ use super::*;
 use crate::common::Hit;
 use crate::report::blast_xml::matrix::FormattingMatrix;
 use crate::report::blast_xml::records::UNNAMED;
-use crate::report::blast_xml::subjects::SubjectNames;
+use crate::report::blast_xml::subjects::{HitMaking, SubjectNames};
 use crate::report::blast_xml::REFERENCE_GAPPED_BLAST;
 use crate::report::blast_xml2::{Xml2Kind, Xml2Run, Xml2Target, Xml2Writer};
 use crate::report::db_subject::{HeldKey, ShownBy, ShownInstead};
@@ -279,9 +279,8 @@ fn own_names() -> SubjectNames {
         volume_taxids: Vec::new(),
         defline_thrown: false,
         unloaded: false,
-        lookup_throws: None,
+        making: HitMaking::Plain,
         given_length: None,
-        read: None,
     }
 }
 

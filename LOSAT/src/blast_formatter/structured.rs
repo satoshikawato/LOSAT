@@ -326,7 +326,7 @@ impl HeldHit<'_> {
     /// (`SubjectNames::lookup_throws`) or the letters of one of its HSPs (`thrown`). The report
     /// ends there (`HspMaker::fill_hits`).
     fn throws(&self) -> bool {
-        self.thrown.is_some() || self.names.lookup_throws.is_some()
+        self.thrown.is_some() || self.names.lookup_throws().is_some()
     }
 }
 
@@ -2306,7 +2306,7 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
             }
             let mut tax_note = Vec::new();
             taxonomy.at_names(&names, &mut tax_note)?;
-            let lookup_throws = names.lookup_throws.is_some();
+            let lookup_throws = names.lookup_throws().is_some();
             let reads = !names.unloaded && !lookup_throws && !conflicted;
             let start = data.hsps.len();
             let mut hit = HeldHit {

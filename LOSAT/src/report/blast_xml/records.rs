@@ -300,7 +300,7 @@ impl<'a> XmlHit<'a> {
             descriptions: &names.descriptions,
             defline_thrown: names.defline_thrown,
             unloaded: names.unloaded,
-            lookup_throws: names.lookup_throws.as_ref(),
+            lookup_throws: names.lookup_throws(),
         }
     }
 }

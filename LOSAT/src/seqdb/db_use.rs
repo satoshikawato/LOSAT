@@ -51,17 +51,18 @@
 //!
 //! A search at `-outfmt` 13 or 14 without a file `-out` ends at NCBI's XInclude error
 //! (`UseXInclude`) and reads what its opening reads: the alias files, each volume's index file and
-//! LMDB file, and what its lists and masks ask for (of a taxid list, the taxids of each OID for a
-//! negative one alone); no header, sequence or length of its subjects and no lookup of the ids
-//! they hold ([`DbUse::resolved`]), no taxonomy name ([`DbUse::taxonomy_names`]), and no file of
-//! the databases that the search opens inside it, BLASTN's `-filtering_db` and `deltablast`'s
-//! `-rpsdb`, but the opening of the domain database that `-show_domain_hits` opens before
-//! ([`DbUse::opened_by`]). LOSAT's engines read those where NCBI makes its formatter or later,
-//! after the XInclude check (line WQA D35, item E1). One read of a search follows LOSAT's engines
-//! where NCBI's run opens less (WQA DECISIONS 190): a `-db` search at `-outfmt` 8, 9, 11 and 12
-//! looks for the taxonomy name database (LOSAT's engines look for it there; NCBI's report looks no
-//! name up). A refusal narrower than the run's own opens would let the run read its own log, so it
-//! narrows in the change that makes the engines open what NCBI opens (line WQA D35, item E2).
+//! LMDB file, and what its lists ask for (of a taxid list, the taxids of each OID for a negative
+//! one alone) and of its masks the algorithm tables; no header, sequence or length of its subjects,
+//! no lookup of the ids they hold and no RPS file ([`DbUse::resolved`]), no taxonomy name
+//! ([`DbUse::taxonomy_names`]), and no file of the databases that the search opens inside it,
+//! BLASTN's `-filtering_db` and `deltablast`'s `-rpsdb`, but the opening of the domain database
+//! that `-show_domain_hits` opens before ([`DbUse::opened_by`]). LOSAT's engines read those where
+//! NCBI makes its formatter or later, after the XInclude check (line WQA D35, item E1). One read of
+//! a search follows LOSAT's engines where NCBI's run opens less (WQA DECISIONS 190): a `-db` search
+//! at `-outfmt` 8, 9, 11 and 12 looks for the taxonomy name database (LOSAT's engines look for it
+//! there; NCBI's report looks no name up). A refusal narrower than the run's own opens would let
+//! the run read its own log, so it narrows in the change that makes the engines open what NCBI
+//! opens (line WQA D35, item E2).
 
 use std::ffi::OsStr;
 
@@ -83,7 +84,8 @@ pub(crate) enum MaskUse {
     /// (a database with GI masks has the ids of its alias files).
     AlgorithmIds,
     /// The filtering algorithms with their descriptions (`blastdbcmd -info`, the filtering
-    /// algorithm of a blast_formatter archive): the columns, or the GI-mask files.
+    /// algorithm of a blast_formatter archive, a search's mask option where the search ends at
+    /// the XInclude error, `DbUse::ending_at_xinclude`): the columns, or the GI-mask files.
     Algorithms,
     /// The masks of the sequences (a search's mask option, `blastdbcmd`'s `%m` and the letters
     /// that `-mask_sequence_with` masks): the columns, or the GI-mask files and the `.nog`.
@@ -973,9 +975,18 @@ impl DbUse {
     /// ([`IdLookups::Held`]); the lookups of its id lists ([`IdLookups::Asked`]) are made where
     /// NCBI's database is opened, before the error, and are kept, and so is the read of each OID's
     /// taxids (`.not`) of a negative taxid list (`negative_taxid_list`), which the opening makes to
-    /// exclude its OIDs; a positive taxid list reads none there. LOSAT's engines make the reads of
-    /// the subjects' headers and of OID 0's length where NCBI makes its formatter
-    /// (`algorithm::common::database::FormatterReads`, after the XInclude check; line D35-E1).
+    /// exclude its OIDs; a positive taxid list reads none there. Of a mask option it reads the
+    /// algorithm tables that the formatter's resolution of the option reads
+    /// ([`MaskUse::Algorithms`], `algorithm::common::database::open_names_at_formatter`), not
+    /// the ranges (a database with GI masks: the `.nog`), which only its search reads. It opens no
+    /// RPS file: `rpsblast` opens them at its search and `rpstblastn` where it sets its search up,
+    /// after the XInclude check; `rpsblast`'s check of composition-based statistics before it
+    /// (`CheckForFreqRatioFile`) only looks whether the first volume's `.freq` is there, as
+    /// NCBI's does, and a file that is only looked at is not read: the log of a `-logfile` that
+    /// names it is made before the check, by NCBI and by LOSAT, and the run ends without opening
+    /// it. LOSAT's engines make the reads of the subjects' headers and of OID 0's length where
+    /// NCBI makes its formatter (`algorithm::common::database::FormatterReads`, after the
+    /// XInclude check; line D35-E1).
     fn ending_at_xinclude(self) -> Self {
         let asked = |lookups: IdLookups| {
             if lookups == IdLookups::Asked {
@@ -992,6 +1003,9 @@ impl DbUse {
             gi_index: asked(self.gi_index),
             trace_index: asked(self.trace_index),
             oid_taxids: self.oid_taxids && self.negative_taxid_list,
+            masks: self.masks.min(MaskUse::Algorithms),
+            rps: false,
+            cdd_delta: false,
             ..self
         }
     }
@@ -1005,17 +1019,14 @@ impl DbUse {
     /// runs; where the run ends at NCBI's XInclude error before it runs
     /// ([`DbUse::ending_at_xinclude`]), no file of it, but for the domain database of
     /// `deltablast`'s `-show_domain_hits`, which NCBI and LOSAT open as a sequence database before
-    /// the formatter is made: its opening alone, without the RPS files. Any other use is kept.
+    /// the formatter is made: its opening alone ([`DbUse::ending_at_xinclude`], without the RPS
+    /// files). Any other use is kept.
     pub(crate) fn opened_by(self, run: Self) -> Self {
         if !self.in_search || !run.ends_at_xinclude() {
             return self;
         }
         if self.cdd_delta && run.shows_domain_hits {
-            return Self {
-                rps: false,
-                cdd_delta: false,
-                ..self.ending_at_xinclude()
-            };
+            return self.ending_at_xinclude();
         }
         Self {
             opens: false,

@@ -3277,8 +3277,11 @@ fn validate_object_hits<'r>(
                 continue;
             }
             let range = row_extent(&ds, 1);
-            // The query's Bioseq read whole, then the subject's (`check_read`); where one throws,
-            // outfmt 0 skips the HSP if its own reads throw (`rows_unread`), else it is refused.
+            // The query's Bioseq is read whole, then the subject's (`check_read`); where one
+            // throws, outfmt 0 skips the HSP if its own reads throw (`rows_unread`, `UnreadRows`),
+            // else it is refused. The reads below read no letter of a skipped HSP, nor of the
+            // query whose display throws first (`ended`); the rest of a skipped HSP is read as
+            // the writer reads it (`hsp_core`, `pairwise_hit`).
             let whole = !reads_letters
                 || (check_read((0, row))?
                     && match *source {
@@ -3294,13 +3297,11 @@ fn validate_object_hits<'r>(
                     return Err(letters_refusal());
                 }
                 unread.push(i);
-                hsp_scores(align, table_sink, readers).map_err(table_err)?;
-                continue;
             }
+            let reads_rows = reads_letters && whole;
             match *source {
-                // The letters of the query whose display throws first are not read (`ended`), and
-                // the Bioseqs' were read above.
-                _ if !reads_letters => {}
+                _ if !reads_rows => {}
+                // Read whole above.
                 SubjectSource::Bioseq(_) | SubjectSource::Query(_) => {}
                 // Read for its scores alone above.
                 SubjectSource::NoBioseq(_) => {}
@@ -3354,7 +3355,7 @@ fn validate_object_hits<'r>(
             )
             .map_err(table_err)?;
             // A row that the display cannot translate is not read (`untranslatable`).
-            if reads_letters
+            if reads_rows
                 && (core.aln.width(0) == 3 || core.aln.width(1) == 3)
                 && !untranslatable(ds.widths, codes)
             {
@@ -3571,8 +3572,8 @@ fn pairwise_reads(
 /// read with the table's scores, whose values go there by the HSP's index in `out` where they can
 /// give the table its row (`TableSink`, `report::pairwise::GivenRows`).
 /// `seq_out`: under `-sorthits 3`, the `seq_` scores of the HSPs kept (`PlannedQuery::seq_scores`),
-/// which the writer's sort compares. `unread`: the HSPs (by index in `pq.aligns`) that outfmt 0
-/// skips as a read of their rows' letters throws (`UnreadRows`).
+/// which the writer's sort compares. `letters_unread`: the HSPs (by index in `pq.aligns`, ascending)
+/// that outfmt 0 skips as a read of their rows' letters throws (`UnreadRows`).
 #[allow(clippy::too_many_arguments)]
 fn build_query_hits<'r>(
     pq: &PlannedQuery<'_>,
@@ -3590,7 +3591,7 @@ fn build_query_hits<'r>(
     matrix: ScoringMatrix,
     (keep_s_idx_end, align_s_idx_end): (usize, usize),
     given: Option<&RefCell<Vec<(u32, TableValues)>>>,
-    unread: &[usize],
+    letters_unread: &[usize],
     (out, seq_out): (&mut Vec<PairwiseHit>, &mut Vec<(u32, [f64; 2])>),
 ) -> Result<()> {
     out.clear();
@@ -3676,7 +3677,7 @@ fn build_query_hits<'r>(
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
         // A row that the display cannot translate, or whose letters' read throws: outfmt 0 skips
         // the HSP (`untranslatable`, `rows_unread`).
-        if untranslatable(ds.widths, codes) || unread.binary_search(&i).is_ok() {
+        if untranslatable(ds.widths, codes) || letters_unread.binary_search(&i).is_ok() {
             let mut hit = pairwise_hit(align, &ds, q_idx, s_idx, &context, None, scratch)
                 .map_err(read_stop)?;
             hit.edge = PairwiseEdge::NullbSkipTranslate;

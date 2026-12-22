@@ -109,6 +109,14 @@ the length that the domain loader gives for the id, asked before `-db`'s, so `pd
 Seq-id 1AB1 chain A and rewritten to 1AB1 chain 321 without a chain-id, so the domain lookup of `pdb|1AB1|A` gives it
 and its load keeps no Bioseq (rows `db.fqb.o3.dl.domn.*`).
 
+`pdbdualnorm` (line PS, PS-FQB-O3) is `pdbdual` with its dual record replaced by a normal record of the same letters (220)
+whose one Seq-id is `pdb|1AB1|A` as makeblastdb writes it: its load does not throw. With `pdbdualdomn` as the domain
+database, whose lookup of that id gives the 200 letters of `dom notkept`, NCBI's tabular `slen` of the record asks the
+domain loader for the id's length before `-db`'s, and that loader answers 200 where the batch's scope holds no Bioseq of
+the id: a row without a field that loads the subject, in the first round with the prefetch off, writes 200; with the
+prefetch on, which loads the record into the scope first, 220; in the second round, after the first round's PSSM read
+loaded it, 220 (rows `db.fqb.o3.dl.norm.*`).
+
 `pdbtagdual` (line DBID pf9b, review of the merge of item pfoff-9, M1) holds the three records of
 `../ids/pordtagc.faa` (`gnl|BL_ORD_ID|x051`, a packed text tag whose lookup throws on its id) and `pdbdual`'s `dual`
 and `first`; `pdbntagdual` is its back-translation, and `q_tagdual.faa` / `q_tagdual.fna` the queries `qd` (the
@@ -307,9 +315,14 @@ TAGDUAL = [(None, None, [])] * 3 + [DUAL[1], DUAL[0]]
 # TAGC's three records, then `dual` of DUAL, X of DUALX (ALT_X letters) and `first`.
 TAGDUALX = [(None, None, [])] * 3 + [DUAL[1], DUALX[2], DUAL[0]]
 
-# The databases whose records are rewritten by `with_pdbs` (their rows' shapes).
+# The records of `pdbdualnorm` (line PS, PS-FQB-O3): DUAL with its dual record replaced by a normal one of the same
+# letters, the one Seq-id `pdb|1AB1|A` as makeblastdb writes it (chain 65, chain-id "A"; nothing rewritten), whose load
+# keeps a Bioseq.
+DUALNORM = [DUAL[0], ("pdb|1AB1|A normal", 1, []), DUAL[2], DUAL[3]]
+
+# The databases whose records are rewritten by `with_pdbs` (their rows' shapes; none for `pdbdualnorm`).
 DUAL_DATABASES = ("pdbdual", "pdbndual", "pdbdualx", "pdbndualx", "pdbtagdual", "pdbntagdual", "pdbtagdualx",
-                  "pdbntagdualx", "pdbdual2x", "pdbdualy")
+                  "pdbntagdualx", "pdbdual2x", "pdbdualy", "pdbdualnorm")
 
 # The databases: name -> whether each record has the gb Seq-id before the pdb one.
 DATABASES = {
@@ -333,6 +346,7 @@ DATABASES = {
     "pdbntagdualx": False,
     "pdbdual2x": False,
     "pdbdualy": False,
+    "pdbdualnorm": False,
     "pdbdualdom": False,
     "pdbdualdoms": False,
     "pdbdualdomn": False,
@@ -515,13 +529,14 @@ def patch(base, db, nucl=False):
     record of two for `pdbnthrow`, of DUAL for `pdbdual` and `pdbndual`, of DUALX for `pdbdualx` and
     `pdbndualx`, of TAGDUAL for `pdbtagdual` and `pdbntagdual`, of TAGDUALX for `pdbtagdualx` and
     `pdbntagdualx`, of DUAL2X for `pdbdual2x`, of DUALY for `pdbdualy`, of DUAL for `pdbdualdom` and `pdbdualdoms`, of DUALDOMN for
-    `pdbdualdomn`) and the header offsets of its index file."""
+    `pdbdualdomn`, of DUALNORM for `pdbdualnorm`) and the header offsets of its index file."""
     rows = {"pdbnorm": NORMALIZED, "pdbnself": NORMALIZED, "pdbnnorm": NORMALIZED, "pdbnnself": NORMALIZED,
             "pdbtwo": TWO_LINES, "pdbnonly": CHAINS[:1],
             "pdbnthrow": [None, None], "pdbdual": DUAL, "pdbndual": DUAL, "pdbdualx": DUALX,
             "pdbndualx": DUALX, "pdbtagdual": TAGDUAL, "pdbntagdual": TAGDUAL,
             "pdbtagdualx": TAGDUALX, "pdbntagdualx": TAGDUALX, "pdbdual2x": DUAL2X,
-            "pdbdualy": DUALY, "pdbdualdom": DUAL, "pdbdualdoms": DUAL, "pdbdualdomn": DUALDOMN}.get(db, CHAINS)
+            "pdbdualy": DUALY, "pdbdualnorm": DUALNORM, "pdbdualdom": DUAL, "pdbdualdoms": DUAL,
+            "pdbdualdomn": DUALDOMN}.get(db, CHAINS)
     idx_ext, hdr_ext = ("nin", "nhr") if nucl else ("pin", "phr")
     index = bytearray(open(f"{base}.{idx_ext}", "rb").read())
     version, = struct.unpack(">I", index[0:4])
@@ -696,7 +711,7 @@ def main(ncbi_bin, names):
         if db in DUAL_DATABASES:
             nucl = db in ("pdbndual", "pdbndualx", "pdbntagdual", "pdbntagdualx")
             rows, other = {"pdbdualx": (DUALX, alt_x), "pdbndualx": (DUALX, alt_x), "pdbdual2x": (DUAL2X, alt_x),
-                           "pdbdualy": (DUALY, alt_x)}.get(db, (DUAL, alt))
+                           "pdbdualy": (DUALY, alt_x), "pdbdualnorm": (DUALNORM, alt)}.get(db, (DUAL, alt))
             records = [(line, record_letters(seq, k) if isinstance(k, int) else {None: other, "X2": alt_x2}[k])
                        for line, k, _ in rows]
             if db in ("pdbtagdual", "pdbntagdual"):

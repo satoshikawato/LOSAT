@@ -7687,7 +7687,9 @@ fn refuse_dropped_hits(
             database.map(database::BlastpDatabase::seqdb),
         )
     });
-    // Before the queries are set, `OtherBatches`: the domain loader's other holders refused alike.
+    // `false` before the queries are set: the reports then ask the domain loader with
+    // `LoaderLoads::OtherBatches`, which refuses what `LoaderLoads::Domain` refuses, and note no
+    // ask.
     let several_batches = !args.dropped_queries.one_batch();
     let asks = titles.refuse_dropped_hits(hit_lists, |query| DroppedReport {
         query: query_records

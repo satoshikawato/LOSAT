@@ -1275,7 +1275,8 @@ test("-num_alignments 3: the records follow the tabular list, and the subject wh
   await show(page, 'hits');
   await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', /^(ready|failed)$/);
   const fields = (await text(page.getByTestId('detail-row'))).replace(/\n$/, '').split('\t');
-  expect(fields[1]).toBe('D02');
+  // The FakeEngine's three subjects are the first three records, the third (D01) left out of its outfmt 0.
+  expect(fields[1]).toBe(BUILD_HAS_ENGINE ? 'D02' : 'D01');
   if (BUILD_HAS_ENGINE) {
     await expect(description).toHaveText('D02');
     expect(await text(page.getByTestId('detail-heading'))).toBe('> D02\nLength=300\n\n');

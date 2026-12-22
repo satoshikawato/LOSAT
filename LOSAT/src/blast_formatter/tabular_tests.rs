@@ -730,8 +730,12 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             .clone()
             .expect("a location's entry reads the object's scope");
         let align_ids = iter_set(&alignments, false).next().unwrap();
-        let kept_at =
-            |id: &ParsedSeqId| scope.lookup(&subjects, &OwnKeys::of(id), id, scope.blockers());
+        let held = ScopeHeld {
+            subjects: &subjects,
+            queries: &[],
+            queries_hold: None,
+        };
+        let kept_at = |id: &ParsedSeqId| scope.lookup(held, &OwnKeys::of(id), id, scope.blockers());
         assert_eq!(
             kept_at(align_ids.seq_id(0).unwrap()),
             Ok(Some(Finds::One(1)))
@@ -780,8 +784,13 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
                 .subject_scope
                 .clone()
                 .expect("a location's entry reads the object's scope");
+            let held = ScopeHeld {
+                subjects: &subjects,
+                queries: &[],
+                queries_hold: None,
+            };
             let kept_at =
-                |id: &ParsedSeqId| scope.lookup(&subjects, &OwnKeys::of(id), id, scope.blockers());
+                |id: &ParsedSeqId| scope.lookup(held, &OwnKeys::of(id), id, scope.blockers());
             assert_eq!(kept_at(row_ids[0]), Ok(Some(Finds::One(1))), "{first}");
             assert_eq!(
                 kept_at(row_ids[1]),
@@ -837,18 +846,23 @@ fn subject_scope_keeps_a_resolved_handle() {
     let (prf, ref9) = (held.next().unwrap(), held.next().unwrap());
     let one = |at| Ok(Some(Finds::One(at)));
     let mut scope = SubjectScope::new(true, &subjects, &[gb, prf, ref9]);
-    assert_eq!(scope.find(&subjects, gb), one(0));
-    assert_eq!(scope.find(&subjects, prf), one(0));
-    assert_eq!(scope.find(&subjects, ref9), one(1));
+    let held = ScopeHeld {
+        subjects: &subjects,
+        queries: &[],
+        queries_hold: None,
+    };
+    assert_eq!(scope.find(held, gb), one(0));
+    assert_eq!(scope.find(held, prf), one(0));
+    assert_eq!(scope.find(held, ref9), one(1));
     assert_eq!(scope.found, [true, true]);
     let best = subjects[1].best_id().unwrap();
-    assert_eq!(scope.find(&subjects, best), one(0));
+    assert_eq!(scope.find(held, best), one(0));
     assert_eq!(
-        scope.lookup(&subjects, &OwnKeys::of(prf), prf, scope.blockers()),
+        scope.lookup(held, &OwnKeys::of(prf), prf, scope.blockers()),
         one(0)
     );
     assert_eq!(
-        scope.lookup(&subjects, &OwnKeys::of(ref9), ref9, scope.blockers()),
+        scope.lookup(held, &OwnKeys::of(ref9), ref9, scope.blockers()),
         one(1)
     );
 }
@@ -1312,7 +1326,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         let id = id(text);
         subject_finds(
             &scope_index(subjects),
-            ScopeLookup::Prefetched,
+            None,
             subjects,
             &OwnKeys::of(&id),
             &id,
@@ -1407,7 +1421,7 @@ fn two_subjects_of_one_id_give_the_first_added() {
         let own = OwnKeys::of(&id);
         subject_finds(
             &index,
-            ScopeLookup::Plain(among),
+            among,
             subjects,
             &own,
             &id,
@@ -1444,22 +1458,16 @@ fn two_subjects_of_one_id_give_the_first_added() {
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Textseq_id.cpp:178-225
-/// Review 4 M-j of line RG-F3 item WKF-L3 (cells `N1` to `N3`, `N2t`, `N3t`, NCBI BLAST+ 2.17.0
-/// rc 0, each twice; the dev build refused each): where `-subject` Bioseqs that are not equal hold
-/// one own key of a Seq-id, the first added holder of its own handle is taken only where every
-/// one of them holds that handle and none holds another handle of the id's family (review 5 L-o,
-/// cell `Lo_m1`); where one holds the key by another handle alone (another name of an
-/// accession.version, `id 7` beside `str "7"`), none holds the handle, or a holder holds another
-/// handle of the family, `SubjectMiss::OtherHandle`, refused as dev with its own words (review 5
-/// L-n: NCBI looks such an id up among the Bioseqs that its earlier lookups found, which LOSAT
-/// does not follow). Ids of other accessions stay one each. A lookup that no prefetch decides (the query
-/// locations', `WriteArchive`'s at `-outfmt 11`: cells `M11a` and `M11b`, NCBI BLAST+ 2.17.0 rc 0
-/// at `-outfmt 11` and 6, each twice) takes the first added holder of the id's own handle. A row's
-/// lookup in a run of query locations (cells `M11c` to `M11e`, the same) reads the object's scope
-/// (`SubjectScope::lookup`: the answer kept for its handle, else among the Bioseqs found before,
-/// then by the data source; review 6 H-1).
+/// Review 4 M-j and review 6 M-r of line RG-F3 item WKF-L3 (cells `N1` to `N3`, `N2t`, `N3t`,
+/// `M11a`, `M11b`, `Pa`, NCBI BLAST+ 2.17.0 rc 0, each twice): where `-subject` Bioseqs that are
+/// not equal hold one own key of a Seq-id, the data source takes the first added holder of the
+/// id's own handle, the holders by another handle aside (another name of an accession.version,
+/// `id 7` beside `str "7"`); ids of other accessions stay one each. Which Bioseq a later handle
+/// of the family finds is the object's scope's (`SubjectScope`): the answer kept for its handle,
+/// else among the Bioseqs that its earlier lookups found, then by the data source, where in a
+/// run of query Bioseqs the query data source answers first (`ScopeHeld::queries_hold`).
 #[test]
-fn an_own_key_held_by_another_handle_is_its_own_miss() {
+fn a_later_handle_of_a_family_finds_the_bioseq_found_before() {
     use crate::report::serial::asn_input::Names;
     use crate::report::serial::asn_types::{read_document, table::named};
     let gb = |acc: &str, name: &str| {
@@ -1507,13 +1515,13 @@ fn an_own_key_held_by_another_handle_is_its_own_miss() {
         )
     };
     let ranks = HandleRanks::default();
-    // The lookup of the first id of the Bioseq `of` among `subjects`, of the kind `lookup`.
-    let finds_in = |lookup: ScopeLookup<'_>, subjects: &[usize], of: usize| {
+    // The data source's lookup of the first id of the Bioseq `of` among `subjects`.
+    let finds = |subjects: &[usize], of: usize| {
         let bioseqs: Vec<Bioseq<'_>> = subjects.iter().map(|&at| item(at)).collect();
         let id = item(of).ids().next().unwrap().clone();
         subject_finds(
             &scope_index(&bioseqs),
-            lookup,
+            None,
             &bioseqs,
             &OwnKeys::of(&id),
             &id,
@@ -1521,14 +1529,7 @@ fn an_own_key_held_by_another_handle_is_its_own_miss() {
             || &ranks,
         )
     };
-    let finds = |subjects: &[usize], of: usize| finds_in(ScopeLookup::Prefetched, subjects, of);
-    let plain = |subjects: &[usize], of: usize| finds_in(ScopeLookup::Plain(None), subjects, of);
     let one = |at| Ok(Some(Finds::One(at)));
-    let other = Err(SubjectMiss::OtherHandle);
-    // `N1`: `gb|AB000001.1|` and `gb|AB000001.1|NAMEX`, whichever is looked up or added first.
-    assert_eq!(finds(&[0, 1], 0), other);
-    assert_eq!(finds(&[0, 1], 1), other);
-    assert_eq!(finds(&[1, 0], 0), other);
     // `N1c`: another accession.
     assert_eq!(finds(&[0, 2], 0), one(0));
     assert_eq!(finds(&[0, 2], 2), one(1));
@@ -1541,29 +1542,81 @@ fn an_own_key_held_by_another_handle_is_its_own_miss() {
             untitled: vec![1],
         })
     );
-    // ... and none holds the handle of `gb|AB000001.1|`; with it, one holds another handle.
-    assert_eq!(finds(&[1, 3], 0), other);
-    assert_eq!(finds(&[0, 1, 3], 1), other);
-    // `id 7` and `str "7"`.
-    assert_eq!(finds(&[4, 5], 4), other);
-    assert_eq!(finds(&[4, 5], 5), other);
-    // `Lo_m1`: both hold `gb|AB000001.1|`, the second also `gb|AB000001.1|NAMEX` of its family,
-    // whichever is added first; another accession beside it is no such handle.
-    assert_eq!(finds(&[0, 6], 0), other);
-    assert_eq!(finds(&[6, 0], 0), other);
+    // Both hold `gb|AB000001.1|`, one beside another accession.
     assert_eq!(finds(&[0, 7], 0), one(0));
     assert_eq!(finds(&[7, 0], 0), one(0));
-    // A lookup that no prefetch decides (`M11a` to `M11c`): the first added holder of the id's
-    // own handle, the holders by another handle aside.
-    assert_eq!(plain(&[0, 1], 0), one(0));
-    assert_eq!(plain(&[0, 1], 1), one(1));
-    assert_eq!(plain(&[1, 0], 0), one(1));
-    assert_eq!(plain(&[0, 1, 3], 1), one(1));
-    assert_eq!(plain(&[1, 3], 1), one(0));
-    assert_eq!(plain(&[4, 5], 4), one(0));
-    assert_eq!(plain(&[4, 5], 5), one(1));
-    assert_eq!(plain(&[0, 6], 0), one(0));
-    assert_eq!(plain(&[6, 0], 0), one(0));
+    // `N1` to `N3`, `M11a` to `M11c`, `Lo_m1`: the first added holder of the id's own handle,
+    // the holders by another handle aside, whichever is looked up or added first.
+    assert_eq!(finds(&[0, 1], 0), one(0));
+    assert_eq!(finds(&[0, 1], 1), one(1));
+    assert_eq!(finds(&[1, 0], 0), one(1));
+    assert_eq!(finds(&[0, 1, 3], 1), one(1));
+    assert_eq!(finds(&[1, 3], 1), one(0));
+    assert_eq!(finds(&[4, 5], 4), one(0));
+    assert_eq!(finds(&[4, 5], 5), one(1));
+    assert_eq!(finds(&[0, 6], 0), one(0));
+    assert_eq!(finds(&[6, 0], 0), one(0));
+
+    // The object's scope (`Pa`: `gb|AB000001.1|`, then `gb|AB000004.1|` and `gb|AB000001.1|`,
+    // then `gb|AB000003.1|`; the rows look `gb|AB000004.1|` up, then `gb|AB000001.1|`).
+    let pa = [
+        seq(gb("AB000001", ""), "title \"s1\""),
+        seq(
+            format!("{}, {}", gb("AB000004", ""), gb("AB000001", "")),
+            "title \"s2\"",
+        ),
+        seq(gb("AB000003", ""), "title \"s3\""),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", pa.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let subjects: Vec<Bioseq<'_>> = (0..3)
+        .map(|n| {
+            Bioseq::of(
+                set.field(member::bioseq_set::SEQ_SET)
+                    .item(n)
+                    .unwrap()
+                    .choice()
+                    .1,
+            )
+        })
+        .collect();
+    let (s1, s2) = (
+        subjects[0].ids().next().unwrap(),
+        subjects[1].ids().next().unwrap(),
+    );
+    let held = ScopeHeld {
+        subjects: &subjects,
+        queries: &[],
+        queries_hold: None,
+    };
+    let scope = || SubjectScope::with_handles(true, scope_index(&subjects), subjects.len(), None);
+    // Without the prefetch (`Pa_6p0`, `Pa_6p1`): the later row finds the Bioseq found before.
+    let mut rows = scope();
+    assert_eq!(rows.find(held, s2), one(1));
+    assert_eq!(rows.find(held, s1), one(1));
+    // With it (`Pa_6`): each family's first resolved by the data source, then kept.
+    let mut prefetched = scope();
+    assert!(!prefetched.find_by_source(held, &OwnKeys::of(s2), s2));
+    assert!(!prefetched.find_by_source(held, &OwnKeys::of(s1), s1));
+    assert_eq!(prefetched.find(held, s2), one(1));
+    assert_eq!(prefetched.find(held, s1), one(0));
+    // A run of query Bioseqs: an id that the query data source holds binds no `-subject` Bioseq
+    // (none kept, none found before), so a later id of its family goes to the data source.
+    let s4 = |_: &OwnKeys, id: &ParsedSeqId, _: NameBlockers<'_>| std::ptr::eq(id, s2);
+    let queried = ScopeHeld {
+        queries_hold: Some(&s4),
+        ..held
+    };
+    let mut gated = scope();
+    assert_eq!(gated.find_after_queries(queried, s2), None);
+    assert_eq!(gated.find_after_queries(queried, s1), Some(one(0)));
+    assert_eq!(
+        gated.lookup(held, &OwnKeys::of(s2), s2, NameBlockers::Unknown),
+        one(1)
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157
@@ -1716,7 +1769,7 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         let id = id(text);
         subject_finds(
             &scope_index(&subjects),
-            ScopeLookup::Prefetched,
+            None,
             &subjects,
             &OwnKeys::of(&id),
             &id,

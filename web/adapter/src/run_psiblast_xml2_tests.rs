@@ -25,7 +25,7 @@ fn frozen(name: &str) -> Vec<u8> {
 }
 
 /// The streams emitted since `EMITTED` was cleared, each stream's chunks joined.
-fn emitted(words: &[&str]) -> BTreeMap<u32, Vec<u8>> {
+fn emitted() -> BTreeMap<u32, Vec<u8>> {
     let mut streams = BTreeMap::new();
     crate::emit::EMITTED.with(|emitted| {
         for (stream, bytes) in emitted.borrow().iter() {
@@ -35,7 +35,7 @@ fn emitted(words: &[&str]) -> BTreeMap<u32, Vec<u8>> {
                 .extend_from_slice(bytes);
         }
     });
-    super::subject_scores_tests::assert_the_scores_of_the_run(words, &streams);
+    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
     streams
 }
 
@@ -60,7 +60,7 @@ fn subject_run(
     );
     crate::store::release(query).unwrap();
     crate::store::release(subject).unwrap();
-    (result.unwrap(), emitted(words))
+    (result.unwrap(), emitted())
 }
 
 /// The result and streams of `run` of `words` (`-db`), whose paths starting with `tests/` name
@@ -106,7 +106,7 @@ pub(super) fn database_run_of(
         },
     );
     crate::store::release(handle).unwrap();
-    (result.unwrap(), emitted(&words))
+    (result.unwrap(), emitted())
 }
 
 /// Bytes as text, so that a failed comparison prints readable text.

@@ -32,6 +32,7 @@ import {
   type ViewFilters,
 } from '../domain/result-index';
 import { isTerminal, runInputRecords } from '../domain/run';
+import { subjectValues, type SubjectTable, type SubjectValues } from '../domain/subject-values';
 import { toolTakesValue } from '../domain/tools';
 import type { RunStore } from '../ports/data';
 import type { AnyRunView, AppState, RunView, ToolRunView } from './coordinator';
@@ -66,6 +67,8 @@ export interface SubjectEntry {
   readonly order: number;
   /** The outfmt 6 row of the subject's first HSP. */
   readonly first: Outfmt6Row;
+  /** The subject's row of NCBI's description table; undefined where the run has none for it. */
+  readonly values: SubjectValues | undefined;
   /** HSPs of the subject in this query (before the view filters). */
   readonly hspCount: number;
   /** HSPs that pass the view filters, in the HSP sort order. */
@@ -81,7 +84,7 @@ export interface OccurrenceEntry {
   readonly occurrence: number;
   /** 1-based position of the occurrence in the query, as outfmt 0 writes it. */
   readonly position?: number;
-  /** The occurrence's subjects that pass the view filters, in the subject sort order, with the values of their first HSP in the occurrence. */
+  /** The occurrence's subjects that pass the view filters, in the subject sort order, with their rows of the occurrence's table (stream 15). */
   readonly subjects: readonly SubjectEntry[];
   /** The occurrence's subjects before the view filters (0: the occurrence has no HSPs). */
   readonly total: number;
@@ -130,6 +133,7 @@ export interface LoadedRun {
   readonly run: RunView;
   readonly index: ResultIndex;
   readonly out6: Uint8Array;
+  readonly subjectTable: SubjectTable;
   readonly description: ProgramDescription;
   readonly limits: HitLimits;
   /**
@@ -207,7 +211,7 @@ export interface ResultsState {
 }
 
 export interface ResultsDeps {
-  readonly data: Pick<RunStore, 'readHitTable' | 'readOutput' | 'readOutputRange' | 'readDiagnostics'>;
+  readonly data: Pick<RunStore, 'readHitTable' | 'readSubjectTable' | 'readOutput' | 'readOutputRange' | 'readDiagnostics'>;
   readonly describe: (program: ProgramId) => Promise<ProgramDescription>;
   readonly describeTool?: (tool: string) => Promise<ToolDescription>;
   readonly runs: Store<AppState>;
@@ -244,6 +248,8 @@ export class ResultsBrowser {
   private rowsByRank = new Map<string, Int32Array>();
   /** The E values and bit scores that the outfmt 6 rows of the loaded run show, made at the first filter on them. */
   private scores: Pick<HspTable, 'eValue' | 'bitScore'> | undefined;
+  /** The subjects' values of the query rounds (and PHI-BLAST occurrences) shown so far, by `${qIdx}:${round}:${occurrence}`; another run drops them. */
+  private values = new Map<string, ReadonlyMap<number, SubjectValues>>();
   private loadToken = 0;
   /** Subjects of the loaded run whose heading waits to be read. */
   private readonly headingQueue: number[] = [];
@@ -289,6 +295,7 @@ export class ResultsBrowser {
     this.rows = new Map();
     this.rowsByRank = new Map();
     this.scores = undefined;
+    this.values = new Map();
     this.sections = new Map();
     this.headingReads = new Map();
     this.headingQueue.length = 0;
@@ -319,8 +326,9 @@ export class ResultsBrowser {
     }
     this.state.set({ ...INITIAL, filters, runId, phase: 'loading', ...(takesValue === undefined ? {} : { takesValue }) });
     try {
-      const [table, out6, description, diagnostics] = await Promise.all([
+      const [table, subjects, out6, description, diagnostics] = await Promise.all([
         this.deps.data.readHitTable(runId),
+        this.deps.data.readSubjectTable(runId),
         this.deps.data.readOutput(runId, 6),
         this.deps.describe(run.snapshot.program),
         this.deps.data.readDiagnostics(runId),
@@ -335,6 +343,7 @@ export class ResultsBrowser {
         run,
         index: buildResultIndex(table),
         out6,
+        subjectTable: subjects,
         description,
         limits,
         outfmt0Error: failedOutput(run, 0),
@@ -632,6 +641,20 @@ export class ResultsBrowser {
     return read;
   }
 
+  /**
+   * The subjects' values of a query round (or of a PHI-BLAST pattern occurrence of it) of the loaded run, by subject
+   * record index, read from its lines once.
+   */
+  private valuesOf(loaded: LoadedRun, qIdx: number, round: number, occurrence = 0): ReadonlyMap<number, SubjectValues> {
+    const key = `${qIdx}:${round}:${occurrence}`;
+    let values = this.values.get(key);
+    if (values === undefined) {
+      values = subjectValues(loaded.subjectTable, qIdx, round, occurrence);
+      this.values.set(key, values);
+    }
+    return values;
+  }
+
   /** Recomputes the lists from the selection, the filters and the sort orders. */
   private refresh(): void {
     const state = this.state.get();
@@ -655,13 +678,14 @@ export class ResultsBrowser {
       });
       return;
     }
-    const { subjects, filtered, unfiltered } = this.listSubjects(loaded, query, state);
-    // PHI-BLAST's round: each pattern occurrence's table lists its own subjects, the values of their first HSP in it,
-    // and their order in it (NCBI's outfmt 0 has a table per occurrence).
+    const qIdx = state.qIdx;
+    const { subjects, filtered, unfiltered } = this.listSubjects(loaded, query, this.valuesOf(loaded, qIdx, query.round), state);
+    // PHI-BLAST's round: each pattern occurrence's table lists its own subjects, their rows of NCBI's table for the
+    // occurrence (stream 15, the engine's), and their order in it (NCBI's outfmt 0 has a table per occurrence).
     const occurrences = query.occurrences.map((group) => ({
       occurrence: group.occurrence,
       ...(group.position === undefined ? {} : { position: group.position }),
-      subjects: this.listSubjects(loaded, group, state).subjects,
+      subjects: this.listSubjects(loaded, group, this.valuesOf(loaded, qIdx, query.round, group.occurrence), state).subjects,
       total: group.subjects.length,
     }));
     const selected = subjects.find((s) => s.sIdx === state.sIdx);
@@ -696,11 +720,12 @@ export class ResultsBrowser {
 
   /**
    * The subjects of `group` (a round, or a PHI-BLAST occurrence of one) that pass the view filters, in the subject
-   * sort order, each with the values of its first HSP in `group` and its place in the group's engine order.
+   * sort order, each with its row of NCBI's table for `group` (`values`) and its place in the group's engine order.
    */
   private listSubjects(
     loaded: LoadedRun,
     query: Pick<RoundGroup, 'subjects'>,
+    values: ReadonlyMap<number, SubjectValues>,
     state: ResultsState,
   ): { subjects: SubjectEntry[]; filtered: FilteredQuery; unfiltered: Map<number, SubjectGroup> } {
     const { table } = loaded.index;
@@ -712,7 +737,7 @@ export class ResultsBrowser {
       this.row(subject.rows[0]!).sseqid,
     ]);
     const order = new Map(query.subjects.map((subject, i) => [subject.sIdx, i + 1]));
-    // The list shows each subject's first HSP and HSP count before the filters, and sorts by them.
+    // The list shows the values of all HSPs of a subject, whatever the filters hide, and sorts by them.
     const unfiltered = new Map(query.subjects.map((subject) => [subject.sIdx, subject]));
     const shown = new Map(filtered.subjects.map((subject) => [subject.sIdx, subject]));
     const sorted = sortSubjects(
@@ -725,8 +750,9 @@ export class ResultsBrowser {
         const first = unfiltered.get(sIdx)?.rows[0];
         return first === undefined ? 0 : (table.subjectLength[first] ?? 0);
       },
+      values,
     );
-    const subjects = sorted.map((all) => this.subjectEntry(loaded, shown.get(all.sIdx)!, all, order.get(all.sIdx)!, state.hspSort));
+    const subjects = sorted.map((all) => this.subjectEntry(loaded, shown.get(all.sIdx)!, all, order.get(all.sIdx)!, values.get(all.sIdx), state.hspSort));
 
     return { subjects, filtered, unfiltered };
   }
@@ -736,6 +762,7 @@ export class ResultsBrowser {
     shown: SubjectGroup,
     all: SubjectGroup,
     order: number,
+    values: SubjectValues | undefined,
     hspSort: SortSpec<HspSortKey>,
   ): SubjectEntry {
     const record: RecordKey | undefined = runInputRecords(loaded.run, 'subject')[shown.sIdx];
@@ -747,6 +774,7 @@ export class ResultsBrowser {
       length: record === undefined ? (loaded.index.table.subjectLength[first] ?? 0) : subjectLength(record.length, shown.sIdx, loaded.run.record.shownIds),
       order,
       first: firstRow,
+      values,
       hspCount: all.rows.length,
       rows: sortHsps(shown.rows, hspSort, loaded.index.table),
       inOutfmt0: out0SubjectRange(loaded.index.table, first) !== undefined,

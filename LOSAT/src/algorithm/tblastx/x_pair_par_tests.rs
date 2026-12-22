@@ -277,7 +277,7 @@ fn masked_reference<M: TbxScore>(
 /// The unit path's sorted init-HSP list of every frame (one chunk per frame here).
 fn unit_lists<M: TbxScore>(pp: &XPairPar<M>, inp: &XSubject<'_>) -> Vec<Vec<InitHSP>> {
     let mut out = Vec::new();
-    let mut scratch = XScratch::new(false);
+    let mut scratch = XScratch::default();
     for (f, s_frame) in inp.s_frames_preliminary.iter().enumerate() {
         let chunk = SubjectChunk {
             offset: 0,
@@ -1021,7 +1021,7 @@ fn masked_unit_tables_give_the_unmasked_units() {
             ncbi_length: s_len as i32,
             overlap_past_list: false,
         };
-        let mut scratch = XScratch::new(false);
+        let mut scratch = XScratch::default();
         let mut aliased = false;
         for g in 0..pp.groups.len() {
             if pp.groups[g].lookup.longest_chain <= 0 {
@@ -1277,7 +1277,7 @@ fn masked_table_sizes_and_rule() {
 /// with `run_unit_batched`).
 fn unit_lists_batched<M: TbxScore>(pp: &XPairPar<M>, inp: &XSubject<'_>) -> Vec<Vec<InitHSP>> {
     let mut out = Vec::new();
-    let mut scratch = XScratch::new(false);
+    let mut scratch = XScratch::default();
     for (f, s_frame) in inp.s_frames_preliminary.iter().enumerate() {
         let chunk = SubjectChunk {
             offset: 0,
@@ -2154,13 +2154,8 @@ fn compact_check(
     };
     for (unit, (list, records)) in units.iter().zip(full.iter().zip(&compact)) {
         let at = format!("unit f {} k {} g {}", unit.f, unit.k, unit.g);
-        // No spare room, except in a copy that LOSAT_X_SEEDUNMAP gave the mapped capacity.
-        let mapped_copy = records.len() * std::mem::size_of::<XUnitHsp>() >= X_MAPPED_MIN
-            && records.capacity() == x_mapped_len::<XUnitHsp>(records.len());
-        assert!(
-            records.capacity() == records.len() || mapped_copy,
-            "{at}: spare room"
-        );
+        // No spare room.
+        assert_eq!(records.capacity(), records.len(), "{at}: spare room");
         let mut expanded = Vec::new();
         x_expand_unit(records, unit.f, &inp, &mut expanded);
         assert_eq!(&expanded, list, "{at}");
@@ -2180,7 +2175,7 @@ fn compact_check(
     }
     // LOSAT_X_TBXKMERGE (x_kmerge.rs): the units' lists sorted as their tasks sort them, merged
     // by the switch's merge; both forms give today's list.
-    let mut scratch = XScratch::new(false);
+    let mut scratch = XScratch::default();
     let mut sorted_full = full.clone();
     sorted_full
         .iter_mut()
@@ -2432,91 +2427,12 @@ fn seed_compact_test_listing_is_run_subject_units() {
     }
 }
 
-// No NCBI counterpart: LOSAT_X_SEEDUNMAP's rule at its boundaries: a query-group span or a
-// chunk of 65,535 and 65,536 letters, a long side with a short one (the 200 short queries
-// against AP027133, and the reverse), no overflow at the largest sizes; never with the switch
-// off, and only on Linux with glibc. Two minimum sides make a table of at least 512 KiB, above
-// `X_MAPPED_MIN`. The mapped capacities pass glibc's largest dynamic mmap threshold for both
-// element types.
-#[test]
-fn seed_unmap_rule_at_its_boundaries() {
-    let glibc = cfg!(all(target_os = "linux", target_env = "gnu"));
-    let side = X_MAPPED_MIN_SIDE;
-    assert_eq!(side, 65_536);
-    assert_eq!(std::mem::size_of::<DiagStruct>(), 4);
-    assert!(2 * side * std::mem::size_of::<DiagStruct>() >= X_MAPPED_MIN);
-    for (span, chunk_len, holds) in [
-        (side - 1, side, false),
-        (side, side - 1, false),
-        (side, side, true),
-        (side - 1, side - 1, false),
-        (1 << 22, side, true),
-        (side, 1 << 22, true),
-        (4_000, 202_000, false),
-        (220_000, 1_000, false),
-        (220_000, 202_000, true),
-        (0, 0, false),
-        (usize::MAX, usize::MAX, true),
-    ] {
-        let at = format!("span {span} chunk {chunk_len}");
-        assert_eq!(x_unit_mapped(true, span, chunk_len), glibc && holds, "{at}");
-        assert!(!x_unit_mapped(false, span, chunk_len), "{at}: switch off");
-    }
-    assert_eq!(X_MAPPED_BYTES, (32 << 20) + 4096);
-    assert!(x_mapped_len::<DiagStruct>(0) * std::mem::size_of::<DiagStruct>() > X_MAPPED_BYTES);
-    assert!(x_mapped_len::<XUnitHsp>(0) * std::mem::size_of::<XUnitHsp>() > X_MAPPED_BYTES);
-    assert_eq!(x_mapped_len::<DiagStruct>(1 << 24), 1 << 24);
-    assert_eq!(x_mapped_len::<XUnitHsp>(1 << 21), 1 << 21);
-}
-
-// No NCBI counterpart: LOSAT_X_SEEDUNMAP's THP gate on the texts of
-// /sys/kernel/mm/transparent_hugepage/enabled and /proc/self/status: huge pages round the
-// mapped blocks up with "[always]", an unreadable or unrecognised file, unless the process has
-// them disabled (`THP_enabled: 0`); not with "[madvise]" or "[never]".
-#[test]
-fn seed_unmap_thp_gate_reads_the_two_files() {
-    let status_1 = "Name:\tLOSAT\nUmask:\t0022\nTHP_enabled:\t1\nThreads:\t8\n";
-    let status_0 = "Name:\tLOSAT\nUmask:\t0022\nTHP_enabled:\t0\nThreads:\t8\n";
-    let status_without = "Name:\tLOSAT\nUmask:\t0022\nThreads:\t8\n";
-    for (enabled, status, rounds_up) in [
-        (Some("always [madvise] never\n"), Some(status_1), false),
-        (Some("[always] madvise never\n"), Some(status_1), true),
-        (Some("always madvise [never]\n"), Some(status_1), false),
-        (None, Some(status_1), true),
-        (Some("[always] madvise never\n"), Some(status_0), false),
-        (None, Some(status_0), false),
-        (Some("[always] madvise never\n"), Some(status_without), true),
-        (
-            Some("always [madvise] never\n"),
-            Some(status_without),
-            false,
-        ),
-        (Some("[always] madvise never\n"), None, true),
-        (Some("always madvise [never]\n"), None, false),
-        (None, None, true),
-        (Some(""), None, true),
-        (Some("always madvise never\n"), None, true),
-        (Some("[madvise"), None, true),
-        (
-            Some("[always] madvise never\n"),
-            Some("THP_enabled:\t01\n"),
-            true,
-        ),
-    ] {
-        assert_eq!(
-            x_thp_rounds_up(enabled, status),
-            rounds_up,
-            "{enabled:?} {status:?}"
-        );
-    }
-}
-
-/// One LOSAT_X_SEEDUNMAP case: one query context of `W` blocks of 100 letters around `q_fill`
+/// One long case: one query context of `W` blocks of 100 letters around `q_fill`
 /// letters of `D`, and two subject frames of `s_len` letters in blocks of 20 `W` and 380 `P`
 /// (one chunk each). Every query position has lookup entries (the context's span is about
 /// `q_fill + 200`), the subject hits only the `W` blocks, and each block saves about 220 init
-/// HSPs, so long sides stay cheap and a unit's copy passes `X_MAPPED_MIN`.
-fn unmap_case(q_fill: usize, s_len: usize) -> CompactCase {
+/// HSPs, so long sides stay cheap.
+fn long_case(q_fill: usize, s_len: usize) -> CompactCase {
     let query = format!("{0}{1}{0}", "W".repeat(100), "D".repeat(q_fill));
     let frames = vec![frame(1, &aa(&query))];
     let params = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
@@ -2540,152 +2456,6 @@ fn unmap_case(q_fill: usize, s_len: usize) -> CompactCase {
         contexts,
         s_frames: vec![frame(2, &aa(&subject)), frame(-1, &aa(&shifted))],
         failure: crate::algorithm::tblastx::subjects::XReadFailure::new(),
-    }
-}
-
-/// The units of `case`, run in order on a scratch with LOSAT_X_SEEDUNMAP and on one without:
-/// the same records, the same copies (with the mapped capacity where a large copy of a unit of
-/// the rule gets it, on Linux with glibc), the same lists of `run_unit` and the same merge.
-/// Returns the units where the rule holds and the copies given the mapped capacity.
-fn unmap_check(case: &CompactCase) -> (usize, usize) {
-    let inp = case.inp();
-    let (frame_chunks, units) = list_units(&case.pp, &inp, MAX_DBSEQ_LEN);
-    assert!(!units.is_empty());
-    let mut today = XScratch::new(false);
-    let mut mapped = XScratch::new(true);
-    let (mut held, mut copies) = (0usize, 0usize);
-    let mut today_records = Vec::new();
-    let mut mapped_records = Vec::new();
-    for unit in &units {
-        let at = format!("unit f {} k {} g {}", unit.f, unit.k, unit.g);
-        let span = x_unit_span(&case.pp.groups[unit.g]);
-        let rule = x_unit_mapped(true, span, unit.chunk.length);
-        held += usize::from(rule);
-        let exact = case.pp.run_unit_compact::<false>(unit, &inp, &mut today);
-        let copy = case.pp.run_unit_compact::<false>(unit, &inp, &mut mapped);
-        assert_eq!(copy, exact, "{at}");
-        assert_eq!(
-            exact.capacity(),
-            exact.len(),
-            "{at}: spare room without the switch"
-        );
-        let large = rule && copy.len() * std::mem::size_of::<XUnitHsp>() >= X_MAPPED_MIN;
-        let capacity = if large {
-            x_mapped_len::<XUnitHsp>(copy.len())
-        } else {
-            copy.len()
-        };
-        assert_eq!(copy.capacity(), capacity, "{at}");
-        copies += usize::from(large);
-        // Today's lists on the scratch with the mapped table, and the records expand to them.
-        let list = case.pp.run_unit::<false>(unit, &inp, &mut today);
-        assert_eq!(
-            case.pp.run_unit::<false>(unit, &inp, &mut mapped),
-            list,
-            "{at}"
-        );
-        let mut expanded = Vec::new();
-        x_expand_unit(&copy, unit.f, &inp, &mut expanded);
-        assert_eq!(expanded, list, "{at}");
-        // LOSAT_X_TBXKMERGE: the task's sort of the copy, with the scratch it was copied from as
-        // the buffer (the mapped capacity where the rule holds), is `slice::sort_by` and
-        // allocates nothing.
-        let buffer = mapped.records.capacity();
-        let mut in_task = copy.clone();
-        in_task.x_sort_in(&mut mapped);
-        let mut sorted = copy.clone();
-        sorted.x_sort();
-        assert_eq!(in_task, sorted, "{at}");
-        assert_eq!(
-            mapped.records.capacity(),
-            buffer,
-            "{at}: the sort allocated"
-        );
-        today_records.push(exact);
-        mapped_records.push(copy);
-    }
-    if held > 0 {
-        assert!(mapped.diag.capacity() >= x_mapped_len::<DiagStruct>(0));
-        assert!(mapped.records.capacity() >= x_mapped_len::<XUnitHsp>(0));
-    } else {
-        assert!(mapped.diag.capacity() < x_mapped_len::<DiagStruct>(0));
-        assert!(mapped.records.capacity() < x_mapped_len::<XUnitHsp>(0));
-    }
-    assert!(today.diag.capacity() < x_mapped_len::<DiagStruct>(0));
-    assert!(today.records.capacity() < x_mapped_len::<XUnitHsp>(0));
-    let today_hits = XPairPar::<Blosum62Score>::merge_subject_listed(
-        XSubjectUnits {
-            frame_chunks: frame_chunks.clone(),
-            units: units.clone(),
-            outputs: XUnitOutputs::Compact(today_records),
-        },
-        &inp,
-    );
-    let mapped_hits = XPairPar::<Blosum62Score>::merge_subject_listed(
-        XSubjectUnits {
-            frame_chunks,
-            units,
-            outputs: XUnitOutputs::Compact(mapped_records),
-        },
-        &inp,
-    );
-    shadow_compare(inp.s_idx, &mapped_hits, &today_hits);
-    assert!(!today_hits.is_empty());
-    (held, copies)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:145-146
-// LOSAT_X_SEEDUNMAP on units where the rule holds (a context of about 66,200 letters against
-// subject frames of 66,000: both sides long; every unit's copy passes 128 KiB), where the
-// query side is short (a context of about 1,200 letters; the copies pass 128 KiB too) and where
-// the chunk is short (2,000 letters): the same records, lists and merge, and mapped capacities
-// only where the rule holds.
-#[test]
-fn seed_unmap_units_with_the_mapped_capacities_are_todays() {
-    let glibc = cfg!(all(target_os = "linux", target_env = "gnu"));
-    for (q_fill, s_len, rule) in [
-        (66_000, 66_000, true),
-        (1_000, 66_000, false),
-        (66_000, 2_000, false),
-    ] {
-        let at = format!("query fill {q_fill} subjects of {s_len}");
-        let case = unmap_case(q_fill, s_len);
-        let (held, copies) = unmap_check(&case);
-        let expected = if glibc && rule { 2 } else { 0 };
-        assert_eq!((held, copies), (expected, expected), "{at}");
-    }
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1043
-// On search pools of 1, 2 and 8 threads (at one thread the serial scratch, which never maps;
-// at 2 and 8 one scratch per rayon job, with the switch as it acts in this process): the
-// records of units where the rule holds are those of a scratch without it.
-#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-#[test]
-fn seed_unmap_units_on_search_pools_are_todays() {
-    let case = unmap_case(66_000, 66_000);
-    let inp = case.inp();
-    let (_, units) = list_units(&case.pp, &inp, MAX_DBSEQ_LEN);
-    let mut today = XScratch::new(false);
-    let expected: Vec<Vec<XUnitHsp>> = units
-        .iter()
-        .map(|unit| case.pp.run_unit_compact::<false>(unit, &inp, &mut today))
-        .collect();
-    assert!(expected.iter().all(|records| !records.is_empty()));
-    for threads in [1usize, 2, 8] {
-        crate::utils::threading::with_search_pool(threads, "tblastx", |pool| {
-            assert_eq!(pool.enabled(), threads > 1);
-            let got = case.pp.run_units(
-                &units,
-                &inp,
-                pool,
-                XPairPar::run_unit_compact::<false>,
-                false,
-            );
-            assert_eq!(got, expected, "threads {threads}");
-            Ok(())
-        })
-        .expect("search pool");
     }
 }
 
@@ -2714,13 +2484,13 @@ fn tbx_prefetch_rule_at_its_boundaries() {
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/aa_ungapped.c:509-511
 // The unit functions with the prefetch of LOSAT_X_TBXPREFETCH (`PF`) on search pools of 1, 2
 // and 8 threads, in both list forms: the random cases of the compact tests (one and several
-// chunks per frame) and the large case of the unmap tests (batches far longer than
+// chunks per frame) and a long case (`long_case`: batches far longer than
 // X_PREFETCH_AHEAD) give the lists of the functions without it.
 #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
 #[test]
 fn tbx_prefetch_units_are_todays() {
     let mut rng = Rng(0x5eed_c0de_0000_0005);
-    let mut cases = vec![(unmap_case(66_000, 66_000), MAX_DBSEQ_LEN)];
+    let mut cases = vec![(long_case(66_000, 66_000), MAX_DBSEQ_LEN)];
     for case_no in 0..12 {
         let alphabet = aa(COMPACT_ALPHABETS[case_no % COMPACT_ALPHABETS.len()]);
         cases.push(if case_no % 2 == 0 {
@@ -3000,7 +2770,7 @@ fn units_equal_the_masked_reference(
         }
         saved += reference.iter().map(Vec::len).sum::<usize>();
         // Every instance of a unit, against the scan loop without the walks.
-        let mut scratch = XScratch::new(false);
+        let mut scratch = XScratch::default();
         for (f, s_frame) in s_frames.iter().enumerate() {
             let chunk = SubjectChunk {
                 offset: 0,

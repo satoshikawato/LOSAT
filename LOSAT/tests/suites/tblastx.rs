@@ -64,8 +64,6 @@ mod tblastx_seed_bucket;
 mod tblastx_seed_compact;
 #[path = "../tblastx_seed_release.rs"]
 mod tblastx_seed_release;
-#[path = "../tblastx_seed_unmap.rs"]
-mod tblastx_seed_unmap;
 #[path = "../tblastx_short_subject.rs"]
 mod tblastx_short_subject;
 #[path = "../tblastx_store.rs"]

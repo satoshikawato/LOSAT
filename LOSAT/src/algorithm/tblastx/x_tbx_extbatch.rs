@@ -477,8 +477,7 @@ impl<M: TbxScore> XPairPar<M> {
         init_hsps
     }
 
-    // EXPERIMENT (LOSAT_X_TBXEXTBATCH): `run_unit_compact` with the batched extensions;
-    // LOSAT_X_SEEDUNMAP acts as in `run_unit_compact` (`x_unit_records`, `x_unit_copy`).
+    // EXPERIMENT (LOSAT_X_TBXEXTBATCH): `run_unit_compact` with the batched extensions.
     /// The saved init HSPs of one unit as compact records, in its scan order.
     #[inline(never)]
     pub(super) fn run_unit_compact_batched<const PF: bool>(
@@ -489,9 +488,8 @@ impl<M: TbxScore> XPairPar<M> {
     ) -> Vec<XUnitHsp> {
         let mut records = std::mem::take(&mut scratch.records);
         records.clear();
-        let mapped = self.x_unit_records(unit, scratch, &mut records);
         self.scan_unit_batched_or_bf::<_, PF>(unit, inp, scratch, &mut records);
-        let exact = x_unit_copy(&records, mapped);
+        let exact = records.to_vec();
         scratch.records = records;
         exact
     }
@@ -630,12 +628,6 @@ impl<M: TbxScore> XPairPar<M> {
         } else {
             x_unit_width(group, &chunk)
         };
-        if scratch.diag.capacity() < width
-            && x_unit_mapped(scratch.unmap, x_unit_span(group), chunk.length)
-        {
-            scratch.diag = Vec::with_capacity(x_mapped_len::<DiagStruct>(width));
-            SU_DIAG.fetch_add(1, AtomicOrdering::Relaxed);
-        }
         scratch.diag.clear();
         scratch.diag.resize(width, DiagStruct::default());
 

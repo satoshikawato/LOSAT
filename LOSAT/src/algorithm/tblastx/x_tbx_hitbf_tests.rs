@@ -404,7 +404,7 @@ fn bf_scans_equal_the_reference_scans() {
             passed: None,
             subject_besthit: false,
         };
-        let mut scratch = XScratch::new(false);
+        let mut scratch = XScratch::default();
         for (f, s_frame) in s_frames.iter().enumerate() {
             // Every other case scans a chunk that starts inside the frame (offset > 0).
             let offset = if case % 2 == 1 { s_frame.aa_len / 3 } else { 0 };

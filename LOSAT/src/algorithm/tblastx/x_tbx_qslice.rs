@@ -502,8 +502,7 @@ impl<M: TbxScore> XPairPar<M> {
         init_hsps
     }
 
-    // EXPERIMENT (LOSAT_X_TBXQSLICE): `run_unit_compact` in slices; LOSAT_X_SEEDUNMAP acts as there
-    // (`x_records_for` on the group's span, `x_unit_copy`).
+    // EXPERIMENT (LOSAT_X_TBXQSLICE): `run_unit_compact` in slices.
     /// The saved init HSPs of one unit as compact records.
     #[inline(never)]
     fn run_unit_compact_sliced<const B: bool, const PF: bool>(
@@ -514,7 +513,6 @@ impl<M: TbxScore> XPairPar<M> {
     ) -> Vec<XUnitHsp> {
         let mut records = std::mem::take(&mut scratch.records);
         records.clear();
-        let mapped = x_records_for(self.x_sliced(unit).span(), unit, scratch, &mut records);
         self.scan_unit_sliced_or_bf::<_, B, PF>(
             self.x_sliced(unit),
             unit,
@@ -522,7 +520,7 @@ impl<M: TbxScore> XPairPar<M> {
             scratch,
             &mut records,
         );
-        let exact = x_unit_copy(&records, mapped);
+        let exact = records.to_vec();
         scratch.records = records;
         exact
     }
@@ -587,14 +585,10 @@ impl<M: TbxScore> XPairPar<M> {
         }
 
         // The unit's table, as `scan_unit` sets it up from the whole group's bounds (module doc,
-        // item 3); LOSAT_X_SEEDUNMAP as there.
+        // item 3).
         let span = group.span();
         let width = span + chunk.length;
         let lo = group.q_min.wrapping_sub(chunk.length as u32 - 1);
-        if scratch.diag.capacity() < width && x_unit_mapped(scratch.unmap, span, chunk.length) {
-            scratch.diag = Vec::with_capacity(x_mapped_len::<DiagStruct>(width));
-            SU_DIAG.fetch_add(1, AtomicOrdering::Relaxed);
-        }
         scratch.diag.clear();
         scratch.diag.resize(width, DiagStruct::default());
 

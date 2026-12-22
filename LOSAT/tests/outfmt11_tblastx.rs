@@ -388,7 +388,7 @@ fn cases() -> Vec<Case> {
 /// `DISPTABLE` (graduated 2026-10-27) was not here: it acted only where a format reads displayed
 /// counts, which outfmt 11 never builds, so its `=0` run was the default run. `lenbatch_sub` x
 /// `TBXPIPE` is not here for the same reason (4 threads take the reference side on that case).
-/// `TBXEXTBATCH`, `TBXLUT`, `TBXPREFETCH`, `TBXQSLICE`, `TBXUNITMASK` and `SEEDUNMAP` are not
+/// `TBXEXTBATCH`, `TBXLUT`, `TBXPREFETCH`, `TBXQSLICE` and `TBXUNITMASK` are not
 /// needed: they change only the seed scan of the PAIRPAR units (value switches reach their new side
 /// with a small value on a 200 kb pair), and the archive reads the final hits and the batch
 /// set-up's query statistics, which are made before the seed stage. The review sweep (26 switches,

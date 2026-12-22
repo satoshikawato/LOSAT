@@ -143,16 +143,6 @@
 //! compared with `masked_reference`. The unit path against the frame loop is checked only through
 //! the frozen NCBI bytes, at 1 thread (frame loop) and 4 threads (units).
 //!
-//! `LOSAT_X_SEEDUNMAP` (in the strict set: on unless `LOSAT_X_SEEDUNMAP` is `0`;
-//! it acts on Linux with glibc only, where transparent huge
-//! pages do not round mapped blocks up (`x_thp_rounds_up`), and only on the search pool, at two or
-//! more threads): where a unit's query-group span and subject chunk are both at least
-//! `X_MAPPED_MIN_SIDE` letters (`x_unit_mapped`), the unit diagonal table and the record vector of
-//! a thread's split and the unit's copy of its records get a capacity that glibc always maps, so
-//! they are returned to the system when dropped instead of staying in the worker threads' arenas
-//! through the linking call. Only capacities change; the section above `X_MAPPED_BYTES` gives the
-//! reason, the three rules (sides, huge pages, one thread) and why no value changes.
-//!
 //! `LOSAT_X_TBXPREFETCH` (in the strict set, a value switch: on unless it is `0`;
 //! x86-64 only): the units of a subject whose largest unit
 //! diagonal table has at least the switch's number of KiB (built-in 1,536, `X_PREFETCH_MIN_KIB`)
@@ -230,7 +220,7 @@ use crate::algorithm::common::x_context_table::XContextTable;
 use crate::algorithm::tblastx::blast_gapalign::get_ungapped_hsp_list_into;
 use crate::algorithm::tblastx::lookup::x_pair_lut::{XPairLutGroup, XPairLutQuery};
 use crate::algorithm::tblastx::lookup::{BackboneCell, BlastAaLookupTable, AA_HITS_PER_CELL};
-use crate::utils::x_mapped::X_MAPPED_BYTES;
+
 use crate::utils::x_regions::XRegions;
 use std::sync::OnceLock;
 
@@ -285,12 +275,7 @@ static NS_LUT_DIRECT: AtomicU64 = AtomicU64::new(0);
 static SC_SUBJECTS: AtomicU64 = AtomicU64::new(0);
 static SC_UNITS: AtomicU64 = AtomicU64::new(0);
 static SC_RECORDS: AtomicU64 = AtomicU64::new(0);
-// No NCBI counterpart: counters of LOSAT_X_SEEDUNMAP (blocks given the mapped capacity: unit
-// diagonal tables, record vectors of a split, unit copies of the records); they do not change any
-// value NCBI computes.
-static SU_DIAG: AtomicU64 = AtomicU64::new(0);
-static SU_RECORDS: AtomicU64 = AtomicU64::new(0);
-static SU_COPIES: AtomicU64 = AtomicU64::new(0);
+
 // No NCBI counterpart: the counter of LOSAT_X_TBXBAND (batches the units took that `guard`
 // rejects); it does not change any value NCBI computes.
 static BAND: AtomicU64 = AtomicU64::new(0);
@@ -564,36 +549,6 @@ fn seed_compact() -> bool {
     *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_SEEDCOMPACT"))
 }
 
-// No NCBI counterpart: chooses the capacity LOSAT gives three blocks of the unit path so that glibc
-// maps them (section above `X_MAPPED_BYTES`); it does not change any value NCBI computes. Read once
-// per process, as the other modes of this file.
-/// A strict-set switch (on unless `LOSAT_X_SEEDUNMAP` is `0`;
-/// `utils/xswitch.rs`). It joined the set on 2026-10-17 in the change that added it, on by
-/// default under the Owner's rule of 2026-10-17 (a speed-up or memory reduction lands on by default).
-fn seed_unmap() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| crate::utils::xswitch::on("LOSAT_X_SEEDUNMAP"))
-}
-
-// No NCBI counterpart: whether LOSAT_X_SEEDUNMAP acts in this process (section above
-// `X_MAPPED_BYTES`): the switch is on, the target is Linux with glibc, and transparent huge pages
-// do not round mapped blocks up (`x_thp_rounds_up`; the two files are read only when the first two
-// hold). Read once per process.
-/// LOSAT_X_SEEDUNMAP as it acts here: the value the scratches of the search pool get.
-fn seed_unmap_active() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        seed_unmap()
-            && crate::utils::x_mapped::X_MAPPED_ALLOCATOR
-            && !x_thp_rounds_up(
-                std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled")
-                    .ok()
-                    .as_deref(),
-                std::fs::read_to_string("/proc/self/status").ok().as_deref(),
-            )
-    })
-}
-
 // EXPERIMENT (LOSAT_X_TBXPREFETCH, module doc): the unit scan prefetches the cell of the hit this
 // many entries ahead in its `scansub` batch. 16 hits are about 16 x 4 ns of scan on the measured
 // CPUs, longer than a load from L3, where the tables that gained fit. No NCBI counterpart.
@@ -683,18 +638,7 @@ pub fn print_summary() {
             records * saved_per_record
         );
     }
-    // LOSAT_X_SEEDUNMAP: printed whenever the switch is on; `active` is 1 where it acts
-    // (`seed_unmap_active`). Zero counters at one thread, where no unit path runs, where the rule
-    // never holds, and where it does not act.
-    if seed_unmap() && std::env::var_os("LOSAT_X_STATS").is_some() {
-        crate::report::ostream::diag_line!(
-            "[X_STATS] SEEDUNMAP active={} diag={} records={} copies={}",
-            u8::from(seed_unmap_active()),
-            SU_DIAG.load(AtomicOrdering::Relaxed),
-            SU_RECORDS.load(AtomicOrdering::Relaxed),
-            SU_COPIES.load(AtomicOrdering::Relaxed)
-        );
-    }
+
     let load = |c: &AtomicU64| c.load(AtomicOrdering::Relaxed);
     // LOSAT_X_TBXUNITMASK: printed whenever the switch is on and a TBLASTX batch reached the unit
     // path's decision (zero where no unit took a masked table); not for the other programs.
@@ -1587,9 +1531,6 @@ struct XScratch {
     /// LOSAT_X_SEEDCOMPACT: the records of the unit that runs (`run_unit_compact`), cleared at
     /// the start of every unit and kept across units; empty while the switch is off.
     records: Vec<XUnitHsp>,
-    /// LOSAT_X_SEEDUNMAP as it acts in this process (`seed_unmap_active`) when the scratch was made
-    /// (`x_unit_mapped`); always false for the serial path of `run_units`.
-    unmap: bool,
     /// LOSAT_TIMING: the clocks of the unit that runs (x_unit_probe.rs).
     time_probe: XTimeProbe,
     /// LOSAT_X_STATS: the diagonal statistics of the unit that runs (x_unit_probe.rs); empty
@@ -1597,165 +1538,10 @@ struct XScratch {
     stats_probe: XStatsProbe,
 }
 
-impl XScratch {
-    /// An empty scratch; `unmap` is LOSAT_X_SEEDUNMAP as it acts here on the search pool
-    /// (`seed_unmap_active`), false on the serial path, or a test's choice.
-    fn new(unmap: bool) -> Self {
-        Self {
-            unmap,
-            ..Self::default()
-        }
-    }
-}
-
-// ---------------------------------------------------------------------------------------------
-// EXPERIMENT (LOSAT_X_SEEDUNMAP): the unit path's large per-split blocks mapped by glibc.
-//
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:145-146
-// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:336-341
-// No NCBI counterpart for the capacities: NCBI allocates one diagonal table and one init hit list
-// per search thread (`BlastExtendWordNew`, `BLAST_InitHitListNew`, blast_engine.c:1043) and keeps
-// them for the thread's subjects. The unit path holds, per rayon split of a subject's units
-// (`run_units`, `map_init`), a unit diagonal table (`XScratch::diag`) and a record vector
-// (`XScratch::records`, LOSAT_X_SEEDCOMPACT), and per unit a copy of its records that lives until
-// the subject's merge. glibc maps a block of at least its mmap threshold and unmaps it when it is
-// freed, but it raises the threshold to the size of each mapped block that is freed (up to
-// 32 MiB; in a TBLASTX search SEG's buffer and the pair lookup's group tables are such blocks) and
-// its trim threshold to twice that. These blocks then come from the worker threads' arenas, and
-// when they are freed the arenas keep their freed tops through the linking call, where the search
-// peaks (AP027131 x AP027133, genetic code 4, 8 threads: 10-14 % of the max RSS). With the switch,
-// for a unit where `x_unit_mapped` holds, the three blocks get a capacity above glibc's largest
-// dynamic threshold (`X_MAPPED_BYTES`), so that glibc maps them and unmaps them when they are
-// dropped (at the end of the split, and in the merge); the pages beyond their length are never
-// touched and are not resident. Other allocators return large blocks on their own.
-//
-// Where mapping costs more than it returns, three rules:
-// 1. Long on both sides. A mapped table is new zeroed pages at every split, about one page fault
-//    per 1,024 cells of its width (query-group span + chunk), where the arena handed the same block
-//    back; the unit's scan work grows with span x chunk, so the cost per work is about
-//    1 / span + 1 / chunk and small only when both are long. Measured at 8 threads with a rule that
-//    mapped every unit whose chunk was at least a quarter of its table: 200 queries of about 3 kb
-//    from AP027131 against AP027133 (genetic code 4; 50 query batches, group spans of about 4,000
-//    letters, chunks of 202,000) mapped 1,748 tables, sys 0.05-0.2 -> 0.4-0.7 s and x1.05-1.07 of
-//    the wall time; MelaMJNV against AP027133 in six pieces (span about 96,000, chunks about
-//    33,000) mapped 159 tables, sys 0.034 -> 0.070 s; AP027131 against 200 contigs of about 3 kb
-//    x1.07 with every table mapped. So a unit is mapped only when its query-group span and its
-//    chunk are both at least `X_MAPPED_MIN_SIDE` letters (the table is then at least 512 KiB, above
-//    `X_MAPPED_MIN`); AP027131 x AP027133 (span about 220,000, chunk 202,000), NZ_CP006932 against
-//    itself (219,000 / 219,000) and MelaMJNV x PemoMJNVA (96,000 / 98,000) are mapped, the three
-//    searches above are not. A copy is mapped only when it has at least `X_MAPPED_MIN` bytes.
-// 2. Transparent huge pages that round mapped blocks up. Where the kernel gives anonymous mappings
-//    huge pages by default (`/sys/kernel/mm/transparent_hugepage/enabled` "[always]": WSL2's
-//    kernel, the RHEL family's default), the 32 MiB regions get 2 MiB pages on first touch, so a
-//    mapped block of 0.1-0.5 MiB is resident as 2 MiB (8 threads, 5 pairs: the 200 queries above
-//    53-56 -> 60-67 MiB of max RSS, AP027131 x AP027133 137-140 -> 124-145, higher in 4 of 5
-//    pairs; the same binary with THP disabled for the process by prctl PR_SET_THP_DISABLE: 52 ->
-//    44, 135 -> 122 and NZ_CP006932 185 -> 168 MiB, lower in 5 of 5). So the switch acts only where
-//    that file selects "[madvise]" or "[never]", or `/proc/self/status` says `THP_enabled: 0`
-//    (`x_thp_rounds_up`, read once per process with `std::fs`, `seed_unmap_active`); with the file
-//    unreadable it does nothing.
-// 3. One thread. `run_units` then takes its serial path on the calling thread, whose blocks come
-//    from glibc's main arena, which glibc trims: nothing is retained there (AP027131 x AP027133 at
-//    one thread: 78 MiB of max RSS with and without MALLOC_ARENA_MAX or a fixed threshold), and
-//    mapping only costs (77 -> 78 MiB and 2,800 more page faults with the blocks mapped). So only
-//    the scratches of the search pool (`pool.enabled()`, two or more threads) carry the switch; the
-//    serial scratch keeps today's capacities.
-//
-// Why no value changes: (1) `scan_unit` still clears the table and resizes it to the unit's width,
-// writing every cell it reads, and reads no capacity; (2) the record vector is still cleared at the
-// start of the unit and filled by the same pushes; (3) the copy is the records in their order
-// (`extend_from_slice` instead of `to_vec`), and the merge (`merge_subject_compact`,
-// `x_expand_unit`) reads the lengths and the elements of the copies, never their capacity.
-// ---------------------------------------------------------------------------------------------
-
-// `X_MAPPED_BYTES` (glibc's largest dynamic mmap threshold and one page more; a block of at least
-// this capacity is mapped) is owned by `utils::x_mapped`.
-
-/// No NCBI counterpart: glibc's default mmap threshold; a smaller copy is left to the arenas.
-const X_MAPPED_MIN: usize = 128 << 10;
-
-/// No NCBI counterpart: a unit's blocks are mapped only when its query-group span and its subject
-/// chunk both have at least this many letters (section above, rule 1).
-const X_MAPPED_MIN_SIDE: usize = 1 << 16;
-
-/// No NCBI counterpart: the capacity of a mapped block of `len` elements of `T`.
-fn x_mapped_len<T>(len: usize) -> usize {
-    len.max(X_MAPPED_BYTES / std::mem::size_of::<T>() + 1)
-}
-
-/// No NCBI counterpart: the rule of LOSAT_X_SEEDUNMAP for a unit whose query group spans `span`
-/// letters (`x_unit_span`) and whose subject chunk has `chunk_len` letters: the switch acts (`on`,
-/// `XScratch::unmap`), the target is Linux with glibc, and both sides have at least
-/// `X_MAPPED_MIN_SIDE` letters (section above, rule 1; the table is then at least 512 KiB, so the
-/// table's own minimum of `X_MAPPED_MIN` is implied and not tested).
-fn x_unit_mapped(on: bool, span: usize, chunk_len: usize) -> bool {
-    on && crate::utils::x_mapped::X_MAPPED_ALLOCATOR
-        && span >= X_MAPPED_MIN_SIDE
-        && chunk_len >= X_MAPPED_MIN_SIDE
-}
-
-/// No NCBI counterpart (LOSAT_X_SEEDUNMAP, section above `X_MAPPED_BYTES`): a unit's copy of its
-/// records, exact (`to_vec`), or, for a unit where `x_unit_mapped` holds (`mapped`) whose records
-/// have at least `X_MAPPED_MIN` bytes, the records in their order in a vector of the mapped capacity.
-fn x_unit_copy(records: &[XUnitHsp], mapped: bool) -> Vec<XUnitHsp> {
-    if mapped && std::mem::size_of_val(records) >= X_MAPPED_MIN {
-        let mut copy = Vec::with_capacity(x_mapped_len::<XUnitHsp>(records.len()));
-        copy.extend_from_slice(records);
-        SU_COPIES.fetch_add(1, AtomicOrdering::Relaxed);
-        copy
-    } else {
-        records.to_vec()
-    }
-}
-
-/// No NCBI counterpart (LOSAT_X_SEEDUNMAP, section above): `x_unit_mapped` for a unit whose query
-/// group spans `span` letters; where it holds, `records` (empty) gets the mapped capacity unless it
-/// has that much room. The statements of `XPairPar::x_unit_records`, for LOSAT_X_TBXQSLICE's units
-/// (x_tbx_qslice.rs), whose groups have no table in `groups`. `x_unit_records` keeps its own copy:
-/// calling this function from it changed the machine code of the default unit scan (one-thread
-/// instruction counts -2.0 % to +0.1 %, v4-A DECISIONS 19).
-fn x_records_for(
-    span: usize,
-    unit: &XUnit,
-    scratch: &XScratch,
-    records: &mut Vec<XUnitHsp>,
-) -> bool {
-    let mapped = x_unit_mapped(scratch.unmap, span, unit.chunk.length);
-    if scratch.unmap {
-        crate::utils::xreach::x_reach!("LOSAT_X_SEEDUNMAP", mapped);
-    }
-    if mapped && records.capacity() * std::mem::size_of::<XUnitHsp>() < X_MAPPED_BYTES {
-        *records = Vec::with_capacity(x_mapped_len::<XUnitHsp>(0));
-        SU_RECORDS.fetch_add(1, AtomicOrdering::Relaxed);
-    }
-    mapped
-}
-
-/// No NCBI counterpart: whether transparent huge pages round the mapped blocks of LOSAT_X_SEEDUNMAP
-/// up (section above, rule 2), from the text of `/sys/kernel/mm/transparent_hugepage/enabled`
-/// (`enabled`, the selected value in brackets) and of `/proc/self/status` (`status`). False only
-/// when the process has huge pages disabled (`THP_enabled: 0`, prctl PR_SET_THP_DISABLE) or the
-/// kernel gives them only on request (`[madvise]`) or never (`[never]`); true for `[always]`, an
-/// unreadable file or text it does not recognise.
-fn x_thp_rounds_up(enabled: Option<&str>, status: Option<&str>) -> bool {
-    let disabled_here = status.is_some_and(|text| {
-        text.lines().any(|line| {
-            line.strip_prefix("THP_enabled:")
-                .is_some_and(|value| value.trim() == "0")
-        })
-    });
-    let selected = enabled.and_then(|text| {
-        let start = text.find('[')? + 1;
-        let end = start + text[start..].find(']')?;
-        Some(&text[start..end])
-    });
-    !(disabled_here || matches!(selected, Some("madvise") | Some("never")))
-}
-
 // No NCBI counterpart: the unit cells of `scan_unit` (the cell of hit (q, s) is q - s - lo,
 // lo = q_min - (s_len - 1)), so they run from 0 to (q_max - q_min) + (s_len - 1). One pair of
-// helpers for the table of `scan_unit` and for LOSAT_X_SEEDUNMAP's rule (in `scan_unit` and
-// `run_unit_compact`), so that they agree.
+// helpers for the table of `scan_unit` and for the rules that read a unit's span
+// (LOSAT_X_TBXEXTBATCH), so that they agree.
 /// The query-group span of a unit of `group`: its lookup entries' highest query offset minus the
 /// lowest.
 fn x_unit_span(group: &XGroup) -> usize {
@@ -1863,8 +1649,7 @@ enum XHit {
 // 2. The records of a unit go into its thread's scratch vector (`XScratch::records`, cleared at the
 //    start of every unit and kept across units, as NCBI keeps one init hit list per thread and
 //    resets it per chunk, blast_engine.c:491,1043), and the unit's output is an exact copy of the
-//    records (`to_vec`, `run_unit_compact`; with LOSAT_X_SEEDUNMAP a large copy has the mapped
-//    capacity, section above `X_MAPPED_BYTES`, and the same elements).
+//    records (`to_vec`, `run_unit_compact`).
 // 3. `merge_subject_compact` fills each chunk's init list by expanding the records of the chunk's
 //    units (`x_expand_unit`), converts it with `get_ungapped_hsp_list_into` into a Vec reserved at
 //    the list's length, and a chunk list that meets an empty frame list becomes the frame list.
@@ -2377,7 +2162,7 @@ impl<M: TbxScore> XPairPar<M> {
     #[cold]
     #[inline(never)]
     fn x_units_in_order(&self, units: &[XUnit], inp: &XSubject<'_>, outputs: &mut XUnitOutputs) {
-        let mut scratch = XScratch::new(false);
+        let mut scratch = XScratch::default();
         let sort = x_kmerge::on();
         let mut start = 0;
         while start < units.len() {
@@ -2405,7 +2190,7 @@ impl<M: TbxScore> XPairPar<M> {
                         chunk_units.iter().map(|_| Vec::new()).collect();
                     self.x_scan_in_order(chunk_units, inp, &mut scratch, &mut again);
                     for (slot, records) in lists[start..end].iter_mut().zip(again) {
-                        let mut list = x_unit_copy(&records, false);
+                        let mut list = records.to_vec();
                         if sort {
                             x_kmerge::XUnitSort::x_sort_in(&mut list, &mut scratch);
                         }
@@ -2792,9 +2577,7 @@ impl<M: TbxScore> XPairPar<M> {
     // or in order on the calling thread when the search has one thread. `unit_fn` is
     // `Self::run_unit` (today's lists) or `Self::run_unit_compact` (LOSAT_X_SEEDCOMPACT), each
     // with or without LOSAT_X_TBXPREFETCH's hint (`PF`), a function item, so this function is
-    // compiled once for each. The scratches of the pool carry LOSAT_X_SEEDUNMAP as it acts in this
-    // process (`seed_unmap_active`, `XScratch::unmap`); the serial scratch never maps (section
-    // above `X_MAPPED_BYTES`, rule 3: at one thread nothing is retained, mapping only costs).
+    // compiled once for each.
     // EXPERIMENT (LOSAT_X_TBXKMERGE, x_kmerge.rs item 1): with `sort` each unit's list is sorted
     // in the unit's own task, after its scan, by the comparator of the chunk's init sort.
     fn run_units<T: Send + Sync + x_kmerge::XUnitSort>(
@@ -2817,7 +2600,6 @@ impl<M: TbxScore> XPairPar<M> {
             any(not(target_arch = "wasm32"), feature = "wasm-threads")
         ))]
         if pool.enabled() {
-            let unmap = seed_unmap_active();
             // EXPERIMENT (LOSAT_X_TBXBOARD): the units on the search's board, by batch and subject
             // order (tblastx/x_work_board.rs); the same unit function on each unit, so the same
             // lists in unit order.
@@ -2827,7 +2609,7 @@ impl<M: TbxScore> XPairPar<M> {
                     |i: usize, taker: &mut crate::algorithm::tblastx::x_work_board::XTaker| {
                         let scratch = taker
                             .scratch
-                            .get_or_insert_with(|| Box::new(XScratch::new(unmap)))
+                            .get_or_insert_with(|| Box::new(XScratch::default()))
                             .downcast_mut::<XScratch>()
                             .expect("a board taker's scratch is the unit path's");
                         let list = run(&units[i], scratch);
@@ -2844,12 +2626,12 @@ impl<M: TbxScore> XPairPar<M> {
             return pool.install(|| {
                 units
                     .par_iter()
-                    .map_init(|| XScratch::new(unmap), |scratch, unit| run(unit, scratch))
+                    .map_init(XScratch::default, |scratch, unit| run(unit, scratch))
                     .collect()
             });
         }
         let _ = pool;
-        let mut scratch = XScratch::new(false);
+        let mut scratch = XScratch::default();
         units.iter().map(|unit| run(unit, &mut scratch)).collect()
     }
 
@@ -2887,31 +2669,6 @@ impl<M: TbxScore> XPairPar<M> {
         init_hsps
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_engine.c:1043
-    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_extend.c:229-235
-    // EXPERIMENT (LOSAT_X_SEEDUNMAP, section above `X_MAPPED_BYTES`): whether the blocks of `unit`
-    // are mapped (`x_unit_mapped` on its query-group span and chunk), and for such a unit the
-    // cleared record vector replaced by an empty one of the mapped capacity unless it has that much
-    // room. Shared by `run_unit_compact` and `run_unit_compact_probed`. No NCBI counterpart.
-    /// `x_unit_mapped` for `unit`; where it holds, `records` (empty) gets the mapped capacity.
-    fn x_unit_records(
-        &self,
-        unit: &XUnit,
-        scratch: &XScratch,
-        records: &mut Vec<XUnitHsp>,
-    ) -> bool {
-        let span = x_unit_span(&self.groups[unit.g]);
-        let mapped = x_unit_mapped(scratch.unmap, span, unit.chunk.length);
-        if scratch.unmap {
-            crate::utils::xreach::x_reach!("LOSAT_X_SEEDUNMAP", mapped);
-        }
-        if mapped && records.capacity() * std::mem::size_of::<XUnitHsp>() < X_MAPPED_BYTES {
-            *records = Vec::with_capacity(x_mapped_len::<XUnitHsp>(0));
-            SU_RECORDS.fetch_add(1, AtomicOrdering::Relaxed);
-        }
-        mapped
-    }
-
     // No NCBI counterpart: the unit listing of the unit path (scheduling only).
     /// The number of context groups of the batch (the `g` of its units).
     fn x_group_count(&self) -> usize {
@@ -2936,13 +2693,7 @@ impl<M: TbxScore> XPairPar<M> {
     // array; the unit fills its thread's scratch vector, emptied here and kept for the thread's
     // next unit, and returns an exact copy of it (`to_vec`: the records in their order, with
     // no spare room), since the outputs of a subject's units live until its merge.
-    // EXPERIMENT (LOSAT_X_SEEDUNMAP, section above `X_MAPPED_BYTES`): for a unit where
-    // `x_unit_mapped` holds, the scratch vector is replaced, before the scan, by an empty one of the
-    // mapped capacity unless it has that much room, and a copy of at least `X_MAPPED_MIN` bytes is
-    // the records in their order in a vector of the mapped capacity (its pages beyond the records
-    // are never touched).
-    /// The saved init HSPs of one unit as compact records, in its scan order, at their exact length
-    /// (LOSAT_X_SEEDUNMAP: a large copy has the mapped capacity instead).
+    /// The saved init HSPs of one unit as compact records, in its scan order, at their exact length.
     fn run_unit_compact<const PF: bool>(
         &self,
         unit: &XUnit,
@@ -2951,17 +2702,15 @@ impl<M: TbxScore> XPairPar<M> {
     ) -> Vec<XUnitHsp> {
         let mut records = std::mem::take(&mut scratch.records);
         records.clear();
-        let mapped = self.x_unit_records(unit, scratch, &mut records);
         // EXPERIMENT (LOSAT_X_TBXHITBF): `scan_unit` or its branch-free hit loop (x_tbx_hitbf.rs).
         self.scan_unit_or_bf::<_, PF>(unit, inp, scratch, &mut records);
-        let exact = x_unit_copy(&records, mapped);
+        let exact = records.to_vec();
         scratch.records = records;
         exact
     }
 
     // Diagnostic (LOSAT_TIMING, LOSAT_X_STATS): `run_unit_compact` with a probe
-    // (x_unit_probe.rs), in its own function as `run_unit_probed`; LOSAT_X_SEEDUNMAP acts here as
-    // in `run_unit_compact` (`x_unit_records`, `x_unit_copy`). No NCBI counterpart.
+    // (x_unit_probe.rs), in its own function as `run_unit_probed`. No NCBI counterpart.
     /// `run_unit_compact`, recording into the thread's probe `P`.
     #[inline(never)]
     fn run_unit_compact_probed<P: XProbeSlot, const PF: bool>(
@@ -2973,9 +2722,8 @@ impl<M: TbxScore> XPairPar<M> {
         let mut probe = std::mem::take(P::slot(scratch));
         let mut records = std::mem::take(&mut scratch.records);
         records.clear();
-        let mapped = self.x_unit_records(unit, scratch, &mut records);
         self.scan_unit::<_, _, PF>(unit, inp, scratch, &mut records, &mut probe);
-        let exact = x_unit_copy(&records, mapped);
+        let exact = records.to_vec();
         scratch.records = records;
         *P::slot(scratch) = probe;
         exact
@@ -3159,15 +2907,6 @@ impl<M: TbxScore> XPairPar<M> {
             x_unit_width(group, &chunk)
         };
         probe.unit_begin(width);
-        // EXPERIMENT (LOSAT_X_SEEDUNMAP, section above `X_MAPPED_BYTES`): a table too small for a
-        // unit where `x_unit_mapped` holds is replaced by an empty one of the mapped capacity; the
-        // clear and resize below write every cell of the unit's width as before.
-        if scratch.diag.capacity() < width
-            && x_unit_mapped(scratch.unmap, x_unit_span(group), chunk.length)
-        {
-            scratch.diag = Vec::with_capacity(x_mapped_len::<DiagStruct>(width));
-            SU_DIAG.fetch_add(1, AtomicOrdering::Relaxed);
-        }
         scratch.diag.clear();
         scratch.diag.resize(width, DiagStruct::default());
 

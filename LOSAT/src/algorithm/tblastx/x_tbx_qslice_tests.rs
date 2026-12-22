@@ -301,7 +301,7 @@ fn slices_check<M: TbxScore>(sc: M, seed: u64) {
             passed: None,
             subject_besthit: false,
         };
-        let mut scratch = XScratch::new(false);
+        let mut scratch = XScratch::default();
         for (f, s_frame) in s_frames.iter().enumerate() {
             let offset = if case % 2 == 1 { s_frame.aa_len / 3 } else { 0 };
             let chunk = SubjectChunk {

@@ -2,12 +2,14 @@
 // the run keeps, read by the engine's reader (here the fake's) in the Data worker, and of a database's subjects, through the
 // coordinator's queue and blastdbcmd (`Coordinator.lettersTurn`). The engine is the fake: its database has two sequences,
 // whose letters `fakeDatabaseLetters` gives.
+import { effectScope, shallowRef, watch } from 'vue';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from 'losat';
 import type { DirectoryFile } from 'losat/domain';
 import { RunCancelledError, type EnginePhase, type EngineRunRequest, type LettersRequest, type RecordLetterReader, type RecordLetters, type RunOutputSink, type ToolRunOptions, type ToolRunResult } from 'losat/ports';
 import { Coordinator, type SearchRequest, type SearchRunView } from '../../src/application/coordinator';
 import { openRunResidues, type RunResidues } from '../../src/application/residues';
+import { SequenceFiles } from '../../src/application/sequence-files';
 import { DATABASE_RUN_LETTERS, oidList } from '../../src/domain/database-letters';
 import { extractionFasta, extractionTarget, planExtraction, type ReadResidues, type ResidueRequest } from '../../src/domain/extraction';
 import type { DatabaseSnapshot, RunStatus } from '../../src/domain/run';
@@ -15,7 +17,10 @@ import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, fakeDatabaseLetters, fakeDatabaseTitle } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeLetterReader, FakeScanner } from '../../src/infra/fake/fake-fasta';
+import { told } from '../../src/ui/announcer';
+import { fastaFiles } from '../../src/ui/fasta-files';
 import { FastaWriter, randomLetters, seeded, type LineEnd } from './support/fasta-writer';
+import { memoryDownloader, type SavedFile } from './support/memory-downloader';
 import { NodeInflater } from './support/node-inflater';
 import { until } from './support/wait';
 
@@ -538,6 +543,54 @@ describe('the letters of the subjects of a -db run', () => {
     expect(await letters).toBe('FAKE');
     await reached(coordinator, waiting, 'completed');
     expect(engine.order).toEqual([runId, running, 'blastdbcmd', 'blastdbcmd', waiting]);
+  });
+
+  it('is told to a screen reader as "Waiting for run N" first, while a run has the engine, then as read, then as saved', async () => {
+    const { coordinator, engine, data } = setup();
+    const runId = await search(coordinator, databaseSearch);
+    engine.holdSearches = true;
+    const running = await search(coordinator, databaseSearch, 'preparing');
+    const saved: SavedFile[] = [];
+    const files = new SequenceFiles({
+      runs: coordinator.state,
+      residues: { run: (id) => find(coordinator, id), lettersTurn: (...args) => coordinator.lettersTurn(...args), data },
+      downloader: memoryDownloader((file) => saved.push(file)),
+    });
+    // The page's state, as useStore gives it, and what the status region is told, each telling once.
+    const state = shallowRef(files.state.get());
+    const app = shallowRef(coordinator.state.get());
+    const unsubscribe = [files.state.subscribe((now) => (state.value = now)), coordinator.state.subscribe((now) => (app.value = now))];
+    const toldTexts: string[] = [];
+    const scope = effectScope();
+    const page = scope.run(() => {
+      watch(told.status, ({ text }) => text !== '' && toldTexts.push(text), { flush: 'sync' });
+      return fastaFiles(files, state, app);
+    })!;
+    try {
+      const source = {
+        id: { runId, qIdx: 0, round: 0, rank: 1 },
+        run: { runId, number: 1, program: 'blastp', database: true },
+        query: { position: 0, id: 'q1', length: 10, unit: 'aa' },
+        subject: { position: 0, id: 's0', length: PROTEIN[0].length, unit: 'aa' },
+        coordinates: { q_start: 1, q_end: 4, s_start: 1, s_end: 4, query_frame: null, subject_frame: null },
+      } as const;
+      page.extract('list', { sources: [source], fileName: 'run-1.aligned.fa', region: { kind: 'hit' } });
+      // The file is under way from the call, and a second one is refused; `busy` comes with its writing, once its code has loaded.
+      expect(files.state.get()).not.toHaveProperty('busy');
+      expect(await files.extract({ sources: [source], fileName: 'run-1.sequences.fa' })).toEqual({ ok: false, message: 'Another FASTA file is being written. Wait until it ends.' });
+      await vi.waitFor(() => expect(coordinator.state.get().letters).toEqual([{ runId, runNumber: 1 }]));
+      const waiting = `Waiting for run ${find(coordinator, running)!.snapshot.number}`;
+      await vi.waitFor(() => expect(toldTexts).toEqual([waiting]));
+      engine.holdSearches = false;
+      engine.release();
+      await vi.waitFor(() => expect(page.asked.value?.result?.ok).toBe(true));
+      await vi.waitFor(() => expect(toldTexts.at(-1)).toMatch(/^Saved run-1\.aligned\.fa: 1 sequence, /));
+      expect(toldTexts.slice(0, -1)).toEqual([waiting, 'Reading the sequences…']);
+      expect(new TextDecoder().decode(saved[0]!.bytes).split('\n')[1]).toBe('FAKE');
+    } finally {
+      scope.stop();
+      for (const stop of unsubscribe) stop();
+    }
   });
 
   it('is ended by its signal while it waits, and while it runs; the queue goes on', async () => {

@@ -94,7 +94,7 @@ export type OutputResult<S> =
   | { readonly ok: false; readonly message: string; readonly cancelled?: true; readonly unavailable?: true };
 
 export interface SequenceFilesState {
-  /** A file is being written; another waits until it ends. */
+  /** A file is being written, from when the code that writes it has loaded (`SequenceFiles.write`); another waits until it ends. */
   readonly busy?: 'sequences';
   /** How far the file being written is: of the records whose letters it needs, each once (`records`), those that have been read. None until that is known. */
   readonly progress?: { readonly read: number; readonly records: number };
@@ -129,6 +129,13 @@ const INITIAL: SequenceFilesState = Object.freeze<SequenceFilesState>({});
 /** Why a file could not be written when the code that writes it (sequence-writing.ts) could not be loaded. */
 export const WRITING_NOT_LOADED = 'the code that writes them could not be loaded';
 
+/** The code that writes the files, which loads on the first Download. */
+const writingCode = () =>
+  import('./sequence-writing').catch((error: unknown) => {
+    throw new UnavailableError(WRITING_NOT_LOADED, { cause: error });
+  });
+type SequenceWriting = Awaited<ReturnType<typeof writingCode>>;
+
 export class SequenceFiles {
   readonly state = new Store<SequenceFilesState>(INITIAL);
   /** Ends the writing of the file being written (`cancel`). */
@@ -141,13 +148,7 @@ export class SequenceFiles {
    * saves nothing and says why.
    */
   async extract(options: ExtractOptions): Promise<OutputResult<SequencesSummary>> {
-    return this.write(options.sources, async (signal, tell) => {
-      const { writeSequences } = await import('./sequence-writing').catch((error: unknown) => {
-        throw new UnavailableError(WRITING_NOT_LOADED, { cause: error });
-      });
-      signal.throwIfAborted();
-      return writeSequences(this.deps, options, signal, tell);
-    });
+    return this.write(options.sources, ({ writeSequences }, signal, tell) => writeSequences(this.deps, options, signal, tell));
   }
 
   /** Ends the writing of the file being written, if one is: nothing is saved. */
@@ -155,21 +156,29 @@ export class SequenceFiles {
     this.writing?.abort(new Error('cancelled'));
   }
 
-  /** Writes one file at a time. `write` tells how far it is as often as it likes: the state has it at most once in `PROGRESS_MS`. */
+  /**
+   * Writes one file at a time. `write` tells how far it is as often as it likes: the state has it at most once in
+   * `PROGRESS_MS`. The file is under way from the call (`writing`; a second one is refused) and `busy` from when the code
+   * that writes it has loaded, in the same task as `write`'s first request: the screen says what the file does from `busy`
+   * and the engine's queue (ui/fasta-files.ts), so the subjects of a database that wait for a run are told as "Waiting for
+   * run N" first, not as "Reading the sequences…" while the code loads.
+   */
   private async write(
     chosen: readonly HitSource[],
-    write: (signal: AbortSignal, tell: (read: number, records: number) => void) => Promise<SequencesSummary>,
+    write: (code: SequenceWriting, signal: AbortSignal, tell: (read: number, records: number) => void) => Promise<SequencesSummary>,
   ): Promise<OutputResult<SequencesSummary>> {
     const state = this.state.get();
-    if (state.busy !== undefined) return this.refuse('Another FASTA file is being written. Wait until it ends.');
+    if (state.busy !== undefined || this.writing !== undefined) return this.refuse('Another FASTA file is being written. Wait until it ends.');
     if (chosen.length === 0) return this.refuse('Select one or more sequences.');
     const refused = this.refusal(chosen);
     if (refused !== undefined) return this.refuse(refused);
-    this.set({ busy: 'sequences' });
     const { signal } = (this.writing = new AbortController());
-    const progress = lastOfEach<NonNullable<SequenceFilesState['progress']>>(this.deps.progressMs ?? PROGRESS_MS, (now) => this.set({ progress: now }));
     try {
-      const summary = await write(signal, (read, records) => progress.give({ read, records })).finally(progress.end);
+      const code = await writingCode();
+      signal.throwIfAborted();
+      this.set({ busy: 'sequences' });
+      const progress = lastOfEach<NonNullable<SequenceFilesState['progress']>>(this.deps.progressMs ?? PROGRESS_MS, (now) => this.set({ progress: now }));
+      const summary = await write(code, signal, (read, records) => progress.give({ read, records })).finally(progress.end);
       return { ok: true, summary };
     } catch (error) {
       if (signal.aborted) return { ok: false, cancelled: true, message: 'The sequences were not written: cancelled.' };

@@ -29,22 +29,24 @@
 // Each thread is charged its own pieces (their exact bytes) and the shared pieces that it read (their whole blocks), at
 // most KEEP_BYTES in KEEP_PIECES pieces, and lets go of those it used longest ago, of either kind, as each thread did
 // before WW4m. An own piece of which a read asks again for bytes (it begins before where the last read that took bytes
-// of the piece ended) goes among the thread's pieces asked again, at most AGAIN_BYTES besides, which the pieces used once
-// never make go, as Linux keeps the pages used twice on a list of their own (mm/swap.c `folio_mark_accessed`): a file read in order, in
-// passes too, asks nothing again and keeps what it kept before, and the places that a run reads again and again stay
-// however much it reads once meanwhile (M1B's logs replayed: 213-294 reads of the Blobs, where KEEP_BYTES of whole blocks
-// alone read 372-2,590 and 32 MiB of them by last use 213-252 but kept 32 MiB of a file read in order too). The shared pieces are at most KEEP_BYTES in KEEP_PIECES pieces for the whole run: past that, the shared
-// piece used longest ago goes, whichever thread read it (its charge falls). A piece of more than KEEP_BYTES is not
-// kept. A shared piece's bytes lie in whole blocks of BLOCK_BYTES, 64 KiB, not always the next ones, its last block in
-// part: a read-ahead takes 64 KiB times a power of 2, so only a read cut at a file's end leaves part of a block. A
+// of the piece ended) goes among the thread's pieces asked again, at most AGAIN_BYTES besides, which the pieces used
+// once never make go, as Linux keeps the pages used twice on a list of their own (mm/swap.c `folio_mark_accessed`): a
+// file read in order, in passes too, asks nothing again and keeps what it kept before, and the places that a run reads
+// again and again stay however much it reads once meanwhile (M1B's logs replayed: 213-294 reads of the Blobs, where
+// KEEP_BYTES of whole blocks alone read 372-2,590 and 32 MiB of them by last use 213-252 but kept 32 MiB of a file read
+// in order too). The shared pieces are at most KEEP_BYTES in KEEP_PIECES pieces for the whole run: past that, the
+// shared piece used longest ago goes, whichever thread read it (its charge falls). A piece of more than KEEP_BYTES is
+// not kept. A shared piece's bytes lie in whole blocks of BLOCK_BYTES, 64 KiB, not always the next ones, its last block
+// in part: a read-ahead takes 64 KiB times a power of 2, so only a read cut at a file's end leaves part of a block. A
 // block is written only when a piece first takes it (never filled before), and stays written when its piece goes. The
 // run's memory for kept bytes, its own pieces' bytes and the blocks that it ever wrote, is at most its number of
-// threads times KEEP_BYTES, the bound of its threads before WW4m (review of R3, should-fix 2), and AGAIN_BYTES per thread
-// for the pieces asked again: where an own piece would pass it, the reading thread's own pieces used once longest ago
-// go, and where none of those is left, the read is not kept. A shared piece never passes it: it writes a block for the first time only where no written block is free, and
-// the run's memory is then its threads' charges. The blocks that the run never wrote are counted as the browser counts
-// them (one that gives a buffer all of its pages at once gives it the KEEP_BYTES of blocks). The serial instance's
-// store has no blocks: its one thread keeps at most KEEP_BYTES, as before WW4m.
+// threads times KEEP_BYTES, the bound of its threads before WW4m (review of R3, should-fix 2), and AGAIN_BYTES per
+// thread for the pieces asked again: where an own piece would pass it, the reading thread's own pieces used once
+// longest ago go, and where none of those is left, the read is not kept. A shared piece never passes it: it writes a
+// block for the first time only where no written block is free, and the run's memory is then its threads' charges. The
+// blocks that the run never wrote are counted as the browser counts them (one that gives a buffer all of its pages at
+// once gives it the KEEP_BYTES of blocks). The serial instance's store has no blocks: its one thread keeps at most
+// KEEP_BYTES, as before WW4m.
 //
 // One lock word (Atomics) guards the table of pieces and the free blocks, and the bytes are copied into and out of the
 // blocks under it. A read of bytes that the thread's own pieces keep takes no lock: they are its own arrays, which no

@@ -24,14 +24,14 @@
 // that hold its bytes, which cost no more to read, and the bytes that a run asks for again are kept besides, a few tens of
 // MiB: blast_formatter of a -db archive fetches its subjects' sequences in the order of their scores, each in several
 // reads and passes (line WPUB-COLTITLE M1B, 2026-12-22: 3,749 reads of the Blobs for 500 subjects of the 16S database in
-// Chromium, 5.2 s of the run's 6.2, where a read took only its own bytes). The kept bytes are one store for the run (kept-store.ts),
-// a buffer that `open` makes for the run's files and threads and that each thread of the run gets with them (line NP
-// WW4m, 2026-11-30): the threads of a search take a database's blocks in turn, and each finds the bytes that any of them
-// read ahead, so that the blocks are read ahead as one stream; a read that does not read ahead stays its thread's own,
-// the Blob's bytes as the read took them, as before WW4m. The store is made at `open`, given to each thread with its
-// start (`take`) and freed with the run; the bytes that it holds go straight into the caller's destination (the guest's
-// vectors, `readInto`), with no copy of a read in between. The Node hosts of LOSAT's tests give the engine the same
-// view from the OS (LOSAT/tests/wasi_thread_worker.js, `preopens: { "/work": directory }`).
+// Chromium, 5.2 s of the run's 6.2, where a read took only its own bytes). The kept bytes are one store for the run
+// (kept-store.ts), a buffer that `open` makes for the run's files and threads and that each thread of the run gets with
+// them (line NP WW4m, 2026-11-30): the threads of a search take a database's blocks in turn, and each finds the bytes
+// that any of them read ahead, so that the blocks are read ahead as one stream; a read that does not read ahead stays
+// its thread's own, the Blob's bytes as the read took them, as before WW4m. The store is made at `open`, given to each
+// thread with its start (`take`) and freed with the run; the bytes that it holds go straight into the caller's
+// destination (the guest's vectors, `readInto`), with no copy of a read in between. The Node hosts of LOSAT's tests
+// give the engine the same view from the OS (LOSAT/tests/wasi_thread_worker.js, `preopens: { "/work": directory }`).
 //
 // A search's directory is read-only: a call that would make, change or remove a name is EROFS, and a file opens for
 // reading only (a search writes no named file on the Web: its outputs are streams). A tool's directory is writable

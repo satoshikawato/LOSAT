@@ -633,6 +633,23 @@ impl<'a> FoundFrom<'a> {
         self.seen?.of_with_own(self.first + query, ordinal)
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psi_pssm_input.cpp:440-447
+    // psiblast's and deltablast's next or saved PSSM reads each included Seq-align's subject
+    // range with a `CSeqVector` of its Seq-align id in the scope that the round's reports left,
+    // which answers the id with a query's Bioseq before any data loader is asked (line RG-XT item
+    // X7-2d, `blastp::blast_engine::psi_round::SubjectKeys::letters`).
+    /// The query Bioseq whose letters a read by the Seq-align id of the database sequence (or
+    /// `-subject` record) `ordinal` takes in the scope of the call's query `query`: `None` where
+    /// the scope finds no query for it ([`FoundFrom::hides_ordinal`]), `Some(None)` where it finds
+    /// one whose Bioseq LOSAT does not hold (a find by a generated id noted without the found
+    /// query's record, [`FoundShown::note_generated`]).
+    pub fn read_by_id(&self, query: usize, ordinal: u32) -> Option<Option<&'a FoundBioseq>> {
+        match self.of(query, ordinal) {
+            Some(bioseq) => Some(Some(bioseq)),
+            None => self.hides_ordinal([query], ordinal).then_some(None),
+        }
+    }
+
     /// Whether some reported sequence is found as a query (not only described as one,
     /// [`FoundFrom::described_query`]).
     #[inline]

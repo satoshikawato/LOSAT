@@ -4013,10 +4013,10 @@ impl<'a> SubjectKeys<'a> {
     // `psiblast::pssm::input_msa`)
     // The read is a `CSeqVector` of the Seq-align's subject range by its Seq-align id in the scope
     // that the round's reports left, which finds a query's Bioseq for the id before any data
-    // loader is asked (`report::query_bioseq::FoundShown`, as the reports find it): the read then
-    // takes that query's letters, also where they are not the subject's, and loads nothing of the
-    // subject (`database::PssmReads::after_reads`). Where they end before the range does, the read
-    // throws and warns as for any other sequence (`input_msa`).
+    // loader is asked (`report::query_bioseq::FoundFrom::read_by_id`, as the reports find it): the
+    // read then takes that query's letters, also where they are not the subject's, and loads
+    // nothing of the subject (`database::PssmReads::after_reads`). Where they end before the range
+    // does, the read throws and warns as for any other sequence (`input_msa`).
     /// The letters of the query whose Bioseq NCBI's scope finds for the Seq-align id of subject
     /// `s_idx` in the scope of the call's query `query` (`found`), in NCBIstdaa as the query's
     /// Bioseq holds them (`report::shown_bioseq::FoundBioseq::letters`: its record's letters in
@@ -4029,29 +4029,23 @@ impl<'a> SubjectKeys<'a> {
             FoundReads::Refused(found) => (found, false),
             FoundReads::Keys => return Ok(None),
         };
-        if !found.any() {
-            return Ok(None);
-        }
         // The finds are numbered by the subjects' ordinal ids: a database's, or a `-subject`
         // record's index.
         let ordinal = match self.listed_ordinals {
             Some((ordinals, _)) => ordinals[s_idx as usize],
             None => s_idx,
         };
-        match found.of(query, ordinal) {
+        match found.read_by_id(query, ordinal) {
+            None => Ok(None),
             Some(_) if !letters => bail!(
                 "a subject whose Seq-align id NCBI BLAST+'s scope finds as the PSSM query of -in_pssm, whose letters in lower case NCBI BLAST+'s PSSM reads as that query's Bioseq holds them, is not supported by LOSAT's PSIBLAST"
             ),
-            Some(bioseq) if bioseq.letters().len() == bioseq.length() => {
+            Some(Some(bioseq)) if bioseq.letters().len() == bioseq.length() => {
                 Ok(Some(ncbistdaa_letters(bioseq.letters())))
             }
             Some(_) => {
                 bail!("LOSAT internal error: subject {s_idx} of the PSSM is found as a query whose letters LOSAT does not hold")
             }
-            None if found.hides_ordinal([query], ordinal) => {
-                bail!("LOSAT internal error: subject {s_idx} of the PSSM is found as a query whose letters LOSAT does not hold")
-            }
-            None => Ok(None),
         }
     }
 

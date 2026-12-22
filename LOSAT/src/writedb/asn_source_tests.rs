@@ -744,3 +744,267 @@ fn titles_of_annotations_without_recorded_features_are_the_index_s() {
         }
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3952-3991
+// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:3365-3370
+/// A query entry of `-import_search_strategy` takes the TSE feature index that makeblastdb builds
+/// (`query_entry_index`) only where the index can answer a title of one of its Bioseqs otherwise
+/// than no index does (`entry_index_answers`). Where it takes none, each title made with the index
+/// that makeblastdb builds of the copy without letters is the title made without an index: the
+/// text, the other texts, the tie, the posts, whether `CAutoDef` ran and whether a title
+/// descriptor gave the title.
+#[test]
+fn a_query_entry_takes_the_feature_index_only_where_it_answers_a_title() {
+    use crate::report::serial::asn_types::read_document;
+    const NUC: &str = "inst { repr raw, mol dna, length 4, seq-data iupacna \"ACGT\" }";
+    const AA: &str = "inst { repr raw, mol aa, length 4, seq-data ncbieaa \"MKLV\" }";
+    const SRC: &str = "source { org { taxname \"Homo sapiens\" } }";
+    const AUTODEF: &str =
+        "user { type str \"AutodefOptions\", data { { label str \"x\", data int 1 } } }";
+    const GENE: &str = "annot { { data ftable { { data gene { locus \"g1\" }, location whole \
+                        local str \"Q1\" } } } }";
+    let seq = |id: &str, descr: &str, inst: &str| match descr {
+        "" => format!("seq {{ id {{ local str \"{id}\" }}, {inst} }}"),
+        _ => format!("seq {{ id {{ local str \"{id}\" }}, descr {{ {descr} }}, {inst} }}"),
+    };
+    let none: Vec<(&str, String)> = vec![
+        ("untitled nucleotide", seq("Q1", "", NUC)),
+        ("titled nucleotide", seq("Q1", "title \"a title\"", NUC)),
+        ("untitled protein", seq("Q1", "", AA)),
+        ("protein with a source", seq("Q1", SRC, AA)),
+        (
+            "HTGS-1 nucleotide",
+            seq("Q1", "molinfo { biomol genomic, tech htgs-1 }", NUC),
+        ),
+        (
+            "Unverified nucleotide",
+            seq(
+                "Q1",
+                "user { type str \"Unverified\", data { { label str \"Type\", data str \
+                 \"Features\" } } }",
+                NUC,
+            ),
+        ),
+        (
+            "titled nucleotide with AutodefOptions",
+            seq("Q1", &format!("title \"a title\", {AUTODEF}"), NUC),
+        ),
+        (
+            "protein under a set with a source",
+            format!(
+                "set {{ descr {{ {SRC} }}, seq-set {{ {}, {} }} }}",
+                seq("Q1", "", AA),
+                seq("Q2", "", NUC)
+            ),
+        ),
+        (
+            "nuc-prot set",
+            format!(
+                "set {{ class nuc-prot, descr {{ {SRC} }}, seq-set {{ {}, {} }} }}",
+                seq("Q1", "molinfo { biomol genomic }", NUC),
+                seq("Q2", "", AA)
+            ),
+        ),
+        (
+            "nested sets",
+            format!(
+                "set {{ seq-set {{ set {{ descr {{ {SRC} }}, seq-set {{ {} }} }}, {} }} }}",
+                seq("Q1", "", AA),
+                seq("Q2", "", NUC)
+            ),
+        ),
+    ];
+    let some: Vec<(&str, String)> =
+        vec![
+        ("AutodefOptions on the Bioseq", seq("Q1", AUTODEF, NUC)),
+        (
+            "AutodefOptions on a set",
+            format!(
+                "set {{ seq-set {{ set {{ descr {{ {AUTODEF} }}, seq-set {{ {} }} }} }} }}",
+                seq("Q1", "", NUC)
+            ),
+        ),
+        (
+            "delta",
+            seq(
+                "Q1",
+                "",
+                "inst { repr delta, mol dna, length 8, ext delta { literal { length 4, seq-data \
+                 iupacna \"ACGT\" }, literal { length 4 } } }",
+            ),
+        ),
+        (
+            "ref",
+            format!(
+                "set {{ seq-set {{ {}, {} }} }}",
+                seq(
+                    "Q1",
+                    "",
+                    "inst { repr ref, mol dna, length 4, ext ref whole local str \"Q2\" }"
+                ),
+                seq("Q2", "", NUC)
+            ),
+        ),
+        (
+            "segset",
+            format!("set {{ class segset, seq-set {{ {} }} }}", seq("Q1", "", NUC)),
+        ),
+        ("virtual", seq("Q1", "", "inst { repr virtual, mol dna, length 4 }")),
+        (
+            "a feature on the Bioseq",
+            format!(
+                "seq {{ id {{ local str \"Q1\" }}, {NUC}, {GENE} }}"
+            ),
+        ),
+        (
+            "a feature on a set",
+            format!("set {{ seq-set {{ {} }}, {GENE} }}", seq("Q1", "", NUC)),
+        ),
+    ];
+    let read = |text: &str| {
+        let text = format!("Seq-entry ::= {text}");
+        let (entry, posts) = read_document(text.as_bytes(), named::SEQ_ENTRY, Names::TEST);
+        assert!(posts.is_empty(), "{text}: {posts:?}");
+        entry.unwrap_or_else(|error| panic!("{text}: {error:?}"))
+    };
+    for (case, text) in &some {
+        let entry = read(text);
+        assert!(entry_index_answers(&entry), "{case}");
+        let index = query_entry_index(&entry).unwrap_or_else(|e| panic!("{case}: {e:?}"));
+        assert!(index.is_some(), "{case}");
+    }
+    let int = |value: Option<&Value>| match value {
+        Some(Value::Enum(v)) => *v,
+        Some(Value::Int(v)) => i32::try_from(*v).expect("a small value"),
+        _ => 0,
+    };
+    let mut compared = 0;
+    for (case, text) in &none {
+        let entry = read(text);
+        assert!(query_entry_index(&entry).expect(case).is_none(), "{case}");
+        // The index that makeblastdb builds of the copy, where it builds one.
+        let mut quiet = |_: &[u8]| {};
+        let source = SeqEntrySource::from_root(
+            entry_without_letters(&entry),
+            false,
+            false,
+            true,
+            &mut quiet,
+        )
+        .expect(case);
+        let Some(index) = source.features.as_deref() else {
+            assert!(!entry_needs_feature_index(&entry, false), "{case}");
+            continue;
+        };
+        compared += 1;
+        for (at, slot) in source.bioseqs.as_slice().iter().enumerate() {
+            let ancestors = source.ancestor_descrs(slot.parent_set);
+            let inst = &slot.inst;
+            let shape = BioseqShape::of_parts(
+                int(inst.member(member::seq_inst::MOL.index())),
+                int(inst.member(member::seq_inst::REPR.index())),
+                u64::try_from(int(inst.member(member::seq_inst::LENGTH.index()))).unwrap(),
+            );
+            let made = |index: Option<&TseFeatureIndex>| {
+                let mut quiet = |_: &[u8]| {};
+                match make_asn_bioseq_title(
+                    at,
+                    &slot.ids,
+                    &slot.descr,
+                    &ancestors,
+                    inst,
+                    shape,
+                    &no_ref_chain,
+                    index,
+                    TitleFlags {
+                        leave_prefix_suffix: false,
+                        fasta_format: true,
+                    },
+                    &mut quiet,
+                ) {
+                    Ok(made) => format!(
+                        "{:?} {:?} {:?} {:?} {} {}",
+                        made.defline,
+                        made.alternatives,
+                        made.pick_order,
+                        made.posts,
+                        made.autodef,
+                        made.titled
+                    ),
+                    Err(error) => format!("{error:?}"),
+                }
+            };
+            assert_eq!(made(Some(index)), made(None), "{case}, Bioseq {at}");
+        }
+    }
+    assert_eq!(
+        compared,
+        none.len() - 2,
+        "the titled entries build no index"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:855-1009
+// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_options.cpp:468-495
+/// makeblastdb's ASN.1 input reads feature locations and user fields nested to any depth (the
+/// reader reads any depth; NCBI's recursion overflows its stack there, approved exception 15 of
+/// PD-LOSAT-NCBI-DEFECTS): an untitled Bioseq with a gene whose location is a `mix` 100,000
+/// levels deep around an `int` (read by the TSE feature index, `extract_loc`), and an untitled
+/// Bioseq whose `AutodefOptions` user object has fields 100,000 levels deep (read by its AutoDef
+/// title, `extract_user_field`), get the records they get one level deep, on a thread of the
+/// test harness's default stack (2 MiB).
+#[test]
+#[cfg_attr(
+    all(target_os = "wasi", not(target_feature = "atomics")),
+    ignore = "needs threads: wasm32-wasip1 has none"
+)]
+fn makeblastdb_reads_locations_and_user_fields_nested_to_any_depth() {
+    const NEST: usize = 100_000;
+    const NUC: &str =
+        "inst { repr raw, mol dna, length 22, seq-data iupacna \"ACGTACGTACGTACGTACGTAC\" }";
+    let gene = |depth: usize| {
+        format!(
+            "Seq-entry ::= seq {{ id {{ local str \"s1\" }}, {NUC}, annot {{ {{ data ftable {{ {{ \
+             data gene {{ locus \"g1\" }}, location {}int {{ from 0, to 9, id local str \"s1\" \
+             }}{} }} }} }} }} }}",
+            "mix { ".repeat(depth),
+            " }".repeat(depth)
+        )
+    };
+    let user = |depth: usize| {
+        format!(
+            "Seq-entry ::= seq {{ id {{ local str \"s1\" }}, descr {{ user {{ type str \
+             \"AutodefOptions\", data {{ {}{{ label str \"x\", data int 1 }}{} }} }} }}, {NUC} }}",
+            "{ label str \"x\", data fields { ".repeat(depth),
+            " } }".repeat(depth)
+        )
+    };
+    let cases: [(&str, &dyn Fn(usize) -> String); 2] =
+        [("gene mix", &gene), ("user fields", &user)];
+    for (case, text) in cases {
+        let records = |depth: usize| {
+            let text = text(depth);
+            std::thread::Builder::new()
+                .stack_size(2 << 20)
+                .spawn(move || {
+                    read_all_bioseqs(text.as_bytes(), AsnFormat::Text, false)
+                        .map(|bioseqs| {
+                            bioseqs
+                                .into_iter()
+                                .map(|b| (b.title, b.title_alternatives, b.length))
+                                .collect::<Vec<_>>()
+                        })
+                        .map_err(|error| format!("{error:?}"))
+                })
+                .unwrap()
+                .join()
+                .expect("makeblastdb does not overflow its stack")
+        };
+        let one = records(1);
+        assert!(
+            one.as_ref().is_ok_and(|one| one.len() == 1),
+            "{case}: {one:?}"
+        );
+        assert_eq!(records(NEST), one, "{case}");
+    }
+}

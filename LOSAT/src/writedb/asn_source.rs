@@ -10,8 +10,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 
 use super::asn_defline::{
-    generate_asn_bioseq_title, lone_titles_without_index, make_asn_bioseq_title, no_ref_chain,
-    AsnTitle, BioseqDescrs, BioseqShape, HandleKey, TitleFlags, TseFeatureIndex,
+    generate_asn_bioseq_title, is_autodef_options_user, lone_titles_without_index,
+    make_asn_bioseq_title, no_ref_chain, AsnTitle, BioseqDescrs, BioseqShape, HandleKey,
+    TitleFlags, TseFeatureIndex,
 };
 use super::bioseq::SeqData;
 use super::deflines::best_non_local_rank;
@@ -680,8 +681,13 @@ impl<'a> LoneBioseq<'a> {
     /// to find the Bioseq of such a feature's location), or a sequence map other than its letters
     /// (`map_of_letters`).
     fn index_answers(&self, bio: &Value, has_autodef: bool) -> bool {
-        (has_autodef || self.features || !self.map_of_letters)
-            && bioseq_needs_feature_index(bio, false)
+        (has_autodef || self.index_reads()) && bioseq_needs_feature_index(bio, false)
+    }
+
+    /// Whether the index reads more of the Bioseq than its descriptors (`index_answers`): a
+    /// feature that it records or a sequence map other than its letters.
+    fn index_reads(&self) -> bool {
+        self.features || !self.map_of_letters
     }
 }
 
@@ -740,21 +746,95 @@ fn lone_entry(bio: &Value) -> Value {
 /// The TSE feature index that makeblastdb builds for a query entry of `-import_search_strategy`
 /// (`entry`, a Seq-entry that `CFastaOstream` adds to a scope of its own), its `AutodefOptions`
 /// capture on, of a copy of the entry whose Bioseqs have no letters (`entry_without_letters`):
-/// `None` where makeblastdb builds none (`entry_needs_feature_index`), `Err` where LOSAT's
-/// makeblastdb ends at the entry. Its Bioseqs are those of the entry in the order of
-/// `CBioseq_CI`.
+/// `None` where makeblastdb builds none (`entry_needs_feature_index`) or where it answers no
+/// title otherwise than no index does (`entry_index_answers`), `Err` where LOSAT's makeblastdb
+/// ends at the entry. Its Bioseqs are those of the entry in the order of `CBioseq_CI`.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:3365-3370
 pub(crate) fn query_entry_index(
     entry: &Value,
 ) -> Result<Option<Box<TseFeatureIndex>>, WriteDbError> {
-    if !entry_needs_feature_index(entry, false) {
+    if !entry_needs_feature_index(entry, false) || !entry_index_answers(entry) {
         return Ok(None);
     }
     let mut quiet = |_: &[u8]| {};
     let copy = entry_without_letters(entry);
     let source = SeqEntrySource::from_root(copy, false, false, true, &mut quiet)?;
     Ok(source.features)
+}
+
+/// Whether the TSE feature index of the Seq-entry `entry` can answer a title of one of its
+/// Bioseqs otherwise than no index does: the rule of a Bioseq that is an entry of its own
+/// (`LoneBioseq::index_answers`) over every Bioseq and set of the entry. That is a Bioseq whose
+/// sequence map is other than its letters or that has a feature the index records
+/// (`LoneBioseq::index_reads`), a set with such a feature (`annots_record_features`), an
+/// `AutodefOptions` user object among the descriptors of a Bioseq or a set (the index's capture
+/// makes the AutoDef title), or a `segset` (`TseFeatureIndex::start_entry` reads its master).
+/// Elsewhere each `DeflineFeatures` answer of the index is that of no index, and the index's
+/// passes reach no other Bioseq: the walk of a map of letters reaches the Bioseq alone, and the
+/// index holds no feature to find there.
+///
+/// The walk keeps one cursor over the entries of each open set (as deep as the sets nest, not
+/// as wide as they are): an entry of one Bioseq allocates nothing.
+fn entry_index_answers(entry: &Value) -> bool {
+    const SEGSET: i32 = 2;
+    let has_autodef_options = |descr: Option<&Value>| {
+        descr.and_then(as_list).is_some_and(|descrs| {
+            descrs.iter().any(|desc| {
+                as_choice(desc).is_some_and(|(choice, user)| {
+                    choice == member::seqdesc::USER.index() && is_autodef_options_user(user)
+                })
+            })
+        })
+    };
+    let mut open: Vec<std::slice::Iter<'_, Value>> = Vec::new();
+    let mut next = Some(entry);
+    loop {
+        let entry = match next.take() {
+            Some(entry) => entry,
+            None => {
+                let Some(entries) = open.last_mut() else {
+                    return false;
+                };
+                match entries.next() {
+                    Some(entry) => entry,
+                    None => {
+                        open.pop();
+                        continue;
+                    }
+                }
+            }
+        };
+        let Some((choice, inner)) = as_choice(entry) else {
+            continue;
+        };
+        if choice == member::seq_entry::SEQ.index() {
+            if inner.member(member::bioseq::INST.index()).is_none()
+                || LoneBioseq::of(inner).index_reads()
+                || has_autodef_options(inner.member(member::bioseq::DESCR.index()))
+            {
+                return true;
+            }
+        } else if choice == member::seq_entry::SET.index() {
+            if matches!(
+                inner.member(member::bioseq_set::CLASS.index()),
+                Some(Value::Enum(SEGSET))
+            ) || has_autodef_options(inner.member(member::bioseq_set::DESCR.index()))
+                || inner
+                    .member(member::bioseq_set::ANNOT.index())
+                    .and_then(as_list)
+                    .is_some_and(crate::writedb::asn_defline::annots_record_features)
+            {
+                return true;
+            }
+            if let Some(entries) = inner
+                .member(member::bioseq_set::SEQ_SET.index())
+                .and_then(as_list)
+            {
+                open.push(entries.iter());
+            }
+        }
+    }
 }
 
 /// A copy of the Seq-entry `entry` whose Bioseqs are `without_letters`, made from a list on the

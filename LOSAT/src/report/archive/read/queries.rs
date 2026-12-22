@@ -551,10 +551,11 @@ fn is_original_id_type(kind: &[u8]) -> bool {
 /// (`TseFeatureIndex::ref_chain`), without features (`entry_bioseqs` refuses annotations).
 /// Refused, as not modelled without features: the title that `CAutoDef` makes, where the
 /// generator runs it (`MadeAsnTitle::autodef`: a nucleotide query with an `AutodefOptions` user
-/// object and no title that is neither TLS nor NZ; where the entry needs no index, every query has
-/// a title, `query_entry_index`), and the titles the generator makes for segmented and map
-/// Bioseqs without one (`x_SetTitleFromSegSeq`, `x_SetTitleFromMap`); a reference chain that
-/// comes back to a Bioseq (NCBI's descriptor iterator never ends). The generator's reading past
+/// object and no title that is neither TLS nor NZ; where the entry has no index, every query has
+/// a title or no Bioseq or set of the entry has such an object, `query_entry_index`), and the
+/// titles the generator makes for segmented and map Bioseqs without one
+/// (`x_SetTitleFromSegSeq`, `x_SetTitleFromMap`); a reference chain that comes back to a Bioseq
+/// (NCBI's descriptor iterator never ends). The generator's reading past
 /// the end of a title of punctuation is approved exception 2 of PD-LOSAT-NCBI-DEFECTS
 /// (`report::defline`).
 fn query_title(

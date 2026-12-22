@@ -1085,8 +1085,9 @@ fn extract_user_object(val: &Value) -> AutoDefUserObject {
 
 /// A `User-field` of a `User-object` as `CAutoDefOptions` and the HumanSTR comments read it
 /// (`AutoDefUserData`), with the fields of its `fields` data (`with_fields`), whose own `fields`
-/// data no reader reads (`CAutoDefOptions` reads the strings of the fields of `ModifierList`):
-/// a strategy's fields may nest to any depth, so that deeper `fields` data is kept as `Other`
+/// data no reader reads (`CAutoDefOptions` reads the strings of the fields of `ModifierList`).
+/// The fields of a user object nest to any depth that the reader reads, in makeblastdb's ASN.1
+/// input as in the queries of a search strategy, so that deeper `fields` data is kept as `Other`
 /// and not read as deep as it nests.
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/autodef_options.cpp:468-495

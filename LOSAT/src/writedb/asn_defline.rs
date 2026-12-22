@@ -3512,6 +3512,12 @@ impl TseFeatureIndex {
         self.autodef.is_some()
     }
 
+    /// Whether a Bioseq of the TSE has a reference that a title resolves (`ref_ids`): without
+    /// one, every reference chain is empty (`ref_chain`).
+    pub(crate) fn has_refs(&self) -> bool {
+        !self.ref_ids.is_empty()
+    }
+
     /// The Bioseqs whose descriptors `CSeqdesc_CI` reads after those of Bioseq `bio_idx` and of
     /// its sets, in order: the Bioseq of the TSE that its reference finds (`ref_ids`), then the
     /// one that this Bioseq's reference finds, and so on, up to a Bioseq without a reference or
@@ -6386,8 +6392,10 @@ fn leaf_reads(node: Option<(usize, &Value)>, rev: bool) -> LocReads {
 /// can throw); its `GetStart` and `GetStop` (`INVALID_POS` when it has no part) read its last
 /// part that is not `null` for the start (its first for the stop) when its strand is a reverse
 /// one, and a read of no part (a `mix` of `null` parts only) is not modeled. An `equiv`'s
-/// `GetStrand` and `GetStop` throw; its `GetStart` (which a `mix` never reaches: its strand
-/// throws first) is not modeled.
+/// `GetStrand` and `GetStop` throw; its `GetStart` is not modeled. A `mix` reaches that
+/// `GetStart` only at an `equiv` without one Seq-id (`GetId` is null: it names none, or two
+/// different ones), where the mix's strand is `other` before the equiv's `GetStrand` is read; at
+/// an `equiv` of one Seq-id the mix's `GetStrand` throws first.
 ///
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc.cpp:858-878,880-906,915-1009
 /// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_loc_mix.cpp:57-79,105-117,203-216
@@ -9386,15 +9394,17 @@ pub(crate) fn make_asn_bioseq_title<'a>(
     // The posts are written once the title is; a refusal writes none.
     let mut posts: Vec<Vec<u8>> = Vec::new();
     let may_have_autodef = index.is_none_or(TseFeatureIndex::has_autodef);
+    // Only a TSE with a `ref` Bioseq has reference chains (`TseFeatureIndex::has_refs`).
+    let has_refs = index.is_some_and(TseFeatureIndex::has_refs);
     // The chain without a tie; a pass whose pick of a tie reaches other Bioseqs reads theirs
     // (`pass_input`). A chain that comes back to a Bioseq is refused by each pass.
-    let chain = match index.map(|index| index.ref_chain(bio_idx)) {
-        Some(Ok(chain)) => chain,
+    let chain = match index {
+        Some(index) if has_refs => index.ref_chain(bio_idx).unwrap_or_default(),
         _ => Vec::new(),
     };
-    let input = |chain: &[usize], posts: &mut Vec<Vec<u8>>| {
+    // The input of the title through the chain `chain`, filled in place (`inp`).
+    let fill = |chain: &[usize], posts: &mut Vec<Vec<u8>>, inp: &mut DeflineInput<'a>| {
         let chain: Vec<BioseqDescrs<'a>> = chain.iter().map(|&at| refs(at)).collect();
-        let mut inp = DeflineInput::default();
         asn_defline_input(
             ids,
             bio_descr,
@@ -9404,26 +9414,22 @@ pub(crate) fn make_asn_bioseq_title<'a>(
             &chain,
             may_have_autodef,
             posts,
-            &mut inp,
-        )
-        .map(|()| {
-            inp.leave_prefix_suffix = flags.leave_prefix_suffix;
-            inp.fasta_format = flags.fasta_format;
-            inp
-        })
+            inp,
+        )?;
+        inp.leave_prefix_suffix = flags.leave_prefix_suffix;
+        inp.fasta_format = flags.fasta_format;
+        Ok::<(), ()>(())
     };
-    let inp = match input(&chain, &mut posts) {
-        Ok(inp) => inp,
-        Err(()) => {
-            let muted = crate::ncbi_exception::main_diag_failbit();
-            if muted {
-                for post in &posts {
-                    warn(post);
-                }
+    let mut inp = DeflineInput::default();
+    if fill(&chain, &mut posts, &mut inp).is_err() {
+        let muted = crate::ncbi_exception::main_diag_failbit();
+        if muted {
+            for post in &posts {
+                warn(post);
             }
-            return Err(super::asn_source::null_pointer(muted));
         }
-    };
+        return Err(super::asn_source::null_pointer(muted));
+    }
     let mut titled_by_pass = None;
     // Without an index no pass asks for the AutoDef title.
     let mut autodef = false;
@@ -9456,9 +9462,10 @@ pub(crate) fn make_asn_bioseq_title<'a>(
             // finds an AutodefOptions user object or a NULL descriptor that the others do not is
             // refused.
             let pass_input = match view.resolve_references() {
-                Some(pass_chain) if pass_chain != chain => {
-                    match input(&pass_chain, &mut Vec::new()) {
-                        Ok(pass_inp) if pass_inp.has_autodef == inp.has_autodef => Some(pass_inp),
+                Some(pass_chain) if has_refs && pass_chain != chain => {
+                    let mut pass_inp = DeflineInput::default();
+                    match fill(&pass_chain, &mut Vec::new(), &mut pass_inp) {
+                        Ok(()) if pass_inp.has_autodef == inp.has_autodef => Some(pass_inp),
                         _ => {
                             view.throw(Thrown::Unmodeled(REFERENCE_PICK));
                             None
@@ -9747,13 +9754,13 @@ fn scan_descriptors_into<'a>(
     let mut sk_diff = false;
     let mut has_autodef = false;
 
-    // The iterator yields no source after the Bioseq's own group (`x_RemoveChoice`). It yields
-    // no title after a group that held one either, but the first title read clears `F_TITLE`, so
-    // a later one changes nothing.
-    let groups = std::iter::once((bio_descr, ancestors))
-        .chain(refs.iter().map(|r| (r.own, r.sets.as_slice())));
-    for (group_idx, (own, sets)) in groups.enumerate() {
-        let sources = group_idx == 0;
+    // The groups in order: the Bioseq's own descriptors with its sets', then those of each
+    // Bioseq of the chain with its sets'. The iterator yields no source after the Bioseq's own
+    // group (`x_RemoveChoice`). It yields no title after a group that held one either, but the
+    // first title read clears `F_TITLE`, so a later one changes nothing.
+    let (mut own, mut sets, mut sources) = (bio_descr, ancestors, true);
+    let mut chain = refs.iter();
+    loop {
         for (level_idx, level) in std::iter::once(own).chain(sets.iter().copied()).enumerate() {
             let on_bioseq = level_idx == 0;
             for desc in level {
@@ -9762,9 +9769,6 @@ fn scan_descriptors_into<'a>(
                     Value::Null => return Err(()),
                     _ => continue,
                 };
-                if choice == member::seqdesc::SOURCE.index() && !sources {
-                    continue;
-                }
                 if choice == member::seqdesc::MOLINFO.index() {
                     if needed & F_MOLINFO == 0 {
                         continue;
@@ -9901,6 +9905,9 @@ fn scan_descriptors_into<'a>(
                         }
                     }
                 } else if choice == member::seqdesc::SOURCE.index() {
+                    if !sources {
+                        continue;
+                    }
                     if needed & F_SOURCE != 0 {
                         needed &= !F_SOURCE;
                         inp.has_source = true;
@@ -9953,6 +9960,10 @@ fn scan_descriptors_into<'a>(
                 }
             }
         }
+        let Some(next) = chain.next() else {
+            break;
+        };
+        (own, sets, sources) = (next.own, next.sets.as_slice(), false);
     }
 
     if let Some(kw_list) = keywords {

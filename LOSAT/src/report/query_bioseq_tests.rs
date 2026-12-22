@@ -622,9 +622,11 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     // The words of several queries found by the id itself and found weakly.
     let subject = db_record(&[("gb|AAQ00002|", "subject", None)]);
     let words = |found| {
-        crate::algorithm::common::database::refuse_id_of_a_query(&subject, oid, found, "BLASTP")
-            .unwrap_err()
-            .to_string()
+        crate::algorithm::common::database::refuse_id_of_a_query(
+            &subject, oid, found, "BLASTP", None,
+        )
+        .unwrap_err()
+        .to_string()
     };
     let own = words(Some(Found::Several { weak: false }));
     assert!(own.contains("has the Seq-id of"), "{own}");

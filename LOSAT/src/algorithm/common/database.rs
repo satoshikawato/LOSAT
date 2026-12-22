@@ -4982,42 +4982,20 @@ pub(crate) fn parsed_record(
 /// fields that read nothing of the subject, without the prefetch, write NCBI's bytes (review 2 of
 /// line RG-KB item 12, N1). A PDB id's key is its handle's (`defline_set::scope_keys`), so the
 /// query `pdb|1AB1|A` takes the place of a sequence whose Seq-align id is `pdb` 1AB1 with the chain
-/// 321 or 65 and no chain-id.
+/// 321 or 65 and no chain-id. `effect` is what NCBI BLAST+ does with the query for the sequence
+/// where LOSAT does not write it (`None`: it shows the query): of a PSSM query whose whole
+/// Bioseq's titles LOSAT does not make and a report reads, the words of the same query's find by a
+/// generated id (`report::query_bioseq::untitled_effect`).
 pub(crate) fn refuse_id_of_a_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: impl Fn() -> crate::seqdb::Oid,
     found: Option<crate::seqid::relation::Found>,
     program: &str,
+    effect: Option<&str>,
 ) -> Result<()> {
     let Some(found) = found else {
         return Ok(());
     };
-    Err(id_of_a_query_refusal(subject, oid(), found, program, None))
-}
-
-/// [`refuse_id_of_a_query`]'s refusal of the sequence `subject` that the scope finds as one query
-/// (`found`) that NCBI's exact rule takes, where NCBI does `effect` with it and LOSAT does not
-/// write it: a PSSM query whose titles LOSAT does not make, which a report reads
-/// (`report::query_bioseq::untitled_effect`, as for a find by a generated id).
-pub(crate) fn refuse_id_of_a_query_doing(
-    subject: &crate::report::db_subject::ParsedSubject,
-    oid: crate::seqdb::Oid,
-    found: crate::seqid::relation::Found,
-    program: &str,
-    effect: &str,
-) -> anyhow::Error {
-    id_of_a_query_refusal(subject, oid, found, program, Some(effect))
-}
-
-/// The words of [`refuse_id_of_a_query`] and [`refuse_id_of_a_query_doing`]: what NCBI does with
-/// the query, `effect` (`None`: it shows the query for the sequence).
-fn id_of_a_query_refusal(
-    subject: &crate::report::db_subject::ParsedSubject,
-    oid: crate::seqdb::Oid,
-    found: crate::seqid::relation::Found,
-    program: &str,
-    effect: Option<&str>,
-) -> anyhow::Error {
     let query = query_with_shown_ids(program);
     if !found.weak() {
         // A name without an accession keys no Seq-id type or release, which NCBI's scope weighs
@@ -5034,17 +5012,17 @@ fn id_of_a_query_refusal(
             }
             None => "shows the query for it",
         };
-        return parsed_refusal(
-            oid,
+        return Err(parsed_refusal(
+            oid(),
             &format!(
                 "has the Seq-id of {query} in the query batch that reports it (in any with \
                  outfmt 5; NCBI BLAST+ {shows})"
             ),
             program,
-        );
+        ));
     }
-    parsed_refusal(
-        oid,
+    Err(parsed_refusal(
+        oid(),
         &format!(
             "has the Seq-align id {}, which NCBI BLAST+'s scope can match weakly to the id \
              of {query} in the \
@@ -5054,7 +5032,7 @@ fn id_of_a_query_refusal(
             effect.unwrap_or("shows the query for it")
         ),
         program,
-    )
+    ))
 }
 
 /// How the refusals of `refuse_id_of_a_query` and `refuse_display_id_of_a_query` name a query

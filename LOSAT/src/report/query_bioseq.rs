@@ -3070,25 +3070,23 @@ pub(crate) fn check(
         };
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
-    match (named, noted) {
-        // A query that LOSAT does not note for the titles of its whole Bioseq that a report reads:
-        // the words of that query's find by a generated id.
-        (Named::Database(oid), Some(Err(NotNoted::Untitled(reason)))) => Err(
-            crate::algorithm::common::database::refuse_id_of_a_query_doing(
+    match named {
+        Named::Database(oid) => {
+            // A query that LOSAT does not note for the titles of its whole Bioseq that a report
+            // reads: the words of that query's find by a generated id.
+            let effect = match noted {
+                Some(Err(NotNoted::Untitled(reason))) => Some(untitled_effect(reason)),
+                _ => None,
+            };
+            crate::algorithm::common::database::refuse_id_of_a_query(
                 subject,
-                oid(),
-                found,
+                oid,
+                Some(found),
                 program,
-                &untitled_effect(reason),
-            ),
-        ),
-        (Named::Database(oid), _) => crate::algorithm::common::database::refuse_id_of_a_query(
-            subject,
-            oid,
-            Some(found),
-            program,
-        ),
-        (Named::Record(id), _) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
+                effect.as_deref(),
+            )
+        }
+        Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
     }
 }
 

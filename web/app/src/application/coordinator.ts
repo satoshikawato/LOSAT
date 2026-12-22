@@ -1468,6 +1468,7 @@ export class Coordinator {
           ...(runFiles === undefined ? {} : { runFiles }),
           ...(runtime.printed === undefined ? {} : { printed: runtime.printed }),
           ...(runtime.readRecords === undefined ? {} : { readRecords: runtime.readRecords }),
+          ...(runtime.databaseListApplied === undefined ? {} : { databaseListApplied: runtime.databaseListApplied }),
         },
       });
     } catch (error) {
@@ -1642,9 +1643,8 @@ export class Coordinator {
   ): AsyncGenerator<DatabaseSequences, void, void> {
     checkOpen();
     const search = this.findSearch(from);
-    // Main's engine does not say whether the run's list restricted the database (dev's *database* response, ABI v2 §9),
-    // so a run reads as one without a list.
-    const listed = false;
+    // A run saved before the engine said whether its list applied reads as one without a list.
+    const listed = search?.record.databaseListApplied === true;
     const [database, files] = [search?.snapshot.database, this.runDirectories.get(from)];
     const ownIds = database !== undefined && files !== undefined && databaseFilesHaveIds(files.map(({ name }) => name), database.kind);
     const reading = readDatabaseRuns(runs, this.databaseOutput(job, from), checkOpen, listed, ownIds);

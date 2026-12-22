@@ -188,10 +188,10 @@ const TAXIDS: Rounds = Rounds {
 /// round a run of the archive alone posts the warning of the UTF8String once, at the second query,
 /// where its Seq-align reads OID 0 (as NCBI BLAST+ 2.17.0's `-outfmt 11` does), while NCBI's
 /// prefetch of outfmt 6 reads OID 0's header for that id at the first query already and posts it
-/// there. The joined search must not let that read of the first format (muted for the archive)
-/// take the post from the archive. LOSAT's psiblast does not post that warning at the first query
-/// yet, so these cases pass also without such a guard; they turn red if the first format's read
-/// comes to post it there and the archive then loses its own.
+/// there, as LOSAT's psiblast does too. The joined search must not let that read of the first
+/// format (muted for the archive) take the post from the archive: the archive keeps its own once
+/// (`SeqDb::take_archive_utf8_post`), and these cases turn red where the first format's read takes
+/// it and the archive loses its own.
 const UTF8_LATER: Rounds = Rounds {
     database: Some("tests/db_search/t5/pdo_none tests/db_search/t5/pds"),
     query: &[

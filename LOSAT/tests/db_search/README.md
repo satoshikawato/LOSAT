@@ -3587,8 +3587,11 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
   binds the skipped record's id as its synonym, before or after it in the batch: the description line of a database
   sequence with that display id writes the masked record's title, and LOSAT writes it. LOSAT refuses where a masked
   record of another version meets the bound id (NCBI's `GetSynonyms` warning), where a searched record has it (NCBI
-  reads the masked record's letters), and where the binding depends on records LOSAT does not follow (the binder repeats
-  an earlier record, or another record has the skipped id).
+  reads the masked record's letters), and where the binding depends on records LOSAT does not follow (a record with the
+  version is in an earlier batch of the run's one scope, which the binder may repeat, or the binder repeats an earlier
+  record of its batch, or another record has the skipped id). A repeat of a record with the version reads its earlier
+  record's letters, where DUST tests its interval, and shares that record's binding: where DUST leaves those letters it
+  binds nothing, whatever its own letters are, and LOSAT writes the batch (review rvb5w4 L1'').
 - Rows `db.x73.bn.wsev2.*` (22; review rvb5w M2 and L1 of item b5-2w, 2026-12-22, frozen from the local NCBI BLAST+
   2.17.0 oracle, three runs alike, one without network; queries `qnn_wsev2_<cell>.fna`, the subject `snn_wsev2.fna` of
   local ids): `1c_u`, `u_1c` (`gb|KCW91004.1|` and `gb|KCW91004|`, in either order, DUST masking neither: the record

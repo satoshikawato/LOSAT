@@ -19,6 +19,11 @@ const props = defineProps<{
   sIdxs: readonly number[];
   /** The button's test ID; the list's and its items' follow it. */
   testid: string;
+  /**
+   * Where the open list goes, after what is there: AlignmentsView's box of its buttons, so that the list is under their
+   * row and not part of it (that row's width is its buttons', and the list takes it); none: the list follows the button.
+   */
+  listIn?: HTMLElement;
 }>();
 const id = useId();
 const button = ref<HTMLButtonElement>();
@@ -62,9 +67,11 @@ function choose({ name, region }: FastaFileItem): void {
   >
     Download
   </button>
-  <ul v-if="open" :id="id" ref="list" class="download-list" :data-testid="`${testid}-menu`">
-    <li v-for="file in FASTA_FILES" :key="file.item">
-      <button type="button" :data-testid="`${testid}-${file.item}`" @click="choose(file)">{{ file.label }}</button>
-    </li>
-  </ul>
+  <Teleport :to="listIn" :disabled="listIn === undefined">
+    <ul v-if="open" :id="id" ref="list" class="download-list" :data-testid="`${testid}-menu`">
+      <li v-for="file in FASTA_FILES" :key="file.item">
+        <button type="button" :data-testid="`${testid}-${file.item}`" @click="choose(file)">{{ file.label }}</button>
+      </li>
+    </ul>
+  </Teleport>
 </template>

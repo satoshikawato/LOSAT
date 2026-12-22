@@ -2371,11 +2371,27 @@ label.inline {
   gap: 6px 12px;
 }
 
-/* Previous, Next and "Download", whose open list goes under them. */
+/* Previous, Next and "Download" on their row, and under it the open list of "Download" (FastaDownload `listIn`), as wide
+   as the row: the list is not in the row and gives the box no width of its own (contain), so the buttons stay where they
+   are when it opens and while one of its items is pressed. In the row, as before, the list widened the box by its own
+   width (a row that wraps is as wide as all its items and their gaps on one line; even a contained list added its gap
+   and borders), and again while an item was pressed (press-hold.ts keeps the pressed item at least as wide as it is):
+   the buttons, at the right of the band, went left by as much (240 px at 1280 px) and under "Subject N of M" where the
+   line had no room for the wider box. */
 .alignments-buttons {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.alignments-button-row {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.alignments-buttons > .download-list {
+  contain: inline-size;
 }
 
 pre.subject-heading {

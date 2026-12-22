@@ -442,6 +442,69 @@ test.describe('engine build', () => {
       }
     }
   });
+
+  test("the band's Previous, Next and Download stay where they are when its list opens and while an item is pressed; a press of each item saves its file; the items are whole, on one line", async ({
+    page,
+  }) => {
+    await sixteenSRun(page);
+    await showSubject(page, await subjectIndex(page, 'NR_112725.1'));
+    const band = page.getByTestId('alignments-subject');
+    const menu = page.getByTestId('alignments-download-menu');
+    const buttons = ['alignments-prev-subject', 'alignments-next-subject', 'alignments-download'] as const;
+    // Where the buttons are in the band (the page may scroll under a press: press-hold.ts keeps the pressed item in place).
+    const places = async () => {
+      const origin = (await band.boundingBox())!;
+      return Promise.all(
+        buttons.map(async (id) => {
+          const box = (await page.getByTestId(id).boundingBox())!;
+          return { id, x: box.x - origin.x, y: box.y - origin.y };
+        }),
+      );
+    };
+    const expectAt = async (closed: Awaited<ReturnType<typeof places>>, when: string) => {
+      for (const [i, now] of (await places()).entries()) {
+        expect(Math.abs(now.x - closed[i]!.x), `${now.id} x ${when}`).toBeLessThanOrEqual(1);
+        expect(Math.abs(now.y - closed[i]!.y), `${now.id} y ${when}`).toBeLessThanOrEqual(1);
+      }
+    };
+    // 1280 px: the row beside "Subject N of M" has room to spare; 440 px: it is nearest to going under the words (at
+    // 420 px it does, closed); 390 px: the buttons are under the words.
+    for (const width of [1280, 440, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.getByTestId('alignments-download').scrollIntoViewIfNeeded();
+      const closed = await places();
+      for (const [item, name] of [
+        ['complete', /\.sequences\.fa$/],
+        ['aligned', /\.aligned\.fa$/],
+      ] as const) {
+        await page.getByTestId('alignments-download').click();
+        await expect(menu).toBeVisible();
+        await expectAt(closed, `with the list open at ${width} px`);
+        // Each item's words whole and on one line (its text's line boxes), none past its box.
+        const items = await menu.getByRole('button').evaluateAll((list) =>
+          list.map((el) => {
+            const text = document.createRange();
+            text.selectNodeContents(el);
+            return { label: el.textContent, lines: text.getClientRects().length, inside: el.scrollWidth <= el.clientWidth };
+          }),
+        );
+        expect(items, `the items at ${width} px`).toEqual([
+          { label: 'FASTA (complete sequence)', lines: 1, inside: true },
+          { label: 'FASTA (aligned sequences)', lines: 1, inside: true },
+        ]);
+        await page.getByTestId(`alignments-download-${item}`).scrollIntoViewIfNeeded();
+        const target = (await page.getByTestId(`alignments-download-${item}`).boundingBox())!;
+        const download = page.waitForEvent('download');
+        await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2);
+        await page.mouse.down();
+        await expectAt(closed, `while ${item} is pressed at ${width} px`);
+        await page.mouse.up();
+        expect((await download).suggestedFilename(), `${item} at ${width} px`).toMatch(name);
+        await expect(menu).toHaveCount(0);
+        await expectAt(closed, `after ${item} at ${width} px`);
+      }
+    }
+  });
 });
 
 /** The sequences of a file, in its order: their headers and letters. */

@@ -44,6 +44,8 @@ const shownSubject = computed<readonly number[]>(() => (subject.value === undefi
 const place = computed(() => (subject.value === undefined ? '' : subjectPlace(props.state, subject.value.sIdx)));
 /** Its button gets the focus back from the file's Cancel. */
 const download = ref<{ focus(): void }>();
+/** The box of the band's buttons: their row, and under it the open list of "Download" (FastaDownload `listIn`). */
+const buttons = ref<HTMLElement>();
 const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);
@@ -323,17 +325,29 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
     <div v-if="subject" class="alignments-subject" data-testid="alignments-subject" :data-subject="subject.sIdx">
       <div class="tool-band alignments-nav">
         <span class="alignments-position muted small">Subject {{ formatCount(position + 1) }} of {{ formatCount(state.subjects.length) }}</span>
-        <div class="alignments-buttons">
-          <button type="button" :aria-disabled="position <= 0 || undefined" data-testid="alignments-prev-subject" @click="selectSubject(-1)">Previous</button>
-          <button
-            type="button"
-            :aria-disabled="position >= state.subjects.length - 1 || undefined"
-            data-testid="alignments-next-subject"
-            @click="selectSubject(1)"
-          >
-            Next
-          </button>
-          <FastaDownload v-if="offers" ref="download" :results="results" :state="state" :files="files" :place="place" :s-idxs="shownSubject" testid="alignments-download" />
+        <div ref="buttons" class="alignments-buttons">
+          <div class="alignments-button-row">
+            <button type="button" :aria-disabled="position <= 0 || undefined" data-testid="alignments-prev-subject" @click="selectSubject(-1)">Previous</button>
+            <button
+              type="button"
+              :aria-disabled="position >= state.subjects.length - 1 || undefined"
+              data-testid="alignments-next-subject"
+              @click="selectSubject(1)"
+            >
+              Next
+            </button>
+            <FastaDownload
+              v-if="offers"
+              ref="download"
+              :results="results"
+              :state="state"
+              :files="files"
+              :place="place"
+              :s-idxs="shownSubject"
+              :list-in="buttons"
+              testid="alignments-download"
+            />
+          </div>
         </div>
       </div>
       <FastaFileStatus v-if="offers" :files="files" :place="place" @focus-lost="download?.focus()" />

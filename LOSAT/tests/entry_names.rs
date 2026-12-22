@@ -612,14 +612,21 @@ fn the_bioconda_recipe_tests_every_program() {
         );
         return;
     };
-    let description = recipe.split("description:").nth(1).unwrap_or_default();
+    // Whole words: `tblastn` holds `blastn`, so a substring would find a program that is not named.
+    let description: Vec<&str> = recipe
+        .split("description:")
+        .nth(1)
+        .unwrap_or_default()
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ':' | '`'))
+        .map(|word| word.trim_end_matches('.'))
+        .collect();
     for name in PROGRAMS {
         assert!(
             recipe.contains(&format!("    - losat {name} -version\n")),
             "the recipe's tests have no `losat {name} -version`"
         );
         assert!(
-            description.contains(name),
+            description.contains(&name),
             "the recipe's description does not name {name}"
         );
     }

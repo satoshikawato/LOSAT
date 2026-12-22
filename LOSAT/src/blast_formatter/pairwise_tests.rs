@@ -328,9 +328,10 @@ fn blastn_query_row_with_masks(
 // starts exactly at its high end (`IntersectingWith` is inclusive) and no mask one past either
 // end. On the minus strand the high end is the row's first column and the low end its last; on
 // the plus strand the other way round. A row of one residue (`s_start` equal to `s_end`, which
-// `of_ends` calls plus and NCBI's `IsPositiveStrand` minus on a minus-strand HSP) holds every
-// position that meets it in its one column on either strand (line RG-KB item bf-minus-loc, review
-// round 1 LOW-3).
+// `of_ends` calls plus) holds every position that meets it in its one column; the minus strand of
+// such a row, which its ends cannot say, is pinned on `HspMasks::set_row`
+// (`query_anchored::tests::a_one_residue_row_holds_the_same_masks_on_either_strand`; line RG-KB
+// item bf-minus-loc, review rounds 1 LOW-3 and 2 LOW-B).
 #[test]
 fn masks_at_a_subject_rows_ends_meet_it_on_either_strand() {
     // The query row holds positions 11..=31 (0-based 10..=30), the subject row of the same Seq-id
@@ -352,14 +353,12 @@ fn masks_at_a_subject_rows_ends_meet_it_on_either_strand() {
     );
     // One residue at position 60 (0-based 59), the query's at 11: only a mask that holds 59 meets
     // the subject row.
-    for minus in [true, false] {
-        let one = |masks: &[(i32, i32)]| {
-            blastn_query_row_with_masks(("A", (11, 11)), ("T", (60, 60)), minus, masks)
-        };
-        assert_eq!(one(&[(59, 59)]), "a", "minus {minus}");
-        assert_eq!(one(&[(55, 70)]), "a", "minus {minus}");
-        assert_eq!(one(&[(58, 58), (60, 60)]), "A", "minus {minus}");
-    }
+    let one = |masks: &[(i32, i32)]| {
+        blastn_query_row_with_masks(("A", (11, 11)), ("T", (60, 60)), false, masks)
+    };
+    assert_eq!(one(&[(59, 59)]), "a");
+    assert_eq!(one(&[(55, 70)]), "a");
+    assert_eq!(one(&[(58, 58), (60, 60)]), "A");
 }
 
 // A BLASTX query row of a minus frame, whose ends blast_formatter writes down from the high end

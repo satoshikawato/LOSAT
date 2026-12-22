@@ -5415,7 +5415,11 @@ impl SubjectScope {
     /// Keeps `answer` for the handle `key` and notes the Bioseq that it binds as found before
     /// (the first added of an [`SubjectMiss::UntitledTie`]). Several (a walk that NCBI orders by
     /// memory addresses) adds none: what NCBI's later lookups find past it does not follow from
-    /// the input alone.
+    /// the input alone. A tie is kept with its untitled holders, so that a row's reader of the
+    /// handle notes them as the lookup of a row does (`ScopeBioseqs::row_subjects_holding`; line
+    /// RG-F3 item WKF-L3, design check C6); the binding itself notes none, at the prefetch, at a
+    /// location or at a row of the replay, where NCBI can warn as it makes such a holder's title
+    /// (not followed: noting there would refuse runs that the build before wrote, D88-3).
     fn keep(&mut self, subjects: &[Bioseq<'_>], key: Option<FoundKey>, answer: &ScopeAnswer) {
         if let Ok(Some(Finds::One(at))) | Err(SubjectMiss::UntitledTie { first: at, .. }) = answer {
             self.found_now(subjects, *at);

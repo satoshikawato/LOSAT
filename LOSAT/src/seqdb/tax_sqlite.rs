@@ -44,12 +44,14 @@
 //! test for a page met twice. This reader makes the same reads in the same order, with the same
 //! checks:
 //!
-//! * the schema load reads the columns `name`, `rootpage` and `sql` of every `sqlite_master` row;
-//!   NCBI's sanity check then reads `type` of every row, and `name` of the rows whose type is
-//!   `index` or `table` ([`TaxonomySqlite::open`]);
+//! * the schema load reads the columns `name`, `rootpage` and `sql` of every `sqlite_master` row
+//!   (a NULL `rootpage` fails it); NCBI's sanity check then reads `type` of every row, and `name`
+//!   of the rows whose type is `index` or `table` ([`TaxonomySqlite::open`]);
 //! * the query of [`TaxonomySqlite::descendants`] seeks the index with SQLite's binary search and
 //!   steps through it entry by entry; the whole key of each entry is read (the end test and the
-//!   rowid, which is the taxid), then its first column;
+//!   rowid, which is the taxid), then its first column. When the root page of the index is 0 or
+//!   below, SQLite takes the index for the table's rowid: the query seeks the taxid among the
+//!   rowids of the table `TaxidInfo` and reads the `parent` of the row it finds;
 //! * every b-tree page the reader steps onto gets the tests SQLite makes when it sets up a page:
 //!   its type, its number of cells against what a page can hold, its chain of free blocks and its
 //!   free space; a failed test is `[11]`, as in SQLite. A cell pointer is taken within the page
@@ -71,6 +73,16 @@
 //!   write-ahead log is a second file this reader does not see.
 //! * Only the NCBI index definition `(parent,taxid)` is read (checked on the
 //!   text of its `CREATE INDEX`); anything else is refused by `descendants`.
+//!   The definition of the table is not read: the query of an index whose root
+//!   page is 0 or below reads `TaxidInfo` as NCBI's table, whose rowid is the
+//!   taxid and whose second column is the parent.
+//! * A root page in `sqlite_master` stored as a real, a text or a blob, of whose
+//!   text SQLite takes the integer it starts with, is refused in LOSAT's own words.
+//! * When the root page of the index is 0 or below, the query of a taxid that is a
+//!   row of `TaxidInfo` finds that taxid as its own child again and again under
+//!   SQLite, so NCBI never finishes; LOSAT fails the query as a damaged file
+//!   ("[11] database disk image is malformed"). A taxid that is not a row there
+//!   has no descendants, in NCBI as here.
 //! * SQLite's comparison of an index record with the taxid reads the bytes of its first column
 //!   without a test that they lie within the record. Past the record, a record read whole into
 //!   memory is followed by whatever that memory held, and a record on its page near the end of
@@ -263,7 +275,12 @@ pub struct TaxonomySqlite<'r, R: ReadAt + ?Sized> {
     /// the parent of every page.
     auto_vacuum: bool,
     enc: Enc,
-    index_root: u32,
+    /// The root page of the index as SQLite's schema load takes it ([`schema_root`]); 0 or below,
+    /// SQLite takes the index for the table's rowid ([`TaxonomySqlite::rowid_plan`]).
+    index_root: i32,
+    /// The root page of the table `TaxidInfo` the same way (`None`: not stored as an integer),
+    /// which only that plan reads.
+    table_root: Option<i32>,
     /// `Err` when the `CREATE INDEX` text is not NCBI's: reported by `descendants`.
     index_def: Result<(), String>,
     cache: Mutex<Vec<Option<(u32, Arc<Vec<u8>>)>>>,
@@ -389,6 +406,22 @@ struct Small {
 
 fn corrupt(what: &str) -> String {
     format!("{CORRUPT}: {what}")
+}
+
+// SQLite 3.26.0: src/prepare.c:90 (sqlite3InitCallback: `sqlite3Atoi` of the column's text)
+/// The root page of a `sqlite_master` row of serial type `t` as SQLite's schema load takes it: an
+/// integer in the range of an `int` is itself, any other integer 0. `None` for a real, a text or a
+/// blob, of whose text SQLite takes the integer it starts with (not read here).
+fn schema_root(root: &Small, t: u32) -> Option<i32> {
+    root.int(t).map(|r| i32::try_from(r).unwrap_or(0))
+}
+
+/// The refusal of a root page that [`schema_root`] does not read (LOSAT's own limit).
+fn not_an_integer_root(name: &str) -> String {
+    format!(
+        "the root page of {name} in the taxonomy file is not stored as an integer, which this \
+         reader does not read"
+    )
 }
 
 /// SQLite file format, section 1.8 "Variable-Length Integers": big-endian, 7 bits
@@ -911,6 +944,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             auto_vacuum: false,
             enc: Enc::Utf8,
             index_root: 0,
+            table_root: None,
             index_def: Ok(()),
             cache: Mutex::new(Vec::new()),
         };
@@ -983,7 +1017,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         me.cache = Mutex::new(vec![None; slots]);
         // sqlite_master: type, name, tbl_name, rootpage, sql
         let (mut n_table, mut n_index) = (0u32, 0u32);
-        let mut index_root = 0u32;
+        let (mut index_root, mut table_root) = (None, None);
         let mut index_def: Option<Result<(), String>> = None;
         if len > 0 {
             let enc = me.enc;
@@ -1004,6 +1038,11 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                         def.push(b)
                     }
                 })?;
+                // SQLite 3.26.0: src/prepare.c:75-76 (sqlite3InitCallback)
+                // A row whose root page is NULL is a corrupt schema, which fails the load.
+                if matches!(t_root, 0 | 10 | 11) {
+                    return Err(corrupt("a row of sqlite_master without a root page").into());
+                }
                 // the sanity check
                 let mut row = me.row(pl)?;
                 let mut kind = Small::new();
@@ -1017,10 +1056,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                     let t_name = me.column(&mut row, 1, &mut |b| name.push(b))?;
                     if is_index && name.is_text(t_name, &index_name) {
                         n_index += 1;
-                        index_root = root
-                            .int(t_root)
-                            .and_then(|r| u32::try_from(r).ok())
-                            .unwrap_or(0);
+                        index_root = Some(schema_root(&root, t_root));
                         index_def = Some(if t_sql >= 13 && t_sql % 2 == 1 {
                             def.finish()
                         } else {
@@ -1029,6 +1065,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                     }
                     if is_table && name.is_text(t_name, &table_name) {
                         n_table += 1;
+                        table_root = schema_root(&root, t_root);
                     }
                 }
                 Ok(())
@@ -1045,10 +1082,17 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
                 ).into());
             }
         }
-        me.index_root = index_root;
         me.index_def = index_def.unwrap_or_else(|| Err(format!("index {} has no sql", INDEX_NAME)));
-        if me.index_root < 2 || u64::from(me.index_root) > me.page_count {
-            me.index_def = Err(corrupt("root page of the index"));
+        me.table_root = table_root;
+        // SQLite 3.26.0: src/btree.c:2106 (getAndInitPage), src/btree.c:5096-5098 (moveToRoot)
+        // A root page past the file's pages is corrupt; page 1 is the b-tree of a table, which an
+        // index cursor finds corrupt. 0 or below is the rowid plan.
+        match index_root.flatten() {
+            None => me.index_def = Err(not_an_integer_root(INDEX_NAME)),
+            Some(r) if r == 1 || u64::try_from(r).is_ok_and(|r| r > me.page_count) => {
+                me.index_def = Err(corrupt("root page of the index"))
+            }
+            Some(r) => me.index_root = r,
         }
         Ok(me)
     }
@@ -1428,27 +1472,120 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             if p.kind == TABLE_INTERIOR {
                 self.walk_table(self.child(&p, i)?, depth + 1, budget, f)?;
             } else {
-                let c = self.cell_off(&p, i);
-                let hb = bytes_at::<18>(&p.data, c);
-                let (size, n1) = cell_payload_size(&bytes_at::<9>(&hb, 0));
-                let (_rowid, n2) = varint_padded(&hb[n1..]);
-                if c + n1 + n2 > self.page_size {
-                    return Err(Self::past_page("the header of a table cell"));
-                }
-                let size = u64::from(size);
-                f(Payload {
-                    page: Arc::clone(&p.data),
-                    start: c + n1 + n2,
-                    size,
-                    local: self.local_size(size, true),
-                    at: None,
-                })?;
+                f(self.table_payload(&p, i)?)?;
             }
         }
         if p.kind == TABLE_INTERIOR {
             self.walk_table(p.right, depth + 1, budget, f)?;
         }
         Ok(())
+    }
+
+    // SQLite 3.26.0: src/btree.c (btreeParseCellPtr)
+    /// The payload of cell `i` of table leaf page `p`, after its payload size and its rowid.
+    fn table_payload(&self, p: &Page, i: usize) -> Result<Payload, ReadError> {
+        let c = self.cell_off(p, i);
+        let hb = bytes_at::<18>(&p.data, c);
+        let (size, n1) = cell_payload_size(&bytes_at::<9>(&hb, 0));
+        let (_rowid, n2) = varint_padded(&hb[n1..]);
+        if c + n1 + n2 > self.page_size {
+            return Err(Self::past_page("the header of a table cell"));
+        }
+        let size = u64::from(size);
+        Ok(Payload {
+            page: Arc::clone(&p.data),
+            start: c + n1 + n2,
+            size,
+            local: self.local_size(size, true),
+            at: None,
+        })
+    }
+
+    // SQLite 3.26.0: src/btree.c:4338-4354 (sqlite3BtreeCursor), src/btree.c:5042-5113
+    // (moveToRoot), src/btree.c:5285-5420 (sqlite3BtreeMovetoUnpacked, its branch for integer
+    // keys), src/btree.c:2094-2135 (getAndInitPage)
+    /// The row of the table b-tree at root page `root` whose rowid is `x`, by SQLite's binary
+    /// search on each page down to a leaf: its payload, or `None` without such a row. A root page
+    /// below 1 is corrupt when the cursor opens (NCBI BLAST+ 2.17.0 on the file of the index root
+    /// page 0 with the table's root page 0 or -1: "[11] database disk image is malformed", line RL4
+    /// probes troot0 and trootm1). A leaf root without cells holds no rows; an interior root
+    /// without cells is corrupt, but on page 1, whose rightmost child is taken. A page below the
+    /// root holds at least one cell, and the search goes at most [`MAX_DEPTH`] levels deep.
+    fn seek_rowid(&self, root: i32, x: i64) -> Result<Option<Payload>, ReadError> {
+        if root < 1 {
+            return Err(corrupt("root page of the table").into());
+        }
+        let root = root as u32;
+        let mut p = self.page_hdr(root, &TABLE_KINDS)?;
+        let mut depth = 0;
+        let mut child = None;
+        if p.ncells == 0 {
+            if p.kind != TABLE_INTERIOR {
+                return Ok(None);
+            }
+            if root != 1 {
+                return Err(corrupt("interior root page without cells").into());
+            }
+            child = Some(p.right);
+        }
+        loop {
+            if let Some(pgno) = child.take() {
+                depth += 1;
+                if depth >= MAX_DEPTH {
+                    return Err(corrupt("b-tree deeper than SQLite follows").into());
+                }
+                p = self.page_hdr(pgno, &TABLE_KINDS)?;
+                if p.ncells == 0 {
+                    return Err(corrupt("b-tree page without cells").into());
+                }
+            }
+            let (mut lwr, mut upr) = (0isize, p.ncells as isize - 1);
+            loop {
+                let idx = ((lwr + upr) >> 1) as usize;
+                match self.cell_rowid(&p, idx)?.cmp(&x) {
+                    Ordering::Less => lwr = idx as isize + 1,
+                    Ordering::Greater => upr = idx as isize - 1,
+                    Ordering::Equal if p.kind == TABLE_INTERIOR => {
+                        lwr = idx as isize;
+                        break;
+                    }
+                    Ordering::Equal => return Ok(Some(self.table_payload(&p, idx)?)),
+                }
+                if lwr > upr {
+                    break;
+                }
+            }
+            if p.kind != TABLE_INTERIOR {
+                return Ok(None);
+            }
+            child = Some(self.child(&p, lwr as usize)?);
+        }
+    }
+
+    /// The rowid of cell `i` of table page `p` as the seek reads it: on a leaf after the payload
+    /// size, whose bytes are passed over up to one below 0x80 (a byte from 0x80 on whose next byte
+    /// lies past the usable area is corrupt), on an interior page after the child page number.
+    fn cell_rowid(&self, p: &Page, i: usize) -> Result<i64, ReadError> {
+        let mut at = self.cell_off(p, i);
+        if p.kind == TABLE_INTERIOR {
+            at += 4;
+        } else {
+            loop {
+                let b = p.data[at];
+                at += 1;
+                if b < 0x80 {
+                    break;
+                }
+                if at >= self.usable {
+                    return Err(corrupt("table cell past the page").into());
+                }
+            }
+        }
+        let (rowid, n) = varint_padded(&bytes_at::<9>(&p.data, at));
+        if at + n > self.page_size {
+            return Err(Self::past_page("the rowid of a table cell"));
+        }
+        Ok(rowid as i64)
     }
 
     /// The refusal of a walk that visits more pages than the file holds, plus 64: pages shared
@@ -1659,7 +1796,8 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             levels: Vec::with_capacity(MAX_DEPTH),
             budget: self.page_count + 64,
         };
-        let root = self.page_hdr(self.index_root, &INDEX_KINDS)?;
+        // 2 or more here (`open_named`, `descendants`)
+        let root = self.page_hdr(self.index_root as u32, &INDEX_KINDS)?;
         if root.ncells == 0 {
             if root.kind == INDEX_LEAF {
                 return Ok(());
@@ -1731,6 +1869,32 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
         Ok(())
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:40-48
+    // SQLite 3.26.0: src/where.c:2970-2972 (whereLoopAddBtree), src/where.c:2208-2213
+    // (whereLoopInsert), src/wherecode.c:1330-1347 (sqlite3WhereCodeOneLoopStart, case 2)
+    // An index whose root page is 0 or below is taken by the planner for the table's INTEGER
+    // PRIMARY KEY: the join `D.taxid = T.parent` becomes the seek of the row whose rowid is
+    // `D.taxid` (`OP_SeekRowid`), whose taxid, the rowid, is `D.taxid` again. The recursive step
+    // reads the row's taxid and parent and puts the row in the queue; the next step finds it again.
+    /// The query of `x` when the root page of the index is 0 or below: the seek of `x` among the
+    /// rowids of `TaxidInfo`. Without such a row there are no descendants, as in NCBI. With one,
+    /// SQLite's query finds `x` as its own child without end, so NCBI never finishes; this reader
+    /// reads the row's `parent` as SQLite does, then fails the query as a damaged file.
+    fn rowid_plan(&self, x: i64) -> Result<Vec<i32>, ReadError> {
+        let root = self
+            .table_root
+            .ok_or_else(|| not_an_integer_root(TABLE_NAME))?;
+        let Some(pl) = self.seek_rowid(root, x)? else {
+            return Ok(Vec::new());
+        };
+        let mut row = self.row(pl)?;
+        self.column(&mut row, 1, &mut |_| {})?;
+        Err(
+            corrupt("root page of the index (0 or below: the taxid is its own child without end)")
+                .into(),
+        )
+    }
+
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:108-126
     /// All proper descendants of `taxid` (children, their children, ...) in the order
     /// SQLite's recursive CTE emits them, which is breadth first: SQLite keeps the
@@ -1753,13 +1917,18 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// cycle the result is every taxid reachable from it, without the start taxid
     /// itself, as for any other taxid. `descendants(1)` is the whole tree of the
     /// real file. `Err` stays for a damaged file (corrupt pages, depth limit, page
-    /// budget, more rows than the file can contain).
+    /// budget, more rows than the file can contain), and for a taxid that is a row of
+    /// `TaxidInfo` when the root page of the index is 0 or below, where NCBI never finishes
+    /// (the module's "Not reproduced").
     pub fn descendants(&self, taxid: i32) -> Result<Vec<i32>, ReadError> {
         if taxid <= 0 {
             return Ok(Vec::new());
         }
         self.index_def.clone().map_err(ReadError::Format)?;
         let x = i64::from(taxid);
+        if self.index_root <= 0 {
+            return self.rowid_plan(x);
+        }
         // The queue and the output are the same list: `nodes[head..]` still to expand.
         let mut nodes: Vec<i64> = vec![x];
         // NCBI's `WITH RECURSIVE ... UNION ALL` (c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp) does not end for a start

@@ -926,3 +926,142 @@ fn an_index_key_too_long_for_sqlites_allocations_is_out_of_memory() {
         );
     }
 }
+
+// Byte 315 of `view.sqlite3` is the root page of the index (9), byte 270 the serial type of that
+// column (1, an 8-bit integer), byte 416 the root page of the table `TaxidInfo` (2).
+
+/// An index whose root page is 0 is taken by SQLite's planner for the table's rowid: the query
+/// seeks the taxid among the rowids of `TaxidInfo`. A taxid that is not a row there has no
+/// descendants (probe root0abs, `-taxids 123456`: NCBI's "Taxonomy ID(s) not found", as on the
+/// intact file); one that is a row finds itself as its own child for ever, and NCBI never finishes
+/// (probe root0, `blastdbcmd -taxids 7742`), where LOSAT fails the query as a damaged file. Before
+/// this every query of the file failed.
+#[test]
+fn an_index_root_page_of_0_seeks_the_taxid_among_the_tables_rowids() {
+    let data = view_with(315, 9, 0);
+    assert_eq!(
+        sorted_descendants(&data, 123456).unwrap(),
+        Vec::<i32>::new()
+    );
+    for taxid in [7742, 9606, 1] {
+        let error = sorted_descendants(&data, taxid).expect_err("a row of TaxidInfo");
+        assert!(error.to_string().starts_with(CORRUPT), "{taxid}: {error}");
+        assert!(QueryReadFailure::of(&error).is_some(), "{taxid}");
+    }
+    // The table's root page below 1 is corrupt when the cursor opens, for every taxid (probes
+    // troot0 and trootm1: NCBI posts "[11] database disk image is malformed").
+    for root in [0, 0xff] {
+        let mut data = data.clone();
+        assert_eq!(data[416], 2);
+        data[416] = root;
+        for taxid in [123456, 7742] {
+            let error = sorted_descendants(&data, taxid).expect_err("the table's root page");
+            assert!(
+                error.to_string().starts_with(CORRUPT),
+                "{root} {taxid}: {error}"
+            );
+        }
+    }
+}
+
+/// SQLite's seek of a rowid in a table b-tree finds every row of `TaxidInfo` (whose root page is
+/// an interior page) and no rowid next to them that is not a row.
+#[test]
+fn the_rowid_seek_finds_every_row_of_the_table() {
+    let data = load("view.sqlite3");
+    let db = TaxonomySqlite::open(&data).unwrap();
+    let root = db.table_root.expect("an integer root page");
+    let mut rows = Vec::new();
+    let mut budget = db.page_count + 64;
+    db.walk_table(root as u32, 0, &mut budget, &mut |pl: Payload| {
+        rows.push(pl.start);
+        Ok(())
+    })
+    .unwrap();
+    // every taxid of the file is a descendant of 1
+    let mut taxids: Vec<i64> = db
+        .descendants(1)
+        .unwrap()
+        .into_iter()
+        .map(i64::from)
+        .collect();
+    taxids.push(1);
+    taxids.sort_unstable();
+    assert_eq!(taxids.len(), rows.len());
+    let mut found = Vec::new();
+    for &x in &taxids {
+        found.push(db.seek_rowid(root, x).unwrap().expect("a row").start);
+        for y in [x - 1, x + 1] {
+            let row = db.seek_rowid(root, y).unwrap();
+            assert_eq!(row.is_some(), taxids.binary_search(&y).is_ok(), "{y}");
+        }
+    }
+    // the walk is in rowid order
+    assert_eq!(found, rows);
+    assert!(db.seek_rowid(root, i64::MAX).unwrap().is_none());
+    assert!(db.seek_rowid(root, i64::MIN).unwrap().is_none());
+}
+
+/// A row of `sqlite_master` whose root page is NULL is a corrupt schema, which fails the schema
+/// load. Here the index's root page column is made NULL (serial type 0) and its byte taken out of
+/// the record (probe nullroot3, `-taxids 7742`: NCBI warns that the taxonomy files are missing, as
+/// for every error of the schema load); the same record with the integer 0 (serial type 8) is an
+/// index root page of 0 (probe zeroroot3, `-taxids 123456`: "Taxonomy ID(s) not found"). Before
+/// this the reader opened the file with a NULL root page.
+#[test]
+fn a_null_root_page_fails_the_schema_load() {
+    let root_without_body = |t: u8| {
+        let mut data = load("view.sqlite3");
+        assert_eq!((data[264], data[270], data[315]), (0x76, 0x01, 9));
+        data[264] = 0x75;
+        data[270] = t;
+        data.copy_within(316..384, 315);
+        data[383] = 0;
+        data
+    };
+    let error = TaxonomySqlite::open(&root_without_body(0x00))
+        .err()
+        .expect("a NULL root page")
+        .to_string();
+    assert!(error.starts_with(CORRUPT), "{error}");
+    assert_eq!(
+        sorted_descendants(&root_without_body(0x08), 123456).unwrap(),
+        Vec::<i32>::new()
+    );
+}
+
+/// A root page stored as a text is refused in LOSAT's own words (SQLite takes the integer the
+/// text starts with, here none, so 0). Before this it was "[11] database disk image is malformed".
+#[test]
+fn a_root_page_stored_as_a_text_is_refused() {
+    let db_data = view_with(270, 0x01, 0x0f);
+    let db = TaxonomySqlite::open(&db_data).unwrap();
+    let error = db.descendants(7742).expect_err("a text root page");
+    assert!(
+        error.to_string().contains("not stored as an integer"),
+        "{error}"
+    );
+    assert!(QueryReadFailure::of(&error).is_none());
+    // sqlite3Atoi of an integer: itself in the range of an `int`, else 0.
+    let small = |b: &[u8]| {
+        let mut s = Small::new();
+        s.push(b);
+        s
+    };
+    assert_eq!(schema_root(&small(&[0x09]), 1), Some(9));
+    assert_eq!(schema_root(&small(&[0xff]), 1), Some(-1));
+    assert_eq!(schema_root(&small(&[]), 8), Some(0));
+    assert_eq!(schema_root(&small(&[]), 9), Some(1));
+    assert_eq!(
+        schema_root(&small(&[0x00, 0x80, 0x00, 0x00, 0x00, 0x00]), 5),
+        Some(0)
+    );
+    assert_eq!(
+        schema_root(&small(&[0xff, 0xff, 0x80, 0x00, 0x00, 0x00]), 5),
+        Some(i32::MIN)
+    );
+    assert_eq!(
+        schema_root(&small(&[0x40, 0x22, 0, 0, 0, 0, 0, 0]), 7),
+        None
+    );
+}

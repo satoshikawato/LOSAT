@@ -15,14 +15,14 @@ import {
   databaseTitleLines,
   databaseTitles,
   hasStopOrGap,
-  metadataVolumes,
+  infoArgv,
+  infoVolumes,
   NOT_THE_DATABASE,
   oidList,
   titleNeedsDefinition,
   volumeStartArgv,
   volumeStartFiles,
   volumeStarts,
-  volumesArgv,
   wantedLetters,
   type ByOid,
   type DatabaseForm,
@@ -132,17 +132,25 @@ describe('the runs of blastdbcmd for the letters of a database', () => {
 
   it('asks for the volumes of the database, then for the first OID of each with an alias file that names them too, which no list of the database restricts', () => {
     const nr = { name: 'my dbs/nr', kind: 'protein' } as const;
-    expect(volumesArgv(nr)).toEqual(['blastdbcmd', '-db', '"my dbs/nr"', '-dbtype', 'prot', '-metadata']);
-    const metadata = (files: readonly string[]) => new TextEncoder().encode(JSON.stringify({ version: '1.2', dbname: 'nr', files }, null, 2));
-    const files = ['/w/my dbs/nr.00.phr', '/w/my dbs/nr.00.pin', '/w/my dbs/nr.01.pin', '/w/my dbs/nr.pal', '/w/my dbs/nr.pdb'];
-    expect(metadataVolumes(metadata(files), 'protein')).toEqual(['/w/my dbs/nr.00', '/w/my dbs/nr.01']);
-    for (const bad of [metadata([]), metadata(['/w/nt.nin']), new TextEncoder().encode('{')]) expect(() => metadataVolumes(bad, 'protein')).toThrow(NOT_THE_DATABASE);
+    expect(infoArgv(nr, [nr.name])).toEqual(['blastdbcmd', '-db', '"my dbs/nr"', '-dbtype', 'prot', '-info']);
+    expect(infoArgv(nr, ['/w/a', '/w/my dbs/b'])).toEqual(['blastdbcmd', '-db', '/w/a "/w/my dbs/b"', '-dbtype', 'prot', '-info']);
+    // NCBI BLAST+ 2.17.0's -info of an alias file over a volume and an alias file over two volumes (2026-12-23): the whole
+    // paths, the alias file's with its extension; its volumes come from another -info.
+    const info = (paths: readonly string[], title = 'nest') =>
+      new TextEncoder().encode(`Database: ${title}\n\t45 sequences; 65,729 total residues\n\nDate: Dec 23, 2026  6:39 AM\tLongest sequence: 1,569 residues\n\nBLASTDB Version: 5\n\nVolumes:\n${paths.map((path) => `\t${path}\n`).join('')}`);
+    expect(infoVolumes(info(['/w/my dbs/nr.00', '/w/sub/mv.pal', '/w/x.nal']), nr)).toEqual({ volumes: ['/w/my dbs/nr.00', '/w/x.nal'], aliases: ['/w/sub/mv'] });
+    expect(infoVolumes(info(['/w/sub/mv.nal']), { kind: 'nucleotide' })).toEqual({ volumes: [], aliases: ['/w/sub/mv'] });
+    expect(infoVolumes(info(['/w/nr'], 'Volumes:'), nr)).toEqual({ volumes: ['/w/nr'], aliases: [] });
+    for (const bad of [info([]), info(['']), new TextEncoder().encode('Volumes:\n\t/w/nr\n'), new TextEncoder().encode('{')]) expect(() => infoVolumes(bad, nr)).toThrow(NOT_THE_DATABASE);
     const [alias, mask] = volumeStartFiles(nr, ['/w/my dbs/nr.00', '/w/my dbs/nr.01'], 's_');
     expect([alias!.name, new TextDecoder().decode(alias!.bytes)]).toEqual(['s_volumes.pal', 'TITLE s_volumes\nDBLIST "my dbs/nr" "/w/my dbs/nr.00" "/w/my dbs/nr.01"\nOIDLIST s_volumes.msk\n']);
     expect([mask!.name, [...mask!.bytes]]).toEqual(['s_volumes.msk', [0, 0, 0, 0, 0x80, 0, 0, 0]]);
     expect(volumeStartArgv(nr, 's_')).toEqual(['blastdbcmd', '-db', 's_volumes', '-dbtype', 'prot', '-entry', 'all', '-outfmt', '%o']);
-    expect(volumeStarts(new TextEncoder().encode('0\n21\n40\n'))).toEqual([0, 21, 40]);
-    for (const bad of ['', '3\n', '0\n0\n', '0\nx\n']) expect(() => volumeStarts(new TextEncoder().encode(bad))).toThrow(NOT_THE_DATABASE);
+    expect(volumeStarts(new TextEncoder().encode('0\n21\n40\n'), 3)).toEqual([0, 21, 40]);
+    // One for each volume: a volume that is named twice, or one more, would be numbered among them.
+    for (const [bad, volumes] of [['', 1], ['3\n', 1], ['0\n0\n', 2], ['0\nx\n', 2], ['0\n21\n', 3], ['0\n21\n40\n', 2]] as const) {
+      expect(() => volumeStarts(new TextEncoder().encode(bad), volumes)).toThrow(NOT_THE_DATABASE);
+    }
   });
 
   it('names the alias file, the molecule type and the range, and asks for the letters of the longest sequence, or of the range, on one line', () => {

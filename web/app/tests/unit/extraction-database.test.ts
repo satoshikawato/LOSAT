@@ -149,21 +149,26 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     expect(seen.ends.subject).toContain('both');
   });
 
-  it('several volumes, more sequences than one blastdbcmd gives, and an alias file with a range of them', async () => {
+  it('several volumes, the sequences of each kept by an alias file of their own in one blastdbcmd, and an alias file with a range of them', async () => {
     const query = randomLetters(seeded(12), 800, 'ACGT');
     const letters = nucleotides(13, 230, query);
     const volumes = await made('many', 'nucleotide', letters, ['-max_file_sz', '4000B']);
     expect(volumes.filter(({ name }) => /^many\.\d\d\.nin$/.test(name))).toHaveLength(13);
     const folder = [...volumes, alias('part.nal', 'TITLE part\nDBLIST many\nFIRST_OID 91\nLAST_OID 120\n')];
-    for (const [name, wanted, runs] of [['many', oids(230), 2], ['part', oids(30, 90), 1]] as const) {
+    for (const [name, wanted, infos, aliases] of [['many', oids(230), 1, 13], ['part', oids(30, 90), 2, 3]] as const) {
       const run = await searched(session, { program: 'blastn', query: { text: `>q\n${query}\n` }, ...(await database(name, 'nucleotide', folder)), parameters: [] }, { query: [query], subject: letters });
       const tools = vi.spyOn(session.engine, 'runTool');
       const seen = await checkExtraction(run);
       expect(seen.records.subject).toEqual(wanted);
       expect(seen.strands.subject).toEqual(new Set(['plus', 'minus']));
-      // For each of the four files, the letters and the titles of each run together: of a database without a file of IDs
-      // (made without -parse_seqids), the titles are not asked for by the IDs that the results show, which blastdbcmd refuses.
-      expect(tools.mock.calls.map(([argv]) => argv[argv.indexOf('-outfmt') + 1])).toEqual(Array.from({ length: 4 }, () => Array<string>(runs).fill('%o %l %a %t %s')).flat());
+      // For each of the four files: the volumes of the database (-info, and again for the alias file that part.nal names), the
+      // first OID of each of the 13, then the letters and the titles of all the sequences together, by an alias file for each
+      // volume that holds some of them: of a database without a file of IDs (made without -parse_seqids), the titles are not
+      // asked for by the IDs that the results show, which blastdbcmd refuses.
+      const asked = tools.mock.calls.map(([argv]) => (argv.includes('-info') ? '-info' : argv[argv.indexOf('-outfmt') + 1]));
+      expect(asked).toEqual(Array.from({ length: 4 }, () => [...Array<string>(infos).fill('-info'), '%o', '%o %l %a %t %s']).flat());
+      const perVolume = tools.mock.calls.filter(([argv]) => argv.includes('%o %l %a %t %s')).map(([argv]) => argv[argv.indexOf('-db') + 1]!.split(' ').length);
+      expect(perVolume).toEqual(Array<number>(4).fill(aliases));
       tools.mockRestore();
     }
   });

@@ -79,7 +79,9 @@ fn words(argv: &str) -> Vec<&str> {
 
 /// The version of ABI v2 (docs/web/abi_v2.md §10): 22 since `losat_web2_tool` and
 /// `losat_web2_validate` run and check `blastdbcmd` (line WPUB-SEQDL item SEQDL-DB, 2026-12-22;
-/// the other half of dev's version 20 of line WPUB item S14); 21 since `losat_web2_letters_begin`, `_chunk` and
+/// the other half of dev's version 20 of line WPUB item S14), and since a run of `-db` ends with
+/// the *database* response, which says whether the run's list (`-seqidlist`, `-taxids`, ...)
+/// restricted the database (line WPUB item S14's version 21); 21 since `losat_web2_letters_begin`, `_chunk` and
 /// `_end`, which give the letters of records of a FASTA input on stream 14
 /// (`emit::STREAM_LETTERS`; line WPUB-SEQDL, 2026-12-22; dev's version 20 of line WPUB item S14,
 /// without `blastdbcmd`); 20 since a run gives the values of NCBI's

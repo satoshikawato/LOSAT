@@ -1795,9 +1795,9 @@ fn thread_read_bytes() -> u64 {
 
 // Line WQA ARCH3: LOSAT Web's check of blast_formatter's `-logfile` (`blast_formatter::read_files`,
 // called by the check of the words and by the run) reads the archive only where `-logfile` names
-// a file, the one case where its list is compared with a name (`RunFiles::log_target`), and then
-// once, so that a run without such a `-logfile` reads its archive once, in the run, as NCBI
-// 2.17.0's does (dev read it in each call, and once for each `-archive` word).
+// a file, the one case where its list is compared with a name (`run_files::received_log_target`),
+// and then once, so that a run without such a `-logfile` reads its archive once, in the run, as
+// NCBI 2.17.0's does (dev read it in each call, and once for each `-archive` word).
 #[cfg(target_os = "linux")]
 #[test]
 fn blast_formatter_reads_the_archive_for_a_log_file_alone() {

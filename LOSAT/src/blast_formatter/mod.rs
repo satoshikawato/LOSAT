@@ -156,9 +156,9 @@ pub(crate) fn outfmt_looks_up_every_taxid(value: &[u8]) -> bool {
 // archive names is refused instead of creating the file before the run reads it. `-out` is
 // opened only after `-archive` is read, so `for_out` is empty (existing files in the run
 // directory are still refused by `OpenFiles`). The names are compared with a `-logfile` that
-// names a file alone (`RunFiles::log_target`), so without one the archive is not read here: the
-// run reads it once, as NCBI's does (line WQA ARCH3), and with one it is read here once (of the
-// last `-archive` word, whose databases the list had before when each word was read).
+// names a file alone (`run_files::received_log_target`), so without one the archive is not read
+// here: the run reads it once, as NCBI's does (line WQA ARCH3), and with one it is read here once
+// (of the last `-archive` word, whose databases the list had before when each word was read).
 /// The input file names that a `blast_formatter` run with `words` opens for reading, where its
 /// `-logfile` names a file (`log_inputs::disk_log_name`; none otherwise, as
 /// `log_inputs::outputs_read_back` gives none without such a `-logfile` or `-out`):

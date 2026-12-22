@@ -305,7 +305,8 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
         search,
         call_inputs,
         &[crate::blastinput::app::output_format::TABULAR],
-    )?;
+    )
+    .map_err(|(refusal, _)| refusal)?;
     let command = start.command_ref();
     // A PSSM query is one batch, whose size NCBI does not read (`BATCH_SIZE`; tblastn_app.cpp:
     // 208-221 reads it for a FASTA query only).

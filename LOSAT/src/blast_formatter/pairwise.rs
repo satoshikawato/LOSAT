@@ -3305,10 +3305,15 @@ fn validate_object_hits<'r>(
                     .iter()
                     .any(|query| matches!(query, SeqKey::Subject(_)));
             let check_frees = ungapped && !nucleotide && zero_len_queries[q];
+            // The block's query (`QueryLookups::block_query`: the query's own record, an earlier
+            // query Bioseq that holds its best id, or the sequence that a query location's Seq-id
+            // finds), whose record the report shows (`Query=`, `Length=`) and whose length the
+            // writers take (`block_queries`, `TblastxPairwiseQuery::query_length`).
+            let block_query = lookups.entry(queries, pq.block);
             // The query rows of the other molecule than the subjects' or the section's rows'
             // (`other_query_rows`), whose merge NCBI may not finish (`refuse_other_row_section`).
             let other_rows = other_query_rows(
-                lookups.entry(queries, pq.block),
+                block_query,
                 &pq.hsp_queries,
                 (queries, lookups),
                 (subject_bioseqs, sources, &pq.runs),
@@ -3362,7 +3367,7 @@ fn validate_object_hits<'r>(
                 &q_run_parsed,
                 (translated, db.is_some()),
                 (nucleotide, rows_nucleotide),
-                usize::try_from(queries[q].length).unwrap_or(0),
+                usize::try_from(block_query.length).unwrap_or(0),
                 &other_rows,
                 check_frees,
                 has_self_hit,
@@ -4513,7 +4518,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// a section with a self-hit, whose merge leaves out the subject's rows, and an ungapped protein
 /// section whose HSP of length 0 the merge frees and reads. The self-hit's section is the one
 /// that the object's writer builds (`object_rows`: `rows`, `rows_nucleotide`; `db_subjects` for
-/// subjects of a database), of the query whose record has `query_length` letters. `parsed` holds
+/// subjects of a database), of the block's query, whose record has `query_length` letters (the
+/// writer's `TblastxPairwiseQuery::query_length`, `validate_object_hits`). `parsed` holds
 /// the runs' subjects with parsed Seq-ids, whose hits join as the report's; the HSPs are the
 /// writer's (with the `seq_` scores that `-sorthits 3` compares, `build_query_hits`), its query
 /// rows of the other molecule `other_rows` marked (review R-L2Q-3a M-1: a protein query row's

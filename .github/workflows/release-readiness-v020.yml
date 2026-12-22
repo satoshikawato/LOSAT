@@ -74,7 +74,7 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-wasip1, wasm32-wasip1-threads
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.21.0
 
@@ -132,10 +132,16 @@ jobs:
       - name: Clippy
         run: cd LOSAT && cargo clippy --all-targets --all-features --locked -- -D warnings
 
+      # The test profile as ci.yml and platform-checks.yml build it: opt-level 3, line tables only.
+      # The first dispatch (run 50616270063, 2026-12-20) built it with the profile's own settings
+      # (opt-level 1, full debug information), every test binary on this one runner, and the runner
+      # received a shutdown signal almost 4 minutes into that build (exit 143).
       - name: Tests
         run: cd LOSAT && cargo test --locked --all-features
         env:
           LOSAT_BLASTX_WORKER_LOG: ${{ runner.temp }}/blastx-worker.log
+          CARGO_PROFILE_TEST_OPT_LEVEL: '3'
+          CARGO_PROFILE_TEST_DEBUG: line-tables-only
 
       - name: Package the crate and verify the clean install
         run: |
@@ -266,7 +272,7 @@ jobs:
           toolchain: 1.92.0
           targets: wasm32-wasip1
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.21.0
 
@@ -315,7 +321,7 @@ jobs:
           toolchain: 1.92.0
           targets: wasm32-wasip1-threads
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.21.0
 
@@ -436,7 +442,7 @@ jobs:
           fi
           test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
 
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: ${{ matrix.wasm }}
         with:
           node-version: 24.21.0
@@ -486,10 +492,10 @@ jobs:
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: 1.92.0
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-deny@0.20.2
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.21.0
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -578,7 +584,7 @@ jobs:
         with:
           toolchain: 1.92.0
 
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-cyclonedx@0.5.9
 

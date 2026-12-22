@@ -1909,6 +1909,60 @@ fn makeprofiledb_output_name_is_resolved_like_a_database_name() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
+// makeprofiledb's removal looks for a relative `-out` along the whole search path, as NCBI 2.17.0
+// does, and keeps a database of the name that it finds beyond the working directory (in the
+// folder of the registry's `[BLAST] BLASTDB` here, where NCBI removes its volume files): the run
+// still reads the files of that database to find it, so a `-logfile` at one of them is refused, as
+// are the working directory's files of the name and a name from the root.
+#[test]
+fn makeprofiledb_relative_output_is_looked_for_in_the_registry_folder() {
+    let dir = fresh_dir("output-db-profile-registry");
+    let cwd = std::env::current_dir().unwrap();
+    assert!(!cwd.join("d41oa-kept.pin").exists());
+    let list = dir.join("l.lst");
+    std::fs::write(&list, b"a.smp\n").unwrap();
+    write_volume_files(&dir, "d41oa-kept", &["pin", "phr", "psq"]);
+    let conf = dir.join("blastdb.ini");
+    std::fs::write(
+        &conf,
+        format!("[BLAST]\nBLASTDB={}\n", registry_value(&dir)),
+    )
+    .unwrap();
+    let words = |out: &std::path::Path| -> Vec<OsString> {
+        vec![
+            "-conffile".into(),
+            conf.clone().into_os_string(),
+            "-in".into(),
+            list.clone().into_os_string(),
+            "-out".into(),
+            out.as_os_str().to_os_string(),
+            "-dbtype".into(),
+            "rps".into(),
+        ]
+    };
+    let relative = words(std::path::Path::new("d41oa-kept"));
+    for name in ["d41oa-kept.pin", "d41oa-kept.pal"] {
+        assert!(
+            refused("makeprofiledb", &relative, &dir.join(name)),
+            "{name}"
+        );
+    }
+    assert!(refused(
+        "makeprofiledb",
+        &relative,
+        &cwd.join("d41oa-kept.pal")
+    ));
+    let rooted = words(&dir.join("d41oa-kept"));
+    assert!(refused(
+        "makeprofiledb",
+        &rooted,
+        &dir.join("d41oa-kept.pin")
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // Directory walks (NCBI 2.17.0):
 // `blastdbcmd -list` opens the databases that its walk finds for the `-list_outfmt` letters that
 // read them, `-remove_redundant_dbs` reads the alias files, `blastdbcheck -dir` checks each

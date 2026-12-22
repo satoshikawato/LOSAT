@@ -13,5 +13,6 @@ cargo install \
   --root "${PREFIX}" \
   --path .
 
-# Only `losat`: NCBI's program names would clash with the files of the `blast` package in an
-# environment that holds both; users who want them run `losat --install-shims DIR` (README).
+# Only `losat`: NCBI's program names would clash with the files of Bioconda's `blast` and
+# `rpsbproc` packages in an environment that holds them; users who want the names run
+# `losat --install-shims DIR` (LOSAT's packaging/bioconda/README.md, "Program names").

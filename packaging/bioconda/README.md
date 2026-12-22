@@ -80,8 +80,9 @@ The proposed recipe deliberately stays small:
 - opt in to `linux-aarch64` and `osx-arm64` in addition to Bioconda's default
   x86_64 Linux/macOS builds.
 
-The recipe installs the native `losat` executable only; the Wasm modules, the Web GUI and the Rust library API are not part of it, and
-remote search (`-remote`) is not provided.
+The recipe installs the native `losat` executable only; the Wasm modules, the
+Web GUI and the Rust library API are not part of it, and remote search
+(`-remote`) is not provided.
 
 ## Pre-tag audit boundary
 
@@ -92,4 +93,12 @@ passes its platform builds and is merged.
 
 ## Program names
 
-`build.sh` installs `losat` only, not NCBI's program names (`blastn`, `makeblastdb`, ...): in `$PREFIX/bin` they would clash with the files of the `blast` package when both are installed in one environment. Users who want the names run `losat --install-shims DIR` with a folder of their own and put it on `PATH` ([Moving from NCBI BLAST+](../../docs/manual/src/from-ncbi-blast.md)). The v0.2.0 recipe in `bioconda-recipes` ([#73825](https://github.com/bioconda/bioconda-recipes/pull/73825)) also installs `losat` only.
+`build.sh` installs `losat` only, not NCBI's program names (`blastn`,
+`makeblastdb`, ...). In `$PREFIX/bin`, 21 of them would clash with the files of
+Bioconda's `blast` package and `rpsbproc` with its `rpsbproc` package, in an
+environment that holds them. Users who want the names run
+`losat --install-shims DIR` with a folder of their own and put it on `PATH`
+([Coming from NCBI BLAST+](../../docs/manual/src/from-ncbi-blast.md)). The
+v0.2.0 recipe proposed in bioconda-recipes
+([#73825](https://github.com/bioconda/bioconda-recipes/pull/73825)) also
+installs `losat` only.

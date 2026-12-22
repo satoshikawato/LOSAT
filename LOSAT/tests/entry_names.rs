@@ -596,8 +596,8 @@ fn blastx_refuses_a_subject_over_5_000_000_residues_in_one_form() {
 // The bioconda recipe's tests run `losat <program> -version` for every program, and its
 // description names them: a program added to `PROGRAMS` goes into the recipe too (makembindex
 // had been left out of it). The package holds `losat` only, not NCBI's program names, which would
-// clash with the `blast` package (`packaging/bioconda/build.sh`). Not in a crate built from its
-// package, which has no recipe.
+// clash with Bioconda's `blast` and `rpsbproc` packages (`packaging/bioconda/build.sh`). Not in a
+// crate built from its package, which has no recipe.
 #[test]
 fn the_bioconda_recipe_tests_every_program() {
     let recipe =

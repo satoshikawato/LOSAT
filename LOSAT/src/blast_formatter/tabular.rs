@@ -756,7 +756,7 @@ impl<'r> QueryEntry<'r> {
     }
 
     /// The query of the location of the Seq-id `id` whose sequence is this one.
-    fn at_location(mut self, id: &ParsedSeqId) -> Self {
+    pub(super) fn at_location(mut self, id: &ParsedSeqId) -> Self {
         self.location = Some(id.clone());
         self.request_bioseq = false;
         self
@@ -5097,7 +5097,9 @@ pub(super) struct PrefetchAligns<'p, 'a> {
 /// format but `-outfmt 11` takes them (`ObjectInputs`): its query Bioseqs, or the sequences that
 /// NCBI's scope gives for the locations of a `seq-loc-list` (`located_queries`, refused in the
 /// formats `format` where NCBI asks its servers for one), after the prefetch of the object's
-/// Seq-aligns `aligns` (`None`: a lookup again of an earlier object's locations).
+/// Seq-aligns `aligns` (`None`: the locations alone, as a later XML2/JSON object looks object 1's
+/// locations of a database up again; one of the `-subject` Bioseqs reads object 1's answer,
+/// `Document::obj1_taken`).
 pub(super) fn object_queries<'r>(
     inputs: &ObjectInputs<'_>,
     queries: &'r Queries,

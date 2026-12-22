@@ -607,9 +607,9 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     // refused both): after NCBI's prefetch of a Seq-align whose subject is `ref|XP_000002.1|`,
     // the location `gb|AB000001.1|` takes that subject's Bioseq, found before, which holds it
     // exactly (`Mm3`) or by `gb|AB000001.1|NAMEX` (`Mm2`); where the prefetch makes no lookup,
-    // the data source's first added holder of its handle; a lookup again of an earlier object's
-    // locations (`None`) replays them alone in a fresh scope, so the same (the build before
-    // refused it: the Bioseqs found before were not known).
+    // the data source's first added holder of its handle, and so the locations alone (`None`, as
+    // `-outfmt 11` looks them up; a later XML2/JSON object reads object 1's answer instead,
+    // `Document::obj1_taken`, cell `A3_15`; the build before refused it).
     let align = {
         let text = format!(
             "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ {gb1}, \

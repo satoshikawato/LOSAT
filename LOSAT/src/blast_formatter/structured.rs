@@ -450,6 +450,12 @@ pub(super) struct Document {
     /// clears only unresolved ones), so a query Bioseq of a later object with one of these
     /// Seq-ids (a PSI-BLAST round's PSSM) is that sequence and never conflicts.
     obj1_located: Vec<ParsedSeqId>,
+    /// The `-subject` Bioseq (position in `head.subjects`) that each of `obj1_located` took in
+    /// object 1's scope after NCBI's lookups before it (the prefetch's, `SubjectScope`), `None`
+    /// for a database's sequence: the handle that the scope kept, which a later object's query
+    /// of that Seq-id gets (cell `A3_15` of line RG-F3 item WKF-L3, NCBI BLAST+ 2.17.0: the
+    /// Bioseq that object 1's prefetch found, not the data source's first holder).
+    obj1_taken: Vec<Option<usize>>,
     /// The `-subject` Bioseqs (positions in `head.subjects`) that the row lookups of the objects
     /// before noted (`ScopeBioseqs::untitled_ties`), XML2/JSON only: NCBI formats every object in
     /// one scope there, which keeps the Seq-id that a lookup bound to an earlier added Bioseq, so
@@ -807,6 +813,7 @@ impl Document {
                 stale_queries: Vec::new(),
                 obj1_queries: None,
                 obj1_located: Vec::new(),
+                obj1_taken: Vec::new(),
                 subject_ties: Vec::new(),
                 added_query_counts: Vec::new(),
                 held_iters: Vec::new(),
@@ -932,6 +939,18 @@ impl Document {
                     .next()
                     .filter(|id| query_scope.located_in_obj1(id));
                 if let (Some(id), Some(obj1)) = (kept_id, self.obj1_queries.as_ref()) {
+                    // A `-subject` Bioseq that object 1's location took: the scope's kept handle.
+                    let taken = self
+                        .obj1_located
+                        .iter()
+                        .zip(&self.obj1_taken)
+                        .find(|(kept, _)| compare(kept, id) == Sic::Yes)
+                        .and_then(|(kept, &taken)| Some((kept, taken?)));
+                    if let Some((kept, at)) = taken {
+                        let entry = QueryEntry::new(subject_bioseqs[at], self.head.believe);
+                        entries.push(entry.at_location(kept).kept());
+                        continue;
+                    }
                     let located = match &mut obj1_entries {
                         Some(located) => located,
                         None => obj1_entries.insert(object_queries(
@@ -1476,12 +1495,20 @@ impl Document {
         if is_xml2 && located && self.obj1_queries.is_none() {
             // Object 1 (`remember_obj1_queries` follows it): the Seq-ids whose handles its
             // query locations resolved stay in the XML2/JSON scope.
-            self.obj1_located = queries
+            let located = queries
                 .iter()
                 .filter(|query| query.found())
-                .filter_map(QueryEntry::location)
-                .cloned()
-                .collect();
+                .filter_map(|query| Some((query.location()?, query.bioseq())));
+            (self.obj1_located, self.obj1_taken) = located
+                .map(|(id, bioseq)| {
+                    let taken = bioseq.and_then(|bioseq| {
+                        subject_bioseqs
+                            .iter()
+                            .position(|subject| subject.place() == bioseq.place())
+                    });
+                    (id.clone(), taken)
+                })
+                .unzip();
         }
         Ok(())
     }

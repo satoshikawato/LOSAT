@@ -456,7 +456,8 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
 /// Item WKF-L3 of line RG-F3, review 1 M1: a query location's own Seq-id makes no record before
 /// the `-subject` Bioseqs' adds (`x_ExtractQueries` keeps the location; cells `LxU_gp` and
 /// `LxU_pg`, NCBI BLAST+ 2.17.0 rc 0, each twice): of the `-subject` Bioseqs `gb||AB12` and
-/// `prf||AB12`, `pir|AB12|` finds the last added, also after a location `gb||AB12`. Review 2 H-1:
+/// `prf||AB12`, both found before by NCBI's prefetch of the Seq-aligns' subjects, `pir|AB12|`
+/// finds the last added, also after a location `gb||AB12`. Review 2 H-1:
 /// `-outfmt 11` looks each location and then each subject up among the Bioseqs found before
 /// first (`archive_located`; cells `Lx_gp`, `LxU_pg` and `LxU_gp` at `-outfmt 11`, NCBI BLAST+
 /// 2.17.0 rc 0, each twice): after a location `gb||AB12`, `pir|AB12|` and both subjects take
@@ -465,7 +466,8 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
 /// the locations `gb||AB12`, `prf||AB12` and `ref|XP_000009.1|` the subject {`prf||AB12`,
 /// `ref|XP_000009.1|`} takes `gb||AB12`. Review 2b L-a (cell `La2`): of two holders of
 /// `gb|AB000001.1|`, the one a location found before is taken, in every format's lookups of the
-/// locations (review 6 H-1: one scope per object, `SubjectScope`).
+/// locations (review 6 H-1: one scope per object, `SubjectScope`, whose lookups replay NCBI's
+/// prefetch, locations and rows in order: cells `Mm1`, `Qx`, `Pa` and `Pd`).
 #[test]
 fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     use crate::report::serial::asn_input::Names;
@@ -511,6 +513,23 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
         assert!(posts.is_empty(), "{posts:?}");
         value.unwrap()
     };
+    let seq_align = |query: &str, subject: &str| {
+        let text = format!(
+            "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ \
+             {query}, {subject} }}, starts {{ 0, 0 }}, lens {{ 4 }} }} }}"
+        );
+        let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+        assert!(posts.is_empty(), "{posts:?}");
+        value.unwrap()
+    };
+    // The Seq-aligns of cells `LxU_gp` and `LxU_pg`, both of the second location's result set
+    // (NCBI's prefetch finds both `-subject` Bioseqs before the locations' lookups); the first
+    // alone is cell `Mm1`'s and cell `Qx`'s.
+    let pir_aligns = [seq_align(pir_loc, gb), seq_align(pir_loc, prf)];
+    let lxu = pir_aligns
+        .each_ref()
+        .map(|value| V::new(named::SEQ_ALIGN, value));
+    let lxu_sets = [0..0, 0..2];
     fn two(set: V<'_>) -> Vec<Bioseq<'_>> {
         let item = |n| set.field(member::bioseq_set::SEQ_SET).item(n).unwrap();
         (0..2).map(|n| Bioseq::of(item(n).choice().1)).collect()
@@ -537,7 +556,9 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     for order in [[gb, prf], [prf, gb]] {
         let value = read_set(order[0], order[1]);
         let subjects = two(V::new(named::BIOSEQ_SET, &value));
-        let Located::Found(entries) = located_queries(&inputs, &subjects, &queries, None).unwrap()
+        let lxu_plan = Some(plan(&lxu_sets, &lxu, true));
+        let Located::Found(entries) =
+            located_queries(&inputs, &subjects, &queries, lxu_plan).unwrap()
         else {
             panic!("both locations name a -subject Bioseq ({order:?})");
         };
@@ -603,6 +624,46 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     let place = |entry: &QueryEntry<'_>| entry.bioseq().map(Bioseq::place);
     assert_eq!(place(&entries[0]), Some(subjects[0].place()));
     assert_eq!(place(&entries[1]), Some(subjects[0].place()));
+    // Review 6 H-1, cell `Mm1` (`LxU_gp` without its Seq-align of `prf||AB12`, NCBI BLAST+
+    // 2.17.0 rc 0, each twice; the build before refused it): NCBI's prefetch finds S0 alone, so
+    // the location `pir|AB12|` takes S0, found before, and so does the rows' query `pir|AB12|`
+    // ("Query= AB12 query gb name AB12" twice; qseqid `gb||AB12`).
+    let value = read_set(gb, prf);
+    let subjects = two(V::new(named::BIOSEQ_SET, &value));
+    let mm1_sets = [0..0, 0..1];
+    let mm1_plan = Some(plan(&mm1_sets, &lxu[..1], true));
+    let Ok(Located::Found(entries)) = located_queries(&inputs, &subjects, &queries, mm1_plan)
+    else {
+        panic!("both locations of Mm1 name a -subject Bioseq");
+    };
+    assert_eq!(place(&entries[0]), Some(subjects[0].place()));
+    assert_eq!(place(&entries[1]), Some(subjects[0].place()));
+    let rows = ScopeBioseqs::new(&entries, &subjects, &loaders);
+    assert_eq!(
+        rows.subjects_holding(&OwnKeys::of(pir), pir),
+        Ok(Some(Finds::One(0)))
+    );
+    assert_eq!(rows.queries_holding(pir), Ok(Some(Finds::One(0))));
+    // Review 6 H-1, cell `Qx` (NCBI BLAST+ 2.17.0 rc 0, each twice; the build before refused it):
+    // of S0 {`pir|AB12|`} and S1 {`gb||AB12`}, NCBI's prefetch finds S1, so the location
+    // `pir|AB12|` takes S1, found before, which holds it weakly, over S0, the data source's
+    // exact holder; the rows' query `pir|AB12|` reads that answer ("Query= AB12 query prf name
+    // AB12", S1's title; qseqid `gb||AB12`).
+    let value = read_set(pir_loc, gb);
+    let subjects = two(V::new(named::BIOSEQ_SET, &value));
+    let qx_sets = [0..1];
+    let qx_plan = Some(plan(&qx_sets, &lxu[..1], true));
+    let Ok(Located::Found(entries)) = located_queries(&inputs, &subjects, &lone_pir, qx_plan)
+    else {
+        panic!("the location of Qx names a -subject Bioseq");
+    };
+    assert_eq!(place(&entries[0]), Some(subjects[1].place()));
+    let rows = ScopeBioseqs::new(&entries, &subjects, &loaders);
+    assert_eq!(
+        rows.subjects_holding(&OwnKeys::of(pir), pir),
+        Ok(Some(Finds::One(1)))
+    );
+    assert_eq!(rows.queries_holding(pir), Ok(Some(Finds::One(0))));
     // Review 5 M-m (cells `Mm2` and `Mm3`, NCBI BLAST+ 2.17.0 rc 0, each twice; the build before
     // refused both): after NCBI's prefetch of a Seq-align whose subject is `ref|XP_000002.1|`,
     // the location `gb|AB000001.1|` takes that subject's Bioseq, found before, which holds it
@@ -610,30 +671,12 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     // the data source's first added holder of its handle, and so the locations alone (`None`, as
     // `-outfmt 11` looks them up; a later XML2/JSON object reads object 1's answer instead,
     // `Document::obj1_taken`, cell `A3_15`; the build before refused it).
-    let align = {
-        let text = format!(
-            "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ {gb1}, \
-             {} }}, starts {{ 0, 0 }}, lens {{ 4 }} }} }}",
-            refseq(2)
-        );
-        let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
-        assert!(posts.is_empty(), "{posts:?}");
-        value.unwrap()
-    };
+    let align = seq_align(gb1, &refseq(2));
     let alignments = [V::new(named::SEQ_ALIGN, &align)];
     let sets = [0..1];
     let lone_gb1 = located(&[gb1]);
     let gb1_named = "genbank { name \"NAMEX\", accession \"AB000001\", version 1 }";
-    let named_align = {
-        let text = format!(
-            "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ \
-             {gb1_named}, {} }}, starts {{ 0, 0 }}, lens {{ 4 }} }} }}",
-            refseq(2)
-        );
-        let (value, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
-        assert!(posts.is_empty(), "{posts:?}");
-        value.unwrap()
-    };
+    let named_align = seq_align(gb1_named, &refseq(2));
     let named_alignments = [V::new(named::SEQ_ALIGN, &named_align)];
     let mm2 = read_set(gb1, &format!("{gb1_named}, {}", refseq(2)));
     let mm3 = read_set(
@@ -703,6 +746,111 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
         // refused it).
         assert_eq!(taken(Some(plan(&sets, &named_alignments, true))), Some(1));
     }
+    // The rows of cells `Pa` (S0 {`gb|AB000001.1|`}, S1 {`gb|AB000004.1|`, `gb|AB000001.1|`};
+    // Seq-aligns of `gb|AB000004.1|` then `gb|AB000001.1|`) and `Pd` (S0 {`gb|AB000004.1|`}, S1
+    // {`gb|AB000001.1|`, `gb|AB000004.1|`}; the Seq-aligns' subjects in the other order), NCBI
+    // BLAST+ 2.17.0 rc 0, each twice, with the prefetch and with `PRE_FETCH_SEQS_LIMIT=0`; their
+    // query is a location here that no `-subject` Bioseq holds. NCBI's prefetch resolves each
+    // family's first id by the data source, whatever was found before (`GetBlobs`), so the second
+    // row takes S0, its first added holder; without the prefetch the rows' lookups in order take
+    // S1, found at the first row.
+    let q1 = "local str \"Query_1\"";
+    let lone_q1 = located(&[q1]);
+    let gb4 = "genbank { accession \"AB000004\", version 1 }";
+    for (first, second) in [(gb4, gb1), (gb1, gb4)] {
+        let value = read_set(second, &format!("{first}, {second}"));
+        let subjects = two(V::new(named::BIOSEQ_SET, &value));
+        let aligns = [seq_align(q1, first), seq_align(q1, second)];
+        let alignments = aligns.each_ref().map(|row| V::new(named::SEQ_ALIGN, row));
+        let row_ids: Vec<_> = iter_set(&alignments, false)
+            .map(|align| align.seq_id(1).unwrap())
+            .collect();
+        let sets = [0..2];
+        for (runs, second_at) in [(true, 0), (false, 1)] {
+            let Ok(Located::Found(entries)) = located_queries(
+                &inputs,
+                &subjects,
+                &lone_q1,
+                Some(plan(&sets, &alignments, runs)),
+            ) else {
+                panic!("a location of a local id that none holds is not looked up elsewhere");
+            };
+            assert!(!entries[0].found());
+            let scope = entries[0]
+                .subject_scope
+                .clone()
+                .expect("a location's entry reads the object's scope");
+            let kept_at =
+                |id: &ParsedSeqId| scope.lookup(&subjects, &OwnKeys::of(id), id, scope.blockers());
+            assert_eq!(kept_at(row_ids[0]), Ok(Some(Finds::One(1))), "{first}");
+            assert_eq!(
+                kept_at(row_ids[1]),
+                Ok(Some(Finds::One(second_at))),
+                "{first}, prefetch {runs}"
+            );
+        }
+    }
+}
+
+/// Review 2b M-1 of line RG-F3 item WKF-L3 (cell `M1c`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt 11`,
+/// each twice) in the one `-subject` scope of an object (`SubjectScope`, review 6 H-1): a handle
+/// keeps the answer of its first lookup. Of S0 {`gb||AB12`} and S1 {`prf||AB12`,
+/// `ref|XP_000009.1|`}, after the location `gb||AB12` (S0) the location `prf||AB12` takes S0,
+/// found before, which holds it weakly; the location `ref|XP_000009.1|` then finds S1, which
+/// holds `prf||AB12` itself; the lookup of S1's best id (`WriteArchive`) and a reader of the
+/// scope still take S0 for `prf||AB12` (NCBI writes S0 for both subjects).
+#[test]
+fn subject_scope_keeps_a_resolved_handle() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    let seq = |ids: &str, letters: &str| {
+        format!(
+            "seq {{ id {{ {ids} }}, descr {{ title \"t\" }}, inst {{ repr raw, mol aa, length 4, \
+             seq-data ncbieaa \"{letters}\" }} }}"
+        )
+    };
+    let text = format!(
+        "Bioseq-set ::= {{ seq-set {{ {}, {} }} }}",
+        seq("genbank { name \"AB12\" }", "MKVL"),
+        seq(
+            "prf { name \"AB12\" }, other { accession \"XP_000009\", version 1 }",
+            "MKVW"
+        )
+    );
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let subjects: Vec<Bioseq<'_>> = (0..2)
+        .map(|n| {
+            Bioseq::of(
+                set.field(member::bioseq_set::SEQ_SET)
+                    .item(n)
+                    .unwrap()
+                    .choice()
+                    .1,
+            )
+        })
+        .collect();
+    let gb = subjects[0].ids().next().unwrap();
+    let mut held = subjects[1].ids();
+    let (prf, ref9) = (held.next().unwrap(), held.next().unwrap());
+    let one = |at| Ok(Some(Finds::One(at)));
+    let mut scope = SubjectScope::new(true, &subjects, &[gb, prf, ref9]);
+    assert_eq!(scope.find(&subjects, gb), one(0));
+    assert_eq!(scope.find(&subjects, prf), one(0));
+    assert_eq!(scope.find(&subjects, ref9), one(1));
+    assert_eq!(scope.found, [true, true]);
+    let best = subjects[1].best_id().unwrap();
+    assert_eq!(scope.find(&subjects, best), one(0));
+    assert_eq!(
+        scope.lookup(&subjects, &OwnKeys::of(prf), prf, scope.blockers()),
+        one(0)
+    );
+    assert_eq!(
+        scope.lookup(&subjects, &OwnKeys::of(ref9), ref9, scope.blockers()),
+        one(1)
+    );
 }
 
 #[test]

@@ -156,8 +156,22 @@ WF-2 で確定した中身と持ち方は §9（表に SHA-256 は持たない�
    | BLASTP / BLASTX / PSI-BLAST | `small-proteins` | RecA 3 本、RadA、RAD51、DMC1、当たらないリゾチーム（UniProtKB/Swiss-Prot 2026_04） | P16971、BLASTX はその CDS |
    | TBLASTN / TBLASTX | `small-reca-regions` | 3 つの細菌の recA とその両側の約 500 nt、当たらない thyA（RefSeq） | 同上（TBLASTN は P16971、TBLASTX は CDS） |
 
-   既定の option での `-outfmt 6` は NCBI BLAST+ 2.17.0 の出力とバイト単位で一致する：`web/app/scripts/small-example-digests.mjs` が
-   NCBI の実行ファイルから行数と SHA-256 の表を作り、`tests/e2e/small-examples.spec.ts` がエンジン入りの build で比べる。
+   既定の option での `-outfmt 0`・`6`・`7` は NCBI BLAST+ 2.17.0 の出力とバイト単位で一致する。違うのは `-outfmt 0` と `7` の 1 行目の
+   版だけで、LOSAT は自分の版を書く（`BLASTN (LOSAT 0.2.0)`、NCBI は `BLASTN 2.17.0+`。`LOSAT/src/wording.rs`）。
+   `web/app/scripts/small-example-digests.mjs` が NCBI の実行ファイルから行数と SHA-256 の表（`domain/small-example-digests.ts`）を作る。
+   `tests/e2e/small-examples.spec.ts` は画面からの検索の `-outfmt 6` を、`tests/unit/self-test-engine.test.ts` は 3 つの出力を表と比べる。
+
+   **self-test**（REQ-19）は、利用者が押したときに、同じ 6 つの検索をその browser のエンジンで走らせて同じ表と比べる
+   （`application/self-test-run.ts`）。各 mode を、Auto が大きな検索に使う thread 数と 1 thread で 1 回ずつ（Auto が大きな検索にも
+   1 thread を選ぶ機器では 1 回だけ）。比べる前に 1 行目の LOSAT の版だけを NCBI の版に戻し、ほかのバイトはすべて比べる。検索や tool が
+   動いているか待っている間は始めない。動いている間は run と同じ場所（`Coordinator.withEngine`）でエンジンを占有し、その間に押された
+   検索は待ち行列で待つ。出力は memory に置き、run の一覧・結果・保存領域には何も残さず、どこにも送らない。例の FASTA と表は、押したときに
+   読み込む。読み込みを待っている間も、Cancel はすぐに終える。読み込めなかったときは、もう一度 Start を押すことを先に、page の再読み込みを
+   後に勧める。画面（`ui/SelfTestPanel.vue`）はフッターの「Test this browser」で開く。始まり・終わり・始められない理由を画面読み上げに
+   1 回ずつ伝え、閉じると取り消す（見えないところでエンジンを占有しない）。待ち行列の検索、run の archive から作る出力、Make database は
+   「Waiting for the self-test」と出す（Make database は押したときから）。
+   画面・中身・例・表のファイルはどれも release の一覧（`/release.json`）に入り、release を保存したブラウザではネットワークなしで動く
+   （計画 5.9、`tests/e2e/offline.spec.ts`）。動いている間に「Update」を押すと、読み込み直す前に尋ねる。
 2. **SHA-256 は表に持たない**。RefSeq Targeted Loci は release ごとに変わり（Last-Modified 2026-10-27）、UniProt も release ごとに
    変わる（2026_03）ので、固定した hash は次の release で Example を壊す。表は URL、その場の一文の大きさ（「Downloads 8.0 MB from
    ftp.ncbi.nlm.nih.gov」、実測の値）、ファイル名、出典と利用条件だけ。保存した写しが来たものを記録する：URL、版（FTP は

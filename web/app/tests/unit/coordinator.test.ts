@@ -5,6 +5,7 @@ import {
   ARCHIVE_STREAM,
   CUSTOM_OUTPUT,
   OUTPUT_FORMATS,
+  type DirectoryFile,
   type MessagePlace,
   type OutputFormat,
   type OutputPlace,
@@ -28,6 +29,8 @@ import {
   type StartResult,
   type ToolRunOptions,
   type ToolRunResult,
+  type ToolValidateOptions,
+  type ToolValidation,
   type ValidationResult,
 } from 'losat/ports';
 import { BlastFormatterDraft } from '../../src/application/blast-formatter-draft';
@@ -47,7 +50,7 @@ import { countsLockName, countsUrl, type CountsOrigin } from '../../src/domain/c
 import { archiveFileName, archiveMediaType, archiveOutput, formatFileName } from '../../src/domain/output-format';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore } from '../../src/infra/data/counts-store';
-import type { RunStatus } from '../../src/domain/run';
+import type { RunStatus, ToolRunSnapshot } from '../../src/domain/run';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, FAKE_MARKER } from '../../src/infra/fake/fake-engine';
@@ -1690,6 +1693,22 @@ class ToolEngine extends ManualEngine {
   }
 }
 
+/** A ToolEngine that checks the words of Tools' runs (`validateTool`) and keeps the names and the files of each one's directory. */
+class FormatArchiveEngine extends ToolEngine {
+  readonly validated: Array<readonly string[]> = [];
+  readonly toolFiles: Array<readonly DirectoryFile[]> = [];
+
+  validateTool(_argv: readonly string[], options: ToolValidateOptions = {}): Promise<ToolValidation> {
+    this.validated.push((options.directory ?? []).map((file) => file.name));
+    return Promise.resolve({ ok: true });
+  }
+
+  override async runTool(argv: readonly string[], options: ToolRunOptions = {}): Promise<ToolRunResult> {
+    this.toolFiles.push(options.directory ?? []);
+    return super.runTool(argv, options);
+  }
+}
+
 /** A search of the ManualEngine run to its end. */
 async function completedSearch(engine: ManualEngine, coordinator: Coordinator, search: SearchRequest = request): Promise<string> {
   const runId = (await coordinator.enqueue(search)).runId!;
@@ -1982,7 +2001,100 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
     expect(before.argv).toEqual(['blast_formatter', '-archive', archiveFileName(snapshot), '-outfmt', '5', '-conffile', 'settings.ini']);
     await coordinator.format(runId, '5');
     expect(engine.toolRuns[0]!.argv).toEqual(before.argv);
-    expect(engine.toolRuns[0]!.directory).toEqual([archiveFileName(snapshot), 'settings.ini']);
+    // The registry, then the archive (`archiveReads`, as Format Archive's archive of this session is read; the order has no effect).
+    expect(engine.toolRuns[0]!.directory).toEqual(['settings.ini', archiveFileName(snapshot)]);
+  });
+
+  // Line WPUB-COLTITLE, item COLTITLE-FASESSION (2026-12-22): Format Archive's archive of a search of this session is read
+  // as a format made from it is (`archiveReads`): with the files that the search keeps for its archive, its registry file
+  // under its -conffile name and its BLASTDB; a file of the run's own of one of those names is the one that it reads.
+  describe("Format Archive's archive of a search of this session", () => {
+    const database = { name: 'mydb/db', folder: 'mydb', kind: 'protein', fileCount: 2, totalBytes: 6, taxdb: false, sqlite: false, blastdbEnv: 'mydb' } as const;
+    const dbFiles = () => [
+      { name: 'mydb/db.pin', file: new Blob(['pin']) },
+      { name: 'mydb/db.psq', file: new Blob(['psq']) },
+    ];
+    const dbSearch = (): SearchRequest => ({ program: 'blastp', query: { text: '>q\nMKV\n' }, database, files: dbFiles(), parameters: [], requestedThreads: 'auto' });
+    const toolSnapshotOf = (coordinator: Coordinator, runId: string): ToolRunSnapshot =>
+      coordinator.state.get().runs.find((run) => run.snapshot.runId === runId)!.snapshot as ToolRunSnapshot;
+    /** Format Archive's request for the archive of `search` (`archiveOf`), or for the same bytes as a chosen file (no `archiveOf`). */
+    const formatArchive = async (coordinator: Coordinator, search: string, own: ToolRequest['directory'] = [], session = true): Promise<ToolRequest> => {
+      const name = archiveFileName(viewOf(coordinator, search)!.snapshot);
+      const file = await coordinator.getArchiveFile(search, name);
+      return {
+        tool: 'blast_formatter',
+        stage: 'format',
+        argv: ['blast_formatter', '-archive', name, '-outfmt', '6 qseqid sseq'],
+        directory: [{ name, file, origin: session ? { kind: 'archive', runNumber: 1 } : { kind: 'picked' } }, ...own],
+        ...(session ? { archiveOf: search } : {}),
+      };
+    };
+
+    it("is read with the search's database files, registry file and BLASTDB; the run's own file of a name wins", async () => {
+      const engine = new FormatArchiveEngine();
+      engine.startResult = startOf({ conffile: 'settings.ini' });
+      const { coordinator } = setup(engine);
+      const search = await completedSearch(engine, coordinator, { ...dbSearch(), extra: ['-conffile', 'settings.ini'], conffile: new File(['[BLAST]\n'], 'my settings.ini') });
+      const entry = sessionArchiveOf(viewOf(coordinator, search)!)!;
+      expect(entry.blastdb).toBe('mydb');
+      const name = entry.name;
+      const mine = new Blob(['mine']);
+      const queued = await coordinator.enqueueTool(await formatArchive(coordinator, search, [{ name: 'mydb/db.psq', file: mine, origin: { kind: 'picked' } }]));
+      expect(queued.ok).toBe(true);
+      await waitFor(coordinator, queued.runId!, 'completed');
+      const names = ['mydb/db.pin', 'settings.ini', name, 'mydb/db.psq'];
+      expect(engine.validated).toEqual([names]);
+      expect(engine.toolRuns[0]).toEqual({ argv: ['blast_formatter', '-archive', name, '-outfmt', '6 qseqid sseq'], directory: names, blastdb: 'mydb' });
+      // The run's own file, not the search's of the same name.
+      expect(engine.toolFiles[0]!.find((file) => file.name === 'mydb/db.psq')!.file).toBe(mine);
+      const snapshot = toolSnapshotOf(coordinator, queued.runId!);
+      expect(snapshot.directory.map((entry) => [entry.name, entry.origin])).toEqual([
+        ['mydb/db.pin', { kind: 'read', runNumber: 1 }],
+        ['settings.ini', { kind: 'read', runNumber: 1 }],
+        [name, { kind: 'archive', runNumber: 1 }],
+        ['mydb/db.psq', { kind: 'picked' }],
+      ]);
+      expect(snapshot.blastdb).toBe('mydb');
+
+      // The same archive chosen as a file is read with the run's own files only, and no BLASTDB, as before.
+      const chosen = await coordinator.enqueueTool(await formatArchive(coordinator, search, [], false));
+      await waitFor(coordinator, chosen.runId!, 'completed');
+      expect(engine.toolRuns[1]).toEqual({ argv: ['blast_formatter', '-archive', name, '-outfmt', '6 qseqid sseq'], directory: [name] });
+      expect(toolSnapshotOf(coordinator, chosen.runId!).blastdb).toBeUndefined();
+    });
+
+    it('is read with nothing else, and no BLASTDB, when the search ran with -subject', async () => {
+      const engine = new FormatArchiveEngine();
+      const { coordinator } = setup(engine);
+      const search = await completedSearch(engine, coordinator);
+      expect(sessionArchiveOf(viewOf(coordinator, search)!)!.blastdb).toBeUndefined();
+      const queued = await coordinator.enqueueTool(await formatArchive(coordinator, search));
+      await waitFor(coordinator, queued.runId!, 'completed');
+      const name = archiveFileName(viewOf(coordinator, search)!.snapshot);
+      expect(engine.toolRuns).toEqual([{ argv: ['blast_formatter', '-archive', name, '-outfmt', '6 qseqid sseq'], directory: [name] }]);
+      const snapshot = toolSnapshotOf(coordinator, queued.runId!);
+      expect(snapshot.directory.map((entry) => entry.name)).toEqual([name]);
+      expect(snapshot.blastdb).toBeUndefined();
+    });
+
+    it("gives a run queued behind a search the search's files when it starts, and refuses a search not in this session", async () => {
+      const engine = new FormatArchiveEngine();
+      const { coordinator } = setup(engine);
+      const search = await completedSearch(engine, coordinator, dbSearch());
+      const busy = (await coordinator.enqueue(request)).runId!;
+      await waitFor(coordinator, busy, 'running');
+      const formatRequest = await formatArchive(coordinator, search);
+      const queued = await coordinator.enqueueTool(formatRequest);
+      expect(statusOf(coordinator, queued.runId!)).toBe('queued');
+      engine.finish(busy);
+      await waitFor(coordinator, queued.runId!, 'completed');
+      expect(engine.toolRuns[0]).toMatchObject({ directory: ['mydb/db.pin', 'mydb/db.psq', formatRequest.directory[0]!.name], blastdb: 'mydb' });
+      expect(await coordinator.enqueueTool({ ...formatRequest, archiveOf: 'no-such-run' })).toEqual({
+        ok: false,
+        reason: 'argv',
+        message: 'The search run of the archive is no longer in this session.',
+      });
+    });
   });
 
   // PR-2 review round 1, A-L5: blast_formatter reads the archive from the store's file, not from a copy on the page.

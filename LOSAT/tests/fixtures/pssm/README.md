@@ -80,6 +80,8 @@ as `NULL` outside a skip (`docs/manual/src/refusals-edge-cases.md`).
 
 `fqb_sp_src_tab_bsrc_cds.asn.gz` and `fqb_sp_src_tab_bsrctax_cdso.asn.gz` (made by hand, gzipped with `gzip -9n`): `fqb_sp_src_tab_bsrc` with a regular CDS feature too on letters 1-93 of `nuc1`. In `fqb_sp_src_tab_bsrc_cds` that CDS's product is the query, and the Seq-table of source features names no organism. In `fqb_sp_src_tab_bsrctax_cdso` the table has a column of organism names (`Mus musculus`), and the CDS's product is another protein (P01942.1). NCBI BLAST+ 2.17.0 writes the query's title `hemoglobin alpha [Homo sapiens]` for both (rows `db.fqb.st.bsrc.cds.5` and `db.fqb.st.bsrctax.cdso.5`).
 
+`fqb_sp_src_tab_bsrcdottax_cds.asn.gz` (made by hand, gzipped with `gzip -9n`): `fqb_sp_src_tab_bsrctax_cdso` with the CDS's product the query (swissprot P69905.2), and the column of organism names named `data.biosrc.org.taxname.` (one trailing dot, which NCBI's column reader takes as the bare name). NCBI BLAST+ 2.17.0 writes `hemoglobin alpha [Mus musculus]`; LOSAT refuses it (row `db.fqb.st.bsrcdottax.cds.5.reject`).
+
 `d3c_r_<case>.asn.gz` (6 text files): the inputs of the rows `db.ptr.ps.o11.r_<case>*` (line RG item D3c-3c) in
 `tests/db_search_manifest/psiblast.ptr.tsv`: `../db_search/db.ps.asn.rnd.6.asn` with an element stated as `NULL` in a
 list of its query that NCBI's object manager does not read and that holds no type the XML archive writer of LOSAT

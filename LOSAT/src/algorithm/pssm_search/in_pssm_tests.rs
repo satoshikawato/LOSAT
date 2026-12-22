@@ -1961,7 +1961,10 @@ fn a_titled_pssm_query_with_a_feature_table_keeps_its_title() {
     const CDS: &str = "{ data cdregion { }, product whole local str \"Query_1\", location int { \
                        from 0, to 29, id local str \"nuc1\" } }";
     // The rows of a source feature over the CDS, before the end of their table: with no other
-    // column, with a column of their taxname, or with one of another field of their BioSource.
+    // column, with a column of their taxname (named with one trailing `.` too, which NCBI's
+    // setter reads as the bare name; with two it ignores the column: probes `dottax` of review r5
+    // and `dot2tax` of fix r5, NCBI BLAST+ 2.17.0 `[Mus musculus]` and `[Homo sapiens]`), or with
+    // one of another field of their BioSource.
     const SRC_ROW: &str = "num-rows 1, columns { { header { field-id location-id }, data id { \
                            local str \"nuc1\" } }, { header { field-id location-from }, data int \
                            { 0 } }, { header { field-id location-to }, data int { 999 } }";
@@ -1971,6 +1974,8 @@ fn a_titled_pssm_query_with_a_feature_table_keeps_its_title() {
         ", { header { field-name \"data.biosrc.genome\" }, data int { 5 } }";
     let src_rows = format!("{SRC_ROW} }} }} }}");
     let src_tax_rows = format!("{SRC_ROW}{TAX_COLUMN} }} }} }}");
+    let src_dot_tax_rows = src_tax_rows.replace("taxname\"", "taxname.\"");
+    let src_dots_tax_rows = src_tax_rows.replace("taxname\"", "taxname..\"");
     let src_genome_rows = format!("{SRC_ROW}{GENOME_COLUMN} }} }} }}");
     let cds_rows_other = CDS_ROWS.replace("Query_1", "Query_2");
     // An annotation of features after the table's (`more`): the CDS for the query, alone, for
@@ -1992,6 +1997,8 @@ fn a_titled_pssm_query_with_a_feature_table_keeps_its_title() {
         src_genome_rows.as_str(),
         cds_rows_other.as_str(),
     );
+    let (src_dot_tax_rows, src_dots_tax_rows) =
+        (src_dot_tax_rows.as_str(), src_dots_tax_rows.as_str());
     let (cds_feat, cds_other) = (cds_feat.as_str(), cds_other.as_str());
     let (cds_src_tax, cds_src_notax) = (cds_src_tax.as_str(), cds_src_notax.as_str());
     let text = String::from_utf8(fixture("db_search/db.ps.asn.rnd.6.asn")).unwrap();
@@ -2016,6 +2023,8 @@ fn a_titled_pssm_query_with_a_feature_table_keeps_its_title() {
         (org, "feat-type 20", src_genome_rows, cds_feat, false),
         (org, "feat-type 20", src_tax_rows, cds_other, false),
         (org, "feat-type 20", src_tax_rows, cds_feat, true),
+        (org, "feat-type 20", src_dot_tax_rows, cds_feat, true),
+        (org, "feat-type 20", src_dots_tax_rows, cds_feat, false),
         (org, "feat-type 20", src_rows, cds_src_tax, true),
         (org, "feat-type 3", cds_rows_other, "", true),
     ] {

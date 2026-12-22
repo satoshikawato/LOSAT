@@ -390,16 +390,23 @@ pub(crate) fn is_good_feat_table(table: V<'_>) -> bool {
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_table_setters.cpp:344-430
 /// Whether a column of the Seq-table of features `table` may set the field `path` of the feature
 /// that NCBI's object manager makes of each row (`CSeqTableInfo::x_Initialize`): a column named
-/// `path`, which `CSeqTableSetAnyFeatField` sets unless a field-id makes another setter of it, or
-/// one stated as NULL, whose header LOSAT does not read (`RefElement::deref`). No other column
-/// sets a field of that name: a field-id makes the setter of a comment, an imp key, a region, an
-/// ext type, an ext, a dbxref or a qual, and another name a setter by its first letter or of the
-/// field it names.
+/// `path`, or `path` and one `.`, which `CSeqTableSetAnyFeatField` sets unless a field-id makes
+/// another setter of it, or one stated as NULL, whose header LOSAT does not read
+/// (`RefElement::deref`). The setter splits the name at each `.` into exact member and variant
+/// names, so one trailing `.` leaves an empty last name that ends the path where it ends, and with
+/// a second one the setter throws and NCBI ignores the column. No other column sets a field of
+/// that name: a field-id makes the setter of a comment, an imp key, a region, an ext type, an ext,
+/// a dbxref or a qual, and another name a setter by its first letter or of the field it names.
 pub(crate) fn table_may_set_feat_field(table: V<'_>, path: &[u8]) -> bool {
     table
         .field(member::seq_table::COLUMNS)
         .items()
-        .any(|column| column.is_null() || Column(column).field_name() == Some(path))
+        .any(|column| {
+            column.is_null()
+                || Column(column)
+                    .field_name()
+                    .is_some_and(|name| name.strip_suffix(b".").unwrap_or(name) == path)
+        })
 }
 
 impl<'p> Indexer<'p> {

@@ -396,9 +396,9 @@ fn error_bytes(error: &anyhow::Error) -> Vec<u8> {
 /// its records fails it alone before the search (`archive_records_refusal`; a call of that archive
 /// alone then searches nothing), and where it shares psiblast's search of rounds
 /// (`joined_archives_of`) and the search stopped it (`joined_ends`), its run alone
-/// (`rerun_archives`, the engine's one run alone of a joined archive) writes the rest of it after
-/// the bytes the search wrote, that run's error failing it alone, and its posts being the
-/// archive's receiver. The reports go
+/// (`rerun_archives`, the run alone of a joined archive that `api::run` and the adapter use)
+/// writes the rest of it after the bytes the search wrote, that run's error failing it alone, and
+/// its posts being the archive's receiver. The reports go
 /// to `<path>.<n>` (outfmt 13 and 14 as the command line's `-out`, with their side files next to
 /// it), the error of each format that failed alone to `<path>.<n>.refused`, and each format's
 /// receiver (`ReportOutputs::later_warnings`) to `<path>.<n>.posts`. The call's error

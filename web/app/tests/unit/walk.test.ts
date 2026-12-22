@@ -28,11 +28,16 @@ import {
   databaseArgvProblems,
   databaseNames,
   expectedWarnings,
+  failedInputName,
+  failedRunCommand,
+  failedRunInputs,
   failureWordsProblem,
   filesUnder,
   firstDifference,
+  inputRefusal,
   linesOf,
   nativeChecksOf,
+  refusalWordsProblem,
   RUN_FOLDER,
   runFileProblems,
   saveWalkFile,
@@ -424,6 +429,55 @@ describe('walk oracle', () => {
     expect(failureWordsProblem('anything', 'Warning: [blastn] w1\n', 'Warning: [blastn] w1\n')).toContain('the CLI writes no error after the warnings shown');
     // A refusal shows no warnings; the error's spaces and line ends count as one space on both sides.
     expect(failureWordsProblem('Unknown argument:\n  "-help"', '', 'Error:  Unknown argument:   "-help"\n')).toBeUndefined();
+  });
+
+  it("takes a failed run's command from what the page shows of it, and its CLI error reaches the page's message (a byte order mark run)", () => {
+    // A failed run has no Run details (results.ts: phase 'unavailable'): its kept outputs' command, else its summary's Options.
+    const none = { kept: '', options: undefined, database: undefined, queryFile: undefined };
+    const names = { query: failedInputName(3, 'blastp', 'query'), subject: failedInputName(3, 'blastp', 'subject', 'b one.fa') };
+    expect(names).toEqual({ query: 'losat-run3-blastp.query.fa', subject: 'b one.fa' });
+    const words = failedRunCommand({ ...none, options: "-evalue 1e-5 -outfmt '6 qseqid sseqid'\n · group run 2 of 4 " }, 'blastp', names)!;
+    expect(words).toEqual(['losat', 'blastp', '-query', 'losat-run3-blastp.query.fa', '-subject', 'b one.fa', '-evalue', '1e-5', '-outfmt', '6 qseqid sseqid']);
+    expect(failedRunCommand({ ...none, options: 'defaults' }, 'blastn', names)).toEqual(['losat', 'blastn', '-query', names.query, '-subject', 'b one.fa']);
+    // The kept outputs' command is the one that wrote them, as the page shows it.
+    const kept = "losat blastp -query 'q 1.fa' -subject s.fa -outfmt 6";
+    expect(failedRunCommand({ ...none, kept, options: 'defaults' }, 'blastp', names)).toEqual(['losat', 'blastp', '-query', 'q 1.fa', '-subject', 's.fa', '-outfmt', '6']);
+    // A database (written as the argv writes its name) and a Query file come from the summary too.
+    expect(failedRunCommand({ ...none, options: '-taxids 9606', database: 'my dbs/nt' }, 'blastn', names)).toEqual(['losat', 'blastn', '-query', names.query, '-db', '"my dbs/nt"', '-taxids', '9606']);
+    expect(failedRunCommand({ ...none, options: 'defaults', queryFile: ' -in_pssm p.asn ', database: 'pdb' }, 'psiblast', names)).toEqual(['losat', 'psiblast', '-in_pssm', 'p.asn', '-db', 'pdb']);
+    expect(failedRunCommand(none, 'blastp', names)).toBeUndefined();
+    // The CLI gets the walk's bytes under the command's names (none for a database).
+    const bom = Uint8Array.from([0xef, 0xbb, 0xbf, ...Buffer.from('>q1\nMKVLA\n')]);
+    const subject = Uint8Array.from(Buffer.from('>s1\nMKVLA\n'));
+    expect(failedRunInputs(words, { query: bom, subject })).toEqual([
+      { name: 'losat-run3-blastp.query.fa', bytes: bom },
+      { name: 'b one.fa', bytes: subject },
+    ]);
+    expect(failedRunInputs(['losat', 'blastn', '-query', 'q.fa', '-db', 'nt'], { query: bom, subject: undefined })).toEqual([{ name: 'q.fa', bytes: bom }]);
+    // verifyRun's byte order mark branch then compares the page's message with the CLI's error (failedAsNative).
+    const reader = "LOSAT query error: CFastaReader: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.";
+    expect(failureWordsProblem(`Run 3 failed: ${reader} It keeps no outputs.`, '', `${reader}\n`)).toBeUndefined();
+    expect(failureWordsProblem('Run 3 failed: Could not mount the query. It keeps no outputs.', '', `${reader}\n`)).toContain("the CLI's error is");
+  });
+
+  it("judges a refusal of a printed word by the CLI's error where inputs are given, and an empty form's ask for its inputs by judgeRefusal", () => {
+    expect(inputRefusal('Add the query sequences: paste them or open FASTA files.')).toEqual({ role: 'query', ask: 'add' });
+    expect(inputRefusal('Add the subject sequences: paste them or open FASTA files.')).toEqual({ role: 'subject', ask: 'add' });
+    expect(inputRefusal('Every subject record is excluded.')).toEqual({ role: 'subject', ask: 'excluded' });
+    expect(inputRefusal('Unknown argument: "-help"')).toBeUndefined();
+    // Sweep 4 (ff-walk5-runcount3.json): "blastx --help: refused: Add the query sequences: ..." on an empty form, where the CLI exits 1
+    // with its usage and the argument error.
+    const asked = 'Add the query sequences: paste them or open FASTA files.';
+    const stderr = 'USAGE\n  blastx [-h] [-help] ...\nError:  Unknown argument: "-help"\n';
+    expect(refusalWordsProblem(asked, stderr, false)).toBeUndefined();
+    // Before this fix the step judged the ask by the words alone and failed on a correct page.
+    expect(failureWordsProblem(asked, '', stderr)).toContain("the CLI's error is");
+    // With inputs that fit the mode, the press is decided on the word: the same ask is not the CLI's error.
+    expect(refusalWordsProblem(asked, stderr, true)).toContain("the CLI's error is \"Unknown argument: \\\"-help\\\"\"");
+    // A refusal of the word itself is judged with inputs or without.
+    expect(refusalWordsProblem('Unknown argument: "-help"', stderr, false)).toBeUndefined();
+    expect(refusalWordsProblem('Unknown argument: "-help"', stderr, true)).toBeUndefined();
+    expect(refusalWordsProblem('The word is not supported.', stderr, false)).toContain("the CLI's error is");
   });
 
   it("writes a walk's record as a file of the test's output folder, which CI uploads", () => {

@@ -1,9 +1,11 @@
 // The random walk's rules that need no browser (walk/steps.ts and walk/runner.ts use them; tests/unit/walk.test.ts tests them):
 // which comparisons a command of a run gets, the files that the CLI's command writes against those that the page offers, what a
-// database run's argv holds, the CLI's error that a page's failure or refusal carries, and the walk's files that a test leaves in
-// its output folder (which CI uploads).
+// database run's argv holds, the command of a failed run, the CLI's error that a page's failure or refusal carries, and the walk's
+// files that a test leaves in its output folder (which CI uploads).
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, relative, sep } from 'node:path';
+import { seqdbNameList } from '../../../src/domain/list-flags';
+import { parseShellWords } from './model';
 
 /**
  * Which comparisons a command of a run gets besides its output's bytes: the run's files (-logfile, -export_search_strategy,
@@ -202,6 +204,87 @@ export function failureWordsProblem(message: string, shown: string, stderr: stri
   if (error === '') return `the CLI writes no error after the warnings shown (${JSON.stringify(stderr.slice(0, 200))})`;
   if (collapsed(message).includes(error)) return undefined;
   return `the page says ${JSON.stringify(collapsed(message).slice(0, 300))}; the CLI's error is ${JSON.stringify(error)}`;
+}
+
+/**
+ * The input that a refusal of Run LOSAT asks for, where the refusal is one of the form's asks for its inputs that judgeRefusal
+ * (steps.ts) checks against the walk's inputs (src/application/draft.ts problemOf): `add` ("Add the query sequences: paste them or
+ * open FASTA files."), `excluded` ("Every subject record is excluded."). Undefined for any other refusal.
+ */
+export function inputRefusal(message: string): { readonly role: 'query' | 'subject'; readonly ask: 'add' | 'excluded' } | undefined {
+  for (const role of ['query', 'subject'] as const) {
+    if (message.startsWith(`Add the ${role} sequences`)) return { role, ask: 'add' };
+    if (message === `Every ${role} record is excluded.`) return { role, ask: 'excluded' };
+  }
+  return undefined;
+}
+
+/**
+ * A refusal of a press against the CLI's standard error for the press's words (failureWordsProblem, no warnings shown). The form
+ * asks for its inputs before it judges the words (draft.ts prepareAndEnqueue: problemOf comes first for any argv that prints
+ * nothing), so where the walk gave no inputs (`inputsGiven` false) a refusal that asks for an input (`inputRefusal`) is the form's
+ * verdict on the inputs, which judgeRefusal judges, not on the words; with inputs given (ones that fit the mode), the press is
+ * decided on the words, and the refusal carries the CLI's error. Returns what differs, or undefined.
+ */
+export function refusalWordsProblem(refused: string, stderr: string, inputsGiven: boolean): string | undefined {
+  if (!inputsGiven && inputRefusal(refused) !== undefined) return undefined;
+  return failureWordsProblem(refused, '', stderr);
+}
+
+/**
+ * What the page shows of a failed search run, which has no Run details (src/application/results.ts: phase 'unavailable' for a
+ * search run that did not complete; ResultsPanel.vue renders RunDetails for phase 'ready' only): the command of its kept outputs
+ * (`result-command` in `results-failed-outputs`, '' where it keeps none), and its summary (ResultsPanel.vue): the Options
+ * (`results-run-options`: the argv's words after the program and the two inputs, `defaults` where none, then ` · group run P of
+ * S` for a run of a group), the Database (`results-database`) and the Query file (`results-query-file`: -in_pssm or -in_msa and
+ * its name), each undefined where the page does not show it.
+ */
+export interface FailedRunShown {
+  readonly kept: string;
+  readonly options: string | undefined;
+  readonly database: string | undefined;
+  readonly queryFile: string | undefined;
+}
+
+/**
+ * The name under which the walk gives the CLI an input of a failed run: the user's file as given by its own name (`given`), and a
+ * file that LOSAT makes (pasted text, several files, records left out) by the run's number, the mode and the role
+ * (`losat-run3-blastp.query.fa`). The page's own name of a made file also has the argv's task, where it sets one, and the time the
+ * run was queued (madeNameOf in steps.ts reads them from the run's outfmt 6 file, which a failed run lacks); the errors of a failed
+ * run do not name a made input (the reader's names a line, the engine's none), so the CLI's error is the same.
+ */
+export function failedInputName(run: number, program: string, role: 'query' | 'subject', given?: string): string {
+  return given ?? `losat-run${run}-${program}.${role}.fa`;
+}
+
+/**
+ * The command of a failed search run, from one owner per run: the command of its kept outputs where the page shows outputs (the
+ * command that the CLI runs to write them, as the page shows it), else `losat <program>`, the query, the subject and the words of
+ * the summary's Options: the query by the summary's Query file or by `-query <names.query>`, the subject by the summary's Database
+ * (`-db`, written as the argv writes a database's name: seqdbNameList) or by `-subject <names.subject>`. The program and the
+ * names are the walk's own record of the press (failedInputName); what the page shows decides the rest. The built command has no
+ * `BLASTDB=`, which the page's commands write only for a database whose search finds a file in a folder below the pick's root
+ * (src/domain/blast-db.ts searchPathFiles), and the walk picks a database's files without folders (the database step). Undefined
+ * where the page shows neither kept outputs nor the summary's Options.
+ */
+export function failedRunCommand(shown: FailedRunShown, program: string, names: Readonly<Record<'query' | 'subject', string>>): string[] | undefined {
+  if (shown.kept.trim() !== '') return parseShellWords(shown.kept.trim());
+  if (shown.options === undefined) return undefined;
+  const text = shown.options.trim().replace(/\s*·\s*group run \d+ of \d+$/, '');
+  const options = text === 'defaults' ? [] : parseShellWords(text);
+  const query = shown.queryFile !== undefined ? parseShellWords(shown.queryFile.trim()) : ['-query', names.query];
+  const subject = shown.database !== undefined ? ['-db', seqdbNameList('-db', [shown.database])] : ['-subject', names.subject];
+  return ['losat', program, ...query, ...subject, ...options];
+}
+
+/** The files of a failed run's command (failedRunCommand): of each role whose bytes the walk gave, those bytes under the name that the command's `-query` or `-subject` gives them (none for a `-db` or a Query file). */
+export function failedRunInputs(words: readonly string[], bytes: Readonly<Record<'query' | 'subject', Uint8Array | undefined>>): Array<{ readonly name: string; readonly bytes: Uint8Array }> {
+  return (['query', 'subject'] as const).flatMap((role) => {
+    const at = words.indexOf(`-${role}`);
+    const name = at < 0 ? undefined : words[at + 1];
+    const given = bytes[role];
+    return name === undefined || given === undefined ? [] : [{ name, bytes: given }];
+  });
 }
 
 /** Writes the walk's record `value` (walk-steps.json, walk-shrunk.json) as the file `name` of the test's output folder (`outputPath`, which CI uploads); returns its path. */

@@ -515,13 +515,12 @@ pub(super) fn write_tblastn_tabular(
                 .as_ref()
                 .map(|values| values.nucleotide_subject(names, -1, -1));
             let subject_len = SubjectPos::try_from(tab.letters.length(oid))?;
-            // The record's length and letters that the query's batch writes for the subject: a
-            // holder's where it writes one of some batches only (`ShownSubjects::scoped_at`).
+            // The record's length that the query's batch writes for the subject: a holder's where
+            // it writes one of some batches only (`ShownSubjects::scoped_at`).
             let held = tab.shown.scoped_at(q_idx, oid);
             let whole_length = SubjectPos::try_from(
                 held.map_or_else(|| record_length(oid), |(_, held)| held.length),
             )?;
-            let subject_nt = tab.shown.letters_at(tab.letters, q_idx, oid);
             // The subject's `qcovhsp` rule: its rows only divide.
             let qcovhsp = QueryCoveragePerHsp::of_subject(
                 tab.inputs.ungapped,
@@ -667,6 +666,10 @@ pub(super) fn write_tblastn_tabular(
                     && (needs.rows
                         || (nident_alone && engine_ident > 0 && payload.report_num_ident == 0));
                 if rows_read {
+                    // The letters of the record that the query's batch writes for the subject,
+                    // read only where the rows are (a report that reads no rows holds only the
+                    // lengths, `SubjectLetters::Lengths`).
+                    let subject_nt = tab.shown.letters_at(tab.letters, q_idx, oid);
                     let translation =
                         translation.get_or_insert_with(|| TargetTranslation::of(subject_nt, &code));
                     // The rows without the lower case of the masks (`CAlnVec` of the query's

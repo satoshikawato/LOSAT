@@ -2095,3 +2095,31 @@ fn a_file_handed_over_after_the_runs_files_went_out_is_refused() {
         )]
     );
 }
+
+/// Scratch probe of line RG-XT's gate RCA (GRCA, 2026-12-22; branch feature/rg-xt-x76-grca only, never
+/// on dev): every stream of the Web's run of each line of the file `GRCA_PROBES`
+/// (`name<TAB>query file<TAB>subject file<TAB>program<TAB>word...`, the argv's `-query q -subject s`)
+/// to `GRCA_OUT/<name>.s<stream>`, or the run's error to `GRCA_OUT/<name>.err`. Nothing without both.
+#[test]
+fn grca_probe_web_streams() {
+    let (Ok(list), Ok(out)) = (std::env::var("GRCA_PROBES"), std::env::var("GRCA_OUT")) else {
+        return;
+    };
+    for line in std::fs::read_to_string(list).unwrap().lines() {
+        let cells: Vec<&str> = line.split('\t').collect();
+        let (name, query, subject, words) = (cells[0], cells[1], cells[2], &cells[3..]);
+        let query = std::fs::read(query).unwrap();
+        let subject = match subject {
+            "" => Vec::new(),
+            path => std::fs::read(path).unwrap(),
+        };
+        match super::tests::try_registered_streams(words, &query, &subject) {
+            Ok(streams) => {
+                for (stream, bytes) in &streams {
+                    std::fs::write(format!("{out}/{name}.s{stream}"), bytes).unwrap();
+                }
+            }
+            Err(error) => std::fs::write(format!("{out}/{name}.err"), error).unwrap(),
+        }
+    }
+}

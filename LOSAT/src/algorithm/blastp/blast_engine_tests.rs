@@ -4575,3 +4575,55 @@ fn a_domain_sections_prefetch_is_the_batchs_with_one_round_and_none_with_rounds(
         assert_eq!(reports.prefetch_limit(limit), Some(0));
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:405-417
+/// The check of the scope's finds of a call whose formats read nothing of the subjects
+/// (`BlastpReport::resolve_subjects`) runs only where the call's prefetch loads them at the
+/// call's limit, the one that its prefetch reads (`BlastpReports::prefetch_limit`): a domain
+/// section with rounds, which NCBI formats with no prefetch, takes the limit 0, also where the
+/// run's limit prefetches (review 6 of line DBID item dlzpdb, row `db.dlz.x7.ql.pd.it2.f6e`).
+#[test]
+fn a_call_whose_formats_read_no_subject_resolves_them_only_where_its_own_limit_prefetches() {
+    use crate::algorithm::blastp::tabular::custom_tabular_spec;
+    let app = BlastpApp::Rpsblast;
+    let fields = BlastpReport::CustomTabular(
+        custom_tabular_spec("6 qseqid evalue bitscore", app).expect("a field list"),
+    );
+    assert!(!fields.reads_subjects());
+    let resolves = |limit| BlastpReport::resolve_subjects(&[fields], app, false, (false, limit));
+    assert!(resolves(None));
+    assert!(resolves(Some(1)));
+    assert!(!resolves(Some(0)));
+    let mut reports = BlastpReports::prelim_only(false);
+    reports.domain_results = Some(DomainResults {
+        lists: &[],
+        gapped_k: None,
+        scope_next: None,
+        before_prefetch: true,
+        db_walk: None,
+        prefetch: DomainPrefetch::None,
+    });
+    assert!(!resolves(reports.prefetch_limit(None)));
+    assert!(!resolves(reports.prefetch_limit(Some(1))));
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:364-369
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
+/// The one prefetch of a deltablast batch held as a call for each query (its round-1 calls, its
+/// domain sections of one round: `psi_round`'s `shared_prefetch`) fails for every call where a
+/// subject of any one fails it: each call is told of the others' failure, not of its own
+/// (`BatchOthers::of_calls`).
+#[test]
+fn a_batchs_one_prefetch_fails_for_every_call_where_one_calls_subject_fails_it() {
+    let others = |own: &[bool]| -> Vec<bool> {
+        BatchOthers::of_calls(own)
+            .iter()
+            .map(|others| others.prefetch_fails)
+            .collect()
+    };
+    assert_eq!(others(&[false, false]), [false, false]);
+    assert_eq!(others(&[true, false]), [false, true]);
+    assert_eq!(others(&[false, true, false]), [true, false, true]);
+    assert_eq!(others(&[true, true]), [true, true]);
+    assert_eq!(others(&[false]), [false]);
+}

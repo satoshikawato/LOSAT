@@ -5162,7 +5162,9 @@ pub(super) fn refuse_prefetch_environment(
     // The call's limit is read here once: `BatchPrefetch::limit`, the loaded-before record and the
     // reads of the titles (`report_values`) take it (review 3 of line RG-KB item 9b-2, R3-L2). The
     // readers that run at each batch (`prefetch_off`, `prefetch_always_off`,
-    // `prefetches_subjects`) still read the environment per batch, as dev does.
+    // `prefetches_subjects`) still read the environment per batch, as dev does; a domain section
+    // with rounds, which NCBI formats with no prefetch, takes the limit 0 at its prefetch and its
+    // check of the scope's finds alike (`BlastpReports::prefetch_limit`).
     let archive_alone = outputs.only_archive() && !args.archive_after_prefetch();
     let error = match crate::blastinput::app::prefetch_seqs_limit() {
         Err(error) if !archive_alone => error,

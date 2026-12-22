@@ -9,8 +9,14 @@
   sequence only where the domain database does not answer the later ask, and a domain sequence's other id only asks
   made after its load (or NCBI BLAST+ stops there). LOSAT now refuses by name a run where NCBI BLAST+ shows one
   sequence for two such ids that LOSAT would show as different sequences, and one where the order of a domain
-  sequence's load and the ask of its other id is not known, where it wrote each id's own sequence; runs where NCBI
-  BLAST+ shows each id its own sequence are written as before. With `-outfmt` 13 to 16, whose report of a query
+  sequence's load and the ask of its other id is not known, where it wrote each id's own sequence. Otherwise, runs
+  where NCBI BLAST+ shows each id its own sequence are written as before. With `-outfmt` 13 to 16, whose report of a query
   NCBI BLAST+ writes once the next query's results come or the run ends, LOSAT also refuses where the last report of
   a query batch would then show such an id as another sequence than its own. Ids whose chain, accession or local id
   differ in case alone stay as they were (NCBI's scope keeps them apart, or both sides answer them alike).
+- `deltablast -show_domain_hits` with a `-rpsdb`: with `-num_iterations` other than 1, NCBI BLAST+ 2.17.0 formats the
+  domain sections with no prefetch, so a section whose fields read nothing of the domain sequences (such as
+  `-outfmt "6 qseqid evalue bitscore"`) is now written where NCBI BLAST+'s scope finds a query by a sequence's id,
+  also with `-query_loc`, where LOSAT refused it. With one round, NCBI BLAST+ prefetches the batch's domain results
+  once: a domain sequence whose lookup throws on its id fails that prefetch for every query's section, and its warning
+  is written once.

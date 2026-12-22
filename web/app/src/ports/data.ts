@@ -263,11 +263,6 @@ export interface RunStore {
   readOutputRange(runId: string, output: RunOutput, start: number, end: number): Promise<Uint8Array>;
   readHits(runId: string): Promise<readonly HspRecord[]>;
   /**
-   * The HSP records of a committed run with these indices (`HspRecord.index`, any order, repeats allowed), in that order,
-   * with their aligned sequences. It reads the lines of those records only, once it has found where the run's lines are.
-   */
-  readHspRecords(runId: string, indices: readonly number[]): Promise<readonly HspRecord[]>;
-  /**
    * The HSP records of a committed run as columns, without the aligned sequences
    * (domain/hsp-table.ts). The Data worker builds it, so the records never cross to the
    * UI thread as objects (design §10.2).

@@ -118,8 +118,6 @@ const RESIDUES_PART = 1024 * 1024;
 const RESIDUES_PASS = 8 * 1024 * 1024;
 /** Why `nextResidues` gives nothing of a reading that has ended. */
 const READING_ENDED = 'this reading of records has ended';
-/** The most bytes between two wanted HSP records that `readHspRecords` reads over rather than read twice. */
-const HIT_GAP_BYTES = 64 * 1024;
 const LF = 0x0a;
 const CR = 0x0d;
 const NEWLINE = new Uint8Array([LF]);
@@ -158,16 +156,6 @@ interface CommittedRun {
   readonly state: 'committed';
   readonly token: string;
   readonly lengths: Readonly<Lengths>;
-  /** Where the HSP records are in stream 1, found by the first `readHspRecords`. */
-  hitLines?: Promise<HitLines>;
-}
-
-/** The lines of stream 1 that are not blank: the bytes [starts[i], ends[i]) of line i. */
-interface HitLines {
-  readonly starts: Float64Array;
-  readonly ends: Float64Array;
-  /** The line of each HSP index, where the records are not in the order of their index. */
-  lineOf?: ReadonlyMap<number, number>;
 }
 
 interface StagedToolFile {
@@ -637,82 +625,6 @@ export class DataService implements DataGateway {
 
   async readHits(runId: string): Promise<readonly HspRecord[]> {
     return parseHitLines(new TextDecoder().decode(await this.readStream(runId, HITS_STREAM)));
-  }
-
-  async readHspRecords(runId: string, indices: readonly number[]): Promise<readonly HspRecord[]> {
-    const length = this.committed(runId, HITS_STREAM);
-    const run = this.runs.get(runId) as CommittedRun;
-    const path = blockPath(run.token, HITS_STREAM);
-    // A search for the lines that failed is not kept, so that the next call tries again.
-    run.hitLines ??= this.findHitLines(path, length).catch((error: unknown) => {
-      delete run.hitLines;
-      throw error;
-    });
-    const lines = await run.hitLines;
-    const lineOf = (index: number): number => {
-      const line = lines.lineOf === undefined ? index : lines.lineOf.get(index);
-      if (line === undefined || !Number.isSafeInteger(line) || line < 0 || line >= lines.starts.length) {
-        throw new RangeError(`run ${runId} has no HSP ${index} (it has ${lines.starts.length} HSP records)`);
-      }
-      return line;
-    };
-    // The adapter writes the records in the order of their index, so that line `index` is the record. Where one is not,
-    // every line is read once for its index.
-    let records = await this.readHitLines(path, lines, indices.map(lineOf));
-    if (records.some((record, k) => record.index !== indices[k])) {
-      lines.lineOf = new Map((await this.readHits(runId)).map((record, line) => [record.index, line]));
-      records = await this.readHitLines(path, lines, indices.map(lineOf));
-    }
-    return Object.freeze(records);
-  }
-
-  /** Finds the lines of stream 1 that are not blank, as `parseHitLines` reads them, in ranges of `readChunkBytes`. */
-  private async findHitLines(path: string, length: number): Promise<HitLines> {
-    const starts: number[] = [];
-    const ends: number[] = [];
-    let start = 0;
-    let open = false;
-    const close = (end: number) => {
-      if (open) {
-        starts.push(start);
-        ends.push(end);
-      }
-      open = false;
-      start = end + 1;
-    };
-    for (let offset = 0; offset < length; offset += this.chunkBytes) {
-      const bytes = await this.storage.store.read(path, offset, Math.min(this.chunkBytes, length - offset));
-      for (let i = 0; i < bytes.length; i++) {
-        const byte = bytes[i]!;
-        if (byte === LF) close(offset + i);
-        else if (byte !== 0x20 && byte !== 0x09 && byte !== CR) open = true;
-      }
-    }
-    close(length);
-    return { starts: Float64Array.from(starts), ends: Float64Array.from(ends) };
-  }
-
-  /**
-   * The records on lines `wanted` of stream 1, in that order. Lines close together are read with one read of at most
-   * `readChunkBytes` (a longer line alone): one read of the store costs about as much as reading a thousand short lines.
-   */
-  private async readHitLines(path: string, lines: HitLines, wanted: readonly number[]): Promise<HspRecord[]> {
-    const { starts, ends } = lines;
-    const order = wanted.map((_, k) => k).sort((a, b) => wanted[a]! - wanted[b]!);
-    const lineAt = (k: number): number => wanted[order[k]!]!;
-    const records = new Array<HspRecord>(wanted.length);
-    const decoder = new TextDecoder();
-    for (let first = 0; first < order.length; ) {
-      const start = starts[lineAt(first)]!;
-      let end = first + 1;
-      while (end < order.length && ends[lineAt(end)]! - start <= this.chunkBytes && starts[lineAt(end)]! - ends[lineAt(end - 1)]! <= HIT_GAP_BYTES) end++;
-      const bytes = await this.storage.store.read(path, start, ends[lineAt(end - 1)]! - start);
-      for (; first < end; first++) {
-        const line = lineAt(first);
-        records[order[first]!] = JSON.parse(decoder.decode(bytes.subarray(starts[line]! - start, ends[line]! - start))) as HspRecord;
-      }
-    }
-    return records;
   }
 
   async readHitTable(runId: string): Promise<HspTable> {

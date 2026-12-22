@@ -70,6 +70,7 @@ not-a-site	AnchoredBatchScopes::new	a constructor: it builds an owner, it asks n
 not-a-site	GeneratedQueries::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	QueryScopes::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	QueryScopes::with_dust	a builder setting the DUST parameters of BLASTN's accession-pair test (DustPairs); asks nothing	feature/rg-kb-b5w
+not-a-site	QueryScopes::note_dust_left	a setter noting, after BLASTN's batch search, where its DUST found no interval (DustPairs::left); asks nothing	feature/rg-kb-b5w
 not-a-site	ScopeWalk::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 not-a-site	RunLoads::new	a constructor: it builds an owner, it asks nothing (the walk and query index constructors count as scope_walk and query_index_new)	-
 typed	of	SeenFrom::of and QueryBioseqs::of (the query Bioseq the scope finds for a database sequence); also the constructors BatchQueries::of, AnchoredBatchScopes::of and HitLoads::of, called by their paths (HitLoads::of counts as scope_walk); a common name of other types (about 60 calls in LOSAT/src)	-

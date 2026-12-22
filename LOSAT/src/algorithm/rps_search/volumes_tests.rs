@@ -298,11 +298,66 @@ fn a_seqalign_without_a_bit_score_keeps_its_e_value_in_the_merge() {
     ];
     for ((final_e, final_bit), (input_e, input_bit), order) in cases {
         let mut final_list = one_hsp_lists(&[(1, final_e, final_bit)]);
-        super::merge_align_set(&mut final_list, one_hsp_lists(&[(2, input_e, input_bit)]));
-        let oids: Vec<u32> = final_list.hsplist_array.iter().map(|list| list.oid).collect();
+        assert!(!super::merge_align_set(
+            &mut final_list,
+            one_hsp_lists(&[(2, input_e, input_bit)])
+        ));
+        let oids: Vec<u32> = final_list
+            .hsplist_array
+            .iter()
+            .map(|list| list.oid)
+            .collect();
         assert_eq!(
             oids, order,
             "final ({final_e}, {final_bit}) against input ({input_e}, {input_bit})"
         );
     }
+}
+
+/// A compared Seq-align without its E-value (a NaN, `seqalign_evalue_absent`), on either side,
+/// makes the merge report its query for the refusal of its batch (`merge_evalue_absent_refusal`),
+/// whatever the other side holds; one that the merge does not compare (after the first of the
+/// input's groups that follows the final side's last, or in a later query's lists that hold no
+/// such Seq-align) does not.
+#[test]
+fn a_compared_seqalign_without_an_e_value_refuses_the_merge() {
+    let nan = f64::NAN;
+    // (final hits, input hits, the query reported).
+    let cases: [(&[(u32, f64, f64)], &[(u32, f64, f64)], Option<usize>); 6] = [
+        (&[(1, nan, -1.0)], &[(2, 1e-5, 40.0)], Some(0)),
+        (&[(1, 1e-5, 40.0)], &[(2, nan, -1.0)], Some(0)),
+        (&[(1, nan, -1.0)], &[(2, nan, -1.0)], Some(0)),
+        (&[(1, 0.0, -1.0)], &[(2, nan, 50.0)], Some(0)),
+        // The input's 1e-3 goes after the final 1e-5, which ends the final side: the input's
+        // NaN after it is appended without a comparison.
+        (&[(1, 1e-5, 40.0)], &[(2, 1e-3, 30.0), (3, nan, -1.0)], None),
+        (&[(1, 1e-5, 40.0)], &[(2, 1e-3, 30.0)], None),
+    ];
+    for (final_hits, input_hits, reported) in cases {
+        let mut lists = vec![
+            Some(one_hsp_lists(&[(9, 1e-9, 60.0)])),
+            Some(one_hsp_lists(final_hits)),
+        ];
+        let volume = vec![
+            Some(one_hsp_lists(&[(8, 1e-8, 55.0)])),
+            Some(one_hsp_lists(input_hits)),
+        ];
+        assert_eq!(
+            super::merge_volume(&mut lists, volume),
+            reported.map(|query| query + 1),
+            "final {final_hits:?} against input {input_hits:?}"
+        );
+    }
+    // The order of the appended input is kept where nothing was refused.
+    let mut lists = vec![Some(one_hsp_lists(&[(1, 1e-5, 40.0)]))];
+    let volume = vec![Some(one_hsp_lists(&[(2, 1e-3, 30.0), (3, nan, -1.0)]))];
+    assert_eq!(super::merge_volume(&mut lists, volume), None);
+    let oids: Vec<u32> = lists[0]
+        .as_ref()
+        .expect("merged")
+        .hsplist_array
+        .iter()
+        .map(|list| list.oid)
+        .collect();
+    assert_eq!(oids, [1, 2, 3]);
 }

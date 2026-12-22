@@ -382,6 +382,9 @@ pub(super) fn rps_search(
     // The first failing batch (its number and error) of the volumes searched so far.
     let spans: Vec<usize> = run.batches.iter().map(|batch| batch.len()).collect();
     let mut failed: Option<(usize, anyhow::Error)> = None;
+    // The first query batch whose merge of the volumes compared a Seq-align without its E-value
+    // (`merge_volume`): refused where NCBI would report it, after its searches of every volume.
+    let mut merge_evalue_absent: Option<usize> = None;
     // Whether a query of the run is searched (NCBI's engine runs for a batch with a valid query).
     let searches = run
         .contexts
@@ -630,7 +633,14 @@ pub(super) fn rps_search(
             }
         } else {
             // Merged into the running lists at once: no later volume's lists are held.
-            merge_volume(hit_lists, lists);
+            if let Some(query) = merge_volume(hit_lists, lists) {
+                let batch = run
+                    .batches
+                    .iter()
+                    .take_while(|batch| batch.end <= query)
+                    .count();
+                merge_evalue_absent = Some(merge_evalue_absent.map_or(batch, |b| b.min(batch)));
+            }
         }
     }
     drop(workers);
@@ -638,12 +648,20 @@ pub(super) fn rps_search(
     // NCBI's loop reports them, up to a batch whose search failed: a profile that they would not
     // find among those they report (the first `-max_target_seqs` of each query's merged list)
     // ends the run at its batch; one past that cut leaves the list, its HSPs counted
-    // (`RpsSearched::unlisted`).
+    // (`RpsSearched::unlisted`). A batch whose merge compared a Seq-align without its E-value is
+    // refused before its reports (`merge_evalue_absent_refusal`).
     let live = failed
         .as_ref()
         .map_or(run.batches.len(), |(batch, _)| *batch);
     let mut unlisted: Vec<usize> = Vec::new();
     for (number, batch) in run.batches.iter().enumerate().take(live) {
+        if merge_evalue_absent == Some(number) {
+            failed = Some((
+                number,
+                crate::algorithm::rps_search::volumes::merge_evalue_absent_refusal(program),
+            ));
+            break;
+        }
         match report_ordinal_ids(
             db,
             &mut hit_lists[batch.clone()],

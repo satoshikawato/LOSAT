@@ -8577,8 +8577,9 @@ struct QueryBatch {
     searched: bool,
     query_masks: Vec<Vec<MaskedInterval>>,
     /// By query, whether the DUST of the batch's search found no interval in it
-    /// (`coordination::query_masks`), for `QueryScopes::note_dust_left`: empty where the batch
-    /// loop made the masks (WindowMasker, `-filtering_db`) and in a query chunk.
+    /// (`coordination::query_masks`; the batch loop's with `-filtering_db`, `LoopMasks`), for
+    /// `QueryBatch::note_searched`: empty with WindowMasker, which makes no DUST, and in a query
+    /// chunk.
     dust_left: Vec<bool>,
     context_karlin: Vec<Option<ContextKarlin>>,
     query_eff_searchsp: Vec<i64>,
@@ -8593,6 +8594,51 @@ struct QueryBatch {
     /// ungapped re-evaluation's) that read a header with a UTF8String where a VisibleString is
     /// expected: NCBI's warning comes there, before its Seq-aligns' reads (`read_titles`).
     fetched_utf8: Option<crate::seqdb::SeqLocation>,
+}
+
+impl QueryBatch {
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:299-300
+    /// What the batch's search leaves for the batches after it: its count of successful initial
+    /// extensions, for a caller that sizes the batches itself (`outputs`' observer,
+    /// `QueryBatchSizes`); and where its DUST found no interval (`dust_left`), for the DUST pair
+    /// test of a repeat of one of its records in a later batch of the run's one scope (`scopes`,
+    /// `QueryScopes::note_dust_left`; `start`: the batch's first query in the run) and for a
+    /// caller that keeps the scopes itself (`FormatObserver::batch_dust_left`).
+    fn note_searched(
+        &self,
+        start: usize,
+        scopes: Option<&mut crate::blastinput::query_batch::QueryScopes>,
+        outputs: &mut ReportOutputs<'_>,
+    ) {
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            observer.batch_extensions(self.good_init_extends as u32 as i32);
+        }
+        if let Some(scopes) = scopes {
+            scopes.note_dust_left(start, &self.dust_left);
+        }
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            observer.batch_dust_left(&self.dust_left);
+        }
+    }
+}
+
+/// The masks of a query batch that the batch loop made where NCBI sets the batch's queries up
+/// (`-window_masker_db`, `-filtering_db`: `BatchStage::Search`'s `query_masks`), with by query
+/// whether DUST found no interval in it (`QueryBatch::dust_left`; empty with WindowMasker, which
+/// makes no DUST).
+struct LoopMasks {
+    masks: Vec<Vec<MaskedInterval>>,
+    dust_left: Vec<bool>,
+}
+
+impl LoopMasks {
+    /// WindowMasker's masks, made without DUST.
+    fn without_dust(masks: Vec<Vec<MaskedInterval>>) -> Self {
+        LoopMasks {
+            masks,
+            dust_left: Vec::new(),
+        }
+    }
 }
 
 /// Whether a `BatchStage::Search` call runs only the batch's set-up (`refused_batch_setup_error`),
@@ -8615,7 +8661,8 @@ enum BatchStage<'a> {
     /// its record (`-query_loc`).
     ///
     /// `query_masks` are the masks of the batch's queries when the loop has made them
-    /// (`-window_masker_db`, whose errors stop the batch before its search); `None`: made here.
+    /// (`-window_masker_db`, whose errors stop the batch before its search, and `-filtering_db`),
+    /// with where DUST found no interval (`LoopMasks`); `None`: made here.
     /// `lower_case_before`: whether the letter before each query's interval is lower case, which
     /// the chunks restrict too (empty without a range, without `-lcase_masking` and with
     /// `-window_masker_db`). `masks_outside`: with `-filtering_db`, the masks next to each query's
@@ -8631,7 +8678,7 @@ enum BatchStage<'a> {
     /// that LOSAT refuses (`query_batch::refused_batch_error`; line WQA D10 round 5, 2026-11-20).
     Search {
         query_offsets: &'a [usize],
-        query_masks: Option<&'a [Vec<MaskedInterval>]>,
+        query_masks: Option<&'a LoopMasks>,
         lower_case_before: &'a [bool],
         masks_outside: &'a [MasksOutside],
         last: bool,
@@ -9706,7 +9753,7 @@ fn run_in_pool(
             match masks {
                 Ok(masks) => {
                     batch_title_warnings.append(window_masker.load_posts(first_load));
-                    window_masker_masks = Some(masks);
+                    window_masker_masks = Some(LoopMasks::without_dust(masks));
                 }
                 Err(error) => match window_masker.batch_error(&error, searched.len(), first_load) {
                     Some(failure) => mask_failure = Some(failure),
@@ -9721,9 +9768,6 @@ fn run_in_pool(
         let mut masks_outside: Vec<MasksOutside> = Vec::new();
         // The batch's repeat hits, kept for the BLAST archive (`BatchResults::repeat_hits`).
         let mut batch_repeat_hits: Vec<Vec<(usize, usize)>> = Vec::new();
-        // By searched query of the batch, whether DUST found no interval in it, with
-        // `-filtering_db` (`QueryScopes::note_dust_left`; the search's own otherwise).
-        let mut batch_dust_left: Vec<bool> = Vec::new();
         if let Some(filter) = &args.repeat_filter {
             let ranged = (args.lcase_masking && ranged).then(|| {
                 (0..end - start)
@@ -9736,9 +9780,8 @@ fn run_in_pool(
             let searched = batch_records.searched();
             match repeat_batch_masks(&args, filter, searched, ranged, parallel_pool)? {
                 Ok((masks, outside, hits, dust_left)) => {
-                    window_masker_masks = Some(masks);
+                    window_masker_masks = Some(LoopMasks { masks, dust_left });
                     masks_outside = outside;
-                    batch_dust_left = dust_left;
                     if keeps_repeat_hits {
                         batch_repeat_hits = hits;
                     }
@@ -9878,7 +9921,7 @@ fn run_in_pool(
                             .filter(|&query| first[query_input.ordinal(query) - input_start]),
                         start,
                         &query_offsets,
-                        window_masker_masks.as_deref(),
+                        window_masker_masks.as_ref(),
                         &lower_case_before,
                         &masks_outside,
                         source,
@@ -9918,7 +9961,7 @@ fn run_in_pool(
                 input_start == 0,
                 BatchStage::Search {
                     query_offsets: &batch_offsets,
-                    query_masks: window_masker_masks.as_deref(),
+                    query_masks: window_masker_masks.as_ref(),
                     lower_case_before: &lower_case_before,
                     masks_outside: &masks_outside,
                     last,
@@ -9940,7 +9983,7 @@ fn run_in_pool(
                 input_start == 0,
                 BatchStage::Search {
                     query_offsets: &batch_offsets,
-                    query_masks: window_masker_masks.as_deref(),
+                    query_masks: window_masker_masks.as_ref(),
                     lower_case_before: &lower_case_before,
                     masks_outside: &masks_outside,
                     last,
@@ -9960,7 +10003,7 @@ fn run_in_pool(
             batch_warnings_slice!()[0].append(&search_start);
         }
         batch_warnings_slice!()[0].append(&search_posts);
-        let batch = match searched {
+        let mut batch = match searched {
             Ok(batch) => batch,
             Err(error) => {
                 match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
@@ -10002,7 +10045,7 @@ fn run_in_pool(
         if !batch.timing.is_empty() {
             crate::report::ostream::diagnostic_post(batch.timing.as_bytes());
         }
-        let mut batch_hit_lists = batch.hit_lists;
+        let mut batch_hit_lists = std::mem::take(&mut batch.hit_lists);
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/traceback_stage.cpp:264-275
         // A database: the batch's hit lists are finished now (`finish_query_hit_list`, the
         // end of NCBI's traceback), and the definition lines of the sequences they name are
@@ -10514,25 +10557,7 @@ fn run_in_pool(
         // NCBI's `Int4` count of the batch's successful initial extensions.
         sizes.searched(batch.good_init_extends as u32 as i32);
         batching.batch_size = sizes.current();
-        // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:299-300
-        // For a caller that sizes the batches itself (`QueryBatchSizes`).
-        if let Some(observer) = outputs.observer.as_deref_mut() {
-            observer.batch_extensions(batch.good_init_extends as u32 as i32);
-        }
-        // Where the DUST of the batch's search found no interval (the batch loop's with
-        // `-filtering_db`, none with WindowMasker), for the DUST pair test of a repeat of one of its
-        // records in a later batch of the run's one scope (`QueryScopes::note_dust_left`), and
-        // for a caller that keeps the scopes itself (`batch_dust_left`).
-        let dust_left = match args.repeat_filter {
-            Some(_) => &batch_dust_left,
-            None => &batch.dust_left,
-        };
-        if let Some(scopes) = query_scopes.as_mut() {
-            scopes.note_dust_left(start, dust_left);
-        }
-        if let Some(observer) = outputs.observer.as_deref_mut() {
-            observer.batch_dust_left(dust_left);
-        }
+        batch.note_searched(start, query_scopes.as_mut(), outputs);
         // EXPERIMENT (LOSAT_X_RPTSTREAM): the batch's reports, written now, after the mixer
         // has its gie, as NCBI's loop prints a batch's result sets (`x_rpt_stream.rs`). The
         // batch's lists and per-query values stay numbered from 0 and are handed directly to
@@ -11695,7 +11720,7 @@ fn refused_batch_setup_error(
     first_in_scope: impl Iterator<Item = usize>,
     start: usize,
     query_offsets: &[usize],
-    window_masker_masks: Option<&[Vec<MaskedInterval>]>,
+    window_masker_masks: Option<&LoopMasks>,
     lower_case_before: &[bool],
     masks_outside: &[MasksOutside],
     subjects: SubjectSource<'_>,
@@ -11717,8 +11742,8 @@ fn refused_batch_setup_error(
     // WindowMasker or `-filtering_db` masks; otherwise DUST and `-lcase_masking`).
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:518-530
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-128
-    let chosen_masks: Vec<Vec<MaskedInterval>> = match window_masker_masks {
-        Some(masks) => chosen
+    let masks: Vec<Vec<MaskedInterval>> = match window_masker_masks {
+        Some(LoopMasks { masks, .. }) => chosen
             .iter()
             .map(|&query| masks[query - start].clone())
             .collect(),
@@ -11726,6 +11751,12 @@ fn refused_batch_setup_error(
             Ok((masks, _, _)) => masks,
             Err(error) => return Some(mask_rejection(args, error)),
         },
+    };
+    // The set-up of a refused batch leaves no DUST bits for later batches
+    // (`QueryBatch::note_searched`).
+    let chosen_masks = LoopMasks {
+        masks,
+        dust_left: Vec::new(),
     };
     let letter_before: Vec<bool> = if lower_case_before.is_empty() {
         Vec::new()
@@ -11839,7 +11870,7 @@ fn refused_batch_setup_error(
             args,
             &parts,
             chunk_parts,
-            &chosen_masks,
+            &chosen_masks.masks,
             &offsets,
             &letter_before,
             &outside,
@@ -12048,13 +12079,16 @@ fn search_query_batch_inner<const UNGAPPED: bool>(
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:445-446
     // The batch loop made the masks of `-window_masker_db` when it set the batch up (the
     // errors stop the batch there); the search takes them. By query, whether the batch's DUST
-    // found no interval in it (`QueryBatch::dust_left`): empty where the batch loop made the masks.
+    // found no interval in it (`QueryBatch::dust_left`): the batch loop's with `-filtering_db`.
     let mut dust_left: Vec<bool> = Vec::new();
     let masks = match stage {
         BatchStage::Search {
             query_masks: Some(masks),
             ..
-        } => masks.to_vec(),
+        } => {
+            dust_left = masks.dust_left.clone();
+            masks.masks.clone()
+        }
         BatchStage::Search { .. } => query_masks(args, &letters, &mut [], parallel_pool)
             .map(|(masks, _, left)| {
                 dust_left = left;

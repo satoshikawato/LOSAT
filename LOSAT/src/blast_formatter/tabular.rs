@@ -4912,7 +4912,8 @@ fn post_row_texts(
 /// them: `GetSeq_id` and `GetSeqRange` of the subject's row and `GetSeqStrand` of the query's (a
 /// Dense-seg's or Dense-diags', as the tabular formats read them, `ReadAlign::dense_seg`; a
 /// Std-seg's own range, `ReadAlign::std_range`, after which its strands read; those of
-/// discontinuous segments, `ReadAlign::row_range` and `ReadAlign::row_strand`).
+/// discontinuous segments and of a Seq-align without segments, `ReadAlign::segments_none`,
+/// `ReadAlign::row_range` and `ReadAlign::row_strand`).
 /// The subject ids read, one per Seq-align in the order of `sets` (`Some`); `None` where one of
 /// NCBI's exceptions ends them (the prefetch's warning); a stop that NCBI has no result for, and a
 /// form that LOSAT does not read as NCBI, is refused (in the formats of the run, `format`).
@@ -4929,9 +4930,11 @@ fn prefetch_reads<'a>(
                     .seq_id(1)
                     .map_err(ReadStop::Stop)
                     .and_then(|id| match align.variant() {
-                        "denseg" | "dendiag" => align.dense_seg(false).map(|_| id),
+                        "denseg" | "dendiag" if !align.segments_none() => {
+                            align.dense_seg(false).map(|_| id)
+                        }
                         "std" => align.std_range(1).map(|_| id),
-                        "disc" => align.row_range(1).and_then(|_| {
+                        "denseg" | "dendiag" | "disc" => align.row_range(1).and_then(|_| {
                             if align.row_strand(0)? == Strand::Minus {
                                 align.row_strand(1)?;
                             }

@@ -787,9 +787,9 @@ fn dendiag_align(diags: &[String]) -> Value {
 
 // Each refusal of a pair Dense-seg read from a Dense-seg or from Dense-diags, in the order they
 // are checked: the rows and ids, the number of segments against the lengths, the strands
-// against the starts, no segment, the starts against the segments, the lengths, each segment's
-// query start then its subject start, then the rows' letters; Dense-diags each in turn, those
-// of which only some have strands after the last.
+// against the starts, the starts against the segments, then no segment, the lengths, each
+// segment's query start then its subject start, then the rows' letters; Dense-diags each in
+// turn, those of which only some have strands after the last.
 #[test]
 fn a_pair_dense_seg_refuses_in_the_order_it_checks() {
     const ROWS: &str = "an alignment of other than two rows";
@@ -815,7 +815,8 @@ fn a_pair_dense_seg_refuses_in_the_order_it_checks() {
     let cases = [
         (three_rows, ROWS),
         (denseg_align(2, "0, 0, 4, 4", "4", ""), NUMSEG),
-        // The number of segments before the strands; the strands before no segment.
+        // The number of segments before the strands; the strands, then the starts, before no
+        // segment.
         (denseg_align(2, "0, 0, 4", "4", STRANDS), NUMSEG),
         (
             denseg_align(2, "0, 0, 4, 4", "4, 4", ", strands { plus, minus }"),
@@ -825,7 +826,8 @@ fn a_pair_dense_seg_refuses_in_the_order_it_checks() {
             denseg_align(0, "", "", ", strands { plus, minus }"),
             PER_ROW,
         ),
-        (denseg_align(0, "0, 0", "", ""), NONE),
+        (denseg_align(0, "0, 0", "", ""), PER_ROW),
+        (denseg_align(0, "", "", ""), NONE),
         (denseg_align(2, "0, 0, 4", "4, 4", ""), PER_ROW),
         // The lengths before every start and the letters.
         (
@@ -905,6 +907,106 @@ fn a_pair_dense_seg_refuses_in_the_order_it_checks() {
     let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
     let ds = read[0].pair_dense_seg().unwrap();
     assert_eq!(ds.starts().collect::<Vec<_>>(), [0, past - 1, 0, 4]);
+}
+
+// A Dense-seg Seq-align without segments (`numseg` 0, no starts, lengths or strands: line WQA
+// item D63-n0) is read as NCBI reads it: `GetSeqRange` of either row throws `GetSeqStop`'s
+// exception (`Dense_seg.cpp:235`, its rows checked first: three are refused), `GetSeqStrand`
+// is plus (it has no strands), and its pair Dense-seg (`CAlnMap` of no segment) has no defined
+// result. A Dense-seg whose counts disagree (`numseg` 0 with starts or strands) is not one
+// without segments, nor is a Dense-seg of one segment or a Std-seg Seq-align.
+#[test]
+fn a_dense_seg_without_segments_reads_ncbis_range_exception_and_plus_strands() {
+    const PER_ROW: &str = "a Dense-seg whose starts or strands are not one per row and segment";
+    const NONE: &str = "the last segment of an alignment without one";
+    let none = denseg_align(0, "", "", "");
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &none)], false);
+    assert!(read[0].segments_none());
+    for row in 0..2 {
+        match read[0].row_range(row) {
+            Err(ReadStop::Stop(Stop::Exception(exception))) => {
+                assert_eq!(exception.site().line, 235, "row {row}");
+                assert_eq!(
+                    exception.get_msg(),
+                    b"CDense_seg::GetSeqStop(): Row is empty",
+                    "row {row}"
+                );
+                assert_eq!(
+                    exception,
+                    crate::algorithm::blastn::left_of_query::dense_seg_empty_row_stop(),
+                    "row {row}"
+                );
+            }
+            other => panic!("row {row}: {other:?}"),
+        }
+        assert_eq!(read[0].row_strand(row).unwrap(), Strand::Plus, "row {row}");
+    }
+    assert_eq!(stop_words(read[0].pair_dense_seg().unwrap_err()), NONE);
+    // Its rows are checked before the exception, as `pair_dense_seg` checks them.
+    let three_rows = value(
+        "Seq-align ::= { type partial, dim 2, segs denseg { dim 3, numseg 0, ids { local str \
+         \"q1\", local str \"s1\" }, starts { }, lens { } } }",
+    );
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &three_rows)], false);
+    assert!(read[0].segments_none());
+    assert!(matches!(
+        read[0].row_range(0),
+        Err(ReadStop::Unsupported("an alignment of other than two rows"))
+    ));
+    // Counts that disagree are refused as before; a segment is read.
+    let std = std_align(
+        "{ dim 2, loc { int { from 0, to 8, id local str \"q1\" }, int { from 0, to 8, id local \
+         str \"s1\" } } }",
+    );
+    for (align, range) in [
+        (denseg_align(0, "0, 0", "", ""), Err(PER_ROW)),
+        (
+            denseg_align(0, "", "", ", strands { plus, minus }"),
+            Err(PER_ROW),
+        ),
+        (denseg_align(1, "0, 0", "4", ""), Ok((0, 3))),
+        (std, Ok((0, 8))),
+    ] {
+        let read = read_set(&[V::new(named::SEQ_ALIGN, &align)], false);
+        assert!(!read[0].segments_none(), "{range:?}");
+        assert_eq!(read[0].row_range(0).map_err(stop_words), range, "{range:?}");
+    }
+}
+
+// An empty list of Dense-diags (line WQA item D63-n0) is read as NCBI reads it: `GetSeqRange`
+// combines no Dense-diag's range (the empty range), `GetSeqStrand` reads `front()` of the empty
+// list (no defined result), as does its pair Dense-seg (`CAlnMap` of no segment). Dense-diags
+// of one Dense-diag, and the pieces of an ungapped search's Seq-align of two (each one
+// Dense-diag), hold a segment.
+#[test]
+fn dense_diags_without_one_read_the_empty_range_and_no_strand() {
+    let none = dendiag_align(&[]);
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &none)], false);
+    assert!(read[0].segments_none());
+    for row in 0..2 {
+        assert_eq!(read[0].row_range(row).unwrap(), EMPTY_RANGE, "row {row}");
+        assert_eq!(
+            stop_words(read[0].row_strand(row).unwrap_err()),
+            "the first Dense-diag of the empty list of a Seq-align's Dense-diags",
+            "row {row}"
+        );
+    }
+    assert_eq!(
+        stop_words(read[0].pair_dense_seg().unwrap_err()),
+        "the last segment of an alignment without one"
+    );
+    let one = dendiag_align(&[diag_text(2, "0, 0", "")]);
+    let read = read_set(&[V::new(named::SEQ_ALIGN, &one)], false);
+    assert!(!read[0].segments_none());
+    assert_eq!(read[0].row_range(1).unwrap(), (0, 3));
+    let two = dendiag_align(&[diag_text(2, "0, 0", ""), diag_text(2, "8, 8", "")]);
+    let pieces = read_set(&[V::new(named::SEQ_ALIGN, &two)], true);
+    assert_eq!(pieces.len(), 2);
+    for (piece, range) in pieces.iter().zip([(0, 3), (8, 11)]) {
+        assert!(piece.piece.is_some());
+        assert!(!piece.segments_none());
+        assert_eq!(piece.row_range(1).unwrap(), range);
+    }
 }
 
 // A Dense-seg's starts read back from its pair Dense-seg, as the reader keeps them: `Int4`

@@ -339,9 +339,9 @@ struct PlannedQuery<'a> {
     /// rather than an exception's bytes.
     end: Option<Box<(usize, crate::ncbi_exception::NcbiException)>>,
     /// The first subject (`s_idx`) whose Seq-aligns no part of the report reads (past both
-    /// `-num_descriptions` and `-num_alignments`, without a sort): a Seq-align of those that
-    /// does not convert is never converted (`PairwiseEdge::unconverted`), where it is read
-    /// otherwise.
+    /// `-num_descriptions` and `-num_alignments`, without a sort): a Seq-align of those whose
+    /// conversion stops (NCBI's exception, or a read that has no defined result) is never
+    /// converted (`PairwiseEdge::unconverted`), where it is read otherwise.
     unread_from: usize,
     /// The Seq-aligns that the report never converts where a Std-seg's ranges or conversion do not
     /// read (`Placeholders`). Under `-sorthits` or `-sorthsps` those of `sorted_conversions`, with
@@ -2213,9 +2213,10 @@ fn described_sources(
 // NCBI reference (598d8ae6): c++/include/objtools/align_format/showdefline.hpp:80
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1527-1530
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1943-1948
-/// The reads of a Std-seg Seq-align `align` (the query's `at`-th, in its run `s_idx`) as
-/// `print_object`'s plan meets it (`sort`, `view`, `tblastx`, `-num_descriptions`,
-/// `-num_alignments`): under a sort, which reads every Seq-align, `sorted_std_reads` (into
+/// The reads of a Std-seg Seq-align `align`, or of one without segments (`planned_as_std`; the
+/// query's `at`-th, in its run `s_idx`) as `print_object`'s plan meets it (`sort`, `view`,
+/// `tblastx`, `-num_descriptions`, `-num_alignments`): under a sort, which reads every
+/// Seq-align, `sorted_segs_reads` (into
 /// `failed`, for `sorted_conversions`); else where the description table reads its run
 /// (`table_reads`), the stops of its ranges (`std_range_stops`; the run's first only,
 /// `range_failed`), then its conversion to a Dense-seg (a failure kept in `unconverted`); past
@@ -2233,11 +2234,11 @@ fn plan_std_align(
     ),
     failed: &mut SortFailures,
 ) -> Result<()> {
-    if align.variant() != "std" {
+    if !planned_as_std(align) {
         return Ok(());
     }
     if sort.sorts() {
-        return sorted_std_reads(align, at, tblastx, failed);
+        return sorted_segs_reads(align, at, tblastx, failed);
     }
     let table_reads = s_idx < num_descriptions;
     if table_reads && !*range_failed {
@@ -2251,7 +2252,10 @@ fn plan_std_align(
         // The description table converts without TBLASTX's translation: a Seq-align that only
         // the translation fails is the alignment display's, as below (under a sort,
         // `sorted_conversions` reads its plain conversion).
-        let display_only = converted.is_err() && tblastx && align.std_alignment_length().is_ok();
+        let display_only = converted.is_err()
+            && tblastx
+            && align.variant() == "std"
+            && align.std_alignment_length().is_ok();
         match converted {
             Ok(_) => {}
             Err(ReadStop::Stop(Stop::Exception(exception))) if display_only => {
@@ -2303,15 +2307,26 @@ fn run_parsed(shown: &SourceShown, id: &ParsedSeqId) -> Option<Arc<ParsedSubject
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1543-1559
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1079-1131
-/// Under `-sorthits` or `-sorthsps`, the reads of the Std-seg Seq-align `align` (the query's
-/// `at`-th) that fail, which the sort and the report reach in their own order
+/// Whether `print_object`'s plan reads the Seq-align `align` as a Std-seg (`plan_std_align`,
+/// `sorted_segs_reads`): a Std-seg Seq-align, or one that holds no segment
+/// (`ReadAlign::segments_none`), whose ranges NCBI reads (`ReadAlign::row_range`: an exception
+/// of a Dense-seg's, the empty range of Dense-diags) and whose conversion to a Dense-seg has no
+/// defined result (`CAlnMap` of no segment), as a Std-seg's that does not convert.
+#[inline]
+fn planned_as_std(align: &ReadAlign<'_>) -> bool {
+    align.variant() == "std" || align.segments_none()
+}
+
+/// Under `-sorthits` or `-sorthsps`, the reads of the Std-seg Seq-align `align`, or of one
+/// without segments (`planned_as_std`; the query's `at`-th) that fail, which the sort and the
+/// report reach in their own order
 /// (`sorted_conversions`), into `failed`: the stops of its rows' ranges (`std_range_stops`, into
 /// `range_failures`), then its conversion to a Dense-seg (TBLASTX's `tblastx`): its stop (into
 /// `failures`) or a conversion that LOSAT does not write (into `unsupported`). The one owner of
 /// these for the plan (`plan_std_align`) and for the hits that the report reads
 /// (`sorted_read_hits`). (Inlined: read per Std-seg Seq-align of a sorted query.)
 #[inline(always)]
-fn sorted_std_reads(
+fn sorted_segs_reads(
     align: &ReadAlign<'_>,
     at: usize,
     tblastx: bool,
@@ -3215,12 +3230,11 @@ fn validate_object_hits<'r>(
             // A Std-seg conversion that throws here is past the description table
             // (`print_object`'s plan stops at those the table reads and at the first that the
             // alignments shown read): one of a subject that no part of the report reads is
-            // never converted, under a sort it is the sort's or the display's.
+            // never converted, as is any Seq-align of such a subject whose conversion stops (one
+            // without segments, `planned_as_std`); under a sort it is the sort's or the display's.
             let ds = match align.dense_seg(translated == Some(Translated::Tblastx)) {
                 Ok(ds) => ds,
-                Err(ReadStop::Stop(Stop::Exception(_))) if s_idx as usize >= pq.unread_from => {
-                    continue
-                }
+                Err(ReadStop::Stop(_)) if s_idx as usize >= pq.unread_from => continue,
                 Err(ReadStop::Stop(Stop::Exception(_))) if align.variant() == "std" => {
                     return Err(refused(
                         "a Std-seg Seq-align that NCBI BLAST+ cannot convert to a Dense-seg past \
@@ -3596,7 +3610,7 @@ fn build_query_hits<'r>(
         }
         let ds = match align.dense_seg(translated == Some(Translated::Tblastx)) {
             Ok(ds) => ds,
-            Err(ReadStop::Stop(Stop::Exception(_))) if rank as usize >= pq.unread_from => {
+            Err(ReadStop::Stop(_)) if rank as usize >= pq.unread_from => {
                 out.push(unconverted_hit(align, q_idx, s_idx, &context, None));
                 continue;
             }
@@ -5800,7 +5814,9 @@ fn sort_values(
                 // A gap's Std-seg of `PrepareBlastUngappedSeqalign` converts too: its row without
                 // letters throws only in the description table's `GetSeqRange` (NCBI BLAST+
                 // 2.17.0, in/cat_tx_bx.asn under `-sorthsps 3`, line RG-F3 4C23).
-                let plain = tblastx.then(|| align.std_alignment_length().ok()).flatten();
+                let plain = (tblastx && align.variant() == "std")
+                    .then(|| align.std_alignment_length().ok())
+                    .flatten();
                 (
                     plain.unwrap_or(0),
                     range(0),
@@ -5992,7 +6008,7 @@ impl ReadHits {
 /// subject ids, by index) that NCBI's report looks up: its first `shown` in the sorted order
 /// (`max(-num_descriptions, -num_alignments)`; the description table, then the alignments of
 /// the sorted set), in the order of the report's sort (`sorted_order`, of the reads that fail as
-/// the plan notes them, `sorted_std_reads`). A hit that the report never reads is not looked up,
+/// the plan notes them, `sorted_segs_reads`). A hit that the report never reads is not looked up,
 /// whatever its Seq-aligns hold (scores or a conversion that do not read: line WQA item D63,
 /// review r9m H1 and H2). `None` (every hit read) only where the report ends in the query, whose
 /// stops the planning decides: a Seq-id that does not read, a Disc-seg (line RG-F3 item WKF,
@@ -6017,8 +6033,8 @@ fn sorted_read_hits<'a>(
             hits += 1;
         }
         previous = Some(id);
-        if align.variant() == "std" {
-            sorted_std_reads(&align, aligns.len(), tblastx, &mut failed).ok()?;
+        if planned_as_std(&align) {
+            sorted_segs_reads(&align, aligns.len(), tblastx, &mut failed).ok()?;
         }
         s_idxs.push(hits - 1);
         aligns.push(align);

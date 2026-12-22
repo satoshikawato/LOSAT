@@ -1047,6 +1047,39 @@ fn sorted_read_hits_skip_a_hit_whose_values_only_unread_parts_hold() {
     }
 }
 
+// A hit whose Seq-align is a Dense-seg without segments (`numseg` 0: line WQA item D63-n0) is
+// planned as a Std-seg that does not convert (`planned_as_std`): under `-sorthsps 1` the sort
+// compares none of its one HSP's values, and the report reads s1 alone (`shown` 1) and never
+// looks s2 up, as NCBI BLAST+ 2.17.0 writes its report. (Read as a Dense-seg, its conversion's
+// stop ended the sort: every hit taken as read.)
+#[test]
+fn sorted_read_hits_skip_a_hit_whose_dense_seg_has_no_segment() {
+    use crate::report::hit_sort::ReportSort;
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named, view::V};
+    let text = "Seq-align ::= { type partial, dim 2, score { { id str \"score\", value int 61 }, \
+                { id str \"e_value\", value real { 15, 10, -20 } }, { id str \"bit_score\", value \
+                real { 100, 10, 0 } }, { id str \"num_ident\", value int 5 } }, segs denseg { dim \
+                2, numseg 0, ids { local str \"q1\", local str \"s2\" }, starts { }, lens { } } }";
+    let (no_segment, posts) = read_document(text.as_bytes(), named::SEQ_ALIGN, Names::TEST);
+    assert!(posts.is_empty(), "{posts:?}");
+    let values = [identity_align("s1", 9, (None, false)), no_segment.unwrap()];
+    let set: Vec<_> = values
+        .iter()
+        .map(|value| V::new(named::SEQ_ALIGN, value))
+        .collect();
+    let aligns = crate::report::serial::seqalign_read::read_set(&set, false);
+    assert!(aligns[1].segments_none() && aligns[1].scores().is_ok());
+    let sort = ReportSort {
+        hits: None,
+        hsps: Some(1),
+    };
+    assert_eq!(
+        sorted_read_hits(aligns.iter().copied(), sort, false, 1),
+        Some(vec![true, false])
+    );
+}
+
 /// A read error of a TBLASTN `-db` HSP whose database sequence's Seq-id names a query's record
 /// (`SubjectSource::Query`: the database sequence p1 in query p3's block of
 /// `tests/blast_formatter/in/kb12g_tn_d7_db.asn`) is refused with the alignment reader's own

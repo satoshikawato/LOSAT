@@ -459,6 +459,33 @@ impl<'a> ReadAlign<'a> {
         self.segs_variant.as_str()
     }
 
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:109-150
+    /// Whether the Seq-align holds no segment: a Dense-seg whose `numseg` is 0 with no starts,
+    /// lengths or strands (the counts that `CheckNumSegs` checks agree), or an empty list of
+    /// Dense-diags (a piece is one Dense-diag). NCBI reads its ranges (`row_range`: of the
+    /// Dense-seg an exception, of the Dense-diags the empty range), and its alignment (`CAlnMap`
+    /// of no segment, `pair_dense_seg`) has no defined result.
+    pub(crate) fn segments_none(&self) -> bool {
+        if self.piece.is_some() {
+            return false;
+        }
+        let segs = self.segs_view();
+        let empty = |member: M| {
+            segs.get(member)
+                .is_none_or(|list| list.int_list().len() == 0)
+        };
+        match self.segs_variant {
+            SegsVariant::Denseg => {
+                segs.field(member::dense_seg::NUMSEG).int() == 0
+                    && empty(member::dense_seg::STARTS)
+                    && empty(member::dense_seg::LENS)
+                    && empty(member::dense_seg::STRANDS)
+            }
+            SegsVariant::Dendiag => segs.items().next().is_none(),
+            _ => false,
+        }
+    }
+
     /// The Dense-diags of a `dendiag` Seq-align: the piece's, else every one.
     fn diags(&self) -> Vec<V<'a>> {
         match self.piece_value() {
@@ -1230,17 +1257,18 @@ fn length_cell(len: i64) -> u32 {
     u32::try_from(len).unwrap_or(u32::MAX)
 }
 
-/// The counts of a pair Dense-seg's vectors, before its cells are made: at least one segment
-/// (`numseg`; NCBI's last segment of none is undefined) and two `starts` a segment.
+/// The counts of a pair Dense-seg's vectors, before its cells are made: two `starts` a segment,
+/// then at least one segment (`numseg`; `CAlnMap`'s last segment of none is undefined, a
+/// Seq-align without segments: `ReadAlign::segments_none`).
 #[inline]
 fn check_counts(numseg: usize, starts: usize) -> Result<(), ReadStop> {
-    if numseg == 0 {
-        return Err(Stop::Undefined("the last segment of an alignment without one").into());
-    }
     if starts != 2 * numseg {
         return Err(ReadStop::Unsupported(
             "a Dense-seg whose starts or strands are not one per row and segment",
         ));
+    }
+    if numseg == 0 {
+        return Err(Stop::Undefined("the last segment of an alignment without one").into());
     }
     Ok(())
 }
@@ -1540,16 +1568,40 @@ impl<'a> ReadAlign<'a> {
     }
 
     /// `GetSeqRange` of `row` (`TSeqPos` from and to, 64-bit as `denseg_range`'s): a Std-seg
-    /// Seq-align's (`std_range`), that of discontinuous segments (`disc_range`), else that of its
-    /// Dense-seg (`seq_range`).
+    /// Seq-align's (`std_range`), that of discontinuous segments (`disc_range`), that of a
+    /// Seq-align without segments (`none_range`), else that of its Dense-seg (`seq_range`).
     pub(crate) fn row_range(&self, row: usize) -> Result<(u64, u64), ReadStop> {
         match self.segs_variant {
             SegsVariant::Std => return self.std_range(row),
             SegsVariant::Disc => return self.disc_range(row),
+            _ if self.segments_none() => return self.none_range(),
             _ => {}
         }
         let ds = self.dense_seg(false)?;
         Ok(self.seq_range(&ds, row))
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:203-237
+    // NCBI reference (598d8ae6): c++/include/objects/seqalign/Dense_seg.hpp:234-237
+    // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:162-169
+    /// `GetSeqRange` of a row of a Seq-align that holds no segment (`segments_none`): of a
+    /// Dense-seg (its two rows checked as `pair_dense_seg` checks them) NCBI's exception of
+    /// `GetSeqStop`, which GCC evaluates before `GetSeqStart` and which finds no segment with
+    /// letters in the row; of Dense-diags, which combine no range, the empty range
+    /// (`EMPTY_RANGE`).
+    fn none_range(&self) -> Result<(u64, u64), ReadStop> {
+        if self.segs_variant == SegsVariant::Dendiag {
+            return Ok(EMPTY_RANGE);
+        }
+        check_rows(
+            self.segs_view(),
+            member::dense_seg::DIM,
+            member::dense_seg::IDS,
+        )?;
+        Err(
+            Stop::Exception(crate::algorithm::blastn::left_of_query::dense_seg_empty_row_stop())
+                .into(),
+        )
     }
 
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Seq_align.cpp:233-240
@@ -1597,8 +1649,10 @@ impl<'a> ReadAlign<'a> {
     // NCBI reference (598d8ae6): c++/src/objects/seqalign/Dense_seg.cpp:241-270
     /// `GetSeqStrand` of `row`: a Std-seg Seq-align's (`std_strand`, read after `row_range`),
     /// that of the first sub-alignment of discontinuous segments (of a nested one's first in
-    /// turn; `front()` of an empty list reads memory the input does not decide), else the first
-    /// segment's of its Dense-seg (`dense_seg`: plus where it has no strands).
+    /// turn; `front()` of an empty list reads memory the input does not decide), of a Seq-align
+    /// without segments (`segments_none`) plus for a Dense-seg (it has no strands) and the
+    /// undefined `front()` of the empty list of Dense-diags, else the first segment's of its
+    /// Dense-seg (`dense_seg`: plus where it has no strands).
     pub(crate) fn row_strand(&self, row: usize) -> Result<Strand, ReadStop> {
         let mut align = *self;
         while align.variant() == "disc" {
@@ -1612,6 +1666,11 @@ impl<'a> ReadAlign<'a> {
         }
         match align.variant() {
             "std" => align.std_strand(row),
+            "denseg" if align.segments_none() => Ok(Strand::Plus),
+            "dendiag" if align.segments_none() => Err(Stop::Undefined(
+                "the first Dense-diag of the empty list of a Seq-align's Dense-diags",
+            )
+            .into()),
             _ => Ok(align.dense_seg(false)?.strands[row]),
         }
     }

@@ -24,15 +24,6 @@ export function exampleLockName(id: DownloadId): string {
   return EXAMPLE_LOCK_PREFIX + id;
 }
 
-/**
- * The Web Lock that a Delete of a set's saved copy holds beside the set's lock, from the moment it holds the copy to the
- * removal's end: the other tabs wait for it (infra/browser/example-deletions.ts `settled`), as for the counts
- * (domain/counts.ts countsRemovalLockName), and their wait holds no lock that a save asks for.
- */
-export function exampleRemovalLockName(id: DownloadId): string {
-  return `${exampleLockName(id)}:removal`;
-}
-
 interface ExampleCommon {
   /** The words of the set's button. */
   readonly label: string;

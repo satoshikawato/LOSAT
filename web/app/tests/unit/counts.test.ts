@@ -810,26 +810,61 @@ describe('CountsLoader', () => {
 
   // WUX-WMF-XTAB (review 4 (a) of #2023): another tab learnt of a Delete only from its announce after the removal; meanwhile
   // it offered the copy (Delete, or Continue for a part), and a download pressed there opened the copy being removed.
-  function setupHeldTabs() {
+  // `deafA`: tab A hears no other tab (its Delete was pressed before tab B's message came); `slowReadsOfB`: tab B's reads of
+  // a copy wait until `reads()` lets them go (a loaded tab reads the copy back slowly).
+  function setupHeldTabs(options: { readonly deafA?: boolean; readonly slowReadsOfB?: boolean } = {}) {
     const store = new MemoryCountsStore({ persistent: true, now: () => Date.UTC(2026, 10, 12) });
     const channel = new FakeCountsChangeChannel(store.deletes);
     const downloader = new FakeCountsDownloader(store, { [HUMAN]: COUNTS });
-    const tab = () => {
+    let readsGate: Promise<void> | undefined;
+    const slowReads: CountsStore = new Proxy(store, {
+      get: (target, key) => {
+        if (key === 'readCounts') {
+          return async (taxid: number) => {
+            await readsGate;
+            return target.readCounts(taxid);
+          };
+        }
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const tab = (tabStore: CountsStore, deaf: boolean) => {
       const draft = new Map<number, unknown>();
+      const changes = channel.tab();
       const loader = new CountsLoader({
         downloader,
-        store,
+        store: tabStore,
         draft: { setCounts: (t, e) => (e === undefined ? draft.delete(t) : draft.set(t, e)) },
-        changes: channel.tab(),
+        changes: deaf ? { ...changes, subscribe: () => () => undefined } : changes,
       });
       return { loader, draft };
     };
     let release = () => {};
     let fail: (error: Error) => void = () => {};
+    // Holds the next Delete that holds the copy; returns what lets that one go.
     const hold = () => {
-      store.deletes.gate = new Promise<void>((resolve, reject) => ((release = resolve), (fail = reject)));
+      let gateRelease = () => {};
+      let gateFail: (error: Error) => void = () => {};
+      store.deletes.gate = new Promise<void>((resolve, reject) => ((release = gateRelease = resolve), (fail = gateFail = reject)));
+      return { release: () => gateRelease(), fail: (error: Error) => gateFail(error) };
     };
-    return { store, downloader, a: tab(), b: tab(), hold, release: () => release(), fail: (error: Error) => fail(error) };
+    // Holds tab B's next reads of a copy; returns what lets them go.
+    const holdReads = () => {
+      let go = () => {};
+      readsGate = new Promise<void>((resolve) => (go = resolve));
+      return () => go();
+    };
+    return {
+      store,
+      downloader,
+      a: tab(store, options.deafA === true),
+      b: tab(options.slowReadsOfB === true ? slowReads : store, false),
+      hold,
+      holdReads,
+      release: () => release(),
+      fail: (error: Error) => fail(error),
+    };
   }
 
   it("marks an ID as deleting while another tab's Delete holds its copy; a download pressed meanwhile starts after it", async () => {
@@ -891,6 +926,70 @@ describe('CountsLoader', () => {
     expect(b.loader.state.get().list).toMatchObject([{ taxid: HUMAN }]);
     // The draft gets the file again: the copy stayed.
     expect(b.draft.has(HUMAN)).toBe(true);
+  });
+
+  // Review 1 L1 of #2197: a hold heard while this tab read the copy back after an earlier one was dropped (the ID was marked
+  // already), so the mark ended with the copy read before the new removal, and the copy was offered while it went.
+  it("marks the ID again for a hold heard while it reads the copy back after another tab's Delete that failed", async () => {
+    const { a, b, hold, holdReads } = setupHeldTabs({ slowReadsOfB: true });
+    b.loader.download(HUMAN);
+    await b.loader.idle();
+    const firstHold = hold();
+    const first = a.loader.delete(HUMAN);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(b.loader.state.get().deleting).toEqual({ [HUMAN]: true });
+    // Tab A's removal fails; tab B reads the copy back, slowly, and tab A presses Delete again meanwhile.
+    const reads = holdReads();
+    firstHold.fail(new Error('the entry is held'));
+    await first;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(a.loader.state.get().note?.text).toBe('The saved counts could not be removed: the entry is held');
+    const secondHold = hold();
+    const second = a.loader.delete(HUMAN);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    reads();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Tab A's second Delete holds the copy: tab B offers nothing of it, and its draft has no file.
+    expect(b.loader.state.get().deleting).toEqual({ [HUMAN]: true });
+    expect(b.draft.has(HUMAN)).toBe(false);
+    secondHold.release();
+    await second;
+    await b.loader.idle();
+    expect(b.loader.state.get().deleting).toEqual({});
+    expect(b.loader.state.get().saved[HUMAN]).toBeNull();
+    expect(b.draft.has(HUMAN)).toBe(false);
+  });
+
+  // Review 1 L1 of #2197, the same for this tab's Delete: a hold of another tab heard after this tab's Delete held the copy,
+  // and before its end (its read-back after the failure), ends the mark after it; the word of this tab's Delete (that the
+  // copy could not be removed) goes unsaid once the other tab removed the copy.
+  it("a hold of another tab heard during this tab's Delete keeps the mark until it ends", async () => {
+    const { a, b, hold, holdReads } = setupHeldTabs({ deafA: true, slowReadsOfB: true });
+    b.loader.download(HUMAN);
+    await b.loader.idle();
+    // Tab B's Delete holds the copy and fails; tab A's Delete, waiting for it, holds it next while tab B reads it back.
+    const ownHold = hold();
+    const own = b.loader.delete(HUMAN);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const other = a.loader.delete(HUMAN);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const reads = holdReads();
+    const otherHold = hold();
+    ownHold.fail(new Error('the entry is held'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    reads();
+    await own;
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(b.loader.state.get().deleting).toEqual({ [HUMAN]: true });
+    expect(b.loader.state.get().note).toBeUndefined();
+    expect(b.draft.has(HUMAN)).toBe(false);
+    otherHold.release();
+    await other;
+    await b.loader.idle();
+    expect(b.loader.state.get().deleting).toEqual({});
+    expect(b.loader.state.get().saved[HUMAN]).toBeNull();
+    expect(b.loader.state.get().note).toBeUndefined();
+    expect(b.loader.state.get().refusal).toBeUndefined();
   });
 
   function setupTwoTabs(wrapOtherStore?: (store: MemoryCountsStore) => CountsStore) {

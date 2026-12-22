@@ -19,16 +19,6 @@ export function countsLockName(taxid: number): string {
   return COUNTS_LOCK_PREFIX + taxid;
 }
 
-/**
- * The Web Lock that a Delete of a taxonomy ID's saved counts holds beside the ID's lock, from the moment it holds the copy
- * to the removal's end: the other tabs wait for it (infra/browser/counts-changes.ts `settled`). Their wait holds this one,
- * which the store's checks do not read, and not the ID's lock, where a hold in shared mode is a run that reads the copy
- * (review 1 L2 of #2197, WUX-WMF-XTAB).
- */
-export function countsRemovalLockName(taxid: number): string {
-  return `${countsLockName(taxid)}:removal`;
-}
-
 /** The URL of the counts of a taxonomy ID. The request carries nothing but this URL. */
 export function countsUrl(taxid: number): string {
   return `https://${COUNTS_HOST}/blast/windowmasker_files/${taxid}/${COUNTS_FILE}`;

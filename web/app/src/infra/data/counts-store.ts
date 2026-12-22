@@ -14,7 +14,7 @@
 // removeHeld). It writes with synchronous access handles, which exist only in dedicated
 // workers: it runs in the Data worker.
 import { failureName } from 'losat/domain';
-import { COUNTS_FILE, COUNTS_LOCK_PREFIX, countsEntryOf, countsLockName, countsRemovalLockName, parseTaxid, type CountsMadeMeta } from '../../domain/counts';
+import { COUNTS_FILE, COUNTS_LOCK_PREFIX, countsEntryOf, countsLockName, parseTaxid, type CountsMadeMeta } from '../../domain/counts';
 import {
   COUNTS_BUSY,
   COUNTS_CHANGED,
@@ -241,7 +241,7 @@ export class OpfsCountsStore implements CountsStore {
     }
     try {
       // The other tabs are told while this holds the lock, and wait for the removal's own lock (removeHeld).
-      await removeHeld(this.locks, countsRemovalLockName(taxid), onHeld, () => removeEntry(this.root, String(taxid)));
+      await removeHeld(this.locks, countsLockName(taxid), onHeld, () => removeEntry(this.root, String(taxid)));
     } finally {
       release();
     }

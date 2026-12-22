@@ -95,8 +95,9 @@ export class MemoryExampleStore implements ExampleStore {
 }
 
 /**
- * The Deletes that hold a stored copy, as the copy's Web Lock does: one at a time for a key, each calls `onHeld` once it
- * holds the copy, and `released` resolves once none holds it.
+ * The Deletes that hold a stored copy, as the copy's lock and the removal's lock do (infra/data/opfs-files.ts removeHeld):
+ * one at a time for a key, each calls `onHeld` once it holds the copy, and `released` (the other tabs' wait) resolves once
+ * none holds it.
  */
 export class HeldDeletes<K> {
   /** While set, a Delete that holds the copy waits for it before it removes the copy (a slow removal). */

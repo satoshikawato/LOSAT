@@ -433,8 +433,11 @@ export class CountsLoader {
   private async deleteCopy(taxid: number): Promise<Told> {
     // The Delete or mark before this one (a later one waits for this one in turn).
     await this.deleting.get(taxid);
-    // The file goes from the draft first, so that no search is queued with a file about to go.
-    this.nextTaxidRead(taxid);
+    // The file goes from the draft first, so that no search is queued with a file about to go. The read-back after a
+    // refusal or a failure shows the copy only if no later read or mark of the ID started meanwhile: another tab's hold
+    // heard while this Delete ends (its removal waited for this one) keeps the file out of the draft until that one ends
+    // (onRemoteDeleting; review 1 L1 of #2197).
+    const read = this.nextTaxidRead(taxid);
     this.deps.draft.setCounts(taxid, undefined);
     this.holdInTab(taxid, false);
     try {
@@ -445,7 +448,7 @@ export class CountsLoader {
       // Refused in place (a queued or running run reads the copy, or another writer holds it): the copy stays.
       const refusal = inUseOrBusy(error, taxid, this.writerOf(taxid));
       // Not reread: it waits for the deletions of the ID, and this is one of them.
-      await this.readBack(taxid);
+      await this.readBack(taxid, read);
       await this.reloadList();
       return refusal !== undefined
         ? { refusal: { taxid, text: refusal } }

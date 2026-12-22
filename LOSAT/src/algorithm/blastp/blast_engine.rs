@@ -7504,7 +7504,7 @@ fn check_held_xml2_reports(
             .chain(run.queries().map(|query| (query, query)));
         for (query, of_report) in asked {
             let id = held_query_id(&searched[query]);
-            let found = crate::report::query_bioseq::found_dropped_query(
+            let (found, domain_ask) = crate::report::query_bioseq::found_dropped_query(
                 &id,
                 held_report_maker(batches, searched, of_report)
                     .and_then(|maker| Some(batches.query_scopes.as_ref()?.of_query_batch(maker))),
@@ -7546,7 +7546,8 @@ fn check_held_xml2_reports(
             if find.is_some() || throws || searched_batches == 1 {
                 dropped.push((
                     query,
-                    crate::report::query_bioseq::DroppedQuery::new(&id, find, database_answer),
+                    crate::report::query_bioseq::DroppedQuery::new(&id, find, database_answer)
+                        .with_domain(domain_ask),
                 ));
             }
         }

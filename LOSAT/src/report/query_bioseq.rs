@@ -3387,14 +3387,17 @@ fn found_load_effect(run: &SeenRun<'_, '_>, subject: &ParsedSubject) -> Option<&
 /// sequence that it gives): the loader's read of that header posts it, whether it keeps the
 /// sequence or not. The callers ask for every searched FASTA query of a run
 /// that writes those reports (`blast_xml2::queries_dropped`) before its search, so a warning that
-/// NCBI posts during the search makes that refusal an over-refusal.
+/// NCBI posts during the search makes that refusal an over-refusal. With the answer, what
+/// deltablast's domain loader of `-show_domain_hits` answered for the id in a run of one query
+/// batch (`LoaderLoads::Domain`; `None` in other runs), which the run checks at the end of the
+/// batch against that loader's loads ([`DomainAsk`]).
 pub(crate) fn found_dropped_query(
     query_id: &crate::seqid::ParsedSeqId,
     scope: Option<crate::seqid::relation::QueryFinds<'_>>,
     databases: &[ScopeDatabase<'_, '_>],
     batches: usize,
     program: &str,
-) -> anyhow::Result<Option<DroppedLoad>> {
+) -> anyhow::Result<(Option<DroppedLoad>, Option<DomainAsk>)> {
     let mut id = Vec::new();
     crate::seqid::label::fasta(query_id, &mut id);
     let id = String::from_utf8_lossy(&id);
@@ -3413,17 +3416,40 @@ pub(crate) fn found_dropped_query(
              this one; this is not supported by LOSAT's {program}"
         );
     }
+    let mut domain = None;
     for (index, database) in databases.iter().enumerate() {
-        match database.serves(query_id, LoaderLoads::of(index, databases.len(), batches))? {
+        let loads = LoaderLoads::of(index, databases.len(), batches);
+        let (served, loaded) = database.serves_loading(query_id, loads)?;
+        if loads == LoaderLoads::Domain {
+            domain = Some(DomainAsk {
+                given: served.given(),
+                loaded,
+            });
+        }
+        match served {
             Served::Nothing => continue,
-            Served::Kept(oid) => return Ok(Some(DroppedLoad::Find(index, oid))),
-            Served::Throws(oid) => return Ok(Some(DroppedLoad::Throws(index, oid))),
+            Served::Kept(oid) => return Ok((Some(DroppedLoad::Find(index, oid)), domain)),
+            Served::Throws(oid) => return Ok((Some(DroppedLoad::Throws(index, oid)), domain)),
             Served::Unsure(unsure) => {
                 return Err(database.unsure_refusal(&id, unsure, batches, program));
             }
         }
     }
-    Ok(None)
+    Ok((None, domain))
+}
+
+/// What deltablast's domain loader of `-show_domain_hits` answers NCBI's scope for a Seq-id in a
+/// run of one query batch (`LoaderLoads::Domain`), before the search for a dropped query
+/// ([`found_dropped_query`]) or for a domain database sequence that a dropped query's report
+/// shows (`DroppedReport::hit_asking`): the domain loader's loads, which no record holds before
+/// the search, may answer it otherwise (`ScopeDatabase::other_holder`), so the run checks it at
+/// the end of the batch against them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DomainAsk {
+    /// The sequence that the loader gives for the id ([`Served::given`]).
+    given: Option<u32>,
+    /// The sequence whose load registers its ids at the ask ([`ScopeDatabase::serves_loading`]).
+    loaded: Option<u32>,
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173
@@ -3593,6 +3619,12 @@ pub(crate) struct DroppedQuery {
     /// `Some(Some(oid))` the sequence that the scope takes, `Some(None)` none; `None` where
     /// deltablast's domain database served the query, so that NCBI's scope asks `-db` nothing.
     database: Option<Option<u32>>,
+    /// What deltablast's domain loader of `-show_domain_hits` answered for the id before the
+    /// search in a run of one query batch ([`found_dropped_query`]), which the run checks at the
+    /// end of the batch against that loader's loads; `None` in other runs.
+    // Written alone until the end-of-batch check of the domain loader's loads reads it.
+    #[allow(dead_code)]
+    domain: Option<DomainAsk>,
 }
 
 /// What the report of a dropped query shows for a reported sequence (`DroppedReport::hit`).
@@ -3682,7 +3714,15 @@ impl DroppedQuery {
             own,
             id: query_id.clone(),
             database,
+            domain: None,
         }
+    }
+
+    /// The record with what deltablast's domain loader answered for the query's id
+    /// ([`DroppedQuery::domain`]).
+    pub(crate) fn with_domain(mut self, domain: Option<DomainAsk>) -> Self {
+        self.domain = domain;
+        self
     }
 
     /// Whether NCBI's scope asks `-db`'s data loader for the query's Seq-id

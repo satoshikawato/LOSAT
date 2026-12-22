@@ -43,7 +43,9 @@ jobs:
   # also checks whether an open pull request covers the branch (the promotion pull request into
   # main): that pull request's run checks the same commit, so the push run would build it a second
   # time (2026-10-16, when every branch had push runs: 86 of 135 push runs on pull-request
-  # branches in 72 hours, 2,447 runner-minutes). A workflow_dispatch run runs every job except `platform-native` and `platforms`, which also need `platforms=true`.
+  # branches in 72 hours, 2,447 runner-minutes). A workflow_dispatch run runs every job except
+  # `platform-native` and `platforms`, which also need `platforms=true`, and `walk`, which runs only
+  # in a pull request that changes the walk (web-walk.yml has a dispatch of its own).
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -54,6 +56,7 @@ jobs:
     outputs:
       relevant: ${{ steps.filter.outputs.relevant }}
       adapter: ${{ steps.filter.outputs.adapter }}
+      walk: ${{ steps.filter.outputs.walk }}
     steps:
       - id: filter
         env:
@@ -70,12 +73,14 @@ jobs:
               echo "Open pull request(s) $prs cover branch $REF_NAME: the jobs run in the pull_request run."
               echo "relevant=false" >> "$GITHUB_OUTPUT"
               echo "adapter=false" >> "$GITHUB_OUTPUT"
+              echo "walk=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
           fi
           if [ "$EVENT_NAME" != pull_request ]; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             echo "adapter=true" >> "$GITHUB_OUTPUT"
+            echo "walk=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # Pattern = the former `pull_request: paths:` list, as anchored extended regular
@@ -103,6 +108,12 @@ jobs:
           # tests/seqdb, tests/winmask and others). One directory, not a list of its parts that a new
           # test would outgrow; a change there runs this one job, not the whole set.
           adapter_inputs='^LOSAT/tests/.*$'
+          # The full random walk (`walk`) runs on the walk's own files: web-walk.yml and the tests
+          # that only it runs in full.
+          #   web/app/tests/e2e/walk/**
+          #   web/app/tests/e2e/random-walk.spec.ts
+          #   .github/workflows/web-walk.yml
+          walk_inputs='^(web/app/tests/e2e/walk/.*|web/app/tests/e2e/random-walk\.spec\.ts|\.github/workflows/web-walk\.yml)$'
           files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" -q '.[].filename')
           echo "Changed files:"
           printf '%s\n' "$files"
@@ -114,8 +125,13 @@ jobs:
           if grep -Eq "$adapter_inputs" <<< "$files"; then
             adapter=true
           fi
+          walk=false
+          if grep -Eq "$walk_inputs" <<< "$files"; then
+            walk=true
+          fi
           echo "relevant=$relevant" >> "$GITHUB_OUTPUT"
           echo "adapter=$adapter" >> "$GITHUB_OUTPUT"
+          echo "walk=$walk" >> "$GITHUB_OUTPUT"
 
   # The application built with the FakeEngine: its unit tests, lint and build (`npm run check`,
   # in the Chromium job), and the E2E tests in one job per browser. Until 2026-11-12 one job ran
@@ -188,7 +204,7 @@ jobs:
       # without the other fails here, not as a missing browser): the image holds the browsers of
       # that version only. Its digest pins it (no tag alone). The one image of the file is checked
       # here for both jobs (browser-engine runs under the same condition), and so is web-walk.yml's,
-      # the full random walk's (nightly.yml).
+      # the full random walk's (nightly.yml, and `walk` below).
       - name: Playwright image matches @playwright/test
         if: matrix.project == 'chromium'
         run: |
@@ -536,6 +552,18 @@ jobs:
           path: web/app/test-results/
           retention-days: 7
 
+  # The full random walk (web-walk.yml, which has the reasons) in a pull request that changes the walk
+  # or web-walk.yml (`changes`): the full walk is the only test of the steps that only the full plan
+  # draws, and `web result` needs this job, so such a pull request does not merge on a red walk (line
+  # WQA's DECISIONS 237). It walks the pull-request seed and builds its own reactors and native CLI,
+  # beside this workflow's (web-walk.yml's jobs of those names): one file runs the walk for nightly.yml,
+  # a dispatch and this call. web-walk.yml has no pull_request trigger, so one push walks once; a newer
+  # push cancels the walk of the one before it (web-walk.yml's concurrency). Every other run skips it.
+  walk:
+    needs: [changes]
+    if: needs.changes.outputs.walk == 'true'
+    uses: ./.github/workflows/web-walk.yml
+
   # The native CLI of the `platforms` jobs: they compare the browser with the native LOSAT of their own
   # operating system, built as the `native` job builds the Linux one (its comment has the reasons).
   platform-native:
@@ -666,7 +694,8 @@ jobs:
 
   # The check to require in the ruleset: it always runs and fails only if a job failed or was
   # cancelled (jobs skipped because no relevant file changed count as passed, as do the platform
-  # jobs, which only a run started by hand with `platforms` has).
+  # jobs, which only a run started by hand with `platforms` has, and `walk`, which only a pull
+  # request that changes the walk has).
   # Only the pull_request run carries that name; a push or workflow_dispatch run reports
   # `web result (push)` or `web result (workflow_dispatch)`. A push run of a branch that an open
   # pull request covers skips every job (`changes`), so its gate passes within seconds, on the same
@@ -677,7 +706,7 @@ jobs:
   result:
     name: ${{ github.event_name == 'pull_request' && 'web result' || format('web result ({0})', github.event_name) }}
     if: always()
-    needs: [changes, app, engine-web-api, adapter, reactors, native, v-abi, browser-engine, platform-native, platforms]
+    needs: [changes, app, engine-web-api, adapter, reactors, native, v-abi, browser-engine, walk, platform-native, platforms]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

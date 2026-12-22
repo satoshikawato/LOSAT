@@ -2376,14 +2376,14 @@ const psiround: StepBody = async (walker, draws) => {
     await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', String(run), { timeout: SETTLE_TIMEOUT });
     await page.getByTestId('results-view-hits').click();
     const roundsOf = new Map<string, Set<string>>();
-    let round = '';
+    let inRound = '';
     let firstName: string | undefined;
     for (const line of (stored.get('0') ?? Buffer.alloc(0)).toString('utf8').split('\n')) {
       const r = /^Results from round (\d+)/.exec(line);
-      if (r !== null) round = r[1]!;
+      if (r !== null) inRound = r[1]!;
       else if (line.startsWith('Query= ')) {
         firstName ??= line;
-        if (round !== '') (roundsOf.get(line) ?? roundsOf.set(line, new Set()).get(line)!).add(round);
+        if (inRound !== '') (roundsOf.get(line) ?? roundsOf.set(line, new Set()).get(line)!).add(inRound);
       }
     }
     const headings = firstName === undefined ? 0 : (roundsOf.get(firstName)?.size ?? 0);

@@ -8,7 +8,8 @@
 // beside the whole walk (walk-steps.json).
 //
 // LOSAT_WEB_WALK_LEVEL=full runs the long plan (the full-only kinds of walk/plan.ts too, and every
-// ordered pair also as adjacent steps; nightly.yml through web-walk.yml, with the engine and the native CLI),
+// ordered pair also as adjacent steps; web-walk.yml, with the engine and the native CLI, for nightly.yml and for a
+// pull request that changes the walk),
 // LOSAT_WEB_WALK_SEED another seed, LOSAT_WEB_WALK_REPLAY=<walk file> one recorded walk, and
 // LOSAT_WEB_WALK_SHRINK_REPLAYS the replays a failing walk may use to shrink.
 import { readFileSync, readdirSync } from 'node:fs';

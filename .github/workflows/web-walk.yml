@@ -11,15 +11,16 @@ name: Web random walk
 # which makes the walk's databases (walk/databases.ts).
 #
 # nightly.yml calls it (job `web-walk`); a dispatch runs it alone on a branch, with a seed or a
-# browser of its own; a pull request that changes the walk or this file runs it, the full walk being
-# the only test of the full-only steps. That run is not a required check (dev requires `rust`, `fast
-# output regressions` and `web result`): auto-merge does not wait for it, so whoever readies such a
-# pull request reads its result first. Each nightly or dispatched run walks a new seed (line WQA's
-# DECISIONS 233: the same walks every night would find nothing new after the first), printed in the
-# job log, the run's summary and the failure artifact with the lines that replay it; a pull request's
-# run walks the pull-request seed (PR_SEED of walk/plan.ts), so its result is the change's. The jobs
-# `reactors` and `native` build what web.yml's jobs of those names build, with the same commands (see
-# there for the reasons).
+# browser of its own; web.yml calls it (job `walk`) in a pull request that changes the walk or this
+# file, the full walk being the only test of the full-only steps, and its required `web result`
+# fails when that walk fails (line WQA's DECISIONS 237), so such a pull request does not merge on a
+# red walk. This file has no pull_request trigger of its own, which would walk each such push a
+# second time. Each nightly or dispatched run walks a new seed (line WQA's DECISIONS 233: the same
+# walks every night would find nothing new after the first), printed in the job log, the run's
+# summary and the failure artifact with the lines that replay it; a pull request's run walks the
+# pull-request seed (PR_SEED of walk/plan.ts), so its result is the change's. The jobs `reactors`
+# and `native` build what web.yml's jobs of those names build, with the same commands (see there for
+# the reasons).
 on:
   workflow_call:
     inputs:
@@ -40,19 +41,15 @@ on:
         type: choice
         options: [chromium, firefox, webkit]
         default: chromium
-  pull_request:
-    paths:
-      - '.github/workflows/web-walk.yml'
-      - 'web/app/tests/e2e/random-walk.spec.ts'
-      - 'web/app/tests/e2e/walk/**'
 
 permissions:
   contents: read
 
 # A newer push to a pull request cancels the walk of the push before it, as ci.yml does; a nightly or
-# dispatched run waits for the one before it on its branch. The group names the event and the ref, not
-# github.workflow, which is "Nightly" in nightly.yml's call (nightly's own group: the call would wait
-# on itself, codeql.yml's note).
+# dispatched run waits for the one before it on its branch. In a call, github.event_name and
+# github.ref are the caller's (pull_request in web.yml's). The group names the event and the ref, not
+# github.workflow, which is the caller's name in a call ("Nightly", whose own group it is: the call
+# would wait on itself, codeql.yml's note).
 concurrency:
   group: web-walk-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}

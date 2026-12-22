@@ -11,8 +11,9 @@
 // - level `pr` (web.yml, every pull request): every kind of PR_KINDS, and every ordered pair of
 //   them (A, B), A = B included, with A before B in one walk and no barrier step (a reload, which
 //   starts the page again) strictly between them;
-// - level `full` (nightly.yml through web-walk.yml): the same targets over every kind (PR_KINDS
-//   and FULL_ONLY_KINDS), and every ordered pair (A, B) as adjacent steps.
+// - level `full` (web-walk.yml: nightly.yml, and web.yml where a pull request changes the walk):
+//   the same targets over every kind (PR_KINDS and FULL_ONLY_KINDS), and every ordered pair (A, B)
+//   as adjacent steps.
 //
 // At each position the planner takes the kind that covers the most uncovered targets, then the
 // one that leaves the most uncovered pairs to start, then a seeded draw. The arguments of a step

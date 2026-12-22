@@ -4506,6 +4506,17 @@ wkfl3_c2_n_m1_L7	BL2SEQ_LEGACY=1 -archive in/wkfl3_c2_n.asn -outfmt 7 -max_targe
 wkfl3_Lk_5	-archive in/wkfl3_Lk.asn -outfmt 5
 wkfl3_N2c_5	-archive in/wkfl3_N2c.asn -outfmt 5
 wkfl3_N2c_0	-archive in/wkfl3_N2c.asn -outfmt 0
+# Rows wkfl3_M11a_11 to wkfl3_M11e_6 (agents WKFL3-12c, WKFL3-12d and WKFL3-12e) of review 4 M-j of item WKF-L3 (line RG-F3, ad-RG-F3-85 and ad-RG-F3-86, 2026-12-22): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes, rc 0, stderr empty (remaining-gaps-20261112/F/f3/tmp/wkfl3/i12c/run_m11.sh and i12e/tools/run_m11de.sh; archives by i12c/mk_m11.py, mk_m11c.py and i12e/tools/mk_m11de.py). A lookup that no prefetch decides takes the first added -subject Bioseq that holds the Seq-id's own handle, a holder of its accession.version by another name aside: the query locations' lookups and WriteArchive's at -outfmt 11 (where NCBI runs no prefetch). A row's lookup in a run of query locations takes it where every holder of the accession.version holds that handle; where one holds it by another name alone, the Bioseq that the locations resolved. in/wkfl3_M11a.asn = in/wkfl3_La3.asn with S1's ids {gb|AB000001.1|NAMEX, gb|AB000002.1|} (S1's best id is the NAMEX one, whose accession.version S0 holds without the name: -outfmt 11 writes both subjects as read; the row of subject gb|AB000001.1| shows S0, which the location ref|XP_000001.1| resolved); in/wkfl3_M11b.asn = in/wkfl3_La5.asn with S1's gb|AB000001.1| named NAMEX (the location gb|AB000001.1| and the row's subject gb|AB000001.1| take S0, which holds it without the name); in/wkfl3_M11c.asn = in/wkfl3_M11a.asn with its locations swapped (S1's location resolved first: -outfmt 11 still writes both subjects as read, and the row of subject gb|AB000001.1| still shows S0, which a location resolved); in/wkfl3_M11e.asn = in/wkfl3_M11a.asn whose two Seq-aligns name the subject gb|AB000001.1|NAMEX, then gb|AB000001.1| (the row of gb|AB000001.1| shows S0, which the location ref|XP_000001.1| resolved); in/wkfl3_M11d.asn = in/wkfl3_M11e.asn without the location ref|XP_000001.1| (no location resolves S0: the row of gb|AB000001.1| shows S1, the location's Bioseq, which holds it by the name NAMEX, where the first added holder of the handle itself is S0; -outfmt 11 writes S1 in both subject slots).
+wkfl3_M11a_11	-archive in/wkfl3_M11a.asn -outfmt 11
+wkfl3_M11a_6	-archive in/wkfl3_M11a.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_M11b_11	-archive in/wkfl3_M11b.asn -outfmt 11
+wkfl3_M11b_6	-archive in/wkfl3_M11b.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_M11c_11	-archive in/wkfl3_M11c.asn -outfmt 11
+wkfl3_M11c_6	-archive in/wkfl3_M11c.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_M11d_11	-archive in/wkfl3_M11d.asn -outfmt 11
+wkfl3_M11d_6	-archive in/wkfl3_M11d.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_M11e_11	-archive in/wkfl3_M11e.asn -outfmt 11
+wkfl3_M11e_6	-archive in/wkfl3_M11e.asn -outfmt "6 qseqid sseqid sallseqid stitle"
 wkfl3_M1_0	-archive in/wkfl3_M1.asn -outfmt 0
 wkfl3_M2_c	-archive in/wkfl3_M2.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
 wkfl3_M8_c	-archive in/wkfl3_M8.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"

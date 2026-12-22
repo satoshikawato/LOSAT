@@ -992,6 +992,39 @@ fn repeated_bioseq(
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:432-455
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698, 716-725
+/// The kind of a lookup of [`subject_finds`], which decides of `-subject` Bioseqs that hold one
+/// own key of a Seq-id by different handles (another name or release of an accession.version,
+/// `id 7` and `str "7"`) which one the lookup takes: whether NCBI's prefetch of the Seq-aligns'
+/// ids (`BlastFormatter_PreFetchSequenceData`), which keys the ids of a family by the first
+/// aligned, decides it.
+#[derive(Clone, Copy)]
+enum ScopeLookup<'a> {
+    /// A lookup that no prefetch decides: of the query locations (in every format, before the
+    /// prefetch) and of `WriteArchive` at `-outfmt 11` (where NCBI runs none). The first added
+    /// that holds the id's own handle, the holders by another handle aside (review 4 of line
+    /// RG-F3 item WKF-L3, cells `M11a` and `M11b`: NCBI BLAST+ 2.17.0 rc 0 at `-outfmt 11` and
+    /// 6, each twice). Among the Bioseqs that NCBI's scope found before alone where it holds
+    /// them (`Some`, [`ArchiveLookups`]).
+    Plain(Option<&'a [bool]>),
+    /// The lookup of a row's id in a run of query locations, whose lookups resolved their
+    /// `-subject` Bioseqs before the prefetch: as [`Self::Prefetched`] where each holder of the
+    /// id's own key holds its own handle; where one holds the key by another handle alone, or
+    /// none holds the handle, the answer of the Bioseqs that the locations resolved (the
+    /// closure: the first of them that holds the id's own handle, else of the handles that the
+    /// id matches weakly, `ScopeBioseqs::query_bioseqs_holding`, as the build before that item),
+    /// else several, as that build. Cells `M11c` to `M11e` of review 4: NCBI shows the row of
+    /// `gb|AB000001.1|` with a location's Bioseq that holds `gb|AB000001.1|NAMEX` before the
+    /// first added `gb|AB000001.1|`, which no location resolved (`M11d`), and with the holder
+    /// of the id itself where a location resolved it (`M11c`, `M11e`).
+    Located(&'a dyn Fn() -> Option<Finds>),
+    /// The lookup of a row's id in a run of query Bioseqs, after NCBI's prefetch: several
+    /// where a Bioseq holds the key by another handle alone, as the build before (review 4
+    /// M-j, cells `N1` to `N3`).
+    Prefetched,
+}
+
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:865-882
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698
@@ -1018,58 +1051,84 @@ fn repeated_bioseq(
 /// find, where none of its ids is surely found; of several, any such handle. The walk of the
 /// handles found orders those of one packed value by the ranks of their records that `ranks`
 /// gives (`ScopeBioseqs::handle_ranks`, asked only there; line RG-F3 item WKF-L3). Where `index`
-/// holds only some of `subjects` (the Bioseqs that NCBI's scope found before, `among`:
-/// [`ArchiveLookups`]), the lookup is among those alone, the handles being all of theirs. Of two
+/// holds only some of `subjects` (the Bioseqs that NCBI's scope found before, those of
+/// `lookup`'s [`ScopeLookup::Plain`]: [`ArchiveLookups`]), the lookup is among those alone, the
+/// handles being all of theirs. Of two
 /// Bioseqs that are not equal and hold the id's own handle, or the one handle that the walk
 /// finds, the first added ([`first_added`]: each `-subject` Bioseq is a TSE of its own whose
 /// blob order is below the one added before, and the scope and the data source both keep the
 /// best blob order, inside and outside the Bioseqs found before; line RG-F3 item WKF-L3 review 3
-/// M-3, cells `La3` to `La6` and `M3i_b`, NCBI BLAST+ 2.17.0 rc 0, each twice), where every
-/// Bioseq that holds the id's own key holds its own handle; `Finds::Several` where one holds the
-/// key by another handle alone (review 4 M-j, cells `N1` to `N3`), and where the walk's pick is
-/// one that LOSAT does not follow.
+/// M-3, cells `La3` to `La6` and `M3i_b`, NCBI BLAST+ 2.17.0 rc 0, each twice); in a row's
+/// lookup ([`ScopeLookup::Prefetched`], [`ScopeLookup::Located`]), only where every Bioseq that
+/// holds the id's own key holds its own handle, `Finds::Several` where one holds the key by
+/// another handle alone (review 4 M-j, cells `N1` to `N3`), or in a run of query locations the
+/// answer of the Bioseqs that the locations resolved (cells `M11c` to `M11e`). `Finds::Several`
+/// is also the walk's pick that LOSAT does not follow.
 fn subject_finds<'h>(
     index: &ScopeIndex,
-    among: Option<&[bool]>,
+    lookup: ScopeLookup<'_>,
     subjects: &[Bioseq<'_>],
     own: &OwnKeys,
     id: &ParsedSeqId,
     blockers: NameBlockers<'_>,
     ranks: impl FnOnce() -> &'h HandleRanks,
 ) -> std::result::Result<Option<Finds>, SubjectMiss> {
+    let among = match lookup {
+        ScopeLookup::Plain(among) => among,
+        ScopeLookup::Located(_) | ScopeLookup::Prefetched => None,
+    };
     let skipped = |at: usize| among.is_some_and(|among| !among[at]);
     let found = match index.finds_itself(own) {
         Some(Finds::Several) => {
-            // The keys of several hold the id: the first added that holds its own handle where
-            // each of the others that is not equal to it holds that handle too. Where one holds
-            // the key by another handle alone (another name or release of an accession.version,
-            // `id 7` and `str "7"`), or none holds the id's own handle, several, as dev: NCBI's
-            // prefetch keys the ids of a family that `CSeq_id::CompareOrdered` takes as one by
-            // the first aligned, and a later lookup of another id of it gets that one's Bioseq
-            // (cells `N2` and `N3` of review 4 M-j, line RG-F3 item WKF-L3).
+            // The keys of several hold the id.
             let handle = handle_key(id);
             let holds_handle =
                 |at: usize| subjects[at].ids().any(|held| handle_key(held) == handle);
             let mut holders = (0..subjects.len()).filter(|&at| !skipped(at) && holds_handle(at));
-            let Some(first) = holders.next() else {
-                return Ok(Some(Finds::Several));
-            };
-            let value = subjects[first].value().value;
-            let holds_key = |at: usize| {
-                subjects[at].ids().any(|held| {
-                    (OwnKeys::of(held).keys().iter()).any(|key| own.keys().contains(key))
-                })
-            };
-            let other_handle = (0..subjects.len()).any(|at| {
-                !skipped(at)
-                    && !holds_handle(at)
-                    && subjects[at].value().value != value
-                    && holds_key(at)
-            });
-            if other_handle {
-                return Ok(Some(Finds::Several));
+            match (holders.next(), lookup) {
+                // The first added that holds its own handle.
+                (Some(first), ScopeLookup::Plain(_)) => {
+                    return first_added(subjects, first, holders)
+                }
+                // The keys of other handles alone (another name or release): the walk of those.
+                (None, ScopeLookup::Plain(_)) => Some(Finds::Several),
+                // The first added that holds its own handle where each of the others that is
+                // not equal to it holds that handle too. Where one holds the key by another
+                // handle alone (another name or release of an accession.version, `id 7` and
+                // `str "7"`), or none holds the id's own handle, several, as dev: NCBI's
+                // prefetch keys the ids of a family that `CSeq_id::CompareOrdered` takes as one
+                // by the first aligned, and a later lookup of another id of it gets that one's
+                // Bioseq (cells `N2` and `N3` of review 4 M-j, line RG-F3 item WKF-L3); in a
+                // run of query locations, the Bioseqs that the locations resolved answer first,
+                // as dev (cells `M11c` to `M11e`).
+                (first, ScopeLookup::Located(_) | ScopeLookup::Prefetched) => {
+                    let holds_key = |at: usize| {
+                        subjects[at].ids().any(|held| {
+                            (OwnKeys::of(held).keys().iter()).any(|key| own.keys().contains(key))
+                        })
+                    };
+                    let other_handle = |first: usize| {
+                        let value = subjects[first].value().value;
+                        (0..subjects.len()).any(|at| {
+                            !skipped(at)
+                                && !holds_handle(at)
+                                && subjects[at].value().value != value
+                                && holds_key(at)
+                        })
+                    };
+                    match first {
+                        Some(first) if !other_handle(first) => {
+                            return first_added(subjects, first, holders)
+                        }
+                        _ => {}
+                    }
+                    let located = match lookup {
+                        ScopeLookup::Located(located) => located(),
+                        _ => None,
+                    };
+                    return Ok(Some(located.unwrap_or(Finds::Several)));
+                }
             }
-            return first_added(subjects, first, holders);
         }
         Some(found) => return Ok(Some(found)),
         None => index.found_weakly(id, blockers),
@@ -1632,7 +1691,9 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             // adds none): the `-subject` Bioseqs' data source answers, whose Bioseq is a query's
             // where a location names it (`query_of`), else none of the queries'. Of `-subject`
             // Bioseqs that hold `id` the first added, as this lookup makes no title
-            // (`SubjectMiss::taken`); its other miss is that lookup's own (`subject_finds`; the
+            // (`SubjectMiss::taken`), or where one holds `id`'s key by another handle the
+            // locations' answer (`ScopeLookup::Located`); its other miss is that lookup's own
+            // (`subject_finds`; the
             // handles of a name alone are known here, `ScopeBioseqs::handles`, kept where a
             // `-subject` Bioseq has one).
             let found = self.subjects_holding_with(own, id, blockers);
@@ -1947,16 +2008,38 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// `subjects_holding` of a lookup whose handles' unpacked accessions are `blockers`
     /// ([`subject_finds`]), whose walk of the handles that `id` matches weakly follows the ranks of
     /// the request's records (`handle_ranks`, made by the first walk). The one lookup of the
-    /// `-subject` Bioseqs, of the rows and of the query locations ([`located_queries`]).
+    /// `-subject` Bioseqs, of the rows and of the query locations ([`located_queries`]); in a run
+    /// of query locations (`located`) one whose locations' Bioseqs answer first where a Bioseq
+    /// holds the id's own key by another handle ([`ScopeLookup::Located`]: the `-subject` Bioseq
+    /// of `query_bioseqs_holding`'s query), else one after NCBI's prefetch
+    /// ([`ScopeLookup::Prefetched`]).
     fn subjects_holding_with(
         &self,
         own: &OwnKeys,
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
+        let located = || {
+            Some(match self.query_bioseqs_holding(own, id, blockers)? {
+                Finds::One(query) => {
+                    let bioseq = self.queries[query].bioseq()?;
+                    let at = self
+                        .subjects
+                        .iter()
+                        .position(|subject| subject.place() == bioseq.place())?;
+                    Finds::One(at)
+                }
+                Finds::Several => Finds::Several,
+            })
+        };
+        let lookup = if self.located {
+            ScopeLookup::Located(&located)
+        } else {
+            ScopeLookup::Prefetched
+        };
         subject_finds(
             &self.subject_ids,
-            None,
+            lookup,
             self.subjects,
             own,
             id,
@@ -5131,8 +5214,9 @@ impl<'s, 'r> LocatedScope<'s, 'r> {
         }
     }
 
-    /// [`subject_finds`] of `id` in `index`: the index of every `-subject` Bioseq (`among`
-    /// `None`), or of those of `among` alone.
+    /// [`subject_finds`] of `id` in `index`, a lookup that no prefetch decides
+    /// ([`ScopeLookup::Plain`]): the index of every `-subject` Bioseq (`among` `None`), or of
+    /// those of `among` alone.
     fn finds(
         &self,
         index: &ScopeIndex,
@@ -5149,7 +5233,7 @@ impl<'s, 'r> LocatedScope<'s, 'r> {
         // The lookups of the query locations and of `WriteArchive` make no title.
         subject_finds(
             index,
-            among,
+            ScopeLookup::Plain(among),
             self.subjects,
             &OwnKeys::of(id),
             id,

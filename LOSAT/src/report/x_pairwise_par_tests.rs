@@ -618,7 +618,7 @@ fn the_described_subjects_are_the_first_subjects_or_those_of_the_first_hsps() {
             count,
             q_idx,
             &hits,
-            joins,
+            (joins, joins),
         )
     };
     let none: fn(u32, u32) -> bool = |_, _| false;
@@ -699,13 +699,14 @@ fn the_model_of_the_reads_is_the_writers_group() {
                         let model = QueryGroup::read_order(
                             rows.iter().map(|row| (row.hit.s_idx, row)),
                             |row| super::super::hit_sort::HspScores::of(row),
-                            joins,
+                            (joins, joins),
                             &[],
                             reading,
                             tblastx,
                             found_before,
                         );
-                        let writer = writer_reads(&rows, joins, reading, tblastx, found_before);
+                        let writer =
+                            writer_reads(&rows, (joins, joins), reading, tblastx, found_before);
                         assert_eq!(model, writer, "{reading:?} {found_before:?} {tblastx}");
                         // The subjects that the reads load are those the writer shows.
                         let mut shown: Vec<usize> = writer
@@ -1242,7 +1243,7 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         hsps: None,
     };
     let group_of = |ids: &[(u32, crate::seqid::ParsedSeqId)], joins: fn(u32, u32) -> bool| {
-        QueryGroup::sorted(&query_hits, &[], joins, sort, (false, &[], ids)).unwrap()
+        QueryGroup::sorted(&query_hits, &[], (joins, joins), sort, (false, &[], ids)).unwrap()
     };
     let same = [(0, id(b"A")), (1, id(b"B")), (2, id(b"A"))];
     let group = group_of(&same, |_, _| false);
@@ -1267,7 +1268,8 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
         };
         let rows = rows.iter().map(|row| (row.hit.s_idx, row));
         let scores = |row: &&PairwiseHit| super::super::hit_sort::HspScores::of(row);
-        QueryGroup::read_order(rows, scores, |_, _| false, ids, reading, false, None)
+        let none = |_: u32, _: u32| false;
+        QueryGroup::read_order(rows, scores, (none, none), ids, reading, false, None)
     };
     let reads = reads_of(&same, 1);
     assert_eq!(reads.hits, vec![vec![0, 2], vec![1]]);
@@ -1293,14 +1295,25 @@ fn a_sort_that_puts_two_runs_of_one_id_together_makes_them_one_hit() {
     let other = [(0, id(b"A")), (1, id(b"B")), (2, id(b"C"))];
     let joins_0_2: fn(u32, u32) -> bool = |before, s_idx| (before, s_idx) == (0, 2);
     assert_eq!(group_of(&other, joins_0_2).subject_order, vec![0, 2, 1]);
-    // No ids (a search): the subjects' `joins` decide.
+    // No ids (a search): the subjects' `rejoins` decide.
     assert_eq!(group_of(&[], |_, _| false).subject_order, vec![0, 2, 1]);
     assert_eq!(group_of(&[], joins_0_2).subject_order, vec![0, 1]);
+    // Subjects that the grouping before the sort does not join (two database sequences that are
+    // not copies of one record, whose Seq-align ids match: line WQA D63-sh1, DBID pv6) join in
+    // the reread after it.
+    let rejoined = QueryGroup::sorted(
+        &query_hits,
+        &[],
+        (|_, _| false, joins_0_2),
+        sort,
+        (false, &[], &[]),
+    );
+    assert_eq!(rejoined.unwrap().subject_hit_indices[&0], vec![0, 2]);
     // Without a sort nothing is read again.
     let unsorted = QueryGroup::sorted(
         &query_hits,
         &[],
-        joins_0_2,
+        (joins_0_2, joins_0_2),
         Default::default(),
         (false, &[], &same),
     );
@@ -1343,8 +1356,9 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
         (1, versioned(None)),
         (2, versioned(Some(2))),
     ];
+    let none = |_: u32, _: u32| false;
     let group =
-        QueryGroup::sorted(&query_hits, &[], |_, _| false, sort, (false, &[], &ids)).unwrap();
+        QueryGroup::sorted(&query_hits, &[], (none, none), sort, (false, &[], &ids)).unwrap();
     let order = group.subject_order.clone();
     assert_eq!(order.len(), 2);
     assert_eq!(order[0], 0);
@@ -1372,14 +1386,15 @@ fn a_sort_that_puts_an_hsp_after_one_whose_id_it_does_not_match_splits_the_hit()
     let reads_of = |ids: &[(u32, crate::seqid::ParsedSeqId)]| {
         let rows = rows.iter().map(|row| (row.hit.s_idx, row));
         let scores = |row: &&PairwiseHit| super::super::hit_sort::HspScores::of(row);
-        QueryGroup::read_order(rows, scores, |_, _| false, ids, reading, false, None)
+        let none = |_: u32, _: u32| false;
+        QueryGroup::read_order(rows, scores, (none, none), ids, reading, false, None)
     };
     // Each hit shows the subject: a split hit repeats it.
     let reads = reads_of(&ids);
     assert_eq!(reads.hits, vec![vec![0], vec![0]]);
     assert_eq!((reads.described, reads.aligned), (vec![0, 1], 1));
     // No ids (a search): one hit.
-    let search = QueryGroup::sorted(&query_hits, &[], |_, _| false, sort, (false, &[], &[]));
+    let search = QueryGroup::sorted(&query_hits, &[], (none, none), sort, (false, &[], &[]));
     assert_eq!(search.unwrap().subject_order, vec![0]);
     assert_eq!(reads_of(&[]).hits, vec![vec![0]]);
 }

@@ -2298,12 +2298,20 @@ fn pairwise_read_order<'p>(
         |&(hsp, offset)| {
             crate::algorithm::blastn::left_of_query::blastn_hsp_scores(hsp, offset, ungapped)
         },
-        |previous, oid| match (parsed(previous), parsed(oid)) {
-            (Some(earlier), Some(later)) => {
-                crate::report::db_subject::joins_as_copy(earlier, later)
-            }
-            _ => false,
-        },
+        (
+            |previous, oid| match (parsed(previous), parsed(oid)) {
+                (Some(earlier), Some(later)) => {
+                    crate::report::db_subject::joins_as_copy(earlier, later)
+                }
+                _ => false,
+            },
+            |previous, oid| match (parsed(previous), parsed(oid)) {
+                (Some(earlier), Some(later)) => {
+                    crate::report::db_subject::rejoins_in_hit(earlier, later)
+                }
+                _ => false,
+            },
+        ),
         &[],
         reading,
         false,

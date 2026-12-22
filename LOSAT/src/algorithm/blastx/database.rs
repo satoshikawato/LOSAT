@@ -676,12 +676,13 @@ fn shown_records(
 /// that `lists` names the subjects by, an ordinal id or a rank (`QueryGroup::read_order` of the
 /// rows' hits as the writer reads them, `reading`: each list's HSPs that the reports show in the
 /// reports' order, `HspList::evalue_order`, with the values of their rows, `report::hsp_scores`
-/// of the query of `query_length` letters; `joins`: a copy joins the hit before).
+/// of the query of `query_length` letters; `joins`: a copy joins the hit before, and after a sort
+/// a subject whose Seq-align id matches, `db_subject::rejoins_in_hit`).
 fn pairwise_read_order(
     lists: &[super::results::HspList],
     query_length: usize,
     gapped: bool,
-    joins: impl Fn(u32, u32) -> bool,
+    joins: (impl Fn(u32, u32) -> bool, impl Fn(u32, u32) -> bool),
     reading: crate::report::pairwise::PairwiseReading,
 ) -> Result<crate::report::db_subject::PairwiseReads> {
     let mut hits = Vec::new();
@@ -990,15 +991,26 @@ impl ReportedSubjects {
                         batch.cut_lists(index, cut),
                         batch.prepared.original_lengths[index],
                         gapped,
-                        |previous, oid| match (
-                            parsed.get(&(previous as usize)),
-                            parsed.get(&(oid as usize)),
-                        ) {
-                            (Some(earlier), Some(later)) => {
-                                crate::report::db_subject::joins_as_copy(earlier, later)
-                            }
-                            _ => false,
-                        },
+                        (
+                            |previous, oid| match (
+                                parsed.get(&(previous as usize)),
+                                parsed.get(&(oid as usize)),
+                            ) {
+                                (Some(earlier), Some(later)) => {
+                                    crate::report::db_subject::joins_as_copy(earlier, later)
+                                }
+                                _ => false,
+                            },
+                            |previous, oid| match (
+                                parsed.get(&(previous as usize)),
+                                parsed.get(&(oid as usize)),
+                            ) {
+                                (Some(earlier), Some(later)) => {
+                                    crate::report::db_subject::rejoins_in_hit(earlier, later)
+                                }
+                                _ => false,
+                            },
+                        ),
                         reading,
                     )?);
                 }
@@ -1426,13 +1438,22 @@ impl ReportedSubjects {
                         lists,
                         batch.prepared.original_lengths[index],
                         gapped,
-                        |previous, rank| {
-                            crate::report::db_subject::rank_joins_as_copy(
-                                &self.parsed,
-                                previous as usize,
-                                rank as usize,
-                            )
-                        },
+                        (
+                            |previous, rank| {
+                                crate::report::db_subject::rank_joins_as_copy(
+                                    &self.parsed,
+                                    previous as usize,
+                                    rank as usize,
+                                )
+                            },
+                            |previous, rank| {
+                                crate::report::db_subject::rank_rejoins_in_hit(
+                                    &self.parsed,
+                                    previous as usize,
+                                    rank as usize,
+                                )
+                            },
+                        ),
                         reading,
                     )?
                     .subjects()

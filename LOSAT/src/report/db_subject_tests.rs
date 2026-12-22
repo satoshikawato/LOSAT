@@ -3810,7 +3810,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
         let reads = QueryGroup::read_order(
             rows.iter().map(|row| (row.hit.s_idx, row)),
             |row| crate::report::hit_sort::HspScores::of(row),
-            |_, _| false,
+            (|_, _| false, |_, _| false),
             &[],
             reading,
             false,
@@ -3823,7 +3823,7 @@ fn the_model_and_the_writer_end_the_run_at_the_same_alignment() {
             |key| parsed.get(key),
             |_, _| 0,
         );
-        let writer = writer_reads(&rows, |_, _| false, reading, false, None);
+        let writer = writer_reads(&rows, (|_, _| false, |_, _| false), reading, false, None);
         let aligned: Vec<u32> = (0..writer.aligned)
             .map(|hit| writer.hits[hit][0] as u32)
             .collect();

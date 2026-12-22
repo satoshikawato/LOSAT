@@ -252,7 +252,7 @@ fn the_pairwise_reads_are_those_of_the_writers_rows() {
                     pairwise_read_order(&ordered, &titles, reading),
                     crate::report::x_pairwise_par::writer_reads(
                         &rows,
-                        |_, _| false,
+                        (|_, _| false, |_, _| false),
                         reading,
                         true,
                         None

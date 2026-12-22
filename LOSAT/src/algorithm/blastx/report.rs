@@ -1132,13 +1132,22 @@ fn write_pairwise(
                     options.num_descriptions as usize,
                     q_idx,
                     hits,
-                    |previous, s_idx| {
-                        crate::report::db_subject::rank_joins_in_hit(
-                            records_parsed,
-                            previous as usize,
-                            s_idx as usize,
-                        )
-                    },
+                    (
+                        |previous, s_idx| {
+                            crate::report::db_subject::rank_joins_in_hit(
+                                records_parsed,
+                                previous as usize,
+                                s_idx as usize,
+                            )
+                        },
+                        |previous, s_idx| {
+                            crate::report::db_subject::rank_rejoins_in_hit(
+                                records_parsed,
+                                previous as usize,
+                                s_idx as usize,
+                            )
+                        },
+                    ),
                 ))
             },
             records_parsed,
@@ -1155,13 +1164,22 @@ fn write_pairwise(
                 options.num_descriptions as usize,
                 q_idx,
                 hits,
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(
-                        parsed,
-                        previous as usize,
-                        s_idx as usize,
-                    )
-                },
+                (
+                    |previous, s_idx| {
+                        crate::report::db_subject::rank_joins_as_copy(
+                            parsed,
+                            previous as usize,
+                            s_idx as usize,
+                        )
+                    },
+                    |previous, s_idx| {
+                        crate::report::db_subject::rank_rejoins_in_hit(
+                            parsed,
+                            previous as usize,
+                            s_idx as usize,
+                        )
+                    },
+                ),
             ))
         };
         // Asked only where a sequence has a description line that LOSAT refuses.

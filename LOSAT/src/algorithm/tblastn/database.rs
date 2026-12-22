@@ -450,13 +450,22 @@ impl TblastnDatabase {
             Some(reading) => pairwise_read_order(
                 lists,
                 |rank| Ok(reported.lengths[rank]),
-                |previous, rank| {
-                    crate::report::db_subject::rank_joins_as_copy(
-                        &reported.parsed,
-                        previous as usize,
-                        rank as usize,
-                    )
-                },
+                (
+                    |previous, rank| {
+                        crate::report::db_subject::rank_joins_as_copy(
+                            &reported.parsed,
+                            previous as usize,
+                            rank as usize,
+                        )
+                    },
+                    |previous, rank| {
+                        crate::report::db_subject::rank_rejoins_in_hit(
+                            &reported.parsed,
+                            previous as usize,
+                            rank as usize,
+                        )
+                    },
+                ),
                 reading,
             )?
             .subjects()
@@ -1665,11 +1674,12 @@ pub(super) fn after_throw(
 /// that `lists` names the subjects by, a rank or an ordinal id (`QueryGroup::read_order` of the
 /// rows' hits as the writer reads them, `reading`: each list's HSPs in the reports' order,
 /// `stage_d_results::evalue_order`, with the values of their rows, `stage_e_report::hsp_scores`,
-/// of the subject of `length(key)` nucleotides; `joins`: a copy joins the hit before).
+/// of the subject of `length(key)` nucleotides; `joins`: a copy joins the hit before, and after a
+/// sort a subject whose Seq-align id matches, `db_subject::rejoins_in_hit`).
 fn pairwise_read_order<'l>(
     lists: impl IntoIterator<Item = &'l KappaResultList>,
     length: impl Fn(usize) -> Result<usize>,
-    joins: impl Fn(u32, u32) -> bool,
+    joins: (impl Fn(u32, u32) -> bool, impl Fn(u32, u32) -> bool),
     reading: crate::report::pairwise::PairwiseReading,
 ) -> Result<crate::report::db_subject::PairwiseReads> {
     let mut hits = Vec::new();
@@ -2274,12 +2284,20 @@ fn report_loads(
                 .iter()
                 .filter(|list| !list.hsps.hsps.is_empty()),
             |ordinal| shared::x_nucleotide_length(&database.db, ordinal as u32, PROGRAM),
-            |previous, ordinal| match (titled(previous as usize), titled(ordinal as usize)) {
-                (Some(earlier), Some(later)) => {
-                    crate::report::db_subject::joins_as_copy(earlier, later)
-                }
-                _ => false,
-            },
+            (
+                |previous, ordinal| match (titled(previous as usize), titled(ordinal as usize)) {
+                    (Some(earlier), Some(later)) => {
+                        crate::report::db_subject::joins_as_copy(earlier, later)
+                    }
+                    _ => false,
+                },
+                |previous, ordinal| match (titled(previous as usize), titled(ordinal as usize)) {
+                    (Some(earlier), Some(later)) => {
+                        crate::report::db_subject::rejoins_in_hit(earlier, later)
+                    }
+                    _ => false,
+                },
+            ),
             reading,
         )?;
         Ok(Some(order))

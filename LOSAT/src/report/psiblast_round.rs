@@ -462,6 +462,15 @@ impl QuerySections for RoundSections<'_> {
         )
     }
 
+    /// `BlastpSections::rejoins`.
+    fn rejoins(&self, previous: u32, s_idx: u32) -> bool {
+        crate::report::db_subject::rank_rejoins_in_hit(
+            self.parsed_subjects,
+            previous as usize,
+            s_idx as usize,
+        )
+    }
+
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1476
     /// `Results from round N`, `\n\n`, the query's header, then "No hits found" and the footer,
     /// or the description table (in two parts after a round whose inclusion set is not empty)

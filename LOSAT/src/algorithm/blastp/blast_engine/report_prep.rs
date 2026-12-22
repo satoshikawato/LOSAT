@@ -763,13 +763,22 @@ fn pairwise_read_order(
         |(hit, seqalign_num_ident)| {
             crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
         },
-        |previous, s_idx| {
-            crate::report::db_subject::rank_joins_as_copy(
-                &titles.parsed,
-                previous as usize,
-                s_idx as usize,
-            )
-        },
+        (
+            |previous, s_idx| {
+                crate::report::db_subject::rank_joins_as_copy(
+                    &titles.parsed,
+                    previous as usize,
+                    s_idx as usize,
+                )
+            },
+            |previous, s_idx| {
+                crate::report::db_subject::rank_rejoins_in_hit(
+                    &titles.parsed,
+                    previous as usize,
+                    s_idx as usize,
+                )
+            },
+        ),
         &[],
         reading,
         false,
@@ -4896,7 +4905,8 @@ pub(super) fn query_rows<'r>(
 /// `view`, by rank: `pairwise::blastp_described_subjects` of the rows `rows` that the reports read
 /// (`query_rows`), sorted by the view's `-sorthits` (none in psiblast and rpsblast), with the
 /// subjects shown in one hit joined (`parsed`, the subjects with parsed Seq-ids:
-/// `db_subject::joins_in_hit`) and, in psiblast's round after the first, the lines of its two-part
+/// `db_subject::joins_in_hit`, and in the reread after a sort `rejoins_in_hit`) and, in
+/// psiblast's round after the first, the lines of its two-part
 /// table (`psi_found_before`, `psiblast_round`).
 pub(super) fn described_subjects(
     view: crate::report::pairwise::PairwiseView,
@@ -4914,9 +4924,22 @@ pub(super) fn described_subjects(
         args.num_descriptions,
         q_idx,
         rows,
-        |previous, s_idx| {
-            crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
-        },
+        (
+            |previous, s_idx| {
+                crate::report::db_subject::rank_joins_in_hit(
+                    parsed,
+                    previous as usize,
+                    s_idx as usize,
+                )
+            },
+            |previous, s_idx| {
+                crate::report::db_subject::rank_rejoins_in_hit(
+                    parsed,
+                    previous as usize,
+                    s_idx as usize,
+                )
+            },
+        ),
     )
 }
 

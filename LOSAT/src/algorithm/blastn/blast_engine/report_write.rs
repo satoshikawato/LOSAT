@@ -70,7 +70,8 @@ pub(super) fn refuse_pairwise_reports(
     let reported_ranks = |q_idx: usize| reported_subjects(hit_lists, q_idx);
     // The subjects whose description lines the reports of query `q_idx` show (`view`'s
     // `-sorthits` and `-sorthsps`, `PairwiseView::report_sort`). The records shown in one hit
-    // (`db_subject::joins_in_hit`) show one description line, the first's.
+    // (`db_subject::joins_in_hit`; after a sort, those whose Seq-align ids match,
+    // `rejoins_in_hit`) show one description line, the first's.
     let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
         let rows = rows_of_query(q_idx)?;
         Ok(crate::report::pairwise::blastp_described_subjects(
@@ -79,13 +80,22 @@ pub(super) fn refuse_pairwise_reports(
             report.num_descriptions,
             q_idx,
             &rows,
-            |previous, s_idx| {
-                crate::report::db_subject::rank_joins_in_hit(
-                    report.database_parsed,
-                    previous as usize,
-                    s_idx as usize,
-                )
-            },
+            (
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_joins_in_hit(
+                        report.database_parsed,
+                        previous as usize,
+                        s_idx as usize,
+                    )
+                },
+                |previous, s_idx| {
+                    crate::report::db_subject::rank_rejoins_in_hit(
+                        report.database_parsed,
+                        previous as usize,
+                        s_idx as usize,
+                    )
+                },
+            ),
         ))
     };
     let database = report.database_ordinals.zip(report.database_reader);

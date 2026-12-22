@@ -537,9 +537,9 @@ const NESTED_MASKED_ROWS: [(&str, &str); 4] = [
 /// subject `p1` does (Owner 2026-12-22: protein subjects alike), with the prefetch off
 /// (`PRE_FETCH_SEQS_LIMIT=0`), so that its `Hit` reads the declared length. NCBI writes that length
 /// as its `int`, -1; LOSAT writes the true length, as its searches' reports write a subject's
-/// length and as NCBI's own table writes it (`slen` of the row `of6_sh_tn_d1_nopf`). Each entry:
-/// the row, the line of its standard output (from 1) and that line in NCBI's bytes and in LOSAT's;
-/// every other byte is NCBI's (`expected`;
+/// length and as NCBI's own table writes it for the subject's first HSP (`slen` of the row
+/// `of6_sh_tn_d1_nopf`, line 3). Each entry: the row, the line of its standard output (from 1)
+/// and that line in NCBI's bytes and in LOSAT's; every other byte is NCBI's (`expected`;
 /// `the_true_length_rows_are_ncbis_bytes_with_the_hit_length_true`).
 const TRUE_LENGTH_ROWS: [(&str, usize, &str, &str); 6] = [
     (
@@ -3077,8 +3077,9 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
 /// The rows of `TRUE_LENGTH_ROWS` (approved exception 40, `PD-LOSAT-NCBI-DEFECTS #2066`), run
 /// with the prefetch off: NCBI's record of each writes the subject's length as its `int`, -1, in
 /// the named line and nowhere else, while NCBI's table of the same archive writes the true length,
-/// 4294967295 (`slen` of `of6_sh_tn_d1_nopf`); LOSAT writes NCBI's bytes with that length true,
-/// in the XML and the JSON report alike, for a nucleotide and a protein subject.
+/// 4294967295, for the subject's first HSP (`slen` of `of6_sh_tn_d1_nopf`, line 3; its later HSPs
+/// get the length of the sequence map the first row made, 400); LOSAT writes NCBI's bytes with
+/// that length true, in the XML and the JSON report alike, for a nucleotide and a protein subject.
 #[test]
 fn the_true_length_rows_are_ncbis_bytes_with_the_hit_length_true() {
     let program = "blast_formatter";

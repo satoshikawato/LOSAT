@@ -935,6 +935,10 @@ pub(crate) fn x_wide_give_back(table: &mut BlastAaLookupTable) {
 /// (`rayon::spawn`), they waited until a thread of the pool was idle, which in a search that keeps
 /// every thread busy is its end: the builds' scratch piled up (2.8x dev's max RSS).
 fn x_wide_free<G: Send + 'static>(g: G) {
+    if crate::utils::x_mapped::rgx96_inline() {
+        drop(g);
+        return;
+    }
     #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
     {
         static TO_FREE: std::sync::OnceLock<Option<XWideFreeSender>> = std::sync::OnceLock::new();
@@ -1069,7 +1073,8 @@ fn x_wide_list_part(
 ) -> XWideListPart {
     // The pool that lent `targets`, while it knows the buffer's address.
     let mut lent: Option<&XPool<u32>> = None;
-    let mut targets: Vec<u32> = match buffers {
+    let buffers_t = buffers.filter(|_| !crate::utils::x_mapped::rgx99_gate(0));
+    let mut targets: Vec<u32> = match buffers_t {
         Some(b) => match b.targets.take(b.room) {
             Some(v) => {
                 x_count_wide_pool(2);
@@ -1133,7 +1138,7 @@ fn x_wide_list_part(
     }
     // The cells, the build's own (with the pool, at `x_floored_capacity`, `XWideBuffers`), all set
     // to 0 and then each written below.
-    let mut cells: Vec<u16> = match buffers {
+    let mut cells: Vec<u16> = match buffers.filter(|_| !crate::utils::x_mapped::rgx99_gate(1)) {
         Some(_) => {
             let len = targets.len();
             let mut cells = Vec::with_capacity(x_floored_capacity(len, std::mem::size_of::<u16>()));
@@ -1160,7 +1165,7 @@ fn x_wide_list_part(
     });
     // `targets` is done: back to its pool, for the build's next range (`give` frees it where the
     // pool keeps none).
-    if let Some(b) = buffers {
+    if let Some(b) = buffers_t {
         b.targets.give(&mut targets);
     }
     XWideListPart {
@@ -1429,7 +1434,7 @@ impl XPairLutQuery {
         // `stripe_len(j)`), the stripes' blocks in stripe order; and each table's totals in it.
         let counted_len = groups * backbone_size;
         // The build's own (with the pool, at `x_floored_capacity`, `XWideBuffers`).
-        let mut counts: Vec<u32> = match buffers {
+        let mut counts: Vec<u32> = match buffers.filter(|_| !crate::utils::x_mapped::rgx99_gate(2)) {
             Some(_) => {
                 Vec::with_capacity(x_floored_capacity(counted_len, std::mem::size_of::<u32>()))
             }

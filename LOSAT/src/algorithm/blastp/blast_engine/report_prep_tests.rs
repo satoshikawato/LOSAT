@@ -242,7 +242,7 @@ fn psiblast_cut_counts_following_matching_subject_records_as_one() {
     use crate::algorithm::blastp::hsp::BlastpHspList;
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     // The records as `prefetch_call` gives them to `report_values` (`records_parsed`), by subject
-    // index: s_ur.fa's names (one name under two types, then an unrelated record).
+    // index: s_u.fa's two names (one name under two types), then an unrelated record.
     let fasta = b">gb||LOCUSZ X\nACDE\n>emb||LOCUSZ Y\nACDE\n>lcl|rnd Z\nACDE\n";
     let config = ReaderConfig::subject("BLASTP", true, false).with_parse_deflines(true);
     let mut source = FastaInputSource::from_bytes(&fasta[..], config);

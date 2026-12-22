@@ -1422,8 +1422,9 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
 ///   letters and stays where it is (`aln_mix::MixError::NcbiRunsWithoutEnd`), or with a read or
 ///   step of a segment's start iterator that is a row's `end()`, a step back before a row's first
 ///   start, or a read of a row's `end()` where the walk of a match's second row passes the first
-///   row's last start because a cut through another segment's start left the match's segments on
-///   that row shorter than the match (`aln_mix::MixError::NcbiStepsOffStarts`). Each of those six
+///   row's last start because a cut written through a segment's start iterator that names another
+///   of its starts on that row left the match's segments there shorter than the match
+///   (`aln_mix::MixError::NcbiStepsOffStarts`). Each of those six
 ///   is an NCBI failure without a checkable valid result (AGENTS.md rule 3): undefined behavior
 ///   (the read past the end, the free, the iterator outside the starts), a crash, a length that
 ///   wraps, or no end. So LOSAT refuses there (`UnreadableMergeRefusal`), after the bytes of the

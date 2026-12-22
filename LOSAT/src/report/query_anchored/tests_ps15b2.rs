@@ -934,11 +934,12 @@ fn a_read_of_a_rows_end_kept_as_a_start_is_refused() {
 /// the first row's segments of the match hold fewer letters than the match (`start_i->second`,
 /// alnmerger.cpp:757 or 780), undefined behavior, which LOSAT refuses before the object's first
 /// byte. Case 49008 of the random sections of the review 3 of the item: the match at 47 of 4
-/// letters on the query's row ends `place` at 47, whose segment an earlier cut, written through a
-/// start iterator that names another segment's start, left at 3 letters; the walk on the match's
-/// second row (an extra row of the width 3) goes from 46 to 55, and its second turn finds
-/// `start_i` at the query's row's `end()` (no search or archive of the fixtures reaches it).
-/// LOSAT gave an internal error there before, after the report's earlier bytes.
+/// letters on the query's row ends `place` at 47, whose segment an earlier cut left at 3 letters
+/// (an earlier join of a second row's walk, alnmerger.cpp:769, had left one segment at two starts
+/// of the query's row, and the cut was written through its start iterator at the other start); the
+/// walk on the match's second row (an extra row of the width 3) goes from 46 to 55, and its second
+/// turn finds `start_i` at the query's row's `end()` (no search or archive of the fixtures reaches
+/// it). LOSAT gave an internal error there before, after the report's earlier bytes.
 #[test]
 fn a_second_rows_walk_past_the_first_rows_segments_is_refused() {
     let hsps = protein_row_section(&[

@@ -521,9 +521,13 @@ pub(crate) fn x_scan_one_range_held(
 
 /// EXPERIMENT (LOSAT_X_TBNSCANRESUME): the block of the scan call that stopped on a full offset
 /// array, for its resumption (`x_scan_one_range_held`): the indexes and candidates of the block,
-/// the first candidate not copied, and the call that resumes it.
+/// the first candidate not copied, and the call that resumes it. Its indexes and candidates are
+/// scratch that the candidate stage writes before any read (a block's words, its first `n`
+/// candidates), so a new one leaves them unwritten: the scan of `x_scan_one_range_byte`, which
+/// makes one per call, writes no 512 bytes of zeros first.
 pub(crate) struct XScanHeld {
-    index: [u16; X_BLOCK],
+    /// The index of each word of the block (`index[k]` for word `k`), written for its words.
+    index: [MaybeUninit<u16>; X_BLOCK],
     cand: [MaybeUninit<u16>; X_BLOCK],
     /// The block's candidates (`cand[..n]`); a block is held while `next < n`.
     n: usize,
@@ -540,7 +544,7 @@ impl XScanHeld {
     /// One that holds nothing.
     pub(crate) fn new() -> Self {
         XScanHeld {
-            index: [0; X_BLOCK],
+            index: [MaybeUninit::uninit(); X_BLOCK],
             cand: [MaybeUninit::uninit(); X_BLOCK],
             n: 0,
             next: 0,
@@ -631,18 +635,10 @@ fn scan(
     // The held block, from its first candidate not copied, when this call resumes the one that
     // stopped in it (its first candidate is the word at `s_range[1]`): the same presence bytes
     // (address and `cells`), subject and range. Its candidates are then bytes of 1 of presence
-    // bytes of this `cells`, so their cells are in this backbone too (asserted above).
-    let call_at = (
-        Arc::as_ptr(&presence.bytes) as usize,
-        presence.cells,
-        subject.as_ptr() as usize,
-        subject.len(),
-    );
-    let at = (
-        call_at.0, call_at.1, call_at.2, call_at.3, s_range[1], s_range[2],
-    );
+    // bytes of this `cells`, so their cells are in this backbone too (asserted above). The key
+    // is formed only when a block is held, and when one stops (`held_at`).
     let mut first = 0;
-    if held.next < held.n && held.at == at {
+    if held.next < held.n && held.at == held_at(presence, subject, s_range) {
         first = held.next;
         block_first = held.block_first;
     }
@@ -661,10 +657,12 @@ fn scan(
         }
         // SAFETY: every candidate copied is an index whose byte is 1 in `presence` (listed here)
         // or in presence bytes of the same `cells` (the held block of the call this one resumes:
-        // `held.at` above). Presence bytes are 1 only below the backbone length of the table
-        // they were made from (`build_presence`), `cells`, at most this table's (asserted
-        // above), so every candidate's cell is inside the backbone; `dest` has
-        // `array_size + X_SCAN_BYTE_SLACK` entries; AVX2 only when the caller detected it.
+        // `held.at` above); the candidate stage of its block (this call's, or the resumed call's)
+        // wrote `held.cand[..held.n]` and the indexes of the block's words. Presence bytes are 1
+        // only below the backbone length of the table they were made from (`build_presence`),
+        // `cells`, at most this table's (asserted above), so every candidate's cell is inside
+        // the backbone; `dest` has `array_size + X_SCAN_BYTE_SLACK` entries; AVX2 only when the
+        // caller detected it.
         let (total, stop) = unsafe {
             copy_any(
                 avx2,
@@ -687,9 +685,7 @@ fn scan(
                 unsafe { &*(&held.cand[..held.n] as *const [MaybeUninit<u16>] as *const [u16]) };
             held.next = cand.partition_point(|&k| (k as usize) < s_off as usize - block_first);
             held.block_first = block_first;
-            held.at = (
-                call_at.0, call_at.1, call_at.2, call_at.3, s_range[1], s_range[2],
-            );
+            held.at = held_at(presence, subject, s_range);
             return total;
         }
         totalhits = total;
@@ -702,6 +698,25 @@ fn scan(
     totalhits
 }
 
+// No NCBI counterpart: the key of LOSAT's resumption (`XScanHeld::at`).
+/// The call that a block held by `scan` resumes in: the address and `cells` of the presence
+/// bytes, the subject's address and length, `s_range[1]` and `s_range[2]`.
+#[inline(always)]
+fn held_at(
+    presence: &XPresence,
+    subject: &[u8],
+    s_range: &[i32; 3],
+) -> (usize, usize, usize, usize, i32, i32) {
+    (
+        Arc::as_ptr(&presence.bytes) as usize,
+        presence.cells,
+        subject.as_ptr() as usize,
+        subject.len(),
+        s_range[1],
+        s_range[2],
+    )
+}
+
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:96-107,121-127,55-57
 // (cited at `candidates`).
 /// The candidate stage of a block (`candidates`, or `candidates_avx2` when `avx2`, listing in
@@ -712,7 +727,7 @@ fn candidates_any(
     step: bool,
     letters: &[u8],
     presence: &[u8; X_MASK + 1],
-    index: &mut [u16; X_BLOCK],
+    index: &mut [MaybeUninit<u16>; X_BLOCK],
     cand: &mut [MaybeUninit<u16>; X_BLOCK],
 ) -> usize {
     #[cfg(target_arch = "x86_64")]
@@ -800,7 +815,7 @@ struct Table {
 fn candidates(
     letters: &[u8],
     presence: &[u8; X_MASK + 1],
-    index: &mut [u16; X_BLOCK],
+    index: &mut [MaybeUninit<u16>; X_BLOCK],
     cand: &mut [MaybeUninit<u16>; X_BLOCK],
 ) -> usize {
     let words = letters.len() - 2;
@@ -816,10 +831,21 @@ fn candidates(
     // toolchain or Node changes; the indexes do not depend on it.
     let mask = std::hint::black_box(X_MASK as u16);
     for k in 0..words {
-        index[k] = ((a[k] as u16) << 10 | (b[k] as u16) << 5 | c[k] as u16) & mask;
+        index[k].write(((a[k] as u16) << 10 | (b[k] as u16) << 5 | c[k] as u16) & mask);
     }
-    // SAFETY: every index was masked with `mask`, which is `X_MASK`.
-    unsafe { list(index, presence, cand) }
+    // SAFETY: every entry of `index` was written above, masked with `mask`, which is `X_MASK`.
+    unsafe { list(written(index), presence, cand) }
+}
+
+// No NCBI counterpart: a view of LOSAT's scratch (`XScanHeld`); it computes nothing.
+/// The indexes `index`, written by a candidate stage, as values.
+///
+/// # Safety
+/// Every entry of `index` is written.
+#[inline(always)]
+unsafe fn written(index: &[MaybeUninit<u16>]) -> &[u16] {
+    // SAFETY: (caller) every entry is written, and `MaybeUninit<u16>` has the layout of `u16`.
+    unsafe { &*(index as *const [MaybeUninit<u16>] as *const [u16]) }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:83,90
@@ -866,14 +892,14 @@ unsafe fn list(
 unsafe fn candidates_avx2(
     letters: &[u8],
     presence: &[u8; X_MASK + 1],
-    index: &mut [u16; X_BLOCK],
+    index: &mut [MaybeUninit<u16>; X_BLOCK],
     cand: &mut [MaybeUninit<u16>; X_BLOCK],
     step: bool,
 ) -> usize {
     use std::arch::x86_64::*;
     let words = letters.len() - 2;
     let l = letters.as_ptr();
-    let ixp = index.as_mut_ptr();
+    let ixp = index.as_mut_ptr().cast::<u16>();
     let mask = _mm256_set1_epi16(X_MASK as i16);
     let mut k = 0usize;
     // Words k .. k + 16 read the letters k .. k + 18 (the last load ends at k + 18).
@@ -893,11 +919,13 @@ unsafe fn candidates_avx2(
         *ixp.add(k) = v & X_MASK as u16;
         k += 1;
     }
-    // SAFETY: every index was masked with `X_MASK` (the vector loop's `mask`, the tail's `&`).
+    // SAFETY: the indexes of the block's `words` words were written above, each masked with
+    // `X_MASK` (the vector loop's `mask`, the tail's `&`).
+    let index = written(&index[..words]);
     if step {
-        return list_steps(&index[..words], presence, cand);
+        return list_steps(index, presence, cand);
     }
-    list(&index[..words], presence, cand)
+    list(index, presence, cand)
 }
 
 // No NCBI counterpart: how many words `list_steps` takes at a time; NCBI tests one word at a time.
@@ -996,7 +1024,7 @@ fn room_for_rest(totalhits: i32, left: usize, array_size: i32) -> bool {
 unsafe fn copy(
     table: &Table,
     dest: *mut BlastOffsetPair,
-    index: &[u16; X_BLOCK],
+    index: &[MaybeUninit<u16>; X_BLOCK],
     cand: &[MaybeUninit<u16>; X_BLOCK],
     n: usize,
     first: usize,
@@ -1028,7 +1056,7 @@ unsafe fn copy(
 unsafe fn copy_avx2(
     table: &Table,
     dest: *mut BlastOffsetPair,
-    index: &[u16; X_BLOCK],
+    index: &[MaybeUninit<u16>; X_BLOCK],
     cand: &[MaybeUninit<u16>; X_BLOCK],
     n: usize,
     first: usize,
@@ -1061,7 +1089,7 @@ unsafe fn copy_avx2(
 unsafe fn copy_avx2_run(
     table: &Table,
     dest: *mut BlastOffsetPair,
-    index: &[u16; X_BLOCK],
+    index: &[MaybeUninit<u16>; X_BLOCK],
     cand: &[MaybeUninit<u16>; X_BLOCK],
     n: usize,
     first: usize,
@@ -1092,14 +1120,15 @@ unsafe fn copy_avx2_run(
 /// `RUN` their chain runs (LOSAT_X_CHAINRUN).
 ///
 /// # Safety
-/// The candidates' indexes are those of backbone cells of `table`; `dest` has `array_size +
+/// `cand[..n]` and the indexes of the words they name are written (the candidate stage), and
+/// those indexes are those of backbone cells of `table`; `dest` has `array_size +
 /// X_SCAN_BYTE_SLACK` entries; AVX2 must be there when `AVX2`.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 unsafe fn copy_block<const AVX2: bool, const RUN: bool>(
     table: &Table,
     dest: *mut BlastOffsetPair,
-    index: &[u16; X_BLOCK],
+    index: &[MaybeUninit<u16>; X_BLOCK],
     cand: &[MaybeUninit<u16>; X_BLOCK],
     n: usize,
     first: usize,
@@ -1108,7 +1137,7 @@ unsafe fn copy_block<const AVX2: bool, const RUN: bool>(
     array_size: i32,
 ) -> (i32, Option<u32>) {
     let cand = cand.as_ptr().cast::<u16>();
-    let index = index.as_ptr();
+    let index = index.as_ptr().cast::<u16>();
     let mut i = first;
     'block: while i < n {
         if room_for_rest(totalhits, n - i, array_size) {

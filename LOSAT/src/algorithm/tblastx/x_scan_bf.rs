@@ -459,7 +459,7 @@ fn x_scan_one_range_compact(
         let n = unsafe {
             x_block_candidates(
                 subject,
-                &table,
+                table,
                 (block_first, block_last),
                 &mut index,
                 &mut cand,

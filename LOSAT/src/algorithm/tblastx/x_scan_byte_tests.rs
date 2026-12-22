@@ -340,15 +340,17 @@ fn indexes_and_presence_equal_the_rolled_index_and_pv() {
             forms.extend([(true, false), (true, true)]);
         }
         for (avx2, step) in forms {
-            let mut index = [0u16; X_BLOCK];
+            let mut index = [MaybeUninit::<u16>::uninit(); X_BLOCK];
             let mut cand = [MaybeUninit::<u16>::uninit(); X_BLOCK];
             let n = run_candidates(avx2, step, block, &presence, &mut index, &mut cand);
             let mut rolled = ((block[0] as usize) << 5 | block[1] as usize) & X_MASK;
             let mut want = Vec::new();
             for k in 0..words {
                 rolled = ((rolled << 5) | block[k + 2] as usize) & X_MASK;
+                // SAFETY: the candidate stage wrote the index of each of the block's words.
+                let ix = unsafe { index[k].assume_init() };
                 assert_eq!(
-                    index[k] as usize, rolled,
+                    ix as usize, rolled,
                     "word {k} of {words}, avx2 {avx2} step {step}"
                 );
                 if presence[rolled] == 1 {
@@ -372,7 +374,7 @@ fn run_candidates(
     step: bool,
     letters: &[u8],
     presence: &[u8; X_MASK + 1],
-    index: &mut [u16; X_BLOCK],
+    index: &mut [MaybeUninit<u16>; X_BLOCK],
     cand: &mut [MaybeUninit<u16>; X_BLOCK],
 ) -> usize {
     #[cfg(target_arch = "x86_64")]
@@ -562,7 +564,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
         full_blocks += usize::from(words == X_BLOCK);
         let mut held = XScanHeld::new();
         for k in 0..words {
-            held.index[k] = rng.below(backbone.len()) as u16;
+            held.index[k] = MaybeUninit::new(rng.below(backbone.len()) as u16);
         }
         let density = 1 + rng.below(100);
         let mut n = 0;
@@ -579,7 +581,7 @@ fn the_copy_stage_equals_ncbis_statements_at_every_exit() {
             .collect();
         let cells: Vec<&BackboneCell> = cand
             .iter()
-            .map(|&k| &backbone[held.index[k] as usize])
+            .map(|&k| &backbone[unsafe { held.index[k].assume_init() } as usize])
             .collect();
         let hits: Vec<i32> = cells.iter().map(|cell| cell.num_used).collect();
         let longest = *hits.iter().max().unwrap() as usize;
@@ -871,7 +873,7 @@ fn a_held_block_is_resumed_only_with_the_presence_bytes_it_was_listed_from() {
         // SAFETY: `cand[..n]` was written by the candidate stage.
         .map(|k| unsafe { k.assume_init() })
         .collect();
-    let mut index = [0u16; X_BLOCK];
+    let mut index = [MaybeUninit::uninit(); X_BLOCK];
     let mut cand = [MaybeUninit::uninit(); X_BLOCK];
     let n = candidates(
         &subject[block_first..block_last + 3],

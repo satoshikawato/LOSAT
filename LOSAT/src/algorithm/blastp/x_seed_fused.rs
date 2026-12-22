@@ -2125,7 +2125,7 @@ fn x_scan_cells_bf<K: XCell, C>(
         let n = unsafe {
             x_block_candidates(
                 bytes,
-                &cells,
+                cells,
                 (block_first, block_last),
                 &mut index,
                 &mut cand,

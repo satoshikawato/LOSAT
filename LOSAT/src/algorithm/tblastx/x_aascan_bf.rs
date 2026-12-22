@@ -136,7 +136,7 @@ pub(crate) fn x_scan_one_range_bf(
         let n = unsafe {
             x_block_candidates(
                 subject,
-                &cells,
+                cells,
                 (block_first, block_last),
                 &mut index,
                 &mut cand,
@@ -232,7 +232,7 @@ const X_MASK_W3C5: usize = (1 << 15) - 1;
 #[inline(always)]
 unsafe fn x_candidates_w3c5<C: XCell>(
     subject: &[u8],
-    cells: &XScanCells<'_, C>,
+    cells: XScanCells<'_, C>,
     block: (usize, usize),
     index: &mut usize,
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
@@ -286,7 +286,7 @@ unsafe fn x_candidates_w3c5<C: XCell>(
 #[inline(never)]
 pub(crate) unsafe fn x_block_candidates<C: XCell>(
     subject: &[u8],
-    cells: &XScanCells<'_, C>,
+    cells: XScanCells<'_, C>,
     block: (usize, usize),
     index: &mut usize,
     cand: &mut [MaybeUninit<u64>; X_BLOCK],
@@ -316,7 +316,7 @@ pub(crate) unsafe fn x_block_candidates<C: XCell>(
 #[inline(always)]
 unsafe fn x_candidates<const WORD: usize, const CHARSIZE: usize, C: XCell>(
     subject: &[u8],
-    cells: &XScanCells<'_, C>,
+    cells: XScanCells<'_, C>,
     block: (usize, usize),
     index: &mut usize,
     cand: &mut [MaybeUninit<u64>; X_BLOCK],

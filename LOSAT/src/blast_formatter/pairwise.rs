@@ -27,10 +27,10 @@ use rustc_hash::FxHashSet;
 
 use super::refusals::{Refusal, PAIRWISE_FORMATS};
 use super::tabular::{
-    bioseq_map, database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches,
-    read_bioseq, read_bioseq_map, read_map_letters, BioseqRecords, LetterCache, LetterEnd, LoadsAt,
-    ObjectInputs, QueryEntry, QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectSource, Subjects, TitlesRead,
+    database_load, formatter_matrix, load_texts_of, prefetch_object, prefetches, read_bioseq,
+    read_bioseq_map, BioseqRecords, LetterCache, LetterEnd, LoadsAt, ObjectInputs, QueryEntry,
+    QueryLetters, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
+    TitlesRead,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -181,8 +181,8 @@ fn unreadable_letters() -> anyhow::Error {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
 /// The sequence map of a query Bioseq of the request whose letters the alignments read
-/// (`read_bioseq_map`: the map made once, `bioseq_map`, then its letters read,
-/// `read_map_letters`), or none where every read of a letter throws (`SeqMap::reads_no_letter`:
+/// (`read_bioseq_map`: the map made, then its letters read), or none where every read of a letter
+/// throws (`SeqMap::reads_no_letter`, asked of the map made again only after a read threw:
 /// psiblast's PSSM query of the molecule `other`): NCBI's display catches that throw at each
 /// alignment, which shows none of the query's letters (`report::pairwise::UnreadableQuery`).
 /// Only a Bioseq that is not a protein, in a report of untranslated protein rows (`protein_rows`:
@@ -195,12 +195,12 @@ fn read_query_bioseq<'r>(
     bioseq: crate::report::archive::read::request::Bioseq<'r>,
     protein_rows: bool,
 ) -> Result<Option<SeqMap<'r>>> {
-    const WHAT: &str = "a query Bioseq";
-    let map = bioseq_map(bioseq, WHAT).map_err(unread_letters)?;
-    match read_map_letters(&map, WHAT) {
-        Ok(()) => Ok(Some(map)),
+    match read_bioseq_map(bioseq, "a query Bioseq") {
+        Ok(map) => Ok(Some(map)),
         Err(LetterEnd::Exception(_))
-            if protein_rows && !map.is_protein() && map.reads_no_letter() =>
+            if protein_rows
+                && SeqMap::of(bioseq)
+                    .is_ok_and(|map| !map.is_protein() && map.reads_no_letter()) =>
         {
             Ok(None)
         }

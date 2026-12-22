@@ -76,9 +76,10 @@
 //! before they are put by stripe (step 2). No chain is made: the reference builder holds the chains
 //! and the table at once. A range's lists as made (`targets`) come from a pool shared by all
 //! threads and go back to it at the range's end, for the next range of the build's step 2; the
-//! pool frees them when step 2 is done (`X_WIDE_LISTS`; `LOSAT_X_WIDEPOOL`), off the build's thread
-//! (`x_wide_free`). The lists' cells by stripe and the counts of step 3 are the build's own, freed
-//! when its tables are written (with the pool, as soon as they are used, off the build's thread).
+//! pool frees them when step 2 is done (`X_WIDE_LISTS`; `LOSAT_X_WIDEPOOL`). The lists' cells by
+//! stripe and the counts of step 3 are the build's own, each at its own size, freed when its tables
+//! are written (with the pool, as soon as they are used). Every free is the build's, on the thread
+//! that runs it.
 //! The group tables' backbones and overflow arrays are carved from the batch's regions
 //! (`utils/x_regions.rs`); a full table's are, with the pool, vectors mapped from `X_MAPPED_FROM`
 //! bytes, and a dropped full table of BLASTX or BLASTP gives them to the next build
@@ -86,8 +87,8 @@
 
 use super::*;
 use crate::utils::x_mapped::{
-    x_floored_capacity, x_is_mapped, x_mapped_capacity, x_pool_idle_bytes,
-    x_unthresholded_capacity, XPool, X_MAPPED_BYTES,
+    x_is_mapped, x_mapped_capacity, x_pool_idle_bytes, x_unthresholded_capacity, XPool,
+    X_MAPPED_BYTES,
 };
 use crate::utils::x_regions::{XRegions, XStore};
 use std::mem::MaybeUninit;
@@ -919,70 +920,6 @@ pub(crate) fn x_wide_give_back(table: &mut BlastAaLookupTable) {
     X_WIDE_BLOCKS.x_give_back(table);
 }
 
-/// No NCBI counterpart (placement only): frees a build's scratch (step 2's idle lists, 3c's counts
-/// and cells) off the build's caller: `g` goes to one thread of the process that frees what it is
-/// sent (`x_wide_free_thread`), over a channel that holds one at most; where the channel is full
-/// (or there is no such thread: wasm, or the thread could not start) the caller frees `g` at
-/// once, so that at most one build's scratch waits to be freed. Freed on the caller, the frees
-/// (one `munmap` a buffer, each of which stops every thread of the search for its TLB shootdown)
-/// ran while the build's other tasks waited for them: with the pools of `X_WIDE_BLOCKS` and the
-/// frees there, BLASTX `-word_size 4` (800 cDNAs x the yeast proteins, 64 builds) took 0.957-0.966
-/// of dev's wall at 16 threads and 1.028-1.033 at 64; with the frees on this thread, 0.920-0.935
-/// and 0.972-0.981, BLASTP `-word_size 4` at 8 threads 1.010-1.021 (0.997 inline: the thread
-/// takes a CPU from a worker on 8 pinned CPUs) and a TBLASTX row at 8 threads 1.000-1.024 (1.024
-/// inline; one 10 ms tick), with a max RSS at or below dev's on all eleven rows measured (wall ws
-/// node 1, n = 5 and n = 7; RSS node 0; 2026-12-07). Freed by tasks of the search's pool
-/// (`rayon::spawn`), they waited until a thread of the pool was idle, which in a search that keeps
-/// every thread busy is its end: the builds' scratch piled up (2.8x dev's max RSS).
-fn x_wide_free<G: Send + 'static>(g: G) {
-    #[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-    {
-        static TO_FREE: std::sync::OnceLock<Option<XWideFreeSender>> = std::sync::OnceLock::new();
-        if let Some(to_free) = TO_FREE.get_or_init(x_wide_free_thread) {
-            drop(x_wide_send_free(to_free, Box::new(g)));
-            return;
-        }
-    }
-    drop(g);
-}
-
-/// The sending end of `x_wide_free`'s channel.
-#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-type XWideFreeSender = std::sync::mpsc::SyncSender<Box<dyn Send>>;
-
-// `x_wide_free`'s channel: it holds one at most.
-#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-fn x_wide_free_channel() -> (XWideFreeSender, std::sync::mpsc::Receiver<Box<dyn Send>>) {
-    std::sync::mpsc::sync_channel(1)
-}
-
-// `x_wide_free`'s thread (`losat-free`), which frees what it is sent; `None` where it could not
-// start.
-#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-fn x_wide_free_thread() -> Option<XWideFreeSender> {
-    let (to_free, freed) = x_wide_free_channel();
-    std::thread::Builder::new()
-        .name("losat-free".into())
-        .spawn(move || {
-            while let Ok(g) = freed.recv() {
-                drop(g);
-            }
-        })
-        .ok()
-        .map(|_| to_free)
-}
-
-// Sends `g` to `x_wide_free`'s thread; gives it back where the channel is full or the thread is
-// gone, for the caller to free.
-#[cfg(all(feature = "parallel", not(target_arch = "wasm32")))]
-fn x_wide_send_free(to_free: &XWideFreeSender, g: Box<dyn Send>) -> Option<Box<dyn Send>> {
-    use std::sync::mpsc::TrySendError;
-    match to_free.try_send(g) {
-        Ok(()) => None,
-        Err(TrySendError::Full(g) | TrySendError::Disconnected(g)) => Some(g),
-    }
-}
-
 /// No NCBI counterpart (placement only): where a build's lists take their buffers
 /// (`LOSAT_X_WIDEPOOL`; without it each is a `Vec` of its own): the pool of `targets`
 /// (`X_WIDE_LISTS` in a search; the unit tests give their own), and the room a new `targets`
@@ -991,11 +928,9 @@ fn x_wide_send_free(to_free: &XWideFreeSender, g: Box<dyn Send>) -> Option<Box<d
 /// above glibc's largest mmap threshold (`x_unthresholded_capacity`: 32 MiB of address space,
 /// resident only as far as the lists reach), one buffer a thread at a time, as BLASTX's
 /// bucket-fill arenas (`x_clut_direct.rs` `X_BX_ARENAS`): a build on T threads reserves about
-/// T x 32 MiB of address space for its lists during its step 2. The build knows the length of
-/// the lists' cells by stripe and of the counts of step 3, which are its own: each has the
-/// capacity of `x_floored_capacity` (1 MiB below that; from there above glibc's ceiling, so that
-/// glibc maps it and its free leaves the mmap threshold as it is) and is freed when the build's
-/// tables are written. Elsewhere, and on wasm, the capacities are `Vec`'s and the pool keeps
+/// T x 32 MiB of address space for its lists during its step 2. The lists' cells by stripe and
+/// the counts of step 3 are the build's own, at their own size (as without the pool), and freed
+/// when they are used. Elsewhere, and on wasm, the capacities are `Vec`'s and the pool keeps
 /// nothing.
 #[derive(Clone, Copy)]
 struct XWideBuffers<'p> {
@@ -1016,11 +951,10 @@ fn x_wide_buffers() -> Option<XWideBuffers<'static>> {
 }
 
 // No NCBI counterpart: LOSAT_X_STATS counters; they do not change any value NCBI computes.
-/// The joint builds whose lists took the pool's buffers and whose cells and counts took
-/// `x_floored_capacity` (`[0]`, `LOSAT_X_WIDEPOOL` on), those that made `Vec`s of their own
-/// (`[1]`), the lists' buffers the pool lent (`[2]`), the backbones and overflows of dropped
-/// tables kept for the next build (`[3]`, `XWideBlocks::x_give_back`) and those a build took
-/// (`[4]`).
+/// The joint builds whose lists took the pool's buffers (`[0]`, `LOSAT_X_WIDEPOOL` on), those
+/// whose lists made `Vec`s of their own (`[1]`), the lists' buffers the pool lent (`[2]`), the
+/// backbones and overflows of dropped tables kept for the next build (`[3]`,
+/// `XWideBlocks::x_give_back`) and those a build took (`[4]`).
 static X_WIDE_POOL_STATS: [std::sync::atomic::AtomicU64; 5] =
     [const { std::sync::atomic::AtomicU64::new(0) }; 5];
 
@@ -1131,17 +1065,9 @@ fn x_wide_list_part(
         cell_starts[j + 1] += cell_starts[j];
         span_starts[j + 1] += span_starts[j];
     }
-    // The cells, the build's own (with the pool, at `x_floored_capacity`, `XWideBuffers`), all set
-    // to 0 and then each written below.
-    let mut cells: Vec<u16> = match buffers {
-        Some(_) => {
-            let len = targets.len();
-            let mut cells = Vec::with_capacity(x_floored_capacity(len, std::mem::size_of::<u16>()));
-            cells.resize(len, 0);
-            cells
-        }
-        None => vec![0; targets.len()],
-    };
+    // The cells, the build's own at their own size (`XWideBuffers`), all set to 0 and then each
+    // written below.
+    let mut cells: Vec<u16> = vec![0; targets.len()];
     let mut spans: Vec<XWideSpan> = vec![XWideSpan::default(); span_starts[stripes.count] as usize];
     let mut cell_at: Vec<u32> = cell_starts[..stripes.count].to_vec();
     let mut span_at: Vec<u32> = span_starts[..stripes.count].to_vec();
@@ -1337,10 +1263,9 @@ impl XPairLutQuery {
     // as the backbone holds, and a pool of their own).
     /// `x_build_tables_wide` with stripes of `2^stripe_bits` cells where given, the tasks on `on`,
     /// tables compacted only where `compactable`, the lists in buffers of `buffers` where given
-    /// (`x_wide_buffers`; the cells and counts then at `x_floored_capacity`), else in `Vec`s of
-    /// their own, and the backbones and overflow arrays carved from `regions` where given
-    /// (`utils/x_regions.rs`), else, with `buffers`, the full table's from its blocks
-    /// (`XWideBlocks`), else vectors of their own size.
+    /// (`x_wide_buffers`), else in `Vec`s of their own, and the backbones and overflow arrays
+    /// carved from `regions` where given (`utils/x_regions.rs`), else, with `buffers`, the full
+    /// table's from its blocks (`XWideBlocks`), else vectors of their own size.
     fn x_build_tables_wide_with(
         &self,
         tables: &[Vec<(i32, i32)>],
@@ -1409,9 +1334,9 @@ impl XPairLutQuery {
             },
         );
         // The lists are made: the buffers its ranges gave back to the pool (`X_WIDE_LISTS`) are
-        // freed, off this thread (`x_wide_free`).
+        // freed.
         if let Some(b) = buffers {
-            x_wide_free(b.targets.x_take_idle());
+            b.targets.x_clear_idle();
         }
         let mut lists = XWideLists {
             bounds,
@@ -1428,13 +1353,8 @@ impl XPairLutQuery {
         // 3 (a). Each stripe's counts: its cells' in each table (`groups` blocks of
         // `stripe_len(j)`), the stripes' blocks in stripe order; and each table's totals in it.
         let counted_len = groups * backbone_size;
-        // The build's own (with the pool, at `x_floored_capacity`, `XWideBuffers`).
-        let mut counts: Vec<u32> = match buffers {
-            Some(_) => {
-                Vec::with_capacity(x_floored_capacity(counted_len, std::mem::size_of::<u32>()))
-            }
-            None => Vec::with_capacity(counted_len),
-        };
+        // The build's own, at its own size (`XWideBuffers`).
+        let mut counts: Vec<u32> = Vec::with_capacity(counted_len);
         let mut blocks: Vec<(usize, &mut [std::mem::MaybeUninit<u32>])> =
             Vec::with_capacity(stripes.count);
         {
@@ -1694,16 +1614,13 @@ impl XPairLutQuery {
                 }
             },
         );
-        // The counts and the lists' cells are done: with the pool, freed here (off this thread,
-        // `x_wide_free`), before the tables are finished (without it, at the build's end, as
-        // before the switch).
+        // The counts and the lists' cells are done: with the pool, freed here, before the tables
+        // are finished (without it, at the build's end, as before the switch).
         if buffers.is_some() {
-            let cells: Vec<Vec<u16>> = lists
-                .parts
-                .iter_mut()
-                .map(|part| std::mem::take(&mut part.cells))
-                .collect();
-            x_wide_free((counts, cells));
+            drop(counts);
+            for part in &mut lists.parts {
+                drop(std::mem::take(&mut part.cells));
+            }
         }
 
         built

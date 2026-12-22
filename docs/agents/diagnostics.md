@@ -8140,18 +8140,12 @@ Scheduling (each value computed by one thread with the original function; order 
   (`targets`) from a pool shared by all threads (`X_WIDE_LISTS`; idle bound `LOSAT_X_POOLIDLE`, built-in 64 MiB),
   gives each back at its range's end for the next range of the build's step 2 (4 ranges a thread), and frees the
   pool's idle buffers when step 2 is done, so that none stays resident through the build's steps 3 and 4 or
-  between builds: they are freed on `losat-free` as soon as it runs. Those frees, and those of the cells and
-  counts below, run on one thread of the process (`losat-free`, `x_wide_free`) over a channel that holds one build's
-  scratch at most; where it is full, and on wasm, the build frees them on its own thread. Freed there, each `munmap`
-  made the build's other tasks wait (BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds: wall 1.03 of
-  dev's at 64 threads, 0.97-0.98 with the thread; BLASTP `-word_size 4` at 8 threads 1.01-1.02 with it, 0.997 without;
-  ws node 1, 2026-12-07).
+  between builds. Every free of the build, those and the cells' and counts' below, runs on the build's own thread.
   A new `targets` buffer has a room above glibc's largest mmap threshold (`x_unthresholded_capacity`, 32 MiB),
   since a range does not know the length of its lists before it makes them.
-  The lists' cells by stripe and the counts of step 3 are the build's own, freed when its tables are written, with
-  the capacity of `x_floored_capacity` (1 MiB below 1 MiB, above glibc's largest mmap threshold from there, so that
-  their free leaves glibc's mmap threshold as it is). A lent `targets` buffer that may grow past its room is first
-  forgotten by its pool (`XPool::x_disown`) and then grows as a `Vec` does. With the switch, the full table of
+  The lists' cells by stripe and the counts of step 3 are the build's own, at their own size (as with `=0`), and
+  freed as soon as they are used, before the tables are finished. A lent `targets` buffer that may grow past its
+  room is first forgotten by its pool (`XPool::x_disown`) and then grows as a `Vec` does. With the switch, the full table of
   BLASTX, BLASTP, TBLASTN and TBLASTX's reference frame loop has its backbone (14 MiB) and overflow (from 1 MiB) as
   vectors (heap `XStore`s, `utils/x_regions.rs`) at the capacity glibc maps (`x_mapped_capacity`, 32 MiB or more; an
   overflow under 1 MiB its own size, as without the switch), so that their free leaves glibc's mmap threshold as it
@@ -8166,9 +8160,9 @@ Scheduling (each value computed by one thread with the original function; order 
   `munmap` at each drop (BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 64 builds at 16 threads: wall 0.97 of
   dev's, faults 0.65; BLASTP `-word_size 4`, 300 yeast proteins at 8 threads, wall 0.997 of dev's; max RSS at or below
   dev's on all eleven rows measured; ws node 1, 2026-12-07). Address space: a build on T threads holds at most T
-  `targets` buffers at a time, about T x 32 MiB (~0.5 GiB at 16 threads, ~4 GiB at 128), its 4T ranges' cells (1 MiB
-  each or more), one buffer of counts (32 MiB or more) and the full table's backbone and overflow (32 MiB or more
-  each, the overflow from 1 MiB), all but the table freed by the build's end; only the touched pages are resident.
+  `targets` buffers at a time, about T x 32 MiB (~0.5 GiB at 16 threads, ~4 GiB at 128), its 4T ranges' cells and
+  one buffer of counts (each at its own size) and the full table's backbone and overflow (32 MiB or more each, the
+  overflow from 1 MiB), all but the table freed by the build's end; only the touched pages are resident.
   glibc's arenas, which `=0` uses, reserve 64 MiB of address space each, up to 8 per core. Under a limit on address
   space (`ulimit -v`, a grid engine's `h_vmem`, strict overcommit) that this reservation passes, run with
   `LOSAT_X_WIDEPOOL=0`: the builds then take `Vec`s of their own and the full table its own size, as before the
@@ -8177,11 +8171,7 @@ Scheduling (each value computed by one thread with the original function; order 
   `=0` each range's buffers are `Vec`s of their own, freed into the glibc arena of the thread that made them, where
   they stayed resident for that thread only: BLASTX `-word_size 4`, a MAKER cDNA set x D. pulex proteins, 267 MiB
   at 16 threads against 132 at one (n = 2), 196 at 16 with `MALLOC_MMAP_THRESHOLD_=131072` and 205 with
-  `MALLOC_ARENA_MAX=1` (dev c98eaa8789, ws node 0, n = 3 except where said, reports equal; NCBI 231 MiB). With
-  the switch on against dev (the prototype of the form the Owner approved on 2026-12-09; wall on ws node 1, n = 7,
-  2026-12-07): BLASTX `-word_size 4`, 800 cDNAs x the yeast proteins, 0.920 of dev's wall at 16 threads and 0.972
-  at 64; BLASTP `-word_size 4`, 300 yeast proteins, 1.021 at 8 threads; TBLASTX `-word_size 4`, 50 cDNAs, 0.43 s
-  against 0.42 s at 8 threads; max RSS at or below dev's on all eleven rows measured (ws node 0), reports equal.
+  `MALLOC_ARENA_MAX=1` (dev c98eaa8789, ws node 0, n = 3 except where said, reports equal; NCBI 231 MiB).
   Other allocators and wasm keep no idle buffer and get `Vec`'s capacity. `LOSAT_X_STATS=1` prints
   `[X_STATS] WIDEPOOL pooled= own= lent= kept= reused=` at exit: the joint builds that took the pool's buffers, those
   that made their own (`=0`), the lists' buffers the pool lent, the backbones and overflows of dropped tables kept for

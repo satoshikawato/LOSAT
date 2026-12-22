@@ -87,25 +87,6 @@ pub(crate) fn x_unthresholded_capacity(elements: usize, size: usize) -> usize {
     }
 }
 
-/// No NCBI counterpart (LOSAT_X_WIDEPOOL, the cells and counts of a build of the joint builder of
-/// 4-letter lookup tables, its own, freed when its tables are written): the capacity, in elements
-/// of `size` bytes, of a new buffer of `elements`: at least `X_MAPPED_FROM` bytes, and from there
-/// `x_mapped_capacity`'s, above glibc's ceiling, so that glibc maps it and its free leaves the mmap
-/// threshold as it is; `elements` elsewhere. A buffer below `X_MAPPED_FROM` bytes thus takes 1 MiB
-/// of address space, not the 32 MiB of `x_unthresholded_capacity`; glibc maps it while its mmap
-/// threshold is below that, else puts it in the arena of the thread that makes it. The floor is
-/// the capacity these buffers had when a pool took them (an `XPool` keeps only buffers of
-/// `X_MAPPED_FROM` bytes or more); the builds measured for the switch were made with it
-/// (`x_pair_lut_wide.rs` `X_WIDE_LISTS`), and none without it was measured.
-pub(crate) fn x_floored_capacity(elements: usize, size: usize) -> usize {
-    let size = size.max(1);
-    if X_MAPPED_ALLOCATOR && elements.saturating_mul(size) < X_MAPPED_FROM {
-        X_MAPPED_FROM.div_ceil(size)
-    } else {
-        x_mapped_capacity(elements, size)
-    }
-}
-
 /// No NCBI counterpart: the pages that lie whole inside the `bytes` bytes at `base`, as the start
 /// and length of a page advice's range (none when no page lies whole inside).
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
@@ -430,21 +411,15 @@ impl<T: Copy> XPool<T> {
     }
 
     /// Frees every idle buffer (the last TBLASTN `-db` stream of
-    /// the process is closed, and its frames would stay resident until the next search).
+    /// the process is closed, and its frames would stay resident until the next search; a joint
+    /// build's lists are made, `x_pair_lut_wide.rs` `X_WIDE_LISTS`).
     pub(crate) fn x_clear_idle(&self) {
-        drop(self.x_take_idle());
-    }
-
-    /// No NCBI counterpart: every idle buffer, taken out of the pool for its caller to free (a
-    /// joint build's lists are made: `x_pair_lut_wide.rs` `x_wide_free`); `x_clear_idle` frees
-    /// them here.
-    pub(crate) fn x_take_idle(&self) -> Vec<Vec<T>> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        st.idle_touched = 0;
-        std::mem::take(&mut st.idle)
-            .into_iter()
-            .map(|(v, _)| v)
-            .collect()
+        let freed = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.idle_touched = 0;
+            std::mem::take(&mut st.idle)
+        };
+        drop(freed);
     }
 
     /// No NCBI counterpart: the idle buffer of the largest capacity, emptied and grown or shrunk

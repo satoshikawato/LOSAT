@@ -716,40 +716,6 @@ pub(crate) fn set_found_identities<S: TbxScore>(
     }
 }
 
-/// The rows `rows` of the HSPs `hits` (the same HSPs in the same order, `pairwise_hits`) of a
-/// sequence whose Bioseq the scope finds as a query (`found`), as the tables' columns read them
-/// (`set_found_identities`): the subject row reads that query's letters at the rows' record
-/// coordinates (`found_rows_at_records`, `subjects`), with its counts and the query's length.
-pub(crate) fn set_found_rows<S: TbxScore>(
-    rows: &mut [PairwiseHit],
-    hits: &[TblastxHsp],
-    queries: &[FastaRecord],
-    found: FoundIds<'_>,
-    subjects: (&Placements, &KeptSearched),
-    (query_code, db_code): (&GeneticCode, &GeneticCode),
-    sc: S,
-) {
-    let (mut query_row, mut subject_row) = (Vec::new(), Vec::new());
-    for (row, hsp) in rows.iter_mut().zip(hits) {
-        let Some(found) = found.of_hsp(hsp) else {
-            continue;
-        };
-        found_rows_at_records(
-            hsp,
-            subjects,
-            (queries[hsp.hit.q_idx as usize].seq(), found.letters()),
-            (query_code, db_code),
-            &mut query_row,
-            &mut subject_row,
-        );
-        let (identities, positives) = row_counts(sc, &query_row, &subject_row);
-        set_counts(&mut row.hit, identities, positives);
-        row.positives = Some(positives);
-        row.subject_length = Some(found.length());
-        row.subject_seq = Some(row_string(std::mem::take(&mut subject_row)));
-    }
-}
-
 /// The display counts of an HSP of `length` residues: its identities, positives, mismatches and
 /// percent identity.
 fn set_counts(hit: &mut crate::common::Hit, identities: usize, positives: usize) {
@@ -1347,19 +1313,21 @@ impl<'a> PairwiseRows<'a> {
         let query = &queries[hsp.hit.q_idx as usize];
         let subject = &subjects[hsp.hit.s_idx as usize];
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2279-2331
-        // A pair whose Bioseq NCBI's scope finds as a query (line RG item X7-3) shows that
-        // query's Bioseq: the rows translate its letters (`found_rows_into`, as its tables'),
-        // `Length=` and the frame read its length.
+        // A pair whose Bioseq NCBI's scope finds as a query (line RG item X7-3; a `-subject`
+        // record's, line RG-XT item X7-6) shows that query's Bioseq: the rows translate its
+        // letters at the record coordinates that the reports show (`found_rows_at_records`, as
+        // its tables' and BLAST XML's under `-subject_loc`, line WUX item D-59-3), `Length=` and
+        // the frame read its length. The one producer of these rows for the reports and the
+        // caller's hit records (review rvM70 L1).
         let found = self.found.of_hsp(hsp);
         let (mut query_row, subject_row) = match found {
             Some(found) => {
                 let mut rows = (Vec::new(), Vec::new());
-                found_rows_into(
+                found_rows_at_records(
                     hsp,
-                    query.seq(),
-                    found.letters(),
-                    query_code,
-                    db_code,
+                    (self.subject_placements, self.subject_kept),
+                    (query.seq(), found.letters()),
+                    (query_code, db_code),
                     &mut rows.0,
                     &mut rows.1,
                 );

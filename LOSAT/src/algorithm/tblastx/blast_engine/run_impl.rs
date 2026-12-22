@@ -3638,18 +3638,10 @@ fn report_counts<S: TbxScore>(
             ),
         });
     // The caller's hit records of such a sequence are the tables' columns: its rows read the
-    // query's letters (`report::set_found_rows`) and its id and length are the query's
-    // (`FormatObserver::found_subjects`, line RG-XT item X7-6).
-    if let (true, Some(rows)) = (finds, pairwise.as_mut()) {
-        report::set_found_rows(
-            rows,
-            hits,
-            run.queries,
-            found,
-            (run.ranges.subject_placements, &run.subject_kept),
-            (query_code, db_code),
-            sc,
-        );
+    // query's letters at the record coordinates (`report::PairwiseRows::hit`, one producer,
+    // review rvM70 L1) and its id and length are the query's (`FormatObserver::found_subjects`,
+    // line RG-XT item X7-6).
+    if let (true, Some(rows)) = (finds, pairwise.as_deref()) {
         if let (Some(_), Some(observer)) = (outputs.hits.as_ref(), outputs.observer.as_deref_mut())
         {
             let subjects =

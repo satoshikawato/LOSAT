@@ -743,8 +743,10 @@ fn found_writers_of(
         // RPSTBLASTN keeps LOSAT's refusal of a find by an own or weak id, but in the pairwise
         // report (outfmt 0) and the query-anchored formats (outfmt 1 to 4), which write the found
         // query's Bioseq as BLASTX's (line RG item X7-3 PR-D: probe rg.rpstblastn.pd, the
-        // profile's id `gnl|CDD|101` on a query); a call with another format keeps it for all
-        // (the rule is the call's, `FoundWriters::view`).
+        // profile's id `gnl|CDD|101` on a query); a call with another format would keep it for
+        // all (the rule is the call's, `FoundWriters::view`), which no call reaches: RPSTBLASTN
+        // runs only from the command line, with one `-outfmt` (`blastx::native`), and neither the
+        // library nor the Web runs it (review rvM70 N3, Decision A).
         finds: if formats
             .iter()
             .any(|format| format.rpstblastn && !matches!(format.outfmt, 0..=4))

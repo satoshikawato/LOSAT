@@ -10990,10 +10990,10 @@ pub(crate) fn prefetch_messages<'s>(
     Ok(reads.into_iter().flat_map(|read| read.text).collect())
 }
 
-/// The `found` of [`subject_read_texts`] where no read of a found subject writes a text (BLASTX's
-/// and RPSTBLASTN's, whose reports write a found query only where its read writes none,
-/// `query_bioseq::check`; TBLASTN's, whose found subjects are refused), or the caller drops them
-/// itself ([`prefetch_messages`]' callers).
+/// The `found` of [`subject_read_texts`] where no read of a found subject writes a text (BLASTX's,
+/// RPSTBLASTN's and TBLASTN's, whose reports write a found query only where its read writes none,
+/// `query_bioseq::check`, `SeenRun::loads_found`: a found subject is read as the others, line RG
+/// item X7-3), or the caller drops them itself ([`prefetch_messages`]' callers).
 pub(crate) fn nothing_found(_: u32) -> bool {
     false
 }
@@ -11258,8 +11258,8 @@ fn prefetch_places(
 /// subject's taxid up themselves ([`RowLookups`]), each after it loads its subject, so the first
 /// such row opens the taxonomy database after its subject's read, where no read before did.
 /// `found(key)`: whether the scope of the report's batch finds the subject `key` as a query
-/// (`report::db_subject::HitLoads::found`; [`nothing_found`] in a program whose found subjects are
-/// refused): its read writes no text, and its row, the found query's, looks no taxid up, so it
+/// (`report::db_subject::HitLoads::found`; [`nothing_found`] where no read of a found subject
+/// writes a text): its read writes no text, and its row, the found query's, looks no taxid up, so it
 /// opens nothing ([`SubjectLoad::Found`]).
 pub(crate) fn subject_read_texts<'s>(
     db: &SeqDb,

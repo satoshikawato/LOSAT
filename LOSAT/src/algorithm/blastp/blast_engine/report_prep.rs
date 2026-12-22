@@ -3666,23 +3666,23 @@ pub(super) fn refuse_unreportable(
         .as_ref()
         .map_or(records_parsed, |titles| titles.parsed.as_slice());
     // A query whose scope finds its own Bioseq, or another query's, for a reported subject of a
-    // database search (line RG item X7-3, `ListedTitles::found_at`): the section's writer reads
-    // the found query's record in that subject's place (`HeldLetters::found_records`), and so do
-    // the models below (`HeldLetters::found_section_records`, one producer); asked only where the
-    // scope finds some reported subject (`finds_queries`).
-    let own_found = database
-        .and(listed_titles.as_ref())
-        .filter(|_| finds_queries);
-    let found_at = |query: usize, rank: usize| {
-        let titles = own_found?;
-        let (bioseq, own) = titles.found_at(query, rank)?;
-        Some((bioseq, own, titles.alignment_id_text(rank)))
-    };
+    // database search (line RG item X7-3, `ListedTitles::found_at`) or for a `-subject` record
+    // (line RG-XT item X7-6, `subject_seen`): the section's writer reads the found query's record
+    // in that subject's place (`HeldLetters::found_records`), and so do the models below
+    // (`HeldLetters::found_section_records`), both of the call's `CallFinds` (one producer,
+    // review rvM70 M1); asked only where the scope finds some reported subject (`finds_queries`).
+    let finds = CallFinds::of(
+        listed_titles.as_ref(),
+        (subject_seen, records_parsed),
+        finds_queries,
+    );
+    let own_found = finds.and_then(CallFinds::listed);
+    let found_at = |query: usize, rank: usize| finds?.found_at(query, rank);
     let found_records = |q_idx: usize| {
         HeldLetters::found_section_records(
             q_idx,
             hit_lists.get(q_idx).and_then(Option::as_ref),
-            own_found.map(|_| &found_at as &dyn Fn(_, _) -> _),
+            finds.map(|_| &found_at as &dyn Fn(_, _) -> _),
             args.show_gis,
         )
     };
@@ -4367,6 +4367,69 @@ fn shown_residues(residues: &[u8], end: usize) -> EncodedProtein {
 /// that query itself, and the subject's Seq-align id text (`database::ListedTitles::found_at`,
 /// `ListedTitles::alignment_id_text`; `HeldLetters::recounted`).
 pub(super) type FoundAt<'f> = (&'f crate::report::shown_bioseq::FoundBioseq, bool, Vec<u8>);
+
+/// The reported subjects of a call whose Bioseq NCBI's scope finds as a query, by the call's
+/// query and the subject's rank (`found_at`): a database search's (`database::ListedTitles::
+/// found_at`, with the Seq-align id text `ListedTitles::alignment_id_text`) or the `-subject`
+/// records' (`query_bioseq::FoundFrom::of_with_own` by subject index, line RG-XT item X7-6, with
+/// the Seq-align id text of the parsed record, `pairwise::subject_skipped_id`). The one producer
+/// of the found pairs that the writer reads (`blast_engine::prefetch_call`,
+/// `HeldLetters::recounted`) and that the models of the query-anchored section asked before it
+/// read (`refuse_unreportable`, `HeldLetters::found_section_records`), so both build the same
+/// section (review rvM70 M1: two `-subject` records found as one query share its row there).
+#[derive(Clone, Copy)]
+pub(super) enum CallFinds<'f, 't> {
+    Listed(&'f database::ListedTitles<'t>),
+    Subjects(
+        crate::report::query_bioseq::FoundFrom<'f>,
+        &'f [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    ),
+}
+
+impl<'f, 't> CallFinds<'f, 't> {
+    /// The finds of a call whose scope finds some reported subject as a query (`finds_queries`,
+    /// `ReportPrep::finds_queries`): the database search's (`listed`), else the `-subject`
+    /// records' (`subjects`: their finds and parsed records, `ReportPrep::subject_seen`,
+    /// `ReportPrep::records_parsed`); none otherwise.
+    pub(super) fn of(
+        listed: Option<&'f database::ListedTitles<'t>>,
+        subjects: (
+            crate::report::query_bioseq::FoundFrom<'f>,
+            &'f [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        ),
+        finds_queries: bool,
+    ) -> Option<Self> {
+        finds_queries.then_some(match listed {
+            Some(titles) => Self::Listed(titles),
+            None => Self::Subjects(subjects.0, subjects.1),
+        })
+    }
+
+    /// The database search's titles, whose finds these are.
+    pub(super) fn listed(self) -> Option<&'f database::ListedTitles<'t>> {
+        match self {
+            Self::Listed(titles) => Some(titles),
+            Self::Subjects(..) => None,
+        }
+    }
+
+    /// The query Bioseq found for the subject of rank `rank` of the call's query `query`, whether
+    /// it is that query itself, and the subject's Seq-align id text (`FoundAt`).
+    pub(super) fn found_at(self, query: usize, rank: usize) -> Option<FoundAt<'f>> {
+        match self {
+            Self::Listed(titles) => {
+                let (bioseq, own) = titles.found_at(query, rank)?;
+                Some((bioseq, own, titles.alignment_id_text(rank)))
+            }
+            Self::Subjects(found, parsed) => {
+                let rank = u32::try_from(rank).ok()?;
+                let (bioseq, own) = found.of_with_own(query, rank)?;
+                let id = crate::report::pairwise::subject_skipped_id(parsed, None, rank);
+                Some((bioseq, own, id))
+            }
+        }
+    }
+}
 
 impl HeldLetters {
     /// The holders' letters of the subjects of `shown_records` (by rank) read from `database`

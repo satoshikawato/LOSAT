@@ -155,7 +155,11 @@ fn values_at<'a>(
     (q_idx, s_idx): (usize, usize),
     spec: &TabularSpec,
 ) -> Result<crate::algorithm::common::tabular::SubjectValues<'a>> {
-    if let (Some((_, held)), Some(oid)) = (shown.scoped_at(q_idx, s_idx), shown.oid(s_idx)) {
+    // The OID is looked up only where the subject has such a record (one test per subject else).
+    let scoped = shown
+        .scoped_at(q_idx, s_idx)
+        .and_then(|(_, held)| Some((held, shown.oid(s_idx)?)));
+    if let Some((held, oid)) = scoped {
         let thrown = subjects
             .loads()
             .is_some_and(|loads| loads.thrown(s_idx).is_some());

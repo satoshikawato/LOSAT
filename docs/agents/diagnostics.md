@@ -2681,7 +2681,7 @@ Rebuilding less:
   query batch boundary, so no counting pass runs before it. It writes to no vector of the table that the
   block's search reads. After the block's preliminary stage nothing reads that table, so the block's thread
   gives its vectors (`starts`, `hits`, PV array) to the block search's one spare (`x_bp_lookup_spare`,
-  `XFlatSpare::give`; `x_release_hits` returns the pages of `hits` while the records are still being made), and
+  `XFlatSpare::give`), and
   Phase 2 (layout and fill of the table from the records) runs on those vectors. Where Phase 1 has ended when
   the table is given, the block's thread first sizes `hits` for the next block's entries
   (`x_ensure_hits_room`), and Phase 2 runs as a task of its own beside the block's redo, traceback and output.
@@ -2693,7 +2693,7 @@ Rebuilding less:
   the block's redo, traceback and output. Where that room is `X_MAPPED_BYTES` or more, Phase 2's pool task
   sizes `hits` in mapped pages. A block whose search never gives its table runs Phase 2 at the end of the
   scope, on its thread. Memory: one flat table is alive at a time beside the next block's records (4 bytes
-  per entry, in `XSegmentPool` buffers kept off transparent huge pages on Linux), the vectors of one table are
+  per entry, in `XSegmentPool` buffers), the vectors of one table are
   recycled for the next, and the block's frames and contexts are alive while the next block's table is built
   (where `hits` are sized: above). If Phase 1 or Phase 2 gives nothing, the next block builds inline. Exact
   blastp: one more table

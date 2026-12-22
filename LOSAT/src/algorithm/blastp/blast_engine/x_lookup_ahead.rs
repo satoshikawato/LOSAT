@@ -503,22 +503,13 @@ fn x_run_with_two_phase_ahead<P: Send, V: Send, R>(
                     && cap.saturating_mul(std::mem::size_of::<i32>()) < X_MAPPED_BYTES
             })
     };
-    // The hits are lent to the next block's Pass 1 (`XDeadHits`, the block search's lender), whether
-    // its records are complete or not: its records pay for each fresh page they write with one page
-    // of them, and its partition pays for each hits page it faults with one read record page, so a
-    // page is returned only to pay for one that must be faulted.
     let give_table = |mut table: XFlatCompressedLookup, next_hits: usize| {
         let seen = next_hits.max(table.hits.len());
         largest_hits.set(largest_hits.get().max(seen));
         x_ensure_hits_room(&mut table, next_hits);
         spare_hits_cap.store(table.hits.capacity(), Ordering::Release);
         if let Some(spare) = x_bp_lookup_spare(pool) {
-            let dead = crate::algorithm::blastp::x_query_blocks::x_bp_segments(pool)
-                .map(|segments| &segments.dead);
-            if let Some(dead) = dead {
-                dead.lend(&table.hits);
-            }
-            spare.give(table, dead);
+            spare.give(table);
         }
     };
     let result = rayon::in_place_scope(|scope| {

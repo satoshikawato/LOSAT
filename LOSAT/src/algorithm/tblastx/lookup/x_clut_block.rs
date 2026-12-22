@@ -307,7 +307,7 @@ impl<const BLOCK: usize> Drop for XAccumWorkerSlot<'_, BLOCK> {
         if let Some(worker) = self.worker.take() {
             if worker.runs.is_empty() && !worker.stop {
                 let first = worker.targets.into_first();
-                if first.0.capacity() != 0 {
+                if first.capacity() != 0 {
                     x_lock(self.segments).push(first);
                 }
             } else {
@@ -357,7 +357,6 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
     first_cap: usize,
     worker_pool: &Mutex<Vec<XWorkerRecord<BLOCK>>>,
     seg_pool: &Mutex<Vec<XFirst>>,
-    dead: Option<&XDeadHits>,
 ) -> XUncappedRuns {
     let run_count = runs.len();
     if run_count == 0 {
@@ -395,7 +394,6 @@ fn x_record_uncapped_runs<const BLOCK: usize, const CHUNK: usize, const WAVED: b
                 parts,
                 &appended,
                 &stopped,
-                dead,
             );
             for &segment in &runs[idx] {
                 let complete = x_for_each_offset(word_size, query, &[segment], |offset, word| {
@@ -606,7 +604,7 @@ impl<'a, const BLOCK: usize> XCutCollector<'a, BLOCK> {
 // No NCBI counterpart: a worker's first block goes back to `seg_pool` when it claimed no run.
 fn x_keep_first<const BLOCK: usize>(targets: XRecord<BLOCK>, seg_pool: &mut Vec<XFirst>) {
     let first = targets.into_first();
-    if first.0.capacity() != 0 {
+    if first.capacity() != 0 {
         seg_pool.push(first);
     }
 }
@@ -684,7 +682,6 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
     passes: XBucketPasses<'_>,
     worker_pool: &Mutex<Vec<XWorkerRecord<BLOCK>>>,
     seg_pool: &Mutex<Vec<XFirst>>,
-    dead: Option<&XDeadHits>,
 ) -> XCappedBatch<BLOCK> {
     let run_count = batch_cuts.len();
     let budget = room.min(max_appends.saturating_sub(block_appends));
@@ -750,7 +747,6 @@ fn x_record_capped_batch<const BLOCK: usize, const WAVED: bool>(
                     words.for_each_word(word, &mut worker.record.targets);
                 }
                 let appends = worker.record.targets.len() - before;
-                worker.record.targets.pay(dead);
                 if appends != 0
                     && !x_try_push(&mut worker.record.per_offset, (offset, appends as u32))
                 {
@@ -1246,7 +1242,6 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                 first_cap,
                 &worker_pool,
                 &seg_pool,
-                segments.map(|pool| &pool.dead),
             );
             if WAVED {
                 for (slot, starts) in new_slots.into_iter().zip(recorded.starts) {
@@ -1301,7 +1296,6 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                 first_cap,
                 &worker_pool,
                 &seg_pool,
-                segments.map(|pool| &pool.dead),
             );
             if WAVED {
                 all_word_starts = recorded.starts;
@@ -1384,7 +1378,6 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                         first_cap,
                         &worker_pool,
                         &seg_pool,
-                        segments.map(|pool| &pool.dead),
                     );
                     if recorded.stopped || block_appends + recorded.appends > max_appends {
                         block_appends += recorded.appends;
@@ -1426,7 +1419,6 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
                         passes,
                         &worker_pool,
                         &seg_pool,
-                        segments.map(|pool| &pool.dead),
                     ) {
                         XCappedBatch::Fits {
                             word_starts,
@@ -1516,11 +1508,6 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         &workers,
         carry_out.as_ref().map_or(0, |carry| carry.records.len()),
     );
-    // Each record pays for the fresh pages it wrote since its last payment (`XRecord::pay`: fewer
-    // than `X_PAY_ENTRIES` entries), while the hits are still lent (`XDeadHits`).
-    for worker in &mut workers {
-        worker.targets.pay_rest(segments.map(|pool| &pool.dead));
-    }
     let unused_segments = x_into_inner(seg_pool);
     XWave0BlockResult {
         workers,
@@ -1535,17 +1522,6 @@ fn x_pass1_close_block<const BLOCK: usize, const CHUNK: usize, const WAVED: bool
         carry: carry_out,
         stop: None,
         unused_segments,
-    }
-}
-
-// No NCBI counterpart: memory placement only (`XHitsDebt`); it changes no value NCBI computes.
-/// Credits the resident extents of the kept record buffers that Pass 1 left untaken (`unused`: no
-/// record of this block wrote them) to the partition's hits `debt`, before the partition. Each
-/// buffer is left with extent 0.
-fn x_return_untaken(unused: &mut [XFirst], debt: Option<&XHitsDebt>) {
-    for (_, extent) in unused {
-        let _ = XHitsDebt::claim(debt, *extent * std::mem::size_of::<u32>());
-        *extent = 0;
     }
 }
 
@@ -1575,13 +1551,12 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
 
     let total = res.total_appends;
     let keep_segments = parts > 1 && fill.segments.is_some();
-    let mut unused_segments = if keep_segments {
+    let unused_segments = if keep_segments {
         res.unused_segments
     } else {
         drop(res.unused_segments);
         Vec::new()
     };
-    x_return_untaken(&mut unused_segments, fill.hits_debt);
 
     let empty_record_pool: XRecordPool<BLOCK> = Mutex::new(Vec::new());
     let fill_pool: XFillScratchPool = Mutex::new(Vec::new());
@@ -1614,7 +1589,6 @@ fn x_finish_block_one_wave<S: CompressedScores, const BLOCK: usize>(
             parts,
             passes,
             &empty_record_pool,
-            fill.hits_debt,
         );
         // The buckets' ranges tile `0..total` (prefix sums of the counted entries).
         debug_assert_eq!(bucket_starts[buckets] as usize, total);
@@ -1844,7 +1818,6 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
                                 parts,
                                 &appended,
                                 &stopped,
-                                None,
                             );
                             for start in &starts_ref[part] {
                                 let off = start.offset as usize;
@@ -1899,7 +1872,6 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
                     parts,
                     passes,
                     &record_pool,
-                    None,
                 )
             } else {
                 x_buckets_partition_wave::<BLOCK, true>(
@@ -1911,7 +1883,6 @@ fn x_finish_block_waves<const BLOCK: usize, const CHUNK: usize>(
                     parts,
                     passes,
                     &record_pool,
-                    None,
                 )
             };
             if keep_last_segments {
@@ -2127,7 +2098,7 @@ fn x_buckets_block_with<S: CompressedScores, const BLOCK: usize, const CHUNK: us
     let words = XWords::new(&header, scaled_threshold, &matrix, &info);
     let max_appends = max_appends.unwrap_or_else(|| x_max_appends(backbone_size));
     let kept = if let Some(spare) = fill.spare {
-        let (starts, hits, pv) = spare.take(fill.segments.map(|pool| &pool.dead));
+        let (starts, hits, pv) = spare.take();
         X_LKPFLAT_RECYCLED.fetch_add(
             u64::from(starts.capacity() > backbone_size),
             Ordering::Relaxed,
@@ -2316,23 +2287,16 @@ pub(crate) fn x_bp_compressed_block_finish(
         segments: x_flat_args.segments.filter(|_| on),
         ..XRecordFill::default()
     };
-    // Pass 1 has ended: the lend of the spare's hits (`XDeadHits`) ends as they are taken.
-    let (kept, resident) = if let Some(spare) = fill.spare {
-        let ((starts, hits, pv), resident) = spare.take_lent(fill.segments.map(|pool| &pool.dead));
+    let kept = if let Some(spare) = fill.spare {
+        let (starts, hits, pv) = spare.take();
         X_LKPFLAT_RECYCLED.fetch_add(
             u64::from(starts.capacity() > backbone_size),
             Ordering::Relaxed,
         );
-        (
-            XFlatTableVectors { starts, hits, pv },
-            resident / std::mem::size_of::<i32>(),
-        )
+        XFlatTableVectors { starts, hits, pv }
     } else {
-        (XFlatTableVectors::default(), 0)
+        XFlatTableVectors::default()
     };
-    let first_total = res.total_appends;
-    let resident = resident.min(first_total);
-    let mut debt = 0;
     // Size `starts`, `pv`, and single-wave `hits` on the caller's thread before `pool.install` so
     // allocations below `X_MAPPED_BYTES` stay on the main thread's heap instead of entering Rayon
     // worker glibc arenas.
@@ -2343,22 +2307,10 @@ pub(crate) fn x_bp_compressed_block_finish(
     };
     let (hits, pv) = if waves == 1 && res.stop.is_none() {
         let total = res.total_appends;
-        // Whether `x_room_on` keeps the taken hits, decided before it may free them (line RG item
-        // X 3a-nits): a new buffer can be mapped where they were.
-        let kept_hits = x_room_keeps(&kept.hits, total);
-        if fill.spare.is_some() && kept.hits.capacity() != 0 && kept_hits {
+        if fill.spare.is_some() && kept.hits.capacity() != 0 && x_room_keeps(&kept.hits, total) {
             X_LKPFLAT_RECYCLED_HITS.fetch_add(1, Ordering::Relaxed);
         }
         let hits = x_room_on(kept.hits, total, fill.pooled || fill.spare.is_some());
-        if hits.is_ok() {
-            // The partition owes one returned page per hits page it must fault: those past the
-            // resident ones, all of them where `x_room_on` gave another buffer or nothing was
-            // lent (the block search's first block). Such a build still keeps an account (line
-            // RG item X 3a-nits): it returns as many bytes of record pages as its records hold,
-            // which leaves up to about a page per record resident (`XHitsDebt`).
-            let resident = if kept_hits { resident } else { 0 };
-            debt = (total - resident) * std::mem::size_of::<i32>();
-        }
         let pv = x_zeroed_on(kept.pv, (backbone_size >> PV_ARRAY_BTS) + 1);
         (hits, pv)
     } else {
@@ -2368,14 +2320,6 @@ pub(crate) fn x_bp_compressed_block_finish(
     // (`NativeError::out_of_memory`), as `x_bp_build_compressed_lookup`'s.
     let (Ok(starts), Ok(hits), Ok(pv)) = (starts, hits, pv) else {
         return Some(Err(NativeError::out_of_memory()));
-    };
-    // A waved build writes its hits over several partitions, the earlier ones keeping the records
-    // they read (`x_read_record_end::<_, true>`): its partitions keep no account and return every page
-    // they read. A one-wave build keeps one whether or not hits were lent (above).
-    let hits_debt = XHitsDebt::new(debt);
-    let fill = XRecordFill {
-        hits_debt: (waves == 1).then_some(&hits_debt),
-        ..fill
     };
     let run = || -> Option<(XFlatBuild, usize, usize, Option<XBlockCarry>)> {
         let (built, accepted, max_batch, carry) = if waves == 1 {

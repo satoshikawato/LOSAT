@@ -1813,7 +1813,7 @@ fn x_flat_appends_on<S: CompressedScores, H: XQueryOffset>(
     // (module header).
     let stop = |end: XFlatStop| {
         if let Some(spare) = cuts.spare {
-            drop(spare.take(cuts.segments.map(|pool| &pool.dead)));
+            drop(spare.take());
         }
         XFlatStage::Built(Some(end.x_built()))
     };
@@ -2065,7 +2065,7 @@ fn x_flat_stripes_on<S: CompressedScores, H: XQueryOffset>(
     // LOSAT_X_BXCLUTPOOL / LOSAT_X_BPLKPFLAT: the vectors BLASTX's pool lent or an earlier table's.
     let (spare_starts, spare_hits, mut spare_pv) = lent
         .map(|lent| (lent.starts, lent.hits, lent.pv))
-        .or_else(|| spare.map(|spare| spare.take(segments.map(|pool| &pool.dead))))
+        .or_else(|| spare.map(|spare| spare.take()))
         .unwrap_or_default();
     // Item X-wasmcell of line RG-X: a vector the allocator refuses (the PV array, the starts, the
     // hits, a wave's) ends the build out of memory, one check per vector.

@@ -229,222 +229,32 @@ pub(crate) struct XFlatSpare<H = i32>(Mutex<(Vec<u32>, Vec<H>, Vec<u32>)>);
 impl XFlatSpare {
     // No NCBI counterpart: buffer reuse only (above).
     /// Keeps `table`'s `starts`, `hits`, and `pv` (in place of any vectors kept before); the rest
-    /// of the table is dropped. The lend of the hits dropped here, if any, ends first (`dead`, the
-    /// block search's lender beside this spare, `XDeadHits`).
-    pub(crate) fn give(&self, table: XFlatCompressedLookup, dead: Option<&XDeadHits>) {
+    /// of the table is dropped.
+    pub(crate) fn give(&self, table: XFlatCompressedLookup) {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(dead) = dead {
-            let _ = dead.close(kept.1.as_ptr() as usize);
-        }
         *kept = (table.starts, table.hits, table.pv);
     }
 }
 
 impl<H> XFlatSpare<H> {
     // No NCBI counterpart: buffer reuse only (`XFlatSpare`).
-    /// The vectors kept (empty ones when none are); the spare then keeps none. The lend of the
-    /// hits taken, if any, ends first (`dead`, the block search's lender beside this spare).
-    pub(super) fn take(&self, dead: Option<&XDeadHits>) -> (Vec<u32>, Vec<H>, Vec<u32>) {
-        self.take_lent(dead).0
-    }
-
-    // No NCBI counterpart: buffer reuse only (`XFlatSpare`, `XDeadHits`).
-    /// `take`, with the bytes of the hits taken, from their start, whose pages are still resident
-    /// when their lend ends (`XDeadHits::close`; 0 when they were not lent).
-    pub(super) fn take_lent(
-        &self,
-        dead: Option<&XDeadHits>,
-    ) -> ((Vec<u32>, Vec<H>, Vec<u32>), usize) {
+    /// The vectors kept (empty ones when none are); the spare then keeps none.
+    pub(super) fn take(&self) -> (Vec<u32>, Vec<H>, Vec<u32>) {
         let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let resident = dead.map_or(0, |dead| dead.close(kept.1.as_ptr() as usize));
-        (std::mem::take(&mut *kept), resident)
+        std::mem::take(&mut *kept)
     }
 }
 
-// No NCBI counterpart: memory placement only (line RG-X item 3a); NCBI frees the vectors. It changes
-// no value NCBI computes: it decides only which pages are returned to the system, never which
-// entries are written or read.
-/// The hits of the block search's spare (`XFlatSpare`), lent to the next block's Pass 1 from the
-/// give of the last table (`x_lookup_ahead.rs` `give_table`) to the take of the spare by Phase 2
-/// (`x_bp_compressed_block_finish`). The rule: a page is returned to the system only to pay for a
-/// page that must be faulted. Pass 1 pays for each fresh page its records write (one past the
-/// extent their buffer kept, `XRecord::pay`) by returning one page of these hits, from the top of
-/// their written prefix; the hits pages that Phase 2 must fault are paid by the partition, which
-/// returns that many read record pages (`XHitsDebt`). What the hits hold is not needed: the next
-/// build writes every entry before it reads one. A lend covers the whole pages of the hits'
-/// written prefix (the entries the last table wrote; the pages past it are returned when they are
-/// lent), and it never outlives the buffer: it ends (`close`) when the hits are taken from the
-/// spare or replaced in it (`XFlatSpare::take`, `give`), before a build writes, moves, or frees
-/// them; the spare and this lender are fields of one block search (`x_query_blocks.rs`
-/// `XBlockSubjects`), dropped together. A field of the block search's `XSegmentPool`.
-#[derive(Default)]
-#[cfg_attr(
-    not(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )),
-    allow(dead_code)
-)]
-pub(crate) struct XDeadHits {
-    /// The lent hits' address and the address of their first lent page (both 0: none is lent).
-    /// Payers hold it for reading around their page return; `lend` and `close` for writing.
-    lent: std::sync::RwLock<(usize, usize)>,
-    /// The lent pages still resident, from the first lent page.
-    pages: std::sync::atomic::AtomicUsize,
-}
-
-#[cfg_attr(
-    not(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )),
-    allow(dead_code)
-)]
-impl XDeadHits {
-    // No NCBI counterpart: memory placement only (above).
-    /// Ends any lend made before. It lends no page of `hits`: LOSAT returns no page of them.
-    pub(crate) fn lend(&self, _hits: &Vec<i32>) {
-        let mut lent = self.lent.write().unwrap_or_else(PoisonError::into_inner);
-        *lent = (0, 0);
-        self.pages.store(0, Ordering::Relaxed);
-    }
-
-    // No NCBI counterpart: memory placement only (above).
-    /// Returns `bytes` (rounded up to whole pages) of the lent hits from the top of their resident
-    /// pages, as far as they last: a record of Pass 1 wrote that many fresh bytes. Nothing where
-    /// none is lent (before the give, or after the take).
-    fn pay(&self, bytes: usize) {
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        {
-            let lent = self.lent.read().unwrap_or_else(PoisonError::into_inner);
-            if lent.1 == 0 || bytes == 0 {
-                return;
-            }
-            let page = rustix::param::page_size();
-            let want = bytes.div_ceil(page);
-            let taken = self
-                .pages
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |pages| {
-                    (pages != 0).then(|| pages.saturating_sub(want))
-                });
-            if let Ok(old) = taken {
-                let new = old.saturating_sub(want);
-                // SAFETY: the range lies in the lent hits (pages `new..old` of the lent pages,
-                // which this payer alone took), an allocation of this process that no search reads
-                // and no build writes, moves, or frees while lent: `close` ends the lend before
-                // any of these (it waits for this read lock). MADV_DONTNEED on private anonymous
-                // memory only drops its pages, which read as zeros if they are touched again.
-                let _ = unsafe {
-                    rustix::mm::madvise(
-                        (lent.1 + new * page) as *mut std::ffi::c_void,
-                        (old - new) * page,
-                        rustix::mm::Advice::LinuxDontNeed,
-                    )
-                };
-            }
-        }
-        #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-        let _ = bytes;
-    }
-
-    // No NCBI counterpart: memory placement only (above).
-    /// Ends the lend of the hits at address `hits` (taken from the spare, replaced in it, or about
-    /// to be dropped): the bytes from their start whose pages are still resident (0 when they are
-    /// not the hits lent, or none are). Waits for the payers that are returning pages.
-    pub(crate) fn close(&self, hits: usize) -> usize {
-        let mut lent = self.lent.write().unwrap_or_else(PoisonError::into_inner);
-        let (base, first) = *lent;
-        if first == 0 || base != hits {
-            return 0;
-        }
-        *lent = (0, 0);
-        let pages = self.pages.swap(0, Ordering::Relaxed);
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        {
-            first + pages * rustix::param::page_size() - base
-        }
-        #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-        {
-            let _ = pages;
-            0
-        }
-    }
-}
-
-// No NCBI counterpart: memory placement only (`XDeadHits`); it changes no value NCBI computes.
-/// The bytes of hits pages that a one-wave partition must fault (`x_bp_compressed_block_finish`:
-/// the hits it writes past the resident pages of the lent hits), which it pays for by returning
-/// as many bytes of the record pages it has read (`XReadPages`); the rest of what it
-/// reads stays resident, and the next block's records write those pages again instead of
-/// faulting fresh ones (`XRecord::into_first`). Pages freed or returned for other reasons during
-/// the partition (a block freed once read, the pages past a record's writes) pay their share.
-/// Every one-wave block of the block search has an account, whether or not hits were lent (line RG
-/// item X 3a-nits): with no resident hits pages (nothing lent: the block search's first block; or
-/// hits `x_room_on` replaced) it owes every hits page, as many bytes as its records' entries. What
-/// it returns runs past a record's entries to the end of their last page (up to the block's
-/// capacity) and pays from the debt too, so the debt ends up to about a page per record before
-/// every page read is returned: those stay resident, in the extent the record keeps
-/// (`into_first`). With no account (`None`: a waved build, and the builds outside the block
-/// search's one-wave blocks) every page read is returned.
-#[cfg_attr(
-    not(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )),
-    allow(dead_code)
-)]
-pub(super) struct XHitsDebt(std::sync::atomic::AtomicUsize);
-
-#[cfg_attr(
-    not(all(
-        feature = "parallel",
-        any(not(target_arch = "wasm32"), feature = "wasm-threads")
-    )),
-    allow(dead_code)
-)]
-impl XHitsDebt {
-    pub(super) fn new(bytes: usize) -> Self {
-        Self(std::sync::atomic::AtomicUsize::new(bytes))
-    }
-
-    /// The debt left (bytes).
-    #[cfg(test)]
-    pub(super) fn left(&self) -> usize {
-        self.0.load(Ordering::Relaxed)
-    }
-
-    /// Takes up to `bytes` of `debt` and returns what it took; with no account (`None`: a waved
-    /// build, a build outside the block search's one-wave blocks) every byte is taken (returned).
-    fn claim(debt: Option<&Self>, bytes: usize) -> usize {
-        let Some(debt) = debt else {
-            return bytes;
-        };
-        let mut taken = 0;
-        let _ = debt
-            .0
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
-                taken = left.min(bytes);
-                (taken != 0).then(|| left - taken)
-            });
-        taken
-    }
-}
-
-/// Entries of fresh record pages written between two payments of Pass 1 (`XRecord::pay`): the
-/// least range of read record pages the partition returns at once (`XReadPages`).
-const X_PAY_ENTRIES: usize = crate::utils::x_mapped::X_MAPPED_FROM / std::mem::size_of::<u32>();
-
-/// A kept record first block (`XSegmentPool::keep_records`) and its extent: the entries from its
-/// start that its last records wrote and whose pages are still resident. A record that takes it
-/// (`XRecord::from_first`) writes over them before it faults fresh pages, and pays for none of them.
-pub(super) type XFirst = (Vec<u32>, usize);
+/// A kept record first block (`XSegmentPool::keep_records`), emptied: a record that takes it
+/// (`XRecord::from_first`) writes over it before it grows.
+pub(super) type XFirst = Vec<u32>;
 
 // No NCBI counterpart: buffer reuse between the builds of a block search (memory placement only); it
 // changes no value NCBI computes.
 /// Item SC2d-2: segments of packed appends (`x_clut_par.rs` `XSegmentOut`) kept by the block search
 /// (`blastp/x_query_blocks.rs` `XBlockSubjects`) from one build's stripes pass to the next build's
 /// appends pass, at most as many as the build's threads, each cut to the entries that build wrote (the
-/// pages past them returned), so that the next build writes their pages, which the last build
+/// room past them freed, `keep`), so that the next build writes their pages, which the last build
 /// touched, instead of faulting the pages of fresh mappings. A kept segment's values are not read: a
 /// piece writes every entry of its range before any is read. What the pool holds is at most the last
 /// build's appends (as many as the hits of the table that build made), or the last build's record
@@ -453,10 +263,8 @@ pub(super) type XFirst = (Vec<u32>, usize);
 pub(crate) struct XSegmentPool {
     /// Segments of packed appends (`take`, `keep`, `keep_whole`).
     segments: Mutex<Vec<Vec<u32>>>,
-    /// Record first blocks with their extents (`keep_records`).
+    /// Record first blocks (`keep_records`).
     records: Mutex<Vec<XFirst>>,
-    /// The spare's hits lent to the next block's Pass 1 (`XDeadHits`).
-    pub(crate) dead: XDeadHits,
 }
 
 impl XSegmentPool {
@@ -542,8 +350,8 @@ impl XSegmentPool {
 
     // No NCBI counterpart: buffer reuse for `x_buckets_with`'s per-worker `XRecord` first blocks.
     /// Takes every kept buffer out of the pool (leaving it empty), each as a record first block
-    /// that `XRecord::from_first` takes: the kept records' as they are, the largest extent last
-    /// (`x_new_worker_record` pops from the back), and segments of appends emptied, with no extent.
+    /// that `XRecord::from_first` takes: segments of appends emptied, then the kept records' in the
+    /// order they were kept (`x_new_worker_record` pops from the back).
     fn take_all(&self) -> Vec<XFirst> {
         let segments = std::mem::take(&mut *x_lock(&self.segments));
         let records = std::mem::take(&mut *x_lock(&self.records));
@@ -551,24 +359,21 @@ impl XSegmentPool {
             .into_iter()
             .map(|mut segment| {
                 segment.clear();
-                (segment, 0)
+                segment
             })
             .chain(records)
             .collect()
     }
 
     // No NCBI counterpart: buffer reuse for `x_buckets_with`'s per-worker `XRecord` first blocks.
-    /// Keeps every non-zero-capacity record buffer of `segments` with its extent (`XFirst`: the
-    /// entries its last records or fill wrote whose pages are resident) in place of what the pool
-    /// holds; `x_new_worker_record` takes those of the largest extents first, so the next records
-    /// write those pages before they fault fresh ones. The next block takes a kept buffer instead
-    /// of allocating a new one.
+    /// Keeps every non-zero-capacity record buffer of `segments`, in their order, in place of what
+    /// the pool holds; the next block's records take a kept buffer (`x_new_worker_record`, from the
+    /// back) instead of allocating a new one.
     fn keep_records(&self, segments: Vec<XFirst>) {
-        let mut new: Vec<XFirst> = segments
+        let new: Vec<XFirst> = segments
             .into_iter()
-            .filter(|(segment, _)| segment.capacity() != 0)
+            .filter(|segment| segment.capacity() != 0)
             .collect();
-        new.sort_by_key(|&(_, extent)| extent);
         self.replace(Vec::new(), new);
     }
 }
@@ -2519,9 +2324,8 @@ const _: () = assert!(
 /// the last one too (the pages of a block's capacity that no entry reaches are never touched, so
 /// they are not resident), so that a block is never copied and no block smaller than the others can
 /// move glibc's mmap threshold when it is freed. The partition reads it by runs, each from its last
-/// entry to its first (`XReadRecord`), returns each page once all its entries are read, and frees
-/// each block but the first once the record is read, so that the record left and the hits written
-/// hold one append each (4 bytes). glibc unmaps a freed block of
+/// entry to its first (`XReadRecord`), and frees each block but the first once the record is read.
+/// glibc unmaps a freed block of
 /// `X_RECORD_BLOCK` entries (and its free leaves the mmap threshold as it is); other allocators
 /// return large blocks on their own; a wasm memory keeps them. A unit test takes smaller blocks.
 struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
@@ -2534,24 +2338,10 @@ struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
     kept_blocks: Vec<Vec<u32>>,
     /// The entries of `full`.
     before: usize,
-    /// After the partition's read (`read_end`): the entry of the first block from which its pages
-    /// went back to the system (`XReadPages`); `usize::MAX`: none.
-    released_from: usize,
     /// The allocator refused a block's room (`XRefused`): the record is void. Later appends are
     /// written over its own room (`void_room`) and never read; its run stops
     /// (`XRunAppendState::record_offset`, `finish`) and the build ends out of memory.
     refused: bool,
-    /// The entries of `last`, from its start, whose pages were resident when the record took it
-    /// (a kept first block's extent, `from_first`; a kept block's capacity, `grow`; 0 for a new
-    /// one): the record writes them without paying (`pay`).
-    resident: usize,
-    /// The entries of `last` below which every fresh page written is paid for (`pay`).
-    paid_to: usize,
-    /// Entries written to blocks before `last` and not yet paid for (`grow`).
-    owed: usize,
-    /// After the partition's read (`read_end`): the entries the first block held (`usize::MAX`:
-    /// not read).
-    top: usize,
 }
 
 // No NCBI counterpart: a test's count of the blocks the partition has freed (`XRecord::read_end`), on
@@ -2626,57 +2416,21 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             last,
             kept_blocks: Vec::new(),
             before: 0,
-            released_from: usize::MAX,
             refused,
-            resident: 0,
-            paid_to: 0,
-            owed: 0,
-            top: usize::MAX,
         }
     }
 
-    /// An empty record reusing a kept first block (`XSegmentPool::take_all`). The entries below its extent
-    /// (`XFirst`) are resident: the record writes them before it faults (and pays for) fresh ones.
-    fn from_first((mut first, extent): XFirst) -> Self {
-        let resident = extent.min(first.capacity());
+    /// An empty record reusing a kept first block (`XSegmentPool::take_all`), which it writes over
+    /// before it grows.
+    fn from_first(mut first: XFirst) -> Self {
         first.clear();
         Self {
             full: Vec::new(),
             last: first,
             kept_blocks: Vec::new(),
             before: 0,
-            released_from: usize::MAX,
             refused: false,
-            resident,
-            paid_to: resident,
-            owed: 0,
-            top: usize::MAX,
         }
-    }
-
-    /// Pays for the fresh pages written since the last payment (`XDeadHits::pay`: one page of the
-    /// lent hits returned per page faulted) once `X_PAY_ENTRIES` of them are written: one compare
-    /// per query offset (`XRunAppendState::record_offset`, `x_record_capped_batch`).
-    #[inline(always)]
-    fn pay(&mut self, dead: Option<&XDeadHits>) {
-        if self.last.len() + self.owed >= self.paid_to + X_PAY_ENTRIES {
-            self.pay_rest(dead);
-        }
-    }
-
-    /// Pays for every fresh page written since the last payment (Pass 1's end,
-    /// `x_pass1_close_block`). With no lend (`XDeadHits`: before the give, or none) nothing is
-    /// paid: the pages written are not paid for later.
-    #[cold]
-    #[inline(never)]
-    fn pay_rest(&mut self, dead: Option<&XDeadHits>) {
-        let len = self.last.len();
-        let fresh = len.saturating_sub(self.paid_to) + self.owed;
-        if let Some(dead) = dead {
-            dead.pay(fresh * std::mem::size_of::<u32>());
-        }
-        self.paid_to = self.paid_to.max(len);
-        self.owed = 0;
     }
 
     fn len(&self) -> usize {
@@ -2769,20 +2523,14 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         // The room of the last block's entry in `full` (one per block: it grows with the hits).
         x_try_reserve(&mut self.full, 1)?;
         let need = BLOCK.max(n);
-        // A kept block was written to (about) its capacity before the wave that read it
-        // (`read_end::<true>`); a new block's pages are all fresh.
-        let (next, resident) = match self.kept_blocks.pop() {
+        // A block an earlier wave emptied (`read_end::<true>`) where it holds `need`, else a new one.
+        let next = match self.kept_blocks.pop() {
             Some(mut reused) if reused.capacity() >= need => {
                 reused.clear();
-                let resident = reused.capacity();
-                (reused, resident)
+                reused
             }
-            _ => (x_try_with_capacity(need)?, 0),
+            _ => x_try_with_capacity(need)?,
         };
-        // The fresh entries of the block left that are not paid for yet are owed (`pay`).
-        self.owed += len.saturating_sub(self.paid_to);
-        self.resident = resident;
-        self.paid_to = resident;
         let block = std::mem::replace(&mut self.last, next);
         self.before += block.len();
         self.full.push(block);
@@ -2806,25 +2554,12 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
         }
     }
 
-    /// Before the partition's run items read the record (`XReadRecord::new`): unless `KEEP`, the
-    /// resident entries of the last block past its entries (an earlier block's records wrote them,
-    /// below `resident`) pay their share of `debt`; gives each block's place, address, entries and capacity, in order
-    /// (`XReadBlock`), and the entries of the first block.
-    fn read_start<const KEEP: bool>(
-        &mut self,
-        debt: Option<&XHitsDebt>,
-    ) -> (Vec<XReadBlock>, usize) {
+    /// Before the partition's run items read the record (`XReadRecord::new`): each block's place,
+    /// address and entries, in order (`XReadBlock`).
+    fn read_start(&self) -> Vec<XReadBlock> {
         debug_assert!(!self.refused, "a refused record is void (`void_room`)");
-        if !KEEP {
-            let top = self.last.len();
-            let _ = XHitsDebt::claim(
-                debt,
-                self.resident.saturating_sub(top) * std::mem::size_of::<u32>(),
-            );
-        }
         let mut start = 0;
-        let blocks = self
-            .full
+        self.full
             .iter()
             .chain(std::iter::once(&self.last))
             .map(|block| {
@@ -2832,17 +2567,14 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
                 start += block.len();
                 read
             })
-            .collect();
-        let first = self.full.first().unwrap_or(&self.last).len();
-        (blocks, first)
+            .collect()
     }
 
     /// After the partition's run items read the whole record (`x_read_record_end`). `KEEP`: every
     /// block emptied, those after the first into `kept_blocks` (the last first), which the next
     /// wave's records take back (`grow`); else every block but the first freed, and the first left
-    /// with the entries it held (`first`) as read, its pages returned from `released` up
-    /// (`into_first`'s extent).
-    fn read_end<const KEEP: bool>(&mut self, first: usize, released: usize) {
+    /// with the entries it held, as read (`into_first`).
+    fn read_end<const KEEP: bool>(&mut self) {
         let mut blocks = std::mem::take(&mut self.full);
         if blocks.is_empty() {
             if KEEP {
@@ -2865,207 +2597,36 @@ impl<const BLOCK: usize> XRecord<BLOCK> {
             }
         }
         self.before = 0;
-        if KEEP {
-            self.released_from = usize::MAX;
-        } else {
-            self.top = first;
-            self.resident = first;
-            self.released_from = released;
-        }
     }
 
-    /// The first block, emptied (the blocks after it and any kept spares are freed), with its
-    /// extent (`XFirst`): the entries from its start written whose pages are still resident.
+    /// The first block, emptied (the blocks after it and any kept spares are freed).
     fn into_first(self) -> XFirst {
         if let Some(mut first) = self.full.into_iter().next() {
-            // Not read: a full block was written whole.
-            let extent = first.len();
             first.clear();
-            return (first, extent);
+            return first;
         }
         let mut first = self.last;
-        let extent = if self.top == usize::MAX {
-            // Not read by the partition (`read_end::<false>`): written below its length, and
-            // resident below the extent it was taken with.
-            self.resident.max(first.len())
-        } else {
-            // Read: the pages from `released_from` up were returned (`XReadPages`); pages above
-            // it that the debt left resident are not counted (`XReadRecord`).
-            self.released_from.min(self.top)
-        };
         first.clear();
-        let extent = extent.min(first.capacity());
-        (first, extent)
-    }
-}
-
-// No NCBI counterpart: memory only (line RG-X 85, the partition's run items); it changes no value
-// NCBI computes.
-/// The bytes of a page (`XReadBlock`'s counts): the system's on Linux with glibc, else 4 KiB.
-fn x_read_page_bytes() -> usize {
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        rustix::param::page_size()
-    }
-    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-    {
-        4096
+        first
     }
 }
 
 // No NCBI counterpart: memory only (line RG-X 85); it changes no value NCBI computes.
 /// One block of a record read by the partition's run items (`x_buckets_partition_wave`): its first
-/// entry's place in the record, address, entries and capacity, and per page of its entries the
-/// entries not read yet. The item that reads a page's last entry returns the page (`XReadPages`),
-/// so that a record's pages go back as they are read whichever item reads them.
+/// entry's place in the record, address and entries.
 struct XReadBlock {
     start: usize,
     addr: usize,
     len: usize,
-    cap: usize,
-    /// The page of entry 0 (address / page bytes).
-    page0: usize,
-    unread: Vec<std::sync::atomic::AtomicU32>,
 }
 
 impl XReadBlock {
-    fn new(start: usize, block: &Vec<u32>) -> Self {
-        const SIZE: usize = std::mem::size_of::<u32>();
-        let page = x_read_page_bytes();
-        let addr = block.as_ptr() as usize;
-        let len = block.len();
-        let page0 = addr / page;
-        let pages = if len == 0 {
-            0
-        } else {
-            (addr + len * SIZE - 1) / page - page0 + 1
-        };
-        let unread = (0..pages)
-            .map(|p| {
-                let (lo, hi) = Self::span(addr, page, p);
-                std::sync::atomic::AtomicU32::new((hi.min(len) - lo) as u32)
-            })
-            .collect();
+    fn new(start: usize, block: &[u32]) -> Self {
         Self {
             start,
-            addr,
-            len,
-            cap: block.capacity(),
-            page0,
-            unread,
+            addr: block.as_ptr() as usize,
+            len: block.len(),
         }
-    }
-
-    /// The entries `lo..hi` of page `p` of the block at `addr` (`hi` may pass its entries).
-    fn span(addr: usize, page: usize, p: usize) -> (usize, usize) {
-        const SIZE: usize = std::mem::size_of::<u32>();
-        let base = (addr / page + p) * page;
-        (
-            base.saturating_sub(addr) / SIZE,
-            (base + page - addr) / SIZE,
-        )
-    }
-
-    /// The page of entry `i`.
-    fn page_of(&self, i: usize, page: usize) -> usize {
-        (self.addr + i * std::mem::size_of::<u32>()) / page - self.page0
-    }
-}
-
-// No NCBI counterpart: memory only (line RG-X 85); it changes no value NCBI computes.
-/// One run item's page accounting (`x_buckets_partition_wave`): the entries it read on the page it
-/// reads (block, page, count), and the pages whose last entry it read and has not returned yet
-/// (block, pages `lo..hi`), returned once they span `X_PAY_ENTRIES` entries, at a page not next to
-/// them, or at the item's end (`finish`).
-struct XReadPages<'a> {
-    blocks: &'a [XReadBlock],
-    page: usize,
-    debt: Option<&'a XHitsDebt>,
-    /// The lowest entry of the record's first block from which its pages were returned.
-    first_released: &'a std::sync::atomic::AtomicUsize,
-    at: Option<(usize, usize, u32)>,
-    free: Option<(usize, usize, usize)>,
-}
-
-impl<'a> XReadPages<'a> {
-    /// Entries `lo..hi` of block `b` were read (in descending order of pages over the item).
-    #[inline(always)]
-    fn read(&mut self, b: usize, lo: usize, hi: usize) {
-        let blocks = self.blocks;
-        let block = &blocks[b];
-        let mut p = block.page_of(hi - 1, self.page);
-        let mut hi = hi;
-        loop {
-            let (page_lo, _) = XReadBlock::span(block.addr, self.page, p);
-            let from = page_lo.max(lo);
-            let n = (hi - from) as u32;
-            match self.at {
-                Some((at_b, at_p, count)) if at_b == b && at_p == p => {
-                    self.at = Some((b, p, count + n));
-                }
-                _ => {
-                    self.flush_page();
-                    self.at = Some((b, p, n));
-                }
-            }
-            if from == lo {
-                break;
-            }
-            hi = from;
-            p -= 1;
-        }
-    }
-
-    /// Counts the entries read on the current page; returns the page once all of them are read.
-    #[inline(never)]
-    fn flush_page(&mut self) {
-        let Some((b, p, count)) = self.at.take() else {
-            return;
-        };
-        let left = self.blocks[b].unread[p].fetch_sub(count, Ordering::AcqRel);
-        debug_assert!(left >= count, "a page's entries read once");
-        if left != count {
-            return;
-        }
-        match self.free {
-            Some((free_b, lo, hi)) if free_b == b && lo == p + 1 => self.free = Some((b, p, hi)),
-            _ => {
-                self.release();
-                self.free = Some((b, p, p + 1));
-            }
-        }
-        if let Some((_, lo, hi)) = self.free {
-            if (hi - lo) * self.page >= X_PAY_ENTRIES * std::mem::size_of::<u32>() {
-                self.release();
-            }
-        }
-    }
-
-    /// Settles the pages read (`free`): those of a block after the first pay their share of `debt`
-    /// (the block is freed once the record is read, `read_end`), those of the first as many as
-    /// `debt` claims, from the top of the range, which `first_released` records (`into_first`).
-    fn release(&mut self) {
-        const SIZE: usize = std::mem::size_of::<u32>();
-        let Some((b, lo, hi)) = self.free.take() else {
-            return;
-        };
-        let blocks = self.blocks;
-        let block = &blocks[b];
-        let from = XReadBlock::span(block.addr, self.page, lo).0;
-        let to = XReadBlock::span(block.addr, self.page, hi - 1)
-            .1
-            .min(block.cap);
-        let claimed = XHitsDebt::claim(self.debt, (to - from) * SIZE) / SIZE;
-        if b == 0 && claimed != 0 {
-            self.first_released
-                .fetch_min(to - claimed, Ordering::Relaxed);
-        }
-    }
-
-    /// The item's end: counts its last page and returns the pages left.
-    fn finish(&mut self) {
-        self.flush_page();
-        self.release();
     }
 }
 
@@ -3320,8 +2881,8 @@ fn x_room_on(mut vector: Vec<i32>, n: usize, slack: bool) -> Result<Vec<i32>, XR
 // computes).
 /// Whether `x_room_on` keeps `vector` (the same buffer, emptied) for `n` hits: its room holds them.
 /// The one owner of that rule, so that a caller decides before the call whether the buffer it
-/// passes is the one it gets back (`x_bp_compressed_block_finish`: its resident pages), not from
-/// the address of the buffer it gets, which a new mapping may share with a freed one.
+/// passes is the one it gets back (`x_bp_compressed_block_finish`: `X_LKPFLAT_RECYCLED_HITS`), not
+/// from the address of the buffer it gets, which a new mapping may share with a freed one.
 fn x_room_keeps(vector: &Vec<i32>, n: usize) -> bool {
     vector.capacity() >= n
 }
@@ -3386,9 +2947,6 @@ struct XRecordFill<'a> {
     spare: Option<&'a XFlatSpare>,
     /// Item SC2d-2: per-worker `XRecord` first blocks recycled between small blocks (`<= X_MAPPED_BYTES`).
     segments: Option<&'a XSegmentPool>,
-    /// The pages of hits the one-wave partition must fault, which it pays for with read record
-    /// pages (`XHitsDebt`; `None`: no account, every read page is returned).
-    hits_debt: Option<&'a XHitsDebt>,
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:1168-1175 (see
@@ -3717,11 +3275,6 @@ struct XFillScratchSlot<'a> {
     keep: bool,
     /// The allocator refused the room of the largest bucket (`x_buckets_fill_wave` fills none).
     refused: bool,
-    /// The part's extent when taken (`XFirst`: a kept record first block's, or an earlier wave's
-    /// part's; 0 for a new one).
-    extent: usize,
-    /// The most entries of the part one bucket wrote (`x_buckets_fill_wave`).
-    written: usize,
 }
 
 impl<'a> XFillScratchSlot<'a> {
@@ -3731,16 +3284,14 @@ impl<'a> XFillScratchSlot<'a> {
         largest: usize,
         keep: bool,
     ) -> Self {
-        let ((part, mut extent), cell_slots, overflowed) =
-            x_lock(pool).pop().unwrap_or_else(|| {
-                let first = x_lock(firsts).pop().unwrap_or_default();
-                (first, Box::new([0u32; X_BUCKET_CELLS]), Vec::new())
-            });
+        let (part, cell_slots, overflowed) = x_lock(pool).pop().unwrap_or_else(|| {
+            let first = x_lock(firsts).pop().unwrap_or_default();
+            (first, Box::new([0u32; X_BUCKET_CELLS]), Vec::new())
+        });
         let mut scratch = (part, cell_slots, overflowed);
         let mut refused = false;
         if scratch.0.capacity() < largest {
             scratch.0 = Vec::new();
-            extent = 0;
             refused = x_try_reserve_exact(&mut scratch.0, largest).is_err();
         }
         Self {
@@ -3748,8 +3299,6 @@ impl<'a> XFillScratchSlot<'a> {
             pool,
             keep,
             refused,
-            extent,
-            written: 0,
         }
     }
 
@@ -3764,9 +3313,7 @@ impl Drop for XFillScratchSlot<'_> {
     fn drop(&mut self) {
         if self.keep && !std::thread::panicking() {
             if let Some((part, cell_slots, overflowed)) = self.scratch.take() {
-                // The part's extent: what the bucket fills or its earlier records wrote.
-                let extent = self.extent.max(self.written).min(part.capacity());
-                x_lock(self.pool).push(((part, extent), cell_slots, overflowed));
+                x_lock(self.pool).push((part, cell_slots, overflowed));
             }
         }
     }
@@ -3939,8 +3486,8 @@ fn x_cursor_prefix<'a>(
 // Computes `bucket_starts` and each run's `cursors` in strict `0..run_count` run order so every
 // bucket's entries lie in serial order (`x_cursor_prefix`, in `parts` bucket ranges); then one item
 // per run, from the last slot down (line RG-X 85), reads the run's entries from its worker's `XRecord` from
-// the last to the first (`KEEP = true` keeps the blocks for later waves; `KEEP = false` returns
-// their pages as they are read, `XReadPages`).
+// the last to the first (`KEEP = true` keeps the blocks for later waves; `KEEP = false` frees the
+// blocks after the first once the record is read, `x_read_record_end`).
 #[allow(clippy::too_many_arguments)]
 #[inline(never)]
 fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
@@ -3952,7 +3499,6 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
     parts: usize,
     passes: XBucketPasses<'_>,
     record_pool: &XRecordPool<BLOCK>,
-    debt: Option<&XHitsDebt>,
 ) -> (Vec<u32>, usize, Mutex<Vec<XFirst>>) {
     const MASK: u32 = (1 << X_BUCKET_SHIFT) - 1;
     #[cfg(any(debug_assertions, test))]
@@ -3985,9 +3531,8 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
     // The pass's items are the runs (line RG-X 85), not the workers' records, whose sizes Pass 1's
     // split decides (the largest record was the pass's wall, a tail on one thread). A run's cursors
     // and slots are its own, so any thread may read any run; its entries are its range of its
-    // worker's record (the runs in claim order, the last on top). A record's pages go back as they
-    // are read (`XReadPages`), and the item that reads its last run ends it (`x_read_record_end`).
-    let page = x_read_page_bytes();
+    // worker's record (the runs in claim order, the last on top). The item that reads a record's
+    // last run ends it (`x_read_record_end`).
     let mut records: Vec<XReadRecord<BLOCK>> = Vec::with_capacity(workers.len());
     let mut runs: Vec<(usize, XClaimedRun, usize, usize)> = Vec::with_capacity(run_count);
     let mut firsts: Vec<XFirst> = Vec::new();
@@ -3999,7 +3544,7 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
     } in workers
     {
         let r = records.len();
-        let read = XReadRecord::new::<KEEP>(targets, per_offset, worker_runs.len(), debt);
+        let read = XReadRecord::new::<KEEP>(targets, per_offset, worker_runs.len());
         let mut end = read.entries;
         for run in worker_runs.into_iter().rev() {
             let entries: usize = read.offsets()[run.offsets_start..run.offsets_end]
@@ -4040,7 +3585,7 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
             // Local copies of raw pointers (the loop would otherwise reload `out` from memory at
             // each write due to raw-pointer aliasing).
             let out_ptr = out;
-            let mut read = record.run_read::<KEEP>(end, page, debt);
+            let mut read = record.run_read(end);
             for &(query_offset, appends) in record.offsets()[run.offsets_start..run.offsets_end]
                 .iter()
                 .rev()
@@ -4085,22 +3630,12 @@ fn x_buckets_partition_wave<const BLOCK: usize, const KEEP: bool>(
 /// One worker's record read by the partition's run items (`x_buckets_partition_wave`), each run
 /// read by one item on any thread (`XRunRead`), the runs in any order and at once.
 ///
-/// When a record page goes back (`KEEP` false, the last wave): the pages past the record's entries
-/// at the start (`XRecord::read_start`); a page of entries once the last of them is read, by the
-/// item that reads it (`XReadBlock::unread`, `XReadPages`): a page that two runs share waits for
-/// both. A block after the first returns every page as it is read (the block is freed at the
-/// record's end, `read_end`); the first block only as many as the hits debt claims (`XHitsDebt`),
-/// from the top of each range read, and the rest stay resident for the next block's records
-/// (`into_first`). Its extent is the lowest entry from which a page went back (`first_released`):
-/// the pages below it are resident. As items return ranges out of order, a page above that entry
-/// that the debt left resident is not in the extent: the next record that writes it pays for it as
-/// fresh (`XRecord::pay`), so the account errs only toward returning more. `KEEP` (a wave before
-/// the last): no page goes back; the emptied blocks are kept for the next wave.
+/// Unless `KEEP` (the last wave), the record's kept spare blocks are dropped before the read, and its
+/// blocks after the first are freed once it is read (`XRecord::read_end`); `KEEP` (a wave before the
+/// last): the emptied blocks are kept for the next wave.
 struct XReadRecord<const BLOCK: usize> {
     /// The record's blocks, in order (`XRecord::read_start`).
     blocks: Vec<XReadBlock>,
-    /// The entries of the first block.
-    first: usize,
     /// The record's entries (`XRecord::len` before the read).
     entries: usize,
     /// The runs' offsets (address, length): the `Vec` in `owned`, whose buffer stays in place until
@@ -4108,33 +3643,27 @@ struct XReadRecord<const BLOCK: usize> {
     offsets: (usize, usize),
     /// The runs not read yet: the item that reads the last ends the record (`run_done`).
     runs_left: std::sync::atomic::AtomicUsize,
-    /// The lowest entry of the first block from which pages went back (`usize::MAX`: none).
-    first_released: std::sync::atomic::AtomicUsize,
     owned: Mutex<Option<(XRecord<BLOCK>, Vec<(i32, u32)>)>>,
 }
 
 impl<const BLOCK: usize> XReadRecord<BLOCK> {
     /// The record `targets` with its runs' `per_offset`, to be read by `runs` run items. Unless
-    /// `KEEP`, its kept spare blocks are dropped and the pages past its entries go back
-    /// (`XRecord::read_start`).
+    /// `KEEP`, its kept spare blocks are dropped.
     fn new<const KEEP: bool>(
         mut targets: XRecord<BLOCK>,
         per_offset: Vec<(i32, u32)>,
         runs: usize,
-        debt: Option<&XHitsDebt>,
     ) -> Self {
         if !KEEP {
             targets.drop_kept_blocks();
         }
         let entries = targets.len();
-        let (blocks, first) = targets.read_start::<KEEP>(debt);
+        let blocks = targets.read_start();
         Self {
             blocks,
-            first,
             entries,
             offsets: (per_offset.as_ptr() as usize, per_offset.len()),
             runs_left: std::sync::atomic::AtomicUsize::new(runs),
-            first_released: std::sync::atomic::AtomicUsize::new(usize::MAX),
             owned: Mutex::new(Some((targets, per_offset))),
         }
     }
@@ -4149,25 +3678,12 @@ impl<const BLOCK: usize> XReadRecord<BLOCK> {
     }
 
     /// A run item's read of the entries below `end` (`XRunRead`).
-    fn run_read<'a, const KEEP: bool>(
-        &'a self,
-        end: usize,
-        page: usize,
-        debt: Option<&'a XHitsDebt>,
-    ) -> XRunRead<'a, KEEP> {
+    fn run_read(&self, end: usize) -> XRunRead<'_> {
         debug_assert!(end <= self.entries);
         XRunRead {
             blocks: &self.blocks,
             pos: end,
             b: self.blocks.len() - 1,
-            pages: XReadPages {
-                blocks: &self.blocks,
-                page,
-                debt,
-                first_released: &self.first_released,
-                at: None,
-                free: None,
-            },
         }
     }
 
@@ -4180,18 +3696,16 @@ impl<const BLOCK: usize> XReadRecord<BLOCK> {
 
 // No NCBI counterpart: memory only (line RG-X 85); it changes no value NCBI computes.
 /// A run item's read of its range of a record (`XReadRecord::run_read`): the entries below `pos`,
-/// from the last to the first, across the record's blocks; unless `KEEP`, the entries read are
-/// counted per page (`XReadPages`), so that a page goes back once all its entries are read.
-struct XRunRead<'a, const KEEP: bool> {
+/// from the last to the first, across the record's blocks.
+struct XRunRead<'a> {
     blocks: &'a [XReadBlock],
     /// The entry of the record above the last one read (the run's end before the first).
     pos: usize,
     /// The block of entry `pos - 1`, or one after it.
     b: usize,
-    pages: XReadPages<'a>,
 }
 
-impl<const KEEP: bool> XRunRead<'_, KEEP> {
+impl XRunRead<'_> {
     /// Hands the `n` entries below `pos` to `each`, from the last to the first.
     #[inline(always)]
     fn pop(&mut self, mut n: usize, mut each: impl FnMut(u32)) {
@@ -4208,24 +3722,16 @@ impl<const KEEP: bool> XRunRead<'_, KEEP> {
             while k > lo {
                 k -= 1;
                 // SAFETY: `k < block.len`, an entry of a block of the record, which stays in place
-                // until the record ends (`x_read_record_end`, after every run read) and whose
-                // pages go back only once all their entries are read (`XReadPages`).
+                // until the record ends (`x_read_record_end`, after every run read).
                 each(unsafe { *src.add(k) });
-            }
-            if !KEEP {
-                self.pages.read(self.b, lo, hi);
             }
             n -= hi - lo;
             self.pos -= hi - lo;
         }
     }
 
-    /// The run's end: its last page counted and the pages it holds returned (`XReadPages::finish`).
-    /// Returns the entry it read down to.
-    fn finish(mut self) -> usize {
-        if !KEEP {
-            self.pages.finish();
-        }
+    /// The run's end: the entry it read down to.
+    fn finish(self) -> usize {
         self.pos
     }
 }
@@ -4240,7 +3746,7 @@ fn x_read_record_end<const BLOCK: usize, const KEEP: bool>(
     keep_first_max: usize,
 ) -> Option<XFirst> {
     let (mut targets, mut per_offset) = x_lock(&record.owned).take().expect("a record ended once");
-    targets.read_end::<KEEP>(record.first, record.first_released.load(Ordering::Relaxed));
+    targets.read_end::<KEEP>();
     if KEEP {
         per_offset.clear();
         x_lock(record_pool).push((targets, per_offset));
@@ -4294,13 +3800,11 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
             let range_start = bucket_starts[range_buckets.start];
             let mut nonempty_count = 0usize;
             let mut longest_chain = 0i32;
-            let mut written = 0usize;
             for b in range_buckets {
                 let first = (b << X_BUCKET_SHIFT) - first_cell;
                 let cells = (wave_cells - (b << X_BUCKET_SHIFT)).min(X_BUCKET_CELLS);
                 let lo = (bucket_starts[b] - range_start) as usize;
                 let hi = (bucket_starts[b + 1] - range_start) as usize;
-                written = written.max(hi - lo);
                 part.clear();
                 let (nonempty, longest) = x_record_bucket::<SET_PV>(
                     &mut part.spare_capacity_mut()[..hi - lo],
@@ -4315,7 +3819,6 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
                 nonempty_count += nonempty;
                 longest_chain = longest_chain.max(longest);
             }
-            slot.written = slot.written.max(written);
             Some((nonempty_count, longest_chain))
         },
     );
@@ -4349,8 +3852,8 @@ fn x_buckets_fill_wave<const SET_PV: bool>(
 /// wide instead of the whole table, cutting page faults and unmaps). A run stops where the build's
 /// appends pass `x_max_bucket_appends` (`TooLarge` at any part or wave) or where the allocator
 /// refuses the room it needs (`OutOfMemory`). On the final wave
-/// (or the sole wave for word size 5), each run is read from its last append back and the records'
-/// pages go back as they are read (`x_buckets_partition_wave`).
+/// (or the sole wave for word size 5), each run is read from its last append back, and each record's
+/// blocks after the first are freed once it is read (`x_buckets_partition_wave`).
 #[inline(always)]
 fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     scores: S,
@@ -4383,7 +3886,7 @@ fn x_buckets_with<S: CompressedScores, const BLOCK: usize, const CHUNK: usize>(
     let kept = if pooled {
         x_flat_pool::<i32>().lend()
     } else if let Some(spare) = fill.spare {
-        let (starts, hits, pv) = spare.take(fill.segments.map(|pool| &pool.dead));
+        let (starts, hits, pv) = spare.take();
         // `[X_STATS] BPLKPFLAT`'s `recycled` (`x_bplkpflat_print_summary`): the earlier table's
         // `starts` are reused when they have room for `backbone_size + 1` entries (`x_sized_on`).
         X_LKPFLAT_RECYCLED.fetch_add(
@@ -4493,8 +3996,6 @@ struct XRunAppendState<'a, const BLOCK: usize, const CHUNK: usize> {
     parts: usize,
     appended: &'a std::sync::atomic::AtomicUsize,
     stopped: &'a std::sync::atomic::AtomicBool,
-    /// The lender that the record pays for its fresh pages (`XRecord::pay`).
-    dead: Option<&'a XDeadHits>,
     run_appends: usize,
     reported: usize,
     stop: bool,
@@ -4508,7 +4009,6 @@ impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUN
         parts: usize,
         appended: &'a std::sync::atomic::AtomicUsize,
         stopped: &'a std::sync::atomic::AtomicBool,
-        dead: Option<&'a XDeadHits>,
     ) -> Self {
         let mark = worker.targets.mark();
         let offsets_start = worker.per_offset.len();
@@ -4521,7 +4021,6 @@ impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUN
             parts,
             appended,
             stopped,
-            dead,
             run_appends: 0,
             reported: 0,
             stop: false,
@@ -4540,7 +4039,6 @@ impl<'a, const BLOCK: usize, const CHUNK: usize> XRunAppendState<'a, BLOCK, CHUN
         }
         let before = self.worker.targets.len();
         emit(&mut self.worker.targets);
-        self.worker.targets.pay(self.dead);
         let appends = self.worker.targets.len() - before;
         if appends != 0 {
             if !x_try_push(&mut self.worker.per_offset, (offset, appends as u32)) {
@@ -4675,7 +4173,6 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
                 parts,
                 &appended,
                 &stopped,
-                fill.segments.map(|pool| &pool.dead),
             );
             for &segment in cuts.part(part) {
                 let complete = x_for_each_offset(word_size, query, &[segment], |offset, word| {
@@ -4753,7 +4250,6 @@ fn x_buckets_one_wave<S: CompressedScores, const BLOCK: usize, const CHUNK: usiz
         parts,
         passes,
         &record_pool,
-        None,
     );
     let fill_firsts = if keep_segments {
         unused_segments.extend(x_into_inner(firsts));
@@ -4855,7 +4351,6 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
                 parts,
                 &appended,
                 &stopped,
-                fill.segments.map(|pool| &pool.dead),
             );
             for &segment in cuts.part(part) {
                 let complete = x_for_each_offset(word_size, query, &[segment], |offset, word| {
@@ -4943,7 +4438,6 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
                                 parts,
                                 &appended,
                                 &stopped,
-                                fill.segments.map(|pool| &pool.dead),
                             );
                             for start in &starts_ref[part] {
                                 let off = start.offset as usize;
@@ -5000,7 +4494,6 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
                     parts,
                     passes,
                     &record_pool,
-                    None,
                 )
             } else {
                 x_buckets_partition_wave::<BLOCK, true>(
@@ -5012,7 +4505,6 @@ fn x_buckets_waves<const BLOCK: usize, const CHUNK: usize>(
                     parts,
                     passes,
                     &record_pool,
-                    None,
                 )
             };
             if keep_last_segments {

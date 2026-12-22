@@ -133,7 +133,7 @@ pub(crate) enum HeadingState {
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1941-1984
 /// NCBI's display before the HSP `at` of the hit `hits` (`HeadingState`): each Seq-align of the
-/// display tries the heading of its own subject (`CAlnVec::GetSeqId(1)`'s Bioseq) while
+/// display tries the heading of its own subject (the Bioseq of `CAlnVec::GetSeqId` of row 1) while
 /// `previousId` does not `Match` it; a heading that throws (the HSP's subject's `starts`, `starts`
 /// by subject index: its title cannot be made, `EachAlignment`, or its load throws, `Never`) sets
 /// no `previousId`, so the next Seq-align tries its own subject's heading again, another

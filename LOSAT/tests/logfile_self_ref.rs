@@ -2967,3 +2967,48 @@ fn a_new_alias_file_is_read_as_the_open_with_the_run_s_capabilities_says() {
     assert!(refused_there, "in the namespace: {said}");
     remove();
 }
+
+// RL4 item access-one-form (review 1, finding 5): the `-logfile` check asks whether the run's
+// write of its alias file opens in the one form that it asks of the other output files
+// (`report::run_files::disk_can_create`), which opens a file that is there without emptying it:
+// an alias file that is a socket does not open (`ENXIO`), though its mode lets the process write
+// it. NCBI BLAST+ 2.17.0 then reads no database of the list, which it opens only through that
+// file: its `ofstream` fails unchecked (writedb.cpp:374), its reader finds no database `made`,
+// and the run ends in its error of the alias file (writedb.cpp:396-401: exit 2, the log appended
+// to `rcdb.nin`; probe of 2026-12-22). The check's earlier question of the right to write took
+// the file as written and refused the log file (exit 1).
+#[cfg(unix)]
+#[test]
+fn an_alias_file_that_is_a_socket_is_not_written_and_its_list_is_not_read() {
+    let dir = fresh_dir("alias-socket");
+    for ext in ["nin", "nhr", "nsq"] {
+        fs::write(dir.join(format!("rcdb.{ext}")), b"x").unwrap();
+    }
+    fs::write(dir.join("list.txt"), b"rcdb\n").unwrap();
+    let _socket = std::os::unix::net::UnixListener::bind(dir.join("made.nal")).unwrap();
+    let out = run_in(
+        &dir,
+        &[
+            "blastdb_aliastool",
+            "-dblist_file",
+            "list.txt",
+            "-out",
+            "made",
+            "-dbtype",
+            "nucl",
+            "-title",
+            "t",
+            "-logfile",
+            "rcdb.nin",
+        ],
+        &[],
+    );
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(2), "standard error {stderr:?}");
+    let log = String::from_utf8_lossy(&fs::read(dir.join("rcdb.nin")).unwrap()).into_owned();
+    assert!(
+        log.contains("BLASTDB alias file creation failed"),
+        "the log appended to rcdb.nin: {log:?}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}

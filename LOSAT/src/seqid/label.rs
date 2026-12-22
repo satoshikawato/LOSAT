@@ -36,12 +36,17 @@ const FASTA_TAGS: [&[u8]; 20] = [
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2347-2375
 /// `CSeq_id::WriteAsFasta` of the Bioseq (`GetStringDescr` with `eFormat_FastA`): the first
 /// GI of the Bioseq's ids `ids`, then `|` and its best id for FASTA (`FastaAARank` for a
-/// protein, else `FastaNARank`) when that is not a GI: `gi|123|gb|ABC12345.1|`.
-pub fn bioseq_fasta(ids: &[ParsedSeqId], protein: bool, out: &mut Vec<u8>) {
+/// protein, else `FastaNARank`) when that is not a GI: `gi|123|gb|ABC12345.1|`. `Err` (and
+/// nothing written) where the rank of a `gi` fails (`rank::RankError`).
+pub fn bioseq_fasta(
+    ids: &[ParsedSeqId],
+    protein: bool,
+    out: &mut Vec<u8>,
+) -> Result<(), super::rank::RankError> {
     let best = if protein {
-        find_best(ids, super::rank::unmigrated::fasta_aa_score)
+        super::rank::find_best(ids, super::rank::fasta_aa_score)?
     } else {
-        find_best(ids, super::rank::unmigrated::fasta_na_score)
+        super::rank::find_best(ids, super::rank::fasta_na_score)?
     };
     let gi = ids.iter().find(|id| id.gi().is_some());
     if let Some(gi) = gi {
@@ -53,6 +58,7 @@ pub fn bioseq_fasta(ids: &[ParsedSeqId], protein: bool, out: &mut Vec<u8>) {
         }
         fasta(best, out);
     }
+    Ok(())
 }
 
 /// `CSeq_id::AsFastaString` (`WriteAsFasta`): `ref|XP_000001.1|`, `tr|A0A000|A0A000_YEAST`,

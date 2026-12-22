@@ -24,6 +24,7 @@ use crate::seqdb::{MaskBlock, MaskRanges, RebuildDna, SeqDb, SeqDbError, SeqLoca
 use crate::seqid::accguide::parse_flags::{ANY_LOCAL, DEFAULT, PARTIAL_OK, RAW_TEXT};
 use crate::seqid::label::{content, fasta};
 use crate::seqid::parse::seq_id_from_text;
+use crate::seqid::rank::RankError;
 use crate::seqid::{DeflineSet, ParsedSeqId};
 
 use super::args;
@@ -45,6 +46,10 @@ pub(super) enum Stop {
     NcbiBytes(Vec<u8>),
     /// LOSAT's refusal: a diagnostic line, exit status 1.
     Refused(String),
+    /// The rank of a `gi` failed (an unreadable `SEQ_ID_*` value, `rank::RankError`): NCBI's
+    /// post and its exception's message, each as a diagnostic, exit status 1; the entries
+    /// before it are written.
+    Rank(RankError),
     /// Not an end: NCBI's warning of a UTF8String that its read of a record took for a
     /// VisibleString (the member it names, `seqid::ber::utf8_string_path`), posted at its first
     /// such read (`Source::deflines`), before the record's text. `Run::write` posts it and
@@ -71,6 +76,12 @@ impl Stop {
 
     pub fn refused(reason: String) -> Stop {
         Stop::Refused(super::refusal(&reason))
+    }
+}
+
+impl From<RankError> for Stop {
+    fn from(error: RankError) -> Stop {
+        Stop::Rank(error)
     }
 }
 
@@ -778,6 +789,7 @@ pub(super) fn process(
             1
         }
         Err(Stop::Refused(reason)) => diag.refuse(&reason),
+        Err(Stop::Rank(error)) => post_rank(diag, error),
         Err(Stop::ClosedPipe) => 0,
         // `Run::write` posts it and writes the record again: it ends no retrieval.
         Err(Stop::Utf8Post(path)) => {
@@ -797,11 +809,22 @@ pub(super) fn process(
                     1
                 }
                 Stop::Refused(reason) => diag.refuse(&reason),
+                Stop::Rank(error) => post_rank(diag, error),
                 Stop::ClosedPipe => 0,
                 Stop::Utf8Post(_) | Stop::ReplacedThen { .. } => 1,
             }
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+// NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:869-897
+/// The end of a failed rank of a `gi`: NCBI's post of its parameter, then the conversion's
+/// exception that `x_ProcessSearchRequest` catches, exit status 1.
+fn post_rank(diag: &mut Diag, error: RankError) -> i32 {
+    diag.err_post(&error.post());
+    diag.err_post_bytes(error.exception().get_msg());
+    1
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:869-897
@@ -1266,11 +1289,10 @@ fn get_oids_v4(lookup: &IdLookup, id: &[u8]) -> Lookup {
 /// `CSeqDBImpl::AccessionToOids` of `id` of a version 4 database, with the exceptions of
 /// `SeqDB_SimplifyAccession` and of the volumes as the request reports them.
 fn accession_to_oids_v4(lookup: &IdLookup, id: &[u8]) -> Result<Vec<u32>, Stop> {
-    let simplified = seqdb_simplify_accession(id).map_err(|error| {
-        Stop::NcbiBytes(match error {
-            SimplifyError::SeqId(error) => error.message,
-            SimplifyError::Exception(exception) => exception.get_msg().to_vec(),
-        })
+    let simplified = seqdb_simplify_accession(id).map_err(|error| match error {
+        SimplifyError::SeqId(error) => Stop::NcbiBytes(error.message),
+        SimplifyError::Exception(exception) => Stop::NcbiBytes(exception.get_msg().to_vec()),
+        SimplifyError::Rank(error) => Stop::Rank(error),
     })?;
     lookup
         .accession_to_oids_v4(id, &simplified)?

@@ -130,7 +130,7 @@ use crate::seqid::accguide::{parse_flags, SeqIdWarning, SEQID_NOT_SET};
 use crate::seqid::label;
 use crate::seqid::model::{ObjectId, ParsedSeqId, TextseqId};
 use crate::seqid::parse::{parse_ids, seq_id_from_text, which_inverse_seq_id, SeqIdError};
-use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
+use crate::seqid::rank::{best_rank_score, find_best, RankError};
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:45-55
 /// `ISAM_VERSION`.
@@ -1615,6 +1615,9 @@ pub enum SimplifyError {
     /// Another exception of NCBI's: a string tag read as a number, an integer read from a string
     /// tag.
     Exception(NcbiException),
+    /// The rank of a `gi` among the ids of `acc` failed (`FindBestChoice` with `BestRank` in a run
+    /// whose rank is unreadable, `rank::RankError`): `seqdb_simplify_accession` alone ranks.
+    Rank(RankError),
 }
 
 impl std::fmt::Display for SimplifyError {
@@ -1624,6 +1627,12 @@ impl std::fmt::Display for SimplifyError {
             SimplifyError::Exception(exception) => {
                 f.write_str(&String::from_utf8_lossy(exception.get_msg()))
             }
+            SimplifyError::Rank(error) => write!(
+                f,
+                "{}: {}",
+                error.post(),
+                String::from_utf8_lossy(error.exception().get_msg())
+            ),
         }
     }
 }
@@ -1850,7 +1859,9 @@ fn parse_seq_ids(line: &[u8]) -> Result<Vec<ParsedSeqId>, SimplifyError> {
 /// for the user's id `acc`.
 pub fn seqdb_simplify_accession(acc: &[u8]) -> Result<SimplifiedAccession, SimplifyError> {
     let seqid_set = parse_seq_ids(acc)?;
-    if let Some(bestid) = find_best(seqid_set.iter(), best_rank_score) {
+    if let Some(bestid) =
+        find_best(seqid_set.iter(), best_rank_score).map_err(SimplifyError::Rank)?
+    {
         // Something like SeqIdFindBest()
         return simplify_seqid(bestid, acc);
     }

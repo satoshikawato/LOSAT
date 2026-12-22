@@ -342,8 +342,10 @@ pub fn find_best<'a, E>(
 pub mod unmigrated {
     use super::{ParsedSeqId, RankError};
 
-    fn infallible(score: Result<i32, RankError>) -> i32 {
-        score.expect("the start refuses an unreadable SEQ_ID_* value until every rank site carries the error")
+    /// The value of a rank (or of a printing that ranks) at a site that does not carry the
+    /// error yet.
+    pub fn infallible<T>(result: Result<T, RankError>) -> T {
+        result.expect("the start refuses an unreadable SEQ_ID_* value until every rank site carries the error")
     }
 
     /// `super::text_score` of a site that does not carry the error yet.

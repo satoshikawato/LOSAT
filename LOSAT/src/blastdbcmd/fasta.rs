@@ -12,7 +12,7 @@ use crate::seqid::accguide::parse_flags::PARTIAL_OK;
 use crate::seqid::label::{bare, bioseq_fasta, fasta};
 use crate::seqid::model::Dbtag;
 use crate::seqid::parse::parse_ids;
-use crate::seqid::rank::unmigrated::{find_best, text_score};
+use crate::seqid::rank::{find_best, text_score};
 use crate::seqid::{DeflineSet, ParsedSeqId};
 
 use super::bioseq::DbBioseq;
@@ -164,7 +164,7 @@ impl FastaFormatter {
             }
         }
         out.push(b'>');
-        bioseq_fasta(ids, source.protein, out);
+        bioseq_fasta(ids, source.protein, out)?;
         if let Some((from, to)) = range {
             if config.strand_minus {
                 out.extend_from_slice(format!(":c{}-{}", to + 1, from + 1).as_bytes());
@@ -237,7 +237,7 @@ fn configure_defline_title(title: &[u8], use_ctrl_a: bool) -> Result<Vec<u8>, St
         let pos = token.iter().position(|&c| c == b' ');
         let possible_id = &token[..pos.unwrap_or(token.len())];
         let seqids = parse_ids_partial(possible_id)?;
-        match find_best(&seqids, text_score) {
+        match find_best(&seqids, text_score)? {
             Some(id) => {
                 retval.extend_from_slice(separator);
                 bare(id, &mut retval);
@@ -338,7 +338,7 @@ fn short_header(
             out.extend_from_slice(&title);
         }
         _ => {
-            let best = find_best(ids, text_score).expect("the definition line has ids");
+            let best = find_best(ids, text_score)?.expect("the definition line has ids");
             bare(best, out);
             out.extend_from_slice(range_text.as_deref().unwrap_or(" ").as_bytes());
             out.extend_from_slice(&configure_defline_title(&title, config.ctrl_a)?);

@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::label::{bare, fasta};
-use crate::seqid::rank::unmigrated::{find_best, text_score};
+use crate::seqid::rank::{find_best, text_score};
 use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
 
 use crate::report::serial::blastdb::{write_defline_document, write_defline_set_document};
@@ -479,7 +479,7 @@ impl<'d> DeflineFields<'d> {
         let wants = |kinds: &[u8]| types.iter().any(|t| kinds.contains(t));
         let mut fields = DeflineFields::default();
         if wants(b"ai") {
-            let Some(best) = find_best(&defline.ids, text_score) else {
+            let Some(best) = find_best(&defline.ids, text_score)? else {
                 // NCBI dereferences the null choice of a definition line without Seq-ids: its
                 // request posts the exception's message, after the records before it (line RG
                 // D1c-1c-b).

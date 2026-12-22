@@ -818,6 +818,7 @@ impl SeqidLookup<'_> {
         match seqdb_simplify_seqid(seqid).err()? {
             SimplifyError::SeqId(error) => Some(error.exception()),
             SimplifyError::Exception(exception) => Some(exception),
+            SimplifyError::Rank(_) => unreachable!("a parsed Seq-id is simplified without ranking"),
         }
     }
 

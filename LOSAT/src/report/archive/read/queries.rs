@@ -321,7 +321,11 @@ impl FastaOstream {
                 self.line.extend_from_slice(b"lcl|");
                 self.line.extend_from_slice(id);
             }
-            None => bioseq_fasta(ids, protein, &mut self.line),
+            None => crate::seqid::rank::unmigrated::infallible(bioseq_fasta(
+                ids,
+                protein,
+                &mut self.line,
+            )),
         }
         Ok(())
     }

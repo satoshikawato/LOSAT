@@ -504,7 +504,7 @@ fn encode<E: Encoder>(enc: &mut E, document: &Document<'_>) -> Option<SerialErro
 fn id_to_string(seq: &MaskedBioseq<'_>, parsed_id: bool) -> Result<Vec<u8>, WriteError> {
     let mut text = vec![b'>'];
     if parsed_id {
-        bioseq_fasta(seq.ids, seq.protein, &mut text);
+        crate::seqid::rank::unmigrated::infallible(bioseq_fasta(seq.ids, seq.protein, &mut text));
         text.push(b' ');
     }
     let mut facts = bioseq_facts(seq.ids);

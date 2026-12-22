@@ -279,6 +279,9 @@ fn find_si_forms_in<S: SeqIdSlice + ?Sized>(
         Err(super::isam::SimplifyError::SeqId(_)) => {
             unreachable!("a parsed Seq-id is simplified without parsing")
         }
+        Err(super::isam::SimplifyError::Rank(_)) => {
+            unreachable!("a parsed Seq-id is simplified without ranking")
+        }
     };
     if find_si_in(sis, &str_id) {
         return Ok(true);

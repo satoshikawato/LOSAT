@@ -3844,21 +3844,21 @@ refuses it (row `db.x72h.bp.title.f5.reject`).
 
 Inputs of the rows `db.x72g.*` of `../db_search_manifest/<program>.x72g.tsv` (blastp, psiblast, deltablast, blastn,
 tblastx; NCBI BLAST+ 2.17.0, 2026-12-22, with `-parse_deflines -evalue 1e-10`, against `../kb12c/kcp` and `kcn`, or
-`-subject ../x76/kcp.fa` and `kcn.fa`, the same 20 records; deltablast with `-rpsdb ../delta/deltatest`). Each file holds
-two records of one Seq-id (or of two ids that one database sequence matches weakly), the letters of the `../kb12c`
-queries named below; of two records of one id the first is the longer, so that the second, a repeat of the first, is read
-within its letters (`query_batch::RepeatQuery`). NCBI's scope finds a database or `-subject` sequence of that id as the first added query
-that holds the id's handle (`x_FindBestTSE`, `x_IsBetter`), else as the first query of the better handle that the id
-matches weakly (`IsBetter`), and every report shows that query's title, length and letters for it.
+`-subject ../x76/kcp.fa` and `kcn.fa`, the same 20 records; deltablast with `-rpsdb ../delta/deltatest`). Each file
+holds two records of one Seq-id (or of two ids that one database sequence matches weakly), the letters of the `../kb12c`
+queries named below; of two records of one id the first is the longer, so that the second, a repeat of the first, is
+read within its letters (`query_batch::RepeatQuery`). NCBI's scope finds a database or `-subject` sequence of that id as
+the first added query that holds the id's handle (`x_FindBestTSE`, `x_IsBetter`), else as the first query of the better
+handle that the id matches weakly (`IsBetter`), and every report shows that query's title, length and letters for it.
 
 - `qpp_own_ab.faa`, `qnn_own_ab.fna`: `lcl|kco1 q sev first` (`qpp_own_lcl_2`, `qnn_own_lcl_2`), then `lcl|kco1 q sev
   second` (`_1`): the sequence `lcl|kco1` shows as the first.
 - `qpp_ref_ab.faa`, `qnn_ref_ab.fna`: `ref|NP_912002.1|` and `ref|NM_912002.1|` twice (`qpp_own_ref_2` then `_1`,
   `qnn_own_ref_2` then `_1`): an accession's key holds other handles too, told apart by the queries' handles.
 - `qpp_wpir_ab.faa`: `pir||KCPIR7` twice (`qpp_weak_pir_2` then `_1`), which `pir|KCPIR7|` matches weakly.
-- `qpp_wver_12.faa`, `qnn_wver_12.fna`: `gb|KCW91004.1|` then `gb|KCW91004.2|` (`q*_weak_unver_1` then `_2`); `qpp_wver_21.faa`
-  the two ids the other way: `gb|KCW91004|` matches both weakly and shows as the query of the later version.
+- `qpp_wver_12.faa`, `qnn_wver_12.fna`: `gb|KCW91004.1|` then `gb|KCW91004.2|` (`q*_weak_unver_1` then `_2`);
+  `qpp_wver_21.faa` the two ids the other way: `gb|KCW91004|` matches both weakly and shows as the query of the later
+  version.
 - `qpp_wname_ab.faa`: `gb||KCNAMEE` twice (`qpp_weak_name_2` then `_1`), which `gb|KCW91005.1|KCNAMEE` matches weakly.
 - `qpp_disp_ab.faa`, `qnn_disp_ab.fna`: `lcl|kcd8` twice (`../x76/qpp_disp_2` then `_1`, `../kb12c/qnn_disp_2` then
-  `_1`), the
-  display id of `gi|91008|lcl|kcd8`: its description line (outfmt 0) writes the first query's title.
+  `_1`), the display id of `gi|91008|lcl|kcd8`: its description line (outfmt 0) writes the first query's title.

@@ -622,7 +622,11 @@ impl IndexDef {
 impl Header {
     // SQLite 3.26.0: src/vdbe.c:2500-2730 (OP_Column: a new row)
     /// The state of a record of `size` bytes, of which `on_page` are on its page, at its first
-    /// column read: `first` holds the bytes at the start of the payload on the page.
+    /// column read: `first` holds the bytes at the start of the payload on the page. A header all
+    /// on the page gets one serial type parsed at this read, whatever column it asks for, so a
+    /// header size from 1 to the length of its own varint is corrupt there (0 reads every column
+    /// as NULL); a header not all on the page is parsed only while the header size is past its
+    /// varint.
     fn start(first: &[u8], size: u64, on_page: u64) -> Result<Header, ReadError> {
         if size > MAX_LENGTH {
             return Err(TOO_BIG.into());
@@ -630,7 +634,9 @@ impl Header {
         let (h0, n) = varint32_padded(first);
         let h0 = u64::from(h0);
         let header_on_page = on_page >= h0;
-        if !header_on_page && (h0 > MAX_HEADER || h0 > size) {
+        if (!header_on_page && (h0 > MAX_HEADER || h0 > size))
+            || (header_on_page && (1..=n as u64).contains(&h0))
+        {
             return Err(corrupt("record header size").into());
         }
         let mut offsets = [0u64; 6];
@@ -1536,10 +1542,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     }
 
     // SQLite 3.26.0: src/btree.c:5370-5530 (the seek: the comparison of a cell)
-    /// The order of index cell `i` against the key `(x)` for the seek of the entries not below
-    /// `(x)`: an entry whose first column equals `x` is above it. A cell whose size varint takes
-    /// at most 2 bytes and whose payload is all on the page is compared there; any other is read
-    /// whole first (a size below 2 or past `i32::MAX` is corrupt).
+    /// The order of the first column of index cell `i` against `x` in the seek (an `Equal` is
+    /// taken as above `(x)` by the caller, the seek of the entries not below `(x)`). A cell whose
+    /// size varint takes at most 2 bytes and whose payload is all on the page is compared there;
+    /// any other is read whole first (a size below 2 or past `i32::MAX` is corrupt).
     fn seek_cmp(&self, p: &Page, i: usize, x: i64) -> Result<Ordering, ReadError> {
         let (mut pl, n) = self.index_payload(p, i)?;
         let key = if n <= 2 && pl.size <= self.max_local_index() {
@@ -1550,13 +1556,9 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             }
             self.whole_key(&mut pl)?
         };
-        // An equal first column is above the key (the seek of `>= (x)`); a corrupt record gives
-        // 0 in SQLite, which ends the seek as corrupt.
-        match key.seek_order(x) {
-            Some(Ordering::Less) => Ok(Ordering::Less),
-            Some(_) => Ok(Ordering::Greater),
-            None => Err(corrupt("index record header past the record").into()),
-        }
+        // A corrupt record gives 0 in SQLite, which ends the seek as corrupt.
+        key.seek_order(x)
+            .ok_or_else(|| corrupt("index record header past the record").into())
     }
 
     /// Move the cursor to child page `pgno` of its page (SQLite 3.26.0: src/btree.c:2128,
@@ -1620,13 +1622,16 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/tax4blastsqlite.cpp:40-48
     // The recursive step, a join of `T.parent` with `D.taxid`, is answered by the index
     // `TaxidInfoCompositeIdx_parent` on `parent` and `taxid`: all entries whose first column
-    // equals `x` are adjacent, ordered by taxid. SQLite seeks the first entry not below `(x)` and
-    // steps on while the first column is not above `x`; for each entry it reads the whole key for
-    // that test (SQLite 3.26.0: src/vdbeaux.c:4626, sqlite3VdbeIdxKeyCompare; a size of 0 or past
-    // `i32::MAX` is corrupt, a first column that does not decode does not end the scan), the whole
-    // key again for the rowid, which is the taxid, and the first column (OP_Column); the equality
-    // is not tested again. The second and third reads take the bytes of the first, which walked
-    // the same pages.
+    // equals `x` are adjacent, ordered by taxid. SQLite seeks the first entry not below `(x)` in
+    // its equality mode (SQLite 3.26.0: src/where.c:5026-5032, src/vdbe.c:4014-4072): when no
+    // comparison of the seek found a first column equal to `x` there are no rows, and the first
+    // entry after the seek gets no end test. It steps on while the first column is not above `x`;
+    // for each later entry it reads the whole key for that test (src/vdbeaux.c:4626,
+    // sqlite3VdbeIdxKeyCompare: a size of 0 or past `i32::MAX` is corrupt; src/vdbe.c:5533-5560,
+    // OP_IdxGT: a first column that does not decode compares as 0, which ends the scan). For each
+    // entry it reads the whole key again for the rowid, which is the taxid, and the first column
+    // (OP_Column); the equality is not tested again. The second and third reads take the bytes of
+    // the first, which walked the same pages.
     /// The rowids of the index entries of parent `x`, appended to `out` in index order.
     fn scan(&self, x: i64, out: &mut Vec<i64>) -> Result<(), ReadError> {
         let mut cur = Cursor {
@@ -1641,8 +1646,10 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             return Err(corrupt("interior root page without cells").into());
         }
         cur.levels.push(Level { page: root, ix: 0 });
-        // The seek: SQLite's binary search on each page, down to a leaf.
+        // The seek: SQLite's binary search on each page, down to a leaf. An entry whose first
+        // column equals `x` is above `(x)`.
         let mut c;
+        let mut eq_seen = false;
         loop {
             let lv = cur.levels.last_mut().expect("an index cursor has its root");
             let (mut lwr, mut upr) = (0isize, lv.page.ncells as isize - 1);
@@ -1650,6 +1657,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             loop {
                 idx = ((lwr + upr) >> 1) as usize;
                 c = self.seek_cmp(&lv.page, idx, x)?;
+                eq_seen |= c == Ordering::Equal;
                 if c == Ordering::Less {
                     lwr = idx as isize + 1;
                 } else {
@@ -1667,20 +1675,24 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
             let child = self.child(&lv.page, lv.ix)?;
             self.move_to_child(&mut cur, child)?;
         }
-        if c == Ordering::Less && !self.next(&mut cur)? {
+        if !eq_seen || (c == Ordering::Less && !self.next(&mut cur)?) {
             return Ok(());
         }
+        // The first entry, the one the seek ends at or the next, is a cell that the seek compared
+        // (on its page, or on the page above where the seek went down): its size was tested there.
+        let mut first = true;
         loop {
             let lv = cur.levels.last().expect("an index cursor has its root");
             let (mut pl, _) = self.index_payload(&lv.page, lv.ix)?;
-            if pl.size == 0 || pl.size > i32::MAX as u64 {
+            if !first && (pl.size == 0 || pl.size > i32::MAX as u64) {
                 return Err(corrupt("index entry size").into());
             }
             let key = self.whole_key(&mut pl)?;
-            // The end test (`IdxGT`): a corrupt record compares as 0, and the scan goes on.
-            if key.record_order(x) == Some(Ordering::Greater) {
+            // The end test (`IdxGT`): a corrupt record compares as 0, which ends the scan too.
+            if !first && matches!(key.record_order(x), Some(Ordering::Greater) | None) {
                 break;
             }
+            first = false;
             let rowid = key.rowid()?;
             let mut header = Header::start(&key.head, key.size, self.on_page(&pl))?;
             if header.needs(0) {

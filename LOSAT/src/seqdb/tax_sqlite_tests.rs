@@ -816,3 +816,73 @@ fn index_records_compare_as_sqlites_record_comparisons_read_them() {
     let key = Key::on_page(&page, 0, 2);
     assert_eq!(key.record_order(i64::MAX), Some(Ordering::Greater));
 }
+
+// --- reads as SQLite 3.26.0 makes them on damaged index entries and record headers (line RL4, item
+// tax-sqlite-loop-payload-over-file, review 1) ---
+//
+// `view.sqlite3` is the file of the review's probes: the taxfilter file with a view whose definition
+// overflows (the file `chain_loop.sqlite3` and `chain_cut.sqlite3` were made from). Each test changes
+// one byte of it as the probe did; NCBI BLAST+ 2.17.0 ran `blastn -db tfe_n -taxids <taxid>` on the
+// changed file (2026-12-22).
+
+/// `view.sqlite3` with byte `at` changed from `old` to `new`.
+fn view_with(at: usize, old: u8, new: u8) -> Vec<u8> {
+    let mut data = load("view.sqlite3");
+    assert_eq!(data[at], old, "byte {at} of view.sqlite3");
+    data[at] = new;
+    data
+}
+
+fn sorted_descendants(data: &[u8], taxid: i32) -> Result<Vec<i32>, ReadError> {
+    let mut ids = TaxonomySqlite::open(data)?.descendants(taxid)?;
+    ids.sort_unstable();
+    Ok(ids)
+}
+
+/// The seek of an equality is SQLite's equality mode: with no first column equal to the taxid
+/// met in the seek there are no rows, and the entry the seek ends at gets no end test. Here the
+/// index cell where the seek of a taxid without children ends has a payload size of 0 (probe eq0,
+/// `-taxids 9606`: NCBI writes the hits of the intact file, exit status 0). Before this the reader
+/// tested the cell's size and failed the query with "[11] database disk image is malformed".
+#[test]
+fn a_seek_that_meets_no_equal_entry_has_no_rows() {
+    let intact = sorted_descendants(&load("view.sqlite3"), 9606).unwrap();
+    assert_eq!(
+        sorted_descendants(&view_with(6076, 10, 0), 9606).unwrap(),
+        intact
+    );
+}
+
+/// The end test of the scan (`IdxGT`) compares a record whose header size lies past the record as
+/// 0, which ends the scan. Here the entry after the last child of 9605 has the header size 68
+/// (probe gt0, `-taxids 9605`: NCBI writes the hits of the intact file, exit status 0). Before this
+/// the reader went on to the entry's rowid and failed the query with
+/// "[11] database disk image is malformed".
+#[test]
+fn a_corrupt_record_in_the_end_test_ends_the_scan() {
+    let intact = sorted_descendants(&load("view.sqlite3"), 9605).unwrap();
+    assert!(!intact.is_empty());
+    assert_eq!(
+        sorted_descendants(&view_with(6077, 4, 68), 9605).unwrap(),
+        intact
+    );
+}
+
+/// A record header on its page whose size is 1, the length of the size's own varint: the first
+/// column read parses one serial type past the header's end, which is corrupt (SQLite 3.26.0
+/// `OP_Column`). Here it is the view's row of `sqlite_master` (probe h1, `-taxids 7742`: NCBI warns
+/// that the taxonomy files are missing, as for every error of the schema load). Before this the
+/// reader read the row's columns as NULL and opened the file.
+#[test]
+fn a_header_size_within_its_own_varint_is_corrupt() {
+    let error = TaxonomySqlite::open(&view_with(221, 8, 1))
+        .err()
+        .expect("a header of 1 byte")
+        .to_string();
+    assert!(error.starts_with(CORRUPT), "{error}");
+    // The same in a record of its own; a header size of 0 reads every column as NULL, without a
+    // parse; 2 is a header of one serial type.
+    assert!(Header::start(&[0x01, 0x01, 0x05], 3, 3).is_err());
+    assert!(!Header::start(&[0x00, 0x01, 0x05], 3, 3).unwrap().needs(0));
+    assert!(Header::start(&[0x02, 0x01, 0x05], 3, 3).unwrap().needs(0));
+}

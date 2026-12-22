@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // The Descriptions: the subjects of the selected query (docs/web/results_columns.md "Subject
-// 一覧"), in the columns of NCBI's "Sequences producing significant alignments" where LOSAT has
-// the values (docs/web/ncbi_ui_mapping.md "Descriptions"): the values of the subject's first HSP as
-// outfmt 6 wrote them (the HSP whose score outfmt 0's description table shows), the title of its
-// outfmt 0 heading, counts, and the subject's ID last (NCBI's Accession). Sorting uses the
-// engine's values; ties keep the engine's order.
+// 一覧"), in the columns of NCBI's "Sequences producing significant alignments"
+// (docs/web/ncbi_ui_mapping.md "Descriptions"): the title of the subject's outfmt 0 heading, the
+// values that NCBI's table gives it, as the engine wrote them (a subject without a row in NCBI's
+// table has cells empty to the eye, which say why in their title and to screen readers), its
+// length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
+// engine's order.
 import { computed, onMounted, ref, watch } from 'vue';
-import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
+import type { ResultsBrowser, ResultsState } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
 import { formatCount } from './format';
@@ -34,12 +35,6 @@ watch(
 );
 function onScroll(position: number): void {
   props.results.requestHeadings(props.state.subjects.slice(position, position + 2 * MAX_ROWS).map((s) => s.sIdx));
-}
-
-/** The HSP count of a subject's row: the HSPs shown, and of how many when the view filters hide some. */
-function hspCount(subject: SubjectEntry): string {
-  const shown = formatCount(subject.rows.length);
-  return subject.rows.length === subject.hspCount ? shown : `${shown}/${formatCount(subject.hspCount)}`;
 }
 
 /**
@@ -72,6 +67,17 @@ function measureIds(): void {
 onMounted(measureIds);
 watch(() => props.state.subjects, measureIds, { flush: 'post' });
 
+/** The cells of the values of NCBI's table: the `data-field` of each and its value in `text`. */
+const SCORE_CELLS = [
+  ['maxscore', 'max_score'],
+  ['totalscore', 'total_score'],
+  ['querycover', 'query_cover'],
+  ['evalue', 'e_value'],
+  ['pident', 'percent_identity'],
+] as const;
+/** The title of those cells, and their words for screen readers, where NCBI's table has no row for the subject (`text` null). */
+const NO_ROW = "No value: NCBI's table writes no row for this subject.";
+
 function description(sIdx: number, inOutfmt0: boolean): string {
   if (!inOutfmt0) return 'not in outfmt 0';
   const heading = props.state.headings.get(sIdx);
@@ -100,20 +106,40 @@ function description(sIdx: number, inOutfmt0: boolean): string {
         <span data-col="description" role="columnheader">Description</span>
         <SortButton
           class="num-head"
-          data-col="bitscore"
-          label="Score (bits)"
-          sort-key="bitScore"
+          data-col="maxscore"
+          label="Max Score"
+          sort-key="max_score"
           :sort="state.subjectSort"
           scope="subject"
           first-descending
           @sort="sortBy"
         />
-        <SortButton class="num-head" data-col="evalue" label="E value" sort-key="eValue" :sort="state.subjectSort" scope="subject" @sort="sortBy" />
         <SortButton
           class="num-head"
-          data-col="hsps"
-          label="HSPs"
-          sort-key="hsps"
+          data-col="totalscore"
+          label="Total Score"
+          sort-key="total_score"
+          :sort="state.subjectSort"
+          scope="subject"
+          first-descending
+          @sort="sortBy"
+        />
+        <SortButton
+          class="num-head"
+          data-col="querycover"
+          label="Query Cover"
+          sort-key="query_cover"
+          :sort="state.subjectSort"
+          scope="subject"
+          first-descending
+          @sort="sortBy"
+        />
+        <SortButton class="num-head" data-col="evalue" label="E value" sort-key="e_value" :sort="state.subjectSort" scope="subject" @sort="sortBy" />
+        <SortButton
+          class="num-head"
+          data-col="pident"
+          label="Per. Ident"
+          sort-key="percent_identity"
           :sort="state.subjectSort"
           scope="subject"
           first-descending
@@ -166,11 +192,15 @@ function description(sIdx: number, inOutfmt0: boolean): string {
               data-field="description"
               >{{ description(subject.sIdx, subject.inOutfmt0) }}</span
             >
-            <span role="gridcell" class="num" data-field="bitscore" :title="subject.first.bitscore">{{ subject.first.bitscore }}</span>
-            <span role="gridcell" class="num" data-field="evalue" :title="subject.first.evalue">{{ subject.first.evalue }}</span>
-            <span role="gridcell" class="num" data-field="hsps" :title="hspCount(subject) + (subject.atHspLimit ? ' max' : '')">
-              {{ hspCount(subject) }}<span v-if="subject.atHspLimit" class="badge" title="The subject has as many HSPs as -max_hsps keeps">max</span>
-            </span>
+            <span
+              v-for="[field, key] in SCORE_CELLS"
+              :key="field"
+              role="gridcell"
+              class="num"
+              :data-field="field"
+              :title="subject.values?.text === null ? NO_ROW : subject.values?.text?.[key]"
+              >{{ subject.values?.text?.[key] }}<span v-if="subject.values?.text === null" class="visually-hidden">{{ NO_ROW }}</span></span
+            >
             <span role="gridcell" class="num" data-field="length" :title="formatCount(subject.length)">{{ formatCount(subject.length) }}</span>
             <span role="gridcell" :title="subject.first.sseqid" data-field="sseqid">{{ subject.first.sseqid }}</span>
           </div>

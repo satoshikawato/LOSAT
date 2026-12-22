@@ -135,3 +135,37 @@ fn e_values_below_the_smallest_compare_equal_and_the_bit_score_decides() {
     assert_eq!(merge_volume(&mut lists, input), None);
     assert_eq!(oids(lists[0].as_ref().unwrap()), vec![10, 1]);
 }
+
+/// A refusal of a batch's reports (the merge's of a Seq-align without its E-value, or of a
+/// profile the reports would not find) ends the run after the reports of the batches before it,
+/// named by the batch's first query, as NCBI's error of a batch's search does; LOSAT's refusal
+/// of a batch's search ends it as it is.
+#[test]
+fn report_refusals_come_after_the_batches_before_and_search_refusals_stay_as_they_are() {
+    use crate::blastinput::app::ErrorAfterBatchReports;
+    let batches = vec![0..2, 2..3, 3..5];
+    let merge = crate::algorithm::rps_search::volumes::merge_evalue_absent_refusal("RPSBLAST");
+    let text = merge.to_string();
+    let failure = batch_report_error(&batches, 1, merge)
+        .downcast::<ErrorAfterBatchReports>()
+        .expect("the batch's failure");
+    assert_eq!(failure.query, Some(2));
+    assert_eq!(failure.error.to_string(), text);
+    let failure = batch_report_error(&batches, 2, anyhow::anyhow!("a profile out of the ranges"))
+        .downcast::<ErrorAfterBatchReports>()
+        .expect("the batch's failure");
+    assert_eq!(failure.query, Some(3));
+    let native: anyhow::Error = crate::cli::NativeError {
+        exit: 2,
+        message: b"BLAST Database error".to_vec(),
+    }
+    .into();
+    let failure = failed_batch_error(&batches, 2, native)
+        .downcast::<ErrorAfterBatchReports>()
+        .expect("NCBI's error of the batch's search");
+    assert_eq!(failure.query, Some(3));
+    assert!(failure.error.is::<crate::cli::NativeError>());
+    let refusal = failed_batch_error(&batches, 1, anyhow::anyhow!("a refusal of the cutoffs"));
+    assert!(!refusal.is::<ErrorAfterBatchReports>());
+    assert_eq!(refusal.to_string(), "a refusal of the cutoffs");
+}

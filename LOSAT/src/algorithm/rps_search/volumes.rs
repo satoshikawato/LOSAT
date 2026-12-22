@@ -1233,8 +1233,9 @@ pub(crate) fn shift_ordinal_ids(hit_list: &mut BlastpHitList, start: u32) {
 ///
 /// Returns the first query (the index into `hit_lists`) whose merge compares a Seq-align without
 /// its E-value (`seqalign_evalue_absent`): NCBI then reads a variable that it never set, so the
-/// caller refuses that query's batch (`merge_evalue_absent_refusal`) where NCBI would report it,
-/// after the searches of the batch in every volume, whose own errors come first.
+/// caller refuses that query's batch (`merge_evalue_absent_refusal`) where NCBI would report it:
+/// after the reports of the batches before it and the searches of the batch in every volume,
+/// whose own errors come first (rpsblast and rpstblastn alike).
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:69-137
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:155-166

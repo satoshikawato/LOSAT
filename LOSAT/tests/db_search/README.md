@@ -1983,6 +1983,15 @@ most 9 in BLOSUM62).
   the score 0, so its E-value is a NaN: the Seq-align leaves it out (the reports write -1, tabular as 0.0), and
   deltablast's domain search stops with NCBI's `Evalue not found in Seq-align` (exit 3; deltablast `-db rps_wide -rpsdb
   rps_wide`, the search path being the inflated directory). Fix round 1 of the same item, 2026-12-23.
+  `rps_wide_kposmax.aux` is `rps_wide_knegmax.aux` with the K `1e400` (read as the largest double): with `wide5.faa`
+  the E-value is a NaN too (row `db.rps.auxkposmax.nan.c0.6`, frozen twice with the same bytes).
+  `tests/fasta/rps/wide_w5.faa` is `wide.faa` then `wide5.faa`, and `tests/fasta/rps/w5_ppp.faa` is `wide5.faa` then
+  the record `ppp` of `hp.faa` (40 P). With the cell
+  `rps-gz:rps_wide+dup/rps_wide!aux=rps_wide_knegmax.aux!freq=rps_wide_tiled.freq.gz` (`rps_wide` and its copy in
+  `dup/`, two volumes of the one profile, no new database bytes) and one query per batch they give the merge's refusal
+  of a later batch after the report of the batch before (row `db.rps.rej.auxknegmax.2v.b1`, near row
+  `db.rps.auxknegmax.2v.c0.6`) and of a batch before one whose cutoffs are refused (row
+  `db.rps.rej.auxknegmax.2v.ppp`). Fix round 2 of the same item, 2026-12-23.
   `wk101.{phr,pin,pdb,pos}.gz` are the files of `rps_mini` built with profile 101 under the
   unversioned `ref|XP_000101|` (`build.sh`; its other files are the same as `rps_mini`'s), which finds the query
   `ref|XP_000101.1|` weakly (rows `db.x73.rps.weak_unver.*`, review B1 of line RG-KB item X7-3 PR-B, 2026-12-05).

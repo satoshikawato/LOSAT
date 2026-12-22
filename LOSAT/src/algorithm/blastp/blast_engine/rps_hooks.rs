@@ -383,7 +383,8 @@ pub(super) fn rps_search(
     let spans: Vec<usize> = run.batches.iter().map(|batch| batch.len()).collect();
     let mut failed: Option<(usize, anyhow::Error)> = None;
     // The first query batch whose merge of the volumes compared a Seq-align without its E-value
-    // (`merge_volume`): refused where NCBI would report it, after its searches of every volume.
+    // (`merge_volume`): refused where NCBI would report it, after its searches of every volume
+    // and the reports of the batches before it (`batch_report_error`).
     let mut merge_evalue_absent: Option<usize> = None;
     // Whether a query of the run is searched (NCBI's engine runs for a batch with a valid query).
     let searches = run
@@ -596,13 +597,12 @@ pub(super) fn rps_search(
         drop(masked);
         let aux_karlin_k = files.aux.karlin_k.clone();
         drop(files);
-        if let Some((batch, _)) = &failed {
-            // Nothing of this volume is merged: the run ends with the failing batch's error, and
-            // the later volumes only look for an earlier batch's error.
-            if *batch == 0 {
-                break;
-            }
-            continue;
+        // After a failing batch, the volume's lists of the batches before it (`traced` holds only
+        // those) are merged still, as NCBI searches each of them over every volume before it
+        // reaches the failing one, whose reports they precede (`search_window` of RPSTBLASTN).
+        // A failure of batch 0 leaves nothing to merge or report.
+        if matches!(failed, Some((0, _))) {
+            break;
         }
         // The volume's local ordinal ids become the database's.
         let start = starts[index];
@@ -620,14 +620,18 @@ pub(super) fn rps_search(
             k_marks.push(traced.k_mark);
         }
         if position == 0 {
-            // The K of the footers: volume 0's marks and `.aux` Ks (`thread_results[0]`).
-            gapped_k = batch_gapped_k(
-                &run.batches,
-                &k_marks,
-                &aux_karlin_k,
-                run.gapped_params.k,
-                cbs > 0,
-            );
+            // The K of the footers: volume 0's marks and `.aux` Ks (`thread_results[0]`), of every
+            // batch (a failed run reports none of them here: its batches before are searched
+            // again alone).
+            if failed.is_none() {
+                gapped_k = batch_gapped_k(
+                    &run.batches,
+                    &k_marks,
+                    &aux_karlin_k,
+                    run.gapped_params.k,
+                    cbs > 0,
+                );
+            }
             for (slot, list) in hit_lists.iter_mut().zip(lists) {
                 *slot = list;
             }
@@ -649,18 +653,19 @@ pub(super) fn rps_search(
     // find among those they report (the first `-max_target_seqs` of each query's merged list)
     // ends the run at its batch; one past that cut leaves the list, its HSPs counted
     // (`RpsSearched::unlisted`). A batch whose merge compared a Seq-align without its E-value is
-    // refused before its reports (`merge_evalue_absent_refusal`).
+    // refused before its reports (`merge_evalue_absent_refusal`). Either refusal ends the run
+    // after the reports of the batches before (`batch_report_error`), as RPSTBLASTN's `replay`.
     let live = failed
         .as_ref()
         .map_or(run.batches.len(), |(batch, _)| *batch);
     let mut unlisted: Vec<usize> = Vec::new();
     for (number, batch) in run.batches.iter().enumerate().take(live) {
         if merge_evalue_absent == Some(number) {
-            failed = Some((
+            return Err(batch_report_error(
+                &run.batches,
                 number,
                 crate::algorithm::rps_search::volumes::merge_evalue_absent_refusal(program),
             ));
-            break;
         }
         match report_ordinal_ids(
             db,
@@ -676,14 +681,11 @@ pub(super) fn rps_search(
                 }
                 unlisted[batch.clone()].copy_from_slice(&dropped.hsps);
             }
-            Err(refusal) => {
-                failed = Some((number, refusal));
-                break;
-            }
+            Err(refusal) => return Err(batch_report_error(&run.batches, number, refusal)),
         }
     }
     if let Some((batch, error)) = failed {
-        return Err(failed_batch_error(run, batch, error));
+        return Err(failed_batch_error(&run.batches, batch, error));
     }
     Ok(RpsSearched {
         gapped_k,
@@ -718,22 +720,45 @@ pub(super) fn request_space(
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:193-213
-/// The run's error when the query batch `batch` of `run.batches` fails (`rps_search`). NCBI reads,
-/// writes the search strategy request of, searches and reports one batch before it reads the next,
-/// so an error of its own in a batch's search (a profile volume's sequence file that the batch's
-/// traceback reads, `ProfileLetters`: `BLAST Database error`, exit status 2) ends the run after the
-/// reports of the batches before it (without the epilog) and after that batch's reader messages
-/// and request. That is the error of a header file that a batch reaches (`ErrorAfterBatchReports`, named
-/// by the batch's first query), whose batches before blastp's driver searches again and reports
-/// alone (`search`). LOSAT's refusals end the run as they are.
+/// The run's error when the search of the query batch `batch` of `batches` fails (`rps_search`).
+/// NCBI reads, writes the search strategy request of, searches and reports one batch before it
+/// reads the next, so an error of its own in a batch's search (a profile volume's sequence file
+/// that the batch's traceback reads, `ProfileLetters`: `BLAST Database error`, exit status 2) ends
+/// the run after the reports of the batches before it (without the epilog) and after that batch's
+/// reader messages and request: the error of a header file that a batch reaches
+/// (`ErrorAfterBatchReports`, named by the batch's first query), whose batches before blastp's
+/// driver searches again and reports alone (`search`). LOSAT's refusals of a batch's search end
+/// the run as they are; those of its reports end it after the batches before
+/// (`batch_report_error`).
 #[cold]
 #[inline(never)]
-fn failed_batch_error(run: &RpsSearchRun<'_>, batch: usize, error: anyhow::Error) -> anyhow::Error {
+fn failed_batch_error(
+    batches: &[std::ops::Range<usize>],
+    batch: usize,
+    error: anyhow::Error,
+) -> anyhow::Error {
     if !error.is::<crate::cli::NativeError>() {
         return error;
     }
     // The traceback fails before the batch's Seq-aligns: NCBI read none of its headers.
-    crate::blastinput::app::ErrorAfterBatchReports::of_batch(run.batches[batch].start, error).into()
+    batch_report_error(batches, batch, error)
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blast/rpsblast_app.cpp:193-213
+/// The run's error at the query batch `batch` of `batches`, after the reports of the batches
+/// before it: the batch's (`ErrorAfterBatchReports`, named by its first query), as in RPSTBLASTN's
+/// `replay`. That is a refusal of the batch's reports (`rps_search`), which NCBI meets at them: a
+/// merge that compared a Seq-align without its E-value (`merge_evalue_absent_refusal`), a profile
+/// that the reports would not find or NCBI's error of a header that they read
+/// (`report_ordinal_ids`); and NCBI's error of the batch's search (`failed_batch_error`).
+#[cold]
+#[inline(never)]
+fn batch_report_error(
+    batches: &[std::ops::Range<usize>],
+    batch: usize,
+    error: anyhow::Error,
+) -> anyhow::Error {
+    crate::blastinput::app::ErrorAfterBatchReports::of_batch(batches[batch].start, error).into()
 }
 
 // `MAX_DBSEQ_LEN`: the longest subject (here a user query) that NCBI's engine searches whole (the

@@ -1157,7 +1157,7 @@ impl BlastpArgs {
     /// has rounds (`archive_has_rounds`): under the rule of `archive_joins` (asked last, so that
     /// it records its side only where it decides), `Checked`, else `Alone`; `None` otherwise (the
     /// archive keeps the search of its formats, or the switch is off). The one owner of that fact
-    /// for the library (`api::run::joined_archives`: each such archive fails alone) and the
+    /// for the library (`api::alone::joined_archives`: each such archive fails alone) and the
     /// engine, whose round driver checks at each round boundary whether the archive's own run
     /// would make the same PSSM (`Checked`, `blast_engine::archive_reads`) or stops the archives
     /// before round 1 (`Alone`), whatever the archive's `FormatRefusal`: that decides only what

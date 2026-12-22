@@ -1564,7 +1564,7 @@ fn one_search_refusing(
 // not (`archive_reads`).
 #[test]
 fn the_archives_that_share_a_search_at_rounds_are_checked_whatever_their_refusal() {
-    use crate::api::archive_rerun::ArchiveDiverged;
+    use crate::api::alone::ArchiveDiverged;
     use crate::api::local_blast::FormatRefusal::{FailsAlone, FailsCall};
     let joins = crate::utils::xswitch::on("LOSAT_X_PSIARCH");
     let search = validate(

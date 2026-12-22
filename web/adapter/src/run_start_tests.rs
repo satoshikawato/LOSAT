@@ -2372,6 +2372,52 @@ fn tblastx_writes_its_run_and_its_error_to_the_logfile() {
     );
 }
 
+// NCBI BLAST+ 2.17.0 and LOSAT's command line (review 4 of line WPUB's strategy errors, S-a; review
+// 5, nit d): an error that ends TBLASTX's run before its search is in the file of `-logfile` too,
+// with nothing on the standard error: `-outfmt 99` (exit status 255), and with exit status 1 a file
+// of `-export_search_strategy` that cannot be made, an argv without `-subject` and `-db`
+// (`missing_subject_error`, which `read_outfmt` gives) and a format that the formatting handler
+// refuses without an import (`-outfmt 19`; after an import, an error of `-query_loc` comes first:
+// `tblastxs_logfile_holds_an_error_of_the_query_range_after_an_import`). The last two are NCBI's
+// files, in LOSAT's words. In LOSAT Web the file was empty.
+#[test]
+fn tblastx_writes_an_error_before_its_search_to_the_logfile() {
+    let missing = "Command line argument error: Argument \"export_search_strategy\". File is not accessible:  `/nosuch/dir/x'\n";
+    let no_subjects = losat::web_adapter::losat_text(
+        "BLAST query/options error: Either a BLAST database or subject sequence(s) must be specified\nPlease refer to the BLAST+ user manual.\n",
+    )
+    .into_owned();
+    let airr = losat::web_adapter::losat_text(
+        "BLAST query/options error: AIRR rearrangement format is only applicable to igblastn\nPlease refer to the BLAST+ user manual.\n",
+    )
+    .into_owned();
+    for (words, error) in [
+        (
+            argv("tblastx", &["-outfmt", "99"]),
+            "Error: Formatting choice is out of range\n",
+        ),
+        (
+            argv("tblastx", &["-export_search_strategy", "/nosuch/dir/x"]),
+            missing,
+        ),
+        (
+            vec!["tblastx", "-query", "arch_tbx_q.fna"],
+            no_subjects.as_str(),
+        ),
+        (argv("tblastx", &["-outfmt", "19"]), airr.as_str()),
+    ] {
+        let failed = [&words[..], &["-logfile", "run.log"][..]].concat();
+        let (result, streams) = run_of(&failed);
+        assert_eq!(result.unwrap_err(), error, "{words:?}");
+        assert_eq!(stream_text(&streams, STREAM_DIAGNOSTICS), "", "{words:?}");
+        assert_eq!(
+            run_files(&streams),
+            Some(vec![("run.log".to_string(), error.to_string())]),
+            "{words:?}"
+        );
+    }
+}
+
 // Line WQA's sweep, D7 (2026-11-20): each output that a run could not write is signalled with the
 // place where its error is (stream 9), which is where the sink wrote it (`CallerSink::error`), for
 // each `-logfile`. The tabular formats' hit list size of 0 fails them alone with NCBI's message.

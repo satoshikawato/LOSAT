@@ -61,6 +61,10 @@ impl RecordMark {
     /// subject record are one record only where their raw deflines match too (for example
     /// `>lcl|q1 t` and `>q1 t` differ in the archive's `CFastaReader` `DefLine` user object), so the
     /// mark holds the defline as written with the letters.
+    // Never inlined: its two 4 KiB pieces are then in its own frame, not in that of the reader's
+    // end of a record (`FastaReader::assemble_seq`, which inlines `add_to_id_scope`), which every
+    // record runs with or without `-parse_deflines`.
+    #[inline(never)]
     pub fn new(
         defline: &[u8],
         protein: bool,

@@ -499,15 +499,16 @@ fn chain_payload(src: &ChainSrc, page_count: u64, want: u64) -> Result<Vec<u8>, 
     db.page_count = page_count;
     let mut page_bytes = vec![0u8; 512];
     page_bytes[4..8].copy_from_slice(&4096u32.to_be_bytes());
-    let pg = Page {
-        data: Arc::new(page_bytes),
-        kind: 0x0d,
-        ncells: 1,
-        right: 0,
-        ptrs: 8,
-        min_cell: 8,
+    let mut pl = Payload {
+        page: Arc::new(page_bytes),
+        start: 0,
+        size: want,
+        local: 4,
+        at: None,
     };
-    db.payload_prefix(&pg, 0, want, 4, want)
+    let mut out = Vec::new();
+    db.read_payload(&mut pl, 0, want, &mut |b| out.extend_from_slice(b))?;
+    Ok(out)
 }
 
 // SQLite reads a cell's payload through its overflow chain until it has the bytes it needs: no

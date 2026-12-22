@@ -2160,6 +2160,40 @@ fn a_format_whose_run_ends_at_a_load_before_its_batches_stop_fails_with_that_loa
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:690-707
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-70
+// The Seq-align formats and the archive of a call of several formats write the subject's own ids
+// where the reports of some query batches write another database sequence's record for it (line
+// DBID hlb 2c-sa): NCBI's Seq-aligns hold the ids of the database sequence of the search, per OID,
+// and outfmt 8, 9, 11 and 12 read no scope. `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1`, queries
+// qp1 and qp2 (`pq_12`) on `xpP vpP`: outfmt 0 writes, in qp1's batch, database sequence 1's
+// record for database sequence 0 (`database::ShownRecords::scoped`), and outfmt 8 and 11 beside it
+// write their alone bytes, which their command lines give (rows `db.hlb.ps.o2.q12.8` and `.11`,
+// NCBI BLAST+ 2.17.0's bytes). The call refused the subject, as the formats that read a record by
+// rank do (`report_prep::refuse_scoped_records`).
+#[test]
+fn the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids() {
+    let test = "the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let database = multidb_volumes(&["xpP", "vpP"]);
+    for program in ["blastp", "psiblast"] {
+        let argv = [
+            "losat",
+            program,
+            "-query",
+            "tests/db_search/multidb/pq_12.faa",
+            "-db",
+            database.as_str(),
+        ];
+        for formats in [["0", "8"], ["0", "11"], ["8", "0"]] {
+            assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+        }
+    }
+}
+
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:728-753
 // A format whose batches prefetch by the other answer than the call's first format's checks the
 // reports of the batches before its stop over the subjects that its own run read there, not over

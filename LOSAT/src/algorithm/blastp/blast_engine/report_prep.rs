@@ -3539,9 +3539,11 @@ fn check_answer_reports(
 /// every batch. The pairwise report and the query-anchored formats (outfmt 0 to 4) read it by the
 /// pair of a query and a subject (`HeldLetters::found_records`, `HeldLetters::subject`,
 /// `HitLoads::describes_thrown_in`, `HitLoads::anchored_row_in`), and so do the tables of the ids,
-/// titles and lengths (outfmt 6, 7, 10 and the custom ones, `HeldLetters::batch_holder`); they
-/// are not refused. The one place that the later steps of line DBID hlb narrow as each other format
-/// reads a subject's record by query.
+/// titles and lengths (outfmt 6, 7, 10 and the custom ones, `HeldLetters::batch_holder`); the
+/// Seq-align formats and the archive (outfmt 8, 9, 11 and 12) write the subject's own ids, which
+/// NCBI's Seq-aligns hold per database sequence without reading a scope. They are not refused. The
+/// one place that the later steps of line DBID hlb narrow as each other format reads a subject's
+/// record by query.
 pub(super) fn refuse_scoped_records(
     titles: &database::ListedTitles<'_>,
     records: &database::ShownRecords,
@@ -3563,21 +3565,25 @@ pub(super) fn refuse_scoped_records(
 }
 
 /// Whether a format of `format_plans` reads a subject's record by rank for the whole call
-/// (`refuse_scoped_records`): every one but the pairwise report, the query-anchored formats
-/// (outfmt 0 to 4) and the tables (outfmt 6, 7, 10 and the custom ones) whose fields look no
-/// taxonomy name up (`TabularNeeds::taxonomy_names`). Those are looked up before the report from
-/// each rank's taxids (`database::BlastpDatabase::tabular_names` of
+/// (`refuse_scoped_records`): BLAST XML (5), XML2 and JSON (13 to 16), which read the names of each
+/// rank (`SubjectNameCache`), and the tables (outfmt 6, 7, 10 and the custom ones) whose fields
+/// look a taxonomy name up (`TabularNeeds::taxonomy_names`): those are looked up before the report
+/// from each rank's taxids (`database::BlastpDatabase::tabular_names` of
 /// `ListedTitles::tabular_taxonomy`), and the organism report (outfmt 18, whose needs name them,
-/// `tax_report::report_batch`) reads the subjects' records by rank. BLAST XML (5), XML2 and JSON
-/// (13 to 16) read the names of each rank (`SubjectNameCache`), and the Seq-align formats and the
-/// archive (8, 9, 11 and 12) each rank's record in the subject's place
-/// (`report::record::SubjectNames::record`: `use_this_seqid`, the Seq-align id).
+/// `tax_report::report_batch`) reads the subjects' records by rank. Not the pairwise report, the
+/// query-anchored formats (outfmt 0 to 4), the other tables, nor the Seq-align formats and the
+/// archive (8, 9, 11 and 12): their writers read the Seq-align id and `use_this_seqid` of the
+/// subject's own record (`report::record::SubjectNames::record`), which a record of some query
+/// batches never replaces (`ShownRecords::call` only does), and NCBI's Seq-aligns hold the ids of
+/// the database sequence of the search, not of a scope's record.
 pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
     format_plans.iter().any(|outfmt| match outfmt {
         BlastpReport::Pairwise(_)
-        | BlastpReport::Text(OutputFormat::Tabular | OutputFormat::TabularWithComments) => false,
+        | BlastpReport::Text(OutputFormat::Tabular | OutputFormat::TabularWithComments)
+        | BlastpReport::Seqalign(_)
+        | BlastpReport::Archive => false,
         BlastpReport::CustomTabular(spec) => spec.needs().taxonomy_names,
-        _ => true,
+        BlastpReport::Text(_) | BlastpReport::Xml | BlastpReport::Xml2(_) => true,
     })
 }
 

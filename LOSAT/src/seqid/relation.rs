@@ -765,7 +765,8 @@ impl ScopeIndex {
 
     /// Notes `held` (another index's, or [`held_by`] of a Bioseq not below one added before) for
     /// `key`: a key that another first Bioseq has, or another index's several, holds several.
-    fn insert(&mut self, key: u64, held: Held) {
+    /// What the key held before, if any Bioseq had it.
+    fn insert(&mut self, key: u64, held: Held) -> Option<Held> {
         let joined = |before: Held| {
             if before >> 1 != held >> 1 || held & 1 == 1 {
                 before | 1
@@ -776,14 +777,22 @@ impl ScopeIndex {
         if let Ok(at) = self.sorted.binary_search(&key) {
             // The low bit of a held number that fits the width fits it too.
             let width = usize::from(self.width);
-            let joined = joined(self.held_at(at)).to_le_bytes();
+            let before = self.held_at(at);
+            let joined = joined(before).to_le_bytes();
             self.held[at * width..][..width].copy_from_slice(&joined[..width]);
-            return;
+            return Some(before);
         }
-        self.open
-            .entry(key)
-            .and_modify(|before| *before = joined(*before))
-            .or_insert(held);
+        match self.open.entry(key) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                let before = *entry.get();
+                *entry.get_mut() = joined(before);
+                Some(before)
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(held);
+                None
+            }
+        }
     }
 
     /// Every key with what it holds.
@@ -883,11 +892,20 @@ impl ScopeIndex {
         self.add_keys(item, OwnKeys::of(id).keys(), id);
     }
 
-    /// `add` of an id whose own keys (`defline_set::scope_keys`) the caller made: `own`.
-    pub(crate) fn add_keys(&mut self, item: usize, own: &[u64], id: &ParsedSeqId) {
+    /// `add` of an id whose own keys (`defline_set::scope_keys`) the caller made: `own`. The
+    /// first Bioseq before `item` that held an own key of the id, if any (the least, as
+    /// [`ScopeIndex::first_holding`]), which the insert reads at no lookup of its own
+    /// ([`QueryHandles::add`]).
+    pub(crate) fn add_keys(&mut self, item: usize, own: &[u64], id: &ParsedSeqId) -> Option<usize> {
         let held = held_by(item);
+        let mut earlier: Option<usize> = None;
         for &key in own {
-            self.insert(key, held);
+            if let Some(before) = self.insert(key, held) {
+                let first = (before >> 1) as usize;
+                if first != item {
+                    earlier = Some(earlier.map_or(first, |earlier| earlier.min(first)));
+                }
+            }
         }
         let name_kind = name_kind_bit(id);
         self.name_kinds |= name_kind;
@@ -896,7 +914,10 @@ impl ScopeIndex {
                 self.only_name_trees |= 1 << tree;
             }
         }
-        for_each_kind_key(id, |key| self.insert(key, held));
+        for_each_kind_key(id, |key| {
+            self.insert(key, held);
+        });
+        earlier
     }
 
     /// Whether a Bioseq has the key `key`, own or weak (`defline_set::scope_keys`,
@@ -2014,10 +2035,10 @@ impl QueryIndex {
     }
 
     /// `add` of an id whose own keys (`defline_set::scope_keys`) the caller made: `own`
-    /// ([`ScopeIndex::add_keys`]).
-    pub(crate) fn add_keys(&mut self, item: usize, own: &[u64], id: &ParsedSeqId) {
-        self.shown.add_keys(item, own, id);
+    /// ([`ScopeIndex::add_keys`]). The first query before `item` that held an own key of the id.
+    pub(crate) fn add_keys(&mut self, item: usize, own: &[u64], id: &ParsedSeqId) -> Option<usize> {
         self.len = self.len.max(item + 1);
+        self.shown.add_keys(item, own, id)
     }
 
     /// The keys of these queries alone ([`ScopeKeySet`]), for a scope that takes no more queries
@@ -2171,8 +2192,8 @@ impl QueryIndex {
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163
 // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1447
 /// The handles ([`exact_handle_key`]) of the ids of a query scope's records whose own key also
-/// holds the ids of other handles ([`own_key_merges`]), each with the first record added with it
-/// (line RG-XT item pp-names-distinct-bioseq). NCBI's reader adds each record to its scope
+/// holds the ids of other handles ([`own_key_merges`]), by which the first record that holds each
+/// is found (line RG-XT item pp-names-distinct-bioseq). NCBI's reader adds each record to its scope
 /// (`AddTopLevelSeqEntry`) before it reads the length of the record's Seq-loc id, the best of its
 /// ids (`FindBestChoice` with `BestRank`), in the scope (`GetLength`); the scope finds the Bioseq
 /// of an id by its handle first (`x_FindBestTSE` of the exact handle, the first added of the
@@ -2184,8 +2205,17 @@ impl QueryIndex {
 /// handle each, the first record's), as is a local `id 5` after `str "5"` (one own key, two
 /// handles; a FASTA defline reads `lcl|5` as `id 5`, `lcl|05` as a string of its own key). The
 /// ids of other handles hold nothing here.
-/// Kept apart from the scope's [`QueryIndex`], whose keys a scope of one batch keeps for the run
-/// ([`QueryIndex::finish`]): these go with the scope.
+///
+/// Two ids of one handle have one own key (`defline_set::scope_keys` reads the accession with its
+/// version, the tag or the patent's number without case, as the handle reads them without case or
+/// exactly), so the first record of an own key ([`QueryIndex::first_holder`]) is the first of each
+/// handle that it holds, and a handle of the key that it does not hold is first held by a later
+/// record. The store keeps the handles of the first records of their own keys in a list in the
+/// records' order (`first_records` beside `first_handles`: 12 bytes an entry, added with no lookup,
+/// as every record of distinct ids adds its handles), and in a table only the first record of each
+/// other handle (`others`: a record adds to it only where an earlier record holds its own key by
+/// another handle). Kept apart from the scope's [`QueryIndex`], whose keys a scope of one batch
+/// keeps for the run ([`QueryIndex::finish`]): these go with the scope.
 ///
 /// `AddedHandles` is the lookups' store of the same rule of `x_GetSeqMatch`, that the first added
 /// Bioseq that holds the handle is taken. It is a separate store because the lookups ask after the
@@ -2193,50 +2223,79 @@ impl QueryIndex {
 /// which the reader needs, and folding the two would keep every record's ids for the scope's life.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct QueryHandles {
-    store: ScopeIndex,
+    /// The records that were first with an own key of one of their ids, in the records' order
+    /// (one entry per such id, beside its handle in `first_handles`).
+    first_records: Vec<u32>,
+    /// The handle of each id of `first_records`.
+    first_handles: Vec<u64>,
+    /// The first record of each handle not in `first_handles`: one of an own key that an earlier
+    /// record holds by another handle (or of a record whose number does not fit `first_records`).
+    others: FxHashMap<u64, usize>,
 }
 
 impl QueryHandles {
-    /// Adds the handle of the id `id` of the record `item` (not below a record added before),
-    /// whose own keys `own` (`defline_set::scope_keys`) `index` holds, the record added: nothing
-    /// where its own key is its handle. Whether a record added before holds an own key of `id` but
-    /// not its handle: a record of another handle, whose id `CSeq_id::Match` may still take for
-    /// `id` (`query_batch::QueryScope::add_version_form` notes the other forms so).
-    pub(crate) fn add(
-        &mut self,
-        item: usize,
-        id: &ParsedSeqId,
-        own: &[u64],
-        index: &QueryIndex,
-    ) -> bool {
+    /// Adds the handle of the id `id` of the record `item` (not below a record added before):
+    /// nothing where its own key is its handle. `earlier`: the first record before `item` that
+    /// holds the own key of `id` ([`QueryIndex::add_keys`] as it adds the id), `None` where none
+    /// does. Whether such a record does not hold the handle of `id`, nor any other record before
+    /// `item`: a record of another handle, whose id `CSeq_id::Match` may still take for `id`
+    /// (`query_batch::QueryScope::add_version_form` notes the other forms so).
+    pub(crate) fn add(&mut self, item: usize, id: &ParsedSeqId, earlier: Option<usize>) -> bool {
         if !own_key_merges(id) {
             return false;
         }
         let Some(handle) = exact_handle_key(id) else {
             return false;
         };
-        let other = own
+        match earlier {
+            None => {
+                match u32::try_from(item) {
+                    Ok(record) => {
+                        self.first_records.push(record);
+                        self.first_handles.push(handle);
+                    }
+                    Err(_) => {
+                        self.others.entry(handle).or_insert(item);
+                    }
+                }
+                false
+            }
+            Some(first) if self.first_holds(first, handle) => false,
+            Some(_) => match self.others.entry(handle) {
+                std::collections::hash_map::Entry::Occupied(_) => false,
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(item);
+                    true
+                }
+            },
+        }
+    }
+
+    /// Whether the record `first`, the first of an own key, holds the handle `handle` of it.
+    fn first_holds(&self, first: usize, handle: u64) -> bool {
+        let Ok(first) = u32::try_from(first) else {
+            return false;
+        };
+        let at = self.first_records.partition_point(|&record| record < first);
+        self.first_records[at..]
             .iter()
-            .any(|&key| index.first_holder(key).is_some_and(|first| first < item))
-            && self.store.first_holder(handle).is_none();
-        self.store.insert(handle, held_by(item));
-        other
+            .zip(&self.first_handles[at..])
+            .take_while(|&(&record, _)| record == first)
+            .any(|(_, &held)| held == handle)
     }
 
     /// The first record that holds `id` itself, an id whose own key the record `first` holds
-    /// first ([`QueryIndex::first_holder`]): `first` where the own key is the id's handle, else
-    /// the first record added with the handle, if any.
+    /// first ([`QueryIndex::first_holder`]): `first` where the own key is the id's handle or
+    /// `first` holds the handle, else the first record added with the handle, if any.
     pub(crate) fn first_holder(&self, id: &ParsedSeqId, first: usize) -> Option<usize> {
         if !own_key_merges(id) {
             return Some(first);
         }
-        self.store.first_holder(exact_handle_key(id)?)
-    }
-
-    /// Settles the handles added since the last call ([`ScopeIndex::settle`]), where the scope
-    /// takes more records after a lookup (a scope of the run).
-    pub(crate) fn settle(&mut self) {
-        self.store.settle();
+        let handle = exact_handle_key(id)?;
+        if self.first_holds(first, handle) {
+            return Some(first);
+        }
+        self.others.get(&handle).copied()
     }
 }
 

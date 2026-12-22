@@ -337,7 +337,7 @@ impl BatchCount {
     pub(crate) fn end_batch(&mut self) {
         match self.span {
             QueryScopeSpan::Batch => self.scope = QueryScope::default(),
-            QueryScopeSpan::Run => self.scope.settle(),
+            QueryScopeSpan::Run => self.scope.index.settle(),
         }
         if let Some(first) = self.batch_first.as_mut() {
             *first = self.scope.records;
@@ -508,6 +508,9 @@ pub(crate) struct QueryScope {
     /// (`seqid::relation::QueryHandles`), by which NCBI's reader tells their records apart; they
     /// go with the scope (a scope of one batch keeps its `index` keys alone).
     handles: crate::seqid::relation::QueryHandles,
+    /// The own keys of the ids of the record being added (`ScopeAdder::here`), a buffer kept so
+    /// that a record of several ids allocates none of its own.
+    record_keys: Vec<u64>,
     /// The letters of the scope's records by their number (0 for one without ids of its own), by
     /// which NCBI's reader counts a later record with an id of the first record with it
     /// (`Meets::Repeat`). Stored in 32 bits (`u32::MAX` overflows into `long_letters`) to halve
@@ -534,8 +537,8 @@ struct ScopeAdder<'s> {
     handles: &'s mut crate::seqid::relation::QueryHandles,
     name_kinds: &'s mut u8,
     record: usize,
-    /// The own keys of the record's ids added so far.
-    here: Vec<u64>,
+    /// The own keys of the record's ids added so far (`QueryScope::record_keys`, emptied).
+    here: &'s mut Vec<u64>,
     /// Whether an earlier record holds an own key of an id added but not its handle
     /// (`QueryHandles::add`).
     other_handle: bool,
@@ -568,8 +571,8 @@ impl crate::blastinput::fasta_reader::believed::SeenIds for ScopeAdder<'_> {
 
     fn add_id(&mut self, id: &crate::seqid::ParsedSeqId, scope_keys: &[u64]) {
         *self.name_kinds |= crate::seqid::id_scope::name_kind_bit(id);
-        self.index.add_keys(self.record, scope_keys, id);
-        self.other_handle |= self.handles.add(self.record, id, scope_keys, &*self.index);
+        let earlier = self.index.add_keys(self.record, scope_keys, id);
+        self.other_handle |= self.handles.add(self.record, id, earlier);
         self.here.extend_from_slice(scope_keys);
     }
 }
@@ -615,12 +618,13 @@ impl QueryScope {
         program: &str,
         name: &str,
     ) -> anyhow::Result<bool> {
+        self.record_keys.clear();
         let mut adder = ScopeAdder {
             index: &mut self.index,
             handles: &mut self.handles,
             name_kinds: &mut self.name_kinds,
             record: record.0,
-            here: Vec::new(),
+            here: &mut self.record_keys,
             other_handle: false,
         };
         if let Some(refusal) = crate::blastinput::fasta_reader::believed::duplicate_id(
@@ -646,18 +650,11 @@ impl QueryScope {
         record: (usize, usize),
     ) -> bool {
         self.name_kinds |= crate::seqid::id_scope::name_kind_bit(id);
-        self.index.add_keys(record.0, keys, id);
-        let other_handle = self.handles.add(record.0, id, keys, &self.index);
+        let earlier = self.index.add_keys(record.0, keys, id);
+        let other_handle = self.handles.add(record.0, id, earlier);
         let other_form = self.add_version_form(id) || other_handle;
         self.note_letters(record);
         other_form
-    }
-
-    /// Settles the keys and handles added since the last call (`QueryIndex::settle`), where the
-    /// scope takes more records after a lookup (a scope of the run).
-    fn settle(&mut self) {
-        self.index.settle();
-        self.handles.settle();
     }
 
     /// Notes the letters of `record` (its number in the scope and its letters).
@@ -797,8 +794,8 @@ impl QueryScope {
         for id in ids {
             self.name_kinds |= crate::seqid::id_scope::name_kind_bit(id);
             let own = crate::seqid::relation::OwnKeys::of(id);
-            self.index.add_keys(record.0, own.keys(), id);
-            other_form |= self.handles.add(record.0, id, own.keys(), &self.index);
+            let earlier = self.index.add_keys(record.0, own.keys(), id);
+            other_form |= self.handles.add(record.0, id, earlier);
             other_form |= self.add_version_form(id);
         }
         self.note_letters(record);
@@ -3278,7 +3275,7 @@ impl QueryScopes {
         }
         match self.span {
             QueryScopeSpan::Run => {
-                scope.settle();
+                scope.index.settle();
                 if let Some(batch_starts) = self.batch_starts.as_mut() {
                     batch_starts.push((first_searched, before));
                 }

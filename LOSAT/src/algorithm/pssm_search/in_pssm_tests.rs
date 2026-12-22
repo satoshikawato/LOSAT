@@ -1920,3 +1920,47 @@ fn the_found_querys_held_hit_is_named_after_its_prot_feature() {
         );
     }
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3263-3300,3952-3971
+// A PSSM query with a title, a BioSource and a Seq-table of features keeps its title: NCBI's
+// generator reads no feature for it (probe `t_src_tab` of review r2 of the found PSSM query:
+// NCBI BLAST+ 2.17.0 writes `hemoglobin alpha` in the query definition of outfmt 5 and 15, rows
+// db.fqb.st.*). Where the title ends in its organism, the alignment heading may take the
+// taxname of a source feature via the CDS, and without a title the title is made of the
+// features: those read the table's rows, which LOSAT does not record
+// (`LoneTitleEnd::FeatureTable`).
+#[test]
+fn a_titled_pssm_query_with_a_feature_table_keeps_its_title() {
+    use crate::report::blast_xml::subjects::SubjectNames;
+    use crate::report::query_bioseq::QuerySource;
+    const SOURCE: &str =
+        "source { org { taxname \"Homo sapiens\", db { { db \"taxon\", tag id 9606 } } } }";
+    let text = String::from_utf8(fixture("db_search/db.ps.asn.rnd.6.asn")).unwrap();
+    let end_of_inst = "080A14160F'H\n      }\n    },";
+    assert_eq!(text.matches(end_of_inst).count(), 1);
+    let tabled = text.replace(
+        end_of_inst,
+        "080A14160F'H\n      },\n      annot { { data seq-table { feat-type 4, num-rows 1, \
+         columns { { header { field-id location-id }, data id { local str \"Query_1\" } }, \
+         { header { field-id location-from }, data int { 0 } }, { header { field-id \
+         location-to }, data int { 9 } } } } } }\n    },",
+    );
+    for (title, kept) in [
+        ("title \"rnd random\", ", true),
+        ("title \"rnd random [Homo sapiens]\", ", false),
+        ("", false),
+    ] {
+        let text = tabled.replace("title \"rnd random\"", &format!("{title}{SOURCE}"));
+        let pssm =
+            crate::blastinput::pssm_text::read_pssm_with_parameters(text.as_bytes()).unwrap();
+        let search = psi_search_of(pssm).unwrap();
+        let refusal = QuerySource::titles_refusal(search.query_source.as_deref());
+        assert_eq!(refusal.is_none(), kept, "{title} {refusal:?}");
+        if kept {
+            let names =
+                SubjectNames::of_found_query(search.query_ref(), true, b"lcl|Query_1".to_vec())
+                    .unwrap();
+            assert_eq!(names.title, b"rnd random");
+        }
+    }
+}

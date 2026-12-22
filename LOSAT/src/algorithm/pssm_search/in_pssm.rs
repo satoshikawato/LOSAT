@@ -531,9 +531,11 @@ fn stopped_as_query_joins_scope(
             &title,
             &query_residues(query.inst.seq_data.as_ref()).letters,
         ),
-        // No report reads the query of a run that stops as its query joins the scope.
+        // No report reads the query of a run that stops as its query joins the scope, nor its
+        // taxids and titles, and none of LOSAT's limits of the set-up applies to it
+        // (`PsiSearch::joins_scope`).
         bioseq_letters: None,
-        query_source: query_source(query),
+        query_source: None,
         query_ids: query.ids.clone(),
         validation_error: None,
         scores_error: None,
@@ -1304,6 +1306,14 @@ pub(crate) fn psi_search_and_object_of(
 /// Bioseq's titles (`writedb::asn_source::lone_bioseq_titles`) of its value without letters,
 /// once a run (`PssmQuery::bioseq_value_without_letters`); `None` where it has neither. A
 /// descriptor stated as NULL makes no titles: NCBI's query set-up stops at it first.
+///
+/// Made as the PSSM is read, for a search whose query joins the scope: the refusal of the XML and
+/// JSON reports reads the titles at the query set-up (`refuse_unmade_pssm_title`), and whether a
+/// report reads them for a found query is known only at the find (`QueryRecordRef::titles_read`,
+/// and in every format where the title's first word replaces the record's id,
+/// `QueryRecordRef::found_titles`). The value without letters is dropped here, before the search:
+/// the run keeps the titles alone, where titles made at their first reader would keep the query's
+/// descriptors and annotations for the whole run.
 fn query_source(
     query: &crate::report::serial::pssm::PssmQuery,
 ) -> Option<std::sync::Arc<crate::report::query_bioseq::QuerySource>> {

@@ -6732,8 +6732,10 @@ Q-BM decodes it as NCBI does, as the Owner decided on 2026-11-16 (「推奨通�
   `-outfmt 1` to `4` where NCBI's merge ends in `CAlnMixSegments`' infinite loop (exit 255, decision XT-X7-6-2 (2));
   `-outfmt 0` to `4` of TBLASTX, BLASTX and TBLASTN where NCBI writes the found query, until X7-6 PR 2 writes it
   through RG-KB's X7-3 PR-D writers; `-outfmt 11` of an own or weak find, where NCBI writes the query's Bioseq in the
-  subject's place of the archive, until X7-6 PR 3, after DBID #1936 (decision XT-X7-6-2 (1)); psiblast's next PSSM or
-  the one it saves where the found query's letters differ over an HSP, as with `-db`; and a record that several
+  subject's place of the archive, until X7-6 PR 3, after DBID #1936 (decision XT-X7-6-2 (1)); every `-subject` round of
+  psiblast and deltablast that makes a next PSSM or a saved one and finds such a record (LOSAT's limit, not NCBI's
+  behaviour: LOSAT's PSSM would read the `-subject` record's own letters, where NCBI reads the found query's; `-db`
+  no longer refuses this, `PD-LOSAT-DATABASE-SEARCH #2022`); and a record that several
   queries of the run give, for which NCBI's pick of the Bioseq is not determined.
 - A stored Seq-id with a byte outside ' ' to '~', and a stored title with such a byte in the
   cases narrowed by versions 1.120, 1.147 and 1.154 (line RG-KB items 9(b) and 9b-2, Owner-delegated:

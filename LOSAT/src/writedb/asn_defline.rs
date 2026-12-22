@@ -19,6 +19,7 @@ use rustc_hash::{FxHashMap, FxHasher};
 use super::asn_autodef::{
     build_autodef_bioseq_input, find_autodef_options_user, resolve_gene_for_feature, AutoDefTseData,
 };
+use super::asn_source::LoneTitleEnd;
 use super::fasta_source::{post_seq_id_warning, Warn};
 use super::WriteDbError;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
@@ -9425,9 +9426,12 @@ fn asn_defline_input<'a>(
 /// own (`asn_source::lone_bioseq_titles`), without a feature index: the flags 0 and
 /// `fLeavePrefixSuffix` of one input in one pass (`report::defline::generate_defline_titles`).
 /// `Ok(None)` where the index can answer the titles (`index_answers`, given whether the Bioseq
-/// has an `AutodefOptions` descriptor): `make_asn_bioseq_title` makes them then. `Err(())` where
-/// a descriptor is stated as NULL. The accession guide's warnings are not written, as the
-/// formatters' other titles write none (`report::defline::bioseq_facts`).
+/// has an `AutodefOptions` descriptor): `make_asn_bioseq_title` makes them then. The end
+/// `NullDescriptor` where a descriptor is stated as NULL, and `FeatureTable` where its
+/// annotations hold a Seq-table of features (`feature_tables`), which the TSE feature index does
+/// not record, and a title asks the Bioseq's features (`titles_ask_features`). The accession
+/// guide's warnings are not written, as the formatters' other titles write none
+/// (`report::defline::bioseq_facts`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:612-1434,3928-4107
 pub(super) fn lone_titles_without_index(
@@ -9435,15 +9439,90 @@ pub(super) fn lone_titles_without_index(
     bio_descr: &[Value],
     inst: &Value,
     shape: BioseqShape,
+    feature_tables: bool,
     index_answers: impl FnOnce(bool) -> bool,
-) -> Result<Option<crate::report::defline::BioseqTitles>, ()> {
+) -> Result<Option<crate::report::defline::BioseqTitles>, LoneTitleEnd> {
     let mut posts = Vec::new();
     let mut inp = DeflineInput::default();
-    asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts, &mut inp)?;
+    // NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:876-877
+    asn_defline_input(ids, bio_descr, &[], inst, shape, true, &mut posts, &mut inp)
+        .map_err(|()| LoneTitleEnd::NullDescriptor)?;
+    if feature_tables && titles_ask_features(&inp) {
+        return Err(LoneTitleEnd::FeatureTable);
+    }
     if index_answers(inp.has_autodef) {
         return Ok(None);
     }
     Ok(Some(crate::report::defline::generate_defline_titles(&inp)))
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/create_defline.cpp:3263-3300,3952-3971
+/// Whether NCBI's generator reads the features of the Bioseq of `inp` as it makes its title with
+/// the flags 0 or `fLeavePrefixSuffix`. `generate_defline_core` asks them through
+/// `DeflineFeatures` alone, and reads nothing of them before its first question, so a run whose
+/// questions go unanswered (`AskedFeatures`) asks where NCBI's first reads them: a Bioseq that
+/// keeps its title asks none, but for a protein heading whose title ends in its organism
+/// (`x_AdjustProteinTitleSuffix`, whose taxname may come from a source feature via the CDS).
+fn titles_ask_features(inp: &DeflineInput<'_>) -> bool {
+    let asked = AskedFeatures::default();
+    let mut flagged = inp.clone();
+    [false, true].into_iter().any(|leave_prefix_suffix| {
+        flagged.leave_prefix_suffix = leave_prefix_suffix;
+        let _ = generate_defline_core(&flagged, Some(&asked));
+        asked.0.get()
+    })
+}
+
+/// Features that answer no question of `DeflineFeatures` and note that one was asked
+/// (`titles_ask_features`). The walk of a sequence map (`suffix_map_walk`) reads no feature: it
+/// keeps its default answer.
+#[derive(Default)]
+struct AskedFeatures(Cell<bool>);
+
+impl AskedFeatures {
+    fn asked<T>(&self) -> Option<T> {
+        self.0.set(true);
+        None
+    }
+}
+
+impl DeflineFeatures for AskedFeatures {
+    fn has_biosrc_clone_feature(&self) -> bool {
+        self.0.set(true);
+        false
+    }
+
+    fn nm_single_gene_and_cds(&self) -> Option<(Vec<u8>, Vec<u8>)> {
+        self.asked()
+    }
+
+    fn nr_first_gene_label(&self) -> Option<Vec<u8>> {
+        self.asked()
+    }
+
+    fn longest_protein(&self) -> Option<ProteinFeatInfo> {
+        self.asked()
+    }
+
+    fn cds_for_product(&self) -> Option<CdsForProductInfo> {
+        self.asked()
+    }
+
+    fn gene_via_cds(&self) -> Option<GeneViaCdsInfo> {
+        self.asked()
+    }
+
+    fn source_taxname_via_cds(&self) -> Option<Vec<u8>> {
+        self.asked()
+    }
+
+    fn segseq_info_via_cds(&self) -> Option<SegSeqCdsInfo> {
+        self.asked()
+    }
+
+    fn autodef_title(&self) -> Option<Vec<u8>> {
+        self.asked()
+    }
 }
 
 /// Populates `inp` from Bioseq and ancestor descriptors in `CSeqdesc_CI` order, returning

@@ -4982,12 +4982,16 @@ pub(crate) fn parsed_record(
 /// fields that read nothing of the subject, without the prefetch, write NCBI's bytes (review 2 of
 /// line RG-KB item 12, N1). A PDB id's key is its handle's (`defline_set::scope_keys`), so the
 /// query `pdb|1AB1|A` takes the place of a sequence whose Seq-align id is `pdb` 1AB1 with the chain
-/// 321 or 65 and no chain-id.
+/// 321 or 65 and no chain-id. `effect` is what NCBI BLAST+ does with the query for the sequence
+/// where LOSAT does not write it (`None`: it shows the query): of a PSSM query whose whole
+/// Bioseq's titles LOSAT does not make and a report reads, the words of the same query's find by a
+/// generated id (`report::query_bioseq::untitled_effect`).
 pub(crate) fn refuse_id_of_a_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: impl Fn() -> crate::seqdb::Oid,
     found: Option<crate::seqid::relation::Found>,
     program: &str,
+    effect: Option<&str>,
 ) -> Result<()> {
     let Some(found) = found else {
         return Ok(());
@@ -5001,16 +5005,18 @@ pub(crate) fn refuse_id_of_a_query(
             .alignment_id()
             .textseq()
             .is_some_and(|text| text.accession.is_none() && text.name.is_some());
-        let shows = if name_only {
-            "the query or the database sequence for it, by the Seq-id type and release"
-        } else {
-            "the query for it"
+        let shows = match effect {
+            Some(effect) => effect,
+            None if name_only => {
+                "shows the query or the database sequence for it, by the Seq-id type and release"
+            }
+            None => "shows the query for it",
         };
         return Err(parsed_refusal(
             oid(),
             &format!(
                 "has the Seq-id of {query} in the query batch that reports it (in any with \
-                 outfmt 5; NCBI BLAST+ shows {shows})"
+                 outfmt 5; NCBI BLAST+ {shows})"
             ),
             program,
         ));
@@ -5021,9 +5027,9 @@ pub(crate) fn refuse_id_of_a_query(
             "has the Seq-align id {}, which NCBI BLAST+'s scope can match weakly to the id \
              of {query} in the \
              query batch that reports it (in any with outfmt 5): an accession with a version for one without, a name with or \
-             without an accession, a pir or prf accession as a name; NCBI BLAST+ then shows \
-             the query for it",
-            String::from_utf8_lossy(&subject.alignment_fasta())
+             without an accession, a pir or prf accession as a name; NCBI BLAST+ then {}",
+            String::from_utf8_lossy(&subject.alignment_fasta()),
+            effect.unwrap_or("shows the query for it")
         ),
         program,
     ))

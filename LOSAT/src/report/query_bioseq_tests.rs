@@ -622,9 +622,11 @@ fn check_notes_a_query_found_by_the_id_itself_and_refuses_a_weak_find() {
     // The words of several queries found by the id itself and found weakly.
     let subject = db_record(&[("gb|AAQ00002|", "subject", None)]);
     let words = |found| {
-        crate::algorithm::common::database::refuse_id_of_a_query(&subject, oid, found, "BLASTP")
-            .unwrap_err()
-            .to_string()
+        crate::algorithm::common::database::refuse_id_of_a_query(
+            &subject, oid, found, "BLASTP", None,
+        )
+        .unwrap_err()
+        .to_string()
     };
     let own = words(Some(Found::Several { weak: false }));
     assert!(own.contains("has the Seq-id of"), "{own}");
@@ -2761,7 +2763,8 @@ fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is
 
 /// The same PSSM query found by its own id (`-parse_deflines`, `QueryRecordRef::titles_read`):
 /// noted with the record of its title where no report writes the title of its whole Bioseq;
-/// refused where one does, and where the caller does not give the run's reports.
+/// refused where one does, and where the caller does not give the run's reports, with the reason
+/// of the titles (`NotNoted::Untitled`).
 #[test]
 fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_written() {
     use crate::blastinput::app::Program;
@@ -2830,17 +2833,171 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
         .map_err(|refusal| refusal.to_string());
         (checked, seen.of(0, 1).map(FoundBioseq::length))
     };
+    // The refusal names the titles, in the words of the query's find by its generated id
+    // (`untitled_effect`).
+    let words = "has the Seq-id of a query read with -parse_deflines (or of the PSSM query of \
+                 -in_pssm) in the query batch that reports it (in any with outfmt 5; NCBI BLAST+ \
+                 writes that query in its place with its title, a PSSM query whose title LOSAT's \
+                 makeblastdb does not make either (it refuses that Bioseq as an entry of its own, \
+                 or ends there)); this is not supported by LOSAT's BLASTP";
     for writer in TITLE_WRITERS.map(Some).into_iter().chain([None]) {
         let (checked, noted) = check_with(writer);
         let refusal = checked.unwrap_err();
-        assert!(
-            refusal.contains("has the Seq-id of"),
-            "{writer:?}: {refusal}"
-        );
+        assert!(refusal.contains(words), "{writer:?}: {refusal}");
         assert_eq!(noted, None, "{writer:?}");
     }
     for writer in UNTITLED_WRITERS {
         assert_eq!(check_with(Some(writer)), (Ok(()), Some(3)), "{writer:?}");
+    }
+}
+
+/// A call of a title writer and a table, whose formats `per_format` walks alone with the call's
+/// one `FoundShown`, finds the PSSM query whose whole Bioseq's titles LOSAT does not make: the
+/// table takes the record of the query's title whichever of the two formats comes first, and the
+/// title writer is refused alone, also after the table's walk made that record (`MadeOf`), by
+/// the query's generated id and by its own id.
+#[test]
+fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
+    use crate::api::local_blast::FormatRefusal;
+    use crate::blastinput::app::Program;
+    use crate::blastinput::query_batch::{
+        index_of_generated_ids, BatchQueries, GeneratedQueries, QueryScopeSpan, QueryScopes,
+    };
+    let source = untitled_pssm_query();
+    // By the generated id (`a_generated_find_of_an_untitled_pssm_query_is_refused_only_...`).
+    let make = || index_of_generated_ids(["myprot"]);
+    let generated_record = |item: usize| {
+        (item == 0).then_some(
+            QueryRecordRef {
+                believed: None,
+                local_id: "myprot",
+                title: b"pq",
+                length: 5,
+                letters: b"MKLVA",
+                source: None,
+            }
+            .with_source(Some(&source)),
+        )
+    };
+    let generated_ranges = || vec![0..5];
+    let generated_hsps = ReportedHsps {
+        num_ident: 5,
+        ranges: &generated_ranges,
+        minus: false,
+    };
+    // By the own id (`an_own_id_find_of_an_untitled_pssm_query_is_refused_only_...`).
+    let input = {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(b">gb|AAQ00001.1| one\nMKV\n", config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    scopes.add_batch(&input, &[false; 1], 0).unwrap();
+    let ids = believed("gb|AAQ00001.1|");
+    let own_record = |h: usize| {
+        (h == 0).then_some(
+            QueryRecordRef {
+                believed: Some(&ids),
+                local_id: "",
+                title: b"one",
+                length: 3,
+                letters: &[],
+                source: None,
+            }
+            .with_source(Some(&source)),
+        )
+    };
+    let own_hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let compare = |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
+        length: true,
+        aligned: true,
+        unstraddled: true,
+    };
+    let generated_subject = subject("lcl|myprot");
+    let own_subject = db_record(&[("gb|AAQ00001.1|", "subject", None)]);
+    for generated in [true, false] {
+        let record = |item: usize| {
+            if generated {
+                generated_record(item)
+            } else {
+                own_record(item)
+            }
+        };
+        let (found, hsps, length) = if generated {
+            (&generated_subject, &generated_hsps, 5)
+        } else {
+            (&own_subject, &own_hsps, 3)
+        };
+        for formats in [
+            [FoundWriter::Xml, FoundWriter::Table(None)],
+            [FoundWriter::Table(None), FoundWriter::Xml],
+        ] {
+            let table = usize::from(matches!(formats[1], FoundWriter::Table(_)));
+            let call = FoundWriters {
+                program: Program::Blastp,
+                writers: formats.to_vec(),
+                search_reads: SearchReads::None,
+                finds: WrittenFinds::All,
+                alone: false,
+            };
+            let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
+            let mut seen = FoundShown::default();
+            let walked = per_format(&call, &mut refusals[..], |writers, _| {
+                let run = SeenRun {
+                    shows: true,
+                    known: 0..usize::MAX,
+                    record: &record,
+                    skipped: &no_skipped,
+                    protein: true,
+                    writers: Some(writers),
+                    taxdb: false,
+                    loads_found: false,
+                    load_texts: false,
+                    found: &compare,
+                    other_batches: None,
+                };
+                let queries = if generated {
+                    BatchQueries::Generated(
+                        GeneratedQueries::new(&make, None, 0..1)
+                            .with_records(&generated_record, true),
+                    )
+                } else {
+                    BatchQueries::Shown(&scopes)
+                };
+                check(
+                    &mut seen,
+                    found,
+                    Named::Database(&|| crate::seqdb::Oid::of_unrestricted(5)),
+                    (0, 1),
+                    hsps,
+                    &queries,
+                    &run,
+                    "BLASTP",
+                )
+            });
+            let case = format!("generated {generated}, {formats:?}");
+            assert!(walked.is_ok(), "{case}: {walked:?}");
+            assert!(!refusals[table].refused(), "{case}");
+            // The title writer's refusal names the titles by either kind of id.
+            let refusal = refusals[1 - table]
+                .refused_error()
+                .map(|error| format!("{error:#}"))
+                .unwrap_or_default();
+            assert!(
+                refusal.contains("a PSSM query whose title LOSAT's makeblastdb does not make"),
+                "{case}: {refusal}"
+            );
+            assert_eq!(
+                seen.of(0, 1).map(FoundBioseq::length),
+                Some(length),
+                "{case}"
+            );
+        }
     }
 }
 

@@ -12,7 +12,7 @@ use crate::config::ScoringMatrix;
 use crate::core::blast_hits::trim_by_max_hsps;
 use crate::core::subject_pos::SubjectPos;
 use crate::report::outfmt6::{write_hit_fields_bytes, OutputConfig};
-use crate::report::pairwise::PairwiseHit;
+use crate::report::pairwise::{PairwiseHit, SumN};
 use crate::report::shown_bioseq::FoundBioseq;
 use crate::sequence::packed_subject::PackedNucleotide;
 use crate::utils::genetic_code::GeneticCode;
@@ -1391,7 +1391,7 @@ impl<'a> PairwiseRows<'a> {
             subject_length: Some(subject_length),
             subject_title: crate::blastinput::fasta_reader::hit_subject_title(&subject.title),
             comp_adjust_method: None,
-            sum_n: Some(hsp.num),
+            sum_n: Some(SumN::Linked(hsp.num)),
             subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
             query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
             query_case: Default::default(),

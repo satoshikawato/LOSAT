@@ -211,7 +211,7 @@ describe("the run's working directory", () => {
     expect(g.read(fd, 1).errno).toBe(ERRNO.BADF);
   });
 
-  it('reads a file read in order ahead, twice as far each time up to AHEAD_BYTES, and a read elsewhere only its own bytes', () => {
+  it('reads a file read in order ahead, twice as far each time up to AHEAD_BYTES', () => {
     const fasta = new Uint8Array(5 * AHEAD_BYTES + 123).map((_, i) => (i * 7) % 251);
     const mask = new Uint8Array(3 * AHEAD_BYTES).map((_, i) => (i * 13) % 241);
     const { directory, reader, contents } = binaryDirectoryOf({ 'in.fa': fasta, 'mask.asnb': mask });
@@ -679,7 +679,7 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
     return { table, list, contents, main, thread, mainReader, threadReader, a: guest(main), b: guest(thread) };
   }
 
-  it("counts a thread's own piece's exact bytes, as before WW4m: 63 pieces of 128 KiB and 2 bytes are all kept", () => {
+  it("counts a thread's own piece's exact bytes, as before WW4m: 63 pieces of 128 KiB and a byte are all kept", () => {
     // R0 of WW4m counted the 4 KiB blocks that a piece takes: 62 of them filled KEEP_BYTES, and the 63rd was read again.
     // A read elsewhere whose bytes lie in more than one block reads its own bytes: here each file but its first byte.
     const length = 32 * 4096 + 1;

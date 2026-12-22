@@ -112,7 +112,7 @@ describe("the kept bytes of a run's files", () => {
     get(0, size, 1000, 200_000);
     get(1, size, 5, 10);
     get(1, size, 5, 10);
-    // A read elsewhere takes its whole blocks, which hold the read that goes on from it; the read again over the first
+    // A read elsewhere takes its whole block, which holds the read that goes on from it; the read again over the first
     // pieces asks again for bytes of them, the second read of file 1, right after the first in its block, does not.
     expect(reads).toEqual([
       [0, 0, 65536],

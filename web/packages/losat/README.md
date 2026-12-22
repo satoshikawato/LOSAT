@@ -201,11 +201,12 @@ database; files named `db/taxdb.*` give the command line's `N/A` names. The dire
 current directory, `/work`: a relative name is a file of it, an absolute one (`/db/nt`) names none, and
 a path is looked up as the OS looks it up (`nofolder/../db/nt` fails), as on the command line run from
 that directory. Such a run has no `subject`, and `engine.start(argv)` says so (`database`). The engine opens the files by those names and reads each in place with `FileReaderSync` in the
-workers: the bytes that it needs and, for a file read in order, up to 1 MiB ahead (a read of a file costs
-about a millisecond whatever its size, so a file read in small pieces is read in fewer, larger ones). A
-run's threads keep what their reads took, as an OS cache keeps it. A read that neither goes on from kept bytes nor
-begins at a file's start takes the whole 64 KiB block of the file that holds its bytes, which costs no more to read;
-where its bytes lie in more than one block, it reads only its own bytes, since each byte more costs its read there.
+workers: the bytes that it needs and, for a file read in order, up to 1 MiB ahead. A read of a file costs
+about a millisecond up to 64 KiB; past that, a file not yet in the computer's cache costs time by its bytes. So a
+read that goes on in order reads ahead (the reads that follow take those bytes, and a file read in small pieces is
+read in fewer, larger ones), and a read elsewhere (one that neither goes on from kept bytes nor begins at a file's
+start) takes the whole 64 KiB block of the file that holds its bytes only where they lie in one block; where they lie
+in more than one, it reads only its own bytes. A run's threads keep what their reads took, as an OS cache keeps it.
 Each thread keeps the last 8 MiB of what it read once, as before, in at most 128 pieces, and up to 24 MiB besides of what
 a later read of the thread asked for again (not a read that goes on in order, nor one that takes bytes of the piece
 where the thread's previous read of the file ended, as one subject's reads do), which what it reads once does not push

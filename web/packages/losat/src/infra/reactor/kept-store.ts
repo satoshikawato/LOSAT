@@ -26,7 +26,7 @@
 // 16S database made 3,749 reads of the Blobs in Chromium, 5.2 s of its 6.2, where each read took only its own bytes;
 // 62-82 % of the reads of the logged runs asked for bytes read before). A read elsewhere whose bytes lie in more than one
 // block reads its own bytes, as before: past a block, each byte that a read adds costs its read, so the blocks around it
-// would cost bytes and gain no read (line WPUB-COLTITLE R1I, 2026-12-23: a search's 16 threads read a database's
+// would cost bytes and gain few reads (line WPUB-COLTITLE R1I, 2026-12-23: a search's 16 threads read a database's
 // sequences in chunks of 256 KiB that follow one another, each while the others' reads are in flight, so each is a read
 // elsewhere; taking their whole blocks read each block where two chunks meet twice, 25 % more bytes, and a file not in
 // the computer's cache yet takes its time by its bytes: 14.5 s instead of 8.8 s of the threads all waiting in Firefox).
@@ -116,10 +116,11 @@ export const KEEP_PIECES = KEEP_BYTES / BLOCK_BYTES;
  * subjects' sequences that blast_formatter of a -db archive fetches in the order of their scores, each in several reads
  * and passes, and the index offsets and sequences that a search fetches again (M1B: 62-82 % of 3,749-51,762 reads, with a
  * median of 572-4,156 reads between). 24 MiB holds all that the logged runs asked again (their replay through the store
- * read 215-292 times and held at most 13.6-14.5 MiB asked again, of the 16S database's 14.2 MiB and the archive's file; a
- * model of the two lists read 213-294 times, where KEEP_BYTES alone read 372-2,590 times and 56 MiB no fewer): a database
- * of up to about that much is read once in such a run, a larger one keeps its places asked again last. A run that asks
- * nothing again (a file read in order, or one of more than KEEP_BYTES read in passes) keeps nothing more than KEEP_BYTES.
+ * read 215-292 times and held at most 13.6-14.9 MiB asked again, of the 16S database's 14.2 MiB and the archive's file; a
+ * model of the two lists read 213-294 times, where KEEP_BYTES alone read 372-2,590 times and 56 MiB no fewer). A place
+ * asked again while it is among the thread's last KEEP_BYTES read once stays, up to AGAIN_BYTES; a run that comes back to
+ * a place only after more than that reads it again. A run that asks nothing again (a file read in order, or one of more
+ * than KEEP_BYTES read in passes) keeps nothing more than KEEP_BYTES.
  */
 export const AGAIN_BYTES = 3 * KEEP_BYTES;
 const AGAIN_PIECES = AGAIN_BYTES / BLOCK_BYTES;

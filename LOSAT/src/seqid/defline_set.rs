@@ -358,6 +358,7 @@ pub fn seq_id_list<'a>(ids: &'a [ParsedSeqId], title_word: &[u8]) -> Cow<'a, [Pa
     Cow::Owned(list)
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:218-232
 /// Whether `GetSeqIdList` replaces one of `ids` with the first word of the generated title
 /// (`seq_id_list` with a word that is not empty: a `gnl|BL_ORD_ID` or `lcl|Subject_` id).
 pub fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
@@ -366,6 +367,7 @@ pub fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
         .any(|id| title_word_replaces(id, &mut fasta_form))
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:222-225
 /// Whether `GetSeqIdList` puts the title's first word in the place of `id`: a `general` id
 /// whose FASTA form holds `gnl|BL_ORD_ID`, or an id whose FASTA form holds `lcl|Subject_`.
 /// `fasta_form` holds the FASTA form afterwards (its earlier bytes are dropped).

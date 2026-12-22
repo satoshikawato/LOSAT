@@ -55,15 +55,16 @@ use crate::report::pairwise::psiblast_round::{
 };
 use crate::report::pairwise::{
     archive_section_aborts, blastp_section_frees, blastx_archive_anchored_stop,
-    blastx_section_hsps, empty_rows_stop, refuse_other_row_section, scan_mode_definition_bytes,
-    section_aborts, section_merge_stop, tblastn_section_hsps, tblastx_section_hsps,
-    write_blastn_pairwise_prolog, write_blastn_pairwise_report, write_blastp_epilog,
-    write_blastp_pairwise_prolog, write_blastp_pairwise_window, write_blastx_epilog,
-    write_blastx_pairwise_report, write_blastx_prolog, write_tblastn_pairwise_prolog,
-    write_tblastn_pairwise_report, write_tblastx_pairwise_prolog, write_tblastx_pairwise_report,
-    Ancillary, BlastnIntro, BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery,
-    BlastpPairwiseReport, BlastxPairwiseOptions, EmptyRowsStop, PairwiseConfig, PairwiseDatabase,
-    PairwiseEdge, PairwiseHit, PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
+    blastx_check_goes_on, blastx_checked_queries, blastx_section_hsps, empty_rows_stop,
+    refuse_other_row_section, scan_mode_definition_bytes, section_aborts, section_merge_stop,
+    tblastn_section_hsps, tblastx_section_hsps, write_blastn_pairwise_prolog,
+    write_blastn_pairwise_report, write_blastp_epilog, write_blastp_pairwise_prolog,
+    write_blastp_pairwise_window, write_blastx_epilog, write_blastx_pairwise_report,
+    write_blastx_prolog, write_tblastn_pairwise_prolog, write_tblastn_pairwise_report,
+    write_tblastx_pairwise_prolog, write_tblastx_pairwise_report, Ancillary, BlastnIntro,
+    BlastnPairwiseQuery, BlastnPairwiseReport, BlastpPairwiseQuery, BlastpPairwiseReport,
+    BlastxPairwiseOptions, PairwiseConfig, PairwiseDatabase, PairwiseEdge, PairwiseHit,
+    PairwiseView, TblastxPairwiseQuery, TblastxPairwiseReport,
 };
 use crate::report::query_anchored::aln_vec::{AlnMap, MapBuffers, TranslateNaToAa};
 use crate::report::query_anchored::{
@@ -3283,6 +3284,9 @@ fn validate_object_hits<'r>(
         // Whether NCBI's report gets to the merge of the queries' sections: not past a BLASTX
         // query whose report ends with NCBI's exception before its merge (`refuse_anchored_aborts`).
         let mut merges_reached = true;
+        // The queries whose sections the BLASTX writer's check asks (`blastx_checked_queries`):
+        // every query up to the last one with an HSP of length 0, with or without one itself.
+        let blastx_checked = blastx_checked_queries(view, zero_len_queries.iter().copied());
         for (q, pq) in planned.iter().enumerate() {
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnseq.cpp:213-260
             // A translated section (BLASTX, RPSTBLASTN, read as BLASTX's: `Translated::of`;
@@ -3310,12 +3314,15 @@ fn validate_object_hits<'r>(
                     .iter()
                     .any(|query| matches!(query, SeqKey::Subject(_)));
             // The section's check of the merge's free of an HSP of length 0
-            // (`refuse_anchored_aborts`): the BLASTX writer's rows' at every such HSP, as that
-            // writer asks it (`blastx_anchored_stop` reads the HSPs alone); the other rows' by
-            // BLASTP's model, of an ungapped protein search.
+            // (`refuse_anchored_aborts`): the BLASTX writer's rows' at every query that writer
+            // asks (`blastx_checked_queries`; `blastx_anchored_stop` reads the HSPs alone, so a
+            // query without such an HSP whose report ends with NCBI's exception ends the check);
+            // the other rows' by BLASTP's model, of an ungapped protein search, at such an HSP.
             let check_frees = merges_reached
-                && zero_len_queries[q]
-                && (translated == Some(Translated::Blastx) || (ungapped && !nucleotide));
+                && match translated {
+                    Some(Translated::Blastx) => q < blastx_checked,
+                    _ => zero_len_queries[q] && ungapped && !nucleotide,
+                };
             // The block's query (`QueryLookups::block_query`: the query's own record, an earlier
             // query Bioseq that holds its best id, or the sequence that a query location's Seq-id
             // finds), whose record the report shows (`Query=`, `Length=`) and whose length the
@@ -4538,10 +4545,11 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// writer's refusal (`query_anchored::merge_stop`).
 /// `found` tells whether the Bioseq that NCBI's scope finds for each subject is a protein
 /// (`section_found_proteins`), which the section's merge reads as the report does
-/// (`Hsps::set_subject_proteins`). `check_frees`: the section holds an HSP of length 0 whose free
-/// by the merge is checked (`validate_object_hits`: BLASTX's rows, an ungapped protein search's);
-/// `true` where NCBI's report of such a BLASTX query ends with its exception before the section's
-/// merge, so that no later query's merge is reached.
+/// (`Hsps::set_subject_proteins`). `check_frees`: the merge's free of an HSP of length 0 is
+/// checked (`validate_object_hits`: BLASTX's rows at every query that their writer's check asks,
+/// `pairwise::blastx_checked_queries`; an ungapped protein search's at a section with such an
+/// HSP); `true` where NCBI's report of a BLASTX query ends with its exception before the section's
+/// merge (`pairwise::blastx_check_goes_on`), so that no later query's merge is reached.
 #[allow(clippy::too_many_arguments)]
 fn refuse_anchored_aborts(
     view: PairwiseView,
@@ -4687,7 +4695,7 @@ fn refuse_anchored_aborts(
     // other program's: BLASTP's (`blastp_section_frees`; TBLASTN's and TBLASTX's searches delete
     // their HSPs of length 0, so only a made-up archive of theirs gets there).
     if rows == Some(Translated::Blastx) {
-        return match blastx_archive_anchored_stop(
+        let stop = blastx_archive_anchored_stop(
             view,
             sort,
             [num_descriptions, num_alignments],
@@ -4697,15 +4705,10 @@ fn refuse_anchored_aborts(
             parsed,
             !db_subjects,
         )
-        .map_err(io_error)?
-        {
-            Some(stop @ EmptyRowsStop::MergeFreesSegment) => Err(empty_rows_stop(
-                io::Error::other(stop),
-                crate::blastinput::app::Program::Blastx.name(),
-            )),
-            Some(_) => Ok(true),
-            None => Ok(false),
-        };
+        .map_err(io_error)?;
+        return blastx_check_goes_on(stop)
+            .map(|goes_on| !goes_on)
+            .map_err(|stop| empty_rows_stop(stop, crate::blastinput::app::Program::Blastx.name()));
     }
     if blastp_section_frees(
         view,

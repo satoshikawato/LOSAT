@@ -4497,6 +4497,40 @@ fn blastx_anchored_stop(
     Ok(frees.then_some(EmptyRowsStop::MergeFreesSegment))
 }
 
+/// How many of a call's queries, in its order, the BLASTX writer's check before the call's first
+/// byte asks `blastx_anchored_stop` of (`write_blastx_pairwise_report`; blast_formatter's
+/// `validate_object_hits` asks the same): none in the pairwise view (outfmt 0), else every query
+/// up to the last one with an HSP of length 0 (`rows_empty`, one flag per query:
+/// `PairwiseHit::rows_empty`), the only HSPs whose merge NCBI frees a segment of. A query before
+/// that one is asked whatever HSPs it has: its report may end with NCBI's exception before the
+/// later query's merge (`blastx_check_goes_on`).
+pub(crate) fn blastx_checked_queries(
+    view: PairwiseView,
+    mut rows_empty: impl DoubleEndedIterator<Item = bool> + ExactSizeIterator,
+) -> usize {
+    if view == PairwiseView::Pairwise {
+        return 0;
+    }
+    rows_empty
+        .rposition(|empty| empty)
+        .map_or(0, |last| last + 1)
+}
+
+/// Whether the BLASTX writer's check of the queries that `blastx_checked_queries` counts goes on
+/// past a query whose section's stop is `stop` (`blastx_anchored_stop`): a merge that frees a
+/// segment that it still reads is LOSAT's refusal (`EmptyRowsStop::MergeFreesSegment`, the error,
+/// which `empty_rows_stop` maps); a stop before the merge (a sort's, the description table's or a
+/// Dense-seg's exception, which the report writes) ends the run at that query, so no later query's
+/// merge is reached (`false`: the check ends). The one step of the writer's check and of
+/// blast_formatter's (`validate_object_hits`).
+pub(crate) fn blastx_check_goes_on(stop: Option<EmptyRowsStop>) -> io::Result<bool> {
+    match stop {
+        Some(stop @ EmptyRowsStop::MergeFreesSegment) => Err(io::Error::other(stop)),
+        Some(_) => Ok(false),
+        None => Ok(true),
+    }
+}
+
 /// `blastx_anchored_stop` of the query-anchored section (`view`) of query `q_idx` of a BLASTX
 /// archive, asked by blast_formatter before its object's first byte (`validate_object_hits`):
 /// the model of the BLASTX writer's own check (`write_blastx_pairwise_report`), so that the
@@ -4505,8 +4539,9 @@ fn blastx_anchored_stop(
 /// the `seq_` scores that `-sorthits 3` compares (`PairwiseConfig::seq_scores`), grouped by the
 /// report's joins of `parsed` (`section_joins`) and sorted by `sort` (`PairwiseView::report_sort`)
 /// as the writer's group (`QueryGroup::for_sections`); `counts` = `[num_descriptions,
-/// num_alignments]`; `remaps`: `-subject`'s Seq-loc mapper (no database). `None` for a section
-/// without an HSP of length 0.
+/// num_alignments]`; `remaps`: `-subject`'s Seq-loc mapper (no database). Asked of every query that
+/// the writer asks (`blastx_checked_queries`), with or without an HSP of length 0, as the writer
+/// asks it; `None` in the pairwise view (outfmt 0).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn blastx_archive_anchored_stop(
     view: PairwiseView,
@@ -4518,7 +4553,7 @@ pub(crate) fn blastx_archive_anchored_stop(
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     remaps: bool,
 ) -> io::Result<Option<EmptyRowsStop>> {
-    if view == PairwiseView::Pairwise || !rows.0.iter().any(PairwiseHit::rows_empty) {
+    if view == PairwiseView::Pairwise {
         return Ok(None);
     }
     let sort = view.report_sort(sort);
@@ -8305,26 +8340,29 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     }
     // A query-anchored section (outfmt 1 to 4) whose merge NCBI BLAST+ frees a segment in is
     // refused before the call's first byte, unless the report of a query before it ends with
-    // NCBI's exception (`blastx_anchored_stop`); only HSPs of length 0 get there.
-    if config.view != PairwiseView::Pairwise && hits.iter().any(PairwiseHit::rows_empty) {
-        for query_hits in &by_query {
-            let Some(group) =
-                super::x_pairwise_par::QueryGroup::for_sections(query_hits, &[], &sections)
-            else {
-                continue;
-            };
-            match blastx_anchored_stop(
-                config.sort,
-                [options.num_descriptions, options.num_alignments],
-                &group,
-                database.is_none(),
-            )? {
-                Some(EmptyRowsStop::MergeFreesSegment) => {
-                    return Err(io::Error::other(EmptyRowsStop::MergeFreesSegment))
-                }
-                Some(_) => break,
-                None => {}
-            }
+    // NCBI's exception (`blastx_anchored_stop`); only HSPs of length 0 get there, so the check asks
+    // the queries up to the last one with such an HSP (`blastx_checked_queries`) and ends at the
+    // first whose report stops before its merge (`blastx_check_goes_on`).
+    let checked = blastx_checked_queries(
+        config.view,
+        by_query
+            .iter()
+            .map(|query_hits| query_hits.iter().any(|(_, hit)| hit.rows_empty())),
+    );
+    for query_hits in &by_query[..checked] {
+        let Some(group) =
+            super::x_pairwise_par::QueryGroup::for_sections(query_hits, &[], &sections)
+        else {
+            continue;
+        };
+        let stop = blastx_anchored_stop(
+            config.sort,
+            [options.num_descriptions, options.num_alignments],
+            &group,
+            database.is_none(),
+        )?;
+        if !blastx_check_goes_on(stop)? {
+            break;
         }
     }
     // The queries' reports, by the shared writer of the pairwise reports (`x_pairwise_par`). The

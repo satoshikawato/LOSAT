@@ -1,10 +1,9 @@
 <script setup lang="ts">
 // A FASTA file of the Descriptions or of the Alignments (fasta-files.ts): while one is written, what it does, how far it
 // is, and its Cancel, in both places, as the next file waits for it; then its result where it was asked: its name, size
-// and count, the HSPs that it does not have and why, and the sequences that a record's end cut.
+// and count, and the HSPs that it does not have and why.
 import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
 import type { NotWritten } from '../application/sequence-files';
-import type { Interval } from '../domain/coordinates';
 import { savedText, type FastaFiles } from './fasta-files';
 import { formatCount, formatCounted } from './format';
 import LosatLoader from './LosatLoader.vue';
@@ -24,13 +23,11 @@ const far = computed(() => {
 const result = computed(() => (props.files.asked.value?.place === props.place ? props.files.asked.value.result : undefined));
 const summary = computed(() => (result.value?.ok ? result.value.summary : undefined));
 const problem = computed(() => (result.value === undefined ? undefined : props.files.problem(result.value)));
-const clipped = computed(() => summary.value?.clipped ?? []);
 
 const hspsText = (hsps: readonly string[]) =>
   `${hsps.length === 1 ? 'HSP' : 'HSPs'} ${hsps.slice(0, LISTED).join(', ')}${hsps.length > LISTED ? ` and ${formatCount(hsps.length - LISTED)} more` : ''}`;
 const placeOf = ({ runNumber, round, hsps }: Pick<NotWritten, 'runNumber' | 'round' | 'hsps'>) =>
   `Run ${runNumber}, ${round === 0 ? '' : `round ${round}, `}${hspsText(hsps)}`;
-const range = ({ from, to }: Interval) => `${from} to ${to}`;
 
 const hasFocus = () => root.value?.contains(document.activeElement) === true;
 let focusInside = false;
@@ -57,16 +54,6 @@ onUpdated(() => {
         <ul>
           <li v-for="(entry, i) in summary.notWritten.slice(0, LISTED)" :key="i" data-testid="fasta-not-written">{{ placeOf(entry) }}: {{ entry.reason }}</li>
           <li v-if="summary.notWritten.length > LISTED" class="muted">and {{ formatCount(summary.notWritten.length - LISTED) }} more</li>
-        </ul>
-      </template>
-      <template v-if="clipped.length > 0">
-        <p>Shorter than asked, as the sequence ends there:</p>
-        <ul>
-          <li v-for="(clip, i) in clipped.slice(0, LISTED)" :key="i" data-testid="fasta-clipped">
-            {{ clip.name }} ({{ placeOf(clip) }}): {{ range(clip.actual) }} of {{ formatCount(clip.recordLength) }}&nbsp;{{ clip.unit }}, asked
-            {{ range(clip.requested) }}
-          </li>
-          <li v-if="clipped.length > LISTED" class="muted">and {{ formatCount(clipped.length - LISTED) }} more</li>
         </ul>
       </template>
     </div>

@@ -4,13 +4,11 @@
 // reader, export-writer.ts writes the file). What cannot be written is listed with its reason (`notWritten`), and the
 // rest is written, as it is read, so that neither a file nor a long record is held whole.
 import type { InputRole } from 'losat/domain';
-import { isClipped } from '../domain/coordinates';
 import {
   EXTRACTION_READ_RESIDUES,
   extractionFasta,
   extractionTarget,
   planExtraction,
-  recordLabel,
   type ExtractedHsp,
   type RunRef,
 } from '../domain/extraction';
@@ -51,17 +49,7 @@ export async function writeSequences(
       await writer.bytes(block);
     }
   });
-  return {
-    ...{ output: 'sequences', fileName, role, hsps: sources.length, sequences: plan.pieces.length, bytes, notWritten },
-    clipped: plan.pieces
-      .filter((piece) => isClipped(piece.interval))
-      .map(({ interval, recordId, runNumber, round, role, position, source, hsps, recordLength, unit }) => ({
-        name: recordLabel(recordId, { role, position }),
-        ...{ runNumber, round, role, position, source, hsps, recordLength, unit },
-        requested: interval.requested,
-        actual: interval.actual,
-      })),
-  };
+  return { output: 'sequences', fileName, role, hsps: sources.length, sequences: plan.pieces.length, bytes, notWritten };
 }
 
 /**

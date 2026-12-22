@@ -11,8 +11,8 @@
 // is a file that could not be written, and the screen gives the remedy.
 import { failureText, type InputRole, type ProgramId } from 'losat/domain';
 import { isUnavailable, UnavailableError } from 'losat/ports';
-import type { HspCoordinates, Interval } from '../domain/coordinates';
-import type { ExtractionJoin, ExtractionRegion, ResidueSource } from '../domain/extraction';
+import type { HspCoordinates } from '../domain/coordinates';
+import type { ExtractionJoin, ExtractionRegion } from '../domain/extraction';
 import type { ResidueUnit } from '../domain/programs';
 import type { QueryFileSnapshot, RunSnapshot } from '../domain/run';
 import type { Downloader } from '../ports/download';
@@ -71,23 +71,6 @@ export interface NotWritten {
   readonly reason: string;
 }
 
-/** A sequence that a record's end cut. */
-export interface ClippedSequence {
-  /** The record's name in the header (`recordLabel`). */
-  readonly name: string;
-  readonly runNumber: number;
-  readonly round: number;
-  readonly role: InputRole;
-  /** The record's position in the run's input of `role`, from 0. */
-  readonly position: number;
-  readonly source: ResidueSource;
-  readonly hsps: readonly string[];
-  readonly requested: Interval;
-  readonly actual: Interval;
-  readonly recordLength: number;
-  readonly unit: ResidueUnit;
-}
-
 /** What `extract` wrote. */
 export interface SequencesSummary {
   readonly output: 'sequences';
@@ -99,8 +82,6 @@ export interface SequencesSummary {
   readonly sequences: number;
   readonly bytes: number;
   readonly notWritten: readonly NotWritten[];
-  /** The sequences that a record's end cut, with the interval asked for and the one written. */
-  readonly clipped: readonly ClippedSequence[];
 }
 
 /**
@@ -117,10 +98,6 @@ export interface SequenceFilesState {
   readonly busy?: 'sequences';
   /** How far the file being written is: of the records whose letters it needs, each once (`records`), those that have been read. None until that is known. */
   readonly progress?: { readonly read: number; readonly records: number };
-  /** Why the last file was refused or failed. */
-  readonly message?: string;
-  /** The last file written. */
-  readonly last?: SequencesSummary;
 }
 
 export interface ExtractOptions {
@@ -195,24 +172,19 @@ export class SequenceFiles {
     if (chosen.length === 0) return this.refuse('Select one or more sequences.');
     const refused = this.refusal(chosen);
     if (refused !== undefined) return this.refuse(refused);
-    this.set({ busy: 'sequences', message: undefined });
+    this.set({ busy: 'sequences' });
     const { signal } = (this.writing = new AbortController());
-    const ended = { busy: undefined, progress: undefined };
     const progress = lastOfEach<NonNullable<SequenceFilesState['progress']>>(this.deps.progressMs ?? PROGRESS_MS, (now) => this.set({ progress: now }));
     try {
       const summary = await write(signal, (read, records) => progress.give({ read, records })).finally(progress.end);
-      this.set({ ...ended, last: summary });
       return { ok: true, summary };
     } catch (error) {
-      if (signal.aborted) {
-        this.set(ended);
-        return { ok: false, cancelled: true, message: 'The sequences were not written: cancelled.' };
-      }
+      if (signal.aborted) return { ok: false, cancelled: true, message: 'The sequences were not written: cancelled.' };
       const message = `The sequences could not be written: ${failureText(error).message}`;
-      this.set({ ...ended, message });
       return { ok: false, message, ...(isUnavailable(error) ? { unavailable: true as const } : {}) };
     } finally {
       this.writing = undefined;
+      this.set({ busy: undefined, progress: undefined });
     }
   }
 
@@ -232,7 +204,6 @@ export class SequenceFiles {
   }
 
   private refuse(message: string): { readonly ok: false; readonly message: string } {
-    this.set({ message });
     return { ok: false, message };
   }
 

@@ -8,7 +8,7 @@ import type { ExtractOptions, OutputResult, SequenceFiles, SequenceFilesState, S
 import { told } from '../../src/ui/announcer';
 import { FASTA_FILES, fastaFiles, savedText } from '../../src/ui/fasta-files';
 
-const SEQUENCES: SequencesSummary = { output: 'sequences', fileName: 'run-3.sequences.fa', role: 'subject', hsps: 4, sequences: 3, bytes: 485, notWritten: [], clipped: [] };
+const SEQUENCES: SequencesSummary = { output: 'sequences', fileName: 'run-3.sequences.fa', role: 'subject', hsps: 4, sequences: 3, bytes: 485, notWritten: [] };
 const EXTRACT = { sources: [], fileName: 'run-3.sequences.fa', region: { kind: 'whole' } } as unknown as ExtractOptions;
 const LIST = 'run-1/0/0';
 const SUBJECT = 'run-1/0/0/subject 2';

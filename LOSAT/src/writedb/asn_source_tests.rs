@@ -909,17 +909,19 @@ fn a_query_entry_takes_the_feature_index_only_where_it_answers_a_title() {
                 let mut quiet = |_: &[u8]| {};
                 match make_asn_bioseq_title(
                     at,
-                    &slot.ids,
-                    &slot.descr,
-                    &ancestors,
-                    inst,
-                    shape,
-                    &no_ref_chain,
-                    index,
-                    TitleFlags {
-                        leave_prefix_suffix: false,
-                        fasta_format: true,
+                    &TitleBioseq {
+                        ids: &slot.ids,
+                        bio_descr: &slot.descr,
+                        ancestors: &ancestors,
+                        inst,
+                        shape,
+                        refs: &no_ref_chain,
+                        flags: TitleFlags {
+                            leave_prefix_suffix: false,
+                            fasta_format: true,
+                        },
                     },
+                    index,
                     &mut quiet,
                 ) {
                     Ok(made) => format!(

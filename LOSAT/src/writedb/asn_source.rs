@@ -12,7 +12,7 @@ use std::io::Read;
 use super::asn_defline::{
     generate_asn_bioseq_title, is_autodef_options_user, lone_titles_without_index,
     make_asn_bioseq_title, no_ref_chain, AsnTitle, BioseqDescrs, BioseqShape, HandleKey,
-    TitleFlags, TseFeatureIndex,
+    TitleBioseq, TitleFlags, TseFeatureIndex,
 };
 use super::bioseq::SeqData;
 use super::deflines::best_non_local_rank;
@@ -395,8 +395,8 @@ impl SeqEntrySource {
             Some(Value::Enum(v)) => *v,
             _ => 0,
         };
-        let is_aa = mol == 3;
-        let is_na = matches!(mol, 1 | 2 | 4);
+        let shape = BioseqShape::of_parts(mol, repr, length);
+        let BioseqShape { is_aa, is_na, .. } = shape;
 
         let ancestors = self.ancestor_descrs(slot.parent_set);
         let passed = self.ref_passed.borrow();
@@ -407,15 +407,15 @@ impl SeqEntrySource {
             pick_order: title_pick_order,
         } = generate_asn_bioseq_title(
             bio_idx,
-            &slot.ids,
-            &slot.descr,
-            &ancestors,
-            &slot.inst,
-            is_aa,
-            is_na,
-            repr,
-            length,
-            &refs,
+            &TitleBioseq {
+                ids: &slot.ids,
+                bio_descr: &slot.descr,
+                ancestors: &ancestors,
+                inst: &slot.inst,
+                shape,
+                refs: &refs,
+                flags: TitleFlags::default(),
+            },
             self.features.as_deref(),
             warn,
         )?;
@@ -705,17 +705,19 @@ fn slot_titles(
         |leave_prefix_suffix: bool| -> Result<Result<Defline, UnknownEncoding>, LoneTitleEnd> {
             let made = make_asn_bioseq_title(
                 0,
-                ids,
-                descr,
-                &[],
-                inst,
-                shape,
-                &no_ref_chain,
-                index,
-                TitleFlags {
-                    leave_prefix_suffix,
-                    fasta_format: false,
+                &TitleBioseq {
+                    ids,
+                    bio_descr: descr,
+                    ancestors: &[],
+                    inst,
+                    shape,
+                    refs: &no_ref_chain,
+                    flags: TitleFlags {
+                        leave_prefix_suffix,
+                        fasta_format: false,
+                    },
                 },
+                index,
                 &mut quiet,
             )
             .map_err(|_| LoneTitleEnd::Makeblastdb)?;

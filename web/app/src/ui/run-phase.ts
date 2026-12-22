@@ -1,7 +1,7 @@
 // The words of a run that has not finished (RunStatus.vue). A run that prints the command line's help or version in place of a
 // search (`RunSnapshot.prints`, line WQA's D14) runs no search, so its status says "Printing" and its warning "the run" (line
 // WQA's D20 round 3, 2026-11-23).
-import type { AnyRunView, FormatJobView } from '../application/coordinator';
+import type { AnyRunView, FormatJobView, LettersJobView } from '../application/coordinator';
 import { isTerminal, type RunStatus } from '../domain/run';
 
 const LABELS: Readonly<Record<RunStatus, string>> = {
@@ -27,12 +27,19 @@ export function tabWarning(printed: boolean, tool = false): string {
 }
 
 /**
- * What waits for the engine waits for (runs and the outputs made from runs' archives take it one at a time): the output
- * being made (`Waiting for outfmt 5 of run 3`), else the run that has it (`Waiting for run 3`); undefined when none has it.
+ * What waits for the engine waits for (runs, the outputs made from runs' archives and the letters read from runs'
+ * databases take it one at a time): the output being made (`Waiting for outfmt 5 of run 3`), the letters being read
+ * (`Waiting for the sequences of run 3`), else the run that has it (`Waiting for run 3`); undefined when none has it.
  */
-export function waitingFor(runs: readonly AnyRunView[], formats: readonly FormatJobView[] | undefined): string | undefined {
+export function waitingFor(
+  runs: readonly AnyRunView[],
+  formats: readonly FormatJobView[] | undefined,
+  letters: readonly LettersJobView[] | undefined,
+): string | undefined {
   const making = formats?.find((job) => job.startedAt !== undefined);
   if (making !== undefined) return `Waiting for outfmt ${making.value} of run ${making.runNumber}`;
+  const reading = letters?.find((job) => job.startedAt !== undefined);
+  if (reading !== undefined) return `Waiting for the sequences of run ${reading.runNumber}`;
   const run = runs.find((other) => !isTerminal(other.status) && other.status !== 'queued');
   return run === undefined ? undefined : `Waiting for run ${run.snapshot.number}`;
 }

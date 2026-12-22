@@ -6,11 +6,10 @@
 // table has cells empty to the eye, which say why in their title and to screen readers), its
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
 // engine's order. A check box marks a subject, as NCBI's, for the band's "Download" (the subjects' sequences as FASTA),
-// which takes every HSP of a marked subject that the table lists, also those that a view filter hides. A search of a
-// database (-db) has neither: the page does not read its subjects' letters (`offersSequenceFiles`).
+// which takes every HSP of a marked subject that the table lists, also those that a view filter hides, of a search of
+// FASTA subjects and of a database (-db) alike.
 import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import type { ResultsBrowser, ResultsState } from '../application/results';
-import { offersSequenceFiles } from '../application/sequence-files';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
 import { announce } from './announcer';
@@ -37,7 +36,7 @@ function sortBy(key: SubjectSortKey, descending: boolean): void {
 }
 
 /** Whether the run's subjects have the check boxes and "Download". */
-const offers = computed(() => props.state.loaded !== undefined && offersSequenceFiles(props.state.loaded.run.snapshot));
+const offers = computed(() => props.state.loaded !== undefined);
 const list = computed(() => subjectList(props.state));
 const marksHere = computed<ReadonlySet<number>>(() => (marks.value.list === list.value ? marks.value.sIdxs : new Set()));
 /** The marked subjects that the table lists, in its order: a filter that hides one takes it out of the count and of the files. */

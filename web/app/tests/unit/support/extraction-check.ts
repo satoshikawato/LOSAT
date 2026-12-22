@@ -158,7 +158,7 @@ export async function checkExtraction(run: Searched, flanks = { left: 90, right:
       // NCBI's header (web-publish DECISIONS 69): `{id}:{from}-{to} {title}`, the space kept without a title. The subject's
       // title is the one that the run's results show, which begins with the ID in outfmt 0. The results show no title of the
       // query, and that of a subject found as a query is the query's.
-      const place = `${recordLabel(run.sources[i]![role].id, { role, position: position(i) })}:${from}-${to}`;
+      const place = `${recordLabel(run.sources[i]![role].id, { role, source: role, position: position(i) })}:${from}-${to}`;
       const { title } = rows[i]!;
       const own = title === subject.id ? '' : title.startsWith(`${subject.id} `) ? title.slice(subject.id.length + 1) : title;
       if (role === 'subject' && foundAs == null) expect(hits[i]!.header, where(i)).toBe(`${place} ${own}`);

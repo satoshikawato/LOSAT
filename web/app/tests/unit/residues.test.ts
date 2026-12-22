@@ -55,7 +55,7 @@ function setup() {
     digest: sha256Hex,
   });
   const open = (signal?: AbortSignal) =>
-    openRunResidues({ run: (runId) => find(coordinator, runId), data }, signal);
+    openRunResidues({ run: (runId) => find(coordinator, runId), lettersTurn: (...args) => coordinator.lettersTurn(...args), data }, signal);
   /** The reading of a file that asks once. */
   const read = (signal?: AbortSignal): ReadResidues => (requests, onTitle) => open(signal).read(requests, onTitle);
   return { engine, reader, data, coordinator, open, read };

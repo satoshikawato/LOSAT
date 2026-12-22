@@ -16,8 +16,8 @@
 //   {id} is the ID that the results show; {from}-{to} the extracted interval (1-based, both ends included, from <= to,
 //   whatever the strand); {title} the record's definition line without its ID, empty for a record without one (NCBI's
 //   writer keeps the space before it then too). Two sequences of one interval have the same header. The records are
-//   those of the run's own FASTA inputs: the subjects of a run of -db are not read here (their letters are in the
-//   database, which the page does not read).
+//   those of the run's own FASTA inputs, and the subjects of a run of -db, which are read by OID from its database; where
+//   a database has several definition lines for one sequence, the title is that of the ID that the results show.
 //
 // Letters are wrapped at 80 per line, as in NCBI's files. `extractionFasta` writes the sequences as it reads the letters: each record is
 // read once for all its sequences, and a sequence longer than one read is written in parts, so what is held does not
@@ -54,7 +54,7 @@ export const EXTRACTION_READ_RECORDS = 100_000;
 /** The HSP record fields that extraction uses (docs/web/abi_v2.md §8; `HspRecord` has them all). */
 export interface ExtractedHsp extends HspCoordinates {
   readonly q_idx: number;
-  /** The subject's position in the run's subject input. */
+  /** The subject's position in the run's subject input, or its OID in the database of a run of -db. */
   readonly s_idx: number;
   readonly rank: number;
   /** The PSI-BLAST round (1, 2, ...); absent, null or 0 in a run without rounds. */
@@ -67,6 +67,8 @@ export interface RunRef {
   /** The run's number in the working session (`RunSnapshot.number`). */
   readonly number: number;
   readonly program: ProgramId;
+  /** The run searched a database (`-db`; `RunSnapshot.database`): its HSPs' `s_idx` are OIDs. */
+  readonly database?: boolean;
 }
 
 /** A record of a run as its results show it. */
@@ -79,8 +81,8 @@ export interface ShownRecord {
   readonly foundAs?: number;
 }
 
-/** Where the letters of a record are: the run's input of this role (the query's for a subject found as a query). */
-export type ResidueSource = InputRole;
+/** Where the letters of a record are: the run's input of this role (the query's for a subject found as a query), or its database. */
+export type ResidueSource = InputRole | 'database';
 
 /** One HSP on one of its records (query or subject). */
 export interface ExtractionTarget {
@@ -89,7 +91,7 @@ export interface ExtractionTarget {
   /** The PSI-BLAST round of the HSP, 0 without rounds. */
   readonly round: number;
   readonly role: InputRole;
-  /** The record's position in the run's input of `role`: the HSP's `q_idx` or `s_idx`. */
+  /** The record's position in the run's input of `role`, or its OID (`source` 'database'): the HSP's `q_idx` or `s_idx`. */
   readonly position: number;
   /** Where the record's letters are read: the query's for a subject found as a query (`foundAs`). */
   readonly source: ResidueSource;
@@ -137,9 +139,9 @@ export interface ExtractionPlan {
 export interface ResidueRequest {
   readonly runId: string;
   readonly source: ResidueSource;
-  /** The record's position in the input `source`. */
+  /** The record's position in the input `source`, or its OID in the run's database. */
   readonly position: number;
-  /** The ID that the results show. */
+  /** The ID that the results show, which tells the title to take where a database has several for one sequence. */
   readonly id: string;
   /** The record's length, which its reading must find. */
   readonly length: number;
@@ -150,7 +152,7 @@ export interface ResidueRequest {
 /**
  * Reads records: gives the letters of the requests' intervals, one after another, in the order of the requests and of
  * their intervals, in chunks of any size. It rejects where a record does not have the letters that its request says. The
- * requests on one input come one after another, by rising position, so that one pass over it gives them.
+ * requests on one input or database come one after another, by rising position, so that one pass over it gives them.
  * `onTitle` is given the title of the `k`th request before the first of its letters: the bytes of its definition line after the
  * ID, none for a record without a title.
  */
@@ -158,17 +160,20 @@ export type ReadResidues = (requests: readonly ResidueRequest[], onTitle?: (k: n
 
 /**
  * The name of a record in extraction headers, on one line: its ID, or for a record without one the name of its place:
- * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject).
+ * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject), `gnl|BL_ORD_ID|OID` in a database.
  */
-export function recordLabel(id: string, place: Pick<ExtractionPiece, 'role' | 'position'>): string {
+export function recordLabel(id: string, place: Pick<ExtractionPiece, 'role' | 'position' | 'source'>): string {
   if (id !== '') return id.replace(/\p{Cc}/gu, ' ');
+  if (place.source === 'database') return `gnl|BL_ORD_ID|${place.position}`;
   return `${place.role === 'query' ? 'Query' : 'Subject'}_${place.position + 1}`;
 }
 
-/** A record in a sentence, as the headers count it: "query record 3". */
-const recordWords = ({ role, position }: Pick<ExtractionTarget, 'role' | 'position'>): string => `${role} record ${position + 1}`;
+/** A record in a sentence, as the headers count it: "query record 3", "subject OID 40312". */
+const recordWords = ({ role, position, source }: Pick<ExtractionTarget, 'role' | 'position' | 'source'>): string =>
+  source === 'database' ? `subject OID ${position}` : `${role} record ${position + 1}`;
 
-const sourceOf = (role: InputRole, foundAs?: number): ResidueSource => (role === 'query' || foundAs !== undefined ? 'query' : 'subject');
+const sourceOf = (run: RunRef, role: InputRole, foundAs?: number): ResidueSource =>
+  role === 'query' || foundAs !== undefined ? 'query' : run.database === true ? 'database' : 'subject';
 
 /** The target of an HSP on its query or subject record. */
 export function extractionTarget(run: RunRef, hsp: ExtractedHsp, role: InputRole, record: ShownRecord): ExtractionTarget {
@@ -179,7 +184,7 @@ export function extractionTarget(run: RunRef, hsp: ExtractedHsp, role: InputRole
     round: hsp.round ?? 0,
     role,
     position: role === 'query' ? hsp.q_idx : hsp.s_idx,
-    source: sourceOf(role, record.foundAs),
+    source: sourceOf(run, role, record.foundAs),
     ...(record.foundAs === undefined ? {} : { foundAs: record.foundAs }),
     recordId: record.id,
     recordLength: record.length,
@@ -252,7 +257,7 @@ export function residueRequests(plan: ExtractionPlan): { readonly requests: read
     }
     const request = wanted[index]!;
     if (request.length !== piece.recordLength) {
-      const read = recordWords({ role: piece.foundAs === undefined ? piece.role : 'query', position });
+      const read = recordWords({ role: piece.foundAs === undefined ? piece.role : 'query', position, source: piece.source });
       throw new Error(`the sequences of ${read} of run ${piece.runNumber} disagree about its length`);
     }
     request.intervals.push(piece.interval.actual);
@@ -409,7 +414,7 @@ function checkCount(count: number, expected: number): void {
 }
 
 /** The header line of a sequence, without `>`, its record's title and the line end; see the file comment. */
-export function sequenceHeader(piece: Pick<ExtractionPiece, 'recordId' | 'role' | 'position' | 'interval' | 'region'>): string {
+export function sequenceHeader(piece: Pick<ExtractionPiece, 'recordId' | 'role' | 'position' | 'source' | 'interval' | 'region'>): string {
   const name = recordLabel(piece.recordId, piece);
   return piece.region === 'whole' ? name : `${name}:${intervalText(piece.interval.actual)}`;
 }

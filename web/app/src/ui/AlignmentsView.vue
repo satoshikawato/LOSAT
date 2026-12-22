@@ -6,14 +6,13 @@
 // section as written. The selected HSP's block holds W4's detail (its outfmt 6 row, and why outfmt
 // 0 does not show it). Nothing of the alignment is drawn again here. The band of the subject has NCBI's "Download" of
 // that subject's sequence as FASTA (FastaDownload.vue, as the Descriptions' for the marked subjects), and the state of
-// its file; a search of a database (-db) has none, as its Descriptions (`offersSequenceFiles`).
+// its file, for a search of FASTA subjects and of a database (-db) alike.
 //
 // A pair may have thousands of HSPs: the blocks are the selected Range and up to 25 on each side
 // (more on request), and a block reads its section only when it comes into view. Sections that
 // arrive in the same frame are shown together, so that the page is measured once a frame.
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
-import { offersSequenceFiles } from '../application/sequence-files';
 import { flagGiven, windowAround } from '../domain/result-index';
 import FastaDownload from './FastaDownload.vue';
 import FastaFileStatus from './FastaFileStatus.vue';
@@ -39,7 +38,7 @@ const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props
 /** The subject's position in the Descriptions' order. */
 const position = computed(() => props.state.subjects.findIndex((s) => s.sIdx === props.state.sIdx));
 /** Whether the subject has NCBI's "Download"; the subject that it takes, and where its file is asked. */
-const offers = computed(() => props.state.loaded !== undefined && offersSequenceFiles(props.state.loaded.run.snapshot));
+const offers = computed(() => props.state.loaded !== undefined);
 const shownSubject = computed<readonly number[]>(() => (subject.value === undefined ? [] : [subject.value.sIdx]));
 const place = computed(() => (subject.value === undefined ? '' : subjectPlace(props.state, subject.value.sIdx)));
 /** Its button gets the focus back from the file's Cancel. */

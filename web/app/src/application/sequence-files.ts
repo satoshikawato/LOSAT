@@ -1,11 +1,11 @@
 // The FASTA files of the letters of hits (design §11.4): NCBI's "FASTA (complete sequence)" and "FASTA (aligned sequences)"
 // of the Descriptions' marked subjects and of the subject that the Alignments show. This is their one writer: each file
 // names its HSPs (`HitSource`, from `ResultsBrowser.hitSources`), domain/extraction.ts plans the intervals of their
-// records, and `residues` gives the letters, read by the engine's reader from the run's own input. What cannot be written
-// is listed with its reason (`notWritten`), and the rest is written.
+// records, and `residues` gives the letters, read by the engine's reader from the run's own input, or for the subjects of a
+// search of a database (`-db`) by blastdbcmd from the database's files. What cannot be written is listed with its reason
+// (`notWritten`), and the rest is written.
 //
-// Only a completed run has HSPs to write. The subjects of a search of a database (`-db`) are in its files, whose letters
-// the page does not read: no file is written of them. A file is written as it is read, through the writer of the exports
+// Only a completed run has HSPs to write. A file is written as it is read, through the writer of the exports
 // (design §12.1), so that neither a file nor a long record is held whole; one file at a time. The writing itself
 // (sequence-writing.ts) loads on the first Download, so that the page's first load does not carry it: a load that fails
 // is a file that could not be written, and the screen gives the remedy.
@@ -14,7 +14,7 @@ import { isUnavailable, UnavailableError } from 'losat/ports';
 import type { HspCoordinates, Interval } from '../domain/coordinates';
 import type { ExtractionJoin, ExtractionRegion, ResidueSource } from '../domain/extraction';
 import type { ResidueUnit } from '../domain/programs';
-import type { QueryFileSnapshot, RunSnapshot } from '../domain/run';
+import type { QueryFileSnapshot } from '../domain/run';
 import type { Downloader } from '../ports/download';
 import type { AppState, RunView } from './coordinator';
 import type { ResidueSources } from './residues';
@@ -146,13 +146,6 @@ export interface SequenceFilesDeps {
   /** `PROGRESS_MS`; tests lower it, and 0 tells every count. */
   readonly progressMs?: number;
 }
-
-/**
- * Whether the results of a run offer the files of their subjects' letters ("Download" in the Descriptions and the
- * Alignments): not for a search of a database (`-db`), whose letters the page does not read (`DATABASE_SUBJECTS`,
- * sequence-writing.ts).
- */
-export const offersSequenceFiles = (snapshot: Pick<RunSnapshot, 'database'>): boolean => snapshot.database === undefined;
 
 const INITIAL: SequenceFilesState = Object.freeze<SequenceFilesState>({});
 

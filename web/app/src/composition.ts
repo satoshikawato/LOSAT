@@ -198,6 +198,7 @@ export function createApp(options: AppOptions = {}): App {
         const run = coordinator.state.get().runs.find((each) => each.snapshot.runId === runId);
         return run === undefined || isToolRun(run) ? undefined : run;
       },
+      lettersTurn: (runId, until) => coordinator.lettersTurn(runId, until),
       data,
     },
     downloader,

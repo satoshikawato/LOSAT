@@ -150,7 +150,7 @@ export function engineSession(bytes: Uint8Array) {
   const saved: SavedFile[] = [];
   const files = new SequenceFiles({
     runs: coordinator.state,
-    residues: { run: find, data },
+    residues: { run: find, lettersTurn: (...args) => coordinator.lettersTurn(...args), data },
     downloader: memoryDownloader((file) => saved.push(file)),
   });
 

@@ -5245,8 +5245,9 @@ impl ListedTitles<'_> {
     /// as a query (`HitLoads::found_in`): NCBI's scope gives that query, not a loaded holder, for
     /// the subject's Seq-align id there (`CallReads::found`), so the query's record
     /// (`report_prep::HeldLetters::found`) and the holder's would both claim one (query, rank).
-    /// `HitLoads::record_scopes` leaves such scopes out; a held report loads at its arrival's
-    /// scope without that check (line DBID hlb O-3), so release builds refuse it too.
+    /// `HitLoads::record_scopes` leaves such scopes out; a held report loads in the scope of its
+    /// making without that check (line DBID hlb O-3, `CallScopes::made`), so release builds
+    /// refuse it too.
     fn keep_shown(
         &self,
         shown: &mut ShownRecords,

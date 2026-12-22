@@ -25,7 +25,7 @@ use super::archive_out;
 use super::formatter_options::FormatterOptions;
 use super::formatting::{extract_formatting, sam_check};
 use super::refusals::{self, Refusal};
-use super::search_program::{blast_type, program_type};
+use super::search_program::{blast_type, program_type, ProgramType};
 use super::{Options, PROGRAM};
 use crate::algorithm::common::database::{
     database_error, database_error_of, list_warning_line, open_search_database, pairwise_database,
@@ -171,15 +171,18 @@ pub(crate) struct ArchiveDatabases {
     /// Those options name a filtering algorithm (`db_filtering_algorithm_id` other than -1),
     /// whose description `opened_database` reads of each database.
     filtering: bool,
+    /// The program of those options (`program_type`), which decides what SAM and the organism
+    /// report read of each database (`SubjectReads::of`); none where they were not read.
+    program: Option<ProgramType>,
 }
 
 impl ArchiveDatabases {
     /// What the run of `run_use` (the command line's, `log_inputs::db_use`) can open of the
-    /// files of each database: that, and what the archive's options ask
+    /// files of each database: that, and what the archive's options ask and their program decides
     /// (`DbUse::note_archive_options`).
     pub(crate) fn use_of(&self, run_use: DbUse) -> DbUse {
         let mut db_use = run_use;
-        db_use.note_archive_options(self.taxid_list, self.filtering);
+        db_use.note_archive_options(self.taxid_list, self.filtering, self.program);
         db_use
     }
 }
@@ -221,6 +224,7 @@ pub(crate) fn archive_databases(path: &OsStr) -> ArchiveDatabases {
             }
             found.taxid_list = is_set(&options.taxid_list);
             found.filtering = options.db_filtering_algorithm_id.is_some_and(|id| id != -1);
+            found.program = Some(program_type(options.program));
         }
         if let Subject::Database(name) = &request.subject {
             let seqtype = if request.db_is_protein() {

@@ -53,11 +53,15 @@ cell and each format the cell's rows have (its own format), the line `<stem> | <
 the calls as JSON lines, the one producer of the calls; `--calls FILE` reads them and runs each call of more than the
 own format alone with the example's `-outfmt` (FailsCall) and `-outfmt_alone` (FailsAlone) words (`-outfmt_own
 <own>` where the call has no FailsCall format), each format against its run alone. Each list is the call, `*`
-marking its FailsCall format (`[6*,7,11,0]`, or `[0]/own=5`). Classes as above, with a format refused in the call
-(`<out>.<n>.refused`): passing alone, OVER-REFUSAL; failing alone, BOTH-REFUSE, or ERROR-TEXT where the refusal is
-not its alone error; a failing call is COLLATERAL for a format that passes alone only where a FailsCall format of
-the call fails alone. A row of EQUAL or BOTH-REFUSE is so only where the call also posts for the format what its
-run alone posts (`compared_posts`, line RG-XT X7-2h-GATE-STDERR), else POSTS-DIFFER:
+marking its FailsCall format (`[6*,7,11,0]`, or `[0]/own=5`: a call of the other search). Classes as above, with a
+format refused in the call (`<out>.<n>.refused`): passing alone, OVER-REFUSAL; failing alone, BOTH-REFUSE, or
+ERROR-TEXT where the refusal is not its alone error; a failing call is COLLATERAL for a format that passes alone only
+where a FailsCall format of the call fails alone. A failed call of the other search (no FailsCall format: an error of
+that search, such as a reader, archive or options error, which does not end LOSAT Web's run) gives each of its formats
+its error, as `search_all` does (it shows no refusal of that search): a format failing alone is BOTH-REFUSE, or
+ERROR-TEXT where the call's error is not its alone error (`shown_error`). A row of EQUAL or BOTH-REFUSE is so only
+where the call also posts for the format what its run alone posts (`compared_posts`, line RG-XT X7-2h-GATE-STDERR),
+else POSTS-DIFFER:
 - a format that the call writes: for the call's first format, its run alone's standard error against the call's
   diagnostics (the example's standard error) and what its receiver adds to them; for a later format, the lines that
   its run alone's standard error adds to the call's diagnostics against what LOSAT Web adds for it after them
@@ -65,14 +69,25 @@ run alone posts (`compared_posts`, line RG-XT X7-2h-GATE-STDERR), else POSTS-DIF
   (`<out>.<n>.posts`, `ReportOutputs::later_warnings`), each line kept once as LOSAT Web keeps it (`added`, with the
   diagnostics alone held: stricter than stream 3, which holds the earlier formats' lines too);
 - a format refused in a call that completes: the same, of its run alone's posts before its error (LOSAT Web writes
-  the refusal after them); a first format refused so against the start of the diagnostics (the rest is the other
-  formats');
+  the refusal after them). A first format refused so (`[6,7]/own=5`) against as many lines of the start of the
+  diagnostics as it posts (`lead_posts`). The search writes the diagnostics on after them for the formats after it,
+  and stream 3 shows them all: the call's first written format takes that rest (`rest_posts`), the lines that its run
+  alone posts beyond the refused format's against the rest, with its handler's warnings before it (where its run
+  alone writes them; LOSAT Web adds them after the diagnostics) and its receiver after it; where the call writes no
+  format, each line of the rest must be one that a later format's run alone posts beyond the refused format's
+  (`unposted`, on the first format's row). A first format that the call refuses otherwise (OVER-REFUSAL, ERROR-TEXT)
+  or a written one that fails alone (MULTI-ONLY-WRITE) is a stop row, and the rest is compared once it is fixed;
 - a call that fails with its own format's error: that format's run alone's standard error against the call's
-  whole standard error (stream 3 up to the run's error, then the error).
-Its stderr_same column says whether they are the same (elsewhere whether the refusal or the error is the alone
-one). Lead ruling G2 of 2026-12-17 (line RG-XT, X7-2h completion test): what the example does not make as the adapter
-does is not run, counted by reason (`NOT_RUN_WEB`). The table's multi_rc is the call's status, `r` added where the
-format was refused in it.
+  whole standard error (stream 3 up to the run's error, then the error);
+- a failed call of the other search, as `search_all` writes it (that search's warnings, the handler's warnings of its
+  formats after the first, then its error; not its receivers): the first format's run alone's standard error against
+  the call's whole standard error; a later format's, the lines that its run alone's posts before its error add to the
+  call's diagnostics before the error, against what its handler's warnings add to them (`failed_posts`).
+The other formats of a failed call of the argv's own search are not compared: LOSAT Web's stream 3 of that run is the
+own search's warnings and its error alone. Its stderr_same column says whether they are the same (elsewhere whether
+the refusal or the error is the alone one). Lead ruling G2 of 2026-12-17 (line RG-XT, X7-2h completion test): what the
+example does not make as the adapter does is not run, counted by reason (`NOT_RUN_WEB`). The table's multi_rc is the
+call's status, `r` added where the format was refused in it.
 
 Usage: python3 LOSAT/tests/multi_format_diff.py --library-example PATH [--table FILE] [--summary FILE]
            [--jobs N] [--programs blastp,blastn,...] [--families all|x7|F,G,...] [--only SUBSTRING] [--limit N]
@@ -608,22 +623,36 @@ def before_error(text: bytes, error: bytes) -> bytes:
     return text[:len(text) - len(error)]
 
 
-def format_posts(position: int, call: Call, posted: bytes, multi: WebResult, whole: bool = True
-                 ) -> tuple[bytes, bytes]:
+def split_lines(text: bytes, count: int) -> tuple[bytes, bytes]:
+    """`text` as its first `count` lines (`post_lines`) and the lines after them."""
+    lines = post_lines(text)
+    return b"".join(lines[:count]), b"".join(lines[count:])
+
+
+def receiver_of(position: int, multi: WebResult) -> bytes:
+    """The receiver of the format at `position` of the call (`<out>.<n>.posts`; empty where the call wrote none)."""
+    return multi.posts[position] if position < len(multi.posts) else b""
+
+
+def first_posts(multi: WebResult) -> bytes:
+    """What a call that completes posts for its first format: its diagnostics (its standard error) and the lines that
+    the first format's receiver adds to them."""
+    return multi.diagnostics + added([receiver_of(0, multi)], multi.diagnostics)
+
+
+def format_posts(position: int, call: Call, posted: bytes, multi: WebResult) -> tuple[bytes, bytes]:
     """`posted`, what the run alone of the format at `position` of LOSAT Web's call posts, and what the call posts for
     the format, as (alone, call). The call's first format: `posted` against the call's diagnostics (its standard
-    error) and the lines that its receiver adds to them; where not `whole` (a first format refused alone), against
-    as much of their start as `posted` has (what follows its refusal there is the other formats'). A later format:
-    the lines that `posted` adds to the call's diagnostics, against what LOSAT Web adds for it after them
+    error) and the lines that its receiver adds to them (`first_posts`; a first format refused in the call:
+    `lead_posts`). A later format: the lines that `posted` adds to the call's diagnostics, against what LOSAT Web adds for it after them
     (`search_all`): its formatting handler's warnings (`WebFormat.handler`) and its receiver (`<out>.<n>.posts`),
     each as LOSAT Web keeps a line once (`added`), with the diagnostics alone held. `search_all` holds by then also
     what the call's earlier formats added and their refusals, so it adds less for a format whose line an earlier
     format added: a row of a receiver that lacks such a line is the library's, not one of stream 3."""
-    receiver = multi.posts[position] if position < len(multi.posts) else b""
     if position == 0:
-        call_posts = multi.diagnostics + added([receiver], multi.diagnostics)
-        return posted, call_posts if whole else call_posts[:len(posted)]
-    return added([posted], multi.diagnostics), added([call[position].handler, receiver], multi.diagnostics)
+        return posted, first_posts(multi)
+    return (added([posted], multi.diagnostics),
+            added([call[position].handler, receiver_of(position, multi)], multi.diagnostics))
 
 
 def web_posts(position: int, call: Call, alone: Result, multi: WebResult) -> tuple[bytes, bytes]:
@@ -632,31 +661,142 @@ def web_posts(position: int, call: Call, alone: Result, multi: WebResult) -> tup
     return format_posts(position, call, alone.stderr, multi)
 
 
+def refused_posts(position: int, call: Call, alone: dict[str, Result], multi: WebResult) -> bytes | None:
+    """What the run alone of the format at `position` posts before its error, where the call refused that format with
+    the format's alone error (`same_error`: BOTH-REFUSE in a call that completes); else None."""
+    one, refusal = alone[call[position].outfmt], multi.refused[position]
+    if refusal is None or one.rc == 0 or not same_error(one.stderr, refusal):
+        return None
+    return before_error(one.stderr, refusal)
+
+
+def first_written(multi: WebResult) -> int | None:
+    """The position of the first format that a call that completes writes (not refused in it), or None."""
+    return next((position for position, refusal in enumerate(multi.refused) if refusal is None), None)
+
+
+def unposted(text: bytes, posts: list[bytes]) -> bytes:
+    """The lines of `text`, each copy in its order, that none of `posts` holds that many times: the lines that no
+    one of the texts `posts` accounts for."""
+    most: collections.Counter = collections.Counter()
+    for one in posts:
+        for line, count in collections.Counter(post_lines(one)).items():
+            most[line] = max(most[line], count)
+    copies: collections.Counter = collections.Counter()
+    kept: list[bytes] = []
+    for line in post_lines(text):
+        copies[line] += 1
+        if copies[line] > most[line]:
+            kept.append(line)
+    return b"".join(kept)
+
+
+def lead_posts(call: Call, alone: dict[str, Result], lead: bytes, multi: WebResult) -> tuple[bytes, bytes]:
+    """The call's first format, refused in a call that completes with its alone error, whose run alone posts `lead`
+    before that error (`refused_posts`), as (alone, call): `lead` against as many lines of the start of what the call
+    posts for its first format (`first_posts`, `split_lines`); the lines after them go with the call's first written
+    format (`rest_posts`). Where the call writes no format (each refused alone), no format
+    takes the lines after that start (`rest_posts`): each must then be one that a later format's run alone posts
+    beyond `lead` (its posts before its error, or its whole standard error where its refusal is not its alone one),
+    and one that none posts is added to the call's side (`unposted`)."""
+    head, rest = split_lines(first_posts(multi), len(post_lines(lead)))
+    if first_written(multi) is not None:
+        return lead, head
+    laters = []
+    for position in range(1, len(call)):
+        posted = refused_posts(position, call, alone, multi)
+        laters.append(added([alone[call[position].outfmt].stderr if posted is None else posted], lead))
+    return lead, head + unposted(rest, laters)
+
+
+def rest_posts(position: int, call: Call, lead: bytes, posted: bytes, multi: WebResult) -> tuple[bytes, bytes]:
+    """The call's first written format at `position` (`first_written`) after a first format refused in the call with
+    its alone error, whose run alone posts `lead` before it (`refused_posts`; LOSAT Web's call of the other search,
+    `[6,7]/own=5`), as (alone, call): the lines that its run alone's standard error `posted` adds to `lead`, against
+    the lines of what the call posts for its first format after `lead`'s (the rest of the diagnostics, which the
+    search wrote on for the formats after the refused one, and which stream 3 shows) with what LOSAT Web adds for this
+    format after the diagnostics (as `format_posts`): its handler's warnings before that rest, where its run alone
+    writes them (the formatting handler's, before the search's; LOSAT Web adds them after the diagnostics, a place
+    that `search_all` fixes for every format and that a later format's row does not compare either), and its
+    receiver after it."""
+    rest = split_lines(first_posts(multi), len(post_lines(lead)))[1]
+    handler = added([call[position].handler], multi.diagnostics)
+    both = added([call[position].handler, receiver_of(position, multi)], multi.diagnostics)
+    return added([posted], lead), handler + rest + both[len(handler):]
+
+
+def failed_posts(position: int, call: Call, alone: dict[str, Result], multi: WebResult
+                 ) -> tuple[bytes, bytes] | None:
+    """`compared_posts` of a call that failed, for a format that fails alone with the call's error (`same_error`),
+    else None:
+    - a call of the argv's own search (it has a FailsCall format): its first FailsCall format that fails alone, its
+      run alone's standard error against the call's whole standard error, the diagnostics and then the error as the
+      example writes them (LOSAT Web: stream 3 up to the run's error, then the error; `search_all`); the other formats
+      of that call are not compared (stream 3 holds nothing of theirs);
+    - a call of the other search (no FailsCall format), whose error does not end LOSAT Web's run: `search_all` writes
+      that search's warnings, then the formatting handler's warnings of each of its formats after the first, then its
+      error, which stands for each of its formats (their refusals are not shown, nor their receivers). The first
+      format: its run alone's standard error against the call's whole standard error; a later format: the lines that
+      its run alone's posts before its error add to the call's diagnostics before the error, against what its
+      handler's warnings add to them (`added`)."""
+    format = call[position]
+    one = alone[format.outfmt]
+    if one.rc == 0 or not same_error(one.stderr, multi.error):
+        return None
+    if any(other.fails for other in call):
+        first = next((other.outfmt for other in call if other.fails and alone[other.outfmt].rc != 0), None)
+        return (one.stderr, multi.diagnostics) if format.outfmt == first else None
+    if position == 0:
+        return one.stderr, multi.diagnostics
+    held = (before_error(multi.diagnostics, multi.error) if same_error(multi.diagnostics, multi.error)
+            else multi.diagnostics)
+    return added([before_error(one.stderr, multi.error)], held), added([format.handler], held)
+
+
 def compared_posts(position: int, call: Call, alone: dict[str, Result], multi: WebResult
                    ) -> tuple[bytes, bytes] | None:
     """What the run alone of the format at `position` of LOSAT Web's call posts and what the call posts for it, as
     (alone, call), where the gate compares them (module docstring), else None:
-    - a format that the call writes (rc 0 alone and in the call, not refused): `web_posts`;
+    - a format that the call writes (rc 0 alone and in the call, not refused): `web_posts`; the call's first written
+      format after a first format refused with its alone error: `rest_posts`;
     - a format refused in a call that completes, with its alone error (`same_error`): its run alone's posts before
       that error against what the call posts for it before its refusal (`format_posts`; LOSAT Web writes the
-      refusal after them, `search_all`), the error itself judged by `same_error`;
-    - the format of a call that fails with its error (the first FailsCall format that fails alone, the argv's own):
-      its run alone's standard error against the call's whole standard error, the diagnostics and then the error as
-      the example writes them (LOSAT Web: stream 3 up to the run's error, `search_all`, and then the error)."""
+      refusal after them, `search_all`), the error itself judged by `same_error`; the call's first format so:
+      `lead_posts`;
+    - a call that failed: `failed_posts`.
+    A first format that the call refuses otherwise (OVER-REFUSAL, ERROR-TEXT) and a format that the call writes and
+    that fails alone (MULTI-ONLY-WRITE) are stop rows without posts compared: the rest of the diagnostics is compared
+    once such a row is fixed."""
     format = call[position]
     one, refused = alone[format.outfmt], multi.refused[position]
-    if one.rc == 0:
-        return web_posts(position, call, one, multi) if refused is None and multi.rc == 0 else None
-    if refused is not None:
-        if multi.rc != 0 or not same_error(one.stderr, refused):
+    if multi.rc != 0:
+        return failed_posts(position, call, alone, multi)
+    lead = refused_posts(0, call, alone, multi)
+    if refused is None:
+        if one.rc != 0:
             return None
-        return format_posts(position, call, before_error(one.stderr, refused), multi, whole=False)
-    if multi.rc == 0:
+        if lead is not None and position == first_written(multi):
+            return rest_posts(position, call, lead, one.stderr, multi)
+        return web_posts(position, call, one, multi)
+    posted = refused_posts(position, call, alone, multi)
+    if posted is None:
         return None
-    first = next((other.outfmt for other in call if other.fails and alone[other.outfmt].rc != 0), None)
-    if format.outfmt != first or not same_error(one.stderr, multi.error):
-        return None
-    return one.stderr, multi.diagnostics
+    if position == 0:
+        return lead_posts(call, alone, posted, multi)
+    return format_posts(position, call, posted, multi)
+
+
+def shown_error(position: int, call: Call, multi: WebResult) -> bytes | None:
+    """The error that LOSAT Web gives the format at `position` of the call: in a failed call of the other search (no
+    FailsCall format), the call's error, which `search_all` gives each of that search's formats (their refusals are
+    not shown); else the format's refusal (`<out>.<n>.refused`); else the call's error where the call failed; else
+    None."""
+    if multi.rc != 0 and not any(format.fails for format in call):
+        return multi.error
+    refused = multi.refused[position]
+    if refused is not None:
+        return refused
+    return multi.error if multi.rc != 0 else None
 
 
 def classify_web(position: int, call: Call, alone: dict[str, Result], multi: WebResult) -> str:
@@ -675,8 +815,9 @@ def classify_web(position: int, call: Call, alone: dict[str, Result], multi: Web
             return posting("EQUAL") if same_stream(outfmt, one.streams[0], multi.streams[position]) else "BYTES-DIFFER"
         return ("COLLATERAL" if any(other.fails and alone[other.outfmt].rc != 0 for other in call)
                 else "OVER-REFUSAL")
-    if refused is not None:
-        return posting("BOTH-REFUSE") if same_error(one.stderr, refused) else "ERROR-TEXT"
+    if refused is not None or (multi.rc != 0 and not any(other.fails for other in call)):
+        error = shown_error(position, call, multi)
+        return posting("BOTH-REFUSE") if error is not None and same_error(one.stderr, error) else "ERROR-TEXT"
     if multi.rc == 0:
         return "MULTI-ONLY-WRITE"
     first = next((other.outfmt for other in call if other.fails and alone[other.outfmt].rc != 0), None)
@@ -689,7 +830,7 @@ def web_rows(case: Case, text: str, call: Call, alone: dict[str, Result], multi:
         outfmt = format.outfmt
         one, refused = alone[outfmt], multi.refused[position]
         cls = classify_web(position, call, alone, multi)
-        error = refused if refused is not None else multi.error if multi.rc else None
+        error = shown_error(position, call, multi)
         note = ("timeout; " if multi.timeout or one.timeout else "") + (first_line(error) if error is not None else "")
         compared = compared_posts(position, call, alone, multi)
         if compared is not None:

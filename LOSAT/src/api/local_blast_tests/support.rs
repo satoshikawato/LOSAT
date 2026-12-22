@@ -886,13 +886,15 @@ pub(super) fn assert_all_failed_at_the_sums_check_ends_there(program: &str) {
 /// A call whose formats all failed alone at a query batch's `-parse_deflines` check of its found
 /// queries (`query_batch::BatchQueries::held`) ends there, before that batch's prefetch and
 /// later checks, as each format's run alone ended with its refusal (line RG item X7-2h PR 1,
-/// review RV2H-2 N1): LOSAT Web's call of outfmt 0 alone (FailsAlone) of `program` for one query
-/// of the letters of `pdbchain/q_pdb1ab1` (`.faa`, or `.fna` where the query is nucleotide) read
-/// with `-parse_deflines` and `-query_loc`, under which the scope's find of the query for a
-/// database sequence is refused, not shown (`common::database::refuse_id_of_a_query`). Against
-/// the protein database `pdbdualx` the query is `gb|AB600001.1|`, the Seq-id of its record
-/// `first`; its letters also find the dual record, whose load in the batch's prefetch fails
-/// (`oid headers do not contain target gi/seq_id`, rows `db.pdbchain.pf9.*`). Against the
+/// review RV2H-2 N1): LOSAT Web's call of outfmt 0 alone (FailsAlone) of `program` for two
+/// queries of one id and the letters of `pdbchain/q_pdb1ab1` (`.faa`, or `.fna` where the query
+/// is nucleotide) read with `-parse_deflines`, whose find for a database sequence the check
+/// refuses, not shown (`common::database::refuse_id_of_a_query`: several queries hold the id).
+/// Until line RG-XT item qloc-ownid one query under `-query_loc` was refused so; NCBI BLAST+'s
+/// scope holds a located query's whole record, which BLASTP and BLASTN now show for the find as
+/// it does. Against the protein database `pdbdualx` the query is `gb|AB600001.1|`, the Seq-id of
+/// its record `first`; its letters also find the dual record, whose load in the batch's prefetch
+/// fails (`oid headers do not contain target gi/seq_id`, rows `db.pdbchain.pf9.*`). Against the
 /// nucleotide databases `pdbn pdbndualx` it is `pdb|1AB1|A`, the Seq-id of `pdbn`'s first record
 /// and one of the dual record's, which a later check refuses (for its Seq-align id NCBI BLAST+
 /// writes `pdbn`'s record). Under `-export_search_strategy`, whose file holds what the run alone
@@ -913,9 +915,12 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
             "tests/db_search/pdbchain/pdbn tests/db_search/pdbchain/pdbndualx",
         ),
     };
-    let fasta = TempFasta::new(&format!("found_all_failed_{program}.fa"), &[(id, &letters)]);
+    let second = id.replace("q1", "q2");
+    let fasta = TempFasta::new(
+        &format!("found_all_failed_{program}.fa"),
+        &[(id, &letters), (&second, &letters)],
+    );
     let query = fasta.0.display().to_string();
-    let range = if nucleotide_query { "1-600" } else { "1-200" };
     let strategy = temp_path(&format!("found_all_failed_{program}.asn"));
     let strategy_path = strategy.display().to_string();
     let argv = [
@@ -926,8 +931,6 @@ pub(super) fn assert_all_failed_at_the_found_check_ends_there(program: &str) {
         "-query",
         &query,
         "-parse_deflines",
-        "-query_loc",
-        range,
         "-export_search_strategy",
         &strategy_path,
     ];

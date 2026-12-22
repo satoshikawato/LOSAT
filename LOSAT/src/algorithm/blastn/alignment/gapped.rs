@@ -194,8 +194,8 @@ impl DpScore for i64 {
 /// matrix's scores and the alignments' scores below 2^29. Then `x_dropoff <= 2^29`. A kept cell
 /// holds a score of at least `best_score - x_dropoff >= -goe`; a column or row gap derived from one
 /// is at least that minus `goe`, and one more extension at least that minus `gap_extend`:
-/// `-(2 * goe + gap_extend) >= -2^30`. With `MININT = -2^30` and the matrix's lowest entry
-/// `INT4_MIN / 2` (the gap letter), no sum of the loops leaves `Int4`. A value derived from
+/// `-(2 * goe + gap_extend) >= -2^30`. With `MININT` at -2^30 and the matrix's lowest entry
+/// at half of `INT4_MIN` (the gap letter), no sum of the loops leaves `Int4`. A value derived from
 /// `MININT` is at most `-2^30` plus a matrix score, below every X-drop threshold (`best_score -
 /// x_dropoff >= -2^29`), so by the argument at the head of `utils/xdrop_simd.rs` it decides no
 /// kept cell and no script: both instances keep the same cells with the same scores and scripts,

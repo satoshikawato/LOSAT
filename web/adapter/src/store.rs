@@ -282,16 +282,13 @@ pub fn register(
     Ok((handle, response))
 }
 
-/// NCBI's `BLAST engine error: Empty CBlastQueryVector`, without the CLI's line end: the error of a
-/// subject input without records, which ends the CLI before it reads the query
-/// (`register_inputs`).
+/// NCBI's `BLAST engine error: Empty CBlastQueryVector`: the error of a subject input without
+/// records, which ends the CLI before it reads the query (`register_inputs`).
 fn empty_query_vector() -> String {
     format!(
         "{:#}",
         losat::web_adapter::engine_error("Empty CBlastQueryVector")
     )
-    .trim_end_matches('\n')
-    .to_string()
 }
 
 impl Store {
@@ -454,8 +451,12 @@ pub fn register_inputs(
             query,
             subject,
         )
-        .map_err(|error| error.to_string())
+        .map_err(|error| String::from_utf8_lossy(&error.text()).into_owned())
     };
+    // The errors of the subjects and of the queries, each in the form of a run's error, with what
+    // the run of an imported strategy writes before them.
+    let subject_error = |error| crate::run::input_error(&command, false, error);
+    let query_error = |error| crate::run::input_error(&command, true, error);
     let parse_deflines = losat::web_adapter::parse_deflines_of(&command);
     let scan = |role: u32| {
         let bytes = if role == ROLE_QUERY { query } else { subject };
@@ -478,7 +479,7 @@ pub fn register_inputs(
             .as_ref()
             .is_ok_and(|scanned| scanned.records.is_empty() && scanned.stop.is_none())
     {
-        return Err(empty_query_vector());
+        return Err(subject_error(empty_query_vector()));
     }
     let query_scan = if file_query {
         Ok(scan::Scanned {
@@ -492,22 +493,27 @@ pub fn register_inputs(
         (Ok(subject_scan), Ok(query_scan)) => (subject_scan, query_scan),
         (Err(scan::ScanError::Refused { message, record }), _) => {
             // The CLI reads the subjects whole first: the query is not read.
-            return Err(read(b"", &subject[..record as usize])
-                .err()
-                .unwrap_or(message));
+            return Err(subject_error(
+                read(b"", &subject[..record as usize])
+                    .err()
+                    .unwrap_or(message),
+            ));
         }
         (Ok(_), Err(scan::ScanError::Refused { message, record })) => {
             // The query records before the refused one: an error that ends them comes first.
             return Err(match read(&query[..record as usize], subject) {
-                Err(error) => error,
-                Ok(records) => match records.query_end {
-                    QueryEnd::Error(error) => String::from_utf8_lossy(error.message()).into_owned(),
+                Err(error) => subject_error(error),
+                Ok(records) => query_error(match records.query_end {
+                    QueryEnd::Error(error) => {
+                        let text = losat::web_adapter::query_error_text(&error);
+                        String::from_utf8_lossy(&text).into_owned()
+                    }
                     QueryEnd::Input | QueryEnd::BlankLines => message,
-                },
+                }),
             });
         }
     };
-    let records = read(query, subject)?;
+    let records = read(query, subject).map_err(subject_error)?;
     let id_scope = input_id_scope(&records);
     let losat::api::InputRecords {
         query: queries,

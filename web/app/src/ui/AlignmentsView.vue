@@ -4,8 +4,9 @@
 // "Number of Matches", the subject's HSP table, then one block per HSP in the engine's order,
 // "Range n: a to b" with "Next Match", "Previous Match" and "First Match", and the HSP's outfmt 0
 // section as written. The selected HSP's block holds W4's detail (its outfmt 6 row, and why outfmt
-// 0 does not show it). Nothing of the alignment is drawn again here. Beside NCBI's buttons, a subject's HSPs or a Range's
-// go into the candidates.
+// 0 does not show it). Nothing of the alignment is drawn again here. The band of the subject has NCBI's "Download" of
+// that subject's sequence as FASTA (FastaDownload.vue, as the Descriptions' for the marked subjects), and the state of
+// its file. Beside NCBI's buttons, a subject's HSPs or a Range's go into the candidates.
 //
 // A pair may have thousands of HSPs: the blocks are the selected Range and up to 25 on each side
 // (more on request), and a block reads its section only when it comes into view. Sections that
@@ -15,6 +16,9 @@ import type { Candidates } from '../application/candidates';
 import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
 import { flagGiven, windowAround } from '../domain/result-index';
 import { allInCandidates, useAddToCandidates } from './add-to-candidates';
+import FastaDownload from './FastaDownload.vue';
+import FastaFileStatus from './FastaFileStatus.vue';
+import type { FastaFiles } from './fasta-files';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
 import { keepInPlace, NOWHERE, topOf, type Place } from './keep-in-place';
@@ -24,6 +28,7 @@ import LosatLoader from './LosatLoader.vue';
 import OptionName from './OptionName.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
+import { subjectPlace } from './subject-marks';
 
 const props = defineProps<{
   results: ResultsBrowser;
@@ -31,6 +36,7 @@ const props = defineProps<{
   candidates: Candidates;
   /** The keys of the HSPs that the candidates have. */
   inCandidates: ReadonlySet<string>;
+  files: FastaFiles;
 }>();
 
 /** Ranges shown on each side of the selected one, and added by "Show earlier/later matches". */
@@ -40,6 +46,11 @@ const root = ref<HTMLElement>();
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 /** The subject's position in the Descriptions' order. */
 const position = computed(() => props.state.subjects.findIndex((s) => s.sIdx === props.state.sIdx));
+/** NCBI's "Download" of the subject: the subject that it takes, and where its file is asked. */
+const shownSubject = computed<readonly number[]>(() => (subject.value === undefined ? [] : [subject.value.sIdx]));
+const place = computed(() => (subject.value === undefined ? '' : subjectPlace(props.state, subject.value.sIdx)));
+/** Its button gets the focus back from the file's Cancel. */
+const download = ref<{ focus(): void }>();
 const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);
@@ -329,7 +340,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
     <div v-if="subject" class="alignments-subject" data-testid="alignments-subject" :data-subject="subject.sIdx">
       <div class="tool-band alignments-nav">
         <span class="alignments-position muted small">Subject {{ formatCount(position + 1) }} of {{ formatCount(state.subjects.length) }}</span>
-        <span class="alignments-buttons">
+        <div class="alignments-buttons">
           <button type="button" :aria-disabled="position <= 0 || undefined" data-testid="alignments-prev-subject" @click="selectSubject(-1)">Previous</button>
           <button
             type="button"
@@ -339,18 +350,21 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
           >
             Next
           </button>
-          <button
-            type="button"
-            :aria-label="`${subjectAdded ? 'All matches in candidates' : 'Add all matches to candidates'}: ${subject.first.sseqid}`"
-            :aria-disabled="subjectAdded || undefined"
-            data-testid="alignments-add-subject"
-            @click="add(subjectHsps)"
-          >
-            {{ subjectAdded ? 'All matches in candidates' : 'Add all matches to candidates' }}
-          </button>
-        </span>
+          <FastaDownload ref="download" :results="results" :state="state" :files="files" :place="place" :s-idxs="shownSubject" testid="alignments-download">
+            <button
+              type="button"
+              :aria-label="`${subjectAdded ? 'All matches in candidates' : 'Add all matches to candidates'}: ${subject.first.sseqid}`"
+              :aria-disabled="subjectAdded || undefined"
+              data-testid="alignments-add-subject"
+              @click="add(subjectHsps)"
+            >
+              {{ subjectAdded ? 'All matches in candidates' : 'Add all matches to candidates' }}
+            </button>
+          </FastaDownload>
+        </div>
       </div>
       <p v-if="refusedAt()" class="error" data-testid="alignments-add-problem">{{ refusedAt() }}</p>
+      <FastaFileStatus :files="files" :place="place" @focus-lost="download?.focus()" />
       <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
       <!-- The fields on one line of the template: the spaces between them are part of the text. -->
       <p class="alignments-summary" data-testid="alignments-summary">

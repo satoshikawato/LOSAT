@@ -1,15 +1,15 @@
 <script setup lang="ts">
-// A FASTA file of the Descriptions or of the Candidates tab (fasta-files.ts): while one is written, what it does, how far
-// it is, and its Cancel, in both places, as the next file waits for it; then its result where it was asked: its name,
-// size and count, the HSPs that it does not have and why, and the sequences that a record's end cut.
+// A FASTA file of the Descriptions, of the Alignments or of the Candidates tab (fasta-files.ts): while one is written, what
+// it does, how far it is, and its Cancel, in each place, as the next file waits for it; then its result where it was
+// asked: its name, size and count, the HSPs that it does not have and why, and the sequences that a record's end cut.
 import { computed, onBeforeUpdate, onUpdated, ref } from 'vue';
-import type { CandidatesState, NotWritten } from '../application/candidates';
+import type { NotWritten } from '../application/candidates';
 import type { Interval } from '../domain/coordinates';
 import { savedText, type FastaFiles } from './fasta-files';
 import { formatCount, formatCounted } from './format';
 import LosatLoader from './LosatLoader.vue';
 
-const props = defineProps<{ files: FastaFiles; state: CandidatesState; place: string }>();
+const props = defineProps<{ files: FastaFiles; place: string }>();
 /** The focus was on Cancel, which left: the parent moves it to its download button (WA2-AX-04). */
 const emit = defineEmits<{ 'focus-lost': [] }>();
 const root = ref<HTMLElement>();
@@ -18,7 +18,7 @@ const LISTED = 20;
 
 const phase = props.files.phase;
 const far = computed(() => {
-  const { busy, progress } = props.state;
+  const { busy, progress } = props.files.state.value;
   if (progress === undefined) return undefined;
   return `${formatCount(progress.read)} of ${formatCounted(progress.records, busy === 'sequences' ? 'record' : 'HSP')}`;
 });

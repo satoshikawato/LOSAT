@@ -1,6 +1,7 @@
-// The FASTA files that the Descriptions and the Candidates tab ask for (application/candidates.ts writes one at a
-// time): where the last one was asked, so that its result shows there and stays while another tab is shown; what the
-// file being written does now; what a file that failed says; and what a screen reader is told of them.
+// The FASTA files that the Descriptions, the Alignments and the Candidates tab ask for (application/candidates.ts writes
+// one at a time): NCBI's items of the "Download" of the Descriptions and the Alignments (FastaDownload.vue); where the last
+// one was asked, so that its result shows there and stays while another tab is shown; what the file being written does
+// now; what a file that failed says; and what a screen reader is told of them.
 import { computed, shallowRef, watch, type ComputedRef, type ShallowRef } from 'vue';
 import type {
   AlignmentOptions,
@@ -14,14 +15,35 @@ import type {
 import type { HeldBySession } from '../application/attention';
 import { withRemedy } from '../application/availability';
 import type { AppState } from '../application/coordinator';
+import type { ExtractionRegion } from '../domain/extraction';
 import { announce } from './announcer';
 import { formatBytes, formatCounted } from './format';
 import { waitingFor } from './run-phase';
 
 export type FileSummary = SequencesSummary | AlignmentsSummary;
 
+/** An item of NCBI's "Download" of hit sequences. */
+export interface FastaFileItem {
+  /** NCBI's words. */
+  readonly label: string;
+  /** The item's part of its test ID. */
+  readonly item: 'complete' | 'aligned';
+  /** The file's name after the run's: `run-3.sequences.fa`. */
+  readonly name: string;
+  readonly region: ExtractionRegion;
+}
+
+/**
+ * NCBI's items of "Download", above its Descriptions (the marked subjects) and in the band of a subject in its Alignments
+ * (that subject). A file has each sequence in the direction of its record, also the aligned part of a minus-strand hit.
+ */
+export const FASTA_FILES: readonly FastaFileItem[] = [
+  { label: 'FASTA (complete sequence)', item: 'complete', name: 'sequences', region: { kind: 'whole' } },
+  { label: 'FASTA (aligned sequences)', item: 'aligned', name: 'aligned', region: { kind: 'hit' } },
+];
+
 export interface AskedFile {
-  /** Where it was asked: the Descriptions' list of subjects (`subjectList`), or `CANDIDATES_PLACE`. */
+  /** Where it was asked: the Descriptions' list of subjects (`subjectList`), the Alignments' band of a subject (`subjectPlace`), or `CANDIDATES_PLACE`. */
   readonly place: string;
   /** None while it is written. */
   readonly result?: OutputResult<FileSummary>;
@@ -31,6 +53,8 @@ export interface AskedFile {
 export const CANDIDATES_PLACE = 'candidates';
 
 export interface FastaFiles {
+  /** The writer's state: the file being written (`busy`) and how far it is. */
+  readonly state: Readonly<ShallowRef<CandidatesState>>;
   readonly asked: Readonly<ShallowRef<AskedFile | undefined>>;
   /** What the file being written does or waits for; undefined when none is written. */
   readonly phase: ComputedRef<string | undefined>;
@@ -83,6 +107,7 @@ export function fastaFiles(
     else announce(problem(result) ?? 'Cancelled', result.cancelled ? 'status' : 'alert');
   }
   return {
+    state,
     asked,
     phase,
     extract: (place, options) => void write(place, () => candidates.extract(options)),

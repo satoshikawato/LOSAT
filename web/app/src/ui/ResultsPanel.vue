@@ -610,14 +610,13 @@ function clearFilters(): void {
                 :results="results"
                 :state="state"
                 :candidates="candidates"
-                :candidates-state="candidatesState"
                 :in-candidates="inCandidates"
                 :files="files"
               />
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>
-              <AlignmentsView ref="alignments" :results="results" :state="state" :candidates="candidates" :in-candidates="inCandidates" />
+              <AlignmentsView ref="alignments" :results="results" :state="state" :candidates="candidates" :in-candidates="inCandidates" :files="files" />
             </section>
             <section
               v-if="state.hsps.length > 0"

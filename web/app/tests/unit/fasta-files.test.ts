@@ -1,12 +1,13 @@
-// The FASTA files that the Descriptions and the Candidates tab ask for (ui/fasta-files.ts): where the file was asked and what
-// came of it, one file at a time, what the page says while it is written, and what a screen reader is told.
+// The FASTA files that the Descriptions, the Alignments and the Candidates tab ask for (ui/fasta-files.ts): NCBI's items of
+// the "Download" of the Descriptions and the Alignments, where the file was asked and what came of it, one file at a time,
+// what the page says while it is written, and what a screen reader is told.
 import { effectScope, nextTick, shallowRef } from 'vue';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AlignmentsSummary, Candidates, CandidatesState, ExtractOptions, OutputResult, SequencesSummary } from '../../src/application/candidates';
 import type { HeldBySession } from '../../src/application/attention';
 import type { AppState, LettersJobView } from '../../src/application/coordinator';
 import { told } from '../../src/ui/announcer';
-import { CANDIDATES_PLACE, fastaFiles, savedText, type FileSummary } from '../../src/ui/fasta-files';
+import { CANDIDATES_PLACE, FASTA_FILES, fastaFiles, savedText, type FileSummary } from '../../src/ui/fasta-files';
 
 const SEQUENCES: SequencesSummary = {
   output: 'sequences',
@@ -62,6 +63,15 @@ async function toldNow(): Promise<{ status: string; alert: string }> {
   await nextTick();
   return { status: told.status.value.text, alert: told.alert.value.text };
 }
+
+describe("NCBI's items of Download", () => {
+  it('are the complete records and the aligned parts, in their words and in this order, with the names of their files', () => {
+    expect(FASTA_FILES.map(({ label, name, region }) => [label, name, region])).toEqual([
+      ['FASTA (complete sequence)', 'sequences', { kind: 'whole' }],
+      ['FASTA (aligned sequences)', 'aligned', { kind: 'hit' }],
+    ]);
+  });
+});
 
 describe('savedText', () => {
   it('has the name, the number of sequences or alignments, and the size', () => {

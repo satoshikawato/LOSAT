@@ -407,7 +407,7 @@ const origins = computed(() => {
             Download gapped alignments (FASTA)
           </button>
         </div>
-        <FastaFileStatus :files="files" :state="state" :place="CANDIDATES_PLACE" @focus-lost="downloadButton?.focus()" />
+        <FastaFileStatus :files="files" :place="CANDIDATES_PLACE" @focus-lost="downloadButton?.focus()" />
       </section>
 
       <section class="candidate-origins" data-testid="candidate-origins">

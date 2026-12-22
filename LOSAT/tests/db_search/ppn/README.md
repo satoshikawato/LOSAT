@@ -21,3 +21,15 @@ presence, or are the same handle; the rows run them with `-parse_deflines` again
 NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape but `ncase` and
 `emb`, whose two ids are one Seq-id handle (the name without case; `gb|` and `emb|` of an accession that packs
 share the GenBank tree); a record 3 repeats the first earlier record with its handle.
+
+## Inputs of the P4 A/B (no manifest row reads them)
+
+- `many_acc.fa`: 10,000 records with one accession Seq-id each, `gb|KCZnnnnn.1|` and
+  `sp|Qnnnnn|Nnnnnn_HUMAN` in turn (nnnnn = the record's number from 00000), so that each adds a handle to
+  the reader's store of its scope (`seqid::relation::QueryHandles`); `-db` without outfmt 5 holds one batch
+  of them at a time, `-subject` all of them for the run, and blastn's megablast batch all 10,000 at once.
+- `many_multi.fa`: 10,000 records `gi|N|gb|KCZnnnnn.1|` (N = 100000 + nnnnn), the reader's path of a record
+  with several ids.
+- Each record holds 12 random letters of `ACGT`, which blastp and blastn read alike (Python
+  `random.Random(20261223)`, `many_acc.fa` first). NCBI BLAST+ 2.17.0 reads both files without a message
+  (blastp `-db ../kb12c/kcp` and `-subject s.faa`, blastn `-db ../kb12c/kcn`; `-parse_deflines`, exit 0).

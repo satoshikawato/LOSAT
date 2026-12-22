@@ -4173,8 +4173,10 @@ struct BlastpSections<'a> {
     parsed_subjects: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     /// The sources of the others' Bioseqs by subject (`stored_source`; empty without them).
     subject_sources: &'a [super::defline::SourceTaxname],
-    /// The OIDs of a database's subjects by subject (`write_blastp_subject_part`): blast_formatter's
-    /// (its runs' OIDs, `run_values`); `None` for a search, whose HSPs skip none.
+    /// The OIDs of a database's subjects by subject: a sequence without parsed Seq-ids is
+    /// `BL_ORD_ID:<oid>` in the line in place of an alignment (`write_blastp_subject_part`) and in
+    /// the `-html` Dense-segs' Seq-id texts (`alignment_id_texts`). blast_formatter's (its runs'
+    /// OIDs, `run_values`); `None` for a search, whose HSPs skip none and convert.
     subject_oids: Option<&'a [u32]>,
     /// The sequences of the query-anchored sections (outfmt 1 to 4).
     anchored: Option<&'a dyn super::query_anchored::ReportSequences>,
@@ -5319,7 +5321,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         self.config
             .unconverted
             .is_some()
-            .then(|| subject_alignment_id_texts(self.parsed_subjects, None, s_idx))
+            .then(|| subject_alignment_id_texts(self.parsed_subjects, self.subject_oids, s_idx))
     }
 
     fn view(&self) -> PairwiseView {
@@ -7197,8 +7199,9 @@ pub struct TblastxPairwiseReport {
     /// (`BlastnPairwiseReport::subject_sources`).
     pub subject_sources: Vec<super::defline::SourceTaxname>,
     /// The OIDs of a database's subjects by subject index, as BLASTN's
-    /// (`BlastnPairwiseReport::subject_oids`): blast_formatter's (its runs' OIDs, `run_values`);
-    /// `None` for a search, whose HSPs skip none.
+    /// (`BlastnPairwiseReport::subject_oids`; `TblastxSections::subject` and
+    /// `alignment_id_texts`): blast_formatter's (its runs' OIDs, `run_values`); `None` for a
+    /// search, whose HSPs skip none and convert.
     pub subject_oids: Option<Arc<[u32]>>,
     /// Whether the search linked its HSPs with sum statistics (`-sum_stats`, true by default):
     /// the description table then has its `N` column (`TblastxSections::head`).
@@ -7765,10 +7768,13 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
     // Only a report with HSPs that NCBI cannot convert (`unconverted`) throws in the `-html`
     // Dense-segs, so ordinary reports skip allocating Seq-id texts.
     fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        self.config
-            .unconverted
-            .is_some()
-            .then(|| subject_alignment_id_texts(&self.report.parsed_subjects, None, s_idx))
+        self.config.unconverted.is_some().then(|| {
+            subject_alignment_id_texts(
+                &self.report.parsed_subjects,
+                self.report.subject_oids.as_deref(),
+                s_idx,
+            )
+        })
     }
 
     fn view(&self) -> PairwiseView {
@@ -8430,9 +8436,10 @@ pub struct BlastxPairwiseOptions {
 /// subject index the stored titles, the parsed subjects, the sources of the empty titles
 /// (`stored_source`) and the OIDs. The OIDs name a sequence without parsed Seq-ids in NCBI's line
 /// in place of one of its alignments (`BL_ORD_ID:<oid>`, `subject_skipped_id`, the fallback of
-/// `write_skipped_alignment`): blast_formatter's skipped HSPs (`PairwiseHit::skips_pairwise_hsp`)
-/// have them (its runs' OIDs, `run_values`); a BLASTX search, whose HSPs skip none and whose
-/// `-html` registry lines take `HtmlReport`'s OIDs, gives `None`.
+/// `write_skipped_alignment`) and in the `-html` Dense-segs' Seq-id texts (`alignment_id_texts`):
+/// blast_formatter's skipped HSPs (`PairwiseHit::skips_pairwise_hsp`) and unconverted reports
+/// have them (its runs' OIDs, `run_values`); a BLASTX search, whose HSPs skip none and convert and
+/// whose `-html` registry lines take `HtmlReport`'s OIDs, gives `None`.
 pub type BlastxDatabaseSubjects<'a> = (
     &'a PairwiseDatabase,
     &'a [Arc<[u8]>],
@@ -8816,11 +8823,20 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         Ok(())
     }
 
-    // Only `-subject`'s Dense-segs throw (`remaps`, the test of `subject_densegs`), so a `-db`
-    // report gives no texts and makes none: where `subject_densegs` throws, this gives texts.
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4590-4610
+    // Only `-subject`'s Dense-segs throw (`remaps`, the test of `subject_densegs`) or a report
+    // with HSPs that NCBI cannot convert (`unconverted`, blast_formatter's, `-db` or `-subject`),
+    // so other reports give no texts and make none. The texts are of the subjects as the
+    // alignments read them (`database_parsed`), a database sequence without parsed Seq-ids
+    // `BL_ORD_ID:<oid>` (its OIDs), as BLASTN's and TBLASTN's.
     fn alignment_id_texts(&self, s_idx: u32) -> Option<[Vec<u8>; 2]> {
-        (self.remaps() || self.config.unconverted.is_some())
-            .then(|| subject_alignment_id_texts(self.records_parsed, None, s_idx))
+        (self.remaps() || self.config.unconverted.is_some()).then(|| {
+            subject_alignment_id_texts(
+                self.database_parsed(),
+                self.database.and_then(|(_, _, _, _, oids)| oids),
+                s_idx,
+            )
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1550-1552

@@ -747,8 +747,9 @@ pub(super) fn phi_result_warnings(
 }
 /// What query `query`'s pairwise report (outfmt 0 to 4) of its hit list `shown` reads, by the key
 /// that the list names the subjects by, a database's rank or a `-subject` record's index
-/// (`QueryGroup::read_order` of the rows' hits as the writer reads them, `reading`; a copy of a
-/// subject with parsed Seq-ids in `parsed`, by that key, joins the hit before; psiblast's later
+/// (`QueryGroup::read_order` of the rows' hits as the writer reads them, `reading`; a subject
+/// with parsed Seq-ids in `parsed`, by that key, joins the hit before as the writer joins it,
+/// `db_subject::rank_joins_in_hit`; psiblast's later
 /// round's two-part table, `found_before`).
 pub(super) fn pairwise_read_order(
     parsed: &[Option<std::sync::Arc<crate::report::db_subject::ParsedSubject>>],
@@ -766,7 +767,7 @@ pub(super) fn pairwise_read_order(
             crate::report::hit_sort::HspScores::of_hit(hit, *seqalign_num_ident as i64)
         },
         |previous, s_idx| {
-            crate::report::db_subject::rank_joins_as_copy(parsed, previous as usize, s_idx as usize)
+            crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
         },
         reading,
         false,

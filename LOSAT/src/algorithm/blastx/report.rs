@@ -521,13 +521,7 @@ impl RecordsParsed {
                     batch.shown_lists(query, options),
                     batch.prepared.original_lengths[query],
                     options.gapped,
-                    |previous, oid| {
-                        crate::report::db_subject::rank_joins_as_copy(
-                            &self.subjects,
-                            previous as usize,
-                            oid as usize,
-                        )
-                    },
+                    |oid| self.subjects.get(oid as usize).and_then(Option::as_deref),
                     reading,
                 )
             },

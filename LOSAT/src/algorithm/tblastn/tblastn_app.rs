@@ -2370,13 +2370,7 @@ fn refuse_parsed_records(
                                 super::database::reads_subject(list, SubjectFetch::Every)
                             }),
                             |oid| Ok(length(oid)),
-                            |previous, oid| {
-                                crate::report::db_subject::rank_joins_as_copy(
-                                    records_parsed,
-                                    previous as usize,
-                                    oid as usize,
-                                )
-                            },
+                            |oid| records_parsed.get(oid).and_then(Option::as_deref),
                             reading,
                         )
                     },

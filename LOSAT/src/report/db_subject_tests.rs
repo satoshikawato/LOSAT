@@ -11768,3 +11768,110 @@ fn a_pairwise_report_that_sorts_its_hits_reads_them_in_the_sorted_order() {
     assert!(refuse(Ok(SeqAlignReads::of_report([1, 0]))).is_err());
     assert_eq!(refuse(error).unwrap_err().to_string(), "read order");
 }
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:1743-1766
+// Line DBID item s7sort, review 1 S1 (`blastdb-ids-20261021/R/ad115/s7sort/rv1/review.md`): the
+// sorted reads join two `-subject` records whose Seq-align ids match (S7's `emb||LOCUSY x` and
+// `gb||LOCUSY y`, other definition lines) in one hit, as the writer joins them
+// (`rank_joins_in_hit`) and NCBI's sort does (consecutive Seq-aligns whose ids match,
+// `HspListToHitList`): the hit reads its records in turn wherever the sort puts it. Joined as
+// copies only (`rank_joins_as_copy`), the two would be two hits that `-sorthits 3` puts apart.
+#[test]
+fn the_sorted_reads_join_matching_subject_records_as_the_writer_does() {
+    use crate::report::hit_sort::{HspScores, ReportSort};
+    use crate::report::pairwise::{PairwiseHit, PairwiseReading};
+    use crate::report::x_pairwise_par::{writer_reads, QueryGroup};
+    let record =
+        |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId, name: &str, title: &[u8]| {
+            Some(std::sync::Arc::new(ParsedSubject::of_record(
+                &believed(vec![name_alone(kind, name)]),
+                title,
+            )))
+        };
+    let parsed = vec![
+        record(ParsedSeqId::Embl, "LOCUSY", b"x"),
+        record(ParsedSeqId::Genbank, "LOCUSY", b"y"),
+        record(ParsedSeqId::Genbank, "MIDDLE", b"z"),
+    ];
+    assert!(rank_joins_in_hit(&parsed, 0, 1));
+    assert!(!rank_joins_as_copy(&parsed, 0, 1));
+    assert!(!rank_joins_in_hit(&parsed, 1, 2));
+    // The Seq-aligns in E-value order: subject 0 (50 % identity), 1 (100 %), 2 (80 %).
+    let rows: Vec<PairwiseHit> = [
+        (0u32, 90.0, 1e-20, 5u32),
+        (1, 60.0, 1e-10, 10),
+        (2, 30.0, 1e-5, 8),
+    ]
+    .into_iter()
+    .map(|(s_idx, bit_score, e_value, num_ident)| {
+        PairwiseHit::from(crate::common::Hit {
+            identity: f64::from(num_ident) * 10.0,
+            length: 10,
+            mismatch: 10 - i64::from(num_ident),
+            gapopen: 0,
+            q_start: 1,
+            q_end: 10,
+            s_start: 1,
+            s_end: 10,
+            e_value,
+            bit_score,
+            num_ident: num_ident as usize,
+            query_frame: 1,
+            query_length: 0,
+            q_idx: 0,
+            s_idx,
+            raw_score: 25,
+            sort_query_offset: 0,
+            sort_query_end: 0,
+            sort_subject_offset: 0,
+            sort_subject_end: 0,
+            has_sort_offsets: false,
+            gap_info: None,
+            num_positives: num_ident as usize,
+        })
+    })
+    .collect();
+    let in_hit =
+        |previous: u32, s_idx: u32| rank_joins_in_hit(&parsed, previous as usize, s_idx as usize);
+    let as_copy =
+        |previous: u32, s_idx: u32| rank_joins_as_copy(&parsed, previous as usize, s_idx as usize);
+    for hits in 1..=4 {
+        let reading = PairwiseReading {
+            sort: ReportSort {
+                hits: Some(hits),
+                hsps: None,
+            },
+            shown: Shown {
+                descriptions: 500,
+                alignments: 250,
+            },
+        };
+        let model = |joins: &dyn Fn(u32, u32) -> bool| {
+            SeqAlignReads::of_batch(Some(reading), true, 0..1, [0, 1, 2], |_, reading| {
+                Ok(QueryGroup::read_order(
+                    rows.iter().map(|row| (row.hit.s_idx, row)),
+                    |row| HspScores::of(row),
+                    joins,
+                    reading,
+                    false,
+                    None,
+                ))
+            })
+            .unwrap()
+            .iter()
+            .collect::<Vec<_>>()
+        };
+        let reads = model(&in_hit);
+        assert_eq!(
+            reads,
+            writer_reads(&rows, in_hit, reading, false, None).subjects(),
+            "-sorthits {hits}"
+        );
+        // The hit of the two records reads them in turn, the first one's first.
+        let at = reads.iter().position(|&s| s == 0).unwrap();
+        assert_eq!(reads[at..at + 2], [0, 1], "-sorthits {hits}");
+        if hits == 3 {
+            assert_eq!(model(&as_copy), [1, 2, 0]);
+        }
+    }
+}

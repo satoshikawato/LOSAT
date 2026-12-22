@@ -779,6 +779,45 @@ fn zstd_frames_with_the_reserved_bit_set_are_refused() {
     }
 }
 
+// LOSAT: a `.zst` file whose frame does not begin with zstd's magic number is named by what it
+// holds, in LOSAT's words in place of ruzstd's `BadMagicNumber(<decimal>)` (`wrong_magic`): a frame
+// of zstd's formats v0.5, v0.6 and v0.7, from before zstd 1.0, which makeblastdb 2.17.0 reads and
+// LOSAT does not (probe of 2026-12-22, line RL4, item zstd-legacy-frames; the refusal reads the 4
+// bytes of the magic number only); any other 4 bytes in hex: a v0.4 frame (makeblastdb exit status
+// 6), a plain FASTA file, bytes after a frame.
+#[test]
+fn zstd_files_with_another_magic_number_say_what_they_are() {
+    let legacy = |magic: u32| {
+        [
+            &magic.to_le_bytes()[..],
+            b"\x00\x00\x40\x00\x78>s1 legacy zstd probe\nACGT\n",
+        ]
+        .concat()
+    };
+    for (magic, version) in [(0xFD2F_B525, 5), (0xFD2F_B526, 6), (0xFD2F_B527, 7)] {
+        assert_eq!(
+            words(checked(Compression::Zstd, &legacy(magic))),
+            format!(
+                "a zstd frame of a format from before zstd 1.0 (v0.{version}), which LOSAT does not read"
+            )
+        );
+    }
+    let usual = sized_frame(WINDOW_LOG_20, &record("r1", 100));
+    let cases: [(&[u8], &str); 3] = [
+        (&legacy(0xFD2F_B524), "24 b5 2f fd"),
+        (b">r1\nACGT\n", "3e 72 31 0a"),
+        (&[&usual[..], b"junk"].concat(), "6a 75 6e 6b"),
+    ];
+    for (bytes, hex) in cases {
+        assert_eq!(
+            words(checked(Compression::Zstd, bytes)),
+            format!(
+                "the bytes {hex} stand where a zstd frame begins with its magic number 28 b5 2f fd"
+            )
+        );
+    }
+}
+
 // LOSAT: what follows a frame read in one pass is read from where that frame ends, as after a frame
 // of the same bytes and a window of log 20, which is read block by block: a skippable frame of 4
 // bytes, one that holds a frame, one whose bytes run past 16 KiB from the first frame's start;

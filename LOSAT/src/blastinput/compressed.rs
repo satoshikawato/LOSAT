@@ -1346,8 +1346,47 @@ impl ZstdFrames {
     }
 }
 
+/// The error of a zstd fault that ruzstd found. A frame whose first 4 bytes are not a zstd magic
+/// number, for which ruzstd gives its Debug form with the number in decimal
+/// (`ReadFrameHeaderError::BadMagicNumber`), is named in LOSAT's words (`wrong_magic`); every
+/// other fault keeps ruzstd's text.
 fn invalid_zstd(error: ruzstd::decoding::errors::FrameDecoderError) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, error.to_string())
+    let words = match error {
+        ruzstd::decoding::errors::FrameDecoderError::ReadFrameHeaderError(
+            ruzstd::decoding::errors::ReadFrameHeaderError::BadMagicNumber(magic),
+        ) => wrong_magic(magic),
+        error => error.to_string(),
+    };
+    io::Error::new(io::ErrorKind::InvalidData, words)
+}
+
+/// LOSAT's words for the frame whose first 4 bytes, read little-endian, are `magic`, neither
+/// `ZSTD_MAGIC` nor a skippable frame's. The magic numbers of zstd's formats v0.5, v0.6 and v0.7,
+/// from before zstd 1.0 (written by zstd 0.5.0 to 0.7.5, in 2016), name that format, which LOSAT
+/// does not read (makeblastdb 2.17.0, whose libzstd is built with them, reads them: probe of
+/// 2026-12-22, line RL4, item zstd-legacy-frames); any other magic is given as its 4 bytes in the
+/// file, in hex, beside zstd's.
+///
+/// zstd 1.5.2: lib/legacy/zstd_v05.h:153, lib/legacy/zstd_v06.h:164, lib/legacy/zstd_v07.h:180
+/// (the magic numbers of v0.5, v0.6 and v0.7)
+fn wrong_magic(magic: u32) -> String {
+    const V05_MAGIC: u32 = 0xFD2F_B525;
+    const V07_MAGIC: u32 = 0xFD2F_B527;
+    let hex = |magic: u32| {
+        let [a, b, c, d] = magic.to_le_bytes();
+        format!("{a:02x} {b:02x} {c:02x} {d:02x}")
+    };
+    match magic {
+        V05_MAGIC..=V07_MAGIC => format!(
+            "a zstd frame of a format from before zstd 1.0 (v0.{}), which LOSAT does not read",
+            5 + (magic - V05_MAGIC)
+        ),
+        _ => format!(
+            "the bytes {} stand where a zstd frame begins with its magic number {}",
+            hex(magic),
+            hex(ZSTD_MAGIC)
+        ),
+    }
 }
 
 #[cfg(test)]

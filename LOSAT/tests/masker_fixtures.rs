@@ -530,14 +530,15 @@ const NESTED_MASKED_ROWS: [(&str, &str); 4] = [
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:398-399
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:410-411
-/// blast_formatter's rows of `PD-LOSAT-NCBI-DEFECTS` approved exception 40 (Owner 2026-12-10
-/// `Q-LS-HITLEN=A`): the XML (`-outfmt 5`) and JSON (`-outfmt 15`) reports of the `-subject`
-/// archives `in/sh_tx_d1f.asn` and `in/sh_tn_d1.asn`, whose subject `s1` declares 4294967295
-/// letters, with the prefetch off (`PRE_FETCH_SEQS_LIMIT=0`), so that its `Hit` reads the declared
-/// length. NCBI writes that length as its `int`, -1; LOSAT writes the true length, as its
-/// searches' reports write a subject's length and as NCBI's own table writes it (`slen` of the row
-/// `of6_sh_tn_d1_nopf`). Each entry: the row, the line of its standard output (from 1) and that
-/// line in NCBI's bytes and in LOSAT's; every other byte is NCBI's (`expected`;
+/// blast_formatter's rows of `PD-LOSAT-NCBI-DEFECTS` approved exception 40, as
+/// `PD-LOSAT-NCBI-DEFECTS #2066` extends it (Owner 2026-12-10): the XML (`-outfmt 5`) and JSON
+/// (`-outfmt 15`) reports of the `-subject` archives `in/sh_tx_d1f.asn` and `in/sh_tn_d1.asn`,
+/// whose subject `s1` declares 4294967295 letters, with the prefetch off
+/// (`PRE_FETCH_SEQS_LIMIT=0`), so that its `Hit` reads the declared length. NCBI writes that length
+/// as its `int`, -1; LOSAT writes the true length, as its searches' reports write a subject's
+/// length and as NCBI's own table writes it (`slen` of the row `of6_sh_tn_d1_nopf`). Each entry:
+/// the row, the line of its standard output (from 1) and that line in NCBI's bytes and in LOSAT's;
+/// every other byte is NCBI's (`expected`;
 /// `the_true_length_rows_are_ncbis_bytes_with_the_hit_length_true`).
 const TRUE_LENGTH_ROWS: [(&str, usize, &str, &str); 4] = [
     (
@@ -3060,7 +3061,7 @@ fn the_nested_query_rows_are_ncbis_crash_and_the_flat_rows() {
     }
 }
 
-/// The rows of `TRUE_LENGTH_ROWS` (approved exception 40, Owner 2026-12-10 `Q-LS-HITLEN=A`), run
+/// The rows of `TRUE_LENGTH_ROWS` (approved exception 40, `PD-LOSAT-NCBI-DEFECTS #2066`), run
 /// with the prefetch off: NCBI's record of each writes the subject's length as its `int`, -1, in
 /// the named line and nowhere else, while NCBI's table of the same archive writes the true length,
 /// 4294967295 (`slen` of `of6_sh_tn_d1_nopf`); LOSAT writes NCBI's bytes with that length true,

@@ -190,7 +190,7 @@ impl DomainSide {
 
 /// LOSAT's refusal of a query whose letters give no Karlin-Altschul parameters in a query batch
 /// of several queries, where NCBI's deltablast crashes as it makes the query's profile
-/// (`DeltaRun::cdd_pssm`, `DeltaRun::domain_set_up`).
+/// (`DeltaRun::cdd_pssm`).
 fn several_queries_invalid_refusal() -> anyhow::Error {
     anyhow!(
         "a query whose letters give no Karlin-Altschul parameters read together with other queries (with one round or -num_iterations 0 queries are read together up to 10000 letters; NCBI BLAST+'s deltablast crashes there) is not supported by LOSAT's DELTABLAST"
@@ -471,59 +471,26 @@ impl DeltaRun {
         Ok(())
     }
 
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-156
-    /// What NCBI's deltablast meets before the PSSM engine's error of a query batch
-    /// (`QueryBatches::stop_set_up`, `stop`; `records`: the batch's searched queries, the first of
-    /// them the run's query `start`; `scopes`: the run's, as `rps_hooks::rps_volume_error`'s):
-    /// `CDeltaBlast::Run` sets up the batch's domain search (its RPS files and score block,
-    /// `rps_hooks::rps_set_up`), then makes each query's profile in turn up to the failing one
-    /// (`SetUpStop::at`). Each opens `-rpsdb` again and its profile files
-    /// (`DomainSide::fill_hits_open`), whose failure is the batch's error (NCBI 2.17.0 probe
-    /// `profrps.nolet_mid` of review 1 of line RL4 item deltablast-rpsdb-nomatrix-row, row
-    /// `db.dl.rpsonly.nolet_mid.6`); the lines of that open where a query keeps a hit come with
-    /// the hits of the domain search, which this path does not run (an `-rpsdb` alias whose id
-    /// list writes lines only on use), so it writes those of the open alone. A query before the
-    /// failing one is searched: one whose letters give no
-    /// Karlin-Altschul parameters is LOSAT's refusal where NCBI crashes (`cdd_pssm`; probe `xe`),
-    /// the first valid one is the PSSM search of `-db` (`main_database`), whose first read's failure
-    /// stops the run there (`CPsiBlast::Run`, `search_delta_batch`; probes `nopsq.mixe2`,
-    /// `nopsq.efirst`). The engine's error (the caller's) comes last.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn domain_set_up(
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
+    /// The set-up of the domain search of a query batch whose PSSM engine fails
+    /// (`QueryBatches::stop_set_up`; `records`: the batch's searched queries, the first of them the
+    /// run's query `start`; `scopes`: the run's, as `rps_hooks::rps_volume_error`'s): its RPS files
+    /// and score block (`rps_hooks::rps_set_up`) with the reader's messages of the run's scopes
+    /// (no batch the scopes refuse comes here: its refusal comes first). The batch's domain search
+    /// and each query's steps up to the failing one follow (`psi_round::search_delta_batch` with
+    /// its stop).
+    pub(super) fn stop_set_up(
         &self,
         args: &ResolvedBlastpArgs,
-        records: &[FastaRecord],
-        scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
-        start: usize,
-        stop: crate::blastinput::query_batch::SetUpStop,
-        main_database: Option<&database::BlastpDatabase>,
+        (records, scopes, start): (
+            &[FastaRecord],
+            Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
+            usize,
+        ),
         diagnostics: &mut (dyn std::io::Write + Send),
     ) -> Result<()> {
-        let archive = args.archive.as_ref();
-        let side = self.side(&mut *diagnostics, archive)?;
-        super::rps_hooks::rps_set_up(
-            &side.args,
-            &side.database,
-            records,
-            scopes,
-            start,
-            stop.refusal,
-        )?;
-        for (at, record) in records.iter().enumerate().take(stop.at + 1) {
-            side.fill_hits_open(false, &mut *diagnostics, archive)?;
-            if at == stop.at {
-                break;
-            }
-            if query_ungapped_block(side.args.scoring.matrix, &self.letters(record)).is_none() {
-                return Err(several_queries_invalid_refusal());
-            }
-            if let Some(failure) = main_database.and_then(|db| {
-                crate::algorithm::common::database::PsiSearchReadFailure::of(db.seqdb())
-            }) {
-                return Err(failure.error(args.app.name()));
-            }
-        }
-        Ok(())
+        let side = self.side(&mut *diagnostics, args.archive.as_ref())?;
+        super::rps_hooks::rps_set_up(&side.args, &side.database, records, scopes, start)
     }
 
     /// The domain search's side, opened by the first query. The lines of the open that NCBI
@@ -722,6 +689,57 @@ impl DeltaRun {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:151-165
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:412-432
+    /// `CCddInputData::Process` of the query's domain hits (`domains`), which the PSSM engine runs
+    /// before it validates the query and makes the PSSM: the query's kept hits, the open of
+    /// `-rpsdb` and its profile files (`DomainSide::fill_hits_open`), and the multiple alignment of
+    /// the hits' profiles.
+    fn cdd_msa(
+        &self,
+        args: &ResolvedBlastpArgs,
+        query: &CddQuery<'_>,
+        domains: &CddDomains,
+        diagnostics: &mut (dyn std::io::Write + Send),
+    ) -> Result<crate::core::psi::PsiCdMsa> {
+        let CddDomains {
+            side,
+            letters,
+            list,
+            ..
+        } = domains;
+        let range_start = query.placement.map_or(0, |placement| placement.offset);
+        let hits = side.hits(list.as_ref(), range_start)?;
+        let hits = cdd_input::included_hits(hits, self.options.domain_inclusion_ethresh);
+        let hits = cdd_input::remove_multiple_cd_hits(hits)
+            .map_err(|refusal| anyhow!(refusal.message()))?;
+        // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
+        // `CCddInputData::x_FillHitsData` looks each kept hit's Seq-id up (`SeqidToOid`): the
+        // lines of its open where the query keeps a hit (probe O4-6 of line RG-F3). The files open
+        // after the domain search, also for a query without a hit.
+        let files =
+            side.fill_hits_open(!hits.is_empty(), &mut *diagnostics, args.archive.as_ref())?;
+        cdd_input::build_msa(letters, &hits, &files, range_start)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:412-432
+    // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_psi.c:233-260
+    /// The query of a batch whose PSSM engine fails at it (`SetUpStop::at`: no letters, or a read
+    /// past the end of an earlier record): `CCddInputData::Process` runs first (`cdd_msa`: the
+    /// reopen of `-rpsdb`, whose lines come where the query keeps a hit, and the profile files,
+    /// whose failure is NCBI's error: NCBI 2.17.0 probes of review 1 of line RL4 item
+    /// deltablast-rpsdb-nomatrix-row, rows `db.dl.rpsonly.efirst.6`, `db.aff.dl.dtn.srep.6`); the
+    /// engine's error that follows is the batch's (the caller's).
+    pub(super) fn cdd_stop(
+        &self,
+        args: &ResolvedBlastpArgs,
+        query: &CddQuery<'_>,
+        domains: &CddDomains,
+        diagnostics: &mut (dyn std::io::Write + Send),
+    ) -> Result<()> {
+        self.cdd_msa(args, query, domains, diagnostics).map(|_| ())
+    }
+
     /// The PSSM of the query's conserved domains, from its domain search's results (`domains`,
     /// `cdd_domains`), made right before the query's round 1 (`CDeltaBlast::Run`, after the search
     /// of the query before): `CCddInputData` and the PSSM engine, with the PSSM's files as the
@@ -739,7 +757,7 @@ impl DeltaRun {
             side,
             letters,
             valid,
-            list,
+            list: _,
             gapped_k: _,
         } = domains;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:95-97
@@ -762,18 +780,7 @@ impl DeltaRun {
             side.fill_hits_open(false, &mut *diagnostics, args.archive.as_ref())?;
             return Err(several_queries_invalid_refusal());
         }
-        let range_start = query.placement.map_or(0, |placement| placement.offset);
-        let hits = side.hits(list.as_ref(), range_start)?;
-        let hits = cdd_input::included_hits(hits, self.options.domain_inclusion_ethresh);
-        let hits = cdd_input::remove_multiple_cd_hits(hits)
-            .map_err(|refusal| anyhow!(refusal.message()))?;
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/cdd_pssm_input.cpp:417-423
-        // `CCddInputData::x_FillHitsData` looks each kept hit's Seq-id up (`SeqidToOid`): the
-        // lines of its open where the query keeps a hit (probe O4-6 of line RG-F3). The files open
-        // after the domain search, also for a query without a hit.
-        let files =
-            side.fill_hits_open(!hits.is_empty(), &mut *diagnostics, args.archive.as_ref())?;
-        let msa = cdd_input::build_msa(letters, &hits, &files, range_start)?;
+        let msa = self.cdd_msa(args, query, domains, diagnostics)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/pssm_engine.cpp:412-445
         let (matrix, sbp) = engine_score_block(
             &args.matrix_name,

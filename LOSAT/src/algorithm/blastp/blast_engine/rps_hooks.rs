@@ -303,23 +303,20 @@ fn rps_volume_error(
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:83-90
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/setup_factory.cpp:72-84
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:518-526
-/// The RPS set-up of a query batch whose search never comes (`records`, `scopes`, `start` as
-/// `rps_volume_error`'s): deltablast's batch whose PSSM engine fails (`DeltaRun::domain_set_up`),
-/// after NCBI's domain search of the batch has set up its RPS files and score block. NCBI's
-/// domain search opens the first volume alone (`CBlastRPSInfo` of the database's first volume
-/// path, the search's first volume: `RpsVolumeSet::first`), whose error is the batch's
-/// (`rps_volume_error`), reported as it is (no report of the batch comes before it). Where the
-/// scopes refused the batch (`refusal`, `SetUpStop::refusal`), the error of an `.aux` without a
-/// matrix name, which holds each query's reader messages, is that refusal, as rpsblast's
-/// (`BatchSetUp::Unknown`); the error of a file holds none. LOSAT's refusals are those of what
-/// the set-up reads (`RpsVolumeSetup::set_up`); those of what the search runs do not apply.
+/// The RPS set-up of the domain search of deltablast's query batch whose PSSM engine fails
+/// (`DeltaRun::stop_set_up`; `records`, `scopes`, `start` as `rps_volume_error`'s), before that
+/// search runs (`DeltaRun::cdd_domains`). NCBI's domain search opens the first volume alone
+/// (`CBlastRPSInfo` of the database's first volume path, the search's first volume:
+/// `RpsVolumeSet::first`), whose error is the batch's (`rps_volume_error`, with the reader's
+/// messages of the run's scopes; a batch the scopes refuse keeps that refusal before any set-up
+/// error, `QueryBatches::next_batch`). LOSAT's refusals here are those of what the set-up reads
+/// (`RpsVolumeSetup::set_up`); those of the search come with it (`cdd_domains`).
 pub(super) fn rps_set_up(
     args: &ResolvedBlastpArgs,
     database: &database::BlastpDatabase,
     records: &[FastaRecord],
     scopes: Option<QueryScopesFrom<'_>>,
     start: usize,
-    refusal: Option<anyhow::Error>,
 ) -> Result<()> {
     let (Some(rps), Some(units)) = (args.rps_search.as_deref(), database.rps_units()) else {
         return Ok(());
@@ -329,7 +326,6 @@ pub(super) fn rps_set_up(
         RpsVolumeSetup::new(rps.program()).with_database(database.name(), volumes.volumes.len());
     match setup.set_up(volumes.first(), cbs_mode(args) > 0, rps.domain_search)? {
         Ok(()) => Ok(()),
-        Err(RpsVolumeError::NoMatrix) if refusal.is_some() => Err(refusal.expect("refusal")),
         Err(error) => {
             let RpsEngineError(text) = rps_volume_error(error, records, scopes, start);
             Err(crate::blastinput::app::engine_error(text))

@@ -8053,7 +8053,6 @@ fn search(
             reading,
             batch_size,
             query_scopes,
-            args.strategy.is_some(),
         ),
     };
     // `-subject` records that NCBI's scope finds as a query with other contents (line RG-XT item

@@ -313,7 +313,7 @@ impl FoundShown {
 
     /// The view of a call whose queries are the run's searched queries from `first`: of these
     /// finds, and of the description lines that write a found query's title
-    /// ([`FoundShown::described_query`], which a run with no find may hold alone).
+    /// ([`FoundFrom::described_query`], which a run with no find may hold alone).
     pub fn numbered_from(&self, first: usize) -> FoundFrom<'_> {
         let any = |notes: &ScopeNotes| !notes.is_empty() || notes.describes_any();
         FoundFrom {
@@ -487,7 +487,7 @@ impl FoundShown {
     /// [`FoundShown::note_found`]'s): the description line (outfmt 0 to
     /// 4) looks its title up again by that id and writes that query's title, the line's id and
     /// the sequence's heading, `Length=` and rows staying the sequence's own (line RG item X7-3,
-    /// [`FoundShown::described_query`]). The query may be a record of the span's scope that a
+    /// [`FoundFrom::described_query`]). The query may be a record of the span's scope that a
     /// `-query_loc` range skips (`skipped`, `SeenRun::skipped`): NCBI's scope holds it as a
     /// searched one, and the line writes its title (item X7-3 b-6b, probe `b6b/pr`). Not where the display id is the Seq-align id's
     /// (`ParsedSubject::display_other_id`), where the scope finds the Seq-align id itself (the
@@ -527,12 +527,16 @@ impl FoundShown {
     }
 
     /// The query whose description title the reported sequence `ordinal` of the searched query
-    /// `query` writes ([`FoundShown::note_described`]), if any.
+    /// `query` writes ([`FoundShown::note_described`]), if any (the tests' view of the call's
+    /// notes; the reports read [`FoundFrom::described_query`]).
+    #[cfg(test)]
     pub fn described_query(&self, query: usize, ordinal: u32) -> Option<&FoundBioseq> {
         self.notes.described_query(query, ordinal)
     }
 
-    /// Whether a description line writes a found query's title ([`FoundShown::described_query`]).
+    /// Whether a description line writes a found query's title in the call's notes (the tests'
+    /// view; the reports read [`FoundFrom::describes_any`]).
+    #[cfg(test)]
     pub fn describes_any(&self) -> bool {
         self.notes.describes_any()
     }
@@ -1035,7 +1039,7 @@ impl<'a> FoundFrom<'a> {
     }
 
     /// The query Bioseq whose title the description line of the database sequence `ordinal` in
-    /// the pairwise report of the call's query `query` writes (`FoundShown::described_query`).
+    /// the pairwise report of the call's query `query` writes (`FoundShown::note_described`).
     #[inline]
     pub fn described_query(&self, query: usize, ordinal: u32) -> Option<&'a FoundBioseq> {
         self.notes()?.described_query(self.first + query, ordinal)

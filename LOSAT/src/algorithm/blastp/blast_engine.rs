@@ -39,6 +39,7 @@ use crate::algorithm::tblastx::translation::QueryFrame;
 use crate::api::local_blast::{FormatObserver, FormatProbe, HspIndex, OutputSink, ReportOutputs};
 use crate::api::QueryEnd;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::query_batch::QueryScopeSpan;
 use crate::blastinput::seq_range;
 use crate::common::{GapEditOp, Hit};
 use crate::config::ScoringMatrix;
@@ -12669,18 +12670,21 @@ struct SetWrites {
 impl SetWrites {
     /// A later set's start: the call's places `titles`, lists `hit_lists`, engine counts and
     /// PHI-BLAST's occurrence lists before the first set's holders' records and recount, and the
-    /// records whose description lines write a found query's title, but those of the set's
-    /// holders `shown`.
+    /// records whose description lines write a found query's title in the set's scope `scope`
+    /// (`report_prep::format_record_sets`), but those of the set's holders `shown`.
     fn before(
         titles: Option<&database::ListedTitles<'_>>,
         (hit_lists, engine_counts): (&[Option<BlastpHitList>], &super::seqalign::EngineCounts),
         phi: Option<&phi_hooks::PhiCall>,
-        shown: &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+        (shown, scope): (
+            &[(usize, crate::report::shown_bioseq::ShownBioseq)],
+            QueryScopeSpan,
+        ),
     ) -> Self {
         Self {
             parsed: titles.map_or_else(Vec::new, |titles| titles.parsed.clone()),
             described: titles.map_or_else(Vec::new, |titles| {
-                titles.described_records(hit_lists, shown)
+                titles.described_records(scope, hit_lists, shown)
             }),
             hit_lists: hit_lists.to_vec(),
             engine_counts: engine_counts.clone(),
@@ -12762,16 +12766,17 @@ impl<'a> SetView<'a> {
     }
 }
 
-/// The recount of each later record set (`SetWrites`, of the answers `readers`, by set) as
-/// `prefetch_call` makes the first set's: the set's holders' records in its places, its lists
-/// and engine counts (and PHI-BLAST's occurrence lists) recounted on their letters
-/// (`report_prep::HeldLetters::recounted`, with the found queries `found`), and the rows made
-/// before the reports (`rows_before`) made again where the set's holders show some.
+/// The recount of each later record set (`SetWrites`, of the answers `readers` and the scopes
+/// `scopes`, by set) as `prefetch_call` makes the first set's: the set's holders' records in its
+/// places, its lists and engine counts (and PHI-BLAST's occurrence lists) recounted on their
+/// letters (`report_prep::HeldLetters::recounted`, with the found queries of the set's scope,
+/// `found_in`), and the rows made before the reports (`rows_before`) made again where the set's
+/// holders or found queries show some.
 #[allow(clippy::type_complexity)]
 fn recount_later_sets<'f, F>(
     sets: &mut [SetWrites],
-    (prefetched, readers): (&report_prep::ReportedPrefetch, &[usize]),
-    found: Option<&F>,
+    (prefetched, readers, scopes): (&report_prep::ReportedPrefetch, &[usize], &[QueryScopeSpan]),
+    found_in: impl Fn(QueryScopeSpan) -> Option<F>,
     databases: (
         Option<&database::BlastpDatabase>,
         Option<&database::BlastpDatabase>,
@@ -12789,8 +12794,9 @@ fn recount_later_sets<'f, F>(
 where
     F: Fn(usize, usize) -> Option<(&'f crate::report::shown_bioseq::FoundBioseq, bool)>,
 {
-    for (set, &reader) in sets.iter_mut().zip(readers) {
+    for ((set, &reader), &scope) in sets.iter_mut().zip(readers).zip(scopes) {
         let (shown, scoped) = prefetched.records_of(reader);
+        let found = found_in(scope);
         database::ListedTitles::show_holders(&mut set.parsed, shown);
         let walk = &prefetched.walks[reader];
         let scope_reports = |scope: u32| walk.scope_reports(scope);
@@ -12801,7 +12807,7 @@ where
             (
                 shown,
                 (scoped, &scope_reports),
-                found,
+                found.as_ref(),
                 std::mem::take(&mut set.described),
             ),
             &ranges.query_input.placements,
@@ -12889,10 +12895,11 @@ struct CallPrefetch<'a> {
     /// The call's pairs that `-subject_loc`'s remap keeps at the searched coordinates
     /// (`BlastpRanges::subject_kept`).
     subject_kept: seq_range::KeptSearched,
-    /// The record set of each throw answer of the call (0: the call's own fields above;
-    /// `report_prep::ReportedPrefetch::record_sets`), and the writes of the sets after the first
+    /// The record set of each format of the call (0: the call's own fields above; its throw
+    /// answer's, `report_prep::ReportedPrefetch::record_sets`, or outfmt 5's of the run's scope,
+    /// `report_prep::format_record_sets`), and the writes of the sets after the first
     /// (`SetWrites`; none with one set).
-    set_of_answer: Vec<usize>,
+    set_of_format: Vec<usize>,
     set_writes: Vec<SetWrites>,
 }
 
@@ -14336,19 +14343,40 @@ fn prefetch_call<'a>(
     // 2.4, `ReportedPrefetch::record_sets`): the first set's records go in the call's places,
     // lists and counts below; each later set's (`SetWrites`) in its own copy of them, from their
     // state before the first set's go in. None with one set.
-    let (set_of_answer, set_readers) = prefetched.record_sets(|answer| {
+    let (set_of_answer, mut set_readers) = prefetched.record_sets(|answer| {
         outputs.formats.iter().enumerate().any(|(format, output)| {
             prefetched.answers.answer_of(format) == answer && !output.refusal.refused()
         })
     });
+    // And by format: outfmt 5 of a call that keeps the run's scope apart from one batch's reads
+    // the run's finds (`FoundFrom::in_scope`), so its rows, their letters and recounted counts
+    // are a set of their own, in that scope (decision KB-65-PERFMT, review rv2011b H1;
+    // `report_prep::format_record_sets`); every other format reads its answer's set.
+    let apart = listed_titles
+        .as_ref()
+        .is_some_and(database::ListedTitles::keeps_scopes_apart);
+    let (set_of_format, set_scopes) =
+        report_prep::format_record_sets(
+            (&set_of_answer, &mut set_readers),
+            format_plans.iter().zip(&outputs.formats).enumerate().map(
+                |(format, (outfmt, output))| {
+                    let scope = match apart && !output.refusal.refused() {
+                        true => QueryScopeSpan::of(false, matches!(outfmt, BlastpReport::Xml)),
+                        false => QueryScopeSpan::Batch,
+                    };
+                    (prefetched.answers.answer_of(format), scope)
+                },
+            ),
+        );
     let mut set_writes: Vec<SetWrites> = set_readers[1..]
         .iter()
-        .map(|&reader| {
+        .zip(&set_scopes[1..])
+        .map(|(&reader, &scope)| {
             SetWrites::before(
                 listed_titles.as_ref(),
                 (&hit_lists, &engine_counts),
                 phi_call.as_ref(),
-                prefetched.records_of(reader).0,
+                (prefetched.records_of(reader).0, scope),
             )
         })
         .collect();
@@ -14394,15 +14422,30 @@ fn prefetch_call<'a>(
     }
     // A `-subject` record's by its subject index (line RG-XT item X7-6, `check_subject_finds`).
     let subject_finding = subject_seen.is_some() && finds_queries;
-    let found_at = |query: usize, rank: usize| match finding {
-        Some(titles) => titles.found_at(query, rank),
-        None => subject_found.of_with_own(query, u32::try_from(rank).ok()?),
+    // Those of each record set's scope (`set_scopes`, `ListedTitles::found_at_in`): the call's
+    // above for one batch's, the run's notes for outfmt 5's set of a call that keeps them apart,
+    // asked only where that scope finds some.
+    let found_in = |scope: QueryScopeSpan| {
+        let finding = match scope {
+            QueryScopeSpan::Batch => finding,
+            QueryScopeSpan::Run => listed_titles
+                .as_ref()
+                .filter(|titles| titles.seen().in_scope(scope).any()),
+        };
+        let found_at = move |query: usize, rank: usize| match finding {
+            Some(titles) => titles.found_at_in(scope, query, rank),
+            None => subject_found.of_with_own(query, u32::try_from(rank).ok()?),
+        };
+        (finding.is_some() || subject_finding).then_some(found_at)
     };
-    let found = (finding.is_some() || subject_finding).then_some(&found_at);
+    let found_of_batch = found_in(QueryScopeSpan::Batch);
+    let found = found_of_batch.as_ref();
     // And the subjects' records whose description lines write a found query's title (line RG item
     // X7-3, `ListedTitles::described_records`; the `-subject` records', `subject_described`).
     let described = match listed_titles.as_ref() {
-        Some(titles) => titles.described_records(&hit_lists, &prefetched.shown_records),
+        Some(titles) => {
+            titles.described_records(QueryScopeSpan::Batch, &hit_lists, &prefetched.shown_records)
+        }
         None if subject_seen.is_some() => {
             subject_described(subject_found, &records_parsed, &hit_lists)
         }
@@ -14456,8 +14499,8 @@ fn prefetch_call<'a>(
     if !set_writes.is_empty() {
         recount_later_sets(
             &mut set_writes,
-            (&prefetched, &set_readers[1..]),
-            found,
+            (&prefetched, &set_readers[1..], &set_scopes[1..]),
+            found_in,
             (
                 database,
                 reports
@@ -14680,8 +14723,7 @@ fn prefetch_call<'a>(
         }
     }
     // The formats of each record set (all of them with one set).
-    let in_set =
-        |set: usize, format: usize| set_of_answer[prefetched.answers.answer_of(format)] == set;
+    let in_set = |set: usize, format: usize| set_of_format[format] == set;
     let first_set_plans = || {
         format_plans
             .iter()
@@ -14787,7 +14829,7 @@ fn prefetch_call<'a>(
         subject_seen,
         subject_ids,
         subject_kept,
-        set_of_answer,
+        set_of_format,
         set_writes,
     };
     Ok(Some((searched, prefetched)))
@@ -14883,7 +14925,7 @@ fn report_call(
         subject_seen,
         subject_ids,
         subject_kept,
-        set_of_answer,
+        set_of_format,
         mut set_writes,
     } = prefetched;
     let ranges = &BlastpRanges {
@@ -15283,8 +15325,9 @@ fn report_call(
         // walks`, line RG item X7-2h, lead answer L14).
         let answer = prefetched.answers.answer_of(format_index);
         report_view.hit_loads = &prefetched.walks[answer];
-        // And its answer's record set (`SetWrites`, design 2.4), in the order of the formats.
-        let set = set_of_answer[answer];
+        // And its record set (`SetWrites`, design 2.4; outfmt 5's own in a call that keeps the
+        // run's scope apart, `report_prep::format_record_sets`), in the order of the formats.
+        let set = set_of_format[format_index];
         if set != entered_set {
             set_views[set].enter(&mut report_view);
             if let Some(phi) = phi_call.as_ref() {

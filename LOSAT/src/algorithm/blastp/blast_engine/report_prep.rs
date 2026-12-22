@@ -42,6 +42,7 @@ use crate::algorithm::psiblast::pssm::PssmFiles;
 use crate::algorithm::psiblast::rounds::searched_letters;
 use crate::api::local_blast::ReportOutputs;
 use crate::blastinput::fasta_reader::FastaRecord;
+use crate::blastinput::query_batch::QueryScopeSpan;
 use crate::blastinput::seq_range::RangedBatch;
 use crate::report::pairwise::PairwiseHit;
 use crate::report::query_warnings::SubjectReads;
@@ -1017,6 +1018,42 @@ fn record_sets_of(
         })
         .collect();
     (of_answer, readers)
+}
+
+/// The record set of each format of a call (decision KB-65-PERFMT, review rv2011b H1): its throw
+/// answer's (`set_of_answer`, by answer, `ReportedPrefetch::record_sets`) where its rows read the
+/// notes of one batch's scope, else the set that reads that answer's set's reader (`readers`, by
+/// set) in the scope that the format keeps (`QueryScopeSpan::of`: outfmt 5 of a call that keeps
+/// the run's scope apart, `FoundShown::keeps_scopes_apart`), one per such pair, after the
+/// answers' sets (pushed on `readers`). `formats` gives each format's answer and scope in format
+/// order (`QueryScopeSpan::Batch` for a format that failed alone, which reads no set). By format,
+/// its set; by set, the scope whose finds its rows and recount read (`ListedTitles::found_at_in`).
+/// A call that keeps one scope's notes has the answers' sets alone.
+pub(super) fn format_record_sets(
+    (set_of_answer, readers): (&[usize], &mut Vec<usize>),
+    formats: impl IntoIterator<Item = (usize, QueryScopeSpan)>,
+) -> (Vec<usize>, Vec<QueryScopeSpan>) {
+    let mut scopes = vec![QueryScopeSpan::Batch; readers.len()];
+    let of_format = formats
+        .into_iter()
+        .map(|(answer, scope)| {
+            let set = set_of_answer[answer];
+            if scope == QueryScopeSpan::Batch {
+                return set;
+            }
+            let reader = readers[set];
+            match (0..readers.len()).position(|set| readers[set] == reader && scopes[set] == scope)
+            {
+                Some(set) => set,
+                None => {
+                    readers.push(reader);
+                    scopes.push(scope);
+                    readers.len() - 1
+                }
+            }
+        })
+        .collect();
+    (of_format, scopes)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:252-256

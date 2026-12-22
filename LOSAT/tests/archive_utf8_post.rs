@@ -57,7 +57,9 @@ const PROGRAMS: [(Program, &str, [&str; 2]); 6] = [
 
 /// The formats written before the archive: tables that read no subject (`6` and `7` with a field
 /// list of the query and the scores), and the default table, which LOSAT refuses alone on these
-/// database lists (it writes the record of OID 0 for OID 1's id).
+/// database lists (it writes the record of OID 0 for OID 1's id). The pairwise report (`0`) is
+/// not listed: tblastn, blastn, blastx and tblastx refuse `[0, 11]` with another text than `0`
+/// alone.
 const FIRST_FORMATS: [&str; 3] = [
     "6 qseqid evalue bitscore",
     "7 qseqid evalue bitscore",

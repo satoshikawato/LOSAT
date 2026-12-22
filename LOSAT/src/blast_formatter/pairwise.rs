@@ -2618,7 +2618,15 @@ fn write_query_range(
             &labels,
             blastp_report,
             options,
-            database.map(|db| (db, subject_titles, run_parsed, subject_sources)),
+            database.map(|db| {
+                (
+                    db,
+                    subject_titles,
+                    run_parsed,
+                    subject_sources,
+                    subject_oids,
+                )
+            }),
             if database.is_some() { &[] } else { run_parsed },
             &record_titles,
             None,

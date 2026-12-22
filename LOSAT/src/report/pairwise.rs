@@ -8408,13 +8408,18 @@ pub struct BlastxPairwiseOptions {
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1490-1519
 /// The subjects of a BLASTX `-db` report (`write_blastx_pairwise_report`): the database, and by
-/// subject index the stored titles, the parsed subjects and the sources of the empty titles
-/// (`stored_source`).
+/// subject index the stored titles, the parsed subjects, the sources of the empty titles
+/// (`stored_source`) and the OIDs. The OIDs name a sequence without parsed Seq-ids in NCBI's line
+/// in place of one of its alignments (`BL_ORD_ID:<oid>`, `subject_skipped_id`, the fallback of
+/// `write_skipped_alignment`): blast_formatter's skipped HSPs (`PairwiseHit::skips_pairwise_hsp`)
+/// have them (its runs' OIDs, `run_values`); a BLASTX search, whose HSPs skip none and whose
+/// `-html` registry lines take `HtmlReport`'s OIDs, gives `None`.
 pub type BlastxDatabaseSubjects<'a> = (
     &'a PairwiseDatabase,
     &'a [Arc<[u8]>],
     &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
     &'a [super::defline::SourceTaxname],
+    Option<&'a [u32]>,
 );
 
 /// Writes the queries' part of the BLASTX pairwise report (outfmt 0, and the query-anchored 1 to 4
@@ -8578,7 +8583,7 @@ impl BlastxSections<'_> {
         };
         let heading_of = |s_idx: u32| {
             let parsed = match self.database {
-                Some((_, _, parsed, _)) => parsed_subject(parsed, s_idx),
+                Some((_, _, parsed, _, _)) => parsed_subject(parsed, s_idx),
                 None => parsed_subject(self.records_parsed, s_idx),
             };
             match (parsed, self.database) {
@@ -8588,7 +8593,7 @@ impl BlastxSections<'_> {
                     group.own_hsps(s_idx),
                     super::x_pairwise_par::QuerySections::thrown(self, s_idx).is_some(),
                 )),
-                (None, Some((_, titles, _, sources))) => SubjectHeading::Database(
+                (None, Some((_, titles, _, sources, _))) => SubjectHeading::Database(
                     DatabaseHeading::Title(&titles[s_idx as usize], stored_source(sources, s_idx)),
                 ),
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2273
@@ -8611,7 +8616,10 @@ impl BlastxSections<'_> {
             true,
             config,
             self.records_parsed,
-            None,
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1977-1980
+            // The line in place of an alignment of a database sequence without parsed Seq-ids
+            // names its Seq-align's subject id, `BL_ORD_ID:<oid>`.
+            self.database.and_then(|(_, _, _, _, oids)| oids),
             heading_of,
             place,
             write_hsp,
@@ -8624,7 +8632,7 @@ impl BlastxSections<'_> {
     /// records'.
     fn database_parsed(&self) -> &[Option<Arc<crate::report::db_subject::ParsedSubject>>] {
         match self.database {
-            Some((_, _, parsed, _)) => parsed,
+            Some((_, _, parsed, _, _)) => parsed,
             None => self.records_parsed,
         }
     }
@@ -8653,7 +8661,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
     // that follows another is shown in its hit (`QueryGroup::new`, `db_subject::joins_in_hit`).
     fn joins(&self, previous: u32, s_idx: u32) -> bool {
         let parsed = match self.database {
-            Some((_, _, parsed, _)) => parsed,
+            Some((_, _, parsed, _, _)) => parsed,
             None => self.records_parsed,
         };
         crate::report::db_subject::rank_joins_in_hit(parsed, previous as usize, s_idx as usize)
@@ -8713,7 +8721,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
             place,
             self.config.html_rows().map(|report| {
                 let parsed = match self.database {
-                    Some((_, _, parsed, _)) => parsed,
+                    Some((_, _, parsed, _, _)) => parsed,
                     None => self.records_parsed,
                 };
                 (report, parsed, self.loads)
@@ -8752,7 +8760,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
     }
 
     fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        let parsed = self.database.map_or(&[][..], |(_, _, parsed, _)| parsed);
+        let parsed = self.database.map_or(&[][..], |(_, _, parsed, _, _)| parsed);
         thrown_load(self.loads, parsed, s_idx)
     }
 

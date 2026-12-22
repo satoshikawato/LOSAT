@@ -1097,6 +1097,8 @@ fn write_pairwise(
             reported.stored_titles(),
             reported.parsed(),
             reported.sources(),
+            // The search skips no HSP (`BlastxDatabaseSubjects`).
+            None,
         )),
     };
     let records_parsed = match shown {

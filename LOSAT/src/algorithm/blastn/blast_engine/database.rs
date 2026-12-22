@@ -573,11 +573,12 @@ impl BlastnDatabase {
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:191-197
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/seqsrc_seqdb.cpp:182-187
-    /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
-    /// with the command line's errors. The total length is NCBI's `Int8`, which the engine holds
-    /// as such (`SubjectMetadata::db_len_total`) on every target. The tests' opening: a search
-    /// opens its database with its list (`open_restricted`), BLASTN's mixer for its first size
-    /// (`shared::open_for_total`). The formatter's opening of each name and its reads are made too (`open_at_formatter`, `read_at_formatter`), as a search makes them before it searches.
+    /// Opens the database of `-db name` (`algorithm::common::database::open_database`) with the
+    /// command line's errors. The total length is NCBI's `Int8`, which the engine holds as such
+    /// (`SubjectMetadata::db_len_total`) on every target. The tests' opening: a search opens its
+    /// database with its list (`open_restricted`), BLASTN's mixer for its first size
+    /// (`shared::open_for_total`). The formatter's opening of each name and its reads are made too
+    /// (`open_at_formatter`, `read_at_formatter`), as a search makes them before it searches.
     #[cfg(test)]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         let database = Self::open_restricted(

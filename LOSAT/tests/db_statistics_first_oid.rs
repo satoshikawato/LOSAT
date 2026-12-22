@@ -12,12 +12,12 @@
 //! - A read that LOSAT refuses (a sequence file of no bytes, an index file whose offset arrays
 //!   pass its mapped page; NCBI BLAST+ 2.17.0 ends with a segmentation fault on both): each
 //!   program reports the refusal of that read as its database error, before the first byte
-//!   (BLASTN, TBLASTN, TBLASTX, BLASTP, BLASTX).
-//! - `-outfmt 13` or `14` without a file `-out`: NCBI's XInclude error comes before that read, so
-//!   those databases end as one whose read succeeds (NCBI BLAST+ 2.17.0 opens no `.nsq` there:
-//!   probe c7 of line D35-E1). Before line D35-E1, LOSAT's open made the read: its refusal. Not RPSBLAST and RPSTBLASTN: NCBI opens the RPS
+//!   (BLASTN, TBLASTN, TBLASTX, BLASTP, BLASTX). Not RPSBLAST and RPSTBLASTN: NCBI opens the RPS
 //!   files before its setup reads OID 0, so on `pp0` (no RPS files) it exits with status 3 after
 //!   the prolog, `Cannot open RPS-BLAST auxiliary file` (line RG item T8o).
+//! - `-outfmt 13` or `14` without a file `-out`: NCBI's XInclude error comes before that read, so
+//!   those databases end as one whose read succeeds (NCBI BLAST+ 2.17.0 opens no `.nsq` there:
+//!   probe c7 of line D35-E1). Before line D35-E1, LOSAT's open made the read: its refusal.
 
 use std::fs;
 use std::path::{Path, PathBuf};

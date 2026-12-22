@@ -118,8 +118,9 @@ impl BlastxDatabase {
         self.taxdb.reset_scope();
     }
 
-    /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
-    /// with the command line's errors. The formatter's opening of each name and its reads are made too (`open_at_formatter`, `read_at_formatter`), as a search makes them before it searches.
+    /// Opens the database of `-db name` (`algorithm::common::database::open_database`) with the
+    /// command line's errors. The formatter's opening of each name and its reads are made too
+    /// (`open_at_formatter`, `read_at_formatter`), as a search makes them before it searches.
     #[cfg(test)]
     pub(crate) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         let database = Self::open_restricted(

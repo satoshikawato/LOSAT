@@ -125,7 +125,9 @@ impl TblastxDatabase {
 
     /// Opens the nucleotide database `name` as NCBI's `CSearchDatabase` opens it
     /// (`common::database::open_database`). The total length is NCBI's `Int8`, which the engine
-    /// holds as such (`SubjectSetNumbers::total`) on every target. The formatter's opening of each name and its reads are made too (`open_at_formatter`, `read_at_formatter`), as a search makes them before it searches.
+    /// holds as such (`SubjectSetNumbers::total`) on every target. The formatter's opening of each
+    /// name and its reads are made too (`open_at_formatter`, `read_at_formatter`), as a search
+    /// makes them before it searches.
     #[cfg(test)]
     pub(crate) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         let database = Self::open_restricted(

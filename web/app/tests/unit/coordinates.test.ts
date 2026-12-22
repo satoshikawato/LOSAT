@@ -1,6 +1,7 @@
 // The one coordinate module (domain/coordinates.ts, instruction item 1, design §11.3): HSP record
 // coordinates (outfmt 6's: 1-based, both ends included, start > end on the minus strand, in the
-// record's own letters) to record intervals, strands and units; flanks, ends and spanning.
+// record's own letters) to record intervals, strands and units; flanks, ends and spanning. The
+// strand and the frames of a record are read where the results' views also read them (hsp-table.ts).
 import { describe, expect, it } from 'vitest';
 import {
   clipToRecord,
@@ -14,11 +15,10 @@ import {
   NO_FLANKS,
   spanning,
   spanOn,
-  strandOf,
-  translates,
   withinRecord,
   type HspCoordinates,
 } from '../../src/domain/coordinates';
+import { strandOf, translates } from '../../src/domain/hsp-table';
 
 const hsp = (q: [number, number], s: [number, number], frames: [number | null, number | null] = [null, null]): HspCoordinates => ({
   q_start: q[0],

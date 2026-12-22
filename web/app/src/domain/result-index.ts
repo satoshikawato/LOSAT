@@ -4,8 +4,7 @@
 // HSP. Nothing here computes or formats a BLAST value.
 import type { ResolvedDefault, SequenceKind } from 'losat/domain';
 import { optionValue } from './argv';
-import { strandOf } from './coordinates';
-import type { HspTable } from './hsp-table';
+import { strandOf, type HspTable } from './hsp-table';
 import { taskDefault } from './parameters';
 import type { SubjectValues } from './subject-values';
 

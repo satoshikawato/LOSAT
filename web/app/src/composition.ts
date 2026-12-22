@@ -13,7 +13,6 @@ import { CountsLoader } from './application/counts';
 import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
-import { openRunResidues } from './application/residues';
 import { ResultsBrowser } from './application/results';
 import { isToolRun } from './application/run-kept';
 import { SequenceFiles } from './application/sequence-files';
@@ -194,17 +193,13 @@ export function createApp(options: AppOptions = {}): App {
   });
   const sequenceFiles = new SequenceFiles({
     runs: coordinator.state,
-    residues: (signal) =>
-      openRunResidues(
-        {
-          run: (runId) => {
-            const run = coordinator.state.get().runs.find((each) => each.snapshot.runId === runId);
-            return run === undefined || isToolRun(run) ? undefined : run;
-          },
-          data,
-        },
-        signal,
-      ),
+    residues: {
+      run: (runId) => {
+        const run = coordinator.state.get().runs.find((each) => each.snapshot.runId === runId);
+        return run === undefined || isToolRun(run) ? undefined : run;
+      },
+      data,
+    },
     downloader,
   });
   const attention = new Attention({

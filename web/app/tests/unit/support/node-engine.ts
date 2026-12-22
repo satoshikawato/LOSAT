@@ -9,7 +9,6 @@ import { inputKey } from '../../../../packages/losat/src/infra/engine-worker/gat
 import { EngineRuntime } from '../../../../packages/losat/src/infra/engine-worker/runtime';
 import { ToolOutputRouter } from '../../../../packages/losat/src/infra/engine-worker/tool-output';
 import { Coordinator, type SearchRequest, type SearchRunView } from '../../../src/application/coordinator';
-import { openRunResidues } from '../../../src/application/residues';
 import { ResultsBrowser } from '../../../src/application/results';
 import { SequenceFiles } from '../../../src/application/sequence-files';
 import { DataService } from '../../../src/infra/data/data-service';
@@ -151,7 +150,7 @@ export function engineSession(bytes: Uint8Array) {
   const saved: SavedFile[] = [];
   const files = new SequenceFiles({
     runs: coordinator.state,
-    residues: (signal) => openRunResidues({ run: find, data }, signal),
+    residues: { run: find, data },
     downloader: memoryDownloader((file) => saved.push(file)),
   });
 

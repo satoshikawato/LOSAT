@@ -1,11 +1,9 @@
 // Extraction planning (domain/extraction.ts, design §11.4): regions, joins, record ends, rounds, the subjects found as a
-// query, and the sequence header in NCBI's form (`{id}` for the whole record, `{id}:{from}-{to}` for an interval;
-// web-publish DECISIONS 69). What is read, and the file written as it is read: extraction-fasta.test.ts.
+// query (which query: dataset.test.ts), and the sequence header in NCBI's form (`{id}` for the whole record,
+// `{id}:{from}-{to}` for an interval; web-publish DECISIONS 69). What is read, and the file written as it is read: extraction-fasta.test.ts.
 import { describe, expect, it } from 'vitest';
 import {
   extractionTarget,
-  foundQueries,
-  hspLabel,
   planExtraction,
   recordLabel,
   residueRequests,
@@ -14,6 +12,7 @@ import {
   type ExtractionTarget,
   type RunRef,
 } from '../../src/domain/extraction';
+import { hspLabel } from '../../src/domain/hsp-table';
 
 const BLASTN: RunRef = { runId: 'run-a', number: 3, program: 'blastn' };
 const TBLASTN: RunRef = { runId: 'run-b', number: 4, program: 'tblastn' };
@@ -171,27 +170,6 @@ describe('subjects found as a query', () => {
       requests: [{ runId: 'run-a', source: 'query', position: 3, id: 'q4', length: 50, intervals: [{ from: 1, to: 24 }] }],
       requestOf: [0, 0],
     });
-  });
-
-  it('finds the query that a subject is shown as by its shown ID and length, and does not choose between several', () => {
-    const queries = [
-      { id: 'q1', length: 100 },
-      { id: 'q2', length: 200 },
-      { id: 'q2', length: 300 },
-      { id: 'q2', length: 300 },
-    ];
-    const shown = { query: ['q1', 'q2', 'q2', 'q2'], subject: ['s1', 'q2', 'q2', 'q9', 'q1'], subjectLengths: { 1: 200, 2: 300, 3: 100, 4: 200 } };
-    expect(shown.subject.map((_, index) => index).map(foundQueries(queries, shown))).toEqual([
-      undefined, // Not found as a query: its own record.
-      1, // One query of this ID and length.
-      null, // Two of them.
-      null, // No query of this ID.
-      null, // The ID, with another length.
-    ]);
-    expect(foundQueries(queries, undefined)(0)).toBeUndefined();
-    expect(foundQueries(queries, { query: shown.query, subject: shown.subject })(1)).toBeUndefined();
-    // The shown ID, not the ID of the record table, which can be another with -parse_deflines.
-    expect(foundQueries([{ id: 'gb|A1.1|', length: 9 }], { query: ['A1.1'], subject: ['A1.1'], subjectLengths: { 0: 9 } })(0)).toBe(0);
   });
 });
 

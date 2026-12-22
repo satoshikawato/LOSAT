@@ -109,7 +109,7 @@ export interface DatasetStore {
    * read ahead of the calls. A record that the reader does not read as its `length` says rejects `nextResidues`, and ends
    * the reading; letters of it may have been given by then. `closeResidues` ends it early, at the next range of bytes where a call
    * of `nextResidues` is reading, which then rejects; an unknown or ended reading is ignored.
-   * `residues` (below) wraps the three.
+   * `residues` (application/residues.ts) wraps the three.
    */
   openResidues(reads: readonly ResidueRead[]): Promise<string>;
   nextResidues(reading: string): Promise<Uint8Array | undefined>;
@@ -122,50 +122,6 @@ export interface DatasetStore {
    * (src/application/source-refs.ts). An unknown id is ignored.
    */
   dropSource(sourceId: string): Promise<void>;
-}
-
-/**
- * What `call` of the store answers, unless `signal` is aborted first: then it rejects at once with the signal's reason,
- * since the Data worker may answer much later, and the answer of the call is ignored.
- */
-export async function untilAborted<T>(call: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (signal === undefined) return call;
-  let abort!: () => void;
-  const aborted = new Promise<never>((_, reject) => {
-    abort = () => reject(signal.reason as Error);
-    if (signal.aborted) abort();
-    else signal.addEventListener('abort', abort, { once: true });
-  });
-  try {
-    return await Promise.race([aborted, call]);
-  } finally {
-    signal.removeEventListener('abort', abort);
-  }
-}
-
-/**
- * The letters of `reads` (`DatasetStore.openResidues`), read as they are taken; leaving the loop ends the reading, and so
- * does `signal`, with its reason, also while the Data worker reads.
- */
-export async function* residues(
-  store: Pick<DatasetStore, 'openResidues' | 'nextResidues' | 'closeResidues'>,
-  reads: readonly ResidueRead[],
-  signal?: AbortSignal,
-): AsyncGenerator<Uint8Array, void, void> {
-  const opening = store.openResidues(reads);
-  try {
-    const reading = await untilAborted(opening, signal);
-    for (;;) {
-      const part = await untilAborted(store.nextResidues(reading), signal);
-      if (part === undefined) return;
-      yield part;
-    }
-  } finally {
-    const closed = opening.then((reading) => store.closeResidues(reading));
-    // Nobody waits for the end of a reading that was given up.
-    if (signal?.aborted) closed.catch(() => undefined);
-    else await closed;
-  }
 }
 
 export interface ResultSetRef {

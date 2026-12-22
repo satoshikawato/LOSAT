@@ -6,34 +6,21 @@
 //
 // Only a completed run has HSPs to write. The subjects of a search of a database (`-db`) are in its files, whose letters
 // the page does not read: no file is written of them. A file is written as it is read, through the writer of the exports
-// (design §12.1), so that neither a file nor a long record is held whole; one file at a time.
+// (design §12.1), so that neither a file nor a long record is held whole; one file at a time. The writing itself
+// (sequence-writing.ts) loads on the first Download, so that the page's first load does not carry it: a load that fails
+// is a file that could not be written, and the screen gives the remedy.
 import { failureText, type InputRole, type ProgramId } from 'losat/domain';
-import { isUnavailable } from 'losat/ports';
-import { isClipped, type HspCoordinates, type Interval } from '../domain/coordinates';
-import {
-  EXTRACTION_READ_RESIDUES,
-  extractionFasta,
-  extractionTarget,
-  hspLabel,
-  planExtraction,
-  recordLabel,
-  type ExtractedHsp,
-  type ExtractionJoin,
-  type ExtractionRegion,
-  type ResidueSource,
-  type RunRef,
-} from '../domain/extraction';
+import { isUnavailable, UnavailableError } from 'losat/ports';
+import type { HspCoordinates, Interval } from '../domain/coordinates';
+import type { ExtractionJoin, ExtractionRegion, ResidueSource } from '../domain/extraction';
 import type { ResidueUnit } from '../domain/programs';
 import type { QueryFileSnapshot, RunSnapshot } from '../domain/run';
 import type { Downloader } from '../ports/download';
 import type { AppState, RunView } from './coordinator';
-import { writeFile } from './export-writer';
-import type { RunResidues } from './residues';
+import type { ResidueSources } from './residues';
 import { unavailableMessage, type HspId } from './results';
 import { isToolRun } from './run-kept';
 import { Store } from './store';
-
-export const FASTA_MIME = 'text/plain';
 
 /** How often the page is told how far a file is, at most (ms): each time, it draws the file's status again. */
 export const PROGRESS_MS = 100;
@@ -118,7 +105,8 @@ export interface SequencesSummary {
 
 /**
  * `cancelled`: the user ended it (`cancel`), and no message is shown. `unavailable`: a part of LOSAT could not be loaded or
- * stopped (an UnavailableError), and the screen gives the remedy (`withRemedy`).
+ * stopped (an UnavailableError; also the code that writes the file, `WRITING_NOT_LOADED`), and the screen gives the remedy
+ * (`withRemedy`).
  */
 export type OutputResult<S> =
   | { readonly ok: true; readonly summary: S }
@@ -150,8 +138,8 @@ export interface ExtractOptions {
 export interface SequenceFilesDeps {
   /** The coordinator's state: which runs completed. */
   readonly runs: Store<AppState>;
-  /** The letters and the titles of the runs' records, for one file: `openRunResidues`. */
-  readonly residues: (signal: AbortSignal) => RunResidues;
+  /** Where the letters and the titles of the runs' records are read, for one file (`openRunResidues`, residues.ts). */
+  readonly residues: ResidueSources;
   readonly downloader: Pick<Downloader, 'open'>;
   /** The letters read together at most (`EXTRACTION_READ_RESIDUES`, a whole number of lines); tests lower it. */
   readonly readResidueLimit?: number;
@@ -161,55 +149,15 @@ export interface SequenceFilesDeps {
 
 /**
  * Whether the results of a run offer the files of their subjects' letters ("Download" in the Descriptions and the
- * Alignments): not for a search of a database (`-db`), whose letters the page does not read (`DATABASE_SUBJECTS`).
+ * Alignments): not for a search of a database (`-db`), whose letters the page does not read (`DATABASE_SUBJECTS`,
+ * sequence-writing.ts).
  */
 export const offersSequenceFiles = (snapshot: Pick<RunSnapshot, 'database'>): boolean => snapshot.database === undefined;
 
-/** Why the subjects of a run of `-db` have no file (`sequencesNotWritten`). */
-export const DATABASE_SUBJECTS = 'The subjects of a search of a database (-db) are in its files, which this page does not read.';
-
-/**
- * The HSPs whose `role` sequences cannot be written, whatever the region, and why: known before anything is read, so that
- * the screen can say it (every HSP listed: nothing can be written).
- */
-export function sequencesNotWritten(sources: readonly HitSource[], role: InputRole): readonly NotWritten[] {
-  const list = new NotWrittenList();
-  for (const source of sources) {
-    const reason = noSequence(source, role);
-    if (reason !== undefined) list.add(source, reason);
-  }
-  return list.entries;
-}
-
-function noSequence({ run, subject }: HitSource, role: InputRole): string | undefined {
-  if (role === 'query') return run.queryFile === undefined ? undefined : `The query of the run is the file of ${run.queryFile}, not a FASTA sequence.`;
-  if (run.database === true && subject.foundAs === undefined) return DATABASE_SUBJECTS;
-  return subject.foundAs === null
-    ? 'The results show the subject as a query of the run, but its ID and length do not tell which query, so its letters cannot be read.'
-    : undefined;
-}
-
-/** HSPs that a file does not have, those of one result list and one reason together. */
-class NotWrittenList {
-  readonly entries: Array<NotWritten & { readonly hsps: string[] }> = [];
-  private readonly byReason = new Map<string, string[]>();
-
-  add({ id, run }: HitSource, reason: string): void {
-    const key = JSON.stringify([id.runId, id.round, reason]);
-    let hsps = this.byReason.get(key);
-    if (hsps === undefined) {
-      hsps = [];
-      this.byReason.set(key, hsps);
-      this.entries.push({ runNumber: run.number, round: id.round, hsps, reason });
-    }
-    hsps.push(hspLabel(id.qIdx, id.rank));
-  }
-}
-
-/** The reasons, each once, for the message of a file that has nothing to write. */
-const reasonsOf = (entries: readonly NotWritten[]): string => [...new Set(entries.map((entry) => entry.reason))].join(' ');
-
 const INITIAL: SequenceFilesState = Object.freeze<SequenceFilesState>({});
+
+/** Why a file could not be written when the code that writes it (sequence-writing.ts) could not be loaded. */
+export const WRITING_NOT_LOADED = 'the code that writes them could not be loaded';
 
 export class SequenceFiles {
   readonly state = new Store<SequenceFilesState>(INITIAL);
@@ -223,35 +171,12 @@ export class SequenceFiles {
    * saves nothing and says why.
    */
   async extract(options: ExtractOptions): Promise<OutputResult<SequencesSummary>> {
-    const { sources, role = 'subject', region = { kind: 'hit' }, join = 'separate', fileName } = options;
-    return this.write(sources, async (chosen, signal, tell) => {
-      const notWritten = sequencesNotWritten(chosen, role);
-      const targets = chosen
-        .filter((source) => noSequence(source, role) === undefined)
-        .map((source) => {
-          const { id, length, foundAs } = source[role];
-          return extractionTarget(runRef(source), extractedHsp(source), role, { id, length, ...(foundAs == null ? {} : { foundAs }) });
-        });
-      if (targets.length === 0) throw new Error(reasonsOf(notWritten));
-      const plan = planExtraction(targets, { region, join });
-      const bytes = await writeFile(this.deps.downloader, fileName, FASTA_MIME, async (writer) => {
-        const { read } = this.deps.residues(signal);
-        for await (const block of extractionFasta(plan, read, this.deps.readResidueLimit ?? EXTRACTION_READ_RESIDUES, undefined, tell)) {
-          signal.throwIfAborted();
-          await writer.bytes(block);
-        }
+    return this.write(options.sources, async (signal, tell) => {
+      const { writeSequences } = await import('./sequence-writing').catch((error: unknown) => {
+        throw new UnavailableError(WRITING_NOT_LOADED, { cause: error });
       });
-      return {
-        ...{ output: 'sequences', fileName, role, hsps: chosen.length, sequences: plan.pieces.length, bytes, notWritten },
-        clipped: plan.pieces
-          .filter((piece) => isClipped(piece.interval))
-          .map(({ interval, recordId, runNumber, round, role, position, source, hsps, recordLength, unit }) => ({
-            name: recordLabel(recordId, { role, position }),
-            ...{ runNumber, round, role, position, source, hsps, recordLength, unit },
-            requested: interval.requested,
-            actual: interval.actual,
-          })),
-      };
+      signal.throwIfAborted();
+      return writeSequences(this.deps, options, signal, tell);
     });
   }
 
@@ -263,7 +188,7 @@ export class SequenceFiles {
   /** Writes one file at a time. `write` tells how far it is as often as it likes: the state has it at most once in `PROGRESS_MS`. */
   private async write(
     chosen: readonly HitSource[],
-    write: (chosen: readonly HitSource[], signal: AbortSignal, tell: (read: number, records: number) => void) => Promise<SequencesSummary>,
+    write: (signal: AbortSignal, tell: (read: number, records: number) => void) => Promise<SequencesSummary>,
   ): Promise<OutputResult<SequencesSummary>> {
     const state = this.state.get();
     if (state.busy !== undefined) return this.refuse('Another FASTA file is being written. Wait until it ends.');
@@ -275,7 +200,7 @@ export class SequenceFiles {
     const ended = { busy: undefined, progress: undefined };
     const progress = lastOfEach<NonNullable<SequenceFilesState['progress']>>(this.deps.progressMs ?? PROGRESS_MS, (now) => this.set({ progress: now }));
     try {
-      const summary = await write(chosen, signal, (read, records) => progress.give({ read, records })).finally(progress.end);
+      const summary = await write(signal, (read, records) => progress.give({ read, records })).finally(progress.end);
       this.set({ ...ended, last: summary });
       return { ok: true, summary };
     } catch (error) {
@@ -341,14 +266,3 @@ function lastOfEach<T>(ms: number, pass: (value: T) => void): { give(value: T): 
   };
   return { give, end: () => clearTimeout(timer) };
 }
-
-const runRef = ({ run }: HitSource): RunRef => ({ runId: run.runId, number: run.number, program: run.program });
-
-/** The HSP record fields that extraction plans with, from the source's copy of them. */
-const extractedHsp = ({ id, coordinates, subject }: HitSource): ExtractedHsp => ({
-  ...coordinates,
-  q_idx: id.qIdx,
-  s_idx: subject.position,
-  round: id.round,
-  rank: id.rank,
-});

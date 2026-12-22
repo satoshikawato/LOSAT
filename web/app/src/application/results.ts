@@ -6,10 +6,8 @@
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
 import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
-import { translates } from '../domain/coordinates';
-import { recordName, subjectLength } from '../domain/dataset';
-import { foundQueries, hspLabel } from '../domain/extraction';
-import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
+import { foundQueries, recordName, subjectLength } from '../domain/dataset';
+import { frame, hspLabel, out0Range, out0SubjectRange, out6Range, subjectSpan, translates, type HspTable } from '../domain/hsp-table';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
 import { customOutfmt } from '../domain/output-format';
 import { programById, residueUnit } from '../domain/programs';

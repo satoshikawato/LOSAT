@@ -10,6 +10,7 @@ import { archiveOf, keptOutputOf, keptOutputs } from '../../src/application/run-
 import { Store } from '../../src/application/store';
 import { hspTable, out0Range, out6Range, frame, subjectSpan } from '../../src/domain/hsp-table';
 import { recordName, subjectLength } from '../../src/domain/dataset';
+import { MadeOutfmt0Indexer } from '../../src/domain/made-outfmt0';
 import { headingTitle } from '../../src/domain/outfmt0';
 import { shownScores, splitOutfmt6Row } from '../../src/domain/outfmt6';
 import {
@@ -763,6 +764,46 @@ describe('ResultsBrowser: the headings and sections of the subjects past the sto
     await results.readSection(S2_RANK);
     await settle();
     expect(madeAsked).toHaveLength(1);
+  });
+
+  it('reads a made text longer than a piece in pieces of 512 KiB, the next asked before this one is indexed; a boundary in a heading changes nothing', async () => {
+    // The report's lines before its first query hold no heading: they put the boundary of the two pieces in s2's heading,
+    // 5 bytes after its `>`, so that each main-thread task indexes at most one piece (review MAIN N3).
+    const piece = 512 * 1024;
+    const plain = madeText();
+    const head = 'BLASTN 2.17.0+\n\n\n';
+    const fill = piece - plain.indexOf('> s2 subject two, made') - 5;
+    const lines = '.'.repeat(79) + '\n';
+    const made = head + lines.repeat(Math.floor(fill / 80)) + (fill % 80 === 0 ? '' : '.'.repeat((fill % 80) - 1) + '\n') + plain.slice(head.length);
+    expect(made.slice(piece - 5, piece + 5)).toBe('> s2 subje');
+    const { results, madeReads } = setup({ made });
+    // How many pieces were asked when each piece is indexed.
+    const asked: number[] = [];
+    const push = MadeOutfmt0Indexer.prototype.push;
+    const spy = vi.spyOn(MadeOutfmt0Indexer.prototype, 'push').mockImplementation(function (this: MadeOutfmt0Indexer, bytes: Uint8Array) {
+      asked.push(madeReads.length);
+      push.call(this, bytes);
+    });
+    try {
+      await results.open('r1');
+      await settle();
+      expect(await results.readSection(S2_RANK)).toBe(madeSection([7, 7], [9, 9]));
+      await settle();
+      expect(madeReads.slice(0, 2)).toEqual([
+        [0, piece],
+        [piece, made.length],
+      ]);
+      expect(asked).toEqual([2, 2]);
+      results.requestHeadings([2]);
+      await settle();
+      await settle();
+      const state = results.state.get();
+      expect(state.made).toEqual({ phase: 'ready' });
+      expect(state.headings.get(2)).toBe(madeHeading('> s2 subject two, made'));
+      expect(state.madeUnmatched).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('reads the stored headings at once while the made text is made: none of them waits for it', async () => {

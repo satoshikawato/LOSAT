@@ -1365,7 +1365,13 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
         // inside the `try` of the group, after its heading and before any line of it: NCBI
         // writes nothing more of the group. The query's row of width 3 in the merged map takes
         // the frame of its positions, the group's on the minus strand (`prepare_rows`).
-        let rows = match prepare_rows(&map, line_length, K_GROUP_FRAMES[*group], sequences) {
+        let rows = match prepare_rows(
+            &map,
+            line_length,
+            K_GROUP_FRAMES[*group],
+            sequences,
+            decoration,
+        ) {
             Err(error)
                 if aln_vec::UnknownGeneticCode::is(&error)
                     || aln_vec::TranslateNaToAa::is(&error) =>
@@ -1685,8 +1691,14 @@ struct RowData {
     max_start_len: usize,
 }
 
-/// `x_PrepareRowData` for these formats: no features, no statistics, no sequence labels.
+/// `x_PrepareRowData` for these formats: no statistics, no sequence labels, and the one feature of
+/// `decoration` (PHI-BLAST's pattern occurrence, `phi_round::PatternRow`; `pairwise::PlainRows`
+/// has none), whose id widens the ids' column (`max_id_len`) where the feature meets the query's
+/// row (`query_feature_columns`), the rows of every line with it: a pattern line and query-anchored
+/// rows of ids shorter than `pattern` (7 letters) are written as NCBI writes them.
 ///
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1239
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1369-1378
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1242-1250
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1269-1283
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:411-422 (`s_GetFrame`)
@@ -1716,11 +1728,12 @@ struct RowData {
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1363-1370
 /// (`maxStartLen` is the width of the largest 0-based position, which the 1-based numbers
 /// printed can exceed by one digit.)
-fn prepare_rows(
+fn prepare_rows<D: super::pairwise::RowDecoration>(
     map: &AlnMap<'_>,
     line_length: usize,
     group_frame: i8,
     sequences: &dyn Sequences,
+    decoration: &D,
 ) -> io::Result<RowData> {
     let num_rows = map.num_rows();
     let mut data = RowData {
@@ -1777,6 +1790,12 @@ fn prepare_rows(
             Some(group_frame)
         };
         data.masked.push(frame.map(|frame| (index, frame)));
+    }
+    if decoration
+        .query_positions()
+        .is_some_and(|positions| query_feature_columns(map, positions).is_some())
+    {
+        data.max_id_len = data.max_id_len.max(D::FEATURE_ID.len());
     }
     Ok(data)
 }
@@ -2331,15 +2350,30 @@ fn display_row_data_set<D: super::pairwise::RowDecoration>(
     Ok(())
 }
 
-/// The feature row of the query positions `from..=to` (0-based) on the line of columns
-/// `line` (`x_PrintFeatures` of row 0), where the feature meets it: the positions clipped to the
-/// query row's (`GetSeqStart`, `GetSeqStop`) and taken to the alignment's columns
-/// (`GetAlnPosFromSeqPos`), `x_SetFeatureInfo`'s string of the alignment's width with the feature's
-/// letter over them, and of it the line's columns after the id and the margin of the rows' starts
-/// (no start is shown). A minus-strand query row has no feature here: PHI-BLAST's queries are
-/// proteins.
+/// The alignment columns of the query positions `from..=to` (0-based) of a feature on the query's
+/// row (`x_GetQueryFeatureList`), `None` where the row has no feature: the positions clipped to
+/// the row's (`GetSeqStart`, `GetSeqStop`) and taken to the alignment's columns
+/// (`GetAlnPosFromSeqPos`), a feature only where the last is not before the first. A minus-strand
+/// query row has none here: PHI-BLAST's queries are proteins. The one test of the feature's row
+/// (`write_feature_line`) and of its id's width (`prepare_rows`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4352-4389
+fn query_feature_columns(map: &AlnMap<'_>, (from, to): (u32, u32)) -> Option<(i64, i64)> {
+    if !map.is_positive_strand(0) {
+        return None;
+    }
+    let aln_from = i64::from(map.aln_pos_from_seq_pos(0, u64::from(from).max(map.seq_start(0))));
+    let aln_to = i64::from(map.aln_pos_from_seq_pos(0, u64::from(to).min(map.seq_stop(0))));
+    (aln_from <= aln_to).then_some((aln_from, aln_to))
+}
+
+/// The feature row of the query positions `positions` on the line of columns `line`
+/// (`x_PrintFeatures` of row 0), where the feature meets it: of the feature's columns
+/// (`query_feature_columns`), `x_SetFeatureInfo`'s string of the alignment's width with the
+/// feature's letter over them, and of it the line's columns after the id and the margin of the
+/// rows' starts (no start is shown). The ids' column is at least the feature's id wide
+/// (`prepare_rows`).
+///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2945-2969
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:900-916
 #[cold]
@@ -2348,14 +2382,12 @@ fn write_feature_line<D: super::pairwise::RowDecoration>(
     map: &AlnMap<'_>,
     rows: &RowData,
     line: (i64, i64),
-    (from, to): (u32, u32),
+    positions: (u32, u32),
 ) {
-    if !map.is_positive_strand(0) {
+    let Some((aln_from, aln_to)) = query_feature_columns(map, positions) else {
         return;
-    }
-    let aln_from = i64::from(map.aln_pos_from_seq_pos(0, u64::from(from).max(map.seq_start(0))));
-    let aln_to = i64::from(map.aln_pos_from_seq_pos(0, u64::from(to).min(map.seq_stop(0))));
-    if aln_to < aln_from || !(line.0 <= aln_to && aln_from <= line.1) {
+    };
+    if !(line.0 <= aln_to && aln_from <= line.1) {
         return;
     }
     out.extend_from_slice(D::FEATURE_ID.as_bytes());

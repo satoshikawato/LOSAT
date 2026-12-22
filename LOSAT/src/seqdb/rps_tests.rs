@@ -77,17 +77,37 @@ fn the_aux_text_is_read_as_the_streams_do() {
     // A read of the header that fails, or a header that is not complete: no values. (`11.5`
     // reads 11, and the next read, an integer, fails at `.5`; a scale that does not read writes
     // 0 and fails the stream before the pairs.)
-    assert!(parse_aux(AUX.replace("\n11\n", "\neleven\n").as_bytes()).is_none());
-    assert!(parse_aux(AUX.replace("\n11\n", "\n11.5\n").as_bytes()).is_none());
-    assert!(parse_aux(AUX.replace("100.000000", "x").as_bytes()).is_none());
-    assert!(parse_aux(b"BLOSUM62\n11\n1\n0.0\n0.0\n0\n0\n").is_none());
+    for text in [
+        AUX.replace("\n11\n", "\neleven\n"),
+        AUX.replace("\n11\n", "\n11.5\n"),
+        AUX.replace("100.000000", "x"),
+        "BLOSUM62\n11\n1\n0.0\n0.0\n0\n0\n".to_string(),
+        "BLOSUM62\n".to_string(),
+    ] {
+        assert_eq!(
+            parse_aux(text.as_bytes()),
+            Err(AuxFault::NotText),
+            "{text:?}"
+        );
+    }
+    // No token: no matrix name.
+    for text in ["", " \x0b\r\n"] {
+        assert_eq!(
+            parse_aux(text.as_bytes()),
+            Err(AuxFault::NoMatrix),
+            "{text:?}"
+        );
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:108
 /// The matrix name is the C string of the first word: it ends at the word's first NUL byte
 /// (review 1 L2 of #2189: NCBI 2.17.0 searches `rps_mini` whose first word is `BLOSUM62\0x`,
 /// rc 0, the hits of the unchanged database). The bytes after the NUL are still part of the word,
-/// so the next read starts after them.
+/// so the next read starts after them. A first word that begins with a NUL is no name: the
+/// volume opens without a matrix, as an empty `.aux` does, whatever follows the word (review 2 L3
+/// of #2189: NCBI 2.17.0 on `rps_mini` with a NUL before its `.aux` and on an `.aux` of `\0\n`
+/// alone writes the engine error of an empty `.aux`, rc 3).
 #[test]
 fn the_matrix_name_ends_at_its_first_nul() {
     let aux = parse_aux(AUX.as_bytes()).unwrap();
@@ -95,8 +115,24 @@ fn the_matrix_name_ends_at_its_first_nul() {
         let text = AUX.replacen("BLOSUM62", word, 1);
         assert_eq!(parse_aux(text.as_bytes()).unwrap(), aux, "{word:?}");
     }
-    let other = parse_aux(AUX.replacen("BLOSUM62", "\0BLOSUM62", 1).as_bytes()).unwrap();
-    assert_eq!((other.matrix.as_str(), other.gap_open), ("", 11));
+    let dir = scratch("nul-name");
+    let leading = AUX.replacen("BLOSUM62", "\0BLOSUM62", 1);
+    for text in [leading.as_str(), "\0\n", "\0"] {
+        assert_eq!(
+            parse_aux(text.as_bytes()),
+            Err(AuxFault::NoMatrix),
+            "{text:?}"
+        );
+        let opened = RpsVolumeFiles::open_for_in_pool(
+            &write_volume(&dir, 28, text),
+            VolumeNamed::AsRecorded,
+            &[3, 2],
+            "RPSBLAST",
+            None,
+            false,
+        );
+        assert!(matches!(opened, Err(RpsVolumeFault::NoMatrix)), "{text:?}");
+    }
 }
 
 /// The `.aux` of `AUX`'s header and the pairs `pairs`.
@@ -229,13 +265,13 @@ fn the_aux_file_is_read_in_the_text_mode_of_the_platform() {
     let cut = AUX.replacen("BLOSUM62\n", "BLOSUM62\x1a\n", 1);
     let read_as =
         |line_ends: LineEnds| parse_aux(&line_ends.text_mode_read(cut.clone().into_bytes()));
-    assert_eq!(read_as(LineEnds::Windows), None);
+    assert_eq!(read_as(LineEnds::Windows), Err(AuxFault::NotText));
     let named = RpsAux {
         matrix: "BLOSUM62\x1a".to_string(),
         ..linux.clone()
     };
-    assert_eq!(read_as(LineEnds::Unix), Some(named.clone()));
-    assert_eq!(read_as(LineEnds::Darwin), Some(named));
+    assert_eq!(read_as(LineEnds::Unix), Ok(named.clone()));
+    assert_eq!(read_as(LineEnds::Darwin), Ok(named));
     // The file's stream of this platform reads it as that platform's text mode does.
     let path = dir.join("cut.aux");
     std::fs::write(&path, &cut).unwrap();

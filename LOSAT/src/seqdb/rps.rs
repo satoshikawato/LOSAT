@@ -118,10 +118,10 @@ pub(crate) enum RpsOpenError {
 }
 
 /// Why a volume's RPS files cannot be searched, as `RpsVolumeFiles::open_for` tells it: an
-/// error of the files (`RpsOpenError`), or an `.aux` without a token. NCBI's stream then reads
-/// no matrix name, and every query of the batch fails where its score block is made, after the
-/// files are open (NCBI's error, which the search writes: "Error: Unknown error code -1 " per
-/// query, as an unknown matrix of BLASTX's).
+/// error of the files (`RpsOpenError`), or an `.aux` without a matrix name (`AuxFault::NoMatrix`).
+/// Every query of the batch then fails where its score block is made, after the files are open
+/// (NCBI's error, which the search writes: "Error: Unknown error code -1 " per query, as an
+/// unknown matrix of BLASTX's).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RpsVolumeFault {
     Files(RpsOpenError),
@@ -219,21 +219,44 @@ impl<'a> AuxStream<'a> {
     }
 }
 
+/// Why the `.aux` text gives no `RpsAux` (`parse_aux`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AuxFault {
+    /// The matrix name is empty: the text has no token (an empty `.aux`), or its first word
+    /// begins with a NUL byte. NCBI's search opens the files and fails at each query's score block
+    /// whatever the rest of the text holds (`RpsVolumeFault::NoMatrix`).
+    NoMatrix,
+    /// A read of the header after the matrix name fails (a value not of its kind, a header that
+    /// is not complete): NCBI then reads the scale or the K values where no read wrote them.
+    NotText,
+}
+
 /// Reads the `.aux` text (the bytes that the text mode of the platform reads,
-/// `files::read_text_file`) as NCBI's stream reads it (`AuxStream`). `None` when a read of the
-/// header fails (a value not of its kind, a header that is not complete): NCBI then reads the
-/// scale or the K values where no read wrote them. The pairs (length, K) that follow are read as
-/// NCBI's loop reads them while its stream has not failed: up to the end of the text or the first
-/// read that fails, whose value is kept when it is a K's and not when it is a length's
-/// (`RpsAux`). Only the K of the profiles that the database has are used.
-pub(crate) fn parse_aux(text: &[u8]) -> Option<RpsAux> {
+/// `files::read_text_file`) as NCBI's stream reads it (`AuxStream`), or why it gives no values
+/// (`AuxFault`). The pairs (length, K) after the header are read as NCBI's loop reads them while
+/// its stream has not failed: up to the end of the text or the first read that fails, whose
+/// value is kept when it is a K's and not when it is a length's (`RpsAux`). Only the K of the
+/// profiles that the database has are used.
+pub(crate) fn parse_aux(text: &[u8]) -> Result<RpsAux, AuxFault> {
     let mut stream = AuxStream::new(text);
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:108
-    // NCBI's name is the C string of the word (`strdup`), cut at its first NUL byte. The name is
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:205-209
+    // NCBI's name is the C string of the word (`strdup`), cut at its first NUL byte; an `.aux` of
+    // no token leaves the word empty (the stream fails without throwing). An empty name is the
+    // one case of `AuxFault::NoMatrix`, decided before the rest is read. Any other name is
     // compared with `BLOSUM62` and shown in LOSAT's refusal of another matrix.
-    let word = stream.word()?;
+    let word = stream.word().unwrap_or_default();
     let name = word.split(|&byte| byte == 0).next().unwrap_or_default();
+    if name.is_empty() {
+        return Err(AuxFault::NoMatrix);
+    }
     let matrix = String::from_utf8_lossy(name).into_owned();
+    aux_after_name(&mut stream, matrix).ok_or(AuxFault::NotText)
+}
+
+/// The rest of `parse_aux`: the header after the matrix name `matrix`, then the pairs. `None` when
+/// a read of the header fails (`AuxFault::NotText`).
+fn aux_after_name(stream: &mut AuxStream<'_>, matrix: String) -> Option<RpsAux> {
     let gap_open = stream.int()?;
     let gap_extend = stream.int()?;
     for _ in 0..2 {
@@ -666,7 +689,8 @@ pub(crate) struct RpsVolumeFiles {
 }
 
 impl RpsVolumeFiles {
-    /// rpsblast's `open_for_in_pool` with an `.aux` without a token as a refusal (the tests' files).
+    /// rpsblast's `open_for_in_pool` with an `.aux` without a matrix name as a refusal (the tests'
+    /// files).
     #[cfg(test)]
     pub(crate) fn open(base: &Path, lengths: &[u32]) -> Result<Self, RpsOpenError> {
         Self::open_for_in_pool(base, VolumeNamed::AsRecorded, lengths, "RPSBLAST", None, false)
@@ -687,7 +711,7 @@ impl RpsVolumeFiles {
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:180-188
     /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:294-306
     /// (The `.rps` file's check, rps_aux.cpp:338-348, is the same.)
-    /// `program` is the name in LOSAT's refusals; an `.aux` without a token is
+    /// `program` is the name in LOSAT's refusals; an `.aux` without a matrix name is
     /// `RpsVolumeFault::NoMatrix`, NCBI's engine error of each query (review A of PS12a, N2).
     /// NCBI's errors of the files name the volume as `named` says.
     pub(crate) fn open_for_in_pool(
@@ -791,14 +815,11 @@ impl RpsVolumeFiles {
                 "a profile database whose {what} is not supported by LOSAT's {program}"
             ))
         };
-        // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:205-209
-        // An `.aux` of no token leaves the matrix name empty (the stream fails without throwing):
-        // the files open, and the batch's score blocks fail (`RpsVolumeFault::NoMatrix`).
-        if aux_text.iter().all(|&byte| crate::ncbi_str::is_space(byte)) {
-            return Err(RpsVolumeFault::NoMatrix);
-        }
-        let aux = parse_aux(&aux_text)
-            .ok_or_else(|| refused(".aux file is not NCBI's text (matrix, gap costs, statistics, scale, then pairs of a length and a K)"))?;
+        // An `.aux` without a matrix name: the files open, and the batch's score blocks fail.
+        let aux = parse_aux(&aux_text).map_err(|fault| match fault {
+            AuxFault::NoMatrix => RpsVolumeFault::NoMatrix,
+            AuxFault::NotText => refused(".aux file is not NCBI's text (matrix, gap costs, statistics, scale, then pairs of a length and a K)").into(),
+        })?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aalookup.c:139-149
         if loo_magic != rps_magic {
             return Err(

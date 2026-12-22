@@ -815,7 +815,7 @@ fn random_sections_end_as_ncbis_merge_can() {
     // NCBI's does: never at a LOSAT internal error or a panic. 1 to 4 subjects of 1 to 3 HSPs
     // each, anywhere on the first 150 letters of the query and the subject.
     let mut cases = Cases(0x5eed_0015_b2f1_0001);
-    let mut ends = [0usize; 7];
+    let mut ends = [0usize; 8];
     let mut unexpected = Vec::new();
     for case in 0..40_000 {
         let mut hsps = Vec::new();
@@ -852,6 +852,7 @@ fn random_sections_end_as_ncbis_merge_can() {
                         Some(MergeFailure::Freed) => 4,
                         Some(MergeFailure::Wraps) => 5,
                         Some(MergeFailure::Endless) => 6,
+                        Some(MergeFailure::OffStarts) => 7,
                         None => {
                             unexpected.push(format!("case {case}: {rows:?}: {error}"));
                             continue;
@@ -866,10 +867,11 @@ fn random_sections_end_as_ncbis_merge_can() {
         };
         ends[end] += 1;
     }
-    // Every case ends as one of NCBI's ends, and each end but the walk without end is met (line
-    // feed, CAlnException, read past a row's end, crash, freed memory, a length below zero; no
-    // case of this seed ran without end before LOSAT's refusals, line RG-KB item aln-mix, so
-    // `a_walk_that_does_not_move_is_refused` holds that one).
+    // Every case ends as one of NCBI's ends, and each end but the walk without end and the step
+    // outside a row's starts is met (line feed, CAlnException, read past a row's end, crash, freed
+    // memory, a length below zero; no case of this seed ran without end before LOSAT's refusals,
+    // line RG-KB item aln-mix, so `a_walk_that_does_not_move_is_refused` holds that one, and
+    // `a_step_outside_a_rows_starts_is_refused` the step outside the starts).
     assert!(
         unexpected.is_empty(),
         "{} cases: {:?}",

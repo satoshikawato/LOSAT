@@ -5692,6 +5692,49 @@ fn the_organism_report_ends_before_a_line_without_a_seq_id_and_a_set_without_any
         .contains("internal error"));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:944-947
+// The organism report's walk ranks each line's ids before its positive-list test. blast_formatter's
+// subject (`SubjectRank::Run`) holds at each shown line the read of the lines from the one after the
+// previous shown line through it, and the read of the lines after the last shown one
+// (`tax_rank_after`); its labels read nothing. A search's subject reads nothing: its ranks were read
+// at its load.
+#[test]
+fn the_organism_reports_lines_hold_the_walks_reads_of_the_rank() {
+    let reads = |subject: &ParsedSubject| {
+        let lines = subject.tax_deflines(true);
+        (
+            lines
+                .iter()
+                .map(|line| line.rank.reads())
+                .collect::<Vec<_>>(),
+            subject.tax_rank_after().reads(),
+        )
+    };
+    // A GenBank line, a gi line, a GenBank line, a gi line.
+    let mut subject = titled(vec![
+        (vec![gb("A00001", 1)], Some("a")),
+        (vec![ParsedSeqId::Gi(2), gb("A00002", 1)], Some("b")),
+        (vec![gb("A00003", 1)], Some("c")),
+        (vec![ParsedSeqId::Gi(4), gb("A00004", 1)], Some("d")),
+    ]);
+    assert_eq!(reads(&subject), (vec![false; 4], false));
+    subject.rank = SubjectRank::Run;
+    assert_eq!(reads(&subject), (vec![false, true, false, true], false));
+    // Under a positive list of A00001 and A00003, the hidden gi lines read before A00003's row
+    // and after it.
+    subject.use_this_seqid = vec![b"seqid:A00001.1".to_vec(), b"seqid:A00003.1".to_vec()];
+    assert_eq!(reads(&subject), (vec![false, true], true));
+    let labels = subject
+        .tax_deflines(true)
+        .into_iter()
+        .map(|line| line.label)
+        .collect::<Vec<_>>();
+    assert_eq!(labels, [b"A00001".to_vec(), b"A00003".to_vec()]);
+    // A positive list that shows no line: the whole walk reads after it.
+    subject.use_this_seqid = vec![b"seqid:B00001.1".to_vec()];
+    assert_eq!(reads(&subject), (vec![], true));
+}
+
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1586-1600
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:895-917
 // When a subject's description title throws (`UnknownEncoding`), NCBI's catch puts the Seq-align

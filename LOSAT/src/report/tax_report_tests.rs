@@ -15,7 +15,14 @@ fn report_of(
     lookups: &mut TaxLookups,
     html: bool,
 ) -> Result<(Vec<Step>, Text)> {
-    let (steps, ending) = organism_report(hsps, &[], subjects, lookups, html)?;
+    let (steps, ending) = organism_report(
+        hsps,
+        &[],
+        subjects,
+        lookups,
+        html,
+        &mut FirstRankRead::default(),
+    )?;
     match ending {
         Ending::Report(text) => Ok((steps, text)),
         Ending::Throws(_) => panic!("a report of Seq-aligns that all read does not throw"),
@@ -69,6 +76,7 @@ fn line(label: &str, title: &str, taxid: i32) -> TaxDefline {
         label: label.as_bytes().to_vec(),
         title: TaxTitle::Text(title.as_bytes().to_vec()),
         taxid,
+        rank: PrintedRank::none(),
     }
 }
 
@@ -101,7 +109,7 @@ fn looked_up(steps: &[Step]) -> Vec<i32> {
         .iter()
         .filter_map(|step| match step {
             Step::LookUp(taxid) => Some(*taxid),
-            Step::Read { .. } => None,
+            Step::Read { .. } | Step::FailedRank(_) => None,
         })
         .collect()
 }
@@ -1236,4 +1244,172 @@ fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts
     );
     let text = String::from_utf8(posts.text()).unwrap();
     (posts, text)
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:944-947
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034
+// blast_formatter's walk ranks each line's ids before the line's row. Where that read is the run's
+// first of an unreadable value, NCBI posts it and its `catch` drops the rest of the subject, which
+// is not the previous id: its next HSP reads it again, so the rows before the failed read come
+// twice (as at a title that throws). A failed read at or before the first shown line also drops
+// that line's read again (`GetDisplayIds`), and the lines after the last shown one read too
+// (`rank_after`). The `Query=` block reads first: where it reads, no walk fails.
+#[test]
+fn a_walks_failed_rank_read_drops_the_rest_of_its_subject_and_posts_it() {
+    use crate::seqid::rank::{enter, GiRank, RunRank};
+    use crate::seqid::ParsedSeqId;
+    struct After(Subjects, Vec<PrintedRank>);
+    impl TaxSubjects for After {
+        fn deflines(&self, subject: usize) -> &[TaxDefline] {
+            self.0.deflines(subject)
+        }
+        fn refused(&self, subject: usize, reason: &str) -> anyhow::Error {
+            self.0.refused(subject, reason)
+        }
+        fn rank_after(&self, subject: usize) -> PrintedRank {
+            self.1[subject]
+        }
+    }
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let gi = [ParsedSeqId::Gi(12)];
+    let reads = PrintedRank::of(&gi);
+    let ranked = |label: &str, title: &str| TaxDefline {
+        rank: reads,
+        ..line(label, title, 9606)
+    };
+    // Subject 0: a line without a gi, then a gi line; subject 1: a gi line first; subject 2: one
+    // line, the walk's gi line after it hidden by the positive list.
+    let subjects = After(
+        Subjects(vec![
+            vec![line("A1", "a", 9606), ranked("A2", "b")],
+            vec![ranked("B1", "c")],
+            vec![line("C1", "d", 9606)],
+        ]),
+        vec![PrintedRank::none(), PrintedRank::none(), reads],
+    );
+    let names = names(Some("of18"));
+    let walk = |hsps: &[TaxHsp]| {
+        let _run = enter(RunRank::new(prefer));
+        let (steps, ending) = organism_report(
+            hsps,
+            &[],
+            &subjects,
+            &mut lookups(names.as_ref()),
+            false,
+            &mut FirstRankRead::of_run(),
+        )
+        .unwrap();
+        let Ending::Report(text) = ending else {
+            panic!("a report");
+        };
+        let mut out = Vec::new();
+        text.insert_into(
+            &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut out)).unwrap(),
+        )
+        .unwrap();
+        (String::from_utf8(out).unwrap(), steps)
+    };
+    let rows = |out: &str, label: &str| {
+        out.lines()
+            .filter(|row| row.split_whitespace().next() == Some(label))
+            .count()
+    };
+    // Subject 0's second line fails: A1 comes at both HSPs, A2 at the second alone.
+    let (out, steps) = walk(&[hsp(0, 1e-5, 50.0), hsp(0, 1e-4, 40.0)]);
+    let read = |subject, title_again| Step::Read {
+        subject,
+        title_again,
+    };
+    assert_eq!(
+        steps,
+        [
+            read(0, true),
+            Step::LookUp(9606),
+            Step::FailedRank(reads),
+            read(0, true)
+        ]
+    );
+    assert_eq!((rows(&out, "A1"), rows(&out, "A2")), (2, 1), "{out}");
+    // Subject 1's first line fails: no read again of its lines and no row; subject 0 then reads
+    // with the rank that every read after the failed one gives.
+    let (out, steps) = walk(&[hsp(1, 1e-5, 50.0), hsp(0, 1e-4, 40.0)]);
+    assert_eq!(
+        steps,
+        [
+            read(1, false),
+            Step::FailedRank(reads),
+            read(0, true),
+            Step::LookUp(9606)
+        ]
+    );
+    assert_eq!(
+        (rows(&out, "B1"), rows(&out, "A1"), rows(&out, "A2")),
+        (0, 1, 1),
+        "{out}"
+    );
+    // Subject 2's hidden line after its row fails: C1 comes at both HSPs.
+    let (out, steps) = walk(&[hsp(2, 1e-5, 50.0), hsp(2, 1e-4, 40.0)]);
+    assert_eq!(
+        steps,
+        [
+            read(2, true),
+            Step::LookUp(9606),
+            Step::FailedRank(reads),
+            read(2, true)
+        ]
+    );
+    assert_eq!(rows(&out, "C1"), 2, "{out}");
+
+    // The whole report: the failed read posts after the report written so far, and a query whose
+    // `Query=` block reads first fails no walk.
+    let queries = |title_rank| {
+        [TaxQuery {
+            title: b"q",
+            title_rank,
+            length: 250,
+            hsps: Some(vec![hsp(1, 1e-5, 50.0)]),
+        }]
+    };
+    let written = |title_rank| {
+        let _run = enter(RunRank::new(prefer));
+        let queries = queries(title_rank);
+        let report = TaxReport::new(&queries, &subjects, lookups(names.as_ref()), false).unwrap();
+        let merged = Merged::default();
+        let result = report.write_query(
+            0,
+            &mut crate::cli::NcbiOstream::sink(&mut OutputSink::Writer(&mut merged.clone()))
+                .unwrap(),
+            &mut merged.clone(),
+            None,
+            None,
+            (b"q", title_rank),
+            250,
+        );
+        let merged = String::from_utf8(std::mem::take(&mut *merged.0.lock().unwrap())).unwrap();
+        (result, merged)
+    };
+    let (result, merged) = written(PrintedRank::none());
+    result.unwrap();
+    let post = format!("Error: {}\n", crate::seqid::rank::RankError(param).post());
+    let start = merged.find("Length=250\n").unwrap() + "Length=250\n".len();
+    assert!(merged[start..].starts_with(&post), "{merged}");
+    assert_eq!(rows(&merged, "B1"), 0, "{merged}");
+    // The `Query=` block's read fails and ends the run there, before the report.
+    let (result, merged) = written(reads);
+    let error = result.unwrap_err();
+    let error = error.downcast_ref::<io::Error>().expect("the block's read");
+    assert_eq!(
+        crate::seqid::rank::RankError::of_io_error(error),
+        Some(&crate::seqid::rank::RankError(param))
+    );
+    assert!(!merged.contains("Error reading"), "{merged}");
 }

@@ -25,6 +25,7 @@ use crate::report::outfmt6::{format_bitscore_ncbi, format_evalue_ncbi};
 use crate::report::query_warnings::ReadCursor;
 use crate::report::tabular::TabularNames;
 use crate::seqdb::taxdb::TaxNames;
+use crate::seqid::rank::PrintedRank;
 
 /// The greater of `kMinTaxFormatLineLength` and `kFormatLineLength`: the report's line length (`m_LineLength`).
 ///
@@ -236,12 +237,22 @@ pub enum TaxTitle {
 
 /// One definition line of a subject as the report shows it (`CTaxFormat::SSeqInfo`): the label
 /// (`CAlignFormatUtil::GetLabel` of its `WorstRank`-best Seq-id, without version), the title (the
-/// generated title of the subject's Bioseq where it has none) and the taxid (0 for none).
+/// generated title of the subject's Bioseq where it has none), the taxid (0 for none) and the
+/// read of the run's rank that NCBI's walk makes before the line's row (`rank`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaxDefline {
     pub label: Vec<u8>,
     pub title: TaxTitle,
     pub taxid: i32,
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:944-947
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:916-917
+    /// The read of the run's rank of a `gi` that NCBI's walk makes from the definition line after
+    /// the previous one that the report shows through this one (`x_FillTaxDispParams` takes the
+    /// `WorstRank`-best id of each line before its positive-list test, of the Bioseq's ids for a
+    /// subject without `Blast-def-line`s; `ParsedSubject::tax_deflines`), before anything else of
+    /// the line: none for a search's subject, whose ranks were read at its load
+    /// (`SubjectRank::printed`), nor for a line without a `gi` before it.
+    pub rank: PrintedRank,
 }
 
 impl TaxDefline {
@@ -261,6 +272,7 @@ impl TaxDefline {
             label: local_id.to_vec(),
             title: title_of(generated, protein),
             taxid: 0,
+            rank: PrintedRank::none(),
         }
     }
 
@@ -298,6 +310,7 @@ impl TaxDefline {
             label: oid.get().to_string().into_bytes(),
             title,
             taxid,
+            rank: PrintedRank::none(),
         }
     }
 }
@@ -392,6 +405,15 @@ pub trait TaxSubjects {
     fn may_have_lineless_line(&self) -> bool {
         true
     }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:944-947
+    /// The read of the run's rank that NCBI's walk of the definition lines of `subject` makes
+    /// after the last line that the report shows (`deflines`), at the lines that the positive
+    /// list does not show (`ParsedSubject::tax_rank_after`; each line's `TaxDefline::rank` holds
+    /// the reads before its row).
+    fn rank_after(&self, _subject: usize) -> PrintedRank {
+        PrintedRank::none()
+    }
 }
 
 /// The subjects of one query's report where NCBI's scope finds a query's Bioseq for some of them
@@ -433,6 +455,14 @@ impl TaxSubjects for SeenSubjects<'_> {
 
     fn may_have_lineless_line(&self) -> bool {
         self.inner.may_have_lineless_line()
+    }
+
+    /// A query record's one line holds the reads of its walk (`FoundBioseq::tax_deflines`).
+    fn rank_after(&self, subject: usize) -> PrintedRank {
+        match (self.seen)(subject) {
+            Some(_) => PrintedRank::none(),
+            None => self.inner.rank_after(subject),
+        }
     }
 }
 
@@ -574,7 +604,9 @@ enum SubjectName {
 /// definition lines and names, and the parsed subjects, whose Seq-align ids `Match` where they
 /// hold equal ids (`db_subject::joined_in_reports`).
 pub struct SubjectTable<'p> {
-    subjects: std::collections::HashMap<usize, (Vec<TaxDefline>, SubjectName)>,
+    /// Each subject's definition lines, the read of the run's rank that the walk of its lines
+    /// makes after them (`TaxSubjects::rank_after`) and its name.
+    subjects: std::collections::HashMap<usize, (Vec<TaxDefline>, PrintedRank, SubjectName)>,
     /// The subjects whose load looks a positive taxid up (`TaxSource::looks_taxid_up`).
     taxid_loads: std::collections::HashSet<usize>,
     /// Whether every load of a database sequence that looks a positive taxid up throws
@@ -619,7 +651,10 @@ impl<'p> SubjectTable<'p> {
                 ) {
                     any_lineless = true;
                 }
-                (source.deflines(protein), source.name())
+                let rank_after = source
+                    .parsed
+                    .map_or(PrintedRank::none(), |subject| subject.tax_rank_after());
+                (source.deflines(protein), rank_after, source.name())
             });
         }
         SubjectTable {
@@ -653,7 +688,13 @@ impl TaxSubjects for SubjectTable<'_> {
     fn deflines(&self, subject: usize) -> &[TaxDefline] {
         self.subjects
             .get(&subject)
-            .map_or(&[], |(lines, _)| lines.as_slice())
+            .map_or(&[], |(lines, _, _)| lines.as_slice())
+    }
+
+    fn rank_after(&self, subject: usize) -> PrintedRank {
+        self.subjects
+            .get(&subject)
+            .map_or(PrintedRank::none(), |&(_, rank, _)| rank)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-993
@@ -671,11 +712,11 @@ impl TaxSubjects for SubjectTable<'_> {
     fn refused(&self, subject: usize, reason: &str) -> anyhow::Error {
         let program = &self.program;
         anyhow::Error::new(TaxReportRefusal(match self.subjects.get(&subject) {
-            Some((_, SubjectName::Database(oid))) => format!(
+            Some((_, _, SubjectName::Database(oid))) => format!(
                 "database sequence {} {reason}; this is not supported by LOSAT's {program}",
                 oid.get()
             ),
-            Some((_, SubjectName::Record(name))) => format!(
+            Some((_, _, SubjectName::Record(name))) => format!(
                 "the subject record {name} {reason}, which is not supported by LOSAT's {program}"
             ),
             None => format!("a subject {reason}; this is not supported by LOSAT's {program}"),
@@ -1037,6 +1078,46 @@ enum Step {
     Read { subject: usize, title_again: bool },
     /// The lookup of the taxid.
     LookUp(i32),
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034
+    // NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+    /// The walk's read of the run's rank at a definition line (`TaxDefline::rank`,
+    /// `TaxSubjects::rank_after`) that is the run's first of an unreadable value
+    /// (`FirstRankRead`): NCBI posts the read's error and its `catch` drops the rest of the
+    /// subject, which is not the previous id, so its next HSP is read again.
+    FailedRank(PrintedRank),
+}
+
+/// Whether the run's first read of its rank of a `gi` is still to come and fails: the
+/// `seqid::rank::may_fail` of the run where a batch's reports are made, before they print
+/// (`TaxReport::with_seen`). The reports follow, in NCBI's order, which printing makes that read
+/// (`fails`): a query's `Query=` block (`TaxQuery::title_rank`, which ends the run where it
+/// fails, `pairwise::write_blastp_query_header`), then the walks of its report
+/// (`organism_report`). The printing that it fails reads the run's rank where it is written
+/// (`Step::FailedRank`).
+#[derive(Clone, Copy, Debug, Default)]
+struct FirstRankRead {
+    /// Whether the read is still to come and fails.
+    pending: bool,
+}
+
+impl FirstRankRead {
+    /// The run's: its first read fails where it may (`seqid::rank::may_fail`).
+    fn of_run() -> Self {
+        FirstRankRead {
+            pending: crate::seqid::rank::may_fail(),
+        }
+    }
+
+    /// Whether the printing `rank` makes the run's first read and it fails (`would_fail`): after
+    /// a printing that reads, no read fails.
+    fn fails(&mut self, rank: PrintedRank) -> bool {
+        self.pending && rank.reads() && std::mem::take(&mut self.pending)
+    }
+
+    /// `fails` without the read.
+    fn would_fail(self, rank: PrintedRank) -> bool {
+        self.pending && rank.reads()
+    }
 }
 
 /// How NCBI's report of a query ends after its reads and lookups (`organism_report`).
@@ -1082,7 +1163,10 @@ impl TaxReport {
     /// `new`, where `unread[q_idx]` holds the positions of the Seq-aligns of query `q_idx` that do
     /// not read (`report_batch`), and `seen(q_idx, subject)` gives the query Bioseq that NCBI's
     /// scope finds for `subject` in the report of query `q_idx` (`report::query_bioseq`,
-    /// `SeenSubjects`). The reports end at the first that throws (`Ending::Throws`).
+    /// `SeenSubjects`). The reports end at the first that throws (`Ending::Throws`). Which of
+    /// their printings makes the run's first read of its rank follows from the run's reads at
+    /// this call (`FirstRankRead`): nothing reads it between this call and the reports' writing
+    /// (`write_report`) but their own printings.
     pub fn with_seen<'q>(
         queries: &[TaxQuery<'_>],
         unread: &[Vec<usize>],
@@ -1092,8 +1176,12 @@ impl TaxReport {
         seen: Option<SeenBioseqs<'_, 'q>>,
     ) -> Result<Self> {
         let mut reports = Vec::with_capacity(queries.len());
+        let mut first_read = FirstRankRead::of_run();
         for (q_idx, query) in queries.iter().enumerate() {
             let unread = unread.get(q_idx).map_or(&[][..], Vec::as_slice);
+            // The query's `Query=` block reads first (`write_result`); a failed read ends the run
+            // there, so no report after it makes the run's first read.
+            first_read.fails(query.title_rank);
             let report = query
                 .hsps
                 .as_ref()
@@ -1107,8 +1195,11 @@ impl TaxReport {
                         },
                         &mut lookups,
                         html,
+                        &mut first_read,
                     ),
-                    None => organism_report(hsps, unread, subjects, &mut lookups, html),
+                    None => {
+                        organism_report(hsps, unread, subjects, &mut lookups, html, &mut first_read)
+                    }
                 })
                 .transpose()?;
             let throws = matches!(report, Some((_, Ending::Throws(_))));
@@ -1270,8 +1361,10 @@ impl TaxReport {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:997-1019
         if reads.is_none() && titles.is_none() {
             for step in steps {
-                if let Step::LookUp(taxid) = *step {
-                    self.write_lookup(taxid, out, diagnostics)?;
+                match *step {
+                    Step::LookUp(taxid) => self.write_lookup(taxid, out, diagnostics)?,
+                    Step::FailedRank(rank) => write_failed_rank(rank, out, diagnostics)?,
+                    Step::Read { .. } => {}
                 }
             }
         } else {
@@ -1291,6 +1384,7 @@ impl TaxReport {
                         }
                     }
                     Step::LookUp(taxid) => self.write_lookup(taxid, out, diagnostics)?,
+                    Step::FailedRank(rank) => write_failed_rank(rank, out, diagnostics)?,
                 }
             }
         }
@@ -1321,6 +1415,33 @@ impl TaxReport {
         }
         Ok(())
     }
+}
+
+/// The internal error of a report whose printing's read of the run's rank does not fail where
+/// its making found the run's first read (`FirstRankRead`): a read between them.
+const FAILED_RANK_READ_DID_NOT_FAIL: &str =
+    "LOSAT internal error: the organism report's read of the run's rank of a gi did not fail where the report was made with its failure";
+
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+/// The walk's failed read of the run's rank (`Step::FailedRank`): the read, and NCBI's post of
+/// it (`Error: ` and `RankError::post`, no program's name: `QueryWarnings::rank_post`) on
+/// `diagnostics` after the report written so far (`out`).
+fn write_failed_rank(
+    rank: PrintedRank,
+    out: &mut crate::cli::NcbiOstream<'_>,
+    diagnostics: &mut dyn Write,
+) -> Result<()> {
+    let Err(error) = rank.read() else {
+        anyhow::bail!(FAILED_RANK_READ_DID_NOT_FAIL);
+    };
+    out.flush()?;
+    diagnostics.write_all(&crate::ncbi_exception::error_post_line(
+        None,
+        None,
+        error.post().as_bytes(),
+    ))?;
+    diagnostics.flush()?;
+    Ok(())
 }
 
 /// Writes the reports of `queries` (`TaxReport::write_query` of `report`), each query's warnings
@@ -1428,13 +1549,18 @@ pub type SeenBioseqs<'s, 'q> =
 /// the searches): at `i < hsps.len()`, `hsps[i]`'s scores (`GetAlnScores` throws where the report
 /// does not skip it, after the skip of a matching previous id; its scores are not read), at
 /// `hsps.len()` the subject id of the Seq-align after the last (`GetSeq_id` throws, before any
-/// skip).
+/// skip). The walk reads the run's rank at each line (`TaxDefline::rank`, then
+/// `TaxSubjects::rank_after`, before the line without a Seq-id); where that read is the run's
+/// first and fails (`first_read`), the subject's rest is dropped as at a title that throws
+/// (`Step::FailedRank`), and the read again at its next HSP reads the rank as every read after
+/// the failed one.
 fn organism_report(
     hsps: &[TaxHsp],
     unread: &[usize],
     subjects: &dyn TaxSubjects,
     lookups: &mut TaxLookups,
     html: bool,
+    first_read: &mut FirstRankRead,
 ) -> Result<(Vec<Step>, Ending)> {
     let mut widths = Widths::default();
     let mut groups: Vec<Group<'_>> = Vec::new();
@@ -1472,16 +1598,21 @@ fn organism_report(
         let loads = subjects.loads(hsp.subject);
         let deflines = subjects.deflines(hsp.subject);
         if loads {
-            let title_again = matches!(
-                deflines.first().map(|defline| &defline.title),
-                Some(
-                    TaxTitle::Text(_)
-                        | TaxTitle::Refused {
-                            shown_only: true,
-                            ..
-                        }
-                )
-            );
+            // `GetDisplayIds` reads the lines again after the first shown line's title, which a
+            // failed read of the rank at or before that line does not reach.
+            let title_again = !deflines
+                .first()
+                .is_some_and(|defline| first_read.would_fail(defline.rank))
+                && matches!(
+                    deflines.first().map(|defline| &defline.title),
+                    Some(
+                        TaxTitle::Text(_)
+                            | TaxTitle::Refused {
+                                shown_only: true,
+                                ..
+                            }
+                    )
+                );
             steps.push(Step::Read {
                 subject: hsp.subject,
                 title_again,
@@ -1489,6 +1620,14 @@ fn organism_report(
         }
         let mut threw = false;
         for defline in deflines {
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:944-947
+            // The line's `WorstRank`-best id (and those of the lines before it that the report
+            // does not show) comes before its title.
+            if first_read.fails(defline.rank) {
+                steps.push(Step::FailedRank(defline.rank));
+                threw = true;
+                break;
+            }
             // The title, or the refusal of a title that the report shows.
             let (title, refused_if_shown) = match &defline.title {
                 TaxTitle::Text(title) => (title.as_slice(), None),
@@ -1537,6 +1676,14 @@ fn organism_report(
                 bit_score: bit_score.clone(),
                 evalue: evalue.clone(),
             });
+        }
+        if !threw && first_read.pending {
+            // The lines after the last that the report shows, before one without a Seq-id.
+            let rank_after = subjects.rank_after(hsp.subject);
+            if first_read.fails(rank_after) {
+                steps.push(Step::FailedRank(rank_after));
+                threw = true;
+            }
         }
         if !threw {
             if may_have_lineless && subjects.meets_lineless_line(hsp.subject) {

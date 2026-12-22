@@ -483,6 +483,13 @@ impl PrintedRank {
         PrintedRank::default()
     }
 
+    /// Whether the printing reads the run's rank (`read`). Reads nothing: a report made before
+    /// its printing follows with it which of its printings makes the run's first read
+    /// (`may_fail`; `report::tax_report::FirstRankRead`).
+    pub fn reads(self) -> bool {
+        self.reads
+    }
+
     /// The read of the run's rank that the printing makes: `Err` where it is the run's first read
     /// of an unreadable value (`RunRank::read`).
     pub fn read(self) -> Result<(), RankError> {

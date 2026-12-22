@@ -7536,6 +7536,12 @@ impl ParsedSubject {
     /// as shown, so a subject of several HSPs gives its rows once, with its first HSP
     /// (PD-LOSAT-NCBI-DEFECTS approved exception 39: NCBI's `catch` skips that mark and shows
     /// the rows again for each HSP of the subject).
+    ///
+    /// The labels read nothing: they are made with the rank that the walk's reads give
+    /// (`SubjectRank::made`), and each line holds the read of the run's rank that NCBI's walk
+    /// makes before its row (`TaxDefline::rank`; the lines after the last shown one,
+    /// `tax_rank_after`), which the report makes where it walks the subject
+    /// (`tax_report::organism_report`).
     pub fn tax_deflines(&self, protein: bool) -> Vec<crate::report::tax_report::TaxDefline> {
         use crate::report::tax_report::{title_of, TaxDefline, TaxTitle};
         let label_of = |id: Option<&ParsedSeqId>| {
@@ -7559,14 +7565,15 @@ impl ParsedSubject {
             // The title of the whole Bioseq where the record has its titles (`bioseq_title`).
             title_of(self.bioseq_title(protein, false), protein)
         };
+        let made = self.rank.made();
         if self.record {
+            let ids = &self.target().ids;
+            let Ok(best) = find_best(ids, |id| text_score_with(made, id));
             return vec![TaxDefline {
-                label: label_of(unmigrated::find_best(
-                    &self.target().ids,
-                    unmigrated::text_score,
-                )),
+                label: label_of(best),
                 title: generated(),
                 taxid: 0,
+                rank: self.rank.printed(ids),
             }];
         }
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:944-947
@@ -7576,22 +7583,59 @@ impl ParsedSubject {
         // NCBI does not then mark the subject shown (`previousId`), so its next HSP shows the
         // lines before again; LOSAT shows them once (approved exception 39, the Owner's answer
         // to line RG's question Q-D1c1cb-18 of 2026-11-28): the walk ends there as a whole one.
-        self.set
-            .deflines
-            .iter()
-            .take_while(|defline| !defline.ids.is_empty())
-            .filter(|defline| self.heading_shows(defline))
-            .map(|defline| TaxDefline {
-                label: label_of(unmigrated::infallible(
-                    defline.display_id_with(crate::seqid::rank::Run),
-                )),
+        let walked = self.tax_walk();
+        let mut from = 0;
+        let mut lines = Vec::new();
+        for (at, defline) in walked.iter().enumerate() {
+            if !self.heading_shows(defline) {
+                continue;
+            }
+            let rank = self
+                .rank
+                .printed(walked[from..=at].iter().flat_map(|line| &line.ids));
+            from = at + 1;
+            let Ok(best) = defline.display_id_with(made);
+            lines.push(TaxDefline {
+                label: label_of(best),
                 title: match defline.title.as_deref() {
                     Some(title) if !title.is_empty() => TaxTitle::Text(title.to_vec()),
                     _ => generated(),
                 },
                 taxid: defline.taxid.unwrap_or(0),
-            })
-            .collect()
+                rank,
+            });
+        }
+        lines
+    }
+
+    /// The definition lines that the organism report's walk reaches (`tax_deflines`): those
+    /// before the first line without a Seq-id.
+    fn tax_walk(&self) -> &[BlastDefline] {
+        let deflines = &self.set.deflines;
+        let end = deflines
+            .iter()
+            .position(|defline| defline.ids.is_empty())
+            .unwrap_or(deflines.len());
+        &deflines[..end]
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:944-947
+    /// The read of the run's rank that the organism report's walk makes after the last line
+    /// that it shows (`tax_deflines`): the `WorstRank`-best ids of the lines after it that the
+    /// positive list does not show (`tax_report::TaxSubjects::rank_after`). None for a
+    /// `-subject` record, whose one line is shown, or a search's subject
+    /// (`SubjectRank::printed`).
+    pub fn tax_rank_after(&self) -> PrintedRank {
+        if self.record {
+            return PrintedRank::none();
+        }
+        let walked = self.tax_walk();
+        let shown = walked
+            .iter()
+            .rposition(|defline| self.heading_shows(defline))
+            .map_or(0, |at| at + 1);
+        self.rank
+            .printed(walked[shown..].iter().flat_map(|line| &line.ids))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1031-1034

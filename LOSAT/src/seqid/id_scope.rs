@@ -119,7 +119,8 @@ impl RecordMark {
     /// letters, which the hash reads after it.
     #[cold]
     fn write_run(hasher: &mut DefaultHasher, piece: &mut [u8; 4096], letter: u8, length: usize) {
-        piece[..length.min(piece.len())].fill(letter);
+        let filled = length.min(piece.len());
+        piece[..filled].fill(letter);
         let mut left = length;
         while left > 0 {
             let part = left.min(piece.len());

@@ -30,8 +30,10 @@ struct Part {
     query_stats: Vec<Option<QueryStats>>,
     /// The sequences that a database search's hit list names, by the call's ranks.
     database_subjects: Option<Vec<ReportedSubject>>,
-    /// The subjects of the call's hit list that the scope finds as queries
-    /// (`FormatObserver::found_subjects`); `None` for a call without them.
+    /// The pairs of the call's hit list whose subjects the reports write with another sequence's
+    /// record (`FormatObserver::found_subjects`): a query that the scope finds for the subject,
+    /// or (tblastn with query batches) a holder of the query's batch alone; `None` for a call
+    /// without them.
     found_subjects: Option<Vec<FoundSubject>>,
     /// PHI-BLAST's pattern occurrence of each HSP of the call's hit list
     /// (`FormatObserver::phi_occurrences`); `None` for a call without a pattern.

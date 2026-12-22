@@ -1118,9 +1118,9 @@ pub trait FormatObserver {
     // Seq-align's id, a query's where the scope holds one of that id.
     /// The pairs of the final hit list (`ReportOutputs::hits`) whose subjects the reports write
     /// with another sequence's record (`FoundSubject`): a query that the scope finds for the
-    /// subject, or a holder of the query's batch alone, whose ids and lengths the tables write for
-    /// them. The call comes once, with `ReportOutputs::hits` only, and only from a search with
-    /// such pairs.
+    /// subject, or (tblastn with query batches) a holder of the query's batch alone, whose ids and
+    /// lengths the tables write for them. The call comes once, with `ReportOutputs::hits` only, and
+    /// only from a search with such pairs.
     fn found_subjects(&mut self, _subjects: Vec<FoundSubject>) {}
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1546

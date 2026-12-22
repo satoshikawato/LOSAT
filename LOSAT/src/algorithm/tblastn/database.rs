@@ -2041,9 +2041,9 @@ pub(super) fn reported_subjects(
                     }
                 }
                 // The record in the subject's place: the one of every scope, else its own (the
-                // records of some query batches only are kept apart, `scoped`). No batch finds a
-                // subject as a query here: TBLASTN's walk reads no query records
-                // (`CallReads::default()`, `HitLoads::found` empty), unlike BLASTP's `keep_shown`.
+                // records of some query batches only are kept apart, `scoped`). `HitLoads::found`
+                // is empty here (`CallReads::default()`), unlike BLASTP's `keep_shown`: a batch
+                // whose scope finds a query for the subject is read through `finds` (`load_seen`).
                 let place = ScopedSubject::keep(&mut scoped, rank, first, &mut others);
                 let record = match place {
                     Some((bioseq, recount)) => {

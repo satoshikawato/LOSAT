@@ -264,6 +264,50 @@ fn a_gap_and_its_run_are_one_record() {
     }
 }
 
+// Line RG-XT item X7-6e: the other finds of a gapped record are those of the record of its run
+// (`two_readings_refuse_what_one_reading_refuses`): of two queries of one id the first one's
+// record is theirs (the gapped record first is one record with the subject of its run, a record
+// of other letters first is refused), a weak find is refused whatever the letters, and records
+// of generated ids are never one record; one reading and two readings alike.
+#[test]
+fn a_gapped_record_s_other_finds_are_those_of_its_run() {
+    use crate::blastinput::app::output_format::TABULAR;
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let gapped: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFS\n>?3\nLEERLGLIEV\n";
+    let run: &[u8] = b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSXXXLEERLGLIEV\n";
+    let other: &[u8] = b">lcl|k1 q\nMKTAYIAKQRQISFVKSHFSRQLEERLGLIEVQAP\n";
+    let (gapped_first, other_first) = ([gapped, other].concat(), [other, gapped].concat());
+    let weak: [&[u8]; 2] = [
+        b">pir||KCWEAK q\nMKTAYIAKQRQISFVKSHFS\n>?3\nLEERLGLIEV\n",
+        b">pir|KCWEAK| s\nMKTAYIAKQRQISFVKSHFSXXXLEERLGLIEV\n",
+    ];
+    let generated: [&[u8]; 2] = [
+        b">\nMKTAYIAKQRQISFVKSHFS\n>?3\nLEERLGLIEV\n",
+        b">\nMKTAYIAKQRQISFVKSHFSXXXLEERLGLIEV\n",
+    ];
+    let cases: [(&[u8], &[u8], bool); 5] = [
+        (&gapped_first, run, false),
+        (&other_first, run, true),
+        (&other_first, gapped, true),
+        (weak[0], weak[1], true),
+        (generated[0], generated[1], false),
+    ];
+    for (query, subject, refused) in cases {
+        let context = String::from_utf8_lossy(query);
+        let one = read_inputs(&search, query, subject).map(|_| ());
+        let (queries, _) = read_inputs(&search, query, b"").unwrap();
+        let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
+        let two =
+            crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects), &[TABULAR]);
+        assert_eq!(one.is_err(), refused, "{context}: {one:?}");
+        assert_eq!(
+            two.map_err(|error| error.to_string()),
+            one.map_err(|error| error.to_string()),
+            "{context}"
+        );
+    }
+}
+
 // The archive's refusal of a record whose first word had a range (`archive_records_refusal`):
 // the library's reading keeps the mark (`BelievedIds::ranged`), and a search that writes the
 // archive refuses the record, as the command line's reader of `-outfmt 11` refuses it as it reads

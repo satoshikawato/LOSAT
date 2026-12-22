@@ -2272,6 +2272,43 @@ fn a_format_whose_batches_stop_checks_the_titles_of_its_own_runs_reports() {
     );
 }
 
+// Line DBID hlb 2c (review rv2c3 N1): a library call whose throw answers give two record sets
+// (`report_prep::ReportedPrefetch::record_sets`), of a subject whose Seq-align id another database
+// sequence holds in some query batches only. `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1` (each query
+// a batch), queries qp1 and qp2 in both orders on `xpP vpP` (the rows `db.hlb.ps.o2.q12.*`,
+// `db.hlb.bp.o2.b1q21.*`): in qp1's batch NCBI BLAST+ 2.17.0 writes database sequence 1's record for
+// database sequence 0, in qp2's its own. A table of fields that read nothing of the subject first
+// (`FormatThrow::Unread`) is a throw answer that writes no record and the call's first set, so the
+// table after it reads the records of a later set (`ReportedPrefetch::records_of`): its subject ids
+// (`SetWrites::tabular_ids`) and its taxids (`report_call`'s view of each format's answer,
+// `ListedTitles::tabular_taxonomy`). Each report is its format's alone.
+#[test]
+fn a_later_record_sets_tables_read_that_sets_records_of_some_batches() {
+    let test = "a_later_record_sets_tables_read_that_sets_records_of_some_batches";
+    let vars = [("PRE_FETCH_SEQS_LIMIT", "1"), ("BATCH_SIZE", "1")];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let unread = "6 qseqid evalue bitscore";
+    let tables = [
+        "6",
+        "6 qseqid sseqid sacc saccver stitle slen sgi sallseqid",
+        "6 qseqid sseqid slen staxid staxids",
+    ];
+    let database = multidb_volumes(&["xpP", "vpP"]);
+    for program in ["blastp", "psiblast"] {
+        for query in [
+            "tests/db_search/multidb/pq_12.faa",
+            "tests/db_search/multidb/pq_21.faa",
+        ] {
+            let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+            for table in tables {
+                assert_formats_as_alone(&argv, &[(unread, false), (table, false)]);
+            }
+        }
+    }
+}
+
 // Two tabular formats that one answer writes (one throw and both prefetching: the same columns
 // with and without qcovs) where one of them refuses alone: database sequences 6 and 7 of
 // pfound_v5 (gb|DDD00004| and gb|DDD00004.1|) follow each other in query 1's hits with Seq-align

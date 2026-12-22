@@ -1237,3 +1237,46 @@ fn runs_differ_finds_a_run_whose_first_id_is_another_than_its_subject_s() {
     plan.run_ids[1] = &NM;
     assert!(plan.runs_differ(&[gi, record]));
 }
+
+// Review r3 L3 of D64-x5 (line WQA, agent I-D64x5w2, 2026-12-23): `rows_unread` is true where a
+// row's read throws (a Bioseq whose data holds 400 of its 1,500 letters, read at 100..219: the
+// exception of NCBI's sequence vector, which the display's `catch` takes) and false where every
+// row reads, which its caller refuses (`letters_refusal`, the refusal's one owner); a row of no
+// Bioseq of the request is not read.
+#[test]
+fn rows_unread_is_false_where_every_row_reads() {
+    use crate::report::serial::seqalign::Strand;
+    let nucleotide = |id: &str, length: usize, held: usize| {
+        format!(
+            "seq {{ id {{ local str \"{id}\" }}, inst {{ repr raw, mol na, length {length}, \
+             seq-data iupacna \"{}\" }} }}",
+            "ACGT".repeat(held / 4)
+        )
+    };
+    let (value, count) =
+        parse_query_bioseqs(&[nucleotide("whole", 240, 240), nucleotide("cut", 1500, 400)]);
+    let queries = query_entries_of(&value, count);
+    let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
+    let letters = LetterCache::new(PAIRWISE_FORMATS);
+    let pair = PairDenseg::new(&[100, 100], [120], [Strand::Plus, Strand::Plus], [1, 1]);
+    let denseg = Denseg::pair(
+        [SeqKey::Query, SeqKey::Subject(0)],
+        pair.stored_starts(),
+        pair.lens(),
+        pair.strands,
+        pair.widths,
+        pair.first_minus,
+    );
+    let mut buffers = MapBuffers::default();
+    let aln = AlnMap::new_in(&denseg, &mut buffers).expect("a two-row Dense-seg");
+    let unread = |keys: [Option<usize>; 2]| {
+        rows_unread(&letters, &aln, &scope, |row| {
+            keys[row].map(BioseqKey::Query)
+        })
+        .expect("no refusal")
+    };
+    assert!(!unread([Some(0), Some(0)]));
+    assert!(unread([Some(0), Some(1)]));
+    assert!(unread([Some(1), None]));
+    assert!(!unread([Some(0), None]));
+}

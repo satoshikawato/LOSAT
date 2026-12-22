@@ -605,6 +605,7 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     ['a search', ({ draft }) => draft.submit()],
     ['a run of Masking', ({ masking }) => masking.submit()],
     ['a run that no form made (Make database)', ({ runs }) => runs.run()],
+    ['the self-test', ({ runs }) => runs.selfTest()],
   ] as const satisfies ReadonlyArray<readonly [string, (all: Awaited<ReturnType<typeof windowMaskerUnavailable>>) => unknown]>) {
     it(`once the engine started ${what}, a form that still has a problem asks again, and the page no longer says to reload`, async () => {
       const all = await windowMaskerUnavailable();
@@ -644,6 +645,23 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     runs.run();
     await until(() => windowMasker.state.get().validation.state === 'ok');
     expect(availability.state.get()).toEqual({});
+  });
+
+  it('the searches of a self-test after its first and its end ask nothing; the next self-test does', async () => {
+    const { windowMasker, fail, asked, runs } = await windowMaskerUnavailable();
+    runs.selfTest();
+    await until(() => windowMasker.state.get().validation.state === 'ok');
+    fail.tools = true;
+    windowMasker.setFastaPaste('>q\nACGTACGT\n');
+    await until(() => windowMasker.state.get().validation.state === 'unavailable');
+    const before = asked.windowmasker;
+    runs.state.set({ ...runs.state.get() });
+    runs.selfTestEnds();
+    await later(20);
+    expect(asked.windowmasker).toBe(before);
+    fail.tools = false;
+    runs.selfTest();
+    await until(() => windowMasker.state.get().validation.state === 'ok');
   });
 
   // The queue checks a search on the Data worker, and a tool's run behind another not at all; the run needs the Engine worker's

@@ -1238,9 +1238,18 @@ pub fn run_local(
     subject_records: &[FastaRecord],
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // The warnings of an imported strategy, as the command line's import posts them before its run.
+    crate::report::archive::read::import::ImportRun::post_warnings(
+        args.import.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
     // parser has checked it, a caller of `run_local` has not.
     super::args::TBLASTN_TASK.check(&mut args.task)?;
+    // The file of an unknown `-matrix`, as the command line's `run_io` looks it up.
+    if let Some(search) = args.matrix_search.take() {
+        args.find_matrix_file(&search)?;
+    }
     // `run_local` searches subject records; a `-db` search runs through `run_local_database`.
     if args.db.is_some() {
         anyhow::bail!(crate::api::local_blast::RUN_LOCAL_DB_REFUSAL);
@@ -1264,15 +1273,14 @@ pub fn run_local(
         .map(|handle| outputs.with_archive_outfmt(handle));
     }
     let archive = args.archive.clone();
-    let import = args.import.clone();
     let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input() && args.in_pssm.is_none();
     outputs.run_records(
-        import.as_ref(),
+        args,
         strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |outputs| run_local_formats(args, query_records, query_end, subject_records, outputs),
+        |args, outputs| run_local_formats(args, query_records, query_end, subject_records, outputs),
     )
 }
 
@@ -1285,7 +1293,7 @@ fn report_formats(outputs: &ReportOutputs<'_>, args: &TblastnArgs) -> Result<()>
         .early_choices(
             crate::blastinput::app::Program::Tblastn,
             args.out.as_deref(),
-            args.export_search_strategy.is_some(),
+            args.export_search_strategy.is_some() || args.import.is_some(),
         )
         .map(drop)
 }
@@ -1377,6 +1385,11 @@ fn search_formats_database(
     settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
+    // The warnings of an imported strategy, as the command line's import posts them before its run.
+    crate::report::archive::read::import::ImportRun::post_warnings(
+        args.import.as_ref(),
+        &mut *outputs.diagnostics,
+    )?;
     // NCBI's options factory checks the task first (`TaskParser::check`); the command line's
     // parser has checked it, a caller of `run_local` has not.
     super::args::TBLASTN_TASK.check(&mut args.task)?;
@@ -1397,15 +1410,14 @@ fn search_formats_database(
     .map(|handle| outputs.with_archive_outfmt(handle));
     crate::utils::threading::validate_threads(args.num_threads)?;
     let archive = args.archive.clone();
-    let import = args.import.clone();
     let strategy = args.strategy.clone();
     let no_query = query_records.is_empty() && query_end.is_input() && args.in_pssm.is_none();
     outputs.run_records(
-        import.as_ref(),
+        args,
         strategy.as_ref(),
         archive.as_ref(),
         no_query,
-        |outputs| search_database(args, query_records, query_end, settings, outputs),
+        |args, outputs| search_database(args, query_records, query_end, settings, outputs),
     )
 }
 

@@ -404,7 +404,7 @@ impl OutFile {
 
     /// Makes the file as the command line makes `-out` (`cli::create_out_file`), once, behind the
     /// command line's `-out` stream of the format (`ReportStream::of_library_file`).
-    fn make(&mut self) -> anyhow::Result<()> {
+    pub(crate) fn make(&mut self) -> anyhow::Result<()> {
         match self.state {
             OutState::Unmade => match crate::cli::create_out_file(&self.path) {
                 Ok(file) => {
@@ -427,7 +427,10 @@ impl OutFile {
                 }
             },
             OutState::Made { .. } => Ok(()),
-            OutState::Failed => Err(anyhow::anyhow!("the -out file could not be made")),
+            // A call that goes on after a first attempt failed (`run::refusal_end`'s probe) meets
+            // the same error again where its run makes the file: `create_out_file`'s, which is the
+            // same for every failure of it.
+            OutState::Failed => Err(crate::cli::inaccessible("out", &self.path)),
         }
     }
 
@@ -1625,7 +1628,9 @@ impl<'a> ReportOutputs<'a> {
 
     /// Makes the `-out` file of `run_to_file` (`OutputSink::Out`) where the command line opens its
     /// `-out`: each program's entry calls it after reading the subjects (or the taxid or seqid list
-    /// of `-db`) and before processing the options. The other sinks are not opened here.
+    /// of `-db`) and before processing the options; with an imported strategy, before the database
+    /// arguments, after `-query_loc` and before the `-outfmt` value and the subjects
+    /// (`import::before_database_of_records`). The other sinks are not opened here.
     pub(crate) fn open_out(&mut self) -> anyhow::Result<()> {
         open_out(&mut self.formats)
     }
@@ -1900,9 +1905,10 @@ impl<'a> ReportOutputs<'a> {
     /// A run of records (each program's `run_local` and `run_local_database`) as the command
     /// line's run of the argv starts and ends: `run` searches and reports, with the BLAST archive
     /// (outfmt 11) of `archive`, whose diagnostics stream saves the messages
-    /// (`with_archive_diagnostics`). The warnings of an imported search strategy (`import`,
-    /// `RecoverSearchStrategy`'s: `ImportRun::warning_lines`) are the first of them, before the
-    /// program's own, so the archive holds them too. The run ends with the search strategy file of
+    /// (`with_archive_diagnostics`). The run of an imported search strategy (the import of `args`)
+    /// first takes the arguments that NCBI takes before the database arguments
+    /// (`import::before_database_of_records`), and its archive holds the import's warnings too,
+    /// which the entry posted (`ImportRun::post_warnings`). The run ends with the search strategy file of
     /// the arguments (`strategy`, `strategy::end_run`, LOSAT Web's:
     /// `strategy::open_strategy_file_in`), and then the archive's error archive (`finish_archive`;
     /// `no_query`: the run has no query, NCBI's `Query is Empty!`). Each format's writer takes the
@@ -1911,19 +1917,22 @@ impl<'a> ReportOutputs<'a> {
     /// before that point (NCBI's prolog) stays before the refusal, and a run that NCBI ends before
     /// it keeps what each format was written. The run sees each `File` sink as its file, kept from
     /// the run's first write to its end (`with_kept_files`).
-    pub(crate) fn run_records(
+    pub(crate) fn run_records<A: crate::report::archive::read::import::StrategyArgs>(
         &mut self,
-        import: Option<&crate::report::archive::read::import::ImportRun>,
+        args: A,
         strategy: Option<&crate::report::archive::strategy::StrategyExport>,
         archive: Option<&crate::report::archive::ArchiveHandle>,
         no_query: bool,
-        run: impl FnOnce(&mut ReportOutputs<'_>) -> anyhow::Result<()>,
+        run: impl FnOnce(A, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
     ) -> anyhow::Result<()> {
         let run = |outputs: &mut ReportOutputs<'_>| {
-            if let Some(import) = import {
-                outputs.diagnostics.write_all(&import.warning_lines())?;
-            }
-            run(outputs)
+            crate::report::archive::read::import::before_database_of_records(
+                &args,
+                &mut outputs.formats,
+                &mut *outputs.diagnostics,
+                archive,
+            )?;
+            run(args, outputs)
         };
         self.with_kept_files(|outputs| {
             let result = match archive {

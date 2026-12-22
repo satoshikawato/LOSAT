@@ -1,7 +1,7 @@
 // End-to-end tests for saving browser-made WindowMasker counts under a taxonomy ID,
 // ReplaceCountsDialog, CountsLine "Made in this browser", cross-tab BroadcastChannel sync and
-// Web Lock busy refusal, -ustat/-in saved counts pickers, Supported / Not yet supported badges
-// on tool runs, Download output/warnings button labels, inflated .gz session-file ref-counting
+// Web Lock busy refusal, -ustat/-in saved counts pickers, the marks of tool
+// runs, Download output/warnings button labels, inflated .gz session-file ref-counting
 // when removed while queued or running, and the 64 MiB save page JS heap limit in Chromium.
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -12,6 +12,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
+import { expectRunMarks } from './support/marks';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
 import { reload } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
@@ -222,6 +223,14 @@ test('Save, Replace (over download and made copy, Escape cancels to Save), Use i
   await expect(dialog).not.toBeVisible();
   await expect(page.getByTestId('tool-save-taxid-button')).toBeFocused();
 
+  // The dialog opens on Cancel, the choice that keeps the saved counts: Enter cancels too.
+  await page.getByTestId('tool-save-taxid-button').click();
+  await expect(dialog).toBeVisible();
+  await expect(page.getByTestId('replace-counts-cancel')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog).not.toBeVisible();
+  await expect(page.getByTestId('tool-save-taxid-button')).toBeFocused();
+
   // Save again and confirm Replace.
   await page.getByTestId('tool-save-taxid-button').click();
   await expect(dialog).toBeVisible();
@@ -305,6 +314,8 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
   const convertOption = page.locator('[data-testid="wm-convert-select"] option[value="saved:562"]');
   await expect(convertOption).toHaveCount(1);
   await expect(convertOption).toContainText('windowmasker/562/wmasker.obinary (made in this browser,');
+  // With counts to pick, "Counts file" names the select.
+  await expect(page.getByTestId('wm-convert-select')).toHaveAccessibleName(/^Counts file\s*-in$/);
   expect(site.away).toEqual([]);
 });
 
@@ -588,29 +599,27 @@ test.describe('real reactors and native CLI parity', () => {
     expect(away, 'zero external network requests').toEqual([]);
   });
 
-  test('Supported / Not yet supported badge on tool runs, and .gz input removed while queued or running completes identically to native', async ({
+  test('no mark on tool runs of the engine whatever their options, and .gz input removed while queued or running completes identically to native', async ({
     page,
   }, testInfo) => {
     const away = trackExternalNet(page);
     await openWindowMasker(page);
 
-    // 1) Supported default -mk_counts (in cases.tsv): no badge and no "Support status" heading.
+    // 1) The default -mk_counts.
     await page.getByTestId('wm-fasta-input').fill('>t\nACGTACGTACGTACGTACGT\n');
     await submitWm(page);
     await waitStatus(page, 1, 'completed', 120_000);
     await pickRun(page, 1);
-    await expect(page.getByTestId('verification-badge')).toHaveCount(0);
-    await page.getByTestId('results-view-details').click();
-    await expect(page.getByTestId('verification-details')).toHaveCount(0);
+    await expectRunMarks(page, 'windowmasker -mk_counts');
 
-    // 2) Not yet supported badge for an option set outside cases.tsv (-unit 11).
+    // 2) An option that no test record of the repository has (-unit 11).
     await showWmTab(page);
     await openWmOptions(page);
     await page.getByTestId('wm-param-unit').fill('11');
     await submitWm(page);
     await waitStatus(page, 2, 'completed', 120_000);
     await pickRun(page, 2);
-    await expect(page.getByTestId('verification-badge')).toHaveText('Not yet supported');
+    await expectRunMarks(page, 'windowmasker -unit 11');
 
     // 3) §4.7 ①: .gz input removed from form while its run is queued behind a running run.
     const nativeDir = testInfo.outputPath('native-gz');

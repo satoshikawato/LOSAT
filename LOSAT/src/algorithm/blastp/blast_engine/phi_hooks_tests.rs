@@ -267,6 +267,8 @@ fn phi_call(
         refusal: Mutex::new(None),
         no_statistics,
         occurrence_lists: Vec::new(),
+        set_lists: Vec::new(),
+        entered_set: AtomicUsize::new(0),
     }
 }
 
@@ -750,7 +752,7 @@ fn a_phi_reports_lookups_follow_the_pattern_occurrences() {
     );
     let load = |phi: Option<&PhiCall>| {
         let (loads, _) = titles.hit_loads(
-            (None, 0),
+            (None, 0, 0),
             (&hit_lists, phi),
             &prefetch,
             (

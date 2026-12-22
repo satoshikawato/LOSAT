@@ -389,15 +389,19 @@ fn found_rows_read_the_found_query_letters() {
     let input = QueryInput::whole(&searched);
     let queries = QueryRecords::new(&searched, &input, &[], 0);
     let (mut q, mut s) = (b"stale".to_vec(), b"stale".to_vec());
-    let plus = hsp(1, (2, 7), (0, 5), Some(vec![GapEditOp::Sub(5)]));
+    // The reported subject offsets are those `adjust_blastn_offsets` makes from the searched ones
+    // (a subject searched whole): `subject_record_shift` reads them.
+    let mut plus = hsp(1, (2, 7), (0, 5), Some(vec![GapEditOp::Sub(5)]));
+    (plus.s_start, plus.s_end) = (1, 5);
     found_rows_into(&plus, queries, b"CCG", &mut q, &mut s).unwrap();
     assert_eq!((q.as_slice(), s.as_slice()), (&b"CCGGT"[..], &b"CCG--"[..]));
-    let minus = hsp(
+    let mut minus = hsp(
         -1,
         (1, 6),
         (0, 4),
         Some(vec![GapEditOp::Ins(1), GapEditOp::Sub(4)]),
     );
+    (minus.s_start, minus.s_end) = (4, 1);
     let found = b"CCGGT";
     found_rows_into(&minus, queries, found, &mut q, &mut s).unwrap();
     let held = displayed_rows(

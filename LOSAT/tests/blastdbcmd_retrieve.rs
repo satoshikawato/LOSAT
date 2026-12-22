@@ -52,9 +52,26 @@ fn blastdbcmd(words: &[&str], out_dir: &Path) -> (Vec<u8>, Vec<u8>, i32) {
 /// `blastdbcmd` with `BLASTDB` set to the directory `blastdb` of `tests/blastdbcmd` (where the
 /// taxonomy database of the run is), or unset.
 fn blastdbcmd_in(words: &[&str], out_dir: &Path, blastdb: Option<&str>) -> (Vec<u8>, Vec<u8>, i32) {
+    blastdbcmd_with(words, out_dir, blastdb, &[])
+}
+
+/// `blastdbcmd_in` with the environment variables `variables` set.
+fn blastdbcmd_with(
+    words: &[&str],
+    out_dir: &Path,
+    blastdb: Option<&str>,
+    variables: &[(&str, &str)],
+) -> (Vec<u8>, Vec<u8>, i32) {
     let run_dir = tests_dir().join("blastdbcmd");
     let blastdb = blastdb.map(|dir| run_dir.join(dir));
-    losat_in("blastdbcmd", words, &run_dir, out_dir, blastdb.as_deref())
+    losat_with(
+        "blastdbcmd",
+        words,
+        &run_dir,
+        out_dir,
+        blastdb.as_deref(),
+        variables,
+    )
 }
 
 /// One run of `losat tool words...` in the directory `run_dir`, `{O}` in a word standing for
@@ -67,10 +84,26 @@ fn losat_in(
     out_dir: &Path,
     blastdb: Option<&Path>,
 ) -> (Vec<u8>, Vec<u8>, i32) {
+    losat_with(tool, words, run_dir, out_dir, blastdb, &[])
+}
+
+/// `losat_in` with the environment variables `variables` set (no `SEQ_ID_*` variable but those).
+fn losat_with(
+    tool: &str,
+    words: &[&str],
+    run_dir: &Path,
+    out_dir: &Path,
+    blastdb: Option<&Path>,
+    variables: &[(&str, &str)],
+) -> (Vec<u8>, Vec<u8>, i32) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
     for (name, _) in std::env::vars_os() {
         let text = name.to_string_lossy();
-        if text.starts_with("LOSAT_") || text.starts_with("NCBI_") || text == "BLASTDB" {
+        if text.starts_with("LOSAT_")
+            || text.starts_with("NCBI_")
+            || text.starts_with("SEQ_ID_")
+            || text == "BLASTDB"
+        {
             command.env_remove(&name);
         }
     }
@@ -80,6 +113,7 @@ fn losat_in(
     let out_dir = out_dir.to_str().unwrap();
     let output = command
         .env("NCBI_CONFIG_PATH", out_dir)
+        .envs(variables.iter().copied())
         .current_dir(run_dir)
         .arg(tool)
         .args(words.iter().map(|word| word.replace("{O}", out_dir)))
@@ -115,7 +149,19 @@ fn check(id: &str, words: &[&str], status: i32, out_dir: &Path) {
 
 /// `check` with `BLASTDB` set as `blastdbcmd_in` sets it.
 fn check_in(id: &str, words: &[&str], status: i32, out_dir: &Path, blastdb: Option<&str>) {
-    let (stdout, stderr, code) = blastdbcmd_in(words, out_dir, blastdb);
+    check_with(id, words, status, out_dir, blastdb, &[]);
+}
+
+/// `check_in` with the environment variables `variables` set as `blastdbcmd_with` sets them.
+fn check_with(
+    id: &str,
+    words: &[&str],
+    status: i32,
+    out_dir: &Path,
+    blastdb: Option<&str>,
+    variables: &[(&str, &str)],
+) {
+    let (stdout, stderr, code) = blastdbcmd_with(words, out_dir, blastdb, variables);
     assert_eq!(
         String::from_utf8_lossy(&stdout),
         String::from_utf8_lossy(&expected(&format!("{id}.stdout"))),
@@ -476,42 +522,8 @@ const UNREADABLE_RANK: &[(&str, &str, &str, &[&str], i32)] = &[
 #[test]
 fn an_unreadable_rank_ends_the_retrieval_where_ncbi_first_ranks_a_gi() {
     let dir = TestDir::new("unreadable_rank");
-    let out_dir = dir.0.to_str().unwrap();
     for &(id, variable, value, words, status) in UNREADABLE_RANK {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-        for (name, _) in std::env::vars_os() {
-            let text = name.to_string_lossy();
-            if text.starts_with("LOSAT_")
-                || text.starts_with("NCBI_")
-                || text.starts_with("SEQ_ID_")
-                || text == "BLASTDB"
-            {
-                command.env_remove(&name);
-            }
-        }
-        let output = command
-            .env("NCBI_CONFIG_PATH", out_dir)
-            .env(variable, value)
-            .current_dir(tests_dir().join("blastdbcmd"))
-            .arg("blastdbcmd")
-            .args(words)
-            .output()
-            .unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&expected(&format!("{id}.stdout"))),
-            "{id} {variable}={value} {words:?}: stdout"
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&output.stderr),
-            String::from_utf8_lossy(&expected(&format!("{id}.stderr"))),
-            "{id} {variable}={value} {words:?}: stderr"
-        );
-        assert_eq!(
-            output.status.code(),
-            Some(status),
-            "{id} {variable}={value} {words:?}: exit status"
-        );
+        check_with(id, words, status, &dir.0, None, &[(variable, value)]);
     }
 }
 

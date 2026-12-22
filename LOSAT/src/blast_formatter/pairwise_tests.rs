@@ -1185,3 +1185,32 @@ fn a_read_error_of_a_query_named_database_subject_keeps_the_reader_s_refusal() {
         assert_eq!(got, other, "outfmt {outfmt}");
     }
 }
+
+// Line RG-KB item X7-3 PR-D review D7 MEDIUM-D and NIT-B: whether a translated section has a
+// subject whose Bioseq NCBI's scope finds of the other molecule than the program's subjects
+// (`finds_other_molecule`), which `validate_object_hits` asks before it skips a section without a
+// self-hit, so that `refuse_anchored_aborts` checks its merge before the object's first byte (the
+// blast_formatter row kbd7_bx_fo_1: NCBI crashes; before, LOSAT's writer refused it after the
+// report's description table). A subject without a Bioseq (`SubjectSource::NoBioseq`, left out of
+// the sections) is of no molecule, whatever `section_found_proteins` gives it.
+#[test]
+fn a_translated_section_finds_a_subject_of_the_other_molecule() {
+    let sources = [
+        SubjectSource::Query(1),
+        SubjectSource::Bioseq(0),
+        SubjectSource::NoBioseq(kcd8_gi_subject()),
+    ];
+    let runs = [0, 1, 2];
+    let finds =
+        |translated, found: &[bool]| finds_other_molecule(translated, &runs, &sources, found);
+    // BLASTX's (and RPSTBLASTN's) protein subjects: a nucleotide one found.
+    assert!(finds(Some(Translated::Blastx), &[false, true, true]));
+    assert!(!finds(Some(Translated::Blastx), &[true, true, false]));
+    // TBLASTN's and TBLASTX's nucleotide subjects: a protein one found.
+    for translated in [Translated::Tblastn, Translated::Tblastx] {
+        assert!(finds(Some(translated), &[false, true, false]));
+        assert!(!finds(Some(translated), &[false, false, true]));
+    }
+    // An untranslated section's rows of the other molecule are `other_query_rows`'.
+    assert!(!finds(None, &[false, true, false]));
+}

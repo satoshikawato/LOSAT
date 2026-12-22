@@ -420,9 +420,17 @@ fn a_failed_merge_of_a_subject_found_of_the_other_molecule_is_refused_before_the
     push_btop(&mut own, 0, 1, 1, "10A-10");
     own.set_subject_proteins(&[false]);
     assert!(matches!(merge_stop(&own), Ok(None)));
-    // A BLASTX section whose second subject is found a nucleotide query: its words.
+    // A BLASTX section whose second subject is found a nucleotide query: its words, where the
+    // section aligns that subject; one that it does not align (or a subject without a Bioseq,
+    // which the sections leave out) is not in the merge (review D7 NIT-B).
     let mut blastx = Hsps::of_translated_query();
     blastx.set_subject_proteins(&[true, false]);
+    assert!(blastx.found_other_subject().is_none());
+    push_btop(&mut blastx, 0, 1, 1, "10");
+    assert!(blastx.found_other_subject().is_none());
+    assert!(matches!(merge_stop(&blastx), Ok(None)));
+    push_btop(&mut blastx, 1, 1, 1, "10");
+    assert_eq!(blastx.found_other_subject(), Some(false));
     assert_eq!(
         merge_error(&blastx, aln_mix::MixError::NcbiWrapsLength).to_string(),
         "-outfmt 1 to 4 with a subject whose Seq-id names a nucleotide query or database \

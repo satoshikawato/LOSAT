@@ -2976,6 +2976,92 @@ fn subjects_found_as_one_query_share_its_row() {
     }
 }
 
+// Line RG-KB item X7-3 PR-D review D7 LOW-A: the search's check before the report's first byte
+// (`AnchoredFinds::refuse_aborts`, which asks a query with `has_other_molecule_find`, and
+// `anchored_section_stop`, whose `merged` names a subject found of the other molecule) merges a
+// BLASTX section without the query's own Bioseq whose subject NCBI's scope finds as a nucleotide
+// query, and gives the writer's refusal where NCBI crashes. The HSPs are those of NCBI BLAST+
+// 2.17.0's probe (remaining-gaps-20261112/K/kb/ix73/reviewD7/p5, row bx_i1_61_1: exit 139 after
+// the version line): the query q1 (360 nucleotides, frame +1) against s1 `gi|123` (121
+// residues, BTOP `61-W59`), which the scope finds as the nucleotide query
+// `gi|123|ref|NM_000001.1|`, and against s3 (120 residues). With a find of the program's
+// molecule, or none, nothing is merged.
+#[test]
+fn a_blastx_subject_found_as_a_nucleotide_query_is_refused_before_the_report() {
+    use crate::blastinput::fasta_reader::believed::{generated_ids, BelievedIds};
+    use crate::common::GapEditOp::{Del, Sub};
+    use crate::report::archive::bioseq::SeqLocStrand;
+    use crate::report::db_subject::ParsedSubject;
+    use crate::report::query_bioseq::{FoundShown, QueryRecordRef};
+    let hit = |s_idx: u32, s_end: usize, raw_score: i32, e_value: f64, ops: Vec<_>| {
+        PairwiseHit::from(Hit {
+            s_idx,
+            q_start: 1,
+            q_end: 360,
+            s_start: 1,
+            s_end,
+            length: s_end,
+            raw_score,
+            bit_score: f64::from(raw_score) / 2.0,
+            e_value,
+            query_frame: 1,
+            query_length: 360,
+            gap_info: Some(ops),
+            ..make_hit()
+        })
+    };
+    let rows = [
+        hit(0, 121, 640, 1.42e-92, vec![Sub(61), Del(1), Sub(59)]),
+        hit(1, 120, 530, 1.8e-75, vec![Sub(120)]),
+    ];
+    let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"t"[..]); 2];
+    let parsed: [Option<Arc<ParsedSubject>>; 2] = [None, None];
+    let ids = BelievedIds::new(generated_ids("Query_2"), SeqLocStrand::Unknown);
+    let records = [((0, 0), Arc::new(ParsedSubject::of_record(&ids, b"q2")))];
+    let record = QueryRecordRef {
+        believed: None,
+        local_id: "Query_2",
+        title: b"q2",
+        length: 360,
+        letters: &[],
+    };
+    let view = PairwiseView::QueryAnchored {
+        identity: true,
+        anchored: true,
+    };
+    let sort = crate::report::hit_sort::ReportSort::default();
+    let refuse = |seen: &FoundShown, records: &[FoundRecord]| {
+        AnchoredFinds::new(
+            1,
+            FoundRecords::new(records),
+            ReportedFinds::new(seen.numbered_from(0), None, &[]),
+            true,
+        )
+        .refuse_aborts(
+            view,
+            sort,
+            2,
+            |_| SectionRows::Blastx,
+            (&rows, &titles, &parsed),
+            |_| None,
+            "blastx",
+        )
+    };
+    let mut nucleotide = FoundShown::default();
+    nucleotide.note_generated((0, 0), Some(record), false);
+    let error = refuse(&nucleotide, &records).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "-outfmt 1 to 4 with a subject whose Seq-id names a nucleotide query or database \
+         sequence is not supported by LOSAT where NCBI BLAST+ 2.17.0 cannot merge the query's \
+         alignments (it reads that subject's rows as nucleotide rows there, and crashes)"
+    );
+    let mut protein = FoundShown::default();
+    protein.note_generated((0, 0), Some(record), true);
+    assert!(refuse(&protein, &records).is_ok());
+    assert!(refuse(&FoundShown::default(), &[]).is_ok());
+}
+
 #[test]
 fn write_hsp_identities_shows_positives_for_rpstblastn_and_psitblastn() {
     let mut hit = PairwiseHit::from(Hit {

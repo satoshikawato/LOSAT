@@ -3322,7 +3322,21 @@ fn validate_object_hits<'r>(
                 db,
                 (translated, !(nucleotide || rows_nucleotide)),
             );
-            if !has_self_hit && !check_frees && other_rows.is_empty() {
+            section_found_proteins(
+                &pq.runs,
+                sources,
+                (scope.subjects, scope.queries),
+                db,
+                &mut q_found,
+            );
+            // A translated section with a database subject found of the other molecule, whose
+            // merge NCBI may not finish (`refuse_anchored_aborts`): asked here too, so that a
+            // section without a self-hit is checked before the object's first byte (line RG-KB
+            // X7-3 PR-D review D7 MEDIUM-D: the writer refused it after the report's earlier
+            // sections).
+            let found_other =
+                db.is_some() && finds_other_molecule(translated, &pq.runs, sources, &q_found);
+            if !has_self_hit && !check_frees && other_rows.is_empty() && !found_other {
                 continue;
             }
             q_subject_titles.clear();
@@ -3351,13 +3365,6 @@ fn validate_object_hits<'r>(
                 None,
                 (&mut q_hits, &mut q_seq),
             )?;
-            section_found_proteins(
-                &pq.runs,
-                sources,
-                (scope.subjects, scope.queries),
-                db,
-                &mut q_found,
-            );
             refuse_anchored_aborts(
                 view,
                 report_sort,
@@ -3372,7 +3379,7 @@ fn validate_object_hits<'r>(
                 usize::try_from(block_query.length).unwrap_or(0),
                 &other_rows,
                 check_frees,
-                has_self_hit,
+                (has_self_hit, found_other),
                 (lookups.entry(queries, pq.block).found_protein(), &q_found),
             )?;
             refuse_other_row_section(
@@ -4256,6 +4263,30 @@ fn section_found_proteins(
     );
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
+/// Whether a translated section (`translated`) has a subject whose Bioseq NCBI's scope finds of
+/// the other molecule than the program's subjects (`found`, `section_found_proteins`, by subject
+/// index; `runs` the subjects' sources): a nucleotide one among BLASTX's or RPSTBLASTN's protein
+/// subjects, a protein one among TBLASTN's or TBLASTX's nucleotide subjects
+/// (`pairwise::SectionRows::subjects_protein`), whose rows the merge reads at its molecule's width
+/// (`query_anchored::merge_stop`, `refuse_anchored_aborts`). A subject without a Bioseq
+/// (`SubjectSource::NoBioseq`) is of no molecule: the sections leave it out (`section_hsps`), as
+/// the merge's check does (`Hsps::found_other_subject`, review D7 NIT-B).
+fn finds_other_molecule(
+    translated: Option<Translated>,
+    runs: &[u32],
+    sources: &[SubjectSource],
+    found: &[bool],
+) -> bool {
+    let Some(translated) = translated else {
+        return false;
+    };
+    let subjects_protein = translated == Translated::Blastx;
+    runs.iter().zip(found).any(|(&at, &protein)| {
+        protein != subjects_protein && !matches!(sources[at as usize], SubjectSource::NoBioseq(_))
+    })
+}
+
 /// The letters and label of a query row's sequence in a query-anchored report: a query Bioseq of
 /// the request (or the `-subject` Bioseq of a query location), or a query location's database
 /// sequence (its letters whole and the ids of its definition line, the Bioseq that the database's
@@ -4536,8 +4567,9 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 /// `pairwise::blastp_section_frees`) with the writer's HSPs (`pairwise::archive_section_aborts`
 /// for the untranslated sections): a section with a self-hit, whose merge leaves out the
 /// subject's rows, a translated section with a database subject that NCBI's scope finds as a
-/// query of the other molecule, whose merge NCBI may not finish (`query_anchored::merge_stop`),
-/// and an ungapped protein section whose HSP of length 0 the merge frees and reads. The
+/// query of the other molecule (`found_other`: `finds_other_molecule`, which
+/// `validate_object_hits` asks before it skips a section), whose merge NCBI may not finish
+/// (`query_anchored::merge_stop`), and an ungapped protein section whose HSP of length 0 the merge frees and reads. The
 /// self-hit's section is the one that the object's writer builds (`object_rows`: `rows`,
 /// `rows_nucleotide`; `db_subjects` for subjects of a database), of the block's query, whose
 /// record has `query_length` letters (the writer's `TblastxPairwiseQuery::query_length`,
@@ -4564,7 +4596,7 @@ fn refuse_anchored_aborts(
     query_length: usize,
     other_rows: &[(SeqKey, bool)],
     check_frees: bool,
-    has_self_hit: bool,
+    (has_self_hit, found_other): (bool, bool),
     (query_protein, found): (bool, &[bool]),
 ) -> Result<()> {
     let io_error = |error: io::Error| anyhow::Error::from(error);
@@ -4603,16 +4635,10 @@ fn refuse_anchored_aborts(
     };
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
     // A database subject whose found Bioseq is of the other molecule than the translated
-    // section's subjects (a TBLASTN archive's protein query, a BLASTX or RPSTBLASTN one's
-    // nucleotide query, in a subject's place) mixes the widths of the merge, which can then fail
-    // as with a self-hit: the same check (`anchored_section_stop`), as the searches ask it
-    // (`pairwise::AnchoredFinds::refuse_aborts`).
-    let found_other = db_subjects
-        && match rows {
-            Some(Translated::Blastx) => found.contains(&false),
-            Some(Translated::Tblastn) => found.contains(&true),
-            _ => false,
-        };
+    // section's subjects (`found_other`, `finds_other_molecule`: a TBLASTN archive's protein
+    // query, a BLASTX or RPSTBLASTN one's nucleotide query, in a subject's place) mixes the widths
+    // of the merge, which can then fail as with a self-hit: the same check
+    // (`anchored_section_stop`), as the searches ask it (`pairwise::AnchoredFinds::refuse_aborts`).
     let aborts = match rows {
         _ if !has_self_hit && !found_other => false,
         Some(Translated::Tblastx) => translated_aborts(SectionRows::Tblastx { query_length })?,

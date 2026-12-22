@@ -397,12 +397,28 @@ impl Hsps {
     /// Whether a subject's Bioseq that NCBI's scope finds is of the other molecule than the
     /// program's subjects (`subject_proteins`: a query found in a TBLASTN, BLASTX or RPSTBLASTN
     /// subject's place), with whether it is a protein: its rows' width is its molecule's in the
-    /// merge, not its Dense-seg rows' (`aln_mix::merge`, `merge_stop`).
+    /// merge, not its Dense-seg rows' (`aln_mix::merge`, `merge_stop`). Only the subjects that the
+    /// section merges count, those of its HSPs (and a subject's Bioseq on a query row,
+    /// `query_rows`), not every subject that `subject_proteins` lists: one past the aligned
+    /// subjects, or without a Bioseq (which the sections leave out, `pairwise::section_hsps`), is
+    /// not in the merge (line RG-KB X7-3 PR-D review D7 NIT-B).
     fn found_other_subject(&self) -> Option<bool> {
-        self.subject_proteins
+        if self.subject_proteins.is_empty() {
+            return None;
+        }
+        let other = |subject: u32| {
+            let protein = self.subject_is_protein(subject);
+            (protein != self.subject_protein).then_some(protein)
+        };
+        self.hsps
             .iter()
-            .copied()
-            .find(|&protein| protein != self.subject_protein)
+            .find_map(|meta| other(meta.subject))
+            .or_else(|| {
+                self.query_rows.iter().find_map(|key| match *key {
+                    SeqKey::Subject(subject) => other(subject),
+                    _ => None,
+                })
+            })
     }
 
     /// Whether NCBI's scope finds subject `subject`'s Bioseq a protein (`subject_proteins`).
@@ -1353,8 +1369,9 @@ fn unasked_merge_stop(error: aln_mix::MixError) -> io::Error {
             internal("a section whose merge NCBI BLAST+ frees a segment in")
         }
         // `merge_stop` maps it to `MergeStop::Aborts` (NCBI's SIGSEGV) or, in a section with a
-        // query row or a subject's Bioseq of the other molecule (`Hsps::found_other_subject`),
-        // to the writer's refusal (`merge_error`, which the writer gives them too), and
+        // query row of the other molecule, or with a subject's Bioseq of the other molecule
+        // (`Hsps::found_other_subject`) and without the query's own Bioseq, to the writer's
+        // refusal (`merge_error`, which the writer gives them too), and
         // `write_unreadable_section` and `refuse_other_row_merge` refuse it, so this arm is
         // reached only by input that none of them asks: every row is of its Dense-seg's
         // molecule there, and a translated row's segments have their HSP's frame.

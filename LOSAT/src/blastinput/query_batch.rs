@@ -448,7 +448,8 @@ impl QueryScope {
         ) {
             return Err(refusal);
         }
-        // `duplicate_id` keeps the version's kind of two BLASTN queries only.
+        // `duplicate_id` refuses no pair of other forms of two queries: `add_version_form` notes
+        // them.
         let mut other_form = false;
         for id in ids {
             other_form |= self.add_version_form(id);
@@ -820,68 +821,6 @@ pub(crate) fn repeated_earlier(records: &[FastaRecord], _program: &'static str) 
     )
 }
 
-/// Item b5-2w of line RG-KB: the input records (ascending) with the version of an accession that a
-/// later record has without one (`believed`: by input record, ascending, the `-parse_deflines`
-/// ids of each record that has them), whose DUST test BLASTN's scopes keep for that later record
-/// (`DustPairs`). A first pass, which hashes nothing, finds whether the records have accessions
-/// both with and without a version: where not (most runs) the list is empty and nothing is kept;
-/// else a second pass keeps the last record of each accession without one, and a third lists.
-pub(crate) fn versions_followed<'a, I>(believed: I) -> Vec<usize>
-where
-    I: IntoIterator<Item = (usize, &'a BelievedIds)>,
-    I::IntoIter: Clone,
-{
-    use crate::seqid::id_scope::version_keys;
-    let believed = believed.into_iter();
-    // Whether the id is one of an accession with a version (`None`: no accession).
-    let versioned = |id: &crate::seqid::ParsedSeqId| {
-        id.textseq()
-            .filter(|text| text.accession.is_some())
-            .map(|text| text.version.is_some())
-    };
-    let forms = believed
-        .clone()
-        .flat_map(|(_, believed)| &believed.ids)
-        .filter_map(versioned)
-        .fold(0u8, |forms, with| forms | 1 << u8::from(with));
-    if forms != 0b11 {
-        return Vec::new();
-    }
-    // The last record with each accession without a version.
-    let mut last_without = rustc_hash::FxHashMap::default();
-    for (input, believed) in believed.clone() {
-        for id in &believed.ids {
-            if versioned(id) != Some(false) {
-                continue;
-            }
-            if let Some((own, _)) = version_keys(id) {
-                last_without.insert(own, input);
-            }
-        }
-    }
-    believed
-        .filter(|&(input, believed)| {
-            believed.ids.iter().any(|id| {
-                versioned(id) == Some(true)
-                    && version_keys(id).is_some_and(|(_, without)| {
-                        last_without.get(&without).is_some_and(|&last| last > input)
-                    })
-            })
-        })
-        .map(|(input, _)| input)
-        .collect()
-}
-
-/// [`versions_followed`] of `records`, every record of the run from its first.
-pub(crate) fn versions_followed_of(records: &[FastaRecord]) -> Vec<usize> {
-    versions_followed(
-        records
-            .iter()
-            .enumerate()
-            .filter_map(|(input, record)| Some((input, record.believed()?))),
-    )
-}
-
 /// The scopes of the query batches of one report, for the refusals of the query-anchored formats
 /// (outfmt 0 to 4; `common::database::refuse_display_ids_of_queries`), one owner for
 /// BLASTN's, BLASTX's, TBLASTN's and TBLASTX's reports where the run reads no Seq-ids of its
@@ -1235,7 +1174,8 @@ pub(crate) struct QueryScopes {
     /// `with_query_masks`).
     query_masks: QueryMasks,
     /// BLASTN's DUST (`-dust`; `with_dust`), whose test of the record with the version of an
-    /// accession pair decides LOSAT's refusal (`DustPairs`): `None` with `-dust no`.
+    /// accession pair decides LOSAT's refusal (`DustPairs`): `None` with `-dust no`, and in the
+    /// other programs.
     dust: Option<DustPairs>,
     /// The Seq-ids of the run's searched queries as NCBI's formatter meets them where it holds a
     /// query's report (`HeldIds`, `xml_failing_query`).
@@ -1714,90 +1654,93 @@ enum SetUpRead {
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/dust_filter.cpp:92-119
 // NCBI reference (598d8ae6): c++/src/objmgr/seq_loc_mapper.cpp:100
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3135-3195
-// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1597-1603
+// NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1597-1617
 /// BLASTN's test of a pair of an accession with and without a version in one query scope (item
 /// b5-2w of line RG-KB). NCBI's set-up of a batch masks each searched query with DUST, and only
 /// where DUST finds an interval maps the masks with a `CSeq_loc_Mapper`, which asks the scope for
-/// the synonyms of the query's Bioseq (`GetSynonyms`): the reverse match of `gb|X.1|` is `gb|X|`,
-/// which another record of the scope holds. Where that record's id was resolved first (it comes
-/// first), NCBI writes `CScope::GetSynonyms: Bioseq[gb|X.1|]: id gb|X| is resolved to another
-/// Bioseq[gb|X|]` and exits 0; where the record with the version comes first, its synonym binds
-/// `gb|X|`, the other record's set-up reads its letters (`CSeqVector_CI: cannot locate segment`,
-/// exit 3, where they are fewer). Without such an interval (`-dust no`, or letters that DUST
-/// leaves) each record is read by its own handle, as in every other program (probe `b5w`: cells
-/// `u1`, `1u`, `a_u1Ad`, `a_u1d_nd` exit 0 without a message; `a_u1d`, `a_1ud` the warning and
-/// the failure). WindowMasker and the repeat search make no mapper.
-/// A record with the version is tested as its batch is added: where the record without it came
-/// before, then; where it comes after (`versions_followed` lists the record), its answer is kept
-/// for that record, so a later batch of the run's one scope (`-subject`) has it whether or not the
-/// records' store still holds the letters (LOSAT_X_BNQPACK drops a batch's letters after its
-/// encoding; decision KB-60-BNQ).
+/// the synonyms of the query's Bioseq (`GetSynonyms`): the reverse match of `gb|X.1|` is `gb|X|`
+/// where a Seq-id handle of it exists (`FindReverseMatch` searches only existing accessions),
+/// that is where the reader has added another record of the scope with it. Where that record was
+/// set up before (it comes first and is searched, in this batch or an earlier one of the run's one
+/// scope), NCBI writes `CScope::GetSynonyms: Bioseq[gb|X.1|]: id gb|X| is resolved to another
+/// Bioseq[gb|X|]` and exits 0; where the record with the version comes first in the batch, its
+/// synonym binds `gb|X|`, and the other record's set-up reads its letters (`CSeqVector_CI: cannot
+/// locate segment`, exit 3, where they are fewer; where they are not, it writes the record with
+/// the other's id and letters). A record with the version in an earlier batch binds nothing: no
+/// handle of `gb|X|` exists at its set-up, and the later record is read by its own (probe
+/// `rvb5w`: `sB.p_1d_u`, `dS5B.p_1d_u`). A record without the version that a `-query_loc` range
+/// skips is added but never set up: the synonym binds its id without a message, and only a lookup
+/// of the id meets that, which LOSAT refuses (`common::database::refuse_id_of_a_query`; probe
+/// `rvb5w`: `sL.p_us_1d`, `sL.p_1d_us`, `dL.*`). Without such an interval (`-dust no`, or letters
+/// that DUST leaves) each record is read by its own handle, as in every other program (probe
+/// `b5w`: cells `u1`, `1u`, `a_u1Ad`, `a_u1d_nd` exit 0 without a message; `a_u1d`, `a_1ud` the
+/// warning and the failure). WindowMasker and the repeat search make no mapper. A record is tested
+/// as its batch is added, with that batch's records: nothing of the letters is kept (decision
+/// KB-60-BNQ).
 #[derive(Debug)]
 struct DustPairs {
     /// DUST's level, window and linker.
     dust: (u32, usize, usize),
-    /// The input records that `versions_followed` lists (ascending): those with the version of an
-    /// accession that a later record has without one.
-    followed: Vec<usize>,
-    /// Of those added, each searched one whose letters DUST masks, by the key of each of its
-    /// accessions with a version (`version_key`) and its input record: ascending, so a record
-    /// without the version asks the range of its scope.
-    masked: std::collections::BTreeSet<(u64, usize)>,
+    /// The records of the scope being added (by their number in it, ascending) that a `-query_loc`
+    /// range skips and that have an accession without a version: empty in a run without them.
+    skipped: Vec<usize>,
 }
 
 impl DustPairs {
-    /// Notes the record `input` (with the ids `ids`) as its batch is added where `followed` lists
-    /// it: whether DUST masks its letters where it is searched (`record_of`).
-    fn note<'f>(
-        &mut self,
-        input: usize,
-        ids: &[crate::seqid::ParsedSeqId],
-        reading: SetUpReading,
-        record_of: &impl Fn(usize) -> Option<(&'f FastaRecord, bool)>,
-    ) {
-        if self.followed.binary_search(&input).is_err() || !self.masks(input, reading, record_of) {
-            return;
-        }
-        for id in ids {
-            if let Some(key) = crate::seqid::id_scope::version_key(id, true)
-                .filter(|_| id.textseq().is_some_and(|text| text.version.is_some()))
-            {
-                self.masked.insert((key, input));
-            }
-        }
-    }
-
     /// Of the ids `ids` of the input record `input` (`record`, its number in `scope`, which holds
-    /// it), one of an accession whose other form (with or without a version) another record of
-    /// the scope has, where DUST masks letters of a searched record with the version of the pair:
-    /// this one (`record_of`), or one before it in the scope (`masked`). `None` for a record of no
-    /// such pair.
-    fn refusal<'i, 'f>(
+    /// it; `searched`, whether it is searched), one of an accession whose other form (with or
+    /// without a version) another record of the scope has, where NCBI's set-up does not read the
+    /// record as the others: a record with the version that DUST masks after a searched one
+    /// without it (`record_of`), or a searched record without the version after one with it of
+    /// its batch that DUST masks (`batch`: the number in `scope` of the batch's first record, and
+    /// the ids of the batch's records before this one). `None` for a record of no such pair.
+    fn refusal<'i, 'b, 'f>(
         &self,
         scope: &QueryScope,
         ids: &'i [crate::seqid::ParsedSeqId],
-        (input, record): (usize, usize),
+        (input, record, searched): (usize, usize, bool),
+        (batch_start, batch): (usize, impl Iterator<Item = Option<&'b BelievedIds>> + Clone),
         reading: SetUpReading,
         record_of: &impl Fn(usize) -> Option<(&'f FastaRecord, bool)>,
     ) -> Option<&'i crate::seqid::ParsedSeqId> {
         use crate::seqid::id_scope::version_key;
+        // The input record of the scope's record `held`.
+        let input_of = |held: usize| input - record + held;
         ids.iter().find(|id| {
             let Some(other) = version_key(id, false) else {
                 return false;
             };
-            // Another record of the scope has the other form.
-            let first = scope.index.first_holder(other);
-            if first.is_none_or(|first| first == record) {
+            // Another record of the scope has the other form (every holder is before this one).
+            let Some((first, several)) = scope.index.holders(other) else {
+                return false;
+            };
+            if first == record {
                 return false;
             }
             if id.textseq().is_some_and(|text| text.version.is_some()) {
-                self.masks(input, reading, record_of)
+                // One record without the version, which a range skips: never set up.
+                let unresolved = !several && self.skipped.binary_search(&first).is_ok();
+                !unresolved && self.masks(input, reading, record_of)
+            } else if !searched {
+                false
+            } else if !several {
+                first >= batch_start && self.masks(input_of(first), reading, record_of)
             } else {
-                let scope_start = input - record;
-                self.masked
-                    .range((other, scope_start)..(other, input))
-                    .next()
-                    .is_some()
+                // The batch's records with the version from the first of them in the batch.
+                let from = first.saturating_sub(batch_start);
+                batch
+                    .clone()
+                    .enumerate()
+                    .skip(from)
+                    .filter(|(_, believed)| {
+                        believed.is_some_and(|believed| {
+                            believed
+                                .ids
+                                .iter()
+                                .any(|held| version_key(held, true) == Some(other))
+                        })
+                    })
+                    .any(|(place, _)| self.masks(input_of(batch_start + place), reading, record_of))
             }
         })
     }
@@ -2590,18 +2533,11 @@ impl QueryScopes {
     }
 
     /// With `dust`, BLASTN's DUST (`DustSpec::params`: `None` with `-dust no`), whose test of the
-    /// letters of a record decides LOSAT's refusal of an accession pair (`DustPairs`), and
-    /// `followed`, the run's `versions_followed` (asked only with `dust`, before the first batch is
-    /// added).
-    pub(crate) fn with_dust(
-        mut self,
-        dust: Option<(u32, usize, usize)>,
-        followed: impl FnOnce() -> Vec<usize>,
-    ) -> Self {
+    /// letters of a record decides LOSAT's refusal of an accession pair (`DustPairs`).
+    pub(crate) fn with_dust(mut self, dust: Option<(u32, usize, usize)>) -> Self {
         self.dust = dust.map(|dust| DustPairs {
             dust,
-            followed: followed(),
-            masked: std::collections::BTreeSet::new(),
+            skipped: Vec::new(),
         });
         self
     }
@@ -2967,11 +2903,30 @@ impl QueryScopes {
             // version DUST masks (`DustPairs`): refused as a record NCBI's set-up does not read as
             // the others.
             if let (Some(believed), Some(pairs)) = (believed, self.dust.as_mut()) {
-                let input = self.scope_input + before + place;
-                pairs.note(input, &believed.ids, reading, &record_of);
+                let record = before + place;
+                // A record without the version that a range skips (`DustPairs::skipped`).
+                if !is_searched
+                    && believed.ids.iter().any(|id| {
+                        id.textseq()
+                            .is_some_and(|text| text.accession.is_some() && text.version.is_none())
+                    })
+                {
+                    pairs.skipped.push(record);
+                }
                 let refusal = if other_form && !unexplained {
-                    let at = (input, before + place);
-                    pairs.refusal(scope, &believed.ids, at, reading, &record_of)
+                    let at = (self.scope_input + record, record, is_searched);
+                    let earlier = batch_records
+                        .clone()
+                        .take(place)
+                        .map(|(believed, _, _)| believed);
+                    pairs.refusal(
+                        scope,
+                        &believed.ids,
+                        at,
+                        (before, earlier),
+                        reading,
+                        &record_of,
+                    )
                 } else {
                     None
                 };
@@ -3028,6 +2983,9 @@ impl QueryScopes {
             QueryScopeSpan::Batch => {
                 let finished = std::mem::take(&mut self.adding).index.finish();
                 self.finished.push(finished);
+                if let Some(pairs) = self.dust.as_mut() {
+                    pairs.skipped.clear();
+                }
             }
         }
         self.held

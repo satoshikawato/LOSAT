@@ -373,9 +373,7 @@ fn run_scopes(
             .with_query_range(query_range_of(command))
             .with_strand(strand)
             .with_query_masks(query_masks)
-            .with_dust(dust, || {
-                crate::blastinput::query_batch::versions_followed_of(inputs.query)
-            }),
+            .with_dust(dust),
     )
 }
 

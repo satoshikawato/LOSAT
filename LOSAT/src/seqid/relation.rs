@@ -884,6 +884,12 @@ impl ScopeIndex {
         self.get(key).map(|held| (held >> 1) as usize)
     }
 
+    /// [`Self::first_holder`] of the key `key`, own or weak, and whether another Bioseq has it too.
+    pub(crate) fn holders(&self, key: u64) -> Option<(usize, bool)> {
+        self.get(key)
+            .map(|held| ((held >> 1) as usize, held & 1 == 1))
+    }
+
     /// The first Bioseq that holds `id` itself (an own key, `defline_set::scope_keys`): the least
     /// of its own keys' first Bioseqs, as `blast_formatter`'s record of the loaded database
     /// sequences takes the first load of an id that one resolved (`x_IsBetter`).
@@ -1952,6 +1958,11 @@ impl QueryIndex {
     /// The first query with the own key `key` ([`ScopeIndex::first_holder`]).
     pub(crate) fn first_holder(&self, key: u64) -> Option<usize> {
         self.shown.first_holder(key)
+    }
+
+    /// The first query with the key `key` and whether another has it ([`ScopeIndex::holders`]).
+    pub(crate) fn holders(&self, key: u64) -> Option<(usize, bool)> {
+        self.shown.holders(key)
     }
 
     /// Settles the ids added since the last call ([`ScopeIndex::settle`]).

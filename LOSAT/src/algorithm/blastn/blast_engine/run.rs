@@ -8836,14 +8836,7 @@ fn blastn_query_scopes(
             .with_query_range(query_range)
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
-            .with_dust(args.dust.params(), || match queries {
-                x_query_stream::Queries::Records { input, .. } => {
-                    crate::blastinput::query_batch::versions_followed_of(input)
-                }
-                x_query_stream::Queries::Taken(store) => store.versions_followed(),
-                // A search read batch by batch does not act under `-parse_deflines`.
-                x_query_stream::Queries::Streamed(_) => Vec::new(),
-            })
+            .with_dust(args.dust.params())
     })
 }
 

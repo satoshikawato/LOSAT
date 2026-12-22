@@ -281,21 +281,23 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     }
 }
 
-// Item b5-2w of line RG-KB (NCBI BLAST+ 2.17.0, probe `b5w`): BLASTN's two queries of one scope
-// with an accession with and without a version are refused only where DUST masks letters of the
-// searched record with the version (`DustPairs`: NCBI writes a warning of its scope, cells `a_u1d`,
-// or reads the other record's letters, `a_1ud`), either way round, in one batch or across the
-// batches of the run's one scope (`-subject`, outfmt 5); with `-dust no` (`a_u1d_nd`), where DUST
-// masks only the record without the version (`a_u1Ad`) or nothing (`u1`, `1u`), or where a
-// `-query_loc` range skips the record with the version, both are searched. Across batches each
-// batch gives its own records alone, as the LOSAT_X_BNQPACK store holds them (decision
-// KB-60-BNQ): the answer is the one batch's. Before that decision, a record without the version
-// whose earlier record with it was in an earlier batch was refused whether or not DUST masked it
-// (`LOSAT no longer holds the letters`): the fourth, fifth and last cases failed, and the second
-// and sixth gave that message.
+// Item b5-2w of line RG-KB (NCBI BLAST+ 2.17.0, probes `b5w` and `rvb5w`): BLASTN's two queries of
+// one scope with an accession with and without a version are refused only where NCBI's set-up
+// does not read them as the others (`DustPairs`): where DUST masks letters of the searched record
+// with the version, after a searched record without it (NCBI writes a warning of its scope, cells
+// `a_u1d`, `sB.p_u_1d`: in one batch or across the batches of the run's one scope, `-subject` and
+// outfmt 5), or before a searched one in its batch (NCBI reads the other record's letters, `a_1ud`).
+// Both are searched with `-dust no` (`a_u1d_nd`), where DUST masks only the record without the
+// version (`a_u1Ad`) or nothing (`u1`, `1u`), where a `-query_loc` range skips either record
+// (`sL.p_us_1d`, `sL.p_1d_us`: the skipped record is never set up), and where the masked record
+// with the version is in an earlier batch than the one without it (`sB.p_1d_u`, `dS5B.p_1d_u`:
+// no handle of the id exists at its set-up). Each batch gives its own records alone, as the
+// LOSAT_X_BNQPACK store holds them (decision KB-60-BNQ). Before round 1 of the review of b5-2w
+// the second and sixth cases were refused across batches too, and a skipped record without the
+// version did not lift the refusal.
 #[test]
 fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() {
-    use super::{versions_followed_of, QueryScopeSpan, QueryScopes};
+    use super::{QueryScopeSpan, QueryScopes};
     let low: &str = &"A".repeat(100);
     let records_of = |records: &[(&str, &str)]| {
         let mut fasta = String::new();
@@ -307,62 +309,26 @@ fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() 
     let (unversioned, versioned) = ("gb|KCW91004|", "gb|KCW91004.1|");
     let (second, other) = ("gb|KCW91004.2|", "gb|KCW91005.1|");
     let dust = Some((20, 64, 1));
-    for (records, refused) in [
-        (records_of(&[(unversioned, "ACGT"), (versioned, low)]), true),
-        (records_of(&[(versioned, low), (unversioned, "ACGT")]), true),
-        (
-            records_of(&[(unversioned, low), (versioned, "ACGT")]),
-            false,
-        ),
-        (
-            records_of(&[(versioned, "ACGT"), (unversioned, low)]),
-            false,
-        ),
-        (
-            records_of(&[(versioned, "ACGT"), (unversioned, "ACGT")]),
-            false,
-        ),
-        // Of two records with a version before the one without it, the second masked.
-        (
-            records_of(&[(versioned, "ACGT"), (second, low), (unversioned, "ACGT")]),
-            true,
-        ),
-        // A masked record with a version of another accession.
-        (
-            records_of(&[(other, low), (versioned, "ACGT"), (unversioned, "ACGT")]),
-            false,
-        ),
-    ] {
-        let count = records.len();
-        // The record with a version that DUST tests (the one masked where the pair is refused).
-        let tested = records
-            .iter()
-            .position(|record| record.seq().len() == low.len())
-            .unwrap_or(0);
-        let followed = || versions_followed_of(&records);
-        let one_batch = |dust, skipped: &[bool]| {
-            QueryScopes::new(QueryScopeSpan::Batch, "BLASTN")
-                .with_dust(dust, followed)
-                .add_batch(&records, skipped, 0)
-        };
-        let added = one_batch(dust, &vec![false; count]);
-        // `-dust no`, or a `-query_loc` range that skips the masked record.
-        one_batch(None, &vec![false; count]).unwrap();
-        let mut skipped = vec![false; count];
-        skipped[tested] = true;
-        if refused {
-            one_batch(dust, &skipped).unwrap();
-        }
-        // A batch for each record in the run's one scope, each with its own letters alone.
-        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_dust(dust, followed);
+    // By record: whether a range skips it.
+    let one_batch = |records: &[_], dust, skipped: &[bool]| {
+        QueryScopes::new(QueryScopeSpan::Batch, "BLASTN")
+            .with_dust(dust)
+            .add_batch(records, skipped, 0)
+    };
+    // A batch for each record in the run's one scope, each with its own letters alone.
+    let apart = |records: &[_], skipped: &[bool]| {
+        let mut run = QueryScopes::new(QueryScopeSpan::Run, "BLASTN").with_dust(dust);
+        let mut searched = 0;
         let mut apart = Ok(());
-        for (input, record) in records.iter().enumerate() {
-            let batch = run.add_batch(std::slice::from_ref(record), &[false], input);
+        for (record, &skip) in records.iter().zip(skipped) {
+            let batch = run.add_batch(std::slice::from_ref(record), &[skip], searched);
+            searched += usize::from(!skip);
             apart = apart.and(batch);
         }
-        assert_eq!(added.is_err(), refused, "{added:?}");
-        assert_eq!(apart.is_err(), refused, "{apart:?}");
-        for error in [added, apart].into_iter().filter_map(Result::err) {
+        apart
+    };
+    let refusal = |added: &anyhow::Result<()>| {
+        if let Err(error) = added {
             let error = error.to_string();
             assert!(error.contains("with and without a version"), "{error}");
             assert!(
@@ -370,33 +336,103 @@ fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() 
                 "{error}"
             );
         }
+    };
+    // The records, and whether they are refused in one batch and in a batch each.
+    let cases: [(&[(&str, &str)], bool, bool); 8] = [
+        (&[(unversioned, "ACGT"), (versioned, low)], true, true),
+        (&[(versioned, low), (unversioned, "ACGT")], true, false),
+        (&[(unversioned, low), (versioned, "ACGT")], false, false),
+        (&[(versioned, "ACGT"), (unversioned, low)], false, false),
+        (&[(versioned, "ACGT"), (unversioned, "ACGT")], false, false),
+        // Of two records with a version before the one without it, the second masked or the
+        // first.
+        (
+            &[(versioned, "ACGT"), (second, low), (unversioned, "ACGT")],
+            true,
+            false,
+        ),
+        (
+            &[(versioned, low), (second, "ACGT"), (unversioned, "ACGT")],
+            true,
+            false,
+        ),
+        // A masked record with a version of another accession.
+        (
+            &[(other, low), (versioned, "ACGT"), (unversioned, "ACGT")],
+            false,
+            false,
+        ),
+    ];
+    for (ids, refused, refused_apart) in cases {
+        let records = records_of(ids);
+        let count = records.len();
+        let all_searched = vec![false; count];
+        let added = one_batch(&records, dust, &all_searched);
+        assert_eq!(added.is_err(), refused, "{ids:?} {added:?}");
+        refusal(&added);
+        let added = apart(&records, &all_searched);
+        assert_eq!(added.is_err(), refused_apart, "{ids:?} {added:?}");
+        refusal(&added);
+        // `-dust no`.
+        one_batch(&records, None, &all_searched).unwrap();
+        // A `-query_loc` range that skips the masked record, or the record without the version.
+        let masked = ids.iter().position(|&(_, letters)| letters == low);
+        let without = ids.iter().position(|&(id, _)| id == unversioned);
+        for at in [masked, without].into_iter().flatten() {
+            let mut skips = all_searched.clone();
+            skips[at] = true;
+            one_batch(&records, dust, &skips).unwrap();
+            apart(&records, &skips).unwrap();
+        }
     }
 }
 
-// Item b5-2w of line RG-KB: the records with an accession with a version that a later record has
-// without one, ascending, once each; none where no record has an accession without a version.
+// Item b5-2w of line RG-KB (review round 1, L4): DUST tests the letters that NCBI's set-up reads of
+// a record with the version: its `-query_loc` interval (`sL2.*`: an interval that DUST leaves is
+// searched; `sL.*`: one that DUST masks is refused), on `-strand minus` the interval's reverse
+// complement (`sM.*`). NCBI's dustmasker (2.17.0, `-level 20 -window 64 -linker 1`) finds no
+// interval in `clean` or in it twice, and 120-219 in `clean` followed by 100 `A`s.
 #[test]
-fn the_records_with_a_version_followed_by_one_without_are_listed() {
-    use super::versions_followed_of;
-    let list = |fasta: &[u8]| versions_followed_of(&parsed_records(fasta));
-    let (a1, a2, a, b1) = (
-        "gb|KCW91004.1|",
-        "gb|KCW91004.2|",
-        "gb|KCW91004|",
-        "gb|KCW91005.1|",
-    );
-    let fasta = |ids: &[&str]| {
-        let mut fasta = String::new();
-        for id in ids {
-            fasta.push_str(&format!(">{id} t\nACGT\n"));
+fn blastn_tests_dust_on_the_query_loc_interval_and_strand_of_an_accession_pair() {
+    use super::{QueryScopeSpan, QueryScopes};
+    use crate::algorithm::blastn::args::QueryStrand;
+    use crate::blastinput::seq_range::SequenceRange;
+    let clean = "TTCAACAAACACAACCTGATGAAACCGGCTCCGCACGACAACAAACTGGGTTCTTGCCGT\
+                 AAAAACTCTTGGAACTTCCACTACCGTGAACACCCGGAACAGAACTCTAACGTTACCTGC";
+    let without = format!("{clean}{clean}");
+    let with = format!("{clean}{}", "A".repeat(100));
+    let (unversioned, versioned) = ("gb|KCW91004|", "gb|KCW91004.1|");
+    let clean_part = Some(SequenceRange { from: 0, to: 119 });
+    let low_part = Some(SequenceRange { from: 120, to: 219 });
+    for (range, strand, refused) in [
+        (None, QueryStrand::Both, true),
+        (clean_part, QueryStrand::Both, false),
+        (low_part, QueryStrand::Both, true),
+        (None, QueryStrand::Minus, true),
+        (clean_part, QueryStrand::Minus, false),
+        (low_part, QueryStrand::Minus, true),
+    ] {
+        for (first, second) in [
+            ((unversioned, &without), (versioned, &with)),
+            ((versioned, &with), (unversioned, &without)),
+        ] {
+            let fasta = format!(
+                ">{} r0\n{}\n>{} r1\n{}\n",
+                first.0, first.1, second.0, second.1
+            );
+            let records = parsed_records(fasta.as_bytes());
+            let added = QueryScopes::new(QueryScopeSpan::Batch, "BLASTN")
+                .with_query_range(range)
+                .with_strand(strand)
+                .with_dust(Some((20, 64, 1)))
+                .add_batch(&records, &[false, false], 0);
+            assert_eq!(
+                added.is_err(),
+                refused,
+                "{range:?} {strand:?} {first:?} {added:?}"
+            );
         }
-        fasta
-    };
-    assert_eq!(list(fasta(&[a1, b1, a, a2]).as_bytes()), [0]);
-    assert_eq!(list(fasta(&[a, a1, a2, a]).as_bytes()), [1, 2]);
-    assert!(list(fasta(&[a1, a1]).as_bytes()).is_empty());
-    assert!(list(fasta(&[a, a1]).as_bytes()).is_empty());
-    assert!(list(fasta(&["q1", a]).as_bytes()).is_empty());
+    }
 }
 
 /// Whether nothing of a scope of one batch stays in the scope being added once its batch is

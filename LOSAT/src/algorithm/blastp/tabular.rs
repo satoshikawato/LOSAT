@@ -570,7 +570,7 @@ impl<'a> TabularSubjects<'a> {
                             } else if spec.light_length() {
                                 let held = || {
                                     HeldBioseq::of(
-                                        loads.report_read(q_idx),
+                                        loads.prefetch_of_report(q_idx),
                                         spec.subject_fetch(crate::blastinput::app::Program::Blastp),
                                         iteration.is_none_or(|round| round == 1),
                                     )

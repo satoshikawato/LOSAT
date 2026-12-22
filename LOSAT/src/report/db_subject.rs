@@ -10462,7 +10462,7 @@ pub struct HitLoads {
     /// The records of the walk's scopes where the reports are of more than one
     /// ([`HitLoads::scope_of`], the `_in` forms of the per-subject answers).
     scoped: CallScopes,
-    /// How each report of the call reads its subjects, by report ([`HitLoads::report_read`]):
+    /// How each report of the call reads its subjects, by report ([`HitLoads::prefetch_of_report`]):
     /// empty for loads not made by a call's walk.
     reads: Vec<ReportRead>,
 }
@@ -12938,7 +12938,7 @@ impl HitLoads {
 
     /// How the report `report` of the call reads its subjects (its batch's prefetch,
     /// [`ReportRead`]): `None` where these loads are not a call's walk, or it has no such report.
-    pub fn report_read(&self, report: usize) -> Option<ReportRead> {
+    pub fn prefetch_of_report(&self, report: usize) -> Option<ReportRead> {
         self.reads.get(report).copied()
     }
 

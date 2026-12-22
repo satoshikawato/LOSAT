@@ -426,7 +426,7 @@ fn the_slen_of_a_loaded_subject_reads_the_domain_database_where_nothing_holds_it
     };
     let (prefetched, one_by_one, unwalked) = (loads(false), loads(true), HitLoads::default());
     assert!(prefetched.thrown_in(0, 0).is_none() && one_by_one.thrown_in(0, 0).is_none());
-    assert!(unwalked.report_read(0).is_none());
+    assert!(unwalked.prefetch_of_report(0).is_none());
     let ids: Vec<crate::algorithm::common::tabular::SubjectId> =
         vec![Some(Arc::from(&b"pdb|1AB1|A"[..]))];
     let titles: Vec<Arc<[u8]>> = vec![Arc::from(&b"loaded"[..])];

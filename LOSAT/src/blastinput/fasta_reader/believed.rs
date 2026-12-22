@@ -270,6 +270,13 @@ pub(crate) trait SeenIds {
     /// own kind of its `version_keys` and its `name_held_keys`).
     fn holds(&self, key: u64) -> bool;
 
+    /// Whether an id read before is `id` itself, whose `scope_keys` are `scope_keys`: one with such
+    /// a key; of a query scope, where the key also holds other handles, one with the handle of `id`
+    /// (`seqid::relation::QueryHandles`: NCBI's reader reads a query of another handle as its own).
+    fn holds_id(&self, _id: &ParsedSeqId, scope_keys: &[u64]) -> bool {
+        scope_keys.iter().any(|&key| self.holds(key))
+    }
+
     /// Whether an id read before has the same name as `id` with the opposite accession presence
     /// (`!accession`), whatever its release.
     fn has_other_name_kind(&self, id: &ParsedSeqId) -> bool;
@@ -371,7 +378,7 @@ pub(crate) fn duplicate_id(
     for id in ids {
         keys.clear();
         scope_keys(id, &mut keys);
-        if keys.iter().any(|&key| seen.holds(key)) {
+        if seen.holds_id(id, &keys) {
             let why = match (role, program) {
                 ("query", "PSIBLAST") => {
                     "NCBI BLAST+'s psiblast crashes where a repeat reads past its earlier record's \

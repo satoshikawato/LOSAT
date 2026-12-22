@@ -217,6 +217,13 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
     let gb_name = ParsedSeqId::Genbank(text(None, Some(b"NAMEA"), None));
     let gb_unversioned = ParsedSeqId::Genbank(text(Some(b"AAA00007"), None, None));
     let one = std::slice::from_ref::<ParsedSeqId>;
+    // The ids of a record with the one id `id`.
+    let believed = |id: &ParsedSeqId| {
+        crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            vec![id.clone()],
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        )
+    };
     // The scope of the record `held` (number 0, 2 letters): by `add`, or by `add_after_refusal`
     // after a refusal.
     let holding = |held: &ParsedSeqId, program: &str, refused: bool| {
@@ -250,7 +257,7 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             for (held, id) in [(&pir_name, &pir_accession), (&pir_accession, &pir_name)] {
                 let mut scope = holding(held, program, refused);
                 assert_eq!(
-                    scope.meets_with_keys(one(id), program, &mut Vec::new()),
+                    scope.meets_with_keys(&believed(id), program, &mut Vec::new()),
                     Meets::New,
                     "{id:?} {refused}"
                 );
@@ -258,21 +265,21 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
             }
             let scope = holding(&pir_accession, program, refused);
             assert_eq!(
-                scope.meets_with_keys(one(&pir_accession), program, &mut Vec::new()),
+                scope.meets_with_keys(&believed(&pir_accession), program, &mut Vec::new()),
                 Meets::Repeat {
                     first: Some((0, 2))
                 }
             );
             let mut scope = holding(&gb_named, program, refused);
             assert_eq!(
-                scope.meets_with_keys(one(&gb_name), program, &mut Vec::new()),
+                scope.meets_with_keys(&believed(&gb_name), program, &mut Vec::new()),
                 Meets::Other
             );
             let error = scope.add(one(&gb_name), (1, 2), program, program);
             let error = error.unwrap_err().to_string();
             assert!(error.contains("with and without an accession"), "{error}");
             let mut scope = holding(&gb_named, program, refused);
-            let meets = scope.meets_with_keys(one(&gb_unversioned), program, &mut Vec::new());
+            let meets = scope.meets_with_keys(&believed(&gb_unversioned), program, &mut Vec::new());
             let added = scope.add(one(&gb_unversioned), (1, 2), program, program);
             if program == "BLASTN" {
                 assert_eq!(meets, Meets::Other);
@@ -283,6 +290,127 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
                 assert!(added.unwrap(), "another form of an earlier id");
             }
         }
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 463
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1447
+/// Probe of line RG-XT item pp-names-distinct-bioseq (NCBI BLAST+ 2.17.0, `-parse_deflines`; blastp
+/// with `-subject`, the rows `db.ppn.*` in the other programs): a query whose ids an earlier query
+/// of its scope has by their own key alone (`seqid::relation::QueryHandles`: the accession with
+/// another name, release, alternative or version presence; `lcl|05` after `lcl|5`) is a Bioseq of
+/// its own: NCBI's reader counts it by its own letters and searches them. One of the same handle
+/// (a name in another case, `gb|` and `emb|` of an accession that packs, `pgp|` and `pat|`, the
+/// Seq-loc id `gi|5` of both) counts the earlier record's. A record whose Seq-loc id is held by its
+/// own key alone and whose other id is an earlier record's stays LOSAT's refusal (`Meets::Other`;
+/// NCBI searches its own letters), as does one id twice by its own key in one record.
+#[test]
+fn a_query_of_another_handle_is_a_bioseq_of_its_own() {
+    use super::{BatchCount, QueryScopeSpan, QueryScopes};
+    // The ids of the first and the second record, and whether NCBI reads the second in the
+    // first's letters.
+    let cases: &[(&str, &str, bool)] = &[
+        ("gb|KCW99999.1|KCNA", "gb|KCW99999.1|KCNB", false),
+        ("gb|KCW99999.1|KCNA", "gb|KCW99999.1|", false),
+        ("gb|KCW99999.1|", "gb|KCW99999.1|KCNB", false),
+        ("gb|KCW99999.1|KCNA", "emb|KCW99999.1|KCNA", false),
+        ("gb|KCW99999.1|KCNA", "dbj|KCW99999.1|KCNB", false),
+        ("gb|KCW99999.1|", "ref|KCW99999.1|", false),
+        ("ref|KCW99999.1|NA", "ref|KCW99999.1|NB", false),
+        ("sp|KCW99999.1|NA_HUMAN", "sp|KCW99999.1|NB_HUMAN", false),
+        ("sp|KCW99999.1|NA_HUMAN", "tr|KCW99999.1|NA_HUMAN", false),
+        ("gb|KCW99999|KCNA", "gb|KCW99999|KCNB", false),
+        ("tpg|KCW99999.1|", "tpe|KCW99999.1|", false),
+        ("lcl|5", "lcl|05", false),
+        ("gnl|db|5", "gnl|db|05", false),
+        ("gi|5|gb|KCW99999.1|KCNA", "gi|6|gb|KCW99999.1|KCNB", false),
+        ("gi|5|gb|KCW99999.1|KCNA", "gb|KCW99999.1|KCNB", false),
+        ("gb|KCW99999.1|KCNA", "gi|6|gb|KCW99999.1|KCNB", false),
+        ("gb|KCW99999.1|KCNA", "gb|KCW99999.1|kcna", true),
+        ("gb|KCW99999.1|", "emb|KCW99999.1|", true),
+        ("gb|KCW99999.1|", "gb|KCW99999.1|", true),
+        ("gb|KCW99999.1|KCNA", "gb|KCW99999.1|KCNA", true),
+        ("lcl|5", "lcl|5", true),
+        ("gnl|db|5", "gnl|db|5", true),
+        ("pat|US|RE33188|1", "pgp|US|RE33188|1", true),
+        ("gi|5|gb|KCW99999.1|KCNA", "gi|5|gb|KCW99999.1|KCNB", true),
+    ];
+    // The second record is shorter than the first: a repeat reads within the first's letters.
+    let fasta = |first: &str, second: &str| format!(">{first} x\nMKV\n>{second} y\nMK\n");
+    for &(first, second, repeat) in cases {
+        let records = parsed_records(fasta(first, second).as_bytes());
+        for span in [QueryScopeSpan::Batch, QueryScopeSpan::Run] {
+            let mut count = BatchCount::new(span, "BLASTP");
+            let counted: Vec<usize> = records
+                .iter()
+                .map(|record| count.count(record.believed(), record.seq().len(), false))
+                .collect();
+            let expected = if repeat { [3, 3] } else { [3, 2] };
+            assert_eq!(counted, expected, "{first} {second} {span:?}");
+            let mut scopes = QueryScopes::new(span, "BLASTP");
+            let added = scopes.add_batch(&records, &[false, false], 0);
+            assert!(added.is_ok(), "{first} {second} {span:?}: {added:?}");
+        }
+    }
+    // The Seq-loc id (`gb|`, better than `ref|`) is held by its own key alone, the other id by
+    // the first record: NCBI searches the record's own letters, LOSAT refuses the batch.
+    let other = parsed_records(
+        concat!(
+            ">gb|KCW99999.1|KCNA|ref|NP_000001.1|NA x\nMKV\n",
+            ">gb|KCW99999.1|KCNB|ref|NP_000001.1|NA y\nMK\n"
+        )
+        .as_bytes(),
+    );
+    let mut count = BatchCount::new(QueryScopeSpan::Batch, "BLASTP");
+    let counted: Vec<usize> = other
+        .iter()
+        .map(|record| count.count(record.believed(), record.seq().len(), false))
+        .collect();
+    assert_eq!(counted, [3, 2]);
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    assert!(scopes.add_batch(&other, &[false, false], 0).is_err());
+    // One record with two ids of one own key: refused as before.
+    let within = parsed_records(b">gb|KCW99999.1|KCNA|gb|KCW99999.1|KCNB x\nMKV\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Batch, "BLASTP");
+    assert!(scopes.add_batch(&within, &[false], 0).is_err());
+    // The third record of the second's handle repeats the second, of the first's the first (rows
+    // `db.ppn.*.three.*`, `nameback`): it counts that record's letters.
+    for (third, letters) in [("gb|KCW99999.1|KCNB", 2), ("gb|KCW99999.1|KCNA", 3)] {
+        let three = parsed_records(
+            format!(">gb|KCW99999.1|KCNA x\nMKV\n>gb|KCW99999.1|KCNB y\nMK\n>{third} z\nM\n")
+                .as_bytes(),
+        );
+        let mut count = BatchCount::new(QueryScopeSpan::Batch, "BLASTP");
+        let counted: Vec<usize> = three
+            .iter()
+            .map(|record| count.count(record.believed(), record.seq().len(), false))
+            .collect();
+        assert_eq!(counted, [3, 2, letters], "{third}");
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:713-719
+/// The rows `db.ppn.bp.*.f5` of line RG-XT item pp-names-distinct-bioseq (NCBI BLAST+ 2.17.0): a
+/// query of another handle than an earlier query of its batch with the same accession is searched
+/// with its own letters, and its XML result shows the earlier query where `CSeq_id::Match` takes
+/// the earlier Seq-id for its own (another name, `gb|` and `dbj|`), not where it does not
+/// (`gb|` and `ref|`): the earlier query's id is noted as one that may match
+/// (`QueryHandles::add`).
+#[test]
+fn a_query_of_another_handle_shows_the_earlier_query_it_matches() {
+    use super::QueryScopeSpan::{Batch, Run};
+    const NO: (Option<usize>, bool) = (None, false);
+    for span in [Run, Batch] {
+        for pair in [
+            &b">gb|KCW99999.1|KCNA first\nMKV\n>gb|KCW99999.1|KCNB second\nMK\n"[..],
+            b">gb|KCW99999.1|KCNA first\nMKV\n>dbj|KCW99999.1|KCNB second\nMK\n",
+            b">gb|KCW99999.1|KCNA first\nMKV\n>gb|KCW99999.1| second\nMK\n",
+        ] {
+            assert_eq!(xml_shows(span, pair, 2), (vec![NO, (Some(0), true)], 0));
+        }
+        let reft: &[u8] = b">gb|KCW99999.1| first\nMKV\n>ref|KCW99999.1| second\nMK\n";
+        assert_eq!(xml_shows(span, reft, 2), (vec![NO, NO], 1));
     }
 }
 

@@ -312,6 +312,42 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
     assert_eq!(first_added(&versions, "gb|AB000011|"), Some(Finds::One(1)));
 }
 
+// Line RG-XT item pp-names-distinct-bioseq (NCBI BLAST+ 2.17.0, probe of the item): NCBI's reader
+// finds an earlier query record by the handle of an id whose own key holds other handles too, so a
+// record of another handle under the same own key is new to it; `add` tells where an earlier
+// record holds the own key and not the handle (the XML label's `CSeq_id::Match` may still take it).
+#[test]
+fn query_handles_find_an_earlier_record_by_its_handle_alone() {
+    let mut index = QueryIndex::default();
+    let mut handles = QueryHandles::default();
+    let mut add = |item: usize, text: &str| {
+        let added = id(text);
+        let own = OwnKeys::of(&added);
+        index.add_keys(item, own.keys(), &added);
+        handles.add(item, &added, own.keys(), &index)
+    };
+    assert!(!add(0, "gb|KCW99999.1|KCNA"));
+    assert!(add(1, "gb|KCW99999.1|KCNB"));
+    assert!(!add(2, "gb|KCW99999.1|kcna"), "the first record's handle");
+    assert!(!add(3, "lcl|05"), "no earlier own key");
+    assert!(add(4, "lcl|5"));
+    for (text, first) in [
+        ("gb|KCW99999.1|KCNA", Some(0)),
+        ("gb|kcw99999.1|kcna", Some(0)),
+        ("gb|KCW99999.1|KCNB", Some(1)),
+        ("emb|KCW99999.1|KCNB", None),
+        ("gb|KCW99999.1|", None),
+        ("lcl|05", Some(3)),
+        ("lcl|5", Some(4)),
+    ] {
+        assert_eq!(handles.first_holder(&id(text), 0), first, "{text}");
+    }
+    // An id whose own key is its handle: the own key's first record.
+    assert!(!own_key_merges(&id("gb||KCNA")));
+    assert_eq!(handles.first_holder(&id("gb||KCNA"), 7), Some(7));
+    assert_eq!(handles.first_holder(&id("lcl|abc"), 7), Some(7));
+}
+
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and
 // `lc4`, NCBI BLAST+ 2.17.0 rc 0 at `-outfmt` 0, 5 and 6, two runs equal): the own key of a local or
 // general tag of a number holds both its forms (`id 123`, `str "123"`), and a patent's its `number`

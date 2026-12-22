@@ -1,0 +1,23 @@
+# Queries of one accession under several handles (rows `db.ppn.*`)
+
+Line RG-XT item pp-names-distinct-bioseq (2026-12-22). Each query file holds two or three records whose
+Seq-ids share the accession `KCW99999.1` (in no database) and differ in name, alternative, tree or version
+presence, or are the same handle; the rows run them with `-parse_deflines` against `../kb12c/kcp` and
+`../kb12c/kcn`, or against the two subjects `s.faa` / `s.fna` (`-subject`).
+
+- `qp_<shape>.faa` (protein) and `qn_<shape>.fna` (nucleotide): record 1 holds the letters of `kcb9` then
+  those of `KCW91010.1` of the KB 12c databases (320 aa / 960 nt); record 2 those of `KCW91010.1` then 40
+  random residues (120 random bases; seed 20261222); a record 3 the first 3/8 of record 1 reversed. A
+  record searched with its own letters hits `KCW91010.1` (`s_kcw`) from its first letter; one read in
+  record 1's letters hits `kcb9` (`s_kcb9`).
+- Shapes (the ids of records 1, 2 and 3): `names` `gb|X.1|KCNA`, `gb|X.1|KCNB`; `nameoff` `gb|X.1|KCNA`,
+  `gb|X.1|`; `nameon` `gb|X.1|`, `gb|X.1|KCNB`; `embname` `gb|X.1|KCNA`, `emb|X.1|KCNA`; `dbjnames`
+  `gb|X.1|KCNA`, `dbj|X.1|KCNB`; `reft` `gb|X.1|`, `ref|X.1|`; `refnames` `ref|X.1|NA`, `ref|X.1|NB`;
+  `spnames` `sp|X.1|NA_HUMAN`, `sp|X.1|NB_HUMAN`; `unver` `gb|X|KCNA`, `gb|X|KCNB`; `three` `gb|X.1|KCNA`,
+  `gb|X.1|KCNB`, `gb|X.1|KCNB`; `nameback` `gb|X.1|KCNA`, `gb|X.1|KCNB`, `gb|X.1|KCNA`; `ncase`
+  `gb|X.1|KCNA`, `gb|X.1|kcna`; `emb` `gb|X.1|`, `emb|X.1|` (X = `KCW99999`).
+- `s.faa`, `s.fna`: `lcl|s_kcb9` and `lcl|s_kcw`, the letters of `kcb9` and `KCW91010.1`.
+
+NCBI BLAST+ 2.17.0 reads record 2 as a Bioseq of its own (its own letters) in every shape but `ncase` and
+`emb`, whose two ids are one Seq-id handle (the name without case; `gb|` and `emb|` of an accession that packs
+share the GenBank tree); a record 3 repeats the first earlier record with its handle.

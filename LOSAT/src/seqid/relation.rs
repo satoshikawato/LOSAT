@@ -1016,14 +1016,7 @@ impl ScopeIndex {
         let Some(first) = own.first() else {
             return self.found_weakly(id, blockers);
         };
-        let merged = match id {
-            ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
-                object_id_number(tag).is_some()
-            }
-            ParsedSeqId::Patent(_) => true,
-            _ => id.textseq().is_some_and(|text| text.accession.is_some()),
-        };
-        if !merged {
+        if !own_key_merges(id) {
             return Some(Finds::One(first));
         }
         // `finds` by the own key: `Several` where the key holds more than `first`.
@@ -1065,6 +1058,22 @@ impl ScopeIndex {
         for (key, held) in other.entries() {
             self.insert(key, held + held_by(offset));
         }
+    }
+}
+
+/// Whether the own key of `id` (`defline_set::scope_keys`) also holds the ids of other handles
+/// than its own (`CSeq_id_Handle`, [`exact_handle_key`]): a text id with an accession (the
+/// accession with its version: with a name or without, another name or release, another
+/// alternative), a local or general tag of a number (`id 123` and `str "123"`, `str "0123"`) and
+/// a patent (its `number` and its `app-number`). The one owner of that rule: the finds of
+/// [`ScopeIndex::finds_first_added_own`] and the reader's handles ([`QueryHandles`]) ask it.
+pub(crate) fn own_key_merges(id: &ParsedSeqId) -> bool {
+    match id {
+        ParsedSeqId::Local(tag) | ParsedSeqId::General(Dbtag { tag, .. }) => {
+            object_id_number(tag).is_some()
+        }
+        ParsedSeqId::Patent(_) => true,
+        _ => id.textseq().is_some_and(|text| text.accession.is_some()),
     }
 }
 
@@ -2149,6 +2158,72 @@ impl QueryIndex {
                     .is_some_and(|later| later.contains(&number))
                     && spelling == spelling_key(format!("Query_{number}").as_bytes())
             })
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395, 463
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:157-163
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1447
+/// The handles ([`exact_handle_key`]) of the ids of a query scope's records whose own key also
+/// holds the ids of other handles ([`own_key_merges`]), each with the first record added with it
+/// (line RG-XT item pp-names-distinct-bioseq). NCBI's reader adds each record to its scope
+/// (`AddTopLevelSeqEntry`) before it reads the length of the record's Seq-loc id, the best of its
+/// ids (`FindBestChoice` with `BestRank`), in the scope (`GetLength`); the scope finds the Bioseq
+/// of an id by its handle first (`x_FindBestTSE` of the exact handle, the first added of the
+/// Bioseqs that hold it), and the record itself holds it. So a record repeats an earlier one only
+/// where that record holds the handle itself: `gb|X.1|KCNB` after `gb|X.1|KCNA`, `ref|X.1|` after
+/// `gb|X.1|` or `lcl|05` after `lcl|5` is a Bioseq of its own, though the own key of each pair is
+/// one (NCBI BLAST+ 2.17.0, probe of the item: blastp, blastn, blastx, tblastn and deltablast
+/// search the second record's own letters; `gb|X.1|kcna` after `gb|X.1|KCNA` and `emb|X.1|` after
+/// `gb|X.1|`, one handle each, the first record's). The ids of other handles hold nothing here.
+/// Kept apart from the scope's [`QueryIndex`], whose keys a scope of one batch keeps for the run
+/// ([`QueryIndex::finish`]): these go with the scope.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct QueryHandles {
+    store: ScopeIndex,
+}
+
+impl QueryHandles {
+    /// Adds the handle of the id `id` of the record `item` (not below a record added before),
+    /// whose own keys `own` (`defline_set::scope_keys`) `index` holds, the record added: nothing
+    /// where its own key is its handle. Whether a record added before holds an own key of `id` but
+    /// not its handle: a record of another handle, whose id `CSeq_id::Match` may still take for
+    /// `id` (`query_batch::QueryScope::add_version_form` notes the other forms so).
+    pub(crate) fn add(
+        &mut self,
+        item: usize,
+        id: &ParsedSeqId,
+        own: &[u64],
+        index: &QueryIndex,
+    ) -> bool {
+        if !own_key_merges(id) {
+            return false;
+        }
+        let Some(handle) = exact_handle_key(id) else {
+            return false;
+        };
+        let other = own
+            .iter()
+            .any(|&key| index.first_holder(key).is_some_and(|first| first < item))
+            && self.store.first_holder(handle).is_none();
+        self.store.insert(handle, held_by(item));
+        other
+    }
+
+    /// The first record that holds `id` itself, an id whose own key the record `first` holds
+    /// first ([`QueryIndex::first_holder`]): `first` where the own key is the id's handle, else
+    /// the first record added with the handle, if any.
+    pub(crate) fn first_holder(&self, id: &ParsedSeqId, first: usize) -> Option<usize> {
+        if !own_key_merges(id) {
+            return Some(first);
+        }
+        self.store.first_holder(exact_handle_key(id)?)
+    }
+
+    /// Settles the handles added since the last call ([`ScopeIndex::settle`]), where the scope
+    /// takes more records after a lookup (a scope of the run).
+    pub(crate) fn settle(&mut self) {
+        self.store.settle();
     }
 }
 

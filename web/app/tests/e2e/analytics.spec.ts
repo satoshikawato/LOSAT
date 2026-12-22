@@ -104,7 +104,15 @@ async function search(page: Page): Promise<void> {
   await waitStatus(page, 1, 'completed');
 }
 
+/** Runs "Test this browser" to its end, which it reaches at once in a build without the engine. */
+async function selfTest(page: Page): Promise<void> {
+  await page.getByTestId('self-test').click();
+  await page.getByTestId('self-test-start').click();
+  await expect(page.getByTestId('self-test-panel')).toHaveAttribute('data-status', 'finished', { timeout: 120_000 });
+}
+
 test("the page asks once for Google's tag, hands it the measurement ID alone, and lets it send its events", async ({ page, site, google }) => {
+  test.setTimeout(150_000);
   await page.addInitScript(() => {
     const refused: string[] = [];
     Object.assign(window, { refused });
@@ -115,7 +123,9 @@ test("the page asks once for Google's tag, hands it the measurement ID alone, an
   await expect.poll(() => google.asked.toSorted()).toEqual(sent);
 
   await search(page);
-  // What the tag has got from the page, still after a search: the two commands of Google's snippet (gtag.js takes them as `arguments`).
+  await selfTest(page);
+  // What the tag has got from the page, still after a search and the self-test, which sends nothing: the two commands of
+  // Google's snippet (gtag.js takes them as `arguments`).
   const got = await page.evaluate(() => {
     const { commands, dataLayer, refused } = window as unknown as { commands: unknown[][]; dataLayer: ArrayLike<unknown>[]; refused: string[] };
     return { commands: commands.map((command) => command.map((word) => (word instanceof Date ? 'a time' : word))), length: dataLayer.length, refused };

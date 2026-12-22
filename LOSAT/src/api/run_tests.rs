@@ -1565,7 +1565,15 @@ fn one_search_refusing(
     let mut refused = Vec::new();
     let mut start = CallStart::new(search, inputs, &mut diagnostics)?;
     let mut log = start.take_log();
-    let (_, threads, _) = searches(search, inputs, formats, &start, &mut log)?;
+    let (_, threads, _) = searches(
+        search,
+        inputs,
+        formats,
+        &start,
+        &mut log,
+        &mut diagnostics,
+        || Ok(()),
+    )?;
     with_run_pool(threads, search.program().name(), || {
         let command = start.command();
         let mut sink = log.sink(&mut diagnostics, true);

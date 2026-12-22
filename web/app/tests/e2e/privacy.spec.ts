@@ -25,7 +25,7 @@
 //   name them (`unseenApis`).
 //
 // The routes of section 5.10, and the file that covers each (a test that needs the engine is skipped in a build without it):
-// - opening the page, its tabs, and a reload of the empty page: this file.
+// - opening the page, its tabs, and a reload of the empty page; "Getting started" and a whole self-test: this file.
 // - a search completed, cancelled, failed; files and options that are refused, `-remote` among them; the regions; a database
 //   made from the subject; the results' filters and every download; a reload after a run: privacy-search.spec.ts.
 // - the tools, their downloads, a tool run that fails, `-rid` refused, and PSI-BLAST's PSSM files: privacy-tools.spec.ts.
@@ -34,11 +34,13 @@
 // - the fetches (accession, Example, WindowMasker counts of a taxonomy ID): privacy-fetch.spec.ts.
 // - use without a network, and an update: not here yet. Of the site's service worker, this file reads what opening the page
 //   makes it and the page ask for. The step that adds these routes adds them in privacy-update.spec.ts.
-// - analytics: the app has none. The step that adds it adds its route there too.
+// - the visit count: only a site built with a measurement ID loads Google Analytics' standard tag, and hands it that ID
+//   alone (web/AGENTS.md rule 4, docs/web/analytics.md). What the page asks of Google then: analytics.spec.ts.
 // - notes: the app has none.
 import { expect } from '@playwright/test';
+import { TUTORIAL_TITLE } from '../../src/application/tutorial-words';
 import { SERVICE_WORKER_PATH } from '../../src/domain/release';
-import { ORIGIN } from './support/browser';
+import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { navigate, reload } from './support/navigate';
 import { unseenApis, type Problem } from './support/network-log';
 import { MARKER, test } from './support/privacy';
@@ -82,6 +84,19 @@ test('opening the page', async ({ page, net }) => {
   await described(page);
   expect(net.take()).toEqual([]);
   expect(unseenApis(), 'code for requests that no source sees').toEqual([]);
+});
+
+test('"Getting started" and a whole self-test', async ({ page, net }) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the self-test searches on the engine (engine build)');
+  test.setTimeout(240_000);
+  await openSearch(page);
+  await page.getByRole('banner').getByRole('button', { name: TUTORIAL_TITLE }).click();
+  await expect(page.getByTestId('getting-started-panel')).toBeVisible();
+  await page.getByTestId('self-test').click();
+  await page.getByTestId('self-test-start').click();
+  await expect(page.getByTestId('self-test-panel')).toHaveAttribute('data-status', 'finished', { timeout: 180_000 });
+  await expect(page.getByTestId('self-test-summary')).toHaveText(/^All \d+ searches gave the outputs of NCBI BLAST\+/);
+  expect(net.take()).toEqual([]);
 });
 
 const WORKER = '/leak-worker.js';

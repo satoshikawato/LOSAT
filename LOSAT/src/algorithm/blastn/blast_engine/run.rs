@@ -9387,7 +9387,12 @@ fn check_batch_found_queries(
     let skipped = |first: usize| {
         batch_skipped_records(
             (first, start),
-            (input_records, batch_skipped, batch_input_lengths, input.clone()),
+            (
+                input_records,
+                batch_skipped,
+                batch_input_lengths,
+                input.clone(),
+            ),
             found_letters,
         )
     };
@@ -9653,7 +9658,12 @@ fn check_batch_subject_finds(
     let skipped = |first: usize| {
         batch_skipped_records(
             (first, start),
-            (input_records, batch_skipped, batch_input_lengths, input.clone()),
+            (
+                input_records,
+                batch_skipped,
+                batch_input_lengths,
+                input.clone(),
+            ),
             found_letters,
         )
     };

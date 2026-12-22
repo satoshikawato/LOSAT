@@ -2045,7 +2045,11 @@ fn run_writes_the_blastx_archive_under_query_loc_as_the_rows() {
     let subject_path = fixture("db_search/x76/kcp.fa");
     let subject_bytes = std::fs::read(&subject_path).unwrap();
     for (query, range, row) in [
-        ("qpn_weak_pir_1.fna", "421-480", "db.x76.blastx.qloc_nohit.f11"),
+        (
+            "qpn_weak_pir_1.fna",
+            "421-480",
+            "db.x76.blastx.qloc_nohit.f11",
+        ),
         ("skip_q.fna", "421-480", "db.x76.blastx.qloc_skip.f11"),
         ("qpn_weak_pir_1.fna", "2-180", "db.x76.blastx.qloc.f11"),
     ] {

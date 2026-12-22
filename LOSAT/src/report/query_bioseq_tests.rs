@@ -103,8 +103,7 @@ fn notes_the_query_of_the_span_that_holds_the_id() {
 fn a_located_query_is_found_as_its_whole_record() {
     use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
     let read = |fasta: &[u8], parse_deflines: bool| {
-        let config =
-            ReaderConfig::query("BLASTP", true, false).with_parse_deflines(parse_deflines);
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(parse_deflines);
         let mut source = FastaInputSource::from_bytes(fasta, config);
         read_all(&mut source, &mut |_| Ok(())).unwrap()
     };

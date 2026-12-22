@@ -1839,11 +1839,7 @@ impl SubjectFound {
             &Option<crate::blastinput::query_batch::QueryScopes>,
             &mut ReportOutputs<'_>,
         ),
-        (input_records, skipped, batch_input): (
-            &[FastaRecord],
-            &[bool],
-            std::ops::Range<usize>,
-        ),
+        (input_records, skipped, batch_input): (&[FastaRecord], &[bool], std::ops::Range<usize>),
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     ) -> Result<()> {
         use crate::report::query_bioseq::{

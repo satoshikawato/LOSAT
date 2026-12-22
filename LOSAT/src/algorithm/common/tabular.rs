@@ -617,14 +617,17 @@ impl<'a> TabularSubjects<'a> {
                 spec.needs().all_deflines,
                 s_idx,
             )),
-            None => self.values(s_idx, spec, program),
+            None => self.values(q_idx, s_idx, spec, program),
         }
     }
 
-    /// The values of subject `s_idx` that the fields of `spec` show; `program` names the program
+    /// The values of subject `s_idx` that the fields of `spec` show in the report of the call's
+    /// query `q_idx` (a load that throws there, `HitLoads::thrown_in`: none where that query's
+    /// scope finds the subject as a query, by a generated id too); `program` names the program
     /// in LOSAT's refusal of a sequence with parsed Seq-ids whose ids it does not write as NCBI.
     pub(crate) fn values(
         &self,
+        q_idx: usize,
         s_idx: usize,
         spec: &TabularSpec,
         program: &str,
@@ -717,7 +720,7 @@ impl<'a> TabularSubjects<'a> {
                 seen: _,
             } => {
                 if let (Some(exception), Some(subject)) = (
-                    loads.thrown(s_idx),
+                    loads.thrown_in(q_idx, s_idx),
                     parsed.get(s_idx).and_then(Option::as_deref),
                 ) {
                     let length = lengths.get(s_idx).copied().unwrap_or_default();

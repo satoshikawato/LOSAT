@@ -13444,10 +13444,16 @@ impl HitLoads {
         }
     }
 
-    /// [`HitLoads::describes_thrown`] in the scope of report `report`.
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3288-3297 (cited at
+    // `ParsedSubject::hidden_by_query`)
+    /// [`HitLoads::describes_thrown`] in the scope of report `report`: never where that scope
+    /// finds the subject as a query ([`HitLoads::found`]), whose description line reads the found
+    /// query's record and no load ([`HitLoads::thrown_in`]), though another query's load of it
+    /// throws.
     pub fn describes_thrown_in(&self, report: usize, key: usize) -> bool {
-        self.thrown(key).is_some()
-            || self.described_line_in(report, key) == Some(Some(Described::Thrown))
+        !self.found(report, key)
+            && (self.thrown(key).is_some()
+                || self.described_line_in(report, key) == Some(Some(Described::Thrown)))
     }
 
     /// [`HitLoads::anchored_row`] in the scope of report `report`.

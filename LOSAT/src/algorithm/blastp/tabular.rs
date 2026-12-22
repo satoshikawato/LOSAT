@@ -380,13 +380,16 @@ impl<'a> TabularSubjects<'a> {
                 bioseq,
                 spec.needs().all_deflines,
             )),
-            None => self.values(s_idx, spec, app),
+            None => self.values(q_idx, s_idx, spec, app),
         }
     }
 
-    /// The values of subject `s_idx` that the fields of `spec` show.
+    /// The values of subject `s_idx` that the fields of `spec` show in the report of the call's
+    /// query `q_idx` (a load that throws there, `HitLoads::thrown_in`: none where that query's
+    /// scope finds the subject as a query, by a generated id too).
     fn values(
         &self,
+        q_idx: usize,
         s_idx: usize,
         spec: &TabularSpec,
         app: BlastpApp,
@@ -488,7 +491,7 @@ impl<'a> TabularSubjects<'a> {
                 ..
             } => {
                 if let (Some(exception), Some(subject)) = (
-                    loads.thrown(s_idx),
+                    loads.thrown_in(q_idx, s_idx),
                     parsed.get(s_idx).and_then(Option::as_deref),
                 ) {
                     let slen = if shows_length { length(s_idx) } else { 0 };

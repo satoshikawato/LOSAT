@@ -1616,7 +1616,7 @@ fn write_blastp_subject_part<W: crate::report::ostream::ReportWrite, D: RowDecor
                 subject_sources,
                 database,
                 true,
-                thrown_load(loads, parsed_subjects, subject).is_some(),
+                thrown_load(loads, parsed_subjects, group_query(group), subject).is_some(),
                 subject,
             )
         },
@@ -2050,14 +2050,16 @@ impl<'a> DatabaseHeading<'a> {
 
 /// `x_pairwise_par::QuerySections::thrown` of a report whose subjects' loads are `loads` and whose
 /// subjects with parsed Seq-ids are `parsed`, by subject index: the exception of subject `s_idx`'s
-/// load where it throws (`HitLoads::thrown`), and whether its Seq-align id is local
+/// load where it throws in the report of the call's query `q_idx` (`HitLoads::thrown_in`: none
+/// where that query's scope finds the subject as a query), and whether its Seq-align id is local
 /// (`ParsedSubject::alignment_id_is_local`).
 fn thrown_load<'l>(
     loads: &'l crate::report::db_subject::HitLoads,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    q_idx: usize,
     s_idx: u32,
 ) -> Option<(&'l crate::ncbi_exception::NcbiException, bool)> {
-    let exception = loads.thrown(s_idx as usize)?;
+    let exception = loads.thrown_in(q_idx, s_idx as usize)?;
     Some((exception, alignment_id_local(parsed, s_idx)))
 }
 
@@ -3075,7 +3077,8 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
     columns: Option<SortColumns>,
     place: super::query_warnings::ReportHook<'_, '_, W>,
     // `-html`: the rows' links with what the report does after a throw, the subjects with parsed
-    // Seq-ids by subject index and what the report's loads do at each subject (`HtmlRows`).
+    // Seq-ids by subject index, what the report's loads do at each subject and the call's query of
+    // the report (`HtmlRows`).
     html: Option<(
         (
             &super::html_ids::HtmlReport,
@@ -3083,6 +3086,7 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
         ),
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
         &crate::report::db_subject::HitLoads,
+        usize,
     )>,
     // Where the rows' ranges throw (`write_description_table`).
     rows_throw: Option<EmptyRowsStop>,
@@ -3102,11 +3106,12 @@ fn write_subject_summary_table_with_sum_n<W: Write>(
             )
         },
         place,
-        html.map(|((report, after), parsed, loads)| HtmlRows {
+        html.map(|((report, after), parsed, loads, query)| HtmlRows {
             report,
             after,
             parsed,
             loads,
+            query,
         }),
         rows_throw,
     )
@@ -5047,6 +5052,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
                 after,
                 parsed,
                 loads: self.loads,
+                query: q_idx,
             }),
             None,
         )?;
@@ -5083,8 +5089,12 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         )
     }
 
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, self.parsed_subjects, s_idx)
+    fn thrown(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        thrown_load(self.loads, self.parsed_subjects, q_idx, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -6086,25 +6096,31 @@ struct HtmlRows<'a> {
     /// lines end the run (`AfterThrow::description_end`).
     after: crate::report::db_subject::AfterThrow,
     parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    /// What the report's loads do at each subject, by subject (`HitLoads::thrown`).
+    /// What the report's loads do at each subject, by subject (`HitLoads::thrown_in`).
     loads: &'a crate::report::db_subject::HitLoads,
+    /// The call's query of the report (`group_query`), whose scope may find a subject as a query
+    /// and load nothing of it (`HitLoads::thrown_in`).
+    query: usize,
 }
 
 impl<'a> HtmlRows<'a> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1588-1611
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3904-3907
     /// Where the `-html` rows of the subjects `described` (in their order) end the run: the
-    /// position of the first whose load throws (`HitLoads::thrown`) and its exception, as the
+    /// position of the first whose load throws in the report (`HitLoads::thrown_in`) and its
+    /// exception, as the
     /// report's answer says (`AfterThrow::description_end`, which the model of the loads asks
     /// too): the `catch` of the row's load makes the row's link, whose `GetIDUrl` loads the
     /// subject again with the scope, and that throw leaves the report. The writer returns the
     /// exception there as its error (`x_pairwise_par::end_here`), after the rows before it and the
     /// row's own read; the plain row is the `catch`'s `Unknown`.
     fn end(self, described: &[u32]) -> Option<(usize, &'a crate::ncbi_exception::NcbiException)> {
-        let at = self.after.description_end(described.iter(), |&s_idx| {
-            self.loads.thrown(s_idx as usize).is_some()
-        })?;
-        Some((at, self.loads.thrown(described[at] as usize)?))
+        let (loads, query) = (self.loads, self.query);
+        let thrown = move |s_idx: u32| loads.thrown_in(query, s_idx as usize);
+        let at = self
+            .after
+            .description_end(described.iter(), |&s_idx| thrown(s_idx).is_some())?;
+        Some((at, thrown(described[at])?))
     }
 
     /// The start of the `-html` description row of rank `rank` (from 1) for the subject `s_idx`
@@ -6234,6 +6250,9 @@ fn write_blastn_description_table<W: Write>(
         crate::report::db_subject::AfterThrow,
     )>,
     loads: &crate::report::db_subject::HitLoads,
+    // The call's query of the report (`group_query`), whose scope may find a subject as a query
+    // and load nothing of it (`HitLoads::describes_thrown_in`).
+    query: usize,
     // Where the rows' ranges throw (`write_description_table`; TBLASTN's, `described_row_range`).
     rows_throw: Option<EmptyRowsStop>,
 ) -> io::Result<()> {
@@ -6250,7 +6269,7 @@ fn write_blastn_description_table<W: Write>(
             // The description keeps the prefixes (`fLeavePrefixSuffix`, `defline.rs`).
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1579-1592
             // A subject whose load throws where the report reads it (`loads`,
-            // `HitLoads::describes_thrown`, `thrown_description`) takes the `catch` of that line
+            // `HitLoads::describes_thrown_in`, `thrown_description`) takes the `catch` of that line
             // too: its description is the Seq-align id and `Unknown`.
             let title = subject_titles.get(&s_idx).map_or(&[][..], Vec::as_slice);
             subject_description_label(
@@ -6259,7 +6278,7 @@ fn write_blastn_description_table<W: Write>(
                 parsed,
                 s_idx,
                 protein,
-                loads.describes_thrown(s_idx as usize),
+                loads.describes_thrown_in(query, s_idx as usize),
             )
         },
         place,
@@ -6268,6 +6287,7 @@ fn write_blastn_description_table<W: Write>(
             after,
             parsed,
             loads,
+            query,
         }),
         rows_throw,
     )
@@ -6721,6 +6741,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
             place,
             self.config.html_rows(),
             self.loads,
+            group_query(group),
             None,
         )?;
         writeln!(writer)
@@ -6770,7 +6791,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
                     sources,
                     database,
                     gapped,
-                    self.thrown(subject).is_some(),
+                    self.thrown(group_query(group), subject).is_some(),
                     subject,
                 )
             },
@@ -6782,8 +6803,12 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         )
     }
 
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, &self.report.parsed_subjects, s_idx)
+    fn thrown(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        thrown_load(self.loads, &self.report.parsed_subjects, q_idx, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -7465,6 +7490,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
             place,
             self.config.html_rows(),
             self.loads,
+            group_query(group),
             None,
         )?;
         writeln!(writer)
@@ -7515,7 +7541,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
                     sources,
                     database,
                     false,
-                    self.thrown(subject).is_some(),
+                    self.thrown(group_query(group), subject).is_some(),
                     subject,
                 )
             },
@@ -7524,8 +7550,12 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         )
     }
 
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, &self.report.parsed_subjects, s_idx)
+    fn thrown(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        thrown_load(self.loads, &self.report.parsed_subjects, q_idx, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -7857,6 +7887,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             place,
             self.config.html_rows(),
             self.loads,
+            group_query(group),
             rows_throw,
         )?;
         writeln!(writer)
@@ -7917,7 +7948,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
                 sources,
                 database,
                 self.report.gapped,
-                self.thrown(subject).is_some(),
+                self.thrown(group_query(group), subject).is_some(),
                 subject,
             )
         };
@@ -7944,8 +7975,12 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         Ok(())
     }
 
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
-        thrown_load(self.loads, self.parsed_subjects, s_idx)
+    fn thrown(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+        thrown_load(self.loads, self.parsed_subjects, q_idx, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {
@@ -8380,7 +8415,8 @@ impl BlastxSections<'_> {
                     subject,
                     self.options.gapped,
                     group.own_hsps(s_idx),
-                    super::x_pairwise_par::QuerySections::thrown(self, s_idx).is_some(),
+                    super::x_pairwise_par::QuerySections::thrown(self, group_query(group), s_idx)
+                        .is_some(),
                 )),
                 (None, Some((_, titles, _, sources))) => SubjectHeading::Database(
                     DatabaseHeading::Title(&titles[s_idx as usize], stored_source(sources, s_idx)),
@@ -8503,7 +8539,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
                     Some((_, _, parsed, _)) => parsed,
                     None => self.records_parsed,
                 };
-                (report, parsed, self.loads)
+                (report, parsed, self.loads, group_query(group))
             }),
             rows_throw,
         )?;
@@ -8538,9 +8574,13 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         Ok(())
     }
 
-    fn thrown(&self, s_idx: u32) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
+    fn thrown(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<(&crate::ncbi_exception::NcbiException, bool)> {
         let parsed = self.database.map_or(&[][..], |(_, _, parsed, _)| parsed);
-        thrown_load(self.loads, parsed, s_idx)
+        thrown_load(self.loads, parsed, q_idx, s_idx)
     }
 
     fn unconverted(&self) -> Option<&crate::ncbi_exception::NcbiException> {

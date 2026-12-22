@@ -442,8 +442,8 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //   directory. NCBI takes a volume of the same name in the current directory
 //   first, and so removes files of another database there, which do not
 //   belong to the database being replaced, and leaves the volume files
-//   (index, header, sequence, ISAM, mask) of those volumes of that one which
-//   the new build does not write over orphaned.
+//   (index, header, sequence, ISAM, mask, `.pog`) of those volumes of that
+//   one which the new build does not write over orphaned.
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) finds the existing
 // database through the same look-up, with its name as typed; the first point

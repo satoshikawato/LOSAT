@@ -2399,9 +2399,9 @@ impl BlastpReport {
     }
 
     /// The call's reports `formats` as line RG item X7 sorts them
-    /// (`report::query_bioseq::FoundWriters`): psiblast's calls that make a PSSM of the found
-    /// query's letters (`psi_reads`: a round that makes the next round's PSSM or the last one
-    /// saved, and the one round of `-save_pssm_after_last_round`; review 1 of X7-1, B5).
+    /// (`report::query_bioseq::FoundWriters`), of the psiblast or deltablast round `round`
+    /// (`written_finds`). A call that makes a PSSM reads the found query's letters as NCBI's
+    /// (`psi_round::SubjectKeys::letters`, line RG-XT item X7-2d).
     fn found_writers(
         args: &ResolvedBlastpArgs,
         formats: &[BlastpReport],
@@ -2440,15 +2440,7 @@ impl BlastpReport {
                     BlastpReport::Text(_) | BlastpReport::Xml2(_) => FoundWriter::Structured,
                 })
                 .collect(),
-            search_reads: if Self::psi_reads(args, round) {
-                match args.app {
-                    BlastpApp::Deltablast => crate::report::query_bioseq::SearchReads::Deltablast,
-                    _ => crate::report::query_bioseq::SearchReads::Psiblast,
-                }
-            } else {
-                crate::report::query_bioseq::SearchReads::None
-            },
-            finds: Self::written_finds(args),
+            finds: Self::written_finds(args, round),
             alone: false,
         }
     }
@@ -2462,12 +2454,18 @@ impl BlastpReport {
     /// non-letter-reading tables and the organism report with a pattern (`-phi_pattern`,
     /// `TabularSubjects::of_occurrences`, item PS8b, while letter-reading tables and generated-id
     /// finds stay refused per decision XT-X7-2b-12, and its archive is pairwise in
-    /// `found_writers`), generated ids only in psiblast's PSSM searches (`-in_pssm`, `-in_msa` and
-    /// the later rounds), else all (blastp, psiblast, deltablast, which always reads FASTA queries
-    /// into its scope, deltablast_app.cpp:293, and rpsblast, whose scope finds a query by a
-    /// profile's Seq-id as blastp's finds it by a subject's, line RG item X7-3 slice b-4; a
-    /// `-query_loc` range's own ids are the caller's refusal, `resolve_seen_queries`' `can_show`).
-    fn written_finds(args: &ResolvedBlastpArgs) -> crate::report::query_bioseq::WrittenFinds {
+    /// `found_writers`), generated ids only in psiblast's searches of a PSSM query (`-in_pssm`,
+    /// `-in_msa`, in each of their rounds), else all (blastp, psiblast and its later rounds of a
+    /// FASTA query (`PsiRoundIo::fasta_query` of `round`), whose scope holds that query's Bioseq
+    /// as in round 1 and whose PSSMs read the found query's letters as NCBI's (line RG-XT item
+    /// X7-2d), deltablast, which always reads FASTA queries into its scope,
+    /// deltablast_app.cpp:293, and rpsblast, whose scope finds a query by a profile's Seq-id as
+    /// blastp's finds it by a subject's, line RG item X7-3 slice b-4; a `-query_loc` range's own
+    /// ids are the caller's refusal, `resolve_seen_queries`' `can_show`).
+    fn written_finds(
+        args: &ResolvedBlastpArgs,
+        round: Option<&crate::algorithm::psiblast::rounds::PsiRoundIo>,
+    ) -> crate::report::query_bioseq::WrittenFinds {
         use crate::algorithm::pssm_search::BioseqLetters;
         use crate::report::query_bioseq::WrittenFinds;
         let lower_case_pssm = args
@@ -2480,8 +2478,9 @@ impl BlastpReport {
         if args.phi.is_some() {
             return WrittenFinds::WithoutRows;
         }
+        let pssm_query = args.psi_search.is_some() && !round.is_some_and(|io| io.fasta_query);
         match args.app {
-            BlastpApp::Psiblast if args.psi_search.is_some() => WrittenFinds::GeneratedOnly,
+            BlastpApp::Psiblast if pssm_query => WrittenFinds::GeneratedOnly,
             BlastpApp::Blastp
             | BlastpApp::Psiblast
             | BlastpApp::Deltablast
@@ -3423,10 +3422,9 @@ fn psiblast_pssm_aligns(
 /// (`SubjectKeys::letters`), and each is saved after its query's report (`PssmFiles`: a save among
 /// the posts that follow the report), where an ASN.1 file that cannot be written ends the run as
 /// NCBI's. A query whose PSSM fails stops the run after its report (`PssmStop`, handled by
-/// `search`), with the PSSMs of the queries before it; so does one whose PSSM LOSAT refuses
-/// (`found_refusal`: its reads take
-/// a found query's letters in a reported sequence's place, line RG item X7), after its read
-/// messages, as the next PSSM of a round (`RoundOutcome::next`). Only the queries whose reports
+/// `search`), with the PSSMs of the queries before it. A read that NCBI's scope answers with a
+/// found query's Bioseq takes that query's letters (`SubjectKeys::letters`, line RG-XT item
+/// X7-2d). Only the queries whose reports
 /// NCBI's run passes (`passes`, `HitLoads::passes`) have PSSMs: where a load ends the run, their
 /// files are written before its error (`run_call`).
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:147-162
@@ -3445,11 +3443,7 @@ fn psiblast_pssms(
     shown_subjects: ShownSubjects<'_>,
     contexts: &[QueryContext],
     gapped: &KarlinParams,
-    (keys, found_refusal, passes): (
-        psi_round::SubjectKeys<'_>,
-        &dyn Fn(usize) -> Option<anyhow::Error>,
-        &dyn Fn(usize) -> bool,
-    ),
+    (keys, passes): (psi_round::SubjectKeys<'_>, &dyn Fn(usize) -> bool),
 ) -> Result<crate::algorithm::psiblast::pssm::PssmFiles> {
     use crate::algorithm::psiblast::pssm::{
         query_pssm, PssmAncillary, PssmFiles, PssmQueryRecord, PssmScoring, PssmStop,
@@ -3529,21 +3523,14 @@ fn psiblast_pssms(
         // PSSM's read messages (`PssmFiles::take_read_warnings`), and before a write fault of the
         // file, which NCBI meets at the first flush of its 4 KiB buffer
         // (`report::ostream::write_object_file`), as the rounds write them
-        // (`psi_round::write_round_pssm`). LOSAT's refusal of the PSSM comes in place of its file,
-        // after its read messages.
-        let made = match found_refusal(query) {
-            Some(refusal) => Err(refusal),
-            None => made.map(|pssm| {
-                files.add_file_posts(
-                    query,
-                    crate::algorithm::psiblast::pssm::file_posts(
-                        args.app.ncbi_name(),
-                        &pssm.asn_posts,
-                    ),
-                );
-                files.add(query, pssm.asn, pssm.object, pssm.ascii);
-            }),
-        };
+        // (`psi_round::write_round_pssm`).
+        let made = made.map(|pssm| {
+            files.add_file_posts(
+                query,
+                crate::algorithm::psiblast::pssm::file_posts(args.app.ncbi_name(), &pssm.asn_posts),
+            );
+            files.add(query, pssm.asn, pssm.object, pssm.ascii);
+        });
         if let Err(error) = made {
             return Err(PssmStop {
                 query,
@@ -12263,8 +12250,8 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     };
     // The call's writers (of the psiblast or deltablast round `reports.psi_round`): whether they
     // show NCBI's bytes for a subject that the scope finds as a query of its batch by its
-    // `-parse_deflines` id (`FoundWriters::shows_shown`, which holds the programs' rules:
-    // `WrittenFinds` and the PSSM reads of the round), and, for a subject found by its display id
+    // `-parse_deflines` id (`FoundWriters::shows_shown`, which holds the programs' rules,
+    // `WrittenFinds`), and, for a subject found by its display id
     // alone, whether the pairwise report's description line writes that query's title (line RG
     // item X7-3, `FoundWriters::describes_found`, which the check reads). That title is the
     // record's under `-query_loc` too (`FastaRecord::cut` keeps it), as NCBI's scope holds the
@@ -12305,9 +12292,9 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             protein: true,
             writers: Some(writers),
             taxdb: false,
-            // A next or saved PSSM reads a found sequence after the round's report (X7-2d); `shows`
-            // is then false.
-            loads_found: psi_reads,
+            // Nothing loads a found sequence: neither the reports nor a next or saved PSSM, which
+            // reads the found query's letters (line RG-XT item X7-2d, `PssmReads::after_reads`).
+            loads_found: false,
             load_texts: true,
             // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
             found: crate::report::query_bioseq::NOT_COMPARED,

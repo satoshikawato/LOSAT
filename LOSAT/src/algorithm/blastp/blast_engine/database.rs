@@ -3414,8 +3414,7 @@ impl ListedTitles<'_> {
     /// subject's place, and the query-anchored merge of the query's own Bioseq can abort (`double
     /// free or corruption`, as `pairwise::blastp_section_aborts`). A weak match
     /// (`ReportedKeys::weak`, of text Seq-ids) never meets a local id. A refusal of a report
-    /// stops the check; the first refusal of psiblast's next PSSM alone
-    /// (`query_bioseq::AfterRoundReport`) is held and given (`Ok(Some)`) where no report differs.
+    /// stops the check.
     pub(super) fn refuse_generated_ids(
         &self,
         hit_lists: &[Option<BlastpHitList>],
@@ -3423,9 +3422,9 @@ impl ListedTitles<'_> {
         queries: &crate::blastinput::query_batch::BatchQueries<'_>,
         run: &crate::report::query_bioseq::SeenRun<'_, '_>,
         num_ident: impl Fn((u32, u32, u32), &super::super::hsp::BlastpHsp) -> usize,
-    ) -> Result<Option<anyhow::Error>> {
+    ) -> Result<()> {
         if self.parsed.is_empty() {
-            return Ok(None);
+            return Ok(());
         }
         // `check`'s generated path notes each find here (`note_generated_find`, with the found
         // query's Bioseq where the caller gives its record) and reads it back (`seen.of`) to pick
@@ -3437,7 +3436,6 @@ impl ListedTitles<'_> {
             queries,
             crate::blastinput::query_batch::BatchQueries::Generated(_)
         );
-        let mut after_report = None;
         for query in searched {
             let Some(Some(hit_list)) = hit_lists.get(query) else {
                 continue;
@@ -3456,7 +3454,7 @@ impl ListedTitles<'_> {
                 for (index, hsp) in hsp_list.hsps.iter().enumerate() {
                     let range =
                         hsp.s_start.min(hsp.s_end).saturating_sub(1)..hsp.s_start.max(hsp.s_end);
-                    let checked = crate::report::query_bioseq::check(
+                    crate::report::query_bioseq::check(
                         seen,
                         subject,
                         crate::report::query_bioseq::Named::Database(&|| self.oids.oid(ordinal)),
@@ -3472,19 +3470,11 @@ impl ListedTitles<'_> {
                         queries,
                         run,
                         self.program,
-                    );
-                    if let Err(error) = checked {
-                        match error.downcast::<crate::report::query_bioseq::AfterRoundReport>() {
-                            Ok(held) => {
-                                after_report.get_or_insert(held.0);
-                            }
-                            Err(error) => return Err(error),
-                        }
-                    }
+                    )?;
                 }
             }
         }
-        Ok(after_report)
+        Ok(())
     }
 
     /// With `-parse_deflines` (or a PSSM query shown with its ids) and a description table
@@ -4221,12 +4211,19 @@ impl ListedTitles<'_> {
                 let ordinal = self.listed.ordinals[rank];
                 if let Some(found) = self.pssm_found_by_scope(&reads, rank) {
                     // NCBI's scope gives the query's Bioseq for the id and makes no lookup: the
-                    // read takes the query's letters, which X7's check compares with the
-                    // subject's own over the included ranges, and loads nothing.
-                    if let Err(reason) = found {
-                        reads
-                            .refused
-                            .get_or_insert((self.oids.oid(ordinal), reason, self.program));
+                    // read takes the query's letters (`psi_round::SubjectKeys::letters`) and
+                    // loads nothing (line RG-XT item X7-2d).
+                    match found {
+                        Ok(()) => {
+                            reads.found.insert(rank);
+                        }
+                        Err(reason) => {
+                            reads.refused.get_or_insert((
+                                self.oids.oid(ordinal),
+                                reason,
+                                self.program,
+                            ));
+                        }
                     }
                     if any_loads {
                         reads.other_blobs.insert(rank, None);
@@ -4298,6 +4295,12 @@ impl ListedTitles<'_> {
             if !shared::blob_taxids(&database.db, ordinal, None, ordinal, self.program)?.is_empty()
             {
                 reads.read.insert(rank, None);
+            }
+        }
+        // The reads that a found query's Bioseq answers load nothing, one by one too.
+        if !reads.found.is_empty() {
+            for ranks in &mut reads.one_by_one {
+                ranks.retain(|rank| !reads.found.contains(rank));
             }
         }
         Ok(reads)
@@ -4656,8 +4659,10 @@ impl ListedTitles<'_> {
             .chain(loads.beyond.iter().copied());
         let mut texts = Vec::new();
         for rank in ranks {
-            // A read that another sequence holds writes nothing (`pssm_held_load_reason`).
-            if reads.is_held(None, query, rank as usize) {
+            // A read that another sequence holds writes nothing (`pssm_held_load_reason`), nor
+            // one that a found query's Bioseq answers, which no loader is asked for
+            // (`PssmReads::found`).
+            if reads.is_held(None, query, rank as usize) || reads.found.contains(&(rank as usize)) {
                 texts.push((rank, Vec::new()));
                 continue;
             }
@@ -5816,6 +5821,13 @@ pub(super) struct PssmReads {
     /// blob from `-db`'s loader where the domain loader serves nothing for them, which no other
     /// sequence holds, so the call's walk does not take them (`after_reads`).
     unparsed: std::collections::BTreeSet<usize>,
+    /// The ranks of `order` whose Seq-align id the scope of every query whose PSSM reads them
+    /// finds as a query (`ListedTitles::pssm_found_by_scope`): NCBI's scope gives that query's
+    /// Bioseq without asking a loader, so the read takes its letters
+    /// (`psi_round::SubjectKeys::letters`) and loads nothing: the call's walk does not take them
+    /// (`after_reads`, `domain_reads`), nor the loads one by one (`one_by_one`,
+    /// `ListedTitles::pssm_load_texts`; line RG-XT item X7-2d).
+    found: std::collections::BTreeSet<usize>,
     /// By query (of the call) and rank, the letters of the reads that another sequence holds
     /// after the query's report (`ListedTitles::pssm_holds`: that sequence's, between two
     /// sentinels as `read`'s, or `None` for no sequence), before `read`; set where a PSSM is
@@ -5905,6 +5917,8 @@ impl PssmReads {
         self.reads_after(queries, |_| true)
     }
 
+    /// The ranks of `order` that each of the call's first `queries` queries reads from a place
+    /// (not a found query's Bioseq, `found`), of those that `keep` takes.
     fn reads_after(&self, queries: usize, keep: impl Fn(usize) -> bool) -> Vec<Vec<usize>> {
         let mut after = vec![Vec::new(); queries];
         for (query, order) in &self.order {
@@ -5913,7 +5927,7 @@ impl PssmReads {
                     order
                         .iter()
                         .map(|&(rank, ..)| rank)
-                        .filter(|&rank| keep(rank)),
+                        .filter(|&rank| keep(rank) && !self.found.contains(&rank)),
                 );
             }
         }

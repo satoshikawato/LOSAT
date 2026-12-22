@@ -343,6 +343,7 @@ fn the_pssm_borrows_a_stored_subjects_residues() {
         parsed: &[],
         reads: &reads,
         held: None,
+        found: FoundReads::Keys,
     };
     let subjects = [EncodedProtein {
         aa_seq: vec![0, 1, 2, 3, 0],
@@ -698,6 +699,7 @@ fn pssm_archive_keys(
         parsed: &parsed,
         reads: &reads,
         held,
+        found: FoundReads::Keys,
     };
     making.archive_reads(&args, &next, Some(&database), keys)
 }

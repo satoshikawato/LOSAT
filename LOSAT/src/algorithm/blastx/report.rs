@@ -728,7 +728,6 @@ fn found_writers_of(
                 _ => FoundWriter::Structured,
             })
             .collect(),
-        search_reads: crate::report::query_bioseq::SearchReads::None,
         // RPSTBLASTN keeps LOSAT's refusal of a find by an own or weak id.
         finds: if formats.iter().any(|format| format.rpstblastn) {
             crate::report::query_bioseq::WrittenFinds::GeneratedOnly

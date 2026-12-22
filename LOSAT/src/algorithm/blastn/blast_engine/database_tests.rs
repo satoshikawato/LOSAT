@@ -8,7 +8,6 @@ fn no_writers() -> crate::report::query_bioseq::FoundWriters<'static> {
     crate::report::query_bioseq::FoundWriters {
         program: crate::blastinput::app::Program::Blastn,
         writers: Vec::new(),
-        search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
         alone: false,
     }

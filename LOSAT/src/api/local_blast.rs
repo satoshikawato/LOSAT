@@ -1317,8 +1317,7 @@ impl Write for Posted {
 /// `ReportOutputs::search_apart`: each one's place in the call goes into its search
 /// (`FormatRefusal::FailsCallAt`), and the errors with which their checks fail the call are noted
 /// by place (`failed`), so that the call fails with the error of the lowest place, as one
-/// search's `query_bioseq::per_format` (a refusal before the round's reports before one after
-/// them). `lowest_later`: the lowest place of such a format of the later search. A call whose
+/// search's `query_bioseq::per_format`. `lowest_later`: the lowest place of such a format of the later search. A call whose
 /// later search has none (LOSAT Web's, whose own format fails the call and is the first) or
 /// whose first search has none has no `SpanCalls`: its searches see their refusals as they are.
 struct SpanCalls {
@@ -1354,20 +1353,16 @@ impl SpanCalls {
         }
     }
 
-    /// The order of the call's error `error`: whether it comes after the round's reports, and its
-    /// format's place; `None` for an error that no format's check gave.
-    fn key(&self, error: &anyhow::Error) -> Option<(bool, usize)> {
-        let place = CallPlace::of(&self.failed, error)?;
-        Some((
-            error.is::<crate::report::query_bioseq::AfterRoundReport>(),
-            place,
-        ))
+    /// The order of the call's error `error`: its format's place; `None` for an error that no
+    /// format's check gave.
+    fn key(&self, error: &anyhow::Error) -> Option<usize> {
+        CallPlace::of(&self.failed, error)
     }
 
     /// Whether a format of the later search that fails the call may come before the first
     /// search's error of order `key`.
-    fn later_before(&self, key: (bool, usize)) -> bool {
-        (false, self.lowest_later) < key
+    fn later_before(&self, key: usize) -> bool {
+        self.lowest_later < key
     }
 }
 

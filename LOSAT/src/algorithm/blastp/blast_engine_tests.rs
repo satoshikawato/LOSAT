@@ -805,7 +805,7 @@ fn written_finds_follow_each_programs_rule() {
                 String::new(),
             )))
         });
-        BlastpReport::written_finds(&args)
+        BlastpReport::written_finds(&args, None)
     };
     let lower = || Some(BioseqLetters::LowerCasePssm(letters.clone()));
     let ranged = || Some(BioseqLetters::QueryLocRecord(letters.clone()));
@@ -820,7 +820,7 @@ fn written_finds_follow_each_programs_rule() {
             WrittenFinds::All,
         ),
         (
-            "psiblast -in_pssm of capitals, or a later round's PSSM",
+            "psiblast -in_pssm of capitals",
             BlastpApp::Psiblast,
             Some(None),
             false,
@@ -864,6 +864,45 @@ fn written_finds_follow_each_programs_rule() {
     ] {
         assert_eq!(case(app, psi, phi), expected, "{name}");
     }
+    // psiblast's later rounds search the PSSM of their query: of a FASTA query they write every
+    // find, as its round 1 does, the PSSMs reading the found query's letters as NCBI's (line RG-XT
+    // item X7-2d, `psi_round::SubjectKeys::letters`); of a PSSM query (`-in_pssm`, `-in_msa`)
+    // generated ids only.
+    let options = crate::algorithm::psiblast::pssm::PsiblastPssmOptions {
+        rounds: Some(2),
+        ..Default::default()
+    };
+    let plan =
+        crate::algorithm::psiblast::rounds::PsiRoundPlan::of(&options, None).expect("rounds");
+    let round = |fasta_query: bool| crate::algorithm::psiblast::rounds::PsiRoundIo {
+        state: crate::algorithm::psiblast::rounds::IterationState::new(2),
+        save_last: false,
+        request: plan.request.clone(),
+        query_id: None,
+        fasta_query,
+        silent: false,
+        extra_result: false,
+        later_subject: false,
+        pssm_letters: None,
+        scope_letters: None,
+        first_round_ancillary: None,
+        outcome: std::sync::Mutex::new(None),
+        follows_query: false,
+        follows_section: false,
+        phi_handle: None,
+        archive_keys: false,
+    };
+    let mut later = base.clone();
+    later.app = BlastpApp::Psiblast;
+    later.psi_search = Some(psi_search_with(None));
+    assert_eq!(
+        BlastpReport::written_finds(&later, Some(&round(true))),
+        WrittenFinds::All
+    );
+    assert_eq!(
+        BlastpReport::written_finds(&later, Some(&round(false))),
+        WrittenFinds::GeneratedOnly
+    );
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:513,533-559

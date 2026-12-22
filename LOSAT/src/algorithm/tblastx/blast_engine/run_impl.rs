@@ -3971,7 +3971,6 @@ fn found_writers(
             .iter()
             .map(|format| format.found_writer(subject_records))
             .collect(),
-        search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
         alone: false,
     }

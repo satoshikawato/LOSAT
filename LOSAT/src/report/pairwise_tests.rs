@@ -402,8 +402,8 @@ fn the_gap_extension_is_written_as_the_stream_writes_a_double() {
 // The extension of the `Gap Penalties` line, a whole or half number, is written from its exact
 // digits (`g_of_halves`) as the stream writes its double: below 1000000 a whole number is its
 // digits, from 1000000 on the exponent form of 6 significant digits, rounded to the nearest and
-// a tie to the even digit as glibc's `printf` rounds (the texts below are glibc 2.39's
-// `snprintf("%g")` of the same doubles; 999999, 1000000, 1234567, 2147483647 and 2.5 are also
+// a tie to the even digit as glibc's `printf` rounds (the texts below are glibc 2.39's `%g`
+// of the same doubles; 999999, 1000000, 1234567, 2147483647 and 2.5 are also
 // NCBI BLAST+ 2.17.0's, `the_gap_extension_is_written_as_the_stream_writes_a_double`). A half
 // number up to 2^52 is exact as a double, whose `cpp_default_double` is the same text: every
 // half number up to 50000, the 2001 around each power of ten from 10^5 to 10^15 and pseudo-random

@@ -20,7 +20,11 @@
 // sequences and the last offset, again for every block), begins a block of protein letters one byte before where the
 // last block ended (the NUL before its first sequence), and fetches the sequences that it found more than once; each
 // place then goes on from the bytes kept there (line NP WW4g, 2026-11-28: blastp of 5 proteins against 600,000 made
-// 333 reads of the Blobs in Chromium, 95 with the bytes kept). The kept bytes are one store for the run (kept-store.ts),
+// 333 reads of the Blobs in Chromium, 95 with the bytes kept). A read elsewhere takes the whole 64 KiB blocks of the file
+// that hold its bytes, which cost no more to read, and the bytes that a run asks for again are kept besides, a few tens of
+// MiB: blast_formatter of a -db archive fetches its subjects' sequences in the order of their scores, each in several
+// reads and passes (line WPUB-COLTITLE M1B, 2026-12-22: 3,749 reads of the Blobs for 500 subjects of the 16S database in
+// Chromium, 5.2 s of the run's 6.2, where a read took only its own bytes). The kept bytes are one store for the run (kept-store.ts),
 // a buffer that `open` makes for the run's files and threads and that each thread of the run gets with them (line NP
 // WW4m, 2026-11-30): the threads of a search take a database's blocks in turn, and each finds the bytes that any of them
 // read ahead, so that the blocks are read ahead as one stream; a read that does not read ahead stays its thread's own,
@@ -632,12 +636,14 @@ export class RunDirectory {
    * took from the Blobs are kept in the run's store, which its threads share (kept-store.ts `KeptStore.read`: a read
    * ahead in the run's blocks for every thread, at most KEEP_BYTES of them; any other read as its thread's own; at most
    * KEEP_BYTES in KEEP_PIECES pieces per thread, those used longest ago going first, and the threads' own pieces with the
-   * blocks ever written at most KEEP_BYTES per thread), as an OS keeps them in its cache:
+   * blocks ever written at most KEEP_BYTES per thread; the own pieces that a read asked again at most AGAIN_BYTES per
+   * thread besides), as an OS keeps them in its cache:
    * a read of bytes that are kept, by its own thread or read ahead by any thread of the run, takes them from there, also
    * when they lie in several pieces, and waits for those that another thread is reading ahead. Where the bytes are not all kept, the rest is read from
    * the Blob, and as an OS reads ahead: a read that goes on from kept bytes or begins at the file's start goes on in order
    * (FIRST_AHEAD_BYTES, then twice what the piece it goes on from took, at most AHEAD_BYTES), so that each place of a file,
-   * and the blocks that the run's threads take in turn, are read as streams; a read elsewhere takes only its own bytes.
+   * and the blocks that the run's threads take in turn, are read as streams; a read elsewhere takes the whole blocks of
+   * BLOCK_BYTES that hold its bytes.
    * Each part, kept or just read, goes to `put` as it is found, so that a hit is copied once, from the store into the
    * caller's destination. A file's number in the store is its number in the run's list, the same on every thread. The
    * kept bytes are the Blob's, which never changes; what the run writes is read from its chunks before this (`readNode`),

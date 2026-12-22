@@ -17,28 +17,40 @@
 // before WW4m. Those are the reads that no other thread takes bytes of: the replay of blastn with 4 threads copied 1.0-1.7
 // MiB instead of 40 MiB (every byte that R1 of WW4m read), and no thread read a file more than before WW4m, where R1's
 // threads let go of each other's pieces. The serial instance's one thread has no other thread to share with: it copies
-// nothing, and reads the Blobs as before WW4m. An own piece is still written in the run's table (its file, place and
-// read-ahead, not its bytes), so that a read of another thread that goes on from there reads ahead as from a piece of its
-// own: without it, the replay lost the stream in 3 of 40 runs.
+// nothing. An own piece is still written in the run's table (its file, place and read-ahead, not its bytes), so that a
+// read of another thread that goes on from there reads ahead as from a piece of its own: without it, the replay lost the
+// stream in 3 of 40 runs. A read elsewhere (one that neither goes on from kept bytes nor begins at the file's start)
+// takes the whole blocks of BLOCK_BYTES of the file that hold its bytes, the last one cut at the file's end, as an OS
+// reads a file's whole pages: a read of a Blob costs the same up to 64 KiB, and the runs that read at random ask for bytes
+// near those they asked for before (line WPUB-COLTITLE M1B, 2026-12-22: blast_formatter of a -db archive of 500 subjects
+// of the 16S database made 3,749 reads of the Blobs in Chromium, 5.2 s of its 6.2, where each read took only its own
+// bytes; 62-82 % of the reads of the logged runs asked for bytes read before).
 //
 // Each thread is charged its own pieces (their exact bytes) and the shared pieces that it read (their whole blocks), at
 // most KEEP_BYTES in KEEP_PIECES pieces, and lets go of those it used longest ago, of either kind, as each thread did
-// before WW4m. The shared pieces are at most KEEP_BYTES in KEEP_PIECES pieces for the whole run: past that, the shared
+// before WW4m. An own piece of which a read asks again for bytes (it begins before where the last read that took bytes
+// of the piece ended) goes among the thread's pieces asked again, at most AGAIN_BYTES besides, which the pieces used once
+// never make go, as Linux keeps the pages used twice on a list of their own (mm/swap.c `folio_mark_accessed`): a file read in order, in
+// passes too, asks nothing again and keeps what it kept before, and the places that a run reads again and again stay
+// however much it reads once meanwhile (M1B's logs replayed: 213-294 reads of the Blobs, where KEEP_BYTES of whole blocks
+// alone read 372-2,590 and 32 MiB of them by last use 213-252 but kept 32 MiB of a file read in order too). The shared pieces are at most KEEP_BYTES in KEEP_PIECES pieces for the whole run: past that, the shared
 // piece used longest ago goes, whichever thread read it (its charge falls). A piece of more than KEEP_BYTES is not
 // kept. A shared piece's bytes lie in whole blocks of BLOCK_BYTES, 64 KiB, not always the next ones, its last block in
 // part: a read-ahead takes 64 KiB times a power of 2, so only a read cut at a file's end leaves part of a block. A
 // block is written only when a piece first takes it (never filled before), and stays written when its piece goes. The
 // run's memory for kept bytes, its own pieces' bytes and the blocks that it ever wrote, is at most its number of
-// threads times KEEP_BYTES, the bound of its threads before WW4m (review of R3, should-fix 2): where an own piece would
-// pass it, the reading thread's own pieces used longest ago go, and where none of its own is left, the read is not
-// kept. A shared piece never passes it: it writes a block for the first time only where no written block is free, and
+// threads times KEEP_BYTES, the bound of its threads before WW4m (review of R3, should-fix 2), and AGAIN_BYTES per thread
+// for the pieces asked again: where an own piece would pass it, the reading thread's own pieces used once longest ago
+// go, and where none of those is left, the read is not kept. A shared piece never passes it: it writes a block for the first time only where no written block is free, and
 // the run's memory is then its threads' charges. The blocks that the run never wrote are counted as the browser counts
 // them (one that gives a buffer all of its pages at once gives it the KEEP_BYTES of blocks). The serial instance's
 // store has no blocks: its one thread keeps at most KEEP_BYTES, as before WW4m.
 //
 // One lock word (Atomics) guards the table of pieces and the free blocks, and the bytes are copied into and out of the
 // blocks under it. A read of bytes that the thread's own pieces keep takes no lock: they are its own arrays, which no
-// other thread changes (review of R3, nit 3). The lock is taken where another thread let go of the piece (`forget`), or
+// other thread changes (review of R3, nit 3); only the first read that asks again for bytes of a piece takes it, once,
+// as the piece's charge moves among the thread's pieces asked again, words that another thread changes too when it lets
+// go of the piece (`forget`). The lock is taken where another thread let go of the piece (`forget`), or
 // where a shared piece made before it held some of its bytes when it was made: a read takes them from the piece made
 // first. Each use takes a stamp from the run's clock: the uses that the table records (a shared piece's, a new or kept
 // piece's) and the uses of own pieces under the lock take it while they hold the lock, so that the stamps of shared
@@ -677,7 +689,8 @@ export class KeptStore {
    * Under the lock: lets this thread's pieces used once longest ago go (its own that no read asked again and the ready
    * shared ones that it read), until `charge` more bytes and a piece more fit in its KEEP_BYTES and KEEP_PIECES, and `own`
    * more bytes of own pieces fit in the run's memory: the bytes of the run's own pieces used once and the blocks that it
-   * ever wrote (HIGH), at most its threads times KEEP_BYTES (those asked again have AGAIN_BYTES per thread besides). A shared piece that goes leaves its blocks written, so only the thread's own pieces make room there.
+   * ever wrote (HIGH), at most its threads times KEEP_BYTES (those asked again have AGAIN_BYTES per thread besides). A
+   * shared piece that goes leaves its blocks written, so only the thread's own pieces make room there.
    * False, with nothing gone, where they cannot (the run's other threads keep the rest of its memory). A shared piece
    * (`own` 0) never crosses the run's memory: it takes a block never written only where no written block is free, and
    * the run's memory is then its threads' charges, each at most KEEP_BYTES.

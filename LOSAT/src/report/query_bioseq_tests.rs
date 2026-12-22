@@ -5709,12 +5709,13 @@ fn the_subject_archive_writes_the_finds_of_the_programs_rule() {
 
 // Line RG-XT item X7-6 (DESIGN §3.3): `check` of a `-subject` record (`Named::Record`) refuses in
 // the words of the read's refusal (`subject_find_refusal`), where a database sequence
-// (`Named::Database`) keeps its own.
+// (`Named::Database`) takes the record of the better version that NCBI's scope finds (item b5-2 of
+// line RG-KB, rows `db.x73.bp.wsev.v12.*`, `db.x73.bp.wsev.v21.*`).
 #[test]
 fn check_refuses_a_subject_record_in_the_words_of_the_read() {
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
     use crate::seqid::id_scope::subject_find_refusal;
-    let fasta: &[u8] = b">gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKV\n";
+    let fasta: &[u8] = b">gb|AAQ00002.1| two\nMKV\n>gb|AAQ00002.2| three\nMKVL\n";
     let input = {
         use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
         let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
@@ -5725,7 +5726,7 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
     scopes.add_batch(&input, &[false; 2], 0).unwrap();
     let queries = [
         (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
-        (believed("gb|AAQ00002.2|"), &b"three"[..], 3),
+        (believed("gb|AAQ00002.2|"), &b"three"[..], 4),
     ];
     let record = records(&queries);
     let run = SeenRun {
@@ -5763,8 +5764,19 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
         .unwrap_err()
         .to_string()
     };
-    let database = refusal(Named::Database(&oid));
-    assert!(database.contains("can match weakly"), "{database}");
+    let mut seen = FoundShown::default();
+    check(
+        &mut seen,
+        &subject,
+        Named::Database(&oid),
+        (0, 1),
+        &hsps,
+        &BatchQueries::Shown(&scopes),
+        &run,
+        "BLASTP",
+    )
+    .unwrap();
+    assert_eq!(seen.of(0, 1).map(FoundBioseq::length), Some(4));
     let words = subject_find_refusal(&named, "BLASTP").to_string();
     assert_eq!(refusal(Named::Record(&named)), words);
     // A find by a generated id, in the same words.
@@ -5787,16 +5799,16 @@ fn check_refuses_a_subject_record_in_the_words_of_the_read() {
 // record whose display id alone the scope finds as a query, in a call whose pairwise report
 // writes such a find's title (`FoundWriters::describes_found`): `check` notes the one query's
 // title for the description line; a display id that several queries hold, which
-// `FoundShown::note_described` does not note, is refused in the words of the read, where a
-// database sequence passes `check` and its description table refuses it
-// (`common::database::refuse_display_id_of_a_query`).
+// `FoundShown::note_described` does not note for a `-subject` record (`OfSeveral::Refused`), is
+// refused in the words of the read, where a database sequence's description line writes the title
+// of the first added of them (item b5-2 of line RG-KB, rows `db.x73.bp.sevd.*`).
 #[test]
 fn check_refuses_a_subject_records_display_find_that_its_description_line_does_not_write() {
     use crate::blastinput::app::Program;
     use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
     use crate::seqid::id_scope::subject_find_refusal;
     let fasta: &[u8] =
-        b">lcl|kcd8 first display query\nMKV\n>lcl|kcd8 second display query\nMKW\n>lcl|kcd9 one display query\nMKY\n>pir||AB12 packed name query\nMKA\n>gb|KCW91004.1| weak display query\nMKC\n";
+        b">lcl|kcd8 first display query\nMKV\n>lcl|kcd8 second display query\nMKWL\n>lcl|kcd9 one display query\nMKY\n>pir||AB12 packed name query\nMKA\n>gb|KCW91004.1| weak display query\nMKC\n";
     let input = {
         use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
         let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
@@ -5807,7 +5819,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     scopes.add_batch(&input, &[false; 5], 0).unwrap();
     let queries = [
         (believed("lcl|kcd8"), &b"first display query"[..], 3),
-        (believed("lcl|kcd8"), &b"second display query"[..], 3),
+        (believed("lcl|kcd8"), &b"second display query"[..], 4),
         (believed("lcl|kcd9"), &b"one display query"[..], 3),
         (believed("pir||AB12"), &b"packed name query"[..], 3),
         (believed("gb|KCW91004.1|"), &b"weak display query"[..], 3),
@@ -5858,7 +5870,8 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     let one_named = id("lcl|kcd9");
     check_of(&mut seen, &one, Named::Record(&one_named), 1).unwrap();
     assert_eq!(seen.described_query(0, 1).map(FoundBioseq::length), Some(3));
-    // Several queries hold it: not noted, refused for a `-subject` record.
+    // Several queries hold it: not noted, refused for a `-subject` record; a database sequence's
+    // line writes the first added's title (item b5-2 of line RG-KB).
     let several = subject("gi|91008|lcl|kcd8");
     let named = id("lcl|kcd8");
     let mut seen = FoundShown::default();
@@ -5870,7 +5883,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
     );
     assert!(!seen.describes_any());
     check_of(&mut seen, &several, Named::Database(&oid), 2).unwrap();
-    assert!(!seen.describes_any());
+    assert_eq!(seen.described_query(0, 2).map(FoundBioseq::length), Some(3));
     // A display id that the scope finds weakly (review RR-a3 of #1991, N3): one that NCBI's exact
     // rule takes (an accession without a version, `gb|KCW91004|` for `gb|KCW91004.1|`) is noted;
     // one that the weak keys alone find (a `pir` accession that packs, `pir|AB12|` for

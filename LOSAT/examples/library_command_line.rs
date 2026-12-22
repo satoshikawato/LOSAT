@@ -35,8 +35,11 @@
 //! `<out>.<n>`, which the caller drops. A failed call has its error also in `<out>.error`, and
 //! `<out>.silent` where the run ended without a post (`NativeError::silent_end`), an end LOSAT
 //! Web's adapter does not have. The records are read as LOSAT Web's adapter reads them
-//! (`read_search_inputs` with what the argv writes of them), and no check of the records for the
-//! formats (`run`'s) comes before the call, as the adapter makes none of the library's.
+//! (`read_search_inputs` with what the argv writes of them), and of the library's checks of the
+//! records for the formats (`run`'s) only the one that the adapter makes comes before the call: two
+//! `-subject` records of one weak id family, read for the argv's own `-outfmt 11`, which each other
+//! format refuses (`check_subject_id_families`); a call whose formats are then all refused is not
+//! made, as the adapter makes none.
 
 use std::io::Write;
 use std::path::Path;
@@ -501,28 +504,56 @@ fn web_call(
         observer: Some(&mut observer),
     };
     let (query, end, subject) = (&records.query[..], &records.query_end, &records.subject[..]);
-    let result = losat::web_adapter::with_run_pool(threads, name, || match command {
-        Commands::Blastp(args) if database => {
-            run_local_database_blastp(args, query, end, settings, &mut outputs)
-        }
-        Commands::Tblastn(args) if database => {
-            run_local_database_tblastn(args, query, end, settings, &mut outputs)
-        }
-        Commands::Blastn(args) if database => {
-            run_local_database_blastn(args, query, end, settings, &mut outputs)
-        }
-        Commands::Tblastx(args) if database => {
-            run_local_database_tblastx(args, query, end, settings, &mut outputs)
-        }
-        Commands::Blastx(args) if database => {
-            run_local_database_blastx(args, query, end, settings, &mut outputs)
-        }
-        Commands::Blastp(args) => run_local_blastp(args, query, end, subject, "", "", &mut outputs),
-        Commands::Tblastn(args) => run_local_tblastn(args, query, end, subject, &mut outputs),
-        Commands::Blastn(args) => run_local_blastn(args, query, end, subject, &mut outputs),
-        Commands::Tblastx(args) => run_local_tblastx(args, query, end, subject, &mut outputs),
-        Commands::Blastx(args) => run_local_blastx(args, query, end, subject, &mut outputs),
-        _ => unreachable!("api::Program admits the search programs only, psiblast's as BLASTP's"),
+    // The records of the argv's own `-outfmt 11` were read with the archive's reader: each other
+    // format refuses two subject records of one weak id family before the call, as the adapter's
+    // search does (a value that does not parse is left to the call, which refuses it).
+    let checked = match record_files.archive && !database {
+        true => losat::web_adapter::check_subject_id_families(
+            program,
+            subject,
+            call.formats
+                .iter()
+                .map(|outfmt| {
+                    losat::web_adapter::parse_formatting_string(outfmt)
+                        .map_or(losat::web_adapter::ARCHIVE_FORMAT, |choice| choice.number)
+                })
+                .zip(outputs.formats.iter_mut().map(|output| &mut output.refusal)),
+        ),
+        false => Ok(()),
+    };
+    let refused_before = outputs
+        .formats
+        .iter()
+        .all(|output| matches!(output.refusal, FormatRefusal::Refused(_)));
+    let result = checked.and_then(|()| match refused_before {
+        true => Ok(()),
+        false => losat::web_adapter::with_run_pool(threads, name, || match command {
+            Commands::Blastp(args) if database => {
+                run_local_database_blastp(args, query, end, settings, &mut outputs)
+            }
+            Commands::Tblastn(args) if database => {
+                run_local_database_tblastn(args, query, end, settings, &mut outputs)
+            }
+            Commands::Blastn(args) if database => {
+                run_local_database_blastn(args, query, end, settings, &mut outputs)
+            }
+            Commands::Tblastx(args) if database => {
+                run_local_database_tblastx(args, query, end, settings, &mut outputs)
+            }
+            Commands::Blastx(args) if database => {
+                run_local_database_blastx(args, query, end, settings, &mut outputs)
+            }
+            Commands::Blastp(args) => {
+                run_local_blastp(args, query, end, subject, "", "", &mut outputs)
+            }
+            Commands::Tblastn(args) => run_local_tblastn(args, query, end, subject, &mut outputs),
+            Commands::Blastn(args) => run_local_blastn(args, query, end, subject, &mut outputs),
+            Commands::Tblastx(args) => run_local_tblastx(args, query, end, subject, &mut outputs),
+            Commands::Blastx(args) => run_local_blastx(args, query, end, subject, &mut outputs),
+            _ => {
+                unreachable!("api::Program admits the search programs only, psiblast's as BLASTP's")
+            }
+        }),
     });
     // The refusals of the formats that failed alone, by format, also where the call failed.
     let refused: Vec<Option<anyhow::Error>> = outputs

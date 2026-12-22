@@ -98,6 +98,40 @@ describe.skipIf(reactors === undefined)('the sequences of the HSPs of real searc
     expect(new Set(run.hsps.map((hsp) => hsp.s_idx))).toEqual(new Set([0, 1, 2, 3, 4]));
   });
 
+  it('BLASTN with -subject_loc and -query_loc: the whole records, and the hits at their places in them', async () => {
+    const random = seeded(105);
+    const query = randomLetters(random, 800, 'ACGT');
+    const subject = planted(planted(randomLetters(random, 3000, 'ACGT'), 400, query.slice(50, 250)), 2200, reverseComplement(query.slice(500, 700)));
+    const run = await search('blastn', { query: fasta(1, [['q', query]]), subject: fasta(1, [['s the subject', subject]]) }, [
+      ['-query_loc', '41-760'],
+      ['-subject_loc', '1501-3000'],
+    ]);
+    // The hit before the subject's location is not searched; the other is at its place in the whole record.
+    expect(run.hsps.every((hsp) => Math.min(hsp.s_start, hsp.s_end) > 1500)).toBe(true);
+    const seen = await checkExtraction(run);
+    expect(seen.strands.subject).toEqual(new Set(['minus']));
+  });
+
+  it('BLASTP: two subjects of one ID are each their own record', async () => {
+    const random = seeded(106);
+    const query = randomLetters(random, 300, AMINO_ACIDS);
+    const first = planted(randomLetters(random, 500, AMINO_ACIDS), 50, query.slice(0, 120));
+    const second = planted(randomLetters(random, 700, AMINO_ACIDS), 400, query.slice(150, 290));
+    const run = await search('blastp', { query: fasta(2, [['p', query]]), subject: fasta(2, [['same first one', first], ['same second one', second]]) });
+    expect(new Set(run.hsps.map((hsp) => hsp.s_idx))).toEqual(new Set([0, 1]));
+    const seen = await checkExtraction(run);
+    expect(seen.records.subject).toEqual(new Set([0, 1]));
+  });
+
+  it('PSI-BLAST: the sequences of each round', async () => {
+    const random = seeded(107);
+    const query = randomLetters(random, 250, AMINO_ACIDS);
+    const near = planted(randomLetters(random, 600, AMINO_ACIDS), 100, without(query.slice(10, 240), 90, 2));
+    const run = await search('psiblast', { query: fasta(2, [['p', query]]), subject: fasta(2, [['near', near], ['self', query]]) }, [['-num_iterations', '2']]);
+    expect(new Set(run.hsps.map((hsp) => hsp.round))).toEqual(new Set([1, 2]));
+    await checkExtraction(run);
+  });
+
   // A protein for each frame. A long record has each in its frame, with room for the flanks of the middle ones; a short one
   // is one protein's codons from end to end, but for the letters that put them in the frame.
   const proteins = (random: () => number) => FRAMES.map(() => randomLetters(random, 60, AMINO_ACIDS + 'WWWW'));

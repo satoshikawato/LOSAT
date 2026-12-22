@@ -1610,14 +1610,20 @@ const QUERY_WITHOUT_ID: &str = "the first id of a query that has no id";
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:234-246
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:390-392
 /// `s_ConvertSubjects2TSeqLocVector` of the object's subject sequences (no database object came
-/// before): a Bioseq without its length is NCBI's unset member (invalid input); one without an
-/// id NCBI ranks (`*seqid` of a null `CRef`) and no subject at all (`front()` of an empty vector;
-/// the archive reader makes a `seq-loc-list` subject an empty list) are refused.
+/// before): each Bioseq's ids are ranked with the run's rank (`Bioseq::best_id_read`; its failed
+/// read ends the run, `cli::NativeError::rank`); a Bioseq without its length is NCBI's unset
+/// member (invalid input); one without an id NCBI ranks (`*seqid` of a null `CRef`) and no
+/// subject at all (`front()` of an empty vector; the archive reader makes a `seq-loc-list`
+/// subject an empty list) are refused.
 fn check_subjects(subject: &Subject) -> anyhow::Result<()> {
     let bioseqs = subject.bioseqs();
     for bioseq in &bioseqs {
-        if bioseq.best_id().is_none() {
-            return Err(Refusal::Undecided("the best id of a subject that has none").into());
+        match bioseq.best_id_read() {
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                return Err(Refusal::Undecided("the best id of a subject that has none").into())
+            }
+            Err(rank) => return Err(NativeError::rank("", &rank).into()),
         }
         if bioseq.length().is_none() {
             return Err(invalid_archive());
@@ -1989,6 +1995,7 @@ pub(super) fn stop_error(stop: Stop) -> anyhow::Error {
             Refusal::Undecided(what).into()
         }
         Stop::NullElement => Refusal::Undecided("an element stated as NULL in a list").into(),
+        Stop::Rank(rank) => NativeError::rank("", &rank).into(),
     }
 }
 

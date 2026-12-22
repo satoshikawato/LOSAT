@@ -2674,3 +2674,51 @@ fn an_xml_std_seg_interval_is_read_as_its_text_is() {
     let (edited, _) = edit(&xml, "to", 126, P32 - 1);
     assert!(read(&edited).is_ok(), "query to 2^32 - 1");
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2075-2117
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:236-246
+/// Line DBID item seqrank-junk: blast_formatter's load ranks each query Bioseq's ids
+/// (`x_ExtractQueryIds`) and each subject Bioseq's (`s_ConvertSubjects2TSeqLocVector`) with the
+/// run's rank (`Bioseq::best_id_read`): with `SEQ_ID_AVOID_GI=junk` the run's first rank of a
+/// `gi` fails there (`Stop::Rank`), ids without one read nothing, and the next load ranks with
+/// the rank read after the failure. `Bioseq::best_id` ranks with the settled rank and reads
+/// nothing. (The fixture with its first query's id `gi 111`.)
+#[test]
+fn the_load_reads_the_run_rank_of_a_query_bioseq_s_gi() {
+    use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
+    let text = String::from_utf8(fixture("blastn_subject_mixnh.asn"))
+        .expect("ASCII")
+        .replacen("local str \"Query_1\"", "gi 111", 1);
+    let (archives, error) = archives(text.as_bytes());
+    assert_eq!(error, None);
+    let request = &search_of(&archives[0]).request;
+    let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let rank = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception, GiRank::Default);
+    let GiRank::Unreadable(param) = rank else {
+        panic!("an unreadable rank");
+    };
+    let _run = enter(RunRank::new(rank));
+    let (query, subject) = (request.queries.bioseqs()[0], request.subject.bioseqs()[0]);
+    assert_eq!(query.best_id().map(label).as_deref(), Some("gi|111"));
+    assert_eq!(
+        subject.best_id_read().map(|id| id.map(label)),
+        Ok(Some("lcl|Subject_1".to_string()))
+    );
+    assert_eq!(
+        request.queries.query_ids(),
+        Err(Stop::Rank(RankError(param)))
+    );
+    let ids = request
+        .queries
+        .query_ids()
+        .expect("the ids read after the failure");
+    assert_eq!(ids.len(), 3);
+    assert_eq!(ids[0].map(label).as_deref(), Some("gi|111"));
+    assert_eq!(ids[1].map(label).as_deref(), Some("lcl|Query_2"));
+    let _again = enter(RunRank::new(rank));
+    assert_eq!(query.best_id_read(), Err(RankError(param)));
+    assert_eq!(
+        query.best_id_read().map(|id| id.map(label)),
+        Ok(Some("gi|111".to_string()))
+    );
+}

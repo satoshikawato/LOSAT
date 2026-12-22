@@ -10,7 +10,7 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::{members, Value, M};
-use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
+use crate::seqid::rank::{best_rank_score, best_rank_score_with, find_best, RankError};
 use crate::seqid::ParsedSeqId;
 
 /// The request of a search.
@@ -332,7 +332,8 @@ impl Queries {
     }
 
     /// `x_ExtractQueryIds`: the id of each query, in order (`None`: NCBI's null `CRef`, of a
-    /// Bioseq whose ids are all ranked worst or a location without one id).
+    /// Bioseq whose ids are all ranked worst or a location without one id). A query Bioseq's id is
+    /// its `Bioseq::best_id_read`, whose failed read of the run's rank is `Stop::Rank`.
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2089-2117
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2078-2087
     // (A PSSM without a query: `GetQuery()` of an unset member.)
@@ -351,11 +352,10 @@ impl Queries {
         if let Queries::SeqLocList(_) = self {
             return Ok(self.seq_locs().map(super::seq_loc_id).collect());
         }
-        Ok(self
-            .bioseqs()
+        self.bioseqs()
             .into_iter()
-            .map(|bioseq| bioseq.best_id())
-            .collect())
+            .map(|bioseq| bioseq.best_id_read().map_err(Stop::Rank))
+            .collect()
     }
 }
 
@@ -429,8 +429,24 @@ impl<'a> Bioseq<'a> {
     }
 
     /// `FindBestChoice` of the ids by `CSeq_id::BestRank`: the first id of the best rank, `None`
-    /// when every id ranks `kMax_Int` or there is none.
+    /// when every id ranks `kMax_Int` or there is none. Ranked with the run's settled rank
+    /// (`seqid::rank::settled`), which reads nothing: blast_formatter's load of an object ranks
+    /// each Bioseq of its request that NCBI ranks (`best_id_read`) before any site that asks this,
+    /// so a `gi` among these ids was read there.
     pub(crate) fn best_id(self) -> Option<&'a ParsedSeqId> {
+        let rank = crate::seqid::rank::settled();
+        let Ok(best) = find_best(self.ids(), |id| best_rank_score_with(rank, id));
+        best
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:236-246
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/remote_blast.cpp:2075-2117
+    /// `best_id` as blast_formatter's load of an object ranks it, before the object's report:
+    /// each subject Bioseq (`s_ConvertSubjects2TSeqLocVector`) and each query Bioseq
+    /// (`x_ExtractQueryIds` of `GetResultSet`) with the run's rank, which this reads where the
+    /// ids hold a `gi` (`seqid::rank::read`): `Err` for the run's first read of an unreadable
+    /// `SEQ_ID_*` value, which ends the run (`CATCH_ALL`, `cli::NativeError::rank`).
+    pub(crate) fn best_id_read(self) -> Result<Option<&'a ParsedSeqId>, RankError> {
         find_best(self.ids(), best_rank_score)
     }
 

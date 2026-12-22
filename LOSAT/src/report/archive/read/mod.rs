@@ -81,6 +81,10 @@ pub(crate) enum Stop {
     /// alignments (`CCoreException::eNullPtr`, whose report prints its stack's addresses, exit
     /// status 255: NCBI 2.17.0, line RG item F3, agent C8, 2026-11-24).
     NullElement,
+    /// The run's first read of its rank of a `gi` failed (an unreadable `SEQ_ID_*` value) where
+    /// blast_formatter's load ranks a query Bioseq's ids (`Queries::query_ids`,
+    /// `Bioseq::best_id_read`): NCBI's `CATCH_ALL` ends the run (`cli::NativeError::rank`).
+    Rank(crate::seqid::rank::RankError),
 }
 
 /// The severity of a stored message (`EDiagSev`, the `code` of a `Blast4-error`).

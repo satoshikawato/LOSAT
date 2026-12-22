@@ -438,7 +438,8 @@ pub fn read() -> Result<Ranked, RankError> {
 /// The rank of a `gi` of the run whose code this thread runs once its reads have moved on
 /// (`RunRank::settled`): a rank read already that reads nothing, with which blast_formatter
 /// makes a text before it prints it. NCBI's formatters rank as they print (blast_formatter's
-/// Seq-ids come from the archive, not from a load that ranks them), so the run's first read
+/// Seq-ids come from the archive; its load ranks only the request's subject and query Bioseqs,
+/// `report::archive::read::Bioseq::best_id_read`), so the run's first read otherwise
 /// fails where the report first prints a text whose making ranks a `gi`: the printing reads the
 /// run's rank there (`PrintedRank::read`), and a text made before it with this rank is the text
 /// that NCBI makes after that read (its own rank, or for an unreadable value the rank that every

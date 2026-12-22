@@ -12203,12 +12203,10 @@ fn write_reports_untimed(
                                         |query, reading| {
                                             Ok(database::pairwise_read_order(
                                                 std::slice::from_ref(&hit_lists[query]),
-                                                |_| {
-                                                    ranges
-                                                        .queries
-                                                        .placements
-                                                        .offset(written.queries + query)
-                                                },
+                                                // The placements of the call's
+                                                // queries, as the writer's (its own
+                                                // batch's where the stream writes it).
+                                                |_| ranges.queries.placements.offset(query),
                                                 args.ungapped,
                                                 reading,
                                                 |subject| {

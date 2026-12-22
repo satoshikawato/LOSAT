@@ -491,7 +491,7 @@ impl FoundShown {
     /// `-query_loc` range skips (`skipped`, `SeenRun::skipped`): NCBI's scope holds it as a
     /// searched one, and the line writes its title (item X7-3 b-6b, probe `b6b/pr`). Not where the display id is the Seq-align id's
     /// (`ParsedSubject::display_other_id`), where the scope finds the Seq-align id itself (the
-    /// found query is then written whole, [`FoundShown::of`]), nor where it does not note a
+    /// found query is then written whole, [`FoundFrom::of`]), nor where it does not note a
     /// Seq-align id's find ([`NotNoted`]: several queries under [`OfSeveral::Refused`], a weak
     /// find that NCBI's exact rule does not surely take; several under `several`
     /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB). Noted into the

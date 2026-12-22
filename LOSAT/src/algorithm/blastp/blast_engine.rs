@@ -14398,8 +14398,10 @@ fn prefetch_call<'a>(
     // An XML2 or JSON report made after NCBI dropped the call's query from its scope finds no
     // query for a subject: its `Hit` and rows show the database's sequence
     // (`blast_xml::SubjectNameCache::hit` of no query; probes `m.*.p2*.f13`-`f16` of line RG item
-    // X7-2c, NCBI BLAST+ 2.17.0). The rows are the call's, which every format of the call reads,
-    // and BLAST XML (outfmt 5) writes the found query's, which LOSAT does not make apart: BLAST
+    // X7-2c, NCBI BLAST+ 2.17.0). The rows are the call's record sets', which the formats of one
+    // scope's notes share (outfmt 5 of a call that keeps the run's scope apart reads a set of its
+    // own, `report_prep::format_record_sets`), and BLAST XML (outfmt 5) writes the found query's:
+    // LOSAT makes no set of the database's letters for XML2 and JSON beside them. BLAST
     // XML is the one other format that shares such a call, a psiblast library call's
     // (`api::run::search_groups` gives psiblast's outfmt 5 and 13 to 16 one search apart from the
     // others, `BlastpApp::list_cut`); the command line writes one format per call, and deltablast

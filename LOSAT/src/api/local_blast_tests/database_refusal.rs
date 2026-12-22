@@ -575,17 +575,30 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
 }
 
 // TBLASTX's rows of a found query that ends inside a plus-strand HSP's subject row
-// (`query_bioseq::tblastx_rows_throw`, review rv2011b M1): the queries `gb|AAQ00001.1|` and
-// `gb|AAQ00001.2|` of 200 nucleotides (an earlier batch, finding nothing) and `lcl|qh` (the
-// database sequence's letters, a later batch) against the one sequence `gb|AAQ00001|` of 360
-// nucleotides. Outfmt 5 alone keeps the run's scope, which finds the first added of the two
-// versions, shorter than the HSP's subject row: its rows throw and LOSAT refuses the sequence.
-// Outfmt 6 alone keeps the reporting batch's scope, which finds none, and writes. A call of both,
-// in either order, checks each format's rows in the finds of its own scope (the call keeps the two
-// scopes' finds apart, decision KB-65-PERFMT): it refuses outfmt 5 and writes outfmt 6 as each
-// command line alone.
+// (`query_bioseq::tblastx_rows_throw`, review rv2011b M1): the queries `gb|AAQ00001.1| one` and
+// `gb|AAQ00001.2| two` of 200 nucleotides and `lcl|pad` (unknown bases that end the first query
+// batch, which finds nothing), then `lcl|qh` (the database sequence's letters, a later batch),
+// against the one sequence `gb|AAQ00001|` of 360 nucleotides. Outfmt 5 alone keeps the run's scope,
+// whose weak find of `gb|AAQ00001|` is the better version, `.2` (`seqid::relation::better_handle`),
+// shorter than the HSP's subject row: its rows throw, NCBI BLAST+ 2.17.0 writes
+// `CAlnVec::TranslateNAToAA`'s error and leaves the query's iteration open without hits, and LOSAT
+// refuses the sequence (`refuse_rows_past_found_query_len`). Outfmt 6 alone keeps the reporting
+// batch's scope, which finds none, and writes NCBI's six rows of the sequence. Where `.2` itself
+// ends the first batch (10,202 nucleotides, no `lcl|pad`), outfmt 5 alone writes NCBI's hit of it
+// and outfmt 6 alone the same rows. A call of both, in either order, checks each format's rows in
+// the finds of its own scope (the call keeps the two scopes' finds apart, decision KB-65-PERFMT)
+// and writes or refuses each format as its command line alone (review rv2011d N1 of line RG-KB).
 #[test]
 fn tblastx_checks_each_formats_rows_in_the_finds_of_its_own_scope() {
+    // NCBI BLAST+ 2.17.0's outfmt 6 of both inputs.
+    const ROWS: &str = concat!(
+        "qh\tAAQ00001\t100.000\t120\t0\t0\t1\t360\t1\t360\t2.99e-89\t308\n",
+        "qh\tAAQ00001\t100.000\t119\t0\t0\t358\t2\t358\t2\t1.07e-76\t266\n",
+        "qh\tAAQ00001\t100.000\t120\t0\t0\t360\t1\t360\t1\t2.02e-72\t252\n",
+        "qh\tAAQ00001\t100.000\t119\t0\t0\t3\t359\t3\t359\t6.63e-71\t247\n",
+        "qh\tAAQ00001\t100.000\t119\t0\t0\t359\t3\t359\t3\t2.77e-68\t238\n",
+        "qh\tAAQ00001\t100.000\t119\t0\t0\t2\t358\t2\t358\t3.00e-57\t202\n",
+    );
     let search = &DISPLAY_ID_SEARCHES[4];
     assert_eq!(search.program, "tblastx");
     let short = |seed: u64| {
@@ -593,27 +606,65 @@ fn tblastx_checks_each_formats_rows_in_the_finds_of_its_own_scope() {
         letters.extend(b"AC");
         letters
     };
-    let mut reporting_end = short(42);
-    reporting_end.extend(std::iter::repeat_n(search.pad.0, search.pad.1));
-    let records = [
-        ("gb|AAQ00001.1| one", short(41)),
-        ("gb|AAQ00001.2| two", reporting_end),
-        ("lcl|qh", codons(&drawn_protein(11, 120))),
+    let padded = |mut letters: Vec<u8>| {
+        letters.extend(std::iter::repeat_n(search.pad.0, search.pad.1));
+        letters
+    };
+    let qh = ("lcl|qh", codons(&drawn_protein(11, 120)));
+    // The queries, and whether outfmt 5 alone refuses.
+    let inputs = [
+        (
+            vec![
+                ("gb|AAQ00001.1| one", short(41)),
+                ("gb|AAQ00001.2| two", short(42)),
+                ("lcl|pad", padded(Vec::new())),
+                qh.clone(),
+            ],
+            true,
+        ),
+        (
+            vec![
+                ("gb|AAQ00001.1| one", short(41)),
+                ("gb|AAQ00001.2| two", padded(short(42))),
+                qh,
+            ],
+            false,
+        ),
     ];
-    search.judged_of_records("gb|AAQ00001|", &records, &["-parse_deflines"], |argv| {
-        let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
-        assert!(
-            refuses("5"),
-            "outfmt 5 alone: the run's find ends inside the HSP"
-        );
-        assert!(
-            !refuses("6"),
-            "outfmt 6 alone: the batch's scope finds none"
-        );
-        for formats in [[("5", true), ("6", false)], [("6", false), ("5", true)]] {
-            assert_formats_as_alone(argv, &formats);
-        }
-    });
+    for (records, throws) in inputs {
+        search.judged_of_records("gb|AAQ00001|", &records, &["-parse_deflines"], |argv| {
+            let (xml, sinks, _) = search_refusing(argv, &[("5", false)]);
+            assert_eq!(
+                xml.is_err(),
+                throws,
+                "outfmt 5 alone: the run's find `.2` ends inside the HSP where it is short"
+            );
+            if !throws {
+                let xml = String::from_utf8_lossy(&sinks[0]);
+                for line in [
+                    "<Hit_id>gb|AAQ00001.2|</Hit_id>",
+                    "<Hit_def>two</Hit_def>",
+                    "<Hit_len>10202</Hit_len>",
+                ] {
+                    assert!(xml.contains(line), "outfmt 5 alone: NCBI's hit, {line}");
+                }
+            }
+            let (table, sinks, _) = search_refusing(argv, &[("6", false)]);
+            assert_eq!(
+                table,
+                Ok(()),
+                "outfmt 6 alone: the batch's scope finds none"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&sinks[0]),
+                ROWS,
+                "outfmt 6 alone: NCBI's rows"
+            );
+            for formats in [[("5", throws), ("6", false)], [("6", false), ("5", throws)]] {
+                assert_formats_as_alone(argv, &formats);
+            }
+        });
+    }
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-740, 2295-2314

@@ -2749,7 +2749,7 @@ impl ListedTitles<'_> {
 
     /// Whether the call keeps the run's scope's notes apart from one batch's
     /// (`FoundShown::keeps_scopes_apart`): its outfmt 5 then reads rows of its own
-    /// (`ReportedPrefetch::format_record_sets`).
+    /// (`report_prep::format_record_sets`).
     pub(super) fn keeps_scopes_apart(&self) -> bool {
         self.seen.keeps_scopes_apart()
     }
@@ -2806,7 +2806,7 @@ impl ListedTitles<'_> {
     /// The records that the pairwise reports write for the subjects of the final hit lists
     /// `hit_lists` whose description line shows a found query's title (`described_subject`), by
     /// (the call's query, rank), ascending, in the notes of the scope `scope` of the record set
-    /// that recounts them (`ReportedPrefetch::format_record_sets`). Not for a subject found by its
+    /// that recounts them (`report_prep::format_record_sets`). Not for a subject found by its
     /// Seq-align id (`found_at_in`, whose record the reports write) nor one whose loads give
     /// another sequence (`held`, `ReportedPrefetch::shown_records`: refused, line DBID hr2dl D-6).
     /// Empty where no description line shows one.

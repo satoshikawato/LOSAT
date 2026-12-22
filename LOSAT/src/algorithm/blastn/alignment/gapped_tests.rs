@@ -1046,3 +1046,37 @@ fn x_drops_where_mininit_passes_skip_the_vector_kernels() {
     }
     assert!(differ > 0, "NCBI's MININT kept no cell");
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4683-4712
+// No NCBI counterpart: the gaps at the ends of a traceback's script (`trim_end_gaps`): each one's
+// cost is added back, the alignment's ends move past it and the script loses it; past `Int4` the
+// cost is summed in 64 bits (`Ins(2)` at 1073741823/1073741824 costs 3221225471, which overflowed
+// the `i32` sum of before), so the score is the trimmed alignment's.
+#[test]
+fn trim_end_gaps_adds_back_each_end_gap() {
+    use crate::common::GapEditOp::{Del, Ins, Sub};
+    let mut ops = vec![Del(2), Ins(1), Sub(5), Del(1), Sub(4), Ins(3)];
+    let (score, ends) = super::trim_end_gaps(&mut ops, 10, 5, 2, (100, 200, 1000, 2000));
+    assert_eq!(score, 10 + (5 + 2 * 2) + (5 + 2) + (5 + 2 * 3));
+    assert_eq!(ends, (101, 197, 1002, 2000));
+    assert_eq!(ops, vec![Sub(5), Del(1), Sub(4)]);
+
+    let mut ops = vec![Sub(7), Ins(2)];
+    let (score, ends) = super::trim_end_gaps(
+        &mut ops,
+        -2_147_483_000,
+        1_073_741_823,
+        1_073_741_824,
+        (0, 9, 0, 7),
+    );
+    assert_eq!(score, (-2_147_483_000i64 + 3_221_225_471) as i32);
+    assert_eq!(ends, (0, 7, 0, 7));
+    assert_eq!(ops, vec![Sub(7)]);
+
+    let mut ops = vec![Sub(3)];
+    assert_eq!(
+        super::trim_end_gaps(&mut ops, 42, 5, 2, (1, 4, 1, 4)),
+        (42, (1, 4, 1, 4))
+    );
+    assert_eq!(ops, vec![Sub(3)]);
+}

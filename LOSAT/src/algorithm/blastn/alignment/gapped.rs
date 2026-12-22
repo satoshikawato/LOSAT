@@ -1331,6 +1331,10 @@ fn blast_align_packed_nucl_with_scratch(
 /// The scalar port of s_BlastAlignPackedNucl, for the calls the SIMD kernel declines: in NCBI's
 /// `Int4` for gap costs that pass `dp_fits_int4`, as before, and in 64 bits past them
 /// (PD-LOSAT-NCBI-DEFECTS exception #9999, `DpScore`).
+/// No NCBI counterpart: never inlined. The vector kernels take nearly every call, and their
+/// callers keep the small code they need around the kernel call (inlined, this port's
+/// instances made them spill registers on that path).
+#[inline(never)]
 fn blast_align_packed_nucl_scalar(
     query: &[u8],
     subject_packed: &[u8],
@@ -1799,6 +1803,10 @@ fn extend_gapped_one_direction_with_traceback_with_scratch(
 /// The scalar port of ALIGN_EX (forward half), for the calls the SIMD kernel declines: in NCBI's
 /// `Int4` for gap costs that pass `dp_fits_int4`, as before, and in 64 bits past them
 /// (PD-LOSAT-NCBI-DEFECTS exception #9999, `DpScore`).
+/// No NCBI counterpart: never inlined. The vector kernels take nearly every call, and their
+/// callers keep the small code they need around the kernel call (inlined, this port's
+/// instances made them spill registers on that path).
+#[inline(never)]
 fn extend_gapped_one_direction_with_traceback_scalar(
     q_seq: &[u8],
     s_seq: &[u8],
@@ -2471,6 +2479,10 @@ fn extend_gapped_one_direction_with_traceback_ex_with_scratch(
 /// kernel declines: in NCBI's `Int4` for gap costs that pass `dp_fits_int4`, as before, and in 64
 /// bits past them (PD-LOSAT-NCBI-DEFECTS exception #9999, `DpScore`). `len1` and `len2` are at
 /// least 1.
+/// No NCBI counterpart: never inlined. The vector kernels take nearly every call, and their
+/// callers keep the small code they need around the kernel call (inlined, this port's
+/// instances made them spill registers on that path).
+#[inline(never)]
 fn extend_gapped_reverse_with_traceback_scalar(
     q_seq: &[u8],
     s_seq: &[u8],
@@ -2951,6 +2963,71 @@ fn extend_gapped_reverse_with_traceback_scalar_as<S: DpScore>(
 
 // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_gapalign.h:69-80 (BlastGapAlignStruct reuse)
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4609-4647
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4683-4712
+/// The gaps at the two ends of a traceback's edit script: NCBI drops them, moves the alignment's
+/// ends (`ends` = `final_qs`, `final_qe`, `final_ss`, `final_se`) past them and adds back the cost
+/// of each, in `Int4`; LOSAT adds it in 64 bits (PD-LOSAT-NCBI-DEFECTS exception #9999), which is
+/// NCBI's sum wherever that fits `Int4`. Returns the score of the trimmed alignment and its ends.
+/// No NCBI counterpart: cold and never inlined (a script rarely begins or ends with a gap), so
+/// that the traceback's own code holds none of it.
+#[cold]
+#[inline(never)]
+fn trim_end_gaps(
+    ops: &mut Vec<GapEditOp>,
+    total_score: i32,
+    gap_open: i32,
+    gap_extend: i32,
+    ends: (usize, usize, usize, usize),
+) -> (i32, (usize, usize, usize, usize)) {
+    let (mut final_qs, mut final_qe, mut final_ss, mut final_se) = ends;
+    let gap_cost = |n: u32| i64::from(gap_open) + i64::from(gap_extend) * i64::from(n);
+    let mut trimmed_score = i64::from(total_score);
+    let mut start_idx = 0usize;
+    while start_idx < ops.len() {
+        match ops[start_idx] {
+            GapEditOp::Sub(_) => break,
+            GapEditOp::Del(n) => {
+                trimmed_score += gap_cost(n);
+                final_ss = final_ss.saturating_add(n as usize);
+            }
+            GapEditOp::Ins(n) => {
+                trimmed_score += gap_cost(n);
+                final_qs = final_qs.saturating_add(n as usize);
+            }
+        }
+        start_idx += 1;
+    }
+
+    let mut end_idx = ops.len();
+    while end_idx > start_idx {
+        match ops[end_idx - 1] {
+            GapEditOp::Sub(_) => break,
+            GapEditOp::Del(n) => {
+                trimmed_score += gap_cost(n);
+                final_se = final_se.saturating_sub(n as usize);
+            }
+            GapEditOp::Ins(n) => {
+                trimmed_score += gap_cost(n);
+                final_qe = final_qe.saturating_sub(n as usize);
+            }
+        }
+        end_idx -= 1;
+    }
+
+    // Match NCBI's in-place edit-script shortening; avoid cloning the retained middle slice into
+    // a new Vec.
+    if end_idx < ops.len() {
+        ops.truncate(end_idx);
+    }
+    if start_idx > 0 {
+        ops.drain(0..start_idx);
+    }
+    (
+        trimmed_score as i32,
+        (final_qs, final_qe, final_ss, final_se),
+    )
+}
+
 #[inline]
 fn debug_coords_traceback_enabled(qs: usize, ss: usize) -> bool {
     // No NCBI counterpart: debug print (LOSAT_DEBUG_COORDS, read once);
@@ -3122,56 +3199,18 @@ pub(crate) fn extend_gapped_heuristic_with_traceback_with_scratch(
     }
 
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4683-4712
-    // NCBI adds back the cost of each gap that the trimmed ends drop, in `Int4`; LOSAT adds it in
-    // 64 bits (PD-LOSAT-NCBI-DEFECTS exception #9999), which is NCBI's sum wherever that fits
-    // `Int4`. The result is the score of the trimmed alignment.
-    if !combined_edit_ops.is_empty() {
-        let gap_cost = |n: u32| i64::from(gap_open) + i64::from(gap_extend) * i64::from(n);
-        let mut trimmed_score = i64::from(total_score);
-        let mut start_idx = 0usize;
-        while start_idx < combined_edit_ops.len() {
-            match combined_edit_ops[start_idx] {
-                GapEditOp::Sub(_) => break,
-                GapEditOp::Del(n) => {
-                    trimmed_score += gap_cost(n);
-                    final_ss = final_ss.saturating_add(n as usize);
-                }
-                GapEditOp::Ins(n) => {
-                    trimmed_score += gap_cost(n);
-                    final_qs = final_qs.saturating_add(n as usize);
-                }
-            }
-            start_idx += 1;
-        }
-
-        let mut end_idx = combined_edit_ops.len();
-        while end_idx > start_idx {
-            match combined_edit_ops[end_idx - 1] {
-                GapEditOp::Sub(_) => break,
-                GapEditOp::Del(n) => {
-                    trimmed_score += gap_cost(n);
-                    final_se = final_se.saturating_sub(n as usize);
-                }
-                GapEditOp::Ins(n) => {
-                    trimmed_score += gap_cost(n);
-                    final_qe = final_qe.saturating_sub(n as usize);
-                }
-            }
-            end_idx -= 1;
-        }
-        total_score = trimmed_score as i32;
-
-        if start_idx > 0 || end_idx < combined_edit_ops.len() {
-            // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:4683-4712
-            // Match NCBI's in-place edit-script shortening; avoid cloning the
-            // retained middle slice into a new Vec.
-            if end_idx < combined_edit_ops.len() {
-                combined_edit_ops.truncate(end_idx);
-            }
-            if start_idx > 0 {
-                combined_edit_ops.drain(0..start_idx);
-            }
-        }
+    // A script that begins or ends with a gap loses those gaps (`trim_end_gaps`).
+    let gap_op = |op: Option<&GapEditOp>| op.is_some_and(|op| !matches!(op, GapEditOp::Sub(_)));
+    if gap_op(combined_edit_ops.first()) || gap_op(combined_edit_ops.last()) {
+        let (score, ends) = trim_end_gaps(
+            &mut combined_edit_ops,
+            total_score,
+            gap_open,
+            gap_extend,
+            (final_qs, final_qe, final_ss, final_se),
+        );
+        total_score = score;
+        (final_qs, final_qe, final_ss, final_se) = ends;
     }
 
     let (total_matches, total_mismatches, total_gaps, total_gap_letters) =

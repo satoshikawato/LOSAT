@@ -2168,8 +2168,8 @@ fn a_format_whose_run_ends_at_a_load_before_its_batches_stop_fails_with_that_loa
 // and outfmt 8, 9, 11 and 12 read no scope. `PRE_FETCH_SEQS_LIMIT=1` and `BATCH_SIZE=1`, queries
 // qp1 and qp2 (`pq_12`) on `xpP vpP`: outfmt 0 writes, in qp1's batch, database sequence 1's
 // record for database sequence 0 (`database::ShownRecords::scoped`), and outfmt 8 and 11 beside it
-// write their alone bytes, which their command lines give (rows `db.hlb.ps.o2.q12.8` and `.11`,
-// NCBI BLAST+ 2.17.0's bytes). The call refused the subject, as the formats that read a record by
+// write their alone bytes, which their command lines give (rows `db.hlb.ps.o2.q12.8`, `.11`,
+// `db.hlb.bp.o2.b1.8` and `.11`, NCBI BLAST+ 2.17.0's bytes). The call refused the subject, as the formats that read a record by
 // rank do (`report_prep::refuse_scoped_records`).
 #[test]
 fn the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids() {
@@ -2190,6 +2190,41 @@ fn the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids() {
         ];
         for formats in [["0", "8"], ["0", "11"], ["8", "0"]] {
             assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+        }
+    }
+}
+
+// The taxonomy-name fields and the organism report of a call of several formats write each
+// batch's record where the reports of some query batches write another database sequence's record
+// for a subject (line DBID hlb 2c-tax, review rvsx N6): `PRE_FETCH_SEQS_LIMIT=1`, `BATCH_SIZE=1`
+// and `BLASTDB=tests/seqdb/taxdb/good`, queries qp1 and qp2 in both orders (`pq_12`, `pq_21`) on
+// `xpT vpT` (taxids 10090 and 9606): outfmt 18 beside outfmt 0 or 8, and the names beside outfmt
+// 0, write their alone bytes (rows `db.hlb.ps.o2t.q12.18`, `.q21.18`, `.q12.nm`,
+// `db.hlb.bp.o2t.b1q21.18` and `.b1q12.nm`, NCBI BLAST+ 2.17.0's bytes).
+#[test]
+fn the_names_and_the_organism_report_beside_a_split_subjects_report_write_its_batch_records() {
+    let test =
+        "the_names_and_the_organism_report_beside_a_split_subjects_report_write_its_batch_records";
+    let taxdb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/seqdb/taxdb/good");
+    let taxdb = taxdb.display().to_string();
+    let vars = [
+        ("PRE_FETCH_SEQS_LIMIT", "1"),
+        ("BATCH_SIZE", "1"),
+        ("BLASTDB", taxdb.as_str()),
+    ];
+    if !lib_child_support::in_child(module_path!(), test, &vars) {
+        return;
+    }
+    let database = multidb_volumes(&["xpT", "vpT"]);
+    for program in ["blastp", "psiblast"] {
+        for query in [
+            "tests/db_search/multidb/pq_12.faa",
+            "tests/db_search/multidb/pq_21.faa",
+        ] {
+            let argv = ["losat", program, "-query", query, "-db", database.as_str()];
+            for formats in [["0", "18"], ["8", "18"], ["0", "6 sscinames"]] {
+                assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
+            }
         }
     }
 }

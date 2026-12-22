@@ -288,3 +288,112 @@ fn phi_blasts_nident_alone_is_its_seqaligns_zero() {
     let (out, _) = report(6, fields, BlastpApp::Psiblast, &lists);
     assert_eq!(out, "q1\ts1\t38\n");
 }
+
+/// A database sequence of the definition lines `lines` (the RefSeq accession of its one Seq-id,
+/// `None` for a line without one; title; taxid), parsed.
+fn parsed_lines(lines: &[(Option<&str>, &str, i32)]) -> Arc<ParsedSubject> {
+    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
+    let deflines = lines
+        .iter()
+        .map(|&(accession, title, taxid)| BlastDefline {
+            ids: accession
+                .map(|accession| {
+                    ParsedSeqId::Other(crate::seqid::model::TextseqId {
+                        accession: Some(accession.as_bytes().to_vec()),
+                        version: Some(1),
+                        ..Default::default()
+                    })
+                })
+                .into_iter()
+                .collect(),
+            title: Some(title.as_bytes().to_vec()),
+            taxid: Some(taxid),
+            ..BlastDefline::default()
+        })
+        .collect();
+    let set = DeflineSet {
+        deflines,
+        utf8: false,
+    };
+    Arc::new(ParsedSubject::new(set).unwrap())
+}
+
+// Line DBID hlb 2c-tax (review rvsx S2): the organism report finds a pair's batch holder where
+// the rows do (`TabularSubjects::pair_record`), with the holder's definition lines, and asks for
+// the reads again of a holder whose walk meets a line without a Seq-id
+// (`SeenRecords::may_have_lineless_holder`), though no subject's own record has one.
+#[test]
+fn the_organism_report_finds_each_pairs_batch_holder() {
+    use crate::report::tax_report::{SeenRecord, SeenRecords, TaxHsp, TaxQuery};
+    let own = [
+        Some(parsed_lines(&[(Some("NP_000101"), "alpha", 9606)])),
+        Some(parsed_lines(&[(Some("NP_000102"), "beta", 9606)])),
+    ];
+    let holder = parsed_lines(&[(Some("NP_000110"), "g1", 9606), (None, "g2", 10090)]);
+    // The reports of query 1's batch write the holder for subject 0.
+    let records: Vec<crate::report::pairwise::FoundRecord> = vec![((1, 0), Arc::clone(&holder))];
+    let held_length = |q_idx: usize, s_idx: usize| (q_idx == 1 && s_idx == 0).then_some(80);
+    let hit_loads = crate::report::db_subject::HitLoads::default();
+    let no_length = |_: usize| 0;
+    let subjects = |held: bool| TabularSubjects::Database {
+        ids: &[],
+        accessions: &[],
+        ordinals: &[0, 1],
+        oids: crate::seqdb::OidMap::unrestricted(),
+        titles: &[],
+        parsed: &own,
+        sources: &[],
+        length: &no_length,
+        taxonomy: &[],
+        loads: &hit_loads,
+        seen: Default::default(),
+        held: held.then_some((
+            crate::report::pairwise::FoundRecords::new(&records),
+            &held_length as &dyn Fn(_, _) -> _,
+            None,
+        )),
+    };
+    let hsps = || {
+        Some(
+            (0..2)
+                .map(|subject| TaxHsp {
+                    subject,
+                    evalue: 1e-10,
+                    bit_score: 50.0,
+                })
+                .collect(),
+        )
+    };
+    let queries = [
+        TaxQuery {
+            title: b"q0",
+            length: 10,
+            hsps: hsps(),
+        },
+        TaxQuery {
+            title: b"q1",
+            length: 10,
+            hsps: hsps(),
+        },
+    ];
+    let with_held = subjects(true);
+    let holders = holder_tax_lines(&with_held, &queries, None).unwrap();
+    let scopes = TaxScopes {
+        subjects: &with_held,
+        query_of: None,
+        holders: Some(&holders),
+    };
+    assert!(scopes.may_have_lineless_holder());
+    assert!(scopes.of(0, 0).is_none());
+    assert!(scopes.of(0, 1).is_none());
+    assert!(scopes.of(1, 1).is_none());
+    match scopes.of(1, 0) {
+        Some(SeenRecord::Holder { record, deflines }) => {
+            assert!(std::ptr::eq(record, &*holder));
+            assert_eq!(deflines, holder.tax_deflines(true).as_slice());
+        }
+        _ => panic!("query 1's report finds subject 0's batch holder"),
+    }
+    // Without `held`, the reports write no holder.
+    assert!(holder_tax_lines(&subjects(false), &queries, None).is_none());
+}

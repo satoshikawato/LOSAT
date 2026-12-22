@@ -324,33 +324,41 @@ fn consecutive_hsps_of_a_found_subject_give_one_row() {
 /// PD-LOSAT-NCBI-DEFECTS); its later HSPs read it again, as NCBI's do. A sequence whose first
 /// line has no Seq-id (x1 OID3) writes no row and is read again at each HSP. Both text and HTML
 /// forms follow the same rule.
-#[test]
-fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
-    use crate::report::db_subject::ParsedSubject;
-    use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
-    let refseq = |accession: &str| {
-        vec![ParsedSeqId::Other(crate::seqid::model::TextseqId {
+/// The Seq-ids of a RefSeq protein `accession`.1.
+fn refseq(accession: &str) -> Vec<crate::seqid::ParsedSeqId> {
+    vec![crate::seqid::ParsedSeqId::Other(
+        crate::seqid::model::TextseqId {
             accession: Some(accession.as_bytes().to_vec()),
             version: Some(1),
             ..Default::default()
-        })]
+        },
+    )]
+}
+
+/// A database sequence of the definition lines `lines` (Seq-ids, title, taxid), parsed.
+fn parsed_subject(
+    lines: Vec<(Vec<crate::seqid::ParsedSeqId>, &str, i32)>,
+) -> crate::report::db_subject::ParsedSubject {
+    use crate::seqid::{BlastDefline, DeflineSet};
+    let deflines = lines
+        .into_iter()
+        .map(|(ids, title, taxid)| BlastDefline {
+            ids,
+            title: Some(title.as_bytes().to_vec()),
+            taxid: Some(taxid),
+            ..BlastDefline::default()
+        })
+        .collect();
+    let set = DeflineSet {
+        deflines,
+        utf8: false,
     };
-    let subject = |lines: Vec<(Vec<ParsedSeqId>, &str, i32)>| {
-        let deflines = lines
-            .into_iter()
-            .map(|(ids, title, taxid)| BlastDefline {
-                ids,
-                title: Some(title.as_bytes().to_vec()),
-                taxid: Some(taxid),
-                ..BlastDefline::default()
-            })
-            .collect();
-        let set = DeflineSet {
-            deflines,
-            utf8: false,
-        };
-        Some(std::sync::Arc::new(ParsedSubject::new(set).unwrap()))
-    };
+    crate::report::db_subject::ParsedSubject::new(set).unwrap()
+}
+
+#[test]
+fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
+    let subject = |lines| Some(std::sync::Arc::new(parsed_subject(lines)));
     let parsed = [
         subject(vec![
             (refseq("NP_000110"), "g1", 9606),
@@ -1229,4 +1237,205 @@ fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts
     );
     let text = String::from_utf8(posts.text()).unwrap();
     (posts, text)
+}
+
+/// The records that the scope finds in subjects' places (`SeenRecords`): the batch holder of
+/// each subject by its index (`None`: its own record), in every query's report, with the lines
+/// that `holders` made of it.
+struct Held<'q> {
+    holders: &'q HolderTaxLines,
+    by_subject: Vec<Option<&'q crate::report::db_subject::ParsedSubject>>,
+}
+
+impl<'q> SeenRecords<'q> for Held<'q> {
+    fn of(&self, _query: usize, subject: usize) -> Option<SeenRecord<'q>> {
+        Some(
+            self.holders
+                .seen(self.by_subject.get(subject).copied().flatten()?),
+        )
+    }
+
+    fn may_have_lineless_holder(&self) -> bool {
+        self.holders.lineless()
+    }
+}
+
+/// The holder lines of `holders` (blastp's walk of the reported pairs adds each holder,
+/// `algorithm::blastp::tabular::holder_tax_lines`).
+fn holder_lines(holders: &[&crate::report::db_subject::ParsedSubject]) -> HolderTaxLines {
+    let mut lines = HolderTaxLines::default();
+    for holder in holders {
+        lines.add(holder, true);
+    }
+    lines
+}
+
+/// The organism report's rows (` NP_` lines) of `out`.
+fn np_rows(out: &[u8]) -> Vec<&[u8]> {
+    out.split(|&b| b == b'\n')
+        .filter(|row| row.starts_with(b" NP_"))
+        .collect()
+}
+
+// Line DBID hlb 2c-tax (review rvsx S2): the holder arms of `SeenSubjects`. A batch holder whose
+// walk meets a line without a Seq-id is read again at the subject's next HSP, its rows written
+// once, though no own record of the table has such a line (`may_have_lineless_holder`).
+#[test]
+fn a_batch_holder_with_a_line_without_a_seq_id_is_read_again() {
+    let own = [
+        Some(std::sync::Arc::new(parsed_subject(vec![(
+            refseq("NP_000101"),
+            "alpha",
+            9606,
+        )]))),
+        Some(std::sync::Arc::new(parsed_subject(vec![(
+            refseq("NP_000102"),
+            "beta",
+            9606,
+        )]))),
+    ];
+    let holder = parsed_subject(vec![
+        (refseq("NP_000110"), "g1", 9606),
+        (vec![], "g2", 10090),
+    ]);
+    let queries = [TaxQuery {
+        title: b"x1",
+        length: 150,
+        hsps: Some(vec![
+            hsp(0, 2.2, 15.4),
+            hsp(0, 5.2, 14.6),
+            hsp(1, 3.0, 15.0),
+        ]),
+    }];
+    let source = crate::report::defline::SourceTaxname::Unnamed;
+    let plain = |subject: usize| TaxPlain::Stored {
+        oid: crate::seqdb::Oid::of_unrestricted(subject as u32),
+        title: b"",
+        source: &source,
+        taxid: 9606,
+    };
+    let table = SubjectTable::new(&queries, &own, plain, true, None, "BLASTP");
+    assert!(!table.may_have_lineless_line());
+    let holders = holder_lines(&[&holder]);
+    let held = Held {
+        holders: &holders,
+        by_subject: vec![Some(&holder), None],
+    };
+    let seen = SeenSubjects {
+        inner: &table,
+        records: &held,
+        query: 0,
+    };
+    let names = names(Some("of18"));
+    let (out, steps) = report(&seen, queries[0].hsps.as_deref().unwrap(), names.as_ref());
+    let want: [&[u8]; 2] = [
+        b" NP_000110 g1                                                                          15.4  2.2     ",
+        b" NP_000102 beta                                                                        15.0  3.0     ",
+    ];
+    assert_eq!(np_rows(&out), want, "{}", String::from_utf8_lossy(&out));
+    let read = |subject| Step::Read {
+        subject,
+        title_again: true,
+    };
+    assert_eq!(steps, [read(0), Step::LookUp(9606), read(0), read(1)]);
+}
+
+// Line DBID hlb 2c-tax (review rvsx S2): where the subject's own record has a line without a
+// Seq-id and its batch holder has none, the holder's walk decides: the subject is shown and its
+// next HSP is skipped, not read again.
+#[test]
+fn a_batch_holder_without_a_lineless_line_is_shown_where_the_own_record_has_one() {
+    let own = [Some(std::sync::Arc::new(parsed_subject(vec![
+        (refseq("NP_000110"), "g1", 9606),
+        (vec![], "g2", 10090),
+    ])))];
+    let holder = parsed_subject(vec![(refseq("NP_000101"), "alpha", 9606)]);
+    let queries = [TaxQuery {
+        title: b"x1",
+        length: 150,
+        hsps: Some(vec![hsp(0, 2.2, 15.4), hsp(0, 5.2, 14.6)]),
+    }];
+    let source = crate::report::defline::SourceTaxname::Unnamed;
+    let plain = |subject: usize| TaxPlain::Stored {
+        oid: crate::seqdb::Oid::of_unrestricted(subject as u32),
+        title: b"",
+        source: &source,
+        taxid: 9606,
+    };
+    let table = SubjectTable::new(&queries, &own, plain, true, None, "BLASTP");
+    assert!(table.meets_lineless_line(0));
+    let holders = holder_lines(&[&holder]);
+    assert!(!holders.lineless());
+    let held = Held {
+        holders: &holders,
+        by_subject: vec![Some(&holder)],
+    };
+    let seen = SeenSubjects {
+        inner: &table,
+        records: &held,
+        query: 0,
+    };
+    let names = names(Some("of18"));
+    let (out, steps) = report(&seen, queries[0].hsps.as_deref().unwrap(), names.as_ref());
+    let want: [&[u8]; 1] = [
+        b" NP_000101 alpha                                                                       15.4  2.2     ",
+    ];
+    assert_eq!(np_rows(&out), want, "{}", String::from_utf8_lossy(&out));
+    assert_eq!(
+        steps,
+        [
+            Step::Read {
+                subject: 0,
+                title_again: true
+            },
+            Step::LookUp(9606)
+        ]
+    );
+}
+
+// Line DBID hlb 2c-tax (review rvsx S2): where every load that looks a positive taxid up throws,
+// the read of a subject whose batch holder has a positive taxid throws (its HSPs are left out),
+// and that of a subject whose holder has none does not, whatever the subjects' own records have.
+#[test]
+fn a_batch_holder_with_a_positive_taxid_throws_where_such_loads_throw() {
+    let source = crate::report::defline::SourceTaxname::Unnamed;
+    let queries = [TaxQuery {
+        title: b"q",
+        length: 10,
+        hsps: Some(vec![hsp(0, 1e-50, 150.0), hsp(1, 1e-40, 120.0)]),
+    }];
+    // The own records: subject 0 looks no taxid up, subject 1 looks 9606 up.
+    let plain = |subject: usize| TaxPlain::Stored {
+        oid: crate::seqdb::Oid::of_unrestricted(subject as u32),
+        title: b"title",
+        source: &source,
+        taxid: [0, 9606][subject],
+    };
+    let with_taxid = parsed_subject(vec![(refseq("NP_000110"), "g1", 9606)]);
+    let without = parsed_subject(vec![(refseq("NP_000111"), "g2", 0)]);
+    let holders = holder_lines(&[&with_taxid, &without]);
+    let held = Held {
+        holders: &holders,
+        by_subject: vec![Some(&with_taxid), Some(&without)],
+    };
+    let steps_of = |throws: bool| {
+        let table = SubjectTable::new(&queries, &[], plain, true, None, "BLASTP")
+            .with_loads_that_throw(throws);
+        let seen = SeenSubjects {
+            inner: &table,
+            records: &held,
+            query: 0,
+        };
+        let hsps = queries[0].hsps.as_deref().unwrap();
+        report_of(hsps, &seen, &mut lookups(None), false).unwrap().0
+    };
+    let read = |subject| Step::Read {
+        subject,
+        title_again: true,
+    };
+    assert_eq!(steps_of(true), [read(1), Step::LookUp(0)]);
+    assert_eq!(
+        steps_of(false),
+        [read(0), Step::LookUp(9606), read(1), Step::LookUp(0)]
+    );
 }

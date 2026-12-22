@@ -36,6 +36,7 @@ use crate::report::tabular::{
     TabularHsp, TabularKind, TabularNames, TabularQuery, TabularRows, TabularSpec, TabularSubject,
     TabularTaxonomy, TabularWriter,
 };
+use crate::report::tax_report::HolderTaxLines;
 
 /// What the report needs besides the final hit lists (`Copy`: PHI-BLAST's report writes one view
 /// of it for each query, `report_write::write_custom_tabular`).
@@ -152,6 +153,18 @@ pub(super) enum TabularSubjects<'a> {
             Option<usize>,
         )>,
     },
+}
+
+/// The record that the reports of a query's batch write for a subject
+/// (`TabularSubjects::pair_record`).
+#[derive(Clone, Copy)]
+enum PairRecord<'a> {
+    /// The query Bioseq that NCBI's scope finds for it (`report::query_bioseq`).
+    Found(&'a crate::report::shown_bioseq::FoundBioseq),
+    /// The holder that those reports only write for it, with its length (line DBID hlb).
+    Holder(usize, &'a ParsedSubject),
+    /// Its own record.
+    Own,
 }
 
 /// The values of one subject that its rows show (`TabularSubject` without the coverages).
@@ -385,8 +398,8 @@ impl<'a> TabularSubjects<'a> {
     }
 
     /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the
-    /// query Bioseq that NCBI's scope finds for it there (`seen_at`), else those of the holder
-    /// that the reports of that query's batch only write for it (`holder_values`), else its own.
+    /// record that the reports of that query's batch write for it (`pair_record`): a query
+    /// Bioseq's, a holder's (`holder_values`) or its own.
     fn values_for(
         &self,
         q_idx: usize,
@@ -394,20 +407,38 @@ impl<'a> TabularSubjects<'a> {
         spec: &TabularSpec,
         app: BlastpApp,
     ) -> Result<SubjectValues<'a>> {
-        if let Some(bioseq) = self.seen_at(q_idx, s_idx) {
-            return Ok(SubjectValues::of_query_bioseq(
+        match self.pair_record(q_idx, s_idx) {
+            PairRecord::Found(bioseq) => Ok(SubjectValues::of_query_bioseq(
                 bioseq,
                 spec.needs().all_deflines,
-            ));
+            )),
+            PairRecord::Holder(length, record) => {
+                self.values(s_idx, Some((length, record)), spec, app)
+            }
+            PairRecord::Own => self.values(s_idx, None, spec, app),
         }
-        self.values(s_idx, self.batch_holder(q_idx, s_idx), spec, app)
+    }
+
+    /// The record that the reports of the batch of the call's query `q_idx` write for subject
+    /// `s_idx` (`PairRecord`): the query Bioseq that NCBI's scope finds for it there (`seen_at`),
+    /// else the holder that those reports only write for it (`batch_holder`), else its own. The
+    /// one order of the rows (`values_for`) and the organism report (`TaxScopes`,
+    /// `holder_tax_lines`).
+    fn pair_record(&self, q_idx: usize, s_idx: usize) -> PairRecord<'a> {
+        if let Some(bioseq) = self.seen_at(q_idx, s_idx) {
+            return PairRecord::Found(bioseq);
+        }
+        match self.batch_holder(q_idx, s_idx) {
+            Some((length, record)) => PairRecord::Holder(length, record),
+            None => PairRecord::Own,
+        }
     }
 
     /// The holder that the reports of the batch of the call's query `q_idx` only write for subject
     /// `s_idx` (`held`; line DBID hlb, `blast_engine::report_prep::HeldLetters::batch_holder`) and
     /// its length: `None` where those reports write the subject's own record, and for a record of
-    /// `held` whose pair's letters the reports do not read (a found query's description). The
-    /// rows (`values_for`) and the organism report (`TaxScopes`) read it.
+    /// `held` whose pair's letters the reports do not read (a found query's description)
+    /// (`pair_record`).
     fn batch_holder(&self, q_idx: usize, s_idx: usize) -> Option<(usize, &'a ParsedSubject)> {
         match *self {
             TabularSubjects::Database {
@@ -867,7 +898,7 @@ pub(super) fn write_blastp_tax_report(
         })
         .collect();
     let (parsed, plain, loads) = tax_subjects(tab);
-    let holders = HolderLines::of(&tab.subjects, &queries, None);
+    let holders = holder_tax_lines(&tab.subjects, &queries, None);
     let seen = TaxScopes {
         subjects: &tab.subjects,
         query_of: None,
@@ -891,16 +922,15 @@ pub(super) fn write_blastp_tax_report(
 }
 
 /// The records that NCBI's scope of each query's batch finds in subjects' places in the organism
-/// report (`tax_report::SeenRecords`), as the rows read them (`TabularSubjects::values_for`): a
-/// query Bioseq (`seen_at`), else the batch holder (`TabularSubjects::batch_holder`), whose
-/// definition lines `holders` holds (`None` where no reported pair has one: a call without such a
-/// holder pays one test per HSP where it asks for a query Bioseq).
+/// report (`tax_report::SeenRecords`), as the rows read them (`TabularSubjects::pair_record`): a
+/// query Bioseq, else the batch holder, whose definition lines `holders` holds (`None` where no
+/// reported pair has one).
 struct TaxScopes<'t, 's> {
     subjects: &'t TabularSubjects<'s>,
     /// The call's query of each report (psiblast `-phi_pattern`'s occurrences,
     /// `write_phi_tax_report`), `None` where each report is the call's query's.
     query_of: Option<&'t [usize]>,
-    holders: Option<&'t HolderLines>,
+    holders: Option<&'t HolderTaxLines>,
 }
 
 impl<'t, 's: 't> crate::report::tax_report::SeenRecords<'t> for TaxScopes<'t, 's> {
@@ -912,60 +942,43 @@ impl<'t, 's: 't> crate::report::tax_report::SeenRecords<'t> for TaxScopes<'t, 's
     ) -> Option<crate::report::tax_report::SeenRecord<'t>> {
         use crate::report::tax_report::SeenRecord;
         let query = self.query_of.map_or(query, |query_of| query_of[query]);
-        if let Some(bioseq) = self.subjects.seen_at(query, subject) {
-            return Some(SeenRecord::Found(bioseq));
+        match self.subjects.pair_record(query, subject) {
+            PairRecord::Found(bioseq) => Some(SeenRecord::Found(bioseq)),
+            PairRecord::Holder(_, record) => Some(
+                self.holders
+                    .expect("`holder_tax_lines` adds the holder of every reported pair")
+                    .seen(record),
+            ),
+            PairRecord::Own => None,
         }
-        let holders = self.holders?;
-        let (_, record) = self.subjects.batch_holder(query, subject)?;
-        // `HolderLines::of` made the lines of every reported pair's holder.
-        let deflines = holders.lines.get(&std::ptr::from_ref(record))?;
-        Some(SeenRecord::Holder { record, deflines })
     }
 
     fn may_have_lineless_holder(&self) -> bool {
-        self.holders.is_some_and(|holders| holders.lineless)
+        self.holders.is_some_and(HolderTaxLines::lineless)
     }
 }
 
-/// The definition lines of the batch holders of an organism report's reported pairs
-/// (`TaxScopes`), as the report shows them (`ParsedSubject::tax_deflines`), made once per holder
-/// record (keyed by its address), and whether the walk of one meets a line without a Seq-id.
-struct HolderLines {
-    lines:
-        std::collections::HashMap<*const ParsedSubject, Vec<crate::report::tax_report::TaxDefline>>,
-    lineless: bool,
-}
-
-impl HolderLines {
-    /// The lines of the holders of the pairs of `queries`' HSPs whose scope finds no query Bioseq
-    /// (`TaxScopes::of`; `query_of` as there), `None` where the reports of `subjects` write no
-    /// holder (`TabularSubjects::batch_holder`): without `held`, no pair is read.
-    fn of(
-        subjects: &TabularSubjects<'_>,
-        queries: &[crate::report::tax_report::TaxQuery<'_>],
-        query_of: Option<&[usize]>,
-    ) -> Option<Self> {
-        if !matches!(subjects, TabularSubjects::Database { held: Some(_), .. }) {
-            return None;
-        }
-        let mut lines = std::collections::HashMap::new();
-        let mut lineless = false;
-        for (report, query) in queries.iter().enumerate() {
-            let q_idx = query_of.map_or(report, |query_of| query_of[report]);
-            for hsp in query.hsps.iter().flatten() {
-                if subjects.seen_at(q_idx, hsp.subject).is_some() {
-                    continue;
-                }
-                if let Some((_, record)) = subjects.batch_holder(q_idx, hsp.subject) {
-                    lines.entry(std::ptr::from_ref(record)).or_insert_with(|| {
-                        lineless |= record.tax_walk_meets_lineless_line();
-                        record.tax_deflines(true)
-                    });
-                }
+/// The definition lines of the batch holders of the pairs of `queries`' HSPs (`TaxScopes`;
+/// `query_of` as there), `None` where the reports of `subjects` write no holder
+/// (`TabularSubjects::batch_holder`): without `held`, no pair is read.
+fn holder_tax_lines(
+    subjects: &TabularSubjects<'_>,
+    queries: &[crate::report::tax_report::TaxQuery<'_>],
+    query_of: Option<&[usize]>,
+) -> Option<HolderTaxLines> {
+    if !matches!(subjects, TabularSubjects::Database { held: Some(_), .. }) {
+        return None;
+    }
+    let mut lines = HolderTaxLines::default();
+    for (report, query) in queries.iter().enumerate() {
+        let q_idx = query_of.map_or(report, |query_of| query_of[report]);
+        for hsp in query.hsps.iter().flatten() {
+            if let PairRecord::Holder(_, record) = subjects.pair_record(q_idx, hsp.subject) {
+                lines.add(record, true);
             }
         }
-        (!lines.is_empty()).then_some(HolderLines { lines, lineless })
     }
+    (!lines.is_empty()).then_some(lines)
 }
 
 /// The organism report's HSPs of the final hit list `hit_list` (`TaxHsp`), in its order.
@@ -1075,7 +1088,7 @@ pub(super) fn write_phi_tax_report(
         }
     }
     let (parsed, plain, loads) = tax_subjects(tab);
-    let holders = HolderLines::of(&tab.subjects, &queries, Some(query_of.as_slice()));
+    let holders = holder_tax_lines(&tab.subjects, &queries, Some(query_of.as_slice()));
     let seen = TaxScopes {
         subjects: &tab.subjects,
         query_of: Some(query_of.as_slice()),

@@ -439,13 +439,69 @@ where
     }
 }
 
+/// The definition lines of the batch holders of an organism report's reported pairs
+/// (`SeenRecord::Holder`), as the report shows them (`ParsedSubject::tax_deflines`), made once
+/// per holder record (keyed by its address), and whether the walk of one meets a line without a
+/// Seq-id (`SeenRecords::may_have_lineless_holder`). The program's walk of the reported pairs
+/// adds them (blastp: `algorithm::blastp::tabular::TaxScopes`).
+#[derive(Default)]
+pub(crate) struct HolderTaxLines {
+    lines:
+        std::collections::HashMap<*const crate::report::db_subject::ParsedSubject, Vec<TaxDefline>>,
+    lineless: bool,
+}
+
+impl HolderTaxLines {
+    /// Adds the lines of the holder `record` (a protein where `protein`), once per record.
+    pub(crate) fn add(&mut self, record: &crate::report::db_subject::ParsedSubject, protein: bool) {
+        let lineless = &mut self.lineless;
+        self.lines
+            .entry(std::ptr::from_ref(record))
+            .or_insert_with(|| {
+                *lineless |= record.tax_walk_meets_lineless_line();
+                record.tax_deflines(protein)
+            });
+    }
+
+    /// Whether no holder was added.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// Whether the walk of an added holder's definition lines meets a line without a Seq-id.
+    pub(crate) fn lineless(&self) -> bool {
+        self.lineless
+    }
+
+    /// The record that the scope finds where it finds the holder `record`, with the lines that
+    /// `add` made of it (a holder not added fails loudly: the walk that adds the holders and the
+    /// report read the same pairs).
+    pub(crate) fn seen<'q>(
+        &'q self,
+        record: &'q crate::report::db_subject::ParsedSubject,
+    ) -> SeenRecord<'q> {
+        let deflines = self
+            .lines
+            .get(&std::ptr::from_ref(record))
+            .expect("the walk of the reported pairs adds every holder that the report reads");
+        SeenRecord::Holder { record, deflines }
+    }
+}
+
 /// The subjects of one query's report where NCBI's scope finds another record for some of them
 /// (`SeenRecords::of`). A query's Bioseq: such a subject's one line is the query record's
 /// (`FoundBioseq::tax_deflines`), its read loads nothing and does not throw. A batch holder: its
-/// lines are the holder's, its read loads it, throws where every load that looks a positive taxid
-/// up throws and the holder's does, and meets a line without a Seq-id where the holder's walk does.
-/// Either way its Seq-align id, which `same` compares, and its name in LOSAT's refusals are its own
-/// (taxFormat.cpp:989-993 compares the Seq-aligns' ids).
+/// lines are the holder's; the batch's scope already holds it (its own read earlier in the batch
+/// loaded it, and the subject's Seq-align id matches it weakly), so the subject's read finds it and
+/// reads its definition lines (`Step::Read`); that read throws where every load that looks a
+/// positive taxid up throws and the holder's does, and meets a line without a Seq-id where the
+/// holder's walk does. Either way its Seq-align id, which `same` compares, and its name in LOSAT's
+/// refusals are its own (taxFormat.cpp:989-993 compares the Seq-aligns' ids), and so are the keys
+/// of its reads (`Step::Read`'s subject, whose texts `ReadCursor::subject_read` and
+/// `query_warnings::TitleDecodes::write_read` write). For a holder these give NCBI's texts
+/// because LOSAT refuses the holder pairs whose load texts differ
+/// (`common::database::ShownHolders::shown`) and, in a database with parsed Seq-ids, the titles
+/// with a byte outside ' ' to '~' (`common::database::check_reported_title`).
 struct SeenSubjects<'s, 'q> {
     inner: &'s dyn TaxSubjects,
     records: &'s dyn SeenRecords<'q>,
@@ -1167,7 +1223,7 @@ impl TaxReport {
         subjects: &dyn TaxSubjects,
         mut lookups: TaxLookups,
         html: bool,
-        seen: Option<SeenBioseqs<'_, 'q>>,
+        seen: Option<&dyn SeenRecords<'q>>,
     ) -> Result<Self> {
         let mut reports = Vec::with_capacity(queries.len());
         for (q_idx, query) in queries.iter().enumerate() {
@@ -1464,7 +1520,7 @@ pub fn report_batch<'a, 'q>(
     program: &str,
     app: Option<&str>,
     html: bool,
-    seen: Option<SeenBioseqs<'_, 'q>>,
+    seen: Option<&dyn SeenRecords<'q>>,
     unread: &[Vec<usize>],
 ) -> Result<TaxReport> {
     let table = SubjectTable::new(queries, parsed, plain, protein, loads, program)
@@ -1482,11 +1538,6 @@ pub fn report_batch<'a, 'q>(
         seen,
     )
 }
-
-/// The record that NCBI's scope finds in a subject's place in the report of a query, by the
-/// batch's query and the subject's index (`SeenRecords`): a query Bioseq
-/// (`report::query_bioseq::FoundFrom`, a function of the pair) or a batch holder.
-pub type SeenBioseqs<'s, 'q> = &'s dyn SeenRecords<'q>;
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:979-1034
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1040-1055

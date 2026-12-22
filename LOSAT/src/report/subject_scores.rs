@@ -139,7 +139,13 @@ impl SubjectScores {
                     .zip(&occurrences[start..])
                     .take_while(|&(hit, &occurrence)| (hit.hit.q_idx, occurrence) == key)
                     .count();
-            push_table(&mut scores, &hits[start..end], Some(key.1), report, &query_length);
+            push_table(
+                &mut scores,
+                &hits[start..end],
+                Some(key.1),
+                report,
+                &query_length,
+            );
             start = end;
         }
         scores
@@ -160,8 +166,7 @@ fn push_table(
     };
     let q_idx = query[0].hit.q_idx;
     let indexed: Vec<_> = query.iter().enumerate().collect();
-    let Some(group) =
-        QueryGroup::sorted(&indexed, &[], joins, report.sort, (report.tblastx, &[]))
+    let Some(group) = QueryGroup::sorted(&indexed, &[], joins, report.sort, (report.tblastx, &[]))
     else {
         return;
     };

@@ -4570,8 +4570,9 @@ fn read_batch_titles(
             // prefetch's loads, except in the batch's own posts, which its failure writes: a stop
             // of the prefetch comes before every load that posts (`shared::TitlePosts`), and the
             // failures before it before any load.
-            let titled = match database.batch_title_parts(aligned(), utf8.is_some(), title_prefetch)
-            {
+            // Whether the batch posted it on the diagnostics (not for the archive alone).
+            let utf8_posted = utf8.as_ref().is_some_and(Posts::has_text);
+            let titled = match database.batch_title_parts(aligned(), utf8_posted, title_prefetch) {
                 Ok(titled) => titled,
                 Err(error) => return refused(outputs, done, warnings, error),
             };
@@ -4598,7 +4599,7 @@ fn read_batch_titles(
                     );
                     let titled = match failure.title_posts(
                         &database.db,
-                        utf8.is_some(),
+                        utf8.as_ref().is_some_and(Posts::has_text),
                         args.app().name(),
                     ) {
                         Ok(titled) => titled,

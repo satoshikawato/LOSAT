@@ -13649,8 +13649,10 @@ fn search_call<'a>(
     // (`posts_as_made`, deltablast's calls), the warning is written here, before the
     // search of the batch's next query, round 1's PSSM files and the batch's prefetch; elsewhere
     // with the reader messages of the batch, before its first query's report (`report_call`).
+    // Its prefetch's posts are written as made too, with the archive's handle (below): the
+    // archive saves them (`CallUtf8::post`'s `archive_prefetches`).
     if posts_as_made(&args) {
-        if let Some((_, posts)) = reads.header_read(args.formatter_app().ncbi_name()) {
+        if let Some((_, posts)) = reads.header_read(args.formatter_app().ncbi_name(), true) {
             posts.write(&mut *outputs.diagnostics, args.archive.as_ref())?;
         }
     }
@@ -15149,7 +15151,11 @@ fn report_call(
         prefetched.posts,
         prefetched.archive_prefetches,
         |query| reports.reader_warnings.get(query).map_or(0, Vec::len),
-        reads.header_read(args.formatter_app().ncbi_name()),
+        // deltablast's prefetch posts were written as made, with the archive's handle (above).
+        reads.header_read(
+            args.formatter_app().ncbi_name(),
+            prefetched.archive_prefetches || posts_as_made(&args),
+        ),
         // The search's first request of the database's OIDs, in the call's first searched batch
         // (NCBI does not search a batch of invalid queries only; none where the call searches
         // no batch): NCBI's lines of the alias files' id lists where it builds the OID list there

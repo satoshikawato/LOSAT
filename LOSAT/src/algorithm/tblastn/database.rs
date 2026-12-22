@@ -902,15 +902,18 @@ impl<'a> CallReads<'a> {
     /// the first query of the batch that read it, a reported one (of the `reported` queries), with
     /// the posts that follow the reader's messages of the batch (`query_warnings::query_posts`),
     /// where the run has not posted it (a load of the model of the loads may have,
-    /// `shared::load_read_texts`).
+    /// `shared::load_read_texts`: then for the BLAST archive alone, where its run makes the read
+    /// and not that load, of `archive_prefetches`, `shared::CallUtf8::post`).
     pub(super) fn header_read(
         &self,
         reported: usize,
+        archive_prefetches: bool,
     ) -> Option<(usize, crate::report::diag_log::Posts)> {
         self.utf8.post(
             self.database.map(|database| &database.db),
             Some(PROGRAM_NAME),
             reported,
+            archive_prefetches,
         )
     }
 

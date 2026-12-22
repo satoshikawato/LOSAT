@@ -1576,13 +1576,36 @@ impl Utf8Read {
         }
     }
 
-    /// `post` of the read `read`, where there is one.
+    /// `post` of this read; else, where a load of the model of the loads posted the warning
+    /// before and the call's BLAST archive does not save that load's posts
+    /// (`SeqDb::take_archive_utf8_post`: a report's load, or a prefetch's unless
+    /// `archive_prefetches`: a run of the archive alone prefetches too,
+    /// `PrefetchFormat::reads_at`), the warning of this read for that archive alone
+    /// (`Posts::archive_alone`, which shows nothing on the diagnostics: `Posts::has_text` tells
+    /// the post of `post`), once. The one producer of both.
+    pub(crate) fn run_post(
+        &self,
+        db: &SeqDb,
+        program: Option<&str>,
+        archive_prefetches: bool,
+    ) -> Option<crate::report::diag_log::Posts> {
+        self.post(db, program).or_else(|| {
+            db.take_archive_utf8_post(archive_prefetches).then(|| {
+                crate::report::diag_log::Posts::archive_alone(
+                    crate::seqid::ber::utf8_string_warning(program, &self.path),
+                )
+            })
+        })
+    }
+
+    /// `run_post` of the read `read`, where there is one, in a program whose BLAST archive is
+    /// written without the prefetch (every application's but psiblast's, `PrefetchFormat`).
     pub(crate) fn post_of(
         read: Option<&Utf8Read>,
         db: &SeqDb,
         program: Option<&str>,
     ) -> Option<crate::report::diag_log::Posts> {
-        read?.post(db, program)
+        read?.run_post(db, program, false)
     }
 
     /// The first read of a batch's read of its reported sequences' titles where NCBI makes its
@@ -1669,15 +1692,18 @@ impl CallUtf8 {
 
     /// NCBI's warning of the read in the first query of its batch, where that batch is reported
     /// (its first query below `reported`) and the run has not posted it (`Utf8Read::post`), with
-    /// the post prefix `program`.
+    /// the post prefix `program`; else that warning for the call's BLAST archive alone, where a
+    /// load of the model of the loads posted it before (`Utf8Read::run_post`, of
+    /// `archive_prefetches`).
     pub(crate) fn post(
         &self,
         db: Option<&SeqDb>,
         program: Option<&str>,
         reported: usize,
+        archive_prefetches: bool,
     ) -> Option<(usize, crate::report::diag_log::Posts)> {
         let (query, read) = self.0.get().filter(|(query, _)| *query < reported)?;
-        Some((*query, read.post(db?, program)?))
+        Some((*query, read.run_post(db?, program, archive_prefetches)?))
     }
 
     /// NCBI's warning of the read where the failed batch whose first query is `batch` made it
@@ -3926,10 +3952,11 @@ impl<'a> HeaderReader<'a> {
     /// the batch's fetches and Seq-aligns (`note_earlier`), then the reader's own (`read_header`,
     /// in their order: the programs' `read_titles` read in NCBI's). The scope's reads come after
     /// them, at the loads (`ParsedSubject::scope_utf8`). NCBI's warning names it; `None` where
-    /// the run has posted it.
+    /// no read names it any more (`SeqDb::names_utf8_reads`: the run has posted it, also for the
+    /// BLAST archive alone).
     pub(crate) fn first_utf8(&self) -> Option<Utf8Read> {
         let note = self.utf8.first()?;
-        if self.db.utf8_posted() {
+        if !self.db.names_utf8_reads() {
             return None;
         }
         Utf8Read::of_note(self.db, note)
@@ -3939,7 +3966,7 @@ impl<'a> HeaderReader<'a> {
     /// that fails ends NCBI's Seq-aligns, before the scope reads anything).
     fn first_utf8_before(&self, phase: Utf8Phase, query: usize) -> Option<Utf8Read> {
         let note = self.utf8.first()?;
-        if note.order > self.order(phase, query) || self.db.utf8_posted() {
+        if note.order > self.order(phase, query) || !self.db.names_utf8_reads() {
             return None;
         }
         Utf8Read::of_note(self.db, note)
@@ -3982,7 +4009,7 @@ impl<'a> HeaderReader<'a> {
     #[cold]
     #[inline(never)]
     fn note_utf8(&self, ordinal: u32, query: usize) {
-        if !self.db.utf8_posted() {
+        if self.db.names_utf8_reads() {
             self.utf8
                 .note_ordinal(self.db, self.order(Utf8Phase::Reported, query), ordinal);
         }
@@ -11486,11 +11513,16 @@ fn load_read_texts<'s>(
     // NCBI's warning of a UTF8String header that a load's lookup reads (`ParsedSubject::scope_utf8`):
     // only in a run whose reader met such a subject and that has not posted it.
     let scope_utf8 = db.scope_utf8_loads();
+    // Which load posts it: a report's reads or a prefetch's (`SeqDb::take_archive_utf8_post`).
+    let kind = match order {
+        LoadsOrder::Reads => crate::seqdb::Utf8Load::Report,
+        LoadsOrder::Prefetch(_) => crate::seqdb::Utf8Load::Prefetch,
+    };
     let Some(search_path) = taxonomy else {
         if !scope_utf8 {
             return Ok(Vec::new());
         }
-        return Ok(scope_utf8_reads(db, run, loads, lower));
+        return Ok(scope_utf8_reads(db, run, loads, lower, kind));
     };
     let (planned, report_reads) = match order {
         LoadsOrder::Reads => (None, true),
@@ -11531,7 +11563,7 @@ fn load_read_texts<'s>(
         if let SubjectLoad::Read(Some(subject)) = load {
             if subject.lookup_throws().is_some() {
                 if thrown.insert(ordinal) && scope_utf8 {
-                    reads.extend(scope_utf8_read(db, run, key, subject, lower));
+                    reads.extend(scope_utf8_read(db, run, key, subject, lower, kind));
                 }
                 continue;
             }
@@ -11556,7 +11588,7 @@ fn load_read_texts<'s>(
         };
         // The lookup of the Seq-align id comes before the blob's load (`x_GetOid`).
         let lead = if scope_utf8 {
-            scope_utf8_lead(db, parsed, lower)
+            scope_utf8_lead(db, parsed, lower, kind)
         } else {
             Vec::new()
         };
@@ -11803,19 +11835,21 @@ fn volume_name(db: &SeqDb, volume: usize) -> String {
 // at `report::db_subject::ParsedSubject::scope_utf8`)
 /// The warning (803.10) that the load of `parsed`'s Seq-align id posts, where its lookup reads a
 /// header with a UTF8String where a VisibleString is expected (`ParsedSubject::scope_utf8`) and
-/// the run has not posted it (`SeqDb::claim_utf8_post`, once): `Warning: (803.10) [<program>] ...`
-/// naming the member of that header (`seqid::ber::utf8_string_warning`); else empty.
+/// the run has not posted it (`SeqDb::claim_utf8_post` by a load of `kind`, once):
+/// `Warning: (803.10) [<program>] ...` naming the member of that header
+/// (`seqid::ber::utf8_string_warning`); else empty.
 #[cold]
 #[inline(never)]
 fn scope_utf8_lead(
     db: &SeqDb,
     parsed: Option<&crate::report::db_subject::ParsedSubject>,
     lower: Option<&str>,
+    kind: crate::seqdb::Utf8Load,
 ) -> Vec<u8> {
     let Some(path) = scope_utf8_path(db, parsed) else {
         return Vec::new();
     };
-    if !db.claim_utf8_post() {
+    if !db.claim_utf8_post(kind) {
         return Vec::new();
     }
     crate::seqid::ber::utf8_string_warning(lower, &path)
@@ -11837,7 +11871,7 @@ fn scope_utf8_path(
 /// [`load_read_texts`] without `taxdb.bti` on the search path, in a run whose reader met a subject
 /// whose Seq-align id's lookup reads a UTF8String header (`SeqDb::scope_utf8_seen`): the loads
 /// write no taxonomy text, and each load of such a subject has an entry, the first posting NCBI's
-/// warning (`scope_utf8_lead`).
+/// warning (`scope_utf8_lead`, loads of `kind`).
 #[cold]
 #[inline(never)]
 fn scope_utf8_reads<'s>(
@@ -11845,6 +11879,7 @@ fn scope_utf8_reads<'s>(
     run: &TaxdbRun,
     loads: impl IntoIterator<Item = (u32, u32, SubjectLoad<'s>)>,
     lower: Option<&str>,
+    kind: crate::seqdb::Utf8Load,
 ) -> crate::report::query_warnings::QueryReads {
     let mut fetched: std::collections::HashSet<u32> = Default::default();
     let mut reads = Vec::new();
@@ -11856,15 +11891,16 @@ fn scope_utf8_reads<'s>(
         let SubjectLoad::Read(Some(parsed)) = load else {
             continue;
         };
-        reads.extend(scope_utf8_read(db, run, key, parsed, lower));
+        reads.extend(scope_utf8_read(db, run, key, parsed, lower, kind));
     }
     reads
 }
 
 /// The read of `parsed` (key `key`) that only NCBI's lookup of its Seq-align id makes: where that
 /// lookup reads a header with a UTF8String where a VisibleString is expected
-/// (`ParsedSubject::scope_utf8_read`), the warning (`scope_utf8_lead`) in a load of the run's
-/// ledger; none otherwise. The one producer of the read of a subject whose lookup then throws
+/// (`ParsedSubject::scope_utf8_read`), the warning (`scope_utf8_lead`, a load of `kind`) in a
+/// load of the run's ledger; none otherwise. The one producer of the read of a subject whose
+/// lookup then throws
 /// (`ParsedSubject::lookup_throws`: it read the candidates' headers first, and loads nothing of
 /// the subject, `load_read_texts`) and of every load without `taxdb.bti` (`scope_utf8_reads`).
 fn scope_utf8_read(
@@ -11873,11 +11909,12 @@ fn scope_utf8_read(
     key: u32,
     parsed: &crate::report::db_subject::ParsedSubject,
     lower: Option<&str>,
+    kind: crate::seqdb::Utf8Load,
 ) -> Option<crate::report::query_warnings::SubjectRead> {
     use crate::report::query_warnings::{ReadLoad, SubjectRead};
     parsed.scope_utf8_read()?;
     let mut load = ReadLoad::of_scope_utf8(run.ledger());
-    let text = load.place_after(scope_utf8_lead(db, Some(parsed), lower), Vec::new());
+    let text = load.place_after(scope_utf8_lead(db, Some(parsed), lower, kind), Vec::new());
     Some(SubjectRead {
         subject: key,
         text,
@@ -11922,7 +11959,12 @@ pub(crate) fn pssm_load_texts(
     // ([`TaxdbRun::note_scope_read`]).
     run.note_scope_read();
     let lead = if db.scope_utf8_loads() {
-        scope_utf8_lead(db, parsed, run.prefix(program).as_deref())
+        scope_utf8_lead(
+            db,
+            parsed,
+            run.prefix(program).as_deref(),
+            crate::seqdb::Utf8Load::Pssm,
+        )
     } else {
         Vec::new()
     };

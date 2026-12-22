@@ -1397,9 +1397,15 @@ pub(super) fn batch_titles(
         &database.db,
         database.post_prefix().as_deref(),
     );
+    // With the archive's handle: a post for the BLAST archive alone only it saves
+    // (`Posts::archive_alone`).
     if let Some(posts) = &utf8 {
-        posts.write(diagnostics, None)?;
+        posts.write(diagnostics, archive)?;
     }
+    // Whether the batch posted it on the diagnostics (not for the archive alone).
+    let utf8_posted = utf8
+        .as_ref()
+        .is_some_and(crate::report::diag_log::Posts::has_text);
     // NCBI's posts of the titles that the batch's Seq-aligns read, in `read_titles`' order.
     let aligned = results.iter().flat_map(|batch| {
         batch.queries.iter().flat_map(|lists| {
@@ -1420,7 +1426,7 @@ pub(super) fn batch_titles(
                 error.downcast_ref::<crate::blastinput::app::ErrorAfterBatchReports>()
             {
                 failure
-                    .title_posts(&database.db, utf8.is_some(), database.program)?
+                    .title_posts(&database.db, utf8_posted, database.program)?
                     .write(diagnostics, archive)?;
             }
             return Err(reported_error(error));
@@ -1429,7 +1435,7 @@ pub(super) fn batch_titles(
     database
         .batch_title_posts(
             aligned,
-            utf8.is_some(),
+            utf8_posted,
             asks.titles == crate::algorithm::common::database::TitleReads::Prefetched,
         )?
         .write(diagnostics, archive)?;

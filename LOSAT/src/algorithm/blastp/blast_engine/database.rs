@@ -1837,15 +1837,19 @@ impl<'a> CallTitles<'a> {
     /// NCBI's warning of that read in the first query of the batch whose Seq-aligns read it, with
     /// the posts that follow the reader's messages of the batch (`query_warnings::query_posts`),
     /// where the run has not posted it (a load of the model of the loads may have,
-    /// `shared::load_read_texts`), with the post prefix `program`.
+    /// `shared::load_read_texts`: then for the BLAST archive alone, where its run makes the read
+    /// and not that load, of `archive_prefetches`, `shared::CallUtf8::post`), with the post
+    /// prefix `program`.
     pub(super) fn header_read(
         &self,
         program: &str,
+        archive_prefetches: bool,
     ) -> Option<(usize, crate::report::diag_log::Posts)> {
         self.utf8.post(
             self.database.map(BlastpDatabase::seqdb),
             Some(program),
             usize::MAX,
+            archive_prefetches,
         )
     }
 }

@@ -388,9 +388,9 @@ FOUND_QUERY_PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psi
 # version). Every other search writes outfmt 0, its own. v_abi.js stops at a search whose CLI run of its own -outfmt
 # fails or succeeds otherwise ("native ... failed"), which names the search to move when LOSAT's refusals change.
 FOUND_QUERY_OWN_6 = {
-    "blastn.disp_several", "blastp.disp_several", "blastx.disp.p1", "blastx.disp.p2", "blastx.qloc_nohit",
-    "blastx.qloc_skip", "blastx.weak_pir.p2.num_descriptions.2.num_alignments.1", "tblastn.disp.p1",
-    "tblastn.disp.p2", "tblastn.qloc_nohit", "tblastn.weak_pir.p2.num_descriptions.2.num_alignments.1",
+    "blastx.disp.p1", "blastx.disp.p2", "blastx.qloc_nohit", "blastx.qloc_skip",
+    "blastx.weak_pir.p2.num_descriptions.2.num_alignments.1", "tblastn.disp.p1", "tblastn.disp.p2",
+    "tblastn.qloc_nohit", "tblastn.weak_pir.p2.num_descriptions.2.num_alignments.1",
     "tblastx.disp.p1", "tblastx.gen", "tblastx.own_lcl.p1", "tblastx.own_lcl.p2",
     "tblastx.own_lcl.p2.num_descriptions.1", "tblastx.own_lcl.p2.num_descriptions.2.num_alignments.1",
     "tblastx.own_pdb.p1", "tblastx.own_ref.p2", "tblastx.qeqs", "tblastx.syn", "tblastx.weak_alone.p1",

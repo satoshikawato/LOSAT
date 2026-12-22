@@ -36,8 +36,13 @@ import {
   filesUnder,
   firstDifference,
   inputRefusal,
+  isReaderLineError,
   linesOf,
+  loggedPath,
   nativeChecksOf,
+  PRINTED,
+  printedInputs,
+  printedRuns,
   refusalWordsProblem,
   RUN_FOLDER,
   runFileProblems,
@@ -365,6 +370,35 @@ describe('walk oracle', () => {
     expect(writtenPath('/abs/walk.log')).toBe('/abs/walk.log');
   });
 
+  it("reads a TBLASTX -logfile's file where the CLI writes it: `dir` for `dir/`, as the engine names it (review r3 L1)", () => {
+    const tblastx = (name: string): string[] => ['losat', 'tblastx', '-query', 'q.fa', '-subject', 's.fa', '-logfile', name];
+    // The walk's LOGFILES (steps.ts) whose file the CLI makes in the run's folder or the folder above.
+    const expected: Record<string, string> = {
+      'walk.log': 'run/walk.log',
+      './walk.log': 'run/walk.log',
+      'a b.log': 'run/a b.log',
+      'sub/dir/walk.log': 'run/sub/dir/walk.log',
+      'dir/': 'run/dir',
+      'walk.log/': 'run/walk.log',
+      '../walk.log': 'walk.log',
+      "it's.log": "run/it's.log",
+      '日本語.log': 'run/日本語.log',
+      '-x.log': 'run/-x.log',
+    };
+    for (const [name, path] of Object.entries(expected)) expect(loggedPath(tblastx(name)), name).toBe(path);
+    // The CLI (losat tblastx with a byte order mark query and `-logfile dir/`, rc 1, the standard error empty) writes the file
+    // `dir`; 9f61cefe0b read `run/dir/`, which is no file, so the CLI's error was lost and a correct page failed `failed-words`.
+    const top = folder();
+    mkdirSync(join(top, 'run'));
+    writeFileSync(join(top, 'run', 'dir'), 'LOSAT query error: FASTA input: Near line 1, ...\n');
+    expect(readFileSync(join(top, loggedPath(tblastx('dir/'))!), 'utf8')).toBe('LOSAT query error: FASTA input: Near line 1, ...\n');
+    expect(() => readFileSync(join(top, writtenPath('dir/')))).toThrow();
+    // No file: NCBI's special names, a name outside the run's folder, the run's folder itself, another program, no -logfile.
+    for (const name of ['-', '', '/dev/null', '/tmp/walk.log', '.']) expect(loggedPath(tblastx(name)), name).toBeUndefined();
+    expect(loggedPath(['losat', 'blastn', '-query', 'q.fa', '-subject', 's.fa', '-logfile', 'walk.log'])).toBeUndefined();
+    expect(loggedPath(['losat', 'tblastx', '-query', 'q.fa', '-subject', 's.fa'])).toBeUndefined();
+  });
+
   it('lists the files under a folder with / paths, but those skipped', () => {
     const top = folder();
     mkdirSync(join(top, 'run', 'deep'), { recursive: true });
@@ -456,9 +490,10 @@ describe('walk oracle', () => {
   });
 
   it("reads a failed TBLASTX run's error from its -logfile after the file's warnings, then the standard error (review r2 L1)", () => {
-    // `losat tblastx -query bom.fa -subject s.fa -logfile x.log`: rc 1, standard error empty, the file holds the warnings and the
-    // error (ABI v2 §5 stream 10); the page shows no warnings before its error (stream 3 is empty) and keeps the file.
-    const reader = "LOSAT query error: CFastaReader: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.";
+    // `losat tblastx -query bom.fa -subject s.fa -max_target_seqs 1 -logfile x.log`: rc 1, standard error empty, the file holds the
+    // warning of -max_target_seqs 1 and the error (ABI v2 §5 stream 10; without -max_target_seqs, the error alone); the page shows
+    // no warnings before its error (stream 3 is empty) and keeps the file.
+    const reader = "LOSAT query error: FASTA input: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.";
     const logged = `Warning: [tblastx] Examining 5 or more matches is recommended\n${reader}\n`;
     const page = `Run 4 failed: ${reader} It keeps the file of its -logfile, x.log.`;
     expect(failedRunMessages(logged, '')).toBe(`${reader}\n`);
@@ -503,7 +538,7 @@ describe('walk oracle', () => {
     ]);
     expect(failedRunInputs(['losat', 'blastn', '-query', 'q.fa', '-db', 'nt'], { query: bom, subject: undefined })).toEqual([{ name: 'q.fa', bytes: bom }]);
     // verifyRun's byte order mark branch then compares the page's message with the CLI's error (failedAsNative).
-    const reader = "LOSAT query error: CFastaReader: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.";
+    const reader = "LOSAT query error: FASTA input: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment.";
     expect(failureWordsProblem(`Run 3 failed: ${reader} It keeps no outputs.`, '', `${reader}\n`)).toBeUndefined();
     expect(failureWordsProblem('Run 3 failed: Could not mount the query. It keeps no outputs.', '', `${reader}\n`)).toContain("the CLI's error is");
   });
@@ -526,6 +561,38 @@ describe('walk oracle', () => {
     expect(refusalWordsProblem('Unknown argument: "-help"', stderr, false)).toBeUndefined();
     expect(refusalWordsProblem('Unknown argument: "-help"', stderr, true)).toBeUndefined();
     expect(refusalWordsProblem('The word is not supported.', stderr, false)).toContain("the CLI's error is");
+  });
+
+  it('presses a printed word where the inputs make several searches, which still make one run (review r3 L2, S3-2)', () => {
+    // 9f61cefe0b gave the step's inputs one search always (fitTexts alone): draft.ts runCount answers 1 there without asking the
+    // engine whether the word prints. A share of the draws with inputs now searches two inputs of a role apart.
+    const draws = createRandom(PR_SEED);
+    const drawn = Array.from({ length: 2000 }, () => printedInputs(draws));
+    const given = drawn.filter((inputs) => inputs.given).length;
+    const apart = drawn.filter((inputs) => inputs.apart !== undefined);
+    expect(given / drawn.length).toBeGreaterThan(0.25);
+    expect(given / drawn.length).toBeLessThan(0.35);
+    expect(apart.length / given).toBeGreaterThan(0.4);
+    expect(apart.length / given).toBeLessThan(0.6);
+    expect(apart.every((inputs) => inputs.given)).toBe(true);
+    expect(new Set(apart.map((inputs) => inputs.apart))).toEqual(new Set(['query', 'subject']));
+    // Run LOSAT says one run for a word that prints, whatever the searches; `--help` prints nothing (NCBI 2.17.0: Unknown
+    // argument), so it says the searches' runs, as for any argv that searches.
+    for (const word of PRINTED.filter((each) => each !== '--help')) {
+      expect(printedRuns(word, 1), word).toBe(1);
+      expect(printedRuns(word, 2), word).toBe(1);
+    }
+    expect(printedRuns('--help', 1)).toBe(1);
+    expect(printedRuns('--help', 2)).toBe(2);
+  });
+
+  it("knows a byte order mark run's reader error by the page's words, which are the CLI's: FASTA input, not CFastaReader (review r3 L4)", () => {
+    // The engine writes NCBI's `CFastaReader: ` as `FASTA input: ` (LOSAT/src/wording.rs), on the page and on the CLI.
+    const page = "Run 3 failed: LOSAT query error: FASTA input: Near line 1, there's a line that doesn't look like plausible data, but it's not marked as defline or comment. It keeps no outputs.";
+    expect(isReaderLineError(page)).toBe(true);
+    // 9f61cefe0b matched NCBI's words, which the page never shows, so a walk without the native CLI failed a correct page.
+    expect(isReaderLineError(page.replace('FASTA input: ', 'CFastaReader: '))).toBe(false);
+    expect(isReaderLineError('Run 3 failed: LOSAT engine error: Warning: Sequence contains no data It keeps no outputs.')).toBe(false);
   });
 
   it("writes a walk's record as a file of the test's output folder, which CI uploads", () => {

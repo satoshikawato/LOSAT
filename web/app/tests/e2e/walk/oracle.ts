@@ -5,6 +5,7 @@
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, posix, relative, sep } from 'node:path';
 import { seqdbNameList } from '../../../src/domain/list-flags';
+import { runFileName } from '../../../src/domain/tool-argv';
 import { parseShellWords } from './model';
 
 /**
@@ -121,6 +122,23 @@ export const RUN_FOLDER = 'run';
 /** Where the CLI, run in RUN_FOLDER, writes a file that the command names `name`: its path from the run's folder (`run/walk.log`, `walk.log` for `../walk.log`). */
 export function writtenPath(name: string): string {
   return name.startsWith('/') ? name : posix.normalize(posix.join(RUN_FOLDER, name));
+}
+
+/**
+ * Where, from a native run's folder, the CLI's run of `words` (run in RUN_FOLDER) writes its messages to a file: TBLASTX with
+ * `-logfile NAME`, which takes the run's warnings and its error in place of the standard error (ABI v2 §5 stream 10), writes the
+ * file that NCBI's reading of the name opens, the writtenPath of the name that the engine gives that file (src/domain/tool-argv.ts
+ * runFileName, the app's one model of the engine's `RunFiles::log_host_name`: `dir` for `dir/`, `walk.log` for `./walk.log` and
+ * `walk.log/`, `../walk.log`). Undefined for another program, without a -logfile, for NCBI's special names (`-`, `""`,
+ * `/dev/null`), a name that opens no file, and a file outside the run's folder (an absolute name).
+ */
+export function loggedPath(words: readonly string[]): string | undefined {
+  const step = words.slice(words.lastIndexOf('losat'));
+  const at = step.indexOf('-logfile');
+  const value = at < 0 ? undefined : step[at + 1];
+  if (step[1] !== 'tblastx' || value === undefined) return undefined;
+  const name = runFileName('-logfile', value);
+  return name === undefined || name.startsWith('/') ? undefined : writtenPath(name);
 }
 
 /** The files under `folder`, as path from it (with `/`) → bytes, but those whose path is in `skip` (the inputs that the walk wrote there). */
@@ -267,6 +285,43 @@ export function inputRefusal(message: string): { readonly role: 'query' | 'subje
 export function refusalWordsProblem(refused: string, stderr: string, inputsGiven: boolean): string | undefined {
   if (!inputsGiven && inputRefusal(refused) !== undefined) return undefined;
   return failureWordsProblem(refused, '', stderr);
+}
+
+/**
+ * The help and version words of the command line that the walk's printed step presses (line WQA's D14). Each prints its text, exit
+ * status 0, with inputs or without, but `--help`, which NCBI BLAST+ 2.17.0 refuses as LOSAT's CLI does: its usage, then `Error:
+ * Unknown argument: "-help"`, exit status 1 (printedRuns; the step checks both against the CLI: printed-refused, printed-bytes).
+ */
+export const PRINTED = Object.freeze(['-h', '-help', '-help-full', '--help', '-xmlhelp', '-version', '-version-full', '-version-full-xml', '-version-full-json']);
+
+/**
+ * The runs that Run LOSAT says that it starts (its label) for the printed word `word` (PRINTED) where the inputs make `searches`
+ * searches: one for a word that prints, whatever the inputs (line WQA's D20, S3-2: src/application/draft.ts runCount), and the
+ * searches for `--help`, whose argv prints nothing (the press then refuses it with the CLI's error).
+ */
+export function printedRuns(word: string, searches: number): number {
+  return word === '--help' ? searches : 1;
+}
+
+/**
+ * The inputs that the printed step gives the form, drawn from `draws`: none (7 in 10; the form then asks for them, judgeRefusal),
+ * or ones that hit in the mode (steps.ts fitTexts), of which half also search two inputs of one role apart (`apart`: a file that
+ * fits besides the role's pasted text, mode separate), so that the inputs make two searches and the walk presses a printed word
+ * where they make several (S3-2's case, printedRuns).
+ */
+export function printedInputs(draws: { next(): number; pick<T>(items: readonly T[]): T }): { readonly given: boolean; readonly apart?: 'query' | 'subject' } {
+  if (draws.next() >= 0.3) return { given: false };
+  return draws.next() < 0.5 ? { given: true, apart: draws.pick(['query', 'subject'] as const) } : { given: true };
+}
+
+/**
+ * Whether a failed run's message is the reader's error on an input that starts with a byte order mark (line WQA's D10, D13), in
+ * the page's words, which are the CLI's: the engine writes NCBI's `CFastaReader: ` as `FASTA input: ` (LOSAT/src/wording.rs
+ * CLASS_PREFIXES): `LOSAT query error: FASTA input: Near line 1, there's a line that doesn't look like plausible data, ...`. The
+ * judge of such a run in a walk without the native CLI (steps.ts verifyRun); with it, the CLI's error is (failedAsNative).
+ */
+export function isReaderLineError(message: string): boolean {
+  return /FASTA input: Near line \d+, there's a line that doesn't look like plausible data/.test(message);
 }
 
 /**

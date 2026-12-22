@@ -45,7 +45,12 @@ import {
   filesUnder,
   firstDifference,
   inputRefusal,
+  isReaderLineError,
+  loggedPath,
   nativeChecksOf,
+  PRINTED,
+  printedInputs,
+  printedRuns,
   refusalWordsProblem,
   RUN_FOLDER,
   runFileProblems,
@@ -63,6 +68,7 @@ import {
   withoutSource,
   withPaste,
   type ExpectedInput,
+  type InputMode,
   type InputModel,
   type Role,
 } from './model';
@@ -275,13 +281,14 @@ export async function open(walker: Walker): Promise<void> {
 
 /** The start of a walk and of the page after a reload: the mode's query and subject pasted. */
 async function start(walker: Walker): Promise<void> {
-  const { page, fixtures } = walker;
+  const { page } = walker;
   await described(page);
   walker.model = emptyModel();
   walker.program = await checkedProgram(page);
   walker.runs = 0;
+  const texts = fitTexts(walker, walker.program);
   for (const role of ROLES) {
-    const text = pickFor(fixtures.texts, [], alphabetOf(walker.program, role), 0, role === 'query' ? 0 : 0.99).text;
+    const text = texts[role];
     await page.getByTestId(`${role}-input`).fill(text);
     walker.model = withPaste(walker.model, role, text);
     await expect.poll(async () => (await sourceCards(page, role)).length, { timeout: SETTLE_TIMEOUT }).toBe(1);
@@ -646,14 +653,9 @@ const paste: StepBody = async (walker, draws) => {
   return `${role} ${text === '' ? 'emptied' : JSON.stringify(text.split('\n', 1)[0]!.slice(0, 50))}`;
 };
 
-const openFiles: StepBody = async (walker, draws) => {
-  const { page, fixtures } = walker;
-  await showTab(page, 'search');
-  const role = draws.pick(ROLES);
-  const alphabet = alphabetOf(walker.program, role);
-  const count = draws.next() < 0.7 ? 1 : 2;
-  const files = [];
-  for (let i = 0; i < count; i++) files.push(pickFor(fixtures.files, [], alphabet, draws.next(), draws.next()));
+/** Opens `files` as inputs of `role` (the role's file chooser) and waits until the page lists a source for each. */
+async function openInputFiles(walker: Walker, role: Role, files: ReadonlyArray<{ readonly name: string; readonly text: string }>): Promise<void> {
+  const { page } = walker;
   await page.getByTestId(`${role}-files`).setInputFiles(files.map((file) => ({ name: file.name, mimeType: 'text/plain', buffer: Buffer.from(file.text) })));
   walker.model = withFiles(
     walker.model,
@@ -664,6 +666,24 @@ const openFiles: StepBody = async (walker, draws) => {
     .poll(async () => (await sourceCards(page, role)).length, { timeout: SETTLE_TIMEOUT })
     .toBe(walker.model[role].sources.length);
   await settle(page);
+}
+
+/** Searches the inputs of `role` together (`combined`) or apart (`separate`): the role's mode, which two inputs read show. */
+async function setInputMode(walker: Walker, role: Role, mode: InputMode): Promise<void> {
+  await walker.page.getByTestId(`${role}-mode-${mode}`).check();
+  walker.model = withMode(walker.model, role, mode);
+  await settle(walker.page);
+}
+
+const openFiles: StepBody = async (walker, draws) => {
+  const { page, fixtures } = walker;
+  await showTab(page, 'search');
+  const role = draws.pick(ROLES);
+  const alphabet = alphabetOf(walker.program, role);
+  const count = draws.next() < 0.7 ? 1 : 2;
+  const files = [];
+  for (let i = 0; i < count; i++) files.push(pickFor(fixtures.files, [], alphabet, draws.next(), draws.next()));
+  await openInputFiles(walker, role, files);
   return `${role} ${files.map((file) => JSON.stringify(file.name)).join(' ')}`;
 };
 
@@ -716,21 +736,12 @@ const combine: StepBody = async (walker, draws) => {
     // Two inputs read: open files of the role's alphabet.
     const read = (await sourceCards(page, role)).filter((card) => card.status === 'ready').length;
     const files = Array.from({ length: Math.max(1, 2 - read) }, () => pickFor(fixtures.files, [], alphabetOf(walker.program, role), 0, draws.next()));
-    await page.getByTestId(`${role}-files`).setInputFiles(files.map((file) => ({ name: file.name, mimeType: 'text/plain', buffer: Buffer.from(file.text) })));
-    walker.model = withFiles(
-      walker.model,
-      role,
-      files.map((file) => ({ name: file.name, bytes: new TextEncoder().encode(file.text) })),
-    );
-    await expect.poll(async () => (await sourceCards(page, role)).length, { timeout: SETTLE_TIMEOUT }).toBe(walker.model[role].sources.length);
-    await settle(page);
+    await openInputFiles(walker, role, files);
     note = `opened ${files.map((file) => JSON.stringify(file.name)).join(' ')}, `;
     if ((await page.getByTestId(`${role}-mode`).count()) === 0) return `${note}${role}: fewer than two inputs read`;
   }
   const next = walker.model[role].mode === 'combined' ? 'separate' : 'combined';
-  await page.getByTestId(`${role}-mode-${next}`).check();
-  walker.model = withMode(walker.model, role, next);
-  await settle(page);
+  await setInputMode(walker, role, next);
   return `${note}${role} ${next}`;
 };
 
@@ -834,6 +845,11 @@ function parseOptions(text: string): string[] {
   return words;
 }
 
+/** The runs that Run LOSAT's label says that a press starts: `Run LOSAT (N runs)`, else one. */
+function runsOfLabel(label: string): number {
+  return Number(/\((\d+) runs\)/.exec(label)?.[1] ?? '1');
+}
+
 /**
  * Presses Run LOSAT: the runs it starts (their numbers), or none with the reason the page gives.
  * A press that starts nothing must say why.
@@ -842,7 +858,7 @@ async function pressRun(walker: Walker, before: Submitted, allowNoInput = false)
   const { page } = walker;
   await showTab(page, 'search');
   const label = (await page.getByTestId('run-losat').textContent()) ?? '';
-  const count = Number(/\((\d+) runs\)/.exec(label)?.[1] ?? '1');
+  const count = runsOfLabel(label);
   if (count !== before.expectedRuns) {
     throw new StepFailure('run-count', `Run LOSAT says ${count} runs ("${label.trim()}"); the inputs the walk gave make ${before.expectedRuns}`);
   }
@@ -1033,12 +1049,6 @@ function ownInputs(before: Submitted, at: number): Record<Role, ExpectedInput | 
   return { query: before.inputs.query[Math.floor(at / subjects)], subject: before.inputs.subject[at % subjects] };
 }
 
-/** The word after the first `flag` of `words`, if any. */
-function valueAfter(words: readonly string[], flag: string): string | undefined {
-  const at = words.indexOf(flag);
-  return at < 0 ? undefined : words[at + 1];
-}
-
 /**
  * The file of each role that the command line names, for the native CLI, for run number `at` of the press's group (the draft makes
  * the group with the query outer and the subject inner: src/application/draft.ts `prepareAndEnqueue`). The walk's model says, from what
@@ -1139,7 +1149,7 @@ async function verifyRun(
     });
     if (!bom) throw new StepFailure('run-failed', `run ${run} failed: ${text}`);
     if (NATIVE === undefined) {
-      if (!/CFastaReader: Near line \d+, there's a line that doesn't look like plausible data/.test(text)) throw new StepFailure('run-failed', `run ${run} failed: ${text}`);
+      if (!isReaderLineError(text)) throw new StepFailure('run-failed', `run ${run} failed: ${text}`);
       walker.notes.push(`run ${run}: failed with the reader's error on an input of its own that starts with a byte order mark (no native CLI to compare)`);
       return undefined;
     }
@@ -1326,15 +1336,14 @@ function compareWithNative(
  * What a CLI run of `words` (run in RUN_FOLDER of `folder`) writes as its messages: its standard error (`stderr`), the file of
  * NAME in TBLASTX with `-logfile NAME` (`logged`, '' where none), which takes the run's warnings and its error in place of the
  * standard error (ABI v2 §5 stream 10; LOSAT's own refusals stay on the standard error), and `messages`, the file's text then the
- * standard error. The walk's -logfile names are relative (LOGFILES), so the file is in `folder`. `asNamed` gives the inputs the
- * page's names again. The one reader of a CLI run's messages: of a completed run's outputs (compareWithNative) and of a failed run
- * (failedAsNative).
+ * standard error. The file is where the CLI writes it (loggedPath: `dir` for `-logfile dir/`); the walk's -logfile names are
+ * relative (LOGFILES), so it is in `folder`. `asNamed` gives the inputs the page's names again. The one reader of a CLI run's
+ * messages: of a completed run's outputs (compareWithNative) and of a failed run (failedAsNative).
  */
 function messagesOf(cli: SpawnSyncReturns<Buffer>, folder: string, words: readonly string[], asNamed: (bytes: Buffer) => Buffer): { stderr: string; logged: string; messages: string } {
   const stderr = asNamed(cli.stderr ?? Buffer.alloc(0)).toString('utf8');
-  const step = words.slice(words.lastIndexOf('losat'));
-  const name = step[1] === 'tblastx' ? valueAfter(step, '-logfile') : undefined;
-  const file = name === undefined || name.startsWith('/') ? undefined : fileIfAny(join(folder, writtenPath(name)));
+  const path = loggedPath(words);
+  const file = path === undefined ? undefined : fileIfAny(join(folder, path));
   const logged = file === undefined ? '' : asNamed(file).toString('utf8');
   return { stderr, logged, messages: logged + stderr };
 }
@@ -1736,7 +1745,10 @@ async function setInputs(walker: Walker, texts: Readonly<Record<Role, string>>):
   await settle(page);
 }
 
-/** Pasted texts of both roles that hit in mode `program` (pickFor: of each role's alphabet, with no odd fixture). */
+/**
+ * Pasted texts of both roles that hit in mode `program` (pickFor: of each role's alphabet, with no odd fixture): the walk's one choice
+ * of inputs that search (start, logfile, printed, failrun, psiround).
+ */
 function fitTexts(walker: Walker, program: string): Record<Role, string> {
   return {
     query: pickFor(walker.fixtures.texts, [], alphabetOf(program, 'query'), 0, 0).text,
@@ -1863,20 +1875,35 @@ const failrun: StepBody = async (walker, draws) => {
   return note;
 };
 
-const PRINTED = Object.freeze(['-h', '-help', '-help-full', '--help', '-xmlhelp', '-version', '-version-full', '-version-full-xml', '-version-full-json']);
-
-/** A help or version word as the command line runs it (line WQA's D14), with the text saved, in a mode (and combined with inputs or not). */
+/**
+ * A help or version word as the command line runs it (line WQA's D14), with the text saved, in a mode, with no inputs, with inputs
+ * that make one search, or with inputs that make two (printedInputs).
+ */
 const printed: StepBody = async (walker, draws) => {
   const { page } = walker;
   const id = draws.pick(PROGRAMS);
   const word = draws.pick(PRINTED);
-  const withInputs = draws.next() < 0.3;
+  const inputs = printedInputs(draws);
   await cleanForm(walker, id, word);
   // With inputs, ones that hit in the mode (as logfile's), so that a press is decided on the word alone; without, none.
-  await setInputs(walker, withInputs ? fitTexts(walker, id) : { query: '', subject: '' });
-  // A printed word makes one run whatever the inputs (D20, S3-2's fix in draft.ts runCount). Run LOSAT's label never shows an older
-  // argv's count meanwhile (D33, S4-8), so the step presses without a wait.
-  const before = { ...(await submitted(walker)), expectedRuns: 1 };
+  await setInputs(walker, inputs.given ? fitTexts(walker, id) : { query: '', subject: '' });
+  if (inputs.apart !== undefined) {
+    // Two searches: a file that fits besides the role's pasted text, the two searched apart.
+    await openInputFiles(walker, inputs.apart, [pickFor(walker.fixtures.files, [], alphabetOf(id, inputs.apart), 0, draws.next())]);
+    if ((await page.getByTestId(`${inputs.apart}-mode`).count()) === 0) throw new StepFailure('printed-no-mode', `${id} ${word}: the ${inputs.apart}'s two inputs that fit show no mode`);
+    await setInputMode(walker, inputs.apart, 'separate');
+  }
+  // A printed word makes one run whatever the inputs (D20, S3-2's fix in draft.ts runCount), `--help` the searches' runs
+  // (printedRuns). Run LOSAT's label never shows an older argv's count meanwhile (D33, S4-8): it says one run until the engine has
+  // answered for the words, so the step waits only where it must say more.
+  const form = await submitted(walker);
+  const before = { ...form, expectedRuns: printedRuns(word, form.expectedRuns) };
+  if (before.expectedRuns > 1) {
+    await expect
+      .poll(async () => runsOfLabel((await page.getByTestId('run-losat').textContent()) ?? ''), { timeout: SETTLE_TIMEOUT })
+      .toBe(before.expectedRuns)
+      .catch(() => undefined);
+  }
   const { runs, refused } = await pressRun(walker, before, true);
   if (refused !== undefined) {
     // A word that the page refuses is one that the CLI refuses (`blastn --help`: NCBI 2.17.0 exits 1 with its usage and `Unknown
@@ -1889,7 +1916,7 @@ const printed: StepBody = async (walker, draws) => {
       try {
         const cli = runNative(directory, ['losat', id, word]);
         if (cli.status === 0) throw new StepFailure('printed-refused', `${id} ${word}: the page refuses (${JSON.stringify(refused.slice(0, 200))}); the CLI prints ${cli.stdout.length} bytes, exit status 0`);
-        const problem = refusalWordsProblem(refused, String(cli.stderr), withInputs);
+        const problem = refusalWordsProblem(refused, String(cli.stderr), inputs.given);
         if (problem !== undefined) throw new StepFailure('printed-refusal-words', `${id} ${word}: the CLI refuses it too (${cli.status ?? cli.signal}), but ${problem}`);
         cliNote = ` (the CLI refuses it: ${cli.status ?? cli.signal})`;
       } finally {
@@ -1945,7 +1972,7 @@ const printed: StepBody = async (walker, draws) => {
   await showTab(page, 'search');
   await page.getByTestId('param-extra').fill('');
   await settle(page);
-  return `${id} ${word}${withInputs ? ' with inputs' : ''}: ${name}, ${saved.length} bytes`;
+  return `${id} ${word}${inputs.apart !== undefined ? ` with two searches (${inputs.apart}s apart)` : inputs.given ? ' with inputs' : ''}: ${name}, ${saved.length} bytes`;
 };
 
 const LOGFILES = Object.freeze(['walk.log', './walk.log', 'a b.log', 'sub/dir/walk.log', 'dir/', '.', 'walk.log/', '../walk.log', "it's.log", '日本語.log', '-x.log', 'a'.repeat(260)]);
@@ -2382,11 +2409,7 @@ const psiround: StepBody = async (walker, draws) => {
     await settle(page);
     walker.program = await checkedProgram(page);
     // the walk's inputs may be nucleotide: protein inputs that hit
-    const fit: Record<Role, string> = {
-      query: pickFor(walker.fixtures.texts, [], 'protein', 0, 0).text,
-      subject: pickFor(walker.fixtures.texts, [], 'protein', 0, 0.99).text,
-    };
-    await setInputs(walker, fit);
+    await setInputs(walker, fitTexts(walker, 'blastp'));
   }
   await page.getByTestId('param-task-psiblast').check();
   await described(page);

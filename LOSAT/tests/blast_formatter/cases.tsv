@@ -4487,6 +4487,17 @@ wkfl3_La1_11	-archive in/wkfl3_La1.asn -outfmt 11
 wkfl3_La2_11	-archive in/wkfl3_La2.asn -outfmt 11
 # Row of review 2c M-2 of item WKF-L3 (line RG-F3, agent WKFL3-10b of ad-RG-F3-80, 2026-12-14): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), run twice with identical bytes, rc 0 (remaining-gaps-20261112/F/f3/tmp/rwk2c/cell/run.sh; in/wkfl3_c2_b.asn made by tmp/rwk2c/tools/mk.py from in/bsrc_k2_two.asn). Its -subject Bioseqs {lcl|Subject_1, lcl|A} and {lcl|Subject_2, lcl|A} are not equal and both hold lcl|A; its Seq-aligns are Query_1 x Subject_1, Query_1 x A and Query_1 x B (a minus query row over a plus subject row; no Bioseq holds B). The prefetch keeps A, which two Bioseqs hold, and stops at B (the warning on stderr); -max_target_seqs 1 leaves Subject_1's row alone, so A is never looked up for a row and NCBI writes that row.
 wkfl3_c2_b_m1	-archive in/wkfl3_c2_b.asn -outfmt 6 -max_target_seqs 1
+# Rows of review 3 M-3 of item WKF-L3 (line RG-F3, agents WKFL3-11 and WKFL3-11b of ad-RG-F3-84, 2026-12-22): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes, rc 0 (remaining-gaps-20261112/F/f3/tmp/wkfl3/i11/tools/run_cells*.sh). Two -subject Bioseqs that are not equal hold one Seq-id: NCBI takes the first added, found before or not. in/wkfl3_La3.asn to in/wkfl3_La6.asn (tmp/wkfl3/i11/tools/mk_la3.py from in/wkfl3_LxU_gp.asn): La3 = S0 {gb|AB000001.1|, ref|XP_000001.1|}, S1 {gb|AB000002.1|, gb|AB000001.1|}, locations ref|XP_000001.1| and gb|AB000002.1|; La4 = La3 with the locations swapped (S1 found first: S0 written, the first added); La5 = locations gb|AB000001.1| (both hold it) and ref|XP_000002.1|; La6 = S0 {gb|LOCUSV.3|, ref|XP_000001.1|}, S1 {gb|LOCUSV.3|, ref|XP_000002.1|}, locations gb|LOCUSV| and ref|XP_000002.1|. in/wkfl3_M3i_*.asn (tmp/wkfl3/i11/tools/mk_m3i.py from in/wkfl3_c2_b.asn): location lcl|Subject_1 0..399, -subject S1 {Subject_1, A} (title s1 subject one), S2 {Subject_2, A}: a = Seq-aligns S1xS1, S1xA; c = S1xA alone; e = S2 with a title of its own, S1xS1, S1xA, S1xSubject_2. in/wkfl3_T1c.asn (tmp/wkfl3/i11/tools/mk_t1.py from tmp/rwk2c/cell/c2_n.asn): a Bioseq-set query, S2 with a title of its own, Seq-aligns QxA, QxSubject_2.
+wkfl3_La3_11	-archive in/wkfl3_La3.asn -outfmt 11
+wkfl3_La4_11	-archive in/wkfl3_La4.asn -outfmt 11
+wkfl3_La5_11	-archive in/wkfl3_La5.asn -outfmt 11
+wkfl3_La6_11	-archive in/wkfl3_La6.asn -outfmt 11
+wkfl3_La5_6	-archive in/wkfl3_La5.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_La6_6	-archive in/wkfl3_La6.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_M3i_a	-archive in/wkfl3_M3i_a.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_M3i_c	-archive in/wkfl3_M3i_c.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_M3i_e	-archive in/wkfl3_M3i_e.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+wkfl3_T1c_6	-archive in/wkfl3_T1c.asn -outfmt "6 qseqid sseqid sallseqid stitle"
 wkfl3_M1_0	-archive in/wkfl3_M1.asn -outfmt 0
 wkfl3_M2_c	-archive in/wkfl3_M2.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
 wkfl3_M8_c	-archive in/wkfl3_M8.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"

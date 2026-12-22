@@ -10,4 +10,7 @@
   sequence found then), as NCBI writes them, also where a location's id names two `-subject`
   sequences that an earlier location tells apart, which LOSAT refused before. In a
   later object of the archive NCBI's records come from memory that the object before freed, so its
-  choice follows memory addresses: LOSAT refuses such an archive with that case named.
+  choice follows memory addresses: LOSAT refuses such an archive with that case named. Where two
+  `-subject` sequences that are not equal hold one id, LOSAT now takes the one given first, as
+  NCBI does, where it refused before; it still refuses a row's subject id that such a pair holds
+  where the later one has no title of its own (NCBI can then warn about it).

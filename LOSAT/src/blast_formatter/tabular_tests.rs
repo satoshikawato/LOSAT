@@ -559,7 +559,7 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
             .position(|entry| place(entry) == Some(subjects[1].place()));
         assert_eq!(
             scope.queries_holding(pir),
-            query.map(Finds::One),
+            Ok(query.map(Finds::One)),
             "{order:?}"
         );
         assert_eq!(
@@ -741,14 +741,14 @@ fn the_scope_finds_the_first_of_two_equal_query_bioseqs() {
     let scope = ScopeBioseqs::new(&queries, &[], &LoaderRun::default());
     let id = |q: usize| queries[q].bioseq().unwrap().ids().next().unwrap();
     // The repeats of the first (2 and 4) find it, as it finds itself.
-    assert_eq!(scope.queries_holding(id(0)), Some(Finds::One(0)));
+    assert_eq!(scope.queries_holding(id(0)), Ok(Some(Finds::One(0))));
     assert_eq!(
         [0, 2, 4].map(|q| scope.query_bioseq_of(id(q))),
         [Some(0); 3],
         "the repeats find the first"
     );
     // The fourth has the second's id with other letters: the first added of the two.
-    assert_eq!(scope.queries_holding(id(1)), Some(Finds::One(1)));
+    assert_eq!(scope.queries_holding(id(1)), Ok(Some(Finds::One(1))));
     assert_eq!([1, 3].map(|q| scope.query_bioseq_of(id(q))), [Some(1); 2]);
 }
 
@@ -1082,6 +1082,103 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
     assert_eq!(finds(&other, "gb|LOCUSV|"), Ok(Some(Finds::Several)));
 }
 
+// NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:240-250, 1389-1431
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_info.cpp:920-939
+/// Review 3 M-3 of line RG-F3 item WKF-L3 (cells `La3`, `La4`, NCBI BLAST+ 2.17.0 rc 0, each
+/// twice): of two `-subject` Bioseqs that are not equal and hold a Seq-id, NCBI's scope takes the
+/// first added, among all of them and among those found before in either order
+/// (`ArchiveLookups`); where the later one has no title descriptor, `SubjectMiss::UntitledTie`
+/// of the first (cell `T1`: NCBI's warning about the later one), not where the first has none.
+#[test]
+fn two_subjects_of_one_id_give_the_first_added() {
+    use crate::report::serial::asn_input::Names;
+    use crate::report::serial::asn_types::{read_document, table::named};
+    use crate::seqid::parse::seq_id_from_text;
+    let gb = |n: u32| format!("genbank {{ accession \"AB00000{n}\", version 1 }}");
+    let seq = |ids: String, title: &str| {
+        format!(
+            "seq {{ id {{ {ids} }}, descr {{ {title} }}, inst {{ repr raw, mol aa, length 4, \
+             seq-data ncbieaa \"MKVL\" }} }}"
+        )
+    };
+    let seqs = [
+        seq(
+            format!("{}, other {{ accession \"XP_000001\", version 1 }}", gb(1)),
+            "title \"s0\"",
+        ),
+        seq(format!("{}, {}", gb(2), gb(1)), "title \"s1\""),
+        seq(format!("{}, {}", gb(2), gb(1)), "comment \"no title\""),
+    ];
+    let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap();
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let item = |n: usize| {
+        Bioseq::of(
+            set.field(member::bioseq_set::SEQ_SET)
+                .item(n)
+                .unwrap()
+                .choice()
+                .1,
+        )
+    };
+    let id = seq_id_from_text(
+        b"gb|AB000001.1|",
+        crate::seqid::accguide::parse_flags::ANY_RAW,
+        &mut |_| {},
+    )
+    .unwrap();
+    let ranks = HandleRanks::default();
+    let finds = |subjects: &[Bioseq<'_>], found: Option<&[usize]>| {
+        // Those found before, in the order found (`ArchiveLookups::find`), or every one.
+        let (index, among) = match found {
+            Some(found) => {
+                let mut index = ScopeIndex::default();
+                let mut among = vec![false; subjects.len()];
+                for &at in found {
+                    among[at] = true;
+                    for id in subjects[at].ids() {
+                        index.add(at, id);
+                    }
+                }
+                (index, Some(among))
+            }
+            None => (scope_index(subjects), None),
+        };
+        let among = among.as_deref();
+        let own = OwnKeys::of(&id);
+        subject_finds(
+            &index,
+            among,
+            subjects,
+            &own,
+            &id,
+            NameBlockers::Unknown,
+            || &ranks,
+        )
+    };
+    let one = |at| Ok(Some(Finds::One(at)));
+    let (s0, s1, untitled) = (item(0), item(1), item(2));
+    assert_eq!(finds(&[s0, s1], None), one(0));
+    assert_eq!(finds(&[s1, s0], None), one(0));
+    // Found before: the first added, whichever was found first (`La4`).
+    assert_eq!(finds(&[s0, s1], Some(&[1, 0])), one(0));
+    assert_eq!(finds(&[s0, s1], Some(&[0, 1])), one(0));
+    assert_eq!(finds(&[s0, s1], Some(&[1])), one(1));
+    // A later holder without a title descriptor; a first one without it is taken.
+    assert_eq!(
+        finds(&[s0, untitled], None),
+        Err(SubjectMiss::UntitledTie(0))
+    );
+    assert_eq!(
+        finds(&[s0, untitled], Some(&[1, 0])),
+        Err(SubjectMiss::UntitledTie(0))
+    );
+    assert_eq!(finds(&[untitled, s0], None), one(0));
+    assert_eq!(SubjectMiss::UntitledTie(1).taken(), one(1));
+}
+
 // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:1444-1487
 /// A Seq-align id that the `-subject` Bioseqs' keys find by a weak key alone finds a Bioseq only
 /// where the exact rule of the pair takes one of its ids (`subject_finds`,
@@ -1153,8 +1250,9 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     assert_eq!(finds(&[0], "lcl|AB12"), Ok(Some(Finds::One(0))));
     // Where the lookup knows the handles (line RG-F3 item WKF, `ScopeBioseqs::with_blockers`),
     // they decide: with none of the prefix in the name's tree, the Bioseq of the name is found
-    // (two that are not equal hold its one handle: refused with their own words, review 2 L-1 of
-    // item WKF-L3), and `gb|AB34|` there (another Bioseq's, a query's or a Seq-align's) blocks it.
+    // (two that are not equal hold its one handle: the first added, review 3 M-3 of item WKF-L3,
+    // here with no title descriptor of the later one, `SubjectMiss::UntitledTie`), and `gb|AB34|`
+    // there (another Bioseq's, a query's or a Seq-align's) blocks it.
     let gb = crate::seqid::mask_handle::handle_tree(&id("gb||X"));
     let open = UnpackedAccessions::in_trees(1 << gb, []);
     let mut blocked = UnpackedAccessions::in_trees(1 << gb, []);
@@ -1166,7 +1264,11 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     );
     assert_eq!(
         finds_with(&[0, 1], "pir|AB12|", known(&open)),
-        Err(SubjectMiss::HeldTwice)
+        Err(SubjectMiss::UntitledTie(0))
+    );
+    assert_eq!(
+        finds_with(&[1, 0], "pir|AB12|", known(&open)),
+        Err(SubjectMiss::UntitledTie(0))
     );
     assert_eq!(finds_with(&[0], "pir|AB12|", known(&blocked)), Ok(None));
     assert_eq!(finds_with(&[0, 1], "pir|AB12|", known(&blocked)), Ok(None));

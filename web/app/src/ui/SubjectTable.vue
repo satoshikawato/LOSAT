@@ -6,14 +6,13 @@
 // table has cells empty to the eye, which say why in their title and to screen readers), its
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
 // engine's order.
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
-import { headerPieces, widestTexts } from './column-width';
 import { formatCount } from './format';
-import { SORT_MARKS } from './sort-mark';
 import SortButton from './SortButton.vue';
+import { useColumnWidths, type MeasuredColumn } from './useColumnWidths';
 import { focusPressed } from './useSideScroll';
 import VirtualRows from './VirtualRows.vue';
 
@@ -54,88 +53,27 @@ const NO_ROW = "No value: NCBI's table writes no row for this subject.";
 /**
  * The columns of numbers and the Subject ID are as wide as the widest of their texts in the list
  * (the subjects listed for the chosen query and round, after the filters; the Subject ID since W4b
- * screen review L8): the cells' values as the rows show them, and the pieces of the header that stay whole (its words; for a header that sorts, its last word with
- * either sort mark, so that a sort does not move the columns). Each column is measured in a hidden
- * copy of the header's labels and of a row's cells, at their type, from the longest texts by their
- * count of letters (widestTexts), plus 1 px. A canvas cannot measure them: it has no tabular digits
- * ("1100" is 26 px there and 36 px in the cells, in Chromium). The Subject ID column is held within
- * 10ch and 24ch in styles.css (a longer ID ends in an ellipsis and has its title); a number is never
- * cut, so the table scrolls sideways where the numbers do not fit. On a wide screen the columns of
- * numbers keep their former widths in ch as minimums (styles.css). The Description has the rest.
- * The list is measured when its texts can change (a run opened, a query or round chosen, filters,
- * a sort), not when a subject or an HSP is chosen in it.
+ * screen review L8) and of their headers' words (useColumnWidths). The Subject ID column is held
+ * within 10ch and 24ch in styles.css (a longer ID ends in an ellipsis and has its title); a number
+ * is never cut, so the table scrolls sideways where the numbers do not fit. On a wide screen the
+ * columns of numbers keep their former widths in ch as minimums (styles.css). The Description has
+ * the rest. The list is measured when its texts can change (a run opened, a query or round chosen,
+ * filters, a sort), not when a subject or an HSP is chosen in it; the band of the heading is shown
+ * and hidden with the table.
  */
-const MEASURED: readonly (readonly [field: string, text: (subject: SubjectEntry) => string | undefined])[] = [
-  ['order', (subject) => String(subject.order)],
-  ...SCORE_CELLS.map(([field, key]) => [field, (subject: SubjectEntry) => subject.values?.text?.[key]] as const),
-  ['length', (subject) => formatCount(subject.length)],
-  ['sseqid', (subject) => subject.first.sseqid],
+const MEASURED: readonly MeasuredColumn<SubjectEntry>[] = [
+  { field: 'order', text: (subject) => String(subject.order), num: true },
+  ...SCORE_CELLS.map(([field, key]) => ({ field, text: (subject: SubjectEntry) => subject.values?.text?.[key], num: true })),
+  { field: 'length', text: (subject) => formatCount(subject.length), num: true },
+  { field: 'sseqid', text: (subject) => subject.first.sseqid, num: false },
 ];
-const MARKS = [SORT_MARKS.ascending, SORT_MARKS.descending];
-const widths = ref<Record<string, string>>({});
-/** The table was hidden (`v-show`) when it was to be measured: it is measured when it is shown. */
-let unmeasured = false;
-function measureColumns(): void {
-  const element = scroller.value;
-  if (element === undefined) return;
-  unmeasured = element.getClientRects().length === 0;
-  if (unmeasured) return;
-  const probe = document.createElement('div');
-  probe.className = 'column-probe';
-  probe.setAttribute('aria-hidden', 'true');
-  const head = probe.appendChild(document.createElement('div'));
-  head.className = 'table-head';
-  const row = probe.appendChild(document.createElement('div'));
-  row.className = 'table-row';
-  const add = (parent: HTMLElement, text: string, num: boolean): HTMLElement => {
-    const span = parent.appendChild(document.createElement('span'));
-    if (num) span.className = 'num';
-    span.textContent = text;
-    return span;
-  };
-  const spans = MEASURED.map(([field, text]) => {
-    const header = element.querySelector<HTMLElement>(`.table-head > [data-col="${field}"]`);
-    const label = header === null ? [] : headerPieces(headerLabel(header), header.querySelector('.sort-button') === null ? [] : MARKS);
-    return [
-      field,
-      [...label.map((piece) => add(head, piece, false)), ...widestTexts(props.state.subjects, text).map((value) => add(row, value, field !== 'sseqid'))],
-    ] as const;
-  });
-  element.append(probe);
-  const measured = Object.fromEntries(
-    spans.map(([field, list]) => [`--w-${field}`, `${Math.ceil(Math.max(0, ...list.map((span) => span.getBoundingClientRect().width))) + 1}px`]),
-  );
-  probe.remove();
-  widths.value = measured;
-}
-/** A header's label as it reads, without its sort mark (aria-hidden). */
-function headerLabel(header: HTMLElement): string {
-  const copy = header.cloneNode(true) as HTMLElement;
-  for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
-  return copy.textContent ?? '';
-}
-let observer: ResizeObserver | undefined;
-onMounted(() => {
-  measureColumns();
-  // The heading's band is shown and hidden with the table, and the columns' widths cannot change
-  // its size (they could change the table's box, which would end the observer's frame with
-  // undelivered notifications).
-  observer = new ResizeObserver(() => {
-    if (unmeasured) measureColumns();
-  });
-  if (band.value !== undefined) observer.observe(band.value);
-  // A face of Inter that arrives later changes the texts' widths.
-  document.fonts.addEventListener('loadingdone', measureColumns);
-});
-onUnmounted(() => {
-  observer?.disconnect();
-  document.fonts.removeEventListener('loadingdone', measureColumns);
-});
-watch(
-  [() => props.state.loaded, () => props.state.qIdx, () => props.state.round, () => props.state.filters, () => props.state.subjectSort],
-  measureColumns,
-  { flush: 'post' },
-);
+const widths = useColumnWidths(scroller, band, () => props.state.subjects, MEASURED, [
+  () => props.state.loaded,
+  () => props.state.qIdx,
+  () => props.state.round,
+  () => props.state.filters,
+  () => props.state.subjectSort,
+]);
 
 function description(sIdx: number, inOutfmt0: boolean): string {
   if (!inOutfmt0) return 'not in outfmt 0';

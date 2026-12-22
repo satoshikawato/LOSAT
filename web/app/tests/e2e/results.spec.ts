@@ -18,6 +18,7 @@ import { test } from './support/test';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { formatLabel } from '../../src/domain/output-format';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
+import { WIDEST_QUERY } from '../../src/infra/fake/fake-widest';
 import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { E2E_ORIGIN } from './support/origin';
@@ -424,12 +425,15 @@ async function expectSelected(page: Page, id: string, sIdx: number): Promise<voi
  */
 async function expectTableFits(page: Page, table: 'subject-table' | 'hsp-table'): Promise<void> {
   const scroll = tableLocator(page, table).locator('.table-scroll');
+  await expect(scroll).toBeVisible();
   const [scrollWidth, clientWidth] = await scroll.evaluate((element) => [element.scrollWidth, element.clientWidth]);
   expect(scrollWidth, `${table} scrolls sideways`).toBeLessThanOrEqual(clientWidth);
-  // The cells that are never cut: the HSPs' ranges, frames and orientation; the Descriptions' numbers.
-  const whole = table === 'hsp-table' ? ['query', 'subject', 'frames', 'orientation'] : SUBJECT_NUMBER_COLUMNS;
+  // The cells that are never cut, whatever their title: the HSPs' numbers, ranges, frames and
+  // orientation; the Descriptions' numbers.
+  const whole = table === 'hsp-table' ? [...HSP_NUMBER_COLUMNS, 'orientation'] : SUBJECT_NUMBER_COLUMNS;
   const report = await scroll.evaluate((element, whole) => {
     const cells = [...element.querySelectorAll<HTMLElement>('.table-row [data-field]')];
+    if (cells.length === 0) return { untitled: ['no rows drawn'], cut: [] };
     const untitled = cells
       .filter((cell) => cell.scrollWidth > cell.clientWidth && cell.title.replace(/\s/g, '') !== (cell.textContent ?? '').replace(/\s/g, ''))
       .map((cell) => `${cell.dataset['field']}: ${cell.textContent}`);
@@ -568,41 +572,46 @@ function columnsInView(page: Page, table: 'subject-table' | 'hsp-table'): Promis
 }
 
 /**
- * The Descriptions' columns of numbers, each as wide as the widest of the values listed (the chosen
- * query and round, after the filters) and of its header's words (SubjectTable's measureColumns): no
- * value is cut, at any width.
+ * The Descriptions' columns of numbers, and the HSP table's (with the frames, when shown), each as
+ * wide as the widest of the values listed (the chosen query and round, after the filters; the HSPs of
+ * the chosen subject) and of its header's words (useColumnWidths): no value is cut, at any width.
  */
 const SUBJECT_NUMBER_COLUMNS = ['order', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length'];
+const HSP_NUMBER_COLUMNS = ['rank', 'bitscore', 'evalue', 'pident', 'length', 'mismatch', 'gapopen', 'query', 'subject', 'frames'];
+const numberColumns = (table: 'subject-table' | 'hsp-table') => (table === 'hsp-table' ? HSP_NUMBER_COLUMNS : SUBJECT_NUMBER_COLUMNS);
 
-/** The values of the Descriptions' columns of numbers that their column cuts, in the rows drawn. */
-function cutSubjectValues(page: Page): Promise<string[]> {
-  return tableLocator(page, 'subject-table')
+/** The values of a table's columns of numbers that their column cuts, in the rows drawn (none drawn is reported). */
+function cutValues(page: Page, table: 'subject-table' | 'hsp-table'): Promise<string[]> {
+  return tableLocator(page, table)
     .locator('.table-scroll')
-    .evaluate(
-      (element, fields) =>
-        [...element.querySelectorAll<HTMLElement>('.table-row')].flatMap((row) =>
-          fields.flatMap((field) => {
-            const cell = row.querySelector<HTMLElement>(`[data-field="${field}"]`)!;
-            return cell.scrollWidth > cell.clientWidth ? [`${field}: #${row.dataset['order']}'s "${cell.textContent}" is cut`] : [];
-          }),
-        ),
-      SUBJECT_NUMBER_COLUMNS,
-    );
+    .evaluate((element, fields) => {
+      const rows = [...element.querySelectorAll<HTMLElement>('.table-row')];
+      if (rows.length === 0) return ['no rows drawn'];
+      return rows.flatMap((row) =>
+        fields.flatMap((field) => {
+          // The HSP table has a Frames column only for frames.
+          const cell = row.querySelector<HTMLElement>(`[data-field="${field}"]`);
+          if (cell === null) return field === 'frames' ? [] : [`${field}: no cell in row ${row.getAttribute('aria-rowindex')}`];
+          return cell.scrollWidth > cell.clientWidth ? [`${field}: row ${row.getAttribute('aria-rowindex')}'s "${cell.textContent}" is cut`] : [];
+        }),
+      );
+    }, numberColumns(table));
 }
 
 /**
- * What of the Descriptions is not whole with the table at rest (scrolled to its start): of the five
- * key columns (#, Subject ID, Max Score, E value, Per. Ident), a header or a cell of the rows drawn
- * that reaches past the table's box; of these and the other columns of numbers, a word of a header
- * that breaks or reaches past its header, a sort mark that is not on the line of its header's last
- * word, and a value that its column cuts. The Subject ID column holds 12ch (the caller checks it); a
- * longer ID ends in an ellipsis.
+ * What of a table is not whole with the table at rest (scrolled to its start): of its `key` columns,
+ * a header or a cell of the rows drawn that reaches past the table's box; of these and the columns of
+ * numbers, a word of a header that breaks or reaches past its header, a sort mark that is not on the
+ * line of its header's last word, and a value that its column cuts. The Descriptions' key columns are
+ * the first five (#, Subject ID, Max Score, E value, Per. Ident); the Subject ID column holds 12ch (the
+ * caller checks it), and a longer ID ends in an ellipsis.
  */
-async function keyColumnsCut(page: Page): Promise<string[]> {
-  const scroll = tableLocator(page, 'subject-table').locator('.table-scroll');
+const keyColumnsCut = (page: Page) => columnsCut(page, 'subject-table', ['order', 'sseqid', 'maxscore', 'evalue', 'pident']);
+async function columnsCut(page: Page, table: 'subject-table' | 'hsp-table', key: readonly string[]): Promise<string[]> {
+  const scroll = tableLocator(page, table).locator('.table-scroll');
+  await expect(scroll).toBeVisible();
   await scroll.evaluate((element) => (element.scrollLeft = 0));
-  const cut = await scroll.evaluate((element, numbers) => {
-    const key = ['order', 'sseqid', 'maxscore', 'evalue', 'pident'];
+  const cut = await scroll.evaluate((element, [key, numbers]) => {
     const left = element.getBoundingClientRect().left + element.clientLeft;
     const right = left + element.clientWidth;
     const outside = (box: DOMRect) => box.left < left - 0.5 || box.right > right + 0.5;
@@ -612,7 +621,11 @@ async function keyColumnsCut(page: Page): Promise<string[]> {
     const cut: string[] = [];
     for (const col of new Set([...key, ...numbers])) {
       const inView = key.includes(col);
-      const head = element.querySelector<HTMLElement>(`.table-head [data-col="${col}"]`)!;
+      const head = element.querySelector<HTMLElement>(`.table-head [data-col="${col}"]`);
+      if (head === null) {
+        if (col !== 'frames') cut.push(`${col}: no header`);
+        continue;
+      }
       const headBox = head.getBoundingClientRect();
       if (inView && outside(headBox)) cut.push(`${col}: the header ends at ${px(headBox.right)}, the box at ${px(right)}`);
       // The header's words, in order, each with the top of its line.
@@ -634,12 +647,12 @@ async function keyColumnsCut(page: Page): Promise<string[]> {
       if (!inView) continue;
       for (const row of rows) {
         const cellBox = row.querySelector<HTMLElement>(`[data-field="${col}"]`)!.getBoundingClientRect();
-        if (outside(cellBox)) cut.push(`${col}: #${row.dataset['order']} ends at ${px(cellBox.right)}, the box at ${px(right)}`);
+        if (outside(cellBox)) cut.push(`${col}: row ${row.getAttribute('aria-rowindex')} ends at ${px(cellBox.right)}, the box at ${px(right)}`);
       }
     }
     return cut;
-  }, SUBJECT_NUMBER_COLUMNS);
-  return [...cut, ...(await cutSubjectValues(page))];
+  }, [key, numberColumns(table)] as const);
+  return [...cut, ...(await cutValues(page, table))];
 }
 
 /** The orientation that an HSP's outfmt 6 coordinates give (ABI v2 §8), or undefined when only its frames could. */
@@ -2674,7 +2687,7 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   // At 1280 px the # column holds the 4-digit row numbers whole, and each column of numbers its
   // values (the # column was 4ch, and cut "1100" to "11…").
   expect(page.viewportSize()?.width).toBe(1280);
-  expect(await cutSubjectValues(page)).toEqual([]);
+  expect(await cutValues(page, 'subject-table')).toEqual([]);
   await page.keyboard.press('Enter');
   await expect(byOrder(1100)).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('grid', { name: 'Subjects' })).toHaveAttribute('aria-rowcount', '1101');
@@ -2714,6 +2727,102 @@ test('"Run LOSAT" shows the results\' heading whole where it lies at a part of a
     expect(top, `the heading's distance from the window's top, ${part} px lower`).toBeGreaterThanOrEqual(0);
     expect(top).toBeLessThan(12);
     await expect(heading).toBeInViewport({ ratio: 1 });
+  }
+});
+
+test('over a thousand HSPs of a subject: the HSP numbers from 1000 on and every value of the HSP table are whole at 1280 and 390 px', async ({
+  page,
+}, testInfo) => {
+  test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes at most two HSPs of a subject');
+  // RF1 N5 (2026-12-22): the # column was 3.5ch and showed "1…" from HSP 1000. The query is an
+  // element of 100 letters; the subject holds 1,100 copies of it, each with 2 to 4 mismatches in its
+  // last 30 letters (so that its first 70 letters seed megablast), apart by 60 to 99 random letters.
+  const element = dna(600, 100);
+  const query = `>q1\n${element}\n`;
+  let copies = '';
+  for (let i = 0; i < 1100; i++) {
+    const copy = [...element];
+    for (let k = 0; k < 2 + (i % 3); k++) {
+      const at = 70 + ((i * 7 + k * 11) % 30);
+      copy[at] = copy[at] === 'A' ? 'C' : 'A';
+    }
+    copies += `${dna(7000 + i, 60 + (i % 40))}${copy.join('')}`;
+  }
+  const subject = `>copies 1,100 copies of q1\n${copies}\n`;
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: 'query.fa', text: query }]);
+  await openFiles(page, 'subject', [{ name: 'copies.fa', text: subject }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const list = alignmentsSection(page).getByTestId('hsp-list');
+  const count = Number(await list.getAttribute('data-count'));
+  expect(count).toBeGreaterThan(1000);
+  // The HSPs are the CLI's outfmt 6 rows of the same search (-max_hsps unset).
+  if (NATIVE === undefined) testInfo.annotations.push({ type: 'skip', description: `The CLI's rows: ${NO_NATIVE_REASON}` });
+  else {
+    const directory = testInfo.outputPath('many-hsps');
+    mkdirSync(directory, { recursive: true });
+    writeFileSync(join(directory, 'query.fa'), query);
+    writeFileSync(join(directory, 'copies.fa'), subject);
+    const cli = spawnSync(NATIVE, ['blastn', '-query', 'query.fa', '-subject', 'copies.fa', '-outfmt', '6', '-num_threads', '1'], { cwd: directory, maxBuffer: 1 << 26 });
+    expect(cli.status, String(cli.stderr)).toBe(0);
+    expect(outfmt6Rows(String(cli.stdout))).toHaveLength(count);
+  }
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    // The rows of HSPs 1000 to 1009 (ranks 999 to 1008 of the engine), the first one at the list's top.
+    await list.evaluate((element) => (element.scrollTop = 999 * 28));
+    await expect(page.getByTestId('hsp-row-0-999').locator('[data-field="rank"]')).toHaveText('1000');
+    await expect(page.getByTestId('hsp-row-0-1008')).toBeVisible();
+    // At 1280 px the table fits its pane: no sideways scroll, and no number cut whatever its title.
+    if (width === 1280) await expectTableFits(page, 'hsp-table');
+    expect(await columnsCut(page, 'hsp-table', []), `${width} px`).toEqual([]);
+  }
+});
+
+test("the HSP table holds the widest values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes them for its query "${WIDEST_QUERY}"`);
+  // NCBI's outfmt 6 (LOSAT/src/report/outfmt6.rs): Identity "%.3f" (at most "100.000"), the E value
+  // "%.2e" below 0.0009 ("1.02e-129"), the bit score "%5.3le" above 99999 ("1.213e+06"), and the
+  // length, mismatches, gap opens and coordinates as integers of up to 10 digits.
+  await program(page, 'blastn');
+  await paste(page, 'query', `>${WIDEST_QUERY}\n${dna(41, 120)}\n`);
+  await paste(page, 'subject', `>s1\n${dna(42, 200)}\n`);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  const first = hspRows(page).first();
+  const widest = {
+    rank: '1',
+    bitscore: '1.213e+06',
+    evalue: '1.02e-129',
+    pident: '100.000',
+    length: '1234567',
+    mismatch: '12345',
+    gapopen: '12345',
+    query: '1000000001–1001234567',
+    subject: '1000000001–1001234567',
+  };
+  for (const [field, value] of Object.entries(widest)) await expect(first.locator(`[data-field="${field}"]`)).toHaveText(value);
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    await show(page, 'hits');
+    expect(await columnsCut(page, 'hsp-table', []), `${width} px`).toEqual([]);
+    // Sorted by each column that sorts, its header's ▲ or ▼ stays beside its last word and no value
+    // is cut; then the engine's order again.
+    for (const [key, sort] of [
+      ['bitScore', 'descending'],
+      ['eValue', 'ascending'],
+      ['qStart', 'ascending'],
+      ['sStart', 'ascending'],
+      ['rank', 'ascending'],
+    ] as const) {
+      const button = alignmentsSection(page).getByTestId(`hsp-sort-${key}`);
+      await button.click();
+      await expect(button.locator('..')).toHaveAttribute('aria-sort', sort);
+      expect(await columnsCut(page, 'hsp-table', []), `${width} px, sorted by ${key}`).toEqual([]);
+    }
   }
 });
 

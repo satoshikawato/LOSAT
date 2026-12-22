@@ -2331,13 +2331,14 @@ label.inline {
   box-shadow: inset 3px 0 var(--accent);
 }
 
-/* The subject and HSP tables (S13 screen review H1, M1, M2). The HSP table's columns are sized
-   in ch for the values they show (BLAST+'s longest E value and bit score are 9 characters, such
-   as 1.02e-129 and 1.213e+06), at the tables' type size, and so are the Descriptions' on a wide
-   screen, as minimums: their columns of numbers grow to their values (below). A header label
-   wraps to a second line where it needs to, and a value that its column cuts (a Description, a
-   Subject ID, a value of the HSP table) ends in an ellipsis and has its full text in its title. The one track of .table-scroll is at least as wide as the header's columns
-   (its min-content), so the table scrolls sideways only when its pane is narrower. */
+/* The subject and HSP tables (S13 screen review H1, M1, M2). On a wide screen their columns of
+   numbers keep widths in ch, at the tables' type size, as minimums, and grow to the widest of their
+   values and their header's words (--w-<column>, measured by useColumnWidths on each table's own
+   .table-scroll), so that no number is cut. A header label wraps to a second line where it needs
+   to, and a text that its column cuts (a Description, a long Subject ID) ends in an ellipsis and
+   has its full text in its title. The one track of .table-scroll is at least as wide as the
+   header's columns (its min-content), so the table scrolls sideways only when its pane is
+   narrower. */
 .table-scroll {
   display: grid;
   grid-template-columns: minmax(min-content, 1fr);
@@ -2368,13 +2369,13 @@ label.inline {
   align-items: center;
 }
 
-/* The HSPs' E value column is 9.5ch: in Inter an E value of 9 characters ("1.21e-102") is 9.4ch
+/* The HSPs' E value column is at least 9.5ch: in Inter an E value of 9 characters ("1.21e-102") is 9.4ch
    wide, wider than the 8.25ch that fitted the system font, and it ran past its header. */
 
 /* NCBI's order: #, Description, Max Score, Total Score, Query Cover, E value, Per. Ident, Length,
    Subject ID. Each column of numbers keeps its width in ch and grows to the widest of the values
    listed (the chosen query and round, after the filters) and of its header's words (--w-<column>,
-   measured by SubjectTable), so that no number is cut (a fixed 4ch cut "1100", 8.25ch "4,641,652"). The Subject ID column is as wide as its longest value
+   measured by useColumnWidths), so that no number is cut (a fixed 4ch cut "1100", 8.25ch "4,641,652"). The Subject ID column is as wide as its longest value
    (--w-sseqid), within 10ch and 24ch, and starts 12 px further from the right-aligned lengths; the
    Description has the rest (W4b screen review L8). */
 .subject-grid {
@@ -2384,8 +2385,8 @@ label.inline {
     calc(clamp(10ch, var(--w-sseqid, 24ch), 24ch) + 12px);
 }
 
-/* The hidden copy of the header's labels and of a row's cells in which SubjectTable measures its
-   columns: their type (as children of .table-head and .table-row), each text at its own width, and
+/* The hidden copy of the header's labels and of a row's cells in which a results table measures
+   its columns (useColumnWidths): their type (as children of .table-head and .table-row), each text at its own width, and
    no box on the page. */
 .column-probe {
   position: absolute;
@@ -2407,17 +2408,27 @@ label.inline {
 }
 
 /* #, Bit score, E value, Identity, Length, Mismatches, Gap opens, Query, Subject, [Frames],
-   Orientation, outfmt 0. The columns are 5 px apart (W4b). Identity holds "100.000" and
-   Orientation "Not in the record" (13.3ch in Inter's italic) whole; the ranges give them the room
-   (WA2-OP-01: they were cut to "100.0…" and "Not in the …"). A table with frames has no "Not in
-   the record", so its Orientation stays 9.5ch. */
+   Orientation, outfmt 0. The columns are 5 px apart (W4b). The columns of numbers keep their
+   former widths in ch (for BLAST+'s E values and bit scores of 9 characters, such as 1.02e-129 and
+   1.213e+06, "100.000", 3-digit HSP numbers) as minimums and grow to the widest of the HSPs listed
+   and of their header's words (--w-<column>, measured by useColumnWidths: a fixed 3.5ch cut HSP
+   1000 to "1…", 5.25ch a 5-digit gap count); the ranges take the room left, at least 11ch.
+   Orientation holds "Not in the record" (13.3ch in Inter's italic) whole (WA2-OP-01: it was cut to
+   "Not in the …"); a table with frames has no "Not in the record", so its Orientation stays 9.5ch.
+   Orientation and outfmt 0 keep fixed widths: their texts are a fixed set that fits. */
 .hsp-grid {
   column-gap: 5px;
-  grid-template-columns: 3.5ch 9ch 9.5ch 8ch 6ch 9.75ch 5.25ch minmax(11ch, 1fr) minmax(11ch, 1fr) 14ch 8.25ch;
+  grid-template-columns:
+    max(var(--w-rank, 0px), 3.5ch) max(var(--w-bitscore, 0px), 9ch) max(var(--w-evalue, 0px), 9.5ch) max(var(--w-pident, 0px), 8ch)
+    max(var(--w-length, 0px), 6ch) max(var(--w-mismatch, 0px), 9.75ch) max(var(--w-gapopen, 0px), 5.25ch)
+    minmax(max(var(--w-query, 0px), 11ch), 1fr) minmax(max(var(--w-subject, 0px), 11ch), 1fr) 14ch 8.25ch;
 }
 
 .hsp-grid.framed {
-  grid-template-columns: 3.5ch 9ch 9.5ch 8ch 6ch 9.75ch 5.25ch minmax(11ch, 1fr) minmax(11ch, 1fr) 6ch 9.5ch 8.25ch;
+  grid-template-columns:
+    max(var(--w-rank, 0px), 3.5ch) max(var(--w-bitscore, 0px), 9ch) max(var(--w-evalue, 0px), 9.5ch) max(var(--w-pident, 0px), 8ch)
+    max(var(--w-length, 0px), 6ch) max(var(--w-mismatch, 0px), 9.75ch) max(var(--w-gapopen, 0px), 5.25ch)
+    minmax(max(var(--w-query, 0px), 11ch), 1fr) minmax(max(var(--w-subject, 0px), 11ch), 1fr) max(var(--w-frames, 0px), 6ch) 9.5ch 8.25ch;
 }
 
 /* The header's columns are the rows' columns: the same borders, and room for the rows'
@@ -2817,13 +2828,19 @@ pre.range-text > .output-chunk {
 
   /* HSPs: #, Bit score, E value, [Frames], Query, Subject, Orientation, Identity, Length,
      Mismatches, Gap opens, outfmt 0. The frames come before the ranges, so that a phone shows
-     them (W4 screen review middle 2: the screen ended inside the subject range). */
+     them (W4 screen review middle 2: the screen ended inside the subject range). The columns of
+     numbers are as wide as the HSPs listed and their header's words, without the wide screen's
+     widths in ch; a value is never cut, so the table scrolls sideways. */
   .hsp-grid {
-    grid-template-columns: 3.5ch 9ch 9.5ch 11ch 11ch 14ch 8ch 6ch 9.75ch 5.25ch 8.25ch;
+    grid-template-columns:
+      var(--w-rank, 3.5ch) var(--w-bitscore, 9ch) var(--w-evalue, 9.5ch) var(--w-query, 11ch) var(--w-subject, 11ch) 14ch
+      var(--w-pident, 8ch) var(--w-length, 6ch) var(--w-mismatch, 9.75ch) var(--w-gapopen, 5.25ch) 8.25ch;
   }
 
   .hsp-grid.framed {
-    grid-template-columns: 3.5ch 9ch 9.5ch 6ch 11ch 11ch 9.5ch 8ch 6ch 9.75ch 5.25ch 8.25ch;
+    grid-template-columns:
+      var(--w-rank, 3.5ch) var(--w-bitscore, 9ch) var(--w-evalue, 9.5ch) var(--w-frames, 6ch) var(--w-query, 11ch)
+      var(--w-subject, 11ch) 9.5ch var(--w-pident, 8ch) var(--w-length, 6ch) var(--w-mismatch, 9.75ch) var(--w-gapopen, 5.25ch) 8.25ch;
   }
 
   .hsp-grid > [data-col='frames'],

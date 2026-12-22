@@ -90,6 +90,18 @@ fn parsed_records(fasta: &[u8]) -> Vec<crate::blastinput::fasta_reader::FastaRec
     read_all(&mut source, &mut |_| Ok(())).unwrap()
 }
 
+/// 560 letters that DUST leaves (a fixed pseudo-random draw; NCBI's `dustmasker -level 20 -window
+/// 64 -linker 1` finds no interval in them, nor in letters 200-500).
+fn dust_leaves() -> String {
+    let mut state: u32 = 12_345;
+    (0..560)
+        .map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            char::from(b"ACGT"[(state >> 16) as usize & 3])
+        })
+        .collect()
+}
+
 /// `error` is NCBI's set-up failure (`cli::NativeError`, exit 3) with exactly the bytes
 /// `expected`, not LOSAT's refusal or another error.
 fn expect_native_error(error: &anyhow::Error, expected: &str) {
@@ -386,6 +398,29 @@ fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() 
             apart(&records, &skips).unwrap();
         }
     }
+    // Item b5-2w of line RG-KB (review rvb5w5 L1; NCBI BLAST+ 2.17.0, probe `eb_c_u_c` of review
+    // rvb5w5 with `BATCH_SIZE=100`: exit 0, no message): a repeat of a record with the version in a
+    // later batch of the run's one scope reads that record's letters, which LOSAT no longer holds.
+    // Where its interval is that record's own, the result noted as the record was added answers
+    // (`DustPairs::left`): DUST leaves it, nothing is refused. Read in another interval (fewer
+    // letters), or of a record that DUST masks, it is taken as masked: refused.
+    let clean = dust_leaves();
+    let all = [false; 3];
+    for (repeat, refused_apart) in [(clean.as_str(), false), (&clean[..300], true)] {
+        let records = records_of(&[
+            (versioned, clean.as_str()),
+            (unversioned, "ACGT"),
+            (versioned, repeat),
+        ]);
+        one_batch(&records, dust, &all).unwrap();
+        let added = apart(&records, &all);
+        assert_eq!(added.is_err(), refused_apart, "{} {added:?}", repeat.len());
+        refusal(&added);
+    }
+    let records = records_of(&[(versioned, low), (unversioned, "ACGT"), (versioned, low)]);
+    let added = apart(&records, &all);
+    assert!(added.is_err());
+    refusal(&added);
 }
 
 // Item b5-2w of line RG-KB (review rvb5w3 H1; NCBI BLAST+ 2.17.0, probes `rvb5w3` `disp.*` and
@@ -414,15 +449,7 @@ fn blastn_binds_a_skipped_record_without_the_version_to_the_masked_one() {
     let (u, v1, v2, w) = ("gb|KCW91004|", "gb|KCW91004.1|", "gb|KCW91004.2|", "lcl|w1");
     let short = "ACGTTGCA".repeat(12);
     let short = short.as_str();
-    // 560 letters that DUST leaves (a fixed pseudo-random draw; NCBI's `dustmasker -level 20
-    // -window 64 -linker 1` finds no interval in them).
-    let mut state: u32 = 12_345;
-    let clean: String = (0..560)
-        .map(|_| {
-            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
-            char::from(b"ACGT"[(state >> 16) as usize & 3])
-        })
-        .collect();
+    let clean = dust_leaves();
     let clean = clean.as_str();
     let range = Some(SequenceRange { from: 199, to: 499 });
     let scopes = |span| {
@@ -478,6 +505,16 @@ fn blastn_binds_a_skipped_record_without_the_version_to_the_masked_one() {
         plain.add_batch(&records, &skipped, 0).unwrap();
         assert!(plain.dust_bound(0).is_empty());
     }
+    // The run's one scope with a batch for each record (review rvb5w5 L1): a repeat of a record
+    // that DUST leaves, cut alike by the range (both past its end), reads the result noted of that
+    // record: it binds nothing and nothing is refused.
+    let long_low = "A".repeat(600);
+    let records = records_of(&[(v1, clean), (u, short), (v1, long_low.as_str())]);
+    let mut run = scopes(QueryScopeSpan::Run);
+    run.add_batch(&records[..1], &[false], 0).unwrap();
+    run.add_batch(&records[1..2], &[true], 1).unwrap();
+    run.add_batch(&records[2..], &[false], 1).unwrap();
+    assert!(run.dust_bound(0).is_empty() && run.dust_bound(1).is_empty());
     // A scope for each batch: the masked record of a later batch binds nothing.
     let records = records_of(&[(u, short), (v1, low)]);
     let mut batch = scopes(QueryScopeSpan::Batch);

@@ -98,6 +98,7 @@ pub(super) struct RunMark {
     taxdb: shared::TaxdbMark,
     reads: crate::seqdb::ReadsMark,
     finds: rustc_hash::FxHashMap<u32, crate::report::query_bioseq::ScopeFinds>,
+    shown: rustc_hash::FxHashMap<u32, crate::report::db_subject::RunShown>,
 }
 
 /// The database of a `-db` search: the opened database and its name as NCBI keeps it
@@ -127,6 +128,12 @@ pub(super) struct BlastpDatabase {
     /// one call asks of all its reporting queries. Empty in every other run.
     finds_before:
         std::sync::Mutex<rustc_hash::FxHashMap<u32, crate::report::query_bioseq::ScopeFinds>>,
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): what the loads of the block search's calls before gave
+    /// each subject with parsed Seq-ids that they report (`report::db_subject::RunShown`, by
+    /// ordinal id; `shown_after_calls`), which the search of all queries' one call merges in its
+    /// record (a throw of one batch keeps the holder of another unwritten). Empty in every other
+    /// run.
+    shown_before: std::sync::Mutex<rustc_hash::FxHashMap<u32, crate::report::db_subject::RunShown>>,
 }
 
 impl BlastpDatabase {
@@ -198,6 +205,7 @@ impl BlastpDatabase {
             taxdb: self.taxdb.mark(),
             reads: self.db.reads_mark(),
             finds: self.finds_before.lock().expect("the finds before").clone(),
+            shown: self.shown_before.lock().expect("the loads before").clone(),
         }
     }
 
@@ -207,6 +215,7 @@ impl BlastpDatabase {
         self.taxdb.restore(mark.taxdb);
         self.db.restore_reads(mark.reads);
         *self.finds_before.lock().expect("the finds before") = mark.finds;
+        *self.shown_before.lock().expect("the loads before") = mark.shown;
     }
 
     /// EXPERIMENT (LOSAT_X_BPQBLOCK): the finds `finds` of a block call's reporting queries for
@@ -228,6 +237,30 @@ impl BlastpDatabase {
             before.insert(ordinal, finds);
         }
         finds
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2295-2314
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the loads `now` of a block call for the subject `ordinal`
+    /// after those of the block search's calls before (`RunShown::after`; `keeps_scope`: a run
+    /// that keeps one scope), which the run's record then holds (`shown_before`; nothing where
+    /// they gave nothing), with the record before (`None`: no call before gave the subject
+    /// anything). The same call asks again (one ask per throw answer) and gets the same merge.
+    pub(super) fn shown_after_calls(
+        &self,
+        ordinal: u32,
+        now: crate::report::db_subject::RunShown,
+        keeps_scope: bool,
+    ) -> (
+        Option<crate::report::db_subject::RunShown>,
+        crate::report::db_subject::RunShown,
+    ) {
+        let mut before = self.shown_before.lock().expect("the loads before");
+        let prior = before.get(&ordinal).copied();
+        let merged = prior.map_or(now, |prior| now.after(prior, keeps_scope));
+        if !merged.is_empty() {
+            before.insert(ordinal, merged);
+        }
+        (prior, merged)
     }
 
     /// The OIDs of the database's ordinal ids, which name the reported sequences without
@@ -625,6 +658,7 @@ impl BlastpDatabase {
             rps_units: None,
             rps_state: Default::default(),
             finds_before: Default::default(),
+            shown_before: Default::default(),
         })
     }
 
@@ -3767,6 +3801,12 @@ impl ListedTitles<'_> {
         let db = database.seqdb();
         let mut posts = Vec::new();
         if !db.replaced_titles() {
+            // The batches' prefetch loaded their subjects before the model of NCBI's cache of
+            // released blobs started, as `shared::batch_title_posts` notes it where no title was
+            // met (a later call's batches, the block search's, may meet one).
+            if prefetch {
+                db.note_unmodelled_prefetch();
+            }
             return Ok(posts);
         }
         for (batch, number) in batches {
@@ -5146,6 +5186,34 @@ impl ListedTitles<'_> {
                         Some(database) => database.finds_after_calls(ordinal, finds),
                         None => finds,
                     };
+                    // And what the loads of the blocks before gave the subject: where the one
+                    // call's record would write no holder though a load gave one (a throw of
+                    // another batch), its checks refuse the subject with the other sequence of
+                    // the first scope that gave one (of the last load, keeping one scope).
+                    let refused_before = match database.filter(|_| finds_before) {
+                        Some(database) if !loads.load_seen(rank, finds.every).1 => {
+                            let keeps_scope = loads.keeps_one_scope();
+                            let (prior, merged) = database.shown_after_calls(
+                                ordinal,
+                                loads.run_shown(rank),
+                                keeps_scope,
+                            );
+                            prior
+                                .filter(|_| merged.refuses(keeps_scope))
+                                .map(|prior| (prior.shown.filter(|_| !keeps_scope), merged.shown))
+                        }
+                        _ => None,
+                    };
+                    let refuse_shown = |shown| {
+                        shared::parsed_refusal(
+                            self.oids.oid(ordinal),
+                            &subject.shown_reason(shown),
+                            self.program,
+                        )
+                    };
+                    if let Some((Some(first), _)) = refused_before {
+                        return Err(refuse_shown(first));
+                    }
                     let domain_record = domain
                         .binary_search_by_key(&rank, |&(shown, _)| shown)
                         .ok()
@@ -5159,6 +5227,7 @@ impl ListedTitles<'_> {
                         let (load, seen_by_scope) = scope_loads.load_seen(rank, finds.every);
                         let shown = match &holders {
                             _ if domain_record.is_some() => domain_record.cloned(),
+                            _ if refused_before.is_some() => None,
                             Some(holders) => self.shown_record(
                                 holders,
                                 scope_loads,
@@ -5201,6 +5270,10 @@ impl ListedTitles<'_> {
                             None => first = Some(record),
                             Some(_) => others.push(record),
                         }
+                    }
+                    // No load of this call gave the other sequence: a call before did.
+                    if let Some((_, Some(shown))) = refused_before {
+                        return Err(refuse_shown(shown));
                     }
                     self.keep_shown(
                         &mut shown_records,

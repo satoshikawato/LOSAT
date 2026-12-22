@@ -10310,6 +10310,56 @@ struct ScopeEntry {
     loader_holds: bool,
 }
 
+/// EXPERIMENT (LOSAT_X_BPQBLOCK): what the loads of the block search's calls gave one subject
+/// with parsed Seq-ids that the one call of all queries merges in its record
+/// ([`HitLoads::run_shown`], `blastp::blast_engine::database::BlastpDatabase::shown_after_calls`):
+/// whether a lookup threw (`threw`: [`HitLoads::writes_shown_records`] reads the throws of every
+/// scope), the other sequence that a load gave (`shown`: in a run that keeps one scope the last,
+/// which that call's one record holds; else the first scope's, where its checks refuse first),
+/// and in a run that keeps one scope the holder written (`written`: `Some(None)` after a load
+/// that read the subject itself or gave another holder, as `HitLoads::note_shown` and
+/// `HitLoads::note_unwritten` leave it).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RunShown {
+    pub threw: bool,
+    pub shown: Option<ShownInstead>,
+    pub written: Option<Option<(DbSequence, usize)>>,
+}
+
+impl RunShown {
+    /// Whether the loads gave nothing that a later call reads.
+    pub fn is_empty(&self) -> bool {
+        !self.threw && self.shown.is_none() && self.written.is_none()
+    }
+
+    /// These loads after those of the calls before (`before`), in a run that keeps one scope or
+    /// not (`keeps_scope`). The same loads after their own merge give that merge again.
+    pub fn after(self, before: RunShown, keeps_scope: bool) -> RunShown {
+        RunShown {
+            threw: before.threw || self.threw,
+            shown: if keeps_scope {
+                self.shown.or(before.shown)
+            } else {
+                before.shown.or(self.shown)
+            },
+            written: match (before.written, self.written) {
+                (None, now) => now,
+                (before, None) => before,
+                (Some(before), Some(now)) => Some(before.filter(|_| before == now)),
+            },
+        }
+    }
+
+    /// Whether the one call's record writes no holder for the subject though a load gave another
+    /// sequence for it, so that its checks refuse it ([`ParsedSubject::shown_reason`] of
+    /// `shown`): a lookup threw, or (keeping one scope) a load read the subject itself or another
+    /// holder.
+    pub fn refuses(&self, keeps_scope: bool) -> bool {
+        self.shown.is_some()
+            && (self.threw || (keeps_scope && !matches!(self.written, Some(Some(_)))))
+    }
+}
+
 /// The records of the scopes of a call's walk ([`HitLoads::scope_of`]), the scopes that the walk
 /// empties at a batch change (`ScopeWalk::enter`): none where the call's reports are of one scope
 /// (one batch, or a run that keeps one scope, outfmt 5), whose record is [`HitLoads`]'s
@@ -10595,6 +10645,9 @@ pub struct HitLoads {
     /// to 4; SAM, outfmt 17, still refuses such a subject), not a run whose formats refuse a throw
     /// (`HitLoads::unordered`, whose holders are only possible).
     writes_shown: bool,
+    /// Whether NCBI keeps one scope for the run (`FormatThrow::keeps_scope`: outfmt 5), where
+    /// the formats write such records ([`HitLoads::run_shown`]).
+    keeps_scope: bool,
     /// The subjects that the walk leaves out of its loads, by report and key
     /// ([`CallReads::found`], [`HitLoads::found`], by key for [`HitLoads::found_in`]): empty
     /// where no reported subject is found.
@@ -11269,6 +11322,7 @@ impl HitLoads {
             FormatThrow::Unread => None,
         };
         loads.writes_shown = run.is_some();
+        loads.keeps_scope = run.is_some_and(|run| run.keeps_scope);
         // The subjects that a load reads (as themselves or as another sequence: a subject in
         // `loaded` before any load gives another sequence for it was read as itself,
         // `HitLoads::note_shown`), and those counted as loaded that no load reads (`counted`: a
@@ -12850,6 +12904,7 @@ impl HitLoads {
                 .filter_map(|(old, row)| Some((key(old)?, row.and_then(&key))))
                 .collect(),
             writes_shown: self.writes_shown,
+            keeps_scope: self.keeps_scope,
             // Only psiblast holds a database search's reports, and its walk is by rank: the
             // renamed walks (BLASTN's, TBLASTX's) make none.
             made: self.made,
@@ -13139,6 +13194,43 @@ impl HitLoads {
             && self.shown.contains_key(&key)
             && !self.throws.contains_key(&key)
             && matches!(self.written.get(&key), Some(Some(_)))
+    }
+
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): what the call's loads gave the subject `key` that the one
+    /// call of all queries merges with the loads of the calls before in its record
+    /// ([`RunShown`]; `blastp::blast_engine::database::BlastpDatabase::shown_after_calls`): the
+    /// throw of any scope, the other sequence of the call's last load (a run that keeps one
+    /// scope, [`HitLoads::load`]) or of its first scope that gave one (else: where
+    /// [`HitLoads::record_scopes`] refuses first), and in a run that keeps one scope the holder
+    /// written (`Some(None)` where a load read the subject itself, `note_unwritten`).
+    pub fn run_shown(&self, key: usize) -> RunShown {
+        let records = &self.scoped;
+        let shown = if self.keeps_scope || !records.split {
+            self.shown.get(&key).copied()
+        } else {
+            (0..=records.current).find_map(|scope| {
+                records
+                    .entries
+                    .get(&(scope, key))
+                    .and_then(|entry| entry.shown)
+            })
+        };
+        let written = match self.written.get(&key) {
+            _ if !self.keeps_scope => None,
+            Some(&written) => Some(written),
+            None => self.loaded(key).then_some(None),
+        };
+        RunShown {
+            threw: self.throws.contains_key(&key),
+            shown,
+            written,
+        }
+    }
+
+    /// Whether the run keeps one scope where its formats write another sequence's record
+    /// ([`HitLoads::run_shown`]).
+    pub fn keeps_one_scope(&self) -> bool {
+        self.keeps_scope
     }
 
     /// Whether the writers write another sequence's record for some subject

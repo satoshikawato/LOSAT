@@ -2489,15 +2489,11 @@ fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in
 /// outfmt 5's run scope, the loads before a prefetch stop) and the run's numbering of the found
 /// queries (X7). Every blastp row with `BATCH_SIZE` (454 at this writing) is the probe that found
 /// them; it runs on ws through `db_search_fixtures.check_row`, its debug runs being too long for CI.
-const PROBE_ROWS: [(&str, &str); 13] = [
+const PROBE_ROWS: [(&str, &str); 9] = [
     ("blastp.hlb.tsv", "db.hlb.bp.o3.b1.0"),
     ("blastp.hr2.tsv", "db.hr2.bp.f1.0"),
     ("blastp.ldo.tsv", "db.ldo.bp.query2.5"),
     ("blastp.o4b2_10.tsv", "db.o4b2_10.bp.pshare.6qe.b1"),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.scope.21.5"),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5"),
-    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5"),
-    ("blastp.tchar.tsv", "db.tchar.blastp.slot.r6t"),
     ("blastp.x7.tsv", "db.x7.bp.qid2.b1.f5.reject"),
     ("blastp.x7.tsv", "db.x7.bp.b2.bs1.f6.reject"),
     ("blastp.x7.tsv", "db.x7.bp.case2.b1.f6.reject"),
@@ -2509,8 +2505,10 @@ const PROBE_ROWS: [(&str, &str); 13] = [
 /// reports and messages of the blocks before the refusing block, where the search of all queries
 /// refuses before its first byte (review 1 of PR #2201, "X-98-1 visible change", and the rows whose
 /// refusal the first fix of F1 brought back in a later block, or the run's record of how the
-/// scopes of the blocks before find a reported subject, `BlastpDatabase::finds_after_calls`).
-const X_98_1_ROWS: [(&str, &str); 18] = [
+/// scopes of the blocks before find a reported subject, `BlastpDatabase::finds_after_calls`, or
+/// of what their loads gave it, `BlastpDatabase::shown_after_calls`, or a block's note of its
+/// prefetch before the model of NCBI's cache of released blobs, `ListedTitles::title_posts`).
+const X_98_1_ROWS: [(&str, &str); 22] = [
     ("blastp.bptg.tsv", "db.bptg.pc.q1A.b1.reject"),
     ("blastp.bptg.tsv", "db.bptg.cp.q1A.b1.reject"),
     ("blastp.bptg.tsv", "db.bptg.pc.q1B.b1.reject"),
@@ -2527,8 +2525,12 @@ const X_98_1_ROWS: [(&str, &str); 18] = [
     ("blastp.tsv", "db.tm.bp.cachegi.q2b1.lim0.6.reject"),
     ("blastp.tsv", "db.tm.bp.gi21.q2b1.6.reject"),
     ("blastp.o4b2_10.tsv", "db.o4b2_10.bp.pslotscope.b1.5.reject"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.scope.21.5"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5"),
+    ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5"),
     ("blastp.tchar.tsv", "db.tchar.blastp.fam.aba.r6t"),
     ("blastp.tchar.tsv", "db.tchar.blastp.h1.vol.r6t"),
+    ("blastp.tchar.tsv", "db.tchar.blastp.slot.r6t"),
 ];
 
 // The rows of `PROBE_ROWS` and `X_98_1_ROWS` in blocks of one batch (`LOSAT_X_BPQBLOCK=1`) and in

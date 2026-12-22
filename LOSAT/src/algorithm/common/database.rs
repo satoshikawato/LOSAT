@@ -7423,8 +7423,7 @@ pub(crate) fn tabular_seqid<'a>(
 /// `unnamed protein product` and ` [name]`, which ends in `]` or a letter whatever the name is
 /// (`report::defline::source_title`). A title made of the name alone (a RefSeq record's, which
 /// can read past its end) has parsed Seq-ids: `check_shown_parsed_subject`, which every reader of
-/// such a sequence asks (the block search's check of the titles, `x_titles_allow_blocks`, takes
-/// none: its definition lines are not `SeqDb::deflines`). Pinned by the unit test
+/// such a sequence asks. Pinned by the unit test
 /// `a_stored_protein_title_from_any_source_ends_in_its_own_text`.
 pub(crate) fn check_shown_protein_title(
     title: &[u8],
@@ -14890,16 +14889,6 @@ fn holds_loader_id<'a>(
     ids.any(|id| {
         crate::seqid::defline_set::compare(id, loader_id) == crate::seqid::defline_set::Sic::Yes
     })
-}
-
-/// Whether the batches of a `-db` search prefetch their reported subjects though the first format
-/// `format` writes the Seq-align ids alone: outfmt 8, 9 and 12 with
-/// `PRE_FETCH_SEQS_LIMIT=2147483647` ([`prefetches_subjects`]; BLASTP's block search declines
-/// such a run, as it does a table of fields that read nothing of the subject on a database with
-/// parsed Seq-ids, whose definition lines it never takes).
-pub(crate) fn seq_annots_prefetch(format: Option<PrefetchFormat>) -> bool {
-    format.is_some_and(|format| matches!(format.outfmt(), 8 | 9 | 12))
-        && prefetches_subjects(format)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:262-266 (cited at

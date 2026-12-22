@@ -8319,13 +8319,12 @@ fn search(
     // from block to block, `Xml2Carry`), also several of them, the hit records and an observer
     // (`run_local`; not outfmt 11 or 13 to 16 in such a call, see `x_query_block_plan`). One block is the search of all queries below, which needs none of
     // the checks: a refusal in it has no block's bytes before it. Where a check fails, the search
-    // of all queries below refuses as NCBI does. With `-db` the blocks are searched only when no
-    // definition line of the database can fail a batch where its titles are read
-    // (`database::x_titles_allow_blocks`, or `x_titles_read_allow_blocks` for outfmt 8, 9, 12 and
-    // 5, `x_titles_taxids_allow_blocks` for 15 and 16 (the titles and the taxids in one pass), for
-    // outfmt 0, 5, 6 and 7 with `taxdb.bti` on the search path also the taxids that each batch's
-    // prefetch reads and looks up, read in the block search's pool before the first block), and
-    // with outfmt 0 and `-subject` only when no subject's title is refused where the report shows
+    // of all queries below refuses as NCBI does. With `-db` each block's call checks the subjects
+    // it reports (their definition lines, Seq-ids, taxids and the prefetch's lookups) before its
+    // own first byte, so a refusal in a later block comes after the reports of the blocks before
+    // (decision X-98-1); NCBI's failure of a batch (`ErrorAfterBatchReports`) is written as the
+    // search of all queries writes it (`run_one_block`, `XBlockFailure`). With outfmt 0 and
+    // `-subject` the blocks are searched only when no subject's title is refused where the report shows
     // it (`x_block_shown_titles_allowed`), with outfmt 5, 15 and 16 only when no title of the
     // queries and the subjects is refused (`names::Refusal`; `x_query_blocks.rs`
     // `x_block_xml_*_allowed`).
@@ -8487,39 +8486,39 @@ fn search(
                 // The reports of the block's queries `block` (or of its batches before a failed
                 // one): `prolog` for the first block, `last` and `ends` (the epilog) for the
                 // last block.
-                let block_reports = |block: &std::ops::Range<usize>,
-                                     prolog: bool,
-                                     last: bool,
-                                     ends: bool| BlastpReports {
-                    reader_warnings: &reader_warnings[block.clone()],
-                    identity_warned,
-                    epilog: ends,
-                    x_prolog: prolog,
-                    x_queries_before: block.start,
-                    x_queries_apart: &[],
-                    xml2_carries: x_kinds
-                        .contains(&XBlockReport::Xml2)
-                        .then_some(&x_xml2_carries),
-                    last_call: last,
-                    psi_round: None,
-                    stopped_pssms: None,
-                    query_scopes: batches
-                        .query_scopes
-                        .as_ref()
-                        .map(|scopes| scopes.numbered_from(block.start)),
-                    all_searched_queries: None,
-                    run_batches: Some(&batches),
-                    scope_records: None,
-                    strategy_next: None,
-                    call_requests: None,
-                    x_plan_blocks: false,
-                    domain_results: None,
-                    record_hits: Some(&record_hits),
-                    delta_result: None,
-                    batch_pass: &[],
-                    pass_made: false,
-                    batch_others: BatchOthers::default(),
-                };
+                let block_reports =
+                    |block: &std::ops::Range<usize>, prolog: bool, last: bool, ends: bool| {
+                        BlastpReports {
+                            reader_warnings: &reader_warnings[block.clone()],
+                            identity_warned,
+                            epilog: ends,
+                            x_prolog: prolog,
+                            x_queries_before: block.start,
+                            x_queries_apart: &[],
+                            xml2_carries: x_kinds
+                                .contains(&XBlockReport::Xml2)
+                                .then_some(&x_xml2_carries),
+                            last_call: last,
+                            psi_round: None,
+                            stopped_pssms: None,
+                            query_scopes: batches
+                                .query_scopes
+                                .as_ref()
+                                .map(|scopes| scopes.numbered_from(block.start)),
+                            all_searched_queries: None,
+                            run_batches: Some(&batches),
+                            scope_records: None,
+                            strategy_next: None,
+                            call_requests: None,
+                            x_plan_blocks: false,
+                            domain_results: None,
+                            record_hits: Some(&record_hits),
+                            delta_result: None,
+                            batch_pass: &[],
+                            pass_made: false,
+                            batch_others: BatchOthers::default(),
+                        }
+                    };
                 // The block whose call failed in one of its batches (`ErrorAfterBatchReports`), and
                 // the run's state at its start (`x_mark`).
                 let mut x_failed: Option<(
@@ -8603,7 +8602,9 @@ fn search(
                     // naming the call's query of its batch) ends the blocks; the block's batches
                     // before it are searched again below, from `x_mark`.
                     if let Err(error) = result {
-                        return match error.downcast::<crate::blastinput::app::ErrorAfterBatchReports>() {
+                        return match error
+                            .downcast::<crate::blastinput::app::ErrorAfterBatchReports>()
+                        {
                             Ok(failure) if failure.query.is_some() => {
                                 x_failed = Some((index, block.clone(), failure));
                                 Err(XBlockFailed.into())
@@ -9050,18 +9051,16 @@ fn x_bp_encode_block_subjects(
 // records (an outfmt 13 to 16 output is not taken in such a call: see the arm below), no
 // `-query_loc` (every record is searched whole), every batch read, more than one block (one block
 // is the search of all queries), no subject whose tabular ID the reference path rejects before it
-// writes any row (`tabular_subject_ids`, for outfmt 6 and 7; with `-db`, the definition lines are
-// checked where the blocks are searched, `database::x_titles_allow_blocks` (outfmt 8, 9, 12 and 5:
-// `x_titles_read_allow_blocks`); outfmt 0's titles also there, `x_block_shown_titles_allowed`;
-// outfmt 5's names too, `x_query_blocks::x_block_xml_subjects_allowed` and
-// `x_block_xml_run_allowed`; each check where any output is of its kind),
-// no query whose effective search space in NCBI's `Int8` the reference path rejects
-// (`blastp_database_search_space`, with `-db` or `-dbsize`), no database whose setup count the
-// reference path refuses (`call_setup::setup_count_refused`; the search of all queries refuses
-// both after the reports of the batches before the failing one, `split_steps::batch_failure`, the
-// one place of those refusals), and none of the other refusals of the
-// search of all queries that come before its rows (`x_block_search_refuses_nothing`): a block
-// search would have written the reports of the blocks before. Both lookup tables
+// writes any row with `-subject` (`tabular_subject_ids`, for outfmt 6 and 7; outfmt 0's titles,
+// `x_block_shown_titles_allowed`; outfmt 5's names, `x_query_blocks::x_block_xml_subjects_allowed`
+// and `x_block_xml_run_allowed`; each check where any output is of its kind; with `-db` each
+// block's call checks the subjects it reports before its own first byte, decision X-98-1), and
+// none of the other refusals of the search of all queries that come before its rows
+// (`x_block_search_refuses_nothing`): a block search would have written the reports of the
+// blocks before. A failure of a batch after the reports of the batches before
+// (`ErrorAfterBatchReports`: a search space past NCBI's `Int8`, a setup count LOSAT refuses, a
+// definition line that does not read) is the block's, written as the search of all queries
+// writes it (`run_one_block`, `XBlockFailure`). Both lookup tables
 // (`AaLookupTable`, and `CompressedAaLookupTable` of blastp-fast) take it.
 // No NCBI counterpart: chooses LOSAT's path; it does not change any value NCBI computes.
 #[allow(clippy::too_many_arguments)]
@@ -9137,16 +9136,11 @@ fn x_query_block_plan(
     // subjects' ids, lengths and titles, a `-subject` search's taxonomy database warning), outfmt
     // 7's last line counts the queries before (`BlastpReports::x_queries_before`). With `-db`, a
     // field list that reads more of the definition lines than the default report (`sall*`) or
-    // the taxonomy (`staxid`, `staxids`, the names) can be refused after the rows of some blocks
-    // (`tabular::write_blastp_tabular`, `ListedTitles::tabular_taxonomy`,
-    // `BlastpDatabase::tabular_names`): those take the reference path, as outfmt 10 and 20 (whose
-    // header line is the run's).
-    let custom_kind = |spec: &crate::report::tabular::TabularSpec| {
-        let needs = spec.needs();
-        let db_reads_more =
-            subject_source.database().is_some() && (needs.all_deflines || needs.taxonomy);
-        (!db_reads_more).then_some(spec.kind)
-    };
+    // the taxonomy (`staxid`, `staxids`, the names) can be refused where a block's rows are
+    // written (`tabular::write_blastp_tabular`, `ListedTitles::tabular_taxonomy`,
+    // `BlastpDatabase::tabular_names`): in the block that reports the subject, after the reports
+    // of the blocks before (decision X-98-1). Outfmt 10 and 20 (whose header line is the run's)
+    // take the reference path.
     let default_kind = |outfmt: &[u8]| match blastp_text_format(outfmt) {
         Ok(OutputFormat::Tabular | OutputFormat::TabularWithComments) => {
             Some(XBlockReport::Tabular)
@@ -9179,9 +9173,9 @@ fn x_query_block_plan(
     };
     // A custom tabular report of outfmt 6 or 7 takes the default one's kind.
     let kind_of = |outfmt: &[u8]| match super::tabular::custom_tabular_spec(outfmt, args.app) {
-        Some(spec) => match custom_kind(spec) {
-            Some(crate::report::tabular::TabularKind::Tabular) => default_kind(b"6"),
-            Some(crate::report::tabular::TabularKind::Commented) => default_kind(b"7"),
+        Some(spec) => match spec.kind {
+            crate::report::tabular::TabularKind::Tabular => default_kind(b"6"),
+            crate::report::tabular::TabularKind::Commented => default_kind(b"7"),
             _ => None,
         },
         None => default_kind(outfmt),
@@ -9194,9 +9188,8 @@ fn x_query_block_plan(
     // Outfmt 1 to 4 refuse a section that NCBI BLAST+ aborts on, and a database sequence that NCBI
     // shows as a query, in the call that reports the query, before any byte of it (`run_call`): in
     // a block search, after the bytes of the blocks before (NCBI's own bytes before its abort depend on
-    // its buffers, so no prefix is NCBI's); the blocks are taken as for outfmt 0. (The second
-    // has parsed Seq-ids, which the block search never takes, `database::x_titles_allow_blocks`:
-    // it refuses in the search of all queries, before any byte.)
+    // its buffers, so no prefix is NCBI's); the blocks are taken as for outfmt 0, and the second
+    // (a sequence with parsed Seq-ids) is refused by the block that reports it (decision X-98-1).
     // A subject set whose tabular id lookup fails (a row at which NCBI stops,
     // `report::tabular::row_stop_end`) or, for outfmt 0 to 4, whose title of punctuation
     // `check_shown_subject_titles` refuses takes the search of all queries, which writes NCBI's
@@ -9227,44 +9220,24 @@ fn x_query_block_plan(
                 return None;
             }
         }
-        // A database without sequences fails in the first batch (`run_call`). A setup count that
-        // LOSAT refuses (`call_setup::setup_count_refused`, with the setup count of a search
-        // without RPS, `db_extent`'s: the statistics' count) is refused by the call that holds a
-        // valid query, after the reports of the batches before its first searched one
-        // (`split_steps::first_batch_setup`): the plan leaves it to the call of all queries, the
-        // one place of the refusal (review D of line RG D1a-4, SF1; line RG item bp-SF1).
+        // A database without sequences fails in the first batch (`run_call`), before any byte:
+        // the search of all queries makes that failure. A setup count that LOSAT refuses
+        // (`call_setup::setup_count_refused`) is refused by the call that holds a valid query,
+        // after the reports of the batches before its first searched one
+        // (`split_steps::first_batch_setup`, `ErrorAfterBatchReports`): the first block that holds
+        // a valid query makes it, and `run_one_block` writes it as the search of all queries does
+        // (review D of line RG D1a-4, SF1; line RG item bp-SF1).
         BlastpSubjectSource::Database(database) => {
-            if database.num_sequences() == 0
-                || call_setup::setup_count_refused(args, {
-                    let statistics = database.statistics();
-                    (statistics.setup_total, statistics.setup_count)
-                })
-            {
+            if database.num_sequences() == 0 {
                 return None;
             }
         }
     }
     let lengths: Vec<usize> = queries.iter().map(|record| record.seq().len()).collect();
-    // The effective search space is at most `(db + |n| q) q` for a database of `db` letters and
-    // `n` sequences (NCBI's `Int4`) and a query of `q` letters: the length adjustment `a` is
-    // between 0 and `q`, so the effective database length `db - n a` is at most `db` for `n >= 0`
-    // and `db + |n| q` for a negative `n` (an alias file's `NSEQ`), and the effective query length
-    // at most `q`. No query's product can pass `Int8` when that bound of the longest one does not.
-    if subject_source.database().is_some() || args.dbsize > 0 {
-        let (db_length, num_seqs) = match subject_source.database() {
-            Some(database) if args.dbsize <= 0 => (
-                i128::from(database.total_letters()),
-                database.statistics_num_sequences(),
-            ),
-            Some(database) => (i128::from(args.dbsize), database.statistics_num_sequences()),
-            None => (i128::from(args.dbsize.max(0)), 1),
-        };
-        let longest = lengths.iter().copied().max().unwrap_or(0) as i128;
-        let negative_seqs = i128::from(num_seqs.min(0).unsigned_abs());
-        if (db_length + negative_seqs * longest) * longest > i64::MAX as i128 {
-            return None;
-        }
-    }
+    // A query whose effective search space passes NCBI's `Int8` (`blastp_database_search_space`)
+    // fails its batch after the reports of the batches before (`call_setup::overflow_failure`,
+    // `ErrorAfterBatchReports`), in the block that holds it: `run_one_block` writes it as the
+    // search of all queries does.
     let query_batches = query_input.batches(batch_size);
     let blocks = x_batch_blocks(args, queries, &query_batches, true)?;
     x_block_search_refuses_nothing(args, queries, &query_batches, &lengths).then_some((
@@ -9473,7 +9446,11 @@ fn x_cut_in_build(args: &ResolvedBlastpArgs) -> bool {
 // need: approved exception Q-BANK). A split batch's chunks are searched after the blocks, in the
 // call of all queries, as without blocks (`search_split_query_batches`). Only blastp:
 // psiblast searches one query per batch (its `-in_pssm`, `-sum_stats` and rounds), and rpsblast
-// scans with the database's table.
+// scans with the database's table. It stays with the block search of every `-db` plan: the
+// search of all queries still runs the reports and options that `x_query_block_plan` does not
+// take (outfmt 10, 17, 18 and 20, `-query_loc`, a negative `-window_size`, `-use_sw_tback`,
+// unified P-values without `-searchsp`, a `run_local` call of several outputs with `-db`), whose
+// lookup and diagonal tables this bounds to one block; without it their peak would rise.
 // No NCBI counterpart: chooses LOSAT's blocks; it does not change any value NCBI computes.
 fn x_prelim_block_plan(
     args: &ResolvedBlastpArgs,
@@ -9935,8 +9912,8 @@ fn x_aa_one_block_splits(
 // EXPERIMENT (LOSAT_X_BPQBLOCK): the outfmt 0 report of the search of all queries refuses a
 // subject title that LOSAT does not write as NCBI where the report shows the subject
 // (`check_shown_subject_titles`), before it writes anything; a block search would have written the reports of the blocks before. So with outfmt 0
-// and `-subject` the blocks are searched only when no subject's title is refused (with `-db`:
-// `database::x_titles_allow_blocks`). Tested on the pool before the first block, in groups of
+// and `-subject` the blocks are searched only when no subject's title is refused (with `-db` each
+// block's call checks the titles it shows, decision X-98-1). Tested on the pool before the first block, in groups of
 // consecutive subjects on its threads when it has more than one; the outcome is whether all pass.
 // No NCBI counterpart: chooses LOSAT's path; it does not change any value NCBI computes.
 fn x_block_shown_titles_allowed(

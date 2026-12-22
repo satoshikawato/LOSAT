@@ -3753,9 +3753,9 @@ pub(super) fn refuse_unreportable(
     // generated id fail its batch (`ErrorAfterBatchReports` of the batch's first query): the
     // reports of the batches before are written first, as NCBI formats batch by batch (review 1
     // of X7-1, S5; review 2, S4); in a psiblast round after the first, after the earlier rounds'
-    // output. A refusal of psiblast's PSSM alone comes after the query's report (below). Such a
-    // sequence has parsed Seq-ids, and the block search never takes a database with them
-    // (`database::x_titles_allow_blocks`).
+    // output. A refusal of psiblast's PSSM alone comes after the query's report (below). In
+    // blastp's block search the block that reports such a sequence fails, after the reports of
+    // the blocks before, as the search of all queries does (`run_one_block`, `XBlockFailure`).
     let check = GeneratedIdCheck::of(prep);
     let call_writers;
     let writers = match &check {

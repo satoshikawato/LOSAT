@@ -5082,7 +5082,8 @@ impl SeqDb {
     /// Back to the reads of `mark` ([`SeqDb::reads_mark`]).
     pub fn restore_reads(&self, mark: ReadsMark) {
         use std::sync::atomic::Ordering;
-        self.utf8_claimed.store(mark.utf8_claimed, Ordering::Relaxed);
+        self.utf8_claimed
+            .store(mark.utf8_claimed, Ordering::Relaxed);
         self.scope_utf8_ended
             .store(mark.scope_utf8_ended, Ordering::Relaxed);
         *self

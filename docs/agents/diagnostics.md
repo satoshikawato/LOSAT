@@ -3249,25 +3249,20 @@ Rebuilding less:
   such a call), no `-query_loc`, every batch read, more than one block, no subject whose tabular ID the reference path rejects, and none of the
   reference path's other refusals that come before its rows (a `-window_size` whose diagonal table with all
   queries passes 2^30, or a query split that LOSAT rejects); otherwise the search of all queries.
-  With `-db` the same, and the blocks run only when every definition line
-  of the database reads and none of LOSAT's refusals of a reported title applies (`x_titles_allow_blocks`, one
-  pass over the header files in the search pool before the first block); a query whose effective search space
-  could pass NCBI's `Int8` (with `-db` or `-dbsize`) or an empty database also takes the search of all queries.
-  Refusals by format, all checked before the first block with the writers' own functions, so that a block never
-  fails after the rows of the blocks before; where one applies, the search of all queries runs and refuses (or
-  completes) exactly as it does:
+  With `-db` the same: each block's call checks the subjects it reports (their definition lines, Seq-ids, taxids
+  and the prefetch's lookups) before its own first byte, so a LOSAT refusal in a later block comes after the rows
+  of the blocks before (decision X-98-1, the form of Q-F1-REFUSAL = A), and NCBI's failure of a batch after the
+  reports of the batches before (a definition line that does not read, a search space past `Int8`, a setup count
+  LOSAT refuses) is written as the search of all queries writes it: the run is taken back to the block's start
+  (the taxonomy run, the header reads and the load texts) and the block's batches before the failed one are
+  searched again as one call. An empty database takes the search of all queries.
+  Refusals by format with `-subject`, checked before the first block with the writers' own functions; where one
+  applies, the search of all queries runs and refuses (or completes) exactly as it does:
   outfmt 0 needs every shown subject title writable (not a title of punctuation that NCBI's `x_CleanAndCompress`
-  reads past the end of); outfmt 8, 9, 11 and 12 with `-db` need every definition
-  line to read, to be one line and to hold no byte outside ' ' ..= '~' (`database::x_titles_read_allow_blocks`, one
-  pass in the search pool; with `-subject` no title is read).
-  Outfmt 5 needs the database name and every query's definition line and message id writable and every `-subject`
-  record's names (conservative: the writer refuses only a subject with hits), and with `-db` the definition lines
-  as for outfmt 8; the fallbacks include a refusable `-subject` title on a subject without hits, a query id that
-  would fail in a message never written, and a `-db` sequence with an unreadable header or more than one
-  definition line. Outfmt 13 to 16 add the XML's checks; outfmt 15 and 16 with `-db` also need the Blast-def-line
-  taxid of every sequence to read and a taxonomy database that cannot refuse a lookup
-  (`database::x_titles_taxids_allow_blocks`, `common::database::taxdb_may_refuse`; the pre-check costs about +1.5 s
-  at 1 thread and +0.4 s at 4 per 2 M sequences, user time, all of it the pass over the headers); outfmt 13 and 14
+  reads past the end of); outfmt 5 needs the database name and every query's definition line and message id
+  writable and every `-subject` record's names (conservative: the writer refuses only a subject with hits); the
+  fallbacks include a refusable `-subject` title on a subject without hits and a query id that would fail in a
+  message never written. Outfmt 13 to 16 add the XML's checks; outfmt 13 and 14
   write a side file per query and the master with the last block (an unopenable side file n stops the run at
   report n as before, rc 1; a write error on it is rc 6, DECISIONS 35); outfmt 11 (one BLAST archive document per
   NCBI batch) and 13 to 16 are taken only in a call of one output without hit records and observer (Owner-delegated

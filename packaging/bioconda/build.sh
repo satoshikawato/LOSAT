@@ -13,5 +13,5 @@ cargo install \
   --root "${PREFIX}" \
   --path .
 
-# NCBI's program names on PATH (relative links, so the prefix can move).
-"${PREFIX}/bin/losat" --install-shims "${PREFIX}/bin"
+# Only `losat`: NCBI's program names would clash with the files of the `blast` package in an
+# environment that holds both; users who want them run `losat --install-shims DIR` (README).

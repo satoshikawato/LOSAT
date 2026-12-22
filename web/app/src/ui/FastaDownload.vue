@@ -23,7 +23,7 @@ const props = defineProps<{
    * Where the open list goes, after what is there: AlignmentsView's box of its buttons, so that the list is under their
    * row and not part of it (that row's width is its buttons', and the list takes it); none: the list follows the button.
    */
-  listIn?: HTMLElement;
+  listIn?: HTMLElement | undefined;
 }>();
 const id = useId();
 const button = ref<HTMLButtonElement>();

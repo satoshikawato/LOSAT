@@ -8529,6 +8529,8 @@ fn search(
                             x_run_queries: Some(XRunQueries {
                                 input_records: query_records,
                                 searched: &searched_queries,
+                                skipped: &query_input.skipped,
+                                input_base: block.start,
                             }),
                             run_batches: Some(&batches),
                             scope_records: None,
@@ -11172,6 +11174,14 @@ struct DeltaResult<'a> {
 struct XRunQueries<'a> {
     input_records: &'a [FastaRecord],
     searched: &'a [FastaRecord],
+    /// Whether `-query_loc` skips each of `input_records` (`seq_range::QueryInput::skipped`).
+    skipped: &'a [bool],
+    /// The run's number of the call's input record 0: the first query of the call's block
+    /// (the block search reads no `-query_loc`, so input records and searched queries are one
+    /// to one, `x_query_block_plan`). The call's batches number their input records from it
+    /// (`QueryInput::slice`), the run's generated ids `Query_N` from the run's first
+    /// (`FastaRecord::local_id`): `report_prep::BatchScopes::batch_input` adds it.
+    input_base: usize,
 }
 
 /// What the reports of the searched batches need besides the search: the reader's

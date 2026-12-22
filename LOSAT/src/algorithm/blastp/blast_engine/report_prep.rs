@@ -226,15 +226,24 @@ impl<'a> BatchScopes<'a> {
     /// the round's batch, `BlastpReports::scope_records`, whatever `find`), and whether the
     /// `-query_loc` range skips each record of that numbering (`seq_range::QueryInput::skipped`,
     /// `ScopeRecords::skipped`).
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): a call of the block search has its block's records and
+    /// batches (`BlastpRanges::searched`), numbered from the block's first; the run's numbering
+    /// is the run's records (`XRunQueries`), where the batch starts at the block's first input
+    /// record (`XRunQueries::input_base`).
     fn batch_input(
         self,
         find: impl FnOnce(&'a [RangedBatch]) -> Option<&'a RangedBatch>,
     ) -> (&'a [FastaRecord], Range<usize>, &'a [bool]) {
-        match self.reports.scope_records {
-            Some(scope) => (scope.records, scope.start..scope.end, scope.skipped),
-            None => (
+        let batch = |base: usize| {
+            find(self.query_batches)
+                .map_or(0..0, |batch| base + batch.input.start..base + batch.input.end)
+        };
+        match (self.reports.scope_records, self.reports.x_run_queries) {
+            (Some(scope), _) => (scope.records, scope.start..scope.end, scope.skipped),
+            (None, Some(run)) => (run.input_records, batch(run.input_base), run.skipped),
+            (None, None) => (
                 self.ranges.input_records,
-                find(self.query_batches).map_or(0..0, |batch| batch.input.clone()),
+                batch(0),
                 self.ranges.query_input.skipped.as_slice(),
             ),
         }
@@ -291,12 +300,8 @@ impl<'a> BatchScopes<'a> {
         if !self.xml || self.in_pssm().is_some() {
             return None;
         }
-        let records = match self.reports.x_run_queries {
-            Some(run) => run.input_records,
-            None => self.batch_input(|_| None).0,
-        };
         Some(crate::report::query_bioseq::QueryRecordRef::of(
-            records.get(item)?,
+            self.batch_input(|_| None).0.get(item)?,
         ))
     }
 

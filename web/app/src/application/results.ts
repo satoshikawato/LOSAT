@@ -275,8 +275,11 @@ const INITIAL: ResultsState = Object.freeze<ResultsState>({
 
 const decoder = new TextDecoder();
 
-/** The pieces in which the made text is read into its index (`MadeOutfmt0Indexer`): no copy of the whole text is kept. */
-const MADE_PIECE = 4 * 1024 * 1024;
+/**
+ * The pieces in which the made text is read into its index (`MadeOutfmt0Indexer`): no copy of the whole text is kept,
+ * and indexing one piece is a main-thread task far under 50 ms (16 ms at most in Chromium at 5,000 subjects, load 48-61).
+ */
+const MADE_PIECE = 512 * 1024;
 
 /** The options by which a search leaves out some definition lines of an entry that it keeps (FINDINGS (d)). */
 const NEGATIVE_LISTS: readonly string[] = ['-negative_seqidlist', '-negative_gilist', '-negative_taxids', '-negative_taxidlist'];
@@ -901,9 +904,15 @@ export class ResultsBrowser {
   private async makeText(token: number, loaded: LoadedRun): Promise<MadeText | undefined> {
     const made = await this.deps.alignments(loaded.run.snapshot.runId, largestHitList(loaded.index));
     const indexer = new MadeOutfmt0Indexer(flagGiven(loaded.run.snapshot.argv, '-html'));
-    for (let start = 0; start < made.stdoutSize; start += MADE_PIECE) {
+    const read = (start: number) =>
+      start < made.stdoutSize ? this.deps.data.readToolOutputRange(made.id, 'stdout', start, Math.min(made.stdoutSize, start + MADE_PIECE)) : undefined;
+    // The Data worker reads the next piece while this one is indexed; every read asked is awaited.
+    let next = token === this.loadToken ? read(0) : undefined;
+    for (let start = 0; next !== undefined; start += MADE_PIECE) {
+      const piece = await next;
       if (token !== this.loadToken) return undefined;
-      indexer.push(await this.deps.data.readToolOutputRange(made.id, 'stdout', start, Math.min(made.stdoutSize, start + MADE_PIECE)));
+      next = read(start + MADE_PIECE);
+      indexer.push(piece);
     }
     if (token !== this.loadToken) return undefined;
     return { id: made.id, map: mapMadeOutfmt0(indexer.end(), loaded.index) };

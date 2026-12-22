@@ -1581,7 +1581,7 @@ export class Coordinator {
           });
         }
       };
-      const { status, summary } = await this.runStagedTool(runId, snapshot.argv, directory, undefined, onPhase, { input });
+      const { status, summary } = await this.runStagedTool(runId, runId, snapshot.argv, directory, undefined, onPhase, { input });
       const stdout: ToolOutputEntry = Object.freeze({
         key: 'stdout',
         name: 'stdout',
@@ -1658,7 +1658,7 @@ export class Coordinator {
       const directory = [...(this.runDirectories.get(job.runId) ?? []).filter((file) => !own.some((mine) => mine.name === file.name)), ...own];
       // The search's BLASTDB, which the Command: line shows before blast_formatter (`runCommandEnv`; line WUX's W5-c).
       const blastdb = runCommandEnv(view.snapshot)?.blastdb;
-      const { status, summary } = await this.runStagedTool(job.id, argv, directory, job.runId, () => undefined, blastdb === undefined ? {} : { blastdb });
+      const { status, summary } = await this.runStagedTool(job.id, job.id, argv, directory, job.runId, () => undefined, blastdb === undefined ? {} : { blastdb });
       if (status !== 0) {
         // blast_formatter's refusal, in its words (standard error), is the value's answer: it is not asked again.
         const words = new TextDecoder().decode(await this.deps.data.readToolOutputRange(job.id, 'stderr', 0, summary.stderrSize)).trim();
@@ -1702,7 +1702,7 @@ export class Coordinator {
     try {
       if (this.cancelRequested.has(job.id)) throw new RunCancelledError(job.id);
       const argv = seqIdsFormatterArgv(archiveName, description, snapshot.conffile?.name);
-      const { status, summary } = await this.runStagedTool(id, argv, directory, job.runId, () => undefined, blastdb === undefined ? {} : { blastdb });
+      const { status, summary } = await this.runStagedTool(job.id, id, argv, directory, job.runId, () => undefined, blastdb === undefined ? {} : { blastdb });
       if (status === 0) return { id, stdoutSize: summary.stdoutSize };
       void this.deps.data.deleteRun(id).catch(() => undefined);
       return undefined;
@@ -1739,10 +1739,13 @@ export class Coordinator {
    * Runs a tool on the engine with its outputs staged in the data layer as tool run `id` (`openToolRun`, among the outputs
    * of a search run with `madeFrom`): the one path of the runs of Tools and of the outputs made from a run's archive
    * (`format`). Stage, run, commit; a stop (Cancel, the end of the Data worker) ends each wait at once, and what was staged
-   * is deleted. `phase` says when the tool starts and when its outputs are sealed; `options` are the engine's: the
-   * `BLASTDB` of the tool's command (that of the search whose archive a made output reads), and who is told of its input read.
+   * is deleted. `job` is the job that has the engine (`active`), which the tool's start shows as started (`hasStarted`):
+   * `id` itself, but for the Seq-ids that an alignments job asks after its text (`madeSeqIds`). `phase` says when the tool
+   * starts and when its outputs are sealed; `options` are the engine's: the `BLASTDB` of the tool's command (that of the
+   * search whose archive a made output reads), and who is told of its input read.
    */
   private async runStagedTool(
+    job: string,
     id: string,
     argv: readonly string[],
     directory: readonly DirectoryFile[],
@@ -1775,7 +1778,7 @@ export class Coordinator {
         directory,
         ...options,
         onStart: () => {
-          this.started = id;
+          this.started = job;
           phase('running');
         },
         sinks: sink.sinks,

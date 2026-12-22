@@ -2219,6 +2219,27 @@ describe("Coordinator.alignments: the results screen's outfmt 0 text of every su
     expect(engine.toolRuns).toHaveLength(4);
   });
 
+  // Review DEV round 1, F1: the Seq-ids call stages its outputs under a tool run of its own, while the job keeps the
+  // engine (`isBusy`); the engine's start of that call still shows that the job has started (`hasStarted`), as the text's
+  // call showed, until the job ends.
+  it('has started the job while blast_formatter writes the Seq-ids under a tool run of its own', async () => {
+    const engine = new ToolEngine();
+    const { coordinator } = setup(engine);
+    const listed = await completedSearch(engine, coordinator, { ...request, extra: ['-negative_taxids', '10090'] });
+    const runTool = engine.runTool.bind(engine);
+    engine.runTool = (argv, options) => {
+      engine.hold = argv.includes('6 sseqid sallseqid');
+      if (engine.hold) options?.onStart?.();
+      return runTool(argv, options);
+    };
+    const asked = coordinator.alignments(listed, 3);
+    while (engine.toolRuns.length < 2) await tick();
+    expect([coordinator.isBusy(), coordinator.hasStarted()]).toEqual([true, true]);
+    engine.release();
+    expect((await asked).seqIds).toBeDefined();
+    expect([coordinator.isBusy(), coordinator.hasStarted()]).toEqual([false, false]);
+  });
+
   it("tries a failure of the page's side again at the next request", async () => {
     const engine = new ToolEngine();
     let opened = 0;

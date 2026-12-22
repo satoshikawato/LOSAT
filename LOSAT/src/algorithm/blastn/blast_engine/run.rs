@@ -10869,6 +10869,9 @@ fn run_in_pool(
         let mut title_loads = Ok(crate::report::diag_log::Posts::default());
         if let SubjectSource::Database(database) = source {
             let hitlist_size = args.report_counts.hitlist_size;
+            // Read at the formatter, before the run's first batch (`ShownSubjects::new`): once
+            // for the batch, not for each query.
+            let sorts_results = database.sorts_results();
             for (q_idx, hit_list) in batch_hit_lists.iter_mut().enumerate() {
                 if let Some(hit_list) = hit_list {
                     finish_query_hit_list(
@@ -10881,7 +10884,7 @@ fn run_in_pool(
                         args.culling_limit_value(),
                         args.best_hit(),
                         args.ungapped,
-                        database.sorts_results(),
+                        sorts_results,
                     );
                 }
             }

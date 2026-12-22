@@ -209,6 +209,8 @@ mod rpsbproc_fixtures;
 mod search_environment;
 #[path = "../seq_id_first_line.rs"]
 mod seq_id_first_line;
+#[path = "../seq_id_variable_at_formatter.rs"]
+mod seq_id_variable_at_formatter;
 #[path = "../seqalign_samples.rs"]
 mod seqalign_samples;
 #[path = "../serial_verify_read.rs"]

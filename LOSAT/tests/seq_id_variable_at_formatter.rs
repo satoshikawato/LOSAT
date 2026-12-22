@@ -1,0 +1,161 @@
+//! LOSAT's refusal of a Seq-id variable (`SEQ_ID_AVOID_GI`) for a database with parsed Seq-ids
+//! comes where NCBI BLAST+ 2.17.0 makes its formatter, after the check of the XInclude formats:
+//! the first headers of the database (`.nhr` / `.phr`) are read there, not where the database
+//! opens (`FormatterReads`, line D35-E1). So a search that ends before, at the XInclude error of
+//! `-outfmt 13` or `14` without a file `-out` or at `Query is Empty!`, ends as NCBI ends it and reads
+//! no header, and a search that goes on is still refused before it writes any byte. The nine
+//! search programs, each with a database with parsed Seq-ids (`tests/db_search/ids/nucl_v5`,
+//! `prot_v5`; the domain database `tests/db_search/delta/deltatest` of rpsblast, rpstblastn and
+//! deltablast's `-rpsdb`). Before line D35-E1, each of these runs was the refusal (exit status 1).
+//! The runs that end before the formatter give the bytes of the same run without the variable.
+//!
+//! NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:888-899
+
+mod temp_support;
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+use temp_support::{home_and_worker_log, unique_dir, Finished};
+
+fn fixture(name: &str) -> String {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/db_search")
+        .join(name)
+        .to_str()
+        .expect("fixture path is UTF-8")
+        .to_string()
+}
+
+/// The nine programs: name, its query (protein or nucleotide) and its database arguments.
+fn programs() -> Vec<(&'static str, String, Vec<String>)> {
+    let protein = fixture("ids/ids_q.faa");
+    let nucleotide = fixture("ids/ids_q.fna");
+    let nucl_db = || vec!["-db".to_string(), fixture("ids/nucl_v5")];
+    let prot_db = || vec!["-db".to_string(), fixture("ids/prot_v5")];
+    let domain_db = || vec!["-db".to_string(), fixture("delta/deltatest")];
+    let mut delta = prot_db();
+    delta.extend(["-rpsdb".to_string(), fixture("delta/deltatest")]);
+    vec![
+        ("blastn", nucleotide.clone(), nucl_db()),
+        ("blastp", protein.clone(), prot_db()),
+        ("blastx", nucleotide.clone(), prot_db()),
+        ("tblastn", protein.clone(), nucl_db()),
+        ("tblastx", nucleotide.clone(), nucl_db()),
+        ("psiblast", protein.clone(), prot_db()),
+        ("rpsblast", protein.clone(), domain_db()),
+        ("rpstblastn", nucleotide, domain_db()),
+        ("deltablast", protein, delta),
+    ]
+}
+
+/// LOSAT in the directory `dir`, with an empty home, a worker log and, if `variable`,
+/// `SEQ_ID_AVOID_GI=1` (no other `LOSAT_`, `NCBI`, `SEQ_ID_` or batch variable of the test's
+/// environment).
+fn run(dir: &Path, args: &[String], variable: bool) -> Finished<Output> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    for (name, _) in std::env::vars_os() {
+        let text = name.to_string_lossy();
+        if text.starts_with("LOSAT_") || text.starts_with("NCBI") || text.starts_with("SEQ_ID_") {
+            command.env_remove(name);
+        }
+    }
+    for name in ["BATCH_SIZE", "CHUNK_SIZE", "BLASTDB"] {
+        command.env_remove(name);
+    }
+    let files = home_and_worker_log(&mut command, "losat_seq_id_formatter");
+    if variable {
+        command.env("SEQ_ID_AVOID_GI", "1");
+    }
+    let output = command
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("run LOSAT");
+    Finished::new(output, files)
+}
+
+fn command_line(program: &str, query: &str, database: &[String], outfmt: &str) -> Vec<String> {
+    let mut args = vec![program.to_string(), "-query".to_string(), query.to_string()];
+    args.extend(database.iter().cloned());
+    args.extend(["-outfmt".to_string(), outfmt.to_string()]);
+    args
+}
+
+/// The run of `args` with the variable ends as the run without it: exit status `status`, no byte
+/// on standard output and the same standard error, which holds NCBI's words `words`.
+fn assert_ends_as_without(dir: &Path, args: &[String], status: i32, words: &str, label: &str) {
+    let with = run(dir, args, true);
+    let without = run(dir, args, false);
+    let stderr = String::from_utf8_lossy(&with.stderr);
+    assert_eq!(
+        (with.status.code(), stderr.as_ref()),
+        (
+            Some(status),
+            String::from_utf8_lossy(&without.stderr).as_ref()
+        ),
+        "{label}"
+    );
+    assert!(stderr.contains(words), "{label}: {stderr}");
+    assert!(with.stdout.is_empty(), "{label}: standard output");
+    assert!(
+        without.stdout.is_empty(),
+        "{label}: standard output without the variable"
+    );
+}
+
+/// (a) `-outfmt 13` and `14` without `-out`: NCBI's XInclude error, not LOSAT's refusal.
+#[test]
+fn the_xinclude_error_comes_before_the_seq_id_variable_refusal() {
+    let dir = unique_dir("losat_seq_id_formatter_xi");
+    for (program, query, database) in programs() {
+        for outfmt in ["13", "14"] {
+            assert_ends_as_without(
+                &dir,
+                &command_line(program, &query, &database, outfmt),
+                1,
+                &format!("Please provide a file name for outfmt {outfmt}."),
+                &format!("{program} -outfmt {outfmt}"),
+            );
+        }
+    }
+}
+
+/// (b) An empty query: NCBI's `Query is Empty!` (exit status 0), not LOSAT's refusal.
+#[test]
+fn an_empty_query_ends_before_the_seq_id_variable_refusal() {
+    let dir = unique_dir("losat_seq_id_formatter_empty");
+    let empty = dir.join("empty.fa");
+    std::fs::write(&empty, b"").expect("write the empty query");
+    let empty = empty.to_str().expect("temp path is UTF-8").to_string();
+    for (program, _, database) in programs() {
+        assert_ends_as_without(
+            &dir,
+            &command_line(program, &empty, &database, "6"),
+            0,
+            &format!("Warning: [{program}] Query is Empty!\n"),
+            program,
+        );
+    }
+}
+
+/// (c) A search that goes on (`-outfmt 6`): LOSAT's refusal, before any byte of the report; the
+/// only guard of the blastp family's reads at the formatter (`BlastpDatabase::read_at_formatter`).
+#[test]
+fn a_search_that_goes_on_is_refused_before_its_report() {
+    let dir = unique_dir("losat_seq_id_formatter_refusal");
+    for (program, query, database) in programs() {
+        let output = run(&dir, &command_line(program, &query, &database, "6"), true);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{program}: {stderr}");
+        assert!(output.stdout.is_empty(), "{program}: standard output");
+        assert!(
+            stderr.contains("the environment variable SEQ_ID_AVOID_GI")
+                && stderr.ends_with(&format!(
+                    "is not supported by LOSAT's {}\n",
+                    program.to_ascii_uppercase()
+                )),
+            "{program}: {stderr}"
+        );
+    }
+}

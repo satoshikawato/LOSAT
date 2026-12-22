@@ -1305,6 +1305,25 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
     expect(await renderHtml(AlignmentsView, { results: page.results, state: page.results.state.get() })).toContain('data-testid="alignments-retry"');
   });
 
+  // Review MAIN round 2, L3: a run opened again while the job that makes its text is queued or making (ResultsPanel's
+  // `madeJob`: `cancellable`, `waiting`) has no `made` until a subject past the stored outfmt 0 comes into view; the notice
+  // says what the job does and carries its Cancel at once.
+  it("the notice of a run opened again while its text's job is queued or making says so, with its Cancel", async () => {
+    const { results } = setup({ made: madeText(), result: { runId: 'r1', byteLengths: { 0: 1, 6: 1, 7: 1 }, hitCount: 4, failed: [], archiveByteLength: 8 } });
+    await results.open('r1');
+    await settle();
+    expect(results.state.get().made).toBeUndefined();
+    const html = (props: { cancellable?: boolean; waiting?: string }) => renderHtml(ResultNotices, { state: results.state.get(), ...props });
+    const words = async (props: { cancellable?: boolean; waiting?: string }) => shownText(/data-kind="outfmt0-partial"[^>]*>([\s\S]*?)<\/p>/.exec(await html(props))?.[1] ?? '');
+    expect(await words({})).toBe(`${STORED} The description and alignments of subject 3 are made from the run's archive by blast_formatter when they come into view.`);
+    expect(await words({ cancellable: true, waiting: 'Waiting for run 2' })).toBe(
+      `${STORED} Waiting for run 2 before making the description and alignments of subject 3 from the run's archive (blast_formatter). Cancel`,
+    );
+    expect(await words({ cancellable: true })).toBe(`${STORED} Making the description and alignments of subject 3 from the run's archive (blast_formatter). Cancel`);
+    expect(await html({ cancellable: true })).toMatch(/data-kind="outfmt0-partial"[^>]*>[^]*data-testid="made-cancel"[^>]*>Cancel<\/button>[^]*?<\/p>/);
+    expect(await html({})).not.toContain('data-testid="made-cancel"');
+  });
+
   // Review MAIN N2: the job that makes the text is cancelled where its progress is shown (the notice's line, the Alignments'),
   // through the one stop of the outputs made from a run's archive (ResultsPanel: `Coordinator.cancelFormat` of the job);
   // the subjects then say that it was cancelled, in words without a run's id, and Try again makes it again.

@@ -70,13 +70,19 @@ const what = (count: number) => (count === 1 ? 'description and alignments' : 'd
  * alignments in it are not those of the run's HSPs (`ResultsState.madeUnmatched`), which are counted and not said to be
  * shown.
  */
+/**
+ * The text from the run's archive is being made, or its job waits in the queue: as the results know it (`state.made`), or
+ * as the coordinator has its job (`cancellable`, ResultsPanel's `madeJob`), which a run opened again shows before a subject
+ * past the stored outfmt 0 comes into view (review MAIN round 2, L3).
+ */
+const making = computed(() => props.state.made?.phase === 'making' || props.cancellable === true);
 const madeWords = computed(() => {
   const { words, count } = others.value;
   const made = props.state.made;
-  if (made?.phase === 'making' && props.waiting !== undefined) {
+  if (making.value && props.waiting !== undefined) {
     return `${props.waiting} before making the ${what(count)} of ${words} from the run's archive (blast_formatter).`;
   }
-  if (made?.phase === 'making') return `Making the ${what(count)} of ${words} from the run's archive (blast_formatter).`;
+  if (making.value) return `Making the ${what(count)} of ${words} from the run's archive (blast_formatter).`;
   if (made?.phase === 'failed') return `The ${what(count)} of ${words} are not shown: ${sentence(made.reason)}`;
   const loaded = props.state.loaded;
   const archive = loaded === undefined ? undefined : archiveOf(loaded.run);
@@ -167,10 +173,10 @@ const withheldBy = computed(() => negativeList(props.state.loaded?.run.snapshot.
           >.</template
         >
         {{ madeWords }}
-        <template v-if="cancellable && state.made?.phase === 'making'">
+        <template v-if="cancellable">
           <button type="button" class="link" data-testid="made-cancel" @click="$emit('cancel')">Cancel</button></template
         >
-        <template v-if="state.made?.phase === 'failed' && !state.made.final">
+        <template v-if="!making && state.made?.phase === 'failed' && !state.made.final">
           <button type="button" class="link" data-testid="made-retry" @click="$emit('retry')">Try again</button></template
         >
         <template v-if="state.withheldHeadings > 0"

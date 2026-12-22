@@ -18,5 +18,7 @@
   domain sections with no prefetch, so a section whose fields read nothing of the domain sequences (such as
   `-outfmt "6 qseqid evalue bitscore"`) is now written where NCBI BLAST+'s scope finds a query by a sequence's id,
   also with `-query_loc`, where LOSAT refused it. With one round, NCBI BLAST+ prefetches the batch's domain results
-  once: a domain sequence whose lookup throws on its id fails that prefetch for every query's section, and its warning
-  is written once.
+  once, so LOSAT now counts the domain Seq-aligns of every query of the batch against `PRE_FETCH_SEQS_LIMIT`, not each
+  section's own: where each section was within the limit and the batch is not, LOSAT read domain sequences that NCBI
+  BLAST+ does not read and wrote a warning of the domain database (such as an alias with an id list, which posts one at
+  its first read) that NCBI BLAST+ does not write.

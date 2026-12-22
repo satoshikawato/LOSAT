@@ -58,6 +58,8 @@ const props = defineProps<{
   attention: Attention;
   availability: Availability;
   usesFakeEngine: boolean;
+  /** Google Analytics counts the visits of this build (docs/web/analytics.md). */
+  countsVisits: boolean;
 }>();
 /** Search, Results, and Tools (with sub-tabs for WindowMasker, Masking, makeblastdb, and Format Archive): tabs, each with its panel (WA2-AX-12). */
 const ids = useId();
@@ -571,5 +573,11 @@ onUnmounted(() => {
       <StorageStatus :storage="state.storage" />
     </div>
   </main>
+  <!-- Under the page: that this site counts its visits (docs/web/analytics.md). -->
+  <footer v-if="countsVisits" class="page-footer">
+    <p data-testid="analytics">
+      This site uses Google Analytics to count visits (<a href="https://www.google.com/policies/privacy/partners/" target="_blank" rel="noopener">how Google uses the data</a>).
+    </p>
+  </footer>
   <LiveAnnouncer />
 </template>

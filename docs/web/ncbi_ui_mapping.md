@@ -203,6 +203,7 @@ LOSAT が足すもの（W4 の判断 18 を保つ）：ズーム（ボタン、+
 |---|---|
 | Run の状態、取消 | 結果のページの中：終わっていない Run は「Run」の select の下に状態の行（`run-status`：段階、経過時間、待っている理由、Cancel・Cancel the group）。Run の一覧は「Run」の select（状態つき）。2026-11-02 まで右にあったキューの領域（カードと「Open results」）は保守者の指示「検索の queue 要らない」で無くした。検索は今も 1 つずつ順に走る（coordinator は変えない） |
 | 離れることへの備え（wake lock、戻ったときの確認）、保存の状態 | ページの下の注の行（`notes`、広い画面で 2 列）。wake lock の選択「Keep searching while you're away」は既定 ON で、手持ちの端末（`(pointer: coarse)`）だけに出す。理由は「?」の後ろ（DW-41、§4） |
+| 訪問数の計測（GA4、計画 5.10、2026-12-21） | ページの最後のフッター（`page-footer`、小さい字）の 1 文（`analytics`）：「This site uses Google Analytics to count visits (how Google uses the data).」。括弧の中は Google の説明へのリンク。測定 ID を渡したビルド（公開サイト）だけに出る |
 | Combined / Separate、レコード一覧と除外 | 検索画面の各枠の中 |
 | 対応状況の印 | 結果の見出しの塊の Mode / Tool の横、Run details（「Not yet supported」と開発ビルドだけ出す。「Supported」と「Support status」の見出しは出さず、承認済みの差があるときだけ Run details の先頭に注を残す） |
 | Outputs（run の形式の原文、診断、書き出し。Additional options の `-outfmt` の列指定の出力、DW-47。run が書かなかった形式は archive から blast_formatter で作る、WUX-3 2026-12-09） | タブ「Outputs」の select「Output format」（`output-format`、名前は「6 qseqid sseqid pident — Tabular」、`formatLabel`）、「Columns」「Delimiter」「Tags」、「Download」と見出しの「Download All」 |

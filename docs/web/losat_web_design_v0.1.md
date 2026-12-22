@@ -71,7 +71,7 @@
 
 **対象外**：巨大公開DBの配信・検索、全ゲノム自動注釈、多重アラインメント、系統解析、クラウド同期、高度な図編集、GenBank／GFF3入力、圧縮FASTAの直接入力、Query／Subject入替ボタン、gbdraw専用連携、自己ホスト用パッケージ。同じUIのネイティブ版は今回考慮しない。
 
-**採否・時期が残るもの**：SVG／PNG、リボン等の簡易トラック、追加比較行列・all-vs-all専用操作、外部API／SDK、実行差分比較、追加表示調整など。GA4は採用指定があるが、計測範囲・同意・配置は未確定。元核酸文字列の併記は採用済みだが時期が未記入。「BLASTで見える値はすべて」というフィルター要求は、具体表と採用時期をレビューする。
+**採否・時期が残るもの**：SVG／PNG、リボン等の簡易トラック、追加比較行列・all-vs-all専用操作、外部API／SDK、実行差分比較、追加表示調整など。GA4の形は§13.2。元核酸文字列の併記は採用済みだが時期が未記入。「BLASTで見える値はすべて」というフィルター要求は、具体表と採用時期をレビューする。
 
 **開発を段階に分けても、初期必須を省いたものを正式公開しない。** Q015の公開方針を維持する。
 
@@ -150,7 +150,7 @@ UI + Application coordinator（main thread：軽い状態・操作）
      └─ HSP・詳細データ / 互換formatter
 
 Service Worker：アプリ資産のキャッシュと更新だけ
-GA4：研究データ処理とは切り離した計測経路（配置は承認待ち）
+GA4：Googleの標準のタグ（§13.2）。研究データを渡さない
 ```
 
 DatasetService等は責務名であり、各一つのWorkerやデータベースを必ず作る意味ではない。最初の物理構成は、UI、データI/O用Worker、計算用Workerとその計算プールを基本案とする。
@@ -450,19 +450,13 @@ R20の「初／保」は、直前の設問順にNCBI比較コマンド＝初、M
 
 利用者が明示に頼んだ取得（accession の配列、mode ごとの Example data）のときだけ、その識別子と公開ファイルの URL を取得先（NCBI、EBI、CNCB）へ送る。ページを開く・検索を始めるだけでは送らない。詳細は §13.4。
 
-### 13.2 推奨する計測配置
+### 13.2 計測の配置（2026-12-21、計画 5.10）
 
-**GA4は採用するが、研究データを扱う文書へGoogleのスクリプトを直接読み込まない構成を第一候補にする。** 別originの計測専用文書にGA4を閉じ込め、承認した固定イベントだけを渡す設計案である。解析画面を隠す大きなランディングページを必須にする意図ではない。
+**公開サイトの訪問数は、Googleの標準のタグ（gtag.js）を既定の設定のままページに読み込んで数える。** 読み込むのは測定IDを渡したbuildだけで、そのページは最後の1文でそれを示す。ほかのbuild（試験、プレビュー、手元）はGoogleから何も読み込まず、何も示さない。送られるもの、cookie [W11]、止め方は[analytics.md](analytics.md)に置く。
 
-単なるTypeScriptモジュール分離ではセキュリティ境界にならない。originの境界はscheme・host・portで定まり、別パスに置くだけでは別originにならない。[W9] 専用文書をiframe等で組み込む場合、CSP・COEP・sandbox・postMessageのorigin／source検証まで試験する。これはR30で承認する新たな実装提案であり、既に採用済みの配置ではない。
+タグはアプリと同じoriginで動き、ページを読める。[W9] GA4の拡張計測には、押されたリンクのURL、ダウンロードのファイル名・リンク文字列、URLの検索語等を収集する項目がある。[W10] LOSATがタグに渡すのは測定IDだけとし、ページのURL・タイトル・リンクへ研究データを入れない。ファイル容量、入力配列数、結果数、検索パラメーター、検索時間など研究作業から生じる値も送らない。
 
-初期のイベント候補はapp訪問と公開build等の固定情報に限定する。ファイル容量、入力配列数、結果数、検索パラメーター、検索時間など研究作業から生じる値を自動で送る案に広げない。イベントの追加は定義表の変更とレビューを要する。
-
-GA4の拡張計測には該当ダウンロードのファイル名・リンク文字列、検索語等を収集する項目がある。[W10] 動的URL・タイトル・リンク名へ研究データを混ぜず、拡張計測・自由形式dataLayer・自動エラー送信を無検討に有効化しない。
-
-同意後にタグを読み込むBasic型の方式を推奨案とする。Advanced型では未同意でもcookieなしの計測が送られるため、cookie不使用と通信不発生を同一視しない。[W11] 同意方式・保存期間・計測指標は未確定であり、本書は法的適合性の判定を行わない。
-
-GA4がブロック・未同意・オフラインでも、検索・結果・抽出・保存機能は通常どおり動くことを要求する。
+GA4がブロックされていてもオフラインでも、検索・結果・抽出・保存機能は通常どおり動くことを要求する。
 
 ### 13.3 配信・入力・通信試験
 
@@ -474,7 +468,7 @@ CSPは画面とWorkerの双方で検討する。Workerは文書とは別にCSP�
 
 ### 13.4 利用者が頼む取得（accession、Example data）
 
-保守者の決定（2026-11-03）で、約束は「研究データは送らない。明示に頼んだ取得のときだけ、その識別子と公開ファイルの URL を取得先へ送る」とする。取得先は NCBI（E-utilities efetch、FTP の RefSeq Targeted Loci・`blast/db/FASTA`）と EBI（ENA browser API、UniProt REST）。どちらも `Access-Control-Allow-Origin: *` を返す（2026-11-03 実測）。CNCB（GenBase REST `api/file/fasta?acc=`）も CORS ヘッダ付きで FASTA を返し、取得先に入れる（保守者 2026-11-03）。DDBJ は直接は取れない（getentry と公開ファイルに CORS ヘッダが無く、DDBJ Search の API は塩基配列のレコードを持たない）。DDBJ 側がヘッダを足せば取得先に加える。取得は「Fetch from NCBI / EBI / CNCB」「Example」の操作だけで起き、取得の行にその場で「Sends the accession to NCBI」「Downloads 8 MB from ftp.ncbi.nlm.nih.gov」と出す。取得した FASTA は欄に写すか（accession）、OPFS に保存する（Example の subject セット、URL が鍵。セットは release ごとに変わるので SHA-256 は持たない、`fetch_design.md` §9）。accession の取得先の既定は「Fastest」で、kind ごとの最初の取得のときだけ 3 か所へ固定の公開レコード（MH011443.1 など、利用者の accession ではない）を求め、先に応えた所へ accession を送る。保存した写しは「Save to folder…」（Chromium / Edge）か「Download」で端末のファイルにもできる（LOSAT は読み戻さない、`fetch_design.md` §10）。CSP の `connect-src` は自 origin とこれらの host に限る。オフラインでは取得だけが使えず、他は今までどおり動く。設計の詳細と段階（WF-0〜3）は `docs/web/fetch_design.md`。
+保守者の決定（2026-11-03）で、約束は「研究データは送らない。明示に頼んだ取得のときだけ、その識別子と公開ファイルの URL を取得先へ送る」とする。取得先は NCBI（E-utilities efetch、FTP の RefSeq Targeted Loci・`blast/db/FASTA`）と EBI（ENA browser API、UniProt REST）。どちらも `Access-Control-Allow-Origin: *` を返す（2026-11-03 実測）。CNCB（GenBase REST `api/file/fasta?acc=`）も CORS ヘッダ付きで FASTA を返し、取得先に入れる（保守者 2026-11-03）。DDBJ は直接は取れない（getentry と公開ファイルに CORS ヘッダが無く、DDBJ Search の API は塩基配列のレコードを持たない）。DDBJ 側がヘッダを足せば取得先に加える。取得は「Fetch from NCBI / EBI / CNCB」「Example」の操作だけで起き、取得の行にその場で「Sends the accession to NCBI」「Downloads 8 MB from ftp.ncbi.nlm.nih.gov」と出す。取得した FASTA は欄に写すか（accession）、OPFS に保存する（Example の subject セット、URL が鍵。セットは release ごとに変わるので SHA-256 は持たない、`fetch_design.md` §9）。accession の取得先の既定は「Fastest」で、kind ごとの最初の取得のときだけ 3 か所へ固定の公開レコード（MH011443.1 など、利用者の accession ではない）を求め、先に応えた所へ accession を送る。保存した写しは「Save to folder…」（Chromium / Edge）か「Download」で端末のファイルにもできる（LOSAT は読み戻さない、`fetch_design.md` §10）。CSP の `connect-src` は自 origin、これらの host、Google Analytics の host（§13.2）に限る。オフラインでは取得だけが使えず、他は今までどおり動く。設計の詳細と段階（WF-0〜3）は `docs/web/fetch_design.md`。
 
 ## 14. オフラインと明示更新
 
@@ -531,7 +525,7 @@ SOLIDは、データ所有・検索・出力・表示を異なる責任として
 | 1. 高リスク境界の試作 | 全五programの詳細取得契約、共有／非共有取消、Subject再利用、大容量ブロック処理の成立性 | 小さなE2Eとバイト比較、CPU・メモリ・停止時間の実測 |
 | 2. 作業データ基盤 | Source／revision、索引、Memory／OPFS、一時データ所有とGC、結果staging | cache cold/warm、quota failure、強制終了、別タブ保護 |
 | 3. 実用画面 | 検索／結果、キュー編集、候補、図、全詳細、初期抽出 | 代表的研究作業と境界条件のブラウザ試験 |
-| 4. 出力と配信 | 互換出力、CSV／JSON、report／session、オフライン、明示更新、GA4隔離案 | 再読込、原配列再接続、ネット切断、漏出試験 |
+| 4. 出力と配信 | 互換出力、CSV／JSON、report／session、オフライン、明示更新、GA4 | 再読込、原配列再接続、ネット切断、漏出試験 |
 | 5. 正式公開判定 | 五program、全初期機能、対応環境、入力規模、例題・説明を評価 | 受入表と既知例外、未達なしの公開判断 |
 
 UIを完成させてから「コアが詳細を返せない」「巨大ファイルを全量ロードするしかない」「取消で結果が消える」と判明しないよう、最初に境界の試作を置く。
@@ -572,7 +566,7 @@ UIを完成させてから「コアが詳細を返せない」「巨大ファイ
 | D07 | 確定結果と再生成可能キャッシュを区別してGC | 資源不足でも重要結果を黙って失わない。参照管理が必要 |
 | D08 | 明示ダウンロード／再読込と、自動復元を分離 | 自動復帰はない。結果だけでできない抽出には元FASTAが必要 |
 | D09 | app release単位でオフライン資産を固定 | 資産量と旧版の扱いを管理。明示更新をSW待機だけに依存させない |
-| D10 | GA4を別originの計測文書に隔離する案 | 研究データへ直接触れるSDKを避ける。計測仕様と配信条件の試験が増える |
+| D10 | GA4はGoogleの標準のタグ（§13.2） | 設定と保守が最も少ない。タグはページを読めるので、URL・タイトル・リンクに研究データを入れない |
 
 ## 18. 未決を残す箇所
 
@@ -588,7 +582,7 @@ UIを完成させてから「コアが詳細を返せない」「巨大ファイ
 | ダークモード、追加ショートカット、文字サイズ・行幅調整 | 未回答 |
 | NCBI比較コマンド／Methods | R20の「初／保」を上記順と読む仮整理。シェル形式はレビュー |
 | 外部配列取得、ID付き外部リンク、アプリからの不具合送信 | 保留。一般ヘルプリンクの詳細は未記入 |
-| GA4 | 採用指定あり。イベント、配置、同意、cookie、保存期間等はレビュー |
+| GA4 | 決定（2026-12-21、§13.2） |
 | オフライン新規起動、資産準備単位 | 初期オフライン要求を満たす具体範囲をレビュー |
 | モバイルの規模、巨大単一レコード、性能値 | 実測後に有限な受入範囲を定める |
 | 一時領域の削除実装と複数タブ対応 | 自動作成・確認不要は確定。寿命・失敗時の扱いは設計レビュー |
@@ -647,8 +641,8 @@ W9. MDN — Same-origin policy。origin境界と別文書アクセス。
 W10. Google Analytics Help — Enhanced measurement events。自動イベントと送信パラメーター。
 `https://support.google.com/analytics/answer/9216061?hl=en`
 
-W11. Google for Developers — Consent mode overview。Basic／Advancedと未同意時の送信の違い。
-`https://developers.google.com/tag-platform/security/concepts/consent-mode`
+W11. Google Analytics Help — Cookie usage on websites。標準のタグが置くcookieと期間。
+`https://support.google.com/analytics/answer/11397207?hl=en`
 
 W12. MDN — Using Web Workers。Worker通信とCSP。
 `https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers`

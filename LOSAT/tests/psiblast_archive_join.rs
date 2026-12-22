@@ -118,9 +118,10 @@ struct Rounds {
     /// search, and whether the archive's own search runs besides it (the check of `archive_reads`
     /// says "may differ").
     reach: (bool, bool),
-    /// With `LOSAT_X_PSIARCH=0` the archive shares the search of the organism report (outfmt 18)
-    /// before it at every round, which writes it of the report's reads (the path of dev): each
-    /// format is compared with a call of that format alone, not with `=0`.
+    /// Each format is compared with a call of that format alone, not with `LOSAT_X_PSIARCH=0`:
+    /// there the archive shares the search of the organism report (outfmt 18) before it at every
+    /// round, which writes it of the report's reads, and a format after the archive (outfmt 6 or 0)
+    /// has a search of its own whose call alone may search another PSSM than the archive's.
     own_shares: bool,
     /// The options of the PSSM files (`-out_pssm`, `-out_ascii_pssm`), each given a file in the
     /// case's own folder (`pssm_folder`): the files of each call are those of a call of its first
@@ -537,8 +538,6 @@ const ROUNDS: [Rounds; 50] = [
         formats: &["18", "11"],
         ..TAXIDS
     },
-    // Unchanged: the archive before the organism report (the search reads as its own run does),
-    // and one round (no PSSM after it).
     // Each format after the archive as its call alone: the organism report rides the archive's
     // search, and outfmt 6 has a search of its own; their runs prefetch (pf1000, plain) where the
     // archive's does not (`WEAK`), so their round 2 may search another PSSM than the archive's
@@ -569,6 +568,8 @@ const ROUNDS: [Rounds; 50] = [
         own_shares: true,
         ..HELD_ID
     },
+    // Unchanged: the archive before the organism report (the search reads as its own run does),
+    // and one round (no PSSM after it).
     Rounds {
         name: "organisms_one_round",
         formats: &["18", "11"],

@@ -412,7 +412,7 @@ impl BlastpDatabase {
                 // The checks above refuse every load that gives another record than the one that
                 // its call wrote (`HeldHitCheck`): a refused load (`HitLoad::Refused`), which gives
                 // the subject's own record, comes only where the call wrote that record too
-                // (`HeldHit::written` None, `db_subject::held_unordered`).
+                // (`HeldHit::written` None).
                 if making.is_some() && made.thrown.is_none() && HeldRecord::written(load) != kept {
                     return Err(refused(
                         "gives, where NCBI BLAST+ makes the held report of -outfmt 13 to 16, \

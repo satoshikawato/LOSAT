@@ -626,11 +626,6 @@ fn the_answers_of_a_run_are_keyed_by_the_throw_and_the_batches() {
         for others in [&["13"][..], &["11"], &["0"], &["11", "6", "13"]] {
             let answers = answers_of(formats, limit, others);
             assert_eq!(answers, alone, "{formats:?} {limit:?} beside {others:?}");
-            assert_eq!(
-                answers.run_throw(),
-                answers.answers()[FormatAnswers::FIRST].throw,
-                "{formats:?} {limit:?} beside {others:?}"
-            );
         }
         assert!(
             (alone.answers().iter()).all(|a| !matches!(a.throw, FormatThrow::Refused(_))),

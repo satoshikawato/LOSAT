@@ -2167,7 +2167,8 @@ pub(super) fn holds_reports(args: &ResolvedBlastpArgs) -> bool {
 /// formats, as the command line runs each format alone, so its answers are those formats' own:
 /// the formats of the call's other searches (`ReportOutputs::other_outfmts`) decide none of them,
 /// and each format writes, and fails, as its run alone; a call whose formats fail it ends with the
-/// error of the one that fails it first, that format's alone (`FormatRefusal::FailsCall`). `by_other`:
+/// alone error of the first of them in the call's order, as one search of them
+/// (`FormatRefusal::FailsCall`; over the call's searches, `local_blast::SpanCalls`). `by_other`:
 /// whether the batches of the format at a position of the run's list prefetch by the other answer
 /// than the first's (`common::database::FormatBatches`: `formats_by_other` at the open, the call's
 /// `by_other` after it, at the one limit of the run). The one owner of the run's answers: the open of the run's database makes one run record per answer from them

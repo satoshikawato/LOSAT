@@ -1697,6 +1697,7 @@ function makeResultsBrowser(
   return new ResultsBrowser({
     data: {
       readHitTable: async () => table,
+      readSubjectTable: async () => subjectTable(new Uint8Array()),
       readOutput: async () => out6,
       readOutputRange: async () => new Uint8Array(),
       readDiagnostics: async () => '',

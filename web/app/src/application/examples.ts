@@ -84,8 +84,10 @@ export interface ExamplesState {
   /** The set put into the inputs last, and how many sets were put there (the screen tells each; WA2-AX-03). */
   readonly loaded?: { readonly id: ExampleId; readonly count: number };
   /**
-   * The sets whose copy this tab's Delete is removing, from the press until the store has answered: the copy in `saved`
-   * is the one before the Delete, so the line neither opens nor offers it meanwhile (review r3 L2 of #2023).
+   * The sets whose copy a Delete is removing: this tab's, from the press until the store has answered; another tab's,
+   * from the moment it holds the copy until the copy has been read again after it. The copy in `saved` is the one before
+   * the Delete, so the line neither opens nor offers it meanwhile (review r3 L2 of #2023; for another tab's Delete,
+   * WUX-WMF-XTAB, review 4 (a) of #2023).
    */
   readonly deleting: Readonly<Partial<Record<DownloadId, true>>>;
 }
@@ -120,13 +122,17 @@ export class ExampleLoader {
   readonly state = new Store<ExamplesState>({ saved: {}, deleting: {} });
   private running: AbortController | undefined;
   private readonly pending = new Set<Promise<unknown>>();
-  /** Deletions in progress; a load of the same set waits for its deletion. */
+  /** Deletions in progress, this tab's and another tab's (until settled); a load of the same set waits for its deletion. */
   private readonly deleting = new Map<DownloadId, Promise<unknown>>();
 
   constructor(private readonly deps: ExamplesDeps) {
-    deps.deletions?.subscribe((id) => {
+    deps.deletions?.subscribe(({ kind, id }) => {
       const set = EXAMPLE_SETS.find((candidate) => candidate.id === id);
       if (set?.kind !== 'download') return;
+      if (kind === 'deleting') {
+        this.remoteDelete(set);
+        return;
+      }
       this.deps.draft.dropExample(set.id);
       this.setSaved(set.id, null);
     });
@@ -149,10 +155,14 @@ export class ExampleLoader {
     if (load !== undefined && !sets.some((set) => set.id === load.id)) this.cancel();
     for (const set of sets) {
       if (set.kind !== 'download' || this.state.get().saved[set.id] !== undefined) continue;
+      // A look-up that ends while a Delete removes the copy says nothing: the end of the Delete tells what stays.
+      const found = (copy: ExampleCopy | null) => {
+        if (this.state.get().deleting[set.id] !== true) this.setSaved(set.id, copy);
+      };
       this.track(
         this.deps.store.readExample(set.id, set.url).then(
-          (saved) => this.setSaved(set.id, saved?.copy ?? null),
-          () => this.setSaved(set.id, null),
+          (saved) => found(saved?.copy ?? null),
+          () => found(null),
         ),
       );
     }
@@ -197,7 +207,30 @@ export class ExampleLoader {
     }
   }
 
-  /** The sets that this tab's Deletes remove, with `id` marked or not. */
+  /**
+   * Another tab's Delete holds the copy of the set and removes it: this tab does what its own press does (ends the load of
+   * the set, drops the set's sources from the draft, takes away its note and marks it), and the mark ends, with the copy
+   * read again, once the store's lock is free (the removal ended, failed, or that tab closed). A load, save to a folder or
+   * Delete of the set waits for it, as for this tab's Delete; this tab's own Delete keeps its mark.
+   */
+  private remoteDelete({ id, url }: DownloadExample): void {
+    const deletions = this.deps.deletions;
+    if (deletions === undefined || this.deleting.has(id)) return;
+    if (this.state.get().load?.id === id) this.cancel();
+    this.deps.draft.dropExample(id);
+    const settle: Promise<void> = deletions.settled(id).then(async () => {
+      const copy = (await this.deps.store.readExample(id, url).catch(() => undefined))?.copy ?? null;
+      // A Delete of this tab pressed meanwhile waits for this one and ends the mark itself.
+      if (this.deleting.get(id) !== settle) return;
+      this.deleting.delete(id);
+      this.update({ saved: { ...this.state.get().saved, [id]: copy }, deleting: this.deletingWith(id, false) });
+    });
+    this.deleting.set(id, settle);
+    this.update({ deleting: this.deletingWith(id, true), ...(this.state.get().note?.id === id ? { note: undefined } : {}) });
+    this.track(settle);
+  }
+
+  /** The sets that the Deletes remove, with `id` marked or not. */
   private deletingWith(id: DownloadId, on: boolean): ExamplesState['deleting'] {
     const deleting = { ...this.state.get().deleting };
     if (on) deleting[id] = true;
@@ -209,7 +242,9 @@ export class ExampleLoader {
   private async deleteCopy(id: DownloadId): Promise<Pick<ExamplesState, 'note'>> {
     await this.deleting.get(id);
     try {
-      await this.deps.store.deleteExample(id);
+      // The other tabs are told once the store holds the copy, so that they wait for this removal (remoteDelete).
+      const deletions = this.deps.deletions;
+      await this.deps.store.deleteExample(id, deletions === undefined ? undefined : () => deletions.deleting(id));
     } catch (error) {
       return { note: { id, text: `The saved copy could not be removed: ${failureText(error).message}` } };
     }

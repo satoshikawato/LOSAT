@@ -541,6 +541,82 @@ describe('ExampleLoader', () => {
     expect(a.examples.state.get().saved['refseq-16s-bacteria']).toBeNull();
   });
 
+  // WUX-WMF-XTAB (review 4 (a) of #2023): another tab learnt of a Delete only from its announce after the removal; meanwhile
+  // it offered the copy (Save, Delete), and a load pressed there opened the copy being removed or found nothing.
+  it("marks a set as deleting while another tab's Delete holds its copy; a load pressed meanwhile downloads after it", async () => {
+    const id = 'refseq-16s-bacteria';
+    const store = new MemoryExampleStore();
+    const channel = new FakeDeletionChannel(store.deletes);
+    const a = setup({ store, deletions: channel.tab() });
+    // Tab B's own Delete fails, so that its line has a note on the set.
+    const b = setup({
+      store,
+      deletions: channel.tab(),
+      wrapStore: (shared) => ({
+        readExample: (set, url) => shared.readExample(set, url),
+        saveExample: (copy, data) => shared.saveExample(copy, data),
+        deleteExample: async () => {
+          throw new Error('the entry is held');
+        },
+      }),
+    });
+    b.examples.load(id);
+    await b.settle();
+    await b.examples.delete(id);
+    expect(b.examples.state.get().note?.id).toBe(id);
+
+    let release = () => {};
+    store.deletes.gate = new Promise<void>((resolve) => (release = resolve));
+    const seen: Array<{ readonly deleting: boolean; readonly saved: boolean; readonly note: boolean }> = [];
+    b.examples.state.subscribe(({ deleting, saved, note }) =>
+      seen.push({ deleting: deleting[id] === true, saved: (saved[id] ?? null) !== null, note: note?.id === id }),
+    );
+    const deletion = a.examples.delete(id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Tab B does what its own press does: the set is marked, and its note is gone, in the change that marks it.
+    expect(b.examples.state.get().deleting).toEqual({ [id]: true });
+    expect(seen.find((state) => state.deleting)).toEqual({ deleting: true, saved: true, note: false });
+    // A load pressed in tab B waits for the Delete: it neither opens the copy being removed nor downloads.
+    b.examples.load(id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(b.examples.state.get().load?.progress).toEqual({ state: 'reading' });
+    expect(b.downloader.requests).toHaveLength(1);
+    release();
+    await deletion;
+    await b.settle();
+    // The mark ends in the change that shows the copy as read after the Delete (none), never with the copy of before.
+    const ended = seen.findIndex((state, i) => i > 0 && seen[i - 1]!.deleting && !state.deleting);
+    expect(seen[ended]).toEqual({ deleting: false, saved: false, note: false });
+    expect(b.downloader.requests).toHaveLength(2);
+    expect(b.draft.state.get().subject.sources.map((s) => s.example)).toEqual([id]);
+    expect(b.examples.state.get().deleting).toEqual({});
+  });
+
+  it("another tab's Delete drops the sources of the set at once; one that fails, or whose tab closes, ends the mark with the copy still offered", async () => {
+    const id = 'refseq-16s-bacteria';
+    const store = new MemoryExampleStore();
+    const channel = new FakeDeletionChannel(store.deletes);
+    const a = setup({ store, deletions: channel.tab() });
+    const b = setup({ store, deletions: channel.tab() });
+    b.examples.load(id);
+    await b.settle();
+    let fail: (error: Error) => void = () => {};
+    store.deletes.gate = new Promise<void>((_resolve, reject) => (fail = reject));
+    expect(b.draft.state.get().subject.sources.map((s) => s.example)).toEqual([id]);
+    const deletion = a.examples.delete(id);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(b.examples.state.get().deleting).toEqual({ [id]: true });
+    expect(b.draft.state.get().subject.sources).toEqual([]);
+    // The store lets the copy go without removing it, and no announce comes (as when that tab closes).
+    fail(new Error('the entry is held'));
+    await deletion;
+    await b.settle();
+    expect(a.examples.state.get().note?.text).toBe('The saved copy could not be removed: the entry is held');
+    expect(b.examples.state.get().deleting).toEqual({});
+    expect(b.examples.state.get().saved[id]).toMatchObject({ bytes: SET_16S.length });
+    expect(b.examples.state.get().note).toBeUndefined();
+  });
+
   // Review r3 L2 of #2023: the copy in the state is the one before a Delete until the store answers, so the line needs to
   // know that a Delete runs (it said "Opening the saved copy…" of the copy being removed, and offered Save and Delete).
   it('marks a set as deleting from the Delete until the store answers, also for a load pressed meanwhile', async () => {

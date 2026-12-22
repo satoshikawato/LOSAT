@@ -57,8 +57,10 @@ export interface CountsState {
   /** Why the last Delete of a taxonomy ID's copy was refused (a run reads it, or another writer holds it); it stays. */
   readonly refusal?: { readonly taxid: number; readonly text: string };
   /**
-   * The taxonomy IDs whose copy this tab's Delete is removing, from the press until the store has answered: the copy in
-   * `saved` is the one before the Delete, so the line neither opens nor offers it meanwhile (review r3 L2 of #2023).
+   * The taxonomy IDs whose copy a Delete is removing: this tab's, from the press until the store has answered; another
+   * tab's, from the moment it holds the copy until the copy has been read again after it. The copy in `saved` is the one
+   * before the Delete, so the line neither opens nor offers it meanwhile (review r3 L2 of #2023; for another tab's
+   * Delete, WUX-WMF-XTAB, review 4 (a) of #2023).
    */
   readonly deleting: Readonly<Record<string, true>>;
   /** Complete saved copies available in this browser, ordered by taxonomy ID. */
@@ -129,7 +131,7 @@ export class CountsLoader {
   readonly state = new Store<CountsState>({ saved: {}, saving: {}, inTab: {}, deleting: {}, list: [] });
   private running: AbortController | undefined;
   private readonly pending = new Set<Promise<unknown>>();
-  /** Deletions in progress; a download or save of the same taxonomy ID waits for its deletion. */
+  /** Deletions in progress, this tab's and another tab's (until settled); a download or save of the same ID waits for it. */
   private readonly deleting = new Map<number, Promise<unknown>>();
   /** Active writes in this tab, keyed by taxonomy ID: 'save' from writeMade begin to end, 'download' from load start to end. */
   private readonly writing = new Map<number, ActiveWrite>();
@@ -154,7 +156,7 @@ export class CountsLoader {
   private readonly heldOps = new WeakSet<AbortController>();
 
   constructor(private readonly deps: CountsDeps) {
-    deps.changes?.subscribe((taxid) => this.onRemoteChange(taxid));
+    deps.changes?.subscribe(({ kind, taxid }) => (kind === 'deleting' ? this.onRemoteDeleting(taxid) : this.onRemoteChange(taxid)));
   }
 
   /** Looks for the saved copy of a taxonomy ID, unless it was looked up (storage only, no request). */
@@ -422,7 +424,9 @@ export class CountsLoader {
     this.deps.draft.setCounts(taxid, undefined);
     this.holdInTab(taxid, false);
     try {
-      await this.deps.store.deleteCounts(taxid);
+      // The other tabs are told once the store holds the copy, so that they wait for this removal (onRemoteDeleting).
+      const changes = this.deps.changes;
+      await this.deps.store.deleteCounts(taxid, changes === undefined ? undefined : () => changes.deleting(taxid));
     } catch (error) {
       // Refused in place (a queued or running run reads the copy, or another writer holds it): the copy stays.
       const refusal = inUseOrBusy(error, taxid, this.writerOf(taxid));
@@ -448,6 +452,41 @@ export class CountsLoader {
     this.track(this.reloadList());
   }
 
+  /**
+   * Another tab's Delete holds the copy of `taxid` and removes it: this tab does what its own press does (ends the download
+   * of the ID, drops the file from the draft and from this tab, takes away why an earlier Delete was refused or failed,
+   * and marks the ID), and the mark ends, in the change that shows the copy read again, once the store's lock is free (the
+   * removal ended, was refused, or that tab closed). A download, save, read or Delete of the ID waits for it, as for this
+   * tab's Delete; this tab's own Delete keeps its mark.
+   */
+  private onRemoteDeleting(taxid: number): void {
+    const changes = this.deps.changes;
+    if (changes === undefined || this.deleting.has(taxid)) return;
+    if (this.state.get().load?.taxid === taxid) this.cancel();
+    this.nextTaxidRead(taxid);
+    this.deps.draft.setCounts(taxid, undefined);
+    this.holdInTab(taxid, false);
+    // Not readBack nor reread: readBack ends the reads of the ID that started meanwhile (a change heard during the mark
+    // waits for it, then reads), or is ended by them and the mark would end with the copy of before; reread waits for the
+    // deletions of the ID, and this is one of them.
+    const settle: Promise<void> = changes.settled(taxid).then(async () => {
+      const saved = accepted(await this.deps.store.readCounts(taxid).catch(() => undefined), taxid);
+      await this.reloadList();
+      // A Delete of this tab pressed meanwhile waits for this one and ends the mark itself.
+      if (this.deleting.get(taxid) !== settle) return;
+      this.deleting.delete(taxid);
+      this.showSaved(taxid, saved, { deleting: this.deletingWith(taxid, false) });
+    });
+    this.deleting.set(taxid, settle);
+    const { refusal, note } = this.state.get();
+    this.update({
+      deleting: this.deletingWith(taxid, true),
+      ...(refusal?.taxid === taxid ? { refusal: undefined } : {}),
+      ...(note?.taxid === taxid ? { note: undefined } : {}),
+    });
+    this.track(settle);
+  }
+
   /** Reads the copy from the storage, after a deletion of the ID, and tells the draft whether a whole copy is present. */
   private async reread(taxid: number): Promise<void> {
     const read = this.nextTaxidRead(taxid);
@@ -464,21 +503,21 @@ export class CountsLoader {
       this.setSaved(taxid, kept.copy);
       return;
     }
-    try {
-      const saved = accepted(await this.deps.store.readCounts(taxid), taxid);
-      // A later read or update started for this ID while this one ran: its state is the newer one.
-      if (read !== this.taxidRead.get(taxid)) return;
-      if (saved?.file !== undefined) {
-        this.deps.draft.setCounts(taxid, { file: saved.file, origin: originOf(saved.copy) });
-      } else {
-        this.deps.draft.setCounts(taxid, undefined);
-      }
-      this.setSaved(taxid, saved?.copy ?? null);
-    } catch {
-      if (read !== this.taxidRead.get(taxid)) return;
-      this.deps.draft.setCounts(taxid, undefined);
-      this.setSaved(taxid, null);
-    }
+    const saved = accepted(await this.deps.store.readCounts(taxid).catch(() => undefined), taxid);
+    // A later read or update started for this ID while this one ran: its state is the newer one.
+    if (read !== this.taxidRead.get(taxid)) return;
+    this.nextTaxidRead(taxid);
+    this.showSaved(taxid, saved);
+  }
+
+  /**
+   * Tells the draft whether a whole copy of `taxid` is present, and shows the copy read (with `change`, in one change).
+   * It ends no read of the ID: readBack ends those before it, and the end of another tab's Delete lets the reads that
+   * wait for it go on (a change heard meanwhile).
+   */
+  private showSaved(taxid: number, saved: SavedCounts | undefined, change: { readonly deleting?: CountsState['deleting'] } = {}): void {
+    this.deps.draft.setCounts(taxid, saved?.file === undefined ? undefined : { file: saved.file, origin: originOf(saved.copy) });
+    this.update({ saved: { ...this.state.get().saved, [taxid]: saved?.copy ?? null }, ...change });
   }
 
   private async reloadList(): Promise<void> {

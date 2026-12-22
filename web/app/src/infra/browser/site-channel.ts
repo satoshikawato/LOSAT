@@ -12,3 +12,21 @@ export function siteChannel(name: string): BroadcastChannel | undefined {
     return undefined;
   }
 }
+
+/**
+ * Resolves once no tab holds the Web Lock `name` exclusively (the lock of a store's write or removal): a request in
+ * shared mode, let go at once, so it is granted after the holder's release, whether it ended, failed, or its tab
+ * closed. At once where the browser has no Web Locks or refuses them.
+ */
+export function lockReleased(name: string): Promise<void> {
+  const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+  if (typeof locks?.request !== 'function') return Promise.resolve();
+  try {
+    return locks.request(name, { mode: 'shared' }, () => undefined).then(
+      () => undefined,
+      () => undefined,
+    );
+  } catch {
+    return Promise.resolve();
+  }
+}

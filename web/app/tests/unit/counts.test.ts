@@ -807,6 +807,91 @@ describe('CountsLoader', () => {
     expect(other.state.get().list).toEqual([]);
   });
 
+  // WUX-WMF-XTAB (review 4 (a) of #2023): another tab learnt of a Delete only from its announce after the removal; meanwhile
+  // it offered the copy (Delete, or Continue for a part), and a download pressed there opened the copy being removed.
+  function setupHeldTabs() {
+    const store = new MemoryCountsStore({ persistent: true, now: () => Date.UTC(2026, 10, 12) });
+    const channel = new FakeCountsChangeChannel(store.deletes);
+    const downloader = new FakeCountsDownloader(store, { [HUMAN]: COUNTS });
+    const tab = () => {
+      const draft = new Map<number, unknown>();
+      const loader = new CountsLoader({
+        downloader,
+        store,
+        draft: { setCounts: (t, e) => (e === undefined ? draft.delete(t) : draft.set(t, e)) },
+        changes: channel.tab(),
+      });
+      return { loader, draft };
+    };
+    let release = () => {};
+    let fail: (error: Error) => void = () => {};
+    const hold = () => {
+      store.deletes.gate = new Promise<void>((resolve, reject) => ((release = resolve), (fail = reject)));
+    };
+    return { store, downloader, a: tab(), b: tab(), hold, release: () => release(), fail: (error: Error) => fail(error) };
+  }
+
+  it("marks an ID as deleting while another tab's Delete holds its copy; a download pressed meanwhile starts after it", async () => {
+    const { store, downloader, a, b, hold, release } = setupHeldTabs();
+    b.loader.download(HUMAN);
+    await b.loader.idle();
+    expect(b.draft.has(HUMAN)).toBe(true);
+    // Tab B's own Delete is refused (a run reads the copy), so that its line says why.
+    store.inUse.add(HUMAN);
+    await b.loader.delete(HUMAN);
+    store.inUse.delete(HUMAN);
+    await b.loader.idle();
+    expect(b.loader.state.get().refusal?.taxid).toBe(HUMAN);
+    expect(b.draft.has(HUMAN)).toBe(true);
+
+    hold();
+    const seen: Array<{ readonly deleting: boolean; readonly saved: boolean; readonly refusal: boolean }> = [];
+    b.loader.state.subscribe(({ deleting, saved, refusal }) =>
+      seen.push({ deleting: deleting[HUMAN] === true, saved: (saved[HUMAN] ?? null) !== null, refusal: refusal?.taxid === HUMAN }),
+    );
+    const deletion = a.loader.delete(HUMAN);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // Tab B does what its own press does: the file leaves its draft, the ID is marked and the refusal is gone in one change.
+    expect(b.loader.state.get().deleting).toEqual({ [HUMAN]: true });
+    expect(seen.find((state) => state.deleting)).toEqual({ deleting: true, saved: true, refusal: false });
+    expect(b.draft.has(HUMAN)).toBe(false);
+    // A download pressed in tab B waits for the Delete: it neither opens the copy being removed nor sends a request.
+    b.loader.download(HUMAN);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(downloader.requests).toHaveLength(1);
+    expect(b.draft.has(HUMAN)).toBe(false);
+    release();
+    await deletion;
+    await b.loader.idle();
+    // The mark ends in the change that shows the copy as read after the Delete (none), never with the copy of before.
+    const ended = seen.findIndex((state, i) => i > 0 && seen[i - 1]!.deleting && !state.deleting);
+    expect(seen[ended]).toEqual({ deleting: false, saved: false, refusal: false });
+    expect(downloader.requests).toHaveLength(2);
+    expect(b.loader.state.get().saved[HUMAN]).toMatchObject({ complete: true, size: 5000 });
+    expect(b.draft.has(HUMAN)).toBe(true);
+    expect(b.loader.state.get().deleting).toEqual({});
+  });
+
+  it("another tab's Delete that fails, or whose tab closes, ends the mark with the copy offered again", async () => {
+    const { a, b, hold, fail } = setupHeldTabs();
+    b.loader.download(HUMAN);
+    await b.loader.idle();
+    hold();
+    const deletion = a.loader.delete(HUMAN);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(b.loader.state.get().deleting).toEqual({ [HUMAN]: true });
+    // The store lets the copy go without removing it, and no announce comes (as when that tab closes).
+    fail(new Error('the entry is held'));
+    await deletion;
+    await b.loader.idle();
+    expect(a.loader.state.get().note?.text).toBe('The saved counts could not be removed: the entry is held');
+    expect(b.loader.state.get().deleting).toEqual({});
+    expect(b.loader.state.get().saved[HUMAN]).toMatchObject({ complete: true, size: 5000 });
+    expect(b.loader.state.get().list).toMatchObject([{ taxid: HUMAN }]);
+    // The draft gets the file again: the copy stayed.
+    expect(b.draft.has(HUMAN)).toBe(true);
+  });
+
   function setupTwoTabs(wrapOtherStore?: (store: MemoryCountsStore) => CountsStore) {
     const channel = new FakeCountsChangeChannel();
     const one = setup({ channel });
@@ -1308,7 +1393,7 @@ describe('CountsLoader', () => {
       deleteCounts: (taxid) => base.deleteCounts(taxid),
     }));
     const announced: number[] = [];
-    channel.tab().subscribe((taxid) => announced.push(taxid));
+    channel.tab().subscribe(({ kind, taxid }) => kind === 'changed' && announced.push(taxid));
 
     const waitForReads = async (count: number) => {
       for (let i = 0; i < 100 && readGates.length < count; i++) await new Promise((resolve) => setTimeout(resolve, 0));

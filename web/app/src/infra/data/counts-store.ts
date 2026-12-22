@@ -227,7 +227,7 @@ export class OpfsCountsStore implements CountsStore {
     if (writing !== undefined) this.end(token, writing);
   }
 
-  async deleteCounts(taxid: number): Promise<void> {
+  async deleteCounts(taxid: number, onHeld?: () => void): Promise<void> {
     // A queued or running run that reads the copy refuses the deletion (COUNTS_IN_USE); a writing (a download or a
     // save, here or in another tab) is waited for, as before, and its copy deleted after it.
     let release: () => void;
@@ -238,6 +238,8 @@ export class OpfsCountsStore implements CountsStore {
       release = await this.acquire(taxid, false);
     }
     try {
+      // The other tabs are told while this holds the lock, so that what they wait for (its release) is this removal.
+      onHeld?.();
       await removeEntry(this.root, String(taxid));
     } finally {
       release();

@@ -648,6 +648,58 @@ for (const where of ['390 px', '412 px', WIDEST]) {
   });
 }
 
+// Line WUX's item WMF-XTAB (open point (a) of review 4 of #2023): another tab heard of a Delete only once the counts
+// were removed. Until then it showed the part with Continue and Delete, and Continue said "Opening the saved counts…" of
+// the part being removed. Now it says what the deleting tab says from the time that tab's Delete holds the counts,
+// offers nothing, and shows the counts as the storage has them once the Delete has ended, also when the deleting tab
+// closes before it removed them.
+for (const end of ['its removal ends', 'its tab closes'] as const) {
+  test(`while another tab's Delete removes the saved counts, a tab offers and opens nothing of them, until ${end}`, async ({ context }) => {
+    const a = await context.newPage();
+    const b = await context.newPage();
+    await holdDeletes(a);
+    const siteA = await stubSite(a);
+    const siteB = await stubSite(b);
+    await openBlastn(a);
+    test.skip((await storageOpened(a)) !== 'opfs', 'nothing is saved without OPFS');
+    await cutFirstDownload(a, siteA, 200_000);
+    await expect(a.getByTestId('counts-continue')).toBeVisible();
+    const part = /^Downloaded \d+\.\d\u00a0kB of 568\.6\u00a0kB$/;
+    await expect(note(a)).toHaveText(part);
+    await openBlastn(b);
+    await storageOpened(b);
+    await typeTaxid(b);
+    await expect(note(b)).toHaveText(part);
+    await expect(b.getByTestId('counts-continue')).toBeVisible();
+    await expect(b.getByTestId('counts-delete')).toBeVisible();
+    await b.evaluate(recordLine);
+
+    await deletes(a, 'hold', '562');
+    await a.getByTestId('counts-delete').click();
+    await expect(note(a)).toHaveText('Deleting the saved counts…');
+    await expect(note(b)).toHaveText('Deleting the saved counts…');
+    await expect(b.getByTestId('counts-delete')).toHaveCount(0);
+    await expect(b.getByTestId('counts-continue')).toBeHidden();
+    await b.getByTestId('counts-continue').dispatchEvent('click');
+    await expect(note(b)).toHaveText('Deleting the saved counts…');
+    if (end === 'its removal ends') {
+      await deletes(a, 'release', '562');
+      await expect(note(b)).toHaveText('Downloads wmasker.obinary for 562 from ftp.ncbi.nlm.nih.gov');
+      await expect(b.getByTestId('counts-download')).toBeVisible();
+    } else {
+      // The closed tab's Data worker ends with it, and with it its hold of the counts, which it never removed.
+      await a.close();
+      await expect(note(b)).toHaveText(part);
+      await expect(b.getByTestId('counts-continue')).toBeVisible();
+      await expect(b.getByTestId('counts-delete')).toBeVisible();
+    }
+    const states = (await lineStates(b)).map((state) => state.text);
+    expect(states, JSON.stringify(states)).not.toContain('Opening the saved counts…');
+    expect(states, JSON.stringify(states)).not.toContain(LOOKING);
+    expect(siteB.ranges).toEqual([]);
+  });
+}
+
 test('a file that changed on the site (another Last-Modified) is downloaded again from its first byte', async ({ page }) => {
   const site = await stubSite(page);
   await openBlastn(page);

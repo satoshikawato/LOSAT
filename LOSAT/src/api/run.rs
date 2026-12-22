@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use super::archive_rerun::{self, ArchiveEnd};
+use super::alone::{self, ArchiveEnd};
 use super::error::Error;
 use super::id::Id;
 use super::input::{check_archive_inputs, check_subject_id_families, is_protein, Inputs, Role};
@@ -719,7 +719,7 @@ fn grouped(command: &Commands, numbers: &[i32], may_join: bool) -> Vec<Vec<usize
 /// `BlastpArgs::archive_joins`, and those after the organism report (outfmt 18), whose search they
 /// share whatever the rule (`BlastpApp::search_cuts`; `=0` writes them of the report's reads).
 /// Each such archive stops where its own run may differ from the shared search
-/// (`archive_rerun::ArchiveDiverged`: the round driver's check of the archives that share the
+/// (`alone::ArchiveDiverged`: the round driver's check of the archives that share the
 /// reads under the rule, `ArchiveShare::Checked`; before round 1 where the rule refuses,
 /// `ArchiveShare::Alone`) or fails on its own (`-subject`'s second round), so each fails alone:
 /// the other formats of the search are written whole. Every archive of the group is
@@ -773,7 +773,7 @@ fn joined_ends(
     let (mut diverged, mut failed) = (Vec::new(), Vec::new());
     for (position, refused, written) in ends {
         let (order, refused) = refused.unzip();
-        match archive_rerun::archive_end(refused, written) {
+        match alone::archive_end(refused, written) {
             ArchiveEnd::Whole => {}
             ArchiveEnd::Failed(error) => failed.push((order, error)),
             ArchiveEnd::Diverged { written } => diverged.push((position, written)),
@@ -1397,11 +1397,11 @@ pub fn run(
             // The archives that share the search of the formats before them, at rounds: the
             // writer of each counts its bytes, and each fails alone (`joined_archives`).
             let joined = joined_archives(start.command_ref(), &formats, group);
-            let mut counted: Vec<(usize, archive_rerun::CountingWriter<_>)> = joined
+            let mut counted: Vec<(usize, alone::CountingWriter<_>)> = joined
                 .iter()
                 .map(|&position| {
                     let writer = writers[position].take().expect("one group per format");
-                    (position, archive_rerun::CountingWriter::new(writer))
+                    (position, alone::CountingWriter::new(writer))
                 })
                 .collect();
             let (result, refused) = {
@@ -1479,13 +1479,13 @@ pub fn run(
             // The path of `LOSAT_X_PSIARCH=0`, taken with the switch on: the archives' own search,
             // whose first `written` bytes of each the shared search wrote.
             crate::utils::xreach::x_reach!("LOSAT_X_PSIARCH", false);
-            let mut skipping: Vec<(usize, archive_rerun::SkippingWriter<_>)> = counted
+            let mut skipping: Vec<(usize, alone::SkippingWriter<_>)> = counted
                 .into_iter()
                 .filter_map(|(position, writer)| {
                     let &(_, written) = diverged.iter().find(|(at, _)| *at == position)?;
                     Some((
                         position,
-                        archive_rerun::SkippingWriter::new(writer.into_inner(), written),
+                        alone::SkippingWriter::new(writer.into_inner(), written),
                     ))
                 })
                 .collect();
@@ -1493,7 +1493,7 @@ pub fn run(
             let mut later_posts = Vec::new();
             let result = {
                 let mut sink = log.sink(&mut repeated, false);
-                // The archives' call alone (`archive_rerun`): no other format, and the command
+                // The archives' call alone (`alone`): no other format, and the command
                 // of the rerun.
                 let mut outputs = ReportOutputs {
                     other_outfmts: &[],
@@ -1512,7 +1512,7 @@ pub fn run(
                     observer: None,
                 };
                 run_local(
-                    archive_rerun::rerun_command(start.command()),
+                    alone::rerun_command(start.command()),
                     inputs,
                     &mut outputs,
                     &mut start,
@@ -1965,7 +1965,7 @@ pub fn run_collect(
                 continue;
             };
             // The joined archives' end, where their own search runs: whole, failed on its own (the
-            // call's error), or stopped where its own run may differ (`archive_rerun`): those
+            // call's error), or stopped where its own run may differ (`alone`): those
             // archives are collected in one search of them alone, and the bytes of each after
             // those the shared search wrote are appended to its partial bytes.
             let diverged = joined_ends(ends).map_err(|error| log.failed(&error))?;
@@ -1976,10 +1976,10 @@ pub fn run_collect(
                 let mut later_posts = Vec::new();
                 let alone = {
                     let sink = log.sink(&mut repeated, false);
-                    // The archives' call alone (`archive_rerun`): no other format, and the
+                    // The archives' call alone (`alone`): no other format, and the
                     // command of the rerun.
                     collect_one(
-                        archive_rerun::rerun_command(start.command()),
+                        alone::rerun_command(start.command()),
                         inputs,
                         (formats, &archives, &[]),
                         &mut start,

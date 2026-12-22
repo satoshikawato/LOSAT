@@ -396,7 +396,7 @@ pub(crate) struct RoundOutcome {
     /// subjects that make the PSSM made after this round (`next`; set where it is made,
     /// `PssmMaking::make`), with which the round driver tells whether the archives of the line
     /// that searches that PSSM would make the same in their own run, and stops them after this
-    /// round where they may not (`api::archive_rerun::ArchiveDiverged`); `None` where the round
+    /// round where they may not (`api::alone::ArchiveDiverged`); `None` where the round
     /// makes no PSSM or the call keeps no reads.
     pub(crate) archive_keys:
         Option<Vec<crate::algorithm::blastp::blast_engine::archive_reads::ReadKeys>>,

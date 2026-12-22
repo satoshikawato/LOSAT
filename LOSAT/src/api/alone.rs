@@ -1,11 +1,27 @@
-//! The rerun of psiblast's archive (`-outfmt 11`) that shared another format's search and had to
-//! stop (`LOSAT_X_PSIARCH`, `BlastpArgs::archive_joins`): the joined search writes the archive
-//! round by round and stops it at the first round boundary where the reads of the PSSM may
-//! differ from those of the archive's own run (`ArchiveDiverged`, raised by the round driver,
-//! `blast_engine::psi_round::run_queries`). What it wrote until then is the archive's own run's
-//! (the boundary's verdict is made before the next round's archive, whose messages carry the
-//! boundary's reads), so the caller runs the archive alone and drops the bytes already written
-//! (`SkippingWriter`, as many as `CountingWriter` counted).
+//! The one owner of a format's run alone in a call of several formats (line RG-XT item X7-2h,
+//! unit U1a): the command line writes one format per run, and where a call's shared search cannot
+//! serve a format as its run alone does, the format is searched in a search of its own, by the
+//! program's own search of the call's arguments (each program's `run_local_database` ends in
+//! `ReportOutputs::search_spans_apart`, which holds them), so that its result is that run's.
+//! Three such runs are made here:
+//! - the split of the scope spans (`ReportOutputs::search_spans_apart`, `search_apart`): outfmt 5,
+//!   whose scope NCBI's formatter keeps for the run, and the formats whose scope holds one query
+//!   batch, searched apart where a later batch reads a record that meets an earlier batch's (line
+//!   RG-XT item X7-2h V1), the call failing with the error of the formats' lowest place
+//!   (`SpanCalls`, `CallPlace`);
+//! - the error of a format's run alone where only that run decides it (`AloneStop`: BLASTP's later
+//!   format whose batches' prefetch stops where the call's first format goes on), made by the
+//!   search of that format alone (`ReportOutputs::alone_stop_errors`), its sink of the kind of the
+//!   format's (`alone_sink`);
+//! - the rerun of psiblast's archive (`-outfmt 11`) that shared another format's search of rounds
+//!   and had to stop (`LOSAT_X_PSIARCH`, `BlastpArgs::archive_joins`), below.
+//!
+//! The joined search writes the archive round by round and stops it at the first round boundary
+//! where the reads of the PSSM may differ from those of the archive's own run (`ArchiveDiverged`,
+//! raised by the round driver, `blast_engine::psi_round::run_queries`). What it wrote until then is
+//! the archive's own run's (the boundary's verdict is made before the next round's archive, whose
+//! messages carry the boundary's reads), so the caller runs the archive alone and drops the bytes
+//! already written (`SkippingWriter`, as many as `CountingWriter` counted; `rerun_archives`).
 //!
 //! The rerun is the archive's call alone, a call of `-outfmt 11` with the call's options, as the
 //! command line runs each format in a run of its own:
@@ -18,7 +34,13 @@
 //!   run makes;
 //! - its command keeps every option of the call's and writes no PSSM file (`rerun_command`).
 //!
-//! No NCBI counterpart: NCBI's psiblast writes one format per run.
+//! The call's arguments are copied only for a format that takes its run alone (PLAN_X72H rule 4):
+//! the later search of the split takes a copy only where the spans are searched apart, a run alone
+//! of a format whose error is its own takes one only for such a format (BLASTP's search keeps the
+//! call's arguments for it), and the archive's rerun takes the call's command only where an
+//! archive stopped.
+//!
+//! No NCBI counterpart: NCBI's applications write one format per run.
 
 use std::io::{self, Write};
 
@@ -169,5 +191,5 @@ pub fn rerun_command(command: Commands) -> Commands {
 }
 
 #[cfg(test)]
-#[path = "archive_rerun_tests.rs"]
+#[path = "alone_tests.rs"]
 mod tests;

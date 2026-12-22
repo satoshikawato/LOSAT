@@ -40,7 +40,7 @@ pub enum ArchiveShare {
     Checked,
     /// The rule refuses (the search is the organism report's, outfmt 18, which keeps the lists as
     /// the archive's does): the archives stop before round 1, writing nothing, and the caller runs
-    /// them alone (`api::archive_rerun`).
+    /// them alone (`api::alone`).
     Alone,
 }
 
@@ -508,7 +508,7 @@ impl BlastpArgs {
     /// None of psiblast's PSSM files kept (`-out_pssm`, `-out_ascii_pssm`; `RunFiles::unkept`), and
     /// numbered in streams of their own (`PssmVersions`), for a search of the call after the one
     /// that writes them (`later_search`; the rerun of a joined archive,
-    /// `api::archive_rerun::rerun_command`): it neither writes them again nor moves on the numbers
+    /// `api::alone::rerun_command`): it neither writes them again nor moves on the numbers
     /// of `-save_each_pssm` or the state of the `-out_ascii_pssm` stream that the call's
     /// arguments share with its other searches.
     pub(crate) fn keep_no_pssm_files(&mut self) {
@@ -1126,7 +1126,7 @@ impl BlastpArgs {
     /// texts of the PSSM's loads), which can differ from the archive's own run. The archive
     /// shares the search while each round's reads are those of its own run (a check at every
     /// round boundary, `blast_engine::archive_reads`) and stops at the first boundary where they
-    /// may differ (`api::archive_rerun::ArchiveDiverged`): the caller then runs the archive
+    /// may differ (`api::alone::ArchiveDiverged`): the caller then runs the archive
     /// alone and skips the bytes already written. `-subject` rounds share round 1 and the
     /// archive fails alone at round 2 (NCBI's `Empty reference for CSearchDatabase.`). The
     /// archive after the organism report (outfmt 18), whose search keeps the lists as the
@@ -1180,7 +1180,7 @@ impl BlastpArgs {
 
     /// Whether the search runs rounds after the first (`-num_iterations` other than 1, with
     /// `-in_pssm` a PSSM file's one round too): the joined archive then gets `FailsAlone`
-    /// (`api::archive_rerun`), and keeps `FailsCall` for one round.
+    /// (`api::alone`), and keeps `FailsCall` for one round.
     pub fn archive_has_rounds(&self) -> bool {
         self.psiblast_pssm
             .as_ref()

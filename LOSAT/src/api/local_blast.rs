@@ -1542,7 +1542,7 @@ pub struct ReportOutputs<'a> {
     /// subject whose lookup throws where its batch's prefetch is off is the call's, decided over
     /// all of its formats (`report::db_subject::FormatThrow::of_search`; review 3 of line DBID
     /// pfoff-3, N2). Empty where the call is one search (the command line, every other caller),
-    /// and in the rerun of a joined archive, the archive's call alone (`api::archive_rerun`).
+    /// and in the rerun of a joined archive, the archive's call alone (`api::alone`).
     pub other_outfmts: &'a [&'a str],
     /// Receives the posts of the `-html` reports' reads of NCBI's formatter registries
     /// (`report::html_ids::HtmlPost`: `./.ncbirc` and `InitConfig`'s file) where `diagnostics`
@@ -1775,7 +1775,7 @@ impl<'a> ReportOutputs<'a> {
             // `PrintErrorArchive` reads this archive's `-outfmt` text.
             let handle = &handle.clone().with_outfmt_text(format.outfmt);
             // The error that failed the archive alone (`FormatRefusal::FailsAlone`: the joined
-            // archive of psiblast's rounds, `api::archive_rerun`) ended the archive's own run
+            // archive of psiblast's rounds, `api::alone`) ended the archive's own run
             // there: the error archive is that run's, whatever `result` is (another format's, or a
             // later query's). An archive that the round driver stopped writes none
             // (`ArchiveDiverged` is no error of a run, so it has no lines): its own run does.

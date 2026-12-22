@@ -982,9 +982,9 @@ pub fn report_counts_of(
 }
 
 // The end of psiblast's archive that shares a search of rounds with other formats
-// (`api::archive_rerun`): how it ended, and the command and writer of its run alone, which
+// (`api::alone`): how it ended, and the command and writer of its run alone, which
 // `web/adapter` runs for LOSAT Web's archive as `api::run` does for a joined archive.
-pub use crate::api::archive_rerun::{archive_end, rerun_command, ArchiveEnd, SkippingWriter};
+pub use crate::api::alone::{archive_end, rerun_command, ArchiveEnd, SkippingWriter};
 
 // The searches: each program's `run_local` over records in memory and its `run_local_database`
 // over the database of `-db` (opened by name with the run's application settings, as the command

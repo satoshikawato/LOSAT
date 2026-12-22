@@ -6576,10 +6576,11 @@ mod each_format_alone {
         }
     }
 
-    /// The old verdict, `shows_shown` of the call as one set (before line RG item X7-2h).
+    /// The old verdict, `shows_shown` of the call as one set (before line RG item X7-2h), without
+    /// its refusal of a search that reads the found letters for a PSSM, which now reads those of
+    /// the noted find (`WrittenFinds::pssm_reads_found`).
     fn union_shows(writers: &FoundWriters<'_>) -> bool {
         matches!(writers.finds, WrittenFinds::All | WrittenFinds::WithoutRows)
-            && !writers.search_reads.reads()
             && (writers.writes_found()
                 || writers.writers.iter().all(|writer| match *writer {
                     FoundWriter::Annots | FoundWriter::TaxReport | FoundWriter::SubjectArchive => {

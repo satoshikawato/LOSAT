@@ -2636,9 +2636,10 @@ fn a_psiblast_format_that_failed_alone_is_no_format_beside_outfmt_13_to_16() {
 // error of a database sequence whose Bioseq load throws).
 #[test]
 fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
-    // Outfmt 15 and outfmt 5 alone refuse the database sequence that holds a query's Seq-id in
-    // the second round, and the first round reports a database sequence whose load throws (row
-    // `db.pdbchain.dltx.psiblast.xb.13` with two rounds).
+    // Outfmt 0 and outfmt 1 alone refuse the two-part description table of the second round, whose
+    // Seq-align ids NCBI's handles can take for one sequence, and the first round reports a
+    // database sequence whose load throws (row `db.pdbchain.dltx.psiblast.xb.13` with two
+    // rounds; outfmt 5 and 13 to 16 are written).
     let argv = [
         "losat",
         "psiblast",
@@ -2650,8 +2651,8 @@ fn a_psiblast_call_whose_formats_all_failed_alone_does_not_prefetch() {
         "-num_iterations",
         "2",
     ];
-    assert_formats_as_alone(&argv, &[("15", true), ("5", true)]);
-    assert_formats_as_alone(&argv, &[("5", true), ("15", true)]);
+    assert_formats_as_alone(&argv, &[("0", true), ("1", true)]);
+    assert_formats_as_alone(&argv, &[("1", true), ("0", true)]);
 }
 
 // A psiblast call whose formats all failed alone at the end of a query batch ends there, as the

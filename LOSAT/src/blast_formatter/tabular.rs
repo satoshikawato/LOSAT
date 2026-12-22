@@ -1968,8 +1968,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// `-subject` Bioseq at `subject` where it is one: refused ([`UNTITLED_TIE_TITLE`]) for a
     /// `-subject` Bioseq that lost a row's subject lookup to an earlier added one, of this object
     /// or of an earlier one of an XML2/JSON document (`untitled_ties`,
-    /// [`Self::row_subjects_holding`], [`Self::carry_untitled_ties`]), whose title NCBI makes of its
-    /// annotations with a warning that a Seq-id of it is resolved to another Bioseq.
+    /// [`Self::row_subjects_holding`], [`Self::carry_untitled_ties`]), whose title NCBI makes of
+    /// its annotations with a warning that a Seq-id of it is resolved to another Bioseq.
     pub(super) fn made_titles(
         &self,
         bioseq: Bioseq<'_>,
@@ -2008,11 +2008,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// `subjects_holding` of a lookup whose handles' unpacked accessions are `blockers`
     /// ([`subject_finds`]), whose walk of the handles that `id` matches weakly follows the ranks of
     /// the request's records (`handle_ranks`, made by the first walk). The one lookup of the
-    /// `-subject` Bioseqs, of the rows and of the query locations ([`located_queries`]); in a run
-    /// of query locations (`located`) one whose locations' Bioseqs answer first where a Bioseq
-    /// holds the id's own key by another handle ([`ScopeLookup::Located`]: the `-subject` Bioseq
-    /// of `query_bioseqs_holding`'s query), else one after NCBI's prefetch
-    /// ([`ScopeLookup::Prefetched`]).
+    /// `-subject` Bioseqs of a row's ids, also of its query in a run of query locations
+    /// (`queries_holding_keys`; the locations' own lookups are `LocatedScope::finds`'s,
+    /// [`located_queries`]); in a run of query locations (`located`) one whose locations'
+    /// Bioseqs answer first where a Bioseq holds the id's own key by another handle
+    /// ([`ScopeLookup::Located`]: the `-subject` Bioseq of `query_bioseqs_holding`'s query), else
+    /// one after NCBI's prefetch ([`ScopeLookup::Prefetched`]).
     fn subjects_holding_with(
         &self,
         own: &OwnKeys,

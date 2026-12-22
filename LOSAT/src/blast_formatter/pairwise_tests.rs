@@ -637,7 +637,8 @@ fn described_by_query_takes_the_first_query_bioseq_of_a_display_id() {
 }
 
 // The writer reads the other rows that the pre-pass kept (`OtherRows`, by query index, in the
-// queries' order): a query that has some reads its own, every other query none.
+// queries' order; `of_query`, which also reads `UnreadRows`): a query that has some reads its
+// own, every other query none.
 #[test]
 fn the_writer_reads_the_other_rows_kept_for_its_query() {
     let other_rows: OtherRows = vec![
@@ -645,19 +646,19 @@ fn the_writer_reads_the_other_rows_kept_for_its_query() {
         (4, vec![(SeqKey::Row(2), false), (SeqKey::Row(7), true)]),
     ];
     for q in [0, 2, 3, 5, 9] {
-        assert!(other_rows_of(&other_rows, q).is_empty(), "query {q}");
+        assert!(of_query(&other_rows, q).is_empty(), "query {q}");
     }
-    assert_eq!(other_rows_of(&other_rows, 1), &[(SeqKey::Query, true)]);
+    assert_eq!(of_query(&other_rows, 1), &[(SeqKey::Query, true)]);
     assert_eq!(
-        other_rows_of(&other_rows, 4),
+        of_query(&other_rows, 4),
         &[(SeqKey::Row(2), false), (SeqKey::Row(7), true)]
     );
-    assert!(other_rows_of(&Vec::new(), 0).is_empty());
+    assert!(of_query::<(SeqKey, bool)>(&[], 0).is_empty());
 }
 
 /// The query rows of the other molecule than the subjects' or the section's rows' that the
 /// pre-pass keeps for a query (`validate_object_hits`) reach its section's writer
-/// (`other_rows_of`): the query-anchored report of a BLASTP archive whose Seq-align's query id
+/// (`of_query`): the query-anchored report of a BLASTP archive whose Seq-align's query id
 /// names a nucleotide query sequence, and of a BLASTN archive whose names a protein one, gives
 /// NCBI's bytes (the rows `l2q_bpng2_1` and `l2q_bnpg1_1` of tests/blast_formatter/cases.tsv, with
 /// LOSAT's version statement; NCBI BLAST+ 2.17.0).

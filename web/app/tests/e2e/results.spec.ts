@@ -12,6 +12,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
 import { expect, type Download, type Locator, type Page } from '@playwright/test';
 import type { OutputFormat } from 'losat/domain';
 import { test } from './support/test';
@@ -1235,6 +1236,98 @@ test("a subject past the stored outfmt 0: its description and alignments from th
     await show(page, 'hits');
     await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', String(limit));
     await expect(partial).toHaveCount(0);
+  }
+});
+
+/** The data of the test of subjects 251 to 260 and NCBI BLAST+'s outfmt 0 of them (its README says how they were made). */
+const PAST_ALIGNMENTS = join(REPOSITORY, 'web/app/tests/e2e/data/past-alignments');
+
+/** The subjects of an outfmt 0 text of subject blocks: the heading (its `>` line to its first section), ID and title, and the HSPs' sections. */
+function outfmt0Subjects(text: string): { id: string; title: string; heading: string; sections: string[] }[] {
+  return text.split(/^(?=>)/m).map((block) => {
+    const [heading, ...sections] = block.split(/^(?= Score = )/m) as [string, ...string[]];
+    const title = heading.slice('> '.length, heading.lastIndexOf('\nLength='));
+    return { id: title.split(' ', 1)[0]!, title, heading, sections };
+  });
+}
+
+test("subjects 251 to 260 past the stored outfmt 0: their descriptions, Graphic Summary titles, headings and alignments are NCBI BLAST+'s", async ({
+  page,
+}) => {
+  // 260 subjects with hits: the run's outfmt 0 holds the alignments of the first 250 (-num_alignments), and the screen
+  // shows the others from blast_formatter's outfmt 0 of the run's archive (DECISIONS 66). NCBI BLAST+ 2.17.0's blastn of
+  // the same files with -num_alignments 260 writes them all; its text of subjects 251 to 260 is what the screen must show.
+  test.skip(!BUILD_HAS_ENGINE, "The FakeEngine's blast_formatter writes no outfmt 0.");
+  const data = (name: string) => readFileSync(join(PAST_ALIGNMENTS, name));
+  const ncbi = outfmt0Subjects(gunzipSync(data('ncbi-blastn-subjects-251-260.txt.gz')).toString('utf8'));
+  expect(ncbi.map((subject) => subject.sections.length)).toEqual(Array(10).fill(1));
+  // The query's last section ends at the two blank lines after its last alignment line; NCBI's one more before "Lambda" is the footer's.
+  const last = ncbi.at(-1)!;
+  expect(last.sections.at(-1)).toMatch(/ {2}\d+\n\n\n\n$/);
+  last.sections[last.sections.length - 1] = last.sections.at(-1)!.replace(/\n$/, '');
+
+  await program(page, 'blastn');
+  await openFiles(page, 'query', [{ name: 'query.fa', text: data('query.fa') }]);
+  await openFiles(page, 'subject', [{ name: 'subjects.fa.gz', text: data('subjects.fa.gz') }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  // NCBI's command but for its -num_alignments 260: the defaults.
+  await showOutput(page, 1, 0, false);
+  await expect(page.getByTestId('result-command')).toHaveText(commandPattern('losat blastn -query ', /\S+/, ' -subject ', /\S+/, ' -outfmt 0'));
+  await show(page, 'hits');
+  await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', '260');
+  const partial = page.locator('[data-testid="results-notice"][data-kind="outfmt0-partial"]');
+  await expect(partial).toContainText("Subjects 251 to 260 are shown from the run's archive, formatted by blast_formatter.");
+
+  // The Graphic Summary's last row (subject 260): the popover's title.
+  await page.getByTestId('graphic-show-all').click();
+  const canvas = page.getByTestId('graphic-canvas');
+  await expect(canvas).toHaveAttribute('data-rows', '260');
+  await page.getByTestId('graphic-summary').locator('.graphic-scroll').evaluate((element) => (element.scrollTop = element.scrollHeight));
+  const lastRow = async () => {
+    const targets = JSON.parse((await canvas.getAttribute('data-targets'))!) as { hsp: string; x: number; y: number }[];
+    return targets.reduce((a, b) => (b.y > a.y ? b : a));
+  };
+  // The last HSP drawn is the query's last, subject 260's.
+  const hsps = Number(await canvas.getAttribute('data-hsps'));
+  await expect.poll(async () => (await lastRow()).hsp).toBe(`0:${hsps - 1}`);
+  const target = await lastRow();
+  await canvas.hover({ position: { x: target.x, y: target.y } });
+  const popover = page.getByTestId('graphic-popover');
+  await expect(popover).toHaveAttribute('data-hsp', target.hsp);
+  await expect(popover.locator('.graphic-popover-title')).toHaveText(last.id);
+  // Its title once the text is made from the run's archive, the popover open meanwhile: the pointer rests on the bar.
+  await expect(popover.locator('p')).toHaveCount(3, { timeout: 60_000 });
+  await expect(popover).toHaveAttribute('data-hsp', target.hsp);
+  expect(await text(popover.locator('p').nth(1))).toBe(last.title);
+
+  // The "#" column the other way round: subjects 260 to 251 head the list.
+  await page.getByTestId('subject-sort-order').click();
+  await expect(page.getByTestId('subject-sort-order').locator('..')).toHaveAttribute('aria-sort', 'descending');
+  await expect.poll(() => page.getByTestId('subject-list').evaluate((element) => element.scrollTop)).toBe(0);
+  for (let k = 0; k < ncbi.length; k++) {
+    const expected = ncbi[ncbi.length - 1 - k]!;
+    const row = subjectRows(page).nth(k);
+    await expect(row).toHaveAttribute('data-order', String(260 - k));
+    await expect(row.locator('[data-field="sseqid"]')).toHaveText(expected.id);
+    const description = row.locator('[data-field="description"]');
+    await expect(description).not.toHaveAttribute('aria-busy', 'true', { timeout: 60_000 });
+    await expect.poll(() => text(description)).toBe(expected.title);
+    await expect(description).toHaveAttribute('title', expected.title);
+    await row.click();
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('hsp-detail')).toHaveAttribute('data-state', 'ready');
+    await expect.poll(() => text(page.getByTestId('detail-heading'))).toBe(expected.heading);
+    const blocks = rangeBlocks(page);
+    await expect(blocks).toHaveCount(expected.sections.length);
+    for (const [n, block] of (await blocks.all()).entries()) {
+      await block.scrollIntoViewIfNeeded();
+      const detail = (await block.getByTestId('hsp-detail').count()) > 0;
+      const section = block.getByTestId(detail ? 'detail-section' : 'range-section');
+      await expect.poll(() => text(section), `${expected.id}: section ${n + 1}`).toBe(expected.sections[n]);
+    }
+    await expect(page.getByTestId('alignments-not-shown')).toHaveCount(0);
+    await expect(page.getByTestId('detail-not-in-outfmt0')).toHaveCount(0);
   }
 });
 

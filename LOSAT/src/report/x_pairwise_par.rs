@@ -512,8 +512,9 @@ impl<'h> QueryGroup<'h> {
     /// where the writer's grouping
     /// and order of one
     /// query's subjects are built, for the report itself (`for_sections`) and for what is decided
-    /// before it is written (the described subjects of BLASTP's refusals,
-    /// `pairwise::blastp_report_group`), so that the refusal model cannot drift from the report.
+    /// before it is written (the described subjects of every program's refusals,
+    /// `pairwise::blastp_described_subjects`), so that the refusal model cannot drift from the
+    /// report.
     /// `seq_scores`: the `seq_` scores of the HSPs that `-sorthits 3` compares
     /// (`QuerySections::seq_scores`); `seq_align_ids`: those of `QuerySections::seq_align_ids`.
     pub(crate) fn sorted(

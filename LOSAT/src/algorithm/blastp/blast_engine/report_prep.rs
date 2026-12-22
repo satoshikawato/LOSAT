@@ -4917,7 +4917,7 @@ pub(super) fn described_subjects(
     q_idx: usize,
 ) -> Vec<u32> {
     crate::report::pairwise::blastp_described_subjects(
-        view.report_sort(args.sort),
+        (view.report_sort(args.sort), false),
         psi_found_before
             .as_ref()
             .map(|found| found.found.as_slice()),

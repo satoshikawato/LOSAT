@@ -75,7 +75,7 @@ pub(super) fn refuse_pairwise_reports(
     let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
         let rows = rows_of_query(q_idx)?;
         Ok(crate::report::pairwise::blastp_described_subjects(
-            view.report_sort(sort),
+            (view.report_sort(sort), false),
             None,
             report.num_descriptions,
             q_idx,

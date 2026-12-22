@@ -1127,7 +1127,7 @@ fn write_pairwise(
             },
             |q_idx| {
                 Ok(crate::report::pairwise::blastp_described_subjects(
-                    view.report_sort(options.report_sort()),
+                    (view.report_sort(options.report_sort()), false),
                     None,
                     options.num_descriptions as usize,
                     q_idx,
@@ -1159,7 +1159,7 @@ fn write_pairwise(
         let parsed = reported.parsed();
         let described = |q_idx: usize| {
             Ok(crate::report::pairwise::blastp_described_subjects(
-                view.report_sort(options.report_sort()),
+                (view.report_sort(options.report_sort()), false),
                 None,
                 options.num_descriptions as usize,
                 q_idx,

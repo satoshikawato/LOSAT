@@ -4506,7 +4506,7 @@ pub(crate) fn blastp_section_frees(
         return Ok(false);
     }
     let Some(group) = blastp_report_group(
-        view.report_sort(sort),
+        (view.report_sort(sort), false),
         q_idx,
         rows,
         subject_titles,
@@ -4605,7 +4605,7 @@ pub(crate) fn section_merge_stop(
         return Ok(None);
     }
     let Some(group) = blastp_report_group(
-        view.report_sort(sort),
+        (view.report_sort(sort), false),
         q_idx,
         rows,
         subject_titles,
@@ -4652,7 +4652,7 @@ pub(crate) fn refuse_other_row_section(
         return Ok(());
     }
     let Some(group) = blastp_report_group(
-        view.report_sort(sort),
+        (view.report_sort(sort), false),
         q_idx,
         rows,
         subject_titles,
@@ -4769,13 +4769,14 @@ pub(crate) type ReportRows<'r> = (
 );
 
 /// The group of query `q_idx` of a report (`QueryGroup::sorted`, which `for_sections` also
-/// calls; BLASTP's and BLASTN's), `rows` the rows of the call's hits (`ReportRows`, as the
-/// writer's): its subjects grouped by `joins` (copies of a database record,
-/// `QuerySections::joins`), sorted by `sort` (`PairwiseConfig::sort`) and read again as hits
-/// after the sort by the Seq-align ids where given, else by `rejoins`
+/// calls; BLASTP's and BLASTN's, and for the described subjects every program's), `rows` the rows
+/// of the call's hits (`ReportRows`, as the writer's): its subjects grouped by `joins` (copies of a
+/// database record, `QuerySections::joins`), sorted by `sort` (`PairwiseConfig::sort`; with
+/// `tblastx`, TBLASTX's alignment lengths in nucleotides, `QuerySections::sort`) and read again as
+/// hits after the sort by the Seq-align ids where given, else by `rejoins`
 /// (`QuerySections::rejoins`). `None` for a query without hits.
 fn blastp_report_group<'h>(
-    sort: super::hit_sort::ReportSort,
+    (sort, tblastx): (super::hit_sort::ReportSort, bool),
     q_idx: usize,
     (rows, seq_scores, seq_align_ids): ReportRows<'h>,
     subject_titles: &[Arc<[u8]>],
@@ -4791,36 +4792,44 @@ fn blastp_report_group<'h>(
         subject_titles,
         joins,
         sort,
-        (false, seq_scores, seq_align_ids),
+        (tblastx, seq_scores, seq_align_ids),
     )
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:686-700
 /// The subjects (by subject index) whose description lines the report of query `q_idx` of a
-/// BLASTP search shows (outfmt 0 to 4, psiblast's rounds), `rows` the rows of the call's hits in
+/// search shows (outfmt 0 to 4, psiblast's rounds), `rows` the rows of the call's hits in
 /// the final order, in the order of the lines: `QueryGroup::described_subjects` of the report's
 /// group, grouped by `joins` (before the sort; the second, `QuerySections::rejoins`, in its
-/// reread) and sorted by `sort` as the writer's (the first `num_descriptions`
+/// reread) and sorted by `sort` as the writer's (with `tblastx`, TBLASTX's: its alignment lengths
+/// in nucleotides; the first `num_descriptions`
 /// subjects, or with `found_before`, a psiblast round with the previous round's set,
-/// `psiblast_round`, those of the lines of its two-part table). The description line of each
+/// `psiblast_round`, those of the lines of its two-part table), each line's subject the one that
+/// titles it (`QueryGroup::description_subject`: under a sort, the subject of the hit's first HSP,
+/// which may be another subject shown in the hit; line WQA D63-sh1). The description line of each
 /// looks its title up again by its display id (`common::database::refuse_display_id_of_a_query`);
 /// asked before any format of the call is written, only for a query that reports a sequence whose
-/// display id a query of its batch has.
+/// display id a query of its batch has. The one model of the described subjects of every
+/// program's refusals (BLASTP's, BLASTN's, TBLASTN's, BLASTX's and TBLASTX's,
+/// `tblastx::anchored::refuse_pairwise_reports`).
 pub(crate) fn blastp_described_subjects(
-    sort: super::hit_sort::ReportSort,
+    (sort, tblastx): (super::hit_sort::ReportSort, bool),
     found_before: Option<&[bool]>,
     num_descriptions: usize,
     q_idx: usize,
     rows: &[PairwiseHit],
     joins: (impl Fn(u32, u32) -> bool, impl Fn(u32, u32) -> bool),
 ) -> Vec<u32> {
-    blastp_report_group(sort, q_idx, (rows, &[], &[]), &[], joins).map_or_else(Vec::new, |group| {
-        let described = group.described_subjects(num_descriptions, found_before);
-        described
-            .into_iter()
-            .map(|key| group.description_subject(key))
-            .collect()
-    })
+    blastp_report_group((sort, tblastx), q_idx, (rows, &[], &[]), &[], joins).map_or_else(
+        Vec::new,
+        |group| {
+            let described = group.described_subjects(num_descriptions, found_before);
+            described
+                .into_iter()
+                .map(|key| group.description_subject(key))
+                .collect()
+        },
+    )
 }
 
 impl BlastpSections<'_> {

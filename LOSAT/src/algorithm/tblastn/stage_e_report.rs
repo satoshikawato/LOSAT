@@ -745,7 +745,7 @@ pub(super) fn render(
         // (`rank_rejoins_in_hit`).
         let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
             crate::report::pairwise::blastp_described_subjects(
-                view.report_sort(formatting.report_sort()),
+                (view.report_sort(formatting.report_sort()), false),
                 None,
                 report_counts.num_descriptions,
                 q_idx,

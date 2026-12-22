@@ -619,7 +619,7 @@ fn the_described_subjects_are_the_first_subjects_or_those_of_the_first_hsps() {
     let hits = report_hits();
     let described = |q_idx, found_before: Option<&[bool]>, count, joins: fn(u32, u32) -> bool| {
         crate::report::pairwise::blastp_described_subjects(
-            Default::default(),
+            (Default::default(), false),
             found_before,
             count,
             q_idx,
@@ -653,6 +653,48 @@ fn the_described_subjects_are_the_first_subjects_or_those_of_the_first_hsps() {
     assert!(described(1, None, 500, none).is_empty());
     assert_eq!(described(2, Some(&new), 6, none), [1]);
     assert_eq!(described(2, Some(&new), 7, none), [1, 5]);
+}
+
+// Review r4 of line WQA D63-sh1, L2: under a sort, a description line is titled by the subject of
+// its hit's first HSP (`QueryGroup::description_subject`; showdefline.cpp:1096-1127), which may be
+// another subject that the hit shows (one whose ids match, `QuerySections::joins` and `rejoins`),
+// not the hit's subject. The refusals decided before a report ask that one model for every
+// program, TBLASTX's with its own sort (`tblastx::anchored::refuse_pairwise_reports`).
+#[test]
+fn a_sorted_hit_s_described_subject_is_that_of_its_first_hsp_for_every_program() {
+    // Subject 0's HSP (bits 90, query 51-150) is first in the report's order; subject 1's (bits
+    // 10, query 1-100) is shown in its hit.
+    let rows: Vec<PairwiseHit> = [(0, 90.0, 51), (1, 10.0, 1)]
+        .iter()
+        .map(|&(s_idx, bits, q_start)| {
+            let mut row = hit(0, s_idx, 100);
+            row.hit.bit_score = bits;
+            row.hit.q_start = q_start;
+            row.hit.q_end = q_start + 99;
+            row
+        })
+        .collect();
+    let joined: fn(u32, u32) -> bool = |_, _| true;
+    let by_query_start = super::super::hit_sort::ReportSort {
+        hits: None,
+        hsps: Some(2),
+    };
+    for tblastx in [false, true] {
+        let described = |sort: super::super::hit_sort::ReportSort| {
+            crate::report::pairwise::blastp_described_subjects(
+                (sort, tblastx),
+                None,
+                500,
+                0,
+                &rows,
+                (joined, joined),
+            )
+        };
+        // Unsorted, the hit's first HSP is its own subject's.
+        assert_eq!(described(Default::default()), [0], "tblastx {tblastx}");
+        // `-sorthsps 2` puts subject 1's HSP first: the line is subject 1's.
+        assert_eq!(described(by_query_start), [1], "tblastx {tblastx}");
+    }
 }
 
 // Review 2 of line DBID pfoff-3, L5: the model of what a pairwise report reads, made before

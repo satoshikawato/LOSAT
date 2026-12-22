@@ -535,6 +535,19 @@ component) ran the tests 6.3 times as long as `cargo nextest run` (2026-11-07, 8
 one profile file per process (29 GB for the whole test set). Profile files of an earlier run stay in the
 target directory and are counted again; `cargo llvm-cov clean --profraw-only` removes them.
 
+## Conflict markers
+
+`check_conflict_markers.py` (tested by `test_check_conflict_markers.py`) fails `rust lint`, as its
+first check, and the dev quick check when a line of a file Git tracks is a conflict marker as Git's
+merge writes it: a line that starts with exactly seven `<`, `|` or `>` and then a space or nothing,
+or a line of exactly seven `=` inside such a conflict (a line end of CR LF counts as LF). It prints
+`file:line:` and the kind of each marker. It reads the files `git ls-files` lists, but not symlinks
+and not the files Git's merge writes no markers into: those whose `merge` attribute is unset or
+`binary` (the `binary` attribute macro unsets it), and those with a NUL byte in their first 8000
+bytes. A Markdown or reStructuredText underline of seven `=` outside a conflict passes. Resolve the
+conflict and commit; a script that runs `git merge-tree --write-tree` reads its exit status first
+(1 means conflicts, and the tree it wrote holds the markers).
+
 ## Python tool tests
 
 The `test_*.py` files here test the Python tools beside them (regression drivers, certification

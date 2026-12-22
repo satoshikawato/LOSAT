@@ -2852,11 +2852,11 @@ test('on a phone the HSP table measures each subject chosen: the HSPs of a subje
   }
 });
 
-test('on a phone, type enlarged while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it', async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
-  // RH1 N6 (2026-12-22): a text-only zoom (Firefox's View > Zoom > Zoom Text Only) enlarges the type
-  // and not the px; on a phone the columns of numbers are as wide as their values alone, so the
-  // widths measured before cut them. Here the page's base size goes from 15 px to 20 px.
+/**
+ * Opens on a phone (390 px) the results of the FakeEngine's wide values, measured: both tables'
+ * scrollers carry their widths, and no value of their columns of numbers is cut.
+ */
+async function openWideOnPhone(page: Page): Promise<void> {
   await page.setViewportSize({ width: 390, height: 844 });
   await program(page, 'blastn');
   await paste(page, 'query', `>${WIDE_QUERY}\n${dna(61, 120)}\n`);
@@ -2868,17 +2868,41 @@ test('on a phone, type enlarged while the results are open: the columns of numbe
     ['subject-table', 'order'],
     ['hsp-table', 'rank'],
   ] as const) {
-    // Measured at the type of 15 px.
     await expect(tableLocator(page, table).locator('.table-scroll')).toHaveAttribute('style', new RegExp(`--w-${column}:`));
-    expect(await columnsCut(page, table, []), `${table} at 15 px`).toEqual([]);
+    expect(await columnsCut(page, table, []), `${table} as first measured`).toEqual([]);
   }
+}
+
+/** The values of the columns of numbers that the Descriptions and the HSPs cut, as columnsCut gives them. */
+const cutInBoth = async (page: Page) => [
+  ...(await columnsCut(page, 'subject-table', [])).map((what) => `subject-table: ${what}`),
+  ...(await columnsCut(page, 'hsp-table', [])).map((what) => `hsp-table: ${what}`),
+];
+
+test('on a phone, type enlarged while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it', async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+  // RH1 N6 (2026-12-22): a text-only zoom (Firefox's View > Zoom > Zoom Text Only) enlarges the type
+  // and not the px; on a phone the columns of numbers are as wide as their values alone, so the
+  // widths measured before cut them. Here the page's base size goes from 15 px to 20 px.
+  await openWideOnPhone(page);
   await page.evaluate(() => (document.documentElement.style.fontSize = '20px'));
   await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('20px');
-  const cut = async () => [
-    ...(await columnsCut(page, 'subject-table', [])).map((what) => `subject-table: ${what}`),
-    ...(await columnsCut(page, 'hsp-table', [])).map((what) => `hsp-table: ${what}`),
-  ];
-  await expect.poll(cut, { message: 'at 20 px' }).toEqual([]);
+  await expect.poll(() => cutInBoth(page), { message: 'at 20 px' }).toEqual([]);
+});
+
+test("on a phone, the cells' type enlarged alone while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it", async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+  // RH2 N1 (2026-12-23): a browser's minimum font size raised to 14 or 15 px while the results are
+  // open enlarges the cells' type (13.125 px) and not the headings above the tables (15 px and
+  // 15.75 px). Here the tables' type goes from 13.125 px to 15 px, the headings' stays.
+  await openWideOnPhone(page);
+  for (const table of ['subject-table', 'hsp-table'] as const) {
+    const scroll = tableLocator(page, table).locator('.table-scroll');
+    // A property of the element's style, which the table's own style binding keeps.
+    await scroll.evaluate((element) => (element.style.fontSize = '15px'));
+    await expect(scroll).toHaveCSS('font-size', '15px');
+  }
+  await expect.poll(() => cutInBoth(page), { message: "the tables' type at 15 px" }).toEqual([]);
 });
 
 test('narrow screens: the results are no wider than the screen; "Run LOSAT" opens them; the tables show the key values first', async ({ page }) => {

@@ -22,7 +22,8 @@ const MAX_ROWS = 10;
 const selectedPosition = computed(() => props.state.subjects.findIndex((subject) => subject.sIdx === props.state.sIdx));
 const unit = computed(() => props.state.loaded?.units.subject ?? '');
 const scroller = ref<HTMLElement>();
-const band = ref<HTMLElement>();
+/** The hidden text in the cells' type that useColumnWidths watches (the last child of the scroller). */
+const sample = ref<HTMLElement>();
 const gutter = ref(0);
 
 function sortBy(key: SubjectSortKey, descending: boolean): void {
@@ -58,8 +59,7 @@ const NO_ROW = "No value: NCBI's table writes no row for this subject.";
  * is never cut, so the table scrolls sideways where the numbers do not fit. On a wide screen the
  * columns of numbers keep their former widths in ch as minimums (styles.css). The Description has
  * the rest. The list is measured when its texts can change (a run opened, a query or round chosen,
- * filters, a sort), not when a subject or an HSP is chosen in it; the band of the heading is shown
- * and hidden with the table.
+ * filters, a sort), not when a subject or an HSP is chosen in it.
  */
 const MEASURED: readonly MeasuredColumn<SubjectEntry>[] = [
   { field: 'order', text: (subject) => String(subject.order), num: true },
@@ -67,7 +67,7 @@ const MEASURED: readonly MeasuredColumn<SubjectEntry>[] = [
   { field: 'length', text: (subject) => formatCount(subject.length), num: true },
   { field: 'sseqid', text: (subject) => subject.first.sseqid, num: false },
 ];
-const widths = useColumnWidths(scroller, band, () => props.state.subjects, MEASURED, [
+const widths = useColumnWidths(scroller, sample, () => props.state.subjects, MEASURED, [
   () => props.state.loaded,
   () => props.state.qIdx,
   () => props.state.round,
@@ -84,7 +84,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
 
 <template>
   <div class="result-table subject-table" data-testid="subject-table">
-    <div ref="band" class="tool-band">
+    <div class="tool-band">
       <h3>
         Sequences producing significant alignments
         <span class="muted small" data-testid="subject-count">{{ formatCount(state.subjects.length) }} shown</span>
@@ -203,6 +203,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
           </div>
         </template>
       </VirtualRows>
+      <div class="column-probe" aria-hidden="true"><span ref="sample">0</span></div>
     </div>
   </div>
 </template>

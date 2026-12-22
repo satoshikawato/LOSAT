@@ -644,22 +644,23 @@ fn match_key_values(id: &ParsedSeqId, mut key: impl FnMut(&[&[u8]], KeyFields<'_
 /// The entries of a list (by their index in it, added in order) under keys of their Seq-ids, for
 /// the first entry whose Seq-id `compare` finds the same as an id (`Sic::Yes`): an entry's keys
 /// and a looked-up id's share one exactly where `compare` finds the two ids the same (but for a
-/// collision of their 64-bit hashes), so [`MatchIndex::first`] tests the entries of the id's keys
-/// alone, each key's in order, and finds the entry that a scan of the whole list in order finds,
-/// testing only entries that match the id. Each key is a [`match_keys`] key with what `compare`
-/// checks beyond it ([`KeyFields`]): a field that `compare` checks only where both ids have it (a
-/// version, a PDB chain) keys an entry under its value (or none) and under any value, and a
-/// looked-up id under its value and none where it has one, else under any value; a name key
-/// keys an entry under whether its id has an accession, and an id with an accession looks up
-/// the names of entries without one alone. An id without a key (a text Seq-id with neither an
-/// accession nor a name, which `compare` finds the same as no id) finds none, as the scan does.
+/// collision of their tags, [`MatchIndex::tag`]), so [`MatchIndex::first`] tests the entries of
+/// the id's keys alone, each key's in order, and finds the entry that a scan of the whole list in
+/// order finds, testing only entries that match the id. Each key is a [`match_keys`] key with
+/// what `compare` checks beyond it ([`KeyFields`]): a field that `compare` checks only where both
+/// ids have it (a version, a PDB chain) keys an entry under its value (or none) and under any
+/// value, and a looked-up id under its value and none where it has one, else under any value; a
+/// name key keys an entry under whether its id has an accession, and an id with an accession
+/// looks up the names of entries without one alone. An id without a key (a text Seq-id with
+/// neither an accession nor a name, which `compare` finds the same as no id) finds none, as the
+/// scan does.
 #[derive(Default)]
 pub(crate) struct MatchIndex {
-    /// Each key's last node (`nodes`).
-    chains: rustc_hash::FxHashMap<u64, usize>,
+    /// Each key's last node (`nodes`), by the key's tag.
+    chains: rustc_hash::FxHashMap<u32, u32>,
     /// Each entry under one of its keys: the entry and the key's next node, a ring (after the
     /// key's last node its first).
-    nodes: Vec<(usize, usize)>,
+    nodes: Vec<(u32, u32)>,
 }
 
 /// What a [`MatchIndex`] key adds of a [`KeyFields`] part beyond the hash of its values
@@ -743,9 +744,16 @@ impl PartKeys {
     /// The keys of the part of the hasher `base` and the words `words` as an entry's (`lookup`
     /// false) or as those that a lookup reads ([`MatchIndex`]): `base` with one word of each
     /// field that is one of the key's parts, each of the field's choices
-    /// ([`FieldWords::accession_choices`], [`FieldWords::optional_choices`]).
+    /// ([`FieldWords::accession_choices`], [`FieldWords::optional_choices`]); `base`'s alone
+    /// where no field is one of the key's parts (the key of most kinds of Seq-id).
     fn of(base: &rustc_hash::FxHasher, words: FieldWords, lookup: bool) -> Self {
         use std::hash::Hasher;
+        if words.accession.is_none() && words.optional == [0, 0] {
+            return PartKeys {
+                keys: [base.finish(), 0, 0, 0],
+                count: 1,
+            };
+        }
         let mut states = [base.clone(), base.clone(), base.clone(), base.clone()];
         let mut count = 1;
         for (choice, choices) in [
@@ -814,6 +822,18 @@ impl MatchIndex {
         });
     }
 
+    /// The 32 bits of the key `key` under which its chain is kept: keys of one tag share a chain
+    /// (entries added in order, so its ring stays in order), whose entries `matches` tests, so a
+    /// collision of two tags tests more entries and finds the same least entry.
+    fn tag(key: u64) -> u32 {
+        (key ^ (key >> 32)) as u32
+    }
+
+    /// An entry or a node as a `u32` (a list of 2^32 Seq-ids is far beyond any archive).
+    fn small(n: usize) -> u32 {
+        u32::try_from(n).expect("a MatchIndex holds fewer than 2^32 entries and nodes")
+    }
+
     /// Adds the entry `entry` under the key `key` ([`MatchIndex::add`]).
     fn insert(&mut self, key: u64, entry: usize) {
         self.walk_then_insert(key, entry, false, &mut None, &mut |_| false);
@@ -830,8 +850,8 @@ impl MatchIndex {
         matches: &mut impl FnMut(usize) -> bool,
     ) {
         let MatchIndex { chains, nodes } = self;
-        let node = nodes.len();
-        match chains.entry(key) {
+        let (node, entry) = (Self::small(nodes.len()), Self::small(entry));
+        match chains.entry(Self::tag(key)) {
             std::collections::hash_map::Entry::Vacant(chain) => {
                 chain.insert(node);
                 nodes.push((entry, node));
@@ -841,12 +861,13 @@ impl MatchIndex {
                 if walk {
                     Self::walk_from(nodes, *last, least, matches);
                 }
-                if nodes[*last].0 == entry {
+                let at = *last as usize;
+                if nodes[at].0 == entry {
                     return;
                 }
-                debug_assert!(nodes[*last].0 < entry, "entries are added in order");
-                nodes.push((entry, nodes[*last].1));
-                nodes[*last].1 = node;
+                debug_assert!(nodes[at].0 < entry, "entries are added in order");
+                nodes.push((entry, nodes[at].1));
+                nodes[at].1 = node;
                 *last = node;
             }
         }
@@ -877,21 +898,22 @@ impl MatchIndex {
     /// Tests the entries of the key `key` in order up to the first for which `matches` holds,
     /// which becomes `least`, or one not below `least` ([`MatchIndex::first`]).
     fn walk(&self, key: u64, least: &mut Option<usize>, matches: &mut impl FnMut(usize) -> bool) {
-        if let Some(&last) = self.chains.get(&key) {
+        if let Some(&last) = self.chains.get(&Self::tag(key)) {
             Self::walk_from(&self.nodes, last, least, matches);
         }
     }
 
     /// [`MatchIndex::walk`] of the key whose last node is `last`.
     fn walk_from(
-        nodes: &[(usize, usize)],
-        last: usize,
+        nodes: &[(u32, u32)],
+        last: u32,
         least: &mut Option<usize>,
         matches: &mut impl FnMut(usize) -> bool,
     ) {
-        let mut node = nodes[last].1;
+        let mut node = nodes[last as usize].1;
         loop {
-            let (entry, next) = nodes[node];
+            let (entry, next) = nodes[node as usize];
+            let entry = entry as usize;
             if least.is_some_and(|least| entry >= least) {
                 break;
             }

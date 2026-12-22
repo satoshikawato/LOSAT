@@ -8,20 +8,18 @@
 // engine's order. A check box marks a subject, as NCBI's, for the band's "Download" (the subjects' sequences as FASTA),
 // which takes every HSP of a marked subject that the table lists, also those that a view filter hides. A search of a
 // database (-db) has neither: the page does not read its subjects' letters (`offersSequenceFiles`).
-import { computed, nextTick, onMounted, ref, useId, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import type { ResultsBrowser, ResultsState } from '../application/results';
 import { offersSequenceFiles } from '../application/sequence-files';
-import type { ExtractionRegion } from '../domain/extraction';
 import { headingTitle } from '../domain/outfmt0';
-import { exportPrefix } from '../domain/output-format';
 import type { SubjectSortKey } from '../domain/result-index';
 import { announce } from './announcer';
 import type { FastaFiles } from './fasta-files';
+import FastaDownload from './FastaDownload.vue';
 import FastaFileStatus from './FastaFileStatus.vue';
 import { formatCount, formatCounted } from './format';
 import SortButton from './SortButton.vue';
 import { subjectList, type SubjectMarks } from './subject-marks';
-import { useOpenList } from './useOpenList';
 import { focusPressed } from './useSideScroll';
 import VirtualRows from './VirtualRows.vue';
 
@@ -65,31 +63,9 @@ async function markAll(on: boolean): Promise<void> {
   announce(markedText.value);
 }
 
-/** NCBI's items of "Download" above its Descriptions. Its files have a sequence in the direction of its record, also the aligned part of a minus-strand hit. */
-const FILES: readonly { readonly label: string; readonly name: string; readonly region: ExtractionRegion; readonly testid: string }[] = [
-  { label: 'FASTA (complete sequence)', name: 'sequences', region: { kind: 'whole' }, testid: 'subject-download-complete' },
-  { label: 'FASTA (aligned sequences)', name: 'aligned', region: { kind: 'hit' }, testid: 'subject-download-aligned' },
-];
-const downloadId = useId();
-const downloadButton = ref<HTMLButtonElement>();
-const downloadList = ref<HTMLElement>();
-const downloadOpen = useOpenList(downloadButton, downloadList);
-const downloadable = computed(() => marked.value.length > 0 && props.files.state.value.busy === undefined);
-watch(downloadable, (now) => {
-  if (!now) downloadOpen.value = false;
-});
-function download({ name, region }: (typeof FILES)[number]): void {
-  downloadOpen.value = false;
-  // The chosen item leaves the page with the list; the focus stays on "Download".
-  downloadButton.value?.focus();
-  const run = props.state.loaded?.run;
-  if (run === undefined) return;
-  props.files.extract(list.value, {
-    sources: props.results.hitSources(props.results.hspIdsOfSubjects(marked.value.map((subject) => subject.sIdx))),
-    region,
-    fileName: `${exportPrefix(run.snapshot)}.${name}.fa`,
-  });
-}
+const markedSIdxs = computed(() => marked.value.map((subject) => subject.sIdx));
+/** NCBI's "Download" of the marked subjects' sequences: its button gets the focus back from the file's Cancel. */
+const download = ref<{ focus(): void }>();
 
 // The descriptions are read from outfmt 0 for the subjects in view (and a screenful more).
 watch(
@@ -169,24 +145,9 @@ function description(sIdx: number, inOutfmt0: boolean): string {
             select all
           </label>
           <span class="muted" data-testid="subject-marked">{{ markedText }}</span>
-          <button
-            ref="downloadButton"
-            type="button"
-            :aria-expanded="downloadOpen"
-            :aria-controls="downloadId"
-            :aria-disabled="!downloadable || undefined"
-            data-testid="subject-download"
-            @click="downloadOpen = downloadable && !downloadOpen"
-          >
-            Download
-          </button>
-          <ul v-if="downloadOpen" :id="downloadId" ref="downloadList" class="download-list" data-testid="subject-download-menu">
-            <li v-for="file in FILES" :key="file.name">
-              <button type="button" :data-testid="file.testid" @click="download(file)">{{ file.label }}</button>
-            </li>
-          </ul>
+          <FastaDownload ref="download" :results="results" :state="state" :files="files" :place="list" :s-idxs="markedSIdxs" testid="subject-download" />
         </div>
-        <FastaFileStatus :files="files" :place="list" @focus-lost="downloadButton?.focus()" />
+        <FastaFileStatus :files="files" :place="list" @focus-lost="download?.focus()" />
       </template>
     </div>
     <div

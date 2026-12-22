@@ -15,8 +15,6 @@ import {
   type RunRef,
 } from '../../src/domain/extraction';
 
-const text = (bytes: Uint8Array | undefined) => new TextDecoder().decode(bytes);
-
 const BLASTN: RunRef = { runId: 'run-a', number: 3, program: 'blastn' };
 const TBLASTN: RunRef = { runId: 'run-b', number: 4, program: 'tblastn' };
 const TBLASTX: RunRef = { runId: 'run-c', number: 5, program: 'tblastx' };

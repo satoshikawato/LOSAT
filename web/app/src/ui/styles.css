@@ -2369,6 +2369,7 @@ label.inline {
   gap: 6px 12px;
 }
 
+/* Previous, Next and "Download", whose open list goes under them. */
 .alignments-buttons {
   display: flex;
   flex-wrap: wrap;

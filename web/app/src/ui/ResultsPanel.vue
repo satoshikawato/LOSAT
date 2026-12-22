@@ -580,7 +580,7 @@ function clearFilters(): void {
             </section>
             <section v-if="state.hsps.length > 0" class="hits-section" data-testid="section-alignments">
               <h3 class="section-heading">Alignments</h3>
-              <AlignmentsView ref="alignments" :results="results" :state="state" />
+              <AlignmentsView ref="alignments" :results="results" :state="state" :files="files" />
             </section>
             <section
               v-if="state.hsps.length > 0"

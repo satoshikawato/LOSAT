@@ -306,7 +306,6 @@ describe('the letters of the records of a run\'s inputs', () => {
 
 
 describe('the titles of the records of a run', () => {
-  const titled = (request: ResidueRequest, id: string): ResidueRequest => ({ ...request, id });
   /** The titles that a reading gives, by the place of their requests, each before the first of its request's letters. */
   async function titlesOf(file: RunResidues, requests: readonly ResidueRequest[]): Promise<readonly string[]> {
     const titles: string[] = [];

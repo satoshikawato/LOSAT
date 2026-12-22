@@ -4,14 +4,20 @@
 // "Number of Matches", the subject's HSP table, then one block per HSP in the engine's order,
 // "Range n: a to b" with "Next Match", "Previous Match" and "First Match", and the HSP's outfmt 0
 // section as written. The selected HSP's block holds W4's detail (its outfmt 6 row, and why outfmt
-// 0 does not show it). Nothing of the alignment is drawn again here.
+// 0 does not show it). Nothing of the alignment is drawn again here. The band of the subject has NCBI's "Download" of
+// that subject's sequence as FASTA (FastaDownload.vue, as the Descriptions' for the marked subjects), and the state of
+// its file; a search of a database (-db) has none, as its Descriptions (`offersSequenceFiles`).
 //
 // A pair may have thousands of HSPs: the blocks are the selected Range and up to 25 on each side
 // (more on request), and a block reads its section only when it comes into view. Sections that
 // arrive in the same frame are shown together, so that the page is measured once a frame.
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import { sameHsp, type HspId, type RangeEntry, type ResultsBrowser, type ResultsState } from '../application/results';
+import { offersSequenceFiles } from '../application/sequence-files';
 import { flagGiven, windowAround } from '../domain/result-index';
+import FastaDownload from './FastaDownload.vue';
+import FastaFileStatus from './FastaFileStatus.vue';
+import type { FastaFiles } from './fasta-files';
 import { formatCount } from './format';
 import HspTable from './HspTable.vue';
 import { keepInPlace, NOWHERE, topOf, type Place } from './keep-in-place';
@@ -21,8 +27,9 @@ import LosatLoader from './LosatLoader.vue';
 import OptionName from './OptionName.vue';
 import OutputText from './OutputText.vue';
 import { vScrollFocus } from './scroll-focus';
+import { subjectPlace } from './subject-marks';
 
-const props = defineProps<{ results: ResultsBrowser; state: ResultsState }>();
+const props = defineProps<{ results: ResultsBrowser; state: ResultsState; files: FastaFiles }>();
 
 /** Ranges shown on each side of the selected one, and added by "Show earlier/later matches". */
 const REACH = 25;
@@ -31,6 +38,12 @@ const root = ref<HTMLElement>();
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 /** The subject's position in the Descriptions' order. */
 const position = computed(() => props.state.subjects.findIndex((s) => s.sIdx === props.state.sIdx));
+/** Whether the subject has NCBI's "Download"; the subject that it takes, and where its file is asked. */
+const offers = computed(() => props.state.loaded !== undefined && offersSequenceFiles(props.state.loaded.run.snapshot));
+const shownSubject = computed<readonly number[]>(() => (subject.value === undefined ? [] : [subject.value.sIdx]));
+const place = computed(() => (subject.value === undefined ? '' : subjectPlace(props.state, subject.value.sIdx)));
+/** Its button gets the focus back from the file's Cancel. */
+const download = ref<{ focus(): void }>();
 const ranges = computed(() => props.state.ranges);
 const selectedAt = computed(() => ranges.value.findIndex((range) => sameHsp(range.id, props.state.hsp)));
 const detail = computed(() => props.state.detail);
@@ -310,7 +323,7 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
     <div v-if="subject" class="alignments-subject" data-testid="alignments-subject" :data-subject="subject.sIdx">
       <div class="tool-band alignments-nav">
         <span class="alignments-position muted small">Subject {{ formatCount(position + 1) }} of {{ formatCount(state.subjects.length) }}</span>
-        <span class="alignments-buttons">
+        <div class="alignments-buttons">
           <button type="button" :aria-disabled="position <= 0 || undefined" data-testid="alignments-prev-subject" @click="selectSubject(-1)">Previous</button>
           <button
             type="button"
@@ -320,8 +333,10 @@ const sectionState = (range: RangeEntry): 'pending' | 'ready' | 'failed' => {
           >
             Next
           </button>
-        </span>
+          <FastaDownload v-if="offers" ref="download" :results="results" :state="state" :files="files" :place="place" :s-idxs="shownSubject" testid="alignments-download" />
+        </div>
       </div>
+      <FastaFileStatus v-if="offers" :files="files" :place="place" @focus-lost="download?.focus()" />
       <pre v-if="heading !== undefined" v-scroll-focus="'outfmt 0 heading'" class="output subject-heading" data-testid="detail-heading">{{ heading }}</pre>
       <!-- The fields on one line of the template: the spaces between them are part of the text. -->
       <p class="alignments-summary" data-testid="alignments-summary">

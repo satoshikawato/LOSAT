@@ -683,11 +683,6 @@ export class ResultsBrowser {
     return sIdxs.flatMap((sIdx) => (groups.get(sIdx) ?? []).map((row) => ({ runId, qIdx, round: table.round[row]!, rank: table.rank[row]! })));
   }
 
-  /** `hspIdsOfSubjects` of one subject. */
-  hspIdsOfSubject(sIdx: number): readonly HspId[] {
-    return this.hspIdsOfSubjects([sIdx]);
-  }
-
   /**
    * The outfmt 0 section of an HSP of the loaded run (its score lines and alignment), as written (a run
    * made with `-html`: the text that the HTML shows, `readOutfmt0`);

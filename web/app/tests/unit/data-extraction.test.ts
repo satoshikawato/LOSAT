@@ -3,9 +3,9 @@
 // The records are written by the test, which keeps
 // their letters (support/fasta-writer.ts); the readers are the fakes, or stubs that show what they were given.
 import { describe, expect, it, vi } from 'vitest';
-import { RunOutputWriter, sha256Hex } from 'losat';
-import { OUTPUT_FORMATS, type FastaReader } from 'losat/domain';
-import type { HspRecord, LettersRequest, RecordLetterReader, RecordLetters } from 'losat/ports';
+import { sha256Hex } from 'losat';
+import type { FastaReader } from 'losat/domain';
+import type { LettersRequest, RecordLetterReader, RecordLetters } from 'losat/ports';
 import type { Interval } from '../../src/domain/coordinates';
 import { extractionFasta, extractionTarget, planExtraction, sequenceHeader, type ReadResidues, type RunRef } from '../../src/domain/extraction';
 import { DataService, type DataServiceDeps } from '../../src/infra/data/data-service';
@@ -16,7 +16,6 @@ import { between, FastaWriter, pick, randomLetters, seeded, type LineEnd } from 
 import { NodeInflater } from './support/node-inflater';
 import { until } from './support/wait';
 
-const encoder = new TextEncoder();
 const text = (bytes: Uint8Array) => new TextDecoder('latin1').decode(bytes);
 const NUCLEOTIDE: FastaReader = { program: 'blastn', role: 'query', dataLoaders: true, parseDeflines: false };
 const PROTEIN: FastaReader = { program: 'blastp', role: 'query', dataLoaders: true, parseDeflines: false };

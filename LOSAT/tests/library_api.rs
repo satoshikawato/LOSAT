@@ -4214,18 +4214,16 @@ fn an_ncbi_message_keeps_its_newline() {
 }
 
 /// LOSAT's own refusal is its text without the `Error: ` and the newline that the command line
-/// writes around it (`Error`'s second rule): two query records with one name, with and without an
-/// accession, under `-parse_deflines` (a repeat of one Seq-id is searched as NCBI searches it,
-/// line RG-KB item 7d).
+/// writes around it (`Error`'s second rule): `psiblast`'s repeat of a query's Seq-id that reads
+/// past its earlier record's end with `-subject` under `-parse_deflines`, where NCBI BLAST+ 2.17.0
+/// crashes (exit 139; probe 4 of line RG-KB item 7d, again 2026-12-22 for item b5-2w). Two queries
+/// of a name with and without an accession, the earlier example, are two records, as NCBI writes
+/// them, since item b5-2w (rows `db.x73.bp.wsev.{na,an}.*`, `db.x73.bp.wsevs.*`).
 #[test]
 fn a_losat_refusal_is_its_text_without_error_and_the_newline() {
-    let records = TempPath::new(temp_path("same_ids.faa"));
-    std::fs::write(
-        &records,
-        ">gb|AAA00007.1|NAMEA a\nMKVLAAGIVG\n>gb||NAMEA b\nMKVLAAGIVG\n",
-    )
-    .unwrap();
-    let (_, subject) = small_inputs(Program::Blastp);
+    let records = TempPath::new(temp_path("past_end.faa"));
+    std::fs::write(&records, ">q1 a\nMKVLAAGIVG\n>q1 b\nMKVLAAGIVGWMEHSVLKAV\n").unwrap();
+    let (_, subject) = small_inputs(Program::Psiblast);
     let words = [
         "-query",
         records.to_str().unwrap(),
@@ -4235,9 +4233,9 @@ fn a_losat_refusal_is_its_text_without_error_and_the_newline() {
         "-outfmt",
         "6",
     ];
-    let cli = cli_output("blastp", &words);
+    let cli = cli_output("psiblast", &words);
     let (result, _, diagnostics) = search_of_files(
-        Program::Blastp,
+        Program::Psiblast,
         &["-parse_deflines"],
         &records,
         &subject,
@@ -4246,6 +4244,12 @@ fn a_losat_refusal_is_its_text_without_error_and_the_newline() {
     let error = result.unwrap_err();
     assert_eq!(cli.status.code(), Some(1));
     assert!(matches!(error, Error::Search(_)), "{error:?}");
+    assert!(
+        error
+            .to_string_lossy()
+            .starts_with("two query records have the Seq-id lcl|q1 "),
+        "{error:?}"
+    );
     assert!(diagnostics.is_empty());
     assert_eq!(
         cli.stderr,

@@ -1,0 +1,130 @@
+BLASTP 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for composition-based statistics: Alejandro A. Schaffer,
+L. Aravind, Thomas L. Madden, Sergei Shavirin, John L. Spouge, Yuri
+I. Wolf, Eugene V. Koonin, and Stephen F. Altschul (2001),
+"Improving the accuracy of PSI-BLAST protein database searches with
+composition-based statistics and other refinements", Nucleic Acids
+Res. 29:2994-3005.
+
+
+
+Database: User specified sequence set (Input:
+tests/db_search/kb12c/spp_wsevs_name.faa).
+           2 sequences; 320 total letters
+
+
+
+Query= KCW91005.1 q weak_name acc pos2
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcs4b kc12c weak_name better, local id                                421     2e-155
+kcs4s kc12c weak_name subject, local id                               255     2e-91 
+
+
+>kcs4b kc12c weak_name better, local id
+Length=200
+
+ Score = 421 bits (1082),  Expect = 2e-155, Method: Compositional matrix adjust.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+
+Query  1    CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEE  60
+            CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEE
+Sbjct  1    CFCDNIWMRANNFLQYKARMHLKTYTWKILSYKYDLKRILKGIPNFLHSLKIMILNPPEE  60
+
+Query  61   SHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQH  120
+            SHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQH
+Sbjct  61   SHYFYWNESSRRPPITGHCCFQWWQGRPQWMRPDQRGQVKLINSEAHNWSEDECRNHPQH  120
+
+Query  121  DLCQIVNHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNH  180
+            DLCQIVNHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNH
+Sbjct  121  DLCQIVNHCEVPPSPNPLTPVYAHDDNHQITHFCLDCLNKHGCPDYWPPGYVACAICKNH  180
+
+Query  181  DSAMYYESRFWNLPWPPEYV  200
+            DSAMYYESRFWNLPWPPEYV
+Sbjct  181  DSAMYYESRFWNLPWPPEYV  200
+
+
+>kcs4s kc12c weak_name subject, local id
+Length=120
+
+ Score = 255 bits (652),  Expect = 2e-91, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+
+Query  201  FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVC  260
+            FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVC
+Sbjct  1    FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVC  60
+
+Query  261  RAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK  320
+            RAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK
+Sbjct  61   RAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK  120
+
+
+
+Lambda      K        H        a         alpha
+   0.326    0.139    0.517    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 77938
+
+
+Query= KCNAMEE q weak_name noacc pos1
+
+Length=160
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcs4s kc12c weak_name subject, local id                               258     7e-95
+
+
+>kcs4s kc12c weak_name subject, local id
+Length=120
+
+ Score = 258 bits (659),  Expect = 7e-95, Method: Compositional matrix adjust.
+ Identities = 120/120 (100%), Positives = 120/120 (100%), Gaps = 0/120 (0%)
+
+Query  1    FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVC  60
+            FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVC
+Sbjct  1    FFHYNCTDVWCKHLCRCSMMRVQPWPPNPGNRMSLPVKDATMKMRTYNINISQDAEGAVC  60
+
+Query  61   RAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK  120
+            RAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK
+Sbjct  61   RAMPPVWFFHHTVIMMRIFETNEKCDPWHQALDWFMIIDGAKYMHQFWCANDQYTKTQNK  120
+
+
+
+Lambda      K        H        a         alpha
+   0.328    0.135    0.498    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 38088
+
+
+  Database: User specified sequence set (Input:
+tests/db_search/kb12c/spp_wsevs_name.faa).
+    Posted date:  Unknown
+  Number of letters in database: 320
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40

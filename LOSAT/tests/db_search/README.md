@@ -3550,7 +3550,7 @@ description line of `lcl|kcd8`).
   repeat itself (`CSeqVector_CI: cannot locate segment at 0`): exit 3 where the repeat is alone in its batch, the query's
   message (`Iteration_message`, exit 0) where one batch holds all three. LOSAT fails and writes alike.
 
-Rows `db.x73.bp.wsev.*` (38), `db.x73.bn.wsev.*` (7) and `db.x73.ps.wsev.*` (4) (review rv_b57 MEDIUM-1 of item b5-2),
+Rows `db.x73.bp.wsev.*` (44), `db.x73.bn.wsev.*` (7) and `db.x73.ps.wsev.*` (4) (review rv_b57 MEDIUM-1 of item b5-2),
 frozen from NCBI BLAST+ 2.17.0 with `-evalue 1e-10 -parse_deflines` (three runs alike, one without network): a query file
 of two records whose ids NCBI's scope matches to the id of a database sequence, which it finds as a query. NCBI takes
 the first added record that holds the id's own handle, else, of the records that match weakly, the one of the better
@@ -3570,10 +3570,16 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
 - Still refused, where NCBI writes the record: `pir||KCPIR7` beside `gb|KCPIR7.1|` in BLASTP (handles of two trees,
   whose choice follows NCBI's heap addresses), and these ids in `tblastn` and `blastx` (a protein query with the id of a
   DNA database sequence, made-up input). No row is frozen for them. Item b5-2w: two queries of a name with and without an
-  accession (`gb||KCNAMEE` and `gb|KCW91005.1|KCNAMEE`, cells `na`, `an`, in any program) and BLASTN's two queries of an
+  accession (`gb||KCNAMEE` and `gb|KCW91005.1|KCNAMEE`, cells `na`, `an`, in any program; rows `db.x73.bp.wsev.na.*` and
+  `an.*`, formats `0`, `5`, `f6t`, the queries `qpp_wsev_na.faa` and `qpp_wsev_an.faa`) and BLASTN's two queries of an
   accession with and without its version (`u1`, `1u`) are two records, as NCBI writes them; BLASTN refuses such a pair
   only where DUST masks letters of the searched record with the version (NCBI then writes a warning of its scope, or
   reads the other record's letters and fails, by their order); the default query store and `LOSAT_X_BNQPACK=0` (Records mode) give that one answer, for a batch split or not).
+- Rows `db.x73.bp.wsevs.na.*` and `wsevs.an.*` (fix `b5w8` of item b5-2w, 2026-12-22, frozen from the local NCBI
+  BLAST+ 2.17.0 oracle, three runs alike, one without network; formats `0` and `f6t`): the same query files against
+  `-subject spp_wsevs_name.faa` (the letters of `kcp`'s `gb|KCW91005.1|` and `kcb4` under the local ids `kcs4s` and
+  `kcs4b`), the one scope of a `-subject` run: NCBI searches the two records, each with its own letters, and LOSAT
+  writes them.
 
 ## `bptg/`: BLASTP's holder check with `taxdb.bti` found (line RG series D, item bp-taxgate)
 

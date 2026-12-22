@@ -2979,8 +2979,9 @@ fn seq_align_find(
     let batch = match scopes.batch_of_find(query, found) {
         // Several queries that the keys do not tell apart, beside outfmt 5: the batch of the one
         // that NCBI's scope takes by their ids (`FoundShown::span_find`, of the scope's span),
-        // where the caller has them (line RG-XT item X7-2g-R3).
-        BatchOfFind::Untold => match seen.span_find(
+        // where the caller has them and no earlier lookup of the id can decide
+        // (`QueryScopes::several_told`; line RG-XT item X7-2g-R3).
+        BatchOfFind::Untold if scopes.several_told(query) => match seen.span_find(
             scopes.span_of(query),
             run.known.clone(),
             (&run.record, run.skipped),

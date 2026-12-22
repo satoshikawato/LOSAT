@@ -457,7 +457,14 @@ impl<'a> MakingScope<'a> {
                 let keys = subject.reported_keys();
                 scopes.run().of_query(self.query).found(keys)?;
                 Some(self.records.and_then(|records| {
-                    let found = self.numbered(records).found(keys)?;
+                    let numbered = self.numbered(records);
+                    // Beside BLAST XML the numbered scope holds the run's records to its end
+                    // (`BatchScopes::scope_records`), not the queries of NCBI's scope at the
+                    // report: a find of several stays LOSAT's refusal there.
+                    if self.scopes.xml && numbered.finds_several(keys) {
+                        return None;
+                    }
+                    let found = numbered.found(keys)?;
                     Some(self.several(found, records, subject))
                 }))
             }

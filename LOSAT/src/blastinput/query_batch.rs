@@ -3430,6 +3430,25 @@ impl QueryScopes {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173 (`x_GetBioseq_Info`: a
+    // Seq-id once resolved keeps its Bioseq in the scope's history)
+    /// Whether the run's scope (beside outfmt 5, `with_batch_starts`) answers a find of several
+    /// queries for the searched query `query` as the queries' ids tell it now (`batch_of_searched`
+    /// of the one that NCBI's scope takes): where it holds every query of the run already
+    /// (`whole_run`), or where `query`'s batch is the scope's first. Else an earlier batch may have
+    /// looked the id up when the scope held fewer of the queries, and NCBI's scope keeps that
+    /// lookup's Bioseq for the run, which LOSAT does not follow (NCBI BLAST+ 2.17.0, probe of line
+    /// RG-XT item X7-2g-R3, 2026-12-22: psiblast's second batch of `gb|KCW91004.1|` and
+    /// `gb|KCW91004.2|` shows the first, which the first batch found for `gb|KCW91004|`, in
+    /// outfmt 5, where blastp's one batch shows the second).
+    pub(crate) fn several_told(&self, query: usize) -> bool {
+        self.whole_run.is_some()
+            || self
+                .batch_starts
+                .as_ref()
+                .is_some_and(|batches| batches.partition_point(|&(start, _)| start <= query) <= 1)
+    }
+
     /// Which batch holds the searched query `holder` for a find of the scope of the searched query
     /// `query` (`batch_of_find` by searched queries: `holder` is the query of several that NCBI's
     /// scope takes by their ids, `report::query_bioseq::FoundShown`, where `batch_of_find` does not

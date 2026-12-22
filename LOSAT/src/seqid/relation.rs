@@ -1872,8 +1872,10 @@ pub(crate) struct ReportedKeys {
     pub(crate) display_weak: Vec<u64>,
     /// The number `N` of a Seq-align id `lcl|Query_N` in any letter case ([`generated_number`]).
     pub(crate) generated: Option<usize>,
-    /// The key of the letters of a local string Seq-align id as they are (`spelling_key`).
-    pub(crate) spelling: Option<u64>,
+    /// The key of the letters of a local string Seq-align id as they are (`spelling_key`; not 0,
+    /// so that the field takes 8 bytes and the two flags below fit beside it:
+    /// `report::db_subject::ParsedSubject` keeps its size).
+    pub(crate) spelling: Option<std::num::NonZeroU64>,
     /// Whether the Seq-align id's own key holds the ids of other handles too
     /// ([`own_key_holds_other_handles`]): several queries of the key are then told apart by their
     /// handles ([`AddedHandles::resolve`]), else the first of them is the find
@@ -1898,7 +1900,7 @@ impl ReportedKeys {
         }
         if let ParsedSeqId::Local(ObjectId::Str(text)) = alignment {
             keys.generated = generated_number(alignment);
-            keys.spelling = Some(spelling_key(text));
+            keys.spelling = std::num::NonZeroU64::new(spelling_key(text));
         }
         keys
     }
@@ -2082,6 +2084,16 @@ impl QueryIndex {
     pub(crate) fn add_keys(&mut self, item: usize, own: &[u64], id: &ParsedSeqId) {
         self.shown.add_keys(item, own, id);
         self.number_added(item);
+    }
+
+    /// Whether the keys of a reported sequence with the keys `keys` find several of these queries by
+    /// its Seq-align id (`Finds::Several` of its own keys, else of its weak keys), before
+    /// [`QueryIndex::found`] takes the first added of them.
+    pub(crate) fn finds_several(&self, keys: &ReportedKeys) -> bool {
+        matches!(
+            self.shown.finds_keys(&keys.own, &keys.weak).0,
+            Some(Finds::Several)
+        )
     }
 
     /// Whether every query was added in NCBI's order of adds (none below one added before), so
@@ -2268,12 +2280,12 @@ impl QueryIndex {
         let Some(spelling) = keys.spelling else {
             return false;
         };
-        self.spellings.contains(&spelling)
+        self.spellings.contains(&spelling.get())
             || keys.generated.is_some_and(|number| {
                 self.later
                     .as_ref()
                     .is_some_and(|later| later.contains(&number))
-                    && spelling == spelling_key(format!("Query_{number}").as_bytes())
+                    && spelling.get() == spelling_key(format!("Query_{number}").as_bytes())
             })
     }
 }
@@ -2305,11 +2317,11 @@ pub(crate) fn generated_text_number(text: &[u8]) -> Option<usize> {
 
 /// No NCBI counterpart: the key of the letters of a local string id as they are, by which
 /// [`QueryIndex::spells`] tells a generated id's spelling (tagged apart from
-/// `defline_set::scope_keys`' keys).
+/// `defline_set::scope_keys`' keys; its low bit set, so that it is never 0).
 fn spelling_key(text: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     [b"spelling".as_slice(), text].hash(&mut hasher);
-    hasher.finish()
+    hasher.finish() | 1
 }
 
 #[cfg(test)]

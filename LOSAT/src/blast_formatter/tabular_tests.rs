@@ -1127,12 +1127,15 @@ fn a_load_found_by_a_name_alone_is_refused_by_the_scope_s_find() {
         assert!(!loaded.bioseq_load_throws());
         assert!(!loaded.scope_finds_none());
         assert_eq!(find(&loaded, &pir), found);
-        assert!(load_given_elsewhere(&loaded, &pir), "{lines:?}");
+        assert!(
+            load_given_elsewhere(&loaded, find(&loaded, &pir)),
+            "{lines:?}"
+        );
     }
     let own = id("lcl|AB12");
     let loaded = subject_of(&[name_alone], &own);
     assert_eq!(find(&loaded, &own), LoadedFind::Found);
-    assert!(!load_given_elsewhere(&loaded, &own));
+    assert!(!load_given_elsewhere(&loaded, find(&loaded, &own)));
 }
 
 /// Review 1 of line RG-KB item 12i-c, L2: `database_sequence_of` refuses a database sequence that
@@ -1164,7 +1167,7 @@ fn a_database_sequence_found_by_a_name_alone_is_refused() {
     };
     assert!(subject.found().is_none());
     assert!(subject.unfetchable());
-    assert!(load_given_elsewhere(&subject, &pir));
+    assert!(load_given_elsewhere(&subject, scope_find(&subject, &pir)));
     let Err(err) = database_sequence_of(&db, &headers, &pir, (0, false), format) else {
         panic!("pir|AB12| of aA is refused");
     };
@@ -1204,7 +1207,11 @@ fn a_pdb_blank_chain_s_empty_handle_is_refused_as_ncbi_s_server_ask() {
     };
     assert!(!subject.empty_handle());
     assert_eq!(scope_find(&subject, &blank), LoadedFind::NotFound);
-    assert!(empty_handle_asks_servers(&subject, &blank));
+    assert!(empty_handle_asks_servers(
+        &subject,
+        &blank,
+        scope_find(&subject, &blank)
+    ));
     let Err(err) = database_sequence_of(&db, &headers, &blank, (0, false), format) else {
         panic!("pdb|1ABC| of pv4 is refused");
     };

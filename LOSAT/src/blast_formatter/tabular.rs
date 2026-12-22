@@ -3234,8 +3234,15 @@ const SCOPE_ELSEWHERE: &str =
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/genbank/dispatcher.cpp:261-266
 /// The refusal of a Seq-align id whose database sequence NCBI's scope does not get by that id (an
 /// empty Bioseq handle, [`empty_handle_asks_servers`]): blast_formatter's scope then asks its
-/// GenBank loader, which asks NCBI's servers for the id (probe i2/bf of line DBID item pdbblank:
-/// the GetRecords request for that id on the archive of `tests/db_search/kb12i/pv4`, retried every 30 s).
+/// GenBank loader, which asks NCBI's servers for the id. It covers every id that the GenBank
+/// loader asks for (not `asks_no_server`) whose load the lookup gives as it is and leaves that
+/// handle: the sequence's own empty handle (`ParsedSubject::scope_finds_none`, line RG-KB item
+/// 12), and every `loaded_find` `NotFound`, such as the pdb blank chain `pdb|1ABC|` of a sequence
+/// `pdb|1ABC|A` or `pir|AB12|` of a Bioseq that holds it by the name alone (`gb||AB12`) where the
+/// sequence's line `gb|AB34|NAMEX` blocks that name (line RG-KB item 12i-c). The scope's fall
+/// through to its GenBank loader is the same for each, but only the pdb blank chain was probed
+/// (probe i2/bf of line DBID item pdbblank: the GetRecords request for that id on the archive of
+/// `tests/db_search/kb12i/pv4`, retried every 30 s).
 const SCOPE_ASKS_SERVERS: &str = "a Seq-align id whose database sequence NCBI BLAST+'s scope does \
      not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers";
 
@@ -3295,10 +3302,10 @@ fn lookup_database_oid(
 /// `failed_no_bioseq`); a lookup that throws, a
 /// header with a UTF8String, a parsed header whose Bioseq NCBI's lookup or loader may not give as
 /// it is ([`load_given_elsewhere`]: `ParsedSubject::found`, `unfetchable`, `bioseq_load_throws`,
-/// `empty_handle`, or a Bioseq whose ids NCBI's scope may not find for `id`,
-/// `seqid::relation::loaded_find`; an empty handle for which NCBI asks its servers,
-/// [`empty_handle_asks_servers`], in its own words) are refused; an id that an earlier load registered gives that
-/// load's OID (`LoaderRun::resolve`, refused where the map may have dropped it). The scope's
+/// `empty_handle`, or a Bioseq whose ids NCBI's scope may not find for `id`, [`scope_find`]; an
+/// empty handle for which NCBI asks its servers, [`empty_handle_asks_servers`], in its own words)
+/// are refused; an id that an earlier load registered gives that load's OID
+/// (`LoaderRun::resolve`, refused where the map may have dropped it). The scope's
 /// places ([`ScopeWalk::load`]) are asked at the load, and the load's ids kept
 /// for the objects after it (`LoaderRun::note_source`), by the caller.
 fn database_sequence(
@@ -3359,10 +3366,11 @@ fn database_sequence_of(
     }
     let header = read_header_of_id(headers, ordinal, id, from_loader, PROGRAM)?;
     if let ReportedHeader::Parsed(subject) = &header {
-        if empty_handle_asks_servers(subject, id) {
+        let find = scope_find(subject, id);
+        if empty_handle_asks_servers(subject, id, find) {
             return Err(refused_in(format, SCOPE_ASKS_SERVERS));
         }
-        if load_given_elsewhere(subject, id) {
+        if load_given_elsewhere(subject, find) {
             return Err(refused_in(format, SCOPE_ELSEWHERE));
         }
     }
@@ -3375,19 +3383,19 @@ fn database_sequence_of(
 
 // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:440-449
 /// Whether NCBI's lookup or loader may not give the database sequence `subject` as it is for the
-/// id `id` of its load ([`database_sequence_of`]'s refusal, `SCOPE_ELSEWHERE`): the lookup gives
-/// another sequence or none (`ParsedSubject::found`), the formatters do not find its definition
-/// line (`unfetchable`), the load throws (`bioseq_load_throws`), the handle is empty
-/// (`ParsedSubject::empty_handle`), or NCBI's scope does not get its Bioseq for `id`, or gets it or
-/// not by the rest of the run's handles (`scope_find`, line RG-KB item 12i-c). The empty handles
-/// of an id that NCBI asks its servers for are refused before, in their own words
-/// ([`empty_handle_asks_servers`]).
-fn load_given_elsewhere(subject: &ParsedSubject, id: &ParsedSeqId) -> bool {
+/// id of its load ([`database_sequence_of`]'s refusal, `SCOPE_ELSEWHERE`), whose find by NCBI's
+/// scope is `find` ([`scope_find`] of that id): the lookup gives another sequence or none
+/// (`ParsedSubject::found`), the formatters do not find its definition line (`unfetchable`), the
+/// load throws (`bioseq_load_throws`), the handle is empty (`ParsedSubject::empty_handle`), or
+/// NCBI's scope does not get its Bioseq for the id, or gets it or not by the rest of the run's
+/// handles (`find`, line RG-KB item 12i-c). The empty handles of an id that NCBI asks its servers
+/// for are refused before, in their own words ([`empty_handle_asks_servers`]).
+fn load_given_elsewhere(subject: &ParsedSubject, find: LoadedFind) -> bool {
     subject.found().is_some()
         || subject.unfetchable()
         || subject.bioseq_load_throws()
         || subject.empty_handle()
-        || match scope_find(subject, id) {
+        || match find {
             LoadedFind::Found => false,
             LoadedFind::NotFound | LoadedFind::Unsure => true,
         }
@@ -3409,17 +3417,18 @@ fn scope_find(subject: &ParsedSubject, id: &ParsedSeqId) -> LoadedFind {
 /// Whether the load of the database sequence `subject` by the Seq-align id `id`, which the
 /// lookup gives as it is and whose build does not throw, leaves NCBI's scope an empty Bioseq
 /// handle for `id` (`ParsedSubject::empty_handle`, the search programs' predicate of the same
-/// handle, or `loaded_find`'s `NotFound`) for an id of which NCBI's GenBank loader asks NCBI's
-/// servers (`asks_no_server`): where the search programs write an empty handle (they have no
-/// GenBank loader), blast_formatter's scope asks those servers, so its report is theirs
-/// (`SCOPE_ASKS_SERVERS`, as `Refusal::NotInDatabase`). The pdb blank chain `pdb|1ABC|` of a
-/// sequence `pdb|1ABC|A` (line DBID item pdbblank) is a `NotFound`, not an `empty_handle`: here
-/// the lookup's first OID is the loaded sequence itself, its header read for the id.
-fn empty_handle_asks_servers(subject: &ParsedSubject, id: &ParsedSeqId) -> bool {
+/// handle, or a `find` of `NotFound`, [`scope_find`] of `id`) for an id of which NCBI's GenBank
+/// loader asks NCBI's servers (`asks_no_server`): where the search programs write an empty handle
+/// (they have no GenBank loader), blast_formatter's scope asks those servers, so its report is
+/// theirs (`SCOPE_ASKS_SERVERS`, as `Refusal::NotInDatabase`, which names the cases and what was
+/// probed). The pdb blank chain `pdb|1ABC|` of a sequence `pdb|1ABC|A` (line DBID item pdbblank)
+/// is a `NotFound`, not an `empty_handle`: here the lookup's first OID is the loaded sequence
+/// itself, its header read for the id.
+fn empty_handle_asks_servers(subject: &ParsedSubject, id: &ParsedSeqId, find: LoadedFind) -> bool {
     !asks_no_server(id)
         && subject.found().is_none()
         && !subject.bioseq_load_throws()
-        && (subject.empty_handle() || scope_find(subject, id) == LoadedFind::NotFound)
+        && (subject.empty_handle() || find == LoadedFind::NotFound)
 }
 
 /// One subject of the object's rows, by subject index.

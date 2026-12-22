@@ -179,9 +179,14 @@ fn two_subjects_with_one_accession_with_and_without_a_version_are_read() {
             !stderr.contains("not supported by LOSAT"),
             "{program}: {stderr}"
         );
-        assert!(
-            String::from_utf8_lossy(&stdout).contains("Query= q1"),
-            "{program}"
+        let stdout = String::from_utf8_lossy(&stdout);
+        assert!(stdout.contains("Query= q1"), "{program}");
+        // NCBI's one hit: the two records' HSPs under one `>` heading in each program (probes of
+        // review 3 of line DBID item s7v, `blastdb-ids-20261021/R/ad122/s7v/rv3b/work/probe/pds/`).
+        assert_eq!(
+            stdout.lines().filter(|line| line.starts_with('>')).count(),
+            1,
+            "{program}: {stdout}"
         );
     }
 }

@@ -857,3 +857,10 @@ before it. A run that fails writes these warnings among its messages (stream 3, 
 error is the error alone. `losat_web2_validate` and the inputs' registration, which have no stream of messages, give
 them in front of the error, in its text, with the command line's `Error: ` before a refusal of LOSAT's own. Earlier modules left them out of the errors of the arguments and of the inputs,
 and an empty `-subject` came before `-query_loc 9-1`. No field, stream or call changes its form.
+
+2026-12-23 (no ABI version bump; line DBID item s7v): two subject records of one weak id family under
+`-parse_deflines` (one accession with and without a version, `gb|X|` and `gb|X.1|`; one name with and without an
+accession, `gb|X.1|N` and `gb||N`), which earlier modules refused in `losat_web2_register_inputs` and in the run, before
+any search, for every argv but one of `-outfmt 11`, are read by every run: each output stream holds the CLI's bytes of
+them, the archive of stream 13 included (§5). Where the CLI refuses them (docs/manual/src/refusals.md), the run
+refuses them in that output, as it refuses any output that fails (§5). No field, stream or call changes its form.

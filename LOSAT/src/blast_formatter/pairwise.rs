@@ -438,12 +438,13 @@ impl PlannedQuery<'_> {
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
     /// Whether the first Seq-align id of a run is another text than the parsed id of the run's
-    /// subject (`parsed`, by run: `subjects_parsed`), whatever its source: a database sequence
+    /// subject (`parsed`, by run: `subjects_parsed`): a database sequence with parsed Seq-ids
     /// found by another of its ids (`gi|900011` of one parsed as `gb|AB000011.1|`), a `-subject`
     /// or query Bioseq found by another id than its best one (`ref|NM_000001.1|` of a Bioseq
     /// parsed as `gb|AB000001.1|`), whose lines in place of the alignments NCBI names by each
-    /// Seq-align's own id, not by the subject's. One compare per run; the later Seq-aligns of a
-    /// run are `ids_differ`'s.
+    /// Seq-align's own id, not by the subject's. A database sequence without parsed Seq-ids has
+    /// no parsed subject here: its only id is `gnl|BL_ORD_ID|<oid>`, which the line already
+    /// names. One compare per run; the later Seq-aligns of a run are `ids_differ`'s.
     fn runs_differ(&self, parsed: &[Option<Arc<ParsedSubject>>]) -> bool {
         self.run_ids.iter().zip(parsed).any(|(&id, subject)| {
             subject

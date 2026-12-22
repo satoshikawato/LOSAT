@@ -392,11 +392,18 @@ pub(crate) struct FormatterReads {
     /// The variable that changes NCBI's choice of the Seq-ids of a database with parsed Seq-ids
     /// (`ApplicationSettings::seq_id_rank_variable`), taken with the settings at the opening.
     rank_variable: Option<&'static str>,
-    /// Whether the database has parsed Seq-ids, once `read` has run. A `OnceLock`: the searches
-    /// that read it hold the database shared (BLASTP's `search`, TBLASTN's PSSM search).
-    parsed_seqids: std::sync::OnceLock<bool>,
-    /// The statistics (`SeqDb::statistics`), once `read` has run.
-    statistics: std::sync::OnceLock<crate::seqdb::DbStatistics>,
+    /// The answers, once `read` has run. A `OnceLock`: the searches that read them hold the
+    /// database shared (BLASTP's `search`, TBLASTN's PSSM search).
+    answers: std::sync::OnceLock<FormatterAnswers>,
+}
+
+/// The answers of the reads at the formatter (`FormatterReads::read`), set together.
+#[derive(Clone, Copy)]
+struct FormatterAnswers {
+    /// Whether the database has parsed Seq-ids.
+    parsed_seqids: bool,
+    /// The statistics (`SeqDb::statistics`).
+    statistics: crate::seqdb::DbStatistics,
 }
 
 impl FormatterReads {
@@ -404,8 +411,7 @@ impl FormatterReads {
     pub(crate) fn of(settings: &ApplicationSettings) -> Self {
         Self {
             rank_variable: settings.seq_id_rank_variable,
-            parsed_seqids: std::sync::OnceLock::new(),
-            statistics: std::sync::OnceLock::new(),
+            answers: std::sync::OnceLock::new(),
         }
     }
 
@@ -415,14 +421,16 @@ impl FormatterReads {
     /// variable changes NCBI's choice of its Seq-ids: then LOSAT's refusal. Then the statistics,
     /// with the error of their read of OID 0 (`database_error`).
     pub(crate) fn read(&self, db: &SeqDb, program: &str) -> Result<()> {
-        if self.statistics.get().is_none() {
-            let parsed = check_seqids(db, self.rank_variable, program)?;
+        if self.answers.get().is_none() {
+            let parsed_seqids = check_seqids(db, self.rank_variable, program)?;
             let statistics = db
                 .statistics()
                 .map_err(|error| database_error(error, program))?;
             // A search that reads its database on several threads reads the same answers.
-            let _ = self.parsed_seqids.set(parsed);
-            let _ = self.statistics.set(statistics);
+            let _ = self.answers.set(FormatterAnswers {
+                parsed_seqids,
+                statistics,
+            });
         }
         Ok(())
     }
@@ -430,17 +438,19 @@ impl FormatterReads {
     /// Whether the database has parsed Seq-ids. LOSAT's internal error (a panic) where `read`
     /// has not run: the path that asks skipped the point where NCBI makes its formatter.
     pub(crate) fn parsed_seqids(&self) -> bool {
-        *self.parsed_seqids.get().expect(
+        let answers = self.answers.get().expect(
             "LOSAT internal error: a database's Seq-ids were asked for before the reads at its formatter (`FormatterReads::read`)",
-        )
+        );
+        answers.parsed_seqids
     }
 
     /// The statistics of the database (`SeqDb::statistics`). LOSAT's internal error (a panic)
     /// where `read` has not run, as `parsed_seqids`.
     pub(crate) fn statistics(&self) -> crate::seqdb::DbStatistics {
-        *self.statistics.get().expect(
+        let answers = self.answers.get().expect(
             "LOSAT internal error: a database's statistics were asked for before the reads at its formatter (`FormatterReads::read`)",
-        )
+        );
+        answers.statistics
     }
 
     /// The reads made, with the answers `parsed` and `statistics`: the tests' databases built by
@@ -449,8 +459,10 @@ impl FormatterReads {
     pub(crate) fn filled(parsed: bool, statistics: crate::seqdb::DbStatistics) -> Self {
         Self {
             rank_variable: None,
-            parsed_seqids: std::sync::OnceLock::from(parsed),
-            statistics: std::sync::OnceLock::from(statistics),
+            answers: std::sync::OnceLock::from(FormatterAnswers {
+                parsed_seqids: parsed,
+                statistics,
+            }),
         }
     }
 }

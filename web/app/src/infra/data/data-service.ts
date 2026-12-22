@@ -33,6 +33,7 @@ import {
   type InputCheck,
   type InputChecker,
   type OutputStream,
+  type RecordLetterReader,
   type RecordScanner,
   type RunOutputSink,
   type SubjectScores,
@@ -46,7 +47,9 @@ import type {
   ArchiveLoss,
   CleanupState,
   DataGateway,
+  InputIndex,
   KeptRun,
+  ResidueRead,
   ResultSetRef,
   RunInput,
   SessionFileRef,
@@ -87,6 +90,8 @@ export interface DataServiceDeps {
   readonly inflater: FileInflater;
   /** The engine's reading of an input (`register`), for checkInput. */
   readonly checker: InputChecker;
+  /** The engine's reading of the letters of records, for openResidues. */
+  readonly letters: RecordLetterReader;
   /** Lower-case hex SHA-256. */
   readonly digest: (bytes: Uint8Array) => Promise<string>;
   /** A new random token; tokens name blocks, so they never contain input names. */
@@ -107,6 +112,14 @@ const BLOCK_NAMES: Readonly<Record<OutputStream, string>> = {
   [SUBJECT_SCORES_STREAM]: 'scores',
   [DIAGNOSTICS_STREAM]: 'diagnostics',
 };
+/** The letters that `nextResidues` gives at a time, about: it gives what it has once it has this many. */
+const RESIDUES_PART = 1024 * 1024;
+/** The bytes of an input after which it gives the letters that it has, however few: a pass over a large input shows how far it is. */
+const RESIDUES_PASS = 8 * 1024 * 1024;
+/** Why `nextResidues` gives nothing of a reading that has ended. */
+const READING_ENDED = 'this reading of records has ended';
+/** The most bytes between two wanted HSP records that `readHspRecords` reads over rather than read twice. */
+const HIT_GAP_BYTES = 64 * 1024;
 const LF = 0x0a;
 const CR = 0x0d;
 const NEWLINE = new Uint8Array([LF]);
@@ -145,6 +158,16 @@ interface CommittedRun {
   readonly state: 'committed';
   readonly token: string;
   readonly lengths: Readonly<Lengths>;
+  /** Where the HSP records are in stream 1, found by the first `readHspRecords`. */
+  hitLines?: Promise<HitLines>;
+}
+
+/** The lines of stream 1 that are not blank: the bytes [starts[i], ends[i]) of line i. */
+interface HitLines {
+  readonly starts: Float64Array;
+  readonly ends: Float64Array;
+  /** The line of each HSP index, where the records are not in the order of their index. */
+  lineOf?: ReadonlyMap<number, number>;
 }
 
 interface StagedToolFile {
@@ -193,6 +216,8 @@ export class DataService implements DataGateway {
   private readonly revisions = new Map<string, DatasetRevision>();
   private readonly runs = new Map<string, StagedRun | CommittedRun>();
   private readonly toolRuns = new Map<string, StagedToolRun | CommittedToolRun>();
+  /** The readings of records in progress (`openResidues`). */
+  private readonly readings = new Map<string, { readonly parts: AsyncGenerator<Uint8Array, void, void>; readonly stop: AbortController }>();
   private readonly sessionFiles = new Map<string, { readonly prefix: string; readonly path: string }>();
   private readonly chunkBytes: number;
   private cleanup: CleanupState = { state: 'pending' };
@@ -269,11 +294,13 @@ export class DataService implements DataGateway {
   }
 
   async buildRunInput(revisionIds: readonly string[]): Promise<RunInput> {
-    const { bytes, records, assembled } = await this.assembleRunInput(revisionIds);
+    const { bytes, records, recordStarts, recordEnds, assembled } = await this.assembleRunInput(revisionIds);
     return {
       bytes,
       sha256: await this.deps.digest(bytes),
       records,
+      recordStarts,
+      recordEnds,
       ...(assembled ? { assembled: true } : {}),
     };
   }
@@ -286,12 +313,18 @@ export class DataService implements DataGateway {
    * a pure-CR stream stays in CR mode so joining CR files without a trailing CR does not switch
    * NCBI's line reader to mixed mode (line WQA's D17).
    */
-  private async assembleRunInput(
-    revisionIds: readonly string[],
-  ): Promise<{ readonly bytes: Uint8Array; readonly records: readonly RecordKey[]; readonly assembled: boolean }> {
+  private async assembleRunInput(revisionIds: readonly string[]): Promise<Omit<RunInput, 'sha256' | 'assembled'> & { readonly assembled: boolean }> {
     if (revisionIds.length === 0) throw new Error('a run input needs at least one dataset revision');
     const parts: Uint8Array[] = [];
     const records: RecordKey[] = [];
+    const starts: number[] = [];
+    const ends: number[] = [];
+    /** The bytes of `parts`. */
+    let size = 0;
+    const add = (part: Uint8Array) => {
+      parts.push(part);
+      size += part.length;
+    };
     let assembled = revisionIds.length > 1;
     let hasLf = false;
     let hasCr = false;
@@ -313,27 +346,116 @@ export class DataService implements DataGateway {
         const last = previous[previous.length - 1];
         if (last !== LF) {
           if (!hasLf && hasCr) {
-            if (last !== CR) parts.push(CR_NEWLINE);
+            if (last !== CR) add(CR_NEWLINE);
           } else {
-            parts.push(NEWLINE);
+            add(NEWLINE);
             hasLf = true;
           }
         }
       }
+      // Where the next record of the source starts in the input: the source as it is, or its included records alone.
+      let at = size;
+      for (const record of included) {
+        const start = revision.excluded.length === 0 ? size + record.header_offset : at;
+        at = start + record.end_offset - record.header_offset;
+        starts.push(start);
+        ends.push(at);
+      }
       if (bytes.length > 0) {
-        parts.push(bytes);
+        add(bytes);
         if (!hasLf && bytes.includes(LF)) hasLf = true;
         if (!hasCr && bytes.includes(CR)) hasCr = true;
       }
       for (const record of included) records.push(recordKey(record));
       if (stop !== undefined) break;
     }
-    return { bytes: concatBytes(parts), records: Object.freeze(records), assembled };
+    return {
+      bytes: concatBytes(parts),
+      records: Object.freeze(records),
+      recordStarts: Float64Array.from(starts),
+      recordEnds: Float64Array.from(ends),
+      assembled,
+    };
   }
 
   async checkInput(reader: FastaReader, revisionIds: readonly string[]): Promise<InputCheck> {
     const { bytes } = await this.assembleRunInput(revisionIds);
     return this.deps.checker.check(reader, bytes);
+  }
+
+  async indexInput(reader: FastaReader, bytes: Blob): Promise<InputIndex> {
+    const { records, reader_error: stop } = await this.deps.scanner.scan(reader, readChunks(bytes, this.chunkBytes));
+    const table = recordTable(records, bytes.size, stop?.offset);
+    return {
+      records: table.map(recordKey),
+      recordStarts: Float64Array.from(table, (record) => record.header_offset),
+      recordEnds: Float64Array.from(table, (record) => record.end_offset),
+    };
+  }
+
+  async openResidues(reads: readonly ResidueRead[]): Promise<string> {
+    const reading = this.deps.newToken();
+    const stop = new AbortController();
+    this.readings.set(reading, { parts: this.readResidues(reads, stop.signal), stop });
+    return reading;
+  }
+
+  async nextResidues(reading: string): Promise<Uint8Array | undefined> {
+    const open = this.readings.get(reading);
+    if (open === undefined) throw new Error(READING_ENDED);
+    try {
+      const { value, done } = await open.parts.next();
+      if (done !== true) return value;
+    } catch (error) {
+      this.readings.delete(reading);
+      throw error;
+    }
+    this.readings.delete(reading);
+    return undefined;
+  }
+
+  async closeResidues(reading: string): Promise<void> {
+    const open = this.readings.get(reading);
+    this.readings.delete(reading);
+    // `return` alone waits until the part that is being read is full, which may take a whole pass over a run's input.
+    open?.stop.abort(new Error(READING_ENDED));
+    await open?.parts.return();
+  }
+
+  /** The letters of the intervals of `reads`, from one pass over the bytes of each, in parts of about RESIDUES_PART, or of RESIDUES_PASS bytes. */
+  private async *readResidues(reads: readonly ResidueRead[], stop: AbortSignal): AsyncGenerator<Uint8Array, void, void> {
+    let parts: Uint8Array[] = [];
+    let held = 0;
+    for (const { reader, bytes, records } of reads) {
+      /** How many of the bytes the reader has taken, and how many when letters were given last. */
+      let taken = 0;
+      let given = 0;
+      const chunks = readChunks(bytes, this.chunkBytes, (count) => (taken = count));
+      /** The record whose letters come, and how many of them were read. */
+      let at = 0;
+      let read = 0;
+      let next = 0;
+      for await (const { record, letters } of this.deps.letters.letters({ reader, records }, untilStopped(chunks, stop))) {
+        for (; records[at]!.record !== record; at++) read = next = 0;
+        const { intervals } = records[at]!;
+        for (; next < intervals.length && intervals[next]!.from <= read + letters.length; next++) {
+          const { from, to } = intervals[next]!;
+          const start = Math.max(0, from - 1 - read);
+          const end = Math.min(letters.length, to - read);
+          const part = start === 0 && end === letters.length ? letters : letters.slice(start, end);
+          parts.push(part);
+          held += part.length;
+          if (to > read + letters.length) break;
+        }
+        read += letters.length;
+        if (held === 0 || (held < RESIDUES_PART && taken - given < RESIDUES_PASS)) continue;
+        given = taken;
+        yield concatBytes(parts);
+        parts = [];
+        held = 0;
+      }
+    }
+    if (held > 0) yield concatBytes(parts);
   }
 
   async dropSource(sourceId: string): Promise<void> {
@@ -515,6 +637,82 @@ export class DataService implements DataGateway {
 
   async readHits(runId: string): Promise<readonly HspRecord[]> {
     return parseHitLines(new TextDecoder().decode(await this.readStream(runId, HITS_STREAM)));
+  }
+
+  async readHspRecords(runId: string, indices: readonly number[]): Promise<readonly HspRecord[]> {
+    const length = this.committed(runId, HITS_STREAM);
+    const run = this.runs.get(runId) as CommittedRun;
+    const path = blockPath(run.token, HITS_STREAM);
+    // A search for the lines that failed is not kept, so that the next call tries again.
+    run.hitLines ??= this.findHitLines(path, length).catch((error: unknown) => {
+      delete run.hitLines;
+      throw error;
+    });
+    const lines = await run.hitLines;
+    const lineOf = (index: number): number => {
+      const line = lines.lineOf === undefined ? index : lines.lineOf.get(index);
+      if (line === undefined || !Number.isSafeInteger(line) || line < 0 || line >= lines.starts.length) {
+        throw new RangeError(`run ${runId} has no HSP ${index} (it has ${lines.starts.length} HSP records)`);
+      }
+      return line;
+    };
+    // The adapter writes the records in the order of their index, so that line `index` is the record. Where one is not,
+    // every line is read once for its index.
+    let records = await this.readHitLines(path, lines, indices.map(lineOf));
+    if (records.some((record, k) => record.index !== indices[k])) {
+      lines.lineOf = new Map((await this.readHits(runId)).map((record, line) => [record.index, line]));
+      records = await this.readHitLines(path, lines, indices.map(lineOf));
+    }
+    return Object.freeze(records);
+  }
+
+  /** Finds the lines of stream 1 that are not blank, as `parseHitLines` reads them, in ranges of `readChunkBytes`. */
+  private async findHitLines(path: string, length: number): Promise<HitLines> {
+    const starts: number[] = [];
+    const ends: number[] = [];
+    let start = 0;
+    let open = false;
+    const close = (end: number) => {
+      if (open) {
+        starts.push(start);
+        ends.push(end);
+      }
+      open = false;
+      start = end + 1;
+    };
+    for (let offset = 0; offset < length; offset += this.chunkBytes) {
+      const bytes = await this.storage.store.read(path, offset, Math.min(this.chunkBytes, length - offset));
+      for (let i = 0; i < bytes.length; i++) {
+        const byte = bytes[i]!;
+        if (byte === LF) close(offset + i);
+        else if (byte !== 0x20 && byte !== 0x09 && byte !== CR) open = true;
+      }
+    }
+    close(length);
+    return { starts: Float64Array.from(starts), ends: Float64Array.from(ends) };
+  }
+
+  /**
+   * The records on lines `wanted` of stream 1, in that order. Lines close together are read with one read of at most
+   * `readChunkBytes` (a longer line alone): one read of the store costs about as much as reading a thousand short lines.
+   */
+  private async readHitLines(path: string, lines: HitLines, wanted: readonly number[]): Promise<HspRecord[]> {
+    const { starts, ends } = lines;
+    const order = wanted.map((_, k) => k).sort((a, b) => wanted[a]! - wanted[b]!);
+    const lineAt = (k: number): number => wanted[order[k]!]!;
+    const records = new Array<HspRecord>(wanted.length);
+    const decoder = new TextDecoder();
+    for (let first = 0; first < order.length; ) {
+      const start = starts[lineAt(first)]!;
+      let end = first + 1;
+      while (end < order.length && ends[lineAt(end)]! - start <= this.chunkBytes && starts[lineAt(end)]! - ends[lineAt(end - 1)]! <= HIT_GAP_BYTES) end++;
+      const bytes = await this.storage.store.read(path, start, ends[lineAt(end - 1)]! - start);
+      for (; first < end; first++) {
+        const line = lineAt(first);
+        records[order[first]!] = JSON.parse(decoder.decode(bytes.subarray(starts[line]! - start, ends[line]! - start))) as HspRecord;
+      }
+    }
+    return records;
   }
 
   async readHitTable(runId: string): Promise<HspTable> {
@@ -1046,6 +1244,14 @@ async function* readChunks(file: Blob, chunkBytes: number, onRead?: (read: numbe
     const end = Math.min(file.size, offset + chunkBytes);
     yield readRange(file, offset, end);
     onRead?.(end, file.size);
+  }
+}
+
+/** The chunks, up to the one during whose reading `stop` is aborted: there it throws the signal's reason. */
+async function* untilStopped(chunks: AsyncIterable<Uint8Array>, stop: AbortSignal): AsyncGenerator<Uint8Array> {
+  for await (const chunk of chunks) {
+    stop.throwIfAborted();
+    yield chunk;
   }
 }
 

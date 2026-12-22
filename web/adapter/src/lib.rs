@@ -77,7 +77,9 @@ fn words(argv: &str) -> Vec<&str> {
     words
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 21 since `losat_web2_letters_begin`, `_chunk` and
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 22 since `losat_web2_tool` and
+/// `losat_web2_validate` run and check `blastdbcmd` (line WPUB-SEQDL item SEQDL-DB, 2026-12-22;
+/// the other half of dev's version 20 of line WPUB item S14); 21 since `losat_web2_letters_begin`, `_chunk` and
 /// `_end`, which give the letters of records of a FASTA input on stream 14
 /// (`emit::STREAM_LETTERS`; line WPUB-SEQDL, 2026-12-22; dev's version 20 of line WPUB item S14,
 /// without `blastdbcmd`); 20 since a run gives the values of NCBI's
@@ -129,7 +131,7 @@ fn words(argv: &str) -> Vec<&str> {
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    21
+    22
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {

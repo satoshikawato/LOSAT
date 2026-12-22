@@ -1398,10 +1398,15 @@ impl SubjectFinds {
         // The found query's number of the refused record kept (`RefusedFind::query`), and the id
         // its refusal names.
         let mut refusal: Option<(Option<usize>, crate::seqid::ParsedSeqId)> = None;
+        // The handles of the queries read, made at the first find of several queries that an id
+        // matches weakly (`RecordFound::resolve`).
+        let mut handles = None;
         for (index, subject) in subjects {
             let keys = subject.reported_keys();
             // `None`: no query of the call finds the record (`unseen`).
-            let found = queries.record_found(keys);
+            let found = queries
+                .record_found(keys)
+                .map(|find| weakly_several_find(find, subject, read.end, record, &mut handles));
             let unseen = found.is_none();
             if unseen && read.start > 0 {
                 continue;
@@ -1530,6 +1535,44 @@ impl SubjectFinds {
             },
             None => Self::default(),
         }
+    }
+}
+
+/// What NCBI's scope finds for the `-subject` record `subject` where the queries' keys find `find`
+/// (`QueryFinds::record_found`, by its Seq-align id where `find.own`, else by its display id): of
+/// several queries that the id matches weakly, the one that NCBI's scope takes by their ids
+/// (`relation::AddedHandles::resolve` of the queries read, `0..end`, each the record of its number
+/// in the scope, `record`; `handles` keeps them, made at the first such find; line RG-XT item
+/// X7-2g-R3); any other find as it is.
+fn weakly_several_find<'r>(
+    find: crate::seqid::relation::RecordFound,
+    subject: &crate::report::db_subject::ParsedSubject,
+    end: usize,
+    record: &dyn Fn(usize) -> Option<crate::report::query_bioseq::QueryRecordRef<'r>>,
+    handles: &mut Option<crate::seqid::relation::AddedHandles>,
+) -> crate::seqid::relation::RecordFound {
+    use crate::seqid::relation::{AddedHandles, Found, RecordFound};
+    let Found::Several { weak: true } = find.found else {
+        return find;
+    };
+    let reported = if find.own {
+        Some(subject.alignment_id())
+    } else {
+        subject.display_id()
+    };
+    let Some(reported) = reported else {
+        return find;
+    };
+    let ids_of = |item: usize| {
+        record(item)
+            .and_then(|found| found.believed)
+            .into_iter()
+            .flat_map(|believed| believed.ids.iter())
+    };
+    let handles = handles.get_or_insert_with(|| AddedHandles::of_items(0..end, ids_of));
+    RecordFound {
+        found: handles.resolve(find.found, reported, ids_of),
+        ..find
     }
 }
 

@@ -338,7 +338,7 @@ impl FoundShown {
     ) -> Result<(), NotNoted> {
         let first = span.start;
         let (holder, weak) = self.span_holder(span, known, (&record, skipped), |holders| {
-            holders.found(keys)
+            (holders.found(keys), reported)
         })?;
         if expected_weak.is_some_and(|scope_weak| scope_weak != weak) {
             return Err(NotNoted::NoHolder);
@@ -382,7 +382,7 @@ impl FoundShown {
         }
         let first = span.start;
         let holder = self.span_holder(span, known, (&record, skipped), |holders| {
-            holders.display_found(keys)
+            (holders.display_found(keys), display)
         })?;
         let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq(holder, display, &record, protein)?;
@@ -408,8 +408,9 @@ impl FoundShown {
     /// ([`SpanHolders`], made at the span's first find and read on as a later batch's caller has
     /// more of them; a searched query by its number, a skipped record by [`SKIPPED_HOLDER`] and
     /// its number), and whether weakly: `Err` where `known` does not hold the whole span or the
-    /// scope finds no single query.
-    fn span_holder<'r>(
+    /// scope finds no single query. `find` gives the find and the id that it looks up
+    /// ([`FoundShown::span_find`]).
+    fn span_holder<'r, 'i>(
         &mut self,
         span: std::ops::Range<usize>,
         known: std::ops::Range<usize>,
@@ -417,11 +418,17 @@ impl FoundShown {
             &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
             &SkippedOf<'_, 'r>,
         ),
-        find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
+        find: impl FnOnce(
+            &crate::seqid::relation::QueryIndex,
+        ) -> (
+            Option<crate::seqid::relation::Found>,
+            &'i crate::seqid::model::ParsedSeqId,
+        ),
     ) -> Result<(usize, bool), NotNoted> {
         let found = self.span_find(span, known, (record, skipped), find)?;
-        // Several queries of the span (`Found::Several`): which Bioseq the scope gives is not
-        // determined, LOSAT keeps its refusal (decision XT-X7-2g); a query found weakly is
+        // Several queries of the span that hold the id itself are its first query
+        // (`QueryIndex::found`, line RG-XT item X7-2g-R3); several that LOSAT does not tell
+        // apart (`Found::Several`) keep its refusal; a query found weakly is
         // written as one found by its own id where NCBI's exact rule of the pair takes it, else
         // LOSAT keeps its refusal (decision XT-X7-2b-2).
         match found {
@@ -432,8 +439,10 @@ impl FoundShown {
 
     /// What `find` of the queries of `span` finds ([`SpanHolders`], as [`Self::span_holder`]
     /// reads them; a query by its holder's number, never a later batch's): `Err` where `known`
-    /// does not hold the whole span.
-    fn span_find<'r>(
+    /// does not hold the whole span. `find` gives the find and the id that it looks up: several
+    /// queries that the id matches weakly are the one that NCBI's scope takes by their ids
+    /// ([`SpanHolders::resolve`]; line RG-XT item X7-2g-R3).
+    fn span_find<'r, 'i>(
         &mut self,
         span: std::ops::Range<usize>,
         known: std::ops::Range<usize>,
@@ -441,18 +450,23 @@ impl FoundShown {
             &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
             &SkippedOf<'_, 'r>,
         ),
-        find: impl FnOnce(&crate::seqid::relation::QueryIndex) -> Option<crate::seqid::relation::Found>,
+        find: impl FnOnce(
+            &crate::seqid::relation::QueryIndex,
+        ) -> (
+            Option<crate::seqid::relation::Found>,
+            &'i crate::seqid::model::ParsedSeqId,
+        ),
     ) -> Result<Option<crate::seqid::relation::Found>, NotNoted> {
         if span.start < known.start || span.end > known.end {
             return Err(NotNoted::NoHolder);
         }
-        let holders = &self
+        let holders = self
             .holders
             .entry(span.clone())
             .or_insert_with(|| SpanHolders::from(span.start, skipped))
-            .read(span, record)
-            .index;
-        Ok(find(holders))
+            .read(span, record);
+        let (found, reported) = find(&holders.index);
+        Ok(found.map(|found| holders.resolve(found, reported, record)))
     }
 
     /// The Bioseq of the query `holder` (`span_holder`'s number, `record(holder)` its record) that
@@ -530,7 +544,9 @@ const SKIPPED_HOLDER: usize = usize::MAX / 4;
 /// searched ones numbered by searched query, read from the span's first as far as the callers
 /// have them (`read`), and the records of the span's scope that a `-query_loc` range skips
 /// (`skipped`, numbered from [`SKIPPED_HOLDER`]), which `from` adds before the searched ones: the
-/// index is asked only by `found`/`display_found`, which do not depend on the order of `add`.
+/// index is asked only by `found`/`display_found`, which take the first of several queries that
+/// hold an id only where they were added in order (`QueryIndex::added_in_order`; not with such
+/// records, of which LOSAT then keeps its refusal).
 /// NCBI's reader adds those to its scope as it
 /// adds the searched ones (`blast_fasta_input.cpp:395`) before it throws for a range that starts
 /// past the record's end (`blast_fasta_input.cpp:450-453`), which the batch's loop passes over
@@ -541,8 +557,13 @@ const SKIPPED_HOLDER: usize = usize::MAX / 4;
 #[derive(Clone, Debug)]
 struct SpanHolders {
     index: crate::seqid::relation::QueryIndex,
+    /// The span's first searched query.
+    first: usize,
     /// The next searched query to read (`read`).
     next: usize,
+    /// The handles of the ids of the searched queries read (`resolve`), with the `next` that they
+    /// were made at; made at the first find of several queries that an id matches weakly.
+    handles: Option<(usize, crate::seqid::relation::AddedHandles)>,
 }
 
 impl SpanHolders {
@@ -559,7 +580,12 @@ impl SpanHolders {
                 index.add(SKIPPED_HOLDER.saturating_add(n), id);
             }
         }
-        Self { index, next: first }
+        Self {
+            index,
+            first,
+            next: first,
+            handles: None,
+        }
     }
 
     /// Reads the queries of `span` from the next one not read, as far as `record` gives them (to
@@ -569,7 +595,7 @@ impl SpanHolders {
         &mut self,
         span: std::ops::Range<usize>,
         record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
-    ) -> &Self {
+    ) -> &mut Self {
         for h in self.next.max(span.start)..span.end {
             let Some(found) = record(h) else {
                 break;
@@ -580,6 +606,37 @@ impl SpanHolders {
             self.next = h + 1;
         }
         self
+    }
+
+    /// What NCBI's scope finds for the id `reported`, where the keys of the queries read find
+    /// `found`: of several queries that the id matches weakly, the one of the better handle
+    /// (`relation::AddedHandles::resolve`, by the ids of the searched queries read, `record`),
+    /// where the index holds the queries in NCBI's order (no record that a `-query_loc` range
+    /// skips, which `from` adds first: LOSAT keeps its refusal there); any other find as it is.
+    fn resolve<'r>(
+        &mut self,
+        found: crate::seqid::relation::Found,
+        reported: &crate::seqid::model::ParsedSeqId,
+        record: &impl Fn(usize) -> Option<QueryRecordRef<'r>>,
+    ) -> crate::seqid::relation::Found {
+        if !matches!(found, crate::seqid::relation::Found::Several { weak: true })
+            || !self.index.added_in_order()
+        {
+            return found;
+        }
+        let ids_of = |h: usize| {
+            record(h)
+                .and_then(|found| found.believed)
+                .into_iter()
+                .flat_map(|believed| believed.ids.iter())
+        };
+        let next = self.next;
+        if self.handles.as_ref().is_none_or(|&(at, _)| at != next) {
+            let handles = crate::seqid::relation::AddedHandles::of_items(self.first..next, ids_of);
+            self.handles = Some((next, handles));
+        }
+        let (_, handles) = self.handles.as_ref().expect("made above");
+        handles.resolve(found, reported, ids_of)
     }
 }
 
@@ -2667,7 +2724,13 @@ pub(crate) fn check(
     };
     // One lookup of the scope per reported sequence: the note and the refusal read the same find
     // (`common::database::refuse_id_of_a_query`).
-    let seq_align = seq_align_find(seen, scopes, (query, keys, finds), (run, alone), one_batch);
+    let seq_align = seq_align_find(
+        seen,
+        scopes,
+        (query, (keys, subject.alignment_id()), finds),
+        (run, alone),
+        one_batch,
+    );
     let Some((found, span, batch)) = seq_align else {
         // Line RG item X7-3: the pairwise report's description line looks the title up again by
         // the display id (`FoundShown::note_described`); what it does not note, the description
@@ -2721,9 +2784,11 @@ pub(crate) fn check(
     // record in the reports that keep one batch's scope (`FoundWriters::held_effect`; the found
     // query's letters and length count as apart, as LOSAT compares none for such a find). A
     // pair noted before that refusal is one that the call's outfmt 5 alone notes too
-    // (`per_format`).
+    // (`per_format`). Several queries that the id matches weakly are noted as the one that NCBI's
+    // scope takes by their ids (`FoundShown::span_find`; line RG-XT item X7-2g-R3), but where the
+    // run's scope beside outfmt 5 does not tell their batches (`BatchOfFind::Untold`).
     if run.shows
-        && !matches!(found, crate::seqid::relation::Found::Several { .. })
+        && batch != BatchOfFind::Untold
         && (!run.loads_found || subject.scope_utf8_read().is_none())
         && seen
             .note_found(
@@ -2894,9 +2959,12 @@ fn own_record(
 fn seq_align_find(
     seen: &mut FoundShown,
     scopes: &crate::blastinput::query_batch::QueryScopes,
-    (query, keys, finds): (
+    (query, (keys, reported), finds): (
         usize,
-        &crate::seqid::relation::ReportedKeys,
+        (
+            &crate::seqid::relation::ReportedKeys,
+            &crate::seqid::model::ParsedSeqId,
+        ),
         crate::seqid::relation::QueryFinds<'_>,
     ),
     (run, alone): (&SeenRun<'_, '_>, bool),
@@ -2929,7 +2997,7 @@ fn seq_align_find(
                 span.clone(),
                 run.known.clone(),
                 (&run.record, run.skipped),
-                |holders| holders.found(keys),
+                |holders| (holders.found(keys), reported),
             );
             match batch_find {
                 Ok(None) => None,

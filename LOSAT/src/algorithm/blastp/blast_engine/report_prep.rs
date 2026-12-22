@@ -368,6 +368,7 @@ impl<'a> BatchScopes<'a> {
             batch,
             records: batch.map(|batch| self.scope_records(&batch.searched, true)),
             index: std::cell::OnceCell::new(),
+            handles: std::cell::OnceCell::new(),
         }
     }
 
@@ -394,6 +395,7 @@ impl<'a> BatchScopes<'a> {
             batch: None,
             records: Some(records),
             index: std::cell::OnceCell::new(),
+            handles: std::cell::OnceCell::new(),
         })
     }
 }
@@ -413,6 +415,9 @@ pub(super) struct MakingScope<'a> {
     batch: Option<&'a RangedBatch>,
     records: Option<&'a [FastaRecord]>,
     index: std::cell::OnceCell<crate::seqid::relation::QueryIndex>,
+    /// The handles of the ids of `records` (`weakly_several`), made at the first `Hit` whose
+    /// Seq-align id the numbered scope finds as several queries that it matches weakly.
+    handles: std::cell::OnceCell<crate::seqid::relation::AddedHandles>,
 }
 
 impl<'a> MakingScope<'a> {
@@ -451,10 +456,10 @@ impl<'a> MakingScope<'a> {
             Some(scopes) => {
                 let keys = subject.reported_keys();
                 scopes.run().of_query(self.query).found(keys)?;
-                Some(
-                    self.records
-                        .and_then(|records| self.numbered(records).found(keys)),
-                )
+                Some(self.records.and_then(|records| {
+                    let found = self.numbered(records).found(keys)?;
+                    Some(self.weakly_several(found, records, subject))
+                }))
             }
             None => {
                 let records = self.records?;
@@ -465,6 +470,35 @@ impl<'a> MakingScope<'a> {
                 .map(Some)
             }
         }
+    }
+
+    /// What NCBI's scope finds for `subject`'s Seq-align id where the numbered scope of `records`
+    /// finds `found`: of several queries that the id matches weakly, the one that NCBI's scope
+    /// takes by their ids (`relation::AddedHandles::resolve`; line RG-XT item X7-2g-R3); any other
+    /// find as it is (the scope of a PSSM's query holds that query alone, `records_scope`).
+    fn weakly_several(
+        &self,
+        found: crate::seqid::relation::Found,
+        records: &[FastaRecord],
+        subject: &crate::report::db_subject::ParsedSubject,
+    ) -> crate::seqid::relation::Found {
+        if !matches!(found, crate::seqid::relation::Found::Several { weak: true })
+            || self.scopes.in_pssm().is_some()
+        {
+            return found;
+        }
+        let ids_of = |at: usize| {
+            records
+                .get(at)
+                .and_then(FastaRecord::believed)
+                .into_iter()
+                .flat_map(|believed| believed.ids.iter())
+        };
+        self.handles
+            .get_or_init(|| {
+                crate::seqid::relation::AddedHandles::of_items(0..records.len(), ids_of)
+            })
+            .resolve(found, subject.alignment_id(), ids_of)
     }
 
     /// The index of the batch's numbered scope of `records` (`BatchScopes::records_scope`), made

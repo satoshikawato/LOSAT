@@ -6087,6 +6087,41 @@ impl<'r> LetterCache<'r> {
         })
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:109-140
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1278-1283
+    /// The reads of the letters of every row of the alignment `aln` that the display's
+    /// `x_PrepareRowData` makes (`GetWholeAlnSeqString` of row 0, then of each next row,
+    /// `AlnMap::seq_string_reads`), the Bioseq of the request of row `row` being `key(row)` (none
+    /// for a database sequence or a query location: no read throws there): each row reads
+    /// through its own vector (`CAlnVec::x_GetSeqVector`), made at its first read from its
+    /// Bioseq's sequence map, so that the throw of the map's constructor or of a read is NCBI's
+    /// exception at the row (`LetterEnd::Exception`). One owner of the reads of a display that
+    /// NCBI's `catch` skips: outfmt 0's HSP, a query-anchored section's merged group
+    /// (`pairwise::rows_unread`).
+    pub(super) fn read_map_rows(
+        &self,
+        aln: &AlnMap<'_>,
+        scope: &ScopeBioseqs<'_, 'r>,
+        key: impl Fn(usize) -> Option<BioseqKey>,
+    ) -> std::result::Result<(), LetterEnd> {
+        for row in 0..aln.num_rows() {
+            let Some(key) = key(row) else {
+                continue;
+            };
+            // A row that reads none of its letters makes no vector (nor its map).
+            if aln.seq_string_reads(row, |_, _| Err(())).is_ok() {
+                continue;
+            }
+            let end = |error| letter_end_in(self.formats, error, key.what());
+            let map = SeqMap::of(key.bioseq(scope)).map_err(end)?;
+            let mut vector = RowVector::new(&map, aln.is_positive_strand(row));
+            // `CSeqVector` reads in `TSeqPos` (`RowVectors::read`).
+            aln.seq_string_reads(row, |from, to| vector.read(from as u32, to as u32))
+                .map_err(end)?;
+        }
+        Ok(())
+    }
+
     /// The letters of a row of the query `q_idx` and the subject `source` that reads the
     /// subject's letters `range` (from the first to the last, plus strand) with its rows on the
     /// strands `plus` (query, subject: plus where set; `AlnMap::seq_string` reads the strands of

@@ -4899,6 +4899,37 @@ pub(crate) fn section_aborts(
     Ok(stop == Some(super::query_anchored::MergeStop::Aborts))
 }
 
+/// The merged groups of the query-anchored section (`view`) of query `q_idx` whose display throws
+/// at a read of its rows' letters (`query_anchored::unread_groups`, `reads_throw` asked of each
+/// group's map): the section of `section_merge_stop`, with the arguments it takes, its HSPs
+/// `hsps_of` makes from it (the program's `section_hsps`). None for the pairwise view and a query
+/// without hits.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn section_unread_groups<E>(
+    view: PairwiseView,
+    sort: super::hit_sort::ReportSort,
+    q_idx: usize,
+    rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
+    subject_titles: &[Arc<[u8]>],
+    parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    hsps_of: impl FnOnce(&super::x_pairwise_par::QueryGroup<'_>) -> super::query_anchored::Hsps,
+    reads_throw: impl FnMut(&super::query_anchored::aln_vec::AlnMap<'_>) -> Result<bool, E>,
+) -> Result<Vec<usize>, E> {
+    if view == PairwiseView::Pairwise {
+        return Ok(Vec::new());
+    }
+    let Some(group) = blastp_report_group(
+        view.report_sort(sort),
+        q_idx,
+        rows,
+        subject_titles,
+        section_joins(parsed),
+    ) else {
+        return Ok(Vec::new());
+    };
+    super::query_anchored::unread_groups(&hsps_of(&group), reads_throw)
+}
+
 /// `section_aborts`'s section, where NCBI BLAST+'s merge stops (`query_anchored::merge_stop`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn section_merge_stop(
@@ -5029,8 +5060,8 @@ pub(crate) fn archive_section_aborts(
 /// or the section's rows' marked (`Hsps::set_other_query_rows`) and the subjects' rows of their
 /// found molecules `found` (`Hsps::set_subject_proteins`), as `write_anchored_section` marks
 /// them: one producer for the checks before the object's first byte (`archive_section_aborts`,
-/// `refuse_other_row_section`).
-fn archive_section_hsps(
+/// `refuse_other_row_section`, `section_unread_groups`).
+pub(crate) fn archive_section_hsps(
     num_alignments: usize,
     group: &super::x_pairwise_par::QueryGroup<'_>,
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],

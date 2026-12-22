@@ -3591,8 +3591,14 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
   version is in an earlier batch of the run's one scope, which the binder may repeat, or the binder repeats an earlier
   record of its batch, or another record has the skipped id). A repeat of a record with the version reads its earlier
   record's letters, where DUST tests its interval, and shares that record's binding: where DUST leaves those letters it
-  binds nothing, whatever its own letters are, and LOSAT writes the batch (review rvb5w4 L1'').
-- Rows `db.x73.bn.wsev2.*` (22; review rvb5w M2 and L1 of item b5-2w, 2026-12-22, frozen from the local NCBI BLAST+
+  binds nothing, whatever its own letters are, and LOSAT writes the batch (review rvb5w4 L1''). Where that record is in
+  an earlier batch of the run's one scope (`-subject`, outfmt 5), LOSAT no longer holds its letters and reads instead the
+  result of DUST that it noted of the record's own interval as the record was added: where the repeat's interval is that
+  one (equal lengths, or both past the `-query_loc` range's end) and DUST leaves it, LOSAT writes the batch, as NCBI does
+  (probe `eb_c_u_c` of review rvb5w5 with `BATCH_SIZE=100`: exit 0, no message); a repeat of such a record read in
+  another interval, or of one that DUST masks, is taken as masked, and LOSAT refuses where that decides (review rvb5w5
+  L1).
+- Rows `db.x73.bn.wsev2.*` (23; review rvb5w M2 and L1 of item b5-2w, 2026-12-22, frozen from the local NCBI BLAST+
   2.17.0 oracle, three runs alike, one without network; queries `qnn_wsev2_<cell>.fna`, the subject `snn_wsev2.fna` of
   local ids): `1c_u`, `u_1c` (`gb|KCW91004.1|` and `gb|KCW91004|`, in either order, DUST masking neither: the record
   without the version is 957 letters, re-frozen in review rvb5w3 M1') and `1c_uA`,
@@ -3602,7 +3608,10 @@ version (`x_GetSeqMatch` skips a match that the current one is better than); LOS
   with and without an accession), `s.us_1d.ql` and `s.1d_us.ql` (`-query_loc 200-500` skipping the 100 letters of the
   record without the version) and `s.us_w_1d.ql.b100` (that record in an earlier batch): NCBI writes each searched
   record with its own letters, and LOSAT writes them. The `losat-rejection` rows `s.u_1d.reject` (NCBI's warning) and
-  `s.1d_u.reject` (NCBI exit 3) hold the masked pair in one batch: LOSAT refuses.
+  `s.1d_u.reject` (NCBI exit 3) hold the masked pair in one batch: LOSAT refuses. `s.1c_u_1c.b100` (review rvb5w5 L1,
+  2026-12-23; probe `eb_c_u_c` of that review): `gb|KCW91004.1|` that DUST leaves, `gb|KCW91004|` and the same
+  `gb|KCW91004.1|` again, a batch for each record: the repeat reads the first record's letters (DUST leaves them), and
+  NCBI writes every batch without a message; LOSAT reads the result it noted of the first record and writes them.
 - Rows `db.x73.bn.wsev2.dsp.*` (10; review rvb5w3 H1 of item b5-2w, 2026-12-22, frozen from the local NCBI BLAST+
   2.17.0 oracle, three runs alike, one without network; `-query_loc 200-500`, which skips the 100 letters of
   `gb|KCW91004|`) against `kcd`, whose `gi|990001|gb|KCW91004|` has the display id `gb|KCW91004|`: `us_1d` (formats `0`

@@ -10659,16 +10659,22 @@ fn run_in_pool(
         };
         if written_before {
             if input_start > 0 {
-                // A `-subject` XML2 or JSON document whose start no call wrote yet: a post
-                // makes tied standard output write it first, as `QueryWarnings` does where the
-                // batch's call writes the warnings.
-                stream.start_xml2_before_posts(outputs, &output_formats, &batch_title_warnings)?;
+                // A `-subject` XML2 or JSON document whose start no call wrote yet: the first
+                // byte posted makes tied standard output write it first, as `QueryWarnings` does
+                // where the batch's call writes the warnings.
+                stream.posts_before_wait(
+                    outputs,
+                    &output_formats,
+                    &batch_title_warnings,
+                    archive,
+                )?;
+            } else {
+                crate::report::ostream::before_wait(
+                    &batch_title_warnings,
+                    &mut *outputs.diagnostics,
+                    archive,
+                )?;
             }
-            crate::report::ostream::before_wait(
-                &batch_title_warnings,
-                &mut *outputs.diagnostics,
-                archive,
-            )?;
         } else {
             batch_warnings_slice!()[0].append(&batch_title_warnings);
         }

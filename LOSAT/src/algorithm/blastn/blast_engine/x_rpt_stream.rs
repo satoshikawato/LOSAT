@@ -497,45 +497,59 @@ impl Stream {
         Ok(())
     }
 
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:258-280
     // NCBI reference (598d8ae6): c++/src/corelib/ncbidiag.cpp:6476-6493
-    /// The batch's posts made before its search (`ostream::before_wait`) with the start of the
-    /// run's XML2 or JSON document that no call has written yet (a `-subject` run holds its first
-    /// report): NCBI's `cerr` is tied to `cout`, so each post makes standard output write its
-    /// buffer, the start among it, first; a `-out` file is not tied and keeps the start
+    /// Writes the posts that a batch after the first makes before its search (`posts`: its
+    /// reader's messages, and its search strategy request's mark, which releases the request with
+    /// the `803.7` posts of the bytes that NCBI's stream replaced in it and any write fault of the
+    /// strategy file) where the run waits (`ostream::before_wait`), with the start of the run's
+    /// XML2 or JSON document that no call has written yet (a `-subject` run holds its first
+    /// report; NCBI's `PrintProlog` put the start in `cout`'s buffer): NCBI's `cerr` is tied to
+    /// `cout`, so the first byte posted makes standard output write its buffer, the start among
+    /// it, first (`query_warnings::write_tied`); a `-out` file is not tied and keeps the start
     /// (`ReportWrite::tied_to_posts`, the same rule as `blast_xml::StartFirst::flush`, which a
-    /// post written by a report call reaches). Nothing for a batch without a post's text.
-    pub(super) fn start_xml2_before_posts(
-        &mut self,
+    /// post written by a report call reaches). Posts that write nothing leave the start held.
+    pub(super) fn posts_before_wait(
+        &self,
         outputs: &mut ReportOutputs<'_>,
         output_formats: &[BlastnOutputFormat],
         posts: &crate::report::diag_log::Posts,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
     ) -> Result<()> {
         use crate::report::ostream::ReportWrite;
         let (Some(carry), Some(kind)) = (
             self.xml.as_ref(),
             output_formats.first().and_then(|format| format.xml2_kind()),
         ) else {
+            crate::report::ostream::before_wait(posts, &mut *outputs.diagnostics, archive)?;
             return Ok(());
         };
-        if posts.text_is_empty() {
-            return Ok(());
-        }
         // One format: more are never streamed (`Off::Outputs`).
-        let mut writer = crate::cli::NcbiOstream::sink(&mut outputs.formats[0].sink)?;
-        if !writer.tied_to_posts() {
-            return Ok(());
-        }
-        let mut start = Vec::new();
-        carry
-            .lock()
-            .expect("the carry")
-            .document
-            .start_at_stop(kind, &mut start);
-        if start.is_empty() {
-            return Ok(());
-        }
-        std::io::Write::write_all(&mut writer, &start)?;
-        std::io::Write::flush(&mut writer)?;
+        let sink = &mut outputs.formats[0].sink;
+        let mut start = || -> std::io::Result<()> {
+            let mut writer = crate::cli::NcbiOstream::sink(&mut *sink)?;
+            if !writer.tied_to_posts() {
+                return Ok(());
+            }
+            let mut start = Vec::new();
+            carry
+                .lock()
+                .expect("the carry")
+                .document
+                .start_at_stop(kind, &mut start);
+            if start.is_empty() {
+                return Ok(());
+            }
+            std::io::Write::write_all(&mut writer, &start)?;
+            std::io::Write::flush(&mut writer)
+        };
+        crate::report::query_warnings::write_tied(
+            posts,
+            &mut start,
+            &mut *outputs.diagnostics,
+            archive,
+        )?;
+        crate::report::ostream::sync_report()?;
         Ok(())
     }
 }

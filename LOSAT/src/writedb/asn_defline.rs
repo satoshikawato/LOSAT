@@ -6278,14 +6278,18 @@ fn leaf_reads(node: Option<(usize, &Value)>, rev: bool) -> LocReads {
     };
     let set = |s: Option<i32>| rev || s.is_some();
     let pos = |v: Option<&Value>| int_of(v).unwrap_or(0) as u32;
-    // A `Seq-interval`'s start (`from`) and stop (`to`, else `from`), its members read once.
+    // A `Seq-interval`'s start (its `from`) and stop (its `to`, else `from`).
+    let ends = |from: Option<&Value>, to: Option<&Value>| {
+        let from = pos(from);
+        (from, int_of(to).map_or(from, |n| n as u32))
+    };
+    // `ends` of a `Seq-interval`, its members read once.
     let interval = |iv: &Value| {
         let [from, to] = iv.members([
             member::seq_interval::FROM.index(),
             member::seq_interval::TO.index(),
         ]);
-        let from = pos(from);
-        (from, int_of(to).map_or(from, |n| n as u32))
+        ends(from, to)
     };
     let mut reads = LocReads {
         length_throws: false,
@@ -6311,8 +6315,8 @@ fn leaf_reads(node: Option<(usize, &Value)>, rev: bool) -> LocReads {
         let strand = strand_of(strand);
         reads.strand = Ok(leaf(strand));
         reads.set_strand = Ok(set(strand));
-        let from = pos(from);
-        (reads.start, reads.stop) = (Ok(from), Ok(int_of(to).map_or(from, |n| n as u32)));
+        let (start, stop) = ends(from, to);
+        (reads.start, reads.stop) = (Ok(start), Ok(stop));
     } else if c == member::seq_loc::PNT.index() {
         let [point, strand] = inner.members([
             member::seq_point::POINT.index(),

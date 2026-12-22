@@ -404,7 +404,8 @@ test("the saved copy goes to a folder that the user picks, or to the browser's d
     await expect(save).toHaveText('Save to folder…');
     await save.click();
     // The copy is written while Save and Delete are aria-disabled, from the press until the change that draws the note.
-    await workEnded(save.and(page.locator(':not([aria-disabled])')));
+    // The row is waited on, not Save: a copy found gone takes Save off the row, and the note below still fails at once.
+    await workEnded(page.getByTestId('example-refseq-16s-bacteria-row').filter({ hasNot: page.locator('[aria-disabled]') }));
     await expect(page.getByTestId('example-note')).toHaveText('Saved bacteria.16SrRNA.fna in picked.');
     const written = await page.evaluate(async () => {
       const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('picked');

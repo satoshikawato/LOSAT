@@ -805,11 +805,7 @@ impl Document {
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
     pub(super) fn remember_obj1_queries(&mut self, queries: Queries) {
         if self.writer.is_xml2() {
-            for (at, bioseq) in queries.bioseqs().into_iter().enumerate() {
-                for id in bioseq.ids() {
-                    self.scope_ids.obj1.add(id, at);
-                }
-            }
+            self.scope_ids.obj1 = std::cell::OnceCell::new();
             self.obj1_queries = Some(queries);
         }
     }
@@ -1686,9 +1682,10 @@ fn record_added_query(counts: &mut IndexedIds<usize>, best: &ParsedSeqId) {
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
 #[derive(Default)]
 struct ScopeIds {
-    /// Object 1's query Bioseqs (by index of `Queries::bioseqs`) under each of their Seq-ids
-    /// (`Document::remember_obj1_queries`).
-    obj1: MatchIndex,
+    /// Object 1's query Bioseqs (by index of `Queries::bioseqs`) under each of their Seq-ids,
+    /// made when an object after it first looks one up (`find_bioseq_by_id`): a document of one
+    /// object makes none.
+    obj1: std::cell::OnceCell<MatchIndex>,
     /// The Seq-ids of object 1's query locations whose sequence NCBI's scope found (the
     /// database's or a `-subject` Bioseq, `QueryEntry::found`), XML2/JSON only: the scope keeps
     /// the handle that it found for each across objects (`CScope_Impl::x_ClearCacheOnNewDS`
@@ -1714,9 +1711,19 @@ struct QueryScope<'a> {
 /// finds the same as `id` (`CScope` priority-1 lookup), among those of `id`'s keys
 /// (`ScopeIds::obj1`).
 fn find_bioseq_by_id<'a>(scope: &QueryScope<'a>, id: &ParsedSeqId) -> Option<Bioseq<'a>> {
-    scope
-        .ids
-        .obj1
+    if scope.obj1.is_empty() {
+        return None;
+    }
+    let index = scope.ids.obj1.get_or_init(|| {
+        let mut index = MatchIndex::default();
+        for (at, bioseq) in scope.obj1.iter().enumerate() {
+            for id in bioseq.ids() {
+                index.add(id, at);
+            }
+        }
+        index
+    });
+    index
         .first(id, |at| {
             scope.obj1[at]
                 .ids()

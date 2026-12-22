@@ -464,20 +464,7 @@ fn seqid_in(ids: &[ParsedSeqId], target: &ParsedSeqId) -> bool {
 pub fn compare(a: &ParsedSeqId, b: &ParsedSeqId) -> Sic {
     let yes_no = |matches: bool| if matches { Sic::Yes } else { Sic::No };
     if a.alternative() != b.alternative() {
-        let comparable = |id: &ParsedSeqId| {
-            matches!(
-                id,
-                ParsedSeqId::Genbank(_)
-                    | ParsedSeqId::Embl(_)
-                    | ParsedSeqId::Ddbj(_)
-                    | ParsedSeqId::Tpg(_)
-                    | ParsedSeqId::Tpe(_)
-                    | ParsedSeqId::Tpd(_)
-                    | ParsedSeqId::Gpipe(_)
-                    | ParsedSeqId::NamedAnnotTrack(_)
-            )
-        };
-        if !comparable(a) || !comparable(b) {
+        if !compared_across(a) || !compared_across(b) {
             return Sic::Diff;
         }
         return yes_no(textseq_match(a.textseq().unwrap(), b.textseq().unwrap()));
@@ -503,6 +490,24 @@ pub fn compare(a: &ParsedSeqId, b: &ParsedSeqId) -> Sic {
     }
 }
 
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:392-482
+/// Whether `compare` compares the text Seq-id `id` with those of other alternatives
+/// (`CSeq_id::Compare`'s alternatives whose Textseq-ids `Match` across): of the others, an id is
+/// compared with ids of its own alternative alone (`Sic::Diff` across).
+fn compared_across(id: &ParsedSeqId) -> bool {
+    matches!(
+        id,
+        ParsedSeqId::Genbank(_)
+            | ParsedSeqId::Embl(_)
+            | ParsedSeqId::Ddbj(_)
+            | ParsedSeqId::Tpg(_)
+            | ParsedSeqId::Tpe(_)
+            | ParsedSeqId::Tpd(_)
+            | ParsedSeqId::Gpipe(_)
+            | ParsedSeqId::NamedAnnotTrack(_)
+    )
+}
+
 // No NCBI counterpart: a necessary condition of `compare`'s `Yes`, to find the sequences of a
 // database that can be taken for one where a report joins following hits.
 /// Adds to `keys` the keys of `id`: two ids that `compare` finds the same (`Sic::Yes`) share at
@@ -521,65 +526,132 @@ fn match_keys_with(id: &ParsedSeqId, emit: impl FnMut(u64)) {
 }
 
 /// Calls `emit` for each key of [`match_keys`] as the hasher `H` hashes its values: keys that a
-/// caller compares with keys of the same `H` alone ([`MatchIndex`]) can take a hasher faster
-/// than [`match_keys`]'s, which other key sets share (`scope_keys`).
+/// caller compares with keys of the same `H` alone can take a hasher faster than
+/// [`match_keys`]'s, which other key sets share (`scope_keys`).
 pub(crate) fn match_keys_hashed<H: std::hash::Hasher + Default>(
     id: &ParsedSeqId,
     mut emit: impl FnMut(u64),
 ) {
     use std::hash::Hash;
-    let mut key = |parts: &[&[u8]]| {
+    match_key_values(id, |parts, _| {
         let mut hasher = H::default();
         parts.hash(&mut hasher);
         emit(hasher.finish());
-    };
+    });
+}
+
+/// What `compare` checks of two ids beyond the values of a [`match_keys`] key that they share
+/// ([`match_key_values`]), which [`MatchIndex`] keys as well.
+#[derive(Clone, Copy, Default)]
+struct KeyFields<'a> {
+    /// A value that the two ids have equal (0: none): a text Seq-id's alternative where `compare`
+    /// compares it with its own alternative alone (`compared_across`), a patent's kind of number
+    /// (`patent_match`).
+    exact: u8,
+    /// Of a name key: whether its id has an accession (`textseq_match` compares the names where
+    /// one of the two ids has none).
+    accession: Option<bool>,
+    /// The fields that `compare` checks where both ids have them (a text Seq-id's version, a PDB
+    /// id's `chain` and `chain-id`; `textseq_match`, `pdb_match`).
+    optional: [Option<OptionalField<'a>>; 2],
+}
+
+/// A field of [`KeyFields::optional`] as its id has it.
+#[derive(Clone, Copy)]
+enum OptionalField<'a> {
+    Int(Option<i32>),
+    Bytes(Option<&'a [u8]>),
+}
+
+/// Calls `key` for each key of [`match_keys`] with the values it hashes and the fields of `id`
+/// that `compare` checks beyond them ([`KeyFields`]).
+fn match_key_values(id: &ParsedSeqId, mut key: impl FnMut(&[&[u8]], KeyFields<'_>)) {
     let (mut first, mut second) = ([0; KEY_PART], [0; KEY_PART]);
+    let plain = KeyFields::default();
     match id {
-        ParsedSeqId::Local(tag) => key(&[b"local", &tag_part(tag, &mut first)]),
-        ParsedSeqId::Gibbsq(number) => key(&[b"gibbsq", &number.to_le_bytes()]),
-        ParsedSeqId::Gibbmt(number) => key(&[b"gibbmt", &number.to_le_bytes()]),
-        ParsedSeqId::Giim(giim) => key(&[b"giim", &giim.id.to_le_bytes()]),
+        ParsedSeqId::Local(tag) => key(&[b"local", &tag_part(tag, &mut first)], plain),
+        ParsedSeqId::Gibbsq(number) => key(&[b"gibbsq", &number.to_le_bytes()], plain),
+        ParsedSeqId::Gibbmt(number) => key(&[b"gibbmt", &number.to_le_bytes()], plain),
+        ParsedSeqId::Giim(giim) => key(&[b"giim", &giim.id.to_le_bytes()], plain),
         ParsedSeqId::Patent(patent) => {
-            let number = match &patent.cit.id {
-                PatentNumber::Number(number) | PatentNumber::AppNumber(number) => number,
+            let (number, kind) = match &patent.cit.id {
+                PatentNumber::Number(number) => (number, 1),
+                PatentNumber::AppNumber(number) => (number, 2),
             };
-            key(&[
-                b"patent",
-                &patent.seqid.to_le_bytes(),
-                &upper_part(&patent.cit.country, &mut first),
-                &upper_part(number, &mut second),
-            ])
+            key(
+                &[
+                    b"patent",
+                    &patent.seqid.to_le_bytes(),
+                    &upper_part(&patent.cit.country, &mut first),
+                    &upper_part(number, &mut second),
+                ],
+                KeyFields {
+                    exact: kind,
+                    ..plain
+                },
+            )
         }
-        ParsedSeqId::General(dbtag) => key(&[
-            b"general",
-            &upper_part(&dbtag.db, &mut first),
-            &tag_part(&dbtag.tag, &mut second),
-        ]),
-        ParsedSeqId::Gi(gi) => key(&[b"gi", &gi.to_le_bytes()]),
-        ParsedSeqId::Pdb(pdb) => key(&[b"pdb", &pdb.mol]),
+        ParsedSeqId::General(dbtag) => key(
+            &[
+                b"general",
+                &upper_part(&dbtag.db, &mut first),
+                &tag_part(&dbtag.tag, &mut second),
+            ],
+            plain,
+        ),
+        ParsedSeqId::Gi(gi) => key(&[b"gi", &gi.to_le_bytes()], plain),
+        ParsedSeqId::Pdb(pdb) => key(
+            &[b"pdb", &pdb.mol],
+            KeyFields {
+                optional: [
+                    Some(OptionalField::Int(pdb.chain)),
+                    Some(OptionalField::Bytes(pdb.chain_id.as_deref())),
+                ],
+                ..plain
+            },
+        ),
         _ => {
             let text = id
                 .textseq()
                 .expect("the other alternatives are text Seq-ids");
+            let fields = KeyFields {
+                exact: if compared_across(id) {
+                    0
+                } else {
+                    id.alternative()
+                },
+                optional: [Some(OptionalField::Int(text.version)), None],
+                ..plain
+            };
             if let Some(accession) = &text.accession {
-                key(&[b"accession", &upper_part(accession, &mut first)]);
+                key(&[b"accession", &upper_part(accession, &mut first)], fields);
             }
             if let Some(name) = &text.name {
-                key(&[b"name", &upper_part(name, &mut first)]);
+                let accession = Some(text.accession.is_some());
+                let fields = KeyFields {
+                    accession,
+                    ..fields
+                };
+                key(&[b"name", &upper_part(name, &mut first)], fields);
             }
         }
     }
 }
 
 // No NCBI counterpart: NCBI scans its lists of Seq-ids for the first that `CSeq_id::Match`es an id
-// (a scope's Bioseqs, the queries of a report); LOSAT asks the ids of a list that share a key.
-/// The entries of a list (by their index in it, added in order) under the [`match_keys`] of their
-/// Seq-ids, for the first entry whose Seq-id `compare` finds the same as an id (`Sic::Yes`): two
-/// such ids share a key, so [`MatchIndex::first`] tests the entries of the id's keys alone, each
-/// key's in order, and finds the entry that a scan of the whole list in order finds, in time that
-/// does not grow with the list. An id without a key (a text Seq-id with neither an accession nor a
-/// name, which `compare` finds the same as no id) finds none, as the scan does. The keys are
-/// compared with the index's own alone: the faster hasher (`match_keys_hashed`).
+// (a scope's Bioseqs, the queries of a report); LOSAT asks the ids of a list that it can match.
+/// The entries of a list (by their index in it, added in order) under keys of their Seq-ids, for
+/// the first entry whose Seq-id `compare` finds the same as an id (`Sic::Yes`): an entry's keys
+/// and a looked-up id's share one exactly where `compare` finds the two ids the same (but for a
+/// collision of their 64-bit hashes), so [`MatchIndex::first`] tests the entries of the id's keys
+/// alone, each key's in order, and finds the entry that a scan of the whole list in order finds,
+/// testing only entries that match the id. Each key is a [`match_keys`] key with what `compare`
+/// checks beyond it ([`KeyFields`]): a field that `compare` checks only where both ids have it (a
+/// version, a PDB chain) keys an entry under its value (or none) and under any value, and a
+/// looked-up id under its value and none where it has one, else under any value; a name key
+/// keys an entry under whether its id has an accession, and an id with an accession looks up
+/// the names of entries without one alone. An id without a key (a text Seq-id with neither an
+/// accession nor a name, which `compare` finds the same as no id) finds none, as the scan does.
 #[derive(Default)]
 pub(crate) struct MatchIndex {
     /// Each key's first and last node (`nodes`).
@@ -591,13 +663,103 @@ pub(crate) struct MatchIndex {
 /// [`MatchIndex::nodes`]' next node after a key's last.
 const NO_NODE: usize = usize::MAX;
 
+/// One of the values that a [`MatchIndex`] key takes of a [`KeyFields`] part.
+#[derive(Clone, Copy)]
+enum KeyChoice<'a> {
+    /// The part is not one of this key's.
+    Unused,
+    /// An optional field that the id lacks.
+    Absent,
+    /// An optional field of any value (an entry's key for ids that lack the field).
+    Any,
+    Int(i32),
+    Bytes(&'a [u8]),
+    /// Whether a name key's id has an accession.
+    Accession(bool),
+}
+
+impl<'a> KeyChoice<'a> {
+    /// The values that a key takes of the optional field `field` (`None`: not one of the key's
+    /// parts) as an entry's key (its value or none, and any value) or a lookup's (`lookup`: its
+    /// value and none where it has one, else any value).
+    fn of_optional(field: Option<OptionalField<'a>>, lookup: bool) -> ([Self; 2], usize) {
+        use KeyChoice::{Absent, Any, Bytes, Int, Unused};
+        let own = match field {
+            None => return ([Unused, Unused], 1),
+            Some(OptionalField::Int(value)) => value.map(Int),
+            Some(OptionalField::Bytes(value)) => value.map(Bytes),
+        };
+        match (lookup, own) {
+            (false, own) => ([own.unwrap_or(Absent), Any], 2),
+            (true, Some(own)) => ([own, Absent], 2),
+            (true, None) => ([Any, Unused], 1),
+        }
+    }
+
+    /// Adds the value to the hash of a key.
+    fn write_to(self, hasher: &mut rustc_hash::FxHasher) {
+        use std::hash::{Hash, Hasher};
+        match self {
+            KeyChoice::Unused => {}
+            KeyChoice::Absent => hasher.write_u8(0),
+            KeyChoice::Any => hasher.write_u8(1),
+            KeyChoice::Int(value) => {
+                hasher.write_u8(2);
+                hasher.write_i32(value);
+            }
+            KeyChoice::Bytes(bytes) => {
+                hasher.write_u8(3);
+                bytes.hash(hasher);
+            }
+            KeyChoice::Accession(has) => hasher.write_u8(4 + u8::from(has)),
+        }
+    }
+}
+
 impl MatchIndex {
+    /// Calls `emit` with the keys of `id` as an entry's (`lookup` false) or as the keys that a
+    /// lookup of `id` reads ([`MatchIndex`]).
+    fn keys(id: &ParsedSeqId, lookup: bool, mut emit: impl FnMut(u64)) {
+        use std::hash::{Hash, Hasher};
+        match_key_values(id, |parts, fields| {
+            let mut hasher = rustc_hash::FxHasher::default();
+            parts.hash(&mut hasher);
+            if fields.exact != 0 {
+                hasher.write_u8(fields.exact);
+            }
+            // A name key: an entry's under whether its id has an accession; a lookup of an id
+            // with one reads the names of ids without one alone (two accessions are compared
+            // where both ids have one), of an id without one both.
+            let accession = match (fields.accession, lookup) {
+                (None, _) => ([KeyChoice::Unused; 2], 1),
+                (Some(has), false) => ([KeyChoice::Accession(has); 2], 1),
+                (Some(true), true) => ([KeyChoice::Accession(false); 2], 1),
+                (Some(false), true) => {
+                    ([KeyChoice::Accession(false), KeyChoice::Accession(true)], 2)
+                }
+            };
+            let first = KeyChoice::of_optional(fields.optional[0], lookup);
+            let second = KeyChoice::of_optional(fields.optional[1], lookup);
+            for &a in &accession.0[..accession.1] {
+                for &b in &first.0[..first.1] {
+                    for &c in &second.0[..second.1] {
+                        let mut key = hasher.clone();
+                        a.write_to(&mut key);
+                        b.write_to(&mut key);
+                        c.write_to(&mut key);
+                        emit(key.finish());
+                    }
+                }
+            }
+        });
+    }
+
     /// Adds the entry `entry` under the keys of its Seq-id `id`. Entries are added in increasing
     /// order; an entry may be added under several Seq-ids (the ids of one Bioseq), and under a key
     /// that two of them share once.
     pub(crate) fn add(&mut self, id: &ParsedSeqId, entry: usize) {
         let MatchIndex { chains, nodes } = self;
-        match_keys_hashed::<rustc_hash::FxHasher>(id, |key| {
+        Self::keys(id, false, |key| {
             let node = nodes.len();
             match chains.entry(key) {
                 std::collections::hash_map::Entry::Vacant(chain) => {
@@ -627,7 +789,7 @@ impl MatchIndex {
         mut matches: impl FnMut(usize) -> bool,
     ) -> Option<usize> {
         let mut least: Option<usize> = None;
-        match_keys_hashed::<rustc_hash::FxHasher>(id, |key| {
+        Self::keys(id, true, |key| {
             let mut node = self.chains.get(&key).map_or(NO_NODE, |&(first, _)| first);
             while node != NO_NODE {
                 let (entry, next) = self.nodes[node];

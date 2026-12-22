@@ -629,6 +629,15 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
             db: None,
             release: None,
         }),
+        // Chains of one PDB molecule: a chain-id alone, a chain alone, both.
+        pdb("1ABC", None, Some("A")),
+        pdb("1ABC", None, Some("B")),
+        pdb("1ABC", Some(65), None),
+        pdb("1ABC", Some(65), Some("B")),
+        // Versions and names of one accession; a name with and without an accession.
+        ParsedSeqId::Genbank(text(Some("AB000015"), Some("LOCUS1"), Some(3))),
+        ParsedSeqId::Ddbj(text(None, Some("locus1"), Some(2))),
+        ParsedSeqId::Embl(text(Some("AB000017"), Some("LOCUS1"), None)),
     ];
     let same = |a: &ParsedSeqId, b: &ParsedSeqId| compare(a, b) == Sic::Yes;
     // Entries of one id, added one by one; every id is looked up after each add, with the test
@@ -675,4 +684,87 @@ fn match_index_finds_the_first_entry_that_a_scan_finds() {
     assert!(ids
         .iter()
         .all(|id| !same(&ids[13], id) && !same(id, &ids[13])));
+}
+
+// No NCBI counterpart: a `MatchIndex` lookup tests an entry exactly where `compare` finds the two
+// Seq-ids the same (`Sic::Yes`), so entries that share a `match_keys` key without matching the id
+// (chains of one PDB molecule, versions of one accession, a name of an id with an accession
+// against an id with another accession, RefSeq against GenBank, a patent's number against its
+// application number) are not walked.
+#[test]
+fn match_index_tests_only_entries_that_match() {
+    use crate::seqid::model::IdPat;
+    let text = |accession: Option<&str>, name: Option<&str>, version: Option<i32>| TextseqId {
+        name: name.map(|s| s.as_bytes().to_vec()),
+        accession: accession.map(|s| s.as_bytes().to_vec()),
+        release: None,
+        version,
+    };
+    let pdb = |mol: &str, chain: Option<i32>, chain_id: Option<&str>| {
+        ParsedSeqId::Pdb(PdbSeqId {
+            mol: mol.as_bytes().to_vec(),
+            chain,
+            rel: None,
+            chain_id: chain_id.map(|id| id.as_bytes().to_vec()),
+        })
+    };
+    let patent = |number: PatentNumber| {
+        ParsedSeqId::Patent(PatentSeqId {
+            seqid: 1,
+            cit: IdPat {
+                country: b"US".to_vec(),
+                id: number,
+                doc_type: None,
+            },
+        })
+    };
+    let mut ids = Vec::new();
+    for chain in [None, Some(65), Some(66)] {
+        for chain_id in [None, Some("A"), Some("B")] {
+            ids.push(pdb("1ABC", chain, chain_id));
+        }
+    }
+    ids.push(pdb("1abc", Some(65), Some("A")));
+    for accession in [None, Some("AB000015"), Some("ab000015"), Some("AB000016")] {
+        for name in [None, Some("LOCUS1"), Some("locus2")] {
+            for version in [None, Some(1), Some(2)] {
+                let id = text(accession, name, version);
+                ids.push(ParsedSeqId::Genbank(id.clone()));
+                ids.push(ParsedSeqId::Tpe(id.clone()));
+                ids.push(ParsedSeqId::Other(id.clone()));
+                ids.push(ParsedSeqId::Swissprot(id));
+            }
+        }
+    }
+    ids.push(patent(PatentNumber::Number(b"123".to_vec())));
+    ids.push(patent(PatentNumber::AppNumber(b"123".to_vec())));
+    ids.push(patent(PatentNumber::Number(b"124".to_vec())));
+    ids.push(ParsedSeqId::Local(ObjectId::Str(b"5".to_vec())));
+    ids.push(ParsedSeqId::Local(ObjectId::Id(5)));
+    ids.push(ParsedSeqId::Local(ObjectId::Str(b"05".to_vec())));
+    ids.push(ParsedSeqId::General(Dbtag {
+        db: b"db".to_vec(),
+        tag: ObjectId::Str(b"Tag".to_vec()),
+    }));
+    ids.push(ParsedSeqId::General(Dbtag {
+        db: b"DB".to_vec(),
+        tag: ObjectId::Str(b"TAG".to_vec()),
+    }));
+    let mut tested = 0;
+    for entry in &ids {
+        let mut index = MatchIndex::default();
+        index.add(entry, 0);
+        for probe in &ids {
+            let mut walked = false;
+            index.first(probe, |_| {
+                walked = true;
+                false
+            });
+            let same = compare(entry, probe) == Sic::Yes;
+            assert_eq!(walked, same, "entry {entry:?}, lookup {probe:?}");
+            tested += usize::from(same);
+        }
+    }
+    // Every pair of the same id and more: the lists hold matches of each kind.
+    assert!(tested > ids.len());
 }

@@ -1056,10 +1056,22 @@ impl<R: Read> FastaReader<R> {
     /// `-parse_deflines` (`IdScope::add_record`): the record's letters are complete and its letters
     /// in `seq_data` are in upper case, whether or not they are packed next; its mark takes each
     /// gap as the run that the record gets for it next (`RecordMark::new_in`, through the reader's
-    /// piece). Cold: no reader without the option has an id scope. A record that the scope finds
-    /// as another record of the other role is read as a record of its own (`Collision::Differs`;
-    /// the search resolves it, `query_batch::SubjectFinds::resolve`).
+    /// piece). A record that the scope finds as another record of the other role is read as a
+    /// record of its own (`Collision::Differs`; the search resolves it,
+    /// `query_batch::SubjectFinds::resolve`). Only a reader with an id scope (the option's) calls
+    /// the rest (`add_record_to_id_scope`), out of line: the end of a record, which every record
+    /// runs, holds none of the mark's code.
     fn add_to_id_scope(&mut self) {
+        if self.id_scope.is_some() {
+            self.add_record_to_id_scope();
+        }
+    }
+
+    /// [`FastaReader::add_to_id_scope`] of a reader with an id scope. Cold: no reader without
+    /// `-parse_deflines` has one.
+    #[cold]
+    #[inline(never)]
+    fn add_record_to_id_scope(&mut self) {
         use crate::seqid::id_scope::{Collision, RecordMark};
         let (Some((scope, piece)), Some(believed)) = (&mut self.id_scope, &mut self.believed)
         else {

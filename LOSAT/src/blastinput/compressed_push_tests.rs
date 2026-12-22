@@ -684,8 +684,7 @@ fn zstd_frames_with_a_large_window_are_read_in_one_pass() {
 // refused as before, with the window's words: the probe's C (no content size), F (a content size
 // of 16,385, also in a 2-byte field) and H (a frame of 16,385 bytes), each exit status 6 in
 // makeblastdb ("Frame requires too much memory for decoding"); window log 32 (libzstd's largest
-// is 31); the Reserved bit set (makeblastdb: "Unsupported frame parameter", exit status 6); A cut
-// short at every byte; a block of the reserved type. A frame read in one pass whose content is
+// is 31); A cut short at every byte; a block of the reserved type. A frame read in one pass whose content is
 // not its content size fails (the probe's K, makeblastdb "Corrupted block detected", exit status
 // 6), as does the zstd CLI's frame of `prot.faa.zst` (no content size) with a window of log 28.
 #[test]
@@ -721,10 +720,6 @@ fn zstd_frames_not_read_in_one_pass_keep_the_window_refusal() {
     assert_eq!(frame_h.len(), 16_385);
     refused(&frame_h, "H");
     refused(&sized_frame(WINDOW_LOG_32, &a), "window log 32");
-    refused(
-        &windowed_frame(0x08, WINDOW_LOG_28, Some(a.len() as u32), &[Block::Raw(&a)]).0,
-        "Reserved bit",
-    );
     let frame_a = sized_frame(WINDOW_LOG_28, &a);
     for cut in 10..frame_a.len() {
         refused(&frame_a[..cut], &format!("A cut at {cut}"));
@@ -739,6 +734,49 @@ fn zstd_frames_not_read_in_one_pass_keep_the_window_refusal() {
     assert_eq!(cli[4], 0x04);
     let windowed = [&cli[..5], &[WINDOW_LOG_28], &cli[6..]].concat();
     refused(&windowed, "prot.faa.zst, window log 28");
+}
+
+// LOSAT: a frame whose Frame_Header_Descriptor has the Reserved bit set is refused once its header
+// is whole, whatever it declares after that bit, as libzstd refuses it before its window, its
+// dictionary and its content size (`refuse_reserved_bit`): the probe's R1 (window log 20) and R2
+// (window log 28), each exit status 6 in makeblastdb 2.17.0 ("Unsupported frame parameter",
+// probe of 2026-12-22, line RL4, item zstd-single-pass-window), a single-segment frame, window
+// log 32, a Dictionary_ID; the first frame or one after a frame or a skippable frame (makeblastdb
+// reads the first frame only, `PD-LOSAT-NCBI-DEFECTS` exception 7; the zstd CLI refuses such a
+// later frame too). R1 without the bit is read, and a header cut short fails as before, before
+// the bit is looked at.
+#[test]
+fn zstd_frames_with_the_reserved_bit_set_are_refused() {
+    const WORDS: &str = "a zstd frame's header has the Reserved bit set";
+    let r = record("r1", 100);
+    let sized = |flags: u8, window: u8| {
+        windowed_frame(flags, window, Some(r.len() as u32), &[Block::Raw(&r)]).0
+    };
+    let r1 = sized(0x08, WINDOW_LOG_20);
+    assert_eq!(r1.len(), 118);
+    assert_eq!(&r1[..6], &[0x28, 0xB5, 0x2F, 0xFD, 0x88, WINDOW_LOG_20]);
+    let r2 = sized(0x08, WINDOW_LOG_28);
+    let single_segment = [&r1[..4], &[0x28 | 0x80], &r1[6..]].concat();
+    let dictionary = [&r1[..4], &[0x08 | 0x01, WINDOW_LOG_20, 0x07], &r1[6..]].concat();
+    let usual = sized(0, WINDOW_LOG_20);
+    let skip = skippable_frame(b"skip");
+    let cases = [
+        ("R1", r1.clone()),
+        ("R2", r2),
+        ("single segment", single_segment),
+        ("window log 32", sized(0x08, WINDOW_LOG_32)),
+        ("a Dictionary_ID", dictionary),
+        ("after a frame", [&usual[..], &r1].concat()),
+        ("after a skippable frame", [&skip[..], &r1].concat()),
+    ];
+    for (case, bytes) in cases {
+        assert_eq!(words(checked(Compression::Zstd, &bytes)), WORDS, "{case}");
+    }
+    assert_eq!(checked(Compression::Zstd, &usual), Ok(r.clone()));
+    for cut in 5..10 {
+        let said = words(checked(Compression::Zstd, &r1[..cut]));
+        assert_ne!(said, WORDS, "R1 cut at {cut}");
+    }
 }
 
 // LOSAT: what follows a frame read in one pass is read from where that frame ends, as after a frame

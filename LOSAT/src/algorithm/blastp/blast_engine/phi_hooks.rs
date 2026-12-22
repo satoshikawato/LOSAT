@@ -293,7 +293,8 @@ impl PhiCall {
     /// item PS8b): each batch's occurrences' lists one after the other, as the reports write them
     /// (`report::phi_round`), the positions of each searched query's occurrences, all of them
     /// (`FormatObserver::phi_pattern_positions`), and the occurrence of each row for the records
-    /// (`FormatObserver::phi_occurrences`).
+    /// (`FormatObserver::phi_occurrences`), which it returns beside the rows for the tables'
+    /// values (`SubjectScores::of_occurrences`).
     #[cold]
     #[inline(never)]
     #[allow(clippy::type_complexity)]
@@ -304,7 +305,7 @@ impl PhiCall {
             usize,
         ) -> Result<Vec<crate::report::PairwiseHit>>,
         observer: Option<&mut (dyn crate::api::local_blast::FormatObserver + Send + '_)>,
-    ) -> Result<Vec<crate::report::PairwiseHit>> {
+    ) -> Result<(Vec<crate::report::PairwiseHit>, Vec<u32>)> {
         let (mut rows, mut occurrences, mut positions) = (Vec::new(), Vec::new(), Vec::new());
         for batch in self.batches.iter() {
             let Some(search) = self.search_of(batch) else {
@@ -334,9 +335,9 @@ impl PhiCall {
             for (query, positions) in positions {
                 observer.phi_pattern_positions(query, positions);
             }
-            observer.phi_occurrences(occurrences);
+            observer.phi_occurrences(occurrences.clone());
         }
-        Ok(rows)
+        Ok((rows, occurrences))
     }
 
     /// The pattern occurrences of query `q_idx` (0 for a query that is not searched).

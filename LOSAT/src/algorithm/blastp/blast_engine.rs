@@ -12833,7 +12833,7 @@ where
                         let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
                             row_inputs.build(lists, first, &set.engine_counts)
                         };
-                        phi.library_rows(&rows_of_lists, None)?
+                        phi.library_rows(&rows_of_lists, None)?.0
                     }
                     None => row_inputs.rows(
                         &set.hit_lists,
@@ -14112,9 +14112,15 @@ fn prefetch_call<'a>(
             && format_plans
                 .iter()
                 .any(|report| matches!(report, BlastpReport::Pairwise(_))));
-    // PHI-BLAST's rows by occurrence (`PhiCall::library_rows`).
+    // PHI-BLAST's rows by occurrence (`PhiCall::library_rows`), and the occurrence of each.
+    let mut phi_occurrences = None;
     let pairwise_hits = match phi_call.as_ref().filter(|_| rows_up_front) {
-        Some(phi) => Some(phi.library_rows(&rows_of_lists, outputs.observer.as_deref_mut())?),
+        Some(phi) => {
+            let (rows, occurrences) =
+                phi.library_rows(&rows_of_lists, outputs.observer.as_deref_mut())?;
+            phi_occurrences = Some(occurrences);
+            Some(rows)
+        }
         None if rows_up_front => Some(rows_of(0..hit_lists.len())?),
         None => None,
     };
@@ -14457,7 +14463,7 @@ fn prefetch_call<'a>(
                 let rows_of_lists = |lists: &[Option<BlastpHitList>], first: usize| {
                     row_inputs.build(lists, first, &engine_counts)
                 };
-                phi.library_rows(&rows_of_lists, None)?
+                phi.library_rows(&rows_of_lists, None)?.0
             }
             None => row_inputs.rows(&hit_lists, 0..hit_lists.len(), &engine_counts)?,
         })),
@@ -14500,7 +14506,7 @@ fn prefetch_call<'a>(
                 observer.found_subjects(subjects);
             }
         }
-        if let (Some(observer), None) = (outputs.observer.as_deref_mut(), phi_call.as_ref()) {
+        if let Some(observer) = outputs.observer.as_deref_mut() {
             if observer.wants_subject_scores() {
                 let placements = &ranges.query_input.placements;
                 let records: Vec<usize> = query_lengths
@@ -14510,18 +14516,31 @@ fn prefetch_call<'a>(
                     .collect();
                 let lengths =
                     crate::blastinput::query_batch::shown_lengths(reports.query_scopes, &records);
-                observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
-                    pairwise_hits,
-                    &crate::report::subject_scores::TableReport {
-                        sort: args.sort,
-                        tblastx: false,
-                        reads: crate::report::subject_scores::RowReads::All,
-                        parsed: listed_titles
-                            .as_ref()
-                            .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice()),
-                    },
-                    |q_idx| lengths[q_idx],
-                ));
+                let report = crate::report::subject_scores::TableReport {
+                    sort: args.sort,
+                    tblastx: false,
+                    reads: crate::report::subject_scores::RowReads::All,
+                    parsed: listed_titles
+                        .as_ref()
+                        .map_or(records_parsed.as_slice(), |titles| titles.parsed.as_slice()),
+                };
+                let length = |q_idx: usize| lengths[q_idx];
+                // PHI-BLAST's round: a table per pattern occurrence (`report::phi_round`).
+                observer.subject_scores(match phi_occurrences.as_deref() {
+                    Some(occurrences) => {
+                        crate::report::subject_scores::SubjectScores::of_occurrences(
+                            pairwise_hits,
+                            occurrences,
+                            &report,
+                            length,
+                        )
+                    }
+                    None => crate::report::subject_scores::SubjectScores::of_hits(
+                        pairwise_hits,
+                        &report,
+                        length,
+                    ),
+                });
             }
         }
     }

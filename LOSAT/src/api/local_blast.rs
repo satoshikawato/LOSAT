@@ -1129,8 +1129,11 @@ pub trait FormatObserver {
     /// The values of NCBI's description table (`-sorthits`) of each subject of the final hit list
     /// (`ReportOutputs::hits`), in the order of the subjects' first HSPs, whatever the formats and
     /// `-num_descriptions` are. The call comes once for a hit list, after it, with
-    /// `ReportOutputs::hits` and `wants_subject_scores` only, and not in a PHI-BLAST call, whose
-    /// queries have a table per pattern occurrence.
+    /// `ReportOutputs::hits` and `wants_subject_scores` only. In a PHI-BLAST call, whose queries
+    /// have a table per pattern occurrence, the values are those of each occurrence's table, made
+    /// by the same functions over the occurrence's HSPs (`SubjectScores::occurrence`), in the order
+    /// of the hit list's occurrences (`phi_occurrences`); psiblast's outfmt 0 writes only their
+    /// Max Score and E value (it does not take `-sorthits`).
     fn subject_scores(&mut self, _scores: Vec<SubjectScores>) {}
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:537-543

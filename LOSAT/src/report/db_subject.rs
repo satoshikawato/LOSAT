@@ -182,8 +182,8 @@ pub fn forced_accession<'a>(
 /// organism report leaving its HSPs out (`report::tax_report::TaxSubjects::throws`); the check of
 /// each query's hit list refuses it where NCBI shows it and another hit as one
 /// (`common::database::refuse_joined_hits`: a neighbour whose Seq-align id matches, and with
-/// `-sorthits` 1 to 4 in outfmt 0 to 4, any such hit where the lookup gives another sequence
-/// first, `ParsedSubject::scope_finds_none_of_other`).
+/// `-sorthits` 1 to 4 in outfmt 0 to 4, such a hit that the sort puts next to it where the lookup
+/// gives another sequence first, `ParsedSubject::scope_finds_none_of_other`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BioseqReads {
     pub taxonomy: bool,
@@ -6251,7 +6251,7 @@ impl ParsedSubject {
                 self.bioseq_load_throws_reason(self.resolution.found.as_ref(), None),
             );
         }
-        // The prefetch reads no taxids and sorts nothing (`BioseqReads`).
+        // The prefetch reads no taxids (`BioseqReads`).
         let reason = || {
             self.resolution
                 .found

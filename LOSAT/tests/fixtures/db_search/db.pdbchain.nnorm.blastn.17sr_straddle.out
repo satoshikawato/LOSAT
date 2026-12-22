@@ -1,0 +1,4 @@
+@HD	VN:1.2	GO:query
+@SQ	SN:1AB9_A	LN:660
+@PG	ID:0	VN:2.17.0+	CL:/home/kawato/micromamba/bin/blastn -db tests/db_search/pdbchain/pdbnnorm -query tests/db_search/pdbchain/q_pdb1ab1_straddle.fna -outfmt 17 SR -num_threads 1 	PN:blastn
+Query_1	0	1AB9_A	151	255	301M	*	0	0	*	*	AS:i:301	EV:f:2.43348e-162	NM:i:0	PI:f:100.00	BS:f:556.962

@@ -7,21 +7,22 @@
   still refuses it where NCBI stops: the default `saccver` of `-outfmt 6`, `7` and `10` (after
   NCBI's rows before the stop). It also still refuses it where NCBI shows it and another hit of the
   same query whose ID matches as one hit (that hit next to it in `-outfmt 0`, `5` and `13` to `16`
-  and in tables of `qcovs` or `qcovus`, or anywhere among the query's hits with `-sorthits 1` to `4`
-  in `-outfmt 0` to `4`, which can sort it next to that hit), with `-show_gis` in `-outfmt 0` to
+  and in tables of `qcovs` or `qcovus`, or next to it in the order of `-sorthits 1` to `4` in
+  `-outfmt 0` to `4`; where that order keeps the two apart, as `-sorthits 1` and `3` can, LOSAT
+  writes it as NCBI does), with `-show_gis` in `-outfmt 0` to
   `4`, in a minus-strand frame of `tblastn` and `tblastx` with an alignment field, and in `losat
   blast_formatter`, as NCBI's `blast_formatter` then asks NCBI's servers for the ID.
 - The search programs also write, as NCBI BLAST+ 2.17.0 writes it, a `-db` sequence whose Seq-align
   ID's lookup first gives another sequence that does not hold that ID (`lcl|300` after `bbs|300`,
   `lcl|CCC00003` after `gb|CCC00003.1|`, `gnl|BL_ORD_ID|4` of another sequence): NCBI BLAST+ gets no
   sequence for it either and writes it as above, and LOSAT refuses it where NCBI stops, as above.
-  With `-sorthits` LOSAT also writes it where no other hit of the query has a matching ID (`lcl|300`
-  never matches `bbs|300`). Before, LOSAT refused such a sequence in every format; `losat
+  With `-sorthits` LOSAT also writes it where the sort puts no hit of a matching ID next to it
+  (`lcl|300` never matches `bbs|300`). Before, LOSAT refused such a sequence in every format; `losat
   blast_formatter` still refuses it.
 - In `-outfmt 17` (SAM), such a sequence, a pdb ID without a chain and a sequence whose alignment
   `pdb` ID is looked up under another chain where no ID on the sequence matches (by which NCBI
   BLAST+ gets no sequence either) get no hard clip for the subject's letters after the alignment,
-  and `SQ` writes `N` for their letters, as NCBI BLAST+ does; before, LOSAT wrote the letters of the
-  last case. `SR` (the subject as the reference) is refused after the records of the queries before
-  it, where NCBI BLAST+ stops with a null pointer exception; before, LOSAT wrote the last case's
-  document.
+  and `SQ` writes `N` for their letters, as NCBI BLAST+ does; before, LOSAT wrote a hard clip after
+  the alignment of the last case and, with `SQ`, its letters. `SR` (the subject as the reference) is
+  refused after the records before it, where NCBI BLAST+ stops with a null pointer exception;
+  before, LOSAT wrote the last case's document.

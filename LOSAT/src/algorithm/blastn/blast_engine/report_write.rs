@@ -467,8 +467,8 @@ pub(super) fn write_sam(
     };
     if let Err(error) = added {
         // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:313-316
-        // `~CSAM_Formatter()` flushes all earlier queries' records accumulated before an
-        // exception unwinds the formatter.
+        // `~CSAM_Formatter()` flushes the records accumulated before an exception unwinds the
+        // formatter: those of the earlier queries and the query's own records before the throw.
         target.document.finish(writer)?;
         return Err(error);
     }

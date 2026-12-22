@@ -4,13 +4,6 @@
 //! BLAST-defined value and writes no report (`PD-LOSAT-PYTHON-BINDING-BOUNDARY`); what NCBI does
 //! not have, Arrow and pickle, stays here and out of `LOSAT/`.
 
-// No NCBI counterpart: the searches run in this module's process, so its Rust allocations take
-// LOSAT's allocator as the command's do (`LOSAT/src/main.rs`, `utils/x_alloc.rs`). It serves this
-// module's Rust code only; Python's objects keep Python's allocator, and no block crosses between
-// the two (the bindings copy into Python's objects).
-#[global_allocator]
-static ALLOC: losat::LosatAlloc = losat::LosatAlloc;
-
 mod search;
 mod table;
 

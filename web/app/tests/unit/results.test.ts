@@ -1759,7 +1759,7 @@ function runsStore(...items: AppState['runs'][number][]): Store<AppState> {
 // --- NCBI's "Download" of hit sequences as FASTA (SubjectTable, AlignmentsView) ---------------
 
 /** A file of NCBI's "Download" written for one subject (ui/fasta-files.ts). */
-const SAVED: SequencesSummary = { output: 'sequences', fileName: 'run-1.sequences.fa', role: 'subject', hsps: 2, sequences: 1, bytes: 520, notWritten: [], clipped: [] };
+const SAVED: SequencesSummary = { output: 'sequences', fileName: 'run-1.sequences.fa', role: 'subject', hsps: 2, sequences: 1, bytes: 520, notWritten: [] };
 const LOCAL_DATABASE: DatabaseSnapshot = { name: 'nt_small', kind: 'nucleotide', fileCount: 8, totalBytes: 4096, taxdb: false, sqlite: false };
 
 /** The FASTA files of the page as SubjectTable and AlignmentsView are given them: none written now, and `asked` the last one asked. */

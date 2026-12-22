@@ -5461,10 +5461,6 @@ fn open_search_database(
                     &mut *outputs.diagnostics,
                     diagnostics_archive,
                 ),
-                !resolved
-                    .rps_search
-                    .as_deref()
-                    .is_some_and(|rps| rps.domain_search),
             )?
             .showing_gis(args.show_gis)
             .after_calls(args.first_query_ordinal > 0)
@@ -5543,18 +5539,6 @@ fn open_search_database(
             ) {
                 rps_hooks::note_handle_sets(handle, rps, resolved, &database)?;
             }
-            crate::algorithm::common::database::check_formats_report_sums(
-                || database.pairwise_database(),
-                outputs
-                    .formats
-                    .iter_mut()
-                    .map(|format| (format.outfmt, &mut format.refusal)),
-                resolved.program_name(),
-            )?;
-            // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above)
-            // end the call here, before the search, as each one's run alone ended with its refusal
-            // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
-            outputs.end_if_all_failed()?;
             Some(database)
         }
         None => None,
@@ -7910,25 +7894,33 @@ fn search(
         )?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
-    // `blastinput::db_mask::DbMaskOption::resolve`)
+    // `algorithm::common::database::open_names_at_formatter`)
     // The formatter resolves the database masking (`-db_soft_mask`, `-db_hard_mask`; series NP,
-    // M4b) before its other work (`shared::resolve_database_masking`).
-    if let (Some(database), Some(option)) = (database, args.db_mask.as_ref()) {
-        let diagnostics = &mut *outputs.diagnostics;
-        let archive = args.archive.as_ref();
-        args.db_mask_resolved = crate::algorithm::common::database::resolve_database_masking(
-            database.seqdb(),
-            database.name(),
-            option,
-            args.app.name(),
+    // M4b) and opens each name of the database again (line D35-E1 step 3b) before its other work
+    // (`BlastpDatabase::open_at_formatter`).
+    if let Some(database) = database {
+        args.db_mask_resolved = database.open_at_formatter(
+            args.db_mask.as_ref(),
             args.app.ncbi_name(),
-            archive,
+            args.archive.as_ref(),
             args.strategy.as_ref(),
-            &mut |text| match archive {
-                Some(handle) => handle.write_warning(diagnostics, text),
-                None => diagnostics.write_all(text),
-            },
+            &mut *outputs.diagnostics,
         )?;
+        // LOSAT's refusal of the `-db` list's sums that the report formats 0 to 4 print, which
+        // NCBI computes where its formatter opens each name (`GetBlastDbInfo`): right after that
+        // opening (line D35-E1 step 3b; before it, at the open, an empty query ended at this
+        // refusal in place of `Query is Empty!`). Formats that have all failed alone at it end
+        // the call here, before the search, as each one's run alone ended with its refusal
+        // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
+        crate::algorithm::common::database::check_formats_report_sums(
+            || database.pairwise_database(),
+            outputs
+                .formats
+                .iter_mut()
+                .map(|format| (format.outfmt, &mut format.refusal)),
+            args.program_name(),
+        )?;
+        outputs.end_if_all_failed()?;
     }
     // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:225-227
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:773-789

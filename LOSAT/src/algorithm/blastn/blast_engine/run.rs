@@ -7041,18 +7041,6 @@ fn open_search_database(
                 args.dbsize.is_some_and(|size| size > 0),
                 args.app().name(),
             )?;
-            crate::algorithm::common::database::check_formats_report_sums(
-                || database.pairwise_database(),
-                outputs
-                    .formats
-                    .iter_mut()
-                    .map(|format| (format.outfmt, &mut format.refusal)),
-                args.app().name(),
-            )?;
-            // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above)
-            // end the call here, before the search, as each one's run alone ended with its refusal
-            // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
-            outputs.end_if_all_failed()?;
             Some(database)
         }
         None => None,
@@ -7959,30 +7947,36 @@ fn search(
         Subjects::Records(_) => mb_index::MegablastIndex::NotUsed,
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
-    // `blastinput::db_mask::DbMaskOption::resolve`)
+    // `algorithm::common::database::open_names_at_formatter`)
     // The formatter resolves the database masking (`-db_soft_mask`, `-db_hard_mask`): its warning
-    // (one diagnostic, which the archive saves as one message) or its database error, before its
-    // other work; the archive and the search strategy write the result's program options.
-    if let (Subjects::Database(database), Some(option)) = (subjects, args.db_mask.option()) {
-        let archive = args.archive.clone();
-        let diagnostics = &mut *outputs.diagnostics;
-        let resolved =
-            database.resolve_mask_option(&option, args.app().ncbi_name(), &mut |text| {
-                match &archive {
-                    Some(handle) => handle.write_warning(diagnostics, text),
-                    None => diagnostics.write_all(text),
-                }
-            })?;
-        crate::algorithm::common::database::note_archive_database_masking(
+    // (one diagnostic, which the archive saves as one message), then it opens each name of the
+    // database again (its lines, its error: line D35-E1 step 3b), then the mask's details in each
+    // (their database error), before its other work; the archive and the search strategy write
+    // the result's program options.
+    if let Subjects::Database(database) = subjects {
+        let option = args.db_mask.option();
+        args.db_mask_resolved = database.open_at_formatter(
+            option.as_ref(),
+            args.app().ncbi_name(),
             args.archive.as_ref(),
             args.strategy.as_ref(),
-            resolved
-                .as_ref()
-                .map(crate::blastinput::db_mask::ResolvedMask::archive_params)
-                .unwrap_or_default(),
-            option.strategy_params(resolved.as_ref()),
+            &mut *outputs.diagnostics,
         )?;
-        args.db_mask_resolved = resolved;
+        // LOSAT's refusal of the `-db` list's sums that the report formats 0 to 4 print, which
+        // NCBI computes where its formatter opens each name (`GetBlastDbInfo`): right after that
+        // opening (line D35-E1 step 3b; before it, at the open, an empty query ended at this
+        // refusal in place of `Query is Empty!`). Formats that have all failed alone at it end
+        // the call here, before the search, as each one's run alone ended with its refusal
+        // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
+        crate::algorithm::common::database::check_formats_report_sums(
+            || database.pairwise_database(),
+            outputs
+                .formats
+                .iter_mut()
+                .map(|format| (format.outfmt, &mut format.refusal)),
+            args.app().name(),
+        )?;
+        outputs.end_if_all_failed()?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:129-136
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:773-789

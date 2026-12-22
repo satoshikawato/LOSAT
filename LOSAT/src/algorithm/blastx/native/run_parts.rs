@@ -290,8 +290,8 @@ impl OptionHandlers {
 /// Open the database of `-db` (`None` without one) once the options are processed: restricted to
 /// the taxid or seqid list `list`, its posts written to `stderr` (and the message log of the BLAST
 /// archive `archive`), its list and statistics noted in the requests of the archive and of the
-/// search strategy `strategy`, and the command line's format `outfmt_bytes` checked against its
-/// report sums.
+/// search strategy `strategy`, with the scope's flags of the command line's format `outfmt_bytes`
+/// (its report sums are checked where the formatter opens each name, `run_inner`).
 pub(super) fn open_database(
     args: &BlastxArgs,
     settings: &ApplicationSettings,
@@ -353,15 +353,6 @@ pub(super) fn open_database(
         false,
         rps || args.searchsp.is_some_and(|space| space != 0),
         !rps && args.dbsize.is_some_and(|size| size > 0),
-        program.refusal,
-    )?;
-    crate::algorithm::common::database::check_formats_report_sums(
-        || database.pairwise_database(),
-        // The command line's one format fails the call.
-        [(
-            outfmt_bytes,
-            &mut crate::api::local_blast::FormatRefusal::FailsCall,
-        )],
         program.refusal,
     )?;
     Ok(Some(database))

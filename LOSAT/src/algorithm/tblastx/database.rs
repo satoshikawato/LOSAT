@@ -125,8 +125,7 @@ impl TblastxDatabase {
 
     /// Opens the nucleotide database `name` as NCBI's `CSearchDatabase` opens it
     /// (`common::database::open_database`). The total length is NCBI's `Int8`, which the engine
-    /// holds as such (`SubjectSetNumbers::total`) on every target. The reads at the formatter
-    /// are made too (`read_at_formatter`), as a search makes them before it searches.
+    /// holds as such (`SubjectSetNumbers::total`) on every target. The formatter's opening of each name and its reads are made too (`open_at_formatter`, `read_at_formatter`), as a search makes them before it searches.
     #[cfg(test)]
     pub(crate) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         let database = Self::open_restricted(
@@ -138,6 +137,7 @@ impl TblastxDatabase {
             crate::blastinput::app::Program::Tblastx,
             None,
         )?;
+        database.open_at_formatter(None, "tblastx", None, None, &mut std::io::sink())?;
         database.read_at_formatter()?;
         Ok(database)
     }
@@ -172,7 +172,6 @@ impl TblastxDatabase {
             diagnostics,
             app.name(),
             app.ncbi_name(),
-            true,
         )?;
         // TBLASTX has no Gumbel block: the setup of a batch with a valid context divides by the
         // statistics' number of sequences, a count of 0 LOSAT's refusal there
@@ -302,18 +301,20 @@ impl TblastxDatabase {
         shared::pairwise_database_masked(&self.db, mask.map(|mask| mask.shown.as_slice()))
     }
 
-    /// The formatter's step of the database masking `option` (`shared::resolve_database_masking`;
-    /// series NP, M4b PR 2): its warning goes to `diagnostics` (as one message of the archive
-    /// `archive`), and the program options to `archive` and `strategy`.
-    pub(crate) fn resolve_mask_option(
+    /// The formatter's opening of each name of the database, with the database masking `option`
+    /// (`shared::open_names_at_formatter`; line D35-E1 step 3b): its warnings and lines go to
+    /// `diagnostics` (as messages of the archive `archive`), and the masking's program options to
+    /// `archive` and `strategy`. Every search of the database makes it, masked or not, before it
+    /// asks for the names' records (`pairwise_database`).
+    pub(crate) fn open_at_formatter(
         &self,
-        option: &crate::blastinput::db_mask::DbMaskOption,
+        option: Option<&crate::blastinput::db_mask::DbMaskOption>,
         app: &str,
         archive: Option<&crate::report::archive::ArchiveHandle>,
         strategy: Option<&crate::report::archive::strategy::StrategyExport>,
         diagnostics: &mut dyn std::io::Write,
     ) -> Result<Option<crate::blastinput::db_mask::ResolvedMask>> {
-        shared::resolve_database_masking(
+        shared::open_names_at_formatter(
             &self.db,
             &self.name,
             option,
@@ -321,10 +322,7 @@ impl TblastxDatabase {
             app,
             archive,
             strategy,
-            &mut |text| match archive {
-                Some(handle) => handle.write_warning(diagnostics, text),
-                None => diagnostics.write_all(text),
-            },
+            diagnostics,
         )
     }
 

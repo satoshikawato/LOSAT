@@ -224,7 +224,6 @@ fn a_total_of_0_reads_oid_0_where_blastp_makes_its_formatter() {
         None,
         None,
         &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
-        true,
     )
     .expect("the opening reads no length of OID 0");
     let error = format!("{:#}", opened.read_at_formatter().err().unwrap());
@@ -335,7 +334,6 @@ fn a_seq_id_variable_refuses_a_database_with_parsed_seqids_only() {
             None,
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
-            true,
         )
     };
     open("prot_ids_v4");
@@ -1497,7 +1495,6 @@ fn excluded_lists_leave_marks_of_their_places() {
         Some(&negative),
         None,
         &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
-        true,
     )
     .unwrap();
     let mut lists = make();

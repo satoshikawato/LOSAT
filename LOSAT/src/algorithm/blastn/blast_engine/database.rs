@@ -577,8 +577,7 @@ impl BlastnDatabase {
     /// with the command line's errors. The total length is NCBI's `Int8`, which the engine holds
     /// as such (`SubjectMetadata::db_len_total`) on every target. The tests' opening: a search
     /// opens its database with its list (`open_restricted`), BLASTN's mixer for its first size
-    /// (`shared::open_for_total`). The reads at the formatter are made too
-    /// (`read_at_formatter`), as a search makes them before it searches.
+    /// (`shared::open_for_total`). The formatter's opening of each name and its reads are made too (`open_at_formatter`, `read_at_formatter`), as a search makes them before it searches.
     #[cfg(test)]
     pub(super) fn open(name: impl AsRef<[u8]>, settings: &ApplicationSettings) -> Result<Self> {
         let database = Self::open_restricted(
@@ -590,6 +589,7 @@ impl BlastnDatabase {
             crate::blastinput::app::Program::Blastn,
             None,
         )?;
+        database.open_at_formatter(None, "blastn", None, None, &mut std::io::sink())?;
         database.read_at_formatter()?;
         Ok(database)
     }
@@ -623,7 +623,6 @@ impl BlastnDatabase {
             diagnostics,
             app.name(),
             app.ncbi_name(),
-            true,
         )?;
         Ok(Self {
             db,
@@ -1133,15 +1132,29 @@ impl BlastnDatabase {
         shared::pairwise_database_masked(&self.db, mask.map(|mask| mask.shown.as_slice()))
     }
 
-    /// The formatter's resolution of `option` (`DbMaskOption::resolve`; its warning goes to
-    /// `warning`), and LOSAT's refusals of the masked search (`ResolvedMask::check_losat_limits`).
-    pub(super) fn resolve_mask_option(
+    /// The formatter's opening of each name of the database, with the database masking `option`
+    /// (`shared::open_names_at_formatter`; line D35-E1 step 3b): its warnings and lines go to
+    /// `diagnostics` (as messages of the archive `archive`), and the masking's program options to
+    /// `archive` and `strategy`. Every search of the database makes it, masked or not, before it
+    /// asks for the names' records (`pairwise_database`).
+    pub(super) fn open_at_formatter(
         &self,
-        option: &DbMaskOption,
+        option: Option<&crate::blastinput::db_mask::DbMaskOption>,
         app: &str,
-        warning: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
-    ) -> Result<Option<ResolvedMask>> {
-        option.resolve(&self.db, &self.name, self.program, app, warning)
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+        strategy: Option<&crate::report::archive::strategy::StrategyExport>,
+        diagnostics: &mut dyn std::io::Write,
+    ) -> Result<Option<crate::blastinput::db_mask::ResolvedMask>> {
+        shared::open_names_at_formatter(
+            &self.db,
+            &self.name,
+            option,
+            self.program,
+            app,
+            archive,
+            strategy,
+            diagnostics,
+        )
     }
 
     /// LOSAT's refusals of the search masked with `mask` (`ResolvedMask::check_losat_limits`),

@@ -860,18 +860,6 @@ fn open_search_database(
                 args.dbsize.is_some_and(|size| size > 0),
                 "TBLASTN",
             )?;
-            crate::algorithm::common::database::check_formats_report_sums(
-                || database.pairwise_database(),
-                outputs
-                    .formats
-                    .iter_mut()
-                    .map(|format| (format.outfmt, &mut format.refusal)),
-                "TBLASTN",
-            )?;
-            // Formats that have all failed alone at the `-db` list's sums (outfmt 0 to 4, above)
-            // end the call here, before the search, as each one's run alone ended with its refusal
-            // (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3).
-            outputs.end_if_all_failed()?;
             Some(database)
         }
         None => None,
@@ -1044,7 +1032,7 @@ fn search_cli(
     }
     let batch_size = before_prolog(subjects, x_subject_stores, outputs.diagnostics)?;
     let mut resolved = resolved;
-    resolve_db_mask(&args, &mut resolved, database.as_ref(), outputs.diagnostics)?;
+    open_database_at_formatter(&args, &mut resolved, database.as_ref(), outputs)?;
     // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:267-270
     // The XInclude formats written to standard output fail after the formatter is made.
     crate::blastinput::app::xinclude_check_for(choice, args.out.as_deref())?;
@@ -1146,7 +1134,7 @@ fn search_pssm_query(
         outputs.diagnostics,
     )?;
     let mut resolved = resolved;
-    resolve_db_mask(args, &mut resolved, database, outputs.diagnostics)?;
+    open_database_at_formatter(args, &mut resolved, database, outputs)?;
     outputs.xinclude_check(args.out.as_deref())?;
     // Where NCBI makes the formatter, LOSAT reads the first headers of the database
     // (`TblastnDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).
@@ -1203,25 +1191,42 @@ fn before_prolog(
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
-// `blastinput::db_mask::DbMaskOption::resolve`)
-/// The formatter's resolution of the database masking (`-db_soft_mask`, `-db_hard_mask`; series
-/// NP, M4b PR 2) into `resolved.db_mask`, where NCBI makes its formatter: after `Query is Empty!`
-/// and the formatter's set-up of the subjects, before the XInclude checks. Its warning (one
-/// message of the archive) or its database error, and the program options of the archive and of
-/// the search strategy. Nothing without a database or without the options.
-fn resolve_db_mask(
+// `algorithm::common::database::open_names_at_formatter`)
+/// The formatter's opening of the database, where NCBI makes its formatter: after `Query is
+/// Empty!` and the formatter's set-up of the subjects, before the XInclude checks. The resolution
+/// of the database masking (`-db_soft_mask`, `-db_hard_mask`; series NP, M4b PR 2) into
+/// `resolved.db_mask` with each name of the database opened again (line D35-E1 step 3b): its
+/// warning (one message of the archive), its lines, its database errors, and the program options
+/// of the archive and of the search strategy (`TblastnDatabase::open_at_formatter`). Then LOSAT's
+/// refusal of the `-db` list's sums that the report formats 0 to 4 print (`outputs`), which NCBI
+/// computes at that opening (`GetBlastDbInfo`; before step 3b, at the open, an empty query ended
+/// at it in place of `Query is Empty!`): formats that have all failed alone at it end the call
+/// here, before the search, as each one's run alone ended with its refusal
+/// (`ReportOutputs::end_if_all_failed`; line RG item X7-2h PR 1, docs check FC2H-7 3). Nothing
+/// without a database.
+fn open_database_at_formatter(
     args: &TblastnArgs,
     resolved: &mut ResolvedTblastnArgs,
     database: Option<&TblastnDatabase>,
-    diagnostics: &mut dyn Write,
+    outputs: &mut ReportOutputs<'_>,
 ) -> Result<()> {
-    if let (Some(database), Some(option)) = (database, args.db_mask.option()) {
-        resolved.db_mask = database.resolve_mask_option(
-            &option,
+    if let Some(database) = database {
+        let option = args.db_mask.option();
+        resolved.db_mask = database.open_at_formatter(
+            option.as_ref(),
             args.archive.as_ref(),
             args.strategy.as_ref(),
-            diagnostics,
+            &mut *outputs.diagnostics,
         )?;
+        crate::algorithm::common::database::check_formats_report_sums(
+            || database.pairwise_database(),
+            outputs
+                .formats
+                .iter_mut()
+                .map(|format| (format.outfmt, &mut format.refusal)),
+            "TBLASTN",
+        )?;
+        outputs.end_if_all_failed()?;
     }
     Ok(())
 }
@@ -1497,7 +1502,7 @@ fn search_database(
     }
     let batch_size = before_prolog(&[], None, outputs.diagnostics)?;
     let mut resolved = resolved;
-    resolve_db_mask(&args, &mut resolved, Some(&database), outputs.diagnostics)?;
+    open_database_at_formatter(&args, &mut resolved, Some(&database), outputs)?;
     outputs.xinclude_check(args.out.as_deref())?;
     // Where NCBI makes the formatter, LOSAT reads the first headers of the database
     // (`TblastnDatabase::read_at_formatter`): a search that ended before reads none (line D35-E1).

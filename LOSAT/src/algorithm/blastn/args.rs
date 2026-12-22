@@ -86,7 +86,7 @@ pub struct BlastnArgs {
     /// `-db_soft_mask` and `-db_hard_mask` (`blastinput::db_mask`; series NP, M4a-2).
     pub db_mask: crate::blastinput::db_mask::DbMaskArgs,
     /// The database masking of the search as the formatter resolved it
-    /// (`DbMaskOption::resolve`, in `run::search`); `None` before, and for a search without it.
+    /// (`DbMaskOption::resolve_id`, in `run::search`); `None` before, and for a search without it.
     pub db_mask_resolved: Option<crate::blastinput::db_mask::ResolvedMask>,
     /// The MegaBLAST database index that the search uses (`-use_index true` that NCBI's loader
     /// kept, `blast_engine::mb_index`, set in `run::search`); `None` before, and for a search

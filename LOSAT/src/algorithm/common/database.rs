@@ -193,10 +193,10 @@ pub(crate) static SEARCH_OPENINGS: std::sync::atomic::AtomicUsize =
 /// `GetDbTotalLength` sums each name's database, opened again alone without a list,
 /// `SeqDb::read_name_records`, with the names' masks where the search has a database mask,
 /// `masks`), read on `db`, the search's database as `open_search_database` opened it, before its
-/// list; 0 where a name does not open. The search reads its names again after its list
-/// (`restrict_database`), which replaces these records or, where they are those of names opened
-/// alone, keeps them.
-pub(crate) fn names_total_length(db: &mut SeqDb, name: &[u8], masks: bool) -> i64 {
+/// list; 0 where a name does not open. The search reads its names again where NCBI makes its
+/// formatter (`open_names_at_formatter`), which keeps these records (`SeqDb::read_name_records`);
+/// the lines of this read are not written (the formatter's read writes them).
+pub(crate) fn names_total_length(db: &SeqDb, name: &[u8], masks: bool) -> i64 {
     match db.read_name_records(name, masks) {
         Ok(()) => pairwise_database(db).total_letters,
         Err(_) => 0,
@@ -219,9 +219,9 @@ pub(crate) fn open_for_total(
     settings: &ApplicationSettings,
     masks: bool,
 ) -> (i64, OpenedDatabase) {
-    let mut opened = open_search_database(name, seqtype, settings);
+    let opened = open_search_database(name, seqtype, settings);
     let total = opened
-        .as_mut()
+        .as_ref()
         .map_or(0, |db| names_total_length(db, name, masks));
     (total, opened)
 }
@@ -271,10 +271,12 @@ pub(crate) fn open_database_or(
 /// The one owner of the order of a search database's errors, which is NCBI's (probes p4c_e*,
 /// p4c_f2 of line RG D1a-2): the alias files' tree and ranges (`open_database`), the list, the
 /// alias files' counts (`SeqDb::check_alias_values`), the id of a database mask (`mask`, BLASTN's
-/// `-db_soft_mask` / `-db_hard_mask`: `DbMaskOption::validate_at_open`), then the formatter's
-/// reopening of each name (`SeqDb::read_name_records`; its lines where a formatter makes it,
-/// `formatter`). It reads no header: the first headers (`check_seqids`) are read where NCBI makes
-/// its formatter, after the check of the XInclude formats ([`FormatterReads`], line D35-E1).
+/// `-db_soft_mask` / `-db_hard_mask`: `DbMaskOption::validate_at_open`). It opens no name again:
+/// a search opens each name again where NCBI makes its formatter, after `Query is Empty!`
+/// ([`open_names_at_formatter`], line D35-E1 step 3b), and deltablast's domain search, which makes
+/// none, right after this (`delta_hooks::open_side`). It reads no header: the first headers
+/// (`check_seqids`) are read where NCBI makes its formatter, after the check of the XInclude
+/// formats ([`FormatterReads`], line D35-E1).
 /// A version 5 list that mixes
 /// files with and without the accession table opens as in NCBI: the lookup of a parsed Seq-id
 /// fails only where a report or the prefetch looks it up (`FoundInstead::Failed`).
@@ -286,7 +288,6 @@ pub(crate) fn restrict_database(
     diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
     program: &str,
     app: &str,
-    formatter: bool,
 ) -> Result<()> {
     if let Some(list) = list {
         apply_list(db, list, diagnostics, program, app)?;
@@ -301,24 +302,76 @@ pub(crate) fn restrict_database(
     write_cerr_lines(diagnostics, db.take_cerr())?;
     // NCBI's `CSeqDB` of the search meets the errors of the alias files' counts after the
     // list (`SeqDb::check_alias_values`); its formatter then opens each name of the list again
-    // without it, before the search (`pairwise_database`), and meets the others there.
+    // without it, before the search (`open_names_at_formatter`), and meets the others there.
     db.check_alias_values()
         .map_err(|error| database_error(error, program))?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/uniform_search.cpp:290-298
     if let Some(mask) = mask {
         mask.validate_at_open(db, name, db.seqtype() == SeqType::Nucleotide, program)?;
     }
-    // The formatter's opening of each name builds its own OID list where its alias files scan
-    // the totals: its lines, before its error too (`SeqDb::take_name_cerr`). A search without a
-    // formatter (`formatter`: deltablast's domain search, `CDeltaBlast::x_FindDomainHits`) writes
-    // none (probe O4-6 of line RG-F3).
-    let read = db.read_name_records(name, mask.is_some());
-    let lines = db.take_name_cerr();
-    if formatter {
-        write_cerr_lines(diagnostics, lines)?;
-    }
-    read.map_err(|error| database_error(error, program))?;
     Ok(())
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153
+// NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:228-242
+/// NCBI's formatter's opening (`CBlastFormat`, made by a search program after `Query is Empty!`,
+/// BLASTN's megablast index and deltablast's `-show_domain_hits` database, before the check of
+/// the XInclude formats) of the database `db` of the `-db` value `db_name`, searched by `program`
+/// (whose name LOSAT's refusals and NCBI's database errors give) run by the application `app`
+/// (the prefix of the warnings): the id of the database masking `option`
+/// (`DbMaskOption::resolve_id`, `GetFilteringAlgorithm`; its warning of a name the database lacks
+/// goes to `diagnostics`, as one message of the archive `archive`), then each name opened again
+/// alone without the list (`SeqDb::read_name_records`, `GetBlastDbInfo`): its lines
+/// (`write_cerr_lines`), then its error (`database_error`; after a list, the walks of the alias
+/// files' counts that the list skipped fail here, probe P-D35E1-C9), then each name's details of
+/// the mask's id (`DbMaskOption::resolved`), then the program options of the archive and of the
+/// search strategy `strategy` (`note_archive_database_masking`). The one place each search
+/// program reads its names' records, with or without a masking (line D35-E1 step 3b): a path
+/// that asks for them before it fails loudly (`SeqDb::name_records`). The result is the search's
+/// masking (`None`: not masked).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn open_names_at_formatter(
+    db: &SeqDb,
+    db_name: &[u8],
+    option: Option<&crate::blastinput::db_mask::DbMaskOption>,
+    program: &str,
+    app: &str,
+    archive: Option<&crate::report::archive::ArchiveHandle>,
+    strategy: Option<&crate::report::archive::strategy::StrategyExport>,
+    diagnostics: &mut dyn std::io::Write,
+) -> Result<Option<crate::blastinput::db_mask::ResolvedMask>> {
+    let id = match option {
+        Some(option) => {
+            option.resolve_id(db, db_name, program, app, &mut |text| match archive {
+                Some(handle) => handle.write_warning(diagnostics, text),
+                None => diagnostics.write_all(text),
+            })?
+        }
+        None => None,
+    };
+    let read = db.read_name_records(db_name, option.is_some());
+    write_cerr_lines(
+        &mut crate::report::archive::RunDiagnostics::new(diagnostics, archive),
+        db.take_name_cerr(),
+    )?;
+    read.map_err(|error| database_error(error, program))?;
+    let Some(option) = option else {
+        return Ok(None);
+    };
+    let resolved = match id {
+        Some((id, key)) => Some(option.resolved(db, id, key, program)?),
+        None => None,
+    };
+    note_archive_database_masking(
+        archive,
+        strategy,
+        resolved
+            .as_ref()
+            .map(crate::blastinput::db_mask::ResolvedMask::archive_params)
+            .unwrap_or_default(),
+        option.strategy_params(resolved.as_ref()),
+    )?;
+    Ok(resolved)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blastn_app.cpp:255-258
@@ -687,39 +740,6 @@ pub(crate) fn note_archive_database_masking(
         (None, None) => return Ok(()),
     };
     options.set_database_masking(archive_params, strategy_params)
-}
-
-// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
-// `blastinput::db_mask::DbMaskOption::resolve`)
-/// The formatter's step of the database masking `option` of a search of `db` (the `-db` value
-/// `db_name`) by `program` (NCBI's upper-case name; series NP, M4b: BLASTP and BLASTX, and the
-/// translated programs that take it) run by the application `app` (NCBI's lower-case name, the
-/// prefix of the warning): the resolution (`DbMaskOption::resolve`), whose warning goes
-/// to `warning` (one diagnostic, which an archive saves as one message), or whose database error
-/// ends the run before the formatter's other work; then the program options of the archive
-/// `archive` and of the search strategy `strategy` (`note_archive_database_masking`). The result
-/// is the search's masking (`None`: not masked).
-pub(crate) fn resolve_database_masking(
-    db: &SeqDb,
-    db_name: &[u8],
-    option: &crate::blastinput::db_mask::DbMaskOption,
-    program: &str,
-    app: &str,
-    archive: Option<&crate::report::archive::ArchiveHandle>,
-    strategy: Option<&crate::report::archive::strategy::StrategyExport>,
-    warning: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
-) -> Result<Option<crate::blastinput::db_mask::ResolvedMask>> {
-    let resolved = option.resolve(db, db_name, program, app, warning)?;
-    note_archive_database_masking(
-        archive,
-        strategy,
-        resolved
-            .as_ref()
-            .map(crate::blastinput::db_mask::ResolvedMask::archive_params)
-            .unwrap_or_default(),
-        option.strategy_params(resolved.as_ref()),
-    )?;
-    Ok(resolved)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:185-203

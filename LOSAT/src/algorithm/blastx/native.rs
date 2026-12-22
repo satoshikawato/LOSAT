@@ -594,16 +594,30 @@ fn run_inner(
     // reads before the search.)
     let batch_size = batch_size?;
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:140-153 (cited at
-    // `blastinput::db_mask::DbMaskOption::resolve`)
+    // `algorithm::common::database::open_names_at_formatter`)
     // The formatter resolves the database masking (`-db_soft_mask`, `-db_hard_mask`; series NP,
-    // M4b) before its other work (`BlastxDatabase::resolve_mask_option`).
-    if let (Some(database), Some(option)) = (&database, args.db_mask.option()) {
-        options.db_mask = database.resolve_mask_option(
-            &option,
+    // M4b) and opens each name of the database again (line D35-E1 step 3b) before its other work
+    // (`BlastxDatabase::open_at_formatter`).
+    if let Some(database) = &database {
+        let option = args.db_mask.option();
+        options.db_mask = database.open_at_formatter(
+            option.as_ref(),
             args.app_name(),
             archive.as_ref(),
             strategy.as_ref(),
             &mut *stderr,
+        )?;
+        // LOSAT's refusal of the `-db` list's sums that the report formats 0 to 4 print, which
+        // NCBI computes where its formatter opens each name (`GetBlastDbInfo`): right after that
+        // opening (line D35-E1 step 3b; before it, at the open, an empty query ended at this
+        // refusal in place of `Query is Empty!`). The command line's one format fails the call.
+        crate::algorithm::common::database::check_formats_report_sums(
+            || database.pairwise_database(),
+            [(
+                &*outfmt_bytes,
+                &mut crate::api::local_blast::FormatRefusal::FailsCall,
+            )],
+            program.refusal,
         )?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_setup_cxx.cpp:773-789

@@ -310,7 +310,7 @@ impl DeltaRun {
         };
         let name_bytes = crate::utils::os_bytes::os_str_bytes(name);
         let name = crate::seqdb::db_argument_name_bytes(&name_bytes);
-        let mut db = crate::algorithm::common::database::open_database(
+        let db = crate::algorithm::common::database::open_database(
             name,
             crate::seqdb::SeqType::Protein,
             &settings,
@@ -521,8 +521,11 @@ impl DeltaRun {
                     anyhow!("LOSAT internal error: deltablast opened no domain database")
                 })?;
         // The domain search makes no formatter and is opened after the prolog (its first round):
-        // its database's headers are read at its opening (`BlastpDatabase::read_at_formatter`;
-        // line D35-E1), where its refusal of a Seq-id variable came before.
+        // its names are opened again at its opening, without their lines
+        // (`BlastpDatabase::open_names_without_formatter`), and its database's headers are read
+        // there (`BlastpDatabase::read_at_formatter`; line D35-E1), where its refusal of a Seq-id
+        // variable came before.
+        database.open_names_without_formatter(resolved.db_mask.is_some())?;
         database.read_at_formatter()?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_options.c:1518-1523
         if ethresh <= 0.0 {

@@ -648,7 +648,7 @@ pub struct ResolvedOptions {
     /// RPSTBLASTN's search (`BlastxArgs::rpstblastn`): the run is RPSTBLASTN's, whose reports name
     /// it; `None` in every BLASTX run.
     pub(crate) rpstblastn: Option<std::sync::Arc<dyn RpsTblastnSearch>>,
-    /// The database masking as the formatter resolved it (`DbMaskOption::resolve`, in
+    /// The database masking as the formatter resolved it (`DbMaskOption::resolve_id`, in
     /// `native::run` and `local::run_local_database`; series NP, M4b); `None` before, and for a
     /// search without it.
     pub db_mask: Option<crate::blastinput::db_mask::ResolvedMask>,

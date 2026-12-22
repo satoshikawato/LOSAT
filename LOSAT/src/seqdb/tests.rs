@@ -2243,7 +2243,7 @@ fn a_name_is_a_list_as_for_ncbi() {
     // per name in the order of the list (DI-8 DECISIONS 29).
     let prot_old = db_name("prot_old");
     let alone = |name: &str| {
-        let mut db = SeqDb::open(name, SeqType::Protein).unwrap();
+        let db = SeqDb::open(name, SeqType::Protein).unwrap();
         db.read_name_records(name.as_bytes(), false).unwrap();
         db
     };

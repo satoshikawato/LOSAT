@@ -1439,9 +1439,10 @@ pub struct NameRecord {
 pub(crate) static NAME_OPENINGS: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-/// A read of the records of the names of a `-db` value that opened each name alone
-/// (`SeqDb::read_name_records`), which ended well: its value, whether it read the names' masks
-/// and its lines (`SeqDb::take_name_cerr`).
+/// The read of the records of the names of a `-db` value (`SeqDb::read_name_records`) that
+/// ended well and set `SeqDb::name_records`: its value, whether it read the names' masks and,
+/// where it opened each name alone (a `-db` list of several names), its lines
+/// (`SeqDb::take_name_cerr`), which a later read gives again without opening the names.
 #[derive(Debug)]
 struct NamesRead {
     name: Vec<u8>,
@@ -1736,8 +1737,9 @@ pub struct SeqDb {
     /// Whether `alias_cerr` was taken (`SeqDb::take_cerr`): NCBI builds the list once.
     alias_cerr_taken: AtomicBool,
     /// The lines of the formatter's opening of each name (`SeqDb::read_name_records`,
-    /// `SeqDb::take_name_cerr`).
-    name_cerr: Vec<Vec<u8>>,
+    /// `SeqDb::take_name_cerr`). A `Mutex`: the searches that make the formatter's opening hold
+    /// the database shared (BLASTP's `search`, TBLASTN's PSSM search).
+    name_cerr: std::sync::Mutex<Vec<Vec<u8>>>,
     /// NCBI's OID list (the alias files' ranges, a list) and its iteration range, when there
     /// is one: ordinal id `i` is the `i`-th OID of the list inside the range.
     filter: Option<Box<filter::OidFilter>>,
@@ -1752,11 +1754,10 @@ pub struct SeqDb {
     list_taxids: Vec<i32>,
     /// `SeqDb::list_gis`.
     list_gis: Vec<i64>,
-    /// `SeqDb::name_records`.
-    name_records: Vec<NameRecord>,
-    /// The last read of `name_records` where it opened the names alone (`SeqDb::read_name_records`
-    /// of a `-db` list of several names), when it ended well.
-    names_read: Option<NamesRead>,
+    /// `SeqDb::name_records`, set by the first read that ended well (`SeqDb::read_name_records`).
+    name_records: OnceLock<Vec<NameRecord>>,
+    /// That read (`NamesRead`), set with `name_records`.
+    names_read: OnceLock<NamesRead>,
     /// The LMDB files of a version 5 database for `SeqDb::seqid_lookup`, opened at its first use.
     lookup_files: OnceLock<lookup::LookupFiles>,
     /// The ISAMs of the volumes for `SeqDb::seqid_lookup`, each opened at its first use.
@@ -2311,22 +2312,38 @@ impl SeqDb {
     /// opening: its constructor builds the OID list where it scans the totals) are kept for
     /// [`SeqDb::take_name_cerr`], before an error too.
     ///
-    /// The names opened alone do not see this database's list: a read of the same `name` and
-    /// `masks` right after one that opened them and ended well finds the same records and lines,
-    /// which it keeps without opening the names again (one opening of each name per search, also
-    /// where BLASTN's mixer read the records for its first size before the search,
-    /// `algorithm::common::database::names_total_length`; line RG-XT item X7-2h V1).
-    pub fn read_name_records(&mut self, name: &[u8], masks: bool) -> Result<(), SeqDbError> {
+    /// The records are read once: the names opened alone do not see this database's list, and a
+    /// name's record is read before any list, so a later read of the same `name` and `masks`
+    /// (BLASTN's mixer reads them for its first size before the search,
+    /// `algorithm::common::database::names_total_length`) keeps the first's records. A `-db` list
+    /// of several names is then not opened again: the first read's lines come again (one opening
+    /// of each name per search; line RG-XT item X7-2h V1). The database of one name meets the
+    /// errors of its walks again where a list was applied since. A read of another `name` or
+    /// `masks` after one that ended well is LOSAT's internal error (a panic): no search does it.
+    ///
+    /// The read takes `&self`: NCBI's formatter makes it where the search holds its database
+    /// shared (line D35-E1 step 3b: BLASTP's `search`, TBLASTN's PSSM search).
+    pub fn read_name_records(&self, name: &[u8], masks: bool) -> Result<(), SeqDbError> {
         let names = alias::report_names(name);
-        let earlier = self.names_read.take();
-        self.name_cerr.clear();
-        self.name_records = match names.as_slice() {
+        let earlier = self.names_read.get();
+        if let Some(read) = earlier {
+            assert!(
+                read.name == name && read.masks == masks,
+                "LOSAT internal error: a database's names were read again for another -db value or masks"
+            );
+        }
+        let mut cerr = self
+            .name_cerr
+            .lock()
+            .expect("the lines of the names' opening");
+        cerr.clear();
+        match names.as_slice() {
             [one] if one.as_slice() == name => {
                 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
                 // The formatter's `CSeqDB` of the name, opened without the list, builds its OID
                 // list in its constructor only where the alias files make it scan the totals.
                 let lines = self.reopen_cerr().lines_if(false);
-                self.name_cerr.extend(lines.iter().cloned());
+                cerr.extend(lines.iter().cloned());
                 // The reports' database is this one opened again without the list: after a
                 // list, its walks of the counts meet their errors here (`check_alias_values`),
                 // unless its alias files make it scan the totals too, where the build of its OID
@@ -2340,16 +2357,16 @@ impl SeqDb {
                         self.walk_errors(&[WalkKey::Nseq, WalkKey::Length, WalkKey::MinSeqLength])?;
                     }
                 }
-                let mut record = self.name_record(one, masks);
-                record.open_cerr = lines;
-                vec![record]
+                if earlier.is_none() {
+                    let mut record = self.name_record(one, masks);
+                    record.open_cerr = lines;
+                    self.set_name_records(name, masks, Vec::new(), vec![record]);
+                }
             }
             _ => {
-                if let Some(read) = earlier.filter(|read| read.name == name && read.masks == masks)
-                {
+                if let Some(read) = earlier {
                     // `name_records` are that read's.
-                    self.name_cerr.clone_from(&read.cerr);
-                    self.names_read = Some(read);
+                    cerr.clone_from(&read.cerr);
                     return Ok(());
                 }
                 let path = match &self.search_path {
@@ -2362,19 +2379,32 @@ impl SeqDb {
                     NAME_OPENINGS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let mut alone = Self::open_in(one, self.seqtype, &path)?;
                     let read = alone.read_name_records(one, masks);
-                    self.name_cerr.append(&mut alone.name_cerr);
+                    cerr.append(&mut alone.take_name_cerr());
                     read?;
-                    records.append(&mut alone.name_records);
+                    records.append(alone.name_records.get_mut().expect("read above"));
                 }
-                self.names_read = Some(NamesRead {
-                    name: name.to_vec(),
-                    masks,
-                    cerr: self.name_cerr.clone(),
-                });
-                records
+                self.set_name_records(name, masks, cerr.clone(), records);
             }
-        };
+        }
         Ok(())
+    }
+
+    /// Sets `name_records` and `names_read` of the read of `name` and `masks` that ended well.
+    fn set_name_records(
+        &self,
+        name: &[u8],
+        masks: bool,
+        cerr: Vec<Vec<u8>>,
+        records: Vec<NameRecord>,
+    ) {
+        let read = NamesRead {
+            name: name.to_vec(),
+            masks,
+            cerr,
+        };
+        // One read sets them: a second read finds `names_read` and sets nothing.
+        let _ = self.name_records.set(records);
+        let _ = self.names_read.set(read);
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:109-124
@@ -2440,8 +2470,13 @@ impl SeqDb {
 
     /// The lines that the formatter's opening of each name wrote ([`SeqDb::read_name_records`]),
     /// in their order, taken.
-    pub fn take_name_cerr(&mut self) -> Vec<Vec<u8>> {
-        std::mem::take(&mut self.name_cerr)
+    pub fn take_name_cerr(&self) -> Vec<Vec<u8>> {
+        std::mem::take(
+            &mut *self
+                .name_cerr
+                .lock()
+                .expect("the lines of the names' opening"),
+        )
     }
 
     /// What the reports read of this database under the name `name`, before any list; with
@@ -2459,9 +2494,13 @@ impl SeqDb {
     }
 
     /// One record per name of the `-db` list in the order of the list, a name given twice
-    /// twice (`NameRecord`; empty before `read_name_records`).
+    /// twice (`NameRecord`). LOSAT's internal error (a panic) before a read that ended well
+    /// (`read_name_records`): the path that asks skipped the formatter's opening of each name
+    /// (line D35-E1 step 3b).
     pub fn name_records(&self) -> &[NameRecord] {
-        &self.name_records
+        self.name_records.get().expect(
+            "LOSAT internal error: a database's names were asked for before the formatter's opening of each name (`SeqDb::read_name_records`)",
+        )
     }
 
     /// Whether `taxdb.bti` is found on the search path the database was opened with
@@ -3215,15 +3254,15 @@ impl SeqDb {
             search_reads_meet_oid_list: false,
             alias_cerr: Vec::new(),
             alias_cerr_taken: AtomicBool::new(false),
-            name_cerr: Vec::new(),
+            name_cerr: std::sync::Mutex::new(Vec::new()),
             filter: None,
             search_path: None,
             reports_show_gis: false,
             positive_list: false,
             list_taxids: Vec::new(),
             list_gis: Vec::new(),
-            name_records: Vec::new(),
-            names_read: None,
+            name_records: OnceLock::new(),
+            names_read: OnceLock::new(),
             lookup_files: OnceLock::new(),
             lookup_isams: OnceLock::new(),
             mask_algorithms: OnceLock::new(),

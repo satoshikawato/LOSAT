@@ -515,8 +515,9 @@ impl BlastpDatabase {
     }
 
     /// Opens the database of `-db name` (`algorithm::common::database::open_database`)
-    /// with the command line's errors, which name `program`. The reads at the formatter are made
-    /// too (`read_at_formatter`), as a search makes them before it searches.
+    /// with the command line's errors, which name `program`. The formatter's opening of each name
+    /// and its reads are made too (`open_at_formatter`, `read_at_formatter`), as a search makes
+    /// them before it searches.
     #[cfg(test)]
     pub(super) fn open(
         name: impl AsRef<[u8]>,
@@ -530,8 +531,8 @@ impl BlastpDatabase {
             None,
             None,
             &mut crate::report::archive::RunDiagnostics::new(&mut std::io::sink(), None),
-            true,
         )?;
+        database.open_at_formatter(None, program, None, None, &mut std::io::sink())?;
         database.read_at_formatter()?;
         Ok(database)
     }
@@ -539,9 +540,8 @@ impl BlastpDatabase {
     /// `open` with the database restricted to the taxid or seqid list `list` of the command
     /// line, and with the id of the database mask `mask` checked (`-db_soft_mask`,
     /// `-db_hard_mask`; series NP, M4b) (`shared::restrict_database`, whose warnings go to
-    /// `diagnostics`; the formatter's lines where the run makes one, `formatter`). No header is
-    /// read: the search reads the first headers where NCBI makes its formatter
-    /// (`read_at_formatter`).
+    /// `diagnostics`). No name is opened again (`open_at_formatter`) and no header is read: the
+    /// search reads the first headers where NCBI makes its formatter (`read_at_formatter`).
     pub(super) fn open_restricted(
         name: &[u8],
         settings: &ApplicationSettings,
@@ -549,19 +549,9 @@ impl BlastpDatabase {
         list: Option<&crate::seqdb::DbList>,
         mask: Option<&crate::blastinput::db_mask::DbMaskOption>,
         diagnostics: &mut crate::report::archive::RunDiagnostics<'_>,
-        formatter: bool,
     ) -> Result<Self> {
         let mut db = shared::open_database(name, SeqType::Protein, settings, program)?;
-        shared::restrict_database(
-            &mut db,
-            name,
-            list,
-            mask,
-            diagnostics,
-            program,
-            program,
-            formatter,
-        )?;
+        shared::restrict_database(&mut db, name, list, mask, diagnostics, program, program)?;
         Ok(Self {
             db,
             name: name.to_vec(),
@@ -571,6 +561,46 @@ impl BlastpDatabase {
             rps_units: None,
             rps_state: Default::default(),
         })
+    }
+
+    /// The formatter's opening of each name of the database, with the database masking `option`
+    /// (`shared::open_names_at_formatter`; line D35-E1 step 3b; `app`: the running application,
+    /// the prefix of its warnings): its warnings and lines go to `diagnostics` (as messages of the
+    /// archive `archive`), and the masking's program options to `archive` and `strategy`. Every
+    /// search of the database that makes a formatter makes it, masked or not, before it asks for
+    /// the names' records (`pairwise_database`); deltablast's domain search, which makes none, at
+    /// its opening (`open_names_without_formatter`).
+    pub(super) fn open_at_formatter(
+        &self,
+        option: Option<&crate::blastinput::db_mask::DbMaskOption>,
+        app: &str,
+        archive: Option<&crate::report::archive::ArchiveHandle>,
+        strategy: Option<&crate::report::archive::strategy::StrategyExport>,
+        diagnostics: &mut dyn std::io::Write,
+    ) -> Result<Option<crate::blastinput::db_mask::ResolvedMask>> {
+        shared::open_names_at_formatter(
+            &self.db,
+            &self.name,
+            option,
+            self.program,
+            app,
+            archive,
+            strategy,
+            diagnostics,
+        )
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/deltablast.cpp:195-215
+    /// The opening of each name of the database (`SeqDb::read_name_records`, with the names' masks
+    /// where the search has a database mask, `masks`) of a search that makes no formatter:
+    /// deltablast's domain search (`CDeltaBlast::x_FindDomainHits`, `delta_hooks::open_side`),
+    /// right after its opening (`open_restricted`): the records its reports read, its error
+    /// (`shared::database_error`), not its lines, which only a formatter's opening writes (probe
+    /// O4-6 of line RG-F3).
+    pub(super) fn open_names_without_formatter(&self, masks: bool) -> Result<()> {
+        let read = self.db.read_name_records(&self.name, masks);
+        self.db.take_name_cerr();
+        read.map_err(|error| shared::database_error(error, self.program))
     }
 
     /// The reads of the database where NCBI makes its formatter (`shared::FormatterReads::read`:

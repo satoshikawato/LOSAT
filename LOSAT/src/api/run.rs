@@ -1385,7 +1385,7 @@ pub fn run(
             }
             // The stopped archives' run alone (`alone::rerun_archives`), each written to its
             // writer after the bytes that the shared search wrote there.
-            let archives: Vec<(&[u8], &mut (dyn Write + Send), u64)> = counted
+            let archives: Vec<_> = counted
                 .into_iter()
                 .filter_map(|(position, writer)| {
                     let &(_, written) = diverged.iter().find(|(at, _)| *at == position)?;

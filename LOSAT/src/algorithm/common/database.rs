@@ -5014,9 +5014,11 @@ pub(crate) fn refuse_id_of_a_query(
     };
     let query = query_with_shown_ids(program);
     if !found.weak() {
-        // A name without an accession keys no Seq-id type or release, which NCBI's scope weighs
-        // (review 1 A2 of line XT item X7-2b, B2: `sp||NAMEY` shows the database sequence for a
-        // query `gb||NAMEY`).
+        // A name without an accession: NCBI's scope weighs its Seq-id type and release (review 1
+        // A2 of line XT item X7-2b, B2: `sp||NAMEY` shows the database sequence for a query
+        // `gb||NAMEY`), which its own key holds since line RG-X item X7-1w (the exact handle,
+        // `defline_set::scope_keys`), so the scope finds no such pair; the words stay those of
+        // that rule.
         let name_only = subject
             .alignment_id()
             .textseq()

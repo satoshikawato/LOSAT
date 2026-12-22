@@ -3430,17 +3430,21 @@ impl QueryScopes {
         }
     }
 
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2160-2173 (`x_GetBioseq_Info`: a
-    // Seq-id once resolved keeps its Bioseq in the scope's history)
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1768-1785 (`x_InitBioseq_Info`: a
+    // Seq-id once resolved keeps its Bioseq unless it needs a new resolution)
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:984-1062 (`x_ClearCacheOnNewData`:
+    // new data marks only the unresolved ids of its own Seq-ids for a new resolution)
     /// Whether the run's scope (beside outfmt 5, `with_batch_starts`) answers a find of several
-    /// queries for the searched query `query` as the queries' ids tell it now (`batch_of_searched`
-    /// of the one that NCBI's scope takes): where it holds every query of the run already
-    /// (`whole_run`), or where `query`'s batch is the scope's first. Else an earlier batch may have
-    /// looked the id up when the scope held fewer of the queries, and NCBI's scope keeps that
-    /// lookup's Bioseq for the run, which LOSAT does not follow (NCBI BLAST+ 2.17.0, probe of line
-    /// RG-XT item X7-2g-R3, 2026-12-22: psiblast's second batch of `gb|KCW91004.1|` and
-    /// `gb|KCW91004.2|` shows the first, which the first batch found for `gb|KCW91004|`, in
-    /// outfmt 5, where blastp's one batch shows the second).
+    /// queries for the searched query `query` as the ids of the queries that it holds at the report
+    /// tell it (`batch_of_searched` of the one that NCBI's scope takes): where it holds every query
+    /// of the run already (`whole_run`), or where `query`'s batch is the scope's first, whose
+    /// report's caller gives the queries up to that batch's last (NCBI's reader has read no later
+    /// batch then: `blast_engine::resolve_seen_queries`, a round's call of psiblast and deltablast
+    /// too). Else an earlier batch may have looked the id up when the scope held fewer of the
+    /// queries, and NCBI's scope keeps that lookup's Bioseq for the run, which LOSAT does not
+    /// follow (NCBI BLAST+ 2.17.0, probe of line RG-XT item X7-2g-R3, 2026-12-22: psiblast's
+    /// second batch of `gb|KCW91004.1|` and `gb|KCW91004.2|` shows the first, which the first batch
+    /// found for `gb|KCW91004|`, in outfmt 5, where blastp's one batch shows the second).
     pub(crate) fn several_told(&self, query: usize) -> bool {
         self.whole_run.is_some()
             || self

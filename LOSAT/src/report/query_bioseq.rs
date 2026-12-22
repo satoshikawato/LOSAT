@@ -517,12 +517,12 @@ pub(crate) fn holder_taken(
     reported: &crate::seqid::model::ParsedSeqId,
     held: Option<&crate::blastinput::fasta_reader::believed::BelievedIds>,
 ) -> bool {
-    // A name-only text id (no accession) found by its own key goes through the same rule: its key
-    // holds no type and no release, which NCBI's exact handle (the same Seq-id choice and
-    // release) needs (review 1 A2 of line XT item X7-2b, B2; the exact rule itself is a later
-    // item, decision XT-115-5): `sp||NAMEY` is not noted for `gb||NAMEY` (where the refusal's
-    // lookup finds the pair, LOSAT keeps its refusal; since line RG-X item X7-1w it finds none,
-    // and row `db.x72.bp.name_only.f6.reject` writes NCBI's bytes).
+    // A name-only text id (no accession) found by its own key goes through the same rule (review
+    // 1 A2 of line XT item X7-2b, B2; decision XT-115-5): `sp||NAMEY` is not noted for
+    // `gb||NAMEY`. Since line RG-X item X7-1w its own key is NCBI's exact handle, the same Seq-id
+    // choice and release (`defline_set::scope_keys`, `mask_handle::with_handle_key`), so the
+    // scope's lookup finds no such pair (row `db.x72.bp.name_only.f6.reject` writes NCBI's
+    // bytes) and the rule takes every query that the key finds.
     let name_only = reported
         .textseq()
         .is_some_and(|text| text.accession.is_none() && text.name.is_some());
@@ -2756,8 +2756,17 @@ pub(crate) fn check(
                 |writers| writers.describes_found(),
             );
             if let (true, Named::Database(oid)) = (earlier, named) {
-                let find = EarlierFind::Display {
-                    weak: display.weak(),
+                let weak = display.weak();
+                let find = match subject.display_other_id().is_some_and(|id| {
+                    batch_finds_too(seen, scopes, query, run, |holders| {
+                        (holders.display_found(keys), id)
+                    })
+                }) {
+                    true => EarlierFind::SeveralInBatch {
+                        display: true,
+                        weak,
+                    },
+                    false => EarlierFind::Display { weak },
                 };
                 return Err(earlier_batch_refusal(subject, oid(), program, find));
             }
@@ -2827,7 +2836,7 @@ pub(crate) fn check(
         {
             return Ok(());
         }
-        let find = EarlierFind::SeqAlign { weak: found.weak() };
+        let find = seq_align_words(seen, scopes, (query, keys, subject), run, found.weak());
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
     // A find that is not noted (a weak find that NCBI's exact rule does not surely take, one
@@ -2852,7 +2861,7 @@ pub(crate) fn check(
                 display: false,
                 weak,
             },
-            _ => EarlierFind::SeqAlign { weak },
+            _ => seq_align_words(seen, scopes, (query, keys, subject), run, weak),
         };
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
@@ -2865,6 +2874,60 @@ pub(crate) fn check(
         ),
         Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
     }
+}
+
+/// The words of `check`'s refusal of an earlier batch's query found by the Seq-align id of
+/// `subject` (its keys `keys`, reported by the searched query `query`), weakly where `weak`, beside
+/// outfmt 5 ([`EarlierFind::SeqAlign`]), or those of several queries
+/// ([`EarlierFind::SeveralInBatch`]) where the reporting batch's scope finds a query by that id too
+/// ([`batch_finds_too`]).
+fn seq_align_words(
+    seen: &mut FoundShown,
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    (query, keys, subject): (usize, &crate::seqid::relation::ReportedKeys, &ParsedSubject),
+    run: &SeenRun<'_, '_>,
+    weak: bool,
+) -> EarlierFind {
+    match batch_finds_too(seen, scopes, query, run, |holders| {
+        (holders.found(keys), subject.alignment_id())
+    }) {
+        true => EarlierFind::SeveralInBatch {
+            display: false,
+            weak,
+        },
+        false => EarlierFind::SeqAlign { weak },
+    }
+}
+
+/// Whether the scope of the reporting batch of the searched query `query` alone
+/// (`QueryScopes::batch_span_of`), which the formats beside outfmt 5 whose scope holds one batch
+/// keep, finds a query by `find` (`FoundShown::span_find`) where the run's scope finds an earlier
+/// batch's query: an id whose own key holds the handle of a query of an earlier batch and of one
+/// of the reporting batch, the first added of which the run's scope finds (`QueryIndex::found`;
+/// line RG-XT item X7-2g-R3, review RV_R3W N2). Those formats then take the reporting batch's
+/// query, not the sequence itself, and `check`'s refusal says both outcomes of such a report
+/// ([`EarlierFind::SeveralInBatch`]), not [`EARLIER_BATCH_EFFECT`]. Asked only for that refusal.
+fn batch_finds_too<'i>(
+    seen: &mut FoundShown,
+    scopes: &crate::blastinput::query_batch::QueryScopes,
+    query: usize,
+    run: &SeenRun<'_, '_>,
+    find: impl FnOnce(
+        &crate::seqid::relation::QueryIndex,
+    ) -> (
+        Option<crate::seqid::relation::Found>,
+        &'i crate::seqid::model::ParsedSeqId,
+    ),
+) -> bool {
+    matches!(
+        seen.span_find(
+            scopes.batch_span_of(query),
+            run.known.clone(),
+            (&run.record, run.skipped),
+            find,
+        ),
+        Ok(Some(_))
+    )
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-740, 2295-2314
@@ -4390,6 +4453,12 @@ pub(crate) enum EarlierFind {
     /// batch that reports the sequence may hold one of them or none ([`SEVERAL_QUERIES_EFFECT`],
     /// [`SEVERAL_DISPLAY_EFFECT`]).
     Several { display: bool, weak: bool },
+    /// `Several`'s words of an earlier batch's query that the run's scope takes for an id whose
+    /// handle a query of the reporting batch holds too ([`batch_finds_too`]): the formats whose
+    /// scope holds one batch take that batch's query, which their command lines alone write, so
+    /// the refusal is interim, as `SeqAlign`'s and `Display`'s (line RG-XT item X7-2g-R3, review
+    /// RV_R3W N2).
+    SeveralInBatch { display: bool, weak: bool },
 }
 
 /// LOSAT's refusal of the reported database sequence `subject` (OID `oid`) that the scope of the
@@ -4407,7 +4476,9 @@ pub(crate) fn earlier_batch_refusal(
     find: EarlierFind,
 ) -> anyhow::Error {
     let (line, id, of_line) = match find {
-        EarlierFind::Display { .. } | EarlierFind::Several { display: true, .. } => {
+        EarlierFind::Display { .. }
+        | EarlierFind::Several { display: true, .. }
+        | EarlierFind::SeveralInBatch { display: true, .. } => {
             let mut display = Vec::new();
             if let Some(id) = subject.display_id() {
                 crate::seqid::label::fasta(id, &mut display);
@@ -4416,7 +4487,8 @@ pub(crate) fn earlier_batch_refusal(
         }
         EarlierFind::SeqAlign { .. }
         | EarlierFind::Generated
-        | EarlierFind::Several { display: false, .. } => {
+        | EarlierFind::Several { display: false, .. }
+        | EarlierFind::SeveralInBatch { display: false, .. } => {
             ("Seq-align id", subject.alignment_fasta(), "")
         }
     };
@@ -4429,10 +4501,12 @@ pub(crate) fn earlier_batch_refusal(
             "which NCBI BLAST+'s scope can match weakly to the id of an earlier query batch's \
              query read with -parse_deflines"
         }
-        EarlierFind::Several { weak: false, .. } => {
+        EarlierFind::Several { weak: false, .. }
+        | EarlierFind::SeveralInBatch { weak: false, .. } => {
             "the id of several queries of the run read with -parse_deflines"
         }
-        EarlierFind::Several { weak: true, .. } => {
+        EarlierFind::Several { weak: true, .. }
+        | EarlierFind::SeveralInBatch { weak: true, .. } => {
             "which NCBI BLAST+'s scope can match weakly to the ids of several queries of the run \
              read with -parse_deflines"
         }
@@ -4441,15 +4515,18 @@ pub(crate) fn earlier_batch_refusal(
         EarlierFind::SeqAlign { .. } | EarlierFind::Display { .. } | EarlierFind::Generated => {
             EARLIER_BATCH_EFFECT
         }
-        EarlierFind::Several { display: false, .. } => SEVERAL_QUERIES_EFFECT,
-        EarlierFind::Several { display: true, .. } => SEVERAL_DISPLAY_EFFECT,
+        EarlierFind::Several { display: false, .. }
+        | EarlierFind::SeveralInBatch { display: false, .. } => SEVERAL_QUERIES_EFFECT,
+        EarlierFind::Several { display: true, .. }
+        | EarlierFind::SeveralInBatch { display: true, .. } => SEVERAL_DISPLAY_EFFECT,
     };
     let reason = format!(
         "has the {line} {}{of_line}, {query}: NCBI BLAST+ {effect}",
         String::from_utf8_lossy(&id)
     );
-    // A find of one query: that report alone shows the sequence itself. Of several queries, the
-    // report alone may refuse (the batch's find of several), so the refusal is not interim.
+    // A find of one query: that report alone shows the sequence itself (or, `SeveralInBatch`, takes
+    // the reporting batch's query). Of several queries, the report alone may refuse (the batch's
+    // find of several), so the refusal is not interim.
     match find {
         EarlierFind::Several { .. } => {
             crate::algorithm::common::database::parsed_refusal(oid, &reason, program)

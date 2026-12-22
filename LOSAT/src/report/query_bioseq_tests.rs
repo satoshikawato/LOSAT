@@ -3436,6 +3436,154 @@ fn check_refuses_an_earlier_batchs_query_beside_outfmt_5() {
     );
 }
 
+// Review RV_R3W B1 of line RG-XT item X7-2g-R3: beside outfmt 5 (the run's scope with the batches'
+// starts), a Seq-align id `gb|AAQ00002|` that matches weakly two versions, `.1` the first batch's
+// query and `.2` the second's, found from the first batch's query. Its report's caller gives the
+// queries up to that batch's last (`QueryScopes::batch_span_of`; `blast_engine::
+// resolve_seen_queries`, a round's call of psiblast and deltablast too), which NCBI's scope holds
+// then, its reader having read no later batch: the first batch's version is noted, as NCBI BLAST+
+// 2.17.0 shows `gb|KCW91004.1|` there (rows `db.x72g.ps.wver_12b.f5`, `.it2.f5`,
+// `db.x72g.dl.wver_12b.b100.f5`), not the later batch's better version. From the second batch's
+// query the scope may keep the first batch's lookup (`QueryScopes::several_told`): outfmt 5 alone
+// keeps its refusal.
+#[test]
+fn several_queries_found_from_the_first_batch_are_those_that_its_report_holds() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let first = read(b">gb|AAQ00002.1| two\nMKV\n");
+    let second = read(b">gb|AAQ00002.2| three\nMKVL\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    scopes.add_batch(&first, &[false], 0).unwrap();
+    scopes.add_batch(&second, &[false], 1).unwrap();
+    assert!(scopes.several_told(0) && !scopes.several_told(1));
+    let queries = [
+        (believed("gb|AAQ00002.1|"), &b"two"[..], 3),
+        (believed("gb|AAQ00002.2|"), &b"three"[..], 4),
+    ];
+    let record = records(&queries);
+    let xml = blastp_writers(vec![FoundWriter::Xml]);
+    let hsps = ReportedHsps {
+        num_ident: 1,
+        ranges: &Vec::new,
+        minus: false,
+    };
+    let oid = || crate::seqdb::Oid::of_unrestricted(5);
+    let checked = |seen: &mut FoundShown, query: usize| {
+        let end = scopes.batch_span_of(query).end;
+        let held = |h: usize| record(h).filter(|_| h < end);
+        let run = SeenRun {
+            shows: true,
+            known: 0..usize::MAX,
+            record: &held,
+            skipped: &no_skipped,
+            protein: true,
+            writers: Some(&xml),
+            taxdb: false,
+            loads_found: false,
+            load_texts: false,
+            found: NOT_COMPARED,
+            other_batches: None,
+        };
+        check(
+            seen,
+            &db_record(&[("gb|AAQ00002|", "subject", None)]),
+            Named::Database(&oid),
+            (query, 1),
+            &hsps,
+            &BatchQueries::Shown(&scopes),
+            &run,
+            "BLASTP",
+        )
+        .map_err(|refusal| refusal.to_string())
+    };
+    assert_eq!(scopes.batch_span_of(0), 0..1);
+    let mut seen = FoundShown::default();
+    assert_eq!(checked(&mut seen, 0), Ok(()));
+    let noted = seen.of(0, 1).expect("noted");
+    assert_eq!(
+        (noted.tabular_ids()[0].clone(), noted.length()),
+        (b"gb|AAQ00002.1|".to_vec(), 3)
+    );
+    let alone = checked(&mut FoundShown::default(), 1).unwrap_err();
+    assert!(
+        alone.contains(
+            "has the Seq-align id gb|AAQ00002|, which NCBI BLAST+'s scope can match weakly to the \
+             id of a query read with -parse_deflines"
+        ),
+        "{alone}"
+    );
+}
+
+// Review RV_R3W N2 of line RG-XT item X7-2g-R3: beside outfmt 5 and the table, a local id `lcl|x`
+// of a query of each batch, found from the second batch's query: the run's scope takes the first
+// added, the first batch's query, while the table's scope of the reporting batch takes that
+// batch's own `lcl|x`, not the sequence itself. The refusal names both outcomes, as of several
+// queries (`EarlierFind::SeveralInBatch`), and stays interim: the table's command line alone
+// writes that query.
+#[test]
+fn an_earlier_batchs_query_of_an_id_that_the_reporting_batch_holds_too() {
+    use crate::blastinput::query_batch::{BatchQueries, QueryScopeSpan, QueryScopes};
+    let read = |fasta: &[u8]| {
+        use crate::blastinput::fasta_reader::{read_all, FastaInputSource, ReaderConfig};
+        let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+        let mut source = FastaInputSource::from_bytes(fasta, config);
+        read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let first = read(b">lcl|x one\nMKV\n");
+    let second = read(b">lcl|x two\nMKV\n");
+    let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(true);
+    scopes.add_batch(&first, &[false], 0).unwrap();
+    scopes.add_batch(&second, &[false], 1).unwrap();
+    let queries = [
+        (believed("lcl|x"), &b"one"[..], 3),
+        (believed("lcl|x"), &b"two"[..], 3),
+    ];
+    let record = records(&queries);
+    let both = blastp_writers(vec![FoundWriter::Xml, FoundWriter::Table(None)]);
+    let run = SeenRun {
+        shows: true,
+        known: 0..usize::MAX,
+        record: &record,
+        skipped: &no_skipped,
+        protein: true,
+        writers: Some(&both),
+        taxdb: false,
+        loads_found: false,
+        load_texts: false,
+        found: NOT_COMPARED,
+        other_batches: None,
+    };
+    let refusal = check(
+        &mut FoundShown::default(),
+        &db_record(&[("lcl|x", "subject", None)]),
+        Named::Database(&|| crate::seqdb::Oid::of_unrestricted(5)),
+        (1, 1),
+        &ReportedHsps {
+            num_ident: 1,
+            ranges: &Vec::new,
+            minus: false,
+        },
+        &BatchQueries::Shown(&scopes),
+        &run,
+        "BLASTP",
+    )
+    .unwrap_err();
+    assert!(is_interim(&refusal), "{refusal}");
+    let text = refusal.to_string();
+    assert!(
+        text.contains(&format!(
+            "has the Seq-align id lcl|x, the id of several queries of the run read with \
+             -parse_deflines: NCBI BLAST+ {SEVERAL_QUERIES_EFFECT}"
+        )) && !text.contains(EARLIER_BATCH_EFFECT),
+        "{text}"
+    );
+}
+
 // Line RG item X7-2h (lead decision ad-RG-XT-78, 2026-12-16): the refusal of a find of several
 // queries beside outfmt 5 (`EarlierFind::Several`) names both outcomes of a report whose scope
 // holds one batch, by the id itself or weakly: the scope does not tell the queries' batches. By

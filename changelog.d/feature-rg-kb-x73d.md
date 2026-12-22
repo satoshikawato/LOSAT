@@ -23,6 +23,6 @@
   `gi|123` and `ref|NP_000001.1|` for a query with both ids) are now one sequence in `-outfmt 1`
   to `4` of `blastp`, `psiblast`, `deltablast` and `blastn`, as in NCBI BLAST+ 2.17.0: their
   alignments are listed together after the first one's, each on its own row. Where NCBI BLAST+
-  aborts on the merge of such a sequence's alignments, `blastp` and `blastn` now refuse the run
-  after the report's opening lines, before the query's report (before, they wrote rows that NCBI
-  BLAST+ does not write).
+  aborts on the merge of such a sequence's alignments, `blastp`, `psiblast` and `blastn` now refuse
+  the run after the report's opening lines, before the query's report (before, they wrote rows that
+  NCBI BLAST+ does not write).

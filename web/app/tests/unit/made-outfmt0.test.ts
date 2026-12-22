@@ -119,12 +119,61 @@ describe('the made outfmt 0 text: index', () => {
     expect(fewer.unmatched).toEqual(new Map([['0:0', 1]]));
   });
 
-  it('counts the definition lines of a heading', () => {
-    const several = 'Query= q0\n\nLength=100\n\n\n>AAA00004.1 zero\n>AAA00005.1 one\nLength=500\n\n' + section([1, 50], [101, 150]) + FOOTER;
-    const [query] = indexMadeOutfmt0(bytes(several), false);
-    expect(query!.blocks[0]!.subjects[0]!.definitionLines).toBe(2);
-    const map = mapMadeOutfmt0([query!], indexOf([record(0, 0, 0, [1, 50, 101, 150])]));
-    expect(map.definitionLines[0]).toBe(2);
+  // NCBI's bytes (tests/unit/fixtures/made-outfmt0, NCBI BLAST+ 2.17.0; main's native LOSAT writes the same bytes but
+  // its version lines). negative-*: T/probe/d of line WPUB-COLTITLE (tools/probe_d.py: five entries of 1 to 3 definition
+  // lines), `blastp -query q.fa -db md -max_hsps 1 -negative_seqidlist neg.txt` (AAA00004.1; db mt and
+  // `-negative_taxids 10090 -no_taxid_expansion` for negative-taxids) and blast_formatter -num_descriptions 0
+  // -num_alignments 100 (-html) on its -outfmt 11. wraps.*: the same on a database whose titles wrap into lines that start
+  // with `>`, `Query=`, `Length=`, ` Score =`, `Results from round`, an empty line, titles that end with spaces, and an
+  // entry of 10 lines (-html: "7 more sequence titles"). wrapped-query-title.*: blastn -subject, a query title of `>ab0
+  // >ab1 ...` (review MAIN round 1, B2), blast_formatter -outfmt 0 -num_descriptions 0 (-html).
+  const ncbi = (name: string) => new Uint8Array(readFileSync(join(import.meta.dirname, 'fixtures/made-outfmt0', name)));
+  const linesOf = (name: string, html: boolean) =>
+    indexMadeOutfmt0(ncbi(name), html).flatMap((query) => query.blocks.flatMap((block) => block.subjects.map((subject) => subject.definitionLines)));
+
+  it('counts the definition lines of a heading as NCBI writes them: the first after `>`, each other after a space', () => {
+    // A heading of three lines is `>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two\nLength=90`.
+    expect(linesOf('negative-seqidlist.formatter.txt', false)).toEqual([3, 3, 2, 2, 1]);
+    expect(linesOf('negative-seqidlist.formatter.html', true)).toEqual([3, 3, 2, 2, 1]);
+    // The search's own text leaves out the line that the list excludes (AAA00004.1), and -negative_taxids those of the taxon.
+    expect(linesOf('negative-seqidlist.search.txt', false)).toEqual([3, 2, 2, 2, 1]);
+    expect(linesOf('negative-taxids.search.txt', false)).toEqual([1, 2, 1, 1, 1]);
+    const [query] = indexMadeOutfmt0(ncbi('negative-seqidlist.formatter.txt'), false);
+    const map = mapMadeOutfmt0([query!], indexOf(([81, 41, 61, 21, 1] as const).map((q, rank) => record(0, rank, rank, [q, q + 89, 1, 90]))));
+    expect([...map.definitionLines]).toEqual([3, 3, 2, 2, 1]);
+  });
+
+  it("counts a title's wrapped lines (`s_WrapOutputLine`: after the first space at or after each 60th byte) with its line, whatever they start with", () => {
+    const text = ncbi('wraps.formatter.txt');
+    expect(linesOf('wraps.formatter.txt', false)).toEqual([1, 5, 10]);
+    // -html: the "more sequence titles" line is not a definition line.
+    expect(linesOf('wraps.formatter.html', true)).toEqual([1, 5, 10]);
+    const latin1 = new TextDecoder('latin1').decode(text);
+    const [query] = indexMadeOutfmt0(text, false);
+    const subjects = query!.blocks[0]!.subjects;
+    // Lines that start with `>`, ` Score =`, `Query=`, `Length=` or `Results from round` inside a title stay in its heading.
+    expect(subjects.map((subject) => latin1.slice(subject.start, subject.end).split('\n')[0]!.slice(0, 11))).toEqual(['>AAA00001.1', '>AAA00004.1', '>AAB00000.1']);
+    expect(subjects.map((subject) => latin1.slice(subject.start, subject.end).endsWith('\nLength=90\n\n'))).toEqual([true, true, true]);
+    expect(subjects.map((subject) => subject.sections.length)).toEqual([1, 1, 1]);
+    expect(latin1.slice(subjects[0]!.start, subjects[0]!.end)).toContain('\n>only one line ');
+    expect(latin1.slice(subjects[1]!.start, subjects[1]!.end)).toContain('\nQuery= z ');
+  });
+
+  it("opens no heading in a query's title: its wrapped lines that start with `>` are the query's", () => {
+    for (const [name, html] of [
+      ['wrapped-query-title.formatter.txt', false],
+      ['wrapped-query-title.formatter.html', true],
+    ] as const) {
+      const text = new TextDecoder('latin1').decode(ncbi(name));
+      const queries = indexMadeOutfmt0(ncbi(name), html);
+      const subjects = queries.flatMap((query) => query.blocks.flatMap((block) => block.subjects));
+      expect(subjects.map((subject) => text.slice(subject.start, subject.end).replace(/<[^>]*>/g, '').slice(0, 14)), name).toEqual([
+        '> s2 subject 2',
+        '> s1 subject 1',
+        '> s0 subject 0',
+      ]);
+      expect(subjects.map((subject) => subject.definitionLines), name).toEqual([1, 1, 1]);
+    }
   });
 
   it('reads PSI-BLAST rounds: each round is a block of its query, matched by its number', () => {
@@ -154,7 +203,7 @@ describe('the made outfmt 0 text: index', () => {
     expect(html.slice(subject.start, subject.end)).toBe('><a name=Subject_1></a> s0 a\nLength=500\n\n');
     expect(subject.sections[0]!.query).toEqual([1, 50]);
     // Offsets are bytes: a title of two-byte characters before the heading moves it by its bytes.
-    const wide = 'Query= é\n\n' + html.slice(html.indexOf('><a'));
+    const wide = 'Query= é\n\nLength=100\n\n\n' + html.slice(html.indexOf('><a'));
     const [moved] = indexMadeOutfmt0(bytes(wide), true);
     expect(moved!.blocks[0]!.subjects[0]!.start).toBe(bytes(wide.slice(0, wide.indexOf('><a'))).length);
   });

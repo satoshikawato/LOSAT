@@ -4,7 +4,10 @@
 // byte offsets, with the boundaries of the engine's `out0_subject` and `out0` ranges (web/adapter/src/run.rs
 // `RangeRecorder`; LOSAT/src/report/pairwise.rs `write_subject_header`, `write_hsps_or_skips`): a heading runs from
 // its first `>` line to its first section; a section from its ` Score =` line to the next heading or section, or,
-// last in its query or round, to its last alignment line and the two blank lines after it. The text is read as
+// last in its query or round, to its last alignment line and the two blank lines after it. A `>` line opens a heading
+// only among the subjects: not in a query's title, which NCBI wraps into lines that may start with `>`, up to the
+// query's `Length=` line, nor in a heading's own definition lines, whose titles wrap into lines that may start with
+// anything (`DefinitionLines`). The text is read as
 // latin-1 (a byte is a character), so that its offsets are bytes; a text made with -html is indexed on its HTML
 // bytes (its tags left out of the lines that the index reads). A subject is mapped to the run's records by order
 // (blast_formatter lists queries, rounds, subjects and HSPs in the order of the records; FINDINGS (b), (e)), and only
@@ -25,7 +28,7 @@ export interface MadeSection {
 export interface MadeSubject {
   readonly start: number;
   readonly end: number;
-  /** The lines of the heading that start with `>`: one per definition line of the subject. */
+  /** The definition lines of the heading, as NCBI writes them (`DefinitionLines`). */
   readonly definitionLines: number;
   readonly sections: readonly MadeSection[];
 }
@@ -57,9 +60,87 @@ interface OpenSection {
 interface OpenSubject {
   start: number;
   end: number | undefined;
-  definitionLines: number;
+  /** The readings of its definition lines: the first line's id given, or none (`DefinitionLines`). */
+  readonly readings: readonly [DefinitionLines, DefinitionLines];
   sections: MadeSection[];
 }
+
+/** NCBI's `s_WrapOutputLine` (showalign.cpp:336-359) ends a title's line after the first white space at or after each 60th byte. */
+const WRAP = 60;
+/** C's `isspace` of a byte. */
+const isSpace = (code: number) => code === 32 || (code >= 9 && code <= 13);
+
+/**
+ * The definition lines of a subject's heading, read as NCBI writes them (`x_PrintDefLine`; LOSAT's
+ * `DbSubject::heading`, `write_subject_header`): the first line after `>`, each other after a space, each its id,
+ * a space and its title, the title wrapped by `s_WrapOutputLine` (counted from the title's first byte), so that a
+ * line of a title may start with a space or anything else; then the `Length=` line and blank lines. In -html the
+ * lines are read without their tags, and a heading of more than 8 lines has a "more sequence titles" line, which is
+ * not one of them. A database without IDs writes the first line's title right after `>` (`idFirst` false), and only
+ * one line per entry: the heading is read both ways, and the reading that fits its lines is taken
+ * (`MadeOutfmt0Indexer.definitionLines`).
+ */
+class DefinitionLines {
+  count = 0;
+  /** Whether the lines so far are as NCBI writes them in this reading. */
+  fits = true;
+  /** The last line ended where the title wraps: the next line goes on with it. */
+  wrapped = false;
+  /** Past the `Length=` line. */
+  private done = false;
+  /** The index in the title of the next byte, and whether a white space ends the line (`s_WrapOutputLine`'s `do_wrap`). */
+  private index = 0;
+  private doWrap = false;
+
+  constructor(private readonly idFirst: boolean) {}
+
+  /** One line of the heading as shown (without tags); `titles`: the -html line of "more sequence titles". */
+  line(shown: string, titles: boolean): void {
+    if (!this.fits) return;
+    if (this.done) {
+      if (shown.trim() !== '') this.fits = false;
+      return;
+    }
+    let from = 0;
+    if (!this.wrapped) {
+      if (this.count === 0 || shown.startsWith(' ')) {
+        if (titles) return;
+        // The first line's `>` or another's space, then its id and a space, unless the first line has no id.
+        from = 1;
+        if (this.count > 0 || this.idFirst) {
+          while (from < shown.length && !isSpace(shown.charCodeAt(from))) from++;
+          from = Math.min(from + 1, shown.length);
+        }
+        this.count++;
+        this.index = 0;
+        this.doWrap = false;
+      } else if (shown.startsWith('Length=')) {
+        this.done = true;
+        return;
+      } else {
+        this.fits = false;
+        return;
+      }
+    }
+    this.wrapped = false;
+    for (let i = from; i < shown.length; i++) {
+      if (this.index > 0 && this.index % WRAP === 0) this.doWrap = true;
+      this.index++;
+      if (this.doWrap && isSpace(shown.charCodeAt(i))) {
+        this.doWrap = false;
+        // NCBI ends the line there.
+        if (i !== shown.length - 1) {
+          this.fits = false;
+          return;
+        }
+        this.wrapped = true;
+      }
+    }
+  }
+}
+
+/** The -html line of "more sequence titles" that a heading of more than 8 definition lines has (LOSAT `html_ids::more_titles`). */
+const MORE_TITLES = 'title="Other sequence titles"';
 
 const tags = /<[^>]*>/g;
 /** WHATWG's latin1 (windows-1252) decodes each byte to one UTF-16 unit: string offsets are byte offsets. */
@@ -89,6 +170,10 @@ export class MadeOutfmt0Indexer {
   private carry = '';
   /** A `Results from round` line came after the last `Query=` line. */
   private roundLine = false;
+  /** In a query's `Query=` lines, up to its `Length=` line after a blank line (`title`: no blank line yet). */
+  private queryHead: 'title' | 'blank' | undefined;
+  /** Past the first query's `Length=` line: the report's own lines before it hold no heading. */
+  private queried = false;
 
   constructor(private readonly html: boolean) {}
 
@@ -114,17 +199,35 @@ export class MadeOutfmt0Indexer {
 
   /** One line without its end of line (`raw`), from byte `start` to `end` (after its end of line). */
   private line(raw: string, start: number, end: number): void {
-    if (raw.startsWith('>')) {
-      if (this.subject !== undefined && this.subject.end === undefined) {
-        this.subject.definitionLines++;
-        return;
-      }
-      this.closeSubject(start, true);
-      if (this.block === undefined) this.openBlock(undefined);
-      this.subject = { start, end: undefined, definitionLines: 1, sections: [] };
+    const shown = this.html && raw.includes('<') ? raw.replace(tags, '') : raw;
+    if (this.queryHead !== undefined) {
+      // The query's title may wrap into lines that start with `>`; NCBI writes no blank line in it.
+      if (shown.trim() === '') this.queryHead = 'blank';
+      else if (this.queryHead === 'blank' && shown.startsWith('Length=')) {
+        this.queryHead = undefined;
+        this.queried = true;
+      } else this.queryHead = 'title';
       return;
     }
-    const shown = this.html && raw.includes('<') ? raw.replace(tags, '') : raw;
+    const heading = this.subject !== undefined && this.subject.end === undefined ? this.subject : undefined;
+    if (heading !== undefined) {
+      const reading = this.reading(heading);
+      // A line of a title belongs to its heading, whatever it starts with; so does every line that NCBI writes before
+      // the first section. Text that no reading fits is read as before a heading.
+      if (reading?.wrapped === true || (reading !== undefined && !shown.startsWith(' Score =') && !SKIPPED.test(shown))) {
+        const titles = this.html && raw.includes(MORE_TITLES);
+        for (const each of heading.readings) each.line(shown, titles);
+        return;
+      }
+    }
+    if (raw.startsWith('>') && heading === undefined && this.queried) {
+      this.closeSubject(start, true);
+      if (this.block === undefined) this.openBlock(undefined);
+      const readings = [new DefinitionLines(true), new DefinitionLines(false)] as const;
+      for (const each of readings) each.line(shown, false);
+      this.subject = { start, end: undefined, readings, sections: [] };
+      return;
+    }
     if (shown.startsWith(' Score =') || SKIPPED.test(shown)) {
       if (this.subject === undefined) return;
       this.closeSection(start, true);
@@ -134,6 +237,7 @@ export class MadeOutfmt0Indexer {
     }
     if (shown.startsWith('Query=')) {
       this.closeSubject(start, false);
+      this.queryHead = 'title';
       // PSI-BLAST writes `Results from round N` before the query's `Query=` line of each round.
       if (this.roundLine) this.roundLine = false;
       else {
@@ -206,7 +310,20 @@ export class MadeOutfmt0Indexer {
       this.query.listed = true;
       this.queries.push(this.query);
     }
-    this.block.subjects.push({ start: subject.start, end: subject.end, definitionLines: subject.definitionLines, sections: subject.sections });
+    this.block.subjects.push({ start: subject.start, end: subject.end, definitionLines: this.definitionLines(subject), sections: subject.sections });
+  }
+
+  /** The reading of a heading's lines that fits them so far: the first line's id given, else none (`DefinitionLines`). */
+  private reading(subject: OpenSubject): DefinitionLines | undefined {
+    return subject.readings.find((reading) => reading.fits);
+  }
+
+  /**
+   * The definition lines of a heading: of the reading that fits its lines; where neither does (NCBI writes no such
+   * text), 2, so that a run with a negative list does not show it (results.ts `withheld`).
+   */
+  private definitionLines(subject: OpenSubject): number {
+    return this.reading(subject)?.count ?? 2;
   }
 }
 

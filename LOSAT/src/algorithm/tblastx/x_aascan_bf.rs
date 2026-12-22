@@ -155,9 +155,10 @@ pub(crate) fn x_scan_one_range_bf(
             // the bit at `ix` is the backbone's cell `ix`: every builder sets a bit only for a
             // cell of its backbone (the bits past it stay 0: `x_pv_words`). A compacted table
             // (`x_scan_bf::x_compact`, the compacted tables of `x_pair_lut`) holds the cell of
-            // a bit at its rank, so its bits lie past its backbone; its callers scan it with
-            // `x_scan_one_range_compact` (`x_pair_par.rs` `XGroup::scan`), and debug builds
-            // refuse one here once per call (`x_bits_in_backbone`) and check every cell above.
+            // a bit at its rank, so the cell at the bit's index is another one or lies past its
+            // backbone; its callers scan it with `x_scan_one_range_compact` (`x_pair_par.rs`
+            // `XGroup::scan`), and debug builds refuse one here once per call
+            // (`x_bits_in_backbone`) and check every cell above.
             // This scan reads the cell without a check per hit, as NCBI's does
             // (blast_aascan.c:89-97); the reference scans check it per hit (`x_hit_cell`).
             let cell = unsafe { &*backbone.add(ix) };

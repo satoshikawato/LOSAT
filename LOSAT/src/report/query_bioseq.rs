@@ -52,9 +52,10 @@ pub struct QueryRecordRef<'r> {
 
 impl<'r> QueryRecordRef<'r> {
     /// The query record `record` as NCBI's scope holds its Bioseq: whole where a `-query_loc`
-    /// range cut it (`FastaRecord::scope_letters`), so that a reported sequence that the scope
-    /// finds as a located query shows that query's whole length and letters, as NCBI's does (line
-    /// RG-XT item qloc-ownid).
+    /// range cut a record that keeps its source (`-parse_deflines` or a kept defline,
+    /// `FastaRecord::scope_letters`), so that a reported sequence that the scope finds as a
+    /// located query shows that query's whole length and letters, as NCBI's does (line RG-XT item
+    /// qloc-ownid); a cut record without a source gives the letters it holds.
     pub fn of(record: &'r crate::record::FastaRecord) -> Self {
         let letters = record.scope_letters();
         QueryRecordRef {

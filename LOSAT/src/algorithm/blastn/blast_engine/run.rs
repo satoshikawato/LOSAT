@@ -9339,8 +9339,8 @@ fn check_batch_found_queries(
         // `batch_records.batch_queries()` drops `record.sequence` under `LOSAT_X_BNQPACK`,
         // so read the query length from `batch_lengths` (set before the search); its
         // letters are kept where a report reads them (`x_query_drop::Rule::found_queries`).
-        // The check notes no own id under `-query_loc` (`SeenRun::shows`), whose searched
-        // records are cut.
+        // A record that a `-query_loc` range cut, which the drop never takes, is given whole
+        // (`query_ref`), as NCBI's scope holds it.
         let q_idx = query.checked_sub(start)?;
         let record = searched.get(q_idx)?;
         record.believed()?;

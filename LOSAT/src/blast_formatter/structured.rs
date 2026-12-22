@@ -2258,6 +2258,9 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
                 "{what} declaring 4294967295 letters with {part}"
             ))),
             Some(Err(RenderError::Write(error))) => Err(error.into()),
+            Some(Err(RenderError::Rank(rank))) => {
+                Err(crate::cli::NativeError::rank("", &rank).into())
+            }
         }
     }
 

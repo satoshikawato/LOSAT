@@ -5985,6 +5985,9 @@ fn letter_end_in(formats: FormatsName, error: RenderError, what: &str) -> Letter
             LetterEnd::Refusal(refused_in(formats, &format!("{what} with {part}")))
         }
         RenderError::Write(error) => LetterEnd::Refusal(error.into()),
+        RenderError::Rank(rank) => {
+            LetterEnd::Refusal(crate::cli::NativeError::rank("", &rank).into())
+        }
     }
 }
 

@@ -46,8 +46,9 @@ pub(crate) struct Command<'a> {
     /// The strategy's bytes when the caller holds them (the library API and LOSAT Web, which have
     /// no file to name): read in place of the file `path`.
     pub(crate) bytes: Option<&'a [u8]>,
-    /// The running program's name in LOSAT's refusals (`BLASTN`, ...).
-    pub(crate) program: &'static str,
+    /// The running application, the program of the command line (`Program::name` in LOSAT's
+    /// refusals, `BLASTN` ...; `Program::ncbi_name` in NCBI's posts, `blastn` ...).
+    pub(crate) app: Program,
     /// `override_query`: `-query` has a value other than `-`.
     pub(crate) override_query: bool,
     /// `override_subject` (`CBlastDatabaseArgs::HasBeenSet`): `-db` or `-subject` given.
@@ -398,7 +399,8 @@ pub(crate) fn recover(command: &Command<'_>) -> std::result::Result<Imported, Im
     if command.use_index_set {
         warnings.push("Overriding megablast BLAST DB indexed options in saved strategy".into());
     }
-    let program = command.program;
+    let app = command.app;
+    let program = app.name();
     let to_files = command.bytes.is_none();
     let value = match command.bytes {
         Some(bytes) => extract_request(std::io::Cursor::new(bytes), program),
@@ -423,14 +425,14 @@ pub(crate) fn recover(command: &Command<'_>) -> std::result::Result<Imported, Im
         warnings.push("Overriding database/subject in saved strategy".into());
         None
     } else {
-        Some(import_subject(request.subject, &options, program).map_err(|e| fail(&warnings, e))?)
+        Some(import_subject(request.subject, &options, app).map_err(|e| fail(&warnings, e))?)
     };
     let queries = if command.override_query {
         warnings.push("Overriding query in saved strategy".into());
         None
     } else {
         Some(
-            import_queries(&request.queries, &options, program, to_files)
+            import_queries(&request.queries, &options, app, to_files)
                 .map_err(|e| fail(&warnings, e))?,
         )
     };
@@ -455,12 +457,15 @@ fn strategy_text(to_files: bool, role: &str) -> Result<Text> {
     })
 }
 
-/// The error of a rendering of the strategy's queries or subjects for `program`.
-fn render_error(error: RenderError, program: &str) -> anyhow::Error {
+/// The error of a rendering of the strategy's queries or subjects for the running application
+/// `app`: a failed read of the run's rank ends the run with the post of `app`'s prefix
+/// (`SetDiagPostPrefix` before `RecoverSearchStrategy`).
+fn render_error(error: RenderError, app: Program) -> anyhow::Error {
     match error {
         RenderError::Exception(exception) => caught(&exception),
-        RenderError::Unsupported(part) => unported(&part, program),
+        RenderError::Unsupported(part) => unported(&part, app.name()),
         RenderError::Write(error) => error.into(),
+        RenderError::Rank(rank) => NativeError::rank(app.ncbi_name(), &rank).into(),
     }
 }
 
@@ -471,12 +476,22 @@ pub(crate) struct ImportFailure {
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:452-465
-/// `s_ImportDatabase` and `s_ImportSubjects`: the strategy's subject.
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:353-367, 517-528
+/// `s_ImportDatabase` and `s_ImportSubjects`: the strategy's subject, for the running
+/// application `app`. `s_ConvertBioseqs2TSeqLocVector` ranks each subject Bioseq's ids
+/// (`FindBestChoice` by `BestRank`, `Bioseq::best_id_read`) at the import, before the queries:
+/// the run's first read of an unreadable `SEQ_ID_*` value ends the run there.
 fn import_subject(
     subject: Subject,
     options: &ImportedOptions,
-    program: &str,
+    app: Program,
 ) -> Result<ImportedSubject> {
+    let program = app.name();
+    for bioseq in subject.bioseqs() {
+        bioseq
+            .best_id_read()
+            .map_err(|rank| NativeError::rank(app.ncbi_name(), &rank))?;
+    }
     match subject {
         Subject::Database(name) => {
             let built = &options.options;
@@ -507,9 +522,10 @@ fn import_subject(
 fn import_queries(
     queries: &Queries,
     options: &ImportedOptions,
-    program: &str,
+    app: Program,
     to_files: bool,
 ) -> Result<Rendered> {
+    let program = app.name();
     match queries {
         Queries::Pssm(_) => {
             if matches!(program, "BLASTN" | "BLASTP" | "BLASTX" | "TBLASTX") {
@@ -529,7 +545,7 @@ fn import_queries(
             V::new(named::BIOSEQ_SET, set),
             strategy_text(to_files, "query")?,
         )
-        .map_err(|error| render_error(error, program)),
+        .map_err(|error| render_error(error, app)),
     }
 }
 
@@ -916,16 +932,16 @@ pub(crate) struct Start {
     pub(crate) app: Program,
 }
 
-/// `RecoverSearchStrategy` for the running application `app` (`blastp` ...) whose command line
-/// gave the arguments `given` ([`crate::cli::GivenArguments`]): the strategy, or the error after
+/// `RecoverSearchStrategy` for the running application `command.app` (`blastp` ...) whose
+/// command line gave the arguments `given` ([`crate::cli::GivenArguments`]): the strategy, or the error after
 /// the warnings posted before it (written to `diagnostics` here, as NCBI posts them before its
 /// `CATCH_ALL` reports the error; the command line's are its standard error).
 pub(crate) fn start(
     command: &Command<'_>,
-    app: Program,
     given: &[(String, String)],
     diagnostics: &mut dyn std::io::Write,
 ) -> Result<Start> {
+    let app = command.app;
     let arguments = NcbiArguments::new(app.ncbi_name(), given);
     match recover(command) {
         Ok(imported) => Ok(Start {
@@ -962,7 +978,7 @@ impl Start {
                     parse_deflines,
                     strategy_text(self.imported.to_files, "subject")?,
                 )
-                .map_err(|error| render_error(error, program))?;
+                .map_err(|error| render_error(error, self.app))?;
                 Some(std::sync::Arc::new(StrategyText::new(text)))
             }
             _ => None,
@@ -1910,12 +1926,11 @@ fn import<A: StrategyArgs>(
         &Command {
             path: &kept.path,
             bytes: source,
-            program,
+            app: A::PROGRAM,
             override_query: kept.query.as_os_str() != "-",
             override_subject: kept.database.is_some(),
             use_index_set: kept.use_index,
         },
-        A::PROGRAM,
         &kept.given,
         diagnostics,
     )?;

@@ -1723,6 +1723,7 @@ fn setup_subjects(
             }
             Err(RenderError::Unsupported(what)) => return Err(Refusal::SubjectSetup(what).into()),
             Err(RenderError::Write(error)) => return Err(error.into()),
+            Err(RenderError::Rank(rank)) => return Err(NativeError::rank("", &rank).into()),
         };
         return Ok((warnings, Some(end)));
     }

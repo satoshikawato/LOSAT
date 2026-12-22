@@ -15,8 +15,9 @@
 //! What NCBI 2.17.0 writes was read from its temporary file (`strace` of the import, probe
 //! `F/f2/tools/qprobe.py` of 2026-11-20, 103 crafted query sets; the cases are the unit tests).
 //! Where NCBI fails, it throws before the search and its report ends the run: the exception is
-//! returned ([`RenderError::Exception`]); the file written so far is not used. What LOSAT does not
-//! reproduce is refused ([`RenderError::Unsupported`]).
+//! returned ([`RenderError::Exception`]; a failed read of the run's rank, [`RenderError::Rank`]);
+//! the file written so far is not used. What LOSAT does not reproduce is refused
+//! ([`RenderError::Unsupported`]).
 
 use std::collections::{HashMap, HashSet};
 use std::io::{Seek, Write};
@@ -44,6 +45,11 @@ pub enum RenderError {
     Unsupported(String),
     /// The text could not be written to its file ([`Text::file`]).
     Write(std::io::Error),
+    /// The run's first read of an unreadable `SEQ_ID_*` value, where the ids of a Bioseq hold a
+    /// `gi` (`write_seq_ids`): NCBI's application posts it and reports the conversion's exception
+    /// (`cli::NativeError::rank`), before any search. Only the FASTA text's writing makes it; the
+    /// letters' reads (`seq_vector`) do not.
+    Rank(crate::seqid::rank::RankError),
 }
 
 /// Where the FASTA text goes as it is written: held whole, for a caller that reads records from
@@ -321,11 +327,7 @@ impl FastaOstream {
                 self.line.extend_from_slice(b"lcl|");
                 self.line.extend_from_slice(id);
             }
-            None => crate::seqid::rank::unmigrated::infallible(bioseq_fasta(
-                ids,
-                protein,
-                &mut self.line,
-            )),
+            None => bioseq_fasta(ids, protein, &mut self.line).map_err(RenderError::Rank)?,
         }
         Ok(())
     }

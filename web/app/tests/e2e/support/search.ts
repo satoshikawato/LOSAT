@@ -28,7 +28,7 @@ export type DescribedPanel = 'search-panel' | 'wm-panel' | 'ms-panel' | 'mk-pane
  * tool tabs had waited 60 s. `described` adds it to the test's time limit while it waits (withStepTime), for every
  * describe: after the page opens, after each change of the program or task (`program`), and in each tool tab. Each one
  * waits for the engine, whose time follows the load, and not for the test's own work. In a test with Playwright's
- * default 30 s (about 100 of the 599 tests that `playwright test --list` gives for Chromium keep it) the test's limit had
+ * default 30 s (102 of the 605 tests that `playwright test --list` gives for Chromium keep it) the test's limit had
  * come first, and the describe never had this time (line WUX, WUX-WMF-OPENAPP, 2026-12-23).
  */
 export const ENGINE_DESCRIBE_TIMEOUT = 60_000;
@@ -113,8 +113,8 @@ export async function showDotPlot(page: Page): Promise<void> {
 
 /**
  * How long a test waits for an input source to be read, and then for the engine's check of it (`settled`), each. Both
- * add it to the test's time limit while they wait (withStepTime): above Playwright's default test limit of 30 s, a wait
- * of a helper goes through withStepTime (tests/unit/e2e-waits.test.ts), since the specs of every limit call it.
+ * add it to the test's time limit while they wait (withStepTime): a helper's wait of 30 s or more (Playwright's default
+ * test limit) goes through withStepTime (tests/unit/e2e-waits.test.ts), since the specs of every limit call it.
  */
 export const SOURCE_READ_TIMEOUT = 30_000;
 

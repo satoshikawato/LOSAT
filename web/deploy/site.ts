@@ -1,5 +1,7 @@
 // The site that LOSAT Web is published to, in one place: cloudflare.config.ts, build.mjs and
-// deploy.mjs read it. Whoever publishes a copy of LOSAT Web changes this file.
+// deploy.mjs read it. Whoever publishes a copy of LOSAT Web changes this file, and the repository in two more places:
+// ENGINE_REPOSITORY in engine.mjs, and the conditions of the jobs `engine-archive` and `site-from-archive` in
+// .github/workflows/web.yml.
 
 export const SITE = {
   /** The Cloudflare Worker that serves the site. */

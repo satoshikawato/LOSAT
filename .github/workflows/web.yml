@@ -337,9 +337,9 @@ jobs:
           retention-days: 3
 
   # The engine for Cloudflare Workers Builds, which builds https://losat.app and has no time to compile
-  # it (web/deploy/README.md): one archive in the release `web-engine` for each version of the engine's
-  # source files. Never in a pull_request run: this job alone may write to the repository. A branch
-  # that goes into main with an engine that dev never had gets its archive from a run by hand
+  # it (web/deploy/README.md on the branch dev): one archive in the release `web-engine` for each version
+  # of the engine's source files. Never in a pull_request run: this job alone may write to the repository.
+  # A branch that goes into main with an engine that dev never had gets its archive from a run by hand
   # (`gh workflow run web.yml --ref <branch> -f engine_archive=true`).
   # No `concurrency` group: GitHub would cancel the older of two waiting runs and lose its archive;
   # `publish` bears two runs at once. `result` does not need this job: that gate stands for the tests of
@@ -369,7 +369,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node web/deploy/engine.mjs publish "$RUNNER_TEMP/reactors"
-      # The way that Cloudflare takes, with the archive that is there now.
+
+  # The way that Cloudflare takes, with the archive that the release has now. A job of its own: it installs
+  # and runs npm packages, which must not have the right to write that `engine-archive` has.
+  site-from-archive:
+    needs: [engine-archive]
+    if: >-
+      github.repository == 'satoshikawato/LOSAT' &&
+      ((github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.engine_archive))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/deploy/.node-version
       - name: Build the site from the release
         working-directory: web/deploy
         run: npm run build

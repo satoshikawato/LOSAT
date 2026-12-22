@@ -4,7 +4,7 @@
 // source files, so a commit finds the engine of its own sources or none at all.
 //
 //   node web/deploy/engine.mjs key [commit]                 the key of a commit (HEAD)
-//   node web/deploy/engine.mjs check-sources <dep-info>...  the files that Cargo read are in the key
+//   node web/deploy/engine.mjs check-sources <dep-info>...  HEAD has a key, and the files that Cargo read are in it
 //   node web/deploy/engine.mjs publish <reactors dir>       upload the archive of HEAD (needs gh)
 //
 // The commands work on the repository of the current directory. This file imports nothing of the
@@ -18,7 +18,10 @@ import { dirname, join, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
-/** Everything of the repository that the build of the engine reads (`check-sources` holds it to that). */
+/**
+ * Everything of the repository that the build of the engine reads. `check-sources` holds it to what Cargo read; it cannot
+ * see that web/adapter/tools/build_reactors.py runs LOSAT/tests/wasi_artifact.js, which writes the record in artifacts.json.
+ */
 export const ENGINE_SOURCES = [
   'LOSAT/.cargo',
   'LOSAT/Cargo.lock',
@@ -26,6 +29,7 @@ export const ENGINE_SOURCES = [
   'LOSAT/build',
   'LOSAT/build.rs',
   'LOSAT/src',
+  'LOSAT/tests/wasi_artifact.js',
   'rust-toolchain.toml',
   'web/adapter',
 ];
@@ -34,7 +38,7 @@ export const ENGINE_FILES = ['artifacts.json', 'losat-web-serial.wasm', 'losat-w
 export const ENGINE_REPOSITORY = 'satoshikawato/LOSAT';
 export const ENGINE_RELEASE = 'web-engine';
 /** A GitHub release holds 1000 files at most. */
-export const KEPT_ARCHIVES = 100;
+export const KEPT_ARCHIVES = 500;
 
 const ARCHIVE_NAME = /^engine-[0-9a-f]{32}\.tar\.gz$/;
 const WEB_WORKFLOW = `https://github.com/${ENGINE_REPOSITORY}/actions/workflows/web.yml`;
@@ -129,10 +133,10 @@ export function checkEngineFiles(dir) {
   return record;
 }
 
-/** Writes the archive of an engine that `checkEngineFiles` accepts. */
+/** Writes the archive of an engine that `checkEngineFiles` accepts. It names no user of this computer. */
 export function packEngine(dir, archive) {
   checkEngineFiles(dir);
-  execFileSync('tar', ['-czf', archive, '-C', dir, ...ENGINE_FILES], { stdio: ['ignore', 'inherit', 'inherit'] });
+  execFileSync('tar', ['--owner=0', '--group=0', '--numeric-owner', '-czf', archive, '-C', dir, ...ENGINE_FILES], { stdio: ['ignore', 'inherit', 'inherit'] });
 }
 
 /** The archives to delete: all but the newest KEPT_ARCHIVES and those named in `keep`. Other files are left alone. */
@@ -162,7 +166,9 @@ function releaseId() {
   } catch (error) {
     if (error.status !== 404) throw error;
     throw new Error(
-      `${ENGINE_REPOSITORY} has no release ${ENGINE_RELEASE}, which holds the engine archives. It is made once by hand (web/deploy/README.md); then run this job again.`,
+      `${ENGINE_REPOSITORY} has no release ${ENGINE_RELEASE}, which holds the engine archives. Make it by hand, then re-run the failed jobs of this run:\n` +
+        `  gh release create ${ENGINE_RELEASE} --prerelease --latest=false --target main --title '<title>' --notes '<text>'\n` +
+        'More about it: web/deploy/README.md on the branch dev.',
     );
   }
 }
@@ -290,7 +296,9 @@ async function main([command, ...args]) {
   if (command === 'key' && args.length <= 1) {
     console.log(engineKey(root, args[0]));
   } else if (command === 'check-sources') {
-    console.log(`the engine's key covers the ${checkSources(root, args)} files of the repository that Cargo read`);
+    // The key first: a listed source that is gone has to fail in the pull request that removes it.
+    const key = engineKey(root);
+    console.log(`the engine's key ${key} covers the ${checkSources(root, args)} files of the repository that Cargo read`);
   } else if (command === 'publish' && args.length === 1) {
     await publishEngine(root, resolve(args[0]));
   } else {

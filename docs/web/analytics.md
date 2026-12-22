@@ -59,7 +59,8 @@ Cloudflare publishes at losat.app after a push to `main`, and to no other. The p
 holds it too. It is no secret: the page shows it to everyone. The visits are in
 [Google Analytics](https://analytics.google.com/), under Reports.
 
-To stop, set `analyticsId` to `''` there and bring the change to `main`: the push publishes the site without the tag.
+To stop, set `analyticsId` to `''` there, take the ID out of `.github/workflows/web-deploy.yml` too, which can still deploy by hand on
+`main`, and bring the change to `main`: the push publishes the site without the tag.
 
 For a build of your own, set the environment variable `LOSAT_WEB_GA_MEASUREMENT_ID` for `npm run build` in `web/app`. A value that
 is not a measurement ID stops the build.

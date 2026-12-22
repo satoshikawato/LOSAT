@@ -3,7 +3,7 @@
 //   - web/deploy/engine.mjs
 //   - web/deploy/build.mjs
 //   - web/deploy/deploy.mjs
-//   - the job `engine-archive` of .github/workflows/web.yml
+//   - the jobs `engine-archive` and `site-from-archive` of .github/workflows/web.yml
 //
 // The scripts run unchanged, in a small repository of their own with stand-ins for `gh`, `npm`, `cf` and the check
 // tools. Nothing here needs the network, credentials or an installed package.
@@ -13,11 +13,13 @@
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
-const { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require('node:fs');
+const { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } = require('node:fs');
+const { isBuiltin } = require('node:module');
 const { tmpdir } = require('node:os');
-const { delimiter, dirname, join, resolve } = require('node:path');
+const { delimiter, dirname, join, matchesGlob, resolve } = require('node:path');
 const test = require('node:test');
 const { pathToFileURL } = require('node:url');
+const { gunzipSync } = require('node:zlib');
 
 const REPO_ROOT = resolve(__dirname, '..', '..');
 const DEPLOY = join(REPO_ROOT, 'web', 'deploy');
@@ -149,13 +151,24 @@ test('a commit without one of the engine sources has no key', async (t) => {
   assert.match(engineKey(root, 'HEAD~1'), /^[0-9a-f]{64}$/);
 });
 
-// check-sources finds a source that is missing in the list, but not Cargo's own files: Cargo does not name them.
-test('the key has the engine, the adapter, the toolchain and Cargo\'s files, and this commit has them all', async () => {
+// check-sources finds a source that is missing in the list, but not Cargo's own files and what build_reactors.py takes
+// from the engine: Cargo does not name them.
+test('the key has the engine, the adapter, the toolchain, Cargo\'s files and the tool that writes the record, and this commit has them all', async () => {
   const { engineKey, ENGINE_SOURCES } = await enginePromise;
   assert.deepEqual(ENGINE_SOURCES, [
-    'LOSAT/.cargo', 'LOSAT/Cargo.lock', 'LOSAT/Cargo.toml', 'LOSAT/build', 'LOSAT/build.rs', 'LOSAT/src', 'rust-toolchain.toml', 'web/adapter',
+    'LOSAT/.cargo', 'LOSAT/Cargo.lock', 'LOSAT/Cargo.toml', 'LOSAT/build', 'LOSAT/build.rs', 'LOSAT/src', 'LOSAT/tests/wasi_artifact.js',
+    'rust-toolchain.toml', 'web/adapter',
   ]);
   assert.match(engineKey(REPO_ROOT), /^[0-9a-f]{64}$/);
+
+  const builder = readFileSync(join(REPO_ROOT, 'web/adapter/tools/build_reactors.py'), 'utf8');
+  const taken = [...builder.matchAll(/\bENGINE \/ "(.+?)"/g)].map(([, path]) => `LOSAT/${path}`);
+  assert.ok(taken.includes('LOSAT/tests/wasi_artifact.js'), taken.join(' '));
+  assert.deepEqual(taken.filter((path) => !ENGINE_SOURCES.includes(path)), []);
+  const tool = readFileSync(join(REPO_ROOT, 'LOSAT/tests/wasi_artifact.js'), 'utf8');
+  const required = [...tool.matchAll(/\b(?:require|import)\((.*?)\)/g)].map(([, name]) => name.replaceAll(/["']/g, ''));
+  assert.ok(required.length > 0);
+  assert.deepEqual(required.filter((name) => !isBuiltin(name)), [], 'the tool reads no other file of the repository');
 });
 
 // ---- check-sources
@@ -193,6 +206,22 @@ test('check-sources accepts what lies in the key and what the build script gener
   names([...good, '/etc/hosts']);
   assert.throws(() => checkSources(root, [second, depInfo]), /does not cover/);
   assert.throws(() => checkSources(root, [depInfo, second]), /does not cover/);
+});
+
+test('check-sources fails when HEAD lacks a source of the list, which Cargo may never have read', async (t) => {
+  const { engineKey } = await enginePromise;
+  const root = await repository(t);
+  const depInfo = join(temporary(t), 'losat_web_adapter.d');
+  writeFileSync(depInfo, `/t/losat_web_adapter.wasm: ${root}/LOSAT/src/file.rs ${root}/web/adapter/file.rs\n`);
+  const check = () => spawnSync(process.execPath, [join(root, 'web/deploy/engine.mjs'), 'check-sources', depInfo], { cwd: root, encoding: 'utf8' });
+  const whole = check();
+  assert.equal(whole.status, 0, whole.stderr);
+  assert.equal(whole.stdout, `the engine's key ${engineKey(root)} covers the 2 files of the repository that Cargo read\n`);
+  git(root, 'mv', 'LOSAT/tests/wasi_artifact.js', 'LOSAT/tests/artifact.js');
+  commit(root);
+  const gone = check();
+  assert.equal(gone.status, 1);
+  assert.match(gone.stderr, /^LOSAT\/tests\/wasi_artifact\.js is not in commit /);
 });
 
 test('check-sources never passes for want of something to check', async (t) => {
@@ -285,15 +314,20 @@ const archive = (number) => ({
   created_at: new Date(Date.UTC(2026, 0, 1) + number * 60_000).toISOString(),
 });
 
-test('pruning keeps the newest 100 archives, those it is told to keep, and every other file', async () => {
+/** So many archives stay: a release holds 1000 files at most. */
+const KEPT = 500;
+/** `count` archives, the oldest first. */
+const manyArchives = (count) => Array.from({ length: count }, (_, number) => archive(number));
+
+test('pruning keeps the newest 500 archives, those it is told to keep, and every other file', async () => {
   const { archivesToPrune } = await enginePromise;
-  const archives = Array.from({ length: 105 }, (_, number) => archive(number));
+  const all = manyArchives(KEPT + 5);
   const others = ['notes.txt', 'engine-0.tar.gz', `${archive(0).name}.sig`, `old-${archive(0).name}`].map((name, id) => ({ ...archive(0), id: 1000 + id, name }));
   const pruned = (assets, keep = []) => archivesToPrune(assets, keep).map(({ id }) => id).sort((a, b) => a - b);
-  assert.deepEqual(pruned([...others, ...archives]), [0, 1, 2, 3, 4]);
-  assert.deepEqual(pruned([...archives].reverse()), [0, 1, 2, 3, 4], 'the order of the list does not matter');
-  assert.deepEqual(pruned([...others, ...archives], [archive(1).name, archive(4).name, archive(50).name]), [0, 2, 3]);
-  assert.deepEqual(pruned([...others, ...archives.slice(0, 100)]), []);
+  assert.deepEqual(pruned([...others, ...all]), [0, 1, 2, 3, 4]);
+  assert.deepEqual(pruned([...all].reverse()), [0, 1, 2, 3, 4], 'the order of the list does not matter');
+  assert.deepEqual(pruned([...others, ...all], [archive(1).name, archive(4).name, archive(50).name]), [0, 2, 3]);
+  assert.deepEqual(pruned([...others, ...manyArchives(KEPT)]), []);
 });
 
 test('publish uploads the three files once, and says when the archive is there already', async (t) => {
@@ -315,6 +349,22 @@ test('publish uploads the three files once, and says when the archive is there a
   assert.ok(said.includes(`${name} is in the release web-engine already`), said.join('\n'));
 });
 
+/** Name, user ID, group ID, user name and group name of each entry of a tar file. */
+function tarOwners(bytes) {
+  const entries = [];
+  for (let at = 0; bytes[at] !== undefined && bytes[at] !== 0;) {
+    const field = (start, length) => bytes.toString('latin1', at + start, at + start + length).replace(/\0[^]*$/, '');
+    entries.push([field(0, 100), parseInt(field(108, 8), 8), parseInt(field(116, 8), 8), field(265, 32), field(297, 32)]);
+    at += 512 + Math.ceil(parseInt(field(124, 12), 8) / 512) * 512;
+  }
+  return entries;
+}
+
+test('an archive names no user of the computer that packed it', async (t) => {
+  const { ENGINE_FILES } = await enginePromise;
+  assert.deepEqual(tarOwners(gunzipSync(await archiveOf(t, engineDir(t)))), ENGINE_FILES.map((name) => [name, 0, 0, '', '']));
+});
+
 test('publish prunes old archives but never the one of main, by the list of sources that main has', async (t) => {
   const { publishEngine, engineKey, archiveName } = await enginePromise;
   const main = await repository(t);
@@ -327,7 +377,7 @@ test('publish prunes old archives but never the one of main, by the list of sour
   const root = await repository(t);
   write(root, 'LOSAT/src/file.rs', 'a newer engine');
   commit(root);
-  const old = Array.from({ length: 103 }, (_, number) => archive(number));
+  const old = manyArchives(KEPT + 3);
   old[1].name = ofMain;
   const notes = { ...archive(0), id: 999, name: 'notes.txt' };
   const release = standInGh(t, { assets: [notes, ...old] });
@@ -343,7 +393,7 @@ test('publish does not mind an old archive that another run deleted first, but a
   const root = await repository(t);
   setMain(t, root);
   quiet(t);
-  const assets = Array.from({ length: 101 }, (_, number) => archive(number));
+  const assets = manyArchives(KEPT + 1);
   const gone = standInGh(t, { assets, errors: { 0: 'gh: Not Found (HTTP 404)' } });
   await publishEngine(root, engineDir(t));
   assert.ok(!gone.names().includes(archive(1).name), 'the next one is still deleted');
@@ -357,11 +407,11 @@ test('publish deletes nothing while main has no engine.mjs, and leaves a full cl
   git(main, 'rm', '-q', 'web/deploy/engine.mjs');
   commit(main);
   const root = await repository(t);
-  const release = standInGh(t, { assets: Array.from({ length: 103 }, (_, number) => archive(number)) });
+  const release = standInGh(t, { assets: manyArchives(KEPT + 3) });
   setMain(t, main);
   quiet(t);
   await publishEngine(root, engineDir(t));
-  assert.equal(release.assets().length, 104);
+  assert.equal(release.assets().length, KEPT + 4);
   assert.equal(git(root, 'rev-parse', '--is-shallow-repository'), 'false');
 
   const shallow = join(temporary(t), 'shallow');
@@ -401,7 +451,7 @@ test('publish refuses a missing release and an engine that is not whole, before 
   setMain(t, root);
   quiet(t);
   const missing = standInGh(t, { release: false });
-  await assert.rejects(publishEngine(root, engineDir(t)), /satoshikawato\/LOSAT has no release web-engine/);
+  await assert.rejects(publishEngine(root, engineDir(t)), /satoshikawato\/LOSAT has no release web-engine[^]*re-run the failed jobs[^]*gh release create web-engine --prerelease --latest=false /);
   const refused = standInGh(t, { errors: { release: 'gh: Bad credentials (HTTP 401)' } });
   await assert.rejects(publishEngine(root, engineDir(t)), /Bad credentials/);
   const release = standInGh(t);
@@ -478,9 +528,16 @@ const NOTE = (name, extra = '{}') => `
   const fails = process.env.FAIL === name;
 `;
 
-/** A checkout with stand-ins for all that build.mjs and deploy.mjs start. `run` gives the exit status, the output and the calls. */
+/**
+ * A checkout with stand-ins for all that build.mjs and deploy.mjs start. `run` gives the exit status, the output and the
+ * calls. `github` is the repository on GitHub: its main is the commit of the checkout, until PUSH_DURING names a step
+ * of deploy.mjs during which another commit comes.
+ */
 async function checkout(t) {
   const root = await repository(t);
+  const github = join(temporary(t), 'github');
+  git(root, 'clone', '-q', root, github);
+  setMain(t, github);
   const dir = temporary(t);
   const calls = join(dir, 'calls');
   const dist = join(root, 'web/app/dist');
@@ -492,6 +549,9 @@ async function checkout(t) {
     process.exit(fails ? 1 : 0);`);
   command(join(root, 'web/deploy/node_modules/.bin'), 'cf', `${NOTE("args[0] === 'deploy' ? 'production' : 'preview'", '{ telemetry: process.env.CF_SEND_TELEMETRY }')}
     process.stdout.write(name === 'preview' ? '{"preview":"url"}' : 'progress');
+    if (process.env.PUSH_DURING === name) {
+      require('node:child_process').execFileSync('git', ['-C', ${JSON.stringify(github)}, 'commit', '-q', '--allow-empty', '-m', 'a push']);
+    }
     process.exit(fails ? 1 : 0);`);
   for (const tool of ['check_web_dist.mjs', 'check_deploy_headers.mjs']) {
     write(root, `web/tools/${tool}`, `import { createRequire } from 'node:module';
@@ -501,9 +561,13 @@ async function checkout(t) {
       }`)}
       process.exit(fails ? 1 : 0);`);
   }
-  // The scripts' fetch: the archive in the file, or 404 without one.
+  // The scripts' fetch: the archive in the file, or 404 without one. Their waits before another try take no time.
   const engine = join(dir, 'engine.tar.gz');
   write(dir, 'fetch.mjs', `import { existsSync, readFileSync } from 'node:fs';
+    import { syncBuiltinESMExports } from 'node:module';
+    import timers from 'node:timers/promises';
+    timers.setTimeout = async () => {};
+    syncBuiltinESMExports();
     globalThis.fetch = async () => existsSync(${JSON.stringify(engine)}) ? new Response(readFileSync(${JSON.stringify(engine)})) : new Response('', { status: 404 });`);
   writeFileSync(engine, await archiveOf(t, engineDir(t)));
   const tmp = join(dir, 'tmp');
@@ -518,7 +582,7 @@ async function checkout(t) {
     assert.deepEqual(readdirSync(tmp), [], 'no temporary directory is left');
     return { status, output: stdout + stderr, calls: callsIn(calls) };
   };
-  return { root, dist, engine, run };
+  return { root, github, dist, engine, run };
 }
 
 const names = (calls) => calls.map(({ name }) => name);
@@ -615,6 +679,45 @@ test('deploy.mjs publishes the branch main only', async (t) => {
   }
 });
 
+test('deploy.mjs publishes the newest commit of main only, and an older one is no failure', async (t) => {
+  const { root, github, run } = await checkout(t);
+  const main = { WORKERS_CI_BRANCH: 'main' };
+  const commitOf = (repo) => git(repo, 'rev-parse', 'HEAD');
+  const refused = (env, called) => {
+    const { status, output, calls } = run('deploy.mjs', { ...main, ...env });
+    assert.equal(status, 0, output);
+    assert.deepEqual(names(calls), called);
+    assert.ok(output.includes(`Nothing is published from this build of ${commitOf(root)}: main has the newer commit ${commitOf(github)}, whose own build publishes https://`), output);
+    assert.doesNotMatch(output, /is published and checked/);
+  };
+  refused({ PUSH_DURING: 'preview' }, ['preview', 'check preview']);
+  refused({}, []);
+
+  // A push that comes after the last look does not stop the publishing; the build of that push follows.
+  git(root, 'pull', '-q', '--ff-only', github, 'main');
+  const { status, output, calls } = run('deploy.mjs', { ...main, PUSH_DURING: 'production' });
+  assert.equal(status, 0, output);
+  assert.deepEqual(names(calls), ['preview', 'check preview', 'production', 'check production']);
+});
+
+test('deploy.mjs publishes nothing when GitHub does not tell the newest commit of main', async (t) => {
+  const { github, run } = await checkout(t);
+  const refused = (message) => {
+    const { status, output, calls } = run('deploy.mjs', { WORKERS_CI_BRANCH: 'main' });
+    assert.equal(status, 1);
+    assert.deepEqual(calls, []);
+    assert.match(output, message);
+    assert.match(output, /Nothing was published at https:\/\//);
+    assert.equal(output.match(/^\$ git ls-remote https:\/\/github\.com\/satoshikawato\/LOSAT\.git refs\/heads\/main$/gm).length, 4, 'asked four times');
+  };
+  // A branch and a tag whose names end like it are not main.
+  git(github, 'branch', '-m', 'main', 'refs/heads/main');
+  git(github, 'tag', 'refs/heads/main');
+  refused(/which commit of main is the newest: it names no branch main/);
+  rmSync(github, { recursive: true });
+  refused(/which commit of main is the newest: failed \(exit status 128\): git ls-remote/);
+});
+
 // ---- .github/workflows/web.yml
 
 const workflow = () => readFileSync(join(WORKFLOWS, 'web.yml'), 'utf8');
@@ -625,7 +728,29 @@ test('web.yml runs after a push that changes any engine source', async () => {
   const { ENGINE_SOURCES } = await enginePromise;
   const [, paths] = /^  push:\n    branches: \[main, dev\]\n    paths:\n((?:      - .*\n)+)/m.exec(workflow());
   const listed = [...paths.matchAll(/- '(.+)'/g)].map(([, path]) => path);
-  assert.deepEqual(ENGINE_SOURCES.filter((source) => !listed.some((path) => [source, `${source}/**`].includes(path) || (path === 'web/**' && source.startsWith('web/')))), []);
+  const files = ENGINE_SOURCES.map((source) => (statSync(join(REPO_ROOT, source)).isDirectory() ? `${source}/dir/file` : source));
+  assert.deepEqual(files.filter((file) => !listed.some((path) => matchesGlob(file, path))), []);
+});
+
+/** The scripts that a job runs. */
+const scriptsOf = (text) => [...text.matchAll(/^ +(?:- )?run: (.*)$/gm)].map(([, script]) => script);
+const conditionOf = (text) => /^    if: >-\n((?:      .*\n)+)/m.exec(text)[1];
+
+test('web.yml publishes the engine of `reactors`, then builds the site from the release in a job that may not write', () => {
+  const archives = job('engine-archive');
+  assert.match(archives, /^    needs: \[reactors\]$/m);
+  assert.deepEqual(scriptsOf(archives), ['node web/deploy/engine.mjs publish "$RUNNER_TEMP/reactors"'], 'no npm package runs here');
+  assert.match(archives, /actions\/download-artifact@.*\n        with:\n          name: reactors\n          path: \$\{\{ runner\.temp \}\}\/reactors\n/);
+
+  const site = job('site-from-archive');
+  assert.match(site, /^    needs: \[engine-archive\]$/m);
+  assert.equal(conditionOf(site), conditionOf(archives));
+  assert.match(site, /^    permissions:\n      contents: read\n    steps:/m);
+  assert.match(site, /persist-credentials: false/);
+  assert.match(site, /^        working-directory: web\/deploy\n        run: npm run build$/m);
+  assert.deepEqual(scriptsOf(site), ['npm run build']);
+  assert.doesNotMatch(site, /\$\{\{|download-artifact/, 'no token, and the engine comes from the release');
+  for (const [, action] of site.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/);
 });
 
 test('web.yml gives the right to write to engine-archive alone, and never in a pull request or a fork', () => {
@@ -639,9 +764,8 @@ test('web.yml gives the right to write to engine-archive alone, and never in a p
   for (const [, action] of archives.matchAll(/uses: (\S+)/g)) assert.match(action, /@[0-9a-f]{40}$/);
 
   // The expression gives the same in JavaScript as in GitHub Actions.
-  const [, expression] = /^    if: >-\n((?:      .*\n)+)/m.exec(archives);
   const runs = (event_name, ref, inputs = {}, repository = 'satoshikawato/LOSAT') =>
-    Boolean(new Function('github', 'inputs', `return ${expression.trim()};`)({ event_name, ref: `refs/heads/${ref}`, repository }, inputs));
+    Boolean(new Function('github', 'inputs', `return ${conditionOf(archives).trim()};`)({ event_name, ref: `refs/heads/${ref}`, repository }, inputs));
   assert.ok(runs('push', 'dev') && runs('push', 'main') && runs('workflow_dispatch', 'promote/x', { engine_archive: true }));
   assert.ok(!runs('push', 'other') && !runs('workflow_dispatch', 'main', { engine_archive: false }));
   assert.ok(!runs('pull_request', 'dev') && !runs('pull_request', 'main', { engine_archive: true }) && !runs('push', 'main', {}, 'somebody/LOSAT'));

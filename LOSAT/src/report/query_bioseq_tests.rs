@@ -5872,12 +5872,16 @@ fn pdbdual_dual(pdbdual: &crate::seqdb::SeqDb) -> ParsedSubject {
 /// without a find shows `pdbdual`'s dual record by the query's catch (`DroppedHit::Caught`: the
 /// throw ends the scope's walk of the loaders, and NCBI's `Hit` is the catch form). Where that
 /// catch does not hold (the query has a find; the query's Seq-loc id is another chain's,
-/// `pdb|1AB1|B`; no record of the query) the sequence is refused (`DroppedHit::Domain`): LOSAT's
-/// writer makes the catch's names by the query's catch alone (`SubjectNameCache::caught`). (A
-/// `pdb` Seq-align id has no weak keys, `seqid::relation::weak_keys`: no query ties to it by a
-/// weak key alone.)
+/// `pdb|1AB1|B`; no record of the query: another query's report, probe `dl.dom.it0.np.15` of the
+/// review of PS-FQB-O3, NCBI BLAST+ 2.17.0, which writes the catch there), `pdbdual`'s own load of
+/// the id throws alike, and the sequence's own catch writes the same `Hit` (`DroppedHit::Database`,
+/// whose names are that catch's, `SubjectNames::of_thrown`); a sequence of `-db` whose own load of
+/// the id gives its Bioseq (`pdb|1AB1|A` as makeblastdb writes it) is refused there
+/// (`DroppedHit::Domain`): LOSAT's writer makes the catch's names of such a sequence by the
+/// query's catch alone (`SubjectNameCache::caught`). (A `pdb` Seq-align id has no weak keys,
+/// `seqid::relation::weak_keys`: no query ties to it by a weak key alone.)
 #[test]
-fn a_dropped_reports_hit_whose_domain_load_throws_is_the_catch_of_the_query_alone() {
+fn a_dropped_reports_hit_whose_domain_load_throws_is_a_catch_where_its_own_load_throws_alike() {
     let dual_db = open_protein_db("pdbchain/pdbdual");
     let domain_db = open_protein_db("pdbchain/pdbdualdom");
     let domain_lookup = domain_db.seqid_lookup().unwrap();
@@ -5912,17 +5916,24 @@ fn a_dropped_reports_hit_whose_domain_load_throws_is_the_catch_of_the_query_alon
         None,
     );
     let other_chain = DroppedQuery::new(&id("pdb|1AB1|B"), None, None);
+    // `pdbdual`'s dual record's own load of `pdb|1AB1|A` throws as the domain loader's does; a
+    // record of that id whose own load gives its Bioseq does not.
+    let loads = subject("pdb|1AB1|A");
+    assert!(dual.bioseq_load_throws() && !loads.bioseq_load_throws());
+    assert_eq!(
+        domain
+            .serves(loads.alignment_id(), LoaderLoads::Domain)
+            .unwrap(),
+        Served::Throws(1)
+    );
     for query in [Some(&found), Some(&other_chain), None] {
         let report = DroppedReport {
             query,
             domain: Some(&domain),
         };
-        assert_eq!(
-            report.hit(&dual),
-            DroppedHit::Domain,
-            "{:?}",
-            query.map(|query| query.find.is_some())
-        );
+        let what = query.map(|query| query.find.is_some());
+        assert_eq!(report.hit(&dual), DroppedHit::Database, "{what:?}");
+        assert_eq!(report.hit(&loads), DroppedHit::Domain, "{what:?}");
     }
 }
 

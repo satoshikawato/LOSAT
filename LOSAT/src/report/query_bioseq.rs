@@ -3789,9 +3789,16 @@ impl DroppedReport<'_> {
     ///   `-show_domain_hits` with a domain database of `pdbdual`'s sequences, the same `Hit` of
     ///   `dual`, whose `len` is that of the domain database's `dual`: 220 with `pdbdualdom`, 200
     ///   with `pdbdualdoms`, where `-db`'s is 220). The report's writer makes the catch's
-    ///   names by the query's own catch alone (`SubjectNameCache::caught`), so such a sequence is
-    ///   refused ([`DroppedHit::Domain`]) where that catch does not hold (a Seq-align id that is
-    ///   the query's by a weak key alone, or a query with a find).
+    ///   names by the query's own catch alone (`SubjectNameCache::caught`). Where that catch does
+    ///   not hold (a Seq-align id that is the query's by a weak key alone, a query with a find,
+    ///   or another query's report: probe `dl.dom.it0.np.15` of the review of PS-FQB-O3, NCBI
+    ///   BLAST+ 2.17.0, deltablast `-num_iterations 0` of `qn0` then `pdb|1AB1|A`, whose report of
+    ///   `qn0` made after the queries left the scope writes the `Hit` of `dual` as the catch,
+    ///   `len` 220) but `-db`'s own load of the id throws alike
+    ///   (`ParsedSubject::bioseq_load_throws`: the same exception of the same build), the
+    ///   sequence's own catch writes the same `Hit` ([`DroppedHit::Database`]: `HitNames::of`,
+    ///   `SubjectNames::of_thrown`, with the domain loader's length first); else such a sequence
+    ///   is refused ([`DroppedHit::Domain`]).
     /// - Else the database's ([`DroppedHit::Database`]).
     pub(crate) fn hit(&self, subject: &ParsedSubject) -> DroppedHit {
         let keys = subject.reported_keys();
@@ -3804,7 +3811,9 @@ impl DroppedReport<'_> {
                 // The catch of the domain loader's throw: the query's catch below writes it
                 // (`SubjectNameCache::caught`, which asks no domain database here), with the
                 // length that the domain loader gives (`SubjectNameCache::make_dropped`).
-                Ok(Served::Throws(_)) if caught => {}
+                // Or the catch of the sequence's own load where `-db`'s load of the id throws
+                // alike (`DroppedHit::Database`, whose names are that catch's).
+                Ok(Served::Throws(_)) if caught || subject.bioseq_load_throws() => {}
                 Ok(Served::Unsure(Unsure::Utf8(record))) => {
                     return DroppedHit::DomainUtf8(domain.seqdb.record_oid(record));
                 }

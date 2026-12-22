@@ -2,8 +2,11 @@
 //! installed as this process's, as in the `losat` binary: blocks keep their bytes across a
 //! `realloc` over and under its large-block size (128 KiB), blocks asked for zeroed read zero after
 //! the allocator reuses a freed block, blocks aligned past a page are served, and threads that
-//! allocate, resize and free at once keep their bytes. The bounds of its idle list are tested in
-//! the crate (`src/utils/x_alloc_tests.rs`).
+//! allocate, resize and free at once keep their bytes. On 64-bit Linux with glibc also: its large
+//! blocks begin on a page, freed blocks do not pile up in the address space, and a forked child
+//! reads its own `/proc/<pid>/statm` and allocates although a thread of its parent held the idle
+//! list's lock at the fork. The bounds of its idle list and its lock are tested in the crate
+//! (`src/utils/x_alloc_tests.rs`).
 
 use std::alloc::{alloc, alloc_zeroed, dealloc, realloc, Layout};
 
@@ -12,6 +15,14 @@ static ALLOC: losat::LosatAlloc = losat::LosatAlloc;
 
 const KIB: usize = 1 << 10;
 const MIB: usize = 1 << 20;
+
+/// One test at a time: the idle list and the resident counts are the process's, and the reuse
+/// and leak checks read them.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    ONE.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// The byte at offset `i` of a block filled with `seed`.
 fn pattern(seed: u64, i: usize) -> u8 {
@@ -49,6 +60,7 @@ fn layout(size: usize, align: usize) -> Layout {
 
 #[test]
 fn realloc_keeps_the_bytes_over_and_under_the_large_size() {
+    let _one = serial();
     // small -> large -> larger -> smaller large -> small, each step keeping the shorter length
     let sizes = [
         100 * KIB,
@@ -93,6 +105,7 @@ fn realloc_keeps_the_bytes_over_and_under_the_large_size() {
 
 #[test]
 fn vec_growth_and_shrink_keep_the_elements() {
+    let _one = serial();
     let mut v: Vec<u32> = Vec::new();
     for i in 0..(2 * MIB as u32) {
         v.push(i.wrapping_mul(2_654_435_761));
@@ -113,37 +126,63 @@ fn vec_growth_and_shrink_keep_the_elements() {
 
 #[test]
 fn zeroed_blocks_read_zero_after_reuse() {
+    let _one = serial();
+    // Sizes above every block the other tests leave idle (8 MiB at most), so that the block each
+    // case frees is the closest idle block to its next request.
+    let lay = |size| layout(size, 8);
+    // The run's resident high water raised past every block below: a block touched whole, then
+    // an event while it is live (the anchor's allocation), so that the resident bound keeps the
+    // dirty blocks idle. The first dirty block takes the peak's block and gives back its tail.
+    let peak = 24 * MIB;
+    // SAFETY: nonzero sizes; each block is freed with its own layout.
+    let anchor = unsafe {
+        let big = alloc(lay(peak));
+        assert!(!big.is_null());
+        std::ptr::write_bytes(big, 1, peak);
+        let anchor = alloc(lay(128 * KIB));
+        assert!(!anchor.is_null());
+        dealloc(big, lay(peak));
+        anchor
+    };
+    let mut reused = 0;
     // a dirty block freed, then zeroed requests of the same, a shorter and a longer size (the
     // allocator takes the freed block for each: as it is, by giving back its tail, by growing it)
     for (dirty, want) in [
-        (MIB, MIB),
-        (MIB, 600 * KIB),
-        (MIB, MIB + 300 * KIB),
-        (2 * MIB + 5, 2 * MIB + 1),
-        (300 * KIB, 128 * KIB),
+        (16 * MIB, 16 * MIB),
+        (16 * MIB, 12 * MIB + 600 * KIB),
+        (16 * MIB, 16 * MIB + 300 * KIB),
+        (20 * MIB + 5, 20 * MIB + 1),
+        (14 * MIB + 300 * KIB, 12 * MIB + 128 * KIB),
     ] {
         for _ in 0..3 {
-            let l = layout(dirty, 8);
-            // SAFETY: a nonzero size.
-            let p = unsafe { alloc(l) };
-            assert!(!p.is_null());
-            // SAFETY: `p` holds `dirty` bytes.
-            unsafe { std::ptr::write_bytes(p, 0xa5, dirty) };
-            // SAFETY: `p` is this allocator's block with layout `l`.
-            unsafe { dealloc(p, l) };
-            let z = layout(want, 8);
-            // SAFETY: a nonzero size.
-            let q = unsafe { alloc_zeroed(z) };
-            assert!(!q.is_null());
-            // SAFETY: `q` holds `want` bytes.
-            let s = unsafe { std::slice::from_raw_parts(q, want) };
-            assert_eq!(s.iter().position(|&b| b != 0), None, "{dirty} -> {want}");
-            // SAFETY: `q` holds `want` bytes.
-            unsafe { std::ptr::write_bytes(q, 0x5a, want) };
-            // SAFETY: `q` is this allocator's block with layout `z`.
-            unsafe { dealloc(q, z) };
+            // SAFETY: nonzero sizes; `p`, `p2` hold `dirty` bytes and `q` holds `want` bytes,
+            // each freed with its own layout.
+            unsafe {
+                let p = alloc(lay(dirty));
+                assert!(!p.is_null());
+                std::ptr::write_bytes(p, 0xa5, dirty);
+                dealloc(p, lay(dirty));
+                // the freed block stays idle: a request of its size takes it back
+                let p2 = alloc(lay(dirty));
+                assert_eq!(p2, p, "{dirty}: the freed block is idle");
+                std::ptr::write_bytes(p2, 0xa5, dirty);
+                dealloc(p2, lay(dirty));
+                let q = alloc_zeroed(lay(want));
+                assert!(!q.is_null());
+                if want <= dirty {
+                    assert_eq!(q, p, "{dirty} -> {want}: the idle block taken");
+                }
+                reused += 1;
+                let s = std::slice::from_raw_parts(q, want);
+                assert_eq!(s.iter().position(|&b| b != 0), None, "{dirty} -> {want}");
+                std::ptr::write_bytes(q, 0x5a, want);
+                dealloc(q, lay(want));
+            }
         }
     }
+    assert_eq!(reused, 15);
+    // SAFETY: the anchor's block, with its layout.
+    unsafe { dealloc(anchor, lay(128 * KIB)) };
     // a zeroed vector after dirty ones of the same size
     for _ in 0..3 {
         let dirty = vec![0xffu8; 3 * MIB];
@@ -155,6 +194,7 @@ fn zeroed_blocks_read_zero_after_reuse() {
 
 #[test]
 fn blocks_aligned_past_a_page_are_served() {
+    let _one = serial();
     for align in [8 * KIB, 64 * KIB, 2 * MIB] {
         let l = layout(MIB, align);
         // SAFETY: a nonzero size.
@@ -210,6 +250,7 @@ impl Draw {
 
 #[test]
 fn threads_keep_their_bytes_while_others_allocate() {
+    let _one = serial();
     let workers: Vec<_> = (0..8u64)
         .map(|t| {
             std::thread::spawn(move || {
@@ -283,4 +324,197 @@ fn threads_keep_their_bytes_while_others_allocate() {
     for w in workers {
         w.join().expect("a worker that kept its bytes");
     }
+}
+
+/// The process's virtual size in KiB (`VmSize` of `/proc/self/status`).
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn vm_size_kib() -> usize {
+    let status = std::fs::read_to_string("/proc/self/status").expect("/proc/self/status");
+    let line = status
+        .lines()
+        .find(|l| l.starts_with("VmSize:"))
+        .expect("a VmSize line");
+    line.split_whitespace()
+        .nth(1)
+        .expect("a size")
+        .parse()
+        .expect("KiB")
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn large_blocks_begin_on_a_page() {
+    let _one = serial();
+    for align in [1, 8, 64, 4096] {
+        for size in [128 * KIB, 128 * KIB + 1, MIB + 3] {
+            let l = layout(size, align);
+            // SAFETY: nonzero sizes; each block is freed or resized with its own layout.
+            unsafe {
+                let p = alloc(l);
+                assert!(!p.is_null());
+                assert_eq!(p as usize % 4096, 0, "alloc {size} align {align}");
+                dealloc(p, l);
+                let z = alloc_zeroed(l);
+                assert!(!z.is_null());
+                assert_eq!(z as usize % 4096, 0, "alloc_zeroed {size} align {align}");
+                dealloc(z, l);
+                // from a small block up to a large one
+                let small = layout(KIB, align);
+                let s = alloc(small);
+                assert!(!s.is_null());
+                let r = realloc(s, small, size);
+                assert!(!r.is_null());
+                assert_eq!(r as usize % 4096, 0, "realloc {size} align {align}");
+                dealloc(r, l);
+            }
+        }
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn freed_blocks_do_not_pile_up() {
+    let _one = serial();
+    let before = vm_size_kib();
+    // 600 blocks of distinct sizes (about 1.8 GiB in all), each freed before the next
+    for i in 0..600usize {
+        let size = 256 * KIB + i * 12 * KIB + 7;
+        let l = layout(size, 8);
+        // SAFETY: a nonzero size; the block is freed with its layout.
+        unsafe {
+            let p = alloc(l);
+            assert!(!p.is_null());
+            *p = 1;
+            *p.add(size - 1) = 2;
+            dealloc(p, l);
+        }
+    }
+    let grown = vm_size_kib().saturating_sub(before);
+    assert!(grown < 256 * 1024, "the virtual size grew by {grown} KiB");
+}
+
+/// Waits up to 30 s for child `pid`; its exit status, or `None` when it did not end (it is then
+/// killed).
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn wait_child(pid: libc::pid_t) -> Option<i32> {
+    let start = std::time::Instant::now();
+    loop {
+        let mut status = 0;
+        // SAFETY: `pid` is a child of this process; `status` is a valid out-parameter.
+        let r = unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) };
+        if r == pid {
+            return Some(if libc::WIFEXITED(status) {
+                libc::WEXITSTATUS(status)
+            } else {
+                -1
+            });
+        }
+        assert_eq!(r, 0, "waitpid");
+        if start.elapsed() > std::time::Duration::from_secs(30) {
+            // SAFETY: `pid` is a child of this process that has not been reaped.
+            unsafe {
+                libc::kill(pid, libc::SIGKILL);
+                libc::waitpid(pid, &mut status, 0);
+            }
+            return None;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// One large block allocated, touched and freed.
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+fn large_event(size: usize) {
+    let l = layout(size, 8);
+    // SAFETY: a nonzero size; the block is freed with its layout.
+    unsafe {
+        let p = alloc(l);
+        assert!(!p.is_null());
+        std::ptr::write_bytes(p, 3, size);
+        dealloc(p, l);
+    }
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn forked_child_reads_its_own_statm() {
+    let _one = serial();
+    // the parent's descriptor is open
+    large_event(MIB);
+    // SAFETY: the child only allocates, reads /proc and exits with `_exit`.
+    let pid = unsafe { libc::fork() };
+    assert!(pid >= 0, "fork");
+    if pid == 0 {
+        large_event(2 * MIB);
+        // SAFETY: getpid cannot fail.
+        let me = unsafe { libc::getpid() };
+        let own = format!("/proc/{me}/statm");
+        let found = std::fs::read_dir("/proc/self/fd").is_ok_and(|dir| {
+            dir.flatten()
+                .any(|e| std::fs::read_link(e.path()).is_ok_and(|t| t.as_os_str() == own.as_str()))
+        });
+        // SAFETY: ends the child without running the parent's exit handlers.
+        unsafe { libc::_exit(if found { 0 } else { 1 }) };
+    }
+    assert_eq!(
+        wait_child(pid),
+        Some(0),
+        "the child opened its own /proc/<pid>/statm"
+    );
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+#[test]
+fn forked_child_allocates_while_parent_threads_held_the_lock() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let _one = serial();
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|s| {
+        for t in 0..4usize {
+            let stop = &stop;
+            s.spawn(move || {
+                let mut held: Vec<(*mut u8, Layout)> = Vec::new();
+                let mut i = 0usize;
+                while !stop.load(Ordering::Relaxed) {
+                    i += 1;
+                    let l = layout(128 * KIB + ((i * 7 + t) % 64) * 4 * KIB, 8);
+                    // SAFETY: a nonzero size; each block is freed with its layout.
+                    unsafe {
+                        let p = alloc(l);
+                        assert!(!p.is_null());
+                        held.push((p, l));
+                        if held.len() > 8 {
+                            let (p, l) = held.swap_remove(i % held.len());
+                            dealloc(p, l);
+                        }
+                    }
+                }
+                for (p, l) in held {
+                    // SAFETY: each block with its layout.
+                    unsafe { dealloc(p, l) };
+                }
+            });
+        }
+        let mut hung = 0;
+        for _ in 0..200 {
+            // SAFETY: the child only allocates large blocks and exits with `_exit`.
+            let pid = unsafe { libc::fork() };
+            assert!(pid >= 0, "fork");
+            if pid == 0 {
+                large_event(256 * KIB);
+                large_event(512 * KIB);
+                // SAFETY: ends the child without running the parent's exit handlers.
+                unsafe { libc::_exit(0) };
+            }
+            if wait_child(pid) != Some(0) {
+                hung += 1;
+                break;
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        assert_eq!(
+            hung, 0,
+            "a child forked while a thread held the idle list's lock hung"
+        );
+    });
 }

@@ -1,5 +1,6 @@
-//! The global allocator of the `losat` binary (`src/main.rs`) and of the Python module
-//! (`python/src/lib.rs`).
+//! The global allocator of the `losat` binary (`src/main.rs`). The Python module keeps the system
+//! allocator: `LosatAlloc` is not part of `losat::api`, its only way into the engine
+//! (`PD-LOSAT-PYTHON-BINDING-BOUNDARY`).
 //!
 //! No NCBI counterpart: where LOSAT's blocks live; no value NCBI computes changes.
 //!
@@ -11,7 +12,8 @@
 //! A freed large block goes to one idle list shared by every thread, from which the next large
 //! request of any thread takes the closest block, so that its resident pages are not faulted again
 //! (a longer block gives back its tail, a shorter one grows by `mremap`; a request for zeroed bytes
-//! clears the bytes the last user had).
+//! hands the taken block's pages back with `madvise(MADV_DONTNEED)`, after which they read zero and
+//! are resident only where the new user touches them, as in a fresh mapping).
 //!
 //! The idle list's bounds come from the run itself, no number of LOSAT's:
 //! - capacity: the bytes of live and idle large blocks together never exceed the most bytes of live
@@ -20,14 +22,18 @@
 //!   the bytes the event is about to add (a fresh map, a taken block's grown tail, a grown
 //!   `realloc`), must not exceed the most resident bytes the run has held outside the idle list
 //!   (`h`); while they do, the oldest idle blocks are unmapped (a taken block before it is
-//!   cleared). Idle blocks so never hold pages the run's own peak did not need. Without
+//!   handed back). Idle blocks so never hold pages the run's own peak did not need. Without
 //!   `/proc/self/statm` only the capacity bound holds.
 //! - the idle list goes back to the kernel when a search's workers finish
 //!   (`utils::threading::with_search_pool`), so that one search's blocks do not stay for the next
 //!   program part.
 //!
-//! Smaller blocks, and blocks aligned past the smallest page, are `System`'s. Every other target
-//! (macOS, Windows, musl, Wasm, 32-bit) uses `System` for everything.
+//! Smaller blocks, and blocks aligned past the smallest page, are `System`'s. So is every block of a
+//! process whose page size the kernel does not give (`kernel_page_size_errno`, asked once, before
+//! the first large block, without `/proc` and without allocating). The idle list's lock carries the
+//! process that holds it, so that a child forked while another thread of its parent held it takes
+//! it and starts an empty list. Every other target (macOS, Windows, musl, Wasm, 32-bit) uses
+//! `System` for everything.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 
@@ -36,8 +42,10 @@ pub struct LosatAlloc;
 
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 mod large {
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    use std::sync::Mutex;
+    use std::cell::UnsafeCell;
+    use std::sync::atomic::{
+        AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release,
+    };
 
     /// No NCBI counterpart: glibc's smallest dynamic mmap threshold (DEFAULT_MMAP_THRESHOLD_MIN on
     /// 64-bit, also its default M_MMAP_THRESHOLD): a request of this size or more is LOSAT's.
@@ -59,12 +67,11 @@ mod large {
         (slot != 0 && (slot >> 32) as u32 == pid as u32).then_some(slot as u32 as i32)
     }
 
-    /// The descriptor of `/proc/self/statm`, opened once per process (`None` when it cannot be
-    /// opened). A descriptor inherited from a parent stays open, unused: a thread may still be
-    /// reading it.
-    fn statm_fd() -> Option<i32> {
+    /// The descriptor of `/proc/self/statm` for process `pid`, opened once per process (`None`
+    /// when it cannot be opened). A descriptor inherited from a parent stays open, unused: a
+    /// thread may still be reading it.
+    fn statm_fd(pid: i32) -> Option<i32> {
         use std::os::fd::{FromRawFd, IntoRawFd};
-        let pid = rustix::process::getpid().as_raw_nonzero().get();
         let slot = STATM.load(Relaxed);
         let fd = match statm_of(slot, pid) {
             Some(fd) => fd,
@@ -94,9 +101,10 @@ mod large {
         (fd >= 0).then_some(fd)
     }
 
-    /// The process's resident bytes now (statm's second field), `None` when unreadable.
-    fn rss_bytes() -> Option<usize> {
-        let fd = statm_fd()?;
+    /// The resident bytes of process `pid` (this one) now (statm's second field), `None` when
+    /// unreadable.
+    fn rss_bytes(pid: u32) -> Option<usize> {
+        let fd = statm_fd(pid as i32)?;
         // SAFETY: `fd` is the statm descriptor, open for the rest of the process.
         let file = unsafe { std::os::fd::BorrowedFd::borrow_raw(fd) };
         let mut buf = [0u8; 160];
@@ -147,16 +155,142 @@ mod large {
         list: usize,
     }
 
-    static STATE: Mutex<State> = Mutex::new(State::new());
+    /// The bit of a lock word set while a thread waits for the lock (process IDs stay below 2^22,
+    /// Linux's PID_MAX_LIMIT).
+    const WAITERS: u32 = 1 << 31;
 
-    fn lock() -> std::sync::MutexGuard<'static, State> {
-        STATE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    /// A list and its lock.
+    pub(super) struct Locked {
+        /// 0 = free; else the process whose thread holds the lock, with `WAITERS` set while
+        /// another thread of that process waits.
+        word: AtomicU32,
+        state: UnsafeCell<State>,
     }
 
+    // SAFETY: `state` is reached only through a `Guard`, and `word` lets one thread of a process
+    // hold a `Guard` at a time.
+    unsafe impl Sync for Locked {}
+
+    /// The lock held, until it drops.
+    pub(super) struct Guard<'a>(&'a Locked);
+
+    impl Locked {
+        pub(super) const fn new() -> Self {
+            Locked {
+                word: AtomicU32::new(0),
+                state: UnsafeCell::new(State::new()),
+            }
+        }
+
+        /// Takes the lock for process `pid`. A word that names another process was copied from a
+        /// parent by `fork` while a thread of the parent held the lock, maybe in the middle of an
+        /// update. That thread does not exist in this process, so this process takes the lock and
+        /// starts an empty list: the parent's idle blocks stay mapped here, unused, and the live
+        /// ones are freed as usual.
+        pub(super) fn lock(&self, pid: u32) -> Guard<'_> {
+            use rustix::thread::futex;
+            let mut want = pid;
+            let mut spins = 0;
+            loop {
+                let cur = match self.word.compare_exchange(0, want, Acquire, Relaxed) {
+                    Ok(_) => return Guard(self),
+                    Err(cur) => cur,
+                };
+                if cur & !WAITERS != pid {
+                    if self
+                        .word
+                        .compare_exchange(cur, want, Acquire, Relaxed)
+                        .is_ok()
+                    {
+                        // SAFETY: the lock is this thread's now; the copied list is left as it is
+                        // (neither read nor dropped).
+                        unsafe { self.state.get().write(State::new()) };
+                        return Guard(self);
+                    }
+                    continue;
+                }
+                // Another thread of this process holds it: spin a little, as std's lock does,
+                // then sleep on the word.
+                if spins < 100 && cur & WAITERS == 0 {
+                    spins += 1;
+                    std::hint::spin_loop();
+                    continue;
+                }
+                want = pid | WAITERS;
+                if cur & WAITERS == 0
+                    && self
+                        .word
+                        .compare_exchange(cur, cur | WAITERS, Relaxed, Relaxed)
+                        .is_err()
+                {
+                    continue;
+                }
+                let _ = futex::wait(&self.word, futex::Flags::PRIVATE, cur | WAITERS, None);
+            }
+        }
+    }
+
+    impl std::ops::Deref for Guard<'_> {
+        type Target = State;
+        fn deref(&self) -> &State {
+            // SAFETY: this guard holds the lock.
+            unsafe { &*self.0.state.get() }
+        }
+    }
+
+    impl std::ops::DerefMut for Guard<'_> {
+        fn deref_mut(&mut self) -> &mut State {
+            // SAFETY: this guard holds the lock.
+            unsafe { &mut *self.0.state.get() }
+        }
+    }
+
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            if self.0.word.swap(0, Release) & WAITERS != 0 {
+                let _ = rustix::thread::futex::wake(
+                    &self.0.word,
+                    rustix::thread::futex::Flags::PRIVATE,
+                    1,
+                );
+            }
+        }
+    }
+
+    static STATE: Locked = Locked::new();
+
+    /// This process's ID, read once per large-block event.
+    fn pid() -> u32 {
+        rustix::process::getpid().as_raw_nonzero().get() as u32
+    }
+
+    /// The kernel's page size as asked once per process (`kernel_page_size_errno`): 0 = not yet,
+    /// `usize::MAX` = the kernel did not give it.
+    static PAGE: AtomicUsize = AtomicUsize::new(0);
+
+    /// Whether the kernel gave its page size. Asked at the first request of `LARGE` bytes or more,
+    /// before any block is this allocator's, and set once: alloc and dealloc so always agree on
+    /// whose a block is. Without it every block is `System`'s.
+    pub(super) fn ready() -> bool {
+        let mut p = PAGE.load(Relaxed);
+        if p == 0 {
+            let found = match super::kernel_page_size_errno() {
+                Ok(Some(size)) => size,
+                _ => usize::MAX,
+            };
+            p = match PAGE.compare_exchange(0, found, Relaxed, Relaxed) {
+                Ok(_) => found,
+                Err(set) => set,
+            };
+        }
+        p != usize::MAX
+    }
+
+    /// The page size (after `ready()` returned true).
     pub(super) fn page() -> usize {
-        rustix::param::page_size()
+        let p = PAGE.load(Relaxed);
+        debug_assert!(p != 0 && p != usize::MAX);
+        p
     }
 
     /// `size` rounded up to whole pages (`None` past the address space).
@@ -281,9 +415,9 @@ mod large {
         /// Takes block `i` off the idle list.
         pub(super) fn remove(&mut self, i: usize) -> Idle {
             let block = self.slot(i);
+            let last = self.slot(self.n - 1);
             self.n -= 1;
             if i != self.n {
-                let last = self.slot(self.n);
                 self.set(i, last);
             }
             self.idle_bytes -= block.len;
@@ -357,12 +491,15 @@ mod large {
             fit.or(short)
         }
 
-        /// A large block of `len` bytes goes live: the closest idle block if there is one.
+        /// The closest idle block to a request of `len` bytes, taken off the list, if there is one.
         pub(super) fn take(&mut self, len: usize) -> Option<Idle> {
-            let taken = self.pick(len).map(|i| self.remove(i));
+            self.pick(len).map(|i| self.remove(i))
+        }
+
+        /// A large block of `len` bytes went live (after it was mapped).
+        pub(super) fn went_live(&mut self, len: usize) {
             self.live += len;
             self.hw = self.hw.max(self.live);
-            taken
         }
 
         /// The capacity bound: moves idle blocks to `ev` (the oldest first) while live and idle
@@ -400,10 +537,10 @@ mod large {
     }
 
     /// The capacity bound on the process's list.
-    fn trim_all() {
+    fn trim_all(pid: u32) {
         loop {
             let mut ev = Evict::new();
-            let done = lock().trim(&mut ev);
+            let done = STATE.lock(pid).trim(&mut ev);
             ev.run();
             if done {
                 return;
@@ -413,18 +550,38 @@ mod large {
 
     /// The resident bound on the process's list, `add` bytes about to be made resident; read
     /// again after each batch unmapped.
-    fn rss_trim(add: usize) {
+    fn rss_trim(pid: u32, add: usize) {
         loop {
-            let Some(rss) = rss_bytes() else { return };
+            let Some(rss) = rss_bytes(pid) else { return };
             let mut ev = Evict::new();
-            if !lock().rss_bound(rss, add, &mut ev) {
+            if !STATE.lock(pid).rss_bound(rss, add, &mut ev) {
                 return;
             }
             ev.run();
         }
     }
 
-    /// A large block of `size` bytes (cleared when `zero`), null when the kernel refuses.
+    /// Hands the pages of `[base, base + len)`, a private anonymous mapping of this allocator that
+    /// the caller owns, back to the kernel: they read zero after it, and are resident only once
+    /// touched again. Where the kernel refuses (locked pages), the first `used` bytes are written
+    /// zero instead.
+    fn clear(base: usize, len: usize, used: usize) {
+        // SAFETY: a mapping of this allocator that no one else uses; MADV_DONTNEED on private
+        // anonymous memory leaves zero-fill pages.
+        let dropped = unsafe {
+            rustix::mm::madvise(
+                base as *mut std::ffi::c_void,
+                len,
+                rustix::mm::Advice::LinuxDontNeed,
+            )
+        };
+        if dropped.is_err() {
+            // SAFETY: `used <= len` bytes of the same mapping.
+            unsafe { std::ptr::write_bytes(base as *mut u8, 0, used) };
+        }
+    }
+
+    /// A large block of `size` bytes (zero when `zero`), null when the kernel refuses.
     // Out of line, so that each GlobalAlloc method stays a size test and a call.
     #[cold]
     #[inline(never)]
@@ -432,45 +589,43 @@ mod large {
         let Some(len) = round(size) else {
             return std::ptr::null_mut();
         };
-        let taken = lock().take(len);
-        trim_all();
+        let pid = pid();
+        let taken = STATE.lock(pid).take(len);
+        // `add`: the bytes the block can make resident that are not resident now
         let (p, add) = match taken {
             None => (fresh(len), len),
             Some(block) => {
                 if block.len > len {
                     unmap(block.base + len, block.len - len);
                 }
-                let p = if block.len < len {
+                let kept = block.len.min(len);
+                if zero {
+                    // the kept bytes hold what the last user wrote; the bytes past them are new
+                    // pages (zero)
+                    clear(block.base, kept, kept.min(size));
+                }
+                let reused = if zero { 0 } else { kept };
+                if block.len < len {
                     let q = grow(block.base, block.len, len);
                     if q.is_null() {
                         unmap(block.base, block.len);
-                        fresh(len)
+                        // a fresh mapping reads zero already
+                        (fresh(len), len)
                     } else {
-                        q
+                        (q, len - reused)
                     }
                 } else {
-                    block.base as *mut u8
-                };
-                if !p.is_null() {
-                    // the pages past the old block's length are new, and about to be touched
-                    rss_trim(len - block.len.min(len));
-                    if zero {
-                        // the bytes past the old block's length are new pages (zero); the old
-                        // block's own bytes hold what its last user wrote
-                        // SAFETY: `p` is a block of `len >= size` bytes that this call owns.
-                        unsafe { std::ptr::write_bytes(p, 0, block.len.min(size)) };
-                    }
-                    return p;
+                    (block.base as *mut u8, len - reused)
                 }
-                (p, 0)
             }
         };
         if p.is_null() {
-            lock().live -= len;
-            rss_trim(0);
-        } else {
-            rss_trim(add);
+            rss_trim(pid, 0);
+            return p;
         }
+        STATE.lock(pid).went_live(len);
+        trim_all(pid);
+        rss_trim(pid, add);
         p
     }
 
@@ -480,15 +635,18 @@ mod large {
     #[inline(never)]
     pub(super) unsafe fn free(p: *mut u8, size: usize) {
         let len = round(size).expect("a live block's length");
+        let pid = pid();
         let kept = {
-            let mut st = lock();
-            st.live -= len;
+            let mut st = STATE.lock(pid);
+            // saturating: a block a forked child inherited from its parent is not in the child's
+            // count when its lock started an empty list
+            st.live = st.live.saturating_sub(len);
             st.push(p as usize, len)
         };
         if !kept {
             unmap(p as usize, len);
         }
-        rss_trim(0);
+        rss_trim(pid, 0);
     }
 
     /// A large block of `old` bytes resized to `new` bytes (both large), null when the kernel
@@ -504,24 +662,24 @@ mod large {
         if nl == ol {
             return p;
         }
+        let pid = pid();
         if nl < ol {
             unmap(p as usize + nl, ol - nl);
-            lock().live -= ol - nl;
-            rss_trim(0);
+            {
+                let mut st = STATE.lock(pid);
+                st.live = st.live.saturating_sub(ol - nl);
+            }
+            rss_trim(pid, 0);
             return p;
         }
         let q = grow(p as usize, ol, nl);
         if q.is_null() {
             return q;
         }
-        {
-            let mut st = lock();
-            st.live += nl - ol;
-            st.hw = st.hw.max(st.live);
-        }
-        trim_all();
+        STATE.lock(pid).went_live(nl - ol);
+        trim_all(pid);
         // the grown tail is about to be touched
-        rss_trim(nl - ol);
+        rss_trim(pid, nl - ol);
         q
     }
 
@@ -529,10 +687,15 @@ mod large {
     #[cold]
     #[inline(never)]
     pub(super) fn release_idle() {
+        if PAGE.load(Relaxed) == 0 {
+            // no large block yet
+            return;
+        }
+        let pid = pid();
         loop {
             let mut ev = Evict::new();
             let more = {
-                let mut st = lock();
+                let mut st = STATE.lock(pid);
                 while st.n > 0 && !ev.full() {
                     let last = st.n - 1;
                     let block = st.remove(last);
@@ -560,7 +723,75 @@ pub(crate) fn x_release_idle() {
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 #[inline]
 fn owned(size: usize, align: usize) -> bool {
-    size >= large::LARGE && align <= 4096
+    size >= large::LARGE && align <= 4096 && large::ready()
+}
+
+/// No NCBI counterpart: whether LOSAT's allocator maps a block of `size` bytes aligned to `align`
+/// itself (`false` where `System` holds every block), so that a freed one goes to its idle list,
+/// whose bounds hold it.
+pub(crate) fn x_alloc_maps(size: usize, align: usize) -> bool {
+    #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
+    return owned(size, align);
+    #[cfg(not(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64")))]
+    {
+        let _ = (size, align);
+        false
+    }
+}
+
+/// No NCBI counterpart: the kernel's page size on Linux, `Ok(None)` when no offset below 1 MiB of
+/// a new mapping is page-aligned. It is the alignment `mprotect` asks of an address (POSIX:
+/// `EINVAL` when the address is not a multiple of the page size), tried on a fresh mapping without
+/// access rights, whose start is page-aligned, at offsets 1, 2, 4, ... until one is accepted.
+/// Fails only when the kernel refuses `mmap` or `mprotect` altogether (no memory for a mapping, or
+/// a seccomp filter); no size is guessed. It reads neither `/proc` nor the C library and
+/// allocates nothing, so the global allocator can ask it (`writedb::platform::kernel_page_size`
+/// gives its answer as an `io::Result`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn kernel_page_size_errno() -> Result<Option<usize>, rustix::io::Errno> {
+    use rustix::io::Errno;
+    use rustix::mm::{mmap_anonymous, mprotect, munmap, MapFlags, MprotectFlags, ProtFlags};
+    // Larger than any page size Linux has (at most 256 KiB, hexagon; 64 KiB on arm64,
+    // powerpc64 and loongarch64).
+    const SPAN: usize = 1 << 20;
+    // SAFETY: a new private anonymous mapping that nothing else knows of; it is unmapped below.
+    let base = unsafe {
+        mmap_anonymous(
+            std::ptr::null_mut(),
+            SPAN,
+            ProtFlags::empty(),
+            MapFlags::PRIVATE,
+        )
+    }?;
+    let mut result = Ok(None);
+    let mut offset = 1usize;
+    while offset < SPAN {
+        // SAFETY: the byte at `offset` lies inside the mapping made above, and its protection
+        // stays PROT_NONE.
+        let probe = unsafe {
+            mprotect(
+                base.cast::<u8>().add(offset).cast(),
+                1,
+                MprotectFlags::empty(),
+            )
+        };
+        match probe {
+            Ok(()) => {
+                result = Ok(Some(offset));
+                break;
+            }
+            Err(Errno::INVAL) => offset <<= 1,
+            Err(error) => {
+                result = Err(error);
+                break;
+            }
+        }
+    }
+    // SAFETY: the mapping made above, of SPAN bytes, used by nothing else.
+    let unmapped = unsafe { munmap(base, SPAN) };
+    let size = result?;
+    unmapped?;
+    Ok(size)
 }
 
 /// `realloc` from a `System` block to a large one.

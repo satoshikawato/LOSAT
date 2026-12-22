@@ -232,58 +232,19 @@ fn os_page_size() -> std::io::Result<usize> {
     ))
 }
 
-/// The kernel's page size on Linux: the alignment `mprotect` asks of an address
-/// (POSIX: `EINVAL` when the address is not a multiple of the page size), tried on a fresh
-/// mapping without access rights, whose start is page-aligned, at offsets 1, 2, 4, ... until
-/// one is accepted. Fails only when the kernel refuses `mmap` or `mprotect` altogether (no
-/// memory for a mapping, or a seccomp filter); the error is returned, no size is guessed.
+/// The kernel's page size on Linux (`utils::x_alloc::kernel_page_size_errno`: the alignment
+/// `mprotect` asks of an address on a fresh mapping, without `/proc` and without the C library).
+/// Fails only when the kernel refuses `mmap` or `mprotect` altogether (no memory for a mapping, or
+/// a seccomp filter); the error is returned, no size is guessed.
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) fn kernel_page_size() -> std::io::Result<usize> {
-    use rustix::io::Errno;
-    use rustix::mm::{mmap_anonymous, mprotect, munmap, MapFlags, MprotectFlags, ProtFlags};
-    // Larger than any page size Linux has (at most 256 KiB, hexagon; 64 KiB on arm64,
-    // powerpc64 and loongarch64).
-    const SPAN: usize = 1 << 20;
-    // SAFETY: a new private anonymous mapping that nothing else knows of; it is unmapped below.
-    let base = unsafe {
-        mmap_anonymous(
-            std::ptr::null_mut(),
-            SPAN,
-            ProtFlags::empty(),
-            MapFlags::PRIVATE,
-        )
-    }?;
-    let mut result = Err(std::io::Error::other(
-        "no offset below 1 MiB of a new mapping is page-aligned",
-    ));
-    let mut offset = 1usize;
-    while offset < SPAN {
-        // SAFETY: the byte at `offset` lies inside the mapping made above, and its protection
-        // stays PROT_NONE.
-        let probe = unsafe {
-            mprotect(
-                base.cast::<u8>().add(offset).cast(),
-                1,
-                MprotectFlags::empty(),
-            )
-        };
-        match probe {
-            Ok(()) => {
-                result = Ok(offset);
-                break;
-            }
-            Err(Errno::INVAL) => offset <<= 1,
-            Err(error) => {
-                result = Err(std::io::Error::from(error));
-                break;
-            }
-        }
+    match crate::utils::x_alloc::kernel_page_size_errno() {
+        Ok(Some(size)) => Ok(size),
+        Ok(None) => Err(std::io::Error::other(
+            "no offset below 1 MiB of a new mapping is page-aligned",
+        )),
+        Err(error) => Err(std::io::Error::from(error)),
     }
-    // SAFETY: the mapping made above, of SPAN bytes, used by nothing else.
-    let unmapped = unsafe { munmap(base, SPAN) };
-    let size = result?;
-    unmapped?;
-    Ok(size)
 }
 
 #[cfg(test)]

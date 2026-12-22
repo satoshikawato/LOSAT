@@ -2,9 +2,10 @@
 //! blocks' addresses are made up and never mapped; only the list's own mapping is real). The
 //! allocator installed as a process's global allocator is tested in `tests/losat_alloc.rs`.
 
-use super::large::{round, statm_of, statm_resident, statm_slot, Evict, Idle, State};
+use super::large::{round, statm_of, statm_resident, statm_slot, Evict, Idle, Locked, State};
 
 fn p() -> usize {
+    assert!(super::large::ready(), "the kernel's page size");
     super::large::page()
 }
 
@@ -73,19 +74,83 @@ fn take_picks_the_closest_block() {
     // an exact length
     let b = st.take(4 * pg).expect("a block");
     assert_eq!((b.base, b.len), (0x10_0000, 4 * pg));
-    assert_eq!(st.live, 10 * pg);
-    assert_eq!(st.hw, 10 * pg);
+    // taking moves no count: a block counts as live once it is mapped
+    assert_eq!((st.live, st.hw), (0, 0));
+    st.went_live(6 * pg);
+    st.went_live(4 * pg);
+    assert_eq!((st.live, st.hw), (10 * pg, 10 * pg));
     // none long enough: the longest
     st.push(0x40_0000, 2 * pg);
     let b = st.take(32 * pg).expect("a block");
     assert_eq!((b.base, b.len), (0x20_0000, 16 * pg));
     assert_eq!(bases(&st), vec![0x40_0000]);
     assert_eq!(st.idle_bytes, 2 * pg);
+    st.went_live(32 * pg);
     assert_eq!(st.hw, 42 * pg);
-    // an empty list gives nothing; the bytes still count as live
+    // a block that went live and was freed lowers `live`, not the high water
+    st.live -= 32 * pg;
+    assert_eq!((st.live, st.hw), (10 * pg, 42 * pg));
+    // an empty list gives nothing, and a request whose mapping fails counts nowhere
     let mut st = State::new();
     assert!(st.take(pg).is_none());
-    assert_eq!((st.live, st.hw), (pg, pg));
+    assert_eq!((st.live, st.hw), (0, 0));
+}
+
+#[test]
+fn removing_any_block_keeps_the_others() {
+    let pg = p();
+    let blocks: Vec<(usize, usize)> = (1..=6).map(|k| (k << 24, k * pg)).collect();
+    for i in 0..blocks.len() {
+        let mut st = with_idle(&blocks);
+        let b = st.remove(i);
+        assert_eq!((b.base, b.len), blocks[i]);
+        let mut rest: Vec<usize> = blocks.iter().map(|&(base, _)| base).collect();
+        rest.remove(i);
+        assert_eq!(bases(&st), rest);
+        assert_eq!(st.idle_bytes, (21 - (i + 1)) * pg);
+    }
+}
+
+#[test]
+fn lock_left_held_by_a_parent_process_starts_an_empty_list() {
+    let pg = p();
+    let list = Locked::new();
+    {
+        let mut st = list.lock(100);
+        assert!(st.push(0x10_0000, 4 * pg));
+        st.went_live(8 * pg);
+    }
+    // a thread of process 100 holds the lock in the middle of an update when the process forks
+    let held = list.lock(100);
+    std::mem::forget(held);
+    // the child (another process ID) takes it and starts an empty list
+    let mut st = list.lock(200);
+    assert_eq!((st.n, st.idle_bytes, st.live, st.hw), (0, 0, 0, 0));
+    assert!(st.push(0x20_0000, 2 * pg));
+    drop(st);
+    // a free lock keeps the list across processes (a fork while no thread held it)
+    let st = list.lock(300);
+    assert_eq!(bases(&st), vec![0x20_0000]);
+}
+
+#[test]
+fn lock_serializes_the_threads_of_a_process() {
+    let list = Locked::new();
+    let pid = 4242;
+    std::thread::scope(|s| {
+        for _ in 0..8 {
+            s.spawn(|| {
+                for _ in 0..20_000 {
+                    let mut st = list.lock(pid);
+                    // a read and a write apart, so that a second holder would lose counts
+                    let v = st.live;
+                    std::hint::black_box(&v);
+                    st.live = v + 1;
+                }
+            });
+        }
+    });
+    assert_eq!(list.lock(pid).live, 8 * 20_000);
 }
 
 #[test]

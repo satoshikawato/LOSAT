@@ -705,7 +705,7 @@ pub(super) struct QueryEntry<'r> {
 /// The handles that NCBI's scope resolved before a run's rows where its query locations' lookups
 /// take the Bioseqs found before ([`QueryEntry::resolved`]): the first aligned subject id of each
 /// family that the prefetch resolved and the locations' ids that the Bioseqs found before decide
-/// (`ArchiveLookups::prefetched`, [`located_queries`]), each with the index of its `-subject`
+/// (`ArchiveLookups::seed_prefetch`, [`located_queries`]), each with the index of its `-subject`
 /// Bioseq (`usize::MAX`: two Seq-ids that LOSAT keys alike and that find two Bioseqs). They alone
 /// answer the rows' lookups there ([`SubjectMiss::FoundBefore`]): NCBI's scope keeps the Bioseq
 /// of a handle that it resolved, and looks another up among the Bioseqs found before.
@@ -1018,7 +1018,7 @@ fn repeated_bioseq(
 enum ScopeLookup<'a> {
     /// A lookup by the data source, or among the Bioseqs found before, that no later handle of
     /// a family decides: of the query locations (after the prefetch's lookups, which give the
-    /// first Bioseqs found before, [`ArchiveLookups::prefetched`]), of `WriteArchive` at
+    /// first Bioseqs found before, [`ArchiveLookups::seed_prefetch`]), of `WriteArchive` at
     /// `-outfmt 11` (where NCBI runs no prefetch) and of the prefetch's first aligned id of each
     /// family. The first added that holds the id's own handle, the holders by another handle
     /// aside (review 4 of line RG-F3 item WKF-L3, cells `M11a` and `M11b`: NCBI BLAST+ 2.17.0 rc
@@ -5161,7 +5161,7 @@ pub(super) enum Located<'r> {
 /// repairs, a database sequence without a parsed definition line, and a Seq-id that names several
 /// `-subject` Bioseqs. Without a database the one lookup of a query location of every output
 /// format but `-outfmt 11` ([`archive_located`]), after NCBI's prefetch of the object's
-/// Seq-aligns `aligns` (`BlastFormatter_PreFetchSequenceData`; [`ArchiveLookups::prefetched`]):
+/// Seq-aligns `aligns` (`BlastFormatter_PreFetchSequenceData`; [`ArchiveLookups::seed_prefetch`]):
 /// among the Bioseqs that the prefetch and the locations before found first, then by the data
 /// source, as `-outfmt 11`'s lookups; where those Bioseqs are not known (a later object, a
 /// prefetch whose lookups LOSAT does not follow, the rows of a result set before that can find
@@ -5236,7 +5236,7 @@ fn located_in<'r>(
         let mut sure = if archive {
             usize::MAX
         } else {
-            lookups.prefetched(&scope, aligns, format)
+            lookups.seed_prefetch(&scope, aligns, format)
         };
         let mut out = Vec::new();
         // Whether a location takes a Bioseq where the build before refused it (several), and the
@@ -5394,7 +5394,7 @@ impl<'s, 'r> LocatedScope<'s, 'r> {
         }
     }
 
-    /// [`subject_finds`] of `id` in `index`, a lookup that no prefetch decides
+    /// [`subject_finds`] of `id` in `index`, a lookup that no later handle of a family decides
     /// ([`ScopeLookup::Plain`]): the index of every `-subject` Bioseq (`among` `None`), or of
     /// those of `among` alone.
     fn finds(
@@ -5439,7 +5439,7 @@ impl<'s, 'r> LocatedScope<'s, 'r> {
 /// Seq-id, the first added, not the first found ([`first_added`]: review 3 M-3, cell `La4`,
 /// where NCBI BLAST+ 2.17.0 writes the first added of two found in the other order). The same
 /// lookups of the query locations of the other formats, after NCBI's prefetch
-/// ([`Self::prefetched`]).
+/// ([`Self::seed_prefetch`]).
 struct ArchiveLookups<'k> {
     before: ScopeIndex,
     found: Vec<bool>,
@@ -5580,7 +5580,7 @@ impl<'k> ArchiveLookups<'k> {
     /// JSON keep one scope), or where the prefetch's reads stop or a family's lookup is not
     /// sure (several, or a walk that the handles do not decide); else the one after the first
     /// result set whose rows can find others (none: `usize::MAX`).
-    fn prefetched(
+    fn seed_prefetch(
         &mut self,
         scope: &LocatedScope<'_, '_>,
         aligns: Option<PrefetchAligns<'_, 'k>>,

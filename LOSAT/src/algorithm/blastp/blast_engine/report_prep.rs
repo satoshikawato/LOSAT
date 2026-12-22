@@ -3498,7 +3498,7 @@ fn check_answer_reports(
     // written as NCBI writes it (a `giim` id in rounds with `6 qseqid`, line DBID pssmrows).
     let (reads, words, tables) = subject_reads(format_plans);
     let shown_records = titles.check_parsed_reports(
-        database,
+        (database, prep.reports.x_run_queries.is_some()),
         reported_lists,
         format_plans.iter().any(|outfmt| outfmt.reads_subjects()),
         format_plans.iter().any(|outfmt| match outfmt {

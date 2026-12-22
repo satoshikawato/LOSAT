@@ -97,6 +97,7 @@ const BLOCKS_PER_THREAD: usize = 8;
 pub(super) struct RunMark {
     taxdb: shared::TaxdbMark,
     reads: crate::seqdb::ReadsMark,
+    finds: rustc_hash::FxHashMap<u32, crate::report::query_bioseq::ScopeFinds>,
 }
 
 /// The database of a `-db` search: the opened database and its name as NCBI keeps it
@@ -119,6 +120,13 @@ pub(super) struct BlastpDatabase {
     /// rpsblast: what the RPS searches of this database keep from search to search (its
     /// volumes' set-up and the workers' scratch; `rps_hooks::rps_search`).
     rps_state: std::sync::Mutex<crate::algorithm::rps_search::engine::RpsRunState>,
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): how the scopes of the reporting queries of the block
+    /// search's calls before find a query for each subject with parsed Seq-ids that they report
+    /// (`report::query_bioseq::ScopeFinds`, by ordinal id; `finds_after_calls`), so that a later
+    /// block's checks of the records that the reports write ask what the search of all queries'
+    /// one call asks of all its reporting queries. Empty in every other run.
+    finds_before:
+        std::sync::Mutex<rustc_hash::FxHashMap<u32, crate::report::query_bioseq::ScopeFinds>>,
 }
 
 impl BlastpDatabase {
@@ -189,6 +197,7 @@ impl BlastpDatabase {
         RunMark {
             taxdb: self.taxdb.mark(),
             reads: self.db.reads_mark(),
+            finds: self.finds_before.lock().expect("the finds before").clone(),
         }
     }
 
@@ -197,6 +206,28 @@ impl BlastpDatabase {
     pub(super) fn restore_run(&self, mark: RunMark) {
         self.taxdb.restore(mark.taxdb);
         self.db.restore_reads(mark.reads);
+        *self.finds_before.lock().expect("the finds before") = mark.finds;
+    }
+
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the finds `finds` of a block call's reporting queries for
+    /// the subject `ordinal` after those of the block search's calls before
+    /// (`ScopeFinds::after`), which the run's record then holds (`finds_before`): a record of
+    /// every scope finding one and of none finding one by a generated id changes no later answer,
+    /// so it is not kept. The same call asks again (one ask per throw answer) and gets the same
+    /// answer.
+    pub(super) fn finds_after_calls(
+        &self,
+        ordinal: u32,
+        finds: crate::report::query_bioseq::ScopeFinds,
+    ) -> crate::report::query_bioseq::ScopeFinds {
+        let mut before = self.finds_before.lock().expect("the finds before");
+        let finds = before
+            .get(&ordinal)
+            .map_or(finds, |&before| finds.after(before));
+        if !finds.every || finds.generated {
+            before.insert(ordinal, finds);
+        }
+        finds
     }
 
     /// The OIDs of the database's ordinal ids, which name the reported sequences without
@@ -593,6 +624,7 @@ impl BlastpDatabase {
             program,
             rps_units: None,
             rps_state: Default::default(),
+            finds_before: Default::default(),
         })
     }
 
@@ -5037,7 +5069,9 @@ impl ListedTitles<'_> {
     /// other in a hit list with matching Seq-align ids where outfmt 0, 5 or 13 to 16 is written,
     /// but for copies of one record, which those reports show in one hit (`joined`,
     /// `shared::refuse_joined_hits`), and a word of a title made from the taxids that a table
-    /// prints (`words`, `ParsedSubject::check_printed_word`). `reads`: what the formats that
+    /// prints (`words`, `ParsedSubject::check_printed_word`). `finds_before`: whether the call is
+    /// one of the block search's (LOSAT_X_BPQBLOCK), whose finds of a subject come after those
+    /// of the blocks before (`BlastpDatabase::finds_after_calls`). `reads`: what the formats that
     /// read a subject's Bioseq write of it (`report::db_subject::BioseqReads`: its taxids or
     /// their names, 13 to 16, a table of taxonomy fields and the organism report; a subject whose
     /// handle is empty, every one but the organism report).
@@ -5055,7 +5089,7 @@ impl ListedTitles<'_> {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn check_parsed_reports(
         &self,
-        database: Option<&BlastpDatabase>,
+        (database, finds_before): (Option<&BlastpDatabase>, bool),
         hit_lists: &[Option<BlastpHitList>],
         fetched: bool,
         joined: bool,
@@ -5107,6 +5141,11 @@ impl ListedTitles<'_> {
                             })
                     };
                     let finds = seen.scope_finds(listing(), ordinal);
+                    // A call of the block search asks the finds of the blocks before too.
+                    let finds = match database.filter(|_| finds_before) {
+                        Some(database) => database.finds_after_calls(ordinal, finds),
+                        None => finds,
+                    };
                     let domain_record = domain
                         .binary_search_by_key(&rank, |&(shown, _)| shown)
                         .ok()

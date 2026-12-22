@@ -2489,10 +2489,9 @@ fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in
 /// outfmt 5's run scope, the loads before a prefetch stop) and the run's numbering of the found
 /// queries (X7). Every blastp row with `BATCH_SIZE` (454 at this writing) is the probe that found
 /// them; it runs on ws through `db_search_fixtures.check_row`, its debug runs being too long for CI.
-const PROBE_ROWS: [(&str, &str); 14] = [
+const PROBE_ROWS: [(&str, &str); 13] = [
     ("blastp.hlb.tsv", "db.hlb.bp.o3.b1.0"),
     ("blastp.hr2.tsv", "db.hr2.bp.f1.0"),
-    ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject"),
     ("blastp.ldo.tsv", "db.ldo.bp.query2.5"),
     ("blastp.o4b2_10.tsv", "db.o4b2_10.bp.pshare.6qe.b1"),
     ("blastp.pfo.tsv", "db.pfo.bp.xml.scope.21.5"),
@@ -2509,8 +2508,9 @@ const PROBE_ROWS: [(&str, &str); 14] = [
 /// The rejection rows of the same probe whose blocks of one batch write, by decision X-98-1, the
 /// reports and messages of the blocks before the refusing block, where the search of all queries
 /// refuses before its first byte (review 1 of PR #2201, "X-98-1 visible change", and the rows whose
-/// refusal the first fix of F1 brought back in a later block).
-const X_98_1_ROWS: [(&str, &str); 17] = [
+/// refusal the first fix of F1 brought back in a later block, or the run's record of how the
+/// scopes of the blocks before find a reported subject, `BlastpDatabase::finds_after_calls`).
+const X_98_1_ROWS: [(&str, &str); 18] = [
     ("blastp.bptg.tsv", "db.bptg.pc.q1A.b1.reject"),
     ("blastp.bptg.tsv", "db.bptg.cp.q1A.b1.reject"),
     ("blastp.bptg.tsv", "db.bptg.pc.q1B.b1.reject"),
@@ -2518,6 +2518,7 @@ const X_98_1_ROWS: [(&str, &str); 17] = [
     ("blastp.bptg.tsv", "db.bptg.pc.q1C.b1.reject"),
     ("blastp.bptg.tsv", "db.bptg.cp.q1C.b1.reject"),
     ("blastp.bptg.tsv", "db.bptg.pbc.q1B.b1.reject"),
+    ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject"),
     ("blastp.ldo.tsv", "db.ldo.bp.loaded.6"),
     ("blastp.ldo.tsv", "db.ldo.bp.offread.6"),
     ("blastp.pfb.tsv", "db.pfb.bp.h2.6.reject"),

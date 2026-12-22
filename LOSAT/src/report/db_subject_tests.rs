@@ -8199,6 +8199,7 @@ fn a_walk_tells_the_last_registrant_of_a_handle_only_while_its_m_ids_hold_it() {
             batch: Some(0),
             last: ids.clone().into_present_after(start),
             answers: Default::default(),
+            maybe: Default::default(),
             earlier: Vec::new(),
         };
         // The copy of a walk that goes on (`LoaderIds::present_after`, a batch that the walk of
@@ -9262,6 +9263,7 @@ fn a_note_with_duplicate_subject_handles_answers_each_and_marks_asked() {
         batch: Some(2),
         earlier: Vec::new(),
         last: Default::default(),
+        maybe: Default::default(),
         answers: [(
             handle,
             CachedAnswer::new(Resolved::Blob(seq(5), ShownBy::Holder, 1)),

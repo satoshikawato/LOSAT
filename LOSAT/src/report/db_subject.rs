@@ -1038,6 +1038,17 @@ impl LoaderIds {
             .collect()
     }
 
+    /// The handles used after `start` that LOSAT does not know were ever added (`lo == 0`: each
+    /// use one that may not have happened, a load of a blob that a failed prefetch may have
+    /// loaded, [`Self::maybe_use`]), for the order of a walk's batch ([`WalkIds::maybe`]).
+    fn maybe_after(&self, start: u64) -> rustc_hash::FxHashSet<HandleKey> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| entry.lo == 0 && entry.hi > start)
+            .map(|(&handle, _)| handle)
+            .collect()
+    }
+
     /// The rule of [`Self::into_present_after`] and [`Self::present_after`] after `start`
     /// (`None`: no entry is kept): the 1,000th latest `hi` (`k`) and the one after it (`k_plus`).
     fn present_rule(&self, start: u64) -> Option<PresentAfter> {
@@ -2324,9 +2335,9 @@ impl ScopeRecord {
             && !(self.single_round_scope && self.keeps_scope == Some(false));
         let needs_scope = keep_current_batch || keeps_all;
         let has_order = order.is_some();
-        let (mut walk_answers, walk_last) = match order {
-            Some(walk) if walk.batch == Some(batch) => (walk.answers, walk.last),
-            _ => (Default::default(), Default::default()),
+        let (mut walk_answers, walk_last, walk_maybe) = match order {
+            Some(walk) if walk.batch == Some(batch) => (walk.answers, walk.last, walk.maybe),
+            _ => Default::default(),
         };
         let mut asked_answers = 0usize;
         for subject in subjects {
@@ -2473,8 +2484,13 @@ impl ScopeRecord {
         for (subject, blob) in &loads {
             let sequence = blob.sequence();
             let requested = subject.id_handle();
+            // A load that the walk made only as a use that may not have happened.
             let kind = requested.map_or(NoteUse::Unordered, |handle| {
-                self.lifetime_use(batch, handle)
+                if walk_maybe.contains(&handle) {
+                    NoteUse::Maybe
+                } else {
+                    self.lifetime_use(batch, handle)
+                }
             });
             if let Some(handle) = requested {
                 uses.add(kind, handle, sequence);
@@ -3000,6 +3016,13 @@ pub struct WalkIds {
     batch: Option<usize>,
     last: rustc_hash::FxHashMap<HandleKey, IdEntry>,
     answers: rustc_hash::FxHashMap<HandleKey, CachedAnswer>,
+    /// EXPERIMENT (LOSAT_X_BPQBLOCK): the handles that the walk's loads of `batch` used only as
+    /// uses that may not have happened ([`LoaderIds::maybe_after`]), where the call notes each
+    /// batch (the block search's): the record's note uses them so ([`ScopeRecord::note_with`]),
+    /// as the search of all queries' one walk holds them at the next block's first batch (a blob
+    /// that the batch's failed prefetch may have loaded, loaded again by the batch's reports).
+    /// Empty elsewhere.
+    maybe: rustc_hash::FxHashSet<HandleKey>,
     /// The orders of the batches before `batch` that the walk ended, in order, where the call
     /// notes each batch ([`CallReads::notes_batches`], [`ScopeWalk::batches`]); empty elsewhere.
     earlier: Vec<WalkIds>,
@@ -3018,12 +3041,19 @@ impl WalkIds {
             batches,
             ..
         } = walk;
+        // The block search's walks alone (`batches`, `CallReads::notes_batches`): the notes of
+        // the other programs' walks keep their form.
+        let maybe = match batches {
+            Some(_) => ids.maybe_after(batch_start),
+            None => Default::default(),
+        };
         let last = ids.into_present_after(batch_start);
         let answers = scope.cache;
         WalkIds {
             batch,
             last,
             answers,
+            maybe,
             earlier: batches.unwrap_or_default(),
         }
     }
@@ -3228,6 +3258,7 @@ impl ScopeWalk {
                     batch: Some(ended),
                     last: self.ids.present_after(self.batch_start),
                     answers,
+                    maybe: self.ids.maybe_after(self.batch_start),
                     earlier: Vec::new(),
                 });
             }

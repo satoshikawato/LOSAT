@@ -252,7 +252,7 @@ const HELD_PRF: Rounds = Rounds {
 /// again though it may not differ (another holder of an id, a load that posts); a post once per
 /// run that the first format's reads must not take from the archive (`UTF8_LATER`); and
 /// PHI-BLAST, which the rule leaves to the archive's own search.
-const ROUNDS: [Rounds; 48] = [
+const ROUNDS: [Rounds; 50] = [
     Rounds {
         name: "f1_6_11",
         ..WEAK
@@ -539,11 +539,35 @@ const ROUNDS: [Rounds; 48] = [
     },
     // Unchanged: the archive before the organism report (the search reads as its own run does),
     // and one round (no PSSM after it).
+    // Each format after the archive as its call alone: the organism report rides the archive's
+    // search, and outfmt 6 has a search of its own; their runs prefetch (pf1000, plain) where the
+    // archive's does not (`WEAK`), so their round 2 may search another PSSM than the archive's
+    // (psiblast [11,18], line PSIR).
     Rounds {
         name: "organisms_after_archive",
         formats: &["11", "18"],
+        envs: &["pf0", "pf1000", "plain"],
         reach: (false, false),
+        own_shares: true,
         ..WEAK
+    },
+    Rounds {
+        name: "table_after_archive",
+        formats: &["11", "6"],
+        envs: &["pf0", "pf1000", "plain"],
+        reach: (false, false),
+        own_shares: true,
+        ..WEAK
+    },
+    // The pairwise report after the archive, in a search of its own: its call alone reads the PSSM
+    // of round 1 without a refusal (`HELD_ID` at pf0), and so does it in the call.
+    Rounds {
+        name: "pairwise_after_archive",
+        formats: &["11", "0"],
+        envs: &["pf0"],
+        reach: (false, false),
+        own_shares: true,
+        ..HELD_ID
     },
     Rounds {
         name: "organisms_one_round",
@@ -1473,3 +1497,4 @@ fn each_archive_of_a_search_ends_as_its_own_run() {
         );
     }
 }
+

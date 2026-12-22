@@ -35,10 +35,10 @@ fn row(name: &str) -> Search {
     row_of(&format!("{program}.x76.tsv"), name)
 }
 
-/// The search of the row `name` of the file `file` of `db_search_manifest` (its columns: the id,
+/// The search of the row `name` of the file `table` of `db_search_manifest` (its columns: the id,
 /// the program, the kind, the subject, the query, the arguments after their environment).
-fn row_of(file: &str, name: &str) -> Search {
-    let manifest = std::fs::read_to_string(format!("tests/db_search_manifest/{file}")).unwrap();
+fn row_of(table: &str, name: &str) -> Search {
+    let manifest = std::fs::read_to_string(format!("tests/db_search_manifest/{table}")).unwrap();
     let cells: Vec<&str> = manifest
         .lines()
         .map(|line| line.split('\t').collect::<Vec<_>>())
@@ -240,7 +240,7 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
     // DBID item s7wk-a11 and of line RG-XT item X7-6c, NCBI's archives): the reader of each other
     // format alone refuses the second as it reads it (`check_subject_id_families`), so the run's
     // 0, 6 and 7 fail alone. Before, the run wrote them (line RG-XT item X7-2h K7, 30 rows).
-    for (file, name) in [
+    for (table, name) in [
         ("blastn.x7.tsv", "db.x7.s7.bn.v4.f11"),
         ("blastn.x7.tsv", "db.x7.s7.bn.nv.f11"),
         ("blastp.x7.tsv", "db.x7.s7.bp.v3.f11"),
@@ -252,7 +252,7 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
         ("blastp.x76.tsv", "db.x76.blastp.dup_b.f11"),
         ("blastp.x76.tsv", "db.x76.blastp.dup_c.f11"),
     ] {
-        let written = assert_each_format_is_as_alone(name, &row_of(file, name), archive);
+        let written = assert_each_format_is_as_alone(name, &row_of(table, name), archive);
         let ncbi = std::fs::read(format!("tests/fixtures/db_search/{name}.out")).unwrap();
         assert!(
             written.as_deref() == Some(&*losat::web_adapter::losat_output_bytes(&ncbi)),

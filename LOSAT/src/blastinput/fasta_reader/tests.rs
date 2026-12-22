@@ -875,6 +875,7 @@ fn outcome<R: Read>(mut source: FastaInputSource<R>) -> (Vec<Step>, Vec<u8>) {
                 break;
             }
             Err(ReadError::Write(error)) => panic!("{error}"),
+            Err(ReadError::Rank(error)) => panic!("{error}"),
         }
     }
     (steps, messages)
@@ -1449,4 +1450,36 @@ fn a_local_id_is_believed_as_parse_deflines_reads_one() {
     let plain = FastaRecord::new("Query_1", b"a title", b"MKV");
     assert_eq!(&*plain.query_line(), b"a title");
     assert!(plain.believed().is_none());
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+/// Line DBID item seqrank-junk: a `-parse_deflines` record whose ids hold a `gi` reads the run's
+/// rank where its Seq-loc takes their best (`x_FastaToSeqLoc`, `BelievedIds::read`): with
+/// `SEQ_ID_AVOID_GI=junk` the run's first read fails there and ends the run with the running
+/// application's post (`ReadError::Rank`, `NativeError::rank` of `blastp`); a record without a
+/// `gi` before it reads nothing.
+#[test]
+fn a_believed_gi_reads_the_run_rank_at_the_input() {
+    use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
+    let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let rank = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception, GiRank::Default);
+    let GiRank::Unreadable(param) = rank else {
+        panic!("an unreadable rank");
+    };
+    let _run = enter(RunRank::new(rank));
+    let config = ReaderConfig::query("BLASTP", true, false).with_parse_deflines(true);
+    let mut source =
+        FastaInputSource::from_bytes(b">lcl|q1 one\nMKLV\n>gi|111 two\nMKLV\n", config);
+    let first = source.next_sequence(&mut |_| Ok(()));
+    assert!(first.is_ok(), "{first:?}");
+    let expected = crate::cli::NativeError::rank("blastp", &RankError(param));
+    match source.next_sequence(&mut |_| Ok(())) {
+        Err(ReadError::Rank(error)) => {
+            assert_eq!(
+                (error.exit, error.message),
+                (expected.exit, expected.message)
+            );
+        }
+        other => panic!("{other:?}"),
+    }
 }

@@ -195,14 +195,19 @@ impl CallStart {
     /// gi_rank`, of the start's environment) until the guard is dropped, the threads of the
     /// call's pools with it (`utils::threading::with_run_pool`); and the records of `inputs`, read
     /// before the call, ranked with it (`RankedInputs`), which the call reads in their place
-    /// (`RankedInputs::inputs`).
-    pub(super) fn rank(&self, inputs: &Inputs<'_>) -> (RankGuard, RankedInputs) {
-        let rank = self.gi_rank();
-        let setting = rank.setting();
-        (
-            crate::seqid::rank::enter(rank),
-            RankedInputs::of(inputs, setting),
-        )
+    /// (`RankedInputs::inputs`). A failed read of the call's rank there ends the call with the
+    /// post of `search`'s application (`cli::NativeError::rank`).
+    pub(super) fn rank(
+        &self,
+        search: &Search,
+        inputs: &Inputs<'_>,
+    ) -> Result<(RankGuard, RankedInputs), Error> {
+        let guard = crate::seqid::rank::enter(self.gi_rank());
+        let ranked = RankedInputs::of(inputs).map_err(|rank| {
+            let end = crate::cli::NativeError::rank(search.program().name(), &rank);
+            Error::search(&end.into())
+        })?;
+        Ok((guard, ranked))
     }
 
     /// The call's rank of a `gi` (`ApplicationSettings::gi_rank`), whose clones share the

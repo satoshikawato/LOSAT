@@ -298,7 +298,7 @@ pub fn run_batches<'a>(search: &'a Search, inputs: Inputs<'a>) -> Result<Batches
     }
     // The call ranks Seq-ids with its own rank of a `gi`, those of the records read before it too
     // (`Batches::ranked`).
-    let (_rank, ranked) = start.rank(&inputs);
+    let (_rank, ranked) = start.rank(search, &inputs)?;
     let call_inputs = ranked.inputs(inputs);
     // The batches' search writes the tabular format (`Batches::search_batch`), not the archive.
     check_inputs(

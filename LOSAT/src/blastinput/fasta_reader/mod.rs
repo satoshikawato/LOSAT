@@ -336,7 +336,7 @@ impl RecordSource {
 /// read with `rank`): the records of a library call's inputs (`api::input::RankedInputs`).
 pub(crate) fn ranked_records(
     records: &[FastaRecord],
-    rank: crate::seqid::rank::GiRank,
+    rank: crate::seqid::rank::Ranked,
 ) -> Option<Vec<FastaRecord>> {
     let mut ranked: Option<Vec<FastaRecord>> = None;
     for (index, record) in records.iter().enumerate() {
@@ -382,14 +382,24 @@ impl FastaRecord {
         }
     }
 
-    /// This record with its Seq-ids ranked with the rank of a `gi` `rank`
+    /// Whether the Seq-ids `-parse_deflines` read for this record (its own too,
+    /// `RecordSource::own_ids`) hold a `gi`, whose rank a read of the run's rank moves: the
+    /// records whose reading in the library call's run reads its rank (`api::input::RankedInputs`).
+    pub(crate) fn has_gi(&self) -> bool {
+        let Some(source) = self.source.as_deref() else {
+            return false;
+        };
+        source.believed.as_deref().is_some_and(|ids| ids.has_gi())
+            || source.own_ids().flatten().is_some_and(|ids| ids.has_gi())
+    }
+
+    /// This record with its Seq-ids ranked with the rank of a `gi` `rank`, read already
     /// (`believed::BelievedIds::ranked`, its own ids' too, `RecordSource::own_ids`): a record read
     /// before the library call whose run ranks with `rank` (`api::input::RankedInputs`); `None`
     /// where its ids rank as they did. The local ID of a record that shows its ids is the best of
     /// its own (`BelievedIds::bare_id`), as its reader named it.
-    pub(crate) fn ranked(&self, rank: crate::seqid::rank::GiRank) -> Option<FastaRecord> {
+    pub(crate) fn ranked(&self, rank: crate::seqid::rank::Ranked) -> Option<FastaRecord> {
         let source = self.source.as_deref()?;
-        let _rank = crate::seqid::rank::enter(crate::seqid::rank::RunRank::new(rank));
         let believed = source.believed.as_deref().and_then(|ids| ids.ranked(rank));
         let own_ids = source.own_ids().flatten().and_then(|ids| ids.ranked(rank));
         if believed.is_none() && own_ids.is_none() {
@@ -813,6 +823,10 @@ pub enum ReadError {
     Unsupported(anyhow::Error),
     /// The warnings could not be written.
     Write(std::io::Error),
+    /// The run's first read of an unreadable `SEQ_ID_*` value, at a record whose `-parse_deflines`
+    /// ids hold a `gi` (`believed::BelievedIds::read`): the end of the running application, its
+    /// post and `CATCH_ALL`'s report (`cli::NativeError::rank`).
+    Rank(crate::cli::NativeError),
 }
 
 impl std::fmt::Display for ReadError {
@@ -821,6 +835,7 @@ impl std::fmt::Display for ReadError {
             ReadError::Parse { message, .. } => f.write_str(message),
             ReadError::Unsupported(error) => write!(f, "{error:#}"),
             ReadError::Write(error) => write!(f, "{error}"),
+            ReadError::Rank(error) => write!(f, "{error}"),
         }
     }
 }
@@ -830,12 +845,14 @@ impl std::error::Error for ReadError {}
 impl ReadError {
     /// The error as the programs end with it: a reader exception is NCBI's `BLAST query
     /// error: <message>` with exit 1 (`blastinput::app::query_error`, the one producer of that
-    /// line), a rejection is LOSAT's, and a failed write of the messages is the write error.
+    /// line), a rejection is LOSAT's, a failed write of the messages is the write error, and a
+    /// failed read of the run's rank is its end.
     pub fn into_app_error(self) -> anyhow::Error {
         match self {
             ReadError::Parse { message, .. } => crate::blastinput::app::query_error(&message),
             ReadError::Unsupported(error) => error,
             ReadError::Write(error) => error.into(),
+            ReadError::Rank(error) => error.into(),
         }
     }
 

@@ -444,8 +444,8 @@ enum ReadFailure {
         message: String,
         line: u64,
     },
-    /// `ReadError::Unsupported`, LOSAT's refusal: its text (a `NativeError`'s bytes), and its
-    /// exit status where it is a `NativeError`.
+    /// `ReadError::Unsupported`, LOSAT's refusal (or `ReadError::Rank`, the run's end): its text
+    /// (a `NativeError`'s bytes), and its exit status where it is a `NativeError`.
     Refused { exit: Option<i32>, text: Vec<u8> },
 }
 
@@ -473,6 +473,10 @@ impl QueryError {
                     },
                 }
             }
+            ReadError::Rank(native) => ReadFailure::Refused {
+                exit: Some(native.exit),
+                text: native.text().into_owned(),
+            },
             // The messages of the records are kept, not written: no write fails here.
             ReadError::Write(error) => ReadFailure::Refused {
                 exit: None,
@@ -784,12 +788,22 @@ pub(super) struct RankedInputs {
 }
 
 impl RankedInputs {
-    /// The records of `inputs` ranked with `rank`.
-    pub(super) fn of(inputs: &Inputs<'_>, rank: crate::seqid::rank::GiRank) -> Self {
-        Self {
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:462-463
+    /// The records of `inputs` ranked with the rank of a `gi` of the call's run, which the
+    /// calling thread runs (`CallStart::rank`): where one of them holds a `gi`, one read of the
+    /// run's rank (`seqid::rank::read`), as the run's input reads it at its first such record
+    /// (`believed::BelievedIds::read`; its first read of an unreadable `SEQ_ID_*` value fails, the
+    /// call's end); none where no record holds one.
+    pub(super) fn of(inputs: &Inputs<'_>) -> Result<Self, crate::seqid::rank::RankError> {
+        let gi = |records: &[FastaRecord]| records.iter().any(FastaRecord::has_gi);
+        if !gi(inputs.query) && !gi(inputs.subject) {
+            return Ok(Self::default());
+        }
+        let rank = crate::seqid::rank::read()?;
+        Ok(Self {
             query: crate::blastinput::fasta_reader::ranked_records(inputs.query, rank),
             subject: crate::blastinput::fasta_reader::ranked_records(inputs.subject, rank),
-        }
+        })
     }
 
     /// `inputs` with the records ranked here in place of theirs.

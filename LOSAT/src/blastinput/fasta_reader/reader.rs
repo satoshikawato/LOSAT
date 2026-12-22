@@ -729,8 +729,13 @@ impl<R: Read> FastaReader<R> {
         if let Some(refusal) = refusal {
             return Err(ReadError::Unsupported(refusal));
         }
-        let mut believed =
-            BelievedIds::new(ids, self.config.strand).with_named_molecule(self.believed_molecule);
+        // The running application's name in LOSAT's rejections is NCBI's prefix in upper case.
+        let mut believed = BelievedIds::read(ids, self.config.strand)
+            .map_err(|rank| {
+                let app = self.config.program.to_ascii_lowercase();
+                ReadError::Rank(crate::cli::NativeError::rank(&app, &rank))
+            })?
+            .with_named_molecule(self.believed_molecule);
         believed.written_ids = written_ids && !believed.subject_local();
         believed.ranged = ranged;
         self.local_id = Some(believed.bare_id());

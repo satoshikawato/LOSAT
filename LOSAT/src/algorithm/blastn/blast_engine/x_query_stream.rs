@@ -1648,6 +1648,7 @@ fn end_text(end: &QueryEnd) -> String {
                 ReadError::Parse { code, line, .. } => format!("parse {code:?} line {line}"),
                 ReadError::Unsupported(_) => "unsupported".to_string(),
                 ReadError::Write(_) => "write".to_string(),
+                ReadError::Rank(_) => "rank".to_string(),
             };
             format!(
                 "the error ({kind}) {error} after the warnings {:?}",

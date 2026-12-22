@@ -2015,6 +2015,50 @@ describe("Coordinator.alignments: the results screen's outfmt 0 text of every su
     expect(new TextDecoder().decode(await data.readToolOutputRange(made.id, 'stdout', 33, made.stdoutSize))).toBe(text.slice(33));
   });
 
+  // I3F (DECISIONS 54 form (1)): under a negative list the job also asks blast_formatter for each HSP's subject Seq-ids
+  // (`-outfmt "6 sseqid sallseqid"`) on the same archive, after the outfmt 0 text, through the same tool path, kept with
+  // the run (domain/made-seqids.ts); a run without one asks nothing more.
+  it("asks for each subject's Seq-ids after the text under a negative list only, on the same archive, kept with the run", async () => {
+    const engine = new ToolEngine();
+    const { coordinator, data } = setup(engine);
+    const plain = await completedSearch(engine, coordinator, { ...request, extra: ['-seqidlist', 'list.txt', '-taxids', '9606'] });
+    const text = await coordinator.alignments(plain, 3);
+    expect(engine.toolRuns.map((run) => run.argv.includes('-outfmt'))).toEqual([false]);
+    expect(text.seqIds).toBeUndefined();
+    const listed = await completedSearch(engine, coordinator, { ...request, extra: ['-negative_taxids', '10090', '-line_length', '30'] });
+    const made = await coordinator.alignments(listed, 3);
+    const { snapshot } = viewOf(coordinator, listed)!;
+    expect(engine.toolRuns.slice(1).map((run) => run.argv)).toEqual([
+      madeAlignments(snapshot, 3, await coordinator.formatterDescription()).argv,
+      ['blast_formatter', '-archive', archiveFileName(snapshot), '-outfmt', '6 sseqid sallseqid'],
+    ]);
+    expect(engine.toolRuns[2]!.directory).toEqual(engine.toolRuns[1]!.directory);
+    expect(made.seqIds).toBeDefined();
+    const rows = new TextDecoder().decode(await data.readToolOutputRange(made.seqIds!.id, 'stdout', 0, made.seqIds!.stdoutSize));
+    expect(rows).toContain(`-outfmt 6 sseqid sallseqid`);
+    // Asked again once made: no other tool run.
+    expect(await coordinator.alignments(listed, 3)).toBe(made);
+    expect(engine.toolRuns).toHaveLength(3);
+    await data.deleteRun(listed);
+    await expect(data.readToolOutputRange(made.seqIds!.id, 'stdout', 0, made.seqIds!.stdoutSize)).rejects.toThrow();
+  });
+
+  it('makes the text without the Seq-ids where blast_formatter refuses them: the headings of several lines are then withheld', async () => {
+    const engine = new ToolEngine();
+    const { coordinator, data } = setup(engine);
+    const listed = await completedSearch(engine, coordinator, { ...request, extra: ['-negative_seqidlist', 'neg.txt'] });
+    const runTool = engine.runTool.bind(engine);
+    engine.runTool = (argv, options) => {
+      if (argv.includes('-outfmt')) engine.refusal = 'BLAST options error: no\n';
+      return runTool(argv, options).finally(() => delete engine.refusal);
+    };
+    const made = await coordinator.alignments(listed, 3);
+    expect(engine.toolRuns).toHaveLength(2);
+    expect(made.seqIds).toBeUndefined();
+    expect(made.stdoutSize).toBeGreaterThan(0);
+    await expect(data.readToolOutputRange(made.id, 'stdout', 0, made.stdoutSize)).resolves.toBeDefined();
+  });
+
   it("tries a failure of the page's side again at the next request", async () => {
     const engine = new ToolEngine();
     let opened = 0;

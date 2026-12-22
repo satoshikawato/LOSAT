@@ -516,6 +516,8 @@ function setup(
     result?: RunView['result'];
     /** blast_formatter's outfmt 0 text of the run's archive (`ResultsDeps.alignments`), or its rejection. */
     made?: string | Error;
+    /** blast_formatter's `-outfmt "6 sseqid sallseqid"` rows that the made text comes with (`MadeOutput.seqIds`). */
+    seqIds?: string;
   } = {},
 ) {
   const run = makeRun(options.specs);
@@ -554,6 +556,7 @@ function setup(
         }),
       readDiagnostics: async () => '',
       readToolOutputRange: async (id, key, start, end) => {
+        if (id === 'seqids-1' && key === 'stdout' && options.seqIds !== undefined) return new TextEncoder().encode(options.seqIds).slice(start, end);
         if (id !== 'made-1' || key !== 'stdout' || typeof made !== 'string') throw new Error(`no tool output ${id} ${key}`);
         madeReads.push([start, end]);
         return new TextEncoder().encode(made).slice(start, end);
@@ -567,7 +570,8 @@ function setup(
       if (holdMade) await new Promise<void>((resolve) => madeHeld.push(resolve));
       if (made === undefined) throw new Error('no made text in this test');
       if (made instanceof Error) throw made;
-      const output: MadeOutput = { kind: 'made', id: 'made-1', command: [], stdoutSize: new TextEncoder().encode(made).length, files: [] };
+      const seqIds = options.seqIds === undefined ? {} : { seqIds: { id: 'seqids-1', stdoutSize: new TextEncoder().encode(options.seqIds).length } };
+      const output: MadeOutput = { kind: 'made', id: 'made-1', command: [], stdoutSize: new TextEncoder().encode(made).length, files: [], ...seqIds };
       return output;
     },
   };
@@ -1098,6 +1102,42 @@ describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', (
       `${STORED} Of subjects 3 to 6, 1 is shown from the run's archive, formatted by blast_formatter. The descriptions and alignments of the other 3 are not shown: their alignments in blast_formatter's text are not those of the run's HSPs.`,
     );
     expect(await of(4)).toBe(`${STORED} The descriptions and alignments of subjects 3 to 6 are not shown: their alignments in blast_formatter's text are not those of the run's HSPs.`);
+  });
+
+  // I3F: under a negative list the alignments job also gives blast_formatter's `-outfmt "6 sseqid sallseqid"` rows
+  // (domain/made-seqids.ts), and a made heading is withheld only where its entry has several definition lines there. The
+  // headings and rows are NCBI 2.17.0's bytes (made-seqids.test.ts fixtures k and negseq).
+  it('shows the made heading of an entry of one Seq-id under a negative list, though it wraps with a leading space; withholds one of three', async () => {
+    const wrapsOnce = `>nid two ${'x'.repeat(52)} \n tail of it`;
+    const oneId = setup({
+      made: madeText({ heading: wrapsOnce }),
+      seqIds: 's1\ts1\ns1\ts1\ns0\ts0\nnid\tnid\n',
+      argv: ['blastp', '-query', 'q.fa', '-db', 'nid', '-negative_taxids', '10090'],
+    });
+    await oneId.results.open('r1');
+    await settle();
+    oneId.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(subjectOf(oneId.results, 2).noHeading).toBeUndefined();
+    expect(oneId.results.state.get().headings.get(2)).toBe(madeHeading(wrapsOnce));
+    expect(oneId.results.state.get().withheldHeadings).toBe(0);
+    const threeIds = setup({
+      made: madeText({ heading: '>AAA00004.1 zero\n AAA00005.1 one\n AAA00006.1 two' }),
+      seqIds: 's1\ts1\ns1\ts1\ns0\ts0\ngb|AAA00005.1|\tgb|AAA00004.1|;gb|AAA00005.1|;gb|AAA00006.1|\n',
+      argv: ['blastp', '-query', 'q.fa', '-db', 'md', '-negative_seqidlist', 'neg.txt'],
+    });
+    await threeIds.results.open('r1');
+    await settle();
+    threeIds.results.requestHeadings([2]);
+    await settle();
+    await settle();
+    expect(threeIds.results.state.get().headings.has(2)).toBe(false);
+    expect(subjectOf(threeIds.results, 2).noHeading).toBe(
+      "The definition lines of this subject are not shown: with -negative_seqidlist the search's output may leave some of them out, and blast_formatter writes them all.",
+    );
+    expect(threeIds.results.state.get().withheldHeadings).toBe(1);
+    expect(await threeIds.results.readSection(S2_RANK)).toBe(madeSection([7, 7], [9, 9]));
   });
 
   it('Descriptions: a made heading of several definition lines in a run with a negative list is not shown, and the notice says why', async () => {

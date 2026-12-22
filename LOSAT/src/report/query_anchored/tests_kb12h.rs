@@ -74,8 +74,14 @@ fn row_frames(
     };
     let mut buffers = MapBuffers::default();
     let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
-    let data = prepare_rows(&map, 60, group_frame, rows, &crate::report::pairwise::PlainRows)
-        .expect("the rows");
+    let data = prepare_rows(
+        &map,
+        60,
+        group_frame,
+        rows,
+        &crate::report::pairwise::PlainRows,
+    )
+    .expect("the rows");
     data.masked
         .iter()
         .map(|masked| masked.map(|(_, frame)| frame))

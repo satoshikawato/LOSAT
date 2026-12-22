@@ -1,0 +1,136 @@
+//! PHI-BLAST's `pattern` row in the query-anchored formats (line DBID-HLB item hlb-phiout,
+//! `prepare_rows`, `display_row_data_set`): the ids' column is at least `pattern` wide where the
+//! pattern meets a row (`maxIdLen` over the feature ids, showalign.cpp:1369-1378), so rows of
+//! ids shorter than 7 letters (`qxy`, `ABCD` under `-parse_deflines`) start where NCBI's do; and
+//! a subject's row whose Seq-id matches the query's (the query's record read as a subject too)
+//! has the pattern row below it (`x_GetQueryFeatureList` over every row, showalign.cpp:4349-4389;
+//! `x_PrintFeatures` after a subject's row, showalign.cpp:1535-1537). The expected bytes are
+//! NCBI BLAST+ 2.17.0's `psiblast -parse_deflines -phi_pattern nglst.pat -num_iterations 1
+//! -outfmt 2`: of the query `qxy` against the subjects `ABCD`, and against its own record.
+
+use super::aln_vec::{AlnMap, MapBuffers};
+use super::{display_rows, prepare_rows, Denseg, Mask, SeqKey, Sequences, View};
+use crate::core::subject_pos::WidePositions;
+use crate::report::pairwise::psiblast_round::phi_round::PatternRow;
+
+/// The query `qxy`'s first 65 residues, which hold the pattern N-G-L-S-T at 30..=34.
+const QUERY: &[u8] = b"SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRIISKYSG";
+
+/// The query and one subject of the query's letters, labelled `subject_label`, whose Seq-id
+/// matches the query's where `same_id`.
+struct Rows {
+    subject_label: &'static [u8],
+    same_id: bool,
+}
+
+impl Sequences for Rows {
+    fn letters(&self, _seq: SeqKey, from: u64, to: u64, out: &mut Vec<u8>) {
+        out.extend_from_slice(&QUERY[from as usize..=to as usize]);
+    }
+
+    fn is_protein(&self, _seq: SeqKey) -> bool {
+        true
+    }
+
+    fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
+        out.extend_from_slice(match seq {
+            SeqKey::Query => b"qxy",
+            _ => self.subject_label,
+        });
+    }
+
+    fn masks(&self, _seq: SeqKey, _out: &mut Vec<Mask>) {}
+
+    fn rows_match(&self, a: SeqKey, b: SeqKey) -> bool {
+        a == b || self.same_id
+    }
+}
+
+/// The outfmt 2 rows (query-anchored, letters) of the whole-length HSP of the query with the
+/// subject of `rows`, with the pattern occurrence at 30..=34.
+fn outfmt_2_rows(rows: &Rows) -> String {
+    let ds = Denseg {
+        ids: vec![SeqKey::Query, SeqKey::Subject(0)],
+        lens: vec![QUERY.len() as u32],
+        starts: vec![0, 0],
+        wide: WidePositions::default(),
+        plus: vec![true, true],
+        widths: vec![],
+    };
+    let mut buffers = MapBuffers::default();
+    let mut map = AlnMap::new_in(&ds, &mut buffers).unwrap();
+    map.set_anchor(0).unwrap();
+    let pattern = PatternRow { from: 30, to: 34 };
+    let data = prepare_rows(&map, 60, 0, rows, &pattern).expect("the rows");
+    let view = View {
+        identity: false,
+        anchored: true,
+        html: false,
+    };
+    let mut out = Vec::new();
+    display_rows(&mut out, &map, view, 60, data, rows, &pattern).expect("the lines");
+    String::from_utf8(out).unwrap()
+}
+
+#[test]
+fn the_pattern_row_widens_the_ids_column_of_short_ids() {
+    // NCBI's post_p5_yx_2_pfu (line DBID-HLB-14 b3), occurrence 1: the ids' column is 7 wide
+    // (`pattern`), not 4 (`ABCD`).
+    let rows = Rows {
+        subject_label: b"ABCD",
+        same_id: false,
+    };
+    let expected = concat!(
+        "pattern                                    *****                         \n",
+        "qxy      1   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60\n",
+        "ABCD     1   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60\n",
+        "\n",
+        "qxy      61  SKYSG  65\n",
+        "ABCD     61  SKYSG  65\n",
+        "\n",
+    );
+    assert_eq!(outfmt_2_rows(&rows), expected);
+}
+
+#[test]
+fn a_subject_row_of_the_querys_seq_id_has_the_pattern_row_below_it() {
+    // The query's record as its own subject under -parse_deflines: NCBI's feature list holds
+    // the pattern for both rows; the subject's is written after its row.
+    let rows = Rows {
+        subject_label: b"qxy",
+        same_id: true,
+    };
+    let expected = concat!(
+        "pattern                                    *****                         \n",
+        "qxy      1   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60\n",
+        "qxy      1   SANDHGETVHNGVMANDWNGPWARTVPHAWNGLSTLKGSCWHDAKWWHPHYVIFADCRII  60\n",
+        "pattern                                    *****                         \n",
+        "\n",
+        "qxy      61  SKYSG  65\n",
+        "qxy      61  SKYSG  65\n",
+        "\n",
+    );
+    assert_eq!(outfmt_2_rows(&rows), expected);
+}
+
+#[test]
+fn rows_without_a_feature_keep_the_width_of_their_ids() {
+    // `pairwise::PlainRows` (every report but PHI-BLAST's): no feature, no wider column.
+    let rows = Rows {
+        subject_label: b"ABCD",
+        same_id: true,
+    };
+    let ds = Denseg {
+        ids: vec![SeqKey::Query, SeqKey::Subject(0)],
+        lens: vec![QUERY.len() as u32],
+        starts: vec![0, 0],
+        wide: WidePositions::default(),
+        plus: vec![true, true],
+        widths: vec![],
+    };
+    let mut buffers = MapBuffers::default();
+    let map = AlnMap::new_in(&ds, &mut buffers).unwrap();
+    let data =
+        prepare_rows(&map, 60, 0, &rows, &crate::report::pairwise::PlainRows).expect("the rows");
+    assert_eq!((data.max_id_len, data.features.len()), (4, 0));
+}

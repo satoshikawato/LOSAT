@@ -1821,8 +1821,10 @@ impl SubjectFound {
     /// LOSAT's refusal of a found record that the batch of the searched queries `range` (of
     /// `queries`, the scopes `scopes`) reports in its results `batch_results`
     /// (`report::query_bioseq::check` with `Named::Record`), else the found query's Bioseq noted
-    /// in `query_bioseqs` for the run's reports of `outputs` (`-query_loc`: `query_range`); none
-    /// where the archive alone is written (its finds are `resolve_subject_finds`'s). A
+    /// in `query_bioseqs` for the run's reports of `outputs`; none where the archive alone is
+    /// written (its finds are `resolve_subject_finds`'s). The batch's input records `batch_input`
+    /// of the run's `input_records`, `skipped` by input record where a `-query_loc` range skips it,
+    /// are the scope's too (`query_bioseq::batch_skipped`). A
     /// refusal of a record that the scope finds as a query (line RG-XT item X7-6) is returned; the
     /// run (`search`) stops at the batch, as the read's refusal of the record did: after the
     /// reports of the batches before, with the batch's reader messages. Each format of `outputs`
@@ -1833,10 +1835,14 @@ impl SubjectFound {
         range: std::ops::Range<usize>,
         queries: &[FastaRecord],
         batch_results: &[super::stage_d_results::KappaResultHitList],
-        (scopes, outputs, query_range): (
+        (scopes, outputs): (
             &Option<crate::blastinput::query_batch::QueryScopes>,
             &mut ReportOutputs<'_>,
-            &Option<crate::blastinput::seq_range::SequenceRange>,
+        ),
+        (input_records, skipped, batch_input): (
+            &[FastaRecord],
+            &[bool],
+            std::ops::Range<usize>,
         ),
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     ) -> Result<()> {
@@ -1847,16 +1853,14 @@ impl SubjectFound {
         let Some(scopes) = scopes.as_ref() else {
             return Ok(());
         };
-        let ranged = query_range.is_some();
         // The archive's finds are those that `resolve_subject_finds` decided, which this check does
         // not judge again (it knows the queries from the batch's on, `SeenRun::known`): a run whose
         // formats still written are the archive alone checks none, as BLASTX's (line RG-XT item
-        // X7-6c, lead decision 5), but under `-query_loc`, whose finds stay refused (item
-        // qloc-ownid).
+        // X7-6c, lead decision 5), under `-query_loc` too (line RG-XT item qloc-ownid).
         let archive_alone = outputs.formats.iter().all(|format| {
             format.refusal.refused() || super::stage_e_report::format_number(format.outfmt) == 11
         });
-        if archive_alone && !ranged {
+        if archive_alone {
             return Ok(());
         }
         // The batch's searched queries (`range`), the scope's span.
@@ -1874,13 +1878,20 @@ impl SubjectFound {
             _ => range.end,
         };
         let batch_queries = crate::blastinput::query_batch::BatchQueries::Shown(scopes);
+        let skipped = |first: usize| {
+            crate::report::query_bioseq::batch_skipped(
+                (first, range.start),
+                (input_records, skipped),
+                batch_input.clone(),
+            )
+        };
         // The walk of the formats `writers` (all of the call's, or one alone, `per_format`).
         let walk = |writers: &FoundWriters<'_>, _: FormatWalk| -> Result<()> {
             let run = SeenRun {
-                shows: writers.shows_shown() && !ranged,
+                shows: writers.shows_shown(),
                 known: known.clone(),
                 record: &record,
-                skipped: &crate::report::query_bioseq::no_skipped,
+                skipped: &skipped,
                 protein: true,
                 writers: Some(writers),
                 taxdb: false,
@@ -1976,8 +1987,9 @@ struct FoundCheck<'a> {
     /// What the reports of the run's formats show of the reported sequences, made once by the run
     /// at its `PRE_FETCH_SEQS_LIMIT` (`database::RunPrefetch`).
     prefetch: super::database::RunPrefetch,
-    /// `-query_loc`.
-    ranged: bool,
+    /// By input record, whether the `-query_loc` range skips it (`QueryInput::skipped`): the scope
+    /// finds such a record as it finds the searched ones (`query_bioseq::batch_skipped`).
+    skipped: &'a [bool],
     pssm: Option<&'a crate::algorithm::pssm_search::PsiSearch>,
     input_records: &'a [FastaRecord],
     titles: &'a super::database::DatabaseTitles,
@@ -2050,15 +2062,22 @@ impl FoundCheck<'_> {
             // The PSSM's query has no number of the run.
             self.pssm.map_or(batch_input.clone(), |_| 0..usize::MAX),
         );
+        let skipped = |first: usize| {
+            crate::report::query_bioseq::batch_skipped(
+                (first, range.start),
+                (self.input_records, self.skipped),
+                batch_input.clone(),
+            )
+        };
         // The walk of the formats `writers` (all of the run's, or one alone, `per_format`).
         let walk = |writers: &crate::report::query_bioseq::FoundWriters<'_>,
                     _: crate::report::query_bioseq::FormatWalk|
          -> Result<()> {
             let run = crate::report::query_bioseq::SeenRun {
-                shows: writers.shows_shown() && !self.ranged && !database.loads_write_texts(),
+                shows: writers.shows_shown() && !database.loads_write_texts(),
                 known: known.clone(),
                 record: &record,
-                skipped: &crate::report::query_bioseq::no_skipped,
+                skipped: &skipped,
                 protein: true,
                 writers: Some(writers),
                 taxdb: database.taxdb_found(),
@@ -3152,7 +3171,7 @@ fn search(
                     database,
                     scopes: batches.query_scopes.as_ref(),
                     prefetch,
-                    ranged: resolved.query_range.is_some(),
+                    skipped: &query_input.skipped,
                     pssm: pssm.as_deref(),
                     input_records,
                     titles: &titles,
@@ -3169,7 +3188,8 @@ fn search(
                     range.clone(),
                     queries,
                     &batch_results,
-                    (&batches.query_scopes, &mut *outputs, &resolved.query_range),
+                    (&batches.query_scopes, &mut *outputs),
+                    (input_records, &query_input.skipped, batch_input.clone()),
                     &mut query_bioseqs,
                 ) {
                     failed = Some((range, error));

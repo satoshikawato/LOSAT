@@ -3979,8 +3979,8 @@ fn found_writers(
 
 /// The check of line RG item X7 (`common::database::refuse_reported_ids_of_queries`) of the
 /// reported sequences of the batch of the searched queries `start..end` (`query_records`, the
-/// run's searched query records; `input_records`, its input records, whole; `ranged`: a
-/// `-query_loc` range cuts the searched ones) whose hits are `ordered`,
+/// run's searched query records; `input_records`, its input records, whole, `skipped` by input
+/// record whether a `-query_loc` range skips it, `SeenRun::skipped`) whose hits are `ordered`,
 /// against the queries that NCBI's scope holds for the batch: under `-parse_deflines` the run's
 /// scopes (`BatchReports::query_scopes`), else the generated ids of the batch's input records
 /// (`generated`, with the number of the last that the scope at the batch's prefetch holds,
@@ -3994,12 +3994,12 @@ fn check_found_queries(
     database: &super::super::database::TblastxDatabase,
     outputs: &mut [crate::api::local_blast::FormatOutput<'_>],
     reports: &BatchReports<'_>,
-    (start, end, query_records, (input_records, scope_first), ranged): (
+    (start, end, query_records, (input_records, scope_first), skipped): (
         usize,
         usize,
         &[FastaRecord],
         (&[FastaRecord], usize),
-        bool,
+        &[bool],
     ),
     (generated, batch): (
         &dyn Fn() -> crate::seqid::relation::QueryIndex,
@@ -4082,6 +4082,16 @@ fn check_found_queries(
             input_records.get(scope_first + item)?,
         ))
     };
+    // The batch's input records that the `-query_loc` range skips, which the scope finds as it
+    // finds the searched ones (`query_bioseq::batch_skipped`).
+    let batch_input = batch.clone();
+    let skipped = |first: usize| {
+        crate::report::query_bioseq::batch_skipped(
+            (first, start),
+            (input_records, skipped),
+            batch_input.clone(),
+        )
+    };
     let queries = crate::blastinput::query_batch::BatchQueries::of(scopes, generated, None, batch)
         .with_records(&found_record, false);
     // A query of another batch that outfmt 5's scope of the whole run finds (its numbers are the
@@ -4104,10 +4114,10 @@ fn check_found_queries(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            shows: writers.shows_shown(),
             known: known.clone(),
             record: &record,
-            skipped: &crate::report::query_bioseq::no_skipped,
+            skipped: &skipped,
             protein: false,
             writers: Some(writers),
             taxdb: database.taxdb_found(),
@@ -4233,8 +4243,9 @@ fn resolve_subject_finds(
 }
 
 /// Line RG-XT item X7-6: the check of the batch of the searched queries `start..end`
-/// (`query_records`, the run's searched query records; `ranged`: a `-query_loc` range cuts them)
-/// whose hits are `ordered`, for the `-subject` records that the run's scope finds as a query
+/// (`query_records`, the run's searched query records; the run's input records `input_records`,
+/// `skipped` by input record whether a `-query_loc` range skips it, the batch's `input`) whose
+/// hits are `ordered`, for the `-subject` records that the run's scope finds as a query
 /// (`finds`, `parsed` their parsed ids by subject index): as a database's reported sequences
 /// (`check_found_queries`), each reported pair goes through `report::query_bioseq::check`, by
 /// the subject index and naming the record (`Named::Record`), which notes the found query's
@@ -4249,7 +4260,8 @@ fn check_found_records(
         &crate::blastinput::query_batch::SubjectFinds,
         &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
     ),
-    (start, end, query_records, ranged): (usize, usize, &[FastaRecord], bool),
+    (start, end, query_records): (usize, usize, &[FastaRecord]),
+    (input_records, skipped, input): (&[FastaRecord], &[bool], std::ops::Range<usize>),
     ordered: &[super::TblastxHsp],
 ) -> Result<()> {
     let query_scopes = reports.query_scopes.borrow();
@@ -4266,6 +4278,15 @@ fn check_found_records(
         Some(crate::report::query_bioseq::QueryRecordRef::of(
             query_records.get(query).filter(|_| query < end)?,
         ))
+    };
+    // The batch's input records that the `-query_loc` range skips, which the scope finds as it
+    // finds the searched ones (`query_bioseq::batch_skipped`).
+    let skipped = |first: usize| {
+        crate::report::query_bioseq::batch_skipped(
+            (first, start),
+            (input_records, skipped),
+            input.clone(),
+        )
     };
     // As a database's, with nothing loaded and the found query's letters read by the rows
     // themselves (`report::found_rows_into`).
@@ -4288,10 +4309,10 @@ fn check_found_records(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            shows: writers.shows_shown(),
             known: known.clone(),
             record: &record,
-            skipped: &crate::report::query_bioseq::no_skipped,
+            skipped: &skipped,
             protein: false,
             writers: Some(writers),
             taxdb: false,
@@ -5210,7 +5231,12 @@ fn run_batch_loop(
                     &subject_finds,
                     parsed_records.get().map_or(&[][..], Vec::as_slice)
                 ),
-                (start, end, query_records, input.placements.ranged()),
+                (start, end, query_records),
+                (
+                    query_runs.input_records,
+                    &input.skipped,
+                    input_start..input_end
+                ),
                 batch.hits.as_slice(),
             ));
         }
@@ -5231,7 +5257,7 @@ fn run_batch_loop(
                         query_runs.input_records,
                         if xml_scope { 0 } else { input_start },
                     ),
-                    input.placements.ranged(),
+                    &input.skipped,
                 ),
                 (
                     &|| {

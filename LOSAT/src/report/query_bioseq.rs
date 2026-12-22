@@ -51,14 +51,18 @@ pub struct QueryRecordRef<'r> {
 }
 
 impl<'r> QueryRecordRef<'r> {
-    /// The query record `record` as the FASTA reader read it.
+    /// The query record `record` as NCBI's scope holds its Bioseq: whole where a `-query_loc`
+    /// range cut it (`FastaRecord::scope_letters`), so that a reported sequence that the scope
+    /// finds as a located query shows that query's whole length and letters, as NCBI's does (line
+    /// RG-XT item qloc-ownid).
     pub fn of(record: &'r crate::record::FastaRecord) -> Self {
+        let letters = record.scope_letters();
         QueryRecordRef {
             believed: record.believed(),
             local_id: &record.local_id,
             title: &record.title,
-            length: record.seq().len(),
-            letters: record.seq(),
+            length: letters.len(),
+            letters,
         }
     }
 }
@@ -2510,6 +2514,30 @@ pub(crate) type SkippedOf<'s, 'r> = dyn Fn(usize) -> Vec<(usize, QueryRecordRef<
 /// `SeenRun::skipped` of a run that skips no record, or whose reports write no found title.
 pub(crate) fn no_skipped<'r>(_: usize) -> Vec<(usize, QueryRecordRef<'r>)> {
     Vec::new()
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+/// `SeenRun::skipped` of the span whose first searched query is `first`, in a batch whose first
+/// searched query is `start` and whose input records are `input` (numbers among the run's input
+/// records `records`; `skipped`, by input record: whether the `-query_loc` range skips it): the
+/// batch's records that the range skips, whole (`QueryRecordRef::of`). NCBI's reader adds them to
+/// the batch's scope before it throws for their range, which the batch's loop passes over, so a
+/// lookup of a reported sequence's id finds them as it finds the searched ones (line RG item X7-3
+/// b-6b, line RG-XT item qloc-ownid). The span of the batch's first searched query alone.
+pub(crate) fn batch_skipped<'r>(
+    (first, start): (usize, usize),
+    (records, skipped): (&'r [crate::record::FastaRecord], &[bool]),
+    input: std::ops::Range<usize>,
+) -> Vec<(usize, QueryRecordRef<'r>)> {
+    if first != start {
+        return Vec::new();
+    }
+    input
+        .filter(|&n| skipped.get(n).copied().unwrap_or(false))
+        .filter_map(|n| Some((n, QueryRecordRef::of(records.get(n)?))))
+        .collect()
 }
 
 /// The one check of line RG item X7 (decision XT-X7-1b) of the reported database sequence

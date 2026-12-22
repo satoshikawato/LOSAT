@@ -9223,6 +9223,61 @@ fn batch_reported_subjects(
         })
 }
 
+/// The query record `record` whose Bioseq the checks of a batch's finds read
+/// (`check_batch_found_queries`, `check_batch_subject_finds`), as NCBI's scope holds it
+/// (`QueryRecordRef::of`): whole where `-query_loc` cut it (line RG-XT item qloc-ownid), else of
+/// the length read before the search (`length`: a run whose reports read no query letter drops the
+/// letters after the encoding, `x_query_drop`, which never acts under `-query_loc`); its letters
+/// where a report or the caller's hit records read them (`found_letters`), none else.
+fn query_ref(
+    record: &FastaRecord,
+    length: usize,
+    found_letters: bool,
+) -> crate::report::query_bioseq::QueryRecordRef<'_> {
+    let whole = crate::report::query_bioseq::QueryRecordRef::of(record);
+    crate::report::query_bioseq::QueryRecordRef {
+        length: if record.range_cut() {
+            whole.length
+        } else {
+            length
+        },
+        letters: if found_letters { whole.letters } else { &[] },
+        ..whole
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
+/// The batch's input records that the `-query_loc` range skips (`QueryInput::skipped`, by record of
+/// the batch: `records`, `skipped`, their `lengths`), numbered in the run's input (`input`), for
+/// the span whose first searched query is `first` (`SeenRun::skipped`): NCBI's reader adds them to
+/// the batch's scope before it throws for their range, which the batch's loop passes over, and a
+/// lookup of a reported sequence's id finds them (line RG item X7-3 b-6b, line RG-XT item
+/// qloc-ownid). Those of the span of the batch's first searched query (`start`) alone.
+fn batch_skipped_records<'r>(
+    (first, start): (usize, usize),
+    (records, skipped, lengths, input): (
+        &'r [FastaRecord],
+        &[bool],
+        &[usize],
+        std::ops::Range<usize>,
+    ),
+    found_letters: bool,
+) -> Vec<(usize, crate::report::query_bioseq::QueryRecordRef<'r>)> {
+    if first != start {
+        return Vec::new();
+    }
+    records
+        .iter()
+        .zip(skipped)
+        .zip(lengths)
+        .zip(input)
+        .filter(|(((_, &skip), _), _)| skip)
+        .map(|(((record, _), &length), n)| (n, query_ref(record, length, found_letters)))
+        .collect()
+}
+
 /// Checks the reported database sequences of one query batch against the queries in NCBI's scope
 /// (`common::database::refuse_reported_ids_of_queries`), noting found queries' Bioseqs in
 /// `query_bioseqs` where the run writes them and returning any refusal held until after the
@@ -9240,7 +9295,7 @@ fn check_batch_found_queries(
     queries: &x_query_stream::Queries<'_>,
     batch_records: &x_query_stream::BatchRecords<'_>,
     (batch_lengths, batch_input_lengths, batch_skipped): (&[usize], &[usize], &[bool]),
-    (start, input, ranged, xml): (usize, std::ops::Range<usize>, bool, bool),
+    (start, input, xml): (usize, std::ops::Range<usize>, bool),
     query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
     (batch_scope, scope_first, earlier): (
         &dyn Fn(usize) -> crate::seqid::relation::QueryIndex,
@@ -9260,17 +9315,6 @@ fn check_batch_found_queries(
         || output_formats
             .iter()
             .any(|format| format.reads_letters(true));
-    fn query_ref(
-        record: &FastaRecord,
-        length: usize,
-        found_letters: bool,
-    ) -> crate::report::query_bioseq::QueryRecordRef<'_> {
-        crate::report::query_bioseq::QueryRecordRef {
-            length,
-            letters: if found_letters { record.seq() } else { &[] },
-            ..crate::report::query_bioseq::QueryRecordRef::of(record)
-        }
-    }
     // The scope's span of the batch (`QueryScopes::span_of`). Where it starts before the batch
     // (the scope of the whole run: outfmt 5 against a database, with the input records held),
     // the searched queries of the run up to the batch's, so that a later batch finds an earlier
@@ -9339,26 +9383,13 @@ fn check_batch_found_queries(
             ranges,
         )
     };
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:395
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:450-453
-    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:153-155
-    // The batch's input records that the `-query_loc` range skips (`QueryInput::skipped`, by
-    // record of the batch), numbered in the run's input: NCBI's reader adds them to the batch's
-    // scope before it throws for their range, which the batch's loop passes over, and a
-    // description line's lookup by a display id finds them (line RG item X7-3 b-6b,
-    // `SeenRun::skipped`). The check asks the span of the batch's first searched query alone.
+    // The batch's input records that the `-query_loc` range skips (`batch_skipped_records`).
     let skipped = |first: usize| {
-        if first != start {
-            return Vec::new();
-        }
-        input_records
-            .iter()
-            .zip(batch_skipped)
-            .zip(batch_input_lengths)
-            .zip(input.clone())
-            .filter(|(((_, &skip), _), _)| skip)
-            .map(|(((record, _), &length), n)| (n, query_ref(record, length, found_letters)))
-            .collect()
+        batch_skipped_records(
+            (first, start),
+            (input_records, batch_skipped, batch_input_lengths, input.clone()),
+            found_letters,
+        )
     };
     // The batch's searched queries in the scope's span; the run's up to the batch's where
     // `record` reads them (`run_searched`).
@@ -9422,7 +9453,7 @@ fn check_batch_found_queries(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            shows: writers.shows_shown(),
             known: known.clone(),
             record: &record,
             skipped: &skipped,
@@ -9553,8 +9584,8 @@ fn check_batch_subject_finds(
     hits_collected: bool,
     (queries, earlier): (&x_query_stream::Queries<'_>, KeptBefore<'_>),
     batch_records: &x_query_stream::BatchRecords<'_>,
-    batch_lengths: &[usize],
-    (start, ranged): (usize, bool),
+    (batch_lengths, batch_input_lengths, batch_skipped): (&[usize], &[usize], &[bool]),
+    (start, input): (usize, std::ops::Range<usize>),
     scopes: &crate::blastinput::query_batch::QueryScopes,
     query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
     program: &str,
@@ -9566,17 +9597,6 @@ fn check_batch_subject_finds(
         || output_formats
             .iter()
             .any(|format| format.reads_letters(true));
-    fn query_ref(
-        record: &FastaRecord,
-        length: usize,
-        found_letters: bool,
-    ) -> crate::report::query_bioseq::QueryRecordRef<'_> {
-        crate::report::query_bioseq::QueryRecordRef {
-            length,
-            letters: if found_letters { record.seq() } else { &[] },
-            ..crate::report::query_bioseq::QueryRecordRef::of(record)
-        }
-    }
     // The scope's span of the batch, the run's (`QueryScopeSpan::Run`): the run's searched
     // queries up to the batch's where the run holds them, else the batch's (as
     // `check_batch_found_queries`). Where the loop takes the batches out of a store, those of
@@ -9627,6 +9647,16 @@ fn check_batch_subject_finds(
         record.believed()?;
         Some(query_ref(record, *batch_lengths.get(q_idx)?, found_letters))
     };
+    // The batch's input records that the `-query_loc` range skips (`batch_skipped_records`), which
+    // the scope finds as it finds the searched ones.
+    let input_records = batch_records.input();
+    let skipped = |first: usize| {
+        batch_skipped_records(
+            (first, start),
+            (input_records, batch_skipped, batch_input_lengths, input.clone()),
+            found_letters,
+        )
+    };
     let writers = found_writers(output_formats, true);
     let known = match span {
         span if span.end != usize::MAX => start..start + searched.len(),
@@ -9644,10 +9674,10 @@ fn check_batch_subject_finds(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            shows: writers.shows_shown(),
             known: known.clone(),
             record: &record,
-            skipped: &crate::report::query_bioseq::no_skipped,
+            skipped: &skipped,
             protein: false,
             writers: Some(writers),
             taxdb: false,
@@ -9968,7 +9998,7 @@ impl SubjectFindRun {
         (batch_hit_lists, batch_records, batch_lengths): (
             &[Option<BlastnHitList>],
             &x_query_stream::BatchRecords<'_>,
-            &[usize],
+            (&[usize], &[usize], &[bool]),
         ),
         (output_formats, refusals, hits_collected): (
             &[BlastnOutputFormat],
@@ -9976,7 +10006,7 @@ impl SubjectFindRun {
             bool,
         ),
         (queries, kept): (&x_query_stream::Queries<'_>, &x_query_stream::Kept),
-        (start, ranged): (usize, bool),
+        (start, input): (usize, std::ops::Range<usize>),
         query_scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
         query_bioseqs: &mut crate::report::query_bioseq::FoundShown,
         program: &str,
@@ -9991,7 +10021,7 @@ impl SubjectFindRun {
                     (queries, kept_before(kept, &self.taken, start)),
                     batch_records,
                     batch_lengths,
-                    (start, ranged),
+                    (start, input),
                     scopes,
                     query_bioseqs,
                     program,
@@ -10968,7 +10998,7 @@ fn run_in_pool(
                 &queries,
                 &batch_records,
                 (&batch_lengths, &batch_input_lengths, &batch_skipped),
-                (start, input_start..input_end, ranged, xml),
+                (start, input_start..input_end, xml),
                 query_scopes.as_ref(),
                 // The scope of a batch read batch by batch numbers the batch's records from its
                 // first.
@@ -10993,10 +11023,14 @@ fn run_in_pool(
         // as a query with other contents (line RG-XT item X7-6), checked as a database's above.
         let hits_collected = outputs.hits.is_some();
         if let Err(error) = subject_finds.check(
-            (&batch_hit_lists, &batch_records, &batch_lengths),
+            (
+                &batch_hit_lists,
+                &batch_records,
+                (&batch_lengths, &batch_input_lengths, &batch_skipped),
+            ),
             (&output_formats, &mut outputs.formats[..], hits_collected),
             (&queries, &kept),
-            (start, ranged),
+            (start, input_start..input_end),
             query_scopes.as_ref(),
             &mut query_bioseqs,
             args.app().name(),

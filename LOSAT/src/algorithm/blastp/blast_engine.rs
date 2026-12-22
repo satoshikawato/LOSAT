@@ -2465,8 +2465,8 @@ impl BlastpReport {
     /// `found_writers`), generated ids only in psiblast's PSSM searches (`-in_pssm`, `-in_msa` and
     /// the later rounds), else all (blastp, psiblast, deltablast, which always reads FASTA queries
     /// into its scope, deltablast_app.cpp:293, and rpsblast, whose scope finds a query by a
-    /// profile's Seq-id as blastp's finds it by a subject's, line RG item X7-3 slice b-4; a
-    /// `-query_loc` range's own ids are the caller's refusal, `resolve_seen_queries`' `can_show`).
+    /// profile's Seq-id as blastp's finds it by a subject's, line RG item X7-3 slice b-4; under
+    /// `-query_loc` too, whose found query is the whole record, line RG-XT item qloc-ownid).
     fn written_finds(args: &ResolvedBlastpArgs) -> crate::report::query_bioseq::WrittenFinds {
         use crate::algorithm::pssm_search::BioseqLetters;
         use crate::report::query_bioseq::WrittenFinds;
@@ -12225,7 +12225,6 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     args: &ResolvedBlastpArgs,
     (requested_formats, refusals): (&[BlastpReport], &mut R),
     batch_scopes: report_prep::BatchScopes<'_>,
-    can_show: bool,
 ) -> Result<()> {
     let reports = batch_scopes.reports;
     let query_batches = batch_scopes.query_batches;
@@ -12266,10 +12265,9 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
     // `-parse_deflines` id (`FoundWriters::shows_shown`, which holds the programs' rules:
     // `WrittenFinds` and the PSSM reads of the round), and, for a subject found by its display id
     // alone, whether the pairwise report's description line writes that query's title (line RG
-    // item X7-3, `FoundWriters::describes_found`, which the check reads). That title is the
-    // record's under `-query_loc` too (`FastaRecord::cut` keeps it), as NCBI's scope holds the
-    // whole record: `can_show` refuses only the own-id finds, as BLASTN's `ranged`
-    // (review B1 of X7-3 PR-B, F1).
+    // item X7-3, `FoundWriters::describes_found`, which the check reads). Under `-query_loc` the
+    // found query is the whole record, its title, length and letters, as NCBI's scope holds it
+    // (`QueryRecordRef::of`; line RG-XT item qloc-ownid).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
     // The records that the `-query_loc` range skips in the scope of a span, whose titles the
     // description lines write for a display id that finds them (line RG item X7-3 b-6b).
@@ -12298,7 +12296,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
         }
         let run = crate::report::query_bioseq::SeenRun {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
-            shows: writers.shows_shown() && can_show,
+            shows: writers.shows_shown(),
             known: known.clone(),
             record: &record,
             skipped: &skipped,
@@ -12380,7 +12378,7 @@ fn check_subject_finds(
         &BlastpReports<'_>,
         &mut [crate::api::local_blast::FormatOutput<'_>],
     ),
-    can_show: bool,
+    batch_scopes: report_prep::BatchScopes<'_>,
 ) -> Result<Option<(crate::report::query_bioseq::FoundShown, usize)>> {
     let Some(scopes) = reports.query_scopes else {
         return Ok(None);
@@ -12405,6 +12403,9 @@ fn check_subject_finds(
     // As `resolve_seen_queries`'s: the call's writers, which `found_writers` gives the `-subject`
     // archive (`FoundWriter::SubjectArchive`).
     let writers = BlastpReport::found_writers(args, requested_formats, reports.psi_round);
+    // The records that the `-query_loc` range skips in the scope of a span, which the scope finds
+    // as it finds the searched ones (`BatchScopes::skipped_records`; line RG-XT item qloc-ownid).
+    let skipped = |first: usize| batch_scopes.skipped_records(first.checked_sub(scopes.first()));
     let mut seen = crate::report::query_bioseq::FoundShown::default();
     // The walk of the formats `writers` (all of the call's, or one alone, `per_format`), which
     // share the notes `seen`.
@@ -12412,10 +12413,10 @@ fn check_subject_finds(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && can_show,
+            shows: writers.shows_shown(),
             known: known.clone(),
             record: &record,
-            skipped: &crate::report::query_bioseq::no_skipped,
+            skipped: &skipped,
             protein: true,
             writers: Some(writers),
             taxdb: false,
@@ -13785,7 +13786,6 @@ fn pass_subjects(
             args,
             (&searched.requested_formats, &mut refusals),
             batch_scopes,
-            ranges.query_input.range_length.is_none(),
         )?;
         report_prep::note_generated_ids(Some(&mut titles), hit_lists, batch_scopes);
         let found = titles.found_keys(hit_lists, &[]);
@@ -13956,7 +13956,6 @@ fn prefetch_call<'a>(
             &args,
             (&requested_formats, &mut outputs.formats[..]),
             batch_scopes,
-            ranges.query_input.range_length.is_none(),
         )?;
     }
     report_prep::note_generated_ids(listed_titles.as_mut(), &hit_lists, batch_scopes);
@@ -14148,7 +14147,7 @@ fn prefetch_call<'a>(
             &args,
             &requested_formats,
             (reports, &mut outputs.formats[..]),
-            ranges.query_input.range_length.is_none(),
+            batch_scopes,
         )?,
         None => None,
     };

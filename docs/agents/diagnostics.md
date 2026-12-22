@@ -497,7 +497,6 @@ export LOSAT_X_REDOCONTAINIDX=1
 export LOSAT_X_RPTSTREAM=1
 export LOSAT_X_SEEDCOMPACT=1
 export LOSAT_X_SEEDPIECE=1
-export LOSAT_X_SEEDUNMAP=1
 export LOSAT_X_SWINC=1
 export LOSAT_X_TBNBATCHRULE=1
 export LOSAT_X_TBNDIAGPACK=1
@@ -1759,93 +1758,23 @@ Rebuilding less:
   dc-megablast against EDL933 449-477 / 418-460). With EDL933, blastn and dc-megablast take 2.3-4.4 times NCBI's max
   RSS (164-286 MiB) in both shapes (outside this switch); megablast stays below NCBI's.
 - `LOSAT_X_BNMAPPED=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
-  (perf/bn-mapped-pool, evidence at the end of this entry): on unless it is `0`;
-  acts only with 64-bit glibc (Linux) and on buffers of 1 MiB or more, except the block buffer of the preliminary
-  stage below) the large per-subject buffers of BLASTN are
-  kept where glibc returns them to the system when they are dropped: the blocks and sequences read from a `-db`
-  (`seqdb` `x_read_block_into` from 1 MiB on, `x_read_sequence_mapped`), their BLASTNA letters (`blastn/blast_engine/database.rs`
-  `x_blastna`), the ungapped hits of a subject as the seed stages push them (`run.rs` `x_push_ungapped`) and the
-  scratch of their sort by score (`utils/x_mapped.rs` `x_sort_by_mapped`; only with `LOSAT_X_BNSORTINPLACE=0`: by
-  default the hits are sorted in place, with no scratch). Such a buffer gets a capacity above glibc's
-  largest dynamic mmap threshold (32 MiB and one page) once it needs 1 MiB, so glibc maps it; its pages beyond its
-  length are not resident until they are touched. Without it glibc raises its threshold to the size of each mapped
-  block that is freed, so after a few frees the chromosome-sized buffers of the worker threads come from their arenas,
-  and the space they leave stays resident there for that thread only: the D. melanogaster genome `-db` (arms of 23-32
-  Mb) at 16 threads had 605 MB free in the arenas at the peak (probe of the live allocations, v4-B session 11). A
-  mapped block that is freed and mapped again faults on every page (x1.04 wall at 16 threads there), so the buffers
-  that are done after every subject go to pools shared by all threads (`utils/x_mapped.rs` `XPool`), from which the
-  next buffer that must grow past 1 MiB is taken with its pages resident: the database's blocks, sequences and BLASTNA
-  letters to `X_BYTES` (idle bound `LOSAT_X_POOLIDLE`, below), the sort's scratch to `X_SORT` (`run.rs`, idle bound
-  `LOSAT_X_SORTIDLE`, below; only with `LOSAT_X_BNSORTINPLACE=0`). The hits are mapped but not pooled: a thread keeps
-  its scratch, and with it its hit buffer, from one subject to the next (as NCBI keeps its `init_hitlist`), so idle
-  hit buffers in a pool only added to those in use (Sakai x EDL933 `-subject` blastn at 4 threads: max RSS 298-327 MiB
-  with a pool of 64 MiB, 245-264 without, 238-261 with the switch off). The sort with `LOSAT_X_BNSORTINPLACE=0` is a
-  stable merge sort with the same comparator (runs of 64 KiB sorted with `sort_by`, merged pairwise into the scratch
-  and back, the left run first among equal elements), so the order is that of `sort_by`; its scratch is as long as the
-  hits (a half-size scratch, the left run copied out before each merge, held no less at the peak).
-  The preliminary stage's blocks below 1 MiB (the usual block: at most 1 MiB at one thread, 256 KiB with
-  `LOSAT_X_BNDBSMALL` at more) are read, with every allocator, into one buffer per worker (the one-thread loop, the
-  rounds' `map_init`, the window of `LOSAT_X_BNDBSTREAM`) that the worker keeps from one block to the next
-  (`blastn/blast_engine/database.rs` `x_read_block`, `seqdb` `x_read_block_into` and `SequenceBlock::x_into_kept`,
-  `utils/x_mapped.rs` `x_filled_kept` and `x_keep`, the path of `LOSAT_X_BPDBKEEP`'s blocks): it is allocated once
-  per worker and grows only for a larger block, and only its bytes past the last block's length are zeroed. Before,
-  each block was a new buffer, zeroed and freed (BLASTN syn megablast at one thread: 54 `memset` calls, 14.1 M
-  instructions). A block of 1 MiB or more takes a buffer of `X_BYTES` and gives it back, so a worker keeps at most a
-  buffer below 1 MiB, freed when its stage (or the window's segment, or the `map_init` run) ends. NCBI reads the
+  (perf/bn-mapped-pool): on unless it is `0`) now chooses only where a worker of the `-db` preliminary stage reads
+  its database blocks: the blocks below 1 MiB (the usual block: at most 1 MiB at one thread, 256 KiB with
+  `LOSAT_X_BNDBSMALL` at more) go into one buffer per worker (the one-thread loop, the rounds' `map_init`, the window
+  of `LOSAT_X_BNDBSTREAM`) that the worker keeps from one block to the next (`blastn/blast_engine/database.rs`
+  `x_read_block`, `seqdb` `x_read_block_into` and `SequenceBlock::x_into_kept`, `utils/x_mapped.rs` `x_filled_kept`
+  and `x_keep`, the path of `LOSAT_X_BPDBKEEP`'s blocks): it is allocated once per worker and grows only for a
+  larger block, and only its bytes past the last block's length are zeroed. A block of 1 MiB or more (one long
+  sequence) takes a new buffer, freed after the block. With `=0` every block is a new buffer (`read_block`). It
+  works with every allocator and records no `LOSAT_X_REACH` side. No value or order changes. NCBI reads the
   sequences in place in the mapped volume (seqsrc_seqdb.cpp:375, seqdbvol.cpp:1817) and allocates each search
-  thread's structures once (blast_engine.c:1376-1378). With `=0` every block is a new buffer (`read_block`).
-  Measured on the workstation (line NP C4-3, dev bc182b374, node 1, 11 rounds, dev / null / head rotated; every output
-  equal to NCBI 2.17.0's): task-clock many40 megablast x0.991 (10/11 rounds faster), the mlst example x0.994 (10/11),
-  syn `-task blastn` x0.998 (10/11); syn megablast, many40 `-db_hard_mask`, SILVA at 1 and 16 threads and the zebrafish
-  genome at one thread within the null arm (x0.999-1.003; null x1.000-1.006). Callgrind: syn megablast -3.0 % instructions (block reads'
-  `memset` 14.1 M -> 2.1 M), mlst -1.7 % (54.5 M -> 2.1 M); perf counts glibc's `rep stosb` as few instructions, so
-  user-space instructions are flat. Max RSS (21 runs, 61 for syn at 16 threads): many40 at one thread +68 KiB
-  (+0.39 %; with `MALLOC_MMAP_THRESHOLD_` fixed equal: glibc raises its mmap threshold when the kept buffer is freed at
-  the end of the stage instead of after the first block), mlst -0.9 MiB, the others equal within the runs' spread.
-  Every pooled buffer is written before it is read (zeroed and read into, or BLASTNA letters written whole), so values
-  and order never change; it only chooses where the bytes live and when they are freed. Not mapped: the merge of the
-  folded strips (`x_pair_seed_part.rs`) and the per-query sorts of `LOSAT_X_QGROUPPAR`. With other allocators (macOS,
-  Windows, musl, Wasm) and on 32 bits (glibc's ceiling is 512 KiB there) the capacities are those of `Vec` and nothing
-  is pooled. No shadow (allocation only). Tests: the unit tests of `utils/x_mapped.rs` (capacities, the sort against
-  `sort_by` for 0-200,003 elements and runs of 4, the pools' lending and idle bound); the gate runs every BLASTN
-  fixture with `=0` as well.
-  Memory measured on the workstation (node 0, untimed, v4-MEM's `mem_run.py`: VmHWM every 50 ms; with the switch and
-  without it in the same run, rotated order; every output equal to NCBI 2.17.0's; v4-B `results/b16ab/mem8.tsv`,
-  `mem9.tsv` with the max RSS of the timed runs `ab8.tsv`, `ab9.tsv`; 5-23 runs per arm), max RSS median with /
-  without the switch (NCBI): 1,500 D. melanogaster 2L cDNAs x the D. melanogaster genome `-db`, blastn at 16 threads
-  321 / 624 MiB (372), at 8 threads 272 / 343 (336); dc-megablast at 8 threads 186 / 222 (193), at 16 threads 268 / 284
-  (191; above NCBI either way: the traceback decoded whole chromosome arms, NCBI fetches only the HSPs' ranges, as
-  `LOSAT_X_BNTBRANGE` below now does); the
-  Sakai genome x EDL933 `-subject` (blastn at 4 threads hit lists of 1.0-11.4 MiB, dc-megablast below 1 MiB), blastn at
-  4 threads 264 / 264, at 16 threads 585 / 586, dc-megablast at 4 threads 294 / 292, at 16 threads 686 / 697 (equal
-  within the run-to-run spread of 20-60 MiB; NCBI 177 / 164 MiB on its one `-subject` thread: the long tracebacks of
-  several threads at once, outside this switch); megablast of 100 16S x 28,036 16S `-db` at 16 threads 85 / 87 (139).
-  Time measured on the workstation (node 1; 16, 8 or 4 booked cores with their siblings idle, a 3 s warm-up before each
-  run, alternating or rotated order, against `LOSAT_X_BNMAPPED=0` with the same binary; every output identical; v4-B
-  `results/b16ab/ab8.tsv`, `ab9.tsv`), per-pair median: the D. melanogaster cells blastn at 16 threads x0.999 (12 pairs,
-  0.980-1.046), at 8 x0.992 (10), dc-megablast at 8 x1.011 (12, 0.977-1.038); Sakai x EDL933 blastn at 16 threads
-  x1.008 (16, 0.964-1.092), at 4 x0.998 (14), dc-megablast at 16 x0.996 (12), at 4 x1.008 (14, 0.988-1.016); megablast
-  of the 16S cells at 16 threads x1.000 (4). User-space instructions are equal; system time rises where buffers are
-  mapped (D. melanogaster blastn at 16 threads 2.5 -> 3.3 s, inside the same wall).
-- `LOSAT_X_POOLIDLE=<MiB>` (tuning variable of `LOSAT_X_BNMAPPED`; not in the strict set, read once when the pool
-  first takes a buffer back) the bound of the bytes that the idle buffers of `X_BYTES` (BLASTN's database blocks of
-  1 MiB or more, sequences and BLASTNA letters, BLASTP's database blocks of 1 MiB or more, TBLASTN's reads and frames)
-  may have touched, 0 to 65,536. The oldest idle buffers beyond it are freed, and a
-  buffer that alone touched more is freed at once. Unset or any other value gives 64, without a message, as the value
-  switches of `utils/xswitch.rs` give their built-in value. The output does not depend on it. D. melanogaster blastn
-  at 16 threads (above): max RSS 273 MiB with 0, 317-331 with 64, 346-367 with 256; with 0 every reuse faults again
-  (x1.04 wall).
-- `LOSAT_X_SORTIDLE=<MiB>` (tuning variable of `LOSAT_X_BNMAPPED`; not in the strict set, read once when the pool
-  first takes a scratch back) the same bound for `X_SORT`, the scratch of the ungapped hits' sort (only with
-  `LOSAT_X_BNSORTINPLACE=0`: by default the hits are sorted in place, with no scratch, and this bound has no effect),
-  0 to 65,536. Unset
-  or any other value gives 16 (one scratch of the largest hit lists measured: 11.4 MiB, Sakai x EDL933 blastn),
-  without a message. The output does not depend on it. Sakai x EDL933 blastn at 4 threads (above), per-pair against
-  16: 8 x1.009 (6 of 8 pairs slower; the scratches of 9.6-11.4 MiB are mapped again at every sort), 0 x1.009-1.027,
-  for 10 MiB less max RSS (median 251 against 261 MiB); elsewhere no change in memory. The idle scratches are freed
-  when a query batch's preliminary stage ends (`x_clear_idle` next to the lookup drop, `run.rs`), so the bound holds
-  only while preliminary stages run; the first large sort of the next batch maps one again. Two searches of one process
-  at once (pylosat threads) share the pool: one search's clear frees the other's idle scratch (time only).
+  thread's structures once (blast_engine.c:1376-1378). Tests: the unit test of `utils/x_mapped_tests.rs`.
+  The switch used to also place BLASTN's large per-subject buffers in glibc mappings and in pools; those pads and
+  pools, with their tuning variables, went when LOSAT's allocator (`utils/x_alloc.rs`) took over the large blocks
+  (pull request rg-x-tbs (TBX-SUBJ16-MEM)).
+  The block buffer alone was measured on the workstation (line NP C4-3, dev bc182b374, before that allocator):
+  syn megablast -3.0 % instructions (the block reads' `memset` 14.1 M -> 2.1 M), mlst -1.7 %, times x0.991-1.003
+  against dev, every output equal to NCBI 2.17.0's.
 - `LOSAT_X_BNSORTINPLACE=1` (BLASTN, every task, memory; in the strict set from the pull request that added it
   (feature/rg-x-c4, line RG-X item C4): on unless it is `0`) a subject chunk's initial hits are sorted by score in
   place, with no scratch (`blastn/blast_engine/run.rs` `x_sort_ungapped_hits`): the gapped search's list, the
@@ -1854,15 +1783,14 @@ Rebuilding less:
   `score_compare_match`'s order (`k1`, `k2`) and its place in the list (`ordinal`), set in the order the seed stage
   saved the hits just before the sort (before the grouping by query of `LOSAT_X_QGROUPPAR`); `sort_unstable` on
   `(k1, k2, ordinal)` then gives the one order of that total order, which is the order of NCBI's stable sort (glibc
-  2.39's qsort) with the comparator. With `=0` the same hits are sorted by the stable sort with the comparator, its
-  scratch as long as the list from `X_SORT` (`LOSAT_X_BNMAPPED`; `sort_by` for the query groups), as before. The
+  2.39's qsort) with the comparator. With `=0` the same hits are sorted by the stable sort with the comparator (`sort_by`). The
   scratch of that sort and the 44-byte hits it replaced held 88 bytes per hit at the sort, 32 now; at 16 threads a
   `-db` subject over 5 Mbp runs up to 16 of its chunks at once, each with its list and its sort. No rule: it acts on
   every sort, so it records no `LOSAT_X_REACH` side; with `LOSAT_X_STATS` the line
   `[X_STATS] BNSORTINPLACE sorts=<lists> hits=<hits>` at exit counts the lists sorted in place (none with `=0`, no
   line then). Tests: lib tests in `run_tests.rs` (the in-place sort against `=0`'s stable sorts on random lists with
   forced ties, the 32-byte hit's values against the 44-byte hit's and its keys against the comparator, the grouping by
-  query, no scratch taken from a pool); `tests/blastn_sort_in_place.rs` compares reports with `=0` (megablast
+  query); `tests/blastn_sort_in_place.rs` compares reports with `=0` (megablast
   `-word_size 11` against a `-db` of a 5.5 Mbp genome in two chunks, at 1 and 4 threads, gapped and `-ungapped`, and
   per-query groups at 4 threads) and reads the `[X_STATS]` line. Evidence (ws node 1 timed, 16 cores, 2026-12-06/07,
   medians, against the dev the branch had merged and `=0` in the head's binary; reports equal across arms and NCBI
@@ -2397,7 +2325,7 @@ Rebuilding less:
   (1) each worker of the pool keeps one scratch and one block buffer for the whole stage
   (`blastp/blast_engine/database/x_db_keep.rs`), and the blocks are cut to at most 96 KiB (`X_KEEP_BLOCK_BYTES`, at
   one thread too), so that a kept buffer stays in its worker's arena instead of a mapping of its own beside it (a
-  block of 1 MiB or more, a protein of a million residues or more, takes a buffer of `X_BYTES` and gives it back,
+  block of 1 MiB or more, a protein of a million residues or more, takes a new buffer, freed after it,
   `SeqDb::x_read_block_into`, as BLASTN's blocks; the worker keeps its own buffer);
   (2) the workers take the blocks one at a time in ordinal order and put each block's results into a window of 8
   blocks per worker; the worker that ends the oldest block not yet merged merges it and the later blocks already
@@ -2406,11 +2334,9 @@ Rebuilding less:
   were 11 times as many (Swiss-Prot at 16 threads 2 -> 17, UniRef50 at 32 threads about 74 -> 794);
   (3) the index check (`seqdb/index.rs`) and the header pieces of the title checks read 64 KiB at a time, and
   BLASTP's title checks read each range from the index (`SeqDb::x_header_range`) instead of a list of all ranges;
-  (4) the cells and chains of BLASTP's lookup build (`x_bp_build_direct`) come from allocations above 32 MiB
-  (`utils/x_mapped.rs` `x_unthresholded_capacity`), which glibc maps whatever the threshold and whose free does not
-  move it (the pages not written are not resident); the chains' slabs are cut from one such region while it has room
-  (`tblastx/lookup/backbone.rs`), so a build reserves one region of address space per 32 MiB of chains, not one per
-  256 KiB slab (64-bit Linux with glibc only; elsewhere the sizes are the plain ones).
+  (4) the chains of BLASTP's lookup build (`x_bp_build_direct`) are carved from regions of their own
+  (`tblastx/lookup/backbone.rs` `x_new_unthresholded`, `utils/x_regions.rs`), freed with the build's chains; on
+  64-bit Linux with glibc LOSAT's allocator (`utils/x_alloc.rs`) maps a large region.
   Reports do not change: each block is searched as a task of the rounds searches it, from the one-thread order's
   diagonal offset of its first sequence, and the blocks' results go to the hit lists in ordinal order; a failed
   search stops at the first error in ordinal order, and `x_db_cut.rs` returns the one-thread order's error. The
@@ -3161,11 +3087,9 @@ Rebuilding less:
   kernels' per-HSP arrays (about 203 bytes per HSP, `link_group`) of a self pair's four large groups are
   live together instead of one at a time; and the next batch's tables are built while the batch
   before's last units run, so two batches' tables are held for that time. A frame merge's chunk init
-  list and converted list get glibc's mapped capacity from 1 MiB on (`x_kmerge.rs` `x_frame_capacity`):
-  any of the search's threads now merges a frame, and a 1-32 MiB list freed in a thread's arena stayed
-  resident there (without it the three genomes below peaked at +161 MiB over dev at 16 threads). The
-  capacity is on every path, also at one thread and with `=0`: the three genomes at one thread take the
-  same time with 14 MiB less memory. On the workstation (node 1, 16 CPUs of one socket, 3 s warm-up per
+  list and converted list have `Vec`'s capacity; until pull request rg-x-tbs (TBX-SUBJ16-MEM) they had a
+  glibc-mapped one, because lists of 1-32 MiB freed in a thread's arena stayed resident there (without it the three
+  genomes below peaked at +161 MiB over dev at 16 threads), and LOSAT's allocator now maps large blocks. On the workstation (node 1, 16 CPUs of one socket, 3 s warm-up per
   run, medians of 8 rounds in rotated order with dev and `=0` in the same run, 2 ms VmHWM, every report
   identical; dev = dev + `TBXFEWGROUPS`, 2026-10-31; the times and peaks below are with / without) the three
   genomes took 4.81 / 5.79 s at 16 threads (x0.831; one round at 32: 3.47 / 4.75 s), 8.69 / 9.33 s at 8 and,
@@ -3769,57 +3693,6 @@ Rebuilding less:
   132.2 -> 123.9 and 226.3 -> 215.1 (at eight threads the peak is then the first linking call). The medians
   of `units`, `merge` (`[TIMING] x_pairpar`) and `search_total` moved within the run-to-run spread of that
   machine; the probe build measured the same memory on the workstation (-22.6, -7.5, -8.1 and -9.4 MiB).
-- `LOSAT_X_SEEDUNMAP=1` (TBLASTX, memory; Linux with glibc only, at two or more threads, and only where
-  transparent huge pages are not "always"; in the strict set since 2026-10-17, on by default from the change
-  that added it, under the Owner's rule of 2026-10-17 that a speed-up or memory reduction lands on by default)
-  three blocks of the unit path (PAIRPAR) on the search pool get a capacity that glibc always maps,
-  so that they are returned to the system when they are dropped (`tblastx/x_pair_par.rs`, the section above
-  `X_MAPPED_BYTES`): the unit diagonal table and the record vector of `LOSAT_X_SEEDCOMPACT` that each rayon split
-  of a subject's units keeps, and the copy of a unit's records that lives until the subject's merge. glibc
-  raises its mmap threshold to the size of each mapped block that is freed (up to 32 MiB; SEG's buffer and the
-  pair lookup's group tables are such blocks) and its trim threshold to twice that, so without the switch these
-  blocks come from the worker threads' arenas, which keep their freed tops through the linking call, where the
-  search peaks (10-14 % of the max RSS at 8 threads). With it, for a unit whose query-group span and subject
-  chunk both have at least 65,536 letters (`x_unit_mapped`), the split's table and record vector are replaced
-  by empty ones with a capacity of 32 MiB and 4 KiB (above glibc's largest dynamic threshold) unless they have
-  that much room, and a copy of at least 128 KiB gets that capacity; the pages beyond their length are never
-  touched and are not resident. Three rules keep today's capacities where mapping costs more than it returns.
-  (1) Both sides long: a mapped table is new pages at every split, about one page fault per 1,024 cells of its
-  width (span + chunk), while the unit's scan grows with span x chunk, so the cost per work is about
-  1 / span + 1 / chunk. With an earlier rule (the chunk at least a quarter of the table), 200 queries of about
-  3 kb from AP027131 against AP027133 (genetic code 4, 8 threads; 50 query batches, group spans of about 4,000
-  letters, chunks of 202,000) mapped 1,748 tables: sys time 0.05-0.2 -> 0.4-0.7 s, wall x1.05-1.07; MelaMJNV
-  against AP027133 in six pieces (span about 96,000, chunks about 33,000) mapped 159 (sys 0.034 -> 0.070 s); and
-  AP027131 against 200 contigs of about 3 kb took x1.07 of the time with every table mapped. Under the two-side
-  rule none of these three maps; AP027131 x AP027133 (span about 220,000, chunk 202,000), NZ_CP006932 against
-  itself (219,000 / 219,000) and MelaMJNV x PemoMJNVA (96,000 / 98,000) do. (2) Transparent huge pages: where
-  the kernel gives anonymous mappings huge pages by default (`/sys/kernel/mm/transparent_hugepage/enabled`
-  "[always]": WSL2's kernel and the RHEL family's default), the mapped 32 MiB regions get 2 MiB pages on first
-  touch, so blocks of 0.1-0.5 MiB are resident as 2 MiB (WSL2, 8 threads, 5 alternating pairs: the 200 queries
-  above 53-56 -> 60-67 MiB of max RSS, AP027131 x AP027133 137-140 -> 124-145, higher in 4 of 5 pairs; the same
-  binary with THP disabled for the process by prctl PR_SET_THP_DISABLE: 52 -> 44, 135 -> 122 and NZ_CP006932
-  185 -> 168 MiB, lower in 5 of 5). So the switch acts only where that file selects "[madvise]" or "[never]" or
-  `/proc/self/status` says `THP_enabled: 0`, read once per process; on machines with THP "always" (WSL2, the
-  RHEL family's default) or where the file cannot be read it does nothing. (3) One thread: the units then run
-  on the calling thread, whose blocks come from glibc's main arena, which glibc trims, so nothing is retained
-  there and mapping only costs (AP027131 x AP027133: 77 -> 78 MiB and 2,800 more page faults when mapped); that
-  serial path keeps today's capacities. No value, order or sort changes: the table is still cleared and resized
-  to the unit's width, the record vector is still cleared for every unit and filled by the same pushes, and the
-  copy holds the records in their order; the merge reads the lengths and the elements of the copies, never
-  their capacity. With `LOSAT_X_SEEDCOMPACT=0` only the table acts; with the switch off, at one thread, with THP
-  "always" and off Linux with glibc, every capacity is as before. There is no shadow variable: only capacities
-  change, so there is no second result to compare. `LOSAT_X_STATS=1` prints, whenever the switch is on,
-  `[X_STATS] SEEDUNMAP active= diag= records= copies=` (`active` 1 where the switch acts in the process: Linux
-  with glibc and the THP condition; then the blocks given the mapped capacity at the three places, all 0 at one
-  thread, where no unit path runs, where the rule never holds, and where the switch does not act).
-  `LOSAT/tests/tblastx_seed_unmap.rs` reads the line. On the workstation (THP "[madvise]", so the switch acts;
-  8 rounds alternating with `LOSAT_X_SEEDUNMAP=0`, one warm-up per block, every report the frozen one or the
-  case's first run), the max RSS at 8 threads went from 128 to 118 MiB on AP027131 x AP027133, from 176 to 163 MiB
-  on NZ_CP006932 against itself and from 41 to 37 MiB on MelaMJNV x PemoMJNVA (lower in 8 of 8 rounds each), with
-  the time x1.006, x1.000 and x1.001 (median of the per-round ratios); MelaMJNV against AP027133 in six pieces
-  (44 MiB), the 200 queries (46 MiB) and AP027131 against 200 contigs (84 MiB) keep the arena and did not change;
-  nothing changed at one thread.
-
 - TBXFRAMES (graduated 2026-10-26, in the set since 2026-10-17; no variable; always on) (TBLASTX, memory) a
   subject's frames are made when they are read and only as long
   as they are read (`Subjects::x_preliminary_frames` / `x_letter_frames` in `tblastx/subjects.rs`,
@@ -3942,17 +3815,9 @@ Scheduling (each value computed by one thread with the original function; order 
   `next_pos` are the loop's. Memory: per thread `ceil(hashsize / 32768)` + `ceil(pv_size / 16)` lines of 64 bytes (160
   or 96 KiB at `lut_word_length` 12, 136 or 72 KiB at 11, by `pv_array_bts`), all written, so a fill of P threads
   holds P times that: at `lut_word_length` 12 2.5 / 1.5 MiB at 16 threads, 20 / 12 MiB at 128 and 40 / 24 MiB at 255
-  (the parts are at most 255), at 11 2.1 / 1.1, 17 / 9 and 34 / 18 MiB. On Linux with glibc the buffer is kept for the
-  next fill and never freed: freeing it after each fill made glibc raise its mmap threshold to its size, after which
-  the search's other allocations of up to that size stayed in malloc's arenas (megablast of 31,168 cDNAs at 64
-  threads: max RSS 263-305 MiB against 221-225). Each buffer is made with a capacity of at least 32 MiB + 4 KiB, above
-  glibc's largest dynamic threshold (the rule of `LOSAT_X_TBNSTORE`'s frames), so glibc maps it, freeing one never
-  moves the threshold, and only the lines the fills wrote are resident; a kept buffer too small for a fill (only above
-  32 MiB of copies, 205 threads or more at 160 KiB) is freed and a new one made, never grown (std reallocates a
-  64-byte-aligned block by allocating, copying and freeing, which moves the threshold). The lock of the kept buffers
-  is only tried (`try_lock`), never waited for: a fill that finds it taken uses a new buffer, which it keeps only if
-  the lock is free at its end. On other targets (macOS, Windows, musl, wasm32) the buffer has the fill's size and is
-  freed at the end of the fill (their allocators return large blocks themselves). With `LOSAT_TIMING` `main` prints
+  (the parts are at most 255), at 11 2.1 / 1.1, 17 / 9 and 34 / 18 MiB. The buffer has the fill's size and is freed at the
+  end of the fill (until pull request rg-x-tbs (TBX-SUBJ16-MEM) it was kept from fill to fill
+  on Linux with glibc; LOSAT's allocator now keeps a freed large block for the next large request). With `LOSAT_TIMING` `main` prints
   `[TIMING] x_mb_lookup_build: <s>s (builds=<n> parallel=<n> once=<n>)` when a megablast table was built (the summed
   wall time of the builds, not the shadow's second build;
   `parallel=` counts the builds filled on a pool) and `[TIMING] x_mb_lookup_split: alloc= loop= pool_fill= chain=`
@@ -3983,12 +3848,10 @@ Scheduling (each value computed by one thread with the original function; order 
   queries. That is per fill, not per process: fills that run at the same time each hold their own arena. Until
   2026-10-18 the chunk was 2^19 positions at every thread count and k concurrent fills (the slots of
   `LOSAT_X_QBATCHPAR`, removed on 2026-10-28) held about k x 8 MiB (three E. coli genomes against LC738868 at 16
-  threads, 3 slots: +25 MiB against the loop's fill). On Linux with glibc the arena's capacity is at least 32 MiB + 4 KiB (the rule of `LOSAT_X_TBNSTORE`'s
-  frames), so glibc maps it and unmaps it at the end of the fill without moving its mmap threshold and only the
-  written part is resident; elsewhere (wasm32 included) it has its exact size and is freed at the end of the fill. The
+  threads, 3 slots: +25 MiB against the loop's fill). The arena has its exact size and is freed at the end of the fill. The
   ranges of the stream are a list of one 48-byte entry per unmasked range read (0.1-0.3 MB for the megablast tables of
   31,168 cDNAs), freed with the fill; the private copies are those above, one set per thread of each fill
-  (kept from fill to fill on glibc). With the `wasm-threads` feature the fill runs on the search pool (it builds no
+ . With the `wasm-threads` feature the fill runs on the search pool (it builds no
   pool); without it, or without `parallel`, the loop runs. Until 2026-10-22 the shadow of PAIRPAR
   (`LOSAT_X_PAIRPARSHADOW=1`) made the second build of its comparison with the read-once fill and `main` printed `[X_SHADOW]
   MBLUTONCE tables= cells= diffs=0 identical`; it went with that variable, and the read-once fill is now compared with the
@@ -5012,11 +4875,8 @@ Scheduling (each value computed by one thread with the original function; order 
     for the strip the slowest partition is in alone, and a piece takes the slot of a piece every partition has folded
     before a slot no piece has used (as the strips take a new buffer only when none can be given back). The pool's
     seeds and positions are two buffers kept in the subject scratch, each slot a region of them, each allocated once
-    with a capacity above glibc's ceiling of the mmap threshold (`x_mapped::x_unthresholded_capacity`) and not
-    initialized: glibc maps them, their free leaves the threshold as it is, and only the pages of the blocks pieces
-    wrote are resident (an arena allocated by itself, 266-328 KiB, was mapped and its free raised the threshold to its
-    size, so that later blocks of up to that size came from the heap's arenas and stayed resident: blastn of the
-    cDNAs x 3 Mb at 16 threads, peak 1.13-1.15 of the strips'; the regions of the seeds begin on a page). So the stage
+    and not initialized: only the pages of the blocks pieces wrote are touched (the regions of the seeds begin on a
+    page). So the stage
     holds at most (3 T + 2) x (16,384 + 64 P) x 20 bytes whatever the subject, the query or the density of the seeds:
     17 MB at 16 threads, 79 MB at 64;
   - the folds read a piece's slot and arena without a lock: the producer writes the piece's slot in a ring (the strips
@@ -6663,17 +6523,12 @@ Scheduling (each value computed by one thread with the original function; order 
   BLASTX, BLASTP and TBLASTX (`x_build_direct`: count, layout, fill, no chains) with every temporary freed by the
   build: the exact backbone as a counting sort of the query's words, the neighbour lists of its words made once into
   one vector (no memo kept by the thread), and the per-cell counts reused as the fill cursors. The table's backbone
-  and overflow are mapped (on 64-bit glibc a capacity above its mmap ceiling, `utils/x_mapped.rs`
-  `x_unthresholded_capacity`; only the pages written are resident; elsewhere the capacity `Vec` gives), so that a
-  batch's table goes back when its search ends.
+  and overflow have their exact sizes (until pull request rg-x-tbs (TBX-SUBJ16-MEM) they had a
+  capacity glibc maps, so that a batch's table went back when its search ended; LOSAT's allocator now maps large
+  blocks).
   The chain builder kept the exact and thin backbones' cells (446 KiB each), their chains' slabs (about 1.4 MiB) and
   the counts next to the new table, 3.4 MiB at once for a batch of 18,000 letters; the lean build peaks at about
-  1.5 MiB. TBLASTN builds each batch's table on the thread of the batch's first subject, and a thread's glibc arena
-  keeps the high water of what it allocated: with the batches searched side by side (`-subject`) the difference
-  stayed in each building thread's arena under what its search allocated later. With the batches searched one after
-  the other (`-db`) glibc trimmed the chain builder's large free top with the table at the batch's end; the lean
-  build's smaller one is not trimmed, and a table left in the arena kept the peak 1-3 % above the chain builder's
-  until the table was mapped.
+  1.5 MiB.
   The table is the chain builder's (unit test `lean_table_equals_reference_for_thresholds_masks_matrices_and_word_lengths`:
   BLOSUM62 word lengths 2 and 3, BLOSUM45 at 2 and 3, PAM30, thresholds 0-1000, masks, the overflow array and a query
   set without words; `tests/tblastn_lut_lean.rs`: the same report as `=0` with BLOSUM62 word size 3 and BLOSUM45 word
@@ -7038,8 +6893,8 @@ Scheduling (each value computed by one thread with the original function; order 
   past its last (or the frame's end sentinel), into a buffer the threads share, from the packed bytes of its
   phase and strand with the tables and loops of `TBNXLATESIMD` (32 codons with AVX2, else eight from one word).
   Before, the thread that took a chromosome translated its six frames (up to 83 MB each on the human genome)
-  before the chromosome's units started, glibc mapped them fresh and unmapped them after the subject
-  (`x_frame_capacity`), and the frames of the chromosomes searched at the same time made the peak memory. A unit
+  before the chromosome's units started, glibc mapped them fresh and unmapped them after the subject,
+  and the frames of the chromosomes searched at the same time made the peak memory. A unit
   reads its chunk and nothing else and its residues are the frame's bytes, so the reports are the same (unit
   tests `x_one_strand_of_a_phase_is_that_strand_of_both`, `x_frame_residues_of_a_range_are_the_frames`,
   `x_lean_plans_are_the_plans_without_residues`, `x_units_of_a_frame_of_three_chunks_read_the_frames_residues`;
@@ -7047,8 +6902,8 @@ Scheduling (each value computed by one thread with the original function; order 
   frame; `tests/tblastn_unit_xlate.rs`). The unit takes an idle buffer of its query batch's pool
   (`search_gapped.rs` `XUnitResiduesPool`, part of the batch's query-side state with its lookup table), or a new
   one, and gives it back after it, so a unit the thread runs while it waits (`TBNFLOWHELP`) takes another; a
-  buffer only grows (up to a chunk and the margin, about 5 MB; from 1 MiB on with a capacity glibc maps,
-  `x_reserve_mapped`), and the batch's buffers are freed at the end of its preliminary stage. Before 2026-10-28
+  buffer only grows (up to a chunk and the margin, about 5 MB), and
+  the batch's buffers are freed at the end of its preliminary stage. Before 2026-10-28
   (B11m) each thread kept its buffer until it ended, so the buffers of every thread that had run such a unit
   were still there at the peak, which comes after the units. Measured 2026-10-29 on the workstation (node 1,
   `--membind=1`, the pull request's binary against dev ddb8c7ad in the same run, 8 rounds with the order rotated, VmHWM
@@ -7510,8 +7365,8 @@ Scheduling (each value computed by one thread with the original function; order 
   cache: 100-300 kb queries x1.03-1.05 in one or three groups). With fewer groups several threads take the
   one-thread line of the cost rule (`units_gain`, `LOSAT_X_PAIRPARN1`: 5,000 letters), so a search of many
   subjects runs the units there too. A group boundary only decides where the concatenated query is cut, so reports do
-  not change. A group build's blocks of 64 KiB or more take the capacity glibc maps
-  (`x_group_capacity`): batches are built on the pool's threads, and those blocks held the arenas' high water.
+  not change. A group build's temporaries are carved from regions of their own
+  (`x_pair_lut.rs` `x_build_group`, `utils/x_regions.rs`), freed when the build ends.
   Measured 2026-10-31 on the workstation against dev 305acb26 (a node 0 core with its HT sibling idle at 1 thread,
   node 1 CPUs 32-39 at 8, warmed 3 s before every run, arm order rotated, one warm-up round + 8 rounds, medians of the
   per-round ratios, time / max RSS; every report identical between the arms; with this switch come the unit path for
@@ -8354,11 +8209,11 @@ Scheduling (each value computed by one thread with the original function; order 
   lists when they first align it and hold it until the stage has done its last match (`LOSAT_X_TBNSTAGEDROP` below;
   until the stage ends with `=0`); the reports read the sequences they show where a report reads their letters (outfmt 0, the XML family, the tabular rows), and only their lengths otherwise. A long
   sequence is read once while anything holds it: stages and batches that hold it at the same time share it, and a
-  thread that asks for it while another thread reads it waits for that read. With more than one thread it is read
-  into a buffer that glibc maps (taken from `utils::x_mapped::X_BYTES` when it holds one) and its store is that
-  buffer cut to the 2-bit data; at one thread it is read into the heap. While a
-  stream is open, the frames of 1 MiB or more of a dropped subject plan go to `X_BYTES` (idle bound
-  `LOSAT_X_POOLIDLE`), and the next frames and long reads take them with their pages resident. A read that fails
+  thread that asks for it while another thread reads it waits for that read. It is read into a new buffer
+  (`SeqDb::read_nucleotide_search_sequence`) and its store is that
+  buffer cut to the 2-bit data; the frames of a dropped subject plan are freed (until
+  pull request rg-x-tbs (TBX-SUBJ16-MEM) large reads and frames went through a shared pool of
+  mapped buffers; LOSAT's allocator now maps large blocks and keeps the freed ones for the next request). A read that fails
   after the check fails its query batch with the check's error, after the reports of the batches before. Every
   read packs the stored bytes as the copy did, so every report is the same (the frozen NCBI `-db` fixtures hold the
   reports; `tests/tblastn_db_stream.rs` compares the reports across thread counts and query batches and the errors of a

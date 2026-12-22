@@ -347,7 +347,6 @@ ncbi-env	LOSAT/src/report/log_inputs.rs	NCBI	1	1
 ncbi-env	LOSAT/src/report/pairwise.rs	CTOOLKIT_COMPATIBLE	1	1	
 ncbi-env	LOSAT/src/rpsbproc/mod.rs	<all>	1	1	
 ncbi-env	LOSAT/src/seqdb/alias.rs	BLASTDB	1	1	
-ncbi-env	LOSAT/src/utils/x_mapped.rs	<expr>	1	1	
 ncbi-env	LOSAT/src/utils/xexit.rs	<expr>	1	1	
 ncbi-env	LOSAT/src/writedb/lmdb.rs	<expr>	1	1	
 ncbi-env	LOSAT/src/writedb/local_offset.rs	TZ	1	1	

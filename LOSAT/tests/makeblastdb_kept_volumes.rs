@@ -5,9 +5,10 @@
 //! file names, makeblastdb 2.17.0's removal (`DeleteBlastDb` -> `CSeqDB::FindVolumePaths`) takes
 //! the working directory's volume of that name first, and unlinks its files; LOSAT removes the
 //! volumes beside the alias file and keeps the working directory's (PD-LOSAT-NCBI-DEFECTS
-//! exception #2199-2). The kept volumes are absent to the run's later look-ups of the name, as
-//! NCBI's run finds them gone (items D41OA-B4-TOT and MISS): the open of the new database for its
-//! metadata file reads `b`'s volumes, and a volume missing beside the old alias file but there
+//! exception #2199-2). The kept volumes are absent to the run's later look-ups, as NCBI's run
+//! finds them gone (items D41OA-B4-TOT and MISS, review r1 M-2 of #2224): the open of the new
+//! database for its metadata file reads `b`'s volumes, an input database (`-input_type blastdb`)
+//! whose volumes are kept is not found, and a volume missing beside the old alias file but there
 //! in the working directory, which NCBI's look-up finds there, does not leave the old alias file
 //! in place.
 //!
@@ -229,7 +230,8 @@ fn pjs_number(pjs: &str, key: &str) -> u64 {
 /// the D2 layout (review r1 M-2 of #2199). The new alias file names `db.00`-`db.02` by relative
 /// names, and makeblastdb opens the new database for its metadata file, the volumes of the
 /// working directory first. makeblastdb 2.17.0 unlinked those of the other database there
-/// before the build, so its `db.pjs` describes `b`'s new volumes: 3 sequences, 1500 letters.
+/// before the build, so its `db.pjs` describes `b`'s new volumes: 3 sequences, 1500 letters
+/// (probe P-D41OA-TOTr1 case "N-3, M-2 totals", 2026-12-23).
 /// LOSAT keeps them (PD-LOSAT-NCBI-DEFECTS exception #2199-2) and its open takes them for absent:
 /// the same `db.pjs` (on dev it described the other database's 2100 letters).
 #[test]
@@ -256,12 +258,14 @@ fn the_metadata_of_a_new_database_of_several_volumes_is_its_own() {
 
 /// The D2 layout with the old database's `db.00` missing beside its alias file (its `.pin`,
 /// `.phr` and `.psq` removed), and a new database of one volume (C) (review r1 M-3 of #2199,
-/// item D41OA-B4-MISS). makeblastdb 2.17.0's look-up takes `db.00` in the working directory, so
-/// it lists the old database and removes its alias file; the new `b/db` opens. LOSAT finds
-/// `db.00` there too, removes the old alias file and the volumes beside it (`db.01`, `db.02`) and
-/// keeps the working directory's (PD-LOSAT-NCBI-DEFECTS exception #2199-2): `b` holds the 8
-/// files of the new database only, and it opens in `b`. On dev the listing failed, only the LMDB
-/// files went, and the old alias file hid the new database.
+/// item D41OA-B4-MISS). makeblastdb 2.17.0's look-up takes `db.00`-`db.02` in the working
+/// directory (each is there), so it lists the old database, unlinks those volumes' files and the
+/// old alias file, and leaves `b/db.01` and `b/db.02` orphaned; the new `b/db` opens (probe
+/// P-D41OA-TOTr1 case "MISS", 2026-12-23). LOSAT finds `db.00` there too, removes the old alias
+/// file and the volumes beside it (`db.01`, `db.02`) and keeps the working directory's
+/// (PD-LOSAT-NCBI-DEFECTS exception #2199-2): `b` holds the 8 files of the new database only, and
+/// it opens in `b`. On dev the listing failed, only the LMDB files went, and the old alias file
+/// hid the new database.
 #[test]
 fn a_volume_missing_beside_the_alias_file_but_in_the_working_directory_is_found() {
     let layout = Layout::new("mkdb-kept-missing");

@@ -1472,9 +1472,10 @@ fn named(bases: &[&str], extensions: &str) -> Vec<String> {
 /// layout of `fix-d41oa-b4/tot.md`). makeprofiledb 2.17.0's removal takes the working directory's
 /// volumes first and unlinks their `.pin`, `.phr` and `.psq` files, so its open of the new alias
 /// file (`x_CreateAliasFile`) finds `b`'s new volumes: `NSEQ 2`, `LENGTH 40`, "Created protein
-/// BLAST (alias) database b/db with 2 sequences". LOSAT keeps the working directory's volumes
-/// (exception #2199-2, every file byte for byte) and its open takes them for absent: the same
-/// totals and line, where on dev they counted the kept volumes (3 / 60).
+/// BLAST (alias) database b/db with 2 sequences" (probe P-D41OA-TOTr1 case "N-3, TOT",
+/// 2026-12-23, line WQA-LOG `fix-d41oa-tot/probe-r1.md`). LOSAT keeps the working directory's
+/// volumes (exception #2199-2, every file byte for byte) and its open takes them for absent: the
+/// same totals and line, where on dev they counted the kept volumes (3 / 60).
 #[cfg(target_os = "linux")]
 #[test]
 fn makeprofiledb_counts_the_new_volumes_not_those_kept_in_the_working_directory() {

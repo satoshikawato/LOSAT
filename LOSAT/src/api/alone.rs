@@ -632,10 +632,7 @@ impl std::error::Error for AloneStop {}
 /// the format's run in the call does (a writer without them stopped at NCBI's XInclude error,
 /// "Please provide a file name", where the format's own run goes on); every other sink is a
 /// writer, as the caller's writers are and as the library's files of the call are written.
-fn alone_sink<'s>(
-    sink: &OutputSink<'_>,
-    scratch: &'s mut (dyn Write + Send),
-) -> OutputSink<'s> {
+fn alone_sink<'s>(sink: &OutputSink<'_>, scratch: &'s mut (dyn Write + Send)) -> OutputSink<'s> {
     match sink.side_files() {
         Some(side) => OutputSink::Files(scratch, side.discarding()),
         None => OutputSink::Writer(scratch),

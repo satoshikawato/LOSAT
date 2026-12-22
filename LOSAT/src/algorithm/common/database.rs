@@ -5053,8 +5053,10 @@ fn query_with_shown_ids(program: &str) -> &'static str {
 /// with `-parse_deflines` (or of the PSSM query of `-in_pssm`), or, with `generated`, the local
 /// ids `Query_N` of queries read without it (`report::query_bioseq::GENERATED_QUERY_ID`; line RG
 /// item X7-1: in outfmt 0 too, probe `bp.qgi.f0`). Beside outfmt 5, whose scope is the run's, a
-/// query of an earlier batch, or several, whose batches that scope does not tell, is refused with
-/// the words of that find (`DisplayFind::Run`, `report::query_bioseq::earlier_batch_refusal`).
+/// query of an earlier batch is refused with the words of that find (`DisplayFind::Run`,
+/// `report::query_bioseq::earlier_batch_refusal`); several queries, whose batches that scope does
+/// not tell, are judged by the reporting batch's keys, as the description lines alone
+/// (`DisplayIdScope::find`).
 fn refuse_display_id_of_a_query(
     subject: &crate::report::db_subject::ParsedSubject,
     oid: crate::seqdb::Oid,
@@ -5143,7 +5145,8 @@ pub(crate) struct DisplayIdScope<'s> {
 enum DisplayFind {
     /// A query, or several, of the batch that reports the sequence.
     Batch,
-    /// Beside outfmt 5, a query of an earlier batch, or several queries of the run.
+    /// Beside outfmt 5, a query of an earlier batch; or several queries of the run where the
+    /// batches keep no keys, which no call reaches (`DisplayIdScope::find`).
     Run(crate::report::query_bioseq::EarlierFind),
 }
 
@@ -5173,8 +5176,15 @@ impl<'s> DisplayIdScope<'s> {
     /// up). Several queries of the run's scope, whose batches it does not tell, are looked up in
     /// the reporting batch's scope alone where the batches keep their keys
     /// (`QueryScopes::with_batch_keys` beside outfmt 5): the description lines' own scope, as
-    /// their command line alone (nothing where it finds none; review rv2011b M2 of line RG-KB);
-    /// else refused in the words of both outcomes.
+    /// their command line alone (nothing where it finds none; review rv2011b M2 of line RG-KB).
+    /// Without the keys such a find is refused in the words of both outcomes, which no call
+    /// reaches: the batches keep their starts (`BatchOfFind::Untold` needs them) only in a
+    /// database search whose call writes outfmt 5, and every builder of the run's `QueryScopes`
+    /// that keeps them keeps the keys too where that call writes outfmt 0 to 4
+    /// (`query_batch::outfmts_describe_beside_xml`; BLASTN by its typed formats), the only reports
+    /// that ask this scope. The arm is the refusal of a builder that would not (review rv2011g L2
+    /// of line RG-KB). Not taken: keys wherever starts are kept, which would hold one key set per
+    /// batch in calls that never read it (a command line with outfmt 5 alone).
     fn find(&self, keys: &crate::seqid::relation::ReportedKeys) -> Option<DisplayFind> {
         use crate::blastinput::query_batch::BatchOfFind;
         use crate::report::query_bioseq::EarlierFind;

@@ -1604,9 +1604,10 @@ pub(crate) struct QueryScopes {
     /// The first searched query of each scope.
     starts: Vec<usize>,
     /// With `QueryScopeSpan::Run`, where the call also writes outfmt 13 to 16 reports that NCBI
-    /// makes after it drops their queries (`with_batch_keys`): each batch's first searched query
-    /// and the keys of its records' ids alone, the scope of one batch that NCBI's formatter of
-    /// those formats keeps (`of_query_batch`).
+    /// makes after it drops their queries, or the description lines (outfmt 0 to 4) of a database
+    /// search (`with_batch_keys`): each batch's first searched query and the keys of its records'
+    /// ids alone, the scope of one batch that NCBI's formatter of those formats keeps
+    /// (`of_query_batch`, `common::database::DisplayIdScope`).
     batch_keys: Option<Vec<(usize, crate::seqid::relation::ScopeKeySet)>>,
     /// With `QueryScopeSpan::Run` in a database search (`with_batch_starts`): each batch's first
     /// searched query and the number of its first record in the scope (`batch_of_find`).

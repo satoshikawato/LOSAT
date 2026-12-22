@@ -235,10 +235,10 @@ impl DisplayIdSearch {
 // - of a later batch's query: each format as its command line alone;
 // - of an earlier batch's query: outfmt 0 refuses it (kept case 2 of that item) with words that
 //   say so, not those of a query of the batch that reports it;
-// - of several queries of earlier batches, whose batches the run's scope does not tell: each
+// - of several queries of one earlier batch, whose batches the run's scope does not tell: each
 //   format as its command line alone, outfmt 0 writing the sequence, as NCBI's description lines
-//   do: they look the id up in the reporting batch's keys, which hold none of them (review
-//   rv2011b M2 of line RG-KB, decision KB-65-PERFMT).
+//   do: they ask the scope of the reporting batch, which holds none of them (LOSAT looks the id
+//   up in that batch's keys; review rv2011b M2 of line RG-KB, decision KB-65-PERFMT).
 #[test]
 fn a_display_id_of_another_batchs_query_beside_outfmt_5() {
     const PARSE: &[&str] = &["-parse_deflines"];

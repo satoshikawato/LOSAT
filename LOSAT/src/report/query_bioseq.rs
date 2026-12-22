@@ -1489,7 +1489,8 @@ pub(crate) const SEVERAL_QUERIES_EFFECT: &str = "keeps the run's scope, which ho
      where the query batch that reports it holds one, else shows the sequence itself";
 
 /// [`SEVERAL_QUERIES_EFFECT`] of several queries found by the sequence's display id, which only
-/// the description lines look up.
+/// the description lines look up: only where the batches keep no keys, which no call reaches
+/// (`common::database::DisplayIdScope::find`; review rv2011g L2 of line RG-KB).
 pub(crate) const SEVERAL_DISPLAY_EFFECT: &str = "keeps the run's scope, which holds them, only \
      for outfmt 5, and in the description lines (outfmt 0 to 4), whose scope holds one batch, can \
      show the title of one of them where the query batch that reports it holds one, else shows \

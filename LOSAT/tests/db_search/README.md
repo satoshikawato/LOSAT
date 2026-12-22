@@ -1959,8 +1959,11 @@ most 9 in BLOSUM62).
   `rps_pam30.aux` is `rps_mini.aux` with `PAM30` and gap costs 9/1 (row `db.rps.rej.matrix`). `empty.aux` is an empty
   file (0 bytes), put in place of `rps_mini.aux` for NCBI's engine error of a `.aux` without a matrix name (row
   `db.rpstbn.emptyaux.6`). `rps_mini_lenpre.aux` is `rps_mini.aux` with its first length `190.5` and
-  `rps_mini_ktail.aux` with its last K `4.163980e-02x` (rows `db.rps.auxpre.*`: NCBI's stream reads the number at the
-  start of each and leaves the rest for the next read; line RL4 item aux-numeric-prefix, 2026-12-22).
+  `rps_mini_ktail.aux` with its last K `4.163980e-02x` (rows `db.rps.auxpre.len.6`, `db.rps.auxpre.ktail.6`: NCBI's
+  stream reads the number at the start of each and leaves the rest for the next read); `rps_mini_kbig.aux` and
+  `rps_mini_kover.aux` are `rps_mini.aux` with its last K `1.6e308` and `1e400` (read as the largest double), whose
+  search's K (1.2 times it) is infinite (rows `db.rps.auxpre.kbig.6`, `db.rps.auxpre.kover.0`: NCBI drops the hits of
+  that profile). Line RL4 item aux-numeric-prefix, 2026-12-22.
   `wk101.{phr,pin,pdb,pos}.gz` are the files of `rps_mini` built with profile 101 under the
   unversioned `ref|XP_000101|` (`build.sh`; its other files are the same as `rps_mini`'s), which finds the query
   `ref|XP_000101.1|` weakly (rows `db.x73.rps.weak_unver.*`, review B1 of line RG-KB item X7-3 PR-B, 2026-12-05).

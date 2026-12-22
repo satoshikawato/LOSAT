@@ -649,7 +649,7 @@ fn expected_taxonomy_fixture(name: &str) -> Vec<u8> {
 // (`found.<program>.txt`), an empty standard error. BLASTP, TBLASTX and BLASTN write the same
 // (line RG item X7-2a-2: their prefetch leaves the found sequence out); BLASTX and TBLASTN, which
 // note no find for the prefetch (X7-4), still refuse it, with no text of the taxonomy database
-// before the refusal (`common::database::batch_prefetch_reading`).
+// before the refusal (`common::database::batch_prefetch`).
 #[test]
 fn a_found_sequence_with_a_taxid_writes_no_text_of_the_taxonomy_database() {
     for (program, db, query) in [

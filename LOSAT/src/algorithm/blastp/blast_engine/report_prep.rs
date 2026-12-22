@@ -1634,10 +1634,7 @@ pub(super) fn prefetch_reported_subjects(
                 .batch_prefetch(
                     database,
                     loaded(span.start, false),
-                    (
-                        database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
-                        None,
-                    ),
+                    database::ListedTitles::reported_ranks(&hit_lists[span.clone()]),
                     &crate::algorithm::common::database::PrefetchQueries::new(
                         span.start,
                         batch_prefetch
@@ -1758,11 +1755,14 @@ pub(super) fn prefetch_reported_subjects(
                         .finding(titles.seen(), batch.searched.clone());
                         let messages = match psiblast_prefetched.as_ref() {
                             Some(ranks) => {
-                                // NCBI's map counts the whole traceback hit lists, of which the
-                                // prefetch reads those of `prefetched_ranks` (review of the merge of
-                                // line DBID pfoff-9, L1).
+                                // NCBI's prefetch reads the whole traceback hit lists, also beyond
+                                // `-max_target_seqs`, as BLASTP's reads its reported subjects: its
+                                // map counts them all (review of the merge of line DBID pfoff-9,
+                                // L1), and the load of each Seq-align id reads what the lookup
+                                // gives, another sequence's header too, with NCBI's warning of a
+                                // UTF8String there (`shared::batch_prefetch`).
                                 let traceback = ranks[batch.searched.clone()].concat();
-                                let prefetched = titles.prefetched_ranks(
+                                titles.check_prefetched_traceback(
                                     database,
                                     &traceback,
                                     (prefetch_taxids, hit_loads),
@@ -1772,7 +1772,7 @@ pub(super) fn prefetch_reported_subjects(
                                     .batch_prefetch(
                                         database,
                                         loaded(batch.searched.start, false),
-                                        (traceback.iter().copied(), Some(&prefetched)),
+                                        traceback.iter().copied(),
                                         &queries,
                                     )
                                     .map_err(|error| {
@@ -1800,7 +1800,7 @@ pub(super) fn prefetch_reported_subjects(
                                     .batch_prefetch(
                                         database,
                                         loaded(batch.searched.start, false),
-                                        (database::ListedTitles::reported_ranks(lists), None),
+                                        database::ListedTitles::reported_ranks(lists),
                                         &queries,
                                     )
                                     .map_err(|error| {
@@ -5822,7 +5822,7 @@ pub(super) fn report_values<'a>(
     // NCBI's prefetch reads the subject of every Seq-align of a batch's results, which are
     // psiblast's before its formatter's cut: the subjects of the traceback hit lists, also those
     // beyond `max_target_seqs` that no report shows (`seq_align_subjects`). Their ranks, by
-    // query, for the prefetch (`ListedTitles::prefetched_ranks`).
+    // query, for the prefetch (`ListedTitles::check_prefetched_traceback`, `ListedTitles::batch_prefetch`).
     let psiblast_prefetched: Option<Vec<Vec<usize>>> = (args.app.prunes_after_traceback()
         && batches_prefetch)
         .then(|| hit_lists.iter().map(seq_align_subjects).collect());

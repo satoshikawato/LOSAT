@@ -6318,7 +6318,7 @@ impl ParsedSubject {
     /// `common::database::TaxdbRun::loads_write_texts`), or the warning of a UTF8String header
     /// that its lookup reads (`scope_utf8_read`): the two loads of a sequence found by a generated
     /// id that `query_bioseq::check` refuses (`LOAD_EFFECT`, where its reports load it), and
-    /// those that a batch's prefetch leaves out (`common::database::batch_prefetch_reading`;
+    /// those that a batch's prefetch leaves out (`common::database::batch_prefetch`;
     /// line RG item X7-1r).
     pub fn load_writes_text(&self, load_texts: bool) -> bool {
         (load_texts && self.first_source_taxid().is_some()) || self.scope_utf8_read().is_some()
@@ -10080,7 +10080,7 @@ impl PrefetchAnswer {
 /// key; the one record of the prefetch answers, whose one writer is `HitLoads::note_prefetched`
 /// (RG-D pf-batch D1). No answer reads as any other answer (the subject itself, `Loaded`, or a
 /// throw) or as no prefetch, which every reader takes alike: each acts on `Shown` alone (BLASTP's
-/// `prefetched_ranks` and `check_prefetched`, the reads after a report of `HitLoads::unordered`,
+/// `check_prefetched_traceback` and `check_prefetched`, the reads after a report of `HitLoads::unordered`,
 /// `common::database::PrefetchLookups::each_shown`, and the walk's reports for the subjects that
 /// their batch's prefetch read, `HitLoads::note_batch_answer`). A subject with one such answer
 /// has it in `one`, in a slot of 24 bytes (the keys, ordinal ids or their ranks among a call's

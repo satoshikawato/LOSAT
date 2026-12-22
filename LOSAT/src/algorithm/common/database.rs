@@ -5385,22 +5385,38 @@ pub(crate) fn refuse_reported_ids_of_queries<R: Fn() -> Vec<std::ops::Range<usiz
 #[derive(Debug)]
 pub(crate) struct ParsedRefusal {
     text: String,
-    /// Whether the refusal is one that a format's command line alone does not make
-    /// ([`interim_refusal`]).
-    interim: bool,
+    /// What the refusal is to the formats of a call ([`RefusalKind`]).
+    kind: RefusalKind,
+}
+
+/// What a [`ParsedRefusal`] is to the formats of a call (`report::query_bioseq::per_format`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RefusalKind {
+    /// A refusal of the format's command line alone.
+    Alone,
+    /// One that a format's command line alone does not make ([`interim_refusal`]).
+    Interim,
+    /// One of the formats that keep the run's scope beside formats of one batch's
+    /// ([`run_scope_refusal`]).
+    RunScope,
 }
 
 impl ParsedRefusal {
     fn of(text: String) -> Self {
         Self {
             text,
-            interim: false,
+            kind: RefusalKind::Alone,
         }
     }
 
     /// Whether the refusal is [`interim_refusal`]'s.
     pub(crate) fn interim(&self) -> bool {
-        self.interim
+        self.kind == RefusalKind::Interim
+    }
+
+    /// Whether the refusal is [`run_scope_refusal`]'s.
+    pub(crate) fn of_run_scope(&self) -> bool {
+        self.kind == RefusalKind::RunScope
     }
 }
 
@@ -5430,7 +5446,25 @@ pub(crate) fn interim_refusal(
 ) -> anyhow::Error {
     anyhow::Error::new(ParsedRefusal {
         text: refusal_text(oid, reason, program),
-        interim: true,
+        kind: RefusalKind::Interim,
+    })
+}
+
+/// [`parsed_refusal`] of a find of several queries of the run's scope, whose batches the scope
+/// does not tell, in a walk of a call's formats that keep the run's scope (outfmt 5) and one
+/// batch's (`report::query_bioseq::earlier_batch_refusal` of `EarlierFind::Several`): each of
+/// those formats alone writes the find of its own scope (item b5-2 of line RG-KB), which may
+/// differ, while the call notes one find per sequence, so the formats that keep the run's scope
+/// fail with it, as they did alone before item b5-2, and the others go on
+/// (`report::query_bioseq::per_format`).
+pub(crate) fn run_scope_refusal(
+    oid: crate::seqdb::Oid,
+    reason: &str,
+    program: &str,
+) -> anyhow::Error {
+    anyhow::Error::new(ParsedRefusal {
+        text: refusal_text(oid, reason, program),
+        kind: RefusalKind::RunScope,
     })
 }
 

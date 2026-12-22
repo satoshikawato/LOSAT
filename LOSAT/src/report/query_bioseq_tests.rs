@@ -3675,6 +3675,40 @@ fn earlier_batch_refusal_of_several_queries_names_both_outcomes() {
             "{display}"
         );
     }
+    // By the Seq-align id, the refusal with which the call's formats that keep the run's scope
+    // fail (`per_format`, item b5-2 of line RG-KB); by the display id, the description lines' own.
+    for (find, run_scope) in [
+        (
+            EarlierFind::Several {
+                display: false,
+                weak: false,
+            },
+            true,
+        ),
+        (
+            EarlierFind::Several {
+                display: false,
+                weak: true,
+            },
+            true,
+        ),
+        (
+            EarlierFind::Several {
+                display: true,
+                weak: false,
+            },
+            false,
+        ),
+        (EarlierFind::SeqAlign { weak: false }, false),
+    ] {
+        let refusal = earlier_batch_refusal(&subject, oid, "BLASTP", find);
+        assert_eq!(is_run_scope(&refusal), run_scope, "{find:?}");
+        assert_eq!(
+            is_interim(&refusal),
+            find == EarlierFind::SeqAlign { weak: false },
+            "{find:?}"
+        );
+    }
 }
 
 // Line RG item X7-2h (lead answer L18): the refusal of an earlier batch's query beside outfmt 5
@@ -6635,6 +6669,87 @@ mod each_format_alone {
             assert!(refusals.iter().all(|refusal| !refusal.refused()));
             assert_eq!(calls.borrow().len(), 3);
         }
+    }
+
+    // Item b5-2 of line RG-KB: outfmt 5 alone writes a find of several queries of the run's scope
+    // (NCBI's first added), a table alone that of its batch's scope; the union refuses it
+    // (`common::database::run_scope_refusal`), and the call, which notes one find per sequence,
+    // fails outfmt 5 with that refusal, unwalked (its walk would note its find), and writes the
+    // table, as before item b5-2, when outfmt 5 alone refused it: under `FailsCall`, the call's
+    // error is the first refused format's in the list's order.
+    #[test]
+    fn a_union_refusal_of_the_run_scope_fails_outfmt_5_and_writes_the_batch_formats() {
+        // The walk: the union of outfmt 5 and another format refuses; each alone passes.
+        fn walk<'c>(
+            oid: crate::seqdb::Oid,
+            calls: &'c std::cell::RefCell<Vec<FormatWalk>>,
+        ) -> impl FnMut(&FoundWriters<'_>, FormatWalk) -> anyhow::Result<usize> + 'c {
+            move |writers, which| {
+                calls.borrow_mut().push(which);
+                let xml = writers
+                    .writers
+                    .iter()
+                    .any(|writer| matches!(writer, FoundWriter::Xml));
+                if xml && writers.writers.len() > 1 {
+                    return Err(crate::algorithm::common::database::run_scope_refusal(
+                        oid,
+                        "has several",
+                        "BLASTP",
+                    ));
+                }
+                Ok(writers.writers.len())
+            }
+        }
+        let oid = crate::seqdb::Oid::of_unrestricted(5);
+        let text =
+            format!("database sequence {oid} has several; this is not supported by LOSAT's BLASTP");
+        for (formats, xml_at) in [
+            (vec![FoundWriter::Xml, FoundWriter::Table(None)], 0),
+            (vec![FoundWriter::Table(None), FoundWriter::Xml], 1),
+        ] {
+            let table_at = 1 - xml_at;
+            let writers = call(formats);
+            // LOSAT Web's formats: outfmt 5 fails alone, the table is written.
+            let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
+            let calls = std::cell::RefCell::new(Vec::new());
+            let stays = per_format(&writers, &mut refusals[..], walk(oid, &calls)).unwrap();
+            assert_eq!(stays, 1);
+            assert!(refusals[xml_at].refused() && !refusals[table_at].refused());
+            assert_eq!(
+                refusals[xml_at].refused_error().map(ToString::to_string),
+                Some(text.clone())
+            );
+            assert_eq!(
+                *calls.borrow(),
+                [
+                    FormatWalk::Live,
+                    FormatWalk::Alone(table_at),
+                    FormatWalk::Passing
+                ]
+            );
+            // The command line's formats: the call fails with the refusal, after a table listed
+            // before outfmt 5 is walked alone.
+            let mut refusals = [FormatRefusal::FailsCall, FormatRefusal::FailsCall];
+            let calls = std::cell::RefCell::new(Vec::new());
+            let error = per_format(&writers, &mut refusals[..], walk(oid, &calls)).unwrap_err();
+            assert_eq!(error.to_string(), text);
+            assert!(is_run_scope(&error));
+            let walked: &[FormatWalk] = if table_at == 0 {
+                &[FormatWalk::Live, FormatWalk::Alone(0)]
+            } else {
+                &[FormatWalk::Live]
+            };
+            assert_eq!(*calls.borrow(), walked);
+        }
+        // Without a format of one batch's scope beside it, no format fails so: the union's error
+        // is the call's (every format passes alone).
+        let writers = call(vec![FoundWriter::Xml, FoundWriter::Xml]);
+        let mut refusals = [FormatRefusal::FailsAlone, FormatRefusal::FailsAlone];
+        let calls = std::cell::RefCell::new(Vec::new());
+        let error = per_format(&writers, &mut refusals[..], walk(oid, &calls)).unwrap_err();
+        assert_eq!(error.to_string(), text);
+        assert!(refusals.iter().all(|refusal| !refusal.refused()));
+        assert_eq!(calls.borrow().len(), 3);
     }
 
     /// The old verdict, `shows_shown` of the call as one set (before line RG item X7-2h).

@@ -1890,7 +1890,12 @@ pub(crate) enum FormatWalk {
 ///    ([`FoundWriters::alone_view`]), and the first format whose walk refuses so gives the error
 ///    (lead answer Q1, review RV2H-2 N3). Only this batch's walk goes on so: a refusal of the
 ///    format's command line alone in a later report of the batch or in a later batch is not
-///    reached, as the call ends here.
+///    reached, as the call ends here. Where the union refuses a find of several queries of the
+///    run's scope beside reports of one batch's scope (`common::database::run_scope_refusal`),
+///    the formats that keep the run's scope (outfmt 5) fail with that refusal, not walked alone:
+///    each format alone writes the find of its own scope (item b5-2 of line RG-KB), the call
+///    notes one find per sequence, and the formats of one batch's scope write theirs, as before
+///    item b5-2, when outfmt 5 alone refused such a find.
 /// 4. `walk` of the formats that stay is returned, its notes being the ones their reports read;
 ///    where none stays (every format failed alone, here or before this walk), nothing is walked
 ///    and `T::default()` is returned: the call writes no report, so a refusal that no format's
@@ -1940,21 +1945,31 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
     let live: Vec<usize> = (0..formats)
         .filter(|&format| !refusals.refused(format))
         .collect();
+    // The union's refusal of a find of several queries of the run's scope beside reports of one
+    // batch's scope (`common::database::run_scope_refusal`): the formats that keep the run's
+    // scope fail with it, unwalked (a walk would note their find for the sequence), and the others
+    // are walked on (step 3).
+    let keeps_run = |format: &usize| !writers.keeps_one_batch(*format);
+    let (mut union, mut run_scope) =
+        if is_run_scope(&union) && live.iter().any(keeps_run) && !live.iter().all(keeps_run) {
+            (None, Some(SharedRefusal::of(union)))
+        } else {
+            (Some(union), None)
+        };
     let mut stays = vec![false; formats];
-    let mut union = Some(union);
     let mut after_round = None;
     let mut interim = None;
     let mut any_failed = false;
     for &format in &live {
-        let alone = if live.len() == 1 {
-            Err(union.take().expect("the union's error is kept"))
-        } else {
-            walk(
+        let alone = match &mut run_scope {
+            Some(refusal) if keeps_run(&format) => Err(refusal.own()),
+            _ if live.len() == 1 => Err(union.take().expect("the union's error is kept")),
+            _ => walk(
                 &writers.view(|other| other == format),
                 FormatWalk::Alone(format),
                 &|other| other == format,
             )
-            .map(|_| ())
+            .map(|_| ()),
         };
         match alone {
             Ok(()) => stays[format] = true,
@@ -3214,7 +3229,8 @@ fn seq_align_find(
 /// - a database sequence's find of the run's scope whose batches the scope does not tell
 ///   (`batch`, `BatchOfFind::Untold`) where reports beside outfmt 5 keep one batch's scope
 ///   ([`earlier_batch`]): their scope may take another query or none, and `check` refuses it in
-///   the words of both outcomes (`EarlierFind::Several`, lead decision ad-RG-XT-78);
+///   the words of both outcomes (`EarlierFind::Several`, lead decision ad-RG-XT-78), with which
+///   the formats that keep the run's scope fail ([`per_format`]);
 /// - a `-subject` record's (`Named::Record`) find of several queries of the span (`span`, `keys`:
 ///   what the walk looks up, [`FoundShown::span_finds_several`]), which LOSAT keeps refused, as
 ///   line RG-XT item X7-6 does (rows `db.x76.blastn.sev_later.f6.reject`,
@@ -4663,13 +4679,28 @@ pub(crate) fn earlier_batch_refusal(
         String::from_utf8_lossy(&id)
     );
     // A find of one query: that report alone shows the sequence itself. Of several queries, the
-    // report alone may refuse (the batch's find of several), so the refusal is not interim.
+    // report alone may refuse (where NCBI's walk does not determine the batch's first added), so
+    // the refusal is not interim; by the Seq-align id, outfmt 5 alone writes the find of the run's
+    // scope, which the call does not write beside a report of one batch's
+    // (`common::database::run_scope_refusal`, [`per_format`]).
     match find {
-        EarlierFind::Several { .. } => {
+        EarlierFind::Several { display: false, .. } => {
+            crate::algorithm::common::database::run_scope_refusal(oid, &reason, program)
+        }
+        EarlierFind::Several { display: true, .. } => {
             crate::algorithm::common::database::parsed_refusal(oid, &reason, program)
         }
         _ => crate::algorithm::common::database::interim_refusal(oid, &reason, program),
     }
+}
+
+/// Whether `error` is LOSAT's refusal of a find of several queries of the run's scope beside a
+/// report whose scope holds one batch (`common::database::run_scope_refusal`): the formats that
+/// keep the run's scope fail with it ([`per_format`]).
+fn is_run_scope(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<crate::algorithm::common::database::ParsedRefusal>()
+        .is_some_and(crate::algorithm::common::database::ParsedRefusal::of_run_scope)
 }
 
 /// Whether `error` is LOSAT's refusal of a find of one query of an earlier batch beside outfmt 5

@@ -1,27 +1,26 @@
 # LOSAT Web 結果画面の列定義表
 
-設計書 §11.2 の対応表のうち、結果画面（W4、Session S13）の列とフィルターを定める。計画 §4.4・§5.7 と `PD-LOSAT-WEB-APP-BOUNDARY` の不変条件 2.3 に従い、表に出す BLAST の値は outfmt 6 の該当行（HSP レコードの `out6` の範囲）か outfmt 0 の原文から取り、並べ替えにはエンジンの原値（HSP レコードの数値）を使う。E value と bit score のフィルターは、表に出した値（outfmt 6 の行の文字列が表す数）で比べる（下の「表示用のフィルター」）。`web/` で BLAST の値を計算・整形しない。
+設計書 §11.2 の対応表のうち、結果画面（W4、Session S13）の列とフィルターを定める。計画 §4.4・§5.7 と `PD-LOSAT-WEB-APP-BOUNDARY` の不変条件 2.3 に従い、表に出す BLAST の値は outfmt 6 の該当行（HSP レコードの `out6` の範囲）か、outfmt 0 の原文か、エンジンが渡す subject ごとの値（ABI v2 の stream 15 の `text`）から取り、並べ替えにはエンジンの原値（HSP レコードと stream 15 の数値）を使う。E value と bit score のフィルターは、表に出した値（outfmt 6 の行の文字列が表す数）で比べる（下の「表示用のフィルター」）。`web/` で BLAST の値を計算・整形しない。
 
-- 作成：2026-10-06（S13）。状態の「採用」は S13 で画面に出すもの、「採用・画面待ち」は採用を決め、エンジンが値を渡しているが（ABI v2 の版 20、stream 15）、まだ画面に出していないもの（設計書 §11.2「未対応項目は通常画面に出さず」）。
+- 作成：2026-10-06（S13）。状態の「採用」は画面に出しているもの。
 - 保守者が 2026-10-10 に承認した（計画 DW-27 の (4)。S13 は推奨の案で進めた。[W4 のゲート記録](../evidence/losat_web_w4/README.md)の判断 1）。
 - 単位の nt / aa は、その役割のレコードの種類（`src/domain/programs.ts` の `query` / `subject`）。outfmt 6 の座標は、TBLASTN の subject、TBLASTX の両方、BLASTX の query で核酸の座標である（レコードの長さと同じ単位）。
 
 ## Subject 一覧（選んだ query の subject ごとに 1 行）
 
+列と並びは NCBI Web BLAST の説明表のもの（「#」と「Subject ID」のほか）：#、Description、Max Score、Total Score、Query Cover、E value、Per. Ident、Length、Subject ID。値の文字はエンジンが書いた `text` のまま示す。`text` が null の subject（NCBI の表に行が無いもの）は空の欄で、どちら向きの並べ替えでも最後に置く。HSP の数の列は無い（保守者 2026-12-22）。数は Alignments の「Number of Matches」にあり、`-max_hsps` の数に達した subject にはそこに「max」の印が付く。
+
 | 列 | 単位 | program | 値の出どころ | 集約の単位 | 並べ替え | 状態 |
 |---|---|---|---|---|---|---|
 | # | — | 全部 | エンジンの順（その subject の最初の HSP の `index`） | subject | `index` | 採用 |
-| Subject | — | 全部 | outfmt 6 の `sseqid`（2 列目）：その subject の最初の HSP の行 | subject の最初の HSP | — | 採用 |
+| Subject ID | — | 全部 | outfmt 6 の `sseqid`（2 列目）：その subject の最初の HSP の行 | subject の最初の HSP | — | 採用 |
 | Description | — | 全部 | outfmt 0 の subject の見出し（`out0_subject` の範囲。`> ` から `Length=` の前まで、NCBI の折り返しのまま）。outfmt 0 にアラインメントの無い subject（`out0_subject` が null）は「not in outfmt 0」 | subject | — | 採用 |
 | Length | nt / aa | 全部 | Run の subject のレコードの長さ（エンジンの `register` が読んだもの、RunSnapshot） | subject | 原値 | 採用 |
-| Score (bits) | bits | 全部 | outfmt 6 の `bitscore`（12 列目）：その subject の最初の HSP。outfmt 0 の説明表の「Score (Bits)」と同じ HSP の同じ文字列（NCBI `showdefline.cpp:698-700` の `x_GetScoreInfo`（`:1483-1515`）が subject の最初のアラインメントから取り、outfmt 6 と同じ `CAlignFormatUtil::GetScoreString` で書く） | subject の最初の HSP | `bit_score` | 採用 |
-| E value | — | 全部 | outfmt 6 の `evalue`（11 列目）：同上（説明表の「E Value」） | subject の最初の HSP | `e_value` | 採用 |
-| HSPs | 個 | 全部 | この query のこの subject の HSP レコードの数（アプリの数え上げ。BLAST の値ではない） | subject | 個数 | 採用 |
-| Max score | bits | 全部 | NCBI `CAlignFormatUtil::GetSeqAlignSetCalcParams`（`align_format_util.cpp:4247-4316`）の `highest_bits` を `GetScoreString` で書いたもの | subject の全 HSP | 原値 | 採用・画面待ち（エンジンは渡している） |
-| Total score | bits | 全部 | 同 `total_bits`（全 HSP の bit score の和）の `total_bit_score_buf`（`showdefline.cpp:1518-1560` の `x_GetScoreInfoForTable`） | subject の全 HSP | 原値 | 採用・画面待ち（エンジンは渡している） |
-| Query cover | % | 全部 | 同 `percent_coverage`（`GetSeqAlignCoverageParams` の query 側の被覆長 ÷ query 長、四捨五入、100 を超えれば 99） | subject の全 HSP | 原値 | 採用・画面待ち（エンジンは渡している） |
-| Per. ident | % | 全部 | 同 `percent_identity`（bit score が最も高い HSP の identity、WB-1175）。小数 2 桁（`99.90%`、NCBI Web の表と同じ）。`-sorthits` の文字は同じ数を整数に丸めたもの。TBLASTX は BLAST+ と同じく核酸の長さで割るので、同一の配列でも `33.33%` になる | bit score が最も高い HSP | 原値 | 採用・画面待ち（エンジンは渡している） |
-| E value（表形式） | — | 全部 | 同 `lowest_evalue`（bit score が最も高い HSP の E 値） | bit score が最も高い HSP | 原値 | 採用・画面待ち（エンジンは渡している）。画面に出すときに、上の「Score (bits)」「E value」を NCBI の表形式（BLAST+ の `-sorthits` の説明表、NCBI Web BLAST の「Max Score / Total Score / Query Cover / E value / Per. Ident / Acc. Len」）の列と並びに置き換える |
+| Max Score | bits | 全部 | NCBI `CAlignFormatUtil::GetSeqAlignSetCalcParams`（`align_format_util.cpp:4247-4316`）の `highest_bits` を `GetScoreString` で書いたもの | subject の全 HSP | 原値 | 採用 |
+| Total Score | bits | 全部 | 同 `total_bits`（全 HSP の bit score の和）の `total_bit_score_buf`（`showdefline.cpp:1518-1560` の `x_GetScoreInfoForTable`） | subject の全 HSP | 原値 | 採用 |
+| Query Cover | % | 全部 | 同 `percent_coverage`（`GetSeqAlignCoverageParams` の query 側の被覆長 ÷ query 長、四捨五入、100 を超えれば 99） | subject の全 HSP | 原値 | 採用 |
+| Per. Ident | % | 全部 | 同 `percent_identity`（bit score が最も高い HSP の identity、WB-1175）。小数 2 桁（`99.90%`、NCBI Web の表と同じ）。`-sorthits` の文字は同じ数を整数に丸めたもの。TBLASTX は BLAST+ と同じく核酸の長さで割るので、同一の配列でも `33.33%` になる | bit score が最も高い HSP | 原値 | 採用 |
+| E value | — | 全部 | 同 `lowest_evalue`（bit score が最も高い HSP の E 値） | bit score が最も高い HSP | 原値 | 採用 |
 | Scientific name、Common name、Taxid、Accession | — | — | NCBI Web の BLAST DB の taxonomy と accession。ローカルの FASTA には無い | — | — | 不採用（情報が無い。設計書 §11.2「存在しない情報を推測して列を埋めない」） |
 
 BLAST+ は、`-sorthits` を与えたときだけ outfmt 0 の説明表に Total Score・Query Coverage・Percent Ident を出す（`blast_format.cpp:518-522` が `eShowTotalScore`・`eShowQueryCoverage`・`eShowPercentIdent` を立てる）。NCBI Web BLAST の説明表も同じ `x_GetScoreInfoForTable` の値である。したがってこれらは NCBI のソースに定義があり、BLAST+ の CLI を比較の oracle にできる（outfmt 6 の `qcovs` も同じ被覆）。エンジンは subject ごとの値を ABI v2 の stream 15（版 20、[abi_v2.md](abi_v2.md) §8「Values of a subject」）で、並べ替え用の数値と NCBI の文字列（`text`）の両方で渡す。TS では計算しない。NCBI の `blastn -task rmblastn` は説明表を書かないので、その値には比べる NCBI の出力が無い（同じ関数の値を渡す）。
@@ -56,7 +55,7 @@ BLAST+ は、`-sorthits` を与えたときだけ outfmt 0 の説明表に Total
 
 ViewState は表示だけを変え、検索をやり直さない（設計書 §11.2）。互換出力（outfmt 0/6/7）の書き出しには反映しない（計画 §5.8）。
 
-フィルターは行を隠すだけで、行の値を変えない。Subject 一覧の行は、フィルターの前のその subject の最初の HSP の値と HSP 数を示し、並べ替えも同じ値を使う（S13 の判断 12。フィルターが最初の HSP を隠し、後の HSP を残す subject でも、行と並びが食い違わない）。
+フィルターは行を隠すだけで、行の値を変えない。Subject 一覧の行は、フィルターの前のその subject の全 HSP の値（stream 15）を示し、並べ替えも同じ値を使う（S13 の判断 12。フィルターが一部の HSP を隠した subject でも、行と並びが食い違わない）。
 
 | フィルター | 比べる値 | 状態 |
 |---|---|---|

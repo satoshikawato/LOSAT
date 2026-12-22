@@ -678,9 +678,11 @@ for (const c of PROGRAM_CASES) {
     expect(await page.getByTestId('subject-table').locator('.table-head > *').evaluateAll((cells) => cells.map((cell) => (cell as HTMLElement).dataset['col']))).toEqual([
       'order',
       'description',
-      'bitscore',
+      'maxscore',
+      'totalscore',
+      'querycover',
       'evalue',
-      'hsps',
+      'pident',
       'length',
       'sseqid',
     ]);
@@ -722,7 +724,7 @@ for (const c of PROGRAM_CASES) {
       if (queries.length > 1) await expect(queryRow).toContainText(`${c.units.query} · ${plural(sseqids.length, 'subject')}, ${plural(queryRows.length, 'HSP')}`);
       last = { qIdx, rows: queryRows, subjects: sseqids.length };
 
-      // The Descriptions: each subject's first outfmt 6 row, in the engine's order.
+      // The Descriptions, in the engine's order: the bit score and the E value of the subject's best outfmt 6 row.
       await show(page, 'hits');
       await expect(page.getByTestId('subject-list')).toHaveAttribute('data-count', String(sseqids.length));
       const drawnSubjects = await subjectRows(page).count();
@@ -733,9 +735,12 @@ for (const c of PROGRAM_CASES) {
         expect(order).toBe(i + 1);
         const pair = queryRows.filter((fields) => fields[1] === sseqids[order - 1]);
         expect(await text(row.locator('[data-field="sseqid"]'))).toBe(sseqids[order - 1]);
-        expect(await text(row.locator('[data-field="bitscore"]'))).toBe(pair[0]![11]);
-        expect(await text(row.locator('[data-field="evalue"]'))).toBe(pair[0]![10]);
-        expect((await text(row.locator('[data-field="hsps"]'))).trim()).toMatch(new RegExp(`^${count(pair.length)}(max)?$`));
+        const best = pair.reduce((a, b) => (Number(b[11]) > Number(a[11]) ? b : a));
+        expect(await text(row.locator('[data-field="maxscore"]'))).toBe(best[11]);
+        expect(await text(row.locator('[data-field="evalue"]'))).toBe(best[10]);
+        if (pair.length === 1) expect(await text(row.locator('[data-field="totalscore"]'))).toBe(best[11]);
+        expect(await text(row.locator('[data-field="querycover"]'))).toMatch(BUILD_HAS_ENGINE ? /^\d{1,3}%$/ : /^FAKE$/);
+        expect(await text(row.locator('[data-field="pident"]'))).toMatch(BUILD_HAS_ENGINE ? /^\d{1,3}\.\d\d%$/ : /^FAKE$/);
       }
 
       // The first subjects in the Alignments: the HSP table holds every field of the HSPs' outfmt 6
@@ -1298,15 +1303,19 @@ async function panelRun(page: Page): Promise<void> {
   await openRun(page, 1);
 }
 
+/** The Number of Matches of the selected subject: its HSPs, before the view filters. */
+const matches = async (page: Page) =>
+  Number(/Number of Matches: ([\d,]+)/.exec(await text(page.getByTestId('alignments-summary')))![1]!.replace(/,/g, ''));
+
 /** Selects the first subject of the selected query with two HSPs, and returns its index. */
 async function subjectWithTwoHsps(page: Page): Promise<number> {
   await show(page, 'hits');
   for (const row of await subjectRows(page).all()) {
-    if ((await text(row.locator('[data-field="hsps"]'))).trim() === '2') {
-      await row.click();
-      await expect(row).toHaveAttribute('aria-selected', 'true');
-      return subjectIndex(row);
-    }
+    await row.click();
+    await expect(row).toHaveAttribute('aria-selected', 'true');
+    const sIdx = await subjectIndex(row);
+    await expect(page.getByTestId('alignments-subject')).toHaveAttribute('data-subject', String(sIdx));
+    if ((await matches(page)) === 2) return sIdx;
   }
   throw new Error('no subject with two HSPs');
 }
@@ -1334,10 +1343,12 @@ test('selection by HSP identity: sorting keeps the selected HSP; another subject
     'hsp-sort-eValue',
     'hsp-sort-qStart',
     'hsp-sort-sStart',
-    'subject-sort-bitScore',
-    'subject-sort-eValue',
+    'subject-sort-max_score',
+    'subject-sort-total_score',
+    'subject-sort-query_cover',
+    'subject-sort-e_value',
+    'subject-sort-percent_identity',
     'subject-sort-length',
-    'subject-sort-hsps',
     'subject-sort-order',
   ]) {
     // Each column one way, then the other.
@@ -1597,7 +1608,7 @@ test('many queries; view filters change the view, not the search; the notices te
   await page.getByTestId('filter-subject').press('Enter');
   await expect(subjectRows(page)).toHaveCount(1);
   await expect(subjectRows(page).locator('[data-field="sseqid"]')).toHaveText('s1');
-  const kept = Number((await text(subjectRows(page).locator('[data-field="hsps"]'))).trim());
+  const kept = await matches(page);
   await expect(page.locator('[data-testid="results-notice"][data-kind="filtered-some"]')).toContainText(
     `The view filters hide ${plural(Number(hsps) - kept, 'HSP')} and ${plural(Number(subjects) - 1, 'subject')} of this query.`,
   );
@@ -2535,7 +2546,7 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
     const fields = firstRows[order - 1]!;
     await expect(row.locator('[data-field="sseqid"]')).toHaveText(fields[1]!);
     await expect(row.locator('[data-field="evalue"]')).toHaveText(fields[10]!);
-    await expect(row.locator('[data-field="bitscore"]')).toHaveText(fields[11]!.trim());
+    await expect(row.locator('[data-field="maxscore"]')).toHaveText(fields[11]!.trim());
   };
   const byOrder = (order: number) => subjectRows(page).and(page.locator(`[data-order="${order}"]`));
 
@@ -2615,7 +2626,7 @@ test('narrow screens: the results are no wider than the screen; "Run LOSAT" open
   await expectNoSideScroll(page, 'descriptions');
 
   // The key values first; the tables say that they scroll sideways.
-  expect((await columnsInView(page, 'subject-table')).slice(0, 4)).toEqual(['order', 'sseqid', 'bitscore', 'evalue']);
+  expect((await columnsInView(page, 'subject-table')).slice(0, 4)).toEqual(['order', 'sseqid', 'maxscore', 'evalue']);
   // The Subject column is at least 12ch wide, so that IDs with a common prefix stay apart.
   const subjectWidth = await page
     .getByTestId('subject-table')

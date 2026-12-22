@@ -916,6 +916,7 @@ impl Document {
                                 &subject_bioseqs,
                                 STRUCTURED_FORMATS,
                             )?;
+                            // The locations of the queries whose scope found them alone.
                             let mut index = MatchIndex::default();
                             for (at, entry) in located.iter().enumerate() {
                                 if let Some(loc) = entry.location().filter(|_| entry.found()) {
@@ -926,11 +927,9 @@ impl Document {
                         }
                     };
                     if let Some(at) = index.first(id, |at| {
-                        let entry = &located[at];
-                        entry.found()
-                            && entry
-                                .location()
-                                .is_some_and(|loc| compare(loc, id) == Sic::Yes)
+                        located[at]
+                            .location()
+                            .is_some_and(|loc| compare(loc, id) == Sic::Yes)
                     }) {
                         entries.push(located[at].kept());
                         continue;
@@ -941,7 +940,7 @@ impl Document {
                 let resolved = if is_xml2 && !query_scope.obj1.is_empty() {
                     bioseq
                         .best_id()
-                        .and_then(|id| query_scope.obj1_bioseq(id))
+                        .and_then(|id| find_bioseq_by_id(&query_scope, id))
                         .unwrap_or(bioseq)
                 } else {
                     bioseq
@@ -1709,25 +1708,27 @@ struct QueryScope<'a> {
     ids: &'a ScopeIds,
 }
 
+/// The first of object 1's query Bioseqs (`QueryScope::obj1`) having any Seq-id that `compare`
+/// finds the same as `id` (`CScope` priority-1 lookup), among those of `id`'s keys
+/// (`ScopeIds::obj1`).
+fn find_bioseq_by_id<'a>(scope: &QueryScope<'a>, id: &ParsedSeqId) -> Option<Bioseq<'a>> {
+    scope
+        .ids
+        .obj1
+        .first(id, |at| {
+            scope.obj1[at]
+                .ids()
+                .any(|cand| compare(cand, id) == Sic::Yes)
+        })
+        .map(|at| scope.obj1[at])
+}
+
 impl<'a> QueryScope<'a> {
     fn new(obj1_queries: Option<&'a Queries>, ids: &'a ScopeIds) -> Self {
         QueryScope {
             obj1: obj1_queries.map(Queries::bioseqs).unwrap_or_default(),
             ids,
         }
-    }
-
-    /// The first of object 1's query Bioseqs having any Seq-id equal to `id` (`CScope`
-    /// priority-1 lookup).
-    fn obj1_bioseq(&self, id: &ParsedSeqId) -> Option<Bioseq<'a>> {
-        self.ids
-            .obj1
-            .first(id, |at| {
-                self.obj1[at]
-                    .ids()
-                    .any(|cand| compare(cand, id) == Sic::Yes)
-            })
-            .map(|at| self.obj1[at])
     }
 
     /// Whether NCBI's scope keeps a handle for `id` that object 1's query locations resolved
@@ -1746,7 +1747,7 @@ impl<'a> QueryScope<'a> {
         let Some(id) = query_id else {
             return false;
         };
-        if self.obj1_bioseq(id).is_some() || self.located_in_obj1(id) {
+        if find_bioseq_by_id(self, id).is_some() || self.located_in_obj1(id) {
             return false;
         }
         self.ids

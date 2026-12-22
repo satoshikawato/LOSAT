@@ -47,14 +47,12 @@ pub(crate) const X_MAPPED_FROM: usize = 1 << 20;
 /// 64-bit), and one page more.
 pub(crate) const X_MAPPED_BYTES: usize = (32 << 20) + 4096;
 
-/// No NCBI counterpart: whether the allocator is 64-bit glibc's (the only one that keeps large
-/// freed blocks this way; on 32 bits its ceiling is 512 KiB and a padded capacity would only
-/// spend address space).
-pub(crate) const X_MAPPED_ALLOCATOR: bool = cfg!(all(
-    target_os = "linux",
-    target_env = "gnu",
-    target_pointer_width = "64"
-));
+/// No NCBI counterpart: whether the allocator is glibc's, which keeps large freed blocks this way.
+/// Never: LOSAT's allocator (`utils::x_alloc`) maps large blocks itself on 64-bit Linux with glibc,
+/// so glibc's dynamic mmap threshold never rises and the pads and pools of this file only add to
+/// the idle list's pages. WIP (line RG-X TBX-SUBJ16-MEM step 3a): the code under this constant goes
+/// in the next commit.
+pub(crate) const X_MAPPED_ALLOCATOR: bool = false;
 
 /// No NCBI counterpart: whether a buffer of `bytes` is mapped (`x_mapped_capacity`).
 pub(crate) fn x_is_mapped(bytes: usize) -> bool {

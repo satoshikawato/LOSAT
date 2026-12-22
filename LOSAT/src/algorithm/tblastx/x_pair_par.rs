@@ -584,7 +584,7 @@ fn seed_unmap_active() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
     *ON.get_or_init(|| {
         seed_unmap()
-            && cfg!(all(target_os = "linux", target_env = "gnu"))
+            && crate::utils::x_mapped::X_MAPPED_ALLOCATOR
             && !x_thp_rounds_up(
                 std::fs::read_to_string("/sys/kernel/mm/transparent_hugepage/enabled")
                     .ok()
@@ -1689,7 +1689,7 @@ fn x_mapped_len<T>(len: usize) -> usize {
 /// `X_MAPPED_MIN_SIDE` letters (section above, rule 1; the table is then at least 512 KiB, so the
 /// table's own minimum of `X_MAPPED_MIN` is implied and not tested).
 fn x_unit_mapped(on: bool, span: usize, chunk_len: usize) -> bool {
-    on && cfg!(all(target_os = "linux", target_env = "gnu"))
+    on && crate::utils::x_mapped::X_MAPPED_ALLOCATOR
         && span >= X_MAPPED_MIN_SIDE
         && chunk_len >= X_MAPPED_MIN_SIDE
 }

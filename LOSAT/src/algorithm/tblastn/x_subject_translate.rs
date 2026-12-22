@@ -416,29 +416,12 @@ pub(super) fn x_subject_plan(
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_util.c:1058,1063-1064
 // No NCBI counterpart for the size: NCBI holds the six frames of a subject in one buffer of
-// about two bytes per base, which glibc maps for a chromosome and unmaps when NCBI frees it.
-// Here each frame is an allocation of a third of a byte per base. glibc maps an allocation of
-// at least its mmap threshold, but it raises the threshold to the size of each mapped block
-// that is freed (up to 32 MiB), so after the first chromosome the frames of the next ones
-// (13 to 26 MB each on the zebrafish genome) come from a thread's arena, and the freed frames
-// stay resident there (zebrafish genome, 61 proteins, 8 threads: 1,612 MiB, 1,366 MiB with a
-// fixed threshold). A frame of at least `X_MAPPED_FRAME` bytes is given a capacity above that
-// ceiling, so that it is always mapped and returned when dropped; the pages beyond its length
-// are never touched and are not resident. Other allocators return large blocks on their own.
-/// EXPERIMENT (LOSAT_X_TBNSTORE): the frames from which a frame is mapped (Linux with glibc).
+// about two bytes per base. Here each frame is an allocation of a third of a byte per base; a
+// frame of 128 KiB or more is a block that LOSAT's allocator maps and keeps idle or unmaps when it
+// is dropped (`utils::x_alloc`), wherever the frames of the next chromosome come from.
+/// EXPERIMENT (LOSAT_X_TBNSTORE, LOSAT_X_TBNUNITXLATE): the frames of a chromosome-sized subject
+/// (`x_frames_pooled`, `x_units_translate`).
 const X_MAPPED_FRAME: usize = 1 << 20;
-
-/// EXPERIMENT (LOSAT_X_TBNSTORE): the capacity of a frame of `length` bytes (see
-/// `X_MAPPED_FRAME`).
-fn x_frame_capacity(length: usize) -> usize {
-    if cfg!(all(target_os = "linux", target_env = "gnu")) && length >= X_MAPPED_FRAME {
-        // glibc's largest dynamic mmap threshold (DEFAULT_MMAP_THRESHOLD_MAX on 64-bit), and
-        // one page more
-        length.max((32 << 20) + 4096)
-    } else {
-        length
-    }
-}
 
 // No NCBI counterpart for the reuse (graduated 2026-10-27; the switch was
 // `LOSAT_X_TBNFRAMEREUSE`): a thread keeps the frames of a dropped subject plan (`x_reuse_frame`)
@@ -476,8 +459,8 @@ pub(super) fn x_kept_frames() -> usize {
 /// A frame of `length` bytes with a sentinel at both ends,
 /// whose other bytes the caller writes, every one of them. A frame of at most
 /// `X_REUSED_FRAME` bytes is one this thread kept (`x_reuse_frame`), its bytes not cleared, which
-/// saves the allocation and the zero fill of a new one; otherwise a new zeroed frame of
-/// `x_frame_capacity`. While a `-db` stream is open, a frame of
+/// saves the allocation and the zero fill of a new one; otherwise a new zeroed frame. While a
+/// `-db` stream is open, a frame of
 /// `X_MAPPED_FRAME` bytes or more is an idle buffer of `utils::x_mapped::X_BYTES` that touched at
 /// most twice its bytes, if it holds one (its pages resident), zeroed to `length`.
 fn x_frame_buffer(length: usize) -> Vec<u8> {
@@ -500,7 +483,7 @@ fn x_frame_buffer(length: usize) -> Vec<u8> {
             frame
         }
         None => {
-            let mut frame = Vec::with_capacity(x_frame_capacity(length));
+            let mut frame = Vec::with_capacity(length);
             frame.resize(length, 0);
             frame
         }
@@ -970,8 +953,8 @@ fn x_units_on() -> bool {
 }
 
 // No NCBI counterpart for the rule: NCBI translates the six frames of every subject into one
-// buffer (blast_engine.c:772-775). A frame of `X_MAPPED_FRAME` bytes or more is mapped when it is
-// made and unmapped when its plan is dropped (`x_frame_capacity`); on a genome database that is
+// buffer (blast_engine.c:772-775). A frame of `X_MAPPED_FRAME` bytes or more is a mapped block
+// made with its plan and freed when the plan is dropped (`utils::x_alloc`); on a genome database that is
 // six fresh frames of up to 83 MB per chromosome, made by one thread before the units of the
 // chromosome start, and their pages are faulted in and returned again (human genome, one protein,
 // 16 threads: 5.2 GiB at most, most of it the frames of the chromosomes searched at the same
@@ -980,8 +963,7 @@ fn x_units_on() -> bool {
 /// made for its use alone (a search that keeps no plan of it: no `XSubjectSide`, or one whose
 /// limit of kept plans refuses it, `XSubjectSide::keeps`) is made
 /// without residues (`x_packed_lean_plan`): with the switch, when its first frame has
-/// `X_MAPPED_FRAME` bytes or more (the frames that are mapped on Linux with glibc; the rule is the
-/// same everywhere).
+/// `X_MAPPED_FRAME` bytes or more (the rule is the same everywhere).
 pub(super) fn x_units_translate(length: usize) -> bool {
     x_units_on() && length / 3 + 2 >= X_MAPPED_FRAME
 }

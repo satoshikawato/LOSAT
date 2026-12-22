@@ -3588,45 +3588,97 @@ fn psiblast_phi_pattern_runs_as_the_cli_does() {
         )
     });
 
-    // The argv's own `-outfmt 13`: the CLI's run of the argv with `-out results` (the library's
-    // `run_to_file`), whose master file names its side files `results_<n>.json`.
-    let words = [
-        &["psiblast", "-db", database, "-query", "q"][..],
-        &["-phi_pattern", PHI_PATTERN, "-num_iterations", "1"],
-        &["-outfmt", "13"],
-    ]
-    .concat();
-    let (result, streams) = database_run(&words, query);
-    result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
-    let folder = std::env::temp_dir().join(format!("wux-web-phi-13-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    let out = folder.join("results");
-    {
-        use losat::api::{read_fasta, validate, Inputs, Program, Role};
-        let search = validate(Program::Psiblast, &["-num_iterations", "1"]).unwrap();
-        let queries = read_fasta(Program::Psiblast, Role::Query, &query_bytes).unwrap();
-        let inputs = Inputs::database(&queries, &absolute).phi_pattern(&pattern);
-        losat::api::run_to_file(&search, inputs, "13", &out, &mut std::io::sink()).unwrap();
+    // The argv's own `-outfmt 13` and `14`: the CLI's run of the argv with `-out results` (the
+    // library's `run_to_file`), whose master file names its side files `results_<n>.json` (13) or
+    // `results_<n>.xml` (14).
+    for (format, extension) in [("13", "json"), ("14", "xml")] {
+        let words = [
+            &["psiblast", "-db", database, "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN, "-num_iterations", "1"],
+            &["-outfmt", format],
+        ]
+        .concat();
+        let (result, streams) = database_run(&words, query);
+        result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let folder =
+            std::env::temp_dir().join(format!("wux-web-phi-{format}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let out = folder.join("results");
+        {
+            use losat::api::{read_fasta, validate, Inputs, Program, Role};
+            let search = validate(Program::Psiblast, &["-num_iterations", "1"]).unwrap();
+            let queries = read_fasta(Program::Psiblast, Role::Query, &query_bytes).unwrap();
+            let inputs = Inputs::database(&queries, &absolute).phi_pattern(&pattern);
+            losat::api::run_to_file(&search, inputs, format, &out, &mut std::io::sink()).unwrap();
+        }
+        let prefix = format!("{}/", folder.to_string_lossy());
+        let mut expected = Vec::new();
+        for n in 1.. {
+            let side = folder.join(format!("results_{n}.{extension}"));
+            let Ok(bytes) = std::fs::read(&side) else {
+                break;
+            };
+            expected.push((format!("results_{n}.{extension}"), text(&bytes)));
+        }
+        assert!(!expected.is_empty(), "{words:?}: side files");
+        let master = text(&std::fs::read(&out).unwrap()).replace(&prefix, "");
+        expected.push((master_name(SIDE_FILE_BASE, format.parse().unwrap()), master));
+        std::fs::remove_dir_all(&folder).unwrap();
+        let files: Vec<(String, String)> = crate::zip::read(&streams[&STREAM_CUSTOM])
+            .into_iter()
+            .map(|(name, bytes)| (text(&name), text(&bytes)))
+            .collect();
+        assert_eq!(files, expected, "{words:?}: stream 4");
     }
-    let prefix = format!("{}/", folder.to_string_lossy());
-    let mut expected = Vec::new();
-    for n in 1.. {
-        let side = folder.join(format!("results_{n}.json"));
-        let Ok(bytes) = std::fs::read(&side) else {
-            break;
-        };
-        expected.push((format!("results_{n}.json"), text(&bytes)));
+}
+
+// Line WUX's WUX-WEB-PHI: the argv's own `-outfmt` of a PHI-BLAST search of two rounds (PHI-BLAST's,
+// then PSI-BLAST's), each format of psiblast that is neither one of the run's own 0, 6 and 7
+// (`phi_run_is_the_cli_s`) nor a set of files of `-out` (13 and 14, above): stream 4 is the CLI's run
+// of the argv (the library's run of that format alone), and where the CLI refuses the format the
+// run fails with the CLI's error.
+#[test]
+fn psiblast_phi_pattern_writes_each_format_as_the_cli_does() {
+    let query = "tests/fasta/psiblast/tk.faa";
+    let database = "tests/db_search/paja";
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let (pattern, query_bytes) = (read(PHI_PATTERN), read(query));
+    let options = ["-num_iterations", "2"];
+    let mut written = 0;
+    for format in [
+        "1", "2", "3", "4", "5", "8", "9", "10", "11", "12", "15", "16", "17", "18",
+    ] {
+        let words = [
+            &["psiblast", "-db", database, "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN],
+            &options,
+            &["-outfmt", format],
+        ]
+        .concat();
+        let (library, _) = library_phi_search(
+            &options,
+            &pattern,
+            &query_bytes,
+            Target::Database(&absolute),
+            format,
+        );
+        let (result, streams) = database_run(&words, query);
+        match library {
+            Ok(report) => {
+                result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                assert!(!report.is_empty(), "{words:?}");
+                assert!(
+                    streams.get(&STREAM_CUSTOM) == Some(&report),
+                    "{words:?}: stream 4\n{}",
+                    text(streams.get(&STREAM_CUSTOM).map_or(&[][..], Vec::as_slice))
+                );
+                written += 1;
+            }
+            Err(error) => assert_eq!(result.expect_err(format), error, "{words:?}"),
+        }
     }
-    assert!(!expected.is_empty(), "{words:?}: side files");
-    let master = text(&std::fs::read(&out).unwrap()).replace(&prefix, "");
-    expected.push((master_name(SIDE_FILE_BASE, 13), master));
-    std::fs::remove_dir_all(&folder).unwrap();
-    let files: Vec<(String, String)> = crate::zip::read(&streams[&STREAM_CUSTOM])
-        .into_iter()
-        .map(|(name, bytes)| (text(&name), text(&bytes)))
-        .collect();
-    assert_eq!(files, expected, "{words:?}: stream 4");
+    assert!(written >= 12, "{written} formats written");
 }
 
 // The errors of `-phi_pattern` on LOSAT Web are the CLI's: the error of the run is all that the CLI

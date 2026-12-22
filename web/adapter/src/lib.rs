@@ -76,7 +76,9 @@ fn words(argv: &str) -> Vec<&str> {
     words
 }
 
-/// The version of ABI v2 (docs/web/abi_v2.md §10): 19 since every run that searches writes its
+/// The version of ABI v2 (docs/web/abi_v2.md §10): 20 since a run gives the values of NCBI's
+/// description table of each subject of its HSP records on stream 15
+/// (`emit::STREAM_SUBJECT_SCORES`; line WPUB, 2026-12-21); 19 since every run that searches writes its
 /// BLAST archive (the command line's `-outfmt 11`) on stream 13 (`emit::STREAM_ARCHIVE`), unless its
 /// own `-outfmt` is 11, *describe* gives each program's `outfmts`, `fields` and `delimiter`, and a
 /// `blast_formatter` tool run of `-outfmt` 13 or 14 with `-out` gives its files as one ZIP archive,
@@ -123,7 +125,7 @@ fn words(argv: &str) -> Vec<&str> {
 /// that failed alone after a chunk of it was sent (line RG item T7-W).
 #[no_mangle]
 pub extern "C" fn losat_web2_abi_version() -> i32 {
-    19
+    20
 }
 
 fn layout(len: usize) -> Option<std::alloc::Layout> {

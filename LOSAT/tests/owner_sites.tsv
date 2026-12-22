@@ -495,6 +495,7 @@ web-wait	web/app/tests/e2e/screens.spec.ts	waitForTimeout	2	2
 web-wait	web/app/tests/e2e/search.spec.ts	waitForTimeout	2	2	
 web-wait	web/app/tests/e2e/unavailable.spec.ts	waitForTimeout	4	4	
 web-wait	web/app/tests/e2e/walk/steps.ts	settle-helper	1	1	
+web-wait	web/app/tests/e2e/walk/steps.ts	waitForTimeout	2	0	wqa/walk-nightly (the full walk's steps): the time a step keeps the tab hidden is the step's draw (hide; the page reports runs only after 1 s hidden), not a state; and the form shows no state in the 300 ms before it checks an edit (web/app/src/application/draft.ts debounce, scheduleValidation), when it still shows the check of the words before, so formChecked waits past that pause before settle() (no NCBI counterpart: LOSAT Web's own form)
 web-wait	web/app/tests/unit/availability.test.ts	settle-helper	2	2	
 web-wait	web/app/tests/unit/coordinator.test.ts	settle-helper	1	1	
 web-wait	web/app/tests/unit/counts.test.ts	settle-helper	1	1	

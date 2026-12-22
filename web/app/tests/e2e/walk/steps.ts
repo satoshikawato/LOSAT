@@ -893,8 +893,11 @@ async function pickRun(page: Page, run: number): Promise<void> {
   await page.getByTestId('results-run').selectOption(value!);
 }
 
-/** What the run's details show: its inputs (name), its argv's option names, and the command line of each output. */
-async function runDetails(page: Page, run: number): Promise<{ inputs: Record<Role, string>; options: string[]; commands: Map<string, string[]> }> {
+/**
+ * What the run's details show: its inputs (name), its argv's option names, the command line of each output, and which output is the
+ * run's own (the one command that Run details shows: its warnings are those of that command).
+ */
+async function runDetails(page: Page, run: number): Promise<{ inputs: Record<Role, string>; options: string[]; commands: Map<string, string[]>; own: string }> {
   await pickRun(page, run);
   await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', String(run), { timeout: SETTLE_TIMEOUT });
   await page.getByTestId('results-view-details').click();
@@ -921,6 +924,8 @@ async function runDetails(page: Page, run: number): Promise<{ inputs: Record<Rol
     const words = parseShellWords(((await page.getByTestId('result-command').textContent()) ?? '').trim());
     commands.set(format, words);
   }
+  if (detailsCommands.size !== 1) throw new StepFailure('command', `run ${run}: Run details shows ${detailsCommands.size} command lines, not the one of the run's own output`);
+  const own = [...detailsCommands.keys()][0]!;
   for (const [format, words] of detailsCommands) {
     const fromOutputs = commands.get(format);
     if (fromOutputs !== undefined && words.join('\0') !== fromOutputs.join('\0')) {
@@ -929,19 +934,22 @@ async function runDetails(page: Page, run: number): Promise<{ inputs: Record<Rol
     if (fromOutputs === undefined) commands.set(format, words);
   }
   await page.getByTestId('results-view-details').click();
-  return { inputs, options, commands };
+  return { inputs, options, commands, own };
 }
 
-/** The outputs that run `run` stored (format → bytes): outfmt 0, 6 and 7, and its own -outfmt where it has a command of it. */
-async function runOutputs(page: Page, run: number, commands: ReadonlyMap<string, readonly string[]>): Promise<Map<string, Buffer>> {
-  const { outputs } = await storedOutputs(page, run);
+/**
+ * The outputs that run `run` stored (format → bytes): outfmt 0, 6 and 7, and its own -outfmt where it has a command of it; and the
+ * warnings that Run details shows ('' where it shows none).
+ */
+async function runOutputs(page: Page, run: number, commands: ReadonlyMap<string, readonly string[]>): Promise<{ stored: Map<string, Buffer>; warnings: string }> {
+  const { outputs, warnings } = await storedOutputs(page, run);
   const stored = new Map<string, Buffer>(FORMATS.map((format) => [String(format), outputs[format]]));
   if (commands.has('custom')) {
     const custom = await customOutput(page);
     if (custom === undefined) throw new StepFailure('outputs', `run ${run}: its own -outfmt has a command but no download`);
     stored.set('custom', custom);
   }
-  return stored;
+  return { stored, warnings };
 }
 
 /** The bytes of the run's own -outfmt, saved from Download All. */
@@ -1124,7 +1132,7 @@ async function verifyRun(
       throw new StepFailure('form-argv-value', `run ${run}: the form shows ${flag} ${JSON.stringify(value)}; its argv has ${at < 0 ? 'no such option' : JSON.stringify(argv[at + 1])}`);
     }
   }
-  const stored = await runOutputs(page, run, details.commands);
+  const { stored, warnings } = await runOutputs(page, run, details.commands);
   if (NATIVE === undefined) return stored;
   const files = await filesOf(walker, run, before, at, details.inputs);
   if (files === undefined) return stored;
@@ -1132,7 +1140,7 @@ async function verifyRun(
   if (query.name === subject.name && Buffer.compare(Buffer.from(query.bytes), Buffer.from(subject.bytes)) !== 0) {
     throw new StepFailure('command-names', `run ${run}: the command line names ${query.name} for both inputs, which differ`);
   }
-  compareWithNative(walker, run, [query, subject], details.commands, stored, runFiles);
+  compareWithNative(walker, run, [query, subject], details.commands, stored, { format: details.own, text: warnings }, runFiles);
   return stored;
 }
 
@@ -1171,8 +1179,10 @@ function runNative(directory: string, words: readonly string[], rename: (word: s
 
 /**
  * Runs each command of run `run` (format → its words, as the page shows them: `runDetails`) with the native CLI on `files`, and
- * compares what it writes with the run's stored output of that format (`stored`), and each file that the run wrote besides
- * (`runFiles`: -out_pssm, -export_search_strategy) with the file of that name that the CLI writes. The CLI reads the inputs under
+ * compares what it writes with the run's stored output of that format (`stored`), the warnings that Run details shows with what the
+ * command of the run's own output writes to its standard error (`warnings`; '' where the page shows none: the CLI then writes none,
+ * also where the run's -logfile takes its messages), and each file that the run wrote besides (`runFiles`: -out_pssm,
+ * -export_search_strategy) with the file of that name that the CLI writes. The CLI reads the inputs under
  * the names the command gives, which may hold characters CI's artifact upload refuses (a fixture's `<svg …>.fa`): it runs in a
  * folder outside the test's output directory, a new one for each command, and a failed comparison copies what it read and wrote
  * there under names the upload keeps (keepEvidence). Windows holds no file of such a name: there the CLI reads it under its
@@ -1184,10 +1194,13 @@ function compareWithNative(
   files: readonly NamedBytes[],
   commands: ReadonlyMap<string, readonly string[]>,
   stored: ReadonlyMap<string, Buffer>,
+  warnings: { readonly format: string; readonly text: string },
   runFiles: Readonly<Record<string, Buffer>> = {},
 ): void {
   const names = new Set(files.map((file) => file.name));
   const rename = (word: string): string => (names.has(word) ? readableName(word) : word);
+  const asNamed = (bytes: Buffer): Buffer => files.reduce<Buffer>((output, file) => withName(output, file.name, readableName(file.name)), bytes);
+  if (!commands.has(warnings.format)) throw new StepFailure('command', `run ${run}: the run's own output ${warnings.format} has no command among ${[...commands.keys()].join(' ')}`);
   for (const [format, words] of commands) {
     const directory = nativeFolder(`losat-walk-run-${run}-`);
     try {
@@ -1201,12 +1214,21 @@ function compareWithNative(
         );
       }
       const web = stored.get(format);
-      const written = files.reduce<Buffer>((output, file) => withName(output, file.name, readableName(file.name)), cli.stdout);
+      const written = asNamed(cli.stdout);
       if (web === undefined || !web.equals(written)) {
         const kept = keepEvidence(walker, `run-${run}`, files, { [`web.${format}.out`]: web ?? '', [`native.${format}.out`]: written });
         throw new StepFailure(
           `native-bytes:${format}`,
           `run ${run}: the stored outfmt ${format} (${web?.length ?? 'none'} bytes) differs from the CLI's (${written.length} bytes) for ${words.join(' ')} (files in ${kept})`,
+        );
+      }
+      // Line WQA's sweep 4: the page's warnings are the CLI's standard error, byte for byte.
+      const said = asNamed(cli.stderr ?? Buffer.alloc(0)).toString('utf8');
+      if (format === warnings.format && said !== warnings.text) {
+        const kept = keepEvidence(walker, `run-${run}`, files, { 'web.warnings.txt': warnings.text, [`native.${format}.stderr`]: said });
+        throw new StepFailure(
+          'native-warnings',
+          `run ${run}: the warnings that Run details shows (${JSON.stringify(warnings.text.slice(0, 200))}) are not the CLI's standard error (${JSON.stringify(said.slice(0, 200))}) for ${words.join(' ')} (files in ${kept})`,
         );
       }
       for (const [name, bytes] of Object.entries(runFiles)) {
@@ -1408,9 +1430,13 @@ const hide: StepBody = async (walker, draws) => {
   const { page } = walker;
   const ms = draws.pick([300, 1500, 3000]);
   await page.evaluate(() => (window as unknown as { __walkSetVisible: (v: boolean) => void }).__walkSetVisible(false));
+  // The time hidden is what the step draws (the page reports runs only after 1 s hidden): a time, not a state, to wait for.
   await page.waitForTimeout(ms);
-  await page.evaluate(() => (window as unknown as { __walkSetVisible: (v: boolean) => void }).__walkSetVisible(true));
-  await page.waitForTimeout(300);
+  // The page decides on its notice when it is shown again (attention.ts `shown`), and draws it before the next frame.
+  await page.evaluate(() => {
+    (window as unknown as { __walkSetVisible: (v: boolean) => void }).__walkSetVisible(true);
+    return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  });
   const notice = page.getByTestId('resume-notice');
   let note = `${ms} ms`;
   if ((await notice.count()) > 0) {
@@ -1974,7 +2000,7 @@ const database: StepBody = async (walker, draws) => {
       note += ` run ${run} failed as the CLI does: ${(await failedAsNative(walker, run!, files, query, text)).slice(0, 160)}`;
     } else if (status === 'completed') {
       const details = await runDetails(page, run!);
-      const stored = await runOutputs(page, run!, details.commands);
+      const { stored, warnings } = await runOutputs(page, run!, details.commands);
       // The pasted query is a file of LOSAT's that the page offers under the command's name, holding the pasted text's bytes.
       const offered = await offeredInput(page, 'query');
       const expected = expectedInputs(walker.model.query, [0])[0];
@@ -1982,7 +2008,7 @@ const database: StepBody = async (walker, draws) => {
       if (expected !== undefined && Buffer.compare(Buffer.from(expected.bytes), offered.bytes) !== 0) {
         throw new StepFailure('offered-bytes', `database run ${run}: the query file ${offered.name} that the page offers (${offered.bytes.length} bytes) is not the pasted text (${expected.bytes.length} bytes)`);
       }
-      if (NATIVE !== undefined) compareWithNative(walker, run!, [...files, offered], details.commands, stored);
+      if (NATIVE !== undefined) compareWithNative(walker, run!, [...files, offered], details.commands, stored, { format: details.own, text: warnings });
       note += ` run ${run} completed`;
     }
   }

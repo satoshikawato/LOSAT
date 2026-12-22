@@ -22,8 +22,11 @@ import { coverageOf, kindsOf, planWalk, PR_SEED, type PlanLevel } from './walk/p
 import { replayFile, shrinkLimits, walkTest, type WalkFile } from './walk/runner';
 
 const level = (process.env['LOSAT_WEB_WALK_LEVEL'] ?? 'pr') as PlanLevel;
-// An empty LOSAT_WEB_WALK_SEED (a blank input of web-walk.yml) is the plan's own seed too.
-const seed = Number(process.env['LOSAT_WEB_WALK_SEED'] || PR_SEED);
+// The pull-request walk's seed unless LOSAT_WEB_WALK_SEED gives another (web-walk.yml gives each nightly run a new one); an
+// empty one is PR_SEED too. A seed that is not a whole number would walk seed 0 under another name.
+const seedText = process.env['LOSAT_WEB_WALK_SEED'] || String(PR_SEED);
+if (!/^\d+$/.test(seedText) || !Number.isSafeInteger(Number(seedText))) throw new Error(`LOSAT_WEB_WALK_SEED=${seedText} is not a whole number`);
+const seed = Number(seedText);
 // The full walk's steps search local databases that the native CLI makes and compare every run with the CLI: without the
 // engine and the CLI it would check nothing of them, so it does not start.
 if (level === 'full' && (!BUILD_HAS_ENGINE || NATIVE === undefined)) {

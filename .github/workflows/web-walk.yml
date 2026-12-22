@@ -1,8 +1,8 @@
 name: Web random walk
 
 # The full random walk of the Web application (web/app/tests/e2e/random-walk.spec.ts with
-# LOSAT_WEB_WALK_LEVEL=full; Owner 2026-11-20, line WQA's DECISIONS 29: "The full random walk goes
-# into nightly after v0.2.0"). Pull requests run the `pr` plan in web.yml's browser-engine jobs; the
+# LOSAT_WEB_WALK_LEVEL=full; Owner 2026-11-20, line WQA's DECISIONS 29: the full random walk goes
+# into nightly after v0.2.0). Pull requests run the `pr` plan in web.yml's browser-engine jobs; the
 # full plan adds the steps that only it draws (web/app/tests/e2e/walk/plan.ts FULL_ONLY_KINDS: runs
 # left running, the results' filters, fetched accessions, a hidden tab, a run that fails, help and
 # version words, -logfile names, a local BLAST database with its filters and masks, PSI-BLAST rounds,
@@ -10,10 +10,14 @@ name: Web random walk
 # the build and the native CLI of the same commit, which every completed run is compared with and
 # which makes the walk's databases (walk/databases.ts).
 #
-# nightly.yml calls it (job `web-walk`); a dispatch runs it alone on a branch, with another seed or
-# browser; a pull request that changes the walk or this file runs it, the full walk being the only
-# test of the full-only steps. The jobs `reactors` and `native` build what web.yml's jobs of those
-# names build, with the same commands (see there for the reasons).
+# nightly.yml calls it (job `web-walk`); a dispatch runs it alone on a branch, with a seed or a
+# browser of its own; a pull request that changes the walk or this file runs it, the full walk being
+# the only test of the full-only steps. Each nightly or dispatched run walks a new seed (line WQA's
+# DECISIONS 233: the same walks every night would find nothing new after the first), printed in the
+# job log, the run's summary and the failure artifact with the lines that replay it; a pull request's
+# run walks the pull-request seed (PR_SEED of walk/plan.ts), so its result is the change's. The jobs
+# `reactors` and `native` build what web.yml's jobs of those names build, with the same commands (see
+# there for the reasons).
 on:
   workflow_call:
     inputs:
@@ -26,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       seed:
-        description: The walk's seed (blank = the pull-request seed, PR_SEED of walk/plan.ts)
+        description: The walk's seed, an integer (blank = a new seed, from the run's id)
         type: string
         default: ''
       browser:
@@ -91,8 +95,9 @@ jobs:
     name: walk (${{ inputs.browser || 'chromium' }}, full)
     needs: [reactors, native]
     runs-on: ubuntu-24.04
-    # The full plan holds about 40 walks of 60 steps; sweep 4 of line WQA walked 16 of them in 29 min in
-    # Chromium on a loaded machine (2026-11-27). A failing walk is shrunk for up to 15 min.
+    # The full plan holds 16 or 17 walks of up to 60 steps, about 955 steps (walk/plan.ts, 2026-12-22);
+    # sweep 4 of line WQA walked 16 walks in 29 min in Chromium on a loaded machine (2026-11-27). A
+    # failing walk is shrunk for up to 15 min.
     timeout-minutes: 150
     # Playwright's image, as web.yml's `app` job runs it (see there; web.yml's "Playwright image
     # matches" step checks this file's tag too).
@@ -106,9 +111,6 @@ jobs:
       # Firefox refuses a HOME that root does not own, and the runner sets /github/home in a container.
       HOME: /root
       LOSAT_WEB_WALK_LEVEL: full
-      # A blank seed is the plan's own, PR_SEED (random-walk.spec.ts): the same walks every night, so a
-      # red run is the code's, and a replay of its seed shows it; a dispatch walks another seed.
-      LOSAT_WEB_WALK_SEED: ${{ inputs.seed }}
       BROWSER: ${{ inputs.browser || 'chromium' }}
     defaults:
       run:
@@ -138,8 +140,38 @@ jobs:
           echo "LOSAT_WEB_NATIVE=$RUNNER_TEMP/native/losat" >> "$GITHUB_ENV"
           chmod +x "$RUNNER_TEMP/native/losat"
       - run: npm ci
+      # The seed: the dispatch's, else the pull-request seed on a pull request, else the run's id (the
+      # same in a re-run of the run, so a re-run walks the same walks). random-walk.spec.ts refuses a
+      # seed that is not an integer.
+      - name: The walk's seed
+        env:
+          PINNED: ${{ inputs.seed }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ -n "$PINNED" ]; then
+            case $PINNED in *[!0-9]*) echo "::error::the seed '$PINNED' is not a whole number"; exit 1 ;; esac
+            seed=$PINNED
+          elif [ "$EVENT" = pull_request ]; then
+            seed=$(sed -n 's/^export const PR_SEED = \([0-9][0-9]*\);$/\1/p' tests/e2e/walk/plan.ts)
+            test -n "$seed" || { echo "::error::no PR_SEED in web/app/tests/e2e/walk/plan.ts"; exit 1; }
+          else
+            seed=$((GITHUB_RUN_ID % 2147483648))
+          fi
+          echo "LOSAT_WEB_WALK_SEED=$seed" >> "$GITHUB_ENV"
+          replay="cd web/app && LOSAT_WEB_REACTORS=<reactors> LOSAT_WEB_NATIVE=<native losat> LOSAT_WEB_WALK_LEVEL=full LOSAT_WEB_WALK_SEED=$seed npx playwright test random-walk.spec.ts --project=$BROWSER"
+          echo "The walk's seed: $seed. The whole run again: $replay"
+          { echo "Full random walk, $BROWSER, seed $seed. The whole run again:"; echo; echo "    $replay"; } >> "$GITHUB_STEP_SUMMARY"
       - name: The full random walk (${{ env.BROWSER }})
         run: npx playwright test random-walk.spec.ts --project="$BROWSER"
+      # A failing walk's test holds walk-steps.json and walk-shrunk.json (LOSAT_WEB_WALK_REPLAY=<file>
+      # replays one walk); walk-seed.txt beside them gives the seed and the whole run's line.
+      - if: failure()
+        run: |
+          mkdir -p test-results
+          { echo "seed $LOSAT_WEB_WALK_SEED, browser $BROWSER, level full"
+            echo "the whole run: cd web/app && LOSAT_WEB_REACTORS=<reactors> LOSAT_WEB_NATIVE=<native losat> LOSAT_WEB_WALK_LEVEL=full LOSAT_WEB_WALK_SEED=$LOSAT_WEB_WALK_SEED npx playwright test random-walk.spec.ts --project=$BROWSER"
+            echo "one walk: cd web/app && LOSAT_WEB_REACTORS=<reactors> LOSAT_WEB_NATIVE=<native losat> LOSAT_WEB_WALK_REPLAY=<its walk-shrunk.json or walk-steps.json> npx playwright test random-walk.spec.ts --project=$BROWSER"
+          } > test-results/walk-seed.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:

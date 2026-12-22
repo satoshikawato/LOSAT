@@ -225,8 +225,9 @@ jobs:
   wasm:
     uses: ./.github/workflows/wasm-threading.yml
 
-  # The Web application's full random walk in Chromium (Owner 2026-11-20, line WQA's DECISIONS 29:
-  # "The full random walk goes into nightly after v0.2.0"): web-walk.yml, which has the reasons.
+  # The Web application's full random walk in Chromium, a new seed each run (Owner 2026-11-20, line
+  # WQA's DECISIONS 29: the full random walk goes into nightly after v0.2.0): web-walk.yml, which has
+  # the reasons.
   web-walk:
     uses: ./.github/workflows/web-walk.yml
 

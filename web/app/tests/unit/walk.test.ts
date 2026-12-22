@@ -42,6 +42,12 @@ describe('walk plan', () => {
     expect(coverageTargets('pr').sequence!.size).toBe(PR_KINDS.length ** 2);
   });
 
+  it('covers every target with other seeds too (web-walk.yml walks a new seed each night)', () => {
+    for (const seed of [0, 123456789, 2147483647]) {
+      for (const level of ['pr', 'full'] as const) expect(coverageOf(planWalk(seed, { level }), level).missing, `seed ${seed}, ${level}`).toEqual([]);
+    }
+  });
+
   it('starts every walk by running the inputs it starts with', () => {
     for (const level of ['pr', 'full'] as const) for (const walk of planWalk(PR_SEED, { level }).walks) expect(walk.steps[0]!.kind).toBe(OPENING);
   });

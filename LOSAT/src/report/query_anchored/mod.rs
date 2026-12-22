@@ -1404,7 +1404,8 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
             writer.write_all(b" of query sequence:\n\n")?;
         }
         // A group whose display throws at a read of its rows' letters (`x_PrepareRowData`'s
-        // first step) writes its heading alone (`Sequences::group_unread`).
+        // first step) writes its heading alone (`Sequences::group_unread`): the line above where
+        // the section has more than one group, else nothing.
         if sequences.group_unread(*group) {
             continue;
         }

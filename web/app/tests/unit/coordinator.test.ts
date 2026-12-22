@@ -2009,9 +2009,9 @@ describe('Coordinator.format: outputs made from the archive of a run', () => {
   });
 });
 
-// DECISIONS 66 (Owner 2026-12-22): the results screen reads the headings and alignments of the subjects that the run's stored
-// outfmt 0 does not show from blast_formatter's outfmt 0 of the run's archive, made once per run in the queue of the runs,
-// through the one tool path, kept with the run, and none of its outputs.
+// Line WPUB's DECISIONS 66 (Owner 2026-12-22): the results screen reads the headings and alignments of the subjects
+// that the run's stored outfmt 0 does not show from blast_formatter's outfmt 0 of the run's archive, made once per run
+// in the queue of the runs, through the one tool path, kept with the run, and none of its outputs.
 describe("Coordinator.alignments: the results screen's outfmt 0 text of every subject, made from a run's archive", () => {
   it('makes it once per run, in the queue, with the hit list of the records; not an output; deleted with the run', async () => {
     const engine = new ToolEngine();

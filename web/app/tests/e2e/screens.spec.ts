@@ -276,7 +276,8 @@ for (const size of SIZES) {
     await page.getByTestId('results-dotplot').evaluate((element) => element.scrollIntoView({ block: 'start' }));
     await shoot(page, browserName, size.name, '37-results-hits-dotplot-viewport', false);
 
-    // A subject past the stored outfmt 0, its text from the run's archive (DECISIONS 66): the last subject of run 2, in the engine's order.
+    // A subject past the stored outfmt 0, its text from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22):
+    // the last subject of run 2, in the engine's order.
     await openResults(page, 2);
     await page.getByTestId('results-view-hits').click();
     await page.getByTestId('subject-sort-order').click();

@@ -2,7 +2,7 @@
 // What the lists of the selected query do not show, and why (design §11.2): a dry run, no hits, HSPs
 // hidden by the view filters, a hit list that reached its limit (more subjects may match;
 // it is not said that they do), and which subjects' alignments the run's outfmt 0 holds, the others' being shown from
-// the text that blast_formatter makes from the run's archive (DECISIONS 66).
+// the text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).
 import { computed } from 'vue';
 import { negativeList, noHspReason, sentence, type ResultsState } from '../application/results';
 import { archiveOf } from '../application/run-kept';

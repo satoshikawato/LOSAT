@@ -38,7 +38,8 @@ describe('waitingFor', () => {
   it('names the self-test, which is no run', () => {
     expect(waitingFor([run(1, 'completed'), run(2, 'queued')], undefined, 'preparing')).toBe('Waiting for the self-test');
   });
-  // DECISIONS 66: the outfmt 0 text that the results screen reads (`Coordinator.alignments`) is no output of the run.
+  // Line WPUB's DECISIONS 66 (Owner 2026-12-22): the outfmt 0 text that the results screen reads
+  // (`Coordinator.alignments`) is no output of the run.
   it('names the alignments being made for the results screen as such', () => {
     const making = [{ runId: 'r1', runNumber: 1, value: '0', alignments: true as const, startedAt: 10 }];
     expect(waitingFor([run(1, 'completed'), run(3, 'queued')], making)).toBe('Waiting for the alignments of run 1');

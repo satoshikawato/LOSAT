@@ -1,13 +1,13 @@
-// The outfmt 0 text that blast_formatter makes from a run's archive for the results screen (DECISIONS 66, line
-// WPUB-COLTITLE): with -num_descriptions 0 and -num_alignments at the run's largest hit list, it holds the heading and
-// the alignments of every subject, also those past the stored outfmt 0's -num_alignments. Its index finds them by
-// byte offsets, with the boundaries of the engine's `out0_subject` and `out0` ranges (web/adapter/src/run.rs
-// `RangeRecorder`; LOSAT/src/report/pairwise.rs `write_subject_header`, `write_hsps_or_skips`): a heading runs from
-// its first `>` line to its first section; a section from its ` Score =` line to the next heading or section, or,
-// last in its query or round, to its last alignment line and the two blank lines after it. A `>` line opens a heading
-// only among the subjects: not in a query's title, which NCBI wraps into lines that may start with `>`, up to the
-// query's `Length=` line, nor in a heading's own definition lines, whose titles wrap into lines that may start with
-// anything (`DefinitionLines`). The text is read as
+// The outfmt 0 text that blast_formatter makes from a run's archive for the results screen (line WPUB's DECISIONS 66,
+// Owner 2026-12-22; line WPUB-COLTITLE): with -num_descriptions 0 and -num_alignments at the run's largest hit list, it
+// holds the heading and the alignments of every subject, also those past the stored outfmt 0's -num_alignments. Its
+// index finds them by byte offsets, with the boundaries of the engine's `out0_subject` and `out0` ranges
+// (web/adapter/src/run.rs `RangeRecorder`; LOSAT/src/report/pairwise.rs `write_subject_header`, `write_hsps_or_skips`):
+// a heading runs from its first `>` line to its first section; a section from its ` Score =` line to the next heading
+// or section, or, last in its query or round, to its last alignment line and the two blank lines after it. A `>` line
+// opens a heading only among the subjects: not in a query's title, which NCBI wraps into lines that may start with `>`,
+// up to the query's `Length=` line, nor in a heading's own definition lines, whose titles wrap into lines that may
+// start with anything (`DefinitionLines`). The text is read as
 // latin-1 (a byte is a character), so that its offsets are bytes; a text made with -html is indexed on its HTML
 // bytes (its tags left out of the lines that the index reads). A subject is mapped to the run's records by order
 // (blast_formatter lists queries, rounds, subjects and HSPs in the order of the records; FINDINGS (b), (e)), and only

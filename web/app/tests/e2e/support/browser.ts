@@ -107,12 +107,41 @@ export async function setQuota(page: Page, bytes: number | null): Promise<void> 
   await cdp.detach();
 }
 
-/** Opens the application and waits until its start-up cleanup has finished. */
+/**
+ * How long a page's storage may take to start (`appStarted`), from the page's `load` until the page has read its
+ * status (`storage-status`) and its start-up cleanup is done. The Data worker fetches and runs its code, holds its
+ * session's lock, opens the site's storage (OPFS) and the session's directory, asks for the storage estimate, and
+ * removes the directories of ended sessions: all but the first are the browser's own storage work, whose time follows
+ * the machine's load. In Firefox, under a local load average of 47-53, the cleanup was done 0.45 to 5.0 s after `load`
+ * (median 2.5 s, 10 new pages; OPFS's root alone took up to 2.9 s), and at most 0.3 s after it at 34-39; in Chromium,
+ * and in WebKit (whose test contexts keep results in memory), at most 0.35 s after it at 35-53. Playwright's 5 s ran out
+ * in Firefox under a load of 44-61, the status not there yet, and in 4 of 9 new pages of a Firefox pinned to one CPU
+ * (line WUX, WUX-WMF-OPENAPP, 2026-12-23). The same time as the Data worker's other first work, the describe
+ * (search.ts's ENGINE_DESCRIBE_TIMEOUT), whose time follows the load alike. In a test with Playwright's 30 s, the
+ * test's own limit comes first.
+ */
+export const STORAGE_START_TIMEOUT = 60_000;
+
+/** Opens the application in a new page of `context` and waits until it has started (`appStarted`). */
 export async function openApp(context: BrowserContext): Promise<Page> {
   const page = await context.newPage();
   await navigate(page, '/');
-  await expect(page.getByTestId('storage-status')).toHaveAttribute('data-cleanup', 'done');
+  await appStarted(page);
   return page;
+}
+
+/**
+ * Waits until the application of `page`, which `navigate` has just opened, has started, in the order of its steps. It
+ * has mounted by the page's `load`, which `navigate` waits for (main.ts mounts it as the page's code runs), so that is
+ * checked within Playwright's own 5 s; then its storage has started within STORAGE_START_TIMEOUT: the status has been
+ * read (else "element(s) not found"), and the start-up cleanup is done (else the state it stays in, `pending`). A start
+ * that never ends fails at the step that does not come.
+ */
+export async function appStarted(page: Page): Promise<void> {
+  await expect(page.getByTestId('tab-search'), 'the application has mounted').toBeAttached();
+  await expect(page.getByTestId('storage-status'), 'the storage has started').toHaveAttribute('data-cleanup', 'done', {
+    timeout: STORAGE_START_TIMEOUT,
+  });
 }
 
 /**

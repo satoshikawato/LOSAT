@@ -3863,4 +3863,5 @@ of the rank fails where the alignment's read ranks every row's ids, before any m
 its post and exception report, no warning). The rows `db.sre.rps.*` (`../../db_search_manifest/rpsblast.sre.tsv`, 2026-12-23) search
 `rps_mini` (`rps/`) with `qg.fa` and a value NCBI cannot read: with `-parse_deflines` the query's read fails at its
 `gi` (NCBI's FASTA reader's query error, exit 1); read without it, the query and the database's ids hold no `gi`
-and the variable is never read.
+and the variable is never read. The rows `db.sre.rpt.*` (`../../db_search_manifest/rpstblastn.sre.tsv`) are those of
+`rpstblastn` with `qgx.fna`, the letters of `qx.fna` under the ids of a `gi` (`gi|9|emb|AJ009999.1|`).

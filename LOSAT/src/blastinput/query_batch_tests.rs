@@ -299,8 +299,9 @@ fn a_query_scope_keeps_the_keys_that_its_readers_read() {
 /// Probe of line RG-XT item pp-names-distinct-bioseq (NCBI BLAST+ 2.17.0, `-parse_deflines`; blastp
 /// with `-subject`, the rows `db.ppn.*` in the other programs): a query whose ids an earlier query
 /// of its scope has by their own key alone (`seqid::relation::QueryHandles`: the accession with
-/// another name, release, alternative or version presence; `lcl|05` after `lcl|5`) is a Bioseq of
-/// its own: NCBI's reader counts it by its own letters and searches them. One of the same handle
+/// another name, release, alternative or version presence) is a Bioseq of its own: NCBI's reader
+/// counts it by its own letters and searches them, as it does `lcl|05` after `lcl|5` (a string tag
+/// with a leading zero, a key of its own, as before this item). One of the same handle
 /// (a name in another case, `gb|` and `emb|` of an accession that packs, `pgp|` and `pat|`, the
 /// Seq-loc id `gi|5` of both) counts the earlier record's. A record whose Seq-loc id is held by its
 /// own key alone and whose other id is an earlier record's stays LOSAT's refusal (`Meets::Other`;

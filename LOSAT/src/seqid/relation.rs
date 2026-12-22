@@ -1064,8 +1064,9 @@ impl ScopeIndex {
 /// Whether the own key of `id` (`defline_set::scope_keys`) also holds the ids of other handles
 /// than its own (`CSeq_id_Handle`, [`exact_handle_key`]): a text id with an accession (the
 /// accession with its version: with a name or without, another name or release, another
-/// alternative), a local or general tag of a number (`id 123` and `str "123"`, `str "0123"`) and
-/// a patent (its `number` and its `app-number`). The one owner of that rule: the finds of
+/// alternative), a local or general tag of a number (`id 123` and `str "123"`; `str "0123"` is a
+/// string of its own key, `object_id_number`) and a patent (its `number` and its `app-number`).
+/// The one owner of that rule: the finds of
 /// [`ScopeIndex::finds_first_added_own`] and the reader's handles ([`QueryHandles`]) ask it.
 pub(crate) fn own_key_merges(id: &ParsedSeqId) -> bool {
     match id {
@@ -2171,11 +2172,13 @@ impl QueryIndex {
 /// ids (`FindBestChoice` with `BestRank`), in the scope (`GetLength`); the scope finds the Bioseq
 /// of an id by its handle first (`x_FindBestTSE` of the exact handle, the first added of the
 /// Bioseqs that hold it), and the record itself holds it. So a record repeats an earlier one only
-/// where that record holds the handle itself: `gb|X.1|KCNB` after `gb|X.1|KCNA`, `ref|X.1|` after
-/// `gb|X.1|` or `lcl|05` after `lcl|5` is a Bioseq of its own, though the own key of each pair is
-/// one (NCBI BLAST+ 2.17.0, probe of the item: blastp, blastn, blastx, tblastn and deltablast
-/// search the second record's own letters; `gb|X.1|kcna` after `gb|X.1|KCNA` and `emb|X.1|` after
-/// `gb|X.1|`, one handle each, the first record's). The ids of other handles hold nothing here.
+/// where that record holds the handle itself: `gb|X.1|KCNB` after `gb|X.1|KCNA` or `ref|X.1|`
+/// after `gb|X.1|` is a Bioseq of its own, though the own key of each pair is one (NCBI BLAST+
+/// 2.17.0, probe of the item: blastp, blastn, blastx, tblastn and deltablast search the second
+/// record's own letters; `gb|X.1|kcna` after `gb|X.1|KCNA` and `emb|X.1|` after `gb|X.1|`, one
+/// handle each, the first record's), as is a local `id 5` after `str "5"` (one own key, two
+/// handles; a FASTA defline reads `lcl|5` as `id 5`, `lcl|05` as a string of its own key). The
+/// ids of other handles hold nothing here.
 /// Kept apart from the scope's [`QueryIndex`], whose keys a scope of one batch keeps for the run
 /// ([`QueryIndex::finish`]): these go with the scope.
 #[derive(Clone, Debug, Default)]

@@ -316,36 +316,42 @@ fn finds_first_added_takes_the_ids_own_handle_first() {
 // finds an earlier query record by the handle of an id whose own key holds other handles too, so a
 // record of another handle under the same own key is new to it; `add` tells where an earlier
 // record holds the own key and not the handle (the XML label's `CSeq_id::Match` may still take it).
+// A local tag's two forms (`str "5"`, `id 5`) share the own key and are two handles; `lcl|05` is a
+// string of its own key (`sx_ParseLocalStrId` takes no leading zero), which holds nothing else.
 #[test]
 fn query_handles_find_an_earlier_record_by_its_handle_alone() {
     let mut index = QueryIndex::default();
     let mut handles = QueryHandles::default();
-    let mut add = |item: usize, text: &str| {
-        let added = id(text);
-        let own = OwnKeys::of(&added);
-        index.add_keys(item, own.keys(), &added);
-        handles.add(item, &added, own.keys(), &index)
+    let mut add = |item: usize, added: &ParsedSeqId| {
+        let own = OwnKeys::of(added);
+        index.add_keys(item, own.keys(), added);
+        handles.add(item, added, own.keys(), &index)
     };
-    assert!(!add(0, "gb|KCW99999.1|KCNA"));
-    assert!(add(1, "gb|KCW99999.1|KCNB"));
-    assert!(!add(2, "gb|KCW99999.1|kcna"), "the first record's handle");
-    assert!(!add(3, "lcl|05"), "no earlier own key");
-    assert!(add(4, "lcl|5"));
-    for (text, first) in [
-        ("gb|KCW99999.1|KCNA", Some(0)),
-        ("gb|kcw99999.1|kcna", Some(0)),
-        ("gb|KCW99999.1|KCNB", Some(1)),
-        ("emb|KCW99999.1|KCNB", None),
-        ("gb|KCW99999.1|", None),
-        ("lcl|05", Some(3)),
-        ("lcl|5", Some(4)),
+    let str5 = ParsedSeqId::Local(ObjectId::Str(b"5".to_vec()));
+    assert!(!add(0, &id("gb|KCW99999.1|KCNA")));
+    assert!(add(1, &id("gb|KCW99999.1|KCNB")));
+    assert!(
+        !add(2, &id("gb|KCW99999.1|kcna")),
+        "the first record's handle"
+    );
+    assert!(!add(3, &str5), "no earlier own key");
+    assert!(add(4, &id("lcl|5")), "the other form of a tag");
+    for (held, first) in [
+        (id("gb|KCW99999.1|KCNA"), Some(0)),
+        (id("gb|kcw99999.1|kcna"), Some(0)),
+        (id("gb|KCW99999.1|KCNB"), Some(1)),
+        (id("emb|KCW99999.1|KCNB"), None),
+        (id("gb|KCW99999.1|"), None),
+        (str5.clone(), Some(3)),
+        (id("lcl|5"), Some(4)),
     ] {
-        assert_eq!(handles.first_holder(&id(text), 0), first, "{text}");
+        assert_eq!(handles.first_holder(&held, 0), first, "{held:?}");
     }
     // An id whose own key is its handle: the own key's first record.
-    assert!(!own_key_merges(&id("gb||KCNA")));
-    assert_eq!(handles.first_holder(&id("gb||KCNA"), 7), Some(7));
-    assert_eq!(handles.first_holder(&id("lcl|abc"), 7), Some(7));
+    for alone in ["gb||KCNA", "lcl|abc", "lcl|05"] {
+        assert!(!own_key_merges(&id(alone)), "{alone}");
+        assert_eq!(handles.first_holder(&id(alone), 7), Some(7), "{alone}");
+    }
 }
 
 // Fix round 2 of item L2Q of line RG-F3 (review R-L2Q-2b H-A; probes `lc1`, `lc3`, `gn1`, `pt1` and

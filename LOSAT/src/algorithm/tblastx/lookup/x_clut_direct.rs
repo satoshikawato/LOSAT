@@ -161,17 +161,21 @@ mod x_clut_par;
 pub(crate) use x_clut_par::{x_take_on_board, XBuildBoard};
 
 // No NCBI counterpart: scheduling only. Without the pool's threads there is no board to post on: the
-// build runs on its thread as it would without one (`x_clut_par.rs`, build board).
-#[cfg(not(all(
+// build runs on its thread as it would without one (`x_clut_par.rs`, build board). Its one user,
+// BLASTX's subject flow (`x_subject_flow.rs`), is compiled only with `parallel`, so the stub is
+// compiled only where `parallel` is on and `x_clut_par` is not (single-threaded Wasm).
+#[cfg(all(
     feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-)))]
+    target_arch = "wasm32",
+    not(feature = "wasm-threads")
+))]
 pub(crate) struct XBuildBoard;
 
-#[cfg(not(all(
+#[cfg(all(
     feature = "parallel",
-    any(not(target_arch = "wasm32"), feature = "wasm-threads")
-)))]
+    target_arch = "wasm32",
+    not(feature = "wasm-threads")
+))]
 impl XBuildBoard {
     pub(crate) fn new() -> Self {
         Self
@@ -183,6 +187,10 @@ impl XBuildBoard {
 
     pub(crate) fn build<R>(&self, f: impl FnOnce() -> R) -> R {
         f()
+    }
+
+    pub(crate) fn posted_passes(&self) -> usize {
+        0
     }
 }
 pub(crate) use x_clut_block::{

@@ -451,7 +451,7 @@ pub(super) fn run(
         }
         Ok(())
     });
-    super::super::x_timing::subject_flow(x_t, tasks as u64, ahead.counts());
+    super::super::x_timing::subject_flow(x_t, tasks as u64, ahead.counts(), 0);
     result
 }
 
@@ -568,8 +568,9 @@ impl XSetups<'_> {
     }
 
     // No NCBI counterpart: chunk `c`'s setup for a helper that took one of its tasks, waited for
-    // while the loop's thread makes it (a setup takes a few milliseconds), the helper taking parts
-    // of its lookup table's build from the board meanwhile.
+    // while the loop's thread makes it (a large chunk's table takes seconds even in parts), the
+    // helper taking items of its lookup table's build from the board meanwhile, and spinning, then
+    // yielding, through the build's serial steps.
     fn get(&self, c: usize) -> XGot {
         let (mut idle, mut drained) = (0u32, 0usize);
         loop {
@@ -658,8 +659,9 @@ impl XCrossScratch {
 /// that the helpers that take the first of them wait for the setup there and take its parts. This
 /// thread makes the sink calls of the loop in its order: per chunk `chunk_start`, the subjects as
 /// `run` hands them, `chunk_end`; a chunk without a valid context gets `chunk_start` only; a setup
-/// that fails returns its error after that chunk's `chunk_start`. A task's value depends on its chunk and subjects alone (module
-/// comment), so only which thread computes what, and when, changes.
+/// that fails returns its error after that chunk's `chunk_start`. A task's value depends on its
+/// chunk and subjects alone (module comment), so only which thread computes what, and when,
+/// changes.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_chunks(
     k: usize,
@@ -796,7 +798,12 @@ pub(super) fn run_chunks(
         }
         Ok(())
     });
-    super::super::x_timing::subject_flow(x_t, total as u64, ahead.counts());
+    super::super::x_timing::subject_flow(
+        x_t,
+        total as u64,
+        ahead.counts(),
+        setups.board.posted_passes() as u64,
+    );
     result
 }
 

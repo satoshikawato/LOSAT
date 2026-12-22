@@ -234,9 +234,11 @@ use std::ops::RangeInclusive;
 /// with it instead of once per thread, `blastx/x_seed_diag.rs`) joined the set in the pull request
 /// that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCHUNKCROSS` (BLASTX's chunks of a split query searched one after another with the
-/// subject flow run as one flow of tasks across the chunks, each chunk's setup made once by the
-/// first thread that needs it or ahead by a helper, `blastx/x_subject_flow.rs`) joined the set in
-/// the pull request that added it, after it was verified and timed with it on and off.
+/// subject flow run as one flow of tasks across the chunks, each chunk's setup made by the loop's
+/// thread when it reaches the chunk, one alive at a time, its lookup table built in parts on a
+/// build board by that thread and the helpers waiting for the setup, `blastx/x_subject_flow.rs`)
+/// joined the set in the pull request that added it, after it was verified and timed with it on
+/// and off.
 /// `LOSAT_X_BXTASKRES` (BLASTX's subject flow cutting its tasks by residues as well as by subjects,
 /// `blastx/x_subject_flow.rs`) joined the set in the pull request that added it, after it was
 /// verified and timed with it on and off.

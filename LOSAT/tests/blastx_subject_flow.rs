@@ -443,10 +443,11 @@ fn the_chunks_of_a_split_query_take_the_flow_one_after_another() {
 // Item M8-FIX-DPPX7 of line RG-X: the flow across chunks builds each chunk's lookup table when the
 // loop's thread reaches the chunk, its parts taken by the helpers that wait for the chunk's setup
 // (a build board, `x_clut_par.rs`). Six chunks at 2 to 16 threads, inside the capped batch flow
-// (helpers that leave once every task is claimed) and with the build's `par_iter` passes
-// (LOSAT_X_BPLKPFLAT=0 with LOSAT_X_BPFFILL=0) give the one-thread report and take one flow across
-// the chunks, each search within a time bound, so that a deadlock fails the test instead of hanging
-// it.
+// (helpers that leave once every task is claimed) and with the count-and-fill builder in parts
+// (LOSAT_X_BPFFILL=0) give the one-thread report and take one flow across the chunks, each search
+// within a time bound, so that a deadlock fails the test instead of hanging it. Every chunk's build
+// in parts posts its passes on the board (`board=` of the flow's LOSAT_TIMING line, at least one
+// per chunk); with LOSAT_X_BXBUILDPAR=0 (one part) none is posted.
 #[test]
 fn every_chunk_of_the_flow_builds_its_table_on_the_flows_threads() {
     let dir = std::env::temp_dir().join(format!(
@@ -499,11 +500,10 @@ fn every_chunk_of_the_flow_builds_its_table_on_the_flows_threads() {
         (8, &[][..]),
         (16, &[][..]),
         (4, &[("LOSAT_X_BXUNITCAP", "2")][..]),
-        (
-            4,
-            &[("LOSAT_X_BPLKPFLAT", "0"), ("LOSAT_X_BPFFILL", "0")][..],
-        ),
+        (4, &[("LOSAT_X_BPFFILL", "0")][..]),
+        (4, &[("LOSAT_X_BXBUILDPAR", "0")][..]),
     ] {
+        let one_part = env.contains(&("LOSAT_X_BXBUILDPAR", "0"));
         let mut env = env.to_vec();
         env.push(("LOSAT_TIMING", "1"));
         let (report, stderr) = bounded(threads, &env);
@@ -516,6 +516,15 @@ fn every_chunk_of_the_flow_builds_its_table_on_the_flows_threads() {
             1,
             "threads {threads} {env:?}"
         );
+        let passes = timing(&stderr, "blastx_subject_flow", "board");
+        if one_part {
+            assert_eq!(passes, 0, "threads {threads} {env:?}: a pass on the board");
+        } else {
+            assert!(
+                passes >= 6,
+                "threads {threads} {env:?}: {passes} passes on the board for 6 chunks"
+            );
+        }
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }

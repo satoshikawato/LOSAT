@@ -498,7 +498,9 @@ where
                 let _finish = Finish(ahead);
                 // A helper that starts on this thread (inside a wait of the pool in `body`, which
                 // takes this thread's own tasks first) would wait for the loop's end on the loop's
-                // own thread, so it does nothing there.
+                // own thread, so it does nothing there. No such wait is known in the bodies (the
+                // table builds of BLASTX's flow across chunks run on a build board,
+                // `x_clut_par.rs`); this keeps one, should it come, from deadlocking.
                 let owner = rayon::current_thread_index();
                 let mut spawned = false;
                 for mut scratch in scratches {

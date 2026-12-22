@@ -1743,8 +1743,10 @@ fn a_refused_allocation_ends_the_parallel_build_out_of_memory() {
 // Item M8-FIX-DPPX7 of line RG-X: on a build board (`XBuildBoard`) the one-latch passes, the gang's
 // passes and `x_take_on_board`'s loops make each item once, in order, while threads that wait for
 // the build (as the flow's helpers wait for a chunk's setup) take items of the open pass; a pass an
-// item would post runs on that item's thread alone; a panic in an item passes on and leaves no
-// thread waiting. Outside a build nothing is posted on a board.
+// item would post runs on that item's thread alone; a panic in an item (of the one-latch pass, item
+// 0 or 37, or of the gang's first pass only, item 50) passes on and leaves no thread waiting.
+// Outside a build nothing is posted on a board. A case that hangs ends the process within 120 s,
+// naming the case (a watchdog thread), instead of running to the shard's timeout.
 #[test]
 fn a_build_board_shares_its_passes_with_the_threads_waiting_for_the_build() {
     struct Done<'a>(&'a AtomicBool);
@@ -1755,7 +1757,23 @@ fn a_build_board_shares_its_passes_with_the_threads_waiting_for_the_build() {
     }
     assert!(!x_take_on_board(&|| true), "no board outside a build");
     for joiners in [0usize, 1, 3, 7] {
-        for bad in [None, Some(0usize), Some(37)] {
+        for bad in [None, Some(0usize), Some(37), Some(50)] {
+            let case = format!("joiners {joiners}, bad {bad:?}");
+            let (ended, watched) = std::sync::mpsc::channel::<()>();
+            let watchdog = {
+                let case = case.clone();
+                std::thread::spawn(move || {
+                    if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                        watched.recv_timeout(std::time::Duration::from_secs(120))
+                    {
+                        eprintln!("build board HANG: {case}: no end within 120 s");
+                        std::process::exit(3);
+                    }
+                })
+            };
+            // The building thread's items wait for a joiner's item until this deadline at most (a
+            // minute for the whole case), so that a join that never takes an item fails the case.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
             let board = XBuildBoard::new();
             let done = AtomicBool::new(false);
             let builder = std::thread::current().id();
@@ -1776,14 +1794,12 @@ fn a_build_board_shares_its_passes_with_the_threads_waiting_for_the_build() {
                     }
                     let _done = Done(&done);
                     board.build(|| {
-                        // An item on the building thread waits (a minute at most) until a joiner
-                        // has made one, so that the joiners are seen to take items.
+                        // An item on the building thread waits (until the case's deadline at most)
+                        // until a joiner has made one, so that the joiners are seen to take items.
                         let item = |index: usize| {
                             if std::thread::current().id() != builder {
                                 elsewhere.fetch_add(1, Ordering::Relaxed);
                             } else if joiners > 0 {
-                                let deadline =
-                                    std::time::Instant::now() + std::time::Duration::from_secs(60);
                                 while elsewhere.load(Ordering::Relaxed) == 0
                                     && std::time::Instant::now() < deadline
                                 {
@@ -1835,7 +1851,8 @@ fn a_build_board_shares_its_passes_with_the_threads_waiting_for_the_build() {
                     })
                 })
             }));
-            let case = format!("joiners {joiners}, bad {bad:?}");
+            drop(ended);
+            watchdog.join().unwrap();
             match (bad, outcome) {
                 (None, Ok((latched, (first, last), posted))) => {
                     let made = |items: usize| (0..items).map(|i| i * 3).collect::<Vec<_>>();

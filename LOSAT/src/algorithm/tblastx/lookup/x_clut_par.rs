@@ -825,6 +825,10 @@ pub(super) struct XGang {
     /// Whether a pass is open (`XGangSlot::take` is set; set and cleared under `slot`), for the
     /// joiners of a build board (`XGang::join`).
     open: AtomicBool,
+    /// Whether an item of the open or closing pass unwound on a helper or joiner (set before it
+    /// leaves `inside`, cleared when a pass is posted), so that the poster does not go on with the
+    /// pass's incomplete results (`XGang::post`).
+    unwound: AtomicBool,
 }
 
 /// The pass a gang's helpers may join.
@@ -842,7 +846,9 @@ struct XGangSlot {
 struct XTake(*const (dyn Fn() -> bool + Sync));
 
 // SAFETY: the loop is `Sync` (several threads call it at once), and the pointer is dereferenced only
-// by a helper that joined the pass while it was open (`XGang::serve`), which `XGang::pass` waits for.
+// by a helper or a build board's joiner that joined the pass while it was open (`XGang::serve`,
+// `XGang::join`), which the pass's poster waits for before the loop is dropped (`XGang::post`, by
+// `XGangPassOpen`).
 unsafe impl Send for XTake {}
 
 impl XGang {
@@ -860,6 +866,7 @@ impl XGang {
             inside: AtomicUsize::new(0),
             alive: AtomicUsize::new(0),
             open: AtomicBool::new(false),
+            unwound: AtomicBool::new(false),
         }
     }
 
@@ -933,7 +940,7 @@ impl XGang {
         {
             // Leaves the pass also when an item unwinds, so that the caller's wait ends and the
             // scope passes the panic on (no seat is posted again then).
-            let _left = XGangLeave(self, &self.inside);
+            let _left = XGangPassLeave(self);
             // SAFETY: the helper joined the pass while it was open (above, under the lock), and
             // `XGang::pass` keeps the loop alive until `inside` is 0.
             unsafe { (*take.0)() };
@@ -1010,7 +1017,9 @@ impl XGang {
     /// Posts the pass whose item loop is `take` (the last pass if `last`), runs the loop on this
     /// thread, then closes the pass to new helpers and waits for those in it. Inside an item of a
     /// build board's pass (`XInPass`: an item that would post a pass of its own, never expected) it
-    /// runs `take` on this thread alone.
+    /// runs `take` on this thread alone. If an item unwound on a helper or joiner (whose scope
+    /// passes that panic on), it panics too, naming that, once the pass has closed: the pass's
+    /// results are incomplete. Which of the two panics the scopes pass on first is not fixed.
     fn post(&self, take: &(dyn Fn() -> bool + Sync), last: bool) {
         if X_IN_PASS.with(Cell::get) {
             take();
@@ -1030,13 +1039,20 @@ impl XGang {
             slot.generation += 1;
             slot.take = Some(erased);
             slot.closed |= last;
+            self.unwound.store(false, Ordering::Relaxed);
             self.generation.store(slot.generation, Ordering::Release);
             self.open.store(true, Ordering::Release);
         }
-        let _open = XGangPassOpen(self);
+        let open = XGangPassOpen(self);
         self.posted.notify_all();
-        let _in_pass = XInPass::enter();
+        let in_pass = XInPass::enter();
         take();
+        drop(in_pass);
+        // Closes the pass and waits for the helpers in it (each marks `unwound` before it leaves).
+        drop(open);
+        if self.unwound.load(Ordering::Acquire) {
+            panic!("an item of a pass of the table's build panicked on another thread");
+        }
     }
 
     /// A build board's joiner (`XBuildBoard::join`): takes items of the open pass, if any, until
@@ -1060,7 +1076,7 @@ impl XGang {
             }
         };
         // Leaves the pass also when an item unwinds, so that the poster's wait ends.
-        let _left = XGangLeave(self, &self.inside);
+        let _left = XGangPassLeave(self);
         let _in_pass = XInPass::enter();
         // SAFETY: the joiner joined the pass while it was open (above, under the lock), and the
         // poster (`XGang::post`) keeps the loop alive until `inside` is 0.
@@ -1077,6 +1093,19 @@ struct XGangLeave<'g>(&'g XGang, &'g AtomicUsize);
 impl Drop for XGangLeave<'_> {
     fn drop(&mut self) {
         self.0.leave(self.1);
+    }
+}
+
+/// Leaves the open or closing pass of a gang (`inside`) when dropped, marking it `unwound` first if
+/// an item unwinds on this thread (`XGang::serve`, `XGang::join`).
+struct XGangPassLeave<'g>(&'g XGang);
+
+impl Drop for XGangPassLeave<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.unwound.store(true, Ordering::Release);
+        }
+        self.0.leave(&self.0.inside);
     }
 }
 
@@ -1184,9 +1213,12 @@ fn x_with_board<R>(f: impl FnOnce(Option<&XGang>) -> R) -> R {
 /// posted here, and the flow's threads waiting for that setup take their items (`join`), in place of
 /// tasks of the pool. The building thread takes items itself and, once every item is taken, waits
 /// for the joiners inside the pass (not in a wait of the pool), so a flow helper that is not
-/// started yet never runs there. The waits cannot deadlock: an item runs no pass of the pool (one
-/// that would runs on its thread alone, `XGang::post`) and depends only on its inputs, and a joiner
-/// takes only items of a pass that is open.
+/// started yet never runs there. The waits cannot deadlock: an item of BLASTX's table builds runs
+/// no pass of the pool (the builds' passes are the one-latch pass, the gang's passes and
+/// `x_claimed`, each of which, inside an item, runs on its thread alone, `XGang::post`; a
+/// `par_iter` or `rayon::join` in an item would wait in the pool, and none is reachable there) and
+/// depends only on its inputs, and a joiner takes only items of a pass that is open. An item that
+/// panics on a joiner makes the building thread panic too once the pass has closed (`XGang::post`).
 pub(crate) struct XBuildBoard(XGang);
 
 impl XBuildBoard {
@@ -1205,6 +1237,12 @@ impl XBuildBoard {
     pub(crate) fn build<R>(&self, f: impl FnOnce() -> R) -> R {
         let _board = XOnBoard::set(&self.0);
         f()
+    }
+
+    /// The passes posted on the board so far (its generation: a board is never closed), for the
+    /// flow's `LOSAT_TIMING` line (`blastx/x_timing.rs` `subject_flow`).
+    pub(crate) fn posted_passes(&self) -> usize {
+        self.0.generation.load(Ordering::Acquire)
     }
 }
 

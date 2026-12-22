@@ -212,9 +212,11 @@ LOSAT_X_NEWTONEXACT_PROF
   wave; `busy` adds the tasks' times, `longest` each wave's longest task, `latest_start` / `last_end` each wave's
   latest task start / end after the wave began: `longest` near `wall` with `busy` well below `wall x threads` is uneven
   work);
-  `[TIMING] blastx_subject_flow: loops=N tasks=N ahead=N taken=N wall ..` (`LOSAT_X_BXSUBJFLOW`, below: the
+  `[TIMING] blastx_subject_flow: loops=N tasks=N ahead=N taken=N board=N wall ..` (`LOSAT_X_BXSUBJFLOW`, below: the
   subject loops run as a flow, their tasks, those searched ahead of the loop (by a helper, or by the loop's thread while
-  it waited for a helper's task) and those of them the loop took (it searched the others itself at their turn), and
+  it waited for a helper's task) and those of them the loop took (it searched the others itself at their turn), the
+  passes of the chunks' table builds posted on the build board of the flow across chunks (`LOSAT_X_BXCHUNKCROSS` with
+  `LOSAT_X_BXBUILDPAR`, `x_clut_par.rs` `XBuildBoard`; 0 for a flow over one chunk or a build in one part), and
   the wall time, which is the batch line's `scan_par`, the hand-over to the sink included);
   `[TIMING] blastx_batch_side:` / `blastx_batch_alone: batches=N query_setup .. setup .. chunks_par .. lookup .. scan_par .. scan_inline .. replay .. chunk_end .. batch_end .. sum ..`
   (the stages of a query batch in the order they run; `side` = batches searched on one thread beside others, times
@@ -7848,17 +7850,22 @@ Scheduling (each value computed by one thread with the original function; order 
   `search::search_core` would search two or more chunks of a split query one after another, each with the subject
   flow, which by default is `LOSAT_X_BXCHUNKFLOW`'s in-order case): the chunks run as one flow of tasks across the
   chunks (`x_subject_flow::run_chunks`). Task `c x tasks + t` is task `t` (64 subjects) of chunk `c`; the helpers
-  search up to 16 tasks per thread ahead of the loop's thread across a chunk's end, so they no longer stop at each
-  chunk's end while that thread hands the chunk's last tasks to the sink and sets up the next chunk (before: one
+  search up to 16 tasks per thread ahead of the loop's thread within its chunk (before the switch: one
   `utils::xahead` loop per chunk with 4 tasks per thread ahead, then the next chunk's Karlin blocks and lookup table
-  on that thread alone). The tasks offered are those of the loop thread's chunk and the next one. A chunk's setup
-  (the loop's statements before its subject loop: `score_block`, the lookup table, the loop thread's diagonal
-  table, `subject_parameters`; a function of the chunk alone) is made once, on one thread, by the first thread
-  that needs it or ahead by a helper within 2 x threads tasks of the end of the loop thread's chunk, so at most two
-  chunks' setups are alive at a time. The first chunk's is made before the helpers start, its lookup table in one
-  part per thread (at most 8) on the idle pool (the partitioned build of `LOSAT_X_BXBUILDPAR`); a later one is not
-  built in parts, because a helper waiting at the end of such a build for a part another thread took could run a
-  helper loop not yet started and wait there for the setup it is building. Exactness: a task's value depends on its chunk and subjects alone (the module
+  on that thread alone). A chunk's setup (the loop's statements before its subject loop: `score_block`, the lookup
+  table, the loop thread's diagonal table, `subject_parameters`; a function of the chunk alone) is made by the loop's
+  thread when it reaches the chunk, once it has ended the chunk before, so one chunk's setup is alive at a time. The
+  tasks offered are those of the loop thread's chunk only, offered once its setup is being made: the helpers stop at
+  each chunk's end while the loop's thread hands the chunk's last tasks to the sink, and those that take the next
+  chunk's first tasks wait for its setup. Every chunk's lookup table is built in one part per thread (at most 8; the
+  partitioned build of `LOSAT_X_BXBUILDPAR`): the build's passes are posted on a build board (`x_clut_par.rs`
+  `XBuildBoard`), whose items the loop's thread and the helpers waiting for the setup take, in place of tasks of the
+  pool, so no helper loop not yet started runs inside the build and waits there for the setup it is building; the
+  `board=N` field of the flow's `LOSAT_TIMING` line counts the passes posted (item M8-FIX-DPPX7 of line RG-X, pull
+  request #2229; before it a chunk's setup was made by the first thread that needed it or ahead by a helper within
+  2 x threads tasks of the end of the loop thread's chunk, at most two setups alive at a time, and only the first
+  chunk's table was built in parts, so a split query's later tables were built on one thread; the measurements below
+  are of that form, whose helpers searched across a chunk's end). Exactness: a task's value depends on its chunk and subjects alone (the module
   comment's argument for the diagonal tables holds across chunks), the loop's thread makes the sink calls in the
   serial loop's order (per chunk `chunk_start`, its subjects, `chunk_end`; a chunk without a valid context gets
   `chunk_start` only), and a setup that fails returns its error after that chunk's `chunk_start`, where the loop met

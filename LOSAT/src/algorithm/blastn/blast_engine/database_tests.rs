@@ -1265,10 +1265,6 @@ fn open_with_taxdb(name: &str, taxdb: Option<&str>, cwd: &std::path::Path) -> Bl
         .unwrap();
     let parsed_seqids = db.has_parsed_seqids().unwrap();
     BlastnDatabase {
-        metadata: std::sync::OnceLock::from(SubjectMetadata {
-            db_len_total: db.total_length() as i64,
-            db_num_seqs: db.num_seqs() as i32,
-        }),
         formatter_reads: shared::FormatterReads::filled(parsed_seqids, db.statistics().unwrap()),
         db,
         name: name.as_bytes().to_vec(),

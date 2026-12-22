@@ -219,12 +219,36 @@ pub(super) fn combine_path(one: &[u8], two: &[u8]) -> Vec<u8> {
     if one.is_empty() || is_rooted(two) {
         return two.to_vec();
     }
-    let mut out = one.to_vec();
+    // One allocation: the room of the separator and of `two` is reserved with `one`.
+    let mut out = Vec::with_capacity(one.len() + 1 + two.len());
+    out.extend_from_slice(one);
     if out.last() != Some(&SEPARATOR) {
         out.push(SEPARATOR);
     }
     out.extend_from_slice(two);
     out
+}
+
+/// Whether [`combine_path`] of `one` and `two` is `path`, told without making it.
+pub(super) fn combines_to(one: &[u8], two: &[u8], path: &[u8]) -> bool {
+    if two.is_empty() {
+        return one == path;
+    }
+    if one.is_empty() || is_rooted(two) {
+        return two == path;
+    }
+    let Some(rest) = path.strip_prefix(one) else {
+        return false;
+    };
+    let rest = if one.last() == Some(&SEPARATOR) {
+        rest
+    } else {
+        match rest.split_first() {
+            Some((&byte, rest)) if byte == SEPARATOR => rest,
+            _ => return false,
+        }
+    };
+    rest == two
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdblmdbset.cpp:235-240
@@ -547,9 +571,12 @@ pub(crate) type DbFiles = (Vec<Vec<u8>>, Vec<Vec<u8>>);
 /// (`x_Tokenize`'s `FixDelimiters`, [`fix_delimiters`]: on Unix a `\` separates folders as a `/`
 /// does, so `b\db` names `db` in `b`). It says whether the database a look-up found lies there
 /// and which of its volumes and alias files do, however each path spells that folder (its
-/// identity), each folder read once.
-pub(crate) struct OutputFolder {
-    folder: PathBuf,
+/// identity), each folder read once. The folder is made at the first comparison
+/// ([`Self::compare`]): a removal that compares none (makeblastdb's, or makeprofiledb's of a name
+/// found by its spelling, without a volume of the current directory noted) makes nothing.
+pub(crate) struct OutputFolder<'n> {
+    name: &'n [u8],
+    folder: Option<PathBuf>,
     ids: FolderIds,
 }
 
@@ -568,11 +595,12 @@ pub(crate) enum FoundOutside {
     Split,
 }
 
-impl OutputFolder {
-    /// The output's folder of the database name `name`.
-    fn of(name: &[u8]) -> Self {
+impl<'n> OutputFolder<'n> {
+    /// The output's folder of the database name `name` (made when it is first compared).
+    fn of(name: &'n [u8]) -> Self {
         Self {
-            folder: folder_of(&path_of_bytes(&fix_delimiters(name))).to_path_buf(),
+            name,
+            folder: None,
             ids: FolderIds::default(),
         }
     }
@@ -580,7 +608,7 @@ impl OutputFolder {
     /// [`Self::removing`] under makeprofiledb's rule: the output's folder where the database found
     /// lies outside it, else `None`.
     #[cfg(test)]
-    pub(crate) fn outside(name: &[u8], found: &Found) -> Option<Self> {
+    pub(crate) fn outside(name: &'n [u8], found: &Found) -> Option<Self> {
         let (output, outside) = Self::removing(name, found, FoundOutside::Split);
         outside.then_some(output)
     }
@@ -595,7 +623,7 @@ impl OutputFolder {
     /// directory as NCBI's look-up spells it, on Unix `c\d` searched as `c/d`): then no folder is
     /// read. Else the folders' identities tell (a directory of `BLASTDB` or of the registry's
     /// entry may also be the output's folder).
-    pub(crate) fn removing(name: &[u8], found: &Found, rule: FoundOutside) -> (Self, bool) {
+    pub(crate) fn removing(name: &'n [u8], found: &Found, rule: FoundOutside) -> (Self, bool) {
         let mut output = Self::of(name);
         let outside = rule == FoundOutside::Split
             && !found.by_spelling
@@ -607,7 +635,11 @@ impl OutputFolder {
     /// identity.
     fn compare(&mut self, folder: &Path) -> (bool, Option<FolderIdentity>) {
         let identity = self.ids.of(folder);
-        let here = self.ids.of(&self.folder);
+        let name = self.name;
+        let own = self
+            .folder
+            .get_or_insert_with(|| folder_of(&path_of_bytes(&fix_delimiters(name))).to_path_buf());
+        let here = self.ids.of(own);
         (identity.is_some() && identity == here, identity)
     }
 
@@ -741,6 +773,13 @@ impl Found {
 fn ncbi_cwd() -> PathBuf {
     crate::blastinput::ncbi_environment::ncbi_cwd()
         .map(PathBuf::from)
+        .unwrap_or_default()
+}
+
+/// [`ncbi_cwd`] as bytes, taken from the string that `getcwd` gave (no copy on Unix).
+fn ncbi_cwd_bytes() -> Vec<u8> {
+    crate::blastinput::ncbi_environment::ncbi_cwd()
+        .map(crate::utils::os_bytes::os_string_into_bytes)
         .unwrap_or_default()
 }
 
@@ -999,10 +1038,7 @@ impl SearchPath {
             if !there {
                 return Err(None);
             }
-            if !cwd
-                .get_or_init(|| path_bytes(&ncbi_cwd()).into_owned())
-                .is_empty()
-            {
+            if !cwd.get_or_init(ncbi_cwd_bytes).is_empty() {
                 return Ok(Found {
                     path: dbname,
                     by_spelling: true,
@@ -1733,12 +1769,13 @@ impl Resolver<'_, '_> {
             // path separator skips the local copy (`m_SkipLocal`, seqdbalias.cpp:255-259) and
             // does not read it there. LOSAT reads it once for the whole look-up (`local_dir`).
             // The local copy, unless it is the volume beside the alias file as both are spelled
-            // (the alias file's directory is the local copy's): that file is checked below, once.
-            let local_base = if skip_local {
+            // (the alias file's directory is the local copy's, told without making its path):
+            // that file is checked below, once.
+            let local_base = if skip_local || combines_to(&self.local_dir, base_name(entry), &base)
+            {
                 None
             } else {
                 Some(combine_path(&self.local_dir, base_name(entry)))
-                    .filter(|local_base| *local_base != base)
             };
             if let Some(local_base) = local_base {
                 let local_idx = self.index_path(&local_base);
@@ -2272,7 +2309,7 @@ fn resolve_one_found<T>(
     // relative name, as on dev).
     let cwd = std::cell::OnceCell::new();
     if matches!(local_copy, LocalCopy::CurrentDir) {
-        let _ = cwd.set(path_bytes(&ncbi_cwd()).into_owned());
+        let _ = cwd.set(ncbi_cwd_bytes());
     }
     let display_dir = host_display_dir(db_base, report_name);
     let (found, taken) = SearchPath::find_db(search, &cwd, fix_delimiters(db_base), seqtype, take)?;
@@ -2281,9 +2318,9 @@ fn resolve_one_found<T>(
         recurse: Vec::new(),
         local_dir: match local_copy {
             // `find_db` has read it wherever it finds the name (the read here is not reached).
-            LocalCopy::CurrentDir | LocalCopy::Noted => cwd
-                .into_inner()
-                .unwrap_or_else(|| path_bytes(&ncbi_cwd()).into_owned()),
+            LocalCopy::CurrentDir | LocalCopy::Noted => {
+                cwd.into_inner().unwrap_or_else(ncbi_cwd_bytes)
+            }
             LocalCopy::Dir(dir) | LocalCopy::NotedIn(dir) => dir.to_vec(),
         },
         search: None,

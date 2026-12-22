@@ -510,7 +510,7 @@ pub(crate) fn remove_blast_db(
     volumes: &[Vec<u8>],
     alias_files: &[Vec<u8>],
 ) -> bool {
-    let letter = if is_protein { 'p' } else { 'n' };
+    let letter = if is_protein { b'p' } else { b'n' };
     // `Remove` of a `CFile` is `CDirEntry::Remove` with `eRecursive` (`super::dir_entry`): a
     // directory of the name is removed with its contents, a symbolic link is removed and its
     // target kept.
@@ -520,24 +520,43 @@ pub(crate) fn remove_blast_db(
         num_files_removed += u32::from(removed);
         removed
     };
+    // Every name is made in one buffer, reserved once for the longest path and suffix (an LMDB
+    // file of a volume, `.00.ptf-lock`): a path, then its suffix written over the last one, with
+    // no allocation per name (a volume number of three digits or more grows it).
+    const SUFFIX_ROOM: usize = ".00.p".len() + "tf-lock".len();
+    let longest = volumes.iter().map(Vec::len).fold(dbpath.len(), usize::max);
+    let mut name = Vec::with_capacity(longest + SUFFIX_ROOM);
     for lmdb in LMDB_EXTENSIONS {
-        let named = |suffix: String| [dbpath, suffix.as_bytes()].concat();
-        if !remove(&named(format!(".{letter}{lmdb}"))) {
+        name.clear();
+        name.extend_from_slice(dbpath);
+        name.extend_from_slice(&[b'.', letter]);
+        name.extend_from_slice(lmdb.as_bytes());
+        if !remove(&name) {
             let mut index = 0u32;
             // The removals of the volume files are not counted by NCBI.
-            while dir_entry::remove(&path_of_bytes(&named(format!(
-                ".{}{}.{letter}{lmdb}",
-                index / 10,
-                index % 10
-            )))) {
+            loop {
+                // `.{index / 10}{index % 10}.{letter}{lmdb}`
+                name.truncate(dbpath.len());
+                name.push(b'.');
+                push_decimal(&mut name, index / 10);
+                push_decimal(&mut name, index % 10);
+                name.extend_from_slice(&[b'.', letter]);
+                name.extend_from_slice(lmdb.as_bytes());
+                if !dir_entry::remove(&path_of_bytes(&name)) {
+                    break;
+                }
                 index += 1;
             }
         }
     }
     for file in volumes {
+        name.clear();
+        name.extend_from_slice(file);
+        name.extend_from_slice(&[b'.', letter]);
+        let stem = name.len();
         for extension in VOLUME_EXTENSIONS {
-            let mut name = file.clone();
-            name.extend_from_slice(format!(".{letter}{extension}").as_bytes());
+            name.truncate(stem);
+            name.extend_from_slice(extension.as_bytes());
             remove(&name);
         }
     }
@@ -545,6 +564,14 @@ pub(crate) fn remove_blast_db(
         remove(file);
     }
     num_files_removed != 0
+}
+
+/// Appends the decimal digits of `value` to `name`.
+fn push_decimal(name: &mut Vec<u8>, value: u32) {
+    if value >= 10 {
+        push_decimal(name, value / 10);
+    }
+    name.push(b'0' + (value % 10) as u8);
 }
 
 /// The stream output of a `double` with the default format (six significant digits,

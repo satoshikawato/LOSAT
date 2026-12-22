@@ -2083,7 +2083,8 @@ fn the_split_reads_each_folder_once_and_keeps_the_others() {
             .map(|path| text(path.clone()).into_bytes())
             .collect()
     };
-    let mut output = super::OutputFolder::of(text(a.join("db")).as_bytes());
+    let name = text(a.join("db"));
+    let mut output = super::OutputFolder::of(name.as_bytes());
     let volumes = [
         a.join("db.00"),
         b.join("db"),
@@ -2148,7 +2149,8 @@ fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
             local_copies: bytes(local),
         }
     };
-    let mut output = super::OutputFolder::of(&text(b.join("db")));
+    let name = text(b.join("db"));
+    let mut output = super::OutputFolder::of(&name);
     let (removed, kept) = output.removal(
         listed(
             &[b.join("db.00"), b.join("db.01")],
@@ -2183,14 +2185,16 @@ fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
     }
 
     // The working directory is the output's folder, or the local copy is the volume removed.
-    let mut output = super::OutputFolder::of(&text(cwd.join("db")));
+    let name = text(cwd.join("db"));
+    let mut output = super::OutputFolder::of(&name);
     let (_, kept) = output.removal(
         listed(&[other.join("v")], &[cwd.join("db.pal")], &[cwd.join("v")]),
         false,
         SeqType::Protein,
     );
     assert_eq!(kept, super::AbsentFiles::default());
-    let mut output = super::OutputFolder::of(&text(b.join("db")));
+    let name = text(b.join("db"));
+    let mut output = super::OutputFolder::of(&name);
     std::fs::create_dir_all(cwd.join("x")).unwrap();
     let (_, kept) = output.removal(
         listed(
@@ -2204,7 +2208,8 @@ fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
     assert_eq!(kept, super::AbsentFiles::default());
 
     // Found outside the output's folder: the split keeps that database's own files outside it.
-    let mut output = super::OutputFolder::of(&text(b.join("db")));
+    let name = text(b.join("db"));
+    let mut output = super::OutputFolder::of(&name);
     let (removed, kept) = output.removal(
         listed(
             &[other.join("db.00"), b.join("db.01")],
@@ -2419,4 +2424,41 @@ fn database_of_file_takes_the_extensions_of_the_molecule() {
         super::database_of_file(b"db.nhr", SeqType::Nucleotide),
         Some(&b"db"[..])
     );
+}
+
+/// `combines_to` tells whether `combine_path` makes a path without making it (the local copy of a
+/// volume that is the volume beside its alias file, `Resolver::expand`), for every pair of parts
+/// of the list (empty, rooted, with and without a final separator) and every path of the list:
+/// those that differ at the separator, in the first part or in the second, and the path made.
+#[test]
+fn combines_to_tells_the_path_that_combine_path_makes() {
+    let sep = super::SEPARATOR as char;
+    let text = |template: &str| template.replace('/', &sep.to_string()).into_bytes();
+    let parts = ["", "/w/run", "/w/run/", "run", "db.00", "/db.00", "/"].map(text);
+    let paths = [
+        "",
+        "/w/run",
+        "/w/run/db.00",
+        "/w/run//db.00",
+        "/w/rundb.00",
+        "/w/run/db.01",
+        "/x/run/db.00",
+        "run/db.00",
+        "db.00",
+        "/db.00",
+        "//db.00",
+    ]
+    .map(text);
+    for one in &parts {
+        for two in &parts {
+            let made = super::combine_path(one, two);
+            for path in paths.iter().chain([&made]) {
+                assert_eq!(
+                    super::combines_to(one, two, path),
+                    made == *path,
+                    "{one:?} {two:?} {path:?}"
+                );
+            }
+        }
+    }
 }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Deterministically render the 6-figure LOSAT v0.2.0 benchmark suite (light and dark PNGs).
 
-  fig1_suite_overview : every search case per mode (speedup, share of BLAST+'s memory; median, the mode's standard
-                        search) + makeblastdb and rpsbproc
+  fig1_suite_overview : every search case per mode (speedup, share of BLAST+'s memory) with the median + makeblastdb and
+                        rpsbproc
   fig2_real_pipelines : published tools end to end: whole-run time as a share of the BLAST+ run's, split into BLAST
                         calls and the rest, + peak memory share
   fig3_scaling        : wall time (top) and peak memory (bottom) against database size, number of queries and threads
@@ -370,24 +370,20 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     fig = new_fig(5.5, theme)
     ax_s, ax_m = fig.subplots(1, 2, sharey=True, gridspec_kw=dict(left=0.205, right=0.920, top=0.895, bottom=0.095, wspace=0.24))
     row_bands((ax_s, ax_m), list(ys.values()), theme)
-    orange, soft = theme["losat"], theme["losat_soft"]
+    orange = theme["losat"]
     for ax, k, ref, over, fmt in ((ax_s, "speedup", 1.0, lambda v: v < 1.0, fmt_fold), (ax_m, "mem_share_pct", 100.0, lambda v: v > 100.0, fmt_pct)):
         ax.axvline(ref, color=theme["ref"], linewidth=1.2, zorder=2)
         for m, y in ys.items():
             rows = by_mode[m]
-            other = [r for r in rows if r["suite_a_rep"] != "yes"]
-            vals = [num(r, k) for r in other]
+            vals = [num(r, k) for r in rows]
             for v, off in zip(vals, rank_offsets(vals, 0.27)):
-                ax.scatter([v], [y + off], s=20, color=soft, edgecolors=theme["surface"], linewidths=0.4, zorder=3)
+                ax.scatter([v], [y + off], s=24, color=orange, edgecolors=theme["surface"], linewidths=0.5, zorder=3)
                 if over(v):  # slower than BLAST+, or more memory: its value, on the side away from the reference line
                     side = -1 if v < ref else 1
                     ax.annotate(fmt(v), (v, y + off), xytext=(5 * side, 0), textcoords="offset points", ha="left" if side > 0 else "right",
                                 va="center", fontsize=FS_NOTE, color=theme["muted"])
-            med = statistics.median(num(r, k) for r in rows)
+            med = statistics.median(vals)
             ax.plot([med, med], [y - 0.40, y + 0.40], color=theme["ink"], linewidth=2.0, zorder=4)
-            for r in rows:
-                if r["suite_a_rep"] == "yes":
-                    ax.scatter([num(r, k)], [y], s=58, color=orange, edgecolors=theme["surface"], linewidths=0.9, zorder=5)
             side_text(ax, 1.02, y, fmt(med), theme)
         for r, y in zip(util, uy):
             v = num(r, "speedup") if k == "speedup" else 100.0 / num(r, "mem_reduction")
@@ -409,7 +405,7 @@ def render_fig1(snap: Path, out: Path, theme: dict[str, object], dark: bool) -> 
     ax_m.set_xlabel("Peak memory, share of BLAST+'s  (\u2190 smaller)", fontsize=FS_TEXT)
     panel_title(ax_s, "a", "Speed", theme)
     panel_title(ax_m, "b", "Memory", theme)
-    top_legend(fig, [key("o", orange, "standard search", ms=7.6), key("o", soft, "other searches", ms=4.8),
+    top_legend(fig, [key("o", orange, "single search", ms=5.2),
                      Line2D([], [], marker="|", ls="none", ms=10, mew=2.0, color=theme["ink"], label="median"),
                      key("o", orange, "makeblastdb, rpsbproc (1 thread)", face=theme["surface"], ms=6.4, mew=1.6)], theme)
     return save_themed(fig, snap, out, "fig1_suite_overview", dark, theme)

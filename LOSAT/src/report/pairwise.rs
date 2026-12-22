@@ -4430,8 +4430,9 @@ pub(crate) fn blastx_section_hsps(
     ),
     is_query: impl Fn(u32) -> bool,
 ) -> super::query_anchored::Hsps {
+    // The query's record, in which `blastx_row_segments` makes each HSP's rows (the hits' own).
     section_hsps(
-        super::query_anchored::Hsps::of_translated_query(),
+        super::query_anchored::Hsps::of_translated_query(group_query_length(group)),
         num_alignments,
         group,
         parsed,
@@ -4703,7 +4704,7 @@ pub(crate) fn tblastx_section_hsps(
     query_length: usize,
 ) -> super::query_anchored::Hsps {
     section_hsps(
-        super::query_anchored::Hsps::of_translated_nucleotides(),
+        super::query_anchored::Hsps::of_translated_nucleotides(query_length),
         num_alignments,
         group,
         parsed,
@@ -5847,12 +5848,23 @@ fn finds_no_bioseq(
 /// hit (`QueryGroup::subject_hits`): which `FoundRecords` asks for where a writer has the group
 /// and not the query.
 pub(crate) fn group_query(group: &super::x_pairwise_par::QueryGroup<'_>) -> usize {
+    group_first_hit(group).map_or(0, |hit| hit.hit.q_idx as usize)
+}
+
+/// The length of the query's record that the hits of `group` give (`Hit::query_length`, one
+/// query's: BLASTX's, the Bioseq that NCBI's scope finds for the query), read as `group_query`
+/// reads the query.
+fn group_query_length(group: &super::x_pairwise_par::QueryGroup<'_>) -> usize {
+    group_first_hit(group).map_or(0, |hit| hit.hit.query_length)
+}
+
+/// The first hit of the first subject of `group` (`QueryGroup::subject_hits`).
+fn group_first_hit<'h>(group: &super::x_pairwise_par::QueryGroup<'h>) -> Option<&'h PairwiseHit> {
     group
         .subject_order
         .first()
         .and_then(|s_idx| group.subject_hits.get(s_idx))
-        .and_then(|hits| hits.first())
-        .map_or(0, |hit| hit.hit.q_idx as usize)
+        .and_then(|hits| hits.first().copied())
 }
 
 /// A record by (the call's query, subject index), ascending (`FoundRecords`).

@@ -138,7 +138,7 @@ fn read_inputs(inputs: &Inputs, extra: &[&str]) -> crate::api::InputRecords {
         &std::fs::read(Inputs::path(&inputs.query)).expect("query"),
         &std::fs::read(Inputs::path(&inputs.subject)).expect("subject"),
     )
-    .map_err(|error| error.to_string())
+    .map_err(|error| crate::api::Error::from(error).to_string())
     .expect("inputs")
 }
 

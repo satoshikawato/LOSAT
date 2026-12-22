@@ -44,7 +44,8 @@ pub struct LosatAlloc;
 mod large {
     use std::cell::UnsafeCell;
     use std::sync::atomic::{
-        AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed, Ordering::Release,
+        AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Acquire, Ordering::Relaxed,
+        Ordering::Release,
     };
 
     /// No NCBI counterpart: glibc's smallest dynamic mmap threshold (DEFAULT_MMAP_THRESHOLD_MIN on
@@ -285,6 +286,11 @@ mod large {
         }
         p != usize::MAX
     }
+
+    /// Whether this allocator has mapped a block in this process, that is, whether `LosatAlloc` is
+    /// the process's global allocator (a block of `LARGE` bytes or more made before this is
+    /// `System`'s).
+    pub(super) static MAPPED: AtomicBool = AtomicBool::new(false);
 
     /// The page size (after `ready()` returned true).
     pub(super) fn page() -> usize {
@@ -623,6 +629,9 @@ mod large {
             rss_trim(pid, 0);
             return p;
         }
+        if !MAPPED.load(Relaxed) {
+            MAPPED.store(true, Relaxed);
+        }
         STATE.lock(pid).went_live(len);
         trim_all(pid);
         rss_trim(pid, add);
@@ -727,11 +736,12 @@ fn owned(size: usize, align: usize) -> bool {
 }
 
 /// No NCBI counterpart: whether LOSAT's allocator maps a block of `size` bytes aligned to `align`
-/// itself (`false` where `System` holds every block), so that a freed one goes to its idle list,
-/// whose bounds hold it.
+/// itself, so that a freed one goes to its idle list, whose bounds hold it: `false` where `System`
+/// holds every block, and in a process whose global allocator is not `LosatAlloc` (the Python
+/// module, the crate's unit tests).
 pub(crate) fn x_alloc_maps(size: usize, align: usize) -> bool {
     #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
-    return owned(size, align);
+    return owned(size, align) && large::MAPPED.load(std::sync::atomic::Ordering::Relaxed);
     #[cfg(not(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64")))]
     {
         let _ = (size, align);

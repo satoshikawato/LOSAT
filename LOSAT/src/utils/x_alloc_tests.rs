@@ -237,10 +237,13 @@ fn resident_bound_follows_the_runs_own_high_water() {
     assert_eq!(ev.blocks(), &[(a, 4 * pg)]);
     assert_eq!(bases(&st), vec![b]);
 
-    // the resident bytes outside the idle list raise the high water
+    // the resident bytes outside the idle list raise the high water; at a new high the idle
+    // block's pages are over it
     let mut ev = Evict::new();
-    assert!(!st.rss_bound(30 * pg, 0, &mut ev));
+    assert!(st.rss_bound(30 * pg, 0, &mut ev));
     assert_eq!(st.h, 26 * pg);
+    assert_eq!(ev.blocks(), &[(b, 4 * pg)]);
+    assert_eq!(st.n, 0);
 
     // with nothing idle there is nothing to give back
     let mut st = State::new();

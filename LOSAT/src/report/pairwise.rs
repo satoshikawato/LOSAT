@@ -1972,10 +1972,10 @@ fn write_subject_with_skips<W: Write>(
 /// NCBI's line in place of the alignment of `hit`, an HSP skipped before the display
 /// (`PairwiseHit::skips_pairwise_hsp`): the Seq-id text of its own subject (`hit.s_idx`,
 /// `subject_skipped_id` of `subjects`, the parsed subjects and OIDs of the report's heading),
-/// as NCBI names the subject of the skipped Seq-align (`avRef->GetSeqId(1)`). In a hit of
-/// sequences whose ids `Match` (`QuerySections::joins`, `rejoins`) that subject can be another
-/// than the heading's (`QueryGroup::heading_subject`); a subject whose load throws has its own
-/// id there too (`DatabaseHeading::loaded`).
+/// as NCBI names the subject of the skipped Seq-align (`CAlnVec::GetSeqId` of its subject
+/// row). In a hit of sequences whose ids `Match` (`QuerySections::joins`, `rejoins`) that
+/// subject can be another than the heading's (`QueryGroup::heading_subject`); a subject whose
+/// load throws has its own id there too (`DatabaseHeading::loaded`).
 fn write_hsp_skipped<W: Write>(
     writer: &mut W,
     (parsed, oids): (ParsedSubjects<'_>, Option<&[u32]>),

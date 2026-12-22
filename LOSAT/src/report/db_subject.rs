@@ -7656,6 +7656,35 @@ pub fn rank_joins_in_hit(
     }
 }
 
+/// Subjects 0 and 1 for the tests of each program's `pairwise_read_order`: the `-subject`
+/// records `emb||LOCUSY x` and `gb||LOCUSY y` read with `-parse_deflines` (one name under two
+/// types), which the writer shows in one hit (`joins_in_hit`) and which are no copies of one
+/// record (`joins_as_copy`: other titles). A model that joined them as copies only would read
+/// two hits (review 2 of line DBID item s7sort, note a).
+#[cfg(test)]
+pub fn records_joined_in_hit() -> Vec<Option<std::sync::Arc<ParsedSubject>>> {
+    let record = |kind: fn(crate::seqid::model::TextseqId) -> ParsedSeqId, title: &[u8]| {
+        let ids = crate::blastinput::fasta_reader::believed::BelievedIds::new(
+            vec![kind(crate::seqid::model::TextseqId {
+                name: Some(b"LOCUSY".to_vec()),
+                ..Default::default()
+            })],
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        );
+        Some(std::sync::Arc::new(ParsedSubject::of_record(&ids, title)))
+    };
+    let records = vec![
+        record(ParsedSeqId::Embl, b"x"),
+        record(ParsedSeqId::Genbank, b"y"),
+    ];
+    assert!(rank_joins_in_hit(&records, 0, 1));
+    assert!(!joins_as_copy(
+        records[0].as_deref().unwrap(),
+        records[1].as_deref().unwrap()
+    ));
+    records
+}
+
 /// Whether subject `index` of `parsed` (the subjects with parsed Seq-ids) is a `-subject` record
 /// (`ParsedSubject::of_record`).
 pub fn rank_is_record(parsed: &[Option<std::sync::Arc<ParsedSubject>>], index: usize) -> bool {

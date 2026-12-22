@@ -2386,9 +2386,10 @@ label.inline {
 }
 
 /* The hidden copy of the header's labels and of a row's cells in which a results table measures
-   its columns (useColumnWidths): their type (as children of .table-head and .table-row), each text at its own width, and
-   no box on the page. Each table also keeps one in its scroller holding a text "0" in the cells' type and one in the
-   labels' type (.head-sample, set by the labels' rule below), whose sizes it watches (useColumnWidths). */
+   its columns (useColumnWidths): their type (as children of .table-head and .table-row), each text at its own width,
+   clipped in a box of 0 x 0 that takes no room on the page, and not shown. Each table also keeps one in its scroller
+   holding a text "0" in the cells' type and one in the labels' type (.head-sample, set by the labels' rule below), whose
+   sizes it watches (useColumnWidths). */
 .column-probe {
   position: absolute;
   width: 0;

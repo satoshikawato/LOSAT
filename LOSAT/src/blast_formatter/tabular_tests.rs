@@ -1175,7 +1175,7 @@ fn a_database_sequence_found_by_a_name_alone_is_refused() {
 /// Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|` of `tests/db_search/kb12i/pv4`, whose
 /// lookup gives `pdb|1ABC|A` (OID 0) first, leaves NCBI's scope an empty Bioseq handle, as in the
 /// search programs (`ParsedSubject::empty_handle`), but blast_formatter's scope then asks NCBI's
-/// servers for the id (probe i2/bf: `GetRecords(pdb|1ABC| )`): refused in those words
+/// servers for the id (probe i2/bf: the GetRecords request): refused in those words
 /// (`SCOPE_ASKS_SERVERS`), not as a sequence that the lookup may not give as it is; the chain's
 /// own `pdb|1ABC|A` is not refused.
 #[test]

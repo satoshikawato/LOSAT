@@ -3235,7 +3235,7 @@ const SCOPE_ELSEWHERE: &str =
 /// The refusal of a Seq-align id whose database sequence NCBI's scope does not get by that id (an
 /// empty Bioseq handle, [`empty_handle_asks_servers`]): blast_formatter's scope then asks its
 /// GenBank loader, which asks NCBI's servers for the id (probe i2/bf of line DBID item pdbblank:
-/// `GetRecords(pdb|1ABC| )` of the archive of `tests/db_search/kb12i/pv4`, retried every 30 s).
+/// the GetRecords request for that id on the archive of `tests/db_search/kb12i/pv4`, retried every 30 s).
 const SCOPE_ASKS_SERVERS: &str = "a Seq-align id whose database sequence NCBI BLAST+'s scope does \
      not get by that id (an empty Bioseq handle), for which NCBI BLAST+ then asks NCBI's servers";
 

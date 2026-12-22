@@ -2450,7 +2450,7 @@ const REFUSED_ROWS: [RefusedRow; 180] = [
     },
     // Line DBID item pdbblank: the pdb blank chain `pdb|1ABC|`, whose lookup gives `pdb|1ABC|A`
     // first, leaves NCBI's scope an empty Bioseq handle, after which blast_formatter's GenBank
-    // loader asks NCBI's servers for the id (`GetRecords(pdb|1ABC| )`; here it fails, exit 255).
+    // loader asks NCBI's servers for the id (a GetRecords request; here it fails, exit 255).
     RefusedRow {
         program: "blast_formatter",
         name: "kb12i_pv4_0",

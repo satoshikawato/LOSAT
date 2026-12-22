@@ -81,7 +81,7 @@
 //! * When the root page of the index is 0 or below, the query of a taxid that is a
 //!   row of `TaxidInfo` finds that taxid as its own child again and again under
 //!   SQLite, so NCBI never finishes; LOSAT fails the query as a damaged file
-//!   ("[11] database disk image is malformed"). A taxid that is not a row there
+//!   ("\[11\] database disk image is malformed"). A taxid that is not a row there
 //!   has no descendants, in NCBI as here.
 //! * SQLite's comparison of an index record with the taxid reads the bytes of its first column
 //!   without a test that they lie within the record. Past the record, a record read whole into
@@ -129,7 +129,7 @@ const TABLE_NAME: &str = "TaxidInfo";
 /// ([`QueryReadFailure::step`]), which the caller catches or ends the run with, and the post of
 /// the statement's destructor ([`QueryReadFailure::finalize_post`]), which comes first. The text
 /// of both is SQLite's error: a read that the system fails, or a damaged file (NCBI BLAST+ 2.17.0
-/// on a file whose index record runs past the record header's end: "[11] database disk image is
+/// on a file whose index record runs past the record header's end: "\[11\] database disk image is
 /// malformed", line RL4 probe idxtext). A failure before, at the sanity check of the constructor,
 /// is one of the constructor's exceptions, which the callers take as a file that is not there
 /// (the errors of [`TaxonomySqlite::open`]).
@@ -1507,7 +1507,7 @@ impl<'r, R: ReadAt + ?Sized> TaxonomySqlite<'r, R> {
     /// The row of the table b-tree at root page `root` whose rowid is `x`, by SQLite's binary
     /// search on each page down to a leaf: its payload, or `None` without such a row. A root page
     /// below 1 is corrupt when the cursor opens (NCBI BLAST+ 2.17.0 on the file of the index root
-    /// page 0 with the table's root page 0 or -1: "[11] database disk image is malformed", line RL4
+    /// page 0 with the table's root page 0 or -1: "\[11\] database disk image is malformed", line RL4
     /// probes troot0 and trootm1). A leaf root without cells holds no rows; an interior root
     /// without cells is corrupt, but on page 1, whose rightmost child is taken. A page below the
     /// root holds at least one cell, and the search goes at most [`MAX_DEPTH`] levels deep.

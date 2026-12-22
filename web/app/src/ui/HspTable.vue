@@ -25,7 +25,8 @@ const framed = computed(() => props.state.hsps.some((hsp) => hsp.queryFrame !== 
 const framesHead = computed(() => (props.state.hsps[0] === undefined ? '' : (framesLabel(props.state.hsps[0]) ?? '')));
 const subject = computed(() => props.state.subjects.find((s) => s.sIdx === props.state.sIdx));
 const scroller = ref<HTMLElement>();
-const band = ref<HTMLElement>();
+/** The hidden text in the cells' type that useColumnWidths watches (the last child of the scroller). */
+const sample = ref<HTMLElement>();
 const gutter = ref(0);
 
 function sortBy(key: HspSortKey, descending: boolean): void {
@@ -49,8 +50,7 @@ const range = (start: string | undefined, end: string | undefined) => `${start}â
  * texts change when a run is opened, a query, round or subject is chosen, or the filters change.
  * A sort of the HSPs orders the same texts (a header that sorts is measured with either mark), and
  * choosing an HSP of the subject keeps the list (results.ts, selectHsp); the list is rebuilt with
- * the same texts when the subjects are sorted or the subject chosen is chosen again. The heading is
- * shown and hidden with the table.
+ * the same texts when the subjects are sorted or the subject chosen is chosen again.
  */
 const MEASURED: readonly MeasuredColumn<HspEntry>[] = [
   { field: 'rank', text: (hsp) => String(hsp.id.rank + 1), num: true },
@@ -63,7 +63,7 @@ const MEASURED: readonly MeasuredColumn<HspEntry>[] = [
   { field: 'subject', text: (hsp) => range(hsp.fields.sstart, hsp.fields.send), num: true },
   { field: 'frames', text: (hsp) => framesText(hsp) || undefined, num: true },
 ];
-const widths = useColumnWidths(scroller, band, () => props.state.hsps, MEASURED, [
+const widths = useColumnWidths(scroller, sample, () => props.state.hsps, MEASURED, [
   () => props.state.loaded,
   () => props.state.qIdx,
   () => props.state.round,
@@ -79,7 +79,7 @@ const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
 
 <template>
   <div class="result-table hsp-table" data-testid="hsp-table">
-    <h3 ref="band">
+    <h3>
       HSPs of {{ subject?.first.sseqid }}
       <span class="muted small" data-testid="hsp-count">{{ formatCount(state.hsps.length) }} shown</span>
     </h3>
@@ -177,6 +177,7 @@ const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
           </div>
         </template>
       </VirtualRows>
+      <div class="column-probe" aria-hidden="true"><span ref="sample">0</span></div>
     </div>
   </div>
 </template>

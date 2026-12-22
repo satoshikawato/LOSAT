@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 use super::label::{bare, content, fasta, first_gi, format_label, number, seqid_list_string};
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId};
-use super::rank::unmigrated::{find_best, text_score};
+use super::rank::{text_score_with, RankSource, Run};
 use super::rank::RankError;
 
 /// One `Blast-def-line`, every member decoded (`seqid::ber::decode_full_set`).
@@ -117,7 +117,16 @@ impl BlastDefline {
 
     /// The id of the definition line that NCBI's displays choose: the first `WorstRank`-best.
     pub fn display_id(&self) -> Option<&ParsedSeqId> {
-        find_best(&self.ids, text_score)
+        crate::seqid::rank::unmigrated::infallible(self.display_id_with(Run))
+    }
+
+    /// `display_id` with the rank of a `gi` of `rank` (`seqid::rank::RankSource`): `Err` where
+    /// the run's first read of an unreadable value fails, as NCBI's display throws there.
+    pub fn display_id_with<R: RankSource>(
+        &self,
+        rank: R,
+    ) -> Result<Option<&ParsedSeqId>, R::Error> {
+        super::rank::find_best(&self.ids, |id| text_score_with(rank, id))
     }
 }
 
@@ -312,11 +321,22 @@ impl DeflineSet {
 /// empty result. The subject fields (`sseqid`, `sacc`, `saccver`) take the ids of the subject
 /// Bioseq's definition line (`bioseq_defline`) after `seq_id_list`.
 pub fn tabular_id(ids: &[ParsedSeqId], kind: TabularId, out: &mut Vec<u8>) {
+    crate::seqid::rank::unmigrated::infallible(tabular_id_with(Run, ids, kind, out));
+}
+
+/// `tabular_id` with the rank of a `gi` of `rank` (`seqid::rank::RankSource`); `Err` before it
+/// writes where the rank fails.
+pub fn tabular_id_with<R: RankSource>(
+    rank: R,
+    ids: &[ParsedSeqId],
+    kind: TabularId,
+    out: &mut Vec<u8>,
+) -> Result<(), R::Error> {
     let start = out.len();
     match kind {
-        TabularId::Full => seqid_list_string(ids, true, out),
+        TabularId::Full => super::label::seqid_list_string_with(rank, ids, true, out)?,
         TabularId::Accession | TabularId::AccessionVersion => {
-            if let Some(best) = find_best(ids, text_score) {
+            if let Some(best) = super::rank::find_best(ids, |id| text_score_with(rank, id))? {
                 content(best, kind == TabularId::AccessionVersion, out);
             }
         }
@@ -324,6 +344,7 @@ pub fn tabular_id(ids: &[ParsedSeqId], kind: TabularId, out: &mut Vec<u8>) {
     if out.len() == start {
         out.extend_from_slice(b"Unknown");
     }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:212-243

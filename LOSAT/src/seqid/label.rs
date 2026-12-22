@@ -7,7 +7,7 @@
 //! Each function appends to `out`; the strings are the bytes the reader gives (`seqid::ber`).
 
 use super::model::{ObjectId, ParsedSeqId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId};
-use super::rank::unmigrated::{find_best, text_score};
+use super::rank::{find_best, text_score_with, RankSource, Run};
 
 /// Appends `value` in decimal (`NStr::NumericToString`, `operator<<`;
 /// `utils::decimal::push_decimal`).
@@ -353,11 +353,20 @@ pub fn bare(id: &ParsedSeqId, out: &mut Vec<u8>) {
 /// registry's `LONG_SEQID`, which LOSAT refuses, unset): the `bare` label of the best id by
 /// `WorstRank` (`rank::text_score`); nothing without ids.
 pub fn seq_id_string<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>, out: &mut Vec<u8>) {
-    if let Some(best) =
-        crate::seqid::rank::unmigrated::find_best(ids, crate::seqid::rank::unmigrated::text_score)
-    {
+    crate::seqid::rank::unmigrated::infallible(seq_id_string_with(Run, ids, out));
+}
+
+/// `seq_id_string` with the rank of a `gi` of `rank` (`seqid::rank::RankSource`); `Err` before
+/// it writes where the rank fails.
+pub fn seq_id_string_with<'a, R: RankSource>(
+    rank: R,
+    ids: impl IntoIterator<Item = &'a ParsedSeqId>,
+    out: &mut Vec<u8>,
+) -> Result<(), R::Error> {
+    if let Some(best) = find_best(ids, |id| text_score_with(rank, id))? {
         bare(best, out);
     }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:155-189
@@ -365,7 +374,18 @@ pub fn seq_id_string<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>, out: &m
 /// (with `show_gi`), then `|` and the FASTA form of the `Score`-best id unless that is the GI (a
 /// local id as its content, without `lcl|`): `gi|123456|ref|NP_000002.1|`, `myprot9`.
 pub fn seqid_list_string(ids: &[ParsedSeqId], show_gi: bool, out: &mut Vec<u8>) {
-    let best = find_best(ids, text_score);
+    crate::seqid::rank::unmigrated::infallible(seqid_list_string_with(Run, ids, show_gi, out));
+}
+
+/// `seqid_list_string` with the rank of a `gi` of `rank` (`seqid::rank::RankSource`); `Err`
+/// before it writes where the rank fails.
+pub fn seqid_list_string_with<R: RankSource>(
+    rank: R,
+    ids: &[ParsedSeqId],
+    show_gi: bool,
+    out: &mut Vec<u8>,
+) -> Result<(), R::Error> {
+    let best = find_best(ids, |id| text_score_with(rank, id))?;
     let mut found_gi = false;
     if show_gi {
         if let Some(gi) = ids.iter().find(|id| id.gi().is_some()) {
@@ -383,6 +403,7 @@ pub fn seqid_list_string(ids: &[ParsedSeqId], show_gi: bool, out: &mut Vec<u8>) 
             fasta(best, out);
         }
     }
+    Ok(())
 }
 
 // NCBI reference (598d8ae6): c++/include/objects/seqloc/Seq_id.hpp:1041-1047

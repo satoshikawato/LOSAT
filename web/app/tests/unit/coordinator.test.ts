@@ -2009,7 +2009,8 @@ describe("Coordinator.alignments: the results screen's outfmt 0 text of every su
     await waitFor(coordinator, runId, 'completed');
     const made = await coordinator.alignments(runId, 4);
     expect(asked).toHaveLength(1);
-    expect(asked[0]!.slice(-4)).toEqual(['-num_descriptions', '0', '-num_alignments', '4']);
+    // A hit list of 4 is asked as 5, the fewest that blast_formatter takes without a warning (`alignmentsFormatterArgv`).
+    expect(asked[0]!.slice(-4)).toEqual(['-num_descriptions', '0', '-num_alignments', '5']);
     expect(made.stdoutSize).toBe(text.length);
     expect(new TextDecoder().decode(await data.readToolOutputRange(made.id, 'stdout', 33, made.stdoutSize))).toBe(text.slice(33));
   });

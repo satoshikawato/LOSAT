@@ -3,9 +3,10 @@
 //! makeblastdb writes into a database and its log).
 //!
 //! On Windows it is UCRT's `localtime` (`super::windows_zone`). On every other target LOSAT reads
-//! the zone that glibc reads for NCBI's Linux build: the crate jiff reads the zone file (TZif,
-//! RFC 8536; Owner 2026-11-20 16:27 JST 「TZ=A」), jiff's parser (the crate jiff-core) reads a
-//! POSIX rule, and LOSAT itself decides when a POSIX rule's daylight time is in force (below).
+//! the zone that glibc reads for NCBI's Linux build: the crate jiff reads the transitions of a
+//! zone file (TZif, RFC 8536; Owner 2026-11-20 16:27 JST 「TZ=A」), jiff's parser (the crate
+//! jiff-core) reads a POSIX rule (of `TZ`, or the footer of a zone file), and LOSAT itself decides
+//! when a POSIX rule's daylight time is in force (below).
 //! Where glibc finds the zone was observed with each form of `TZ` (Python's `time.localtime`, the
 //! fixture `LOSAT/tests/unit/local_time_glibc_vectors.tsv`):
 //!
@@ -16,7 +17,10 @@
 //!   it is a POSIX rule (`JST-9`, `EST5EDT,M3.2.0,M11.1.0`).
 //! - A zone file gives the local time of its transitions before its last transition, and from the
 //!   last transition on (at every instant, where it has no transition) that of the POSIX rule of
-//!   its footer (RFC 8536 §3.3), where it has one.
+//!   its footer (RFC 8536 §3.3), where it has one. LOSAT reads the footer itself and gives jiff
+//!   the file with an empty footer (`tzif_zone`), so that a file is read whether or not the
+//!   footer's time at the last transition is that of the transition, as glibc reads it (jiff
+//!   would judge that with its own evaluation of the rule, and refuse the file where they differ).
 //! - A zone file with leap seconds (tzdata's `right/` zones) gives the time less its leap seconds,
 //!   as glibc's does: LOSAT reads the file's table of leap seconds itself (RFC 8536 §3.2), which
 //!   jiff does not use.
@@ -71,8 +75,8 @@ use jiff_core::tz::posix;
 /// time from an instant on, and the leap seconds of the zone file.
 #[cfg(not(windows))]
 struct Zone {
-    /// jiff's reading of the zone file (UTC for a POSIX rule of `TZ`), which gives the local time
-    /// before `rule` does.
+    /// jiff's reading of the transitions of the zone file (UTC for a POSIX rule of `TZ`), which
+    /// gives the local time before `rule` does.
     file: TimeZone,
     /// The POSIX rule and the first instant whose local time it gives: every instant for a rule of
     /// `TZ`, the last transition of a zone file with a footer (every instant where it has no
@@ -145,16 +149,27 @@ fn zone_of(tz: Option<&std::ffi::OsStr>, tzdir: Option<&std::ffi::OsStr>) -> Opt
 /// The zone of the zone file at `path`, or `None` where it is not one that jiff reads.
 #[cfg(not(windows))]
 fn zone_file(path: &std::path::Path) -> Option<Zone> {
-    tzif_zone(&read_tzif(std::fs::File::open(path).ok()?)?)
+    tzif_zone(read_tzif(std::fs::File::open(path).ok()?)?)
 }
 
-/// The zone of the TZif data `data` (`read_tzif`), or `None` where jiff does not read it.
+/// The zone of the TZif data `data` (`read_tzif`), or `None` where jiff does not read its
+/// transitions or jiff's parser does not read its footer. jiff reads the data with an empty footer
+/// in place of the file's (versions but 0), so that it gives the time of the transitions only and
+/// never evaluates the footer's rule, which is LOSAT's (`footer`, `posix_offset`).
 #[cfg(not(windows))]
-fn tzif_zone(data: &[u8]) -> Option<Zone> {
+fn tzif_zone(mut data: Vec<u8>) -> Option<Zone> {
+    let rule = footer(&data)?;
+    let leap_seconds = leap_seconds(&data)?;
+    if let (block, 8) = data_block(&data)? {
+        // `footer` has found the footer here, right after the second block.
+        let end = data.len() - block.len() + block_len(counts(block)?, 8)?;
+        data.truncate(end);
+        data.extend_from_slice(b"\n\n");
+    }
     Some(Zone {
-        file: TimeZone::tzif("localtime", data).ok()?,
-        rule: footer(data)?,
-        leap_seconds: leap_seconds(data)?,
+        file: TimeZone::tzif("localtime", &data).ok()?,
+        rule,
+        leap_seconds,
     })
 }
 
@@ -197,7 +212,7 @@ fn block_len(counts: [usize; 6], time_size: usize) -> Option<usize> {
 /// and block, and for every version but 0 (as glibc and jiff read them) the second header and
 /// block and the footer. A file that does not start with "TZif" is read no further
 /// (`TZ=/dev/zero`), a block only as far as the file goes, and the footer, a `TZ` string between
-/// two newlines, up to 64 KiB (jiff reads past the footer no further).
+/// two newlines, up to 64 KiB (what follows the footer is not used).
 #[cfg(not(windows))]
 fn read_tzif(mut file: std::fs::File) -> Option<Vec<u8>> {
     use std::io::Read;
@@ -238,11 +253,12 @@ fn data_block(data: &[u8]) -> Option<(&[u8], usize)> {
     }
 }
 
-/// The POSIX rule of the footer of TZif data that jiff has read (RFC 8536 §3.3) and the first
-/// instant whose local time it gives (`Zone::rule`), or `Some(None)` where there is none (version
-/// 0, an empty footer). The first instant is the last transition of the data block, made the last
-/// instant of jiff's range where it is later (as jiff takes it), or `i64::MIN` where the block has
-/// no transition.
+/// The POSIX rule of the footer of TZif data (`read_tzif`; RFC 8536 §3.3) and the first instant
+/// whose local time it gives (`Zone::rule`), `Some(None)` where there is none (version 0, an empty
+/// footer), or `None` where the footer is cut short or jiff's parser does not read its rule (UTC,
+/// as jiff refuses such a file). The first instant is the last transition of the data block, made
+/// the last instant of jiff's range where it is later (as jiff takes it), or `i64::MIN` where the
+/// block has no transition.
 #[cfg(not(windows))]
 fn footer(data: &[u8]) -> Option<Option<(i64, posix::TimeZone)>> {
     let (block, 8) = data_block(data)? else {
@@ -261,8 +277,8 @@ fn footer(data: &[u8]) -> Option<Option<(i64, posix::TimeZone)>> {
     Some(Some((from, posix::TimeZone::parse(text).ok()?)))
 }
 
-/// The leap-second records of TZif data that jiff has read (RFC 8536 §3), those of its data
-/// block (`data_block`).
+/// The leap-second records of TZif data (`read_tzif`; RFC 8536 §3), those of its data block
+/// (`data_block`).
 #[cfg(not(windows))]
 fn leap_seconds(data: &[u8]) -> Option<Vec<(i64, i64)>> {
     let (block, time_size) = data_block(data)?;
@@ -325,7 +341,8 @@ fn posix_offset(rule: &posix::TimeZone, instant: jiff::Timestamp) -> i64 {
 /// The days from 1970-01-01 to 1 January of `year` (proleptic Gregorian calendar).
 #[cfg(any(not(windows), test))]
 fn days_before(year: i64) -> i64 {
-    // The leap years from year 1 to `year` (none to year 0, -1 for years -3 to 0, ...).
+    // The leap years from year 1 to `year` (0 up to year 0, -1 for years -4 to -1, -2 for -8 to
+    // -5, ...).
     let leap_years = |year: i64| year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400);
     365 * (year - 1970) + leap_years(year - 1) - leap_years(1969)
 }

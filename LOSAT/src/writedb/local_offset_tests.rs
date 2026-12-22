@@ -49,8 +49,6 @@ const DIFFERING: &[&str] = &[
     "JST-9,",
     "EST5EDT,M3.2.0,M11.1.0 ",
     "EST5EDT,M3.2.0,M11.1.0,M12.1.0",
-    // A zone file whose footer disagrees with its last transition (zic -b slim, tzdata 2026e).
-    "slim/America/Ojinaga",
 ];
 
 /// A local time as the vectors write glibc's: the calendar time less the instant (second 60
@@ -339,13 +337,87 @@ fn a_footer_gives_the_time_from_the_last_transition_on() {
         ),
     ];
     for (data, glibc) in files {
-        let zone = tzif_zone(data).expect("jiff reads the file");
+        let zone = tzif_zone(data.to_vec()).expect("jiff reads the file");
         for &(t, seconds) in glibc {
             let offset = LocalOffset {
                 seconds,
                 leap_second: false,
             };
             assert_eq!(zone.offset_at(t), Some(offset), "at {t}");
+        }
+    }
+}
+
+/// A zone file whose footer gives another time at the last transition than the transition does is
+/// read as glibc reads it, with the footer's time from the last transition on, whatever version of
+/// jiff-core the build has (jiff-core 1.0.2 judges the first file below inconsistent, 1.1.1 the
+/// second, and both tzdata's America/Ojinaga built with `zic -b slim`). glibc's offsets observed
+/// with Python's `time.localtime`, glibc 2.39.
+#[test]
+fn a_footer_unlike_the_last_transition_is_read_as_glibc_reads_it() {
+    let types = [(-18000, false, "XXX"), (-14400, true, "YYY")];
+    // The last transition, 2030-01-01 02:00 UTC, is to daylight time; the footer's time there is
+    // standard time, and daylight time from 05:00 UTC on.
+    let to_daylight = tzif(
+        &[(1_000_000_000, 0), (1_893_463_200, 1)],
+        &types,
+        "XXX5YYY,0/0,J365/25",
+    );
+    // The same with the last transition to standard time.
+    let to_standard = tzif(
+        &[(1_000_000_000, 1), (1_893_463_200, 0)],
+        &types,
+        "XXX5YYY,0/0,J365/25",
+    );
+    let ojinaga = std::fs::read(format!("{ZONES}/slim/America/Ojinaga")).expect("the zone file");
+    let files: [(&str, &[u8], &[(i64, i64)]); 3] = [
+        (
+            "to daylight time",
+            &to_daylight,
+            &[
+                (999_999_999, -18000),
+                (1_000_000_000, -18000),
+                (1_893_463_199, -18000),
+                (1_893_463_200, -18000),
+                (1_893_474_000, -14400),
+                (1_924_999_200, -18000),
+                (1_925_010_000, -14400),
+            ],
+        ),
+        (
+            "to standard time",
+            &to_standard,
+            &[
+                (999_999_999, -18000),
+                (1_000_000_000, -14400),
+                (1_893_463_199, -14400),
+                (1_893_463_200, -18000),
+                (1_893_474_000, -14400),
+                (1_924_999_200, -18000),
+                (1_925_010_000, -14400),
+            ],
+        ),
+        // The last transition, 2022-10-30 08:00 UTC, is to standard time (CST); the footer
+        // `CST6CDT,M3.2.0,M11.1.0` gives daylight time there, up to its change a week later.
+        (
+            "slim America/Ojinaga",
+            &ojinaga,
+            &[
+                (1_667_116_799, -21600),
+                (1_667_116_800, -18000),
+                (1_667_717_999, -18000),
+                (1_667_718_000, -21600),
+            ],
+        ),
+    ];
+    for (name, data, glibc) in files {
+        let zone = tzif_zone(data.to_vec()).expect("the file is read");
+        for &(t, seconds) in glibc {
+            let offset = LocalOffset {
+                seconds,
+                leap_second: false,
+            };
+            assert_eq!(zone.offset_at(t), Some(offset), "{name} at {t}");
         }
     }
 }
@@ -374,7 +446,7 @@ fn the_default_files_are_glibcs() {
 
 /// The rules that LOSAT Web's host puts into `TZ` for the browser's zone in 2026
 /// (web/packages/losat/src/infra/reactor/time-zone.ts and its test; line NP WW4b1, D-WW4b-2,
-/// 2026-11-27): read as `TZ` (no zone file has the rule's name, so jiff reads the POSIX rule), each
+/// 2026-11-27): read as `TZ` (no zone file has the rule's name, so it is a POSIX rule), each
 /// gives its zone's offset at every hour of 2026 (where the host has the zone files).
 #[test]
 fn the_rules_of_the_web_host_are_their_zones() {

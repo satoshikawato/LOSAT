@@ -357,6 +357,64 @@ test('Delete in one tab removes the subject source made from the copy in another
   await expect(a.getByTestId('example-refseq-16s-bacteria-note')).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
 });
 
+// Line WUX's item WMF-XTAB (open point (a) of review 4 of #2023): another tab heard of a Delete only once the copy was
+// removed. Until then it said "Saved in this browser …" with Save and Delete, and a press of the set opened the copy
+// being removed. Now it says what the deleting tab says from the time that tab's Delete holds the copy, drops its source
+// of the copy, offers nothing, and shows the copy as the storage has it once the Delete has ended, also when the deleting
+// tab closes before it removed the copy.
+for (const end of ['its removal ends', 'its tab closes'] as const) {
+  test(`while another tab's Delete removes the saved copy, a tab offers and opens nothing of it, until ${end}`, async ({ context }) => {
+    const a = await context.newPage();
+    const b = await context.newPage();
+    await holdDeletes(a);
+    await stubHosts(a);
+    const away = await stubHosts(b);
+    await openSearch(a);
+    test.skip((await a.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'nothing is saved without OPFS');
+    const id = SIXTEEN_S.id;
+    await a.getByTestId(`example-${id}`).click();
+    await settled(a, 'subject');
+    await openSearch(b);
+    const note = b.getByTestId(`example-${id}-note`);
+    const set = b.getByTestId(`example-${id}`);
+    await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
+    await set.click();
+    await settled(b, 'subject');
+    await expect(b.getByTestId('subject-source-0')).toHaveCount(1);
+    await b.evaluate(noteRecorder, `example-${id}-note`);
+
+    await deletes(a, 'hold', id);
+    await a.getByTestId(`example-${id}-delete`).click();
+    await expect(a.getByTestId(`example-${id}-note`)).toHaveText('Deleting the saved copy…');
+    await expect(note).toHaveText('Deleting the saved copy…');
+    await expect(b.getByTestId('subject-source-0')).toHaveCount(0);
+    await expect(b.getByTestId(`example-${id}-save`)).toHaveCount(0);
+    await expect(b.getByTestId(`example-${id}-delete`)).toHaveCount(0);
+    // Pressed, with the mouse or the keyboard, the set does nothing: no load, no Cancel.
+    await expect(set).toHaveAttribute('aria-disabled', 'true');
+    await set.click({ force: true });
+    await set.focus();
+    await b.keyboard.press('Enter');
+    await expect(b.getByTestId(`example-${id}-cancel`)).toHaveCount(0);
+    await expect(note).toHaveText('Deleting the saved copy…');
+    if (end === 'its removal ends') {
+      await deletes(a, 'release', id);
+      await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
+    } else {
+      // The closed tab's Data worker ends with it, and with it its hold of the copy, which it never removed.
+      await a.close();
+      await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
+      await expect(b.getByTestId(`example-${id}-delete`)).toBeVisible();
+    }
+    await expect(set).not.toHaveAttribute('aria-disabled');
+    await expect(b.getByTestId('subject-source-0')).toHaveCount(0);
+    const seen = await notesSeen(b);
+    expect(seen, JSON.stringify(seen)).not.toContain('Opening the saved copy…');
+    expect(seen, JSON.stringify(seen)).not.toContain('Looking for a saved copy…');
+    expect(away).toEqual([]);
+  });
+}
+
 test("the saved copy goes to a folder that the user picks, or to the browser's download, without a request", async ({ page }) => {
   const away = await stubHosts(page);
   // The folder picker cannot be driven: where the browser has one, it picks the folder "picked" of OPFS,

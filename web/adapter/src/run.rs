@@ -2123,41 +2123,6 @@ fn search(
             )
         })
         .and_then(Result::err);
-    // The formats' refusals: the argv's own format fails the call, the others fail alone, each as
-    // the CLI's run of it alone (`FormatRefusal::FailsAlone`), that archive with its refusal.
-    let mut format_refusals: Vec<FormatRefusal> = formats
-        .iter()
-        .map(|format| match (format.requested, format.number) {
-            (true, _) => FormatRefusal::FailsCall,
-            (false, ARCHIVE) => archive_refusal
-                .take()
-                .map_or(FormatRefusal::FailsAlone, FormatRefusal::Refused),
-            (false, _) => FormatRefusal::FailsAlone,
-        })
-        .collect();
-    // The records of a run of the argv's own `-outfmt 11` (`archive_read`) were read with the
-    // archive's reader, which reads two subject records of one weak id family: each other format
-    // refuses them alone before the search, as the CLI's reader of that format alone refuses them
-    // as it reads the subjects (`check_subject_id_families`, the library's one check of them; line
-    // RG-XT item X7-2h K7: they were written). The reader of another argv refused them.
-    if archive_read && !database {
-        losat::web_adapter::check_subject_id_families(
-            program.api(),
-            subject,
-            formats
-                .iter()
-                .map(|format| format.number as i32)
-                .zip(format_refusals.iter_mut()),
-        )
-        .map_err(|error| Failed::new(&error))?;
-    }
-    // A call whose every format failed alone before it searches nothing (that archive in a search
-    // of its own, `psiblast`'s, §7, where the CLI's run of the argv's own `-outfmt 11` ends at the
-    // refusal, D-W1a-6b; formats besides the argv's `-outfmt 11` that refuse its subject records):
-    // the run's other searches write the argv's outputs.
-    let refused_before = format_refusals
-        .iter()
-        .all(|refusal| matches!(refusal, FormatRefusal::Refused(_)));
     // The archive that the argv does not ask for, where it shares a psiblast search of rounds with
     // the formats before it (`BlastpArgs::archive_share`, the engine's one owner of that fact, which
     // `api::run` reads for its joined archives): the engine stops it where its own run may differ
@@ -2299,10 +2264,15 @@ fn search(
                 .iter()
                 .zip(writers.iter_mut())
                 .zip(archives.iter_mut())
-                .zip(format_refusals)
-                .map(|(((format, writer), archive), refusal)| FormatOutput {
+                .map(|((format, writer), archive)| FormatOutput {
                     outfmt: format.outfmt.as_bytes(),
-                    refusal,
+                    refusal: match (format.requested, format.number) {
+                        (true, _) => FormatRefusal::FailsCall,
+                        (false, ARCHIVE) => archive_refusal
+                            .take()
+                            .map_or(FormatRefusal::FailsAlone, FormatRefusal::Refused),
+                        (false, _) => FormatRefusal::FailsAlone,
+                    },
                     sink: match archive {
                         Some((master, files)) => OutputSink::Files(
                             master,
@@ -2317,6 +2287,31 @@ fn search(
             hits: Some(&mut on_hits),
             observer: Some(&mut recorder),
         };
+        // The records of a run of the argv's own `-outfmt 11` (`archive_read`) were read with the
+        // archive's reader, which reads two subject records of one weak id family: each other
+        // format refuses them alone before the search, as the CLI's reader of that format alone
+        // refuses them as it reads the subjects (`check_subject_id_families`, the library's one
+        // check of them; line RG-XT item X7-2h K7: they were written). The reader of another argv
+        // refused them as it read them.
+        if archive_read && !database {
+            losat::web_adapter::check_subject_id_families(
+                program.api(),
+                subject,
+                formats
+                    .iter()
+                    .map(|format| format.number as i32)
+                    .zip(outputs.formats.iter_mut().map(|output| &mut output.refusal)),
+            )
+            .map_err(|error| Failed::new(&error))?;
+        }
+        // A call whose every format failed alone before it searches nothing (that archive in a
+        // search of its own, `psiblast`'s, §7, where the CLI's run of the argv's own `-outfmt 11`
+        // ends at the refusal, D-W1a-6b; the formats besides the argv's `-outfmt 11` where they
+        // refuse its subject records): the run's other searches write the argv's outputs.
+        let refused_before = outputs
+            .formats
+            .iter()
+            .all(|output| matches!(output.refusal, FormatRefusal::Refused(_)));
         // A search of `-db` (line WQA D12a): the program's database entry, as the library's
         // `api::run` runs it, with the run's application settings, which find the database (the
         // run's working directory, then `BLASTDB` of a registered `.ncbirc` or `-conffile`, as on

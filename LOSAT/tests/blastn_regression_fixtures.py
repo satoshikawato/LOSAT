@@ -648,6 +648,11 @@ _CASES += [
     ("imx.p_band_bn_edge", f"{P} -task blastn -reward 30000 -penalty -20000 -gapopen 1073663824 -gapextend 50000 -outfmt 6", ""),
     ("imx.p_band_dc_edge", f"{P} -task dc-megablast -reward 24000 -penalty -32000 -gapopen 1073697824 -gapextend 24000 -outfmt 6", ""),
     ("imx.p_band_bs_edge", f"{P} -task blastn-short -reward 30000 -penalty -20000 -gapopen 1073663824 -gapextend 50000 -outfmt 6", ""),
+    # The same band with the task's own scores: 1000000000/4 (2 * (gapopen + gapextend) + gapextend = 2000000012),
+    # where NCBI's sums fit and LOSAT's vector kernels (32-bit lanes) take the calls: NCBI's own run. (There NCBI
+    # asks for an untouched chunk of about 333 MB of address space per traceback row: a run under a 16 GB
+    # address-space limit crashes, an unlimited one writes these bytes.)
+    ("imx.p_bn_1e9_4", f"{P} -task blastn -gapopen 1000000000 -gapextend 4 -outfmt 6", ""),
 ]
 CASES = [(*case, *[""] * (5 - len(case))) for case in _CASES]
 # NCBI's arguments of the cases of an approved exception that is an argument (see above).

@@ -166,6 +166,11 @@ export interface SubjectScores {
   readonly q_idx: number;
   readonly s_idx: number;
   readonly round?: number;
+  /**
+   * The title of the subject in outfmt 0 (the ID and the definition line of its heading, without `> ` and unwrapped), also for a
+   * subject that outfmt 0 does not show. Several definition lines are joined by a line break.
+   */
+  readonly title: string;
   /** The highest bit score of the subject's HSPs. */
   readonly max_score: number | null;
   /** The sum of their bit scores. */

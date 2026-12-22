@@ -1,13 +1,12 @@
 <script setup lang="ts">
 // The Descriptions: the subjects of the selected query (docs/web/results_columns.md "Subject
 // 一覧"), in the columns of NCBI's "Sequences producing significant alignments"
-// (docs/web/ncbi_ui_mapping.md "Descriptions"): the title of the subject's outfmt 0 heading, the
-// values that NCBI's table gives it, as the engine wrote them (a subject without a row in NCBI's
-// table has empty cells), its length, and its ID last (NCBI's Accession). Sorting uses the engine's
+// (docs/web/ncbi_ui_mapping.md "Descriptions"): the subject's title, the values that
+// NCBI's table gives it, as the engine wrote them (a subject without a row in NCBI's table has empty
+// cells), its length, and its ID last (NCBI's Accession). Sorting uses the engine's
 // numbers; ties keep the engine's order.
 import { computed, onMounted, ref, watch } from 'vue';
 import type { ResultsBrowser, ResultsState } from '../application/results';
-import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
 import { formatCount } from './format';
 import SortButton from './SortButton.vue';
@@ -24,16 +23,6 @@ const gutter = ref(0);
 
 function sortBy(key: SubjectSortKey, descending: boolean): void {
   props.results.setSubjectSort({ key, descending });
-}
-
-// The descriptions are read from outfmt 0 for the subjects in view (and a screenful more).
-watch(
-  () => [props.state.subjects, props.state.qIdx, props.state.round] as const,
-  ([subjects]) => props.results.requestHeadings(subjects.slice(0, 3 * MAX_ROWS).map((subject) => subject.sIdx)),
-  { immediate: true },
-);
-function onScroll(position: number): void {
-  props.results.requestHeadings(props.state.subjects.slice(position, position + 2 * MAX_ROWS).map((s) => s.sIdx));
 }
 
 /**
@@ -65,12 +54,6 @@ function measureIds(): void {
 }
 onMounted(measureIds);
 watch(() => props.state.subjects, measureIds, { flush: 'post' });
-
-function description(sIdx: number, inOutfmt0: boolean): string {
-  if (!inOutfmt0) return 'not in outfmt 0';
-  const heading = props.state.headings.get(sIdx);
-  return heading === undefined ? '…' : headingTitle(heading);
-}
 </script>
 
 <template>
@@ -154,7 +137,6 @@ function description(sIdx: number, inOutfmt0: boolean): string {
         :order-key="`${state.subjectSort.key}:${state.subjectSort.descending}`"
         kind="grid"
         testid="subject-list"
-        @scroll="onScroll(Math.floor(($event.target as HTMLElement).scrollTop / ROW_PX))"
         @gutter="gutter = $event"
       >
         <template #row="{ position, tabindex }">
@@ -173,13 +155,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
             @click="results.selectSubject(subject.sIdx)"
           >
             <span role="gridcell" class="num" data-field="order" :title="String(subject.order)">{{ subject.order }}</span>
-            <span
-              role="gridcell"
-              :class="{ muted: !subject.inOutfmt0 }"
-              :title="description(subject.sIdx, subject.inOutfmt0)"
-              data-field="description"
-              >{{ description(subject.sIdx, subject.inOutfmt0) }}</span
-            >
+            <span role="gridcell" :title="subject.values?.title" data-field="description">{{ subject.values?.title }}</span>
             <span role="gridcell" class="num" data-field="maxscore" :title="subject.values?.text?.max_score">{{ subject.values?.text?.max_score }}</span>
             <span role="gridcell" class="num" data-field="totalscore" :title="subject.values?.text?.total_score">{{ subject.values?.text?.total_score }}</span>
             <span role="gridcell" class="num" data-field="querycover" :title="subject.values?.text?.query_cover">{{ subject.values?.text?.query_cover }}</span>

@@ -713,13 +713,13 @@ for (const c of PROGRAM_CASES) {
         const sseqid = sseqids[i]!;
         const pairRanks = queryRows.flatMap((fields, rank) => (fields[1] === sseqid ? [rank] : []));
         const description = subject.locator('[data-field="description"]');
-        await expect(description).not.toHaveText('…');
-        const inOutfmt0 = (await text(description)) !== 'not in outfmt 0';
+        await expect(description).toContainText(BUILD_HAS_ENGINE ? ' ' : /./);
         const descriptionText = await text(description);
         const length = (await text(subject.locator('[data-field="length"]'))).replace(/,/g, '');
 
         await show(page, 'hits');
         await expect(page.getByTestId('alignments-subject')).toHaveAttribute('data-subject', String(sIdx));
+        const inOutfmt0 = (await page.getByTestId('detail-not-in-outfmt0').count()) === 0;
         await expect(page.getByTestId('alignments-summary')).toHaveText(
           new RegExp(`^\\s*Sequence ID: ${sseqid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s+Length: ${count(Number(length))}\\s+Number of Matches: ${count(pairRanks.length)}\\s*$`),
         );
@@ -783,7 +783,8 @@ for (const c of PROGRAM_CASES) {
         expect(out0).toContain(heading);
         expect(out0).toContain(section);
         // The description is the heading's title; the length is the heading's Length=.
-        expect(heading).toContain(`${descriptionText}\nLength=${length}\n`);
+        const oneLine = (value: string) => value.replace(/\s+/g, ' ');
+        expect(oneLine(heading)).toContain(`${oneLine(descriptionText)} Length=${length} `);
         const orientation = await first.getAttribute('data-orientation');
         if (c.id === 'blastn') expect(section).toContain(` Strand=Plus/${orientation === 'reverse' ? 'Minus' : 'Plus'}\n`);
         if (translated && BUILD_HAS_ENGINE) {
@@ -956,7 +957,7 @@ test('with -html, outfmt 0 is stored as HTML and the subject list shows the plai
 });
 
 // With -html and -outfmt 1 the run's own output (the custom output, outfmt 1) is NCBI's HTML too (line RG T4b, decision
-// T4a2-5 as for outfmt 0): stored and exported as written, while the subject list (read from outfmt 0) shows the plain title.
+// T4a2-5 as for outfmt 0): stored and exported as written, while the subject list shows the plain title.
 test('with -html -outfmt 1, the custom output is stored as HTML and the subject list shows the plain title', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'The FakeEngine writes no HTML.');
   await openParameters(page);
@@ -1019,8 +1020,8 @@ test('an HSP that outfmt 0 does not show, and a hit list that may have reached i
   await subjectList.evaluate((element) => (element.scrollTop = 0));
   const last = subjectRows(page).first();
   await expect(last).toHaveAttribute('data-order', String(total));
-  await expect(last.locator('[data-field="description"]')).toHaveText('not in outfmt 0');
   const sseqid = await text(last.locator('[data-field="sseqid"]'));
+  await expect(last.locator('[data-field="description"]')).toContainText(sseqid);
   await last.click();
   await expect(last).toHaveAttribute('aria-selected', 'true');
   await show(page, 'hits');

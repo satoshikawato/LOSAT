@@ -524,8 +524,8 @@ export class ResultsBrowser {
   }
 
   /**
-   * Reads the outfmt 0 headings of subjects of the selected query (the rows in view of the
-   * subject list), once per subject. Subjects that outfmt 0 does not show have none.
+   * Reads the outfmt 0 headings of subjects of the selected query (that of the Alignments), once
+   * per subject. Subjects that outfmt 0 does not show have none.
    */
   requestHeadings(sIdxs: readonly number[]): void {
     const state = this.state.get();

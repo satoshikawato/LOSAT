@@ -1643,7 +1643,13 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             // several that hold `id`, as this lookup makes no title (`SubjectMiss::taken`); its
             // other miss is that lookup's own (`subject_finds`; the handles of a name alone are
             // known here, `ScopeBioseqs::handles`, kept where a `-subject` Bioseq has one).
-            let found = self.subjects_holding_with(own, id, blockers);
+            let found = match self.subjects_holding_with(own, id, blockers) {
+                // Two copies of the `-subject` Bioseqs hold `id` (an XML2/JSON object 2..N,
+                // `SubjectScope::seed`): NCBI's lookup finds no Bioseq, so none of the queries';
+                // the `-subject` Bioseqs' lookup gives the miss (`subjects_holding`).
+                Err(SubjectMiss::Conflict { .. }) => return Ok(None),
+                found => found,
+            };
             let Some(found) = found.or_else(SubjectMiss::taken)? else {
                 return Ok(None);
             };
@@ -2048,13 +2054,12 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// ([`located_queries`]); a run without `-subject` Bioseqs needs none. Line RG-F3 item
     /// WKF-L3, review 6 M-r: a later handle of a family finds the Bioseq that the lookups found
     /// before (cells `Pa`, `N1` to `N3t`, `N2x`, `Lo`; NCBI BLAST+ 2.17.0 rc 0, each twice). An
-    /// XML2/JSON object 2..N starts from the answers that the document's scope keeps (`kept`,
-    /// [`SubjectScope::seed`]).
+    /// XML2/JSON object 2..N starts from the answers that the document's scope keeps
+    /// (`plan.kept`, [`SubjectScope::seed`]), as one of query locations does.
     pub(super) fn replay_subjects(
         &mut self,
         plan: &PrefetchAligns<'_, '_>,
         format: FormatsName,
-        kept: Option<&KeptAnswers>,
     ) -> Result<()> {
         if self.located || self.subject_scope.is_some() || self.subjects.is_empty() {
             return Ok(());
@@ -2066,7 +2071,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             self.subjects.len(),
             handles,
         );
-        if let Some(kept) = kept {
+        if let Some(kept) = plan.kept {
             scope.seed(kept);
         }
         let queries_hold = |own: &OwnKeys, id: &ParsedSeqId, blockers: NameBlockers<'_>| {
@@ -2101,8 +2106,8 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
     }
 
-    /// Whether the object is an XML2/JSON object 2..N of query Bioseqs, before which NCBI added
-    /// the `-subject` Bioseqs again ([`SubjectScope::seed`]).
+    /// Whether the object is an XML2/JSON object 2..N (of query Bioseqs or of query locations),
+    /// before which NCBI added the `-subject` Bioseqs again ([`SubjectScope::seed`]).
     pub(super) fn readded(&self) -> bool {
         (self.subject_scope.as_ref()).is_some_and(|scope| scope.readded)
     }
@@ -4557,6 +4562,7 @@ pub(super) fn print_object(
         },
         cut: inputs.hitlist,
         headers: subject_headers.then(|| inputs.subject_index.get()),
+        kept: None,
     };
     let queries = object_queries(
         inputs,
@@ -4573,7 +4579,7 @@ pub(super) fn print_object(
     }
     let mut scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, inputs.formats(), None)?;
+    scope.replay_subjects(&aligns, inputs.formats())?;
     let mut subjects = Subjects::default();
 
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:658-690, 725-786
@@ -5118,7 +5124,9 @@ const UNRESOLVED_FRAME: &str =
 /// reach (`cut`, `PruneSeqalign`'s; `u32::MAX`: every one) and, where outfmt 7's header of each
 /// result set names a `-subject` Bioseq (`BL2SEQ_LEGACY`, no database: `subject_header_texts`),
 /// the run's index of its first subject (`headers`, `ObjectInputs::subject_index`; `None`
-/// elsewhere).
+/// elsewhere), and the answers that XML2/JSON's one scope keeps where the object is one of
+/// objects 2..N (`kept`, [`SubjectScope::seed`]: of its query Bioseqs or of its query locations;
+/// `None` elsewhere).
 #[derive(Clone, Copy)]
 pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) sets: &'p [std::ops::Range<usize>],
@@ -5128,6 +5136,7 @@ pub(super) struct PrefetchAligns<'p, 'a> {
     pub(super) rows: RowIds,
     pub(super) cut: u32,
     pub(super) headers: Option<u32>,
+    pub(super) kept: Option<&'p KeptAnswers>,
 }
 
 /// The queries `queries` of an object whose `-subject` Bioseqs are `subjects` as every output
@@ -5199,7 +5208,11 @@ pub(super) enum Located<'r> {
 /// (`SubjectScope::replay`: the prefetch, then for each result set its location and its rows'
 /// Seq-ids): among the Bioseqs found before first, then by the data source, as `-outfmt 11`'s
 /// lookups (line RG-F3 item WKF-L3 review 6 H-1, cells `Mm1`, `Q4` and `Qx`, NCBI BLAST+ 2.17.0
-/// rc 0, each twice); the rows read that scope.
+/// rc 0, each twice); the rows read that scope. An XML2/JSON object 2..N starts from the answers
+/// that the document's one scope keeps (`PrefetchAligns::kept`, [`SubjectScope::seed`]): a kept
+/// handle reads its answer, another that the data source holds finds two copies, and a location
+/// of those makes its report the `catch`'s (cells `LFb` to `LFe` and `LFm` of WKFL3-16f, NCBI
+/// BLAST+ 2.17.0 rc 0, each twice).
 pub(super) fn located_queries<'r>(
     inputs: &ScopeInputs<'_>,
     subjects: &[Bioseq<'r>],
@@ -5281,9 +5294,22 @@ fn located_in<'r>(
             queries_hold: None,
         };
         let plan = if archive { None } else { aligns.as_ref() };
+        // An XML2/JSON object 2..N starts from the answers that the document's one scope keeps,
+        // as one of query Bioseqs does (`ScopeBioseqs::replay_subjects`).
+        if let Some(kept) = plan.and_then(|plan| plan.kept) {
+            scope.seed(kept);
+        }
         let answers = scope.replay(held, plan, &locations, format)?;
         let mut out = Vec::new();
         for (&id, answer) in locations.iter().zip(answers) {
+            // A location that two copies of the `-subject` Bioseqs hold (an XML2/JSON object
+            // 2..N): its report is the `catch`'s (`QueryScope::conflicted`, which reads the kept
+            // answers), whose query the data source's Bioseq is (cells `LFc`, `LFm` of
+            // WKFL3-16f).
+            let answer = match answer {
+                Err(SubjectMiss::Conflict { source }) => Ok(Some(Finds::One(source))),
+                other => other,
+            };
             // The lookups of the query locations make no title.
             match answer.or_else(SubjectMiss::taken).map_err(refuse)? {
                 Some(Finds::One(at)) => {
@@ -5556,8 +5582,9 @@ impl SubjectScope {
     /// Bioseqs again to the document's one scope as a copy of their own (`s_InitializeSubject`,
     /// `AddScope`): a handle that a lookup before resolved keeps its answer (`kept`, also of an
     /// earlier object), and any other Seq-id that the data source holds finds two copies
-    /// ([`SubjectMiss::Conflict`], [`Self::unresolved`]). Line RG-F3 item WKF-L3, cells `Fa` to
-    /// `Fh` of WKFL3-16a (NCBI BLAST+ 2.17.0, rc 0, each twice).
+    /// ([`SubjectMiss::Conflict`], [`Self::unresolved`]); of query Bioseqs or of query
+    /// locations. Line RG-F3 item WKF-L3, cells `Fa` to `Fh` of WKFL3-16a and `LFb` to `LFe` and
+    /// `LFm` of WKFL3-16f (NCBI BLAST+ 2.17.0, rc 0, each twice).
     fn seed(&mut self, kept: &KeptAnswers) {
         self.readded = true;
         for (key, answer) in &kept.answers {

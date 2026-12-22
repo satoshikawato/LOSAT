@@ -115,6 +115,7 @@ pub(super) fn print_object(
         },
         cut: u32::MAX,
         headers: None,
+        kept: None,
     };
     let queries = object_queries(
         inputs,
@@ -129,7 +130,7 @@ pub(super) fn print_object(
     }
     let mut scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, SAM_FORMAT, None)?;
+    scope.replay_subjects(&aligns, SAM_FORMAT)?;
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).

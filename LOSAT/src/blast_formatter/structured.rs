@@ -91,16 +91,16 @@ fn refused(what: &str) -> anyhow::Error {
     super::tabular::refused_in(STRUCTURED_FORMATS, what)
 }
 
-/// LOSAT's words for an XML2 or JSON report of query Bioseqs written after the next archive
-/// object added the `-subject` sequences again, one of whose subject ids the next object's
-/// scope answers otherwise than the report's object did, other than by finding two copies
-/// (`rebind_held`: that one is NCBI's `catch`, cell `Ff` of WKFL3-16a of line RG-F3 item
-/// WKF-L3) or by the Bioseq that the data source gives (`HeldSubject::rebound`, cells `Fi`, `Fj`
-/// of WKFL3-16d): a handle that the next object's lookups bind otherwise (a query Bioseq, an
-/// untitled tie), a `Hit` of Seq-aligns of their own subject, or one whose making threw where
-/// the new one's does not.
-const HELD_SUBJECT_CHANGED: &str = "query Bioseqs whose last report of an archive object reads \
-    a subject id that the next object's lookups bind to another sequence";
+/// LOSAT's words for an XML2 or JSON report (of query Bioseqs or of query locations) written
+/// after the next archive object added the `-subject` sequences again, one of whose subject ids
+/// the next object's scope answers otherwise than the report's object did, other than by finding
+/// two copies (`rebind_held`: that one is NCBI's `catch`, cell `Ff` of WKFL3-16a of line RG-F3
+/// item WKF-L3) or by the Bioseq that the data source gives (`HeldSubject::rebound`, cells `Fi`,
+/// `Fj` of WKFL3-16d, `LFe` of WKFL3-16f): a handle that the next object's lookups bind otherwise
+/// (a query Bioseq, an untitled tie), a `Hit` of Seq-aligns of their own subject, or one whose
+/// making threw where the new one's does not.
+const HELD_SUBJECT_CHANGED: &str = "queries whose last report of an archive object reads a \
+    subject id that the next object's lookups bind to another sequence";
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
@@ -367,8 +367,8 @@ struct HeldIter<'n> {
     /// The HSPs and rows of `hits`.
     data: HitData,
     /// The subject ids of `hits` that the scope does not keep (`KeptAnswers`) with their
-    /// object's answers, noted where the report of query Bioseqs is held past its object
-    /// (`rebind_held`); empty otherwise.
+    /// object's answers, noted where the report (of query Bioseqs or of query locations) is held
+    /// past its object (`rebind_held`); empty otherwise.
     subjects: Vec<HeldSubject>,
 }
 
@@ -973,6 +973,8 @@ impl Document {
         let located = matches!(request_queries, Queries::SeqLocList(_));
         // The object's lookups in NCBI's order (`SubjectScope::replay`): of a run of query
         // locations in `object_queries`, of query Bioseqs in `ScopeBioseqs::replay_subjects`.
+        // Both read the object's scope: of an XML2/JSON object 2..N, the document's one scope
+        // with the answers that it keeps (`SubjectKept`, `SubjectScope::seed`).
         let aligns = PrefetchAligns {
             sets,
             alignments,
@@ -981,6 +983,7 @@ impl Document {
             rows: RowIds::QuerySubject,
             cut: inputs.hitlist,
             headers: None,
+            kept: is_xml2.then(|| self.subject_kept.kept()).flatten(),
         };
         let queries: Vec<QueryEntry<'_>> = if located {
             object_queries(
@@ -1080,10 +1083,8 @@ impl Document {
                 (scope, shown_or_refused(shown_of(&asked))?)
             }
         };
-        // The rows' lookups of the `-subject` Bioseqs read the object's scope: of an XML2/JSON
-        // object 2..N, the document's one scope with the answers that it keeps (`SubjectKept`).
-        let kept = is_xml2.then(|| self.subject_kept.kept()).flatten();
-        scope.replay_subjects(&aligns, STRUCTURED_FORMATS, kept)?;
+        // The rows' lookups of the `-subject` Bioseqs read the object's scope (`aligns.kept`).
+        scope.replay_subjects(&aligns, STRUCTURED_FORMATS)?;
         // XML2/JSON's one scope keeps the answers of the prefetch's lookups (`SubjectKept`); a
         // report held from the object before looks its rows up after them, at its flush
         // (`rebind_held`).
@@ -1595,9 +1596,10 @@ impl Document {
         }
         if let Some(lookups) = scope.subject_scope().filter(|_| is_xml2) {
             // Object 1: the answers that its lookups made before its held tail (written after
-            // the `-subject` Bioseqs are added again) stay in the scope. A held tail of query
-            // Bioseqs looks its rows up at its flush (`rebind_held`: its subject ids and their
-            // answers here); one of query locations its location (`QueryScope::conflicted`).
+            // the `-subject` Bioseqs are added again) stay in the scope. A held tail looks its
+            // rows up at its flush (`rebind_held`: its subject ids and their answers here), of
+            // query Bioseqs or of query locations (cell `LFe` of WKFL3-16f), and one of query
+            // locations its location too (`QueryScope::conflicted`).
             let tail = query_groups.len().saturating_sub(self.held_iters.len());
             if !self.subject_kept.readded {
                 self.subject_kept.answers.keep_from(lookups, tail);
@@ -1605,34 +1607,32 @@ impl Document {
             // A subject id that the scope keeps keeps its answer at the flush; the others are
             // noted, with the `Hit` of the Bioseq that the data source gives for the id where the
             // object's answer is another (a later object's prefetch binds the id to it).
-            if !located {
-                let kept = &self.subject_kept.answers;
-                let held = self.held_iters.iter_mut().rev();
-                for (iter, groups) in held.zip(query_groups.iter().rev()) {
-                    for (hit, group) in groups[..iter.hits.len()].iter().enumerate() {
-                        let align = group.aligns.first().expect("a Hit has a Seq-align");
-                        let id = align.seq_id(1).map_err(stop_error)?;
-                        if FoundKey::of(id).is_some_and(|key| kept.contains(&key)) {
-                            continue;
-                        }
-                        let answer = scope.subject_answer(id);
-                        let rebound = scope
-                            .subject_source(id)
-                            .filter(|&at| group.own.is_empty() && !answer_binds(&answer, at))
-                            .and_then(|at| {
-                                let protein = self.head.protein_subjects;
-                                let data = &mut iter.data;
-                                let made =
-                                    maker.rebound_hit(group, at, protein, &mut tax_printer, data);
-                                made.map(|made| (at, made))
-                            });
-                        iter.subjects.push(HeldSubject {
-                            hit,
-                            id: id.clone(),
-                            answer,
-                            rebound,
-                        });
+            let kept = &self.subject_kept.answers;
+            let held = self.held_iters.iter_mut().rev();
+            for (iter, groups) in held.zip(query_groups.iter().rev()) {
+                for (hit, group) in groups[..iter.hits.len()].iter().enumerate() {
+                    let align = group.aligns.first().expect("a Hit has a Seq-align");
+                    let id = align.seq_id(1).map_err(stop_error)?;
+                    if FoundKey::of(id).is_some_and(|key| kept.contains(&key)) {
+                        continue;
                     }
+                    let answer = scope.subject_answer(id);
+                    let rebound = scope
+                        .subject_source(id)
+                        .filter(|&at| group.own.is_empty() && !answer_binds(&answer, at))
+                        .and_then(|at| {
+                            let protein = self.head.protein_subjects;
+                            let data = &mut iter.data;
+                            let made =
+                                maker.rebound_hit(group, at, protein, &mut tax_printer, data);
+                            made.map(|made| (at, made))
+                        });
+                    iter.subjects.push(HeldSubject {
+                        hit,
+                        id: id.clone(),
+                        answer,
+                        rebound,
+                    });
                 }
             }
         }

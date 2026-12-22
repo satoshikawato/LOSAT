@@ -963,6 +963,7 @@ pub(super) fn print_object(
         },
         cut: inputs.hitlist,
         headers: None,
+        kept: None,
     };
     let queries = super::tabular::object_queries(
         inputs,
@@ -976,7 +977,7 @@ pub(super) fn print_object(
     }
     let mut scope = ScopeBioseqs::new(&queries, &subject_bioseqs, inputs.loaders);
     // The rows' lookups of the `-subject` Bioseqs read the object's scope.
-    scope.replay_subjects(&aligns, PAIRWISE_FORMATS, None)?;
+    scope.replay_subjects(&aligns, PAIRWISE_FORMATS)?;
     let mut subjects = Subjects::default();
     let mut matching = MatchingRuns::default();
 

@@ -230,7 +230,7 @@ describe('the HSP table and its index', () => {
   });
 });
 
-// psiblast's PHI-BLAST round (line WUX's WUX-WEB-PHI, D-71-P2): the pattern has three occurrences in the query (at 20,
+// psiblast's PHI-BLAST round (line WUX's WUX-WEB-PHI): the pattern has three occurrences in the query (at 20,
 // 209 and 300), the third without HSPs; subject 2 is in the first two, with other values in each. Round 2 is PSI-BLAST's.
 const PHI_AT = [20, 209, 300] as const;
 const PHI: readonly Spec[] = [

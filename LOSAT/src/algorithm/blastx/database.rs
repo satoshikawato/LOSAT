@@ -676,8 +676,10 @@ fn shown_records(
 /// that `lists` names the subjects by, an ordinal id or a rank (`QueryGroup::read_order` of the
 /// rows' hits as the writer reads them, `reading`: each list's HSPs that the reports show in the
 /// reports' order, `HspList::evalue_order`, with the values of their rows, `report::hsp_scores`
-/// of the query of `query_length` letters; `joins`: a copy joins the hit before).
-fn pairwise_read_order(
+/// of the query of `query_length` letters; `joins`: a copy joins the hit before): the one model
+/// of those reads, for the loads of a database's subjects and the reads of the `-subject`
+/// records (`report::RecordsParsed::refuse_weak_records`).
+pub(super) fn pairwise_read_order(
     lists: &[super::results::HspList],
     query_length: usize,
     gapped: bool,

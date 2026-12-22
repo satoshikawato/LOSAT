@@ -12171,9 +12171,17 @@ fn write_reports_untimed(
             if let Some(lookups) = crate::report::db_subject::RecordLookups::of(
                 format.report_format(),
                 output_format.tabular_spec(),
-                args.formatting.report_sort(),
                 crate::blastinput::app::Program::Blastn,
             ) {
+                // A batch's reads in its reports' order (`SeqAlignReads::of_batch`): a pairwise
+                // report that sorts its hits, in the sorted order of the model of the `-db`
+                // reports' loads (`database::pairwise_read_order`), the others in the
+                // Seq-aligns' (`batch_records`).
+                let reading = database::pairwise_reading(
+                    std::slice::from_ref(output_format),
+                    args.formatting.report_sort(),
+                    args.report_counts,
+                );
                 format
                     .refusal
                     .check(crate::report::db_subject::refuse_weak_batches(
@@ -12187,8 +12195,29 @@ fn write_reports_untimed(
                             .map(|(batch, one_by_one)| {
                                 (
                                     one_by_one,
-                                    crate::report::db_subject::SeqAlignReads::of_report(
+                                    crate::report::db_subject::SeqAlignReads::of_batch(
+                                        reading,
+                                        one_by_one,
+                                        batch.clone(),
                                         batch_records(batch),
+                                        |query, reading| {
+                                            Ok(database::pairwise_read_order(
+                                                std::slice::from_ref(&hit_lists[query]),
+                                                |_| {
+                                                    ranges
+                                                        .queries
+                                                        .placements
+                                                        .offset(written.queries + query)
+                                                },
+                                                args.ungapped,
+                                                reading,
+                                                |subject| {
+                                                    records_parsed
+                                                        .get(subject as usize)
+                                                        .and_then(Option::as_deref)
+                                                },
+                                            ))
+                                        },
                                     ),
                                 )
                             }),

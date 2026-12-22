@@ -14,15 +14,22 @@ on:
       - 'web/**'
       - 'LOSAT/src/**'
       - 'LOSAT/build.rs'
+      - 'LOSAT/build/**'
       - 'LOSAT/Cargo.toml'
       - 'LOSAT/Cargo.lock'
       - 'LOSAT/.cargo/**'
+      - 'rust-toolchain.toml'
       - 'LOSAT/tests/wasi_*.js'
       - 'LOSAT/tests/outfmt0_manifest.tsv'
       - 'docs/assets/losat-logo*.svg'
       - '.github/workflows/web.yml'
   pull_request:
   workflow_dispatch:
+    inputs:
+      engine_archive:
+        description: Put the search engine of this branch into the release web-engine, from which the site is built (a push to dev or main does so by itself)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -311,6 +318,14 @@ jobs:
       # build_reactors.py runs the build identity check (plan TD-6) itself before it builds.
       - name: Reactors
         run: python3 web/adapter/tools/build_reactors.py --target-dir ${{ runner.temp }}/adapter-target --output-dir ${{ runner.temp }}/reactors
+      # The site takes the engine of its commit by a key over the engine's source files
+      # (web/deploy/engine.mjs). A file that Cargo read and the key lacks fails here, in the pull
+      # request that adds it.
+      - name: The key of the engine covers what Cargo read
+        run: >-
+          node web/deploy/engine.mjs check-sources
+          "$RUNNER_TEMP/adapter-target/serial/wasm32-wasip1/release/losat_web_adapter.d"
+          "$RUNNER_TEMP/adapter-target/threads/wasm32-wasip1-threads/release/losat_web_adapter.d"
       - name: Keep the reactors for the V-ABI and browser jobs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -320,6 +335,44 @@ jobs:
             ${{ runner.temp }}/reactors/losat-web-serial.wasm
             ${{ runner.temp }}/reactors/losat-web-threads.wasm
           retention-days: 3
+
+  # The engine for Cloudflare Workers Builds, which builds https://losat.app and has no time to compile
+  # it (web/deploy/README.md): one archive in the release `web-engine` for each version of the engine's
+  # source files. Never in a pull_request run: this job alone may write to the repository. A branch
+  # that goes into main with an engine that dev never had gets its archive from a run by hand
+  # (`gh workflow run web.yml --ref <branch> -f engine_archive=true`).
+  # No `concurrency` group: GitHub would cancel the older of two waiting runs and lose its archive;
+  # `publish` bears two runs at once. `result` does not need this job: that gate stands for the tests of
+  # a pull request, where this job never runs, and a failure here makes the run red by itself.
+  engine-archive:
+    needs: [reactors]
+    if: >-
+      github.repository == 'satoshikawato/LOSAT' &&
+      ((github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.engine_archive))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: web/deploy/.node-version
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: reactors
+          path: ${{ runner.temp }}/reactors
+      - name: Put the engine into the release web-engine
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node web/deploy/engine.mjs publish "$RUNNER_TEMP/reactors"
+      # The way that Cloudflare takes, with the archive that is there now.
+      - name: Build the site from the release
+        working-directory: web/deploy
+        run: npm run build
 
   native:
     needs: [changes]

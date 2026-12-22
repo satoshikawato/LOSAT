@@ -129,50 +129,24 @@ function withTempDir(fn) {
   }
 }
 
-test('cloudflare.config.ts configures preview and production modes safely', async () => {
-  const mod = await import('../deploy/cloudflare.config.ts');
-  const buildConfig = mod.default;
-  const saved = {
-    name: process.env.LOSAT_WEB_WORKER_NAME,
-    domains: process.env.LOSAT_WEB_DOMAINS,
-    workersDev: process.env.LOSAT_WEB_WORKERS_DEV,
+test('cloudflare.config.ts gives production the domain of site.ts alone and a preview no domain', async () => {
+  const { default: buildConfig } = await import('../deploy/cloudflare.config.ts');
+  const { SITE } = await import('../deploy/site.ts');
+  const { losatAnalytics } = await analyticsToolPromise;
+  const same = {
+    name: SITE.worker,
+    compatibilityDate: '2026-11-26',
+    previewUrls: true,
+    assets: { htmlHandling: 'auto-trailing-slash', notFoundHandling: 'none' },
   };
-  try {
-    delete process.env.LOSAT_WEB_WORKER_NAME;
-    process.env.LOSAT_WEB_DOMAINS = 'losat.app';
-    delete process.env.LOSAT_WEB_WORKERS_DEV;
-
-    const preview = buildConfig({ isPreview: true });
-    assert.equal(preview.worker.name, 'losat-web');
-    assert.equal(preview.worker.previewUrls, true);
-    assert.equal(preview.worker.workersDev, true);
-    assert.equal('domains' in preview.worker, false);
-    assert.deepEqual(preview.worker.assets, {
-      htmlHandling: 'auto-trailing-slash',
-      notFoundHandling: 'none',
-    });
-
-    const prodWithDomain = buildConfig({ isPreview: false });
-    assert.deepEqual(prodWithDomain.worker.domains, ['losat.app']);
-    assert.equal(prodWithDomain.worker.workersDev, false);
-    assert.equal(prodWithDomain.worker.previewUrls, true);
-
-    delete process.env.LOSAT_WEB_DOMAINS;
-    process.env.LOSAT_WEB_WORKER_NAME = 'losat-web-custom';
-    const prodNoDomain = buildConfig({ isPreview: false });
-    assert.equal(prodNoDomain.worker.name, 'losat-web-custom');
-    assert.equal('domains' in prodNoDomain.worker, false);
-    assert.equal(prodNoDomain.worker.workersDev, true);
-  } finally {
-    for (const [key, envKey] of [
-      ['name', 'LOSAT_WEB_WORKER_NAME'],
-      ['domains', 'LOSAT_WEB_DOMAINS'],
-      ['workersDev', 'LOSAT_WEB_WORKERS_DEV'],
-    ]) {
-      if (saved[key] === undefined) delete process.env[envKey];
-      else process.env[envKey] = saved[key];
-    }
-  }
+  const production = { worker: { ...same, workersDev: false, domains: [SITE.domain] } };
+  assert.deepEqual(buildConfig(), production);
+  assert.deepEqual(buildConfig({ isPreview: false }), production);
+  assert.deepEqual(buildConfig({ isPreview: true }), { worker: { ...same, workersDev: true } });
+  // What the host takes for a Worker's name and for a domain, and the build for a measurement ID.
+  assert.match(SITE.worker, /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/);
+  assert.match(SITE.domain, /^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/);
+  assert.doesNotThrow(() => losatAnalytics(SITE.analyticsId));
 });
 
 test('checkWebDist passes on a complete real-engine dist bundle', async () => {

@@ -918,15 +918,28 @@ pub(super) fn gapped_hsp_list(
                 (purge_prelim_hits_with_common_endpoints(out), dbg)
             },
         );
-        let mut x_hits: Vec<PrelimHit> = Vec::new();
+        // The queries' purged lists concatenated in query order. Room for their total length is
+        // reserved once (exactly that much where the buffer must grow), so the list does not grow
+        // while they are added. The owner's serial calls (`reuse_prelim_hits`) build it in the
+        // subject scratch's own buffer, which the owner puts back after the chunk's merge
+        // (`prelim_subject::collect_subject_prelim`), as without query groups; a chunk task's list
+        // is its own, and its scratch keeps the empty buffer for the task's next chunk. The scratch
+        // is empty here: each chunk clears it on entry (`prelim_subject::prelim_chunk_hits`,
+        // `neg_window::neg_chunk_hits`, `mb_index_seeds::index_chunk_hits`), and the query group
+        // tasks fill lists of their own.
+        debug_assert!(prelim_hits.is_empty());
+        let x_total: usize = x_results.iter().flatten().map(|(hits, _)| hits.len()).sum();
+        let mut x_hits: Vec<PrelimHit> = if reuse_prelim_hits {
+            std::mem::take(prelim_hits)
+        } else {
+            Vec::new()
+        };
+        x_hits.reserve_exact(x_total);
         for (hits, (calls, skipped)) in x_results.into_iter().flatten() {
             dbg_gapped_calls += calls;
             dbg_containment_skipped += skipped;
             x_hits.extend(hits);
         }
-        // The list is the chunk's own: the subject scratch `prelim_hits` keeps its buffer, empty
-        // (cleared per subject, emptied by each chunk's take or drain below).
-        debug_assert!(prelim_hits.is_empty());
         x_grouped_hits = Some(x_hits);
     } else {
         // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_gapalign.c:3706-3707,3826-3831

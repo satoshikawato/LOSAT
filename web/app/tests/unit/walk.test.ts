@@ -372,7 +372,8 @@ describe('walk oracle', () => {
 
   it("reads a TBLASTX -logfile's file where the CLI writes it: `dir` for `dir/`, as the engine names it (review r3 L1)", () => {
     const tblastx = (name: string): string[] => ['losat', 'tblastx', '-query', 'q.fa', '-subject', 's.fa', '-logfile', name];
-    // The walk's LOGFILES (steps.ts) whose file the CLI makes in the run's folder or the folder above.
+    // The walk's LOGFILES (steps.ts) with the path the CLI's file has from the run's folder; `sub/dir/walk.log` names a folder
+    // that is missing: it gets its path, where the CLI makes no file (its messages go to the standard error).
     const expected: Record<string, string> = {
       'walk.log': 'run/walk.log',
       './walk.log': 'run/walk.log',

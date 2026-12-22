@@ -130,7 +130,8 @@ export function writtenPath(name: string): string {
  * file that NCBI's reading of the name opens, the writtenPath of the name that the engine gives that file (src/domain/tool-argv.ts
  * runFileName, the app's one model of the engine's `RunFiles::log_host_name`: `dir` for `dir/`, `walk.log` for `./walk.log` and
  * `walk.log/`, `../walk.log`). Undefined for another program, without a -logfile, for NCBI's special names (`-`, `""`,
- * `/dev/null`), a name that opens no file, and a file outside the run's folder (an absolute name).
+ * `/dev/null`), `.` and a name too long to open, and a file outside the run's folder (an absolute name); a name through a folder
+ * that is missing gets its path, where no file is (the CLI then writes to the standard error).
  */
 export function loggedPath(words: readonly string[]): string | undefined {
   const step = words.slice(words.lastIndexOf('losat'));
@@ -304,7 +305,8 @@ export function printedRuns(word: string, searches: number): number {
 }
 
 /**
- * The inputs that the printed step gives the form, drawn from `draws`: none (7 in 10; the form then asks for them, judgeRefusal),
+ * The inputs that the printed step gives the form, drawn from `draws`: none (7 in 10; a word that prints runs without them,
+ * `--help` is asked for its inputs: judgeRefusal),
  * or ones that hit in the mode (steps.ts fitTexts), of which half also search two inputs of one role apart (`apart`: a file that
  * fits besides the role's pasted text, mode separate), so that the inputs make two searches and the walk presses a printed word
  * where they make several (S3-2's case, printedRuns).

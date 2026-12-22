@@ -788,7 +788,8 @@ class Counts:
 def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | None
                 ) -> tuple[list[list[str]], Counts]:
     """The rows of a variant: each call of LOSAT Web (src web) and each library list (src lib) against each format
-    alone (the alone runs shared). `kept_cell`: the cell whose `KEPT_ERROR_TEXT` entries apply (a base variant)."""
+    alone (the alone runs shared; the own format's too, where a call needs it, `multi_format_diff.own_needed`).
+    `kept_cell`: the cell whose `KEPT_ERROR_TEXT` entries apply (a base variant)."""
     counts = Counts()
     work.mkdir(parents=True)
     try:
@@ -808,6 +809,8 @@ def run_variant(example: Path, case: diff.Case, work: Path, kept_cell: str | Non
             if multi.silent:
                 counts.skipped[f"{case.program} call ({diff.NOT_RUN_WEB['silent']})"] += 1
                 continue
+            if diff.own_needed(call, multi):
+                multi.own_fails = one(own).rc != 0
             for position, row in enumerate(diff.web_rows(case, text, call, results, multi)):
                 error = diff.shown_error(position, call, multi)
                 result = results[call[position].outfmt]

@@ -76,7 +76,16 @@ import {
 } from '../domain/run';
 import { primaryBlastDb } from '../domain/blast-db';
 import { tarArchive } from '../domain/tar';
-import { alignmentsFormatterArgv, handedOverRunFiles, isCountsOutputFile, madeFormatterArgv, maskDataName, toolFileOptionLabel } from '../domain/tool-argv';
+import { negativeList } from '../domain/made-seqids';
+import {
+  alignmentsFormatterArgv,
+  handedOverRunFiles,
+  isCountsOutputFile,
+  madeFormatterArgv,
+  maskDataName,
+  seqIdsFormatterArgv,
+  toolFileOptionLabel,
+} from '../domain/tool-argv';
 import { toolOutputDownloadName, toolOutputFileName, type ToolId, type ToolStage } from '../domain/tools';
 import type { CountsLocks } from '../ports/counts';
 import type { DataGateway, KeptRun, ResultSetRef, RunInput, StorageInfo, StoredToolFile, ToolOutputsSummary } from '../ports/data';
@@ -254,6 +263,12 @@ export interface MadeOutput {
   readonly stdoutSize: number;
   /** The files that blast_formatter wrote: for 13 and 14 (`-out results`), the one ZIP file of them that the engine gives, `results.zip`. */
   readonly files: readonly StoredToolFile[];
+  /**
+   * Of the outfmt 0 text of every subject (`Coordinator.alignments`) of a run with a negative list: blast_formatter's rows
+   * of each HSP's subject Seq-ids from the same archive (`seqIdsFormatterArgv`, domain/made-seqids.ts), the tool run that
+   * holds them and the size of its standard output. Absent without a list, or where blast_formatter refused them.
+   */
+  readonly seqIds?: { readonly id: string; readonly stdoutSize: number };
 }
 
 /** The `BLASTDB=<folders>` of a run's commands (`commandWords`, `madeCommandWords`), where its database has one. */
@@ -1578,7 +1593,8 @@ export class Coordinator {
         job.reject(new NotMadeError(words === '' ? `Exit status ${status}` : words));
         return;
       }
-      job.resolve({ kind: 'made', id: job.id, command, stdoutSize: summary.stdoutSize, files: summary.files });
+      const seqIds = job.alignments === undefined ? undefined : await this.madeSeqIds(job, view.snapshot, archiveName, description, directory, blastdb);
+      job.resolve({ kind: 'made', id: job.id, command, stdoutSize: summary.stdoutSize, files: summary.files, ...(seqIds === undefined ? {} : { seqIds }) });
     } catch (error) {
       // A cancel or a failure of the page's side leaves no answer: a later request makes the value again. A cancel
       // rejects as one (`RunCancelledError`), whatever the tool's run threw as it stopped: its save says nothing.
@@ -1591,6 +1607,36 @@ export class Coordinator {
       this.publishFormats();
       void this.refreshStorage();
       this.pump();
+    }
+  }
+
+  /**
+   * Each HSP's subject Seq-ids (`MadeOutput.seqIds`), which the alignments job of a run with a negative list asks after
+   * its outfmt 0 text (`executeFormat`): blast_formatter on the same archive and directory (`seqIdsFormatterArgv`),
+   * through the same tool path, kept with the run. None without a list (`negativeList`), and none where blast_formatter
+   * refuses: the results then withhold every made heading of several definition lines. A cancel or a failure of the page's
+   * side deletes the text made before them, which nobody holds yet, and rejects the job as for the text.
+   */
+  private async madeSeqIds(
+    job: MadeJob,
+    snapshot: RunSnapshot,
+    archiveName: string,
+    description: ToolDescription,
+    directory: readonly DirectoryFile[],
+    blastdb: string | undefined,
+  ): Promise<MadeOutput['seqIds']> {
+    if (negativeList(snapshot.argv) === undefined) return undefined;
+    const id = this.deps.newRunId();
+    try {
+      if (this.cancelRequested.has(job.id)) throw new RunCancelledError(job.id);
+      const argv = seqIdsFormatterArgv(archiveName, description, snapshot.conffile?.name);
+      const { status, summary } = await this.runStagedTool(id, argv, directory, job.runId, () => undefined, blastdb);
+      if (status === 0) return { id, stdoutSize: summary.stdoutSize };
+      void this.deps.data.deleteRun(id).catch(() => undefined);
+      return undefined;
+    } catch (error) {
+      void this.deps.data.deleteRun(job.id).catch(() => undefined);
+      throw error;
     }
   }
 

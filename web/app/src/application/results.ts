@@ -9,6 +9,7 @@ import type { ProgramDescription } from 'losat/ports';
 import { recordName, subjectLength } from '../domain/dataset';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
 import { largestHitList, MadeOutfmt0Indexer, mapMadeOutfmt0, type MadeMap } from '../domain/made-outfmt0';
+import { mapSeqIds, negativeList, SeqIdsReader, SEVERAL_LINES } from '../domain/made-seqids';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
 import { customOutfmt } from '../domain/output-format';
 import { programById, residueUnit } from '../domain/programs';
@@ -278,13 +279,15 @@ const decoder = new TextDecoder();
 /** The pieces in which the made text is read into its index (`MadeOutfmt0Indexer`): no copy of the whole text is kept. */
 const MADE_PIECE = 4 * 1024 * 1024;
 
-/** The options by which a search leaves out some definition lines of an entry that it keeps (FINDINGS (d)). */
-const NEGATIVE_LISTS: readonly string[] = ['-negative_seqidlist', '-negative_gilist', '-negative_taxids', '-negative_taxidlist'];
-
 /** The made outfmt 0 text of the loaded run: its tool output, and where it holds each record's heading and section. */
 interface MadeText {
   readonly id: string;
   readonly map: MadeMap;
+  /**
+   * Under a negative list, `ONE_LINE` or `SEVERAL_LINES` of each table row's subject, from blast_formatter's Seq-id rows
+   * (`MadeOutput.seqIds`, `mapSeqIds`); undefined where there are none or they do not fit the records (`withheld`).
+   */
+  readonly seqIds: Uint8Array | undefined;
 }
 
 export class ResultsBrowser {
@@ -321,6 +324,8 @@ export class ResultsBrowser {
   private madeRead: Promise<MadeText | undefined> | undefined;
   /** Its map, once made (the lists' `text`, `refresh`). */
   private madeMap: MadeMap | undefined;
+  /** Its subjects' definition lines under a negative list, once made (`MadeText.seqIds`). */
+  private madeSeqIds: Uint8Array | undefined;
   /** The options' grammar of each mode that the engine has described (one engine build: it does not change). */
   private readonly grammars = new Map<ProgramId, OptionGrammar>();
   private readonly toolGrammars = new Map<string, ToolOptionGrammar>();
@@ -371,6 +376,7 @@ export class ResultsBrowser {
     this.madeHeadingQueue.length = 0;
     this.madeRead = undefined;
     this.madeMap = undefined;
+    this.madeSeqIds = undefined;
     if (run === undefined) return;
     const filters = this.state.get().runId === runId ? this.state.get().filters : NO_FILTERS;
     if (isToolRun(run)) {
@@ -880,6 +886,7 @@ export class ResultsBrowser {
       (made) => {
         if (made === undefined || token !== this.loadToken) return;
         this.madeMap = made.map;
+        this.madeSeqIds = made.seqIds;
         this.set({ made: { phase: 'ready' } });
         this.refresh();
         // The selected HSP's detail that failed with the text before is read again.
@@ -906,7 +913,21 @@ export class ResultsBrowser {
       indexer.push(await this.deps.data.readToolOutputRange(made.id, 'stdout', start, Math.min(made.stdoutSize, start + MADE_PIECE)));
     }
     if (token !== this.loadToken) return undefined;
-    return { id: made.id, map: mapMadeOutfmt0(indexer.end(), loaded.index) };
+    const map = mapMadeOutfmt0(indexer.end(), loaded.index);
+    const seqIds = made.seqIds === undefined ? undefined : await this.readSeqIds(token, loaded, made.seqIds);
+    if (token !== this.loadToken) return undefined;
+    return { id: made.id, map, seqIds };
+  }
+
+  /** Each table row's definition lines from blast_formatter's Seq-id rows (`MadeOutput.seqIds`), read in pieces as the text is. */
+  private async readSeqIds(token: number, loaded: LoadedRun, seqIds: NonNullable<MadeOutput['seqIds']>): Promise<Uint8Array | undefined> {
+    const reader = new SeqIdsReader();
+    for (let start = 0; start < seqIds.stdoutSize; start += MADE_PIECE) {
+      if (token !== this.loadToken) return undefined;
+      reader.push(await this.deps.data.readToolOutputRange(seqIds.id, 'stdout', start, Math.min(seqIds.stdoutSize, start + MADE_PIECE)));
+    }
+    const rows = reader.end();
+    return rows === undefined ? undefined : mapSeqIds(rows, loaded.index);
   }
 
   /**
@@ -923,7 +944,7 @@ export class ResultsBrowser {
     if (made === undefined) return undefined;
     const { map } = made;
     const [start, end] = part === 'heading' ? [map.headingStart[row]!, map.headingEnd[row]!] : [map.sectionStart[row]!, map.sectionEnd[row]!];
-    if (start < 0 || (part === 'heading' && withheld(loaded, map, row) !== undefined)) return undefined;
+    if (start < 0 || (part === 'heading' && withheld(loaded, map, made.seqIds, row) !== undefined)) return undefined;
     return { id: made.id, range: [start, end] };
   }
 
@@ -934,7 +955,7 @@ export class ResultsBrowser {
     const map = this.madeMap;
     if (map !== undefined) {
       if ((heading ? map.headingStart[row]! : map.sectionStart[row]!) < 0) return { text: 'missing', noHeading: notShown(UNMATCHED) };
-      const flag = heading ? withheld(loaded, map, row) : undefined;
+      const flag = heading ? withheld(loaded, map, this.madeSeqIds, row) : undefined;
       return flag === undefined ? { text: 'made' } : { text: 'made', noHeading: withheldReason(flag) };
     }
     const made = this.state.get().made;
@@ -1194,19 +1215,22 @@ export function sentence(text: string): string {
   return trimmed.endsWith('.') ? trimmed : `${trimmed}.`;
 }
 
-/** The negative list that the run's argv gives (-negative_seqidlist, ...), whose made headings may not be shown (`withheld`). */
-export function negativeList(argv: readonly string[]): string | undefined {
-  return NEGATIVE_LISTS.find((flag) => flagGiven(argv, flag));
-}
+export { negativeList };
 
 /**
  * The negative list of the run (its option), where the made heading of `row` has several definition lines: blast_formatter
  * writes every line of the entry, the search left out those that its list excludes (FINDINGS (d)), so it is not shown.
- * Whether the list excludes a line of this entry is the engine's to know (DECISIONS 54), so the reason says "may".
+ * Whether the list excludes a line of this entry is the engine's to know (DECISIONS 54), so the reason says "may". The
+ * number of lines is blast_formatter's Seq-id rows' (`seqIds`, made-seqids.ts): a heading of one line may still wrap
+ * onto lines that start with a space. Where those rows are unknown (refused, or not fitting the records), every heading
+ * of more than one line is withheld, and one of one line is surely of one definition line.
  */
-function withheld(loaded: LoadedRun, map: MadeMap, row: number): string | undefined {
-  if (map.definitionLines[row]! <= 1) return undefined;
-  return negativeList(loaded.run.snapshot.argv);
+function withheld(loaded: LoadedRun, map: MadeMap, seqIds: Uint8Array | undefined, row: number): string | undefined {
+  const flag = negativeList(loaded.run.snapshot.argv);
+  if (flag === undefined) return undefined;
+  const lines = seqIds?.[row];
+  if (lines !== undefined && lines !== 0) return lines === SEVERAL_LINES ? flag : undefined;
+  return map.definitionLines[row]! > 1 ? flag : undefined;
 }
 
 function withheldReason(flag: string): string {

@@ -1941,29 +1941,31 @@ pub(super) fn reported_subjects(
             };
             // A pairwise report that sorts the hits reads them in the order of its sort
             // (`pairwise_read_order`, by rank).
-            let sorted = reading
-                .pairwise
-                .filter(|_| shown.sorted_pairwise)
-                .map(|pairwise| {
-                    pairwise_read_order(
-                        lists(),
-                        |rank| Ok(lengths[rank]),
-                        |previous, rank| {
-                            crate::report::db_subject::rank_joins_as_copy(
-                                &parsed,
-                                previous as usize,
-                                rank as usize,
-                            )
-                        },
-                        pairwise,
-                    )
-                })
-                .transpose()?;
+            let sorted = || {
+                reading
+                    .pairwise
+                    .filter(|_| shown.sorted_pairwise)
+                    .map(|pairwise| {
+                        pairwise_read_order(
+                            lists(),
+                            |rank| Ok(lengths[rank]),
+                            |previous, rank| {
+                                crate::report::db_subject::rank_joins_as_copy(
+                                    &parsed,
+                                    previous as usize,
+                                    rank as usize,
+                                )
+                            },
+                            pairwise,
+                        )
+                    })
+                    .transpose()
+            };
             shared::refuse_joined_hits(
                 query,
                 lists().map(|list| usize::try_from(list.oid).unwrap_or(usize::MAX)),
                 |rank| Some((*ordinals.get(rank)?, parsed.get(rank)?.as_deref()?)),
-                sorted.as_ref(),
+                sorted,
                 database.db.oid_map(),
                 PROGRAM,
             )?;

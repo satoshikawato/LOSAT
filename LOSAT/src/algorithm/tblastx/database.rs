@@ -1713,18 +1713,20 @@ pub(crate) fn reported_subjects(
             ranks.dedup();
             // A pairwise report that sorts the hits reads them in the order of its sort
             // (`pairwise_read_order`, by rank).
-            let sorted = pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
-                pairwise_read_order(
-                    &ordered[start..end],
-                    |rank| parsed.get(rank as usize).and_then(Option::as_deref),
-                    reading,
-                )
-            });
+            let sorted = || -> Result<_> {
+                Ok(pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
+                    pairwise_read_order(
+                        &ordered[start..end],
+                        |rank| parsed.get(rank as usize).and_then(Option::as_deref),
+                        reading,
+                    )
+                }))
+            };
             shared::refuse_joined_hits(
                 q_idx as usize,
                 ranks.iter().map(|&rank| rank as usize),
                 |rank| Some((*ordinals.get(rank)?, parsed.get(rank)?.as_deref()?)),
-                sorted.as_ref(),
+                sorted,
                 database.db.oid_map(),
                 database.program,
             )?;

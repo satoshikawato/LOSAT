@@ -5499,23 +5499,28 @@ fn check_seqids(db: &SeqDb, settings: &ApplicationSettings, program: &str) -> Re
 /// their alignments as one hit, and its tabular `qcovs` and `qcovus` the coverage of both on the
 /// first row (`N/A` on the other), which LOSAT does only for copies. Where a pairwise report
 /// sorts the hits (`sorted`: `-sorthits` 1 to 4 with outfmt 0 to 4, `ParsedShown::sorted_pairwise`,
-/// the query's hits in the order of that sort as the writer reads them,
-/// `report::x_pairwise_par::QueryGroup::read_order`), also of an empty Bioseq handle that the sort
-/// puts next to a hit whose Seq-align id matches it ([`sorted_empty_handle_join`]). `keys` gives
-/// the key of the subject of each HSP list of the hit list, in its order, as `sorted` names the
-/// subjects; `subject` the ordinal id and the parsed subject of a key (`None` for a sequence
-/// without parsed Seq-ids); `oids` the OIDs, by which the refusal names them.
+/// gives the query's hits in the order of that sort as the writer reads them,
+/// `report::x_pairwise_par::QueryGroup::read_order`, or `None`), also of an empty Bioseq handle
+/// that the sort puts next to a hit whose Seq-align id matches it ([`sorted_empty_handle_join`]):
+/// `sorted` is called only where a subject of the hit list has such a handle
+/// (`ParsedSubject::scope_finds_none_of_other`), the only case in which that join can answer, so
+/// that the other hit lists build no order (each caller's order holds subjects of its hit list
+/// alone). `keys` gives the key of the subject of each HSP list of the hit list, in its order, as
+/// `sorted` names the subjects; `subject` the ordinal id and the parsed subject of a key (`None`
+/// for a sequence without parsed Seq-ids); `oids` the OIDs, by which the refusal names them.
 pub(crate) fn refuse_joined_hits<'a>(
     query: usize,
     keys: impl IntoIterator<Item = usize>,
     subject: impl Fn(usize) -> Option<(u32, &'a crate::report::db_subject::ParsedSubject)>,
-    sorted: Option<&crate::report::db_subject::PairwiseReads>,
+    sorted: impl FnOnce() -> Result<Option<crate::report::db_subject::PairwiseReads>>,
     oids: crate::seqdb::OidMap<'_>,
     program: &str,
 ) -> Result<()> {
     let mut previous: Option<(u32, &crate::report::db_subject::ParsedSubject)> = None;
+    let mut empty_handle = false;
     for key in keys {
         let subject = subject(key);
+        empty_handle |= subject.is_some_and(|(_, subject)| subject.scope_finds_none_of_other());
         if let Some((before, ordinal)) = joined_apart(previous, subject) {
             return Err(anyhow::Error::new(ParsedRefusal::of(format!(
                 "database sequences {} and {} follow each other in the hits of query {} and have Seq-align ids that NCBI BLAST+ takes for one sequence (its XML and outfmt 0 reports show their alignments as one hit, its tabular qcovs and qcovus count them as one) but are not copies of one record; this is not supported by LOSAT's {program}",
@@ -5526,6 +5531,10 @@ pub(crate) fn refuse_joined_hits<'a>(
         }
         previous = subject;
     }
+    if !empty_handle {
+        return Ok(());
+    }
+    let sorted = sorted()?;
     match sorted.and_then(|sorted| sorted_empty_handle_join(&sorted.hits, &subject)) {
         Some(((ordinal, subject), other)) => Err(parsed_refusal(
             oids.oid(ordinal),
@@ -5553,10 +5562,11 @@ pub(crate) fn refuse_joined_hits<'a>(
 /// (`ParsedSubject::scope_finds_none_of_other`): that subject (its ordinal id and parsed subject,
 /// by `subject` of its key) and the other's ordinal id. NCBI's sort of a pairwise report
 /// (`SortSeqalignForSortableFormat`) groups the Seq-aligns into hits (`HspListToHitList`), sorts
-/// them with a stable `list::sort` (`report::hit_sort::sort_query_hits`, which LOSAT's writer and
-/// `hits` take) and lists their Seq-aligns again, after which its writers show following
-/// Seq-aligns whose ids match as one hit: `pdb|1ABC|` next to `pdb|1ABC|A` (`CPDB_seq_id::Match`;
-/// -sorthits 2 and 4 of rows db.kb12i.blastp.pv4.f0s2 and f0s4 of line DBID item pdbblank),
+/// them with `list::sort` (a merge sort whose `>=` comparators can reverse ties, which
+/// `report::hit_sort::sort_query_hits` models and LOSAT's writer and `hits` take) and lists their
+/// Seq-aligns again, after which its writers show following Seq-aligns whose ids match as one
+/// hit: `pdb|1ABC|` next to `pdb|1ABC|A` (`CPDB_seq_id::Match`; -sorthits 2 and 4 of rows
+/// db.kb12i.blastp.pv4.f0s2 and f0s4 of line DBID item pdbblank),
 /// which LOSAT's search programs do not join; where the sort keeps them apart (-sorthits 1 and 3,
 /// rows f0s1 and f0s3), NCBI shows them as two hits, and so does LOSAT. An empty handle whose
 /// Seq-align id matches no other hit's (the not-kept lookups of lines DBID N1, N2a and N2b:

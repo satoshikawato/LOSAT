@@ -6199,8 +6199,8 @@ impl ParsedSubject {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:3065-3082
             // The formatters' handle is empty (`empty_handle`): the formats write it as NCBI
             // does, and the loads read that sequence's blob (line DBID item pdbblank). Where a
-            // pairwise report that sorts the hits can put it next to another hit whose Seq-align
-            // id matches its own, which NCBI then shows with it as one hit, the hit list's check
+            // pairwise report that sorts the hits puts it next to another hit whose Seq-align id
+            // matches its own, which NCBI then shows with it as one hit, the hit list's check
             // refuses it (`common::database::refuse_joined_hits`).
             FoundInstead::Sequence(_) if self.scope_finds_none_of_other() => return None,
             FoundInstead::Sequence(other) => format!(

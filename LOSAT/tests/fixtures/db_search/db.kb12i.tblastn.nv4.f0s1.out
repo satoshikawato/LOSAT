@@ -1,0 +1,140 @@
+TBLASTN 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: nv4.fna
+           3 sequences; 2,820 total letters
+
+
+
+Query= psq1 query one
+
+Length=320
+                                                                      Score   Total  Query    E     Max
+Sequences producing significant alignments:                          (Bits)   Score  cover   Value  Ident
+
+1ABC Unknown                                                          216      250    40%    1e-72  82%       
+JHT00002.1 record two                                                 216      355    61%    2e-72  82%       
+1ABC_A record one                                                     216      250    40%    2e-72  82%       
+
+
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+Sequence with id 1ABC no longer exists in database...alignment skipped
+>JHT00002.1 record two
+Length=960
+
+ Score = 216 bits (549),  Expect = 2e-72, Method: Compositional matrix adjust.
+ Identities = 106/129 (82%), Positives = 111/129 (86%), Gaps = 7/129 (5%)
+ Frame = +1
+
+Query  151  KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKML  210
+            KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLW CLN+SNSFT PRSMW+KML
+Sbjct  1    KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWKCLNRSNSFTMPRSMWNKML  180
+
+Query  211  FLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH-------IVV  263
+            FLRP MGDQQSSKPQLTTKI+VCWLWYKYML +QDCMRNAY  VQMANHH       IV 
+Sbjct  181  FLRPWMGDQQSSKPQLTTKINVCWLWYKYMLPLQDCMRNAYLHVQMANHHGDYCPERIVF  360
+
+Query  264  NWLTISDLI  272
+            N+ T   LI
+Sbjct  361  NYYTNGLLI  387
+
+
+ Score = 105 bits (261),  Expect = 4e-30, Method: Compositional matrix adjust.
+ Identities = 54/66 (82%), Positives = 56/66 (85%), Gaps = 1/66 (2%)
+ Frame = +1
+
+Query  14   MYGSIDC-QEIYGEGSMKEDAWACATEWEDVTSQIPHQWVCDCGACTTLGTSYREDCTAS  72
+            M+  + C QE YGEG  KEDAWACATE EDVTSQ  HQWVCDCGACTTLGTSYREDCTAS
+Sbjct  757  MWIVVQCMQEQYGEGWGKEDAWACATEEEDVTSQWFHQWVCDCGACTTLGTSYREDCTAS  936
+
+Query  73   ARRPFD  78
+            ARRPFD
+Sbjct  937  ARRPFD  954
+
+
+ Score = 17.7 bits (34),  Expect = 1.4, Method: Compositional matrix adjust.
+ Identities = 6/9 (67%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = +3
+
+Query  230  ISVCWLWYK  238
+            IS+CWL Y 
+Sbjct  480  ISICWLGYA  506
+
+
+ Score = 16.5 bits (31),  Expect = 3.1, Method: Compositional matrix adjust.
+ Identities = 13/53 (25%), Positives = 20/53 (38%), Gaps = 7/53 (13%)
+ Frame = +1
+
+Query  144  FWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKS  196
+             WN  +F +   GD    +       +V W  W +      Y  PL DC+  +
+Sbjct  163  MWNKMLFLRPWMGDQQSSKPQLTTKINVCW-LWYK------YMLPLQDCMRNA  300
+
+
+>1ABC_A record one
+Length=960
+
+ Score = 216 bits (549),  Expect = 2e-72, Method: Compositional matrix adjust.
+ Identities = 106/129 (82%), Positives = 111/129 (86%), Gaps = 7/129 (5%)
+ Frame = +1
+
+Query  151  KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKSNSFTSPRSMWDKML  210
+            KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLW CLN+SNSFT PRSMW+KML
+Sbjct  1    KKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWKCLNRSNSFTMPRSMWNKML  180
+
+Query  211  FLRPQMGDQQSSKPQLTTKISVCWLWYKYMLSVQDCMRNAYCIVQMANHH-------IVV  263
+            FLRP MGDQQSSKPQLTTKI+VCWLWYKYML +QDCMRNAY  VQMANHH       IV 
+Sbjct  181  FLRPWMGDQQSSKPQLTTKINVCWLWYKYMLPLQDCMRNAYLHVQMANHHGDYCPERIVF  360
+
+Query  264  NWLTISDLI  272
+            N+ T   LI
+Sbjct  361  NYYTNGLLI  387
+
+
+ Score = 17.7 bits (34),  Expect = 1.4, Method: Compositional matrix adjust.
+ Identities = 6/9 (67%), Positives = 7/9 (78%), Gaps = 0/9 (0%)
+ Frame = +3
+
+Query  230  ISVCWLWYK  238
+            IS+CWL Y 
+Sbjct  480  ISICWLGYA  506
+
+
+ Score = 16.5 bits (31),  Expect = 3.1, Method: Compositional matrix adjust.
+ Identities = 13/53 (25%), Positives = 20/53 (38%), Gaps = 7/53 (13%)
+ Frame = +1
+
+Query  144  FWNWRVFKKDHQGDMMFCEGNSHAHWDVAWSSWLEGGKQRPYRAPLWDCLNKS  196
+             WN  +F +   GD    +       +V W  W +      Y  PL DC+  +
+Sbjct  163  MWNKMLFLRPWMGDQQSSKPQLTTKINVCW-LWYK------YMLPLQDCMRNA  300
+
+
+
+Lambda      K        H        a         alpha
+   0.323    0.135    0.481    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0410    0.140     1.90     42.6     43.6 
+
+Effective search space used: 237975
+
+
+  Database: nv4.fna
+    Posted date:  Dec 23, 2026  3:17 AM
+  Number of letters in database: 2,820
+  Number of sequences in database:  3
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 13
+Window for multiple hits: 40

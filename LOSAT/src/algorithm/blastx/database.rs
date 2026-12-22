@@ -937,17 +937,19 @@ impl ReportedSubjects {
         if reports && joined && !parsed.is_empty() {
             for batch in batches.iter() {
                 for (qidx, lists) in batch.queries.iter().enumerate() {
-                    let sorted = sorted_reading
-                        .map(|reading| {
-                            pairwise_read_order(
-                                batch.cut_lists(qidx, cut),
-                                batch.prepared.original_lengths[qidx],
-                                gapped,
-                                joins,
-                                reading,
-                            )
-                        })
-                        .transpose()?;
+                    let sorted = || {
+                        sorted_reading
+                            .map(|reading| {
+                                pairwise_read_order(
+                                    batch.cut_lists(qidx, cut),
+                                    batch.prepared.original_lengths[qidx],
+                                    gapped,
+                                    joins,
+                                    reading,
+                                )
+                            })
+                            .transpose()
+                    };
                     shared::refuse_joined_hits(
                         batch.query_ordinal + qidx,
                         lists
@@ -955,7 +957,7 @@ impl ReportedSubjects {
                             .filter(|list| super::report::reported(list, gapped))
                             .map(|list| list.oid),
                         |oid| Some((u32::try_from(oid).ok()?, parsed.get(&oid)?.as_ref())),
-                        sorted.as_ref(),
+                        sorted,
                         database.db.oid_map(),
                         database.program,
                     )?;

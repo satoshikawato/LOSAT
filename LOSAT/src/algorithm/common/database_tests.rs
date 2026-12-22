@@ -678,12 +678,12 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
         described: Vec::new(),
         aligned: 0,
     };
-    for sorted in [None, Some(&read)] {
+    for sorted in [None, Some(read)] {
         refuse_joined_hits(
             0,
             order.iter().map(|&ordinal| ordinal as usize),
             |ordinal| Some((ordinal as u32, s.get(ordinal)?)),
-            sorted,
+            || Ok(sorted),
             crate::seqdb::OidMap::unrestricted(),
             "BLASTP",
         )
@@ -714,7 +714,7 @@ fn copies_count_as_one_subject_in_the_cut_and_other_matching_ids_are_refused() {
         1,
         pair.iter().flatten().map(|&(ordinal, _)| ordinal as usize),
         |ordinal| Some((ordinal as u32, f.get(ordinal)?)),
-        None,
+        || Ok(None),
         crate::seqdb::OidMap::unrestricted(),
         "BLASTP",
     )
@@ -792,7 +792,7 @@ fn a_sorted_report_refuses_an_empty_handle_only_next_to_a_hit_of_a_matching_id()
             0,
             0..hits.len(),
             |place| hits.get(place).copied(),
-            sorted.as_ref(),
+            || Ok(sorted),
             crate::seqdb::OidMap::unrestricted(),
             "BLASTP",
         )
@@ -806,12 +806,14 @@ fn a_sorted_report_refuses_an_empty_handle_only_next_to_a_hit_of_a_matching_id()
     assert_eq!(refuse(&apart, Some(&[2, 1, 0][..])), Ok(()));
     assert_eq!(refuse(&apart, Some(&[0, 1, 2][..])), Ok(()));
     // NCBI's -sorthits 2 and 4 (gb|JHT00002.1|, then pdb|1ABC| next to pdb|1ABC|A, rows f0s2 and
-    // f0s4), and the blank chain after pdb|1ABC|A: refused, whichever comes first.
+    // f0s4), and the blank chain after pdb|1ABC|A: refused, whichever comes first. The refusal
+    // names the id as every refusal does, in NCBI's FASTA form (`ParsedSubject::alignment_fasta`):
+    // `pdb|1ABC| ` for the blank chain, as NCBI's tables and XML write it.
     for order in [[1, 2, 0], [0, 2, 1]] {
         let error = refuse(&apart, Some(&order[..])).unwrap_err();
         assert!(
             error.starts_with(
-                "database sequence 2 has the Seq-align id pdb|1ABC|, by which NCBI BLAST+'s \
+                "database sequence 2 has the Seq-align id pdb|1ABC| , by which NCBI BLAST+'s \
                  lookup gives database sequence 0 first, whose Bioseq NCBI BLAST+'s scope does not \
                  get for that id; the -sorthits order of NCBI BLAST+ 2.17.0's outfmt 0 to 4 puts \
                  it next to database sequence 0, another hit of query 1 whose Seq-align id matches \
@@ -835,6 +837,23 @@ fn a_sorted_report_refuses_an_empty_handle_only_next_to_a_hit_of_a_matching_id()
     for order in [[0, 1], [1, 0]] {
         assert_eq!(refuse(&lone, Some(&order[..])), Ok(()));
     }
+    // A hit list none of whose subjects has such an empty handle builds no order (review 4 N-4 of
+    // the item): the sorted join cannot answer there.
+    let full = [(0, &chain), (1, &record)];
+    assert_eq!(
+        refuse_joined_hits(
+            0,
+            0..full.len(),
+            |place| full.get(place).copied(),
+            || -> Result<Option<crate::report::db_subject::PairwiseReads>> {
+                panic!("an order built for a hit list without an empty handle")
+            },
+            crate::seqdb::OidMap::unrestricted(),
+            "BLASTP",
+        )
+        .map_err(|error| error.to_string()),
+        Ok(())
+    );
 }
 
 /// The residues between the two sentinel bytes.

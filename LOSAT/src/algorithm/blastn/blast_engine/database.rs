@@ -2975,15 +2975,17 @@ pub(super) fn reported_subjects(
             };
             // Where a pairwise report sorts the hits, their order as its writer reads them (the
             // loads' `pairwise_read_order`, as `hit_loads` above takes it).
-            let sorted = pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
-                pairwise_read_order(
-                    std::slice::from_ref(listed),
-                    |_| placements.offset(query),
-                    !gapped,
-                    reading,
-                    |rank| parsed.get(rank as usize).and_then(Option::as_deref),
-                )
-            });
+            let sorted = || -> Result<_> {
+                Ok(pairwise.filter(|_| shown.sorted_pairwise).map(|reading| {
+                    pairwise_read_order(
+                        std::slice::from_ref(listed),
+                        |_| placements.offset(query),
+                        !gapped,
+                        reading,
+                        |rank| parsed.get(rank as usize).and_then(Option::as_deref),
+                    )
+                }))
+            };
             shared::refuse_joined_hits(
                 first_query + query,
                 hit_list
@@ -2992,7 +2994,7 @@ pub(super) fn reported_subjects(
                     .filter(|hsp_list| !hsp_list.hsps.is_empty())
                     .map(|hsp_list| hsp_list.oid as usize),
                 subject,
-                sorted.as_ref(),
+                sorted,
                 db.oid_map(),
                 database.program,
             )?;

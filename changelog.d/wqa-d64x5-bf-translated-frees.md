@@ -14,3 +14,10 @@
   ends before the first byte with the `blastx` search's message where NCBI crashes in the merge,
   where it wrote the report's first lines and then an internal name (`Error: StdSegLengths`,
   `Error: RowRange(Empty)`) before.
+- `blast_formatter`: in a BLASTX, BLASTP, PSIBLAST or TBLASTX archive, the line for an alignment
+  that the report skips (`Sequence with id ... no longer exists in database...alignment skipped`)
+  now names a database subject without parsed Seq-ids `BL_ORD_ID:<oid>`, as NCBI BLAST+ does, where
+  LOSAT wrote `Subject_<n>`; and, under `-html`, a BLASTX archive against a database whose
+  alignments do not all convert now treats two versions of one accession as NCBI BLAST+ does (its
+  links of the second come at its alignment), where LOSAT ended the report before the first
+  alignment.

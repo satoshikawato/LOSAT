@@ -1,7 +1,73 @@
-# Deploying LOSAT Web
+# Publishing LOSAT Web
 
-`.github/workflows/web-deploy.yml` builds, checks and publishes the site; its head comment says how.
-`cloudflare.config.ts` is the host's configuration.
+A push to `main` publishes https://losat.app. Cloudflare Workers Builds is connected to this repository
+and runs two scripts of this folder at each push to `main`:
+
+1. `npm run build` (`build.mjs`) downloads the search engine of that commit, builds the site into
+   `web/app/dist` and checks the files (`web/tools/check_web_dist.mjs`).
+2. `npm run deploy` (`deploy.mjs`) puts the build on a Worker Preview and checks it there
+   (`web/tools/check_deploy_headers.mjs`), then publishes it at losat.app and checks that too.
+
+When a step before the publishing fails, losat.app stays as it is: press Retry build in Cloudflare, on
+the newest failed build. Only the newest commit of `main` is published. The build of an older one, when two
+pushes come close together or when somebody retries it, ends green and publishes nothing; its log names the
+newer commit. Each push to `main` must therefore be built: set no build watch paths in Cloudflare.
+
+Pull requests and other branches publish nothing. The job `deploy-tools` of `.github/workflows/web.yml`
+tests these scripts and checks.
+
+`site.ts` holds the Worker's name, the domain and the Google Analytics ID
+([docs/web/analytics.md](../../docs/web/analytics.md)); `cloudflare.config.ts` is the host's configuration.
+
+## The search engine
+
+Cloudflare does not compile the engine: that takes Rust and more than half of the 20 minutes that a build
+may last. GitHub's Web workflow (`.github/workflows/web.yml`, job `engine-archive`) does it after a push to
+`dev` or `main`, and puts the engine into the release
+[`web-engine`](https://github.com/satoshikawato/LOSAT/releases/tag/web-engine). That is a pre-release for
+engine files only, not a LOSAT release; without it no build of the site works.
+
+It holds one archive for each version of the engine's source files (`engine.mjs` lists them and names
+the archive after their Git object IDs). A push to `main` that brings the engine files of `dev` therefore
+finds the archive that was made on `dev`, once the Web workflow's run for that push to `dev` has finished.
+No open pull request may have `dev` itself as its head: the workflow then skips the pushes to `dev`, and no
+archive is made. Old archives are deleted; that of `main` and the newest 500 stay.
+
+The release was made by hand, once; the job only adds to it and fails when it is missing. To make it again
+(its text says that it is not a LOSAT release), then fill it with a run of the Web workflow on `main` with
+the input `engine_archive` ticked:
+
+    gh release create web-engine --prerelease --latest=false --target main --title '<title>' --notes '<text>'
+
+### A build that says that the engine is not built yet
+
+The engine files of that commit were never built on GitHub, or their build has not finished. losat.app
+stays as it is.
+
+1. On GitHub, open Actions > Web and wait until the run of that commit has finished its job
+   `engine-archive`. If a job of it failed, press Re-run failed jobs. If there is no such run, start one:
+   Run workflow, the branch `main`, and the input `engine_archive` ticked.
+2. In the Cloudflare dashboard, open the newest failed build of the Worker `losat-web` and press Retry
+   build.
+
+To have the engine ready before a merge, start that run on the branch that goes into `main`.
+
+## A deploy by hand
+
+For a day on which Cloudflare Workers Builds does not work. The scripts need Node.js 24, and the engine
+in the release `web-engine`. In a clean checkout of the newest commit of `main` (the site is built from the
+files as they are, and `deploy.mjs` publishes no other commit):
+
+    cd web/deploy
+    npm ci
+    npx cf auth login
+    export WORKERS_CI_BRANCH=main
+    npm run build
+    npm run deploy
+    npx cf auth logout
+
+Cloudflare sets `WORKERS_CI_BRANCH` in its own builds. With another value, or without it, `deploy.mjs`
+refuses.
 
 ## Taking browsers off a release that they keep
 
@@ -12,15 +78,15 @@ A browser that has opened LOSAT Web keeps that release and opens it until its us
 - a kept release has a defect that keeps its page from offering an update;
 - the site goes back to a build that has no `release.json`: browsers are not told of it.
 
-To publish it, add this line after `npm run build` in the step "Build LOSAT Web static assets" of the
-workflow, and deploy:
+To publish it, add this line to `build.mjs`, between the build of the site and the check of its files
+(`copyFileSync` is from `node:fs`), and bring the change to `main`:
 
-    cp deploy/remove-service-worker.js app/dist/sw.js
+    copyFileSync(new URL('remove-service-worker.js', import.meta.url), new URL('../app/dist/sw.js', import.meta.url));
 
-A commit from before this file does not have the script. The workflow checks out that commit alone, so
-take the script from a newer one into the commit that adds the line:
+Cloudflare builds what `main` holds. If `main` goes back to sources from before this folder's scripts, take
+the folder from a newer commit into the commit that adds the line:
 
-    git checkout <newer commit> -- web/deploy/remove-service-worker.js
+    git checkout <newer commit> -- web/deploy
 
 At its next visit a browser still opens the release that it keeps, and finds the script; the visit
 after that opens the site's page. While the script is published, LOSAT works from the network and the
@@ -32,7 +98,7 @@ tabs opened beside it say so too, but none of them opens without a network. This
 are closed and the site's own `/sw.js` is back.
 
 A browser that does not visit during that time keeps its release, so leave the script there long
-enough. Then remove the line and deploy: browsers keep the site's release again. A browser that could
+enough. Then take the line out of `main`: browsers keep the site's release again. A browser that could
 delete nothing of what it keeps (its storage is broken) opens the withdrawn release again at the second
 visit after that.
 
@@ -48,4 +114,4 @@ never answers. In Playwright's browsers the page stayed blank, and:
 
 The site's `/sw.js` can wait without end only for the browser's storage. After a change in
 `web/app/src/infra/service-worker/`, run `web/app/tests/e2e/offline.spec.ts` in the three browsers
-before a deploy.
+before it goes to `main`.

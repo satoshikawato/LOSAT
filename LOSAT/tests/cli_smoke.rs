@@ -885,6 +885,61 @@ fn makeblastdb_reads_compressed_inputs_as_makeblastdb_does() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// NCBI reference (598d8ae6): c++/include/util/compress/zstd.hpp:693-697
+// NCBI reference (598d8ae6): c++/src/util/compress/api/zstd.cpp:937-941
+// makeblastdb gives libzstd the file's first 16 KiB and room for 16 KiB of output; a first frame
+// that declares its content size, at most that room, and ends within those bytes is read in one
+// pass whatever window it declares (makeblastdb 2.17.0, probe of 2026-12-22, line RL4 item
+// zstd-single-pass-window: a window of 256 MiB, exit 0, "added 1 sequences"). LOSAT reads it so
+// (`blastinput::compressed`, `ZSTD_ONE_PASS_LIMIT`): the database is the plain file's.
+#[test]
+fn makeblastdb_reads_a_large_window_zstd_frame_in_one_pass_as_makeblastdb_does() {
+    let dir = temp_path("makedb_zstd_one_pass", "dir");
+    fs::create_dir_all(&dir).unwrap();
+    let content = GZ_SUBJECT.as_bytes();
+    let size = u32::try_from(content.len()).unwrap();
+    // The magic number; a Frame_Header_Descriptor of a 4-byte Frame_Content_Size, without the
+    // Single_Segment_Flag; the Window_Descriptor of window log 28 (256 MiB, over the 128 MiB that
+    // libzstd allows a frame it does not read in one pass); the content size; one raw block, the
+    // last; no checksum.
+    let mut frame = 0xFD2F_B528u32.to_le_bytes().to_vec();
+    frame.extend_from_slice(&[0x80, 18 << 3]);
+    frame.extend_from_slice(&size.to_le_bytes());
+    frame.extend_from_slice(&(1 | (size << 3)).to_le_bytes()[..3]);
+    frame.extend_from_slice(content);
+    fs::write(dir.join("a.fna"), content).unwrap();
+    fs::write(dir.join("a.fna.zst"), &frame).unwrap();
+    let build = |input: &str, out: &str| {
+        clean_losat_command()
+            .current_dir(&dir)
+            .args(["makeblastdb", "-dbtype", "nucl", "-in", input, "-out", out])
+            .output()
+            .expect("run makeblastdb")
+    };
+    let from_plain = build("a.fna", "db_plain");
+    let from_zst = build("a.fna.zst", "db_zst");
+    for (name, run) in [("plain", &from_plain), ("zst", &from_zst)] {
+        assert_eq!(
+            run.status.code(),
+            Some(0),
+            "{name}: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
+    assert_eq!(from_zst.stderr, from_plain.stderr);
+    let log = String::from_utf8_lossy(&from_zst.stdout).into_owned();
+    assert!(log.contains("New DB title:  a.fna.zst\n"), "{log}");
+    assert!(log.contains("added 1 sequences in"), "{log}");
+    for extension in ["nsq", "nhr"] {
+        assert_eq!(
+            fs::read(dir.join(format!("db_zst.{extension}"))).unwrap(),
+            fs::read(dir.join(format!("db_plain.{extension}"))).unwrap(),
+            "{extension}"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:140-152
 // NCBI reads the queries one batch at a time: a reader error in a later batch comes after
 // the reports of the batches before, without the epilog (oracle BI b_q_b2_bad_7), and in

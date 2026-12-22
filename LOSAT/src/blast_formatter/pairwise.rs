@@ -3327,20 +3327,16 @@ fn validate_object_hits<'r>(
                 db,
                 (translated, !(nucleotide || rows_nucleotide)),
             );
-            section_found_proteins(
-                &pq.runs,
-                sources,
-                (scope.subjects, scope.queries),
-                db,
-                &mut q_found,
-            );
             // A translated section with a database subject found of the other molecule, whose
             // merge NCBI may not finish (`refuse_anchored_aborts`): asked here too, so that a
             // section without a self-hit is checked before the object's first byte (line RG-KB
             // X7-3 PR-D review D7 MEDIUM-D: the writer refused it after the report's earlier
-            // sections).
-            let found_other =
-                db.is_some() && finds_other_molecule(translated, &pq.runs, sources, &q_found);
+            // sections). Each subject's molecule is read as the check needs it: a section that
+            // it skips fills no `q_found` (P4 of PR #2070).
+            let found_other = db.is_some()
+                && finds_other_molecule(translated, &pq.runs, sources, |at| {
+                    sources[at as usize].found_protein(scope.subjects, scope.queries, db)
+                });
             if !has_self_hit && !check_frees && other_rows.is_empty() && !found_other {
                 continue;
             }
@@ -3370,6 +3366,13 @@ fn validate_object_hits<'r>(
                 None,
                 (&mut q_hits, &mut q_seq),
             )?;
+            section_found_proteins(
+                &pq.runs,
+                sources,
+                (scope.subjects, scope.queries),
+                db,
+                &mut q_found,
+            );
             refuse_anchored_aborts(
                 view,
                 report_sort,
@@ -4270,9 +4273,10 @@ fn section_found_proteins(
 
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:138-145
 /// Whether a translated section (`translated`) has a subject whose Bioseq NCBI's scope finds of
-/// the other molecule than the program's subjects (`found`, `section_found_proteins`, by subject
-/// index; `runs` the subjects' sources): a nucleotide one among BLASTX's or RPSTBLASTN's protein
-/// subjects, a protein one among TBLASTN's or TBLASTX's nucleotide subjects
+/// the other molecule than the program's subjects (`found_protein`, by source index:
+/// `SubjectSource::found_protein`, as `section_found_proteins` reads it; `runs` the subjects'
+/// sources, each read only until one is found): a nucleotide one among BLASTX's or RPSTBLASTN's
+/// protein subjects, a protein one among TBLASTN's or TBLASTX's nucleotide subjects
 /// (`pairwise::SectionRows::subjects_protein`), whose rows the merge reads at its molecule's width
 /// (`query_anchored::merge_stop`, `refuse_anchored_aborts`). A subject without a Bioseq
 /// (`SubjectSource::NoBioseq`) is of no molecule: the sections leave it out (`section_hsps`), as
@@ -4281,14 +4285,15 @@ fn finds_other_molecule(
     translated: Option<Translated>,
     runs: &[u32],
     sources: &[SubjectSource],
-    found: &[bool],
+    found_protein: impl Fn(u32) -> bool,
 ) -> bool {
     let Some(translated) = translated else {
         return false;
     };
     let subjects_protein = translated == Translated::Blastx;
-    runs.iter().zip(found).any(|(&at, &protein)| {
-        protein != subjects_protein && !matches!(sources[at as usize], SubjectSource::NoBioseq(_))
+    runs.iter().any(|&at| {
+        !matches!(sources[at as usize], SubjectSource::NoBioseq(_))
+            && found_protein(at) != subjects_protein
     })
 }
 

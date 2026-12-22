@@ -671,6 +671,9 @@ pub(super) struct QueryEntry<'r> {
     pub(super) length: i64,
     /// Whether the query is a nucleotide sequence (`bioseq_protein` false).
     pub(super) nucleotide: bool,
+    /// Whether a query Bioseq's `Seq-inst.mol` is `aa` (`found_protein`), read once with
+    /// `nucleotide` (`QueryEntry::new`); false for a query that is no Bioseq of the request.
+    bioseq_aa: bool,
     /// outfmt 7's `# Query:` text before its spaces are cut (`x_AcknowledgeBlastSequence`), the
     /// pairwise report's `Query=` text.
     pub(super) title: Vec<u8>,
@@ -730,21 +733,24 @@ impl<'r> QueryEntry<'r> {
     /// database sequence has the database's type, which can be of another kind than the program's
     /// query, line RG item X7-3).
     pub(super) fn found_protein(&self) -> bool {
-        self.bioseq().map_or(!self.nucleotide, |bioseq| {
-            bioseq.molecule() == crate::report::archive::read::queries::MOL_AA
-        })
+        match self.sequence {
+            QuerySequence::Bioseq(_) => self.bioseq_aa,
+            QuerySequence::Database(_) | QuerySequence::Unresolved => !self.nucleotide,
+        }
     }
 
     /// The query Bioseq `bioseq` (at least one id, `check_queries`) of a formatter whose
     /// `-parse_deflines` is `believe`, with its `# Query:` text (`acknowledged_title`).
     pub(super) fn new(bioseq: Bioseq<'r>, believe: bool) -> Self {
         let shown = replaced_ids(bioseq.ids(), bioseq.title().unwrap_or_default(), believe);
+        let molecule = bioseq.molecule();
         QueryEntry {
             sequence: QuerySequence::Bioseq(bioseq),
             located_ids: Vec::new(),
             ids: BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown),
             length: bioseq.length().unwrap_or(0),
-            nucleotide: !bioseq_protein(bioseq),
+            nucleotide: !molecule_protein(molecule),
+            bioseq_aa: molecule == crate::report::archive::read::queries::MOL_AA,
             title: acknowledged_title(bioseq, believe),
             loaded: None,
             location: None,
@@ -827,6 +833,7 @@ impl<'r> QueryEntry<'r> {
             ids: BelievedIds::of_bioseq(replaced_ids(ids, b"", believe), SeqLocStrand::Unknown),
             length: i64::from(u32::MAX),
             nucleotide,
+            bioseq_aa: false,
             title: acknowledged_text(ids, [], believe),
             loaded: None,
             location: Some(id.clone()),
@@ -3508,8 +3515,13 @@ fn subject_id_reads_title(ids: &[ParsedSeqId], title: &[u8], parse_local: bool) 
 /// formatter takes the residue type of each subject from its scope (`GetSequenceType`), not of
 /// the search's program, which is the first object's in an archive of several programs.
 pub(super) fn bioseq_protein(bioseq: Bioseq<'_>) -> bool {
+    molecule_protein(bioseq.molecule())
+}
+
+/// Whether a `Seq-inst.mol` value is no nucleotide molecule's (`bioseq_protein`).
+fn molecule_protein(molecule: i64) -> bool {
     // `Seq-inst.mol`: 1 dna, 2 rna, 4 na.
-    !matches!(bioseq.molecule(), 1 | 2 | 4)
+    !matches!(molecule, 1 | 2 | 4)
 }
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:264,498
@@ -4731,6 +4743,7 @@ fn database_query<'r>(
         ids: BelievedIds::of_bioseq(shown, SeqLocStrand::Unknown),
         length,
         nucleotide: !protein,
+        bioseq_aa: false,
         title: acknowledged_text(&defline.ids, [title], believe),
         loaded: Some(subject.clone()),
         location: None,

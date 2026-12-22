@@ -3776,6 +3776,10 @@ p1, p2 and p3 of `blastdb-ids-20261021/R/ad63/s7wk`). Every row runs with `-subj
   what it finds for the run, so the second archive lists `pir|ABCD|` as itself too and NCBI writes both archives
   (`db.x7.s7.ps.vub.pm.f11`; probe `x.ps.i1.VU.B.pm.f11` of `blastdb-ids-20261021/R/ad77/s7dl/p/`, line DBID item s7dl +
   a11 merge, item VUB).
+- `s_u.fa` with PSIBLAST `-parse_deflines -max_target_seqs 1 -outfmt '6 qseqid sseqid slen pident'` (query `q.fa`): the
+  cut to `-max_target_seqs` counts the following `emb||LOCUSZ` record, whose Seq-align id matches `gb||LOCUSZ`'s, as the
+  same subject, so the rows of both records are NCBI's (`db.x7.s7.v.ps.u.mts1`). Line DBID item s7v-mts, probes `ps_u`
+  and `L_ps_u` in `blastdb-ids-20261021/R/ad114/s7v/mts/p/`.
 
 ## `kb12ic/`: a `pir` accession alone of up to 4 letters then 2 to 12 digits and a line that holds that name alone (line RG-KB item 12i-c)
 

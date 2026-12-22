@@ -2247,10 +2247,28 @@ pub(super) fn write_custom_tabular(
         }
         _ => Vec::new(),
     };
+    // The taxids of the holders that the reports of some query batches only write for a subject
+    // (line DBID hlb 2c-tax): their rows look the holder's names up (`TabularSubjects::values_for`).
+    // None (no heap) in a call without such a holder.
+    let held_taxonomy: Vec<crate::report::tabular::TabularTaxonomy> =
+        if needs.taxonomy_names && !view.scoped_records.is_empty() {
+            view.scoped_records
+                .iter()
+                .map(|(_, _, bioseq)| {
+                    crate::report::tabular::TabularTaxonomy::of_deflines(bioseq.record.deflines())
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
     // A `-subject` search's organism report (outfmt 18) looks names up in the run's
     // database.
     let names = match database {
-        Some(database) => database.tabular_names(spec, &taxonomy, args.formatter_app().name())?,
+        Some(database) => database.tabular_names(
+            spec,
+            taxonomy.iter().chain(&held_taxonomy),
+            args.formatter_app().name(),
+        )?,
         None => args
             .subject_taxdb
             .as_ref()

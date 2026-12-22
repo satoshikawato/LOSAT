@@ -1,0 +1,19 @@
+# PSIBLAST 2.17.0+
+# Iteration: 1
+# Query: qp1 protein query one
+# Database: tests/db_search/multidb/xpT tests/db_search/multidb/vpT
+# Fields: query id, subject id, subject tax ids, subject sci names
+# 3 hits found
+qp1	gi|5201|ref|NP_100001.1|	10090	Mus musculus
+qp1	gi|5201|ref|NP_100001.1|	10090	Mus musculus
+qp1	gi|5201|ref|NP_100001.1|	10090	Mus musculus
+# PSIBLAST 2.17.0+
+# Iteration: 1
+# Query: qp2 protein query two
+# Database: tests/db_search/multidb/xpT tests/db_search/multidb/vpT
+# Fields: query id, subject id, subject tax ids, subject sci names
+# 3 hits found
+qp2	ref|NP_100001|	9606	Homo sapiens
+qp2	gi|5201|ref|NP_100001.1|	10090	Mus musculus
+qp2	gi|5201|ref|NP_100001.1|	10090	Mus musculus
+# BLAST processed 2 queries

@@ -693,12 +693,13 @@ impl BlastpDatabase {
     }
 
     /// The names of the taxonomy database that the rows of the custom tabular report `spec`
-    /// look up for the subjects `taxonomy` (`shared::tabular_names`, with the run's `TaxdbRun`);
-    /// `program` names NCBI's messages and LOSAT's refusals (`BLASTP`, `PSIBLAST`).
-    pub(super) fn tabular_names(
+    /// look up for the subjects' and their batch holders' taxonomies `taxonomy`
+    /// (`shared::tabular_names`, with the run's `TaxdbRun`); `program` names NCBI's messages and
+    /// LOSAT's refusals (`BLASTP`, `PSIBLAST`).
+    pub(super) fn tabular_names<'t>(
         &self,
         spec: &crate::report::tabular::TabularSpec,
-        taxonomy: &[crate::report::tabular::TabularTaxonomy],
+        taxonomy: impl IntoIterator<Item = &'t crate::report::tabular::TabularTaxonomy>,
         program: &str,
     ) -> Result<Option<crate::report::tabular::TabularNames>> {
         shared::tabular_names(&self.db, &self.taxdb, spec, taxonomy, program)

@@ -2770,8 +2770,7 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
     };
     refuse(&pairwise).unwrap();
     refuse(&[]).unwrap();
-    // So do the tables of ids, titles and lengths (line DBID hlb step 2c); a table of a taxonomy
-    // name reads it by rank.
+    // So do the tables of ids, titles and lengths (line DBID hlb step 2c).
     let custom = |outfmt: &str| {
         BlastpReport::CustomTabular(
             crate::algorithm::blastp::tabular::custom_tabular_spec(
@@ -2786,7 +2785,13 @@ fn a_record_of_some_query_batches_only_is_refused_where_its_batch_finds_the_subj
         custom("10 sseqid stitle slen staxids"),
     ])
     .unwrap();
-    assert!(refuse(&[custom("6 sseqid sscinames")]).is_err());
+    // The taxonomy names and the organism report read the batch holder's (line DBID hlb 2c-tax).
+    refuse(&[
+        custom("6 sseqid sscinames scomnames sblastnames sskingdoms"),
+        custom("18"),
+    ])
+    .unwrap();
+    assert!(refuse(&[custom("6 sseqid sscinames"), BlastpReport::Xml]).is_err());
     let error = refuse(&[
         BlastpReport::Pairwise(PairwiseView::Pairwise),
         BlastpReport::Xml,

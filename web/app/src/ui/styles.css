@@ -2265,10 +2265,11 @@ label.inline {
 
 /* #, Bit score, E value, Identity, Length, Mismatches, Gap opens, Query, Subject, [Frames],
    Orientation, outfmt 0. The columns are 5 px apart (W4b). The columns of numbers keep their
-   former widths in ch (for BLAST+'s E values and bit scores of 9 characters, such as 1.02e-129 and
-   1.213e+06, "100.000", 3-digit HSP numbers) as minimums and grow to the widest of the HSPs listed
-   and of their header's words (--w-<column>, measured by useColumnWidths: a fixed 3.5ch cut HSP
-   1000 to "1…", 5.25ch a 5-digit gap count); the ranges take the room left, at least 11ch.
+   former widths in ch as minimums (they hold 3-digit HSP numbers, the E value 1.02e-129 and
+   "100.000") and grow to the widest of the HSPs listed and of their header's words (--w-<column>,
+   measured by useColumnWidths): fixed, # at 3.5ch cut HSP 1000 to "1…", Bit score at 9ch the bit
+   score 1.213e+06, Length at 6ch a 7-digit length, Gap opens at 5.25ch a 5-digit gap count. The
+   ranges take the room left, at least 11ch.
    Orientation holds "Not in the record" (13.3ch in Inter's italic) whole (WA2-OP-01: it was cut to
    "Not in the …"); a table with frames has no "Not in the record", so its Orientation stays 9.5ch.
    Orientation and outfmt 0 keep fixed widths: their texts are a fixed set that fits. */

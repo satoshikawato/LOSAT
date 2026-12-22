@@ -20,7 +20,7 @@ import { optionKey } from '../../src/domain/verification';
 import { RESULTS_REMOVED_MESSAGE } from '../../src/infra/data/block-store';
 import { formatLabel } from '../../src/domain/output-format';
 import { TMP_DIRECTORY } from '../../src/infra/data/session';
-import { WIDEST_QUERY } from '../../src/infra/fake/fake-widest';
+import { WIDE_QUERY } from '../../src/infra/fake/fake-wide';
 import { BUILD_HAS_ENGINE, sessionDirectories, sessionFiles } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { E2E_ORIGIN } from './support/origin';
@@ -2820,30 +2820,32 @@ test('over a thousand HSPs of a subject: the HSP numbers from 1000 on and every 
   }
 });
 
-test("the HSP table holds the widest values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", async ({ page }) => {
-  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes them for its query "${WIDEST_QUERY}"`);
-  // NCBI's outfmt 6 (LOSAT/src/report/outfmt6.rs): Identity "%.3f" (at most "100.000"), the E value
-  // "%.2e" below 0.0009 ("1.02e-129"), the bit score "%5.3le" above 99999 ("1.213e+06"), and the
-  // length, mismatches, gap opens and coordinates as integers of up to 10 digits.
+test("the HSP table holds wide values of NCBI's outfmt 6 whole, sorted or not, at 1280 and 390 px", async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes them for its query "${WIDE_QUERY}"`);
+  // Wide values that NCBI's outfmt 6 can write (LOSAT/src/report/outfmt6.rs): Identity "%.3f" (at
+  // most "100.000"), the E value "%.2e" below 0.0009 ("1.02e-129"), the bit score "%5.3le" above
+  // 99999 ("1.213e+06"), and the length, mismatches, gap opens and coordinates as integers of 10
+  // digits (as many as a 32-bit integer has). An E value of 10 or more is written whole ("%.0f")
+  // and can be wider.
   await program(page, 'blastn');
-  await paste(page, 'query', `>${WIDEST_QUERY}\n${dna(41, 120)}\n`);
+  await paste(page, 'query', `>${WIDE_QUERY}\n${dna(41, 120)}\n`);
   await paste(page, 'subject', `>s1\n${dna(42, 200)}\n`);
   await run(page, 1);
   await openRun(page, 1);
   await show(page, 'hits');
   const first = hspRows(page).first();
-  const widest = {
+  const wide = {
     rank: '1',
     bitscore: '1.213e+06',
     evalue: '1.02e-129',
     pident: '100.000',
-    length: '1234567',
-    mismatch: '12345',
-    gapopen: '12345',
-    query: '1000000001–1001234567',
-    subject: '1000000001–1001234567',
+    length: '1147483647',
+    mismatch: '1000000000',
+    gapopen: '1000000000',
+    query: '1000000001–2147483647',
+    subject: '1000000001–2147483647',
   };
-  for (const [field, value] of Object.entries(widest)) await expect(first.locator(`[data-field="${field}"]`)).toHaveText(value);
+  for (const [field, value] of Object.entries(wide)) await expect(first.locator(`[data-field="${field}"]`)).toHaveText(value);
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
     await show(page, 'hits');
@@ -2863,6 +2865,59 @@ test("the HSP table holds the widest values of NCBI's outfmt 6 whole, sorted or 
       expect(await columnsCut(page, 'hsp-table', []), `${width} px, sorted by ${key}`).toEqual([]);
     }
   }
+});
+
+test('on a phone the HSP table measures each subject chosen: the HSPs of a subject with wider ranges than the one before are whole', async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, "the FakeEngine's HSPs run over the first half of their subject");
+  // RH1 N4 (2026-12-22): the HSP table measures its columns when the subject chosen changes (on a
+  // phone its columns of numbers are as wide as their values alone). The FakeEngine's HSPs of the
+  // subject of 9 letters run over 1–4, those of the subject of 200,000 letters over 1–100000 and
+  // 100001–2, wider than the header "Subject (bp)".
+  await page.setViewportSize({ width: 390, height: 844 });
+  await program(page, 'blastn');
+  await paste(page, 'query', `>q1\n${dna(51, 120)}\n`);
+  await openFiles(page, 'subject', [{ name: 'subjects.fa', text: `>short\n${dna(52, 9)}\n>long\n${dna(53, 200_000)}\n` }]);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  for (const [sIdx, ranges] of [
+    [0, ['1–4']],
+    [1, ['1–100000', '100001–2']],
+  ] as const) {
+    await page.getByTestId(`subject-row-${sIdx}`).click();
+    await expect(page.getByTestId(`subject-row-${sIdx}`)).toHaveAttribute('aria-selected', 'true');
+    await expect(hspRows(page).locator('[data-field="subject"]')).toHaveText([...ranges]);
+    expect(await columnsCut(page, 'hsp-table', []), `subject ${sIdx}`).toEqual([]);
+  }
+});
+
+test('on a phone, type enlarged while the results are open: the columns of numbers of the Descriptions and the HSPs grow with it', async ({ page }) => {
+  test.skip(BUILD_HAS_ENGINE, `the FakeEngine writes wide values for its query "${WIDE_QUERY}"`);
+  // RH1 N6 (2026-12-22): a text-only zoom (Firefox's View > Zoom > Zoom Text Only) enlarges the type
+  // and not the px; on a phone the columns of numbers are as wide as their values alone, so the
+  // widths measured before cut them. Here the page's base size goes from 15 px to 20 px.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await program(page, 'blastn');
+  await paste(page, 'query', `>${WIDE_QUERY}\n${dna(61, 120)}\n`);
+  await paste(page, 'subject', `>s1\n${dna(62, 200)}\n`);
+  await run(page, 1);
+  await openRun(page, 1);
+  await show(page, 'hits');
+  for (const [table, column] of [
+    ['subject-table', 'order'],
+    ['hsp-table', 'rank'],
+  ] as const) {
+    // Measured at the type of 15 px.
+    await expect(tableLocator(page, table).locator('.table-scroll')).toHaveAttribute('style', new RegExp(`--w-${column}:`));
+    expect(await columnsCut(page, table, []), `${table} at 15 px`).toEqual([]);
+  }
+  await page.evaluate(() => (document.documentElement.style.fontSize = '20px'));
+  await expect.poll(() => page.evaluate(() => getComputedStyle(document.body).fontSize)).toBe('20px');
+  const cut = async () => [
+    ...(await columnsCut(page, 'subject-table', [])).map((what) => `subject-table: ${what}`),
+    ...(await columnsCut(page, 'hsp-table', [])).map((what) => `hsp-table: ${what}`),
+  ];
+  await expect.poll(cut, { message: 'at 20 px' }).toEqual([]);
 });
 
 test('narrow screens: the results are no wider than the screen; "Run LOSAT" opens them; the tables show the key values first', async ({ page }) => {

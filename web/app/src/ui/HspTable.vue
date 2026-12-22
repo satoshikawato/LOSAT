@@ -44,11 +44,13 @@ const range = (start: string | undefined, end: string | undefined) => `${start}â
  * The columns of numbers (#, Bit score, E value, Identity, Length, Mismatches, Gap opens, Query,
  * Subject, Frames when shown) are each as wide as the widest of their texts in the HSPs listed and
  * of their headers' words (useColumnWidths): a value is never cut (HSP numbers from 1000 on, long
- * gap counts, the widest values of NCBI's outfmt 6), so the table scrolls sideways where they do not
+ * lengths and gap counts, 10-digit coordinates), so the table scrolls sideways where they do not
  * fit. On a wide screen they keep their former widths in ch as minimums (styles.css). The list's
- * texts change when a run is opened, a query, round or subject is chosen, or the filters or the
- * sort change, not when an HSP is chosen (the list is rebuilt then too, with the same texts); the
- * heading is shown and hidden with the table.
+ * texts change when a run is opened, a query, round or subject is chosen, or the filters change.
+ * A sort of the HSPs orders the same texts (a header that sorts is measured with either mark), and
+ * choosing an HSP of the subject keeps the list (results.ts, selectHsp); the list is rebuilt with
+ * the same texts when the subjects are sorted or the subject chosen is chosen again. The heading is
+ * shown and hidden with the table.
  */
 const MEASURED: readonly MeasuredColumn<HspEntry>[] = [
   { field: 'rank', text: (hsp) => String(hsp.id.rank + 1), num: true },
@@ -67,7 +69,6 @@ const widths = useColumnWidths(scroller, band, () => props.state.hsps, MEASURED,
   () => props.state.round,
   () => props.state.sIdx,
   () => props.state.filters,
-  () => props.state.hspSort,
 ]);
 const ORIENTATION: Readonly<Record<HspEntry['orientation'], string>> = {
   forward: 'Forward',

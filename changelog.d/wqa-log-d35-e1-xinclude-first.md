@@ -9,3 +9,9 @@
   read: a header or sequence file of the database, an id index file that no id list of the run asks
   for, the per-sequence taxid file with `-taxids` or `-taxidlist`, a file of `-filtering_db`, or
   one of `deltablast -rpsdb` without `-show_domain_hits`.
+- With an id list (`-seqidlist`, `-gilist`, `-taxids` and the like) and a database alias whose
+  `NSEQ` or `LENGTH` is not a number, an empty query now ends with `Query is Empty!` (exit status 0),
+  as in NCBI BLAST+, not with the database error. The warning for an unknown `-db_soft_mask` or
+  `-db_hard_mask` name now comes before that error. An empty query also ends with `Query is Empty!`
+  before LOSAT's refusal of report formats 0 to 4 for a database list whose sequence or letter
+  totals are past what NCBI's counters hold.

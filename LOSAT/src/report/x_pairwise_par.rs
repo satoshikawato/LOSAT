@@ -255,8 +255,8 @@ impl<'h> QueryGroup<'h> {
     /// The subject whose Bioseq titles hit `key`'s alignment heading: that of the hit's first HSP
     /// that the display shows (`PairwiseHit::skips_pairwise_hsp`: not one it skips before the
     /// heading), else the hit's subject (`subject`; every HSP skipped, no heading). NCBI's display
-    /// makes the heading at the first Seq-align whose scores and row it reads, with the Bioseq of
-    /// that Seq-align's own Seq-id (`avRef->GetBioseqHandle(1)`); a skipped Seq-align sets no
+    /// makes the heading at the first Seq-align whose scores and row it reads, with the Bioseq that
+    /// its scope gives for that Seq-align's own subject Seq-id; a skipped Seq-align sets no
     /// `previousId`. So a hit whose first Seq-aligns are skipped, or whose sort puts first an HSP
     /// of another subject that the hit shows (a `-subject` Bioseq whose ids match), is titled by
     /// the Bioseq of its first shown HSP, while its description line keeps the Bioseq of its first

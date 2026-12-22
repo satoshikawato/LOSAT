@@ -14099,6 +14099,27 @@ fn prefetch_call<'a>(
         shown_subjects,
         subjects,
     );
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2056 (cited at
+    // `PhiCall::lookup_results`)
+    // The reads of the `-subject` records by the reports of each query whose batch reads one by
+    // one, in the order of its lookups (`PhiCall::lookup_results`, the one producer of that order
+    // for the database walk, the pairwise reads and the prefetch's texts): PHI-BLAST's report
+    // looks occurrence 1's result up first (line DBID-HLB item hlb-b3, review rv2c3 B3), so they
+    // are made after its split; then the reads by the run's subject indices
+    // (`DeltaResult::first_subject`).
+    let record_reads = record_reads.map(|mut reads| {
+        reads.add_report_reads(
+            (&hit_lists, phi_call.as_ref(), &engine_counts),
+            &batch_prefetch,
+        );
+        let first_subject = reports
+            .delta_result
+            .map_or(0, |result| result.first_subject);
+        // The reads leave their box to be numbered (by value) and go back into it.
+        let record_reads = std::mem::take(&mut *reads);
+        *reads = record_reads.numbered_from(first_subject);
+        reads
+    });
     // The lists before the cut, which the archive reads in the same coordinates. A PHI-BLAST
     // search keeps none (`BlastpArgs::archive_joins`), so the copy is shifted without the split
     // by pattern occurrence (`PhiCall::split_occurrences`). The holders' recount below is not

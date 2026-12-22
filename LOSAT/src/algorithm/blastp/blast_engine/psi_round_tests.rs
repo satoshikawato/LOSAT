@@ -59,6 +59,7 @@ fn the_pssm_reads_an_absent_evalue_as_10_and_any_negative_one_as_0() {
 fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() {
     use super::super::report_prep::RecordReads;
     use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
+    use crate::algorithm::blastp::seqalign::EngineCounts;
     let list = |subject: u32, e_value: f64| {
         let mut hsp = BlastpHsp::from_hit(crate::common::Hit {
             identity: 0.0,
@@ -121,7 +122,11 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
             reads.add_pssm_reads(&hit_lists, (0.002, true));
         }
         cut(&mut hit_lists);
-        reads.add_report_reads(&hit_lists, one_by_one, [rows]);
+        reads.add_report_reads(
+            (&hit_lists, None, &EngineCounts::of_call(false)),
+            one_by_one,
+            [rows],
+        );
         reads
     };
     let all = |reads: &RecordReads,
@@ -188,7 +193,7 @@ fn the_scope_holds_the_records_that_a_prefetch_or_a_pssm_reads_beyond_the_cut() 
     let mut formats = RecordReads::prefetched(&hit_lists, one_by_one);
     cut(&mut hit_lists);
     formats.add_report_reads(
-        &hit_lists,
+        (&hit_lists, None, &EngineCounts::of_call(false)),
         one_by_one,
         [
             SubjectFetch::Never,

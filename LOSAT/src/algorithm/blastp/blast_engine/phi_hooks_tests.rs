@@ -767,3 +767,98 @@ fn a_phi_reports_lookups_follow_the_pattern_occurrences() {
     // Another call's report is its one hit list, in its order.
     assert_eq!(load(None), (HitLoad::Unread, HitLoad::Throws));
 }
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2056
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2136-2198
+// Line DBID-HLB item hlb-b3, review rv2c3 B3: the reads of the `-subject` records by the reports
+// of a PHI-BLAST batch that reads one by one follow its lookups by pattern occurrence
+// (`PhiCall::lookup_results`), not the query's merged hit list. Subject 1 (E 1e-80, first in the
+// merged list, found by occurrence 2) is read after subject 0 (found by occurrence 1), so the
+// in-order rule of `db_subject::refuse_weak_reads` lets its read find subject 0's record (probe
+// rv2c3 s7_xy_6: `pir|ABCD|` after `pir||ABCD`); in the merged order it was read first, found
+// nothing and wrote its own record. A row of `nident` alone reads none of PHI-BLAST's HSPs: its
+// engine counts no identities (`EngineCounts::of_call`), whatever the HSPs' shown counts.
+#[test]
+fn a_phi_reports_record_reads_follow_the_pattern_occurrences() {
+    use super::super::report_prep::RecordReads;
+    use crate::algorithm::blastp::seqalign::EngineCounts;
+    use crate::report::tabular::SubjectFetch;
+    let hsp_list = |oid: u32, e_value: f64| BlastpHspList {
+        oid,
+        query_index: 0,
+        hsps: vec![BlastpHsp {
+            identity: 100.0,
+            length: 10,
+            mismatch: 0,
+            gapopen: 0,
+            q_start: 1,
+            q_end: 10,
+            s_start: 1,
+            s_end: 10,
+            gapped_q_start: 0,
+            gapped_s_start: 0,
+            e_value,
+            bit_score: 30.0,
+            num_ident: 10,
+            query_context: 0,
+            query_frame: 0,
+            subject_frame: 0,
+            query_length: 20,
+            q_idx: 0,
+            s_idx: oid,
+            raw_score: 60,
+            gap_info: None,
+            num_positives: 10,
+            comp_adjustment_method: 0,
+            seqalign_ends_from_ops: false,
+            engine_uncounted: false,
+            num: 1,
+        }],
+        best_evalue: e_value,
+    };
+    let list_of = |lists: &[(u32, f64)]| {
+        let mut list = BlastpHitList::new(10);
+        for &(oid, e_value) in lists {
+            list.update(hsp_list(oid, e_value));
+        }
+        Some(list)
+    };
+    let hit_lists = vec![list_of(&[(1, 1e-80), (0, 1e-41)])];
+    assert_eq!(
+        hit_lists[0]
+            .as_ref()
+            .unwrap()
+            .hsplist_array
+            .iter()
+            .map(|list| list.oid)
+            .collect::<Vec<_>>(),
+        [1, 0],
+        "the merged list holds occurrence 2's subject first"
+    );
+    let pattern = std::sync::Arc::new(
+        crate::algorithm::phi_search::pattern::PhiPattern::compile(b"G-K-S").unwrap(),
+    );
+    let batches = vec![PhiBatch {
+        queries: 0..1,
+        searched: 0,
+    }];
+    let mut phi = phi_call(&pattern, &["MKAGKSTLLWGKSAA"], batches, None);
+    assert_eq!(phi.occurrences(0), 2);
+    phi.occurrence_lists = vec![vec![list_of(&[(0, 1e-41)]), list_of(&[(1, 1e-80)])]];
+    // The query's batch reads one by one (PRE_FETCH_SEQS_LIMIT=0 or 1).
+    let reads = |phi: Option<&PhiCall>, rows: SubjectFetch| {
+        let mut reads = RecordReads::prefetched(&hit_lists, |_| true);
+        let engine_counts = EngineCounts::of_call(phi.is_some());
+        reads.add_report_reads((&hit_lists, phi, &engine_counts), |_| true, [rows]);
+        reads.format_loads(0..1, None).collect::<Vec<_>>()
+    };
+    assert_eq!(reads(Some(&phi), SubjectFetch::Every), [0, 1]);
+    assert_eq!(reads(Some(&phi), SubjectFetch::Never), Vec::<usize>::new());
+    assert_eq!(
+        reads(Some(&phi), SubjectFetch::WithIdentities),
+        Vec::<usize>::new()
+    );
+    // Another call's report is its merged list, read by its HSPs' identities.
+    assert_eq!(reads(None, SubjectFetch::Every), [1, 0]);
+    assert_eq!(reads(None, SubjectFetch::WithIdentities), [1, 0]);
+}

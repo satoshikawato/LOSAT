@@ -5429,7 +5429,10 @@ pub(super) struct ReportValues<'a> {
     /// (`FormatReads`): the batches of `db_subject::refuse_weak_reads` and the records that the
     /// run's later calls find held (`BlastpReports::record_hits`). `None` where the call reads no
     /// `-subject` records with parsed ids or the run's reads cannot be refused
-    /// (`BlastpReports::records_reads`): nothing made or moved for each call.
+    /// (`BlastpReports::records_reads`): nothing made or moved for each call. Its reports' reads
+    /// are made by `run_call` after PHI-BLAST's split by pattern occurrence
+    /// (`FormatReads::add_report_reads`), and numbered there by the run's subject indices
+    /// (`FormatReads::numbered_from`).
     pub(super) record_reads: Option<Box<FormatReads>>,
     pub(super) engine_counts: EngineCounts,
     pub(super) uncut: Option<UncutLists>,
@@ -5566,6 +5569,43 @@ fn seq_align_subjects(hit_list: &Option<BlastpHitList>) -> Vec<usize> {
     subjects
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:900-904 (cited at
+// `ListedTitles::fetched_ranks`)
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2049-2056 (cited at
+// `PhiCall::lookup_results`)
+/// The subjects that the rows `rows` of query `query`'s report read, of its results `results` in
+/// the order of its lookups (`PhiCall::lookup_results`; line DBID-HLB item hlb-b3, review rv2c3
+/// B3: a PHI-BLAST report reads occurrence 1's result first, where the merged list put a later
+/// occurrence's subject first and the in-order rule of `db_subject::refuse_weak_reads` wrote that
+/// subject's own record where NCBI shows the record found before it), one for each HSP whose row
+/// reads its subject by the engine's identities (the Seq-align's `num_ident`,
+/// `EngineCounts::num_ident` of the HSP's place in the call's final hit list; PHI-BLAST's are 0,
+/// so a row of `nident` alone reads none of them).
+fn report_reads<'l>(
+    results: &'l [Option<BlastpHitList>],
+    query: usize,
+    engine_counts: &'l EngineCounts,
+    rows: crate::report::tabular::SubjectFetch,
+) -> impl Iterator<Item = usize> + 'l {
+    results.iter().flatten().flat_map(move |hit_list| {
+        let count = hit_list.hsplist_count.min(hit_list.hsplist_array.len());
+        hit_list.hsplist_array[..count]
+            .iter()
+            .enumerate()
+            .flat_map(move |(list, hsp_list)| {
+                hsp_list
+                    .hsps
+                    .iter()
+                    .enumerate()
+                    .filter(move |(index, hsp)| {
+                        let key = (query as u32, list as u32, *index as u32);
+                        rows.reads(engine_counts.num_ident(key, hsp.num_ident))
+                    })
+                    .map(|(_, hsp)| hsp.s_idx as usize)
+            })
+    })
+}
+
 impl RecordReads {
     /// The loads of the prefetch of each query's batch, of `hit_lists` before the formatter's
     /// cut; none yet for a query whose batch reads one by one (`one_by_one`).
@@ -5608,12 +5648,18 @@ impl RecordReads {
             .collect();
     }
 
-    /// Adds the reads of the reports of each query whose batch reads one by one, of `hit_lists`
-    /// after the formatter's cut, by each of the rows `rows` that the call's formats read the
-    /// subjects by (the first format's first), each once.
+    /// Adds the reads of the reports of each query whose batch reads one by one, of the results
+    /// of the final hit lists `hit_lists` (after the formatter's cut) that its report looks up in
+    /// turn (`PhiCall::lookup_results`: PHI-BLAST's call `phi`, by pattern occurrence, after its
+    /// split), with the engine's counts `engine_counts`, by each of the rows `rows` that the
+    /// call's formats read the subjects by (the first format's first), each once (`report_reads`).
     pub(super) fn add_report_reads(
         &mut self,
-        hit_lists: &[Option<BlastpHitList>],
+        (hit_lists, phi, engine_counts): (
+            &[Option<BlastpHitList>],
+            Option<&super::phi_hooks::PhiCall>,
+            &EngineCounts,
+        ),
         one_by_one: impl Fn(usize) -> bool,
         rows: impl IntoIterator<Item = crate::report::tabular::SubjectFetch>,
     ) {
@@ -5627,8 +5673,10 @@ impl RecordReads {
                     if one_by_one(query) {
                         push_subjects(
                             &mut reads,
-                            database::ListedTitles::fetched_ranks(
-                                std::slice::from_ref(&hit_lists[query]),
+                            report_reads(
+                                super::phi_hooks::PhiCall::lookup_results(phi, hit_lists, query),
+                                query,
+                                engine_counts,
                                 rows,
                             ),
                         );
@@ -5717,6 +5765,9 @@ pub(super) struct FormatReads {
     other: Option<RecordReads>,
     /// The batches of each format (`common::database::FormatBatches`).
     batches: crate::algorithm::common::database::FormatBatches,
+    /// The rows by which the call's formats read the subjects (the first format's first,
+    /// `keep_report_rows`), whose reads `add_report_reads` makes.
+    report_rows: Vec<crate::report::tabular::SubjectFetch>,
 }
 
 // Its steps are out of line (`#[inline(never)]`): a call makes the reads only where its run's
@@ -5745,6 +5796,7 @@ impl FormatReads {
             first: RecordReads::prefetched(hit_lists, |query| call.loads_one_by_one(query)),
             other,
             batches,
+            report_rows: Vec::new(),
         }
     }
 
@@ -5761,23 +5813,38 @@ impl FormatReads {
         }
     }
 
-    /// Each reads' `RecordReads::add_report_reads` of the rows `rows`, the first's by the call's
-    /// batches `call`.
+    /// Keeps the rows `rows` by which the call's formats read the subjects (the first format's
+    /// first, `report_values`), whose reads the reports make (`add_report_reads`).
+    #[inline(never)]
+    pub(super) fn keep_report_rows(
+        &mut self,
+        rows: impl IntoIterator<Item = crate::report::tabular::SubjectFetch>,
+    ) {
+        self.report_rows = rows.into_iter().collect();
+    }
+
+    /// Each reads' `RecordReads::add_report_reads` of the kept rows (`keep_report_rows`), of the
+    /// final hit lists `lists` (PHI-BLAST's call's by pattern occurrence, after its split), the
+    /// first's by the call's batches `call`.
     #[inline(never)]
     pub(super) fn add_report_reads(
         &mut self,
-        hit_lists: &[Option<BlastpHitList>],
+        lists: (
+            &[Option<BlastpHitList>],
+            Option<&super::phi_hooks::PhiCall>,
+            &EngineCounts,
+        ),
         call: &BatchPrefetch,
-        rows: impl IntoIterator<Item = crate::report::tabular::SubjectFetch>,
     ) {
-        let rows: Vec<_> = rows.into_iter().collect();
+        let rows = std::mem::take(&mut self.report_rows);
         for (batches, reads) in self.reads_mut(call) {
             reads.add_report_reads(
-                hit_lists,
+                lists,
                 |query| batches.loads_one_by_one(query),
                 rows.iter().copied(),
             );
         }
+        self.report_rows = rows;
     }
 
     fn reads_mut<'a>(
@@ -6217,10 +6284,11 @@ pub(super) fn report_values<'a>(
     if prunes_lists && !cuts_before_pssm {
         cut_lists(hit_lists);
     }
+    // The rows by which the reports read the `-subject` records: their reads are made where the
+    // reports' lookup order is known, after PHI-BLAST's split by pattern occurrence
+    // (`FormatReads::add_report_reads`, `blast_engine::run_call`).
     if let Some(record_reads) = record_reads.as_mut() {
-        record_reads.add_report_reads(
-            hit_lists,
-            &batch_prefetch,
+        record_reads.keep_report_rows(
             std::iter::once(first_report_rows(
                 first_read,
                 prefetch_format,
@@ -6261,17 +6329,6 @@ pub(super) fn report_values<'a>(
             hit_lists,
             engine_counts,
         }
-    });
-    // The reads by the run's subject indices (`DeltaResult::first_subject`).
-    let record_reads = record_reads.map(|mut reads| {
-        let first_subject = setup
-            .reports
-            .delta_result
-            .map_or(0, |result| result.first_subject);
-        // The reads leave their box to be numbered (by value) and go back into it.
-        let record_reads = std::mem::take(&mut *reads);
-        *reads = record_reads.numbered_from(first_subject);
-        reads
     });
     Ok(ReportValues {
         prefetch_format,

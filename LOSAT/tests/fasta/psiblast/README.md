@@ -177,3 +177,10 @@ NCBI shows the second query in the first query's XML2 and JSON report against a 
 the versioned second query and shows the second query in the first query's report, which LOSAT refuses).
 
 Line RG item X7-2c (2026-12-04) adds `x72c_rej_several.faa` (`gb|EEE00005.1|` of `ids/pdup_ab`, which two sequences hold), `x72c_rej_taxname.faa` (`gb|EEE00006.1|` of `ids/pdupe_t`, whose title NCBI makes from the taxonomy database's name of its source) and `x72c_rej_nodefline.faa` (`sp|P01923.1|` of `aliaskeys/p_abovecut`, which no definition line of its database sequence holds): the queries of the rows `db.ps15b4.r.x72c.*` and `db.dl15b6.r.x72c.*` (psiblast and deltablast, `-outfmt 15`), where NCBI writes the XML2 and JSON report and LOSAT refuses by decision XT-X7-2c-4.
+
+Line DBID-HLB item hlb-b3 (2026-12-22) adds, for the rows `db.hlb.ps.phi.sp.*` of `psiblast.hlb.tsv` (psiblast
+`-phi_pattern tests/fixtures/phi/nglst.pat` with `-subject` records read with `-parse_deflines`), `hlbb3_qxy.faa` (one
+query, NGLST at 31 and 126: two pattern occurrences; its letters 1-65 are `x`'s, 66-190 `y`'s), `hlbb3_sp_xy.fa`
+(`pir||ABCD x`, 65 letters, found by occurrence 1, then `pir|ABCD| y`, 125 letters, found by occurrence 2 with the
+better E-value, so first in the query's merged hit list; NCBI's lookup by `pir|ABCD|` finds `pir||ABCD`, not the
+reverse) and `hlbb3_sp_yx.fa` (the same letters with the two names swapped).

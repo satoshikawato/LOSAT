@@ -521,7 +521,12 @@ fn a_generated_id_of_a_later_batchs_query_beside_outfmt_5() {
 // formats alone keep one batch's scope and write or refuse as that batch alone finds it (line RG
 // item X7-2h, review RV2H-2 N2): both versions in the reporting batch (the later one), one in it
 // and one in an earlier batch (its one query), none in it (nothing found). A call of outfmt 5 and
-// outfmt 6, in either order, judges each format as its run alone.
+// outfmt 6, in either order, judges each format as its run alone, but where the query that outfmt
+// 5 writes is of an earlier batch than the reporting one (case 2 in BLASTN and TBLASTX: both
+// versions in the first batch): there outfmt 6, whose scope of one batch does not hold that query
+// and shows the sequence itself, refuses the find beside outfmt 5, as it refuses one query of an
+// earlier batch (`EarlierFind::SeqAlign`; line RG item X7-2h step 6a, lead answer L17), and outfmt
+// 5 writes as alone.
 #[test]
 fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
     const CASES: [&[(&str, bool, bool)]; 3] = [
@@ -551,6 +556,20 @@ fn a_seq_align_id_of_several_queries_beside_outfmt_5() {
             search.judged_with("gb|AAQ00001|", queries, &["-parse_deflines"], |argv| {
                 let refuses = |outfmt| search_refusing(argv, &[(outfmt, false)]).0.is_err();
                 assert_eq!(refuses("5"), xml, "outfmt 5 alone");
+                if case == 2 && !xml {
+                    for formats in [["5", "6"], ["6", "5"]] {
+                        assert_refused_beside_outfmt_5(
+                            argv,
+                            &formats,
+                            "has the Seq-align id gb|AAQ00001|, which NCBI BLAST+'s scope can \
+                             match weakly to the id of an earlier query batch's query read with \
+                             -parse_deflines: NCBI BLAST+ keeps the run's scope, which holds that \
+                             query, only for outfmt 5, and shows the sequence itself in the \
+                             formats whose scope holds one batch",
+                        );
+                    }
+                    return;
+                }
                 let table = ("6", refuses("6"));
                 for formats in [[table, ("5", xml)], [("5", xml), table]] {
                     assert_formats_as_alone(argv, &formats);

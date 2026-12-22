@@ -881,8 +881,10 @@ fn write_xml_of<const PHI: bool>(
         follows_query: reports.psi_round.is_some_and(|io| io.follows_query),
         results: phi_results.as_ref().map(|results| &results.results[..]),
         dropped_queries: &args.dropped_queries,
+        // Read where the `catch` of a `Hit`'s load reads its length: XML2 and JSON alone.
         caught_domain: scope_domain
             .as_deref()
+            .filter(|_| xml2_kind.is_some())
             .zip(database)
             .map(|(side, database)| (side.database().seqdb(), database.seqdb())),
         searched_base: ranges.searched_base,

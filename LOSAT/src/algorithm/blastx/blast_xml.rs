@@ -1765,9 +1765,14 @@ pub(super) fn write_blastx_xml<W: StructuredXml>(
                         }
                         ShownSubjects::Fasta { .. } => None,
                     };
-                    slot.insert(HitNames::of(loads, list.oid, parsed, || {
-                        subject_names(shown, &subjects[list.oid], list.oid, options.app.name())
-                    })?);
+                    slot.insert(HitNames::of(
+                        loads,
+                        list.oid,
+                        parsed,
+                        None,
+                        options.app.name(),
+                        || subject_names(shown, &subjects[list.oid], list.oid, options.app.name()),
+                    )?);
                 }
             }
         }

@@ -74,12 +74,12 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
     // A refusal of the names of a loaded subject passes through; nothing is made for one that
     // no report loads; a `Hit` that throws without parsed Seq-ids is LOSAT's internal error.
     let refused = || Err(anyhow::anyhow!("refused"));
-    assert!(HitNames::of(&loads, 1, parsed[1].as_deref(), refused).is_err());
+    assert!(HitNames::of(&loads, 1, parsed[1].as_deref(), None, "BLASTP", refused).is_err());
     assert!(matches!(
-        HitNames::of(&loads, 2, parsed[2].as_deref(), refused),
+        HitNames::of(&loads, 2, parsed[2].as_deref(), None, "BLASTP", refused),
         Ok(HitNames::Unread)
     ));
-    assert!(HitNames::of(&loads, 0, None, refused).is_err());
+    assert!(HitNames::of(&loads, 0, None, None, "BLASTP", refused).is_err());
     // Where the run writes another format, every subject is loaded and named.
     let every = HitLoads::of(
         crate::report::db_subject::LoadsBefore::none(),
@@ -89,7 +89,9 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
         |_, _| 0,
     );
     assert!(matches!(
-        HitNames::of(&every, 0, parsed[0].as_deref(), || subjects.names(0, "BLASTP")),
+        HitNames::of(&every, 0, parsed[0].as_deref(), None, "BLASTP", || {
+            subjects.names(0, "BLASTP")
+        }),
         Ok(HitNames::Names(names)) if names.lookup_throws.is_none()
     ));
     // Line DBID pfoff-9: a `bioseq_load_throws` subject (`GetBioseqNoData` throws while
@@ -113,7 +115,8 @@ fn the_hit_of_a_subject_whose_lookup_throws_has_the_catch_names_and_the_exceptio
         utf8: false,
     })
     .unwrap();
-    let dual_names = SubjectNames::of_thrown(&dual, dual.lookup_throws().unwrap());
+    let dual_names =
+        SubjectNames::of_thrown(&dual, dual.lookup_throws().unwrap(), None, "BLASTP").unwrap();
     assert!(dual_names.unloaded);
     assert!(dual_names.lookup_throws.is_none());
     assert_eq!(dual_names.id, b"pdb|1AB1|A");
@@ -771,15 +774,9 @@ fn a_dropped_querys_caught_hit_has_the_length_that_the_domain_database_gives() {
         (None, None),
     ] {
         let domain_db = domain.map(&open);
-        let mut cache = SubjectNameCache::new(&subjects);
-        cache
-            .make_dropped(
-                Some(&query),
-                domain_db.as_ref().map(|domain_db| (domain_db, &dual_db)),
-                0,
-                "DELTABLAST",
-            )
-            .unwrap();
+        let mut cache = SubjectNameCache::new(&subjects)
+            .with_caught_domain(domain_db.as_ref().map(|domain_db| (domain_db, &dual_db)));
+        cache.make_dropped(Some(&query), 0, "DELTABLAST").unwrap();
         let (names, length) = cache.held(None, Some(&query), 0).unwrap();
         let names = names.names().unwrap();
         assert!(names.unloaded, "{domain:?}");

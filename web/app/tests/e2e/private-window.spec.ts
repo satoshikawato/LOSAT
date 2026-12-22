@@ -127,10 +127,10 @@ test('a site whose data the browser blocks keeps results in memory, with no note
 // busy machine went over the test's 30 s (WUX-WMF-PWIN, 2026-12-23). Now the media queries of the page's style sheets
 // split those widths into bands, runs of widths across which each query holds or fails alike (mediaBands). The window
 // takes the first and the last width of each band, and at the last the page reflows the note's text at each width that
-// the band's windows give the note, a pixel apart (noteInWindow). A media query changes only where a band ends; what
-// else could change the note within a band (a container query, a length in vw, a class that a script sets) shows at
-// the band's two ends, where the test checks that the note's styles are the same and that the note grows by each pixel
-// that the window grows, unless it comes and goes between the two.
+// the band's windows give the note, a pixel apart (noteInWindow). Whether a media query holds changes only where a band
+// ends. What else could change the note within a band (a container query, a length in vw, a class that a script sets)
+// shows at the band's two ends, where the test checks that the note's styles are the same and that the note grows by
+// each pixel that the window grows, unless it comes and goes between the two.
 const PHONE_WINDOWS = { narrowest: 280, widest: 520, height: 844 } as const;
 
 test("the storage note's size and its unit never fall on two lines", async ({ context }) => {
@@ -174,11 +174,11 @@ function mediaBands({ narrowest, widest, height }: { narrowest: number; widest: 
     queries.add(sheet.media.mediaText);
     rules.push(...sheet.cssRules);
   };
-  [...document.styleSheets].forEach(read);
-  for (let rule = rules.shift(); rule !== undefined; rule = rules.shift()) {
+  [...document.styleSheets, ...document.adoptedStyleSheets].forEach(read);
+  // The rules inside @media, @supports, @layer, @container and style rules (nested): the loop reaches those it adds.
+  for (const rule of rules) {
     if (rule instanceof CSSMediaRule) queries.add(rule.media.mediaText);
     if (rule instanceof CSSImportRule && rule.styleSheet !== null) read(rule.styleSheet);
-    // Rules inside @media, @supports, @layer, @container and nested style rules.
     if ('cssRules' in rule) rules.push(...(rule as CSSGroupingRule).cssRules);
   }
   queries.delete('');

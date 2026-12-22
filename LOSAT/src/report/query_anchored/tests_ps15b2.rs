@@ -784,6 +784,111 @@ fn a_cut_after_no_letters_that_frees_a_segment_is_refused() {
     }
 }
 
+/// Asserts that the merge of `hsps` throws NCBI's `CAlnException` at `site` with `msg`, and that
+/// blast_formatter's check before the object's first byte lets it through to the writer (NCBI
+/// writes the report before the section, then the exception: exit 255).
+fn assert_merge_throws(hsps: &Hsps, site: ThrowSite, msg: &[u8]) {
+    match merge_groups(hsps) {
+        Err(aln_mix::MixError::NcbiThrows(exception)) => {
+            assert_eq!(exception.site(), site);
+            assert_eq!(exception.get_msg(), msg);
+        }
+        merged => panic!("{:?}", merged.err()),
+    }
+    assert!(refuse_other_row_merge(hsps).is_ok());
+}
+
+/// Line RG-KB item aln-mix: a cut after 0 letters frees the segment only where its rows' writes
+/// drop the last reference of it. In the hand-made archives `alnmix_m437` and `alnmix_m717` a
+/// start iterator of the cut segment names the start of the other frame on a subject's row of the
+/// width 3 (the step of an earlier cut, `++tmp_start_i`), so the cut's write there replaces that
+/// other segment, the cut segment stays held, and NCBI goes on to `Build`'s exception (official
+/// NCBI BLAST+ 2.17.0: exit 255 after the report before the section, `-outfmt 1` and `4`). The
+/// first version of the item's change refused both as a read of freed memory.
+#[test]
+fn a_cut_after_no_letters_that_frees_nothing_goes_on_as_ncbis_merge() {
+    let m437: &[(u32, u32, u32, &str)] = &[(0, 34, 51, "9-A-A9"), (0, 38, 57, "2A-3-A-A10")];
+    let m717: &[(u32, u32, u32, &str)] = &[(0, 10, 43, "8"), (0, 3, 54, "7-A2-A-A-A1A-A-A-A-3")];
+    for rows in [m437, m717] {
+        assert_merge_throws(
+            &protein_row_section(rows),
+            INFINITE_LOOP_SITE,
+            INFINITE_LOOP_MSG,
+        );
+    }
+}
+
+/// Line RG-KB item aln-mix: the walk of a match's second row on a row of the width 3 with starts
+/// of two frames inserts a start and steps back from the iterator that the last turn left
+/// (`start2_i--`, alnmerger.cpp:779-795). Where that iterator lags behind the new start (the last
+/// segment's letters spanned a start of the other frame), the step names the start before it,
+/// which becomes the segment's start iterator and the walk's. The hand-made archives
+/// `alnmix_g13700` and `alnmix_g5733` then end at `Build`'s exception, `alnmix_g9911` at
+/// `x_Merge`'s "Proper row not found" (official NCBI BLAST+ 2.17.0: exit 255 after the report
+/// before the section). The first version of the item's change took the new start and refused
+/// g13700 as a length below zero and threw "Start iterator already exists" on the other two.
+#[test]
+fn the_second_rows_walk_steps_back_from_its_lagging_iterator_as_ncbis() {
+    let g13700: &[(u32, u32, u32, &str)] = &[
+        (0, 25, 25, "5-A-A-A-A5-A11A-3"),
+        (0, 39, 29, "9-A-A-A-A2-A-A-A12A-A-1"),
+        (0, 9, 12, "6-A-A-A-A5A-A-1"),
+    ];
+    let g5733: &[(u32, u32, u32, &str)] = &[
+        (0, 7, 35, "8-A-A-A3A-A-A-A-5A-A-A-9"),
+        (0, 17, 4, "8-A8"),
+        (1, 12, 11, "6A-A-A-A-7"),
+        (2, 29, 2, "10"),
+    ];
+    let g9911: &[(u32, u32, u32, &str)] = &[
+        (0, 18, 27, "2A-A-A-A-8A-A-9-A1"),
+        (0, 12, 38, "9A-A-A-A-12A-7-A-A9"),
+        (0, 5, 3, "12"),
+        (1, 31, 60, "11-A-A7-A2-A12"),
+        (2, 2, 30, "5-A-A-A1A-7-A-A-A-A8"),
+        (2, 33, 18, "12"),
+    ];
+    for rows in [g13700, g5733] {
+        assert_merge_throws(
+            &protein_row_section(rows),
+            INFINITE_LOOP_SITE,
+            INFINITE_LOOP_MSG,
+        );
+    }
+    assert_merge_throws(&protein_row_section(g9911), PROPER_ROW_SITE, PROPER_ROW_MSG);
+}
+
+/// Line RG-KB item aln-mix: a cut after 0 letters of a segment whose start iterator on a row names
+/// that row's last start (a match 1 or 2 positions into a segment of a row of the width 3) keeps
+/// `++tmp_start_i`, the row's `end()`, as the new segment's start there (alnmerger.cpp:544), and
+/// NCBI's later reads through it are undefined. The hand-made archives
+/// `alnmix_off36` (official NCBI BLAST+ 2.17.0: exit 255 with `Build`'s exception after the
+/// report before the section, three identical runs) and `alnmix_off53` (no end in 30 s). The
+/// first version of the item's change refused both as a read of freed memory.
+#[test]
+fn a_step_outside_a_rows_starts_is_refused() {
+    let off36: &[(u32, u32, u32, &str)] = &[(0, 2, 38, "11A-12A-8"), (0, 31, 60, "7-A2-A1")];
+    let off53: &[(u32, u32, u32, &str)] = &[
+        (0, 16, 20, "7-A-A5-A-A-A-A8"),
+        (0, 12, 40, "1-A-A-A-A10-A-A-A9"),
+    ];
+    for rows in [off36, off53] {
+        let hsps = protein_row_section(rows);
+        let merged = merge_groups(&hsps);
+        assert!(
+            matches!(merged, Err(aln_mix::MixError::NcbiStepsOffStarts)),
+            "{rows:?}: {:?}",
+            merged.err()
+        );
+        let (failure, text) = other_row_refusal(&hsps);
+        assert_eq!(failure, MergeFailure::OffStarts, "{rows:?}");
+        assert!(
+            text.ends_with(", and steps outside a row's starts)"),
+            "{text}"
+        );
+    }
+}
+
 /// Line RG-KB item aln-mix: the walk of a match of one row alone (the subject's letters against a
 /// gap) on the extra row of its HSP, which holds its HSP's starts 49 and 59 of two frames (the
 /// second came through the frame-2 row of the first HSP), cuts the segment at 49 after 1 letter,

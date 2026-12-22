@@ -1077,8 +1077,9 @@ impl Mix {
                 self.seqs[seq].starts.insert(tmp_start, seg as u32);
                 self.set_start_iterator(seg, seq, tmp_start);
                 // `at` lies after `tmp_start` (`len2` is at least 1).
-                let after = next(&self.seqs[seq].starts, Some(tmp_start))
-                    .ok_or(MixError::Internal("the start after a cut of the other strand"))?;
+                let after = next(&self.seqs[seq].starts, Some(tmp_start)).ok_or(
+                    MixError::Internal("the start after a cut of the other strand"),
+                )?;
                 self.set_start_iterator(prev_seg, seq, after);
             }
         }

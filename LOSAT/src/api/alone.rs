@@ -45,13 +45,46 @@
 use std::io::{self, Write};
 
 use super::local_blast::{
-    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HitsSink, HspIndex, ReportOutputs,
-    ReportedSubject,
+    FormatObserver, FormatOutput, FormatRefusal, FoundSubject, HitsSink, HspIndex, OutputSink,
+    ReportOutputs, ReportedSubject,
 };
 use crate::cli::Commands;
 use crate::record::FastaRecord;
 use crate::report::blast_xml::XmlStats;
 use crate::report::subject_scores::SubjectScores;
+
+// The call alone of formats.
+
+impl<'a> ReportOutputs<'a> {
+    /// The outputs of the call alone of `formats` (each an `-outfmt` value and its sink), the
+    /// command line's run of each format alone, in one search: no other format of the call
+    /// (`other_outfmts` empty), each format failing that run (`FormatRefusal::FailsCall`), no
+    /// receivers of the later formats' warnings, no hit list and no observer; its posts go to
+    /// `diagnostics` and its `-html` posts to `html_posts` (`None`: the diagnostics). The searches
+    /// of a format's run alone in a call (`alone_stop_errors`, `rerun_archives`) write into them.
+    pub(crate) fn alone(
+        formats: Vec<(&'a [u8], OutputSink<'a>)>,
+        diagnostics: &'a mut (dyn Write + Send),
+        html_posts: Option<&'a mut (dyn Write + Send)>,
+    ) -> Self {
+        ReportOutputs {
+            other_outfmts: &[],
+            formats: formats
+                .into_iter()
+                .map(|(outfmt, sink)| FormatOutput {
+                    outfmt,
+                    sink,
+                    refusal: FormatRefusal::FailsCall,
+                })
+                .collect(),
+            diagnostics,
+            later_warnings: None,
+            hits: None,
+            observer: None,
+            html_posts,
+        }
+    }
+}
 
 // The split of the scope spans (line RG-XT item X7-2h V1).
 
@@ -710,6 +743,161 @@ pub fn rerun_command(command: Commands) -> Commands {
         }
         other => other,
     }
+}
+
+/// The places in `numbers` (the `-outfmt` numbers of a psiblast search's formats, in the order in
+/// which the search writes them) of the archives (`-outfmt 11`) that share that search with the
+/// formats before them, where it has rounds: psiblast's search of `-num_iterations` other than 1
+/// (`BlastpArgs::archive_has_rounds`) whose first format, which decides the search's reads of the
+/// subjects, is not an archive, under the LOSAT_X_PSIARCH (`BlastpArgs::archive_share`, which the
+/// engine reads too, `args` being blastp's arguments of the search): the archives that joined a
+/// format that cuts a copy of the lists after the round's PSSM under the rule of
+/// `BlastpArgs::archive_joins`, and those after the organism report (outfmt 18), whose search they
+/// share whatever the rule (`BlastpApp::search_cuts`; `=0` writes them of the report's reads).
+/// Each such archive stops where its own run may differ from the shared search
+/// (`ArchiveDiverged`: the round driver's check of the archives that share the reads under the
+/// rule, `ArchiveShare::Checked`; before round 1 where the rule refuses, `ArchiveShare::Alone`) or
+/// fails on its own (`-subject`'s second round), so each fails alone: the other formats of the
+/// search are written whole, and the archive ends with `joined_ends`. Every archive of the search
+/// is treated alike: a repeated archive is one more run of `-outfmt 11` alone. The archive of a
+/// search of one round keeps its failing the call (`FormatRefusal::FailsCall`). The one rule of
+/// the library's calls (`joined_archives`) and of LOSAT Web's (`web/adapter` `search`).
+pub fn joined_archives_of(
+    args: &crate::algorithm::blastp::BlastpArgs,
+    numbers: &[i32],
+) -> Vec<usize> {
+    use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
+    let archives = || {
+        numbers
+            .iter()
+            .enumerate()
+            .filter(|&(_, &number)| number == ARCHIVE_FORMAT)
+            .map(|(at, _)| at)
+    };
+    // The engine's owner of the fact, which asks the rule last (it records its side, `x_reach!`,
+    // only where it decides).
+    match archives().next().is_some() && args.archive_share(numbers).is_some() {
+        true => archives().collect(),
+        false => Vec::new(),
+    }
+}
+
+/// The positions in `formats` of the archives that share the search of `group` (a group of
+/// `api::run::search_groups`) with the formats before them, where the search has rounds
+/// (`joined_archives_of`, of blastp's arguments of psiblast's `command`, made only where the
+/// search has an archive). None where a format's value does not parse (the search fails).
+pub(super) fn joined_archives(command: &Commands, formats: &[&str], group: &[usize]) -> Vec<usize> {
+    use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
+    let Commands::Psiblast(args) = command else {
+        return Vec::new();
+    };
+    let number = |position: usize| {
+        crate::blastinput::app::parse_formatting_string(formats[position])
+            .ok()
+            .map(|choice| choice.number)
+    };
+    let Some(numbers) = group
+        .iter()
+        .map(|&position| number(position))
+        .collect::<Option<Vec<i32>>>()
+    else {
+        return Vec::new();
+    };
+    if !numbers.contains(&ARCHIVE_FORMAT) {
+        return Vec::new();
+    }
+    let Ok(args) = args.clone().into_blastp_args() else {
+        return Vec::new();
+    };
+    joined_archives_of(&args, &numbers)
+        .into_iter()
+        .map(|at| group[at])
+        .collect()
+}
+
+/// The ends of the joined archives of a search (`joined_archives_of`, by their positions, with the
+/// refusal each failed alone with, in the order of the refusals (`FormatRefusal::take_refusal`),
+/// and the bytes each wrote): the call's error, where one failed on its own (the first to fail,
+/// at which the archives' own search of `LOSAT_X_PSIARCH=0`, writing them round by round in the
+/// same order, stops; for LOSAT Web's archive, which fails alone, its error), else the archives
+/// that stopped where their own run may differ, each with the bytes that the shared search wrote
+/// of it, for one search of them alone (`rerun_archives`: the grouping of `LOSAT_X_PSIARCH=0`,
+/// where the archives share their own search).
+pub fn joined_ends(
+    ends: impl IntoIterator<Item = (usize, Option<(u64, anyhow::Error)>, u64)>,
+) -> Result<Vec<(usize, u64)>, anyhow::Error> {
+    let (mut diverged, mut failed) = (Vec::new(), Vec::new());
+    for (position, refused, written) in ends {
+        let (order, refused) = refused.unzip();
+        match archive_end(refused, written) {
+            ArchiveEnd::Whole => {}
+            ArchiveEnd::Failed(error) => failed.push((order, error)),
+            ArchiveEnd::Diverged { written } => diverged.push((position, written)),
+        }
+    }
+    if let Some((_, error)) = failed.into_iter().min_by_key(|(order, _)| *order) {
+        return Err(error);
+    }
+    if !diverged.is_empty() {
+        // The path of `LOSAT_X_PSIARCH=0`, taken with the switch on: the archives' own search,
+        // whose first `written` bytes of each the shared search wrote.
+        crate::utils::xreach::x_reach!("LOSAT_X_PSIARCH", false);
+    }
+    Ok(diverged)
+}
+
+/// The group of `groups` (the call's searches, `api::run::search_groups` of the `-outfmt` numbers
+/// `numbers`) after whose search the end of the archive at the position `archive`, joined to the
+/// search of the group `joined` (`joined_archives`), is handled (`joined_ends`: the call's error,
+/// or the archive's run alone): where `LOSAT_X_PSIARCH=0` runs the archive's own search, after the
+/// searches of every format that it runs before that search, and not before the joined search
+/// itself. A search of formats that cut the lists before the PSSM (psiblast's XML, XML2 and JSON)
+/// can come between: it runs before the archive's error ends the call, as it does there. The
+/// archives of one call join one search, of their hit list size and cut, so they end together.
+pub(super) fn archive_end_group(
+    command: &Commands,
+    numbers: &[i32],
+    groups: &[Vec<usize>],
+    joined: usize,
+    archive: usize,
+) -> usize {
+    super::run::grouped(command, numbers, false)
+        .iter()
+        .take_while(|own| !own.contains(&archive))
+        .flatten()
+        .filter_map(|position| groups.iter().position(|group| group.contains(position)))
+        .fold(joined, usize::max)
+}
+
+/// The run alone of the joined archives that stopped where their own run may differ
+/// (`joined_ends`), `archives`, each its `-outfmt` value, the writer that the shared search wrote
+/// it to and the bytes that it wrote there: one search of them alone, the call alone of the
+/// archives (`ReportOutputs::alone`) of the call's `command` as the rerun takes it
+/// (`rerun_command`), which `run` searches, each archive written to its writer after those bytes
+/// (`SkippingWriter`), as the archives' own search of `LOSAT_X_PSIARCH=0` writes them; its posts
+/// go to `diagnostics` and its `-html` posts to `html_posts` (`None`: the diagnostics). The result
+/// is that run's. The one run alone of a joined archive of the library's calls (`api::run`) and of
+/// LOSAT Web's (`web/adapter` `search`).
+pub fn rerun_archives<W: Write + Send>(
+    command: Commands,
+    archives: Vec<(&[u8], W, u64)>,
+    diagnostics: &mut (dyn Write + Send),
+    html_posts: Option<&mut (dyn Write + Send)>,
+    run: impl FnOnce(Commands, &mut ReportOutputs<'_>) -> anyhow::Result<()>,
+) -> anyhow::Result<()> {
+    let mut skipping: Vec<(&[u8], SkippingWriter<W>)> = archives
+        .into_iter()
+        .map(|(outfmt, writer, written)| (outfmt, SkippingWriter::new(writer, written)))
+        .collect();
+    let mut outputs = ReportOutputs::alone(
+        skipping
+            .iter_mut()
+            .map(|(outfmt, writer)| (*outfmt, OutputSink::Writer(writer)))
+            .collect(),
+        diagnostics,
+        html_posts.map(|posts| posts as &mut (dyn Write + Send)),
+    );
+    run(rerun_command(command), &mut outputs)
 }
 
 #[cfg(test)]

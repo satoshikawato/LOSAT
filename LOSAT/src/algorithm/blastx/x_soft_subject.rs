@@ -193,15 +193,14 @@ pub(super) fn x_set_subject_row_masks(
         masks.set_row(
             1,
             0,
-            LocRow {
-                letters: &letters,
-                residue: |column: usize| {
+            LocRow::of_ends(
+                &letters,
+                |column: usize| {
                     letters[column] != b'-' || stored.binary_search(&(column as u32)).is_ok()
                 },
-                seq_range: (hit.hit.s_start as u64 - 1, hit.hit.s_end as u64 - 1),
-                plus: true,
-                width: 1,
-            },
+                (hit.hit.s_start, hit.hit.s_end),
+                1,
+            ),
             query,
             runs.iter().map(|&(from, to)| (from as u32, to as u32, 0)),
         );

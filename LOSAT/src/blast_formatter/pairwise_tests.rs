@@ -251,6 +251,46 @@ fn translated_rows_show_the_masks_of_their_frame() {
     assert_eq!(hits[1].query_seq.as_deref(), Some("ACDEFGHIKL"));
 }
 
+// The subject row of a minus-strand BLASTN HSP runs down from its high end (`query_rows`'s
+// `set_row_masks`, `LocRow::of_ends`): a query mask that misses its own row goes through the
+// subject row of the same Seq-id at the columns of its positions counted down from that end,
+// past the row's gap columns; a mask past the row's high end starts at its first column, one past
+// its low end stops at its last (`x_FillLocList`; NCBI BLAST+ 2.17.0's rows bfml_* of
+// tests/blast_formatter). Until RG-KB item bf-minus-loc the row was a plus-strand row of the range
+// high..low, which no mask meets, and the query row stayed in upper case.
+#[test]
+fn blastn_minus_subject_row_takes_the_query_masks_of_its_record() {
+    // The query row holds positions 11..=31, the subject row (a gap at column 5) positions 70 down
+    // to 51 of the same record; the masks (0-based) miss the query row's 10..=30.
+    let (query, subject) = ("ACGTACGTACGTACGTACGTA", "TACGT-ACGTACGTACGTACG");
+    let mut hit = translated_query_hit(query, (11, 31), 1);
+    hit.hit.query_frame = -1;
+    (hit.hit.s_start, hit.hit.s_end) = (70, 51);
+    (hit.query_frame, hit.subject_frame) = (None, None);
+    hit.subject_seq = Some(subject.to_string());
+    let masks = vec![vec![(45, 52), (55, 59), (66, 75)]];
+    let pairs = crate::seqid::relation::RowPairs::of(
+        [(0, 0)],
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+        |_| crate::report::seqid::SeqId::Local("Query_1"),
+    );
+    let no_masks = HashMap::new();
+    let mut hits = vec![hit];
+    let mut html = Vec::new();
+    crate::algorithm::blastp::blast_engine::set_row_masks(
+        &mut hits,
+        Some(&masks),
+        [&no_masks, &no_masks],
+        &pairs,
+        Some(&mut html),
+    );
+    // 75..=66: columns 0..=3; 59..=55: residues 10..=14, columns 11..=15; 52..=45: residues 17
+    // and the last two, columns 18..=20.
+    assert_eq!(hits[0].query_seq.as_deref(), Some("acgtACGTACGtacgtACgta"));
+    assert_eq!(hits[0].subject_seq.as_deref(), Some(subject));
+    assert_eq!(html.len(), 1);
+}
+
 /// A plan of one query whose Seq-aligns are in the runs `align_s_idx`, the sources of `runs` (the
 /// first `hits` the runs'), and the `joined_aligns`.
 fn plan_of(

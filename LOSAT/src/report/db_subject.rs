@@ -12072,9 +12072,10 @@ impl HitLoads {
     /// the record of a report made in it, though NCBI makes them in the later call's scope
     /// (`ScopeWalk::made_later`), one of its own where `CallReads::dropped`: where a subject is in
     /// both with other loads, that record mixes them. No run reaches it today: a held call of
-    /// several batches hands on only as a block of the block search (EXPERIMENT
-    /// `LOSAT_X_BPQBLOCK`), and psiblast's round calls hold one query each; line DBID hlb step
-    /// 2d-2 checks it where the writers read each scope's record.
+    /// several batches hands on only as a block of the block search (`LOSAT_X_BPQBLOCK`), which
+    /// no database with parsed Seq-ids takes (`database::x_titles_allow_blocks`), and psiblast's
+    /// round calls hold one query each; line DBID hlb step 2d-2 checks it where the writers read
+    /// each scope's record.
     fn hand_held_on<'p>(
         &mut self,
         pending: &mut Vec<(HeldKey, Vec<usize>)>,

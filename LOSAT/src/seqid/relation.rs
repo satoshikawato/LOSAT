@@ -1185,11 +1185,15 @@ struct HandleKeys<S> {
     len: usize,
 }
 
-/// The tag of `key` in [`HandleKeys`]: its top 7 bits, with the 8th bit set so that no tag is 0
-/// (an empty slot's). A key's slot is taken from its low bits, so that the tag tells apart most
-/// keys whose items meet in one run of full slots.
+/// The tag of `key` in [`HandleKeys`]: its bits 25-31 folded with its top 7 bits (exclusive or),
+/// with the 8th bit set so that no tag is 0 (an empty slot's). A key's slot is taken from its low
+/// bits, so that the tag tells apart most keys whose items meet in one run of full slots. Bits
+/// 25-31 are filled on every target: where `usize` has 32 bits (wasm32, the Web), FxHash
+/// (`hash_handle_bytes`, whose state is a `usize`) gives keys below 2^32, whose top bits are 0; on a
+/// 64-bit target they lie above the slot bits of every table below 2^25 slots, and the top bits
+/// tell keys apart where a table has more.
 fn key_tag(key: u64) -> u8 {
-    (key >> 57) as u8 | 0x80
+    ((key >> 57) ^ (key >> 25)) as u8 | 0x80
 }
 
 impl<S: Copy + Default> HandleKeys<S> {

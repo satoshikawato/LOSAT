@@ -720,7 +720,7 @@ fn a_handle_set_tells_two_handles_of_one_key_apart() {
 // slot, not by another key's; the table grows where an item would fill more than 7/8 of its slots;
 // it finds the items of a key in the order added, where keys share their slot or their low bits
 // and where a run of full slots wraps past the last slot when the table grows. (The keys here are
-// below 2^57: one tag for all, so that a lookup asks each item of its run.)
+// below 2^25: one tag for all, `key_tag`, so that a lookup asks each item of its run.)
 #[test]
 fn handle_keys_find_the_items_of_a_key_in_the_order_added() {
     let visited = |keys: &HandleKeys<usize>, key: u64| {
@@ -807,16 +807,21 @@ fn handle_keys_find_the_items_of_a_key_in_the_order_added() {
     }
 }
 
-// Line RG-XT item X7-2k (review S2, the tags): a lookup asks `holds` only of the items of its run
-// whose tag (`key_tag`, the key's top 7 bits) is its key's, and passes the others unread; the items
-// of two keys of one slot and one tag are asked, and `holds` tells them apart.
+// Line RG-XT item X7-2k (review S2, the tags; review round 3 F2): a lookup asks `holds` only of
+// the items of its run whose tag (`key_tag`: the key's bits 25-31 folded with its top 7 bits) is
+// its key's, and passes the others unread; the items of two keys of one slot and one tag are
+// asked, and `holds` tells them apart. The keys below lie under 2^32, as every key does where
+// `usize` has 32 bits (wasm32: FxHash's state is a `usize`), so that a tag of bits that such a key
+// leaves 0 fails here.
 #[test]
 fn handle_keys_pass_the_items_of_another_tag() {
-    // Keys 9 and 9 + 2^60 share their slot in every table below 2^60 slots, not their tag.
-    let (low, high, other) = (9, 9 | (1 << 60), 9 | (1 << 58));
+    // Keys 9, 9 + 2^28 and 9 + 2^26 share their slot in every table below 2^25 slots, not their tag.
+    let (low, high, other) = (9, 9 | (1 << 28), 9 | (1 << 26));
+    assert_eq!([low, high, other].map(key_tag), [0x80, 0x88, 0x82]);
+    // A 64-bit key's top 7 bits fold in: 2^60 alone gives 2^28's tag, the two together none.
     assert_eq!(
-        [low, high, other, u64::MAX].map(key_tag),
-        [0x80, 0x88, 0x82, 0xff]
+        [1 << 60, (1 << 60) | (1 << 28), u64::MAX].map(key_tag),
+        [0x88, 0x80, 0x80]
     );
     let key_of = |item: usize| if item.is_multiple_of(2) { low } else { high };
     let mut keys = HandleKeys::<usize>::default();
@@ -844,8 +849,8 @@ fn handle_keys_pass_the_items_of_another_tag() {
     }
     // A key of the slot with a third tag asks none of them.
     assert!(asked(other).is_empty());
-    // Keys 9 and 9 + 2^56: one slot and one tag (`AddedHandles`'s slots, a key beside each item).
-    let near = 9 | (1 << 56);
+    // Keys 9 and 9 + 2^24: one slot and one tag (`AddedHandles`'s slots, a key beside each item).
+    let near = 9 | (1 << 24);
     assert_eq!(key_tag(near), key_tag(low));
     let mut keys = HandleKeys::<(u64, usize)>::default();
     for (item, key) in [low, near, low, near].into_iter().enumerate() {
@@ -862,11 +867,34 @@ fn handle_keys_pass_the_items_of_another_tag() {
     }
 }
 
+// Review round 3 F2 of line RG-XT item X7-2k: the tag is taken from bits that a key below 2^32
+// fills, as every key is where `usize` has 32 bits (wasm32, the Web: FxHash's state is a `usize`,
+// so `hash_handle_bytes` gives keys below 2^32). The 128 keys of slot 5 that differ in bits 25-31
+// have 128 tags; the keys of 1,000 handles cut to their low 32 bits (on wasm32 the keys themselves)
+// have nearly every tag. A tag of the top bits alone gives all of them one tag.
+#[test]
+fn keys_below_2_pow_32_have_tags_of_their_own() {
+    let tags_of = |keys: &mut dyn Iterator<Item = u64>| {
+        let mut seen = [false; 256];
+        for key in keys {
+            seen[usize::from(key_tag(key))] = true;
+        }
+        seen.iter().filter(|&&tag| tag).count()
+    };
+    assert_eq!(tags_of(&mut (0..128u64).map(|bits| 5 | (bits << 25))), 128);
+    let mut keys = (0..1000).map(|n| {
+        let handle = with_handle_key(&id(&format!("lcl|rd{n:010}")), <[u8]>::to_vec);
+        hash_handle_bytes(&handle.expect("a handle")) & 0xffff_ffff
+    });
+    let tags = tags_of(&mut keys);
+    assert!(tags >= 100, "{tags} tags of 128");
+}
+
 // Line RG-XT item X7-2k (review S2): a `HandleSet` of 300 handles holds each once and tells each
 // from the others by its bytes as its table grows from 8 slots to 512, which takes each handle's
 // key again from the bytes: under their own keys, under keys alike in their low 32 bits (every
-// handle's slot the same), under keys of one tag (their top 7 bits cleared), and under one key for
-// all (one slot and one tag).
+// handle's slot the same), under keys of one tag (their bits 25-31 and top 7 bits cleared), and
+// under one key for all (one slot and one tag).
 #[test]
 fn a_handle_set_keeps_its_handles_apart_as_it_grows() {
     let handles: Vec<Vec<u8>> = (0..300)
@@ -875,7 +903,7 @@ fn a_handle_set_keeps_its_handles_apart_as_it_grows() {
     let forms: [fn(&[u8]) -> u64; 4] = [
         hash_handle_bytes,
         |handle| hash_handle_bytes(handle) << 32,
-        |handle| hash_handle_bytes(handle) & !(0x7f << 57),
+        |handle| hash_handle_bytes(handle) & !((0x7f << 57) | (0x7f << 25)),
         |_| 1,
     ];
     for key_of in forms {

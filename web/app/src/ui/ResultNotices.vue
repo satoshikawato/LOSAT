@@ -64,18 +64,18 @@ const capital = (words: string) => `${words.charAt(0).toUpperCase()}${words.slic
 /** "description and alignments" of one subject, "descriptions and alignments" of several. */
 const what = (count: number) => (count === 1 ? 'description and alignments' : 'descriptions and alignments');
 /**
+ * The text from the run's archive is being made, or its job waits in the queue: as the results know it (`state.made`), or
+ * as the coordinator has its job (`cancellable`, ResultsPanel's `madeJob`), which a run opened again shows before a subject
+ * past the stored outfmt 0 comes into view (review MAIN round 2, L3).
+ */
+const making = computed(() => props.state.made?.phase === 'making' || props.cancellable === true);
+/**
  * What the notice says of the text made from the run's archive (`ResultsState.made`): that it is made when the subjects
  * come into view, before it is first needed (where the run has an archive that can be read); what its job waits for in
  * the queue (`waiting`), or that it is being made; not made and why; or shown from it, apart from the subjects whose
  * alignments in it are not those of the run's HSPs (`ResultsState.madeUnmatched`), which are counted and not said to be
  * shown.
  */
-/**
- * The text from the run's archive is being made, or its job waits in the queue: as the results know it (`state.made`), or
- * as the coordinator has its job (`cancellable`, ResultsPanel's `madeJob`), which a run opened again shows before a subject
- * past the stored outfmt 0 comes into view (review MAIN round 2, L3).
- */
-const making = computed(() => props.state.made?.phase === 'making' || props.cancellable === true);
 const madeWords = computed(() => {
   const { words, count } = others.value;
   const made = props.state.made;

@@ -51,7 +51,7 @@ export async function writeSequences(
   signal: AbortSignal,
   tell: (read: number, records: number) => void,
 ): Promise<SequencesSummary> {
-  const { role = 'subject', region = { kind: 'hit' }, join = 'separate', fileName = SEQUENCES_FILE, form = 'candidates' } = options;
+  const { role = 'subject', region = { kind: 'hit' }, join = 'separate', fileName = SEQUENCES_FILE, form } = options;
   const notWritten = sequencesNotWritten(chosen, role);
   const targets = chosen
     .filter((source) => noSequence(source, role) === undefined)

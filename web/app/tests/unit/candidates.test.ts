@@ -340,7 +340,7 @@ describe('the list of candidates', () => {
       const message = `Only HSPs of completed runs can be candidates. ${words}`;
       expect(candidates.add(all)).toEqual({ ok: false, message });
       expect(candidates.state.get().message).toBe(message);
-      expect(await candidates.extract()).toEqual({ ok: false, message });
+      expect(await candidates.extract({ form: 'candidates' })).toEqual({ ok: false, message });
     }
     runs.set({ runs: [] });
     expect(candidates.add(all)).toEqual({ ok: false, message: 'Only HSPs of completed runs can be candidates. Run 1 is not on this page.' });
@@ -385,8 +385,8 @@ describe('the list of candidates', () => {
     candidates.add([all[3]!]);
     expect(candidates.state.get().candidates.map((c) => [c.key, c.note])).toEqual([[k[4], ''], [k[2], ''], [k[3], '']]);
     // What was said of the last file goes with the list.
-    await candidates.extract();
-    await candidates.extract({ sources: [] });
+    await candidates.extract({ form: 'candidates' });
+    await candidates.extract({ form: 'candidates', sources: [] });
     expect(candidates.state.get()).toMatchObject({ message: 'Select one or more candidates.', last: { output: 'sequences' } });
     candidates.clear();
     expect(candidates.state.get()).toEqual({ candidates: [], selected: new Set(), lost: new Map() });
@@ -450,7 +450,7 @@ describe('the sequences of the candidates', () => {
     candidates.add(await sources('r1'));
     candidates.move('r1/1/0/0', 0);
     candidates.select(['r1/0/0/0'], false);
-    const result = await candidates.extract({ region: { kind: 'flanked', flanks: { left: 5, right: 10 } } });
+    const result = await candidates.extract({ form: 'candidates', region: { kind: 'flanked', flanks: { left: 5, right: 10 } } });
     const s = (position: number, length: number) => ({ runId: 'r1', source: 'subject' as const, position, length });
     expect(textOf()).toBe(
       [
@@ -481,13 +481,13 @@ describe('the sequences of the candidates', () => {
     const psi: RunSpec = { runId: 'psi', number: 2, program: 'psiblast', hsps: [1, 1, 2].map((round, i) => ({ q: 0, s: 0, round, coords: [1 + i * 10, 9 + i * 10, 11 + i * 20, 19 + i * 20] })) };
     const { candidates, sources, textOf } = setup([{ runId: 'r1', number: 1 }, psi]);
     candidates.add([...(await sources('r1')).slice(0, 2), ...(await sources('psi'))]);
-    expect(await candidates.extract({ join: 'spanning' })).toMatchObject({ summary: { candidates: 5, sequences: 3 } });
+    expect(await candidates.extract({ form: 'candidates', join: 'spanning' })).toMatchObject({ summary: { candidates: 5, sequences: 3 } });
     expect(headers(textOf())).toEqual([
       '>s2:90-360 run=1 subject_record=3 length=400 unit=nt hsps=1.1,1.2 hit_strand=mixed',
       expect.stringMatching(/^>s0:11-39 run=2 round=1 subject_record=1 length=100 unit=aa hsps=1\.1,1\.2 /),
       expect.stringMatching(/^>s0:51-59 run=2 round=2 subject_record=1 length=100 unit=aa hsps=1\.1 /),
     ]);
-    expect(await candidates.extract({ region: { kind: 'whole' }, role: 'query' })).toMatchObject({ summary: { role: 'query', sequences: 3 } });
+    expect(await candidates.extract({ form: 'candidates', region: { kind: 'whole' }, role: 'query' })).toMatchObject({ summary: { role: 'query', sequences: 3 } });
     expect(headers(textOf())[0]).toBe('>q0:1-300 run=1 query_record=1 length=300 unit=nt hsps=1.1,1.2 hit_strand=plus');
   });
 
@@ -502,7 +502,7 @@ describe('the sequences of the candidates', () => {
     candidates.add([...(await sources('f')), ...(await sources('d'))]);
     const ambiguous = { runNumber: 1, round: 0, hsps: ['1.2', '2.1'], reason: expect.stringContaining('do not tell which query') as string };
     expect(sequencesNotWritten(candidates.state.get().candidates, 'subject')).toEqual([ambiguous]);
-    expect(await candidates.extract()).toMatchObject({ summary: { candidates: 4, sequences: 2, notWritten: [ambiguous] } });
+    expect(await candidates.extract({ form: 'candidates' })).toMatchObject({ summary: { candidates: 4, sequences: 2, notWritten: [ambiguous] } });
     expect(headers(textOf())).toEqual([
       '>A:250-258 run=1 subject_record=1 found_as=query_record_1 length=300 unit=nt hsps=1.1 hit_strand=plus',
       '>s2:31-60 run=2 subject_oid=2 length=400 unit=nt hsps=1.1 hit_strand=minus',
@@ -510,9 +510,9 @@ describe('the sequences of the candidates', () => {
     expect(reads.at(-1)!.map(({ runId, source, position }) => [runId, source, position])).toEqual([['d', 'database', 2], ['f', 'query', 0]]);
     // The query of -in_msa is no FASTA sequence; the other run's queries are written.
     const file = { runNumber: 2, round: 0, hsps: ['1.1'], reason: 'The query of the run is the file of -in_msa, not a FASTA sequence.' };
-    expect(await candidates.extract({ role: 'query' })).toMatchObject({ summary: { sequences: 3, notWritten: [file] } });
+    expect(await candidates.extract({ form: 'candidates', role: 'query' })).toMatchObject({ summary: { sequences: 3, notWritten: [file] } });
     candidates.select(['f/0/0/0', 'f/0/0/1', 'f/1/0/0'], false);
-    expect(await candidates.extract({ role: 'query' })).toEqual({ ok: false, message: `The sequences could not be written: ${file.reason}` });
+    expect(await candidates.extract({ form: 'candidates', role: 'query' })).toEqual({ ok: false, message: `The sequences could not be written: ${file.reason}` });
   });
 
   it('lists what cannot be written by run and round, and says a reason once', async () => {
@@ -529,7 +529,7 @@ describe('the sequences of the candidates', () => {
       { runNumber: 2, round: 1, hsps: ['1.1'], reason },
       { runNumber: 2, round: 2, hsps: ['1.1', '1.2'], reason },
     ]);
-    expect(await candidates.extract({ role: 'query' })).toEqual({ ok: false, message: `The sequences could not be written: ${reason}` });
+    expect(await candidates.extract({ form: 'candidates', role: 'query' })).toEqual({ ok: false, message: `The sequences could not be written: ${reason}` });
   });
 
   it('asks for at most the letters of one read at a time, with the same bytes', async () => {
@@ -537,7 +537,7 @@ describe('the sequences of the candidates', () => {
     const some = setup(undefined, { readResidueLimit: 60 });
     for (const { candidates, sources } of [whole, some]) {
       candidates.add(await sources('r1'));
-      expect((await candidates.extract()).ok).toBe(true);
+      expect((await candidates.extract({ form: 'candidates' })).ok).toBe(true);
     }
     expect(some.textOf()).toBe(whole.textOf());
     // Two HSPs of s2 (60 + 31 letters), two of s0 (41 + 21), one letter of the subject without an ID.
@@ -547,7 +547,7 @@ describe('the sequences of the candidates', () => {
 
   it('writes HSPs given to it under a name given, without the list', async () => {
     const { candidates, sources, saved, textOf } = setup();
-    expect(await candidates.extract({ sources: (await sources('r1')).slice(2, 3), region: { kind: 'whole' }, fileName: 'run1-sequences.fa' })).toMatchObject({ ok: true, summary: { candidates: 1 } });
+    expect(await candidates.extract({ form: 'candidates', sources: (await sources('r1')).slice(2, 3), region: { kind: 'whole' }, fileName: 'run1-sequences.fa' })).toMatchObject({ ok: true, summary: { candidates: 1 } });
     expect(saved[0]!.name).toBe('run1-sequences.fa');
     expect(headers(textOf())).toEqual(['>s0:1-100 run=1 subject_record=1 length=100 unit=nt hsps=1.3 hit_strand=plus']);
     expect(candidates.state.get().candidates).toEqual([]);
@@ -558,13 +558,13 @@ describe('the sequences of the candidates', () => {
     candidates.add(await sources('r1'));
     const shown: unknown[] = [];
     const stop = candidates.state.subscribe(() => shown.push(candidates.state.get().progress));
-    expect((await candidates.extract()).ok).toBe(true);
+    expect((await candidates.extract({ form: 'candidates' })).ok).toBe(true);
     stop();
     // Five HSPs on three records.
     expect(shown).toEqual([undefined, { read: 0, records: 3 }, { read: 1, records: 3 }, { read: 2, records: 3 }, { read: 3, records: 3 }, undefined]);
     expect(candidates.state.get()).not.toHaveProperty('progress');
     fail.letters = 'the file is gone';
-    expect((await candidates.extract()).ok).toBe(false);
+    expect((await candidates.extract({ form: 'candidates' })).ok).toBe(false);
     expect(candidates.state.get()).not.toHaveProperty('progress');
     expect(signals).toHaveLength(2);
     expect(closed).toEqual(signals);
@@ -594,7 +594,7 @@ describe('the sequences of the candidates', () => {
     candidates.state.subscribe(() => shown.push(candidates.state.get().progress?.read));
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
-      expect(await candidates.extract()).toMatchObject({ ok: true, summary: { candidates: count } });
+      expect(await candidates.extract({ form: 'candidates' })).toMatchObject({ ok: true, summary: { candidates: count } });
       // The file asked, one count for each PROGRESS_MS, the file ended.
       expect(shown).toEqual([undefined, 0, 999, 1_999, 2_999, 3_999, 4_999, undefined]);
       vi.advanceTimersByTime(10 * PROGRESS_MS);
@@ -612,9 +612,9 @@ describe('the sequences of the candidates', () => {
     const record = { runId: 'r1', source: 'subject', position: 2, length: 400 } as const;
     const line = (range: string) => `>s2:${range} run=1 subject_record=3 length=400 unit=nt hsps=1.2 hit_strand=minus chromosome 2`;
     // The HSP is at 120 to 90 of the subject.
-    await candidates.extract();
+    await candidates.extract({ form: 'candidates' });
     expect(textOf()).toBe(`${line('90-120')}\n${cut(record, 90, 120)}\n`);
-    await candidates.extract({ role: 'query' });
+    await candidates.extract({ form: 'candidates', role: 'query' });
     expect(headers(textOf())).toEqual(['>q0:70-100 run=1 query_record=1 length=300 unit=nt hsps=1.2 hit_strand=plus the query']);
   });
 
@@ -625,7 +625,7 @@ describe('the sequences of the candidates', () => {
     const stop = candidates.state.subscribe(() => {
       if (candidates.state.get().progress?.read === 1) candidates.cancel();
     });
-    expect(await candidates.extract()).toEqual({ ok: false, cancelled: true, message: 'The sequences were not written: cancelled.' });
+    expect(await candidates.extract({ form: 'candidates' })).toEqual({ ok: false, cancelled: true, message: 'The sequences were not written: cancelled.' });
     stop();
     expect(reads).toHaveLength(1);
     expect(saved).toEqual([]);
@@ -633,30 +633,30 @@ describe('the sequences of the candidates', () => {
     expect(signals[0]!.aborted).toBe(true);
     expect(closed).toEqual(signals);
     candidates.cancel();
-    expect((await candidates.extract()).ok).toBe(true);
+    expect((await candidates.extract({ form: 'candidates' })).ok).toBe(true);
     expect(saved).toHaveLength(1);
   });
 
   it('saves nothing and keeps the candidates when a read fails, and refuses without a selection or while a file is written', async () => {
     const { candidates, sources, saved, fail } = setup();
-    expect(await candidates.extract()).toEqual({ ok: false, message: 'Select one or more candidates.' });
+    expect(await candidates.extract({ form: 'candidates' })).toEqual({ ok: false, message: 'Select one or more candidates.' });
     candidates.add(await sources('r1'));
     candidates.setNote('r1/0/0/0', 'n');
     const before = candidates.state.get().candidates;
     fail.letters = 'the file is gone';
-    const first = candidates.extract();
+    const first = candidates.extract({ form: 'candidates' });
     expect(candidates.state.get().busy).toBe('sequences');
     expect(await candidates.exportAlignments()).toEqual({ ok: false, message: 'Another FASTA file is being written. Wait until it ends.' });
     expect(await first).toEqual({ ok: false, message: 'The sequences could not be written: the file is gone' });
     expect(saved).toEqual([]);
     expect(candidates.state.get()).toMatchObject({ candidates: before, message: 'The sequences could not be written: the file is gone' });
     delete fail.letters;
-    const written = await candidates.extract();
+    const written = await candidates.extract({ form: 'candidates' });
     expect(written.ok).toBe(true);
     expect(candidates.state.get()).not.toHaveProperty('message');
     // A failed file leaves what was said of the last one written; an addition takes the message away.
     fail.letters = 'the file is gone';
-    expect((await candidates.extract()).ok).toBe(false);
+    expect((await candidates.extract({ form: 'candidates' })).ok).toBe(false);
     expect(candidates.state.get()).toMatchObject({ message: expect.any(String) as string, last: (written as { summary: object }).summary });
     candidates.add([]);
     expect(candidates.state.get()).not.toHaveProperty('message');
@@ -670,9 +670,9 @@ describe('the sequences of the candidates', () => {
     // As the Engine worker's file cannot be loaded for the letters of a database, or the Data worker ended.
     fail.letters = new UnavailableError('LOSAT could not start the part that runs searches');
     const message = 'The sequences could not be written: LOSAT could not start the part that runs searches';
-    expect(await candidates.extract()).toEqual({ ok: false, message, unavailable: true });
+    expect(await candidates.extract({ form: 'candidates' })).toEqual({ ok: false, message, unavailable: true });
     fail.letters = 'the file is gone';
-    expect(await candidates.extract()).toEqual({ ok: false, message: 'The sequences could not be written: the file is gone' });
+    expect(await candidates.extract({ form: 'candidates' })).toEqual({ ok: false, message: 'The sequences could not be written: the file is gone' });
     expect(saved).toEqual([]);
     expect(candidates.state.get().candidates).toEqual(before);
   });
@@ -690,7 +690,7 @@ describe('the sequences of the candidates', () => {
       const candidates = new Loading(deps);
       candidates.add(await sources('r1'));
       const before = candidates.state.get().candidates;
-      expect(await candidates.extract()).toEqual({ ok: false, message: `The sequences could not be written: ${WRITING_NOT_LOADED}`, unavailable: true });
+      expect(await candidates.extract({ form: 'candidates' })).toEqual({ ok: false, message: `The sequences could not be written: ${WRITING_NOT_LOADED}`, unavailable: true });
       expect(await candidates.exportAlignments()).toEqual({ ok: false, message: `The alignments could not be written: ${WRITING_NOT_LOADED}`, unavailable: true });
       expect([saved, reads, candidates.state.get().busy, candidates.state.get().candidates]).toEqual([[], [], undefined, before]);
     } finally {
@@ -772,7 +772,7 @@ describe('the gapped alignments of the candidates', () => {
     expect(candidates.state.get().candidates[0]).toMatchObject({ key: 'r1/0/0/0', note: 'repeat' });
     expect(candidates.state.get().candidates).toHaveLength(6);
     fail.records.set('r1', 'not found');
-    expect(await candidates.extract()).toMatchObject({ ok: true, summary: { sequences: 6 } });
+    expect(await candidates.extract({ form: 'candidates' })).toMatchObject({ ok: true, summary: { sequences: 6 } });
     const reason = 'The results of run 1 could not be read: not found';
     expect(await candidates.exportAlignments()).toMatchObject({ ok: true, summary: { alignments: 1, notWritten: [{ runNumber: 1, round: 0, hsps: ['1.1', '1.2', '1.3', '1.4', '2.1'], reason }] } });
     expect(headers(textOf())).toHaveLength(2);
@@ -819,13 +819,13 @@ describe('candidates in the number of a large run', () => {
   it('plans and writes 150,000 sequences, or one region of each record, in few blocks and one read for each batch of records', async () => {
     const { candidates, saved, reads, textOf } = setup(runs);
     candidates.add(many(150_000));
-    expect(await candidates.extract()).toMatchObject({ ok: true, summary: { sequences: 150_000 } });
+    expect(await candidates.extract({ form: 'candidates' })).toMatchObject({ ok: true, summary: { sequences: 150_000 } });
     expect(headers(textOf())).toHaveLength(150_000);
     expect(saved[0]!.blocks).toBeLessThanOrEqual(Math.ceil(saved[0]!.bytes.length / (1 << 20)));
     // Each record is read once, whatever the number of its candidates.
     const records = reads.flat().map((request) => `${request.runId}/${request.position}`);
     expect(new Set(records).size).toBe(records.length);
-    expect(await candidates.extract({ join: 'spanning', region: { kind: 'hit' } })).toMatchObject({ ok: true, summary: { candidates: 150_000, sequences: 150 } });
+    expect(await candidates.extract({ form: 'candidates', join: 'spanning', region: { kind: 'hit' } })).toMatchObject({ ok: true, summary: { candidates: 150_000, sequences: 150 } });
   }, 60_000);
 
   function exercise(n: number): number {

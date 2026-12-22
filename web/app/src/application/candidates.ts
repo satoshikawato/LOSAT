@@ -209,8 +209,8 @@ export interface ExtractOptions extends AlignmentOptions {
   readonly region?: ExtractionRegion;
   /** One sequence for each HSP (default), or one region spanning them for each record. */
   readonly join?: ExtractionJoin;
-  /** The file's form (domain/extraction.ts `SequenceForm`): the Candidates tab's (default), or NCBI's, of the "Download" of the Descriptions and the Alignments. */
-  readonly form?: SequenceForm;
+  /** The file's form (domain/extraction.ts `SequenceForm`): the Candidates tab's, or NCBI's, of the "Download" of the Descriptions and the Alignments; each caller names it (no default). */
+  readonly form: SequenceForm;
 }
 
 export interface CandidatesDeps {
@@ -388,7 +388,7 @@ export class Candidates {
    * Saves the letters of the HSPs' records as one FASTA file (domain/extraction.ts), in the order of the candidates.
    * A failure to read saves nothing, leaves the candidates as they were, and says why.
    */
-  async extract(options: ExtractOptions = {}): Promise<OutputResult<SequencesSummary>> {
+  async extract(options: ExtractOptions): Promise<OutputResult<SequencesSummary>> {
     return this.write('sequences', options.sources, async (chosen, signal, tell) => {
       const { writeSequences } = await writing();
       signal.throwIfAborted();

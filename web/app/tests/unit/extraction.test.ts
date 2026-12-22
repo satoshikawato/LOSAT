@@ -68,7 +68,7 @@ describe('extraction targets', () => {
     const minus = record({ q_start: 330, q_end: 211, s_start: 1, s_end: 40, query_frame: -2 });
     expect(target(minus, BLASTX, 'query', { id: 'contig', length: 400 })).toMatchObject({ unit: 'nt', span: { from: 211, to: 330, strand: 'minus' } });
     expect(target(minus, BLASTX, 'subject', { id: 'prot', length: 50 })).toMatchObject({ unit: 'aa', span: { from: 1, to: 40, strand: 'plus' } });
-    const plan = planExtraction([target(minus, BLASTX, 'query', { id: 'contig', length: 400 })], { region: { kind: 'flanked', flanks: { left: 5, right: 100 } }, join: 'separate' });
+    const plan = planExtraction([target(minus, BLASTX, 'query', { id: 'contig', length: 400 })], { region: { kind: 'flanked', flanks: { left: 5, right: 100 } }, join: 'separate', form: 'ncbi' });
     expect(sequenceHeader(plan.pieces[0]!, 'candidates')).toBe('contig:206-400 run=6 query_record=1 length=400 unit=nt hsps=1.1 hit_strand=minus requested=206-430');
     // One letter: the frame's sign gives the strand.
     const one = record({ q_start: 9, q_end: 9, s_start: 7, s_end: 7, query_frame: 3, subject_frame: -1 });
@@ -83,7 +83,7 @@ describe('extraction targets', () => {
 
   it('refuses an HSP that is not within its record', () => {
     const hsp = record({ q_start: 1, q_end: 10, s_start: 990, s_end: 1010 });
-    expect(() => planExtraction([target(hsp)], { region: { kind: 'hit' }, join: 'separate' })).toThrow('HSP 1.1 at 990-1010 is not within subject record 1 (1000 nt)');
+    expect(() => planExtraction([target(hsp)], { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' })).toThrow('HSP 1.1 at 990-1010 is not within subject record 1 (1000 nt)');
   });
 });
 
@@ -95,7 +95,7 @@ describe('planning', () => {
   const targets = [target(a), target(other, BLASTN, 'subject', { id: 'chr1', length: 40 }), target(b), target(c)];
 
   it('separate: one sequence per HSP in the order given, overlaps kept', () => {
-    const plan = planExtraction(targets, { region: { kind: 'hit' }, join: 'separate' });
+    const plan = planExtraction(targets, { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' });
     expect(plan.pieces.map((p) => [p.position, p.interval.actual, p.hsps, p.strand])).toEqual([
       [0, { from: 100, to: 149 }, ['1.1'], 'plus'],
       [1, { from: 1, to: 5 }, ['2.1'], 'minus'],
@@ -106,7 +106,7 @@ describe('planning', () => {
   });
 
   it('spanning: one interval from the smallest to the largest position on each record, then the flanks', () => {
-    const plan = planExtraction(targets, { region: { kind: 'flanked', flanks: { left: 10, right: 400 } }, join: 'spanning' });
+    const plan = planExtraction(targets, { region: { kind: 'flanked', flanks: { left: 10, right: 400 } }, join: 'spanning', form: 'ncbi' });
     expect(plan.pieces.map((p) => [p.position, p.interval, p.hsps, p.strand])).toEqual([
       [0, { requested: { from: 90, to: 1109 }, actual: { from: 90, to: 1000 }, clippedLeft: false, clippedRight: true }, ['1.1', '1.2', '1.3'], 'mixed'],
       [1, { requested: { from: -9, to: 405 }, actual: { from: 1, to: 40 }, clippedLeft: true, clippedRight: true }, ['2.1'], 'minus'],
@@ -119,7 +119,7 @@ describe('planning', () => {
 
   it("NCBI's form names a sequence by the ID that the results show and the interval written, smaller end first; a whole record by its ID", () => {
     const ncbi = (region: ExtractionRegion, join: 'separate' | 'spanning' = 'separate', list = targets) =>
-      planExtraction(list, { region, join }).pieces.map((piece) => sequenceHeader(piece, 'ncbi'));
+      planExtraction(list, { region, join, form: 'ncbi' }).pieces.map((piece) => sequenceHeader(piece, 'ncbi'));
     // A minus-strand HSP is named by its interval on the record, as NCBI's file names it.
     expect(ncbi({ kind: 'hit' })).toEqual(['chr1:100-149', 'chr1:1-5', 'chr1:110-130', 'chr1:700-709']);
     // The header names what is written: the interval that the record has, where its ends cut the region.
@@ -127,12 +127,12 @@ describe('planning', () => {
     expect(ncbi({ kind: 'whole' })).toEqual(['chr1', 'chr1']);
     // NCBI's form is the default of a plan; a subject of a database without an ID is named by its OID.
     const run: RunRef = { ...BLASTN, database: true };
-    const plan = planExtraction([target(a, run, 'subject', { id: '', length: 1000 })], { region: { kind: 'hit' }, join: 'separate' });
+    const plan = planExtraction([target(a, run, 'subject', { id: '', length: 1000 })], { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' });
     expect([plan.form, sequenceHeader(plan.pieces[0]!, 'ncbi')]).toEqual(['ncbi', 'gnl|BL_ORD_ID|0:100-149']);
   });
 
   it('names ten HSPs of a sequence in its header, and counts the others', () => {
-    const [piece] = planExtraction(targets, { region: { kind: 'hit' }, join: 'spanning' }).pieces;
+    const [piece] = planExtraction(targets, { region: { kind: 'hit' }, join: 'spanning', form: 'ncbi' }).pieces;
     const hsps = Array.from({ length: 1500 }, (_, i) => `1.${i + 1}`);
     const ten = '1.1,1.2,1.3,1.4,1.5,1.6,1.7,1.8,1.9,1.10';
     const named = (count: number) => / hsps=(.*) hit_strand=/.exec(sequenceHeader({ ...piece!, hsps: hsps.slice(0, count) }, 'candidates'))?.[1];
@@ -141,7 +141,7 @@ describe('planning', () => {
 
   it('whole: one sequence per record listing every HSP chosen on it, whatever the join', () => {
     for (const join of ['separate', 'spanning'] as const) {
-      const plan = planExtraction(targets, { region: { kind: 'whole' }, join });
+      const plan = planExtraction(targets, { region: { kind: 'whole' }, join, form: 'ncbi' });
       expect(plan.pieces.map((p) => [p.position, p.interval.actual, p.hsps])).toEqual([
         [0, { from: 1, to: 1000 }, ['1.1', '1.2', '1.3']],
         [1, { from: 1, to: 40 }, ['2.1']],
@@ -152,14 +152,14 @@ describe('planning', () => {
 
   it('never joins records of different runs, rounds or roles, even with the same ID, length and position', () => {
     const run2: RunRef = { ...BLASTN, runId: 'run-other', number: 9 };
-    const plan = planExtraction([target(a), target(a, run2), target(a, BLASTN, 'query', SUBJECT)], { region: { kind: 'hit' }, join: 'spanning' });
+    const plan = planExtraction([target(a), target(a, run2), target(a, BLASTN, 'query', SUBJECT)], { region: { kind: 'hit' }, join: 'spanning', form: 'ncbi' });
     expect(plan.pieces.map((p) => [p.runNumber, p.role, p.interval.actual])).toEqual([
       [3, 'subject', { from: 100, to: 149 }],
       [9, 'subject', { from: 100, to: 149 }],
       [3, 'query', { from: 1, to: 50 }],
     ]);
     const inRound = (round: number, rank: number, s_start: number) => target(record({ round, rank, q_start: 1, q_end: 9, s_start, s_end: s_start + 8 }), PSIBLAST);
-    const rounds = planExtraction([inRound(1, 0, 11), inRound(2, 0, 31), inRound(1, 1, 51), inRound(2, 1, 71)], { region: { kind: 'hit' }, join: 'spanning' });
+    const rounds = planExtraction([inRound(1, 0, 11), inRound(2, 0, 31), inRound(1, 1, 51), inRound(2, 1, 71)], { region: { kind: 'hit' }, join: 'spanning', form: 'ncbi' });
     expect(rounds.pieces.map((piece) => sequenceHeader(piece, 'candidates'))).toEqual([
       'chr1:11-59 run=7 round=1 subject_record=1 length=1000 unit=aa hsps=1.1,1.2 hit_strand=plus',
       'chr1:31-79 run=7 round=2 subject_record=1 length=1000 unit=aa hsps=1.1,1.2 hit_strand=plus',
@@ -170,28 +170,28 @@ describe('planning', () => {
 
   it('names a round only where the HSP has one', () => {
     for (const round of [undefined, null, 0]) {
-      const plan = planExtraction([target(record({ ...a, ...(round === undefined ? {} : { round }) }))], { region: { kind: 'hit' }, join: 'separate' });
+      const plan = planExtraction([target(record({ ...a, ...(round === undefined ? {} : { round }) }))], { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' });
       expect(sequenceHeader(plan.pieces[0]!, 'candidates')).toBe('chr1:100-149 run=3 subject_record=1 length=1000 unit=nt hsps=1.1 hit_strand=plus');
     }
   });
 
   it('says that it does not decide the strand of a one-letter BLASTN HSP, and why', () => {
     const one = record({ rank: 4, q_start: 10, q_end: 10, s_start: 20, s_end: 20 });
-    const plan = planExtraction([target(one)], { region: { kind: 'hit' }, join: 'separate' });
+    const plan = planExtraction([target(one)], { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' });
     expect(plan.pieces[0]!.strand).toBe('unknown');
     expect(sequenceHeader(plan.pieces[0]!, 'candidates')).toMatch(/hit_strand=unknown$/);
     expect(plan.notes).toEqual([
       'HSP 1.5 of run 3 covers one letter of subject record 1, so its HSP record does not give its strand and the extraction does not decide it (hit_strand=unknown); the Strand= line of its outfmt 0 section shows it.',
     ]);
     // A database subject is counted by its OID, as in the header.
-    expect(planExtraction([target({ ...one, s_idx: 6 }, { ...BLASTN, database: true })], { region: { kind: 'hit' }, join: 'separate' }).notes[0]).toMatch(
+    expect(planExtraction([target({ ...one, s_idx: 6 }, { ...BLASTN, database: true })], { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' }).notes[0]).toMatch(
       /^HSP 1\.5 of run 3 covers one letter of subject OID 6, so /,
     );
   });
 
   it('refuses HSPs that disagree about one record', () => {
     for (const shown of [{ id: 'chr1', length: 999 }, { id: 'chr2', length: 1000 }, { ...SUBJECT, foundAs: 0 }]) {
-      expect(() => planExtraction([target(a), target(b, BLASTN, 'subject', shown)], { region: { kind: 'hit' }, join: 'separate' })).toThrow(
+      expect(() => planExtraction([target(a), target(b, BLASTN, 'subject', shown)], { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' })).toThrow(
         'the HSPs on subject record 1 of run 3 disagree about the record',
       );
     }
@@ -199,7 +199,7 @@ describe('planning', () => {
 });
 
 describe('subjects of a database, and subjects found as a query', () => {
-  const HIT = { region: { kind: 'hit' }, join: 'separate' } as const;
+  const HIT = { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' } as const;
   const hsp = record({ q_idx: 1, s_idx: 40_312, rank: 0, q_start: 1, q_end: 20, s_start: 5, s_end: 24 });
 
   it('names a database subject by its OID, and reads it from the database', () => {
@@ -239,6 +239,7 @@ describe('record names', () => {
     const plan = planExtraction([target(record({ q_start: 1, q_end: 9, s_start: 3, s_end: 9 }), BLASTN, 'subject', { id: '', length: 10 })], {
       region: { kind: 'hit' },
       join: 'separate',
+      form: 'ncbi',
     });
     expect(sequenceHeader(plan.pieces[0]!, 'candidates')).toBe('Subject_1:3-9 run=3 subject_record=1 length=10 unit=nt hsps=1.1 hit_strand=plus');
   });

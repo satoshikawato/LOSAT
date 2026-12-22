@@ -23,8 +23,8 @@ import { until } from './support/wait';
 
 const reactors = findReactors();
 const AMINO_ACIDS = 'ACDEFGHIKLMNPQRSTVWY';
-/** The headers of the file that `options` make, without `>`. */
-async function headersOf(session: EngineSession, options: Omit<ExtractOptions, 'fileName'>): Promise<readonly string[]> {
+/** The headers of the NCBI-form file that `options` make, without `>`. */
+async function headersOf(session: EngineSession, options: Omit<ExtractOptions, 'fileName' | 'form'>): Promise<readonly string[]> {
   const made = await session.candidates.extract({ form: 'ncbi', fileName: 'run.sequences.fa', ...options });
   if (!made.ok) throw new Error(made.message);
   const file = new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes);

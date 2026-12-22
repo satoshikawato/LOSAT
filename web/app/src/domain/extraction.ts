@@ -163,8 +163,8 @@ export type ExtractionJoin = 'separate' | 'spanning';
 export interface ExtractionOptions {
   readonly region: ExtractionRegion;
   readonly join: ExtractionJoin;
-  /** The form of the file (`SequenceForm`): NCBI's (default). */
-  readonly form?: SequenceForm;
+  /** The form of the file (`SequenceForm`): each caller names it (NCBI's for the "Download", the Candidates tab its own). */
+  readonly form: SequenceForm;
 }
 
 /** One sequence to extract: an interval of one record of a run. */
@@ -255,7 +255,7 @@ export function planExtraction(targets: readonly ExtractionTarget[], options: Ex
       group.push(target);
     }
   }
-  const { region, join, form = 'ncbi' } = options;
+  const { region, join, form } = options;
   const cut = (wanted: Interval, length: number): ClippedInterval =>
     region.kind === 'flanked' ? flanked(wanted, region.flanks, length) : clipToRecord(wanted, length);
   const piece = (members: readonly ExtractionTarget[], interval: ClippedInterval): ExtractionPiece => {

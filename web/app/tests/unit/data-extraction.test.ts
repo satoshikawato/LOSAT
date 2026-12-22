@@ -461,7 +461,7 @@ describe('an extraction from the bytes of its runs', () => {
       const [start, end] = [between(random, 1, length), between(random, 1, length)];
       return extractionTarget(run, { q_idx: position, s_idx: position, rank, q_start: start, q_end: end, s_start: start, s_end: end, query_frame: null, subject_frame: null }, role, { id, length });
     });
-    const plan = planExtraction(targets, { region: { kind: 'flanked', flanks: { left: 30, right: 5 } }, join: 'separate' });
+    const plan = planExtraction(targets, { region: { kind: 'flanked', flanks: { left: 30, right: 5 } }, join: 'separate', form: 'ncbi' });
     const inputOf = (runId: string) => inputs.find(({ run }) => run.runId === runId)!;
     let reads = 0;
     const read: ReadResidues = (requests) => {

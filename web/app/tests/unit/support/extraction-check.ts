@@ -83,8 +83,8 @@ export async function searched(session: EngineSession, request: Omit<SearchReque
   };
 }
 
-/** The sequences of the file that `options` make of a run's HSPs. */
-async function sequences({ session, sources }: Pick<Searched, 'session' | 'sources'>, options: Omit<ExtractOptions, 'sources' | 'fileName'>): Promise<ReadonlyArray<{ readonly header: string; readonly letters: string }>> {
+/** The sequences of the NCBI-form file that `options` make of a run's HSPs. */
+async function sequences({ session, sources }: Pick<Searched, 'session' | 'sources'>, options: Omit<ExtractOptions, 'sources' | 'fileName' | 'form'>): Promise<ReadonlyArray<{ readonly header: string; readonly letters: string }>> {
   const made = await session.candidates.extract({ form: 'ncbi', sources, fileName: 'run.sequences.fa', ...options });
   if (!made.ok) throw new Error(made.message);
   expect(made.summary.notWritten).toEqual([]);

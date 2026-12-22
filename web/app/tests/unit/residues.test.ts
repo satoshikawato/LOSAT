@@ -308,7 +308,7 @@ describe('the letters of the records of a run\'s inputs', () => {
     for (const [maxRecords, passes] of [[undefined, [[0, 1, 2]]], [2, [[0, 2], [1]]]] as const) {
       opened.mockClear();
       const file = open();
-      const made = extractionFasta(planExtraction(targets, { region: { kind: 'hit' }, join: 'separate' }), file.read, undefined, maxRecords);
+      const made = extractionFasta(planExtraction(targets, { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' }), file.read, undefined, maxRecords);
       expect((await text(made)).split('\n').filter((line) => /^[A-Z]/.test(line))).toEqual(['GG', 'AC', 'AA', 'AC']);
       file.close();
       const readings = opened.mock.calls.flatMap(([, reads]) => reads);
@@ -513,7 +513,7 @@ describe('the letters of the subjects of a -db run', () => {
     const hits = await data.readHits(runId);
     const run = { runId, number: snapshot.number, program: snapshot.program, database: true } as const;
     const targets = hits.map((hit) => extractionTarget(run, { ...hit, round: 0 } as never, 'subject', { id: `s${hit.s_idx}`, length: hit.subject_length! }));
-    const plan = planExtraction(targets, { region: { kind: 'hit' }, join: 'separate' });
+    const plan = planExtraction(targets, { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' });
     const lines = (await text(extractionFasta(plan, read()))).split('\n').filter((line) => line !== '' && !line.startsWith('>')).join('');
     expect(plan.pieces.length).toBeGreaterThan(1);
     expect(lines).toBe(plan.pieces.map(({ position, interval }) => PROTEIN[position]!.slice(interval.actual.from - 1, interval.actual.to)).join(''));

@@ -190,7 +190,7 @@ const sequencesReady = computed(() => ready.value && region.value !== undefined 
 const downloadButton = ref<HTMLButtonElement>();
 function downloadSequences(): void {
   if (!sequencesReady.value) return;
-  props.files.extract(CANDIDATES_PLACE, { role: role.value, region: region.value!, join: whole.value ? 'separate' : join.value });
+  props.files.extract(CANDIDATES_PLACE, { role: role.value, region: region.value!, join: whole.value ? 'separate' : join.value, form: 'candidates' });
 }
 function downloadAlignments(): void {
   if (ready.value) props.files.exportAlignments(CANDIDATES_PLACE);

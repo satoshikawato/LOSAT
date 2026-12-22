@@ -22,7 +22,7 @@ const SEQUENCES: SequencesSummary = {
 };
 const ALIGNMENTS: AlignmentsSummary = { output: 'alignments', fileName: 'losat-candidates-aligned.fa', candidates: 1, alignments: 1, bytes: 2500, notWritten: [] };
 const NOTHING_CHOSEN: CandidatesState = { candidates: [], selected: new Set(), lost: new Map() };
-const EXTRACT = { role: 'subject', region: { kind: 'hit' }, join: 'separate' } as unknown as ExtractOptions;
+const EXTRACT = { role: 'subject', region: { kind: 'hit' }, join: 'separate', form: 'candidates' } as unknown as ExtractOptions;
 
 let stop = () => {};
 afterEach(() => stop());

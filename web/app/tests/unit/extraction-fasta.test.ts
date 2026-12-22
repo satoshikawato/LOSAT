@@ -21,7 +21,7 @@ import {
 
 const RUN: RunRef = { runId: 'run-a', number: 2, program: 'blastn' };
 const text = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
-const HIT: ExtractionOptions = { region: { kind: 'hit' }, join: 'separate' };
+const HIT: ExtractionOptions = { region: { kind: 'hit' }, join: 'separate', form: 'ncbi' };
 
 /** Letters of a record, the same for the same record. */
 const lettersOf = (length: number, record: number): Uint8Array =>
@@ -208,7 +208,7 @@ describe('the FASTA file of an extraction', () => {
   });
 
   it('holds no more of a long sequence than what it was given: it writes each part before it asks for the next', async () => {
-    const p = plan([[0, 1, 10_000], [1, 1, 500]], { region: { kind: 'whole' }, join: 'separate' });
+    const p = plan([[0, 1, 10_000], [1, 1, 500]], { region: { kind: 'whole' }, join: 'separate', form: 'ncbi' });
     const { read, given } = reader(500);
     let out = 0;
     for await (const block of extractionFasta(p, read, 960)) {

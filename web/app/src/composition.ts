@@ -15,7 +15,6 @@ import { ExampleLoader } from './application/examples';
 import { MakeblastdbDraft } from './application/makeblastdb-draft';
 import { MaskingDraft } from './application/masking-draft';
 import { ReleaseUpdates } from './application/release';
-import { openRunResidues } from './application/residues';
 import { ResultsBrowser } from './application/results';
 import { isToolRun } from './application/run-kept';
 import { SessionFiles } from './application/session-files';
@@ -192,18 +191,14 @@ export function createApp(options: AppOptions = {}): App {
   });
   const candidates = new Candidates({
     runs: coordinator.state,
-    residues: (signal) =>
-      openRunResidues(
-        {
-          run: (runId) => {
-            const run = coordinator.state.get().runs.find((each) => each.snapshot.runId === runId);
-            return run === undefined || isToolRun(run) ? undefined : run;
-          },
-          lettersTurn: (runId, until) => coordinator.lettersTurn(runId, until),
-          data,
-        },
-        signal,
-      ),
+    residues: {
+      run: (runId) => {
+        const run = coordinator.state.get().runs.find((each) => each.snapshot.runId === runId);
+        return run === undefined || isToolRun(run) ? undefined : run;
+      },
+      lettersTurn: (runId, until) => coordinator.lettersTurn(runId, until),
+      data,
+    },
     data,
     downloader,
     now: () => Date.now(),

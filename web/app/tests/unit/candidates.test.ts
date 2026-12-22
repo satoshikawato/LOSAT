@@ -1,6 +1,8 @@
 // The candidates (application/candidates.ts) and what the results browser gives them (application/results.ts:
 // candidateSources, hspIdsOfSubject). Runs, HSP records and letters are made here; `read` is a fake that answers a batch
-// of intervals of any runs, roles and databases, as the reading of the runs' inputs does.
+// of intervals of any runs, roles and databases, as the reading of the runs' inputs does; it stands in for the
+// `openRunResidues` that the code writing the files (application/sequence-writing.ts) opens for each file
+// (residues.test.ts tests that one).
 import { describe, expect, it, vi } from 'vitest';
 import type { ProgramId, ShownIds } from 'losat/domain';
 import { UnavailableError, type HspRecord } from 'losat/ports';
@@ -22,6 +24,7 @@ import { Store } from '../../src/application/store';
 import type { ReadResidues, ResidueRequest } from '../../src/domain/extraction';
 import { hspTable } from '../../src/domain/hsp-table';
 import type { DatabaseSnapshot, RunStatus } from '../../src/domain/run';
+import type { ResidueSources, RunResidues } from '../../src/application/residues';
 import { memoryDownloader, type SavedFile } from './support/memory-downloader';
 
 const encoder = new TextEncoder();
@@ -163,6 +166,12 @@ function letters({ runId, source, position, length }: Pick<ResidueRequest, 'runI
 }
 const cut = (request: Parameters<typeof letters>[0], from: number, to: number): string => letters(request).slice(from - 1, to);
 
+/** Sources whose reading for one file is `open`: `openRunResidues` below gives it, with the file's signal. */
+const standIn = (open: (signal: AbortSignal) => RunResidues): ResidueSources => ({ open }) as unknown as ResidueSources;
+vi.mock('../../src/application/residues', () => ({
+  openRunResidues: (sources: { open: (signal: AbortSignal) => RunResidues }, signal: AbortSignal) => sources.open(signal),
+}));
+
 function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits: Partial<CandidatesDeps> & { readonly titles?: Readonly<Record<string, string>> } = {}) {
   const runs = new Store<AppState>({ runs: specs.map(runView) });
   const made = new Map(specs.map((spec) => [spec.runId, outputs(spec)]));
@@ -184,12 +193,12 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
   const signals: AbortSignal[] = [];
   const closed: AbortSignal[] = [];
   let clock = 5000;
-  const candidates = new Candidates({
+  const deps: CandidatesDeps = {
     runs,
-    residues: (signal) => {
+    residues: standIn((signal) => {
       signals.push(signal);
       return { read, close: () => void closed.push(signal) };
-    },
+    }),
     data: {
       readHspRecords: async (runId, indices) => {
         hspReads.push([runId, indices]);
@@ -202,7 +211,8 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
     // Every count is told, but where a test is about the time between two.
     progressMs: 0,
     ...limits,
-  });
+  };
+  const candidates = new Candidates(deps);
   const open = async (runId: string): Promise<ResultsBrowser> => {
     const results = new ResultsBrowser({
       data: {
@@ -224,7 +234,7 @@ function setup(specs: readonly RunSpec[] = [{ runId: 'r1', number: 1 }], limits:
     return (await open(runId)).candidateSources(ids);
   };
   const textOf = (i = saved.length - 1): string => decoder.decode(saved[i]!.bytes);
-  return { runs, made, candidates, saved, reads, hspReads, fail, signals, closed, open, sources, textOf };
+  return { runs, made, candidates, deps, saved, reads, hspReads, fail, signals, closed, open, sources, textOf };
 }
 
 const keys = (candidates: Candidates) => candidates.state.get().candidates.map((candidate) => candidate.key);
@@ -567,7 +577,7 @@ describe('the sequences of the candidates', () => {
       [{ runId: 'r1', number: 1, subjects: Array.from({ length: count }, (_, s) => [`s${s}`, 50] as const), hsps: Array.from({ length: count }, (_, s) => ({ q: 0, s, coords: [1, 40, 1, 40] as const })) }],
       {
         progressMs: PROGRESS_MS,
-        residues: () => ({
+        residues: standIn(() => ({
           read: async function* (requests) {
             for (const request of requests) {
               // A thousand records take the time of one telling.
@@ -576,7 +586,7 @@ describe('the sequences of the candidates', () => {
             }
           },
           close: () => {},
-        }),
+        })),
       },
     );
     candidates.add(await sources('r1'));
@@ -665,6 +675,28 @@ describe('the sequences of the candidates', () => {
     expect(await candidates.extract()).toEqual({ ok: false, message: 'The sequences could not be written: the file is gone' });
     expect(saved).toEqual([]);
     expect(candidates.state.get().candidates).toEqual(before);
+  });
+
+  // The code that writes the files loads on the first of them (sequence-writing.ts, its own chunk): a load that fails, as
+  // when the site was updated and the old chunk is gone, is a file that could not be written, with the remedy.
+  it('says that a file failed as the code that writes it could not be loaded, for the remedy, and keeps the candidates', async () => {
+    vi.resetModules();
+    vi.doMock('../../src/application/sequence-writing', () => {
+      throw new Error('Failed to fetch dynamically imported module');
+    });
+    try {
+      const { Candidates: Loading, WRITING_NOT_LOADED } = await import('../../src/application/candidates');
+      const { deps, sources, saved, reads } = setup();
+      const candidates = new Loading(deps);
+      candidates.add(await sources('r1'));
+      const before = candidates.state.get().candidates;
+      expect(await candidates.extract()).toEqual({ ok: false, message: `The sequences could not be written: ${WRITING_NOT_LOADED}`, unavailable: true });
+      expect(await candidates.exportAlignments()).toEqual({ ok: false, message: `The alignments could not be written: ${WRITING_NOT_LOADED}`, unavailable: true });
+      expect([saved, reads, candidates.state.get().busy, candidates.state.get().candidates]).toEqual([[], [], undefined, before]);
+    } finally {
+      vi.doUnmock('../../src/application/sequence-writing');
+      vi.resetModules();
+    }
   });
 });
 

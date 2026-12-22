@@ -18,7 +18,7 @@ import { sameHsp, type HspId, type ResultsBrowser } from '../application/results
 import { archiveOf, isToolRun, keptOutputOf, keptOutputsWritten } from '../application/run-kept';
 import { shellWords } from '../domain/argv';
 import { recordName, subjectLength } from '../domain/dataset';
-import { hspLabel } from '../domain/extraction';
+import { hspLabel } from '../domain/hsp-table';
 import { fromText, inputLabel, leavesOut, readDifferenceText } from '../domain/input-parts';
 import { programById, residueUnit } from '../domain/programs';
 import { isTerminal, runInputRecords } from '../domain/run';

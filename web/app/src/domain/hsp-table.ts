@@ -129,6 +129,9 @@ export const out0Range = (table: HspTable, row: number) => range(table.out0Start
 export const out0SubjectRange = (table: HspTable, row: number) =>
   range(table.out0SubjectStart, table.out0SubjectEnd, row);
 
+/** "3.2": the query record + 1 and the HSP rank + 1 (the HSP's place in the results). */
+export const hspLabel = (qIdx: number, rank: number): string => `${qIdx + 1}.${rank + 1}`;
+
 /** A frame of the record, or undefined where it has none. */
 export const frame = (column: Int8Array, row: number): number | undefined => (column[row] === 0 ? undefined : column[row]);
 

@@ -10,7 +10,6 @@ import { EngineRuntime } from '../../../../packages/losat/src/infra/engine-worke
 import { ToolOutputRouter } from '../../../../packages/losat/src/infra/engine-worker/tool-output';
 import { Candidates } from '../../../src/application/candidates';
 import { Coordinator, type SearchRequest, type SearchRunView } from '../../../src/application/coordinator';
-import { openRunResidues } from '../../../src/application/residues';
 import { ResultsBrowser } from '../../../src/application/results';
 import { DataService } from '../../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../../src/infra/data/memory-block-store';
@@ -143,7 +142,7 @@ export function engineSession(bytes: Uint8Array) {
   const saved: SavedFile[] = [];
   const candidates = new Candidates({
     runs: coordinator.state,
-    residues: (signal) => openRunResidues({ run: find, lettersTurn: (...args) => coordinator.lettersTurn(...args), data }, signal),
+    residues: { run: find, lettersTurn: (...args) => coordinator.lettersTurn(...args), data },
     data,
     downloader: memoryDownloader((file) => saved.push(file)),
     now: () => 1000,

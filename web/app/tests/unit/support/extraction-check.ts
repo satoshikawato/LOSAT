@@ -9,7 +9,7 @@ import type { InputRole, ProgramId } from 'losat/domain';
 import type { HspRecord } from 'losat/ports';
 import type { SearchRequest } from '../../../src/application/coordinator';
 import type { CandidateSource, ExtractOptions } from '../../../src/application/candidates';
-import { recordLabel } from '../../../src/domain/extraction';
+import { recordLabel } from '../../../src/domain/dataset';
 import { headingTitle } from '../../../src/domain/outfmt0';
 import { reverseComplement, translate } from './genetic-code';
 import type { engineSession } from './node-engine';

@@ -54,7 +54,7 @@
 // `extractionFasta` writes the sequences as it reads the letters: each record is read once for all its sequences, and a
 // sequence longer than one read is written in parts, so what is held does not grow with it. Nothing here reads a file or
 // computes a BLAST value.
-import type { InputRole, ProgramId, RecordKey, ShownIds } from 'losat/domain';
+import type { InputRole, ProgramId } from 'losat/domain';
 import {
   clipToRecord,
   commonStrand,
@@ -74,6 +74,8 @@ import {
   type Interval,
   type Strand,
 } from './coordinates';
+import { recordLabel } from './dataset';
+import { hspLabel } from './hsp-table';
 import { programById, residueUnit, sequenceKind, type ResidueUnit } from './programs';
 
 /** The form of a file of sequences (see the file comment): NCBI's, or the Candidates tab's. */
@@ -207,43 +209,6 @@ export interface ResidueRequest {
  * ID, none for a record without a title.
  */
 export type ReadResidues = (requests: readonly ResidueRequest[], onTitle?: (k: number, title: Uint8Array) => void) => AsyncIterable<Uint8Array>;
-
-/** "3.2": the query record + 1 and the HSP rank + 1 (the HSP's place in the results). */
-export const hspLabel = (qIdx: number, rank: number): string => `${qIdx + 1}.${rank + 1}`;
-
-/**
- * The name of a record in extraction headers, on one line: its ID, or for a record without one the name of its place:
- * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject), `gnl|BL_ORD_ID|OID` in a database.
- */
-export function recordLabel(id: string, place: Pick<ExtractionPiece, 'role' | 'position' | 'source'>): string {
-  if (id !== '') return id.replace(/\p{Cc}/gu, ' ');
-  if (place.source === 'database') return `gnl|BL_ORD_ID|${place.position}`;
-  return `${place.role === 'query' ? 'Query' : 'Subject'}_${place.position + 1}`;
-}
-
-/**
- * Tells, of each subject record of a run, the query record whose letters the results show for it: undefined where the
- * run did not find the subject as a query, null where it did and its queries do not tell which one (none, or several,
- * of the shown ID and length), so that the subject's letters cannot be extracted. The queries are looked through once.
- */
-export function foundQueries(queries: readonly RecordKey[], shown: ShownIds | undefined): (subject: number) => number | null | undefined {
-  const lengths = shown?.subjectLengths;
-  if (shown === undefined || lengths === undefined) return () => undefined;
-  const nameOf = (id: string | undefined, length: number | undefined): string => `${length} ${id}`;
-  let found: Map<string, number | null> | undefined;
-  return (subject) => {
-    const length = lengths[subject];
-    if (length === undefined) return undefined;
-    if (found === undefined) {
-      found = new Map();
-      for (const [q, id] of shown.query.entries()) {
-        const name = nameOf(id, queries[q]?.length);
-        found.set(name, found.has(name) ? null : q);
-      }
-    }
-    return found.get(nameOf(shown.subject[subject], length)) ?? null;
-  };
-}
 
 /** A record in a sentence, as the headers count it: "query record 3", "subject OID 40312". */
 const recordWords = ({ role, position, source }: Pick<ExtractionTarget, 'role' | 'position' | 'source'>): string =>

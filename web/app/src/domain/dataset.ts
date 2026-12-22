@@ -1,4 +1,4 @@
-import type { FastaParserKind, FastaReader, IndexedRecord, RecordKey, SequenceKind, ShownIds } from 'losat/domain';
+import type { FastaParserKind, FastaReader, IndexedRecord, InputRole, RecordKey, SequenceKind, ShownIds } from 'losat/domain';
 import { withUnit } from './units';
 // Datasets (plan §5.2, §5.4): the record table of one source FASTA, and immutable
 // revisions of it that say which records a run uses. The record fields are those of the
@@ -58,12 +58,46 @@ export function recordName(id: string, role: 'query' | 'subject', index: number,
 }
 
 /**
+ * The name of a record in extraction headers, on one line: its ID, or for a record without one the name of its place:
+ * `Query_K` or `Subject_K`, the local IDs that BLAST gives them (outfmt 6 has `unnamed` for such a subject), `gnl|BL_ORD_ID|OID` in a database.
+ */
+export function recordLabel(id: string, place: { readonly role: InputRole; readonly position: number; readonly source: InputRole | 'database' }): string {
+  if (id !== '') return id.replace(/\p{Cc}/gu, ' ');
+  if (place.source === 'database') return `gnl|BL_ORD_ID|${place.position}`;
+  return `${place.role === 'query' ? 'Query' : 'Subject'}_${place.position + 1}`;
+}
+
+/**
  * The length of a run's subject record in the results: the letters that the run's outputs show for it where the run
  * found it as a query (`shown.subjectLengths`, the found query's: outfmt 6 `slen`, outfmt 0 `Length=`; decision
  * D-53-2, 2026-12-17), else the record's own `length`.
  */
 export function subjectLength(length: number, index: number, shown?: ShownIds): number {
   return shown?.subjectLengths?.[index] ?? length;
+}
+
+/**
+ * Tells, of each subject record of a run, the query record whose letters the results show for it: undefined where the
+ * run did not find the subject as a query, null where it did and its queries do not tell which one (none, or several,
+ * of the shown ID and length), so that the subject's letters cannot be extracted. The queries are looked through once.
+ */
+export function foundQueries(queries: readonly RecordKey[], shown: ShownIds | undefined): (subject: number) => number | null | undefined {
+  const lengths = shown?.subjectLengths;
+  if (shown === undefined || lengths === undefined) return () => undefined;
+  const nameOf = (id: string | undefined, length: number | undefined): string => `${length} ${id}`;
+  let found: Map<string, number | null> | undefined;
+  return (subject) => {
+    const length = lengths[subject];
+    if (length === undefined) return undefined;
+    if (found === undefined) {
+      found = new Map();
+      for (const [q, id] of shown.query.entries()) {
+        const name = nameOf(id, queries[q]?.length);
+        found.set(name, found.has(name) ? null : q);
+      }
+    }
+    return found.get(nameOf(shown.subject[subject], length)) ?? null;
+  };
 }
 
 export function recordKey(record: RecordKey): RecordKey {

@@ -7830,9 +7830,11 @@ fn blastp_query_scopes(
             .with_batch_starts(database.is_some())
             // A held XML2 or JSON report made after NCBI drops its query asks its maker's batch
             // scope alone (`held_report_maker`), also where BLAST XML gives the call the run's
-            // scope: the batches keep their keys only in such a call (a psiblast library call).
+            // scope (a psiblast library call), and so do the description lines beside outfmt 5 of
+            // a database search (`common::database::DisplayIdScope`): the batches keep their keys
+            // only in such calls.
             .with_batch_keys(
-                outputs.formats.iter().any(|format| {
+                (outputs.formats.iter().any(|format| {
                     format
                         .report_format()
                         .and_then(crate::report::blast_xml2::Xml2Kind::of)
@@ -7841,7 +7843,10 @@ fn blastp_query_scopes(
                     args,
                     database.is_some(),
                     (args.psi_search.is_none(), true),
-                ),
+                )) || (database.is_some()
+                    && crate::blastinput::query_batch::outfmts_describe_beside_xml(
+                        outputs.formats.iter().map(|format| format.outfmt),
+                    )),
             )
     })
 }
@@ -13831,6 +13836,40 @@ fn pass_subjects(
     subjects
 }
 
+/// The record sets of a call's formats (`CallPrefetch::set_of_format`), by `prefetch_call`: those
+/// of its throw answers (line RG item X7-2h, lead answer L14, design 2.4,
+/// `ReportedPrefetch::record_sets`), and by format: outfmt 5 of a call that keeps the run's scope
+/// apart from one batch's (`apart`) reads the run's finds (`FoundFrom::in_scope`), so its rows,
+/// their letters and recounted counts are a set of their own, in that scope (decision
+/// KB-65-PERFMT, review rv2011b H1; `report_prep::format_record_sets`); every other format reads
+/// its answer's set. Gives each format's set, and each set's reader (the walk whose records it
+/// holds) and scope.
+fn call_record_sets(
+    prefetched: &report_prep::ReportedPrefetch,
+    (format_plans, outputs): (&[BlastpReport], &ReportOutputs<'_>),
+    apart: bool,
+) -> (Vec<usize>, Vec<usize>, Vec<QueryScopeSpan>) {
+    let (set_of_answer, mut set_readers) = prefetched.record_sets(|answer| {
+        outputs.formats.iter().enumerate().any(|(format, output)| {
+            prefetched.answers.answer_of(format) == answer && !output.refusal.refused()
+        })
+    });
+    let (set_of_format, set_scopes) =
+        report_prep::format_record_sets(
+            (&set_of_answer, &mut set_readers),
+            format_plans.iter().zip(&outputs.formats).enumerate().map(
+                |(format, (outfmt, output))| {
+                    let scope = match apart && !output.refusal.refused() {
+                        true => QueryScopeSpan::of(false, matches!(outfmt, BlastpReport::Xml)),
+                        false => QueryScopeSpan::Batch,
+                    };
+                    (prefetched.answers.answer_of(format), scope)
+                },
+            ),
+        );
+    (set_of_format, set_readers, set_scopes)
+}
+
 /// A call's prefetch (`run_call`): NCBI's `BlastFormatter_PreFetchSequenceData` before its
 /// reports (its read of `PRE_FETCH_SEQS_LIMIT`, the prefetch of the reported subjects), the
 /// values that the reports read, and LOSAT's checks of what the reports would write differently,
@@ -14343,35 +14382,14 @@ fn prefetch_call<'a>(
             ));
         }
     }
-    // The record sets of the call's throw answers (line RG item X7-2h, lead answer L14, design
-    // 2.4, `ReportedPrefetch::record_sets`): the first set's records go in the call's places,
-    // lists and counts below; each later set's (`SetWrites`) in its own copy of them, from their
-    // state before the first set's go in. None with one set.
-    let (set_of_answer, mut set_readers) = prefetched.record_sets(|answer| {
-        outputs.formats.iter().enumerate().any(|(format, output)| {
-            prefetched.answers.answer_of(format) == answer && !output.refusal.refused()
-        })
-    });
-    // And by format: outfmt 5 of a call that keeps the run's scope apart from one batch's reads
-    // the run's finds (`FoundFrom::in_scope`), so its rows, their letters and recounted counts
-    // are a set of their own, in that scope (decision KB-65-PERFMT, review rv2011b H1;
-    // `report_prep::format_record_sets`); every other format reads its answer's set.
+    // The record sets of the call's formats (`call_record_sets`): the first set's records go in
+    // the call's places, lists and counts below; each later set's (`SetWrites`) in its own copy of
+    // them, from their state before the first set's go in. None with one set.
     let apart = listed_titles
         .as_ref()
         .is_some_and(database::ListedTitles::keeps_scopes_apart);
-    let (set_of_format, set_scopes) =
-        report_prep::format_record_sets(
-            (&set_of_answer, &mut set_readers),
-            format_plans.iter().zip(&outputs.formats).enumerate().map(
-                |(format, (outfmt, output))| {
-                    let scope = match apart && !output.refusal.refused() {
-                        true => QueryScopeSpan::of(false, matches!(outfmt, BlastpReport::Xml)),
-                        false => QueryScopeSpan::Batch,
-                    };
-                    (prefetched.answers.answer_of(format), scope)
-                },
-            ),
-        );
+    let (set_of_format, set_readers, set_scopes) =
+        call_record_sets(&prefetched, (format_plans, &*outputs), apart);
     let mut set_writes: Vec<SetWrites> = set_readers[1..]
         .iter()
         .zip(&set_scopes[1..])

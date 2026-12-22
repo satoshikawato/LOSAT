@@ -5170,7 +5170,11 @@ impl<'s> DisplayIdScope<'s> {
     /// What the scope finds by the display id of a sequence with the scope keys `keys`. Not a
     /// query of a later batch: each format writes that sequence as its command line alone (the
     /// description lines' scope does not hold the query, and outfmt 5 does not look a display id
-    /// up).
+    /// up). Several queries of the run's scope, whose batches it does not tell, are looked up in
+    /// the reporting batch's scope alone where the batches keep their keys
+    /// (`QueryScopes::with_batch_keys` beside outfmt 5): the description lines' own scope, as
+    /// their command line alone (nothing where it finds none; review rv2011b M2 of line RG-KB);
+    /// else refused in the words of both outcomes.
     fn find(&self, keys: &crate::seqid::relation::ReportedKeys) -> Option<DisplayFind> {
         use crate::blastinput::query_batch::BatchOfFind;
         use crate::report::query_bioseq::EarlierFind;
@@ -5183,10 +5187,13 @@ impl<'s> DisplayIdScope<'s> {
         match batch {
             BatchOfFind::Reporting => Some(DisplayFind::Batch),
             BatchOfFind::Earlier => Some(DisplayFind::Run(EarlierFind::Display { weak })),
-            BatchOfFind::Untold => Some(DisplayFind::Run(EarlierFind::Several {
-                display: true,
-                weak,
-            })),
+            BatchOfFind::Untold => match scopes.batch_keys_of(query) {
+                Some(batch) => batch.display_found(keys).map(|_| DisplayFind::Batch),
+                None => Some(DisplayFind::Run(EarlierFind::Several {
+                    display: true,
+                    weak,
+                })),
+            },
             BatchOfFind::Later => None,
         }
     }

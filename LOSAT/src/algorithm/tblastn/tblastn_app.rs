@@ -2243,6 +2243,12 @@ fn tblastn_query_scopes(
                         outputs.formats.iter().map(|format| format.outfmt),
                     ),
             )
+            .with_batch_keys(
+                has_database
+                    && crate::blastinput::query_batch::outfmts_describe_beside_xml(
+                        outputs.formats.iter().map(|format| format.outfmt),
+                    ),
+            )
             .with_xml_matrix_failure(super::stage_e_report::xml_matrix_failure(
                 &outputs.formats,
                 &resolved.matrix_name,

@@ -4725,8 +4725,14 @@ fn run_batch_loop(
     )
     .map(|scopes| {
         // Beside outfmt 5, the other formats of a database search keep one batch's scope; outfmt
-        // 5 finds a later batch's query (`QueryScopes::with_batch_starts`).
-        scopes.with_batch_starts(!subject_records)
+        // 5 finds a later batch's query (`QueryScopes::with_batch_starts`), and the description
+        // lines look a display id up in their batch's scope alone (`QueryScopes::with_batch_keys`).
+        scopes.with_batch_starts(!subject_records).with_batch_keys(
+            !subject_records
+                && crate::blastinput::query_batch::outfmts_describe_beside_xml(
+                    outputs.formats.iter().map(|format| format.outfmt),
+                ),
+        )
     });
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1431-1452
     // A structured format (outfmt 5, 8, 9, 12) writes none of a query's own warnings

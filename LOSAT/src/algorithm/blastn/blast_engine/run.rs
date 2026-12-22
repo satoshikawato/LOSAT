@@ -9088,8 +9088,16 @@ fn blastn_query_scopes(
             .with_strand(QueryStrand::from_option(&args.strand))
             .with_query_masks(args.query_masks())
             // Beside outfmt 5, the other formats of a database search keep one batch's scope;
-            // outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`).
+            // outfmt 5 finds a later batch's query (`QueryScopes::with_batch_starts`), and the
+            // description lines look a display id up in their batch's scope alone
+            // (`QueryScopes::with_batch_keys`).
             .with_batch_starts(!subject_records)
+            .with_batch_keys(
+                !subject_records
+                    && formats
+                        .iter()
+                        .any(|format| matches!(format, BlastnOutputFormat::Pairwise(_))),
+            )
     })
 }
 

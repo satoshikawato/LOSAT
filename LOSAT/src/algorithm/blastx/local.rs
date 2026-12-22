@@ -354,7 +354,8 @@ struct RunReports<'a> {
     /// beside another format); never a `-subject` search.
     batch_starts: bool,
     /// Whether the scopes keep each batch's keys (`QueryScopes::with_batch_keys`): a database
-    /// search with a description table beside outfmt 5 (`query_batch::outfmts_describe_beside_xml`).
+    /// search with a description table beside outfmt 5
+    /// (`query_batch::outfmts_describe_beside_xml`).
     batch_keys: bool,
     database: Option<DatabaseReports<'a>>,
     /// The BLAST archive (outfmt 11), when it is requested.
@@ -405,8 +406,9 @@ fn query_strand(resolved: &[ResolvedOptions]) -> crate::algorithm::blastn::args:
 /// as the command line's read does
 /// (`blast_xml::scan_query_stream`): LOSAT's refusal of two queries of one scope with one id stops
 /// the run at its batch (`QueryScopes::read_ahead`; line WQA D10 round 4, 2026-11-20), and the
-/// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`, `batch_keys`:
-/// the scopes keep each batch's start and keys (`RunReports::batch_starts`, `RunReports::batch_keys`).
+/// batch that a reader error ends adds nothing (review M3, 2026-11-20). `batch_starts`,
+/// `batch_keys`: the scopes keep each batch's start and keys (`RunReports::batch_starts`,
+/// `RunReports::batch_keys`).
 #[allow(clippy::too_many_arguments)]
 fn scan_xml_titles(
     resolved: &[ResolvedOptions],

@@ -2295,7 +2295,7 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
         let ReportedHeader::Parsed(subject) = read_header(&headers, 3, 0, "BLASTP").unwrap() else {
             panic!("{name}: sequence 3 has parsed Seq-ids");
         };
-        let resolution = headers.resolution(&subject, 3);
+        let resolution = headers.resolution(&subject, 3).unwrap();
         assert_eq!(
             resolution.gives_build,
             if holder.is_some() {

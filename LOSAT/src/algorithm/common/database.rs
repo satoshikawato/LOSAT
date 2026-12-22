@@ -810,6 +810,9 @@ fn reported_exception(error: &SeqDbError) -> Option<&crate::ncbi_exception::Ncbi
 
 /// [`database_error`] of an error that its owner keeps (`seqdb::NameMaskError::Table`).
 pub(crate) fn database_error_of(error: &SeqDbError, program: &str) -> anyhow::Error {
+    if let SeqDbError::Rank(rank) = error {
+        return NativeError::rank(program, rank).into();
+    }
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:247-250
     // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:242-247
     // A header record that ends before NCBI's read of it enters the set's elements throws the
@@ -3738,14 +3741,22 @@ enum Lines {
 }
 
 impl Lines {
-    /// The Seq-ids of these lines of the set `set`, in order.
+    /// The Seq-ids of these lines of the set `set`, in order. A set whose Seq-align id does not
+    /// rank in this run (`seqid::rank::RankError`) gives every line: no search of this run loads
+    /// it (NCBI's ends at the rank of a reported subject's ids, before its reports load anything;
+    /// a hit without a `gi` that shares its id with a sequence with a `gi` writes the bytes of a
+    /// run with the rank readable, probe `blastdb-ids-20261021/R/ad118/sre/s4/hold`), so only a
+    /// call before it, of another rank, may have, by a line that this one cannot know.
     fn ids(
         self,
         set: &crate::seqid::DeflineSet,
     ) -> impl Iterator<Item = &crate::seqid::ParsedSeqId> {
         let loaded = match self {
             Lines::Every => None,
-            Lines::Loaded => Some(set.alignment_id().and_then(|id| set.bioseq_defline(id))),
+            Lines::Loaded => set
+                .alignment_id()
+                .ok()
+                .map(|id| id.and_then(|id| set.bioseq_defline(id))),
         };
         set.deflines
             .iter()
@@ -4162,18 +4173,19 @@ impl<'a> HeaderReader<'a> {
     /// the lookup gives). A giim id of a version 5 database is looked up only for a lookup that
     /// fails: NCBI's handles never take another sequence for it, but its prefetch looks it up as a
     /// string id in every LMDB file of the list, which stops at a file without the accession table
-    /// (review 1 of line DBID mixdb, H1); of a version 4 database never.
+    /// (review 1 of line DBID mixdb, H1); of a version 4 database never. `Err` where the rank of a
+    /// `gi` of a copy's ids fails (`copy_of`).
     fn resolution(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,
         ordinal: u32,
-    ) -> crate::report::db_subject::ScopeResolution {
+    ) -> Result<crate::report::db_subject::ScopeResolution, crate::seqid::rank::RankError> {
         use crate::report::db_subject::{FoundInstead, GivenBuild, ScopeResolution};
         use crate::seqid::relation::LoadedFind;
         let giim = matches!(subject.alignment_id(), crate::seqid::ParsedSeqId::Giim(_));
         let mut resolution = ScopeResolution::default();
         if giim && !self.db.is_version5() {
-            return resolution;
+            return Ok(resolution);
         }
         let failed = |resolution: ScopeResolution, error: SeqDbError| ScopeResolution {
             found: Some(FoundInstead::Failed(
@@ -4189,7 +4201,7 @@ impl<'a> HeaderReader<'a> {
                     let _ = self.lookup.set(lookup);
                     self.lookup.get().expect("set above")
                 }
-                Err(error) => return failed(resolution, error),
+                Err(error) => return Ok(failed(resolution, error)),
             },
         };
         let id = subject.alignment_id();
@@ -4198,20 +4210,20 @@ impl<'a> HeaderReader<'a> {
         let found = lookup.seqid_to_oid(id);
         resolution.utf8 = self.lookup_utf8(lookup);
         let first = match found {
-            Ok(_) if giim => return resolution,
+            Ok(_) if giim => return Ok(resolution),
             Ok(first) => first,
             // A lookup that throws on the id (`SeqidLookup::throws_on_id`) loads nothing where the
             // formatters load the subject one by one, as one that fails on a file: the holders
             // that NCBI's scope may give for it without the lookup are listed alike.
             Err(error) => {
-                return match lookup.throws_on_id(id) {
+                return Ok(match lookup.throws_on_id(id) {
                     Some(exception) => ScopeResolution {
                         found: Some(FoundInstead::ThrowsOnId(exception)),
                         unrecorded: self.unrecorded_holders(subject, ordinal, None),
                         ..resolution
                     },
                     None => failed(resolution, error),
-                }
+                })
             }
         };
         let own = self.db.oid(ordinal).get();
@@ -4227,7 +4239,7 @@ impl<'a> HeaderReader<'a> {
             None => first.is_none().then_some(FoundInstead::Nothing),
             Some(other) => {
                 let sequence = self.db.sequence(other);
-                match self.copy_of(subject, ordinal, other) {
+                match self.copy_of(subject, ordinal, other)? {
                     RecordCopy::Same => None,
                     RecordCopy::OtherTaxids => Some(FoundInstead::OtherTaxids(sequence)),
                     RecordCopy::Apart(cause) => Some(FoundInstead::CopyApart(sequence, cause)),
@@ -4248,7 +4260,7 @@ impl<'a> HeaderReader<'a> {
                             resolution.gives_build = match other_bioseq(&set, other, subject) {
                                 Some(read) if read.throws => match self.given_length(other) {
                                     Ok(length) => GivenBuild::Throws(length),
-                                    Err(error) => return failed(resolution, error),
+                                    Err(error) => return Ok(failed(resolution, error)),
                                 },
                                 Some(read) => match read.bioseq {
                                     LoadedFind::Found => GivenBuild::Bioseq,
@@ -4267,7 +4279,7 @@ impl<'a> HeaderReader<'a> {
             resolution.unrecorded =
                 self.unrecorded_holders(subject, ordinal, Some((lookup, first)));
         }
-        resolution
+        Ok(resolution)
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:312-319
@@ -4374,8 +4386,12 @@ impl<'a> HeaderReader<'a> {
                     else {
                         return true;
                     };
-                    set.alignment_id().is_none_or(|id| {
-                        lookup.is_some_and(|lookup| lookup.seqid_to_oid(id).is_ok())
+                    // One whose Seq-align id does not rank in this call may have been loaded by
+                    // a call before it of another rank (`Lines::ids`): it is kept.
+                    set.alignment_id().map_or(true, |id| {
+                        id.is_none_or(|id| {
+                            lookup.is_some_and(|lookup| lookup.seqid_to_oid(id).is_ok())
+                        })
                     })
                 })
                 .collect();
@@ -4626,19 +4642,19 @@ impl<'a> HeaderReader<'a> {
     /// up (`LookupTexts::differ`; for the same taxids in another volume, the offset error,
     /// `LookupTexts::per_volume`), and by the reports that show a generated title where it can
     /// depend on the Bioseq's source (`ParsedSubject::title_reads_source`) and the sources
-    /// differ.
+    /// differ. `Err` where the rank of a `gi` of their ids fails (`seqid::rank::RankError`).
     fn copy_of(
         &self,
         subject: &crate::report::db_subject::ParsedSubject,
         a: u32,
         b: u32,
-    ) -> RecordCopy {
+    ) -> Result<RecordCopy, crate::seqid::rank::RankError> {
         let (
             Ok(crate::seqdb::SequenceHeader::Parsed(set_a)),
             Ok(crate::seqdb::SequenceHeader::Parsed(set_b)),
         ) = (self.db.read_header(a), self.db.read_header(b))
         else {
-            return RecordCopy::Differs;
+            return Ok(RecordCopy::Differs);
         };
         let without_taxids = |set: &crate::seqid::DeflineSet| -> Vec<crate::seqid::BlastDefline> {
             set.deflines
@@ -4657,7 +4673,7 @@ impl<'a> HeaderReader<'a> {
         } else if without_taxids(&set_a) == without_taxids(&set_b) {
             RecordCopy::OtherTaxids
         } else {
-            return RecordCopy::Differs;
+            return Ok(RecordCopy::Differs);
         };
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:286-298
         // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1380-1386
@@ -4669,10 +4685,10 @@ impl<'a> HeaderReader<'a> {
             let (Ok(len_a), Ok(len_b)) =
                 (self.db.protein_length_i32(a), self.db.protein_length_i32(b))
             else {
-                return RecordCopy::Differs;
+                return Ok(RecordCopy::Differs);
             };
             if len_a < 1 || len_b < 1 {
-                return RecordCopy::Differs;
+                return Ok(RecordCopy::Differs);
             }
         }
         let same_letters = if protein {
@@ -4680,7 +4696,7 @@ impl<'a> HeaderReader<'a> {
                 self.db.x_read_sequence_pooled(a),
                 self.db.x_read_sequence_pooled(b),
             ) else {
-                return RecordCopy::Differs;
+                return Ok(RecordCopy::Differs);
             };
             block_a.protein(0) == block_b.protein(0)
         } else {
@@ -4694,7 +4710,7 @@ impl<'a> HeaderReader<'a> {
             )
         };
         if !same_letters {
-            return RecordCopy::Differs;
+            return Ok(RecordCopy::Differs);
         }
         use crate::report::db_subject::CopyApart;
         let texts = || *self.lookup_texts.get_or_init(|| LookupTexts::of(self.db));
@@ -4708,32 +4724,40 @@ impl<'a> HeaderReader<'a> {
                 // The same taxids look the same up first: of the texts only the offset error
                 // comes per volume.
                 if other_volume && texts().per_volume(&taxids) {
-                    return RecordCopy::Apart(CopyApart::TaxonomyTexts);
+                    return Ok(RecordCopy::Apart(CopyApart::TaxonomyTexts));
                 }
-                RecordCopy::Same
+                Ok(RecordCopy::Same)
             }
             _ => {
-                let Ok(copy) = crate::report::db_subject::ParsedSubject::new(set_b) else {
-                    return RecordCopy::Differs;
+                // Its ids are the subject's (`without_taxids` above): a rank of a `gi` that fails
+                // fails for the subject as well, whose reports NCBI's run never reaches.
+                let copy = match crate::report::db_subject::ParsedSubject::new(set_b) {
+                    Ok(copy) => copy,
+                    Err(crate::report::db_subject::SubjectRefusal::Rank(error)) => {
+                        return Err(error)
+                    }
+                    Err(crate::report::db_subject::SubjectRefusal::Refused(_)) => {
+                        return Ok(RecordCopy::Differs)
+                    }
                 };
                 // A copy whose title holds a byte read as '#' is taken to differ: what the reports
                 // read of it posts (`check_reported_title`).
                 if copy.replaced_title_bytes() {
-                    return RecordCopy::Differs;
+                    return Ok(RecordCopy::Differs);
                 }
                 let other = copy.volume_taxids();
                 // The texts first: every report that reads the Bioseq shows them, a generated
                 // title only some (`ParsedSubject::generated_title_fetched`).
                 if texts().differ(&taxids, &other) {
-                    return RecordCopy::Apart(CopyApart::TaxonomyTexts);
+                    return Ok(RecordCopy::Apart(CopyApart::TaxonomyTexts));
                 }
                 // The titles made from the sources are the same where the names are.
                 let named = self.source_taxname(subject.first_source_taxid())
                     != self.source_taxname(copy.first_source_taxid());
                 if other != taxids && subject.title_reads_source(protein, named) {
-                    return RecordCopy::Apart(CopyApart::Title);
+                    return Ok(RecordCopy::Apart(CopyApart::Title));
                 }
-                RecordCopy::OtherTaxids
+                Ok(RecordCopy::OtherTaxids)
             }
         }
     }
@@ -4846,19 +4870,21 @@ fn reported_header(
     match header {
         Ok(crate::seqdb::SequenceHeader::Parsed(set)) => {
             crate::report::db_subject::ParsedSubject::of_seq_align_id(set, id)
-                .map_err(|reason| parsed_refusal(db.oid(ordinal), &reason, program))
-                .map(|subject| {
+                .map_err(|refusal| subject_refusal(db.oid(ordinal), refusal, program))
+                .and_then(|subject| {
                     let resolution = if mapped {
                         crate::report::db_subject::ScopeResolution::default()
                     } else {
-                        headers.resolution(&subject, ordinal)
+                        headers
+                            .resolution(&subject, ordinal)
+                            .map_err(|error| NativeError::rank(program, &error))?
                     };
-                    ReportedHeader::Parsed(std::sync::Arc::new(
+                    Ok(ReportedHeader::Parsed(std::sync::Arc::new(
                         database_record(db, subject, ordinal, |taxid| {
                             headers.source_taxname(Some(taxid))
                         })
                         .resolved(resolution),
-                    ))
+                    )))
                 })
         }
         Ok(crate::seqdb::SequenceHeader::Ordinal(deflines)) => {
@@ -4959,7 +4985,7 @@ pub(crate) fn parsed_record(
     program: &str,
 ) -> Result<crate::report::db_subject::ParsedSubject> {
     let subject = crate::report::db_subject::ParsedSubject::new(set)
-        .map_err(|reason| parsed_refusal(db.oid(ordinal), &reason, program))?;
+        .map_err(|refusal| subject_refusal(db.oid(ordinal), refusal, program))?;
     let headers = HeaderReader::new(db, false);
     Ok(database_record(db, subject, ordinal, |taxid| {
         headers.source_taxname(Some(taxid))
@@ -5414,6 +5440,24 @@ impl std::error::Error for ParsedRefusal {}
 /// sequence has, `ParsedSubject`).
 pub(crate) fn parsed_refusal(oid: crate::seqdb::Oid, reason: &str, program: &str) -> anyhow::Error {
     anyhow::Error::new(ParsedRefusal::of(refusal_text(oid, reason, program)))
+}
+
+/// The end of a run whose subject `oid` is no [`ParsedSubject`](crate::report::db_subject::ParsedSubject):
+/// LOSAT's refusal ([`parsed_refusal`]), or NCBI's end of a failed rank of a `gi`
+/// (`cli::NativeError::rank`).
+pub(crate) fn subject_refusal(
+    oid: crate::seqdb::Oid,
+    refusal: crate::report::db_subject::SubjectRefusal,
+    program: &str,
+) -> anyhow::Error {
+    match refusal {
+        crate::report::db_subject::SubjectRefusal::Refused(reason) => {
+            parsed_refusal(oid, &reason, program)
+        }
+        crate::report::db_subject::SubjectRefusal::Rank(error) => {
+            NativeError::rank(program, &error).into()
+        }
+    }
 }
 
 /// [`parsed_refusal`] of a find that LOSAT refuses beside outfmt 5 only until the call writes each
@@ -7999,7 +8043,10 @@ fn blob_name(db: &SeqDb, blob: u32, by: u32, program: &str) -> Result<BlobName> 
             .map_err(|error| database_error(error, program))
     };
     let id = match header(by)? {
-        crate::seqdb::SequenceHeader::Parsed(set) => set.alignment_id().cloned(),
+        crate::seqdb::SequenceHeader::Parsed(set) => set
+            .alignment_id()
+            .map_err(|error| database_error(error.into(), program))?
+            .cloned(),
         crate::seqdb::SequenceHeader::Ordinal(_) => None,
     }
     .unwrap_or_else(|| ordinal_id(by));

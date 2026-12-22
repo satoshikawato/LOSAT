@@ -400,7 +400,7 @@ fn xml_row(set: &DeflineSet) -> Vec<String> {
     if def.is_empty() {
         def = b"No definition line".to_vec();
     }
-    let aln = set.alignment_id().unwrap();
+    let aln = set.alignment_id().unwrap().unwrap();
     let target = &set.deflines[set.bioseq_defline(aln).unwrap()].ids;
     let best = find_best(target, text_score).unwrap();
     vec![
@@ -457,8 +457,18 @@ fn xml_hit_fields_and_alignment_ids_are_ncbis() {
         // The Seq-align subject id of each hit in outfmt 8 and 12. NCBI's XML and outfmt 0
         // put consecutive Seq-aligns whose subject ids `Match` into one hit (`pdb|1ABC|` and
         // `pdb|1ABC|AA` of `variants`), so the hits are matched apart from the Seq-aligns.
-        let aln_text = |oid: usize| sets[oid].alignment_id().map(|id| vec![asn_text(id)]);
-        let aln_json = |oid: usize| sets[oid].alignment_id().map(|id| vec![json_text(id)]);
+        let aln_text = |oid: usize| {
+            sets[oid]
+                .alignment_id()
+                .unwrap()
+                .map(|id| vec![asn_text(id)])
+        };
+        let aln_json = |oid: usize| {
+            sets[oid]
+                .alignment_id()
+                .unwrap()
+                .map(|id| vec![json_text(id)])
+        };
         let by_text = match_rows(
             case,
             read_tsv(&format!("{case}.fmt8.tsv")),
@@ -527,7 +537,7 @@ fn wrap60(title: &str) -> String {
 /// line with its id (`alignment_line_id`) and title; an empty title is the subject Bioseq's
 /// (its target definition line's), `unnamed protein product` for an empty protein one.
 fn block(set: &DeflineSet, protein: bool, show_gis: bool) -> String {
-    let aln = set.alignment_id().unwrap();
+    let aln = set.alignment_id().unwrap().unwrap();
     let bioseq_title = set.deflines[set.bioseq_defline(aln).unwrap()]
         .title
         .clone()
@@ -567,7 +577,7 @@ fn outfmt0_id_parts_are_ncbis() {
                 // The description: the id of `GetDisplayIds`, two spaces after `gi|N|`, then
                 // the title of the subject Bioseq (truncated, then the scores).
                 let found = sets.iter().any(|set| {
-                    let aln = set.alignment_id().unwrap();
+                    let aln = set.alignment_id().unwrap().unwrap();
                     let shown = set.display_defline(aln).unwrap();
                     let defline = &set.deflines[shown.index];
                     let gi = if shown.found { defline.gi() } else { 0 };
@@ -859,7 +869,7 @@ fn seq_id_comparisons_follow_ncbi() {
         utf8: false,
     };
     assert_eq!(set.bioseq_defline(&ParsedSeqId::Gi(2)), Some(1));
-    assert_eq!(set.alignment_id(), Some(&ParsedSeqId::Gi(1)));
+    assert_eq!(set.alignment_id(), Ok(Some(&ParsedSeqId::Gi(1))));
     let shown = set.display_defline(&ParsedSeqId::Gi(3)).unwrap();
     assert_eq!((shown.index, shown.found), (1, false));
 }

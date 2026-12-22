@@ -332,6 +332,12 @@ pub enum SeqDbError {
     /// `alias::compute_masks`). NCBI's programs report it as `Error: <what()>` with exit
     /// status 255 ([`SeqDbError::ncbi_exception`]).
     Ncbi(crate::ncbi_exception::NcbiException),
+    /// The rank of a `gi` among the Seq-ids of a sequence the database gave (its Seq-align id,
+    /// `seqid::DeflineSet::alignment_id`) in a run whose `SEQ_ID_*` value NCBI cannot read: the
+    /// post and the exception of `seqid::rank::RankError`, which NCBI's search programs report as
+    /// every other end of theirs by a `RankError` (`cli::NativeError::rank`, by
+    /// `algorithm::common::database::database_error_of`).
+    Rank(crate::seqid::rank::RankError),
     /// A file of the taxonomy database (`taxdb.bti`, `taxdb.btd`) that does not open or whose
     /// first byte cannot be read (`taxdb::TaxDb::open`), with the system's text `reason`: NCBI's
     /// taxonomy file object throws `CMemoryFile`'s exception `exception`
@@ -353,6 +359,7 @@ impl std::fmt::Display for SeqDbError {
                 f.write_str(&String::from_utf8_lossy(message))
             }
             SeqDbError::Range(message) | SeqDbError::Internal(message) => f.write_str(message),
+            SeqDbError::Rank(error) => write!(f, "{error}"),
             SeqDbError::Open { path, source } | SeqDbError::Io { path, source } => {
                 write!(f, "{}: {}", path.display(), source)
             }
@@ -494,7 +501,10 @@ impl SeqDbError {
                 path: map_path(path),
                 message,
             },
-            other @ (SeqDbError::Range(_) | SeqDbError::Internal(_) | SeqDbError::Ncbi(_)) => other,
+            other @ (SeqDbError::Range(_)
+            | SeqDbError::Internal(_)
+            | SeqDbError::Ncbi(_)
+            | SeqDbError::Rank(_)) => other,
         }
     }
 
@@ -564,6 +574,7 @@ impl SeqDbError {
             SeqDbError::Range(message) => SeqDbError::Range(message.clone()),
             SeqDbError::Internal(message) => SeqDbError::Internal(message.clone()),
             SeqDbError::Ncbi(exception) => SeqDbError::Ncbi(exception.clone()),
+            SeqDbError::Rank(error) => SeqDbError::Rank(*error),
             SeqDbError::TaxdbThrows {
                 path,
                 reason,
@@ -628,6 +639,12 @@ impl SeqDbError {
             SeqDbError::TaxdbThrows { exception, .. } => Some(exception.as_ref()),
             _ => None,
         }
+    }
+}
+
+impl From<crate::seqid::rank::RankError> for SeqDbError {
+    fn from(error: crate::seqid::rank::RankError) -> Self {
+        SeqDbError::Rank(error)
     }
 }
 
@@ -780,6 +797,7 @@ impl SeqDbError {
             | SeqDbError::Range(_)
             | SeqDbError::Internal(_)
             | SeqDbError::Ncbi(_)
+            | SeqDbError::Rank(_)
             | SeqDbError::TaxdbThrows { .. } => None,
         }
     }

@@ -772,7 +772,7 @@ fn found_as_copy(db: &SeqDb, oid: u32) -> Result<Found, crate::seqdb::SeqDbError
     let SequenceHeader::Parsed(set) = db.read_header_of_oid(oid)? else {
         return Ok(Found::Nothing);
     };
-    let Some(id) = set.alignment_id() else {
+    let Some(id) = set.alignment_id()? else {
         return Ok(Found::Nothing);
     };
     let Some(&found) = db.seqid_lookup()?.seqid_to_oids(id, false)?.first() else {
@@ -833,7 +833,7 @@ fn formatter_kept(
                 db.read_header_of_oid(hsp_list.oid)?
             };
             Ok(match header {
-                crate::seqdb::SequenceHeader::Parsed(set) => set.alignment_id().cloned(),
+                crate::seqdb::SequenceHeader::Parsed(set) => set.alignment_id()?.cloned(),
                 crate::seqdb::SequenceHeader::Ordinal(_) => None,
             })
         }),

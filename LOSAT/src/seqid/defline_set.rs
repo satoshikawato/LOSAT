@@ -17,7 +17,8 @@ use std::collections::BTreeSet;
 
 use super::label::{bare, content, fasta, first_gi, format_label, number, seqid_list_string};
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId};
-use super::rank::unmigrated::{best_rank_score, find_best, text_score};
+use super::rank::unmigrated::{find_best, text_score};
+use super::rank::RankError;
 
 /// One `Blast-def-line`, every member decoded (`seqid::ber::decode_full_set`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -160,14 +161,18 @@ impl DeflineSet {
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqinfosrc_aux.cpp:51-69
     /// The subject Seq-id of the sequence's Seq-aligns (outfmt 8, 9, 11, 12 print it; NCBI's
     /// formatters find the subject by it): the first GI of any definition line, else the first
-    /// id of the first definition line. `None` for a set without ids.
-    pub fn alignment_id(&self) -> Option<&ParsedSeqId> {
-        let best = find_best(self.ids(), best_rank_score)?;
-        if best.gi().is_some() {
+    /// id of the first definition line. `None` for a set without ids; `Err` for a set with a GI in
+    /// a run whose rank of a `gi` is unreadable (`seqid::rank::RankError`), where NCBI's search
+    /// stops before its reports.
+    pub fn alignment_id(&self) -> Result<Option<&ParsedSeqId>, RankError> {
+        let Some(best) = super::rank::find_best(self.ids(), super::rank::best_rank_score)? else {
+            return Ok(None);
+        };
+        Ok(if best.gi().is_some() {
             Some(best)
         } else {
             self.ids().next()
-        }
+        })
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:1328-1359

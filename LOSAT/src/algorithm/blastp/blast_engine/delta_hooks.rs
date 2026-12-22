@@ -948,11 +948,15 @@ impl DomainSide {
             .read_header_of_oid(oid)
             .map_err(|error| anyhow!("{error}"))?;
         let id = match header {
-            SequenceHeader::Parsed(set) => set.alignment_id().cloned().ok_or_else(|| {
-                anyhow!(
-                    "a domain whose header has no Seq-id is not supported by LOSAT's DELTABLAST"
-                )
-            })?,
+            SequenceHeader::Parsed(set) => set
+                .alignment_id()
+                .map_err(|error| crate::cli::NativeError::rank("deltablast", &error))?
+                .cloned()
+                .ok_or_else(|| {
+                    anyhow!(
+                        "a domain whose header has no Seq-id is not supported by LOSAT's DELTABLAST"
+                    )
+                })?,
             SequenceHeader::Ordinal(_) => ParsedSeqId::General(Dbtag {
                 db: b"BL_ORD_ID".to_vec(),
                 tag: ObjectId::Id(oid as i32),

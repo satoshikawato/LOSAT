@@ -366,7 +366,9 @@ fn the_seq_align_id_lookup_finds_the_sequence_ncbi_finds_first() {
         let found: Vec<Option<u32>> = (0..db.num_seqs())
             .map(|ordinal| {
                 let set = db.defline_set(ordinal).unwrap();
-                lookup.seqid_to_oid(set.alignment_id().unwrap()).unwrap()
+                lookup
+                    .seqid_to_oid(set.alignment_id().unwrap().unwrap())
+                    .unwrap()
             })
             .collect();
         assert_eq!(found, want, "{name}");
@@ -384,7 +386,9 @@ fn the_seq_align_id_lookup_finds_the_sequence_ncbi_finds_first() {
     let lookup = db.seqid_lookup().unwrap();
     let set = db.defline_set(0).unwrap();
     assert_eq!(
-        lookup.seqid_to_oid(set.alignment_id().unwrap()).unwrap(),
+        lookup
+            .seqid_to_oid(set.alignment_id().unwrap().unwrap())
+            .unwrap(),
         Some(1)
     );
 }

@@ -5688,6 +5688,7 @@ fn the_organism_report_ends_before_a_line_without_a_seq_id_and_a_set_without_any
     };
     assert!(ParsedSubject::new(none)
         .unwrap_err()
+        .to_string()
         .contains("internal error"));
 }
 

@@ -4920,6 +4920,43 @@ pub struct RecordXmlIds {
     pub listed_accession: Option<Vec<u8>>,
 }
 
+/// Why [`ParsedSubject::new`] makes no subject of a set: LOSAT's refusal of it (`Refused`, the
+/// reason that `algorithm::common::database::parsed_refusal` reports), or a failed rank of a `gi`
+/// for its Seq-align id (`Rank`: an unreadable `SEQ_ID_*` value, NCBI's end of the search,
+/// `cli::NativeError::rank`).
+#[derive(Debug)]
+pub enum SubjectRefusal {
+    Refused(String),
+    Rank(crate::seqid::rank::RankError),
+}
+
+impl From<&str> for SubjectRefusal {
+    fn from(reason: &str) -> Self {
+        Self::Refused(reason.to_owned())
+    }
+}
+
+impl From<String> for SubjectRefusal {
+    fn from(reason: String) -> Self {
+        Self::Refused(reason)
+    }
+}
+
+impl From<crate::seqid::rank::RankError> for SubjectRefusal {
+    fn from(error: crate::seqid::rank::RankError) -> Self {
+        Self::Rank(error)
+    }
+}
+
+impl std::fmt::Display for SubjectRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Refused(reason) => f.write_str(reason),
+            Self::Rank(error) => write!(f, "{error}"),
+        }
+    }
+}
+
 impl ParsedSubject {
     // NCBI reference (598d8ae6): c++/src/objtools/data_loaders/blastdb/bdbloader.cpp:390-395
     // NCBI's formatters find the subject's sequence again from its Seq-align id, by the lookup that
@@ -4945,7 +4982,7 @@ impl ParsedSubject {
     /// (`has_lineless_line`). A set without any Seq-id gets no Seq-align
     /// (`algorithm::common::database::SeqAligned` drops its hits before the reports), so it never
     /// comes here: LOSAT's internal error.
-    pub fn new(set: DeflineSet) -> Result<Self, String> {
+    pub fn new(set: DeflineSet) -> Result<Self, SubjectRefusal> {
         Self::of_seq_align_id(set, None)
     }
 
@@ -4954,7 +4991,10 @@ impl ParsedSubject {
     /// (`None`: the Seq-align id that NCBI's search programs give it, `DeflineSet::alignment_id`):
     /// blast_formatter's loads by the ids that an archive holds, a Seq-align's subject id or a
     /// query location's id, which can be another line's.
-    pub fn of_seq_align_id(set: DeflineSet, id: Option<&ParsedSeqId>) -> Result<Self, String> {
+    pub fn of_seq_align_id(
+        set: DeflineSet,
+        id: Option<&ParsedSeqId>,
+    ) -> Result<Self, SubjectRefusal> {
         if set
             .deflines
             .iter()
@@ -4962,7 +5002,11 @@ impl ParsedSubject {
         {
             return Err("has a stored Seq-id with a byte outside ' ' to '~' (NCBI BLAST+ shows it as '#' and writes an error message each time it reads the definition line)".into());
         }
-        let Some(alignment_id) = id.or_else(|| set.alignment_id()).cloned() else {
+        let alignment_id = match id {
+            Some(id) => Some(id),
+            None => set.alignment_id()?,
+        };
+        let Some(alignment_id) = alignment_id.cloned() else {
             return Err(
                 "has no Seq-id in any definition line, which gets no Seq-align (internal error)"
                     .into(),

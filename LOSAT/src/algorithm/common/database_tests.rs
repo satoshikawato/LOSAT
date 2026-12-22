@@ -583,7 +583,9 @@ fn a_copy_has_the_same_letters_and_definition_lines_but_for_taxids() {
             }
             _ => panic!("parsed Seq-ids"),
         };
-        HeaderReader::new(db, false).copy_of(&subject, a, b)
+        HeaderReader::new(db, false)
+            .copy_of(&subject, a, b)
+            .unwrap()
     };
     // pjoin_ax: a (r1 0, r2 1, r3 2), x (r1 3, r3 4).
     let ax = open("pjoin_ax");

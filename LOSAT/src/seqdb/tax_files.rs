@@ -196,6 +196,21 @@ pub fn acc_case_variant_oids<R: ReadAt + ?Sized>(
     Ok(oids)
 }
 
+/// Whether a key of the `acc2oid` database `db` of `ndb` starts with `prefix` in any case of its
+/// ASCII letters: `MDB_SET_RANGE` at `prefix` (`Env::has_key_starting_with`), then at the prefixes
+/// of its case variants that `case_variant_keys` follows only where one is found (every prefix of
+/// a key is found), so a file without such a key is asked once for `prefix` and once for each of
+/// its letters.
+pub fn acc_key_starts_in_any_case<R: ReadAt + ?Sized>(
+    ndb: &Env<R>,
+    db: &crate::seqdb::lmdb_read::Db,
+    prefix: &[u8],
+) -> Result<bool, ReadError> {
+    Ok(ndb.has_key_starting_with(db, prefix)?
+        || !case_variant_keys(prefix, 0, |variant| ndb.has_key_starting_with(db, variant))?
+            .is_empty())
+}
+
 /// The strings other than `acc` that differ from it only in the case of ASCII letters at or after
 /// byte `from` and whose every prefix that leaves `acc`'s letters `has_prefix` finds (a key
 /// starts with it), in byte order: the candidates for keys of a case variant of `acc`. Along
@@ -337,14 +352,15 @@ pub struct TaxOids {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb_lmdb.cpp:558-589
 /// All taxids with a key in the `.ntf` (`GetDBTaxIds`), in key order (`memcmp` of the LE bytes,
-/// i.e. unsorted as numbers).
+/// i.e. unsorted as numbers). Only the keys are read, as NCBI reads them: a value (an offset into
+/// the `.nto`) is never opened.
 pub fn get_db_tax_ids<R: ReadAt + ?Sized>(ntf: &Env<R>) -> Result<Vec<i32>, TaxError> {
     let db = ntf
         .open_db(b"taxid2offset")
         .map_err(TaxError::lookup)?
         .ok_or(TaxError::NoTaxInfo)?;
     let mut out = Vec::new();
-    ntf.for_each(&db, |k, _| {
+    ntf.for_each_key(&db, |k| {
         let a: [u8; 4] = k
             .try_into()
             .map_err(|_| format!("taxid2offset key of {} bytes, expected 4", k.len()))?;

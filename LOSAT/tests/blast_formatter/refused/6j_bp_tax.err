@@ -1,0 +1,1 @@
+Error: subject Seq-id lcl|nowhere is a local or SRA Seq-id that neither the request nor the database holds, by which NCBI BLAST+'s scope gets no Bioseq; NCBI BLAST+ prints an uninitialised staxid in the row when it is the first row of a query's report (a different number in each run), which is not supported by LOSAT's BLAST_FORMATTER

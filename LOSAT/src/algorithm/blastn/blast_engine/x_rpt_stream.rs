@@ -66,10 +66,11 @@
 //!   (`context_statistics::setup_failure` -> `ErrorAfterBatchReports`) follow the same path, so
 //!   both stream on and stream off write the reports of the batches before and then the refusal,
 //!   matching NCBI. Tabular row stops (`FailedLookupRefusal`, including a subject set's failed
-//!   tabular id from `tabular_subject_ids`) are met while writing the rows in query order
+//!   tabular id from `tabular_subject_ids`, and NCBI's alignment exception,
+//!   `report::tabular::RowStopKind::UnresolvedRow`) are met while writing the rows in query order
 //!   (`report::tabular::row_stop_end`), so both stream on and stream off write the reports of the
 //!   batches before, the stopping batch's posts and report bytes up to the stopping field, and
-//!   then the refusal, matching NCBI. Any other error that LOSAT
+//!   then the refusal or the exception, matching NCBI. Any other error that LOSAT
 //!   raises where NCBI would not stop (LOSAT's other refusals: stored title, ambiguity data,
 //!   prefetch, parsed Seq-id, taxonomy record, and the like) is written without the reports of the
 //!   batches before by the off path, and after them with the switch (drop-in DECISIONS 44: as NCBI
@@ -269,6 +270,9 @@ pub(super) struct Written<'a> {
     /// The hits of the `-subject` records in the batches so far, this call's added by the call
     /// (`db_subject::RecordHits`; `None`: the off path's one call, which holds its own).
     pub(super) record_hits: Option<&'a mut crate::report::db_subject::RecordHits>,
+    /// The call's own SAM documents (outfmt 17) take its records and are not written: the off
+    /// path's call before a batch at which the run stops with no SAM bytes (`SamAtStop::Unwritten`).
+    pub(super) sam_unwritten: bool,
 }
 
 /// What `check` found where the switch acts: the subject values made once (a subject set of a
@@ -420,6 +424,7 @@ impl Stream {
             xml: self.xml.as_ref(),
             continues: !epilog,
             record_hits: Some(&mut self.record_hits),
+            sam_unwritten: false,
         };
         let result = write(outputs, written);
         if !epilog {
@@ -446,6 +451,15 @@ impl Stream {
             writer.flush()?;
             Ok(())
         })
+    }
+
+    /// Drops the run's SAM document with the records of the batches taken so far, so that
+    /// `finish_sam` writes no bytes: the run stops at a batch's refusal of a `-subject` find
+    /// (`SamAtStop::Unwritten`; line RG-XT item X7-6).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn drop_sam(&mut self) {
+        self.sam = None;
     }
 }
 
@@ -535,7 +549,7 @@ impl Drop for Stream {
         }
         let off = self.off.map_or("none", Off::name);
         if std::env::var_os("LOSAT_X_STATS").is_some() {
-            eprintln!(
+            crate::report::ostream::diag_line!(
                 "[X_STATS] RPTSTREAM batches={} queries={} off={off} one_batch={} check_s={:.4}",
                 self.batches,
                 self.queries,

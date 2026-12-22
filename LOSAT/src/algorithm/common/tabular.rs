@@ -74,6 +74,11 @@ pub(crate) enum TabularSubjects<'a> {
         /// The records, by subject index: the Seq-align id (`FastaRecord::local_id`) of one whose
         /// lookup fails (`None` in `ids`) and the first word of the title that `sall*` print.
         records: &'a [FastaRecord],
+        /// The queries whose Bioseqs NCBI's scope finds for records, by the call's query and the
+        /// subject index as the ordinal (`report::query_bioseq::check` of a `-subject` run, line
+        /// RG-XT item X7-6): such a row shows the query's, as `Database`'s `seen` does
+        /// (`TabularSubjects::values_for`). The default finds none: the rows are the records'.
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
     },
     /// The reported sequences of a database: their tabular ids (`saccver`,
     /// `common::database::tabular_subject_ids`), ordinal ids, records (with
@@ -495,15 +500,20 @@ pub(crate) fn default_failure(
 }
 
 impl<'a> TabularSubjects<'a> {
-    /// What LOSAT's refusal at a row of subject `s_idx` where NCBI has no result
-    /// (`report::tabular::RowStop`) says of it: a `-subject` record's title
+    /// How the end of the run at a row of subject `s_idx` where NCBI has no result
+    /// (`report::tabular::RowStop`) names it (`report::tabular::StoppedSubject`): a `-subject`
+    /// record's title
     /// (`report::tabular::failed_record_title`), or the database sequence and the load that throws
     /// or its definition line without a Seq-id (`report::tabular::failed_database_subject`).
     #[cold]
-    pub(crate) fn stopped_subject(&self, s_idx: usize, lineless: bool) -> String {
+    pub(crate) fn stopped_subject(
+        &self,
+        s_idx: usize,
+        lineless: bool,
+    ) -> crate::report::tabular::StoppedSubject {
         match *self {
             TabularSubjects::Records { records, .. } => {
-                crate::report::tabular::failed_record_title(s_idx, records[s_idx].shown_id())
+                crate::report::tabular::StoppedSubject::record(s_idx, records[s_idx].shown_id())
             }
             TabularSubjects::Database {
                 ordinals,
@@ -511,7 +521,7 @@ impl<'a> TabularSubjects<'a> {
                 parsed,
                 loads,
                 ..
-            } => crate::report::tabular::failed_database_subject(
+            } => crate::report::tabular::StoppedSubject::database(
                 oids.oid(ordinals[s_idx]),
                 loads.thrown(s_idx),
                 parsed.get(s_idx).and_then(Option::as_deref),
@@ -571,21 +581,24 @@ impl<'a> TabularSubjects<'a> {
     }
 
     /// The query Bioseq that NCBI's scope finds for subject `s_idx` in the report of the call's
-    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`; none for a subject set).
+    /// query `q_idx` (`report::query_bioseq::FoundFrom::of`): by the database sequence's ordinal
+    /// id, or by the `-subject` record's subject index (line RG-XT item X7-6). One test where no
+    /// scope finds one.
     pub(crate) fn seen_at(
         &self,
         q_idx: usize,
         s_idx: usize,
     ) -> Option<&'a crate::report::shown_bioseq::FoundBioseq> {
-        match *self {
-            TabularSubjects::Records { .. } => None,
-            TabularSubjects::Database { ordinals, seen, .. } => {
-                if !seen.any() {
-                    return None;
-                }
-                seen.of(q_idx, *ordinals.get(s_idx)?)
-            }
+        let (TabularSubjects::Records { seen, .. } | TabularSubjects::Database { seen, .. }) =
+            *self;
+        if !seen.any() {
+            return None;
         }
+        let ordinal = match *self {
+            TabularSubjects::Records { .. } => u32::try_from(s_idx).ok()?,
+            TabularSubjects::Database { ordinals, .. } => *ordinals.get(s_idx)?,
+        };
+        seen.of(q_idx, ordinal)
     }
 
     /// `values` of subject `s_idx` in the report of the call's query `q_idx`: the values of the
@@ -627,6 +640,7 @@ impl<'a> TabularSubjects<'a> {
                 length,
                 parsed,
                 records,
+                seen: _,
             } => {
                 let length = if spec.has(TabularField::SubjectLength) {
                     length(s_idx)
@@ -861,3 +875,7 @@ pub(crate) fn write_tax_report(
     write_report(writer, warnings, queries, &report)?;
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "tabular_tests.rs"]
+mod tests;

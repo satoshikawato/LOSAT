@@ -61,6 +61,7 @@ pub(crate) static TOOL: Tool = Tool {
     refusal_name: PROGRAM,
     help: HELP,
     post_prefix: None,
+    ncbi_version: crate::wording::NCBI_VERSION,
     components: &[],
     help_full: None,
     short_description: None,
@@ -128,7 +129,27 @@ pub(crate) fn check_in(
 }
 
 pub(crate) use archive::{archive_databases, ArchiveDatabases};
-pub(crate) use formatting::{formats_before_database, reads_subject_sequences};
+pub(crate) use formatting::{
+    formats_before_database, reads_subject_sequences, DatabaseReads, SubjectReads,
+};
+pub(crate) use search_program::ProgramType;
+
+// No NCBI counterpart: the `-logfile` check (`report::log_inputs::db_use`, line WQA D35, WQA
+// DECISIONS 62) reads what the run's formats look up in the taxonomy name database, as the native
+// open trace shows it.
+/// Whether blast_formatter's `-outfmt` `value` makes its report look every taxid of a `-subject`
+/// search object up in NCBI's taxonomy name database: the organism report (`-outfmt 18`, picked by
+/// the same number in `archive`, `organism.rs` looks each subject's taxids up) and the tabular
+/// reports with the plural names (`TabularSpec::looks_up_every_taxid`). The reports that read a
+/// database's subjects look their names up as they read them (`seqdb::DbUse` of
+/// [`reads_subject_sequences`]).
+pub(crate) fn outfmt_looks_up_every_taxid(value: &[u8]) -> bool {
+    crate::blastinput::app::parse_formatting_string(value).is_ok_and(|choice| {
+        choice.number == crate::blastinput::app::output_format::TAX_FORMAT
+            || crate::report::tabular::TabularSpec::of_formatter(&choice)
+                .is_some_and(|spec| spec.looks_up_every_taxid())
+    })
+}
 
 // No NCBI counterpart: LOSAT Web checks `-logfile` against the input names the run opens for
 // reading, so a `-logfile` naming `-archive` (even when missing) or a file of a database that the
@@ -138,7 +159,7 @@ pub(crate) use formatting::{formats_before_database, reads_subject_sequences};
 /// The input file names that a `blast_formatter` run with `words` opens for reading:
 /// `(for_logfile, for_out)`: `-archive` and the files of the databases of its objects
 /// ([`archive_databases`], `log_inputs::tool_database_files`), as the command line's check
-/// (`log_inputs::check_disk_logfile`).
+/// (`log_inputs::check_disk_logfile_with`).
 pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
     let mut for_logfile = Vec::new();
     let mut archive = ArchiveDatabases::default();
@@ -150,14 +171,36 @@ pub(crate) fn read_files<S: AsRef<OsStr> + Clone>(words: &[S]) -> (Vec<Vec<u8>>,
             }
         }
     });
-    let archive_use = archive.use_of(crate::report::log_inputs::db_use(TOOL.program, words));
+    let (run_use, lookups) = crate::report::log_inputs::db_use(TOOL.program, words);
     for_logfile.extend(crate::report::log_inputs::tool_database_files(
         TOOL.program,
         words,
         &archive.databases,
-        archive_use,
+        archive.use_of(run_use),
+        lookups,
     ));
     (for_logfile, Vec::new())
+}
+
+/// The XInclude format of a `blast_formatter` run with `words` that writes it to a file, with that
+/// file: `Some((13 or 14, -out))` when `-outfmt` reads as outfmt 13 or 14 (`parse_formatting_string`)
+/// and `-out` names a file (neither empty nor `-`, as the report opens it,
+/// `structured::Document::open`), whose name the side files follow (`blast_xml2::FsSideFiles`).
+/// No NCBI counterpart: LOSAT Web gives the files of such a run as one ZIP archive (web/adapter
+/// `tool::ToolFiles`, line WUX's W5-b, 2026-12-15).
+pub(crate) fn xinclude_output<S: AsRef<OsStr>>(words: &[S]) -> Option<(i32, OsString)> {
+    use crate::blastinput::app::{output_format, parse_formatting_string};
+    let (mut outfmt, mut out) = (None, None);
+    crate::ncbi_app::args::scan_argv(TOOL.program, words, |name, value| match name {
+        "outfmt" => outfmt = value.map(OsStr::to_os_string),
+        "out" => out = value.map(OsStr::to_os_string),
+        _ => {}
+    });
+    let number = parse_formatting_string(outfmt?.as_encoded_bytes())
+        .ok()?
+        .number;
+    let out = out.filter(|out| !out.is_empty() && out != "-")?;
+    matches!(number, output_format::JSON | output_format::XML2).then_some((number, out))
 }
 
 /// The command line of a run that formats an archive (`format_archive`), as `PrintFormattedOutput`

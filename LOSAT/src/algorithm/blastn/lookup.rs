@@ -1198,7 +1198,7 @@ pub fn build_pv_direct_lookup(
     if debug_mode {
         let offsets_bytes = (table_size + 1) * std::mem::size_of::<u32>();
         let pv_bytes = pv_size * PV_ARRAY_BYTES;
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG] build_pv_direct_lookup: word_size={}, table_size={} ({:.1}MB offsets), pv_size={} ({:.1}KB), pv_array_bts={}",
             safe_word_size,
             table_size,
@@ -1350,7 +1350,7 @@ pub fn build_pv_direct_lookup(
 
     if debug_mode {
         let hits_bytes = hits.len() * std::mem::size_of::<u32>();
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG] build_pv_direct_lookup: total_positions={}, ambiguous_skipped={} ({:.1}%), dust_skipped={} ({:.1}%)",
             total_positions,
             ambiguous_skipped,
@@ -1358,7 +1358,7 @@ pub fn build_pv_direct_lookup(
             dust_skipped,
             100.0 * dust_skipped as f64 / total_positions.max(1) as f64
         );
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG] build_pv_direct_lookup: kmers_added={}, non_empty_buckets={}, hits_bytes={:.1}MB",
             total_hits,
             non_empty_count,
@@ -1396,7 +1396,7 @@ pub fn build_na_lookup(
     if debug_mode {
         let backbone_bytes = table_size * std::mem::size_of::<NaLookupBackboneCell>();
         let pv_bytes = ((table_size >> PV_ARRAY_BTS) + 1) * PV_ARRAY_BYTES;
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG] build_na_lookup: word_length={}, lut_word_length={}, table_size={} ({:.1}MB backbone), pv_size={} ({:.1}KB)",
             word_length,
             lut_word_length,
@@ -1543,7 +1543,7 @@ pub fn build_na_lookup(
 
     if debug_mode {
         let overflow_bytes = overflow.len() * std::mem::size_of::<u32>();
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG] build_na_lookup: total_positions={}, ambiguous_skipped={} ({:.1}%), dust_skipped={} ({:.1}%), non_empty_buckets={}, overflow_bytes={:.1}MB, longest_chain={}",
             total_positions,
             ambiguous_skipped,
@@ -1686,7 +1686,7 @@ fn build_mb_lookup(
     let x_on_pool = if x_csr_layout {
         None
     } else {
-        x_mb_lookup_par::parts(db_word_counts.is_none() && !debug_mode)
+        x_mb_lookup_par::parts(!debug_mode, db_word_counts.is_some())
     };
     let mut x_filled = x_mb_lookup_par::FillStats::default();
     if x_csr_layout {
@@ -1721,6 +1721,10 @@ fn build_mb_lookup(
         x_filled = x_mb_lookup_par::fill(
             x_parts,
             &x_words,
+            db_word_counts.map(|counts| x_mb_lookup_par::WordCounts {
+                counts,
+                max: max_db_word_count,
+            }),
             x_mb_lookup_par::Tables {
                 hashtable: &mut hashtable[..x_table_words],
                 next_pos: &mut next_pos,
@@ -1809,7 +1813,7 @@ fn build_mb_lookup(
     if debug_mode {
         let hashtable_bytes = table_size * std::mem::size_of::<u32>();
         let next_pos_bytes = next_pos.len() * std::mem::size_of::<u32>();
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG] build_mb_lookup: lut_word_length={}, total_positions={}, ambiguous_skipped={}, hashtable={:.1}MB, next_pos={:.1}MB, longest_chain={}",
             lut_word_length,
             total_positions,
@@ -1888,9 +1892,10 @@ pub(crate) fn build_two_stage_lookup_kept(
     let debug_mode = crate::utils::xdiag::var("BLEMIR_DEBUG").is_ok();
 
     if debug_mode {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[DEBUG] build_two_stage_lookup: word_length={}, lut_word_length={}",
-            word_length, lut_word_length
+            word_length,
+            lut_word_length
         );
     }
 

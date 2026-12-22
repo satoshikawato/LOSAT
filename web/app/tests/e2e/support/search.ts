@@ -3,7 +3,7 @@
 // results screen's Outputs view shows them.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { describeBrowserThreads } from './browser-threads';
 import { REPOSITORY } from './harness-server';
 import { navigate } from './navigate';
@@ -18,18 +18,21 @@ export const fasta = (path: string): Buffer => readFileSync(join(REPOSITORY, 'LO
 export type DescribedPanel = 'search-panel' | 'wm-panel' | 'ms-panel' | 'mk-panel' | 'bf-panel';
 
 /**
- * How long a test waits for the engine to answer a panel's describe (`described`). The first describe of a page starts
- * the engine (the Data worker's session and the serial reactor fetched and compiled), so its time follows the machine's
- * load: 30 s ran out for the search form under a local load average of 36-97 (masking-tool.spec.ts, WW4c R1 Firefox and
- * WW4c final WebKit) where the same test passed alone, and the tool tabs had waited 60 s.
+ * How long a test waits for the engine to answer a panel's describe (`described`). In a build with the engine, the first
+ * describe of a page starts it: the Data worker fetches and compiles its serial reactor (without waiting for the session's
+ * storage since line WUX's fix of 2026-12-06). A build without it (the e2e tests' default; CI runs them with the engine
+ * too) answers from the FakeEngine on the page's thread, and starts nothing in the Data worker: there `described` says
+ * nothing of the Data worker. Its time follows the machine's load: 30 s ran out for the search form under a local load
+ * average of 36-97 (masking-tool.spec.ts, WW4c R1 Firefox and WW4c final WebKit) where the same test passed alone, and the
+ * tool tabs had waited 60 s.
  */
 export const ENGINE_DESCRIBE_TIMEOUT = 60_000;
 
 /**
  * Waits until the engine has answered the describe of `panel` (the search form's program, or a tool tab's `-xmlhelp`):
  * `answered` accepts either answer, `ready` or `failed` waits for that one. The one wait for the engine's describe in the
- * e2e tests (`ENGINE_DESCRIBE_TIMEOUT`). The search form's describe comes after the page opens (the Data worker starts
- * its session and loads the serial reactor first: up to a second in Firefox) or the mode changes, and its help and task
+ * e2e tests (`ENGINE_DESCRIBE_TIMEOUT`). The search form's describe comes after the page opens (with the engine, once the
+ * Data worker has loaded its serial reactor) or the mode changes, and its help and task
  * move every control below "Task Selection" down. A click on such a control while it moves is lost: Firefox and WebKit
  * press and release some 20-300 ms apart, Playwright checks the target at the press only, and the release lands on the
  * panel (WF1, losat-baselines/web-flaky-20261016).
@@ -75,9 +78,28 @@ export async function checked(page: Page, panel: CheckedPanel, answer: CheckAnsw
 }
 
 /** Opens the application at its search form, once the form no longer moves (`described`). */
-export async function openSearch(page: Page): Promise<void> {
-  await navigate(page, '/');
+export async function openSearch(page: Page, waitUntil?: 'load' | 'domcontentloaded'): Promise<void> {
+  await navigate(page, '/', waitUntil);
   await described(page);
+}
+
+export type ToolTabName = 'windowmasker' | 'masking' | 'makeblastdb' | 'blast-formatter';
+export type ToolTabId = `tab-${ToolTabName}`;
+
+/** Opens the top-level Tools tab and chooses one of its tool sub-tabs. */
+export async function openToolTab(page: Page, tab: ToolTabName | ToolTabId): Promise<void> {
+  const testid = tab.startsWith('tab-') ? tab : `tab-${tab}`;
+  await page.getByTestId('tab-tools').click();
+  await page.getByTestId(testid).click();
+  await expect(page.getByTestId(testid)).toHaveAttribute('aria-selected', 'true');
+}
+
+/** Shows Hits and brings the Dot Plot section into view so its canvas mounts. */
+export async function showDotPlot(page: Page): Promise<void> {
+  await page.getByTestId('results-view-hits').click();
+  const section = page.getByTestId('results-dotplot');
+  await section.scrollIntoViewIfNeeded();
+  await expect(section.getByTestId('dotplot-canvas')).toBeVisible();
 }
 
 /** Waits until input source `index` of a role is read, and its engine check (if any) has answered. */
@@ -106,6 +128,17 @@ export async function openFiles(
     files.map((file) => ({ name: file.name, mimeType: 'text/plain', buffer: Buffer.from(file.text) })),
   );
   for (let i = 0; i < files.length; i++) await settled(page, role, before + i);
+}
+
+/**
+ * Opens FASTA files in WindowMasker (`wm`) or Masking (`ms`), and waits until all of the form are read: until then Run LOSAT
+ * can start no run and say "Wait until the opened files finish reading." (application/fasta-tool-draft.ts, `runInputs`).
+ */
+export async function openToolFasta(page: Page, prefix: 'wm' | 'ms', files: Parameters<Locator['setInputFiles']>[0]): Promise<void> {
+  await page.getByTestId(`${prefix}-fasta-files`).setInputFiles(files);
+  const items = page.getByTestId(`${prefix}-fasta-list`).locator('[data-status]');
+  await expect(items).not.toHaveCount(0);
+  await expect(items.and(page.locator(':not([data-status="ready"])'))).toHaveCount(0, { timeout: 60_000 });
 }
 
 /** Opens the record list of a source (it starts closed). */
@@ -202,7 +235,7 @@ export async function chooseRun(page: Page, run: number): Promise<void> {
 export async function showOutput(page: Page, run: number, format: 0 | 6 | 7, choose = true): Promise<void> {
   if (choose) await chooseRun(page, run);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId(`format-${format}`).click();
+  await page.getByTestId('output-format').selectOption(String(format));
   await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `${run}:${format}`);
 }
 

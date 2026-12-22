@@ -1,0 +1,24 @@
+{
+  "version": "1.2",
+  "dbname": "pb3",
+  "dbtype": "Protein",
+  "db-version": 5,
+  "description": "pb3.faa",
+  "number-of-letters": 39,
+  "number-of-sequences": 2,
+  "last-updated": "2026-12-05T07:15:00",
+  "number-of-volumes": 1,
+  "bytes-total": 49545,
+  "bytes-to-cache": 146,
+  "files": [
+    "pb3.pdb",
+    "pb3.phr",
+    "pb3.pin",
+    "pb3.pog",
+    "pb3.pos",
+    "pb3.pot",
+    "pb3.psq",
+    "pb3.ptf",
+    "pb3.pto"
+  ]
+}

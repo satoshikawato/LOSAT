@@ -23,26 +23,30 @@
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1606-1626
 
+use crate::core::subject_pos::SubjectPos;
 use anyhow::Result;
 
 use super::blast_engine::TblastxHsp;
 use super::report::SubjectLetters;
 use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
-use crate::blastinput::seq_range::Placements;
+use crate::blastinput::seq_range::{KeptSearched, Placements};
 use crate::report::query_warnings::QueryWarnings;
-use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
+use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord, NO_USE_THIS_SEQID};
 use crate::report::seqid::SeqId;
 use crate::report::serial::{write_query_to, SerialFormat};
 
 /// The subjects of a TBLASTX search as the Seq-aligns name them: the records of `-subject`
-/// (`Subject_N`) with their `-subject_loc` placements, or a database's reported sequences by
+/// (`Subject_N`) with their `-subject_loc` placements and the pairs whose Seq-aligns that remap
+/// keeps at the searched coordinates (`kept`, line WUX item D-59-3), or a database's reported
+/// sequences by
 /// rank (`ordinals`) with the database's title, named by their Seq-align ids where they have
 /// parsed Seq-ids (`parsed`, by rank; empty without them).
 pub(crate) enum SeqalignSubjects<'a> {
     Records {
         records: &'a [FastaRecord],
         placements: &'a Placements,
+        kept: &'a KeptSearched,
     },
     Database {
         ordinals: &'a [u32],
@@ -70,6 +74,19 @@ impl<'a> SeqalignSubjects<'a> {
             ),
         }
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
+    /// The start of subject `s_idx`'s interval in its record by which the Seq-align of its pair
+    /// with the call's query `q_idx` shows it (`Placements::remap_offset`): 0 for a database
+    /// sequence and for a pair that `-subject_loc`'s remap keeps at the searched coordinates.
+    pub(crate) fn record_offset(&self, q_idx: usize, s_idx: usize) -> usize {
+        match self {
+            Self::Records {
+                placements, kept, ..
+            } => placements.remap_offset(kept, q_idx, s_idx),
+            Self::Database { .. } => 0,
+        }
+    }
 }
 
 /// The report records of one query's HSPs (`hits`, in report order, with their engine counts):
@@ -93,15 +110,17 @@ pub(crate) fn query_records_of<'a>(
             last_subject = Some(hit.s_idx);
             let s_idx = hit.s_idx as usize;
             subject_records.push(match subjects {
-                SeqalignSubjects::Records { placements, .. } => SubjectRecord {
+                SeqalignSubjects::Records { .. } => SubjectRecord {
                     id: subjects.seq_id(s_idx),
-                    searched_length: i32::try_from(subject_letters.length(s_idx))?,
-                    offset: i32::try_from(placements.offset(s_idx))?,
-                    use_this_seqid: &[],
+                    searched_length: SubjectPos::try_from(subject_letters.length(s_idx))?,
+                    offset: SubjectPos::try_from(
+                        subjects.record_offset(hit.q_idx as usize, s_idx),
+                    )?,
+                    use_this_seqid: &NO_USE_THIS_SEQID,
                 },
                 SeqalignSubjects::Database { parsed, .. } => SubjectRecord {
                     id: subjects.seq_id(s_idx),
-                    searched_length: i32::try_from(subject_letters.length(s_idx))?,
+                    searched_length: SubjectPos::try_from(subject_letters.length(s_idx))?,
                     offset: 0,
                     use_this_seqid: crate::report::db_subject::use_this_seqid(
                         parsed.get(s_idx).and_then(Option::as_deref),
@@ -114,8 +133,8 @@ pub(crate) fn query_records_of<'a>(
             q_offset: i32::try_from(hit.sort_query_offset)?,
             q_end: i32::try_from(hit.sort_query_end)?,
             q_left_out: 0,
-            s_offset: i32::try_from(hit.sort_subject_offset)?,
-            s_end: i32::try_from(hit.sort_subject_end)?,
+            s_offset: SubjectPos::try_from(hit.sort_subject_offset)?,
+            s_end: SubjectPos::try_from(hit.sort_subject_end)?,
             q_frame: i8::try_from(hit.query_frame)?,
             s_frame: hsp.subject_frame,
             score: hit.raw_score,

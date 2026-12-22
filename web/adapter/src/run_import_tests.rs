@@ -78,7 +78,7 @@ fn run_imported(
         subject_handle,
         words,
         crate::run::data_loaders(words).ok(),
-        |queries, query_end, subjects| run(words, queries, query_end, subjects),
+        |queries, query_end, subjects, ids| run_with_ids(words, queries, query_end, subjects, ids),
     );
     crate::store::release(query_handle).unwrap();
     // A run of `-db` has the subject handle 0, which names no input.
@@ -96,6 +96,253 @@ fn run_imported(
         }
     });
     Ok(streams)
+}
+
+/// Stream `stream` of the last run (`run_imported`, `run`), which a run that failed has too.
+fn emitted_of(stream: u32) -> Vec<u8> {
+    crate::emit::EMITTED.with(|emitted| {
+        let emitted = emitted.borrow();
+        let own = emitted.iter().filter(|(of, _)| *of == stream);
+        own.flat_map(|(_, bytes)| bytes.iter().copied()).collect()
+    })
+}
+
+/// The rows `O.*` whose names `keep` takes, the name, the argv, NCBI's standard error and NCBI's
+/// standard output.
+#[allow(clippy::type_complexity)]
+fn order_rows(keep: impl Fn(&str) -> bool) -> Vec<(String, Vec<String>, String, Vec<u8>)> {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let rows = table
+        .lines()
+        .map(|line| line.split('\t').collect::<Vec<&str>>());
+    rows.filter(|cells| cells[0].starts_with("O.") && keep(cells[0]))
+        .map(|cells| {
+            let words = cells[2].split(' ').map(str::to_string);
+            (
+                cells[0].to_string(),
+                std::iter::once(cells[1].to_string()).chain(words).collect(),
+                String::from_utf8(frozen(cells[5])).unwrap(),
+                frozen(cells[4]),
+            )
+        })
+        .collect()
+}
+
+/// An error of the arguments of a run that imports a strategy comes in the order of
+/// `SetOptionsForSavedStrategy` and after what NCBI's program has written by then (the import's
+/// warnings, the formatting handler's, those of the options that the strategy replaces), against
+/// NCBI BLAST+ 2.17.0's standard error of the same argv: `validate` has all of it in its error, and
+/// a run has the warnings on stream 3 and the error alone, and NCBI's standard output on stream 4:
+/// the error archive of `-outfmt 11` after an error of `-query_loc`, which the run's search writes.
+#[test]
+fn an_error_of_the_arguments_comes_in_the_command_lines_order() {
+    let rows = order_rows(|name| {
+        !name.contains("out")
+            && [
+                ".sub.fmt99",
+                ".only.fmt99",
+                ".queryloc.fmt99",
+                ".queryloc.noquery.f11",
+            ]
+            .iter()
+            .any(|end| name.ends_with(end))
+            || name.starts_with("O.blastn.db.only.useidx.")
+    });
+    assert_eq!(
+        rows.len(),
+        22,
+        "four rows of each program, two of -use_index"
+    );
+    let mut failed = Vec::new();
+    for (name, words, expected, output) in rows {
+        let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+        let handle = register_strategy("order.ss", &std::fs::read(file).unwrap());
+        let words: Vec<&str> = words
+            .iter()
+            .enumerate()
+            .map(|(at, word)| if at == 2 { "order.ss" } else { word.as_str() })
+            .collect();
+        let validated = crate::run::validate(&words).err();
+        if validated.as_deref() != Some(expected.as_str()) {
+            failed.push(format!("{name}: validate: {validated:?}, not {expected:?}"));
+        }
+        // The rows of the arguments before the inputs; a database is not read here.
+        if !name.contains(".db.") {
+            crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+            let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]).err();
+            let written = String::from_utf8(emitted_of(STREAM_DIAGNOSTICS)).unwrap();
+            let whole = format!("{written}{}", run.as_deref().unwrap_or("no error"));
+            if whole != expected || run.is_some_and(|error| error.starts_with("Warning")) {
+                failed.push(format!("{name}: run: {whole:?}, not {expected:?}"));
+            }
+            let archive = emitted_of(crate::emit::STREAM_CUSTOM);
+            if archive != output {
+                failed.push(format!(
+                    "{name}: run's output: {:?}, not {:?}",
+                    String::from_utf8_lossy(&archive),
+                    String::from_utf8_lossy(&output)
+                ));
+            }
+        }
+        files::release(handle).unwrap();
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// TBLASTX writes its messages to the file of `-logfile`: after an import, an error of `-query_loc`
+/// that its search meets is in the file after the import's warnings, with nothing on the standard
+/// error, and the error archive of `-outfmt 11` is its output. NCBI BLAST+ 2.17.0 with the row
+/// `O.tblastx.sub.queryloc.noquery.f11` and `-logfile run.log`: exit status 3, the row's standard
+/// error in the file, the row's standard output; without `-outfmt 11` no output; with `-outfmt 99`
+/// (out of range) or `-outfmt 19` (AIRR, which TBLASTX does not write), which the run refuses
+/// before its search, the same file and no output (LOSAT's command line too; review 4 of line
+/// WPUB's strategy errors, S-a: the file was empty).
+#[test]
+fn tblastxs_logfile_holds_an_error_of_the_query_range_after_an_import() {
+    let rows = order_rows(|name| name == "O.tblastx.sub.queryloc.noquery.f11");
+    let [(name, words, expected, output)] = &rows[..] else {
+        panic!("one row: {rows:?}");
+    };
+    let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+    let handle = register_strategy("logged.ss", &std::fs::read(file).unwrap());
+    let mut logged: Vec<&str> = words.iter().map(String::as_str).collect();
+    logged[2] = "logged.ss";
+    logged.extend(["-logfile", "run.log"]);
+    let at = logged.iter().position(|word| *word == "-outfmt").unwrap();
+    let plain = [&logged[..at], &logged[at + 2..]].concat();
+    let refused = |outfmt| {
+        let mut words = logged.clone();
+        words[at + 1] = outfmt;
+        words
+    };
+    for (words, output) in [
+        (logged.clone(), output.clone()),
+        (plain, Vec::new()),
+        (refused("99"), Vec::new()),
+        (refused("19"), Vec::new()),
+    ] {
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]);
+        assert!(run.is_err(), "{name} {words:?}");
+        assert_eq!(emitted_of(STREAM_DIAGNOSTICS), b"", "{name} {words:?}");
+        let written = crate::zip::read(&emitted_of(STREAM_RUN_FILES));
+        let file = vec![(b"run.log".to_vec(), expected.as_bytes().to_vec())];
+        assert_eq!(written, file, "{name} {words:?}");
+        assert_eq!(
+            emitted_of(crate::emit::STREAM_CUSTOM),
+            output,
+            "{name} {words:?}"
+        );
+    }
+    files::release(handle).unwrap();
+}
+
+/// The thread count, which the command line checks before `-query_loc` (`threads_refused` in
+/// `started_command`): a build without the engine's parallel search, as this crate's tests and the
+/// serial module, refuses 4 threads in LOSAT's own words, which end the run before its search, with
+/// nothing in the file of `-logfile`; with 1 thread the search meets the error of `-query_loc` and
+/// writes it to the file. NCBI BLAST+ 2.17.0 searches with 1 or 4 threads: the file holds that
+/// error (95 bytes), exit status 3.
+#[cfg(not(feature = "threads"))]
+#[test]
+fn a_refused_thread_count_ends_a_run_of_an_import_before_its_query_range() {
+    let file = format!("{}/ss/tblastx.sub.ss", fixtures());
+    let handle = register_strategy("threads.ss", &std::fs::read(file).unwrap());
+    let range = losat::web_adapter::losat_text(
+        "BLAST engine error: Invalid specification of query location (start cannot be larger than stop)\n",
+    )
+    .into_owned();
+    let refused = "unsupported num_threads=4: this build does not support parallel search";
+    for (threads, error, log) in [("1", range.as_str(), range.as_str()), ("4", refused, "")] {
+        let words = [
+            "tblastx",
+            "-import_search_strategy",
+            "threads.ss",
+            "-query_loc",
+            "9-1",
+            "-num_threads",
+            threads,
+            "-logfile",
+            "run.log",
+        ];
+        crate::emit::EMITTED.with(|emitted| emitted.borrow_mut().clear());
+        let run = crate::run::run(&words, &[], &losat::api::QueryEnd::Input, &[]);
+        assert_eq!(run.unwrap_err(), error, "{threads}");
+        assert_eq!(emitted_of(STREAM_DIAGNOSTICS), b"", "{threads}");
+        let written = crate::zip::read(&emitted_of(STREAM_RUN_FILES));
+        let file = vec![(b"run.log".to_vec(), log.as_bytes().to_vec())];
+        assert_eq!(written, file, "{threads}");
+    }
+    files::release(handle).unwrap();
+}
+
+/// The error of a subject input without records comes after the warnings that NCBI's program writes
+/// before it reads the subjects: those of the rows whose `-subject` is a missing file.
+#[test]
+fn an_error_of_the_subjects_comes_after_the_warnings_before_it() {
+    let rows = order_rows(|name| name.ends_with(".sub.descriptions.nosubject"));
+    assert_eq!(rows.len(), 5, "a row of each program");
+    let empty = losat::web_adapter::losat_bytes(b"BLAST engine error: Empty CBlastQueryVector");
+    let empty = String::from_utf8(empty.into_owned()).unwrap();
+    for (name, words, expected, _) in rows {
+        let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+        let handle = register_strategy("subjects.ss", &std::fs::read(file).unwrap());
+        let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+        words[2] = "subjects.ss";
+        let warnings: String = expected
+            .split_inclusive('\n')
+            .take_while(|line| line.starts_with("Warning: ["))
+            .collect();
+        assert!(warnings.contains("num_descriptions"), "{name}: {warnings}");
+        let error = crate::store::register_inputs(&words, b">q\nACGT\n", b"").unwrap_err();
+        assert_eq!(error, format!("{warnings}{empty}"), "{name}");
+        files::release(handle).unwrap();
+    }
+}
+
+/// LOSAT's own refusal of an input (a first line that is an accession) comes after the warnings that
+/// NCBI's program writes before it reads that input, with the command line's `Error: ` before it:
+/// the subjects', and the queries' after those of the options that the strategy replaces. The same
+/// argv without the strategy gives the refusal alone.
+#[test]
+fn a_refusal_of_the_inputs_comes_after_the_warnings_as_the_command_line_writes_it() {
+    let rows = order_rows(|name| name.ends_with(".sub.descriptions.nosubject"));
+    assert_eq!(rows.len(), 5, "a row of each program");
+    let imports = self::rows();
+    let (accession, record): (&[u8], &[u8]) = (b"NP_000001\n", b">r\nACGT\n");
+    for (name, words, expected, _) in rows {
+        let file = words[2].replace("{ss}", &format!("{}/ss", fixtures()));
+        let handle = register_strategy("refused.ss", &std::fs::read(file).unwrap());
+        let mut words: Vec<&str> = words.iter().map(String::as_str).collect();
+        words[2] = "refused.ss";
+        let plain = [&words[..1], &words[3..]].concat();
+        let error_of = |words: &[&str], query: &[u8], subject: &[u8]| {
+            crate::store::register_inputs(words, query, subject).unwrap_err()
+        };
+        let before_subjects: String = expected
+            .split_inclusive('\n')
+            .take_while(|line| line.starts_with("Warning: ["))
+            .collect();
+        let (_, _, _, replaced) = imports
+            .iter()
+            .find(|(program, ..)| program == words[0])
+            .expect("the import of the program's strategy");
+        let replaced = String::from_utf8(frozen(replaced)).unwrap();
+        for (query, subject, warnings) in [
+            (record, accession, before_subjects.clone()),
+            (accession, record, format!("{before_subjects}{replaced}")),
+        ] {
+            let alone = error_of(&plain, query, subject);
+            assert!(alone.contains("is not a defline"), "{name}: {alone}");
+            assert!(!alone.contains("Error: "), "{name}: {alone}");
+            assert_eq!(
+                error_of(&words, query, subject),
+                format!("{warnings}Error: {alone}"),
+                "{name}"
+            );
+        }
+        files::release(handle).unwrap();
+    }
 }
 
 #[test]
@@ -154,6 +401,54 @@ fn a_file_that_is_not_a_strategy_is_the_command_lines_error() {
         .err()
         .unwrap();
     assert!(error.contains("Failed to read search strategy"), "{error}");
+    files::release(handle).unwrap();
+}
+
+/// NCBI's refusal of a strategy is the command line's standard error with its line end: row
+/// `C.blastp.from.psiblast.pssm` (blastp refuses psiblast's strategy of a PSSM, exit status 3).
+#[test]
+fn ncbis_refusal_of_a_strategy_keeps_its_line_end() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let cells: Vec<&str> = table
+        .lines()
+        .find(|line| line.starts_with("C.blastp.from.psiblast.pssm\t"))
+        .expect("the row")
+        .split('\t')
+        .collect();
+    let bytes = std::fs::read(format!("{}/ss/psiblast.pssm.ss", fixtures())).unwrap();
+    let handle = register_strategy("pssm.ss", &bytes);
+    let error = crate::run::parse_imported(&["blastp", "-import_search_strategy", "pssm.ss"])
+        .err()
+        .unwrap();
+    let expected = String::from_utf8(frozen(cells[5])).unwrap();
+    assert!(expected.ends_with('\n'), "{expected}");
+    assert_eq!(error, expected);
+    files::release(handle).unwrap();
+}
+
+/// LOSAT's own refusal of a strategy (blastn refuses blastp's) after the import's warning of
+/// `-use_index true` is the command line's standard error: the warning, `Error: ` and the refusal,
+/// and a line end. Without the warning it is the refusal alone, as other errors of LOSAT's own.
+#[test]
+fn losats_refusal_of_a_strategy_after_the_imports_warning_ends_its_line() {
+    const INDEX_WARNING: &str =
+        "Warning: [blastn] Overriding megablast BLAST DB indexed options in saved strategy\n";
+    let bytes = std::fs::read(format!("{}/ss/blastp.sub.ss", fixtures())).unwrap();
+    let handle = register_strategy("other_program.ss", &bytes);
+    let words = [
+        "blastn",
+        "-import_search_strategy",
+        "other_program.ss",
+        "-parse_deflines",
+    ];
+    let alone = crate::run::parse_imported(&words).err().unwrap();
+    assert!(alone.contains("a search strategy of blastp"), "{alone}");
+    assert!(!alone.contains("Error: "), "{alone}");
+    assert!(!alone.ends_with('\n'), "{alone}");
+    let warned = crate::run::parse_imported(&[&words[..], &["-use_index", "true"]].concat())
+        .err()
+        .unwrap();
+    assert_eq!(warned, format!("{INDEX_WARNING}Error: {alone}\n"));
     files::release(handle).unwrap();
 }
 
@@ -233,6 +528,40 @@ fn validate_reads_the_strategy_where_the_command_line_does() {
     assert!(error.contains("File is not accessible"), "{error}");
 }
 
+/// `validate` counts the hit list from an imported strategy's `HitlistSize` as the run does
+/// (WUX-3 W1 review round 2, Low-B): a size below 1 is the command line's options error after its
+/// few-matches warning (LOSAT's CLI on these strategies: that error, exit status 1, no output),
+/// not an argv that `validate` accepts and whose run then fails. BLASTN's check took 500 for it.
+#[test]
+fn validate_takes_the_hit_list_size_of_an_imported_strategy() {
+    let given = "name \"HitlistSize\",\n        value integer 500";
+    let error =
+        "LOSAT query/options error: No hits are being saved\nPlease refer to the LOSAT user manual.\n";
+    let mut failed = Vec::new();
+    for program in ["blastn", "blastp", "blastx", "tblastn", "tblastx"] {
+        let text = std::fs::read_to_string(format!("{}/ss/{program}.sub.ss", fixtures())).unwrap();
+        assert_eq!(text.matches(given).count(), 1, "{program}");
+        for size in ["0", "-1"] {
+            let strategy = text.replace(given, &given.replace("500", size));
+            let handle = register_strategy("hitlist.ss", strategy.as_bytes());
+            for own in [&[][..], &["-outfmt", "6"]] {
+                let words = [&[program, "-import_search_strategy", "hitlist.ss"][..], own].concat();
+                let validated = crate::run::validate(&words).err();
+                // The run's messages come before its error; `validate` has them in its error.
+                let run = run_imported(&words, b"", b"").err();
+                let before = String::from_utf8(emitted_of(STREAM_DIAGNOSTICS)).unwrap();
+                if run.as_deref() != Some(error) || validated != Some(format!("{before}{error}")) {
+                    failed.push(format!(
+                        "{words:?} (HitlistSize {size}): {validated:?}, {before:?} {run:?}"
+                    ));
+                }
+            }
+            files::release(handle).unwrap();
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// A strategy whose subject is a database is the browser's run of `-db` (line WQA D12a): the
 /// *start* field `database` is true, the host gives no subject bytes and the run no subject
 /// handle, and the engine opens the database by the strategy's name in the run's working
@@ -276,9 +605,10 @@ fn a_strategy_of_a_database_is_a_run_of_db() {
 }
 
 /// The database that a strategy names is read by the run (line WQA D26 review r2, M4; line RG-F
-/// item F2f `StrategyReads`): with `-logfile` naming a file, its files (index, sequence, GI
-/// index) are the run's read files, which `-logfile` may not name, as the command line's check
-/// counts them; the argv's `-db` overrides it.
+/// item F2f `StrategyReads`): with `-logfile` naming a file, its files (index, sequence) are the
+/// run's read files, which `-logfile` may not name, as the command line's check counts them, and
+/// not the GI index, whose two files the volume does not have (line WQA D41); the argv's `-db`
+/// overrides it.
 #[test]
 fn a_strategys_database_files_are_read_by_the_run() {
     let text = std::fs::read_to_string(format!("{}/ss/blastn.db.ss", fixtures())).unwrap();
@@ -302,9 +632,10 @@ fn a_strategys_database_files_are_read_by_the_run() {
         "-logfile",
         "run.log",
     ];
-    for name in ["/arch_snucl.nin", "/arch_snucl.nsq", "/arch_snucl.nni"] {
+    for name in ["/arch_snucl.nin", "/arch_snucl.nsq"] {
         assert!(reads(&words, name), "{name}");
     }
+    assert!(!reads(&words, "/arch_snucl.nni"));
     let overridden = [
         "blastn",
         "-import_search_strategy",
@@ -551,4 +882,306 @@ fn a_strategys_window_masker_database_is_a_file_of_the_run() {
     );
     files::release(handle).unwrap();
     files::release(counts_handle).unwrap();
+}
+
+/// The strategy file that the run of `words` (with `-export_search_strategy NAME`) writes, on the
+/// inputs `query` and `subject`.
+fn exported(words: &[&str], query: &[u8], subject: &[u8]) -> Vec<u8> {
+    let streams = run_imported(words, query, subject).unwrap();
+    let name = words[words.len() - 1];
+    crate::zip::read(&streams[&STREAM_RUN_FILES])
+        .into_iter()
+        .find(|(entry, _)| entry.as_slice() == name.as_bytes())
+        .map(|(_, bytes)| bytes)
+        .expect("the strategy file")
+}
+
+/// What the command line writes for `program` with the options `options`, importing `strategy`,
+/// for the one `-outfmt` value `outfmt`: the library's call of that format alone (no grouping),
+/// its report and its diagnostics.
+fn alone(program: &str, options: &[&str], strategy: &[u8], outfmt: &str) -> (Vec<u8>, Vec<u8>) {
+    let program = losat::api::Program::parse(program).unwrap();
+    let search = losat::api::validate(program, options).unwrap();
+    let strategy = search.read_strategy(strategy).unwrap();
+    let (mut report, mut diagnostics) = (Vec::new(), Vec::new());
+    losat::api::run(
+        &search,
+        losat::api::Inputs::strategy(&strategy),
+        &mut [(outfmt, &mut report)],
+        &mut diagnostics,
+    )
+    .unwrap();
+    (report, diagnostics)
+}
+
+/// Stream 3 of a run whose argv's own format writes the diagnostics `own` and another format
+/// `other`: `own`, then the lines that `other` adds.
+fn with_new_lines(own: &[u8], other: &[u8]) -> Vec<u8> {
+    let mut expected = own.to_vec();
+    for line in other.split_inclusive(|&byte| byte == b'\n') {
+        if !own.windows(line.len()).any(|held| held == line) {
+            expected.extend_from_slice(line);
+        }
+    }
+    expected
+}
+
+/// The searches of a run group its formats by the hit list size that each takes from the imported
+/// strategy, as the library counts each format (`report_counts_from` of the strategy's
+/// `HitlistSize`; WUX-3 W1 review A Low-3): a strategy of `-max_target_seqs 1000` with
+/// `-max_target_seqs 10` keeps 1000 for outfmt 0 (NCBI's handler keeps a size above 500 for the
+/// formats up to 4 without `-num_descriptions` and `-num_alignments`) and takes 10 for 6, 7 and
+/// the archive; one of `-max_target_seqs 100` with `-num_descriptions 500` gives outfmt 0 500 and
+/// the others 100. Each was one search, which the library refused ("the requested output formats
+/// need different hit list sizes"); each stream is now the command line's of its format alone
+/// (stream 13: `-outfmt 11`), and stream 3 that of the argv's own format, outfmt 0, then the lines
+/// that the other formats add.
+#[test]
+fn a_strategys_hit_list_size_groups_the_formats_as_the_library_counts_them() {
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../LOSAT/tests/fasta/outfmt11"
+    );
+    let query = std::fs::read(format!("{root}/arch_bp_q.faa")).unwrap();
+    let subject = std::fs::read(format!("{root}/arch_bp_s.faa")).unwrap();
+    for (size, name, options) in [
+        ("1000", "mts1000.asn", &["-max_target_seqs", "10"][..]),
+        ("100", "mts100.asn", &["-num_descriptions", "500"][..]),
+    ] {
+        let export = [
+            "blastp",
+            "-query",
+            "q.faa",
+            "-subject",
+            "s.faa",
+            "-max_target_seqs",
+            size,
+            "-export_search_strategy",
+            name,
+        ];
+        let strategy = exported(&export, &query, &subject);
+        let handle = register_strategy(name, &strategy);
+        let words = [&["blastp", "-import_search_strategy", name][..], options].concat();
+        let streams =
+            run_imported(&words, b"", b"").unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let (program, command, requested) = crate::run::parse_run(&words).unwrap();
+        let searches = search_groups(&outputs(program, &requested), &command);
+        let numbers: Vec<Vec<u32>> = searches
+            .iter()
+            .map(|group| group.iter().map(|format| format.number).collect())
+            .collect();
+        assert_eq!(numbers, [vec![6, 7, 11], vec![0]], "{words:?}");
+        for (stream, outfmt) in [(0, "0"), (6, "6"), (7, "7"), (STREAM_ARCHIVE, "11")] {
+            let (report, _) = alone("blastp", options, &strategy, outfmt);
+            assert!(!report.is_empty(), "{words:?} -outfmt {outfmt}");
+            assert!(
+                streams.get(&stream) == Some(&report),
+                "{words:?}: stream {stream} is the command line's -outfmt {outfmt}"
+            );
+        }
+        let (_, own) = alone("blastp", options, &strategy, "0");
+        let (_, tabular) = alone("blastp", options, &strategy, "6");
+        let expected = with_new_lines(&own, &tabular);
+        assert_eq!(
+            String::from_utf8_lossy(
+                streams
+                    .get(&STREAM_DIAGNOSTICS)
+                    .map_or(&[][..], Vec::as_slice)
+            ),
+            String::from_utf8_lossy(&expected),
+            "{words:?}: stream 3"
+        );
+        files::release(handle).unwrap();
+    }
+}
+
+/// The formatting handler's early return for a hit list size that it keeps (the strategies'
+/// `HitlistSize` 600, formats up to 4 without `-num_descriptions` and `-num_alignments`) is the
+/// rule of each output format, not of the argv's: whichever format the argv names, stream 0 is
+/// NCBI's `-outfmt 0` with the option (which the handler did not read), stream 6 its `-outfmt 6`,
+/// and stream 3 the argv's own format's diagnostics, then the lines that the others add, the
+/// warning of the option that the formats above 4 do not take among them; stream 13 is the command
+/// line's `-outfmt 11`, which saves that warning (rows `Y.<program>.imp.*`).
+#[test]
+fn a_kept_hit_list_size_leaves_the_formatting_options_of_each_format() {
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    let ncbi = |row: &str| -> (Vec<u8>, Vec<u8>) {
+        let line = table
+            .lines()
+            .find(|line| line.split('\t').next() == Some(row))
+            .unwrap_or_else(|| panic!("the row {row}"));
+        let cells: Vec<&str> = line.split('\t').collect();
+        (frozen(cells[4]), frozen(cells[5]))
+    };
+    let mut failed = Vec::new();
+    for (program, file, database) in [
+        ("blastp", "bp_hl600.ss", "arch_sprot"),
+        ("blastn", "blastn.mts600.ss", "arch_snucl"),
+    ] {
+        // The test's working directory is not `LOSAT/`: the database's name made absolute.
+        let text = std::fs::read_to_string(format!("{}/ss/{file}", fixtures())).unwrap();
+        let named = format!("\"tests/db_search/{database}\"");
+        assert!(text.contains(&named), "{file}");
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
+        let strategy = text.replace(&named, &format!("\"{root}/tests/db_search/{database}\""));
+        let handle = register_strategy(file, strategy.as_bytes());
+        for (option, value, row, warning) in [
+            (
+                "-line_length",
+                "30",
+                "ll",
+                "The parameter -line_length is not applicable for output formats > 4 .",
+            ),
+            (
+                "-sorthsps",
+                "1",
+                "sorthsps1",
+                "The parameter -sorthsps is ignored for output formats != 0.",
+            ),
+        ] {
+            let (pairwise, pairwise_err) = ncbi(&format!("Y.{program}.imp.f0.{row}"));
+            let (tabular, tabular_err) = ncbi(&format!("Y.{program}.imp.f6.{row}"));
+            let options = [option, value];
+            let (archive, _) = alone(program, &options, strategy.as_bytes(), "11");
+            for (own, diagnostics) in [
+                (&["-outfmt", "6"][..], tabular_err.clone()),
+                (&[][..], with_new_lines(&pairwise_err, &tabular_err)),
+            ] {
+                let words = [
+                    &[program, "-import_search_strategy", file][..],
+                    own,
+                    &options,
+                ]
+                .concat();
+                let streams = run_imported(&words, b"", b"")
+                    .unwrap_or_else(|error| panic!("{words:?}: {error}"));
+                let stream = |id: u32| streams.get(&id).map_or(&[][..], Vec::as_slice);
+                // The archive's text wraps its strings.
+                let saved = String::from_utf8_lossy(stream(STREAM_ARCHIVE)).replace('\n', "");
+                for (holds, what) in [
+                    (stream(0) == pairwise, "stream 0 is NCBI's -outfmt 0"),
+                    (stream(6) == tabular, "stream 6 is NCBI's -outfmt 6"),
+                    (
+                        stream(STREAM_DIAGNOSTICS) == diagnostics,
+                        "stream 3 is the formats' diagnostics",
+                    ),
+                    (
+                        stream(STREAM_ARCHIVE) == archive,
+                        "stream 13 is the command line's -outfmt 11",
+                    ),
+                    (saved.contains(warning), "stream 13 saves the warning"),
+                ] {
+                    if !holds {
+                        failed.push(format!("{words:?}: {what}"));
+                    }
+                }
+            }
+        }
+        files::release(handle).unwrap();
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// A run whose argv gives its own inputs over the strategy's posts the import's warnings first
+/// (`Overriding database/subject in saved strategy`, `Overriding query in saved strategy`), and
+/// its archive holds them, as NCBI's does: stream 4 of an argv of `-outfmt 11` and stream 13 of
+/// one without it are NCBI's `-outfmt 11`, and stream 3 NCBI's standard error (rows
+/// `I.<program>.sub.own.f11`, the strategy of subject sequences, and `I.<program>.db.own.f11`,
+/// that of a database).
+#[test]
+fn the_archive_holds_the_warnings_of_the_strategys_overridden_inputs() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../LOSAT");
+    let table = std::fs::read_to_string(format!("{}/import_cases.tsv", fixtures())).unwrap();
+    // The test's working directory is not `LOSAT/`: a database's name is absolute in the run.
+    let relative = "\"tests/db_search/";
+    let absolute = format!("\"{root}/tests/db_search/");
+    let (mut rows, mut failed) = (0, Vec::new());
+    for line in table.lines() {
+        let cells: Vec<&str> = line.split('\t').collect();
+        if !cells[0].ends_with(".own.f11") {
+            continue;
+        }
+        rows += 1;
+        let args: Vec<&str> = cells[2].split(' ').collect();
+        assert!(args.ends_with(&["-outfmt", "11"]), "{line}");
+        let input = |option: &str| {
+            let at = args.iter().position(|&arg| arg == option);
+            at.map_or_else(Vec::new, |at| {
+                std::fs::read(format!("{root}/{}", args[at + 1])).unwrap()
+            })
+        };
+        let file = args[1].strip_prefix("{ss}/").unwrap();
+        let text = std::fs::read_to_string(format!("{}/ss/{file}", fixtures())).unwrap();
+        let database = cells[0].contains(".db.");
+        assert_eq!(text.contains(relative), database, "{file}");
+        let handle = register_strategy(file, text.replace(relative, &absolute).as_bytes());
+        let (archive, diagnostics) = (frozen(cells[4]), frozen(cells[5]));
+        // The archive's text wraps its strings, the longer name at another place.
+        let unwrapped = |bytes: &[u8]| {
+            let text = String::from_utf8_lossy(bytes).replace('\n', "");
+            text.replace(&absolute, relative)
+        };
+        for (own, place) in [
+            (&args[2..], STREAM_CUSTOM),
+            (&args[2..args.len() - 2], STREAM_ARCHIVE),
+        ] {
+            let words = [&[cells[1], args[0], file][..], own].concat();
+            let streams = run_imported(&words, &input("-query"), &input("-subject"))
+                .unwrap_or_else(|error| panic!("{words:?}: {error}"));
+            let stream = |id: u32| streams.get(&id).map_or(&[][..], Vec::as_slice);
+            let saved = stream(place);
+            if saved != archive && !(database && unwrapped(saved) == unwrapped(&archive)) {
+                failed.push(format!("{words:?}: stream {place} is NCBI's -outfmt 11"));
+            }
+            if stream(STREAM_DIAGNOSTICS) != diagnostics {
+                let stderr = String::from_utf8_lossy(stream(STREAM_DIAGNOSTICS));
+                failed.push(format!("{words:?}: stream 3 is NCBI's: {stderr}"));
+            }
+        }
+        files::release(handle).unwrap();
+    }
+    assert_eq!(rows, 10, "the rows I.<program>.<sub or db>.own.f11");
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The import's warnings are the first lines of stream 3, and come there once, also where the
+/// run's formats are searched in two groups (a strategy of `-max_target_seqs 1000`, whose size
+/// outfmt 0 alone keeps): each group's search posts them, and the archive of the one that writes
+/// it holds them.
+#[test]
+fn the_warnings_of_a_strategys_overridden_inputs_come_once_in_a_run_of_two_searches() {
+    let root = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../LOSAT/tests/fasta/outfmt11"
+    );
+    let query = std::fs::read(format!("{root}/arch_bp_q.faa")).unwrap();
+    let subject = std::fs::read(format!("{root}/arch_bp_s.faa")).unwrap();
+    let inputs = ["-query", "q.faa", "-subject", "s.faa"];
+    let export = ["-max_target_seqs", "1000", "-export_search_strategy"];
+    let export = [&["blastp"][..], &inputs, &export, &["twice.asn"]].concat();
+    let handle = register_strategy("twice.asn", &exported(&export, &query, &subject));
+    let words = [
+        &["blastp", "-import_search_strategy", "twice.asn"][..],
+        &inputs,
+        &["-max_target_seqs", "10"],
+    ]
+    .concat();
+    let (program, command, requested) = crate::run::parse_run(&words).unwrap();
+    let searches = search_groups(&outputs(program, &requested), &command);
+    assert_eq!(searches.len(), 2, "outfmt 0 is searched apart");
+    let streams = run_imported(&words, &query, &subject).unwrap();
+    let warnings = [
+        "Warning: [blastp] Overriding database/subject in saved strategy",
+        "Warning: [blastp] Overriding query in saved strategy",
+    ];
+    let diagnostics = String::from_utf8_lossy(&streams[&STREAM_DIAGNOSTICS]);
+    let first: Vec<&str> = diagnostics.lines().take(2).collect();
+    assert_eq!(first, warnings, "{diagnostics}");
+    // The archive's text wraps its strings.
+    let archive = String::from_utf8_lossy(&streams[&STREAM_ARCHIVE]).replace('\n', "");
+    for warning in warnings {
+        assert_eq!(diagnostics.matches(warning).count(), 1, "{diagnostics}");
+        assert_eq!(archive.matches(warning).count(), 1, "{warning}");
+    }
+    files::release(handle).unwrap();
 }

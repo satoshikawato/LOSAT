@@ -145,6 +145,24 @@ impl<'a> Rows<'a> {
             subject_masks,
             subject_names,
             ungapped,
+            found: Default::default(),
+        }
+    }
+
+    /// These rows' inputs, where the scope `seen` finds a query for a reported sequence of a
+    /// database search (by the call's query and the ordinal ids `ordinals`, by rank; `None` for
+    /// a subject set): its rows show that query's letters and `Length=` its length (line RG item
+    /// X7-3, as the tables', `found_rows_into`).
+    pub(crate) fn with_found(
+        self,
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
+        ordinals: Option<&'a [u32]>,
+    ) -> Self {
+        Self {
+            // A subject set's records are numbered by subject index (`ordinals` `None`; line
+            // RG-XT item X7-6).
+            found: (seen, ordinals),
+            ..self
         }
     }
 }
@@ -281,7 +299,11 @@ pub(crate) fn xml_rows_into(
 /// `xml_rows_into` of an HSP of a reported sequence whose Bioseq NCBI's scope finds as a query
 /// (line RG item X7-2b, `report::shown_bioseq::FoundBioseq`): the subject's row shows that
 /// query's letters `found` (upper case) in the sequence's place, to their end (then the gap
-/// character, `context_rows_into`).
+/// character, `context_rows_into`). The found Bioseq is whole: its letters are read at the
+/// Seq-align's coordinates, which lie past the HSP's searched subject offsets by the shift that
+/// `run::shift_to_records` made (`BlastnHsp::subject_record_shift`): the start of a `-subject_loc`
+/// interval where the remap moves the pair (line WUX item D-59-1), 0 where it keeps it at the
+/// searched coordinates (`Placements::remap_offset`, line WUX item D-59-3).
 pub(crate) fn found_rows_into(
     hsp: &BlastnHsp,
     queries: QueryRecords<'_>,
@@ -292,6 +314,7 @@ pub(crate) fn found_rows_into(
     let query = queries
         .record(hsp.q_idx as usize)
         .context("BLASTN HSP of an unknown query")?;
+    let found = found.get(hsp.subject_record_shift()..).unwrap_or_default();
     displayed_rows_into(
         hsp,
         query,
@@ -314,6 +337,13 @@ pub(crate) struct Rows<'a> {
     subject_names: crate::report::record::SubjectNames<'a>,
     /// Whether the search is ungapped (`-ungapped`, Dense-diag Seq-aligns).
     ungapped: bool,
+    /// The query Bioseqs that NCBI's scope finds for the reported sequences and, of a database
+    /// search, their ordinal ids by rank (`None`: a subject set's, by subject index; line RG-XT
+    /// item X7-6) (`Rows::with_found`; the default finds none).
+    found: (
+        crate::report::query_bioseq::FoundFrom<'a>,
+        Option<&'a [u32]>,
+    ),
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1568-1601
@@ -337,6 +367,55 @@ impl Rows<'_> {
     /// in record positions (the query-anchored reports, `algorithm::blastn::anchored`).
     pub(crate) fn query_masks(&self, q_idx: usize) -> &[MaskedInterval] {
         self.query_masks.get(q_idx).map_or(&[], Vec::as_slice)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121 (cited at
+    // `found_rows_into`)
+    /// Where the letters that the rows of the call's query `q_idx` read for the subject `s_idx`
+    /// lie in the subject's record, as BLASTP's `HeldLetters::placement`. Its readers are the
+    /// subject lengths of outfmt 0 and of the caller's hit records (the `-subject_loc` lengths in
+    /// `run::post_process_hits_and_write`) and the query-anchored sections' subject letters
+    /// (`anchored`); outfmt 0's rows read `found_at` and the HSP's shift (`found_rows_into`).
+    /// None where the rows read the Bioseq that the scope finds (`found_at`), whole, at the
+    /// Seq-align's coordinates (the record's where `-subject_loc`'s remap moves the pair, the
+    /// searched where it keeps it, `Placements::remap_offset`, line WUX item D-59-3;
+    /// `found_rows_into` reads them past the HSP's searched offsets by the shift that
+    /// `run::shift_to_records` made), with that Bioseq's length; else the subject's `-subject_loc`
+    /// placement (`placements`), by whose start the rows of its own searched letters move, with
+    /// its record's length (line WUX item D-59-1).
+    pub(crate) fn subject_placement(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+        placements: &crate::blastinput::seq_range::Placements,
+    ) -> Option<crate::blastinput::seq_range::RecordPlacement> {
+        match self.found_at(q_idx, s_idx) {
+            Some(_) => None,
+            None => placements.get(s_idx as usize),
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:116-121
+    /// The query Bioseq that the scope of the call's query `q_idx` finds for the reported
+    /// sequence `s_idx` (by rank of a database search, by subject index of a `-subject` set, line
+    /// RG-XT item X7-6; `with_found`): the one Bioseq whose letters and length outfmt 0's rows
+    /// (`pairwise_hits`), `subject_placement` and the query-anchored sections
+    /// (`algorithm::blastn::anchored`) read in the sequence's place (line RG item X7-3), and the
+    /// caller's found subjects name, with whether it is the query `q_idx`'s own
+    /// (`report::query_bioseq::FoundFrom::of_with_own`): its query-anchored section has that one
+    /// Bioseq on both rows, and NCBI BLAST+ may abort on it
+    /// (`blast_engine::report_write::refuse_pairwise_reports`).
+    pub(crate) fn found_at(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+    ) -> Option<(&crate::report::shown_bioseq::FoundBioseq, bool)> {
+        let (seen, ordinals) = self.found;
+        let ordinal = match ordinals {
+            Some(ordinals) => *ordinals.get(s_idx as usize)?,
+            None => s_idx,
+        };
+        seen.of_with_own(q_idx, ordinal)
     }
 
     /// The half-open subject mask ranges `[start, end)` that the rows of the HSPs `hsps` (one
@@ -413,6 +492,12 @@ impl Rows<'_> {
                     )
                 })
         });
+        // The query Bioseq that the scope finds for the list's subject (`found_at`).
+        let found = hsp_list
+            .hsps
+            .first()
+            .and_then(|hsp| self.found_at(hsp.q_idx as usize, hsp.s_idx))
+            .map(|(found, _)| found);
         for hsp in &hsp_list.hsps {
             let query = queries
                 .record(hsp.q_idx as usize)
@@ -422,7 +507,7 @@ impl Rows<'_> {
                 .records()
                 .get(s_idx)
                 .context("BLASTN HSP of an unknown subject")?;
-            let subject_length = subjects.len(s_idx);
+            let subject_length = found.map_or_else(|| subjects.len(s_idx), |found| found.length());
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1982
             // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:365-377
             // A BLASTN `-db` HSP whose Seq-align query start lies below 0 in record coordinates
@@ -465,12 +550,20 @@ impl Rows<'_> {
                 });
                 continue;
             }
-            let (mut query_row, mut subject_row) = displayed_rows(
-                hsp,
-                query,
-                (subject_length, subjects.held(s_idx)),
-                |from, to| subjects.upper_letters(s_idx, from, to),
-            )?;
+            let (mut query_row, mut subject_row) = match found {
+                // The found query's letters in the sequence's place (line RG item X7-3).
+                Some(found) => {
+                    let mut rows = (Vec::new(), Vec::new());
+                    found_rows_into(hsp, queries, found.letters(), &mut rows.0, &mut rows.1)?;
+                    rows
+                }
+                None => displayed_rows(
+                    hsp,
+                    query,
+                    (subject_length, subjects.held(s_idx)),
+                    |from, to| subjects.upper_letters(s_idx, from, to),
+                )?,
+            };
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1794-1798
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2127-2140
             // The identities that outfmt 0 shows are those of the displayed rows (the stored
@@ -522,6 +615,11 @@ impl Rows<'_> {
                     .sum()
             });
             let mut hit = hsp.clone().into_hit();
+            // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:1006-1020
+            // And the mismatches are the columns that the rows count neither identical nor gaps,
+            // as the tables write them (`length - nident - gaps`): a found query's letters
+            // (`found`) change both.
+            hit.mismatch += hit.num_ident as i64 - displayed_ident as i64;
             hit.num_ident = displayed_ident;
             hits.push(PairwiseHit {
                 hit,
@@ -823,7 +921,7 @@ fn loc_row(
     Some(LocRow {
         letters,
         residue: move |column: usize| letters[column] != b'-',
-        seq_range: (low as u32, high as u32),
+        seq_range: (low as u64, high as u64),
         plus: step > 0,
         width: 1,
     })
@@ -847,7 +945,7 @@ fn set_query_row_masks<R: Fn(usize) -> bool>(
     let Some(own) = loc_row(letters, first, 1) else {
         return;
     };
-    let meeting = |(low, high): (u32, u32)| {
+    let meeting = |(low, high): (u64, u64)| {
         shown.partition_point(|mask| mask.end <= low as usize)
             ..shown.partition_point(|mask| mask.start <= high as usize)
     };

@@ -21,7 +21,7 @@ export interface ReaderStop {
    * (review M2, 2026-11-20).
    */
   readonly defline: boolean;
-  /** The reader's message (`CFastaReader: Near line …`). */
+  /** The reader's message in LOSAT's words (`FASTA input: Near line …`, NCBI's `CFastaReader: Near line …`). */
   readonly message: string;
 }
 
@@ -37,7 +37,7 @@ export interface RecordScanner {
    * Scans one input with the engine's reader of it (`reader`), given as chunks of any size in
    * order. The reader's own error ends the records (`reader_error`); its refusal in the CLI's words
    * (a first line that may be a Seq-id with the data loaders on, a record longer than LOSAT reads)
-   * rejects the scan.
+   * rejects the scan. A scan that waits for its turn leaves the queue once `signal` is given, and rejects with its reason.
    */
-  scan(reader: FastaReader, chunks: AsyncIterable<Uint8Array>): Promise<ScanResponse>;
+  scan(reader: FastaReader, chunks: AsyncIterable<Uint8Array>, signal?: AbortSignal): Promise<ScanResponse>;
 }

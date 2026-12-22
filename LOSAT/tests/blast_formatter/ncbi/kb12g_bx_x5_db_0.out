@@ -1,0 +1,173 @@
+BLASTX 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+
+Database: in/kb12g_bx5.faa
+           2 sequences; 999 total letters
+
+
+
+Query= no own record
+
+Length=1200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+x1 unrelated                                                          546     0.0   
+o1 other                                                              454     3e-162
+
+
+>x1 unrelated
+Length=1200
+
+ Score = 546 bits (1408),  Expect = 0.0, Method: Compositional matrix adjust.
+ Identities = 7/364 (2%), Positives = 22/364 (6%), Gaps = 0/364 (0%)
+ Frame = -1
+
+Query  1125  EVD*LNNVVIKKY*l*y*ylflvyyycl*IRIVDHLTYHQY*LIYPVYISAELVSEYHSF  946
+                                                              +    +   + 
+Sbjct  126   CATTCGTCGAATAAGAATAAGAATAAAAGCGGTCTCAAGGGCGTCTCTCATACTAAGAAT  185
+
+Query  945   SI*VHRSLYVHYIFGKKHKIFQYQNQDPSH*QKRYYQNLKGHH*IMTLKLSYFL*YFDYR  766
+             +                           +           G     T   +         
+Sbjct  186   AGACGTCATAGTGACGGTGAATTTCTTATTAGTACACAAGGAAAACTCAAACCCCTAATT  245
+
+Query  765   DDLLHL*YTR*LISLNTTPRQ*TDQLIWEKGYP*DFFLTFD*QYMILYLKKNISKDCDMY  586
+                                                                  +      
+Sbjct  246   GGAGGAGCAAGAGGAAGAGAACATTTGATATCCGAAGAGGAAGTTCAGTTTCCAACTCGG  305
+
+Query  585   LSLKNSPLTYLRIK*G*SQil*iltlllviTFQIYVLIHNYTWLLDFLSLQYYNLEFVVK  406
+                     T                     T                 +           
+Sbjct  306   ACCAGCAGTACTCTCATGAGCGACGCCATGTCTGCCGAGGACATCCTTAATGAGAAGAAC  365
+
+Query  405   SFYISFLNIYGYYE**SGKGIVD*CNHHY*YHIFLKGD*NIEYWFYLKAVSNELKG*M*K  226
+             +   +              G                G             +    G    
+Sbjct  366   AAGAATGATGAGGGTGGAAGTAATATCGCCAAGAATGATGATAGCGATTCAAAGAGTGAT  425
+
+Query  225   T*SCHQNQILINLPFPNlyyl*lvvllYS*KVRHLNQIHMF*KHQN*FSLRL*FFH*SRK  46
+               +                                             +        +  
+Sbjct  426   ATTATTGTAGTGAACGGTGGTGATAGCAGCGAAAGCTATGATGTCAAGAGTGCTGTGACT  485
+
+Query  45    LSIS  34
+              +  
+Sbjct  486   GATG  489
+
+
+>o1 other
+Length=499
+
+ Score = 454 bits (1169),  Expect = 3e-162, Method: Compositional matrix adjust.
+ Identities = 338/376 (90%), Positives = 338/376 (90%), Gaps = 0/376 (0%)
+ Frame = -2
+
+Query  1136  FYRMR*IS*IT***Ksisyninicf*ciiIVCKYGL*ii*hiinis*yiryIFLLN*YLN  957
+             FYRMR IS IT   KSISYNINICF CIIIVCKYGL II HIINIS YIRYIFLLN YLN
+Sbjct  122   FYRMRXISXITXXXKSISYNINICFXCIIIVCKYGLXIIXHIINISXYIRYIFLLNXYLN  181
+
+Query  956   IIHSRFKFIVLYMFITFLEKNIKFFNIKIRTQAISRkdiiki*kviik**H*SCLISYDI  777
+             IIHSRFKFIVLYMFITFLEKNIKFFNIKIRTQAISRKDIIKI KVIIK  H SCLISYDI
+Sbjct  182   IIHSRFKFIVLYMFITFLEKNIKFFNIKIRTQAISRKDIIKIXKVIIKXXHXSCLISYDI  241
+
+Query  776   LIIEMTYYIFNIRGS*FR*IPHLVNRRIN*YGRRDILEIFF*LLINNT*FYI*KKISRKI  597
+             LIIEMTYYIFNIRGS FR IPHLVNRRIN YGRRDILEIFF LLINNT FYI KKISRKI
+Sbjct  242   LIIEMTYYIFNIRGSXFRXIPHLVNRRINXYGRRDILEIFFXLLINNTXFYIXKKISRKI  301
+
+Query  596   VTCTCH*KIAH*PIFG*NRDKARFYRS*PSY***LFKYMF*FIIILGYWIFFHFNITISN  417
+             VTCTCH KIAH PIFG NRDKARFYRS PSY   LFKYMF FIIILGYWIFFHFNITISN
+Sbjct  302   VTCTCHXKIAHXPIFGXNRDKARFYRSXPSYXXXLFKYMFXFIIILGYWIFFHFNITISN  361
+
+Query  416   LL*KVFTYHF*IFMDIMSDNLERE*Lisviiiintifs*kgIKTLNIGSI*RRCPMN*RG  237
+             LL KVFTYHF IFMDIMSDNLERE LISVIIIINTIFS KGIKTLNIGSI RRCPMN RG
+Sbjct  362   LLXKVFTYHFXIFMDIMSDNLEREXLISVIIIINTIFSXKGIKTLNIGSIXRRCPMNXRG  421
+
+Query  236   KCRKPKVVIRIKS**TYHFQIYIIYNLSyycirrr*di*iryiCFKNTKINFLYVYDFSI  57
+             KCRKPKVVIRIKS  TYHFQIYIIYNLSYYCIRRR DI IRYICFKNTKINFLYVYDFSI
+Sbjct  422   KCRKPKVVIRIKSXXTYHFQIYIIYNLSYYCIRRRXDIXIRYICFKNTKINFLYVYDFSI  481
+
+Query  56    DPESYQYRYNVIYCSV  9
+             DPESYQYRYNVIYCSV
+Sbjct  482   DPESYQYRYNVIYCSV  497
+
+
+ Score = 16.2 bits (30),  Expect = 4.9, Method: Compositional matrix adjust.
+ Identities = 5/12 (42%), Positives = 9/12 (75%), Gaps = 0/12 (0%)
+ Frame = +2
+
+Query  605  EIFFFRYKIMYC  640
+            E + +RY ++YC
+Sbjct  484  ESYQYRYNVIYC  495
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 335775
+
+
+Query= unrelated
+
+Length=1200
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+o1 other                                                              15.8    6.9  
+x1 unrelated                                                          15.4    8.9  
+
+
+>o1 other
+Length=499
+
+ Score = 15.8 bits (29),  Expect = 6.9, Method: Compositional matrix adjust.
+ Identities = 5/8 (63%), Positives = 7/8 (88%), Gaps = 0/8 (0%)
+ Frame = -2
+
+Query  296  KLNFLFGY  273
+            K+NFL+ Y
+Sbjct  470  KINFLYVY  477
+
+
+>x1 unrelated
+Length=1200
+
+ Score = 15.4 bits (28),  Expect = 8.9, Method: Compositional matrix adjust.
+ Identities = 0/13 (0%), Positives = 0/13 (0%), Gaps = 0/13 (0%)
+ Frame = +1
+
+Query  1114  DYHCADVYLHRAF  1152
+                          
+Sbjct  181   AGAATAGACGTCA  193
+
+
+
+Lambda      K        H
+   0.318    0.134    0.401 
+
+Gapped
+Lambda      K        H
+   0.267   0.0410    0.140 
+
+Effective search space used: 335775
+
+
+  Database: in/kb12g_bx5.faa
+    Posted date:  Dec 5, 2026  5:34 AM
+  Number of letters in database: 999
+  Number of sequences in database:  2
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 12
+Window for multiple hits: 40

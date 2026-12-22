@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "tool_blastdbcmd_tests.rs"]
+mod blastdbcmd;
+
 /// The emitted calls, in order, taken.
 fn emitted() -> Vec<(u32, Vec<u8>)> {
     crate::emit::EMITTED.with(|emitted| std::mem::take(&mut *emitted.borrow_mut()))
@@ -500,7 +503,10 @@ fn a_tool_s_argv_is_checked_as_the_command_line_checks_it() {
 fn a_tool_run_runs_the_tools_of_losat_web_alone() {
     emitted();
     let refused = |name: &str| Err(format!("{name} is not available in the browser (ABI v2)"));
-    assert_eq!(run(&["blastdbcmd", "-entry", "x"]), refused("blastdbcmd"));
+    assert_eq!(
+        run(&["makeprofiledb", "-in", "x"]),
+        refused("makeprofiledb")
+    );
     assert_eq!(run(&["blastn"]), refused("blastn"));
     assert_eq!(validate(&["blastn"]), refused("blastn"));
     assert_eq!(
@@ -800,6 +806,39 @@ fn the_masking_tools_argv_is_checked_as_the_command_line_checks_it() {
     let (_, stderr) = masking_library("convert2blastmask", &missing);
     assert_eq!(format!("{error}\n").as_bytes(), stderr);
     assert!(error.contains("masking_algorithm"), "{error}");
+    assert!(emitted().is_empty());
+}
+
+/// Line WQA D35: reading a database (`-infmt blastdb`) looks the taxonomy files up along the search
+/// path, the run's directory first, so a `-logfile taxdb.bti` would be read as the taxonomy
+/// database: refused, as on the command line, and as dustmasker's `-out`, which it opens before the
+/// database; segmasker reads the database before `-out`, and `taxonomy4blast.sqlite3`, which only a
+/// taxonomy filter looks up, is no file of these runs.
+#[test]
+fn a_masking_tool_s_database_refuses_the_taxonomy_files_that_it_looks_for() {
+    emitted();
+    let nucl = fixture("db_search/taxfilter/tfn");
+    let prot = fixture("db_search/taxfilter/tfp");
+    for (tool, db) in [("dustmasker", nucl.as_str()), ("segmasker", prot.as_str())] {
+        let base = [tool, "-infmt", "blastdb", "-in", db];
+        let error = validate(&[&base[..], &["-logfile", "taxdb.bti"]].concat()).unwrap_err();
+        assert!(
+            error.contains("a -logfile file 'taxdb.bti'"),
+            "{tool}: {error}"
+        );
+        let out = validate(&[&base[..], &["-out", "taxdb.bti"]].concat());
+        if tool == "dustmasker" {
+            assert!(
+                out.as_ref()
+                    .is_err_and(|error| error.contains("an output file 'taxdb.bti'")),
+                "{tool}: {out:?}"
+            );
+        } else {
+            assert_eq!(out, Ok(()), "{tool}");
+        }
+        let sqlite = ["-logfile", "taxonomy4blast.sqlite3"];
+        assert_eq!(validate(&[&base[..], &sqlite].concat()), Ok(()), "{tool}");
+    }
     assert!(emitted().is_empty());
 }
 
@@ -2224,8 +2263,9 @@ fn a_makeblastdb_check_takes_the_build_s_name_checks() {
 /// (line NP WW4b1 R2, finding 1, 2026-11-28), as the command line writes the log of the library's
 /// run on the disk (`mk.log`): `/dev/stdout` puts it on stream 11 and `/dev/stderr` on stream 3,
 /// each line as it is written; the null device loses it; `/dev/full` fails its writes as the
-/// system's (the library's run of `-logfile /dev/full`); a file outside the working directory is a
-/// file of stream 12 under its name, with the log's bytes, and nothing is written there.
+/// system's (the library's run of `-logfile /dev/full`), and the run ends with exit status 6; a
+/// file outside the working directory is a file of stream 12 under its name, with the log's
+/// bytes, and nothing is written there.
 #[test]
 fn a_makeblastdb_log_goes_where_the_command_line_writes_it() {
     emitted();
@@ -2317,14 +2357,13 @@ fn a_makeblastdb_log_goes_where_the_command_line_writes_it() {
         }
         assert!(!taken(&folder).contains_key("mk.log"));
     }
+    // The failed write of the log ends the run with exit status 6, as the command line's run ends.
     let (ok, stdout, stderr) = library("/dev/full");
+    assert!(!ok, "/dev/full: the library's run fails");
     let calls = tool("/dev/full");
     assert_eq!(
         status(&calls),
-        (
-            STREAM_RESPONSE,
-            format!("{{\"status\":{}}}", if ok { 0 } else { 1 }).into_bytes()
-        ),
+        (STREAM_RESPONSE, b"{\"status\":6}".to_vec()),
         "/dev/full"
     );
     assert_eq!(
@@ -3029,4 +3068,337 @@ fn blast_formatter_validate_and_self_ref_refusals() {
     let err_out = joined(&calls, STREAM_DIAGNOSTICS);
     assert_eq!(err_out, format!("{log_err}\n").as_bytes());
     assert!(frames(&calls).is_empty());
+}
+
+/// The library's run of blast_formatter with `words` on the disk (`RunFiles::Disk`, the command
+/// line's files): the exit status, the standard output and the standard error.
+fn blast_formatter_on_disk(words: &[&str]) -> (i32, Vec<u8>, Vec<u8>) {
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let status = losat::web_adapter::run_blast_formatter(
+        words,
+        &RunFiles::Disk,
+        &mut io::empty(),
+        &mut out,
+        &mut err,
+    );
+    (status, out, err)
+}
+
+/// The tool run of `blast_formatter` and `words`: the emitted calls, with the status, the standard
+/// output and the standard error equal to the library's run on the disk of `disk` (`words` with
+/// the names of `-out` and `-logfile` in the oracle's folder).
+fn blast_formatter_as_on_disk(words: &[&str], disk: &[&str], label: &str) -> Vec<(u32, Vec<u8>)> {
+    let (status, out, err) = blast_formatter_on_disk(disk);
+    let tool: Vec<&str> = std::iter::once("blast_formatter")
+        .chain(words.iter().copied())
+        .collect();
+    run(&tool).unwrap();
+    let calls = emitted();
+    assert_eq!(
+        calls.last().unwrap(),
+        &(
+            STREAM_RESPONSE,
+            format!("{{\"status\":{status}}}").into_bytes()
+        ),
+        "{label}: status"
+    );
+    assert_eq!(joined(&calls, STREAM_PRINTED), out, "{label}: stdout");
+    assert_eq!(
+        String::from_utf8_lossy(&joined(&calls, STREAM_DIAGNOSTICS)),
+        String::from_utf8_lossy(&err),
+        "{label}: stderr"
+    );
+    calls
+}
+
+/// Asserts that the ZIP entries `got` are `want`: the names, then each file's bytes, a difference
+/// shown as the entry's first differing line (the files are text).
+fn assert_entries(got: &[crate::zip::ZipEntry], want: &[crate::zip::ZipEntry], label: &str) {
+    let names = |entries: &[crate::zip::ZipEntry]| -> Vec<String> {
+        entries
+            .iter()
+            .map(|(name, _)| String::from_utf8_lossy(name).into_owned())
+            .collect()
+    };
+    assert_eq!(names(got), names(want), "{label}: entries");
+    for ((name, bytes), (_, wanted)) in got.iter().zip(want) {
+        if bytes != wanted {
+            let (text, wanted) = (
+                String::from_utf8_lossy(bytes),
+                String::from_utf8_lossy(wanted),
+            );
+            let line = text
+                .lines()
+                .zip(wanted.lines())
+                .position(|(a, b)| a != b)
+                .unwrap_or(text.lines().count().min(wanted.lines().count()));
+            panic!(
+                "{label}: {} differs at line {}: {:?} vs {:?}",
+                String::from_utf8_lossy(name),
+                line + 1,
+                text.lines().nth(line),
+                wanted.lines().nth(line)
+            );
+        }
+    }
+}
+
+/// A blast_formatter tool run of outfmt 13 or 14 to `-out FILE` gives ONE file on stream 12,
+/// `FILE.zip`, whose entries are the command line's files of the run (the side files, then the
+/// `-out` file under `FILE.json` or `FILE.xml`), named as the search's own 13 or 14 ZIP of the
+/// same argv (D-W1a-4, line WUX's W5-b, 2026-12-15): of a blastn pair archive (row sa.x16.blastn.minus.13's
+/// search, through the registered search path, as the host runs it); with `-logfile` the log stays
+/// a file of its own, before the ZIP; `-out x -logfile x` is one file, the ZIP; `-logfile
+/// results.zip` keeps its name and the ZIP takes `results.zip.zip` (D-W1a-4b); `-out ./results`
+/// is the file `results`, whose entries carry no folder (D-50-1); an archive that the formatter refuses gives no ZIP; `-out /dev/stdout`
+/// and `/dev/null` fail at the first side file as on the command line.
+#[test]
+fn blast_formatter_13_and_14_to_out_give_one_zip_of_the_command_line_s_files() {
+    let dir = folder("bf_xinclude");
+    let (query, subject) = (
+        "tests/fasta/outfmt0/x16n_q.fna",
+        "tests/fasta/outfmt0/x16n_s.fna",
+    );
+    let (query_bytes, subject_bytes) = (
+        std::fs::read(fixture("fasta/outfmt0/x16n_q.fna")).unwrap(),
+        std::fs::read(fixture("fasta/outfmt0/x16n_s.fna")).unwrap(),
+    );
+    let search = |extra: &[&str]| {
+        let mut words = vec!["blastn", "-query", query, "-subject", subject];
+        words.extend_from_slice(extra);
+        crate::run::tests::registered_streams(&words, &query_bytes, &subject_bytes)
+    };
+    let archive = dir.join("pair.asn");
+    std::fs::write(&archive, &search(&[])[&crate::emit::STREAM_ARCHIVE]).unwrap();
+    let archive = archive.to_str().unwrap();
+    let at = |name: &str| dir.join(name).to_str().unwrap().to_string();
+    let disk_file = |name: &str| std::fs::read(dir.join(name)).unwrap();
+    // The command line's files of `-out <dir>/<out>`: the side files `<out>_<n>.<ext>`, then the
+    // `-out` file under `<out>.<ext>`, the entries that the ZIP holds.
+    let disk_files = |out: &str, extension: &str| {
+        let mut files = Vec::new();
+        for n in 1.. {
+            let name = format!("{out}_{n}.{extension}");
+            let Ok(bytes) = std::fs::read(dir.join(&name)) else {
+                break;
+            };
+            files.push((name.into_bytes(), bytes));
+        }
+        assert!(!files.is_empty(), "{out}: side files");
+        files.push((format!("{out}.{extension}").into_bytes(), disk_file(out)));
+        files
+    };
+    let _ = emitted();
+
+    for (outfmt, extension) in [("13", "json"), ("14", "xml")] {
+        let own = crate::zip::read(&search(&["-outfmt", outfmt])[&crate::emit::STREAM_CUSTOM]);
+        let label = format!("-outfmt {outfmt} -out results");
+        let calls = blast_formatter_as_on_disk(
+            &["-archive", archive, "-outfmt", outfmt, "-out", "results"],
+            &[
+                "-archive",
+                archive,
+                "-outfmt",
+                outfmt,
+                "-out",
+                &at("results"),
+            ],
+            &label,
+        );
+        let got = files(&frames(&calls));
+        assert_eq!(got.len(), 1, "{label}: one file");
+        assert_eq!(got[0].0, b"results.zip", "{label}: name");
+        let zip = got[0].1.clone();
+        let entries = crate::zip::read(&zip);
+        // The names of the search's own ZIP; its bytes are the search's, which differ from the
+        // formatter's of the archive in query 2's statistics on the command line too (`hsp_len`
+        // 10 and 12, `eff_space` 75600 and 440388; probed 2026-12-15, wux43/w1a4b/cli): the
+        // ZIP holds the command line's files of this run, below.
+        let names = |entries: &[crate::zip::ZipEntry]| -> Vec<Vec<u8>> {
+            entries.iter().map(|(name, _)| name.clone()).collect()
+        };
+        assert_eq!(
+            names(&entries),
+            names(&own),
+            "{label}: the search's own names"
+        );
+        assert_entries(
+            &entries,
+            &disk_files("results", extension),
+            &format!("{label}: the command line's files"),
+        );
+
+        // `-logfile`: the log, file 0, then the same ZIP.
+        let label = format!("-outfmt {outfmt} -out results -logfile run.log");
+        let calls = blast_formatter_as_on_disk(
+            &[
+                "-archive", archive, "-outfmt", outfmt, "-out", "results", "-logfile", "run.log",
+            ],
+            &[
+                "-archive",
+                archive,
+                "-outfmt",
+                outfmt,
+                "-out",
+                &at("results"),
+                "-logfile",
+                &at("run.log"),
+            ],
+            &label,
+        );
+        assert_eq!(
+            files(&frames(&calls)),
+            vec![
+                (b"run.log".to_vec(), disk_file("run.log")),
+                (b"results.zip".to_vec(), zip.clone())
+            ],
+            "{label}"
+        );
+
+        // D-W1a-4b: a `-logfile` of the ZIP's name keeps it; the ZIP takes `results.zip.zip`.
+        let label = format!("-outfmt {outfmt} -out results -logfile results.zip");
+        let calls = blast_formatter_as_on_disk(
+            &[
+                "-archive",
+                archive,
+                "-outfmt",
+                outfmt,
+                "-out",
+                "results",
+                "-logfile",
+                "results.zip",
+            ],
+            &[
+                "-archive",
+                archive,
+                "-outfmt",
+                outfmt,
+                "-out",
+                &at("results"),
+                "-logfile",
+                &at("results.zip"),
+            ],
+            &label,
+        );
+        assert_eq!(
+            files(&frames(&calls)),
+            vec![
+                (b"results.zip".to_vec(), disk_file("results.zip")),
+                (b"results.zip.zip".to_vec(), zip.clone())
+            ],
+            "{label}"
+        );
+
+        // `-out x -logfile x`: one file of the command line, the ZIP's `-out` file.
+        let label = format!("-outfmt {outfmt} -out x -logfile x");
+        let calls = blast_formatter_as_on_disk(
+            &[
+                "-archive", archive, "-outfmt", outfmt, "-out", "x", "-logfile", "x",
+            ],
+            &[
+                "-archive",
+                archive,
+                "-outfmt",
+                outfmt,
+                "-out",
+                &at("x"),
+                "-logfile",
+                &at("x"),
+            ],
+            &label,
+        );
+        let got = files(&frames(&calls));
+        assert_eq!(got.len(), 1, "{label}: one file");
+        assert_eq!(got[0].0, b"x.zip", "{label}: name");
+        assert_entries(
+            &crate::zip::read(&got[0].1),
+            &disk_files("x", extension),
+            &label,
+        );
+
+        // `-out ./results` is the file `results` of the command line (its host name): the ZIP
+        // `results.zip`, whose entries are the names of the run's files without the folder of
+        // `-out` (`run::entry_name`, D-50-1): those of `-out results`.
+        let label = format!("-outfmt {outfmt} -out ./results");
+        let calls = blast_formatter_as_on_disk(
+            &["-archive", archive, "-outfmt", outfmt, "-out", "./results"],
+            &[
+                "-archive",
+                archive,
+                "-outfmt",
+                outfmt,
+                "-out",
+                &at("results"),
+            ],
+            &label,
+        );
+        let got = files(&frames(&calls));
+        assert_eq!(got.len(), 1, "{label}: one file");
+        assert_eq!(got[0].0, b"results.zip", "{label}: name");
+        assert_entries(&crate::zip::read(&got[0].1), &entries, &label);
+
+        // An `-out` whose side files do not open fails at the first, as the command line
+        // (`Cannot open output file`, exit status 1; `/dev/stdout_1.xml` is in a directory of
+        // root's): no file. The oracle's run of `/dev/stdout` would empty the test's own standard
+        // output, so `/dev/stdout` is checked against the oracle's `/dev/null`, whose side files
+        // fail in the same way (the command line's run of `/dev/stdout` gives that too, probed
+        // 2026-12-15 in wux43/w1a4b/cli).
+        let (status, out, err) =
+            blast_formatter_on_disk(&["-archive", archive, "-outfmt", outfmt, "-out", "/dev/null"]);
+        assert_eq!(status, 1, "the command line fails at its side file");
+        assert!(out.is_empty());
+        assert_eq!(
+            err,
+            b"Command line argument error: Cannot open output file\n"
+        );
+        for out in ["/dev/stdout", "/dev/null"] {
+            let label = format!("-outfmt {outfmt} -out {out}");
+            let calls = blast_formatter_as_on_disk(
+                &["-archive", archive, "-outfmt", outfmt, "-out", out],
+                &["-archive", archive, "-outfmt", outfmt, "-out", "/dev/null"],
+                &label,
+            );
+            assert!(frames(&calls).is_empty(), "{label}: no file");
+        }
+
+        // An archive that the formatter refuses (its queries given as locations): no ZIP; the
+        // log stays.
+        let located = fixture("blast_formatter/in/pdq_acc.asn");
+        let label = format!("-outfmt {outfmt}, a refused archive");
+        let calls = blast_formatter_as_on_disk(
+            &["-archive", &located, "-outfmt", outfmt, "-out", "results"],
+            &[
+                "-archive",
+                &located,
+                "-outfmt",
+                outfmt,
+                "-out",
+                &at("results"),
+            ],
+            &label,
+        );
+        assert!(frames(&calls).is_empty(), "{label}: no file");
+        let calls = blast_formatter_as_on_disk(
+            &[
+                "-archive", &located, "-outfmt", outfmt, "-out", "results", "-logfile", "run.log",
+            ],
+            &[
+                "-archive",
+                &located,
+                "-outfmt",
+                outfmt,
+                "-out",
+                &at("results"),
+                "-logfile",
+                &at("run.log"),
+            ],
+            &label,
+        );
+        assert_eq!(
+            files(&frames(&calls)),
+            vec![(b"run.log".to_vec(), disk_file("run.log"))],
+            "{label}: the log alone"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -1,0 +1,251 @@
+Blast4-archive ::= {
+  request {
+    ident "2.17.0+",
+    body queue-search {
+      program "blastx",
+      service "plain",
+      queries bioseq-set {
+        seq-set {
+          seq {
+            id {
+              local str "r2"
+            },
+            descr {
+              user {
+                type str "CFastaReader",
+                data {
+                  {
+                    label str "DefLine",
+                    data str ">r2 probe record"
+                  }
+                }
+              },
+              title "probe record"
+            },
+            inst {
+              repr raw,
+              mol na,
+              length 318,
+              seq-data ncbi2na 'C416F35F45D7F759A2FE7BE76598486AEB6E7A35131AB0
+BF2A0FDA42EC416F55F45E5F759BCFE7BE265984E6AEB7E7A351B1AB32D5114BC8CFC415F35C55
+D7035985FE74276668485EEB7F7A3D531840'H
+            }
+          }
+        }
+      },
+      subject database "in/db/kb12h_bxd_r2_p",
+      algorithm-options {
+        {
+          name "EvalueThreshold",
+          value cutoff e-value { 1, 10, 1 }
+        },
+        {
+          name "LongestIntronLength",
+          value integer 0
+        },
+        {
+          name "MaskAtHash",
+          value boolean FALSE
+        },
+        {
+          name "SegFilteringWindow",
+          value integer 12
+        },
+        {
+          name "SegFilteringLocut",
+          value real { 22, 10, -1 }
+        },
+        {
+          name "SegFilteringHicut",
+          value real { 25, 10, -1 }
+        },
+        {
+          name "WordThreshold",
+          value integer 12
+        },
+        {
+          name "WindowSize",
+          value integer 40
+        },
+        {
+          name "UngappedMode",
+          value boolean FALSE
+        },
+        {
+          name "QueryGeneticCode",
+          value integer 1
+        },
+        {
+          name "HitlistSize",
+          value integer 500
+        },
+        {
+          name "CompositionBasedStats",
+          value integer 2
+        },
+        {
+          name "SmithWatermanMode",
+          value boolean FALSE
+        },
+        {
+          name "EffectiveSearchSpace",
+          value big-integer 9025
+        }
+      }
+    }
+  },
+  results {
+    alignments {
+      {
+        type partial,
+        dim 2,
+        score {
+          {
+            id str "score",
+            value int 475
+          },
+          {
+            id str "blast_score",
+            value int 475
+          },
+          {
+            id str "e_value",
+            value real { 172864478660047, 10, -82 }
+          },
+          {
+            id str "bit_score",
+            value real { 187578030840787, 10, -12 }
+          },
+          {
+            id str "num_ident",
+            value int 106
+          },
+          {
+            id str "comp_adjustment_method",
+            value int 2
+          },
+          {
+            id str "num_positives",
+            value int 106
+          },
+          {
+            id str "hsp_percent_coverage",
+            value real { 1, 10, 2 }
+          }
+        },
+        segs std {
+          {
+            dim 2,
+            ids {
+              local str "r2",
+              local str "r2"
+            },
+            loc {
+              int {
+                from 0,
+                to 317,
+                strand plus,
+                id local str "r2"
+              },
+              int {
+                from 0,
+                to 105,
+                strand unknown,
+                id local str "r2"
+              }
+            }
+          }
+        }
+      }
+    },
+    masks {
+      {
+        locations {
+          packed-int {
+            {
+              from 39,
+              to 69,
+              id local str "r2"
+            }
+          }
+        },
+        frame plus1
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 13,
+              to 46,
+              id local str "r2"
+            },
+            {
+              from 235,
+              to 274,
+              id local str "r2"
+            }
+          }
+        },
+        frame plus2
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 237,
+              to 263,
+              id local str "r2"
+            },
+            {
+              from 126,
+              to 149,
+              id local str "r2"
+            }
+          }
+        },
+        frame minus1
+      },
+      {
+        locations {
+          packed-int {
+            {
+              from 230,
+              to 253,
+              id local str "r2"
+            },
+            {
+              from 158,
+              to 196,
+              id local str "r2"
+            },
+            {
+              from 32,
+              to 76,
+              id local str "r2"
+            }
+          }
+        },
+        frame minus2
+      }
+    },
+    ka-blocks {
+      {
+        lambda { 317605957635731, 10, -15 },
+        k { 133956144488482, 10, -15 },
+        h { 401214524497119, 10, -15 },
+        gapped FALSE
+      },
+      {
+        lambda { 267, 10, -3 },
+        k { 41, 10, -3 },
+        h { 14, 10, -2 },
+        gapped TRUE
+      }
+    },
+    search-stats {
+      "Effective search space: 9025",
+      "Effective search space used: 9025",
+      "Length adjustment: 11"
+    }
+  }
+}

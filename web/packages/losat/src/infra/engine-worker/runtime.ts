@@ -20,14 +20,14 @@
 // run (line WQA's sweep, D3, 2026-11-19). A run's files (`files`: the database of -db, the lists of its
 // filters) are the files of the instance's working directory for that run (run-directory.ts), which the
 // engine opens by name and reads in place; a run of -db takes no subject (line WQA D12a, 2026-11-20).
-import { recordMismatch, type RecordKey } from '../../domain/dataset.js';
+import { recordMismatch, withFoundSubjects, type FoundSubject, type RecordKey } from '../../domain/dataset.js';
 import { failureText, isInstanceOf } from '../../domain/failure.js';
 import { namedRunFiles, readStoredZip, type MessagePlace, type OutputPlace, type RunFile } from '../../domain/run-files.js';
 import { InputMismatchError, withRunFiles, withRunOutputFailed, type EnginePhase, type StartInfo, type ToolValidation } from '../../ports/engine.js';
-import { DIAGNOSTICS_STREAM, isRunOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
+import { DIAGNOSTICS_STREAM, isStoredOutput, OUTPUT_STREAMS, type OutputStream, type RunOutputSink } from '../../ports/run-output.js';
 import type { CountsUse } from '../../domain/counts.js';
-import type { RunOutput } from '../../domain/output-format.js';
-import { ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
+import type { StoredOutput } from '../../domain/output-format.js';
+import { type DirectoryFrame, ownedFrame, type ToolFrame } from '../../domain/tool-frames.js';
 import {
   discardSignal,
   DISCARD_STREAM,
@@ -45,10 +45,12 @@ import {
   type RegisteredInputs,
 } from '../reactor/abi.js';
 import type { ReactorArtifact } from '../reactor/artifact.js';
+import { InputShare } from '../reactor/input-share.js';
 import { instantiateSerial, instantiateThreadedMain, type ReactorInstance } from '../reactor/instance.js';
 import { RunDirectory, TABLE_BYTES } from '../reactor/run-directory.js';
 import { createSharedMemory } from '../reactor/shared-memory.js';
 import { RunOutputWriter } from '../run-output/writer.js';
+import { takePieces } from './input-pieces.js';
 import type { InstanceUse } from './instance-use.js';
 import type {
   RuntimePath,
@@ -87,6 +89,10 @@ export interface RuntimeOptions {
 export interface ToolPosts {
   chunk(stream: 'stdout' | 'stderr', bytes: Uint8Array): void;
   file(frame: ToolFrame): void;
+  /** A frame of a file that the run writes in its directory, posted while the run goes on (run-directory.ts). */
+  directory(frame: DirectoryFrame): void;
+  /** A new whole percent of the input that the run has read (`WorkerTool.input`). */
+  inputRead(percent: number): void;
 }
 
 interface Retained {
@@ -211,44 +217,37 @@ export class EngineRuntime {
    * `request.files` makes (as a search of -db has it), and gives its standard output, standard error and the frames of its
    * files to `posts` as the engine emits them: nothing of them is held here (D-WW3-6). The directory is writable for the
    * run (version 17; line NP WW4b1, D-WW4b-1, 2026-11-27): the files that the tool writes with the command line's file
-   * calls (makeblastdb's database) are held in it, and those that the run left there go to `posts` after the engine's
-   * call, by name in byte order, as frames of files numbered after those of stream 12, each chunk given up as it goes.
+   * calls (makeblastdb's database) go to `posts` as frames numbered apart from those of stream 12: the bytes of a large
+   * file while the run writes them, and, after the engine's call, the rest of the files that the run left there with
+   * their names, by name in byte order (run-directory.ts).
    * The instance's retained subject and counts file are released first, so that the memory and the names of the instance
    * are the tool's, and the files go back to nothing after the run. Resolves with the exit status, which the engine
    * returns for every status; an error is the engine's (a name that is not a tool) or a stop of the instance, which the
    * next run starts again.
    */
-  async tool(request: WorkerTool, posts: ToolPosts): Promise<WorkerToolResult> {
+  async tool(request: WorkerTool, posts: ToolPosts, phase: (phase: EnginePhase) => void = () => undefined): Promise<WorkerToolResult> {
     const loaded = await this.load('serial');
     const abi = loaded.instance.abi;
     try {
       this.releaseRetained(loaded);
       this.releaseCounts(loaded, undefined);
-      loaded.directory.open(request.files ?? [], { writable: true });
+      const files = request.files ?? [];
+      loaded.directory.open(files, {
+        writable: true,
+        ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
+        ...(request.input === undefined ? {} : { share: new InputShare(files, request.input, (percent) => posts.inputRead(percent)) }),
+        give: (frame) => posts.directory(frame),
+      });
       // The engine's standard error of this run only, for a stop message.
       loaded.instance.wasi.clear();
       const linearBytesBefore = abi.memoryBytes();
-      let nextFile = 0;
+      phase('running');
       const status = abi.tool(request.argv, {
         stdout: (bytes) => posts.chunk('stdout', bytes.slice()),
         stderr: (bytes) => posts.chunk('stderr', bytes.slice()),
-        file: (frame) => {
-          nextFile = Math.max(nextFile, frame.number + 1);
-          posts.file(ownedFrame(frame));
-        },
+        file: (frame) => posts.file(ownedFrame(frame)),
       });
-      for (const file of loaded.directory.takeWritten()) {
-        const number = nextFile++;
-        posts.file({ number, kind: 'begin', name: file.name });
-        let offset = 0;
-        for (const bytes of file.pieces()) {
-          // The post transfers the chunk's buffer, which leaves `bytes` empty: its length is read first.
-          const length = bytes.length;
-          posts.file({ number, kind: 'bytes', offset, bytes });
-          offset += length;
-        }
-        posts.file({ number, kind: 'end' });
-      }
+      loaded.directory.giveWritten();
       loaded.runs++;
       return {
         status,
@@ -357,7 +356,7 @@ export class EngineRuntime {
       let together: RegisteredInputs | undefined;
       if (!prints && started.start.registerInputs && !(database && fileQuery)) {
         if (!database) this.releaseRetained(loaded);
-        together = abi.registerInputs(argv, request.query?.bytes ?? new Uint8Array(0), request.subject?.bytes ?? new Uint8Array(0));
+        together = abi.registerInputs(argv, takePieces(request.query?.pieces ?? []), takePieces(request.subject?.pieces ?? []));
         ownSubject = together.subject?.handle;
       }
       let handles: readonly [number, number] = [0, 0];
@@ -368,7 +367,7 @@ export class EngineRuntime {
         let queryHandle = 0;
         const givenQuery = request.query;
         if (givenQuery !== undefined) {
-          const registered = together?.query ?? abi.register(request.program, ROLE_QUERY, dataLoaders, false, givenQuery.bytes);
+          const registered = together?.query ?? abi.register(request.program, ROLE_QUERY, dataLoaders, false, takePieces(givenQuery.pieces));
           query = registered.handle;
           const queryMismatch = recordMismatch(givenQuery.records, registered.records);
           if (queryMismatch !== undefined) {
@@ -395,7 +394,7 @@ export class EngineRuntime {
         readQuery === undefined && readSubject === undefined
           ? undefined
           : { ...(readQuery === undefined ? {} : { query: readQuery }), ...(readSubject === undefined ? {} : { subject: readSubject }) };
-      const shownIds = together?.shownIds;
+      const readIds = together?.shownIds;
 
       const writer = new RunOutputWriter(output);
       const linearBytesBefore = abi.memoryBytes();
@@ -407,8 +406,9 @@ export class EngineRuntime {
       const archive: Uint8Array[] = [];
       const printed: Uint8Array[] = [];
       let messages: MessagePlace | undefined;
+      let found: readonly FoundSubject[];
       try {
-        abi.run(argv, ...handles, (stream, bytes) => {
+        found = abi.run(argv, ...handles, (stream, bytes) => {
           this.options.beforeOutput?.();
           if (stream === RUN_FILES_STREAM) archive.push(bytes.slice());
           else if (stream === PRINTED_STREAM) printed.push(bytes.slice());
@@ -427,6 +427,11 @@ export class EngineRuntime {
       }
       const runFiles = readRunFiles(archive, started.start);
       if (messages === undefined) throw new Error(`the engine did not say where the messages of the run go (stream ${MESSAGES_STREAM})`);
+      // A subject that the run found as a query is shown as that query in every output of the run: the ID that the run
+      // reported replaces the one read before the search, and its letters the record's (ABI v2 §9 *found*; decisions
+      // D-53-1 and D-53-2). Only a run that read its inputs with their IDs (-parse_deflines) finds one.
+      if (found.length > 0 && readIds === undefined) throw new Error('the run reported found subjects without reading the IDs of its inputs');
+      const shownIds = readIds === undefined ? undefined : withFoundSubjects(readIds, found);
       const linearBytesAfter = abi.memoryBytes();
       loaded.runs++;
       loaded.ran.add(request.argv.join('\0'));
@@ -592,7 +597,7 @@ export class EngineRuntime {
     const abi = loaded.instance.abi;
     if (this.retains(loaded, given, dataLoaders)) return loaded.retained!;
     this.releaseRetained(loaded);
-    const registered = abi.register(program, ROLE_SUBJECT, dataLoaders, false, given.bytes);
+    const registered = abi.register(program, ROLE_SUBJECT, dataLoaders, false, takePieces(given.pieces));
     loaded.retained = { key: given.key, dataLoaders, handle: registered.handle, records: registered.records };
     return loaded.retained;
   }
@@ -626,7 +631,14 @@ export class EngineRuntime {
     const { memory, maximumPages } = createSharedMemory(artifact.memory);
     // The table of the directory's descriptors, which every thread of the instance shares.
     const directory = new RunDirectory(new SharedArrayBuffer(TABLE_BYTES));
-    const threads = new ThreadHost({ module, memory, maximumPages, use, directory });
+    const threads = new ThreadHost({
+      module,
+      memory,
+      maximumPages,
+      ...(artifact.guardCellsBase === undefined ? {} : { guardCellsBase: artifact.guardCellsBase }),
+      use,
+      directory,
+    });
     try {
       const instance = await instantiateThreadedMain(module, memory, threads.spawn, directory);
       this.loaded = { path, instance, directory, threads, runs: 0, retained: undefined, counts: undefined, ran: new Set(), checkOnly: false };
@@ -665,9 +677,9 @@ function inUse<T>(use: InstanceUse | undefined, body: () => T): T {
  * file of -logfile), nowhere, or the error that ended the run (an output that a failed run does not keep, version 7). Another
  * number breaks the ABI.
  */
-function discardedOutput(bytes: Uint8Array): [RunOutput, OutputPlace] {
+function discardedOutput(bytes: Uint8Array): [StoredOutput, OutputPlace] {
   const { stream, errorStream, ended } = discardSignal(bytes);
-  if (!isRunOutput(stream)) throw new Error(`the engine discarded stream ${stream}, which is not an output of a run`);
+  if (!isStoredOutput(stream)) throw new Error(`the engine discarded stream ${stream}, which is not an output of a run`);
   const error: OutputPlace | undefined = ended ? 'run' : errorStream === undefined ? 'nowhere' : PLACES.get(errorStream);
   if (error === undefined) throw new Error(`the engine put the error of output stream ${stream} on stream ${errorStream}, which holds no error`);
   return [stream, error];

@@ -16,6 +16,7 @@ import {
   handedOverRunFiles,
   maskDataName,
   refusedToolFields,
+  toolInputNames,
 } from '../../src/domain/tool-argv';
 import {
   makeblastdbOptionSections,
@@ -29,7 +30,9 @@ import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine, toolPrintsKind } from '../../src/infra/fake/fake-engine';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import MAKEBLASTDB_XMLHELP_DOC from '../../src/infra/fake/makeblastdb-xmlhelp.json';
+import { makeblastdbFormModel } from '../../src/ui/form-model';
 import { NodeInflater } from './support/node-inflater';
+import { shownField } from './support/ssr';
 
 const MK_DESC = parseToolDescription(MAKEBLASTDB_XMLHELP_DOC.xml);
 
@@ -137,6 +140,27 @@ describe('makeblastdb domain helpers', () => {
     ).toBeUndefined();
   });
 
+  it('gives the files of -in whose bytes read are the share of a run, and none where that share would not be true', () => {
+    const files = new Set(['a.fa', 'my genome.fna.gz', 'counts']);
+    const names = (command: string) => toolInputNames(command.split('|'), files);
+    expect(names('makeblastdb|-in|a.fa|-dbtype|nucl')).toEqual(['a.fa']);
+    expect(names('makeblastdb|-dbtype|nucl|-in=a.fa "my genome.fna.gz"')).toEqual(['a.fa', 'my genome.fna.gz']);
+    expect(names('makeblastdb|-in|a.fa|-input_type|asn1_bin|-dbtype|nucl')).toEqual(['a.fa']);
+    expect(names('windowmasker|-ustat|counts|-in|my genome.fna.gz')).toEqual(['my genome.fna.gz']);
+    expect(names('windowmasker|-convert|-in|counts')).toEqual(['counts']);
+    expect(names('dustmasker|-in|a.fa|-infmt|fasta')).toEqual(['a.fa']);
+    expect(names('segmasker|-in|a.fa')).toEqual(['a.fa']);
+    expect(names('convert2blastmask|-in|a.fa')).toEqual(['a.fa']);
+    // Read several times, in parts or twice, not a file of the run, or no input.
+    expect(names('windowmasker|-mk_counts|-in|a.fa')).toEqual([]);
+    expect(names('makeblastdb|-in|a.fa|-input_type|blastdb')).toEqual([]);
+    expect(names('dustmasker|-in|a.fa|-infmt|blastdb')).toEqual([]);
+    expect(names('makeblastdb|-in|a.fa a.fa|-dbtype|nucl')).toEqual([]);
+    expect(names('makeblastdb|-in|a.fa b.fa|-dbtype|nucl')).toEqual([]);
+    expect(names('dustmasker|-in|-')).toEqual([]);
+    expect(names('makeblastdb|-version')).toEqual([]);
+  });
+
   it('names the field of a missing -dbtype', () => {
     const fields = refusedToolFields('Command line argument error: Argument "dbtype". Mandatory value is missing:  `String, `nucl\', `prot\'', '');
     expect([...fields.flags]).toEqual(['-dbtype']);
@@ -241,6 +265,39 @@ describe('MakeblastdbDraft', () => {
       ['taxmap.txt', 'picked'],
     ]);
     expect(await queued[0]!.directory[0]!.file.text()).toBe('>s1\nACGT\n');
+  });
+
+  it.each<[string, boolean, (draft: MakeblastdbDraft) => void]>([
+    ['an option typed as its default', false, (draft) => draft.setField('-blastdb_version', '5')],
+    ['an option', true, (draft) => draft.setField('-dbtype', 'nucl')],
+    ['a flag', true, (draft) => draft.setField('-parse_seqids', true)],
+    ['Additional options', true, (draft) => draft.setExtra('-taxid 9606')],
+    ['the name of -in', true, (draft) => draft.setDbIn('nt')],
+    ['the name of -in, taken back', false, (draft) => (draft.setDbIn('nt'), draft.setDbIn(''))],
+  ])('holds options that a reload would clear after a change of %s: %s', async (_name, holds, change) => {
+    const { draft } = setup();
+    await loaded(draft);
+    expect(draft.holdsOptions()).toBe(false);
+    change(draft);
+    expect(draft.holdsOptions()).toBe(holds);
+    expect(draft.holdsInputs()).toBe(false);
+  });
+
+  it('keeps an option box that the user empties empty, the default as its placeholder, until a value is typed (B-1)', async () => {
+    const { draft } = setup();
+    await loaded(draft);
+    const shown = () => shownField(makeblastdbFormModel(draft, draft.state.get()), '-max_file_sz', 'mk-param-max_file_sz');
+    expect(await shown()).toEqual({ value: '3GB', placeholder: '3GB', changed: false });
+    // Emptied, the box stays empty (it showed 3GB again, and typing 1GB gave 3GB1GB), and the argv keeps the default.
+    draft.setField('-max_file_sz', '');
+    expect(await shown()).toEqual({ value: '', placeholder: '3GB', changed: false });
+    expect(draft.previewArgv()).not.toContain('-max_file_sz');
+    draft.setField('-max_file_sz', '1GB');
+    expect(await shown()).toEqual({ value: '1GB', placeholder: '3GB', changed: true });
+    expect(draft.previewArgv().join(' ')).toContain('-max_file_sz 1GB');
+    // Restore default options shows the default again.
+    draft.resetOptions();
+    expect(await shown()).toEqual({ value: '3GB', placeholder: '3GB', changed: false });
   });
 
   it('says what is missing before a run', async () => {
@@ -546,13 +603,12 @@ describe('the results of a makeblastdb run', () => {
   function makeCoordinator(engine: FakeEngine = new FakeEngine()) {
     let tok = 0;
     const data = new DataService({
-      store: new MemoryBlockStore(),
+      session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
       scanner: new FakeScanner(),
       inflater: new NodeInflater(),
       checker: new FakeInputChecker(),
       digest: sha256Hex,
       newToken: () => `t-${++tok}`,
-      cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
     });
     const saved: { readonly name: string; readonly blob: Blob }[] = [];
     let id = 0;
@@ -577,6 +633,23 @@ describe('the results of a makeblastdb run', () => {
     }, { timeout: 30_000 });
     return runId;
   }
+
+  it('shows how much of its input it has read while it runs, for an input that it reads once', async () => {
+    const { coordinator } = makeCoordinator();
+    const shown = new Map<number, (number | undefined)[]>();
+    coordinator.state.subscribe(() => {
+      for (const run of coordinator.state.get().runs) {
+        const read = 'inputRead' in run ? run.inputRead : undefined;
+        const told = shown.get(run.snapshot.number) ?? [];
+        if (run.status === 'running' && told.at(-1) !== read) shown.set(run.snapshot.number, [...told, read]);
+      }
+    });
+    const directory = [{ name: 'g.fa', file: new Blob(['>s\nACGT\n']), origin: { kind: 'pasted' } }] as const;
+    await finished(coordinator, { tool: 'makeblastdb', stage: 'build', argv: ['makeblastdb', '-in', 'g.fa', '-dbtype', 'nucl'], directory });
+    await finished(coordinator, { tool: 'windowmasker', stage: 'mk_counts', argv: ['windowmasker', '-mk_counts', '-in', 'g.fa', '-out', 'c'], directory });
+    expect(shown.get(1)).toEqual([50, 100]);
+    expect(shown.get(2)).toBeUndefined();
+  });
 
   it('hands its database to a search, and downloads all its files as one tar', async () => {
     const { coordinator, saved } = makeCoordinator();

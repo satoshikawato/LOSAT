@@ -1,0 +1,95 @@
+PSIBLAST 2.17.0+
+
+
+Reference: Stephen F. Altschul, Thomas L. Madden, Alejandro A.
+Schaffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J.
+Lipman (1997), "Gapped BLAST and PSI-BLAST: a new generation of
+protein database search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+Reference for compositional score matrix adjustment: Stephen F.
+Altschul, John C. Wootton, E. Michael Gertz, Richa Agarwala,
+Aleksandr Morgulis, Alejandro A. Schaffer, and Yi-Kuo Yu (2005)
+"Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+Reference for composition-based statistics starting in round 2:
+Alejandro A. Schaffer, L. Aravind, Thomas L. Madden, Sergei
+Shavirin, John L. Spouge, Yuri I. Wolf, Eugene V. Koonin, and
+Stephen F. Altschul (2001), "Improving the accuracy of PSI-BLAST
+protein database searches with composition-based statistics and
+other refinements", Nucleic Acids Res. 29:2994-3005.
+
+
+
+Database: PajaWSV proteins
+           86 sequences; 66,738 total letters
+
+Error: (803.7) [psiblast] Blast4-request.body.queue-search.queries.pssm.pssm.query.seq.descr.E.title
+Bad char [0x7F] in string at line 16
+rndrandom
+Blast4-request ::= {
+  body queue-search {
+    program "blastp",
+    service "psi",
+    queries pssm {
+      pssm {
+        isProtein TRUE,
+        numRows 28,
+        numColumns 1,
+        byRow FALSE,
+        query seq {
+          id {
+            local str "Query_1"
+          },
+          descr {
+            title "rnd#random",
+            pub {
+              pub {
+                gen {
+                  authors {Error: NCBI C++ Exception:
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/util/strbuffer.cpp", line 583: Error: (CUtilException::eWrongData) ncbi::CIStreamBuffer::NumberOverflow() - number overflow in line 6
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objistr.cpp", line 1498: Error: (CUtilException::eWrongData) ncbi::CObjectIStream::ReadChoiceSimple() -  Frame type= eFrameChoiceVariant, Member name= id
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objistr.cpp", line 1500: Error: (CUtilException::eWrongData) ncbi::CObjectIStream::ReadChoiceSimple() -  Frame type= eFrameChoice, Object type= Object-id
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objistr.cpp", line 1424: Error: (CUtilException::eWrongData) ncbi::CObjectIStream::ReadClassSequential() -  Frame type= eFrameClassMember, Member name= tag
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objistr.cpp", line 1427: Error: (CUtilException::eWrongData) ncbi::CObjectIStream::ReadClassSequential() -  Frame type= eFrameClass, Object type= Dbtag
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objistr.cpp", line 1498: Error: (CUtilException::eWrongData) ncbi::CObjectIStream::ReadChoiceSimple() -  Frame type= eFrameChoiceVariant, Member name= dbtag
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objistr.cpp", line 1500: Error: (CUtilException::eWrongData) ncbi::CObjectIStream::ReadChoiceSimple() -  Frame type= eFrameChoice, Object type= Person-id
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objistr.cpp", line 1424: Error: (CUtilException::eWrongData) ncbi::CObjectIStream::ReadClassSequential() -  Frame type= eFrameClassMember, Member name= name
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objistr.cpp", line 1427: Error: (CUtilException::eWrongData) ncbi::CObjectIStream::ReadClassSequential() -  Frame type= eFrameClass, Object type= Author
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objistr.cpp", line 1498: Error: (CUtilException::eWrongData) ncbi::CObjectIStream::ReadChoiceSimple() -  Frame type= eFrameChoiceVariant, Member name= std
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objistr.cpp", line 1500: Error: (CUtilException::eWrongData) ncbi::CObjectIStream::ReadChoiceSimple() -  Frame type= eFrameChoice, Object type= 
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/member.cpp", line 499: Error: (CUtilException::eWrongData)  Frame type= eFrameClassMember, Member name= names
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/member.cpp", line 500: Error: (CUtilException::eWrongData)  Frame type= eFrameClass, Object type= Auth-list
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 698: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClass() -  Frame type= eFrameClass, Object type= Auth-list
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 713: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClassMember() -  Frame type= eFrameClassMember, Member name= authors
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 698: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClass() -  Frame type= eFrameClass, Object type= Cit-gen
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/choice.cpp", line 459: Error: (CUtilException::eWrongData) ncbi::CChoiceTypeInfoFunctions::WriteChoiceDefault() -  Frame type= eFrameChoiceVariant, Member name= gen
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/choice.cpp", line 463: Error: (CUtilException::eWrongData) ncbi::CChoiceTypeInfoFunctions::WriteChoiceDefault() -  Frame type= eFrameChoice, Object type= Pub
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 610: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteContainer() -  Frame type= eFrameArrayElement, Object type= 
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 614: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteContainer() -  Frame type= eFrameArray, Object type= 
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 713: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClassMember() -  Frame type= eFrameClassMember, Member name= pub
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 698: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClass() -  Frame type= eFrameClass, Object type= Pubdesc
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/choice.cpp", line 459: Error: (CUtilException::eWrongData) ncbi::CChoiceTypeInfoFunctions::WriteChoiceDefault() -  Frame type= eFrameChoiceVariant, Member name= pub
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/choice.cpp", line 463: Error: (CUtilException::eWrongData) ncbi::CChoiceTypeInfoFunctions::WriteChoiceDefault() -  Frame type= eFrameChoice, Object type= Seqdesc
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 610: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteContainer() -  Frame type= eFrameArrayElement, Object type= 
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 614: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteContainer() -  Frame type= eFrameArray, Object type= 
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 713: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClassMember() -  Frame type= eFrameClassMember, Member name= descr
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 698: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClass() -  Frame type= eFrameClass, Object type= Bioseq
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/choice.cpp", line 459: Error: (CUtilException::eWrongData) ncbi::CChoiceTypeInfoFunctions::WriteChoiceDefault() -  Frame type= eFrameChoiceVariant, Member name= seq
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/choice.cpp", line 463: Error: (CUtilException::eWrongData) ncbi::CChoiceTypeInfoFunctions::WriteChoiceDefault() -  Frame type= eFrameChoice, Object type= Seq-entry
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 713: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClassMember() -  Frame type= eFrameClassMember, Member name= query
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 698: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClass() -  Frame type= eFrameClass, Object type= Pssm
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 713: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClassMember() -  Frame type= eFrameClassMember, Member name= pssm
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 698: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClass() -  Frame type= eFrameClass, Object type= PssmWithParameters
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/choice.cpp", line 459: Error: (CUtilException::eWrongData) ncbi::CChoiceTypeInfoFunctions::WriteChoiceDefault() -  Frame type= eFrameChoiceVariant, Member name= pssm
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/choice.cpp", line 463: Error: (CUtilException::eWrongData) ncbi::CChoiceTypeInfoFunctions::WriteChoiceDefault() -  Frame type= eFrameChoice, Object type= Blast4-queries
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 713: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClassMember() -  Frame type= eFrameClassMember, Member name= queries
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 698: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClass() -  Frame type= eFrameClass, Object type= Blast4-queue-search-request
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/choice.cpp", line 459: Error: (CUtilException::eWrongData) ncbi::CChoiceTypeInfoFunctions::WriteChoiceDefault() -  Frame type= eFrameChoiceVariant, Member name= queue-search
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/choice.cpp", line 463: Error: (CUtilException::eWrongData) ncbi::CChoiceTypeInfoFunctions::WriteChoiceDefault() -  Frame type= eFrameChoice, Object type= Blast4-request-body
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 713: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClassMember() -  Frame type= eFrameClassMember, Member name= body
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostrasn.cpp", line 698: Error: (CUtilException::eWrongData) ncbi::CObjectOStreamAsn::WriteClass() -  Frame type= eFrameClass, Object type= Blast4-request
+    T0 "/opt/conda/conda-bld/blast_1787399212531/work/c++/src/serial/objostr.cpp", line 621: Error: (CUtilException::eWrongData) ncbi::CObjectOStream::Write() -  Frame type= eFrameNamed, Object type= Blast4-request
+

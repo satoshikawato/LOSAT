@@ -6,7 +6,7 @@ import threading
 import time
 
 import pytest
-from conftest import CASES, fasta
+from conftest import CASES, FASTA, fasta
 from pylosat import Batch, Search, Sequences
 
 
@@ -65,6 +65,32 @@ def test_a_batch_that_fails_ends_the_search():
         next(batches)
     with pytest.raises(StopIteration):
         next(batches)
+
+
+def test_a_weak_id_family_of_subjects_is_refused_by_each_search_of_another_format():
+    from pylosat import SearchError
+
+    # Two subject records of one accession with and without a version under -parse_deflines
+    # (`gb|LOCUSV.1|`, `gb|LOCUSV.2|`, `gb|LOCUSV|`): the binding reads them as the command line's
+    # reader of a run that writes the archive (outfmt 11) does, and a search of another format,
+    # the batches' too, refuses them with the message of the command line's reader of that format
+    # (line DBID).
+    x7s7 = FASTA.parent / "db_search" / "x7s7"
+    search = Search("blastp", parse_deflines=True)
+    records = Sequences.from_fasta(x7s7 / "q.fa"), Sequences.from_fasta(x7s7 / "s_v3.fa")
+    refusal = (
+        "two subject records have the accession of gb|LOCUSV| with and without a version under "
+        "-parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by "
+        "LOSAT's BLASTP"
+    )
+    with pytest.raises(SearchError) as reported:
+        search.run(*records, outfmt="6")
+    with pytest.raises(SearchError) as typed:
+        search.run(*records)
+    with pytest.raises(SearchError) as batches:
+        search.batches(*records)
+    assert [str(error.value) for error in (reported, typed, batches)] == [refusal] * 3
+    assert search.run(*records, outfmt="11").reports[0].bytes
 
 
 def test_ctrl_c_stops_between_two_batches(many_batches):

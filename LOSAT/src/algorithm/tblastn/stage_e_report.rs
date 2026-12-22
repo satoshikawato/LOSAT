@@ -16,6 +16,7 @@ use crate::blastinput::fasta_reader::FastaRecord;
 use crate::common::{GapEditOp, Hit};
 use crate::config::ProteinScoringSpec;
 use crate::core::composition_adjustment::redo_alignment::EMatrixAdjustRule;
+use crate::core::subject_pos::SubjectPos;
 use crate::report::outfmt6::{
     format_bitscore_ncbi, format_evalue_ncbi_tabular, format_percent_identity_ncbi,
 };
@@ -37,6 +38,13 @@ pub(super) enum ShownSubjects<'a> {
     Fasta {
         path: &'a Path,
         parsed: &'a [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+        /// The query Bioseqs that NCBI's scope finds for the reported records
+        /// (`SubjectFound::check`, line RG-XT item X7-6), by the run's searched query and the
+        /// record's subject index; the default asks nothing.
+        seen: crate::report::query_bioseq::FoundFrom<'a>,
+        /// The archive's listing of the records (`db_subject::archive_listed`), made once by the
+        /// run before its search.
+        listing: &'a crate::report::db_subject::ArchiveListing,
     },
     /// `-db`: the `-db` value (outfmt 7's `# Database:` line), the database's `Database:`
     /// lines (outfmt 0) and the reported sequences by rank (their tabular ids).
@@ -174,6 +182,14 @@ impl ShownSubjects<'_> {
 }
 
 impl<'a> ShownSubjects<'a> {
+    /// The archive's listing of the run's `-subject` records; each its own for a database.
+    pub(super) fn archive_listing(&self) -> &'a crate::report::db_subject::ArchiveListing {
+        match *self {
+            Self::Fasta { listing, .. } => listing,
+            Self::Database { .. } => crate::report::db_subject::ArchiveListing::own(),
+        }
+    }
+
     /// The reported database sequence of rank `rank` when it has parsed Seq-ids, or the record
     /// of index `rank` whose ids `-parse_deflines` read.
     pub(super) fn parsed_subject(
@@ -272,12 +288,28 @@ pub(super) fn found_writers(
                 17 => FoundWriter::Sam {
                     target_letters: false,
                 },
+                5 => FoundWriter::Xml,
                 _ => FoundWriter::Structured,
             })
             .collect(),
         search_reads: crate::report::query_bioseq::SearchReads::None,
         finds: crate::report::query_bioseq::WrittenFinds::All,
+        alone: false,
     }
+}
+
+/// `found_writers` of a `-subject` run: its archive (outfmt 11) writes every subject record's
+/// Bioseq (`FoundWriter::SubjectArchive`, line RG-XT item X7-6).
+pub(super) fn subject_found_writers(
+    formats: &[(i32, Option<crate::report::tabular::TabularSpec>)],
+) -> crate::report::query_bioseq::FoundWriters<'_> {
+    let mut writers = found_writers(formats);
+    for (writer, (number, _)) in writers.writers.iter_mut().zip(formats) {
+        if *number == 11 {
+            *writer = crate::report::query_bioseq::FoundWriter::SubjectArchive;
+        }
+    }
+    writers
 }
 
 /// Whether a checked `-outfmt` value is a format of the structured XML family that takes the
@@ -631,77 +663,73 @@ pub(super) fn render(
     } else {
         None
     };
+    // The scopes of the run's queries, by the run's numbers.
+    let shown_scopes = ranges.query_scopes.map(|scopes| scopes.numbered_from(0));
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));
-    }
-    // Before any format of the call is written, the refusals of what the description lines show
-    // (outfmt 0 to 4, `common::database::refuse_described_lines`, line RG-KB item 12 review 1),
-    // and of a reported database sequence whose display id NCBI's scope finds as a query of its
-    // batch (`common::database::refuse_display_ids_of_queries`, as BLASTN's, line RG T3b and
-    // item X7-1): NCBI shows the query's title in its description line. The Seq-align ids are
-    // checked per batch (`report::query_bioseq::check`).
-    let pairwise_views: Vec<crate::report::pairwise::PairwiseView> = outputs
-        .formats
-        .iter()
-        .filter_map(|format| {
-            crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
-                .and_then(crate::report::pairwise::PairwiseView::of)
-        })
-        .collect();
-    // The description lines of the `-subject` records whose ids `-parse_deflines` read
-    // (`common::database::refuse_described_records`, review 2 of line RG-KB item 12): each pairwise
-    // format's refusal (`FormatRefusal`), as the refusal of their titles
-    // (`db_subject::check_pairwise_records`). The records shown in one hit
-    // (`db_subject::joins_in_hit`) show one description line, the first's.
-    if let (ShownSubjects::Fasta { parsed, .. }, Some(rows)) = (shown, pairwise_hits.as_deref()) {
-        if !parsed.is_empty() {
-            for format in outputs.formats.iter_mut() {
-                let Some(view) =
-                    crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
-                        .and_then(crate::report::pairwise::PairwiseView::of)
-                else {
-                    continue;
-                };
-                format.refusal.check(
-                    crate::algorithm::common::database::refuse_described_records(
-                        query_records.len(),
-                        |q_idx| {
-                            hitlists[q_idx]
-                                .lists()
-                                .iter()
-                                .filter(|list| !list.hsps.hsps.is_empty())
-                                .filter_map(|list| u32::try_from(list.oid).ok())
-                                .collect()
+        // A database sequence that the scope finds as a query of the report has that query's id
+        // and length in the tables (`common::tabular::TabularSubjects`), and so in the caller's
+        // records (`FormatObserver::found_subjects`).
+        if let (ShownSubjects::Database { reported, seen, .. }, Some(observer)) =
+            (shown, outputs.observer.as_deref_mut())
+        {
+            if seen.any() {
+                let subjects =
+                    crate::api::local_blast::FoundSubject::of_hits(pairwise_hits, |q, rank| {
+                        seen.of(q, *reported.ordinals.get(rank)?)
+                    });
+                if !subjects.is_empty() {
+                    observer.found_subjects(subjects);
+                }
+            }
+        }
+        if let Some(observer) = outputs.observer.as_deref_mut() {
+            if observer.wants_subject_scores() {
+                // The `Length=` of each query, as the outfmt 0 report shows it.
+                let records: Vec<usize> = query_records
+                    .iter()
+                    .enumerate()
+                    .map(|(q_idx, query)| ranges.queries.length(q_idx, query.seq().len()))
+                    .collect();
+                let lengths = crate::blastinput::query_batch::shown_lengths(shown_scopes, &records);
+                observer.subject_scores(crate::report::subject_scores::SubjectScores::of_hits(
+                    pairwise_hits,
+                    &crate::report::subject_scores::TableReport {
+                        sort: formatting.report_sort(),
+                        tblastx: false,
+                        reads: crate::report::subject_scores::RowReads::StdSegs {
+                            remaps: matches!(shown, ShownSubjects::Fasta { .. }),
                         },
-                        |q_idx| {
-                            Ok(crate::report::pairwise::blastp_described_subjects(
-                                view.report_sort(formatting.report_sort()),
-                                None,
-                                report_counts.num_descriptions,
-                                q_idx,
-                                rows,
-                                |previous, s_idx| {
-                                    crate::report::db_subject::rank_joins_in_hit(
-                                        parsed,
-                                        previous as usize,
-                                        s_idx as usize,
-                                    )
-                                },
-                            ))
-                        },
-                        parsed,
-                        false,
-                        program,
-                    ),
-                )?;
+                        parsed: shown.parsed_subjects(),
+                    },
+                    |q_idx| lengths[q_idx],
+                ));
             }
         }
     }
-    if let (ShownSubjects::Database { reported, .. }, Some(rows)) =
-        (shown, pairwise_hits.as_deref())
-    {
-        let parsed = &reported.parsed;
+    // Before any format of the call is written, the refusals of each pairwise format (outfmt 0 to
+    // 4, `FormatRefusal`: it fails the call, or that format alone;
+    // `query_bioseq::refuse_pairwise_formats`, line RG item X7-2h, review RV2H-1 A-F5): of what
+    // the description lines show (`common::database::refuse_described_lines`, line RG-KB item 12
+    // review 1; of the `-subject` records whose ids `-parse_deflines` read,
+    // `refuse_described_records`, review 2, as the refusal of their titles,
+    // `db_subject::check_pairwise_records`), and of a reported database sequence whose display id
+    // NCBI's scope finds as a query of its batch (`common::database::refuse_display_ids_of_queries`,
+    // as BLASTN's, line RG T3b and item X7-1): NCBI shows the query's title in its description
+    // line. The Seq-align ids are checked per batch (`report::query_bioseq::check`). The records
+    // shown in one hit (`db_subject::joins_in_hit`) show one description line, the first's.
+    if let Some(rows) = pairwise_hits.as_deref() {
+        // Made only where the call makes the rows (review RV2H-2 N7): one view or none per
+        // format, by position, read while the formats' refusals are borrowed mutably.
+        let pairwise_views: Vec<Option<crate::report::pairwise::PairwiseView>> = outputs
+            .formats
+            .iter()
+            .map(|format| {
+                crate::blastinput::app::ReportFormat::from_number(format_number(format.outfmt))
+                    .and_then(crate::report::pairwise::PairwiseView::of)
+            })
+            .collect();
         let reported_ranks = |q_idx: usize| -> Vec<u32> {
             hitlists[q_idx]
                 .lists()
@@ -710,6 +738,10 @@ pub(super) fn render(
                 .filter_map(|list| u32::try_from(list.oid).ok())
                 .collect()
         };
+        // The subjects whose description lines the reports of query `q_idx` show (`view`'s
+        // `-sorthits` and `-sorthsps`), joined as the reports join them: a database's copies of
+        // one sequence (`rank_joins_as_copy`), or the `-subject` records of one hit
+        // (`rank_joins_in_hit`).
         let described = |view: crate::report::pairwise::PairwiseView, q_idx: usize| {
             crate::report::pairwise::blastp_described_subjects(
                 view.report_sort(formatting.report_sort()),
@@ -717,12 +749,21 @@ pub(super) fn render(
                 report_counts.num_descriptions,
                 q_idx,
                 rows,
-                |previous, s_idx| {
-                    crate::report::db_subject::rank_joins_as_copy(
-                        parsed,
-                        previous as usize,
-                        s_idx as usize,
-                    )
+                |previous, s_idx| match shown {
+                    ShownSubjects::Database { reported, .. } => {
+                        crate::report::db_subject::rank_joins_as_copy(
+                            &reported.parsed,
+                            previous as usize,
+                            s_idx as usize,
+                        )
+                    }
+                    ShownSubjects::Fasta { parsed, .. } => {
+                        crate::report::db_subject::rank_joins_in_hit(
+                            parsed,
+                            previous as usize,
+                            s_idx as usize,
+                        )
+                    }
                 },
             )
         };
@@ -732,34 +773,51 @@ pub(super) fn render(
                 .expect("a database search names its sequences by OID")
         };
         let mut batches = None;
-        for &view in &pairwise_views {
-            crate::algorithm::common::database::refuse_described_lines(
-                query_records.len(),
-                reported_ranks,
-                |q_idx| Ok(described(view, q_idx)),
-                parsed,
-                |rank| reported.loads.load(rank as usize),
-                oid_of,
-                false,
-                program,
-            )?;
-            let batches = batches.get_or_insert_with(|| {
-                crate::blastinput::query_batch::AnchoredBatchScopes::of_starts(
-                    query_records,
-                    batch_starts,
-                )
-            });
-            crate::algorithm::common::database::refuse_display_ids_of_queries(
-                0..query_records.len(),
-                reported_ranks,
-                |q_idx| Ok(described(view, q_idx)),
-                (parsed, &[]),
-                oid_of,
-                |q_idx| crate::seqid::relation::QueryFinds::Index(batches.of_query(q_idx)),
-                batches.generated(),
-                program,
-            )?;
-        }
+        crate::report::query_bioseq::refuse_pairwise_formats(
+            &mut outputs.formats,
+            pairwise_views,
+            |view| match shown {
+                ShownSubjects::Fasta { parsed, .. } if !parsed.is_empty() => {
+                    crate::algorithm::common::database::refuse_described_records(
+                        query_records.len(),
+                        reported_ranks,
+                        |q_idx| Ok(described(view, q_idx)),
+                        parsed,
+                        false,
+                        program,
+                    )
+                }
+                ShownSubjects::Fasta { .. } => Ok(()),
+                ShownSubjects::Database { reported, .. } => {
+                    let parsed = &reported.parsed;
+                    crate::algorithm::common::database::refuse_described_lines(
+                        query_records.len(),
+                        reported_ranks,
+                        |q_idx| Ok(described(view, q_idx)),
+                        parsed,
+                        |rank| reported.loads.load(rank as usize),
+                        oid_of,
+                        false,
+                        program,
+                    )?;
+                    let batches = batches.get_or_insert_with(|| {
+                        crate::blastinput::query_batch::AnchoredBatchScopes::of_starts(
+                            query_records,
+                            batch_starts,
+                        )
+                    });
+                    crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
+                        0..query_records.len(),
+                        reported_ranks,
+                        |q_idx| Ok(described(view, q_idx)),
+                        parsed,
+                        oid_of,
+                        (shown_scopes, &*batches),
+                        program,
+                    )
+                }
+            },
+        )?;
     }
     // The sequences of the query-anchored sections of outfmt 1 to 4 (line RG T3b), made once.
     let anchored = if anchored_formats {
@@ -801,6 +859,7 @@ pub(super) fn render(
     // (`ReportOutputs::later_warnings`).
     // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
     let keeps_later = outputs.keeps_later_query_warnings();
+    let later_search = outputs.later_search();
     let observer = &mut outputs.observer;
     // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_results.cpp:82-89
     // The statistics of each query for the observer, the values of the XML reports.
@@ -839,15 +898,21 @@ pub(super) fn render(
         ranges,
         program_type: super::in_pssm::program_type(pssm.is_some()),
     };
+    // The formats mute the archive's handle in turn; their end, or an error that returns before
+    // it, drops the posts held for the archive that it did not reach (`SearchFormats`).
+    let search_formats =
+        archive.map(|render| crate::report::archive::ArchiveHandle::formats(render.handle));
     for (format_index, format) in outputs.formats.iter_mut().enumerate() {
         // A format that failed alone writes nothing more; the next takes the warnings.
         if format.refusal.refused() {
             continue;
         }
         // The warnings that a format other than the archive writes are not the archive's
-        // messages (a call with several formats, `run_local`).
+        // messages (a call with several formats, `run_local`), except the posts of its queries
+        // that the first format writes and a run of the archive alone writes too, which the
+        // archive saves where it reaches each query (`ArchiveHandle::at_query`).
         if let Some(handle) = archive.map(|render| render.handle) {
-            handle.set_muted(format_number(format.outfmt) != ARCHIVE_FORMAT);
+            handle.set_format(format_index, format_number(format.outfmt) == ARCHIVE_FORMAT);
         }
         let mut probe = observer
             .as_deref_mut()
@@ -859,7 +924,15 @@ pub(super) fn render(
         // name (`x_CheckTaxDB`, `tabular`), and the Seq-annots' posts of the bytes that NCBI's
         // stream replaces (`seqalign::write_query_to`).
         // NCBI reference (598d8ae6): blast_format.cpp:1450-1452 (at `QueryWarnings::with_later`).
-        let later = format.later_warnings(keeps_later, &mut outputs.later_warnings, format_index);
+        let crate::api::local_blast::LaterReceivers {
+            warnings: later,
+            archive_posts,
+        } = format.later_receivers(
+            keeps_later,
+            &mut outputs.later_warnings,
+            format_index,
+            later_search,
+        );
         let mut warnings = (warning_lines.is_some()
             || later.is_some()
             || !tabular.title_decodes.is_empty()
@@ -878,6 +951,7 @@ pub(super) fn render(
                 &mut *outputs.diagnostics,
             )
             .with_later(query_posts, later)
+            .with_archive_posts(archive_posts)
             .for_report(format_index)
             .with_html_posts(
                 outputs
@@ -1066,8 +1140,8 @@ pub(super) fn render(
     }
     // The messages that `search` writes after the formats (the stop messages) are the archive's
     // again, whichever format came last (as in blastn and blastp).
-    if let Some(handle) = archive.map(|render| render.handle) {
-        handle.set_muted(false);
+    if let Some(formats) = search_formats {
+        formats.end();
     }
     Ok(())
 }
@@ -1341,7 +1415,7 @@ fn write_tabular(
                 let hsp = &linked.hsp;
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1087-1105:
                 // Stage D's local subject coordinate conversion is 1-offset.
-                let subject_len = i32::try_from(subject_letters.length(oid))?;
+                let subject_len = SubjectPos::try_from(subject_letters.length(oid))?;
                 let (s_start, s_end) = subject_endpoints(hsp, subject_len);
                 // The coordinates in the searched letters, moved into the records
                 // (`record_coordinates`).
@@ -1418,19 +1492,20 @@ fn write_tabular(
     Ok(())
 }
 
-/// What LOSAT's refusal at a row of subject `s_idx` where NCBI has no result
-/// (`report::tabular::RowStop`, the default fields' rows) says of it: a database sequence and the
-/// load that throws (`report::tabular::failed_database_subject`), or a `-subject` record's title
+/// How the end of the run at a row of subject `s_idx` where NCBI has no result
+/// (`report::tabular::RowStop`, the default fields' rows) names it
+/// (`report::tabular::StoppedSubject`): a database sequence and the load that throws
+/// (`report::tabular::failed_database_subject`), or a `-subject` record's title
 /// (`report::tabular::failed_record_title`).
 #[cold]
 fn stopped_subject(
     shown: &ShownSubjects<'_>,
     subject_records: &[FastaRecord],
     s_idx: usize,
-) -> String {
+) -> crate::report::tabular::StoppedSubject {
     match shown {
         ShownSubjects::Database { reported, oids, .. } => {
-            crate::report::tabular::failed_database_subject(
+            crate::report::tabular::StoppedSubject::database(
                 oids.oid(reported.ordinals[s_idx]),
                 reported.loads.thrown(s_idx),
                 reported.parsed.get(s_idx).and_then(Option::as_deref),
@@ -1438,7 +1513,7 @@ fn stopped_subject(
             )
         }
         ShownSubjects::Fasta { .. } => {
-            crate::report::tabular::failed_record_title(s_idx, subject_records[s_idx].shown_id())
+            crate::report::tabular::StoppedSubject::record(s_idx, subject_records[s_idx].shown_id())
         }
     }
 }
@@ -1456,10 +1531,10 @@ pub(super) fn record_coordinates(
     ranges: &ReportRanges<'_>,
     q_idx: usize,
     s_idx: usize,
-    (q_start, q_end, s_start, s_end): (i32, i32, i32, i32),
-) -> Result<(i32, i32, i32, i32)> {
+    (q_start, q_end, s_start, s_end): (i32, i32, SubjectPos, SubjectPos),
+) -> Result<(i32, i32, SubjectPos, SubjectPos)> {
     let q_shift = i32::try_from(ranges.queries.offset(q_idx))?;
-    let s_shift = i32::try_from(ranges.subjects.offset(s_idx))?;
+    let s_shift = SubjectPos::try_from(ranges.subjects.offset(s_idx))?;
     Ok((
         q_start + q_shift,
         q_end + q_shift,
@@ -1498,15 +1573,17 @@ fn tabular_subject_ids(
 /// of the minus strand, before the records' offsets (`record_coordinates`).
 pub(super) fn subject_endpoints(
     hsp: &super::search_gapped::GappedHsp,
-    subject_len: i32,
-) -> (i32, i32) {
-    let frame = i32::from(hsp.frame);
+    subject_len: SubjectPos,
+) -> (SubjectPos, SubjectPos) {
+    // The 64-bit sums of NCBI's int ones: the same values where those fit.
+    let frame = SubjectPos::from(hsp.frame);
+    let (start, end) = (SubjectPos::from(hsp.s_start), SubjectPos::from(hsp.s_end));
     if frame > 0 {
-        (3 * hsp.s_start + frame, 3 * hsp.s_end + frame - 1)
+        (3 * start + frame, 3 * end + frame - 1)
     } else {
         (
-            subject_len - 3 * hsp.s_start + frame + 1,
-            subject_len - 3 * hsp.s_end + frame + 2,
+            subject_len - 3 * start + frame + 1,
+            subject_len - 3 * end + frame + 2,
         )
     }
 }
@@ -1524,7 +1601,7 @@ pub(super) fn hsp_scores(
     subject_len: usize,
 ) -> Result<crate::report::hit_sort::HspScores> {
     let hsp = &linked.hsp;
-    let (s_start, s_end) = subject_endpoints(hsp, i32::try_from(subject_len)?);
+    let (s_start, s_end) = subject_endpoints(hsp, SubjectPos::try_from(subject_len)?);
     Ok(crate::report::hit_sort::HspScores::of_values(
         payload.bit_score,
         linked.evalue,
@@ -1615,7 +1692,8 @@ fn pairwise_hits(
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1087-1105:
                 // translated coordinates use three nucleotide letters per
                 // residue and reverse strand endpoints run in descending order.
-                let (s_start, s_end) = subject_endpoints(hsp, i32::try_from(subject_seq.len())?);
+                let (s_start, s_end) =
+                    subject_endpoints(hsp, SubjectPos::try_from(subject_seq.len())?);
                 let query_letters = QueryLetters::new(query, query_bioseq);
                 let edge = match payload.nullb {
                     Some(nullb) if nullb.subject_row_empty => {
@@ -1657,15 +1735,15 @@ fn pairwise_hits(
                             row_masks.clear();
                         }
                         // The subject's row in its record's nucleotides (`record_coordinates`).
-                        let s_shift = ranges.subjects.offset(oid) as u32;
+                        let s_shift = ranges.subjects.offset(oid) as u64;
                         let sbjct_letters = sseq.as_bytes();
                         let subject_row = (pair && !sbjct_letters.is_empty()).then(|| {
                             crate::report::query_anchored::LocRow {
                                 letters: sbjct_letters,
                                 residue: move |column: usize| sbjct_letters[column] != b'-',
                                 seq_range: (
-                                    (s_start.min(s_end) - 1) as u32 + s_shift,
-                                    (s_start.max(s_end) - 1) as u32 + s_shift,
+                                    (s_start.min(s_end) - 1) as u64 + s_shift,
+                                    (s_start.max(s_end) - 1) as u64 + s_shift,
                                 ),
                                 plus: frame > 0,
                                 width: 3,
@@ -1901,7 +1979,7 @@ fn write_pairwise(
         num_alignments: report_counts.num_alignments,
         ancillary: None,
     };
-    let queries: Vec<_> = query_records
+    let mut queries: Vec<_> = query_records
         .iter()
         .zip(ungapped_karlin)
         .zip(&parameters.lengths)
@@ -1919,6 +1997,14 @@ fn write_pairwise(
             effective_search_space: length.eff_searchsp,
         })
         .collect();
+    // A query whose ids repeat an earlier record's shows the length of that record, whose Bioseq
+    // the scope finds (`RepeatQuery`).
+    let call_queries = queries.len();
+    crate::blastinput::query_batch::fix_run_repeats(
+        ranges.query_scopes,
+        call_queries,
+        |q_idx, repeat| queries[q_idx].query_length = repeat.first_length,
+    );
     let query_titles: Vec<Arc<[u8]>> = query_records
         .iter()
         .map(|record| Arc::from(record.query_line().as_ref()))
@@ -2020,8 +2106,8 @@ fn query_row_masks<R: Fn(usize) -> bool>(
         return Ok(row);
     }
     let range = (
-        u32::try_from(q_start)? + q_shift,
-        u32::try_from(q_end)?.saturating_sub(1) + q_shift,
+        u64::try_from(q_start)? + u64::from(q_shift),
+        u64::try_from(q_end)?.saturating_sub(1) + u64::from(q_shift),
     );
     let letters = row.as_bytes();
     masks.set_row(

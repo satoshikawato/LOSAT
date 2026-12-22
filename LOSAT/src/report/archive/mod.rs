@@ -478,11 +478,143 @@ struct RunState {
     /// Whether the diagnostics that are written now are not the archive's (the warnings that
     /// another format of the same search writes, which a run of the archive alone does not).
     muted: bool,
+    /// Whether the archive failed alone (`ArchiveHandle::end_run`): its own run ended there, and
+    /// nothing that the search writes later is among its messages.
+    ended: bool,
+    /// The query whose posts the search's first format writes now with the handle muted
+    /// (`ArchiveHandle::at_query`): what is saved while it is set goes to `held` under it.
+    holding: Option<usize>,
+    /// The posts of each query (by the query's index) that the first format of a search with
+    /// several formats wrote, muted, and that a run of the archive alone saves: the archive, a
+    /// later format, saves them where it reaches the query (`ArchiveHandle::at_query`); the end
+    /// of the formats drops those of the queries it did not reach (`SearchFormats`).
+    held: Vec<(usize, DiagLog)>,
+}
+
+impl RunState {
+    /// The log that what is written now goes to: the archive's, the held posts of a query
+    /// (`holding`), or none while muted and after the archive's own run ended.
+    fn saving(&mut self) -> Option<&mut DiagLog> {
+        if self.ended {
+            return None;
+        }
+        match (self.muted, self.holding) {
+            (false, _) => Some(&mut self.log),
+            (true, Some(query)) => {
+                if self.held.last().is_none_or(|&(last, _)| last != query) {
+                    self.held.push((query, DiagLog::default()));
+                }
+                self.held.last_mut().map(|(_, log)| log)
+            }
+            (true, None) => None,
+        }
+    }
+
+    /// Saves the held posts of the queries up to `query` as the archive's, in the order of their
+    /// queries. A held post is whole lines (`DiagLog::take` moves no partial line).
+    fn release_held(&mut self, query: usize) {
+        if self.held.is_empty() {
+            return;
+        }
+        self.held.sort_by_key(|&(key, _)| key);
+        let at = self.held.partition_point(|&(key, _)| key <= query);
+        for (_, mut log) in self.held.drain(..at) {
+            self.log.append(log.take());
+        }
+    }
+}
+
+/// The archives of a search with several archive formats (`ArchiveHandle::with_archives`). Each
+/// is the archive of a run of it alone, so each takes the same messages at the same turn (the
+/// archives of its batches, then its error archive): the first archive that reaches a turn takes
+/// them from the log, and every other archive's turn is a copy of them (one producer). An archive
+/// that failed leaves the turns with the messages of its own error archive (`leave`).
+#[derive(Debug, Default)]
+struct ArchiveTurns {
+    /// Each archive format (its index among the call's formats) and the turns it took.
+    archives: Vec<(usize, usize)>,
+    /// The archives that failed, each with the messages of its error archive.
+    failed: Vec<(usize, Vec<Message>)>,
+    /// The archive format written now (`ArchiveHandle::set_format`).
+    current: Option<usize>,
+    /// The messages of the turns from `first` on, until every archive took them.
+    taken: std::collections::VecDeque<Vec<Message>>,
+    first: usize,
+    /// The log while an archive writes a copied turn: what is saved while it writes is dropped
+    /// after it (`ArchiveHandle::reset_messages`), as the first archive's posts are, and the log
+    /// is back.
+    aside: Option<DiagLog>,
+}
+
+impl ArchiveTurns {
+    /// The archive written now among `archives`, and its next turn.
+    fn turn(&self) -> Option<(usize, usize)> {
+        let current = self.current?;
+        let at = self
+            .archives
+            .iter()
+            .position(|&(index, _)| index == current)?;
+        Some((at, self.archives[at].1))
+    }
+
+    /// The messages that wait for the archive written now, where they are not the log's: its own
+    /// after it failed, or a copy of its turn where another archive took it.
+    fn waiting(&self) -> Option<&Vec<Message>> {
+        let failed = self
+            .failed
+            .iter()
+            .find(|&&(index, _)| Some(index) == self.current);
+        match (failed, self.turn()) {
+            (Some((_, messages)), _) => Some(messages),
+            (None, Some((_, turn))) => self.taken.get(turn - self.first),
+            (None, None) => None,
+        }
+    }
+
+    /// The archive written now failed: it leaves the turns with `messages` for its error archive.
+    /// Whether it was the last one.
+    fn leave(&mut self, messages: Vec<Message>) -> bool {
+        if let Some((at, _)) = self.turn() {
+            let (index, _) = self.archives.remove(at);
+            self.failed.push((index, messages));
+        }
+        self.archives.is_empty()
+    }
+
+    /// The messages of the archive written now: those that wait for it (`waiting`), else those of
+    /// `log`.
+    fn take(&mut self, log: &mut DiagLog) -> Vec<Message> {
+        let Some((at, turn)) = self.turn() else {
+            return match self.waiting() {
+                Some(own) => own.clone(),
+                None => log.take(),
+            };
+        };
+        self.archives[at].1 += 1;
+        let messages = match self.taken.get(turn - self.first) {
+            Some(copy) => {
+                self.aside = Some(std::mem::take(log));
+                copy.clone()
+            }
+            None => {
+                let messages = log.take();
+                self.taken.push_back(messages.clone());
+                messages
+            }
+        };
+        let passed = self.archives.iter().map(|&(_, turns)| turns).min();
+        while passed.is_some_and(|passed| self.first < passed) {
+            self.taken.pop_front();
+            self.first += 1;
+        }
+        messages
+    }
 }
 
 #[derive(Default)]
 struct Inner {
     real: RunState,
+    turns: ArchiveTurns,
 }
 
 impl Inner {
@@ -505,6 +637,26 @@ struct Shared {
 /// What an archive-writing run shares between its diagnostics stream and its writer.
 #[derive(Clone)]
 pub struct ArchiveHandle(Arc<Shared>);
+
+/// The formats of a search with the archive among them (`ArchiveHandle::formats`). Their end
+/// (`end`), or the guard's drop where an error returns before it, is the same in every program:
+/// what is written after them is the archive's again (`ArchiveHandle::set_muted`), whichever
+/// format came last, and the posts held for the archive (`ArchiveHandle::at_query`) that it did
+/// not reach are dropped, as the archive alone saves a query's posts only where it reaches the
+/// query.
+#[must_use = "the end of the formats unmutes the handle (`SearchFormats::end`)"]
+pub struct SearchFormats<'h>(&'h ArchiveHandle);
+
+impl SearchFormats<'_> {
+    /// The end of the formats (the guard's drop).
+    pub fn end(self) {}
+}
+
+impl Drop for SearchFormats<'_> {
+    fn drop(&mut self) {
+        self.0.end_formats();
+    }
+}
 
 impl std::fmt::Debug for ArchiveHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -583,19 +735,43 @@ impl ArchiveHandle {
     }
 
     fn with_state<R>(&self, f: impl FnOnce(&mut RunState) -> R) -> R {
+        self.with_inner(|inner| f(inner.state()))
+    }
+
+    fn with_inner<R>(&self, f: impl FnOnce(&mut Inner) -> R) -> R {
         let mut inner = self
             .0
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        f(inner.state())
+        f(&mut inner)
+    }
+
+    /// The archive formats of a call (their indices among its formats), where it has several
+    /// (`api::local_blast`): each takes the messages of a run of it alone (`archive_messages`).
+    #[must_use]
+    pub fn with_archives(self, archives: impl IntoIterator<Item = usize>) -> Self {
+        let archives: Vec<(usize, usize)> = archives.into_iter().map(|index| (index, 0)).collect();
+        if archives.len() > 1 {
+            self.with_inner(|inner| inner.turns.archives = archives);
+        }
+        self
+    }
+
+    /// The format of a search written next, its index among the call's formats: the archive
+    /// (`archive`), or another format, which mutes the handle (`set_muted`).
+    pub fn set_format(&self, index: usize, archive: bool) {
+        self.with_inner(|inner| {
+            inner.real.muted = !archive;
+            inner.turns.current = archive.then_some(index);
+        });
     }
 
     /// Saves the lines that a write to the diagnostics stream completes.
     pub fn feed(&self, bytes: &[u8]) {
         self.with_state(|state| {
-            if !state.muted {
-                state.log.feed(bytes);
+            if let Some(log) = state.saving() {
+                log.feed(bytes);
             }
         });
     }
@@ -603,14 +779,94 @@ impl ArchiveHandle {
     /// While muted, what is written to the diagnostics stream is not saved. The report of a
     /// format other than the archive is written with the handle muted: a search with several
     /// formats writes the warnings of the first one once, and the archive of the same search
-    /// alone has none of them.
+    /// alone has none of them; the posts of its queries that the first format writes and the
+    /// archive alone writes too are held for the archive (`at_query`).
     pub fn set_muted(&self, muted: bool) {
         self.with_state(|state| state.muted = muted);
     }
 
-    /// Saves a message (the error lines of an aborted run).
+    /// The archive failed alone (`api::local_blast::FormatRefusal`): its own run ended with that
+    /// error, so its error archive holds the messages saved until now, and what the search writes
+    /// for the other formats and the later queries is not saved. Where the call has several
+    /// archives (`with_archives`), it is saved until the last of them failed.
+    pub fn end_run(&self) {
+        self.with_inner(|inner| {
+            let saved = || inner.real.log.clone().take();
+            let own = inner.turns.waiting().cloned().unwrap_or_else(saved);
+            inner.real.ended = inner.turns.leave(own);
+        });
+    }
+
+    /// The formats of a search, written one after the other, each muting the handle unless it
+    /// is the archive (`set_format`): the guard returned ends them (`SearchFormats::end`), also
+    /// where an error returns before their end (its drop).
+    pub fn formats(&self) -> SearchFormats<'_> {
+        SearchFormats(self)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:259-282
+    /// `write` writes the posts of query `query` that a search writes once, with its first format,
+    /// and that a run of the archive alone writes where it reaches the query: the reader's
+    /// messages of its batch, its search strategy request's posts, the posts of the search's
+    /// start and of its first reads of the headers, psiblast's PSSM posts
+    /// (`QueryWarnings::before_query`). The archive alone saves them as the messages of the
+    /// query's batch (NCBI's application writes them before the batch's archive). Muted (the
+    /// first format is another), what `write` saves is held under `query`; unmuted (the archive),
+    /// the posts held of the queries up to `query` are saved first, where the archive alone saves
+    /// them. What `write` writes of the first format's own reads (`unheld`) is not held.
+    pub fn at_query<R>(&self, query: usize, write: impl FnOnce() -> R) -> R {
+        let held = self.with_state(|state| {
+            if state.muted {
+                Some(state.holding.replace(query))
+            } else {
+                state.release_held(query);
+                None
+            }
+        });
+        let written = write();
+        if let Some(before) = held {
+            self.with_state(|state| state.holding = before);
+        }
+        written
+    }
+
+    /// Runs `write`, which writes posts that exist because the search's first format reads the
+    /// subjects, or that its format alone writes (`diag_log::Posts::first_format`: its fetches
+    /// one by one, its batch prefetch where a run of the archive alone does not prefetch,
+    /// `query_warnings::query_posts`, the query's result warnings), with the hold of `at_query`
+    /// suspended: a run of the archive alone makes none of them, so they are not held for the
+    /// archive; they are saved only where the handle is not muted (the archive is the first
+    /// format), as any post.
+    pub fn unheld<R>(&self, write: impl FnOnce() -> R) -> R {
+        let holding = self.with_state(|state| state.holding.take());
+        let written = write();
+        self.with_state(|state| state.holding = holding);
+        written
+    }
+
+    /// The end of a search's formats (`SearchFormats`): unmuted, and what is held (`at_query`)
+    /// dropped, the posts of the queries that the archive did not reach, which a run of the
+    /// archive alone does not save there either.
+    fn end_formats(&self) {
+        self.with_inner(|inner| {
+            let state = &mut inner.real;
+            state.muted = false;
+            state.holding = None;
+            state.held.clear();
+            inner.turns.current = None;
+        });
+    }
+
+    /// Saves a post that is not written to the diagnostics stream again, such as the 802.4 post
+    /// of a deltablast PSSM round whose `Close` alone failed (`writer::write_archive`), in the
+    /// words that standard error showed for it: NCBI's texts that name NCBI's C++ Toolkit in
+    /// LOSAT's words (`crate::wording::internal_names_bytes`, `PD-LOSAT-CLI-NONSEARCH-DIFFERENCES`
+    /// exception 12), as `report::ostream` posts them. Every other saved message is what the
+    /// stream wrote (`feed`, `write_post`), whose writers put it in LOSAT's words, so each message
+    /// is mapped once, and a text that a post quotes from the input stays as it is.
     pub fn post(&self, severity: i32, line: &[u8]) {
-        self.with_state(|state| state.log.post(severity, line));
+        let line = crate::wording::internal_names_bytes(line);
+        self.with_state(|state| state.log.post(severity, &line));
     }
 
     /// Writes `text`, one warning whose text has several lines (an `ERR_POST` of an
@@ -628,10 +884,12 @@ impl ArchiveHandle {
         severity: i32,
         text: &[u8],
     ) -> std::io::Result<()> {
-        let (written, muted) = self.write_unsaved(diagnostics, text);
-        if !muted {
-            self.with_state(|state| state.log.post(severity, text));
-        }
+        let written = self.write_unsaved(diagnostics, text);
+        self.with_state(|state| {
+            if let Some(log) = state.saving() {
+                log.post(severity, text);
+            }
+        });
         written
     }
 
@@ -640,25 +898,54 @@ impl ArchiveHandle {
     /// to `diagnostics` without saving it: the handler saves only its posts as the archive's
     /// messages (`RunDiagnostics::cerr`).
     fn write_cerr(&self, diagnostics: &mut dyn Write, text: &[u8]) -> std::io::Result<()> {
-        self.write_unsaved(diagnostics, text).0
+        self.write_unsaved(diagnostics, text)
     }
 
-    /// Writes `text` to `diagnostics` with the handle muted: the write and whether the handle was
-    /// muted before it.
-    fn write_unsaved(
+    /// Writes `text` to `diagnostics` with the handle muted and holding nothing (`at_query`), so
+    /// that the diagnostics stream saves none of it (also the formatting handler's lines of a
+    /// format other than the archive, `HandlerLines::write`).
+    pub(crate) fn write_unsaved(
         &self,
         diagnostics: &mut dyn Write,
         text: &[u8],
-    ) -> (std::io::Result<()>, bool) {
-        let muted = self.with_state(|state| std::mem::replace(&mut state.muted, true));
+    ) -> std::io::Result<()> {
+        let saving = self.with_state(|state| {
+            (
+                std::mem::replace(&mut state.muted, true),
+                state.holding.take(),
+            )
+        });
         let written = diagnostics.write_all(text);
-        self.with_state(|state| state.muted = muted);
-        (written, muted)
+        self.with_state(|state| (state.muted, state.holding) = saving);
+        written
     }
 
-    /// Whether messages are saved since the last archive.
+    /// Whether messages are saved since the last archive: of the archive written now, where
+    /// the call has several (`with_archives`).
     pub fn has_messages(&self) -> bool {
-        self.with_state(|state| !state.log.is_empty())
+        self.with_inner(|inner| match inner.turns.waiting() {
+            Some(messages) => !messages.is_empty(),
+            None => !inner.real.log.is_empty(),
+        })
+    }
+
+    /// The messages of the archive written now (NCBI's `WriteArchive` copies them into the
+    /// archive, blast_format.cpp:1114-1116, and the error archive's `PrintErrorArchive`): those
+    /// saved since the last archive, or where the call has several archives (`with_archives`),
+    /// those of the archive's turn, which the first archive that reached it took.
+    pub fn archive_messages(&self) -> Vec<Message> {
+        self.with_inner(|inner| inner.turns.take(&mut inner.real.log))
+    }
+
+    /// The end of an archive's write that returned (`ResetMessages`): the posts made while it was
+    /// written are dropped, and the log of an archive's copied turn is back (`archive_messages`).
+    pub fn reset_messages(&self) {
+        self.with_inner(|inner| {
+            drop(inner.real.log.take());
+            if let Some(aside) = inner.turns.aside.take() {
+                inner.real.log = aside;
+            }
+        });
     }
 
     /// The messages saved since the last archive. An archive that takes messages
@@ -670,9 +957,20 @@ impl ArchiveHandle {
         self.with_state(|state| state.log.take())
     }
 
-    /// The messages of an archive whose write failed, saved again (`DiagLog::restore`).
+    /// The messages of an archive whose write failed, saved again (`DiagLog::restore`) before the
+    /// posts made while it was written, for its error archive. Where the call has several archives
+    /// (`with_archives`) they are that archive's alone: the log goes on for the others.
     pub fn restore_messages(&self, messages: Vec<Message>) {
-        self.with_state(|state| state.log.restore(messages));
+        self.with_inner(|inner| {
+            inner.real.log.restore(messages);
+            if inner.turns.turn().is_some() {
+                let own = inner.real.log.take();
+                inner.turns.leave(own);
+                if let Some(aside) = inner.turns.aside.take() {
+                    inner.real.log = aside;
+                }
+            }
+        });
     }
 
     /// What the next archive's request holds of the options handle beyond the command line's
@@ -760,14 +1058,14 @@ impl crate::report::serial::encoder::Encoder for PssmGaps {
     }
     fn begin_document(&mut self, _: &str) {}
     fn end_document(&mut self) {}
-    fn begin_sequence(&mut self, _: &str) {}
+    fn begin_sequence(&mut self, _: &'static str) {}
     fn end_sequence(&mut self) {}
-    fn member(&mut self, _: &str, _: u8) {}
+    fn member(&mut self, _: &'static str, _: u8) {}
     fn end_member(&mut self) {}
     fn begin_list(&mut self, _: bool) {}
     fn element(&mut self) {}
     fn end_list(&mut self) {}
-    fn variant(&mut self, _: &str, _: &str, _: u8) {}
+    fn variant(&mut self, _: &'static str, _: &'static str, _: u8) {}
     fn end_variant(&mut self) {}
     fn int(&mut self, _: i32) {}
     fn big_int(&mut self, _: i64) {}
@@ -819,7 +1117,7 @@ pub(crate) fn pssm_unwritten(
         encoding,
         gap: None,
     };
-    crate::report::serial::pssm::write_value(&mut check, pssm);
+    crate::report::serial::pssm::write_value(&mut check, pssm, &mut |_| {});
     check.gap
 }
 
@@ -874,7 +1172,15 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
     // (`cli::catch_all_text`).
     let catch_all = native.exit == 255
         && (message.starts_with(b"Error: ") || crate::ncbi_exception::main_diag_failbit());
+    // LOSAT's end of the failed write of an object's text after the object manager failed that
+    // stream (`objmgr::annot_index::End::FailedWrite`, exit status 6; NCBI's run ends there with
+    // exit status 0 and its archive of the messages saved before, `silent_end_lines`): its text
+    // is the line feed, which saves an empty message as `CATCH_ALL`'s post does (Owner decision
+    // RGCUT-1, 2026-12-04).
+    let failed_write_after_failed_stream =
+        native.exit == 6 && crate::ncbi_exception::main_diag_failbit();
     let known = catch_all
+        || failed_write_after_failed_stream
         || PREFIXES.iter().any(|prefix| message.starts_with(prefix))
         || (subject_file && message.starts_with(b"Command line argument error:"));
     if !known {
@@ -931,10 +1237,9 @@ pub fn error_lines(error: &anyhow::Error, subject_file: bool) -> Option<Vec<Mess
 
 // NCBI reference (598d8ae6): c++/src/app/blast/tblastn_app.cpp:351-355
 /// The error lines of a run that `CATCH_ALL` ended without a post (`cli::NativeError::silent_end`:
-/// the failed write of the object manager's message after its diagnostic stream failed, a PSSM
-/// file that ends after its header): none, and NCBI writes the error archive of the messages saved
-/// before when there are some (`PrintErrorArchive` whatever the status). The command line's and
-/// the library's ends of a run both read it after `error_lines`.
+/// a PSSM file or a database header record that ends early): none, and NCBI writes the error
+/// archive of the messages saved before when there are some (`PrintErrorArchive` whatever the
+/// status). The command line's and the library's ends of a run both read it after `error_lines`.
 pub fn silent_end_lines(handle: &ArchiveHandle, error: &anyhow::Error) -> Option<Vec<Message>> {
     (crate::cli::is_silent_end(error) && handle.has_messages()).then(Vec::new)
 }

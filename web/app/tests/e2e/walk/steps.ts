@@ -20,15 +20,14 @@
 // value; two runs of the same form give the same bytes. A walk of the engine's build completes
 // runs, and compares them with the native CLI when it is given (runner.ts).
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { uploadableName } from '../support/artifact-names';
 import { axeViolations } from '../support/axe';
-import { NATIVE } from '../support/native';
+import { NATIVE, nativeFolder, readableName, withName } from '../support/native';
 import { navigate, reload } from '../support/navigate';
-import { described, storedOutputs } from '../support/search';
+import { described, showDotPlot, storedOutputs } from '../support/search';
 import { alphabetOf, pickFor, type FixtureLibrary } from './fixtures';
 import {
   emptyModel,
@@ -782,11 +781,29 @@ async function runDetails(page: Page, run: number): Promise<{ inputs: Record<Rol
   const inputs = {} as Record<Role, string>;
   for (const role of ROLES) inputs[role] = ((await page.getByTestId(`run-input-${role}`).textContent()) ?? '').trim();
   const options = await page.getByTestId('run-argv').locator('.option-name').allTextContents();
-  const commands = new Map<string, string[]>();
+  const detailsCommands = new Map<string, string[]>();
   for (const format of [...FORMATS.map(String), 'custom']) {
     const command = page.getByTestId(`run-command-${format}`);
-    if ((await command.count()) > 0) commands.set(format, parseShellWords(((await command.textContent()) ?? '').trim()));
+    if ((await command.count()) > 0) detailsCommands.set(format, parseShellWords(((await command.textContent()) ?? '').trim()));
   }
+  const commands = new Map<string, string[]>();
+  await page.getByTestId('results-view-outputs').click();
+  for (const format of [...FORMATS.map(String), 'custom']) {
+    const tab = page.getByTestId(`format-${format}`);
+    if ((await tab.count()) === 0) continue;
+    await tab.click();
+    await expect(tab).toHaveAttribute('aria-selected', 'true');
+    const words = parseShellWords(((await page.getByTestId('result-command').textContent()) ?? '').trim());
+    commands.set(format, words);
+  }
+  for (const [format, words] of detailsCommands) {
+    const fromOutputs = commands.get(format);
+    if (fromOutputs !== undefined && words.join('\0') !== fromOutputs.join('\0')) {
+      throw new StepFailure('command', `run ${run}: Run details command for ${format} differs from Outputs`);
+    }
+    if (fromOutputs === undefined) commands.set(format, words);
+  }
+  await page.getByTestId('results-view-details').click();
   return { inputs, options, commands };
 }
 
@@ -973,13 +990,14 @@ async function verifyRun(walker: Walker, run: number, before: Submitted, at: num
   // The CLI reads the inputs under the names the command gives, which may hold characters CI's artifact
   // upload refuses (a fixture's `<svg …>.fa`): it runs in a folder outside the test's output directory, and
   // a failed comparison copies what it read and wrote there under names the upload keeps (keepEvidence).
-  const directory = mkdtempSync(join(tmpdir(), `losat-walk-run-${run}-`));
+  // Windows holds no file of such a name: there the CLI reads it under its readableName.
+  const directory = nativeFolder(`losat-walk-run-${run}-`);
   try {
-    writeFileSync(join(directory, query.name), query.bytes);
-    writeFileSync(join(directory, subject.name), subject.bytes);
+    for (const file of [query, subject]) writeFileSync(join(directory, readableName(file.name)), file.bytes);
     for (const [format, words] of details.commands) {
       if (words[0] !== 'losat') throw new StepFailure('command', `run ${run}: the command of ${format} does not start with losat: ${words.join(' ')}`);
-      const cli = spawnSync(NATIVE, words.slice(1), { cwd: directory, maxBuffer: 1 << 28, timeout: 60_000 });
+      const args = words.slice(1).map((word) => (word === query.name || word === subject.name ? readableName(word) : word));
+      const cli = spawnSync(NATIVE, args, { cwd: directory, maxBuffer: 1 << 28, timeout: 60_000 });
       if (cli.status !== 0) {
         const kept = keepEvidence(walker, run, files, { [`web.${format}.out`]: stored.get(format) ?? '', [`native.${format}.stderr`]: cli.stderr ?? '' });
         throw new StepFailure(
@@ -988,11 +1006,12 @@ async function verifyRun(walker: Walker, run: number, before: Submitted, at: num
         );
       }
       const web = stored.get(format);
-      if (web === undefined || !web.equals(cli.stdout)) {
-        const kept = keepEvidence(walker, run, files, { [`web.${format}.out`]: web ?? '', [`native.${format}.out`]: cli.stdout });
+      const written = [query.name, subject.name].reduce<Buffer>((output, name) => withName(output, name, readableName(name)), cli.stdout);
+      if (web === undefined || !web.equals(written)) {
+        const kept = keepEvidence(walker, run, files, { [`web.${format}.out`]: web ?? '', [`native.${format}.out`]: written });
         throw new StepFailure(
           `native-bytes:${format}`,
-          `run ${run}: the stored outfmt ${format} (${web?.length ?? 'none'} bytes) differs from the CLI's (${cli.stdout.length} bytes) for ${words.join(' ')} (files in ${kept})`,
+          `run ${run}: the stored outfmt ${format} (${web?.length ?? 'none'} bytes) differs from the CLI's (${written.length} bytes) for ${words.join(' ')} (files in ${kept})`,
         );
       }
       walker.counts.compared += 1;
@@ -1122,9 +1141,9 @@ const view: StepBody = async (walker, draws) => {
     const text = ((await page.getByTestId('results-status').textContent().catch(() => '')) ?? '').trim();
     throw new StepFailure('results-unread', `run ${run} completed, but its results were not shown: ${text}`);
   }
-  const views = ['hits', 'dotplot', 'details', 'outputs'] as const;
+  const views = ['hits', 'details', 'outputs'] as const;
   const chosen = draws.pick(views);
-  const testid = { hits: 'results-view-hits', dotplot: 'pane-dotplot', details: 'results-view-details', outputs: 'results-view-outputs' }[chosen];
+  const testid = { hits: 'results-view-hits', details: 'results-view-details', outputs: 'results-view-outputs' }[chosen];
   await page.getByTestId(testid).click();
   let note = `run ${run} ${chosen}`;
   if (chosen === 'outputs') {
@@ -1142,6 +1161,11 @@ const view: StepBody = async (walker, draws) => {
       const button = sorts.nth(draws.index(count));
       note += ` ${await button.getAttribute('data-testid')}`;
       await button.click();
+    }
+    // The Dot Plot mounts only as its section comes into view; sometimes bring it there.
+    if ((await page.getByTestId('results-dotplot').count()) > 0 && draws.next() < 0.3) {
+      await showDotPlot(page);
+      note += ' dotplot';
     }
   }
   return note;

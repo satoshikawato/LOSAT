@@ -11,7 +11,7 @@ import type { MakeblastdbDraft } from '../application/makeblastdb-draft';
 import type { ParameterField as Field } from '../domain/programs';
 import { changedMakeblastdbOptionsCount, toolValidationSummary } from '../domain/tool-argv';
 import { toolTakesValue, toToolParameterField } from '../domain/tools';
-import { announce } from './announcer';
+import { announceMessages } from './announcer';
 import { formatBytes } from './format';
 import { makeblastdbFormModel, MK_REFUSAL_ID } from './form-model';
 import OptionName from './OptionName.vue';
@@ -52,9 +52,7 @@ const outField = computed(() => blockField('-out'));
 const inputType = computed(() => props.draft.inputType(state.value));
 /** What is wrong with the input, shown in the Input block (files refused at open, the pasted FASTA's name taken). */
 const inputProblem = computed(() => props.draft.inputProblem(state.value));
-watch(inputProblem, (problem) => {
-  if (problem !== undefined) announce(problem, 'alert');
-});
+announceMessages(() => (inputProblem.value === undefined ? undefined : { kind: 'error', text: inputProblem.value }));
 /**
  * Why the database of the files of the run cannot be -in, for as long as its files are in the run (line WW, WW4d R1). Not
  * an alert: the check's line, which is live, says the same sentence (WW4d R2).
@@ -120,12 +118,7 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
   if (first !== undefined) emit('submitted', first);
 }
 
-watch(
-  () => state.value.message,
-  (message) => {
-    if (message !== undefined) announce(message.text, message.kind === 'error' ? 'alert' : 'status');
-  },
-);
+announceMessages(() => state.value.message);
 </script>
 
 <template>
@@ -236,7 +229,7 @@ watch(
               data-testid="mk-input-files"
               @change="onInputFiles"
             />
-            <span class="muted">{{ inputType === 'fasta' ? 'Drop FASTA files here (.fa, .fna, .faa, .gz, .bz2, .zst)' : 'Drop ASN.1 files here' }}</span>
+            <span class="muted">or drop files here</span>
           </div>
         </div>
 
@@ -309,7 +302,7 @@ watch(
             <div class="search-block parameter-section" data-testid="mk-run-files">
               <div class="section-legend">Files of the run</div>
               <ToolRunFiles :draft="draft" :files="state.runFiles" :error="state.runFilesError" prefix="mk"
-                >Files opened by name (<OptionName name="-mask_data" />, <OptionName name="-taxid_map" />, <OptionName name="-conffile" />, BLAST database files)</ToolRunFiles
+                ><OptionName name="-mask_data" />, <OptionName name="-taxid_map" />, <OptionName name="-conffile" />, BLAST databases</ToolRunFiles
               >
             </div>
           </template>

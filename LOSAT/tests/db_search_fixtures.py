@@ -94,15 +94,28 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   and which NCBI survives, are plain `ncbi` rows).
   The row has no frozen stdout or stderr of its own; `freeze` does not run NCBI for it and copies ROW_ID's columns
   (`near_row`), and for a row with PSSM files (the same `files` kind as ROW_ID's) ROW_ID's `side_sha256` and frozen
-  PSSM files under the row's own names (`copy_near_pssm`). ROW_ID is an `ncbi` row of the same outfmt without a
-  near row of its own, and an `ncbi` row takes all of its bytes.
+  PSSM files under the row's own names (`copy_near_pssm`; none when ROW_ID froze none: of the kinds `pssm-asn` and
+  `pssm-both`, a file over 64 KB is its `side_sha256` item alone). ROW_ID is an `ncbi` row of the same outfmt without
+  a near row of its own, and an `ncbi` row takes all of its bytes.
 - a `ncbi` row whose `covers` cell has a part ` | ncbi-valgrind`: the frozen bytes are NCBI's run under valgrind
-  memcheck, where NCBI's native run reads past its buffers (PD-LOSAT-NCBI-DEFECTS exception 3: the window of a one-hit
-  gapped start of negative length; natively NCBI may crash there or read bytes that differ from run to run, valgrind
-  reports the reads and goes on). `freeze` runs such a row only with `--valgrind CMD` (the command line put before
-  NCBI's, for example `valgrind -q --log-file=/dev/null`, so that NCBI's stderr stays its own; a stderr with
-  valgrind's `==PID==` lines stops the freeze) and otherwise leaves its columns and files as they are
-  (`under_valgrind`).
+  memcheck, where NCBI's native run reads past its buffers or uses uninitialised memory; valgrind reports the reads and
+  goes on. Where those bytes reach the run, NCBI may crash there or write bytes that the heap's layout decides, which
+  the environment moves, so that its output may change from run to run (for example PD-LOSAT-NCBI-DEFECTS exception 3,
+  the window of a one-hit gapped start of negative length in `BlastGetStartForGappedAlignment`; with `-db_hard_mask`,
+  the traceback's `ALIGN_EX`); where the source shows that they cannot change the output (for example with
+  `-db_hard_mask`, `Blast_HSPListsMerge`, `Blast_SemiGappedAlign` and reads past a block in the preliminary search; the
+  organism report of `-outfmt 18`), the row is frozen under valgrind all the same; the manifest's comment lines name
+  each row's site. A row is `ncbi-valgrind` when memcheck (`valgrind -q`) reports an error in NCBI's run of it and
+  valgrind's exit status, stdout, stderr and files are the frozen ones; a row whose memcheck run is clean stays native,
+  even where valgrind's stdout differs (valgrind's floating point can change the last digit of a real number). A row
+  with a memcheck error whose valgrind exit status, stdout, stderr or files are not the frozen ones (valgrind's run
+  crashes there, or its floating point changes the bytes) stays native until its cause is read, and stays native where
+  the reading shows that the bytes read cannot change NCBI's output (the rows `db.t5b.*` whose taxonomy database NCBI
+  reads past its mapping, PD-LOSAT-NCBI-DEFECTS exception 14, where valgrind's run crashes; rows that valgrind's
+  floating point alone changes); it is not frozen under valgrind. `freeze` runs an `ncbi-valgrind` row only with
+  `--valgrind CMD` (the command line put before NCBI's, for example `valgrind -q --log-file=/dev/null`, so that NCBI's
+  stderr stays its own; a stderr with valgrind's `==PID==` lines stops the freeze) and otherwise leaves its columns and
+  files as they are (`under_valgrind`).
 - a `ncbi` row whose `covers` cell has `ncbi-stack: unlimited`: `freeze` runs NCBI with no stack limit
   (`RLIMIT_STACK` infinity). NCBI's reader of a PSSM recurses once per nested value on its main thread's stack,
   and with the default 8 MiB a PSSM whose values nest some thousands of levels deep crashes it (SIGSEGV) at a depth
@@ -127,7 +140,17 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
   until the exit): LOSAT's run ends with exit status 6 and NCBI's stderr followed by "BLAST failed to write
   output\n" (`WRITE_FAILURE`, `cli::NativeError::write_failure`; Owner decision RGCUT-1, 2026-12-04, 「Q-RGCUT=A」:
   a failed write is never a silent difference), and the bytes that reached the device are still NCBI's
-  (`losat_write_failure`; a flagged row whose NCBI exit status is not 0 is a problem). `check --library` skips these rows (`library-skip`): the library writes
+  (`losat_write_failure`; a flagged row whose NCBI exit status is not 0 is a problem). A row without a device has
+  that part where the object manager cut its run at the failed write of an object's text after it failed the main
+  thread's diagnostic stream (`objmgr::annot_index::End::FailedWrite`; the rows of the object manager's cases f33,
+  k04, k07, k08, k09, k13, k16, k17 and w1), whose NCBI run ends with exit status 0 and nothing more: LOSAT's run
+  ends with exit status 6 and, after NCBI's stderr, the line feed that the failed stream writes of its text
+  (`MUTED_WRITE_FAILURE`); its `-outfmt 11` error archive gains that line feed's empty message
+  (`with_empty_archive_message`). A row with a part ` | losat-file-write-failure` (no device) is one where NCBI's
+  run ends with exit status 0 after its post of a PSSM file that it failed to write (psiblast's `-out_pssm` file
+  that cannot be opened, NCBI's serial-stream post `(802.5) ... write fault`): LOSAT's run ends with exit status 6
+  (the library's call fails) and "BLAST failed to write output\n" after NCBI's stderr (`WRITE_FAILURE`,
+  `losat_file_write_failure`; RGCUT-1). `check --library` skips the device rows (`library-skip`): the library writes
   no standard output or standard error of NCBI's, and the `-out` file of its `run_to_file` (the command line's stream,
   `report::ostream::ReportStream::of_library_file`) is checked against the command line in `tests/library_api.rs`;
   outside Linux they are `device-skip`.
@@ -177,9 +200,8 @@ databases of the inflated directory, not paths. `freeze` and `check` refuse to s
 - kind `losat-rejection`: LOSAT must exit with `rc`, write nothing to stdout, and its stderr must
   contain the text that follows `expect: ` in the `covers` cell (up to the end of the cell or a
   ` | ` separator). The hash columns stay empty. A rejection row with a PSSM files kind must also
-  write no PSSM file. A rejection that LOSAT makes after reports that NCBI writes too (psiblast's
-  `-out_pssm` file that cannot be written: NCBI stops after that query's report with its own error)
-  has a non-empty `stdout_bytes` cell: its stdout must be NCBI's of the same command, frozen as
+  write no PSSM file. A rejection that LOSAT makes after reports that NCBI writes too (a refusal at a
+  later query batch, as tblastn's `db.xs.tblastn.bat.*`) has a non-empty `stdout_bytes` cell: its stdout must be NCBI's of the same command, frozen as
   <row_id>.out by `freeze` (which runs NCBI for such a row and keeps only its stdout) and checked
   against `stdout_sha256`. Its `rc` and stderr are LOSAT's. A rejection row whose `covers` cell has
   `ncbi-near: ROW_ID` takes its stdout from the `ncbi` row ROW_ID of the same outfmt, NCBI's run of a near
@@ -233,7 +255,10 @@ freezes have, and refuses before any run where one of them has an N above the on
 threads). `freeze --ncbi-bin DIR --threads N [--program NAME] [--only PREFIX]` (N > 1, at least N online
 CPUs) writes or removes only the N-thread freezes of the selected rows (`freeze_threads`: three runs at
 `-num_threads N`, which must agree and end by no signal, else the freeze stops, but for a row with
-`ncbi-threads: 1`, which it does not run) and leaves the manifest as it is. It runs NCBI in a cleaned environment (see `check`), because each
+`ncbi-threads: 1`, which it does not run) and leaves the manifest as it is. A freeze writes only the manifest
+files whose text it changed (`write_manifest`): freezes of rows of other files in one checkout keep each other's
+rows, and where another run wrote such a file after this freeze read it, the freeze stops with an error and
+writes no manifest file. It runs NCBI in a cleaned environment (see `check`), because each
 variable and file that is cleaned changes NCBI's result: BLASTDB, NCBI*, BLAST*, BATCH_SIZE, CHUNK_SIZE,
 ARCHIVE_FORMAT, PRE_FETCH_SEQS_LIMIT, OLD_FSC, BL2SEQ_LEGACY, ADAPTIVE_CBS, CTOOLKIT_COMPATIBLE, FMTCFG, GETURL_DEBUG, and `~/.ncbirc`
 (HOME is an empty directory); every NCBI run then gets BLAST_USAGE_REPORT=false (`ncbi_env`: NCBI BLAST+
@@ -283,7 +308,8 @@ psiblast's alignment queries
 library's `Inputs::phi_pattern`, line PS item PS8b) run through the library as on the command line.
 `--ncbi-bin` and `--losat` are taken relative to the caller's directory (made absolute before a run starts in
 another directory).
-The tool takes no lock; whoever runs it next to other NCBI runs holds the caller's own.
+The tool takes no lock on the host's CPUs; whoever runs it next to other NCBI runs holds the caller's own. `freeze`
+locks only the manifest directory, while it writes the manifest files.
 """
 from __future__ import annotations
 
@@ -323,6 +349,11 @@ NCBI_ENV = ("BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "OLD_FSC", "BL2SEQ
             "PRE_FETCH_SEQS_LIMIT", "ADAPTIVE_CBS", "CTOOLKIT_COMPATIBLE", "FMTCFG", "GETURL_DEBUG",
             "SERIAL_VERIFY_DATA_READ", "SERIAL_VERIFY_DATA_GET", "SERIAL_VERIFY_DATA_WRITE")
 TIMEOUT = 600
+# The limit of one run under the command of `freeze --valgrind` (memcheck runs NCBI many times slower): the
+# longest measured run, db.x4b.tmask.hard.cbs0.6, took about 599 s on a loaded ws (line RL4, 2026-12-17; the
+# other tblastn.x4b tmask rows 301-488 s), at TIMEOUT itself, and an hour is six times that, so that a
+# re-freeze under valgrind on a busy host ends. Native runs keep TIMEOUT.
+VALGRIND_TIMEOUT = 3600
 # The `NAME=VALUE` tokens of `extra_args` that are environment variables of both programs: BLASTDB
 # (the directory of a `taxdb.bti`), the three that cut a query file into batches and chunks, and
 # ARCHIVE_FORMAT (how outfmt 11 writes its archive: unset text, `bin...` binary), PRE_FETCH_SEQS_LIMIT
@@ -345,6 +376,11 @@ ENV_NAMES = ("BLASTDB", "BATCH_SIZE", "CHUNK_SIZE", "OVERLAP_CHUNK_SIZE", "ARCHI
 PATH_ENV_NAMES = ("BLASTDB", "NCBI")
 # The token of a row's run directory (`run_dir`): lower case, so that it is not an environment variable.
 CWD_TOKEN = "cwd="
+
+
+# The text of each manifest file (by path) as this process's last `read_manifest` read it; `write_manifest` writes
+# only the files whose text it changes from this one.
+READ_TEXTS: dict[Path, str] = {}
 
 
 def manifest_file(program: str) -> Path:
@@ -379,9 +415,12 @@ def read_manifest() -> tuple[dict[str, list[str]], list[dict[str, str]]]:
     """The comment lines of each file (by file name) and all rows: the programs in the order of
     `PROGRAMS`, each program's file first, then its family files (`family_files`), each file's rows
     in its order. A row in the file of another program, or in another file of its program than its
-    own (`row_file`), is an error."""
+    own (`row_file`), is an error, and so is a comment line after the header line: `write_manifest`
+    writes every comment line before the header, so any freeze would move it. The text read of each
+    file is kept in `READ_TEXTS`, with which `write_manifest` compares."""
     comments: dict[str, list[str]] = {}
     rows: list[dict[str, str]] = []
+    READ_TEXTS.clear()
     for program in PROGRAMS:
         if not manifest_file(program).exists():
             # A missing file would drop its rows from every check without notice.
@@ -391,7 +430,11 @@ def read_manifest() -> tuple[dict[str, list[str]], list[dict[str, str]]]:
         for path in program_files(program):
             comments[path.name] = []
             header: list[str] = []
-            for line in path.read_text().split("\n"):
+            READ_TEXTS[path] = path.read_text()
+            for number, line in enumerate(READ_TEXTS[path].split("\n"), 1):
+                if line.startswith("#") and header:
+                    raise SystemExit(f"{path.name}:{number}: a comment line after the header line (comment lines go "
+                                     "before the header, where write_manifest writes them)")
                 if line.startswith("#"):
                     comments[path.name].append(line)
                 elif line and not header:
@@ -428,11 +471,17 @@ def header_cells(rows: list[dict[str, str]]) -> list[str]:
 
 
 def write_manifest(comments: dict[str, list[str]], rows: list[dict[str, str]]) -> None:
-    """Write each file: its comment lines (`comments`, by file name), the header (the `files` columns
-    when some row of any program has them, so the files keep one header) and its rows (`row_file`).
-    A file whose text is the same is left alone."""
+    """Write each file whose text this run changed: its comment lines (`comments`, by file name), the
+    header (the `files` columns when some row of any program has them, so the files keep one header)
+    and its rows (`row_file`). A file whose text is the one `read_manifest` read (`READ_TEXTS`) is
+    left alone, whatever is on disk now, so that freezes of rows of other files in one checkout keep
+    each other's rows (until 2026-12-19 a freeze wrote every file whose text on disk was not its own, so
+    that the rows of a freeze of another file that ended first went back to the text read). Where
+    another run wrote a file that this run changed after `read_manifest` read it, writing it would drop
+    that run's rows: the freeze stops with the file's name and writes no file."""
     header = "\t".join(header_cells(rows))
     MANIFEST.mkdir(exist_ok=True)
+    changed: list[tuple[Path, str]] = []
     for program in PROGRAMS:
         families = family_files(program)
         for path in program_files(program):
@@ -441,8 +490,26 @@ def write_manifest(comments: dict[str, list[str]], rows: list[dict[str, str]]) -
                 continue
             lines = comments.get(path.name, []) + [header] + ["\t".join(row_cells(row)) for row in own]
             text = "\n".join(lines) + "\n"
-            if not path.exists() or path.read_text() != text:
-                path.write_text(text)
+            if text != READ_TEXTS.get(path):
+                changed.append((path, text))
+    if not changed:
+        return
+    import fcntl  # POSIX: NCBI's runs of `freeze` are on Linux
+    directory = os.open(MANIFEST, os.O_RDONLY)
+    try:
+        # Freezes of one checkout write one after another, so that none writes between another's comparison and
+        # its write; closing the descriptor releases the lock.
+        fcntl.flock(directory, fcntl.LOCK_EX)
+        moved = [path for path, _ in changed if (path.read_text() if path.exists() else None) != READ_TEXTS.get(path)]
+        if moved:
+            raise SystemExit(", ".join(f"{MANIFEST.name}/{path.name}" for path in moved) + ": written after this "
+                             "freeze read the manifest (by another freeze of rows of the same file in this checkout, "
+                             "or by hand); this freeze wrote no manifest file, only the frozen files of its rows: "
+                             "freeze them again when that write is done")
+        for path, text in changed:
+            path.write_text(text)
+    finally:
+        os.close(directory)
 
 
 def extra_tokens(row: dict[str, str]) -> list[str]:
@@ -864,17 +931,66 @@ def ncbi_stderr(row: dict[str, str]) -> bool:
 # (`cli::NativeError::write_failure`, Owner decision RGCUT-1, 2026-12-04).
 WRITE_FAILURE = (6, b"BLAST failed to write output\n")
 
+# LOSAT's end of a run that the object manager cut at the failed write of an object's text after it failed the main
+# thread's diagnostic stream (`objmgr::annot_index::End::FailedWrite`), where NCBI's ends with exit status 0 and
+# nothing more: the failed stream writes the line feed of LOSAT's text (`cli::catch_all_text`; RGCUT-1).
+MUTED_WRITE_FAILURE = (6, b"\n")
+
+
+# The end of the messages of an error archive (`-outfmt 11`) and of the archive, and an empty message before it.
+ARCHIVE_MESSAGES_END = b"    }\n  }\n}\n"
+EMPTY_ARCHIVE_MESSAGE = b"    },\n    {\n      code 2,\n      message \"\"\n"
+
+
+def with_empty_archive_message(stdout: bytes) -> bytes:
+    """`stdout` (NCBI's) of a row without a device that LOSAT ends as a failed write (`MUTED_WRITE_FAILURE`): an error
+    archive at its end, of the messages that NCBI's run saved, gains the empty message of LOSAT's line feed, as the
+    line feed of NCBI's `CATCH_ALL` saves one after the stream failed (`report::archive::error_lines`); other bytes stay
+    as they are."""
+    if b"Blast4-archive ::= {" in stdout and stdout.endswith(ARCHIVE_MESSAGES_END):
+        return stdout[:-len(ARCHIVE_MESSAGES_END)] + EMPTY_ARCHIVE_MESSAGE + ARCHIVE_MESSAGES_END
+    return stdout
+
 
 def losat_write_failure(row: dict[str, str]) -> bool:
-    """Whether LOSAT's run of a device row ends with exit status 6 and "BLAST failed to write output" after NCBI's
-    stderr where NCBI's ends with exit status 0 (a ` | losat-write-failure` part of its covers cell; the module's
-    docstring, RGCUT-1)."""
+    """Whether LOSAT's run of `row` ends with exit status 6 where NCBI's ends with exit status 0 (a
+    ` | losat-write-failure` part of its covers cell; the module's docstring, RGCUT-1): after NCBI's stderr, "BLAST
+    failed to write output" of a device row (`WRITE_FAILURE`), the line feed of a row without a device, whose failed
+    stream is NCBI's diagnostic stream (`MUTED_WRITE_FAILURE`)."""
     return any(part.strip() == "losat-write-failure" for part in row["covers"].split(" | ")[1:])
+
+
+def losat_file_write_failure(row: dict[str, str]) -> bool:
+    """Whether LOSAT's run of `row`, a row without a device, ends with exit status 6 where NCBI's ends with exit
+    status 0 after its post of a PSSM file that it failed to write (a ` | losat-file-write-failure` part of its covers
+    cell; the module's docstring, RGCUT-1): "BLAST failed to write output" after NCBI's stderr (`WRITE_FAILURE`), in
+    the command line's run and the library's."""
+    return any(part.strip() == "losat-file-write-failure" for part in row["covers"].split(" | ")[1:])
+
+
+def losat_end(row: dict[str, str], rc: int, out: bytes, err: bytes) -> tuple[int, bytes, bytes, str | None]:
+    """The exit status, stdout and stderr that LOSAT's run of `row` must have, from NCBI's (`rc`, and `out` and
+    `err` in LOSAT's words), and a problem of the row: a failed write where NCBI's run ends with exit status 0 ends
+    LOSAT's with exit status 6 and its text after NCBI's stderr (`losat_write_failure`, `losat_file_write_failure`,
+    RGCUT-1); the bytes that reached the device or the report stay NCBI's. A flagged row whose NCBI exit status is
+    not 0 is a problem."""
+    file_failure = losat_file_write_failure(row)
+    if not (losat_write_failure(row) or file_failure):
+        return rc, out, err, None
+    if rc != 0:
+        flag = "losat-file-write-failure" if file_failure else "losat-write-failure"
+        return rc, out, err, f"{flag}, but NCBI's exit status is {rc}, not 0"
+    if device_mode(row) or file_failure:
+        rc, text = WRITE_FAILURE
+        return rc, out, err + text, None
+    rc, text = MUTED_WRITE_FAILURE
+    return rc, with_empty_archive_message(out), err + text, None
 
 
 def under_valgrind(row: dict[str, str]) -> bool:
     """Whether the frozen bytes of `row` are NCBI's run under valgrind (a ` | ncbi-valgrind` part of its covers
-    cell): rows where NCBI's native run reads past its buffers (PD-LOSAT-NCBI-DEFECTS exception 3)."""
+    cell): rows where NCBI's native run reads past its buffers or uses uninitialised memory (the module's docstring,
+    `ncbi-valgrind`)."""
     return any(part.strip() == "ncbi-valgrind" for part in row["covers"].split(" | ")[1:])
 
 
@@ -1314,18 +1430,20 @@ def device_mode(row: dict[str, str]) -> str | None:
 
 
 def run_on_device(row: dict[str, str], command: list[str], env: dict[str, str],
-                  preexec: Callable[[], None] | None = None, growth: int = 0) -> subprocess.CompletedProcess:
+                  preexec: Callable[[], None] | None = None, growth: int = 0,
+                  timeout: int = TIMEOUT) -> subprocess.CompletedProcess:
     """The run of `command` with its report on the failing device of `row` (`device_mode`): its `stdout` is the bytes
     that reached the device (the file of `fsize=N`, else none), or a marker and the bytes where the run wrote to its
     standard output although the device is `-out`. `growth`: the bytes that LOSAT's words add to the bytes NCBI's run
-    left on the `fsize=N` device (`device_growth`), by which LOSAT's limit is N + growth."""
+    left on the `fsize=N` device (`device_growth`), by which LOSAT's limit is N + growth. `timeout`: the limit of
+    the run in seconds (`VALGRIND_TIMEOUT` under the command of `freeze --valgrind`)."""
     import resource  # POSIX: the device rows run on Linux
     import signal
 
     mode = device_mode(row)
     if mode == "stdout-full":
         with open("/dev/full", "wb") as full:
-            run = subprocess.run(command, cwd=ENGINE, stdout=full, stderr=subprocess.PIPE, timeout=TIMEOUT,
+            run = subprocess.run(command, cwd=ENGINE, stdout=full, stderr=subprocess.PIPE, timeout=timeout,
                                  env=env, preexec_fn=preexec)
         run.stdout = b""
         return run
@@ -1336,11 +1454,11 @@ def run_on_device(row: dict[str, str], command: list[str], env: dict[str, str],
         os.close(read)
         try:
             if mode == "stdout-closed":
-                run = subprocess.run(command, cwd=ENGINE, stdout=write, stderr=subprocess.PIPE, timeout=TIMEOUT,
+                run = subprocess.run(command, cwd=ENGINE, stdout=write, stderr=subprocess.PIPE, timeout=timeout,
                                      env=env, preexec_fn=preexec)
                 run.stdout = b""
             else:
-                run = subprocess.run(command, cwd=ENGINE, stdout=subprocess.PIPE, stderr=write, timeout=TIMEOUT,
+                run = subprocess.run(command, cwd=ENGINE, stdout=subprocess.PIPE, stderr=write, timeout=timeout,
                                      env=env, preexec_fn=preexec)
                 run.stderr = b""
         finally:
@@ -1351,17 +1469,17 @@ def run_on_device(row: dict[str, str], command: list[str], env: dict[str, str],
         # messages share one pipe, and the bytes read from it show where each message lands in the report (line RG
         # item T8a).
         run = subprocess.run([*command, "-out", "/dev/stdout"], cwd=ENGINE, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, timeout=TIMEOUT, env=env, preexec_fn=preexec)
+                             stderr=subprocess.STDOUT, timeout=timeout, env=env, preexec_fn=preexec)
         run.stderr = b""
         return run
     if mode == "stderr-full":
         with open("/dev/full", "wb") as full:
-            run = subprocess.run(command, cwd=ENGINE, stdout=subprocess.PIPE, stderr=full, timeout=TIMEOUT,
+            run = subprocess.run(command, cwd=ENGINE, stdout=subprocess.PIPE, stderr=full, timeout=timeout,
                                  env=env, preexec_fn=preexec)
         run.stderr = b""
         return run
     if mode == "out-full":
-        run = subprocess.run([*command, "-out", "/dev/full"], cwd=ENGINE, capture_output=True, timeout=TIMEOUT,
+        run = subprocess.run([*command, "-out", "/dev/full"], cwd=ENGINE, capture_output=True, timeout=timeout,
                              env=env, preexec_fn=preexec)
         landed = b""
     elif mode is not None and mode.split("=")[0] in ("fsize", "stdout-fsize", "stdout-stderr-fsize"):
@@ -1381,13 +1499,13 @@ def run_on_device(row: dict[str, str], command: list[str], env: dict[str, str],
             path = Path(directory) / "device.out"
             if kind == "fsize":
                 run = subprocess.run([*command, "-out", str(path)], cwd=ENGINE, capture_output=True,
-                                     timeout=TIMEOUT, env=env, preexec_fn=limited, restore_signals=False)
+                                     timeout=timeout, env=env, preexec_fn=limited, restore_signals=False)
             else:
                 # Standard output (`stdout-fsize`), and standard error with it (`stdout-stderr-fsize`, a shell's
                 # `> file 2>&1`: one open file, one offset), is the limited file.
                 with open(path, "wb") as device:
                     errors = device if kind == "stdout-stderr-fsize" else subprocess.PIPE
-                    run = subprocess.run(command, cwd=ENGINE, stdout=device, stderr=errors, timeout=TIMEOUT,
+                    run = subprocess.run(command, cwd=ENGINE, stdout=device, stderr=errors, timeout=timeout,
                                          env=env, preexec_fn=limited, restore_signals=False)
                 run.stdout = b""
                 if run.stderr is None:
@@ -1541,12 +1659,14 @@ def freeze(args: argparse.Namespace) -> int:
         if copies_cell(row) is not None:
             freeze_copies(row, args.ncbi_bin, env)
             continue
+        timeout = TIMEOUT
         if under_valgrind(row):
             if not args.valgrind:
                 print(f"{row['row_id']}\tkept: frozen from NCBI under valgrind (freeze it with --valgrind)")
                 continue
             command = [*shlex.split(args.valgrind), *command]
-        write_freeze(row, ncbi_row_run(row, command, env))
+            timeout = VALGRIND_TIMEOUT
+        write_freeze(row, ncbi_row_run(row, command, env, timeout))
         for threads in thread_counts(row["row_id"]):
             freeze_threads(row, ncbi_bin, env, threads)
     # The rows whose expectation is a near input's NCBI run (`near_row`) take that row's columns, after it is
@@ -1602,12 +1722,17 @@ def copy_near_pssm(row: dict[str, str], source: dict[str, str]) -> None:
     """The PSSM files of an `ncbi` row whose expectation is its near row's (`near_row`): the near row's `side_sha256`
     and its frozen PSSM files under the row's own names, so that `check` and `frozen_pssm_agrees` read them as the
     row's (DELTABLAST `-query_loc` past NCBI's alignment, PD-LOSAT-NCBI-DEFECTS exception 37: the PSSM of the
-    range's letters as their own query). Both rows have the same PSSM `files` kind."""
+    range's letters as their own query). Both rows have the same PSSM `files` kind. The near row's freeze keeps
+    of the kinds `pssm-asn` and `pssm-both` only the files of `xinclude.FREEZE_LIMIT` or less (`xinclude.freeze_pssm`;
+    a larger one is its `side_sha256` item alone), so a near run whose every PSSM file is larger has none frozen
+    and the row takes the cell alone; what refuses is a near row without PSSM files in its cell or whose frozen
+    files do not agree with it (`xinclude.frozen_pssm_agrees`)."""
     if not (xinclude.wants_pssm(row) and xinclude.wants_pssm(source)) or row["files"] != source["files"]:
         raise SystemExit(f"{row['row_id']}: ncbi-near {source['row_id']} has other files ({source.get('files', '')!r})")
+    if not source.get("side_sha256") or not xinclude.frozen_pssm_agrees(source, FROZEN):
+        raise SystemExit(f"{row['row_id']}: ncbi-near {source['row_id']} has no PSSM files that agree with its "
+                         f"side_sha256 ({source.get('side_sha256', '')!r})")
     new, _ = xinclude.pssm_files(FROZEN, source["row_id"])
-    if not new:
-        raise SystemExit(f"{row['row_id']}: ncbi-near {source['row_id']} has no frozen PSSM files")
     old, _ = xinclude.pssm_files(FROZEN, row["row_id"])
     for name, _ in old:
         (FROZEN / name).unlink()
@@ -1647,12 +1772,14 @@ class NcbiRun:
     pssms: xinclude.PssmResult | None = None
 
 
-def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str]) -> NcbiRun:
+def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str],
+                 timeout: int = TIMEOUT) -> NcbiRun:
     """NCBI's run of `command` for the own `ncbi` row `row`, its 1-thread freeze (`write_freeze`) and its N-thread
     ones (`freeze_threads`), and for a `losat-rejection` row with NCBI's stdout or stderr (`freeze`): an RPS row runs with BLASTDB the inflated database, its directory written as
     `{db_dir}` where the row says so; a row of outfmt 13 or 14 with its files (`xinclude.wants_files`) collects the
     master and the side files, a row with PSSM files (`xinclude.wants_pssm`) those; a `cwd=` row's directory is
-    written as `{cwd}`."""
+    written as `{cwd}`. `timeout`: the limit of each run in seconds (`VALGRIND_TIMEOUT` under the command of
+    `freeze --valgrind`)."""
     files, pssm = xinclude.wants_files(row), xinclude.wants_pssm(row)
     if (files or pssm) and query_stdin(row):
         raise SystemExit(f"{row['row_id']}: a row with files reads no query from standard input")
@@ -1665,12 +1792,12 @@ def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str]) -
         try:
             if files:
                 written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row),
-                                                  timeout=TIMEOUT, env=run_env)
+                                                  timeout=timeout, env=run_env)
                 run = written.run
             elif device_mode(row):
-                run = run_on_device(row, command, run_env)
+                run = run_on_device(row, command, run_env, timeout=timeout)
             else:
-                run = run_search(command, row, cwd=row_cwd(row), timeout=TIMEOUT, env=run_env)
+                run = run_search(command, row, cwd=row_cwd(row), timeout=timeout, env=run_env)
         finally:
             shutil.rmtree(db_dir, ignore_errors=True)
         out, err = run.stdout, run.stderr
@@ -1679,20 +1806,20 @@ def ncbi_row_run(row: dict[str, str], command: list[str], env: dict[str, str]) -
         return NcbiRun(run, release_tree(out), release_tree(err), written)
     run_env, stack = row_env(row, env), ncbi_stack(row)
     if files:
-        written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row), timeout=TIMEOUT,
+        written = xinclude.run_with_files(command, row["row_id"], row["outfmt"], cwd=row_cwd(row), timeout=timeout,
                                           env=run_env, preexec_fn=stack)
         run = written.run
         out = run.stdout
     elif pssm:
         pssms = xinclude.run_with_pssm(command, row["row_id"], xinclude.files_kind(row), cwd=row_cwd(row),
-                                       timeout=TIMEOUT, env=run_env, preexec_fn=stack)
+                                       timeout=timeout, env=run_env, preexec_fn=stack)
         run = pssms.run
         out = frozen_stdout(row, run.stdout)
     elif device_mode(row):
-        run = run_on_device(row, command, run_env, stack)
+        run = run_on_device(row, command, run_env, stack, timeout=timeout)
         out = run.stdout
     else:
-        run = run_search(command, row, cwd=row_cwd(row), timeout=TIMEOUT, env=run_env, preexec_fn=stack)
+        run = run_search(command, row, cwd=row_cwd(row), timeout=timeout, env=run_env, preexec_fn=stack)
         out = frozen_stdout(row, run.stdout)
         if cwd_dir_token(row):
             out = out.replace(str(row_cwd(row).resolve()).encode(), b"{cwd}")
@@ -1813,7 +1940,8 @@ def freeze_threads(row: dict[str, str], ncbi_bin: Path, env: dict[str, str], thr
         if problem is not None:
             raise ThreadRunProblem(f"{row_id}: {problem}, which is no expectation; a row keeps NCBI's -num_threads 1 bytes "
                              f"at more threads only with a part ' | {ONE_THREAD_RECORD}' of its covers cell (an "
-                             "NCBI-defect exception, which docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md must list; "
+                             "NCBI-defect exception, which docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md or a fragment in its "
+                             "PD-LOSAT-NCBI-DEFECTS.d/ must list; "
                              "LOSAT/tests/db_search_manifest/README.md)")
         if IGNORED_THREADS in got.err:
             raise SystemExit(f"{row_id}: NCBI ignores -num_threads, but the row is no `subject:` row "
@@ -2027,17 +2155,9 @@ def check_row(row: dict[str, str], losat: Path, threads: int, env: dict[str, str
                                                if effective in counts else (int(row["rc"]), out, err))
     expected_out_losat = in_losat_words(threaded_out)
     expected_err_losat = in_losat_words(threaded_err)
-    # A failed write where NCBI's run ends with exit status 0 ends LOSAT's with exit status 6 and its text after
-    # NCBI's stderr (`losat_write_failure`, RGCUT-1); the device's bytes stay NCBI's.
-    write_failure_problem = None
-    if losat_write_failure(row):
-        if device_mode(row) is None:
-            write_failure_problem = "losat-write-failure on a row with no device"
-        elif expected_rc != 0:
-            write_failure_problem = f"losat-write-failure, but NCBI's exit status is {expected_rc}, not 0"
-        else:
-            expected_rc, text = WRITE_FAILURE
-            expected_err_losat += text
+    # A failed write where NCBI's run ends with exit status 0 (`losat_end`, RGCUT-1).
+    expected_rc, expected_out_losat, expected_err_losat, write_failure_problem = losat_end(
+        row, expected_rc, expected_out_losat, expected_err_losat)
     # The library reads the whole query before it searches: a reader error ends the call there,
     # with the command line's message of it, before the reports of the batches before it.
     if library and run.returncode != 0 and expected_rc != 0 and run.stdout == b"" \

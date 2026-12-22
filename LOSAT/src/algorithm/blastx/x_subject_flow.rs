@@ -308,7 +308,7 @@ static X_SHADOW_TASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU
 // it does not change any value NCBI computes.
 pub(crate) fn x_print_shadow_summary() {
     if subjects_per_task().is_some() && shadow() {
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_SHADOW] BXSUBJFLOW tasks_compared={} (subject results identical)",
             X_SHADOW_TASKS.load(std::sync::atomic::Ordering::Relaxed)
         );

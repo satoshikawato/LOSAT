@@ -17,17 +17,18 @@
 // LOSAT_E2E_SCREENSHOT_DIR=<dir> saves the Masking tab empty, filled and finished, and the makeblastdb tab with the
 // handed-over mask data and its finished run (handover, handover-finished), at 1280 and 390 px in the light and the dark
 // colour scheme (<browser>-ms-<state>-<width>-<scheme>.png), and in Chromium each tool's finished run and hand-over.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
-import { NATIVE } from './support/native';
+import { expectNoMarkWords } from './support/marks';
+import { NATIVE, nativeFolder } from './support/native';
 import { asNative, downloadAll, maskedFiles, nativeRun } from './support/makeblastdb-native';
-import { checked, described, openSearch, waitStatus } from './support/search';
+import { checked, described, openSearch, openToolTab, waitStatus } from './support/search';
+import { fullPageScreenshot } from './support/screenshot';
 
 const SCREENSHOT_DIR = process.env['LOSAT_E2E_SCREENSHOT_DIR'];
 const FAKE_MARKER = 'FAKE ENGINE OUTPUT';
@@ -49,8 +50,7 @@ function trackNet(page: Page): string[] {
 }
 
 async function openMasking(page: Page): Promise<void> {
-  await page.getByTestId('tab-masking').click();
-  await expect(page.getByTestId('tab-masking')).toHaveAttribute('aria-selected', 'true');
+  await openToolTab(page, 'masking');
   await described(page, 'ms-panel', 'ready');
 }
 
@@ -89,7 +89,7 @@ async function maybeShot(page: Page, name: string): Promise<void> {
   if (!SCREENSHOT_DIR) return;
   mkdirSync(SCREENSHOT_DIR, { recursive: true });
   // Transitions (a tab that is still taking its colour) are finished before the screen is taken.
-  await page.screenshot({ path: join(SCREENSHOT_DIR, `${test.info().project.name}-${name}`), fullPage: true, animations: 'disabled' });
+  await fullPageScreenshot(page, { path: join(SCREENSHOT_DIR, `${test.info().project.name}-${name}`), animations: 'disabled' });
 }
 
 /** Saves the page at 1280 and 390 px in the light and the dark colour scheme, back at 1280 px light after. */
@@ -384,7 +384,7 @@ test.describe('Masking tab: each tool run, its output, and its mask data in make
       }
       if (c.out !== undefined) await page.getByTestId('ms-out').fill(c.out);
       if (folderFile !== undefined) {
-        const work = mkdtempSync(join(tmpdir(), 'losat-ww4e-e2e-'));
+        const work = nativeFolder('losat-ww4e-e2e-');
         try {
           mkdirSync(join(work, c.folder!));
           writeFileSync(join(work, folderFile[0]), folderFile[1]);
@@ -407,8 +407,7 @@ test.describe('Masking tab: each tool run, its output, and its mask data in make
       await expect(page.getByTestId('results-program')).toHaveText(
         { dustmasker: 'DustMasker', segmasker: 'SegMasker', convert2blastmask: 'convert2blastmask' }[c.tool],
       );
-      // Each case's options are in a set that NCBI froze (the typed -masking_options text by its class, WW4c).
-      if (real) await expect(page.getByTestId('verification-badge')).toHaveText('Supported');
+      await expectNoMarkWords(page, c.tool);
       // The -out file's tab: the option and the name of the file that the run made.
       if (outFile !== undefined) await expect(page.getByTestId('tool-tab-file-0')).toHaveText(`-out ${outFile}`);
       await page.getByTestId(outFile === undefined ? 'tool-tab-stdout' : 'tool-tab-file-0').click();

@@ -26,7 +26,9 @@ use super::empty_rows::{
     AlignQueryIds, MappedRows, SubjectLoc, TabularEmptyRow,
 };
 use super::input::FastaRecord;
-use super::report::{alignment, has_seqalign, query_endpoints, query_warning, ShownSubjects};
+use super::report::{
+    alignment, has_seqalign, query_endpoints, query_may_warn, query_warning_cold, ShownSubjects,
+};
 use super::runtime::BatchResults;
 use crate::algorithm::common::tabular::FailedValues;
 use crate::cli::NativeError;
@@ -215,25 +217,30 @@ fn subject_values<'a>(
     no_taxonomy: &'a TabularTaxonomy,
     all_deflines: bool,
 ) -> SubjectValues<'a> {
-    if let ShownSubjects::Database { reported, .. } = shown {
-        if let Some(bioseq) = reported.seen_of(query, oid) {
-            let [id, accession, accession_version] = bioseq.tabular_ids();
-            return SubjectValues {
-                id: std::borrow::Cow::Borrowed(id.as_slice()),
-                accession: accession.as_slice(),
-                accession_version: accession_version.as_slice(),
-                gi: bioseq.gi(),
-                all_ids: if all_deflines {
-                    std::borrow::Cow::Borrowed(bioseq.all_ids())
-                } else {
-                    std::borrow::Cow::Borrowed(&[])
-                },
-                titles: None,
-                length: bioseq.length(),
-                taxonomy: no_taxonomy,
-                failed: None,
-            };
+    let found = match shown {
+        ShownSubjects::Database { reported, .. } => reported.seen_of(query, oid),
+        // A `-subject` record that the scope finds as a query of its batch (line RG-XT item X7-6).
+        ShownSubjects::Fasta { seen, .. } => {
+            u32::try_from(oid).ok().and_then(|oid| seen.of(query, oid))
         }
+    };
+    if let Some(bioseq) = found {
+        let [id, accession, accession_version] = bioseq.tabular_ids();
+        return SubjectValues {
+            id: std::borrow::Cow::Borrowed(id.as_slice()),
+            accession: accession.as_slice(),
+            accession_version: accession_version.as_slice(),
+            gi: bioseq.gi(),
+            all_ids: if all_deflines {
+                std::borrow::Cow::Borrowed(bioseq.all_ids())
+            } else {
+                std::borrow::Cow::Borrowed(&[])
+            },
+            titles: None,
+            length: bioseq.length(),
+            taxonomy: no_taxonomy,
+            failed: None,
+        };
     }
     match shown {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:560-565
@@ -392,11 +399,21 @@ pub(super) fn write_blastx_tabular(
     subjects: &[FastaRecord],
     shown: &ShownSubjects<'_>,
     batches: &[BatchResults],
+    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
     mut probe: Option<&mut crate::api::local_blast::FormatProbe<'_>>,
     first_hsp: crate::api::local_blast::HspIndex,
 ) -> Result<()> {
     if spec.kind == crate::report::tabular::TabularKind::TaxReport {
-        return write_blastx_tax_report(writer, stderr, options, queries, subjects, shown, batches);
+        return write_blastx_tax_report(
+            writer,
+            stderr,
+            options,
+            queries,
+            subjects,
+            shown,
+            batches,
+            query_scopes,
+        );
     }
     let needs = spec.needs();
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:183
@@ -437,11 +454,22 @@ pub(super) fn write_blastx_tabular(
     // The bytes of one comment block or one row, written to the report stream as soon as they
     // are made (as NCBI's insertions reach its stream): nothing of a query's report is held.
     let mut buf: Vec<u8> = Vec::new();
+    let repeats = crate::blastinput::query_batch::repeat_slice_from(query_scopes);
     for batch in batches {
         for (qidx, lists) in batch.queries.iter().enumerate() {
             let query = &queries[batch.query_ordinal + qidx];
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
-            stderr.write_all(&query_warning(options, query, batch.search_skipped))?;
+            if query_may_warn(options, query, batch.search_skipped, !repeats.is_empty()) {
+                let warning = query_warning_cold(
+                    options,
+                    query,
+                    batch.search_skipped,
+                    repeats.get(batch.query_ordinal + qidx),
+                );
+                if !warning.is_empty() {
+                    stderr.write_all(&warning)?;
+                }
+            }
             stderr.write_all(shown.query_fetches(batch.query_ordinal + qidx))?;
             // The texts of the subjects that the query's rows read one by one, written where they
             // read each (`ReadCursor`, the query's only).
@@ -490,10 +518,17 @@ pub(super) fn write_blastx_tabular(
                 let searched_length = query.sequence.len();
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:880-887
                 // `qlen` and the `qcovs` of the subjects: the length of the `-query_loc` range as
-                // given (even where it ends past the record), else the query's.
+                // given (even where it ends past the record), else the query's Bioseq's
+                // (`FastaRecord::bioseq_length`). The query's place in that Bioseq is also where
+                // its rows read their frames (`report::alignment`), found once per query.
+                let query_place = if repeats.is_empty() {
+                    query.placement()
+                } else {
+                    query.bioseq_placement()
+                };
                 let query_length = options
                     .query_range
-                    .map_or(searched_length, |range| range.length());
+                    .map_or(query_place.length, |range| range.length());
                 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1497-1499
                 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_hits.c:1034-1043
                 // The length against which `hsp_percent_coverage` counts an HSP's residues in its
@@ -648,12 +683,12 @@ pub(super) fn write_blastx_tabular(
                                     if rows_empty(hsp) {
                                         let at = mapped_empty_query_nucleotide(
                                             ungapped_interval(
-                                                raw.q_start,
-                                                raw.q_end,
+                                                raw.q_start.into(),
+                                                raw.q_end.into(),
                                                 raw.frame,
-                                                searched_length as i32,
+                                                searched_length as i64,
                                             )
-                                            .0,
+                                            .0 as i32,
                                             raw.frame,
                                         ) as u64;
                                         return (at, at);
@@ -857,7 +892,7 @@ pub(super) fn write_blastx_tabular(
                         } else {
                             // The writer counts the rows' identities and positives
                             // (`TabularWriter::row`); `alignment` makes no counts.
-                            a = alignment(hsp, subject, query, &code)?;
+                            a = alignment(hsp, subject, query, query_place, &code)?;
                             // NCBI reads the alignment's rows when a field reads its counts
                             // (`COUNTS_FIELDS`, or `nident` with the engine's identities above 0;
                             // BLASTX fetches the sequences, so `nident`, `mismatch` and `pident`
@@ -1001,6 +1036,7 @@ fn write_blastx_tax_report(
     subjects: &[FastaRecord],
     shown: &ShownSubjects<'_>,
     batches: &[BatchResults],
+    query_scopes: Option<crate::blastinput::query_batch::QueryScopesFrom<'_>>,
 ) -> Result<()> {
     use crate::report::tax_report::{report_batch, TaxHsp, TaxPlain, TaxQuery};
     let program = options.program().refusal;
@@ -1019,6 +1055,7 @@ fn write_blastx_tax_report(
     // to the hit list size (no `PruneSeqalign` or `TrimSeqAlign`, as for the archive), so
     // RPSTBLASTN's merged lists of several volumes are read whole (`BatchResults::shown_lists`
     // is the cut of the other reports).
+    let repeats = crate::blastinput::query_batch::repeat_slice_from(query_scopes);
     let tax_queries: Vec<TaxQuery<'_>> = batches
         .iter()
         .flat_map(|batch| {
@@ -1033,7 +1070,14 @@ fn write_blastx_tax_report(
         .zip(&titles)
         .map(|((ordinal, lists, alignment_set), title)| TaxQuery {
             title,
-            length: queries[ordinal].placement().length,
+            // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
+            // The length of the query's Bioseq, as outfmt 0's: of the earlier record whose Bioseq
+            // the scope finds for a query read past it (`RepeatQuery`).
+            length: if repeats.is_empty() {
+                queries[ordinal].placement().length
+            } else {
+                queries[ordinal].bioseq_length()
+            },
             // A query without an alignment set (`BatchResults::has_alignment_set`: of a batch
             // that NCBI did not search, but for the merge of several volumes) has no
             // Seq-align-set.
@@ -1096,7 +1140,9 @@ fn write_blastx_tax_report(
         .collect();
     let seen = |q_idx: usize, s_idx: usize| match shown {
         ShownSubjects::Database { reported, .. } => reported.seen_of(*ordinals.get(q_idx)?, s_idx),
-        ShownSubjects::Fasta { .. } => None,
+        ShownSubjects::Fasta { seen, .. } => {
+            seen.of(*ordinals.get(q_idx)?, u32::try_from(s_idx).ok()?)
+        }
     };
     let report = report_batch(
         &tax_queries,
@@ -1117,11 +1163,18 @@ fn write_blastx_tax_report(
             let query = &queries[batch.query_ordinal + qidx];
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1450-1452
             // `cerr` is tied to `cout`: the report before the texts reaches the output first.
-            let warning = query_warning(options, query, batch.search_skipped);
-            if !warning.is_empty() {
-                writer.flush()?;
+            if query_may_warn(options, query, batch.search_skipped, !repeats.is_empty()) {
+                let warning = query_warning_cold(
+                    options,
+                    query,
+                    batch.search_skipped,
+                    repeats.get(batch.query_ordinal + qidx),
+                );
+                if !warning.is_empty() {
+                    writer.flush()?;
+                    stderr.write_all(&warning)?;
+                }
             }
-            stderr.write_all(&warning)?;
             // The texts of the subjects that the query's report reads one by one, written where
             // it reads each (`ReadCursor`, the query's only).
             let mut reads = crate::report::query_warnings::ReadCursor::new(std::slice::from_ref(

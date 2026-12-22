@@ -217,6 +217,73 @@ impl Placements {
     pub fn get(&self, index: usize) -> Option<RecordPlacement> {
         self.0.get(index).copied()
     }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_seqalign.cpp:1630-1637
+    /// The start of subject record `subject`'s interval by which the reports of its pair with the
+    /// call's query `query` show it at the record's coordinates (`s_RemapToSubjectLoc`): 0 where
+    /// that remap keeps the pair at the searched coordinates (`kept`, line WUX item D-59-3), else
+    /// [`Self::offset`]. `kept` is read only for an interval that starts past the record's first
+    /// letter: the shift of any other is 0 whether the remap keeps the pair or not, so a search
+    /// without `-subject_loc` reads its offset alone, as before the rule.
+    #[inline]
+    pub fn remap_offset(&self, kept: &KeptSearched, query: usize, subject: usize) -> usize {
+        let offset = self.offset(subject);
+        if offset > 0 && kept.keeps(query, subject) {
+            0
+        } else {
+            offset
+        }
+    }
+}
+
+/// The pairs (the call's query, `-subject`'s record) whose Seq-align `-subject_loc`'s remap
+/// leaves at the searched interval's coordinates (`report::serial::seqalign::
+/// subject_remap_kept_pairs`, `seqid::relation::subject_remap_kept`; line WUX item D-59-3): every
+/// report shows such a pair's subject from 1 of the interval, and its rows read the Bioseq that
+/// the scope finds for the subject there. Only the subjects whose interval starts past their
+/// first letter, whose shift the set decides ([`Placements::remap_offset`]): NCBI's remap keeps
+/// such a pair at an interval start of 0 too (no `-subject_loc`, or one from letter 1), where
+/// the shift is 0 either way and the cold paths that depend on it ask the rule of the pair they
+/// flag (`serial::seqalign::subject_remap_keeps`, line WUX item D-59-11). Empty where no
+/// subject's interval starts past its first letter or the ids are generated (no
+/// `-parse_deflines`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeptSearched(Vec<(u32, u32)>);
+
+/// The empty [`KeptSearched`] of a call without a `-subject` interval (`KeptSearched::none`).
+static NO_KEPT_SEARCHED: KeptSearched = KeptSearched(Vec::new());
+
+impl KeptSearched {
+    /// The empty set: a search of a database, or of subjects without `-subject_loc`, or a call
+    /// that writes no report.
+    pub fn none() -> &'static Self {
+        &NO_KEPT_SEARCHED
+    }
+
+    /// The set of `pairs` (query index, subject index), in any order.
+    pub fn of(mut pairs: Vec<(u32, u32)>) -> Self {
+        pairs.sort_unstable();
+        pairs.dedup();
+        Self(pairs)
+    }
+
+    /// Whether the remap keeps the pair of query `query` and subject `subject` at the searched
+    /// coordinates.
+    #[inline]
+    pub fn keeps(&self, query: usize, subject: usize) -> bool {
+        !self.0.is_empty() && self.holds(query, subject)
+    }
+
+    /// [`Self::keeps`] of a set with pairs. Out of line: a set has pairs only where a query's id
+    /// names its subject's record (`-parse_deflines` with `-subject_loc`), so the shifts of every
+    /// HSP ([`Placements::remap_offset`]) keep their registers for the searches without.
+    #[cold]
+    #[inline(never)]
+    fn holds(&self, query: usize, subject: usize) -> bool {
+        self.0
+            .binary_search(&(query as u32, subject as u32))
+            .is_ok()
+    }
 }
 
 /// The subjects as NCBI searches them with `-subject_loc`: every record cut to its interval
@@ -291,8 +358,8 @@ pub struct QueryInput {
     /// The 0-based position in the input of each searched query: NCBI's reader numbers
     /// the records it reads (`Query_<n>`), skipped ones too.
     pub ordinals: Vec<usize>,
-    /// The length of each record of the input, and whether it is skipped (its interval
-    /// starts more than one letter past its end).
+    /// The length of each record of the input as its batch counts it (`batches`), and whether it
+    /// is skipped (its interval starts more than one letter past its end).
     pub input_lengths: Vec<usize>,
     pub skipped: Vec<bool>,
     /// The length of the range as given (the tabular `qlen`), with `-query_loc`.
@@ -356,11 +423,11 @@ impl QueryInput {
     /// The query batches of the input with a fixed batch size: NCBI reads batches while
     /// records remain (`End` of the input is false), so a batch can hold only skipped records (NCBI then
     /// stops with `Empty CBlastQueryVector`, and no batch follows). A batch size of 0
-    /// reads no record: one empty batch. Each record counts its own letters: under
-    /// `-parse_deflines` NCBI's reader counts a record otherwise only where it repeats an id of
-    /// its scope (`query_batch::BatchCount`), and the run stops at the batch of the first such
-    /// record (`query_batch::QueryScopes::add_batch`), so the batches before it are NCBI's and the
-    /// program's loop (`query_batch::read_query_batches`) cuts that batch as NCBI does.
+    /// reads no record: one empty batch. Each record counts its `input_lengths`: its own letters,
+    /// but under `-parse_deflines`, once the program has read its batches
+    /// (`query_batch::read_query_batches`), a searched query that repeats an earlier record's ids
+    /// counts that record's letters, as NCBI's reader counts it (`query_batch::BatchCount`,
+    /// `query_batch::repeat_counted_input`), so that these batches are the reader's.
     pub fn batches(&self, batch_size: u32) -> Vec<RangedBatch> {
         let mut batches = Vec::new();
         let mut start = 0;

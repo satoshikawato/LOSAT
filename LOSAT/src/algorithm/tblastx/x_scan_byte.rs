@@ -231,10 +231,10 @@ impl std::ops::Deref for XPresence {
 /// set only for a cell with hits, so this is `pv`; the second test keeps every candidate's cell
 /// inside the backbone whatever `pv` holds).
 fn build_presence(lookup: &BlastAaLookupTable) -> XPresence {
+    let pv = lookup.x_backbone_pv();
     let bytes: Arc<[u8]> = (0..=X_MASK)
         .map(|ix| {
-            let bit = lookup
-                .pv
+            let bit = pv
                 .get(ix >> PV_ARRAY_BTS)
                 .map_or(0, |word| ((word >> (ix & PV_ARRAY_MASK)) & 1) as u8);
             if ix < lookup.backbone.len() {
@@ -327,7 +327,7 @@ fn sparse_ones(ones: usize, lookup: &BlastAaLookupTable) -> bool {
 fn presence_ones(lookup: &BlastAaLookupTable) -> usize {
     let end = lookup.backbone.len().min(X_MASK + 1);
     lookup
-        .pv
+        .x_backbone_pv()
         .iter()
         .enumerate()
         .map(|(w, &word)| {
@@ -435,7 +435,7 @@ pub fn print_summary() {
     let mode = x_scan_byte_if_read();
     if units > 0 {
         let avx2 = matches!(mode, Some(XScanByte::On { avx2: true }));
-        eprintln!(
+        crate::report::ostream::diag_line!(
             "[X_STATS] TBNSCANBYTE units={units} calls={calls} avx2={avx2} runs={runs} steps={steps}"
         );
     }

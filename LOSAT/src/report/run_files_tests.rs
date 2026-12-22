@@ -295,7 +295,6 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         "/dev/fd/../stdout",
         "/dev/fd/../fd/2",
         "/dev/mqueue/q",
-        "/dev/full",
         "/dev/zero",
         "/proc/self/comm",
         "/proc/thread-self/comm",
@@ -310,8 +309,6 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
         "/dev/random",
         "/dev/urandom",
         "/dev/ptmx",
-        "/dev/fuse",
-        "/dev/net/tun",
         "//dev/ptmx",
         stdin_links_39.as_str(),
     ] {
@@ -319,6 +316,30 @@ fn a_receiver_reads_a_log_name_as_the_command_line_on_linux() {
             matches!(target(Some(name)), Ok(DiagTarget::Discard)),
             "{name}"
         );
+    }
+    // The devices whose writes fail (`FAILING_DEVICES`) and their spellings: a log whose writes
+    // fail, as the command line's file of it, which notes the failure for the run's end (line RG-T
+    // item W2i); no file of the run.
+    for name in [
+        "/dev/full",
+        "//dev/full",
+        "/dev/./full",
+        "/proc/self/root/dev/full",
+        "/dev/fuse",
+        "/dev/net/tun",
+        "//dev/net/tun",
+    ] {
+        let Ok(full) = target(Some(name)) else {
+            panic!("{name}: opens");
+        };
+        assert!(matches!(full, DiagTarget::Stream(_)), "{name}");
+        assert!(!full.write_failed(), "{name}: no post");
+        // An empty post (a configuration load that posts nothing) makes no write.
+        full.write_text(b"", &mut io::sink());
+        assert!(!full.write_failed(), "{name}: an empty post");
+        full.write_text(b"Warning: a post\n", &mut io::sink());
+        assert!(full.write_failed(), "{name}: a failed post");
+        assert_eq!(RunFiles::log_host_name(OsStr::new(name)), None, "{name}");
     }
     // Case 3 & 4: files made, with the command line's host name.
     let names = [
@@ -1054,6 +1075,10 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
     }
     use OpenFailure::*;
     let unopened = OutputName::Unopened;
+    let existing = |name: &str| OutputName::Existing {
+        name: name.into(),
+        key: ["\0", "0/", name].concat().into(),
+    };
     for (given, expected) in [
         ("nodir/c.counts", unopened(NotFound)),
         ("nodir/../c.counts", unopened(NotFound)),
@@ -1299,9 +1324,9 @@ fn a_receiver_reads_an_output_name_as_the_command_line_on_linux() {
         ("/proc/self/exe/x", unopened(NotADirectory)),
         ("/proc/1/exe", unopened(PermissionDenied)),
         ("/proc/1/task/1/exe", unopened(PermissionDenied)),
-        ("in.fa", OutputName::Existing),
-        ("sub/f", OutputName::Existing),
-        ("/proc/self/cwd/in.fa", OutputName::Existing),
+        ("in.fa", existing("in.fa")),
+        ("sub/f", existing("sub/f")),
+        ("/proc/self/cwd/in.fa", existing("in.fa")),
         ("/dev/stdout", OutputName::Stdout),
         ("/dev/fd/1", OutputName::Stdout),
         ("/proc/self/fd/1", OutputName::Stdout),
@@ -1504,7 +1529,10 @@ fn log_and_output_names_share_the_runs_files_view() {
     );
     assert_eq!(
         output_name(b"/abs/outside.fa", &outside_entry),
-        OutputName::Existing
+        OutputName::Existing {
+            name: b"/abs/outside.fa".to_vec(),
+            key: b"/abs/outside.fa".to_vec(),
+        }
     );
     assert_eq!(log_name(b"/abs", Some(&outside_entry)), LogName::Unopened);
     assert_eq!(
@@ -1517,7 +1545,10 @@ fn log_and_output_names_share_the_runs_files_view() {
     );
     assert_eq!(
         output_name(b"../up.fa", &outside_entry),
-        OutputName::Existing
+        OutputName::Existing {
+            name: b"../up.fa".to_vec(),
+            key: [b"\0".as_slice(), b"1/up.fa"].concat(),
+        }
     );
     assert!(matches!(
         log_name(b"../other.log", Some(&outside_entry)),
@@ -2048,6 +2079,10 @@ fn a_run_that_writes_its_directory_opens_its_log_by_the_device_model() {
         panic!("/dev/full opens");
     };
     assert!(full.write_all(b"line\n").is_err());
+    // Its diagnostics' target fails so too (line RG-T item W2i).
+    let full = target("/dev/full").expect("a target");
+    full.write_text(b"diagnostic\n", &mut io::sink());
+    assert!(full.write_failed());
     // A file outside the working directory: one file of the run, the diagnostics' opening and
     // the log's appending to it in the order they write.
     let outside = "/tmp/ww4b1-r2-model-mk.log";
@@ -2182,6 +2217,394 @@ fn pssm_file(files: &RunFiles, name: &str) -> RunFile {
         PssmTarget::File(file) => file,
         _ => panic!("{name}: a PSSM file"),
     }
+}
+
+/// A PSSM file that is the standard output or the standard
+/// error is the run's file named `/dev/stdout` or `/dev/stderr` (as `-logfile /dev/stdout`), to
+/// which every save appends, as the command line's pipe gets them; the *start* names it so
+/// (`pssm_host_name`, where `output_host_name` has no file). A device or a file of procfs stays
+/// LOSAT Web's refusal.
+#[test]
+fn a_pssm_file_of_a_standard_stream_is_the_run_s_file_of_the_stream() {
+    let labeled = Arc::new(Labeled::default());
+    let files = RunFiles::receiver(labeled.clone());
+    let stream = |name: &str| match files.pssm_target("-out_pssm", OsStr::new(name)) {
+        PssmTarget::Stream(file) => file,
+        _ => panic!("{name}: a standard stream"),
+    };
+    for (name, file) in [
+        ("/dev/stdout", "/dev/stdout"),
+        ("/dev/fd/1", "/dev/stdout"),
+        ("/proc/self/fd/1", "/dev/stdout"),
+        ("/dev/stderr", "/dev/stderr"),
+        ("/dev/fd/2", "/dev/stderr"),
+    ] {
+        assert_eq!(stream(name).name(), file.as_bytes(), "{name}");
+        assert_eq!(
+            RunFiles::pssm_host_name(OsStr::new(name)).as_deref(),
+            Some(file.as_bytes()),
+            "{name}"
+        );
+        assert_eq!(RunFiles::output_host_name(OsStr::new(name)), None, "{name}");
+    }
+    for save in [b"first".as_slice(), b" second"] {
+        files
+            .open_file(
+                &stream("/dev/stdout"),
+                Opening::Append,
+                RunFileOption::OutPssm,
+            )
+            .unwrap()
+            .write_all(save)
+            .unwrap();
+    }
+    files.end().unwrap();
+    assert_eq!(
+        labeled.files(),
+        [("out_pssm", "/dev/stdout".into(), "first second".into())]
+    );
+    assert!(matches!(
+        files.pssm_target("-out_pssm", OsStr::new("/proc/self/comm")),
+        PssmTarget::Refused(_)
+    ));
+    assert_eq!(
+        RunFiles::pssm_host_name(OsStr::new("./s.asn")).as_deref(),
+        Some(b"s.asn".as_slice())
+    );
+}
+
+/// A receiver of a search of LOSAT Web whose queries are the file `query`, with a subject and a
+/// list file in the folder `in`.
+struct Queries {
+    registered: Vec<Vec<u8>>,
+    read: Vec<Vec<u8>>,
+}
+
+impl Queries {
+    fn run_files(query: &str) -> RunFiles {
+        RunFiles::receiver(Arc::new(Queries {
+            registered: vec![query.into(), b"in/s.fa".to_vec()],
+            read: vec![b"in/ids.txt".to_vec()],
+        }))
+    }
+}
+
+impl FileReceiver for Queries {
+    fn receive(&self, _name: &[u8], _bytes: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn registered_files(&self) -> &[Vec<u8>] {
+        &self.registered
+    }
+
+    fn read_files(&self) -> &[Vec<u8>] {
+        &self.read
+    }
+
+    fn query_files(&self) -> &[Vec<u8>] {
+        &self.registered[..1]
+    }
+}
+
+/// A PSSM file may have the name of a file that the run reads (`-query`, a list): NCBI BLAST+
+/// 2.17.0 removes the file and makes a new one for the PSSM, and reads what it has open on from the
+/// removed file. It is the run's file of the path, under the command line's name, whichever way the
+/// name is typed. The other files of the run still refuse such a name (`OpenFiles::create`,
+/// `RunFiles::strategy_target`).
+#[test]
+fn a_pssm_file_takes_the_name_of_a_file_that_the_run_reads() {
+    let files = Queries::run_files("q.fa");
+    for (name, file) in [
+        ("q.fa", "q.fa"),
+        ("./q.fa", "q.fa"),
+        ("in/../q.fa", "q.fa"),
+        ("/proc/self/cwd/q.fa", "q.fa"),
+        ("in/s.fa", "in/s.fa"),
+    ] {
+        let target = pssm_file(&files, name);
+        assert_eq!(target.name(), file.as_bytes(), "{name}");
+        assert_eq!(target, pssm_file(&files, file), "{name}");
+        for option in [RunFileOption::OutPssm, RunFileOption::OutAsciiPssm] {
+            assert_eq!(
+                files.pssm_refusal(option, Path::new(name), false),
+                None,
+                "{name}"
+            );
+        }
+        assert!(
+            matches!(OpenFiles::new(&files).create(name), Ok(Created::Refused(_))),
+            "{name}"
+        );
+        assert_eq!(
+            files.strategy_target(OsStr::new(name), &[]),
+            StrategyTarget::Existing,
+            "{name}"
+        );
+    }
+    // A list of the database's sequences, a file of the run's directory (`read_files`).
+    assert_eq!(pssm_file(&files, "in/ids.txt").name(), b"in/ids.txt");
+    assert_eq!(
+        files.pssm_refusal(RunFileOption::OutPssm, Path::new("in/ids.txt"), false),
+        None
+    );
+    assert_eq!(
+        files.strategy_target(OsStr::new("in/ids.txt"), &[]),
+        StrategyTarget::Existing
+    );
+}
+
+/// The PSSM names that LOSAT Web refuses (`RunFiles::pssm_refusal`): with `-save_each_pssm` one
+/// whose numbered file is the `-query` file, whatever its number; and a device or a file of procfs.
+/// A numbered file may be another file that the run reads. The command line refuses none of them.
+#[test]
+fn a_numbered_pssm_file_that_is_the_query_file_is_refused() {
+    let refusal = |query: &str, name: &str, save_each: bool| {
+        Queries::run_files(query).pssm_refusal(RunFileOption::OutPssm, Path::new(name), save_each)
+    };
+    for (query, name, file) in [
+        ("p.1", "p", "p.1"),
+        ("p.2", "p", "p.2"),
+        ("p.4294967295", "p", "p.4294967295"),
+        ("in/p.1", "in/p", "in/p.1"),
+        ("in/p.1", "./in/../in/p", "./in/../in/p.1"),
+        ("./p.1", "p", "p.1"),
+        ("p.asn.12", "p.asn", "p.asn.12"),
+    ] {
+        assert_eq!(
+            refusal(query, name, true).as_deref(),
+            Some(
+                format!(
+                    "an -out_pssm file '{name}' with -save_each_pssm, whose file '{file}' is the \
+                     -query file (the command line writes it while it still reads the queries from \
+                     it); give another -out_pssm name"
+                )
+                .as_str()
+            ),
+            "{query} {name}"
+        );
+        assert_eq!(refusal(query, name, false), None, "{query} {name}");
+    }
+    // No name of a numbered file, or another file's.
+    for (query, name) in [
+        ("p", "p"),
+        ("p.0", "p"),
+        ("p.01", "p"),
+        ("p.+1", "p"),
+        ("p.4294967296", "p"),
+        ("p.fa", "p"),
+        ("p.1.fa", "p"),
+        ("p.1", "p.1"),
+        ("p.1", "in/p"),
+        ("in/p.1", "p"),
+    ] {
+        assert_eq!(refusal(query, name, true), None, "{query} {name}");
+    }
+    // `-save_each_pssm`'s file `in/ids.txt.1` is a new file; `ids.1` is a list that the run reads.
+    let list = RunFiles::receiver(Arc::new(Queries {
+        registered: vec![b"q.fa".to_vec()],
+        read: vec![b"ids.1".to_vec()],
+    }));
+    assert_eq!(
+        list.pssm_refusal(RunFileOption::OutPssm, Path::new("ids"), true),
+        None
+    );
+    assert_eq!(pssm_file(&list, "ids.1").name(), b"ids.1");
+    // A file of procfs is refused under its own name; no numbered name is one.
+    assert!(refusal("q.fa", "/proc/self/comm", false)
+        .unwrap()
+        .starts_with("an -out_pssm file '/proc/self/comm'"));
+    assert_eq!(refusal("q.fa", "/proc/self/comm", true), None);
+    assert!(refusal("q.fa", "/dev/mqueue/q", true).is_some());
+    assert_eq!(
+        RunFiles::Disk.pssm_refusal(RunFileOption::OutPssm, Path::new("p"), true),
+        None
+    );
+}
+
+/// A receiver of a psiblast run of LOSAT Web: `present` are the files that the run has, `files`
+/// those that it opens or looks for of its databases, among other names.
+struct Databases {
+    present: Vec<Vec<u8>>,
+    files: Vec<Vec<u8>>,
+}
+
+impl Databases {
+    fn run_files(present: &[&str], files: &[&str]) -> RunFiles {
+        let names = |names: &[&str]| names.iter().map(|&name| name.into()).collect();
+        RunFiles::receiver(Arc::new(Databases {
+            present: names(present),
+            files: names(files),
+        }))
+    }
+}
+
+impl FileReceiver for Databases {
+    fn receive(&self, _name: &[u8], _bytes: &[u8]) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn registered_files(&self) -> &[Vec<u8>] {
+        &self.present
+    }
+
+    fn database_files(&self) -> &[Vec<u8>] {
+        &self.files
+    }
+}
+
+/// LOSAT Web's refusal of the PSSM file `name` of `-out_ascii_pssm` that has the name of a file of
+/// the run's databases or of the taxonomy database.
+fn database_file_refusal(name: &str) -> String {
+    format!(
+        "an -out_ascii_pssm file '{name}' with the name of a file of the run's database or of the \
+         taxonomy database (the command line may read the PSSM as that database); give another \
+         -out_ascii_pssm name"
+    )
+}
+
+/// A PSSM file named as a file that the run has of its databases or of one of their volumes is
+/// refused (`is_database_file`), whichever way the name is typed, also one that the run does not
+/// look for (`db.pog`, `vol/x.pos`). A name that no file has is a new file, as are all where the run
+/// has no file; no numbered file of `-save_each_pssm` is one of the database's, and the command
+/// line refuses none.
+#[test]
+fn a_pssm_file_that_is_a_database_file_is_refused() {
+    let looked_for = [
+        "db.pal",
+        "db.pin",
+        "db.phr",
+        "db.psq",
+        "in/../in/p.pin",
+        "vol/x.psq",
+        "ids.txt",
+        "taxonomy4blast.sqlite3",
+    ];
+    let of_the_databases = [
+        "db.pal",
+        "db.phr",
+        "db.pog",
+        "db.pdb",
+        "db.pdb-lock",
+        "db.00.phr",
+        "db.00.pin",
+        "in/p.pin",
+        "vol/x.psq",
+        "vol/x.pos",
+    ];
+    let others = [
+        "ids.txt",
+        "taxonomy4blast.sqlite3",
+        "db.asn",
+        "db.nhr",
+        "xdb.phr",
+        "in/db.phr",
+        "x.psq",
+        "vol/x1.phr",
+    ];
+    let present = [&of_the_databases[..], &others].concat();
+    let files = Databases::run_files(&present, &[&looked_for[..], &["db.00.pin"]].concat());
+    let none_present = Databases::run_files(&[], &looked_for);
+    let refusal = |files: &RunFiles, name: &str, save_each: bool| {
+        files.pssm_refusal(RunFileOption::OutAsciiPssm, Path::new(name), save_each)
+    };
+    for name in of_the_databases.into_iter().chain([
+        "./db.phr",
+        "in/../db.phr",
+        "/proc/self/cwd/db.phr",
+        "./in/p.pin",
+        "vol/../vol/x.psq",
+    ]) {
+        assert_eq!(
+            refusal(&files, name, false),
+            Some(database_file_refusal(name)),
+            "{name}"
+        );
+        assert_eq!(refusal(&files, name, true), None, "{name}");
+        assert_eq!(refusal(&RunFiles::Disk, name, false), None, "{name}");
+        // The same file in a run without that database.
+        let of_no_database = Databases::run_files(&present, &["other.pin"]);
+        assert_eq!(refusal(&of_no_database, name, false), None, "{name}");
+    }
+    for name in of_the_databases {
+        if !name.contains('/') {
+            assert_eq!(refusal(&none_present, name, false), None, "{name}");
+        }
+    }
+    // Files of the run that are none of the databases', and names that no file has: `db.pin` is
+    // looked for and missing, `db.01.phr` is of no volume.
+    for name in others.into_iter().chain([
+        "db",
+        "db.pin",
+        "db.psq",
+        "db.01.phr",
+        "db.phr.1",
+        "vol/x.phr",
+        "in/p.phr",
+    ]) {
+        assert_eq!(refusal(&files, name, false), None, "{name}");
+    }
+}
+
+/// A PSSM file named `taxdb.bti` or `taxdb.btd` is refused in every run, whichever way the name is
+/// typed and in any folder: where the file is there and where it is not, in a run that looks for it
+/// and in one that has no database. No numbered file of `-save_each_pssm` has one of the two names,
+/// NCBI's third taxonomy file is a file like any other, and the command line refuses none.
+#[test]
+fn a_pssm_file_with_a_name_of_the_taxonomy_database_is_refused_in_every_run() {
+    let there = ["taxdb.bti", "taxdb.btd", "in/taxdb.bti", "in/taxdb.btd"];
+    let runs = [
+        Databases::run_files(&there, &["db.pin", "taxdb.bti"]),
+        Databases::run_files(&there, &["db.pin"]),
+        Databases::run_files(&there, &[]),
+        Databases::run_files(&["in/q.fa"], &["db.pin", "taxdb.bti"]),
+        Databases::run_files(&["in/q.fa"], &[]),
+    ];
+    let refusal = |files: &RunFiles, name: &str, save_each: bool| {
+        files.pssm_refusal(RunFileOption::OutAsciiPssm, Path::new(name), save_each)
+    };
+    for (run, files) in runs.iter().enumerate() {
+        for name in [
+            "taxdb.bti",
+            "taxdb.btd",
+            "./taxdb.bti",
+            "in/../taxdb.btd",
+            "/proc/self/cwd/taxdb.bti",
+            "in/taxdb.bti",
+            "in/taxdb.btd",
+        ] {
+            let expected = Some(database_file_refusal(name));
+            assert_eq!(refusal(files, name, false), expected, "{run}: {name}");
+            assert_eq!(refusal(files, name, true), None, "{run}: {name}");
+            assert_eq!(refusal(&RunFiles::Disk, name, false), None, "{name}");
+        }
+        for name in [
+            "taxdb",
+            "taxdb.bti.1",
+            "taxdb.btd.asn",
+            "mytaxdb.bti",
+            "taxonomy4blast.sqlite3",
+        ] {
+            assert_eq!(refusal(files, name, false), None, "{run}: {name}");
+        }
+    }
+}
+
+/// A file beside a database's name is none of its files while the run has no file of the database
+/// at that path: a stray `db.phr` of the working directory while the database lies in `dbs`.
+#[test]
+fn a_pssm_file_with_the_name_of_a_database_of_another_folder_is_a_file_of_the_run() {
+    let files = Databases::run_files(
+        &["db.phr", "dbs/db.phr", "dbs/db.pin"],
+        &["db.pin", "db.pal", "dbs/db.pin", "dbs/db.phr"],
+    );
+    let refused = |name: &str| {
+        files
+            .pssm_refusal(RunFileOption::OutPssm, Path::new(name), false)
+            .is_some()
+    };
+    assert!(!refused("db.phr"));
+    assert!(refused("dbs/db.phr"));
 }
 
 /// One path is one file of a run's table (line RG item F1w-r3; NCBI BLAST+ 2.17.0 and LOSAT's
@@ -2434,7 +2857,16 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
             .unwrap()
             .map(|path| String::from_utf8(path).unwrap())
     };
-    let at = |index: usize, name: &str| Some(format!("{}/{index}/{name}", host.display()));
+    // The host's folder of the index and the name in it, joined as the platform joins paths.
+    let at = |index: usize, name: &str| {
+        Some(
+            host.join(index.to_string())
+                .join(name)
+                .to_str()
+                .unwrap()
+                .to_string(),
+        )
+    };
     for name in [
         "db",
         "src/db",
@@ -2498,7 +2930,12 @@ fn a_run_answers_for_its_database_s_folder_and_places_its_files_outside() {
         let _guard = files.enter_disk_guard();
         assert!(check_disk_path(&placed_dir.join("db.nin")).is_ok());
         let overflow_err = check_disk_path(&placed_dir.join("x".repeat(100))).unwrap_err();
-        assert!(overflow_err.raw_os_error().is_some());
+        // `ENAMETOOLONG` where the platform has it (its raw OS error), the same text elsewhere.
+        assert_eq!(overflow_err.to_string(), super::name_too_long().to_string());
+        assert_eq!(
+            overflow_err.raw_os_error(),
+            super::name_too_long().raw_os_error()
+        );
         let inside_overflow = format!("/work/{}db.nin", format!("{}/", "b".repeat(250)).repeat(17));
         assert!(check_disk_path(std::path::Path::new(&inside_overflow)).is_err());
     }
@@ -2673,4 +3110,368 @@ fn shared_opening_debug_does_not_deadlock_while_locked() {
     let _guard = opening.file.lock().unwrap();
     let locked = format!("{opening:?}");
     assert!(locked.contains("name: \"<locked>\""), "{locked}");
+}
+
+/// The run's command line that a SAM `@PG` line writes (`OpenFiles::cmdline_args`): the command
+/// line's process's arguments (`of_command_line`), LOSAT Web's `losat <program> ` and each word,
+/// each followed by one space and as its bytes (`with_words`), none for a library call or a run
+/// without words (`new`, `disk`) (line WUX, WUX-3 E2).
+#[test]
+fn a_run_s_command_line_is_the_process_s_the_web_s_words_or_none() {
+    use std::ffi::OsString;
+    let receiver = RunFiles::receiver(Arc::new(Kept::default()));
+    assert_eq!(
+        OpenFiles::new(&RunFiles::Disk)
+            .of_command_line()
+            .cmdline_args(),
+        Some(crate::cli::command_line_bytes())
+    );
+    let words = ["-archive", "a b.asn", "-outfmt", "17 SQ", ""].map(OsString::from);
+    assert_eq!(
+        OpenFiles::new(&receiver)
+            .with_words("blast_formatter", &words)
+            .cmdline_args(),
+        Some(b"losat blast_formatter -archive a b.asn -outfmt 17 SQ  ".to_vec())
+    );
+    assert_eq!(
+        OpenFiles::new(&receiver)
+            .with_words("windowmasker", &[])
+            .cmdline_args(),
+        Some(b"losat windowmasker ".to_vec())
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let raw = [OsString::from_vec(b"-out\xffx".to_vec())];
+        assert_eq!(
+            OpenFiles::new(&receiver)
+                .with_words("blast_formatter", &raw)
+                .cmdline_args(),
+            Some(b"losat blast_formatter -out\xffx ".to_vec())
+        );
+    }
+    assert_eq!(OpenFiles::new(&receiver).cmdline_args(), None);
+    assert_eq!(OpenFiles::new(&RunFiles::Disk).cmdline_args(), None);
+    assert_eq!(OpenFiles::disk().cmdline_args(), None);
+}
+
+// The -logfile check's question
+// (`can_create`) has `create`'s answer and makes and empties nothing (an existing file is opened
+// and closed). On `Disk`, on every platform: a new name, a missing folder, a file as a folder, a
+// directory, a name ending in `/` (new and a file's), a name ending in `\` (Windows' separator, a
+// plain name elsewhere), a file.
+// For a `Receiver`: the names of `a_receiver_s_output_file_goes_to_the_receiver_when_the_run_ends`,
+// of which the receiver gets no file from the questions.
+#[test]
+fn can_create_answers_as_create_without_making_or_emptying() {
+    let dir = can_create_dir("losat-can-create");
+    std::fs::create_dir_all(dir.join("d")).unwrap();
+    std::fs::write(dir.join("f"), b"kept").unwrap();
+    let at = |name: &str| std::ffi::OsString::from(format!("{}/{name}", dir.display()));
+    assert_can_create_as_create(
+        &dir,
+        [
+            at("new"),
+            at("nodir/x"),
+            at("f/x"),
+            at("d"),
+            at("new2/"),
+            at("f/"),
+            at("new3\\"),
+            at("f"),
+        ],
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+    let kept = Arc::new(Kept::default());
+    let files = OpenFiles::new(&RunFiles::receiver(kept.clone()));
+    for name in [
+        "ww3a-can-create.counts",
+        "Cargo.toml",
+        "src",
+        "ww3a-no-such-folder/c",
+        "/dev/stdout",
+        "/dev/null",
+        "/dev/full",
+        "/var/run/../tmp/ww3a-can-create.counts",
+    ] {
+        let other = OpenFiles::new(&RunFiles::receiver(Arc::new(Kept::default())));
+        assert_eq!(
+            files.can_create(name),
+            other.create(name).map(drop),
+            "{name}"
+        );
+    }
+    drop(files);
+    assert!(
+        kept.files.lock().unwrap().is_empty(),
+        "a question made a file"
+    );
+}
+
+// As `can_create_answers_as_create_without_making_or_emptying`
+// for the names of Unix's file modes and links: a read-only folder and file, links that point
+// nowhere (in a folder that is there and in one that is not), a loop of links, a name longer than
+// the file system's.
+#[cfg(unix)]
+#[test]
+fn can_create_answers_as_create_for_modes_and_links() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = can_create_dir("losat-can-create-unix");
+    std::fs::create_dir_all(dir.join("ro")).unwrap();
+    std::fs::write(dir.join("rofile"), b"kept").unwrap();
+    std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o555)).unwrap();
+    std::fs::set_permissions(dir.join("rofile"), std::fs::Permissions::from_mode(0o444)).unwrap();
+    symlink(dir.join("made"), dir.join("to-made")).unwrap();
+    symlink("nodir/x", dir.join("to-nodir")).unwrap();
+    symlink("new/", dir.join("to-new-folder")).unwrap();
+    symlink("loop", dir.join("loop")).unwrap();
+    let at = |name: &str| std::ffi::OsString::from(format!("{}/{name}", dir.display()));
+    let long = "x".repeat(256);
+    assert_can_create_as_create(
+        &dir,
+        [
+            at("ro/x"),
+            at("rofile"),
+            at("to-nodir"),
+            at("to-new-folder"),
+            at("to-made"),
+            at("loop"),
+            at(&long),
+        ],
+    );
+    assert!(
+        dir.join("made").exists(),
+        "create follows the link that points nowhere"
+    );
+    std::fs::set_permissions(dir.join("ro"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Linux's rule of sticky folders for an existing
+// FIFO (`may_create_in_sticky`, fs/namei.c; sysctl `fs.protected_fifos`) from fake `stat`s, as a
+// second user to own a FIFO is not there: (folder mode, folder owner, FIFO owner, process, level;
+// `None`: an owner or a process that `stat` cannot tell from the FIFO's owner).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn the_rule_of_sticky_folders_refuses_a_fifo_as_linux() {
+    for (mode, folder, fifo, fsuid, level, refused) in [
+        (0o1777, Some(0), 2, Some(1), 1, true),
+        (0o1777, Some(0), 2, Some(1), 0, false),
+        (0o0777, Some(0), 2, Some(1), 2, false),
+        (0o1777, Some(2), 2, Some(1), 2, false),
+        (0o1777, Some(0), 1, Some(1), 2, false),
+        (0o1777, Some(0), 2, Some(0), 1, true),
+        (0o1770, Some(0), 2, Some(1), 1, false),
+        (0o1770, Some(0), 2, Some(1), 2, true),
+        (0o1707, Some(0), 2, Some(1), 1, true),
+        (0o1755, Some(0), 2, Some(1), 2, false),
+        (0o1777, None, 65534, Some(1), 1, true),
+        (0o1777, None, 1, Some(1), 1, false),
+        (0o1777, Some(0), 65534, None, 1, true),
+        (0o1777, Some(65534), 65534, None, 1, false),
+    ] {
+        assert_eq!(
+            sticky_rule_refuses_fifo(mode, folder, fifo, fsuid, level),
+            refused,
+            "{mode:o} {folder:?} {fifo} {fsuid:?} {level}"
+        );
+    }
+}
+
+// The rule's folder is the one that holds the FIFO after the links of
+// the name's last part, and a FIFO of the user's own in a sticky folder everyone may write is one
+// `create` opens: `can_create` says so without opening it, and so does the kernel's answer.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn a_fifo_of_one_s_own_in_a_sticky_folder_is_one_create_opens() {
+    use std::os::unix::fs::{symlink, MetadataExt, PermissionsExt};
+    let dir = can_create_dir("losat-can-create-sticky");
+    std::fs::create_dir(dir.join("s")).unwrap();
+    std::fs::set_permissions(dir.join("s"), std::fs::Permissions::from_mode(0o1777)).unwrap();
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        dir.join("s/p"),
+        rustix::fs::FileType::Fifo,
+        rustix::fs::Mode::from_raw_mode(0o666),
+        0,
+    )
+    .unwrap();
+    symlink("s/p", dir.join("l")).unwrap();
+    symlink(dir.join("l"), dir.join("s/l2")).unwrap();
+    for name in ["s/p", "l", "s/l2"] {
+        let held = holding_folder(&dir.join(name)).unwrap();
+        assert_eq!(held.mode() & 0o7777, 0o1777, "{name}");
+        let at = std::ffi::OsString::from(format!("{}/{name}", dir.display()));
+        assert_eq!(OpenFiles::disk().can_create(&at), Ok(()), "{name}");
+        assert_eq!(kernel_sticky_answer(&dir.join(name)), Ok(()), "{name}");
+    }
+    assert_eq!(
+        holding_folder(&dir.join("d-no-link")).unwrap().ino(),
+        std::fs::metadata(&dir).unwrap().ino()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// `kernel_sticky_answer` from the kernel's answers given
+// (`kernel_sticky_answer_with`), as a FIFO of an owner that the user namespace does not map, in a
+// sticky folder of another, is not there in a test: it asks one opening, with `O_DIRECTORY` (no
+// other, such as one with access mode 3, which a security module may refuse where `create`'s
+// opening is let through); its success (the rule let the FIFO open), `ENOTDIR` (the rule let it,
+// Linux up to 6.3) and `EINVAL` (no answer, Linux 6.4 and later) count as opened, every other
+// error (the rule's `EACCES`, a security module's `EPERM`, an error of the lookup) as not.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn the_kernel_s_answer_reads_its_openings() {
+    use rustix::fs::OFlags;
+    use rustix::io::Errno;
+    let fifo = std::path::Path::new("dir/p");
+    for (directory, answer) in [
+        (Ok(()), Ok(())),
+        (Err(Errno::NOTDIR), Ok(())),
+        (Err(Errno::INVAL), Ok(())),
+        (Err(Errno::ACCESS), Err(Unopened)),
+        (Err(Errno::PERM), Err(Unopened)),
+        (Err(Errno::NOENT), Err(Unopened)),
+        (Err(Errno::NOMEM), Err(Unopened)),
+    ] {
+        let questions = std::cell::Cell::new(0);
+        let got = kernel_sticky_answer_with(fifo, |path, access| {
+            assert_eq!(path, fifo);
+            assert_eq!(access, OFlags::WRONLY | OFlags::DIRECTORY);
+            questions.set(questions.get() + 1);
+            directory
+        });
+        assert_eq!(got, answer, "{directory:?}");
+        assert_eq!(questions.get(), 1, "{directory:?}");
+    }
+}
+
+// `system_can_create` of a file that is there and no FIFO from the answer of its opening that
+// does not block (`existing_file_answer`), as a file under another process's lease or a device
+// that another opening holds is not there in a test: its success, `EAGAIN` (a lease, which
+// `create` waits to break) and `EBUSY` (a device that `create` waits for) count as opened; every
+// error that `create` gets too (no right to write, a security module, a directory, a running
+// program, a read-only file system, a file gone since the lookup) as not.
+#[cfg(unix)]
+#[test]
+fn an_existing_file_s_answer_counts_the_waits_of_create_as_opens() {
+    use rustix::io::Errno;
+    for (opening, answer) in [
+        (Ok(()), Ok(())),
+        (Err(Errno::AGAIN), Ok(())),
+        (Err(Errno::BUSY), Ok(())),
+        (Err(Errno::ACCESS), Err(Unopened)),
+        (Err(Errno::PERM), Err(Unopened)),
+        (Err(Errno::ISDIR), Err(Unopened)),
+        (Err(Errno::TXTBSY), Err(Unopened)),
+        (Err(Errno::ROFS), Err(Unopened)),
+        (Err(Errno::NOENT), Err(Unopened)),
+    ] {
+        assert_eq!(existing_file_answer(opening), answer, "{opening:?}");
+    }
+}
+
+// The opening of `kernel_sticky_answer` on a FIFO of the user's own
+// that a reader, then a writer, waits for in `open`: the one with `O_DIRECTORY` fails (`ENOTDIR`
+// up to Linux 6.3, `EINVAL` since 6.4), the answer is that `create` opens the FIFO, and the one
+// that waits still sleeps in the same `open` (as /proc shows it) until an opening for writing, or
+// for reading, lets it go.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+#[test]
+fn the_kernel_s_answer_wakes_no_one_that_waits_for_the_fifo() {
+    use rustix::fs::{Mode, OFlags};
+    use rustix::io::Errno;
+    let dir = can_create_dir("losat-can-create-waits");
+    let fifo = dir.join("p");
+    rustix::fs::mknodat(
+        rustix::fs::CWD,
+        &fifo,
+        rustix::fs::FileType::Fifo,
+        Mode::from_raw_mode(0o600),
+        0,
+    )
+    .unwrap();
+    for (side, waits, lets_go) in [
+        ("reader", OFlags::RDONLY, OFlags::WRONLY | OFlags::NONBLOCK),
+        ("writer", OFlags::WRONLY, OFlags::RDONLY | OFlags::NONBLOCK),
+    ] {
+        let name = std::ffi::CString::new(fifo.as_os_str().as_encoded_bytes()).unwrap();
+        let (task_sender, task) = std::sync::mpsc::channel();
+        let waiting = std::thread::spawn(move || {
+            task_sender
+                .send(std::fs::read_link("/proc/thread-self").unwrap())
+                .unwrap();
+            rustix::fs::open(name.as_c_str(), waits | OFlags::CLOEXEC, Mode::empty()).map(drop)
+        });
+        let task = std::path::Path::new("/proc").join(task.recv().unwrap());
+        let start = std::time::Instant::now();
+        let call = loop {
+            if let Some(call) = sleeping_call(&task) {
+                break call;
+            }
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(60),
+                "the {side} never waited in open"
+            );
+            std::thread::yield_now();
+        };
+        assert!(
+            matches!(
+                open_as_create(&fifo, OFlags::WRONLY | OFlags::DIRECTORY),
+                Err(Errno::NOTDIR | Errno::INVAL)
+            ),
+            "{side}"
+        );
+        assert_eq!(kernel_sticky_answer(&fifo), Ok(()), "{side}");
+        assert_eq!(sleeping_call(&task), Some(call), "the {side} was let go");
+        drop(rustix::fs::open(&fifo, lets_go | OFlags::CLOEXEC, Mode::empty()).unwrap());
+        assert_eq!(waiting.join().unwrap(), Ok(()), "{side}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The line of /proc's `syscall` file of the thread `task` (a /proc/<pid>/task/<tid> folder)
+/// while it sleeps (`S` in its `stat`) in a system call, else `None`.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn sleeping_call(task: &std::path::Path) -> Option<String> {
+    let stat = std::fs::read_to_string(task.join("stat")).ok()?;
+    let state = stat.rsplit_once(')')?.1.split_whitespace().next()?;
+    let call = std::fs::read_to_string(task.join("syscall")).ok()?;
+    let number: i64 = call.split_whitespace().next()?.parse().ok()?;
+    (state == "S" && number >= 0).then_some(call)
+}
+
+/// A fresh folder `<name>-<process id>` in the tests' temporary folder.
+fn can_create_dir(name: &str) -> std::path::PathBuf {
+    let dir = crate::utils::test_dir::temp_dir()
+        .join(format!("{name}-{}", crate::utils::test_dir::process_id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Asserts, for each name of `names` in order, that `can_create` on `Disk` leaves the folder
+/// `dir` as it was (its names and their files' bytes) and answers as `create` of the name.
+fn assert_can_create_as_create(
+    dir: &std::path::Path,
+    names: impl IntoIterator<Item = std::ffi::OsString>,
+) {
+    let listing = || {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| {
+                let entry = entry.unwrap();
+                (entry.file_name(), std::fs::read(entry.path()).ok())
+            })
+            .collect();
+        names.sort();
+        names
+    };
+    let disk = OpenFiles::disk();
+    for name in names {
+        let before = listing();
+        let asked = disk.can_create(&name);
+        assert_eq!(listing(), before, "{name:?}");
+        assert_eq!(asked, disk.create(&name).map(drop), "{name:?}");
+    }
 }

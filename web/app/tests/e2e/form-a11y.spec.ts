@@ -5,9 +5,12 @@
 // the keyboard, have the 2 px outline of the other controls. WA2-AX-14: in forced colours (Windows'
 // high contrast), the selected mode, tab and row are marked in a system colour.
 import { expect, type Locator, type Page } from '@playwright/test';
+import { tabBack, tabForward } from './support/keyboard';
 import { test } from './support/test';
 import { axeViolations } from './support/axe';
 import { BUILD_HAS_ENGINE } from './support/browser';
+import { SCORE_BINS } from '../../src/domain/plot-scale';
+import { accent, expectAccent, rgba } from './support/colour';
 import { focused } from './support/live';
 import { chooseRun, openParameters, openSearch, paste, program, submit, waitStatus } from './support/search';
 
@@ -160,14 +163,14 @@ test('the "?" help closes with Escape wherever the focus is, which stays there',
   await toggle.click();
   await expect(help).toHaveAttribute('data-pinned', 'true');
   await page.mouse.move(0, 0);
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   const after = await focused(page);
   expect(after).not.toBe('param-task-help-toggle');
   await page.keyboard.press('Escape');
   await expect(help).toHaveCount(0);
   expect(await focused(page)).toBe(after);
   // Reached with the keyboard: Escape closes it, the focus stays on the "?".
-  await page.keyboard.press('Shift+Tab');
+  await tabBack(page);
   await expect(toggle).toBeFocused();
   await expect(help).toBeVisible();
   await page.keyboard.press('Escape');
@@ -356,16 +359,16 @@ test('a text box and a select focused with the keyboard have a mark of 3:1 or mo
   await openSearch(page);
   // Reached with Tab, as a keyboard user reaches them.
   await page.getByTestId('run-losat').focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect(await focused(page)).toBe('threads');
   expect(await focusMarkContrast(page)).toBeGreaterThanOrEqual(3);
   await page.getByTestId('query-clear').focus();
-  await page.keyboard.press('Tab');
+  await tabForward(page);
   expect(await focused(page)).toBe('query-input');
   expect(await focusMarkContrast(page)).toBeGreaterThanOrEqual(3);
   await page.getByTestId('job-title').focus();
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Tab');
+  await tabBack(page);
+  await tabForward(page);
   expect(await focused(page)).toBe('job-title');
   expect(await focusMarkContrast(page)).toBeGreaterThanOrEqual(3);
   // Forced colours (Windows' high contrast) draw no shadows: the mark is an outline there.
@@ -404,7 +407,7 @@ test('in forced colours, the selected mode, tabs and rows are marked in the syst
   // The tabs: the selected one filled and framed in Highlight, the others not.
   for (const [selected, other] of [
     ['tab-results', 'tab-search'],
-    ['results-view-hits', 'pane-dotplot'],
+    ['results-view-hits', 'results-view-outputs'],
   ] as const) {
     await expect(page.getByTestId(selected)).toHaveAttribute('aria-selected', 'true');
     await transitionsEnded(page);
@@ -414,11 +417,10 @@ test('in forced colours, the selected mode, tabs and rows are marked in the syst
     expect(unselected.top).not.toBe(highlight);
   }
   // The Descriptions' and the HSPs' selected rows: a bar of Highlight at the left, the others none.
-  for (const table of ['subject-table', 'hsp-table']) {
-    await expect(page.getByTestId(table).locator('.table-row.selected')).toHaveCount(1);
+  for (const table of [page.getByTestId('subject-table'), page.getByTestId('section-alignments').getByTestId('hsp-table')]) {
+    await expect(table.locator('.table-row.selected')).toHaveCount(1);
     await transitionsEnded(page);
-    const rows = await page
-      .getByTestId(table)
+    const rows = await table
       .locator('.table-row')
       .evaluateAll((elements) =>
         elements.map((row) => ({ selected: row.classList.contains('selected'), left: `${getComputedStyle(row).borderLeftColor} ${getComputedStyle(row).borderLeftWidth}` })),
@@ -435,4 +437,81 @@ test('in forced colours, the selected mode, tabs and rows are marked in the syst
   const blastn = await marks(mode('blastn'));
   expect(blastn.fill).not.toBe(highlight);
   expect(blastn.top).not.toBe(highlight);
+  // The "?" keeps a frame of the text colour (forced colours take its accent fill away).
+  const text = await systemColour(page, 'CanvasText');
+  const frames = await page
+    .locator('.help-toggle')
+    .evaluateAll((elements) => elements.filter((element) => element.getClientRects().length > 0).map((element) => `${getComputedStyle(element).borderTopStyle} ${getComputedStyle(element).borderTopColor}`));
+  expect(frames.length).toBeGreaterThan(0);
+  expect(new Set(frames)).toEqual(new Set([`solid ${text}`]));
+});
+
+// Forced colours would paint the keys' swatches in the page's colour; they keep the colours of the bars
+// and lines that they name (in every engine: WebKit has no forced colours, so its swatches keep them anyway).
+test("in forced colours, the score key of the Graphic Summary and the key of the Dot Plot keep the colours of their marks", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await threeSubjects(page);
+  const bins = await page
+    .getByTestId('graphic-legend')
+    .locator('.graphic-legend-item')
+    .evaluateAll((items) => items.map((item) => ({ bin: Number(item.getAttribute('data-bin')), fill: getComputedStyle(item.querySelector('.graphic-swatch')!).backgroundColor })));
+  expect(bins.map(({ bin }) => bin)).toEqual(SCORE_BINS.map((_, bin) => bin));
+  for (const { bin, fill } of bins) expect(await rgba(page, fill), SCORE_BINS[bin]!.label).toEqual(await rgba(page, SCORE_BINS[bin]!.color));
+  // The Dot Plot is drawn once its section comes near the screen.
+  await page.getByTestId('results-dotplot').scrollIntoViewIfNeeded();
+  const dotPlot = page.getByTestId('dotplot');
+  await expect(dotPlot).toBeVisible();
+  const lines = await dotPlot
+    .locator('.plot-legend .plot-swatch:not(.plot-swatch-selected)')
+    .evaluateAll((swatches) => swatches.map((swatch) => ({ fill: getComputedStyle(swatch).backgroundColor, given: (swatch as HTMLElement).style.backgroundColor })));
+  expect(lines.length).toBeGreaterThan(2);
+  for (const { fill, given } of lines) expect(await rgba(page, fill)).toEqual(await rgba(page, given));
+});
+
+/** The transition durations of the visible elements that `selector` matches. */
+async function transitionDurations(page: Page, selector: string): Promise<string[]> {
+  return page
+    .locator(selector)
+    .evaluateAll((elements) => elements.filter((element) => element.getClientRects().length > 0).map((element) => getComputedStyle(element).transitionDuration));
+}
+
+// Reduced motion (WCAG 2.3.3): no control or row fades or moves. The rule is the last of styles.css, so
+// it also wins over the rules of the same weight that give the drop zones and the rows their own
+// transitions.
+test('with reduced motion, the controls, the drop zones and the rows have no transitions', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await threeSubjects(page);
+  const still = /^0s(, 0s)*$/;
+  for (const selector of ['.table-row', 'button']) {
+    const durations = await transitionDurations(page, selector);
+    expect(durations.length, selector).toBeGreaterThan(0);
+    for (const duration of durations) expect(duration, selector).toMatch(still);
+  }
+  await page.getByTestId('tab-search').click();
+  for (const selector of ['.dropzone', 'textarea', 'select', "input[type='text']", 'button']) {
+    const durations = await transitionDurations(page, selector);
+    expect(durations.length, selector).toBeGreaterThan(0);
+    for (const duration of durations) expect(duration, selector).toMatch(still);
+  }
+  // Without the preference, the same controls keep their transitions.
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  for (const selector of ['.dropzone', 'textarea']) for (const duration of await transitionDurations(page, selector)) expect(duration, selector).not.toMatch(still);
+});
+
+test('the page declares its light colours (color-scheme), also when the system asks for dark ones', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await openSearch(page);
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('light');
+});
+
+// The focus ring of a text box and the Run button's shadow are mixed from the accent, so they follow it.
+test('the focus ring of a text box and the shadow of Run are drawn in the accent colour', async ({ page }) => {
+  await openSearch(page);
+  const accentColour = await accent(page);
+  await page.getByTestId('job-title').focus();
+  await transitionsEnded(page);
+  const shadowColour = (testid: string) =>
+    page.getByTestId(testid).evaluate((element) => getComputedStyle(element).boxShadow.match(/(rgba?|color)\([^)]*\)/)![0]);
+  expectAccent(await rgba(page, await shadowColour('job-title')), accentColour, 0.25, 'focus ring');
+  expectAccent(await rgba(page, await shadowColour('run-losat')), accentColour, 0.3, 'Run');
 });

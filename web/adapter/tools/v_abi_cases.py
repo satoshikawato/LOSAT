@@ -48,8 +48,9 @@ inputs of line WQA's D13 and D16 (`scan_d13`: gap lines, joined lines, Seq-id fi
 `-conffile` with `[BLAST] DATA_LOADERS=none`, whose registry file the host registers as kind 2), and BLASTN
 `-filtering_db` (line RG item D4): with `-db` (`REPEAT_ROWS`, `REPEAT_FAILURE_ROWS`) and with `-subject`
 (`repeat_subject`, `"run_directory": true`: the subject is registered as for every search, and the run goes to
-the instance whose `/work` holds the repeat database), and PSIBLAST runs whose `-out_pssm` the run cannot open
-(`out_pssm_names`: the CLI's error words and report, line WQA D34).
+the instance whose `/work` holds the repeat database), the `-subject` searches of every program here of a query that
+the subject file holds too (`found_queries`, `-parse_deflines`, also with other hit list sizes), and PSIBLAST runs
+whose `-out_pssm` the run cannot open (`out_pssm_names`: the CLI's error words and report, line WQA D34).
 `--group fasta_input` writes that group of the full suite alone.
 
 Both suites add the tool runs of `losat_web2_tool` and `losat_web2_validate` for `windowmasker` (`tool`; line NP
@@ -375,6 +376,130 @@ def repeat_subject() -> list[dict]:
     return searches
 
 
+# The programs whose found-query rows V-ABI runs: those of v_abi.js `FORMATS`, which has PSIBLAST besides this file's
+# `FORMATS` (no capture_outputs.py case of it is grouped here). DELTA-BLAST is not one of them.
+FOUND_QUERY_PROGRAMS = ("blastn", "blastp", "blastx", "tblastn", "tblastx", "psiblast")
+
+# LOSAT's refusals of formats 0, 6 and 7 in the found-query searches (`found_queries`, names without `db.x76.`), as the
+# native CLI makes them (line WUX X7, 2026-12-16, at #2072 with #2098): where the CLI refuses outfmt 0 and writes 6 and
+# 7, the search's own -outfmt is 6 and stream 0 fails alone beside them (`FOUND_QUERY_OWN_6`); where it refuses all
+# three, the search fails as the CLI's run of outfmt 0 fails (`FOUND_QUERY_FAILS`), before any output where the CLI
+# refuses the subject file as it reads it (`FOUND_QUERY_FAILS_EARLY`: two records of one accession with and without a
+# version). Every other search writes outfmt 0, its own. v_abi.js stops at a search whose CLI run of its own -outfmt
+# fails or succeeds otherwise ("native ... failed"), which names the search to move when LOSAT's refusals change.
+FOUND_QUERY_OWN_6 = {
+    "blastn.disp_several", "blastp.disp_several", "blastx.disp.p1", "blastx.disp.p2", "blastx.qloc_nohit",
+    "blastx.qloc_skip", "blastx.weak_pir.p2.num_descriptions.2.num_alignments.1", "tblastn.disp.p1",
+    "tblastn.disp.p2", "tblastn.qloc_nohit", "tblastn.weak_pir.p2.num_descriptions.2.num_alignments.1",
+    "tblastx.disp.p1", "tblastx.gen", "tblastx.own_lcl.p1", "tblastx.own_lcl.p2",
+    "tblastx.own_lcl.p2.num_descriptions.1", "tblastx.own_lcl.p2.num_descriptions.2.num_alignments.1",
+    "tblastx.own_pdb.p1", "tblastx.own_ref.p2", "tblastx.qeqs", "tblastx.syn", "tblastx.weak_alone.p1",
+    "tblastx.weak_name.p2", "tblastx.weak_pir.p2", "tblastx.weak_unver.p2",
+}
+FOUND_QUERY_FAILS = {
+    "blastp.qloc", "blastp.several", "blastp.weak_superset", "blastx.order.p1", "blastx.own_lcl.p1",
+    "blastx.own_nonbest.p1", "blastx.qloc", "blastx.skip_lcl.p1", "blastx.weak_pir.p1", "blastx.weak_pir.p2",
+    "blastx.weak_pir.p2.num_descriptions.1", "blastx.weak_unver.p2", "psiblast.own_lcl.p1.it2", "tblastn.own_lcl.p1",
+    "tblastn.own_nonbest.p1", "tblastn.own_ref.p1", "tblastn.qloc", "tblastn.weak_pir.p1", "tblastn.weak_pir.p2",
+    "tblastn.weak_pir.p2.num_descriptions.1", "tblastx.short", "tblastx.wk_short",
+}
+FOUND_QUERY_FAILS_EARLY = {"blastp.dup_a", "blastp.dup_b", "blastp.dup_c"}
+
+# Found-query searches of other hit list sizes (`found_queries`): the base search's name -> the options added.
+# `-num_descriptions` and `-num_alignments` give outfmt 0 a search of its own where its hit list size differs from that
+# of 6, 7 and the archive (v_abi.js `hitListSize`, the adapter's `run::search_groups`); `-max_target_seqs` and equal
+# sizes keep one search.
+FOUND_QUERY_HIT_LISTS = {
+    "blastn.own_lcl.p2": [["-num_descriptions", "1", "-num_alignments", "1"], ["-num_descriptions", "1"],
+                          ["-num_descriptions", "2", "-num_alignments", "1"], ["-num_alignments", "1"],
+                          ["-max_target_seqs", "1"]],
+    "blastp.own_lcl.p2": [["-num_descriptions", "1", "-num_alignments", "1"], ["-num_descriptions", "1"],
+                          ["-num_descriptions", "2", "-num_alignments", "1"], ["-num_alignments", "1"],
+                          ["-max_target_seqs", "1"]],
+    "blastp.weak_unver.p2": [["-num_descriptions", "1"], ["-num_descriptions", "2", "-num_alignments", "1"]],
+    "blastx.weak_pir.p2": [["-num_descriptions", "1"], ["-num_descriptions", "2", "-num_alignments", "1"]],
+    "tblastn.weak_pir.p2": [["-num_descriptions", "1"], ["-num_descriptions", "2", "-num_alignments", "1"]],
+    "tblastx.own_lcl.p2": [["-num_descriptions", "1"], ["-num_descriptions", "2", "-num_alignments", "1"]],
+    "psiblast.own_lcl.p2": [["-num_descriptions", "1"], ["-num_descriptions", "2", "-num_alignments", "1"]],
+}
+
+
+def found_queries() -> list[dict]:
+    """`-subject` searches under `-parse_deflines` whose subject file holds records that NCBI's scope finds as a query
+    of the run (lines RG-XT items X7-6, X7-6c and X7-2h, 2026-12-08 to 2026-12-16, and WUX D-59-1/D-59-3 under
+    `-subject_loc`, 2026-12-18): the `db.x76.<program>` rows of
+    tests/db_search_manifest of each program of `FOUND_QUERY_PROGRAMS` whose run needs no environment variable
+    (`BATCH_SIZE=1`), shows no HTML, reads its query with `-query` (not `-in_msa` or `-in_pssm`, a query cell `msa:`
+    or `pssm-gz:`) and reads no file that a search does not register (`-phi_pattern`), one search per argv with the
+    frozen hashes of its formats 0, 6 and 7 from its NCBI rows (`ncbi`, exit status 0). The archive, which holds the
+    found query's Bioseq in the record's place, is compared with the native CLI's `-outfmt 11` like every search's. A
+    search is named by its rows' names without their format (`db.x76.blastn.own_lcl.p2`): the run writes 0, 6, 7 and
+    the archive whatever formats the rows froze, and the others (`.f5`, `.f20`, ...) are not compared here (review of
+    W1, B L1, 2026-12-16).
+
+    The rows of LOSAT's refusals (`losat-rejection`, the CLI's exit status 1 for the row's `-outfmt`) name searches
+    too, without a frozen hash: v_abi.js compares a run with the native CLI's run of each format of the argv, and a
+    format whose CLI run fails in a run that completes fails alone (no stream, its refusal on stream 3, a signal of
+    stream 9; `nativeOutputs`), the archive among them, while the argv's own format decides the run's outcome. That is
+    X7-2h's rule (abi_v2.md §7: each format decides on its own whether it can write a found query, and a refusal of
+    the argv's own `-outfmt` fails the run), so these rows are where it shows: a refused 6, 7 or 11 beside formats
+    that are written, and a refused outfmt 0, whose search's own -outfmt is then 6 (`FOUND_QUERY_OWN_6`) or which
+    fails as the CLI fails (`FOUND_QUERY_FAILS`, `"expect": "failure"`, `checkFailure`). The manifest's rows of 0, 6
+    and 7 agree with those sets: a refusal of one is in them, and an NCBI row of one is a format that the search
+    writes. With them the searches of `FOUND_QUERY_HIT_LISTS` (no NCBI run is frozen for them: the native CLI's run
+    of each format is the reference): a run of two searches where outfmt 0's hit list size is not that of 6, 7 and
+    the archive, so that each search decides the found query for its own formats (X7-2h)."""
+    sys.path.insert(0, str(REPO / "LOSAT/tests"))
+    import db_search_fixtures  # noqa: E402  (the manifest reader)
+    searches: dict[tuple, dict] = {}
+    rows = []
+    for row in db_search_fixtures.read_manifest()[1]:
+        program = row["program"]
+        if program not in FOUND_QUERY_PROGRAMS or not row["row_id"].startswith(f"db.x76.{program}.") \
+                or not row["db"].startswith("subject:") \
+                or (row["kind"], row["rc"]) not in {("ncbi", "0"), ("losat-rejection", "1")} or ":" in row["query"]:
+            continue
+        extra = shlex.split(row["extra_args"])
+        if "=" in extra[0] or "-html" in extra or "-phi_pattern" in extra:
+            continue  # a run with an environment variable, a report in HTML, and a pattern file
+        argv = [program, "-query", row["query"], "-subject", row["db"].removeprefix("subject:"), *extra]
+        search = searches.setdefault(tuple(argv), {"program": program, "argv": argv, "cwd": str(REPO / "LOSAT"),
+                                                   "cases": [], "frozen": {}})
+        name = re.sub(r"\.f[0-9A-Za-z]+(\.reject)?$", "", row["row_id"])
+        if name not in search["cases"]:
+            search["cases"].append(name)
+        if row["kind"] == "ncbi" and row["outfmt"] in ("0", "6", "7"):
+            search["frozen"][row["outfmt"]] = row["stdout_sha256"]
+        rows.append((name.removeprefix("db.x76."), row))
+    named = {case: search for search in searches.values() for case in search["cases"]}
+    variants = []
+    for name, options in FOUND_QUERY_HIT_LISTS.items():
+        base = named[f"db.x76.{name}"]
+        for added in options:
+            suffix = ".".join(word.lstrip("-") for word in added)
+            variants.append({"program": base["program"], "argv": [*base["argv"], *added], "cwd": base["cwd"],
+                             "cases": [f"db.x76.{name}.{suffix}"], "frozen": {}})
+    refused = FOUND_QUERY_OWN_6 | FOUND_QUERY_FAILS | FOUND_QUERY_FAILS_EARLY
+    for name, row in rows:
+        if row["outfmt"] in ("0", "6", "7"):
+            writes = name not in refused or (name in FOUND_QUERY_OWN_6 and row["outfmt"] != "0")
+            assert writes == (row["kind"] == "ncbi"), f"{row['row_id']}: the CLI's outfmt {row['outfmt']} is not as the sets say"
+    found = [*searches.values(), *variants]
+    unknown = refused - {search["cases"][0].removeprefix("db.x76.") for search in found}
+    assert not unknown, f"no found-query search of {sorted(unknown)}"
+    for search in found:
+        name = search["cases"][0].removeprefix("db.x76.")
+        if name in FOUND_QUERY_OWN_6:
+            search["outfmt"] = "6"
+            search["frozen"].pop("0", None)
+        elif name in FOUND_QUERY_FAILS or name in FOUND_QUERY_FAILS_EARLY:
+            search["expect"] = "failure"
+            search["frozen"] = {}  # a failed run keeps no output to compare with NCBI's
+            if name in FOUND_QUERY_FAILS_EARLY:
+                search["prolog"] = False
+    return found
+
+
 def window_masker() -> list[dict]:
     """BLASTN `-window_masker_db` (line NP WW1) and `-window_masker_taxid` (WW2): the host registers
     the counts file that the argv names, under the argv's value, before the run (`file_begin`,
@@ -490,12 +615,12 @@ COPIES = {"blastn": 72, "blastp": 30, "tblastn": 16, "blastx": 72, "tblastx": 10
 def reader_error() -> list[dict]:
     """A query whose reader fails on a record of its second query batch (line WQA's sweep, D10,
     2026-11-19): the CLI searches the first batch, writes its report and ends with the reader's error
-    (`CFastaReader: Near line N, ...`, exit 1) in the batch that reads the record; `register` takes
+    (`FASTA input: Near line N, ...`, exit 1) in the batch that reads the record; `register` takes
     the records before it with the error (abi_v2.md §4), and the run ends with the same error. The
     records fill more than each program's first batch (BLASTP 10000 letters, TBLASTN 20000, BLASTX
     and TBLASTX 10002, BLASTN's `CBatchSizeMixer` batch for a subject of 5000 letters), as in
     LOSAT/src/api/reader_end_tests.rs; the inputs are written under LOSAT/target, as
-    window_masker's. A BLASTP search with -parse_deflines: two records of one ID with another defline in the first batch
+    window_masker's. A BLASTP search with -parse_deflines: two records of one ID in the first batch
     end the CLI there, before the record of the second batch whose Seq-id names a nucleotide
     sequence (`register_inputs` reads it, and the run ends with the first batch's error, after the
     CLI writes the outfmt 0 prolog, as NCBI writes it when it stops in its first batch: line WQA D10
@@ -547,7 +672,9 @@ def reader_error() -> list[dict]:
                                                       "-subject", str(directory / f"{program}.s.fa")],
                          "cwd": str(engine), "cases": [f"reader_error.{program}"], "frozen": {}, "expect": "failure",
                          "sends": [0]})
-    names = ["q1", "q1 other", *(f"q{i}" for i in range(3, 12)), "ref|NM_000001.1|"]
+    # A record whose ids meet q1's in part ends the run in batch 1 (two records named q1 are searched
+    # as NCBI BLAST+ searches them, line RG-KB item 7d).
+    names = ["q1", "gi|5|lcl|q1", *(f"q{i}" for i in range(3, 12)), "ref|NM_000001.1|"]
     (engine / directory / "blastp_pd.q.fa").write_bytes(fasta(names, residues))
     (engine / directory / "blastp_pd.s.fa").write_bytes(fasta(["s1"], residues[:300]))
     searches.append({"program": "blastp", "argv": ["blastp", "-query", str(directory / "blastp_pd.q.fa"),
@@ -794,23 +921,24 @@ OUT_PSSM_NAMES = [
     # built or installed it writes, runs (`Text file busy`), and another process's `exe` is not followed (M-b).
     "/sys/" + "a" * 256, "/sys/kernel/" + "a" * 256, "/proc/self/exe", "/proc/thread-self/exe", "/proc/1/exe",
     # Procfs's links `/proc/net` (`self/net`) and `/proc/mounts` (`self/mounts`), with `..` after them (M-c).
-    "/proc/net/../status", "/proc/net/../fd/1", "/proc/net/../cwd/q1b_gi.faa/x.asn", "/proc/net/../nosuch/x.asn",
+    "/proc/net/../status", "/proc/net/../cwd/q1b_gi.faa/x.asn", "/proc/net/../nosuch/x.asn",
     "/proc/mounts/../x.asn", "/proc/cpuinfo/../x.asn",
 ]
-# The names above that are the CLI's standard output where V-ABI runs it (`/proc/net/..` is `/proc/self`, and fd 1 is the
-# pipe of `spawnSync`): the CLI refuses them before the search ("an -out_pssm file that is also the standard output",
-# `check_pssm_files`, line PS item PS3), so its outfmt 0 file is empty, and LOSAT Web gives the same refusal. NCBI 2.17.0
-# writes the PSSM to that pipe and completes (status 0, line WQA D34, 2026-12-01): the refusal is LOSAT's own.
-OUT_PSSM_STANDARD_OUTPUT = {"/proc/net/../fd/1"}
+# `/proc/net/../fd/1` (the CLI's standard output where V-ABI runs it: `/proc/net/..` is `/proc/self`, and fd 1 is the
+# pipe of `spawnSync`) is not here: NCBI 2.17.0 writes the PSSM to that pipe and completes (status 0), and so do the
+# CLI and LOSAT Web, so it is no failure. LOSAT Web reads the name as its standard output
+# (`run_files_tests.rs` `a_receiver_reads_an_output_name_as_the_command_line_on_linux`), and a PSSM file of a
+# standard stream is appended to the run's file of that stream (`run_files_tests.rs`
+# `a_pssm_file_of_a_standard_stream_is_the_run_s_file_of_the_stream`); no V-ABI case runs it.
 
 
 def out_pssm_names() -> list[dict]:
     """PSIBLAST runs whose `-out_pssm` names a file that the run cannot open (line WQA D34 review r1, M2,
     2026-11-28), with the PSSM of each round (`-num_iterations 2`, `rounds::RoundFiles`) and of the last round only
-    (`-num_iterations 1 -save_pssm_after_last_round`, `pssm::PssmFiles`): the CLI refuses after the query's report
-    (NCBI 2.17.0 stops there with its write error, status 0), with the system's words for the name (`No such file
-    or directory (os error 2)`); LOSAT Web's run gives the same error and the same report (`OUT_PSSM_NAMES`). A name
-    that is the CLI's standard output is refused before the search, with no report (`OUT_PSSM_STANDARD_OUTPUT`)."""
+    (`-num_iterations 1 -save_pssm_after_last_round`, `pssm::PssmFiles`): NCBI 2.17.0 stops after the query's
+    report with its serial stream's post of the write fault, status 0, and the CLI then with `BLAST failed to write
+    output`, status 6 (Owner decision RGCUT-1, 2026-12-04: a failed write is never a silent difference); LOSAT Web's
+    run gives the same error and the same report (`OUT_PSSM_NAMES`)."""
     searches = []
     for mode, options in (("rounds", ["-num_iterations", "2"]),
                           ("last", ["-num_iterations", "1", "-save_pssm_after_last_round"])):
@@ -818,8 +946,7 @@ def out_pssm_names() -> list[dict]:
             searches.append({"program": "psiblast", "cwd": str(REPO / "LOSAT/tests/fasta/psiblast"),
                              "argv": ["psiblast", "-query", "q1b_gi.faa", "-subject", "q1_subj_ids.faa", *options,
                                       "-out_pssm", name],
-                             "cases": [f"out_pssm.{mode}.{index}"], "frozen": {}, "expect": "failure",
-                             **({"prolog": False} if name in OUT_PSSM_STANDARD_OUTPUT else {})})
+                             "cases": [f"out_pssm.{mode}.{index}"], "frozen": {}, "expect": "failure"})
     return searches
 
 
@@ -1508,15 +1635,17 @@ def makeblastdb() -> list[dict]:
     add("logfile", "-in pq.faa -dbtype prot -out db -logfile mk.log")
     add("logfile.append", "-in pq.faa -dbtype prot -out db -logfile mk.log", published=with_log)
     # The device model of `-logfile` (abi_v2.md §4): devices, a file outside the run's folder, names that do not open.
-    for case_id, name in (("dev_null", "/dev/null"), ("dev_stdout", "/dev/stdout"), ("dev_stderr", "/dev/stderr"),
-                          ("dev_full", "/dev/full"), ("outside", "/tmp/<id>.log")):
-        add(f"logfile.{case_id}", f"-in pq.faa -dbtype prot -out db -logfile {name}")
+    # A log that cannot be written (`/dev/full`) ends the run with exit status 6, as the command line's run ends.
+    for case_id, name, expect in (("dev_null", "/dev/null", None), ("dev_stdout", "/dev/stdout", None),
+                                  ("dev_stderr", "/dev/stderr", None), ("dev_full", "/dev/full", "failure"),
+                                  ("outside", "/tmp/<id>.log", None)):
+        add(f"logfile.{case_id}", f"-in pq.faa -dbtype prot -out db -logfile {name}", expect)
     add("logfile.outside.threaded", "-in pq.faa -dbtype prot -out db -logfile /tmp/<id>.log", threaded=True)
     add("logfile.nodir", "-in pq.faa -dbtype prot -out db -logfile nodir/mk.log", "failure")
     add("logfile.folder", "-in pq.faa -dbtype prot -out db -logfile sub", "failure", published=with_folder)
     # The other names outside the run's folder, in a folder that neither machine has: the CLI's answer there (§3, §4;
-    # a missing mask file is ignored with a message, and the GI-mask and metadata files that do not open are not
-    # written, exit status 0, as on the command line).
+    # a missing mask file is ignored with a message and `-metadata_output_prefix` only names the files in the metadata,
+    # exit status 0; a GI-mask file that does not open ends the run with exit status 6, as on the command line).
     missing = "/losat-v-abi-missing"
     for case_id, words, expect in (
             ("in", f"-in {missing}/x.fna -dbtype nucl -out db", "failure"),
@@ -1524,7 +1653,7 @@ def makeblastdb() -> list[dict]:
             ("mask_data", f"-in mask/nucl.fna -dbtype nucl -mask_data {missing}/d.asnb -out db", None),
             ("taxid_map", f"-in ns.fna -dbtype nucl -parse_seqids -taxid_map {missing}/t.txt -out db", "failure"),
             ("gi_mask_name", f"-in gi/nucl.fa -dbtype nucl -parse_seqids -title t -mask_data gi/dust.asnb -gi_mask "
-                             f"-gi_mask_name {missing}/m -out db", None),
+                             f"-gi_mask_name {missing}/m -out db", "failure"),
             ("metadata_output_prefix", f"-in pq.faa -dbtype prot -out db -metadata_output_prefix {missing}/", None)):
         add(f"outside_missing.{case_id}", words, expect)
     # A database outside the run's folder where the model's user makes files (abi_v2.md §4; line NP WW4i, 2026-11-28;
@@ -1603,16 +1732,90 @@ def makeblastdb() -> list[dict]:
     return rows
 
 
+# The files that a run of `blastdbcmd` sees (`blastdbcmd`): published path -> source under LOSAT/tests. `tm` is a protein
+# alias over two databases of version 4, `pdbp` and `ndbp` are databases of version 5 with parsed Seq-ids, `nz_n` and
+# `nz_nc` two of version 4.
+BLASTDBCMD_FILES = {
+    "tm.pal": "db_search/tm_2vol.pal",
+    **{f"tm_2vol_{part}.{extension}": f"db_search/tm_2vol_{part}.{extension}" for part in "ab" for extension in "phr pin psq".split()},
+    **{f"{name}.{extension}": f"db_search/{name}.{extension}" for name in ("nz_n", "nz_nc") for extension in "nhr nin nog nsd nsi nsq".split()},
+    **{f"ndbp.{extension}": f"dropin_corpus/ndbp.{extension}" for extension in "ndb nhr nin nog nos not nsq ntf nto".split()},
+    **{f"pdbp.{extension}": f"dropin_corpus/pdbp.{extension}" for extension in "pdb phr pin pog pos pot psq ptf pto".split()},
+}
+
+
+def blastdbcmd() -> list[dict]:
+    """The runs of `blastdbcmd` (`"tool": "run"`) and the checks of its argv (`"tool": "validate"`), compared with the
+    command line's run of the same words in a folder of the same files (line WPUB item S14, 2026-12-21): one sequence by
+    its number, which LOSAT Web asks for a hit of a `-db` search (an alias file `one.<nal|pal>` with `FIRST_OID` and
+    `LAST_OID`, over the `-db` words of the search), the batch forms, `-info`, `-metadata`, `-list`, `-out` and `-logfile`, the
+    errors. `"expect"` as in `tool`."""
+    tests = REPO / "LOSAT/tests"
+    directory = REPO / "LOSAT/target/v_abi_blastdbcmd"
+    directory.mkdir(parents=True, exist_ok=True)
+    files = {name: str(tests / source) for name, source in BLASTDBCMD_FILES.items()}
+    aliases = {}
+    for name, kind, databases, oid in (("tm0", "prot", "tm", 0), ("tm1", "prot", "tm", 1), ("n0", "nucl", "ndbp", 0),
+                                       ("n2", "nucl", "ndbp", 2), ("p1", "prot", "pdbp", 1),
+                                       ("nz0", "nucl", "nz_n nz_nc", 0), ("nz1", "nucl", "nz_nc nz_n", 1)):
+        source = directory / f"{name}.{kind[0]}al"
+        source.write_text(f"TITLE one\nDBLIST {databases}\nFIRST_OID {oid + 1}\nLAST_OID {oid + 1}\n")
+        files[source.name] = str(source)
+        aliases[name] = kind
+    for name, oid in (("first.txt", 0), ("second.txt", 1)):
+        (directory / name).write_text(f"gnl|BL_ORD_ID|{oid}\n")
+        files[name] = str(directory / name)
+    rows: list[dict] = []
+
+    def add(case_id: str, words: str, expect: str | None = None, kind: str = "run") -> None:
+        row = {"program": "blastdbcmd", "tool": kind, "argv": shlex.split(words), "cwd": str(tests), "files": files,
+               "cases": [f"blastdbcmd.{case_id}"], "frozen": {}}
+        if expect is not None:
+            row["expect"] = expect
+        rows.append(row)
+
+    for name, kind in aliases.items():
+        one = f"-db {name} -dbtype {kind} -entry all"
+        add(f"{name}.whole", f"{one} -outfmt %s")
+        add(f"{name}.range", f"{one} -range 3-11 -outfmt '%l %s'")
+        add(f"{name}.fasta", f"{one} -outfmt %f")
+        if kind == "nucl":
+            add(f"{name}.minus", f"{one} -range 3-11 -strand minus -outfmt %s")
+    add("info", "-db tm -dbtype prot -info")
+    add("metadata", "-db ndbp -dbtype nucl -metadata")
+    # By `gnl|BL_ORD_ID|<number>` NCBI finds a sequence of a version 4 database but its first, and none of a version 5 one.
+    add("batch.v4.first", "-db nz_n -dbtype nucl -entry_batch first.txt -outfmt %s", "failure")
+    add("batch.v4.second", "-db nz_n -dbtype nucl -entry_batch second.txt -outfmt %s")
+    add("batch.v5.second", "-db ndbp -dbtype nucl -entry_batch second.txt -outfmt %s", "failure")
+    add("list", "-list . -list_outfmt '%f %p %t %n %l'")
+    add("out", "-db ndbp -dbtype nucl -entry all -out all.fa")
+    add("out.logfile", "-db nz_n -dbtype nucl -info -out info.txt -logfile run.log")
+    add("missing", "-db none -dbtype nucl -info", "failure")
+    add("entry_none", "-db ndbp -dbtype nucl -entry none -logfile run.log", "failure")
+    add("help", "-help")
+    add("version", "-version")
+    for case_id, words, expect in (
+            ("valid", "-db ndbp -entry all -outfmt %s", None),
+            ("missing", "-db none -info", "late_failure"),
+            ("unknown_option", "-nosuchoption", "failure"),
+            ("range_info", "-db ndbp -info -range 1-5", "failure"),
+            ("out.nodir", "-db ndbp -entry all -out nodir/x", "failure")):
+        add(f"validate.{case_id}", words, expect, kind="validate")
+    return rows
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--suite", choices=["quick", "full"], default="quick")
-    parser.add_argument("--group", choices=["fasta_input"], help="one group of the full suite alone")
+    parser.add_argument("--group", choices=["fasta_input", "blastdbcmd"], help="one group of the full suite alone")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.group and args.suite != "full":
         parser.error("--group selects a group of --suite full")
     if args.group == "fasta_input":
         searches = fasta_input()
+    elif args.group == "blastdbcmd":
+        searches = blastdbcmd()
     elif args.suite == "full":
         searches = group(capture.all_cases(set(FORMATS)), frozen=True) + outfmt0_fixtures() + fasta_input()
     else:
@@ -1623,12 +1826,14 @@ def main() -> int:
         searches += reader_error()
         searches += own_search()
         searches += database()
+        searches += found_queries()
         searches += scan_d13()
         searches += failed_outputs()
         searches += out_pssm_names()
         searches += tool()
         searches += masking()
         searches += makeblastdb()
+        searches += blastdbcmd()
     args.out.write_text(json.dumps(searches, indent=2) + "\n")
     print(f"{len(searches)} searches -> {args.out}")
     return 0

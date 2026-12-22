@@ -4,13 +4,11 @@
 // rank), never by a row number of a table, and a detail that arrives after the selection
 // moved on is dropped. Values shown come from the stored outputs and the HSP records
 // (docs/web/results_columns.md); the domain functions group, sort and filter them.
-import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type RunOutput, type SequenceKind, type ToolDescription } from 'losat/domain';
+import { failureText, runFileOption, type MessagePlace, type OutputPlace, type ProgramId, type RecordKey, type SequenceKind, type ToolDescription } from 'losat/domain';
 import type { ProgramDescription } from 'losat/ports';
-import { recordName } from '../domain/dataset';
-import { runTask } from '../domain/argv';
+import { recordName, subjectLength } from '../domain/dataset';
 import { frame, out0Range, out0SubjectRange, out6Range, subjectSpan, type HspTable } from '../domain/hsp-table';
 import { shownScores, splitOutfmt6Row, type Outfmt6Row } from '../domain/outfmt6';
-import { customOutfmt, runOutputs } from '../domain/output-format';
 import { programById, residueUnit } from '../domain/programs';
 import {
   buildResultIndex,
@@ -33,17 +31,9 @@ import {
 } from '../domain/result-index';
 import { isTerminal, runInputRecords } from '../domain/run';
 import { toolTakesValue } from '../domain/tools';
-import {
-  toolOptionGrammar,
-  toolVerificationBadge,
-  verificationBadge,
-  type Badge,
-  type OptionGrammar,
-  type ToolOptionGrammar,
-  type VerificationTable,
-} from '../domain/verification';
 import type { RunStore } from '../ports/data';
-import { isToolRun, type AnyRunView, type AppState, type RunView, type ToolRunView } from './coordinator';
+import type { AnyRunView, AppState, RunView, ToolRunView } from './coordinator';
+import { failedOutput, isToolRun, keptOutputsWritten } from './run-kept';
 import { Store } from './store';
 
 /** The identity of an HSP: its run, its query record, its round (0 without rounds), and its rank within that (query, round). */
@@ -140,8 +130,6 @@ export interface LoadedRun {
    * outfmt 6 was written.
    */
   readonly tabularError: OutputPlace | undefined;
-  /** The support badge of the run's options; none for a run that printed the command line's help or version (`RunSnapshot.prints`). */
-  readonly badge?: Badge;
   /** The run's diagnostics (stream 3): the lines that the CLI writes to its standard error. */
   readonly diagnostics: string;
   /**
@@ -152,7 +140,7 @@ export interface LoadedRun {
   readonly messages: MessagePlace;
   readonly kinds: { readonly query: SequenceKind; readonly subject: SequenceKind };
   readonly units: Units;
-  /** The task that the search used: the argv's -task, or the engine's default; undefined for a program without tasks. */
+  /** The task that the search used: the run's (`RunSnapshot.task`, resolved when it was queued); undefined for none. */
   readonly task?: string;
 }
 
@@ -164,13 +152,11 @@ export interface ResultsState {
   readonly loaded?: LoadedRun;
   /** The selected tool run (WindowMasker), when a tool run is open in Results. */
   readonly toolRun?: ToolRunView;
-  /** The support badge of the selected completed tool run; none for help/version or failed runs. */
-  readonly toolBadge?: Badge;
   /**
-   * The options' grammar of the run's mode (`describe`: which options take a value), for its
-   * command; also for a run without results. Undefined until the engine has described it.
+   * Which options of the run's mode or tool take a value (the engine's `describe` or `-xmlhelp`), for its command; also
+   * for a run without results. Undefined until the engine has described them.
    */
-  readonly grammar?: OptionGrammar;
+  readonly takesValue?: TakesValue;
   readonly filters: ViewFilters;
   readonly subjectSort: SortSpec<SubjectSortKey>;
   readonly hspSort: SortSpec<HspSortKey>;
@@ -205,7 +191,6 @@ export interface ResultsDeps {
   readonly describe: (program: ProgramId) => Promise<ProgramDescription>;
   readonly describeTool?: (tool: string) => Promise<ToolDescription>;
   readonly runs: Store<AppState>;
-  readonly verification: VerificationTable;
 }
 
 const INITIAL: ResultsState = Object.freeze<ResultsState>({
@@ -247,14 +232,9 @@ export class ResultsBrowser {
   private sections = new Map<string, Promise<string | undefined>>();
   /** Outfmt 0 subject headings of the loaded run read or being read, by subject record index. */
   private headingReads = new Map<number, Promise<string | undefined>>();
-  /** The options' grammar of each mode that the engine has described (one engine build: it does not change). */
-  private readonly grammars = new Map<ProgramId, OptionGrammar>();
-  private readonly toolGrammars = new Map<string, ToolOptionGrammar>();
-
-  /** The table the verification badges come from (generated at build time). */
-  get verification(): VerificationTable {
-    return this.deps.verification;
-  }
+  /** Which options take a value, of each mode and tool that the engine has described (one engine build: it does not change). */
+  private readonly searchOptions = new Map<ProgramId, TakesValue>();
+  private readonly toolOptions = new Map<string, TakesValue>();
 
   constructor(private readonly deps: ResultsDeps) {
     // A run that the screen shows may finish, or be cancelled, while it is selected. A completed
@@ -268,11 +248,7 @@ export class ResultsBrowser {
         const hasOutputs = run.status === 'completed' || (run.status === 'failed' && run.record.exitStatus !== undefined);
         if (phase === 'unavailable' && hasOutputs) void this.open(runId);
         else if (phase === 'unavailable') this.set({ toolRun: run, message: unavailableMessage(run) });
-        else if (phase === 'ready') {
-          const grammar = this.toolGrammars.get(run.snapshot.tool);
-          const toolBadge = grammar === undefined ? undefined : this.computeToolBadge(run, grammar);
-          this.set({ toolRun: run, toolBadge });
-        }
+        else if (phase === 'ready') this.set({ toolRun: run });
         return;
       }
       if (phase !== 'unavailable') return;
@@ -298,31 +274,29 @@ export class ResultsBrowser {
     if (run === undefined) return;
     const filters = this.state.get().runId === runId ? this.state.get().filters : NO_FILTERS;
     if (isToolRun(run)) {
-      const grammar = this.toolGrammars.get(run.snapshot.tool);
+      const takesValue = this.toolOptions.get(run.snapshot.tool);
       const ready =
         isTerminal(run.status) &&
         (run.status === 'completed' || (run.status === 'failed' && run.record.exitStatus !== undefined));
-      const toolBadge = ready && grammar !== undefined ? this.computeToolBadge(run, grammar) : undefined;
       this.state.set({
         ...INITIAL,
         filters,
         runId,
         phase: ready ? 'ready' : 'unavailable',
         toolRun: run,
-        ...(toolBadge === undefined ? {} : { toolBadge }),
         ...(ready ? {} : { message: unavailableMessage(run) }),
-        ...(grammar === undefined ? {} : { grammar }),
+        ...(takesValue === undefined ? {} : { takesValue }),
       });
-      if (grammar === undefined) this.describeToolGrammar(token, run.snapshot.tool);
+      if (takesValue === undefined) this.describeToolOptions(token, run.snapshot.tool);
       return;
     }
-    const grammar = this.grammars.get(run.snapshot.program);
+    const takesValue = this.searchOptions.get(run.snapshot.program);
     if (run.status !== 'completed') {
-      this.state.set({ ...INITIAL, filters, runId, phase: 'unavailable', message: unavailableMessage(run), ...(grammar === undefined ? {} : { grammar }) });
-      if (grammar === undefined) this.describeGrammar(token, run.snapshot.program);
+      this.state.set({ ...INITIAL, filters, runId, phase: 'unavailable', message: unavailableMessage(run), ...(takesValue === undefined ? {} : { takesValue }) });
+      if (takesValue === undefined) this.describeSearchOptions(token, run.snapshot.program);
       return;
     }
-    this.state.set({ ...INITIAL, filters, runId, phase: 'loading', ...(grammar === undefined ? {} : { grammar }) });
+    this.state.set({ ...INITIAL, filters, runId, phase: 'loading', ...(takesValue === undefined ? {} : { takesValue }) });
     try {
       const [table, out6, description, diagnostics] = await Promise.all([
         this.deps.data.readHitTable(runId),
@@ -335,7 +309,7 @@ export class ResultsBrowser {
       if (messages === undefined) throw new Error('the record of the run does not say where its messages went');
       const program = programById(run.snapshot.program);
       const kinds = { query: program.query, subject: program.subject };
-      const limits = hitLimits(run.snapshot.argv, description.parameters);
+      const limits = hitLimits(run.snapshot.argv, description.parameters, run.snapshot.task);
       const loaded: LoadedRun = {
         run,
         index: buildResultIndex(table),
@@ -344,99 +318,61 @@ export class ResultsBrowser {
         limits,
         outfmt0Error: failedOutput(run, 0),
         tabularError: failedOutput(run, 6),
-        // A run that printed the command line's help or version compared no options (line WQA's D20, S3-1, 2026-11-23).
-        ...(run.snapshot.prints !== undefined
-          ? {}
-          : {
-              badge: verificationBadge(
-                {
-                  program: run.snapshot.program,
-                  argv: run.snapshot.argv,
-                  formats: description.formats,
-                  custom: customOutfmt(run.snapshot.argv),
-                  runtimePath: run.record.runtimePath,
-                  threads: run.record.threads,
-                  grammar: this.grammarOf(run.snapshot.program, description),
-                },
-                this.deps.verification,
-              ),
-            }),
         diagnostics,
         messages,
         kinds,
         units: { query: residueUnit(kinds.query), subject: residueUnit(kinds.subject) },
-        ...taskOf(run.snapshot.argv, description),
+        ...(run.snapshot.task === undefined ? {} : { task: run.snapshot.task }),
       };
       const queries = this.queryEntries(loaded, this.state.get().filters);
       const first = queries.find((q) => q.hsps > 0) ?? queries[0];
-      this.state.set({ ...this.state.get(), phase: 'ready', loaded, queries, grammar: this.grammarOf(run.snapshot.program, description) });
+      this.state.set({ ...this.state.get(), phase: 'ready', loaded, queries, takesValue: this.searchOptionsOf(run.snapshot.program, description) });
       if (first !== undefined) this.selectQuery(first.qIdx);
     } catch (error) {
       if (token !== this.loadToken) return;
       this.set({ phase: 'failed', message: unreadableResults(run, error) });
-      if (this.state.get().grammar === undefined) this.describeGrammar(token, run.snapshot.program);
+      if (this.state.get().takesValue === undefined) this.describeSearchOptions(token, run.snapshot.program);
     }
   }
 
-  /** The grammar of a mode from its description, kept for the next run of the mode. */
-  private grammarOf(program: ProgramId, description: ProgramDescription): OptionGrammar {
-    let grammar = this.grammars.get(program);
-    if (grammar === undefined) {
-      grammar = optionGrammar(description);
-      this.grammars.set(program, grammar);
+  /** Which options of a mode take a value, from its description, kept for the next run of the mode. */
+  private searchOptionsOf(program: ProgramId, description: ProgramDescription): TakesValue {
+    let takesValue = this.searchOptions.get(program);
+    if (takesValue === undefined) {
+      takesValue = searchTakesValue(description);
+      this.searchOptions.set(program, takesValue);
     }
-    return grammar;
+    return takesValue;
   }
 
-  /** Sets the grammar of the mode of a run shown without results (`token`), once the engine describes it. */
-  private describeGrammar(token: number, program: ProgramId): void {
+  /** Sets which options of the mode of a run shown without results take a value (`token`), once the engine describes it. */
+  private describeSearchOptions(token: number, program: ProgramId): void {
     this.deps.describe(program).then(
       (description) => {
-        const grammar = this.grammarOf(program, description);
-        if (token === this.loadToken) this.set({ grammar });
+        const takesValue = this.searchOptionsOf(program, description);
+        if (token === this.loadToken) this.set({ takesValue });
       },
       // The results report the engine's errors; the command keeps its words.
       () => undefined,
     );
   }
 
-  private computeToolBadge(run: ToolRunView, grammar: ToolOptionGrammar): Badge | undefined {
-    if (run.status !== 'completed' || run.snapshot.prints !== undefined) return undefined;
-    return toolVerificationBadge(
-      {
-        tool: run.snapshot.tool,
-        argv: run.snapshot.argv,
-        runtimePath: run.record.runtimePath,
-        grammar,
-      },
-      this.deps.verification,
-    );
-  }
-
-  private describeToolGrammar(token: number, tool: string): void {
-    const fallback: ToolOptionGrammar = { takesValue: toolTakesValue(undefined) };
-    const apply = (grammar: ToolOptionGrammar, fromDescribe: boolean): void => {
-      if (token !== this.loadToken) return;
-      const run = this.state.get().toolRun;
-      // Only a grammar built from the engine's -xmlhelp (`toolOptionGrammar`) knows which options
-      // take values and their defaults; the fallback is for CommandText only and gives no badge.
-      const toolBadge =
-        fromDescribe && run !== undefined && this.state.get().phase === 'ready'
-          ? this.computeToolBadge(run, grammar)
-          : undefined;
-      this.set({ grammar, toolBadge });
+  /** Sets which options of the tool of a run take a value (`token`): those of every tool when the engine cannot describe it. */
+  private describeToolOptions(token: number, tool: string): void {
+    const apply = (takesValue: TakesValue): void => {
+      if (token === this.loadToken) this.set({ takesValue });
     };
     if (this.deps.describeTool === undefined) {
-      apply(fallback, false);
+      apply(toolTakesValue(undefined));
       return;
     }
     this.deps.describeTool(tool).then(
       (description) => {
-        const grammar = toolOptionGrammar(description);
-        this.toolGrammars.set(tool, grammar);
-        apply(grammar, true);
+        const takesValue = toolTakesValue(description);
+        this.toolOptions.set(tool, takesValue);
+        apply(takesValue);
       },
-      () => apply(fallback, false),
+      () => apply(toolTakesValue(undefined)),
     );
   }
 
@@ -525,8 +461,16 @@ export class ResultsBrowser {
   }
 
   setHspSort(hspSort: SortSpec<HspSortKey>): void {
-    this.set({ hspSort });
-    this.refresh();
+    const state = this.state.get();
+    const loaded = state.loaded;
+    if (loaded === undefined || state.qIdx === undefined || state.hsps.length === 0) {
+      this.set({ hspSort });
+      return;
+    }
+    const byRow = new Map(state.hsps.map((entry) => [entry.row, entry]));
+    const rows = state.ranges.map((range) => range.row);
+    const hsps = sortHsps(rows, hspSort, loaded.index.table).map((row) => byRow.get(row) ?? this.hspEntry(loaded, row));
+    this.set({ hspSort, hsps });
   }
 
   /** The outfmt 6 row of a table row of the loaded run, split into its fields. */
@@ -706,7 +650,7 @@ export class ResultsBrowser {
       table,
       (sIdx) => {
         const recordLength = subjectRecords[sIdx]?.length;
-        if (recordLength !== undefined) return recordLength;
+        if (recordLength !== undefined) return subjectLength(recordLength, sIdx, loaded.run.record.shownIds);
         const first = unfiltered.get(sIdx)?.rows[0];
         return first === undefined ? 0 : (table.subjectLength[first] ?? 0);
       },
@@ -751,7 +695,7 @@ export class ResultsBrowser {
     return {
       sIdx: shown.sIdx,
       recordId: record?.id ?? firstRow.sseqid,
-      length: record?.length ?? loaded.index.table.subjectLength[first] ?? 0,
+      length: record === undefined ? (loaded.index.table.subjectLength[first] ?? 0) : subjectLength(record.length, shown.sIdx, loaded.run.record.shownIds),
       order,
       first: firstRow,
       hspCount: all.rows.length,
@@ -866,15 +810,6 @@ export class ResultsBrowser {
   }
 }
 
-/**
- * Where the error of the output `output` of a run is when the run could not write it, as the engine said
- * (`ResultSetRef.failed`); undefined where the run wrote it, or has no result.
- */
-export function failedOutput(run: AnyRunView, output: RunOutput): OutputPlace | undefined {
-  if (isToolRun(run)) return undefined;
-  return run.result?.failed.find((failed) => failed.output === output)?.error;
-}
-
 /** Why the selected query shows no HSP, in the order of the notices of the results (ResultNotices). */
 export type NoHspReason =
   | 'printed-help'
@@ -907,17 +842,22 @@ export function noHspReason(state: ResultsState): NoHspReason | undefined {
   return state.subjects.length === 0 ? 'filtered-out' : undefined;
 }
 
-/** The task of a run (`runTask`): the argv's -task, else the default that the engine describes (none for a program without tasks). */
-export function taskOf(argv: readonly string[], description: ProgramDescription): { task?: string } {
-  const task = runTask(argv, description.parameters);
-  return task === undefined ? {} : { task };
+/** Whether an option takes a value, for its words in a command. */
+export type TakesValue = (flag: string) => boolean;
+
+/** Which options of a search program take a value (`describe`), as `toolTakesValue` says it of a tool. */
+export function searchTakesValue(description: ProgramDescription): TakesValue {
+  const valued = new Set(description.parameters.filter((p) => p.takesValue).map((p) => p.flag));
+  return (flag) => valued.has(flag);
 }
 
-/** The option grammar of `describe` that the verification badge and the commands read options with. */
-export function optionGrammar(description: ProgramDescription): OptionGrammar {
-  const valued = new Set(description.parameters.filter((p) => p.takesValue).map((p) => p.flag));
-  const task = description.parameters.find((p) => p.flag === '-task')?.defaultValue;
-  return { takesValue: (flag: string) => valued.has(flag), ...(task === undefined ? {} : { defaultTask: task }) };
+/**
+ * What the page says of the outputs of a completed run of the development build (the fake engine, src/infra/fake).
+ * Undefined for a run of the engine, and for a run that printed the command line's help or version.
+ */
+export function developmentBuildNote(run: AnyRunView): string | undefined {
+  if (run.status !== 'completed' || run.snapshot.prints !== undefined || run.record.runtimePath !== 'fake') return undefined;
+  return `The fake engine wrote these outputs. They are not ${isToolRun(run) ? 'tool' : 'search'} results.`;
 }
 
 /**
@@ -967,22 +907,6 @@ export function unavailableMessage(run: AnyRunView): string {
     default:
       return `Run ${n} has not finished yet. Its results appear when it completes.`;
   }
-}
-
-/**
- * The outputs that a run kept: for a completed run those that its argv writes and the engine wrote, for a failed run
- * the output that the CLI's run of the argv leaves before its error, from which the engine dropped the others (place
- * `run`, ABI v2 §5). None for a run that kept none (`RunView.result`).
- */
-export function keptOutputs(run: AnyRunView): readonly RunOutput[] {
-  if (isToolRun(run)) return [];
-  return run.result === undefined ? [] : runOutputs(run.snapshot.argv).filter((output) => failedOutput(run, output) !== 'run');
-}
-
-/** Whether a kept output of the run has bytes: an empty file is nothing that the run wrote before its error. */
-export function keptOutputsWritten(run: AnyRunView): boolean {
-  if (isToolRun(run)) return false;
-  return keptOutputs(run).some((output) => (run.result?.byteLengths[output] ?? 0) > 0);
 }
 
 /** A message as a sentence of its own: no trailing space or line break, and one full stop at most. */

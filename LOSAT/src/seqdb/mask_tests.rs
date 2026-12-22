@@ -850,6 +850,16 @@ fn damaged_index_and_data_files_are_format_errors() {
         let db = open_masked(&db_in(&dir, "mask_nucl_v4")).unwrap();
         let error = db.mask_algorithms().unwrap_err();
         assert!(format_message(&error).contains(text), "{text}: {error}");
+        // Both sites of NCBI's `start < end` check (seqdbfile.hpp:128) give the word table's
+        // sentence for that check.
+        if text == "metadata start of 0" || text == "has no metadata" {
+            let what = String::from_utf8(error.integrity_exception().unwrap().what()).unwrap();
+            assert_eq!(
+                what.rsplit(" - ").next().unwrap().trim_end(),
+                "Validation failed: a range of bytes read from a database file is empty",
+                "{text}: {what}"
+            );
+        }
     }
 
     // A date of length 0 (a title of length 0 is made below).

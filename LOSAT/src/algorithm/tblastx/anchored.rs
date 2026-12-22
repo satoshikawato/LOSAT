@@ -36,9 +36,9 @@ pub(crate) struct AnchoredSequences<'a> {
     pub(crate) query_placements: &'a Placements,
     pub(crate) subjects: &'a [FastaRecord],
     pub(crate) subject_letters: SubjectLetters<'a>,
-    pub(crate) subject_placements: &'a Placements,
     /// The subjects as the Seq-aligns name them (`seqalign::SeqalignSubjects`): the `-subject`
-    /// records, or `-db`'s reported sequences (their parsed Seq-ids and OIDs, by rank).
+    /// records with their placements (`SeqalignSubjects::record_offset`), or `-db`'s reported
+    /// sequences (their parsed Seq-ids and OIDs, by rank).
     pub(crate) names: SeqalignSubjects<'a>,
     pub(crate) show_gis: bool,
     /// The masks of each query (`Mask`), by query index.
@@ -55,12 +55,12 @@ impl ReportSequences for AnchoredSequences<'_> {
     fn subject_is_query(&self, q_idx: usize, s_idx: u32) -> bool {
         matches!(self.names, SeqalignSubjects::Records { .. })
             && match (self.queries.get(q_idx), self.subjects.get(s_idx as usize)) {
-                (Some(query), Some(subject)) => subject_is_query_record(query, subject),
+                (Some(query), Some(subject)) => subject_is_query_record(query, subject, None),
                 _ => false,
             }
     }
 
-    fn query_letters(&self, q_idx: usize, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn query_letters(&self, q_idx: usize, from: u64, to: u64, out: &mut Vec<u8>) {
         query_record_letters(
             crate::report::row_letters::QueryLetters::new(self.queries[q_idx].seq(), None),
             self.query_placements.offset(q_idx),
@@ -70,9 +70,9 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn subject_letters(&self, s_idx: u32, from: u32, to: u32, out: &mut Vec<u8>) {
+    fn subject_letters(&self, q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         let s_idx = s_idx as usize;
-        let shift = self.subject_placements.offset(s_idx);
+        let shift = self.names.record_offset(q_idx, s_idx);
         let length = self.subject_letters.length(s_idx);
         let end = (to as usize + 1 - shift).min(length);
         let start = (from as usize - shift).min(end);
@@ -83,7 +83,7 @@ impl ReportSequences for AnchoredSequences<'_> {
         record_label(&self.queries[q_idx], self.show_gis, out);
     }
 
-    fn subject_label(&self, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
         let rank = s_idx as usize;
         match self.names {
             SeqalignSubjects::Database {
@@ -207,7 +207,7 @@ pub(crate) fn refuse_pairwise_reports(
                 )
             },
             sort,
-            true,
+            (true, &[]),
         )
         .map_or_else(Vec::new, |group| group.described(num_descriptions).to_vec()))
     };
@@ -239,14 +239,13 @@ pub(crate) fn refuse_pairwise_reports(
         run.queries,
         run.archive_spans.to_vec(),
     );
-    crate::algorithm::common::database::refuse_display_ids_of_queries(
+    crate::algorithm::common::database::refuse_display_ids_in_run_scopes(
         0..run.queries.len(),
         reported_ranks,
         described,
-        (&reported.parsed, &[]),
+        &reported.parsed,
         oid_of,
-        |q_idx| crate::seqid::relation::QueryFinds::Index(scopes.of_query(q_idx)),
-        scopes.generated(),
+        (run.query_scopes, &scopes),
         program,
     )
 }

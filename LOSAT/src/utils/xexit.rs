@@ -71,6 +71,7 @@ pub(crate) fn write() {
     crate::algorithm::blastn::x_greedy_row_print_summary();
     crate::algorithm::blastn::blast_engine::x_query_prep_par_print_summary();
     crate::algorithm::blastn::blast_engine::x_qgroup_par_print_summary();
+    crate::algorithm::blastn::blast_engine::x_bn_sort_print_summary();
     crate::algorithm::blastn::blast_engine::x_tb_range_print_summary();
     crate::algorithm::blastn::blast_engine::x_lut_drop_print_summary();
     crate::algorithm::blastn::blast_engine::x_query_drop_print_summary();
@@ -86,6 +87,8 @@ pub(crate) fn write() {
     crate::algorithm::blastx::seed::x_seed_scan::print_shadow_stats();
     crate::utils::x_logclone::print_shadow_stats();
     crate::core::composition_adjustment::smith_waterman::x_swinc_print_summary();
+    crate::algorithm::blastn::coordination::x_archive_dust_print_summary();
+    crate::report::archive::bioseq::x_archpack_print_summary();
     // Diagnostic (LOSAT_TIMING): the common line, last (utils/xtiming.rs).
     crate::utils::xtiming::print();
 }

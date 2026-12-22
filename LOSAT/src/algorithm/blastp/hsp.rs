@@ -127,11 +127,11 @@ impl crate::core::blast_hits::ChunkMergeHsp for BlastpHsp {
     fn merge_q_end(&self) -> i32 {
         self.q_end as i32
     }
-    fn merge_s_start(&self) -> i32 {
-        (self.s_start - 1) as i32
+    fn merge_s_start(&self) -> crate::core::subject_pos::SubjectPos {
+        (self.s_start - 1) as crate::core::subject_pos::SubjectPos
     }
-    fn merge_s_end(&self) -> i32 {
-        self.s_end as i32
+    fn merge_s_end(&self) -> crate::core::subject_pos::SubjectPos {
+        self.s_end as crate::core::subject_pos::SubjectPos
     }
     fn merge_score(&self) -> i32 {
         self.raw_score
@@ -139,19 +139,29 @@ impl crate::core::blast_hits::ChunkMergeHsp for BlastpHsp {
     fn merge_q_gapped_start(&self) -> i32 {
         self.gapped_q_start
     }
-    fn merge_s_gapped_start(&self) -> i32 {
-        self.gapped_s_start
+    fn merge_s_gapped_start(&self) -> crate::core::subject_pos::SubjectPos {
+        crate::core::subject_pos::SubjectPos::from(self.gapped_s_start)
     }
-    fn set_merge_bounds(&mut self, q_start: i32, q_end: i32, s_start: i32, s_end: i32) {
+    fn set_merge_bounds(
+        &mut self,
+        q_start: i32,
+        q_end: i32,
+        s_start: crate::core::subject_pos::SubjectPos,
+        s_end: crate::core::subject_pos::SubjectPos,
+    ) {
         self.q_start = (q_start + 1) as usize;
         self.q_end = q_end as usize;
         self.s_start = (s_start + 1) as usize;
         self.s_end = s_end as usize;
         self.length = (q_end - q_start) as usize;
     }
-    fn set_merge_gapped_start(&mut self, q_gapped_start: i32, s_gapped_start: i32) {
+    fn set_merge_gapped_start(
+        &mut self,
+        q_gapped_start: i32,
+        s_gapped_start: crate::core::subject_pos::SubjectPos,
+    ) {
         self.gapped_q_start = q_gapped_start;
-        self.gapped_s_start = s_gapped_start;
+        self.gapped_s_start = crate::core::subject_pos::merged_bound_i32(s_gapped_start);
     }
     fn set_merge_score(&mut self, score: i32) {
         self.raw_score = score;
@@ -177,6 +187,10 @@ impl BlastpHsp {
     ///   passing through `ChunkMergeHsp::merge_subject_frame`) never run on PHI-BLAST lists, and
     ///   [`Self::take_phi_occurrence`] resets `subject_frame` back to `0` in `split_occurrences`
     ///   before any reporting runs.
+    /// - The copy of the lists before the cut that a search keeps for psiblast's archive
+    ///   (`report_prep::UncutLists`, LOSAT_X_PSIARCH) is shifted without that split, so its HSPs
+    ///   would keep the index; a PHI-BLAST search keeps no such copy (`BlastpArgs::archive_joins`
+    ///   leaves the archive of `-phi_pattern` a search of its own).
     #[inline]
     pub(crate) fn with_phi_occurrence(mut self, occurrence: PhiOccurrenceIndex) -> Self {
         self.subject_frame = (occurrence.0 + 1) as i32;
@@ -1026,20 +1040,8 @@ impl BlastCompoHeap {
     }
 
     /// Whether `more` insertions can fill the heap to its cutoff (`filled_to_cutoff`): the bound
-    /// that the window redo's look ahead uses (`x_redo_par::x_end_above`). No NCBI counterpart.
-    #[cfg_attr(
-        all(
-            not(test),
-            not(all(
-                feature = "parallel",
-                any(not(target_arch = "wasm32"), feature = "wasm-threads")
-            ))
-        ),
-        expect(
-            dead_code,
-            reason = "used only with `parallel` threads (x_redo_par) and by unit tests"
-        )
-    )]
+    /// that the window redos' look ahead uses (`x_redo_par::x_end_above`, and psiblast's
+    /// `pssm_search::redo1::windows`). No NCBI counterpart.
     pub(crate) fn may_fill(&self, more: usize) -> bool {
         self.x_ends_early && self.n.saturating_add(more) >= self.heap_threshold
     }

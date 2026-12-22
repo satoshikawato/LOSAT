@@ -7,10 +7,14 @@
 //! scaling factor and the K of the factor-1 PSSM (`PosMatrixInfo::gapped_k`); the report's
 //! footer keeps the file's values (`s_RestoreSearch`).
 //!
-//! The matches are redone in the order of the preliminary hit list, one after the other, at
-//! every thread count: NCBI's one-thread loop, whose early termination test and heap insertions
-//! read the matches before (DECISIONS 13 of line PS). The PSSM that the last adjustment left
-//! stays for the next match, as NCBI's thread-local copy does.
+//! The output is NCBI's one-thread loop's at every thread count: the early termination test and
+//! the heap insertions read the matches before (DECISIONS 13 of line PS), and the PSSM that the
+//! last adjustment left stays for the next match, as NCBI's thread-local copy does. A query's
+//! matches are redone in windows on the search's pool and replayed in the loop's order on the
+//! calling thread (`windows.rs`, where the proof is): the replay runs the test again where an
+//! insertion of the window may have changed it, drops what the test ends (errors included),
+//! reports the first error left, and redoes again, on the loop's matrix, a match that read
+//! another matrix than the loop's. At one thread a window holds one match: the loop itself.
 //!
 //! NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3058-3066
 
@@ -45,6 +49,8 @@ use crate::core::composition_adjustment::redo_alignment::{
 use crate::core::link_hsps::{link_in_place, EvenGapLinkParams, LinkContext, LinkHsp};
 use crate::stats::KarlinParams;
 use crate::utils::matrix::ncbistdaa;
+use crate::utils::threading::SearchPool;
+use crate::utils::x_mapped::X_BYTES;
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:676
 /// `SCALING_FACTOR`: the redo's scores, Lambda and gap costs are scaled by it.
@@ -93,12 +99,14 @@ pub(crate) struct PssmRedo1<'a> {
     pub(crate) inclusion_ethresh: f64,
     /// psiblast's `-sum_stats true` (`do_link_hsps`), `None` without sum statistics.
     pub(crate) link: Option<RedoLink>,
-    /// Called with the heaps as the redo leaves them (the queries' batch is all of them), before
-    /// they become the final hit lists: the search notes there which subjects the redo's fetches
-    /// read (`blastp::blast_engine::database::ListedSubjects::note_fetched`), and refuses the
-    /// search where one of them has a header that cannot be read.
-    pub(crate) redone: &'a dyn Fn(&[BlastCompoHeap]) -> anyhow::Result<()>,
 }
+
+/// Called with the heaps as the redo leaves them (the queries' batch is all of them), before they
+/// become the final hit lists: the search notes there which subjects the redo's fetches read
+/// (`blastp::blast_engine::database::ListedSubjects::note_fetched`), and refuses the search where
+/// one of them has a header that cannot be read. It runs on the calling thread (`PssmRedo1` is
+/// shared by the threads of the redo, the callback is not).
+pub(crate) type RedoneHeaps<'a> = &'a dyn Fn(&[BlastCompoHeap]) -> anyhow::Result<()>;
 
 /// psiblast's `-sum_stats true` in the redo (`do_link_hsps`): the redone alignments' cutoff and
 /// the linking of `s_HitlistEvaluateAndPurge` in the place of the e-values.
@@ -181,6 +189,13 @@ pub(crate) struct RedoRun<'a> {
     /// RPS-BLAST: what the redo asks of its profile where NCBI's reads leave the data
     /// (`with_profile_reads`).
     profile_reads: Option<&'a dyn TraceReads>,
+    /// psiblast's windows (`windows.rs`): the subject probabilities of the adjustment that left
+    /// `matrix`, `None` where no adjustment did since `windows::RunJobs` last took it (the matrix
+    /// is the one the match found).
+    adjusted: windows::MatrixOf,
+    /// Whether an alignment of the match was redone on the matrix that the match found (before an
+    /// adjustment of its own succeeded); `windows::RunJobs` clears it before each match.
+    read_found: bool,
 }
 
 /// `BlastCompo_Alignment`: an incoming (preliminary) alignment, scaled, or a redone one with its
@@ -314,6 +329,8 @@ impl<'a> RedoRun<'a> {
             bound_check: false,
             bound_exceeded: None,
             profile_reads: None,
+            adjusted: None,
+            read_found: false,
         }
     }
 
@@ -489,7 +506,8 @@ impl<'a> RedoRun<'a> {
 }
 
 impl PssmRedo1<'_> {
-    /// The final hit lists of the queries from their preliminary lists, which it takes.
+    /// The final hit lists of the queries from their preliminary lists, which it takes: each
+    /// query's matches in windows on `pool` (`windows::redo_query`), then `redone` on the heaps.
     ///
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3093-3110
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3770-3789
@@ -497,40 +515,36 @@ impl PssmRedo1<'_> {
         &self,
         preliminary_hit_lists: &mut [Option<BlastpHitList>],
         compact_hit_lists: &mut [Option<BlastpHitList<XPrelimHsp>>],
+        pool: &SearchPool<'_>,
+        redone: RedoneHeaps<'_>,
     ) -> Result<Vec<Option<BlastpHitList>>> {
-        let mut run = self.redo_run();
         let mut heaps: Vec<BlastCompoHeap> = preliminary_hit_lists
             .iter()
             .map(|_| BlastCompoHeap::new(self.hitlist_size, self.inclusion_ethresh))
             .collect();
+        let limits = windows::WindowLimits::of_threads(pool.threads());
+        let mut jobs = windows::RunJobs::new(self, pool);
+        // The matrix of the one-thread loop's run, from one query to the next.
+        let mut carried: windows::MatrixOf = None;
+        let mut window = windows::Window::default();
         for q_idx in 0..preliminary_hit_lists.len() {
             // A list's HSPs as the redo reads them (`s_ResultHspToDistinctAlign`), with its
             // subject and best e-value, in the order of the sorted preliminary hit list.
-            let matches = take_preliminary_matches(
+            let mut matches = take_preliminary_matches(
                 &mut preliminary_hit_lists[q_idx],
                 &mut compact_hit_lists[q_idx],
             );
-            for (oid, best_evalue, hsps) in matches {
-                if hsps.is_empty() {
-                    continue;
-                }
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3525-3532
-                if early_termination(best_evalue, &heaps) {
-                    continue;
-                }
-                let Some((hsp_list, best_score, best_evalue)) =
-                    self.redo_match(&mut run, oid, &hsps)?
-                else {
-                    continue;
-                };
-                // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3705-3720
-                let heap = &mut heaps[q_idx];
-                if heap.would_insert(best_evalue, best_score, oid) {
-                    heap.insert(hsp_list, best_evalue, best_score, oid);
-                }
-            }
+            windows::redo_query(
+                &mut matches,
+                q_idx,
+                &mut heaps,
+                limits,
+                &mut carried,
+                &mut window,
+                &mut jobs,
+            )?;
         }
-        (self.redone)(&heaps)?;
+        redone(&heaps)?;
         Ok(fill_results_from_compo_heaps(self.hitlist_size, &mut heaps))
     }
 
@@ -1104,20 +1118,22 @@ impl RedoMatch<'_> {
                 );
             }
             if hsp_index == 0 || (subject_maybe_biased && near_identical != old_near_identical) {
-                subject_data = self.subject_range::<XDropRedo>(
+                self.subject_range(
                     run,
                     subject,
                     &incoming[0],
                     near_identical,
                     &mut subject_maybe_biased,
+                    &mut subject_data,
                 );
             }
+            let subject_letters = &subject_data[1..subject_data.len() - 1];
             if !is_contained::<XDropRedo>(in_align, &alignments, lambda) {
                 let mut adjust_search_failed = false;
                 if hsp_index == 0 || near_identical != old_near_identical {
                     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1436-1444
                     // NCBI reference (598d8ae6): c++/src/algo/blast/composition_adjustment/composition_adjustment.c:1484-1530
-                    let subject_composition = read_aa_composition(&subject_data);
+                    let subject_composition = read_aa_composition(subject_letters);
                     if run.query_true_amino_acids == 0
                         || subject_composition.num_true_amino_acids == 0
                     {
@@ -1129,6 +1145,7 @@ impl RedoMatch<'_> {
                             self.info,
                             &subject_composition.prob,
                         );
+                        run.adjusted = Some(subject_composition.prob);
                         if run.bound_check && run.bound_exceeded.is_none() {
                             let bound: i64 = run
                                 .matrix
@@ -1144,11 +1161,13 @@ impl RedoMatch<'_> {
                     num_adjustments += 1;
                 }
                 if !adjust_search_failed {
+                    // The matrix that the match found, where no adjustment of its own succeeded.
+                    run.read_found |= matrix_adjust_rule == EMatrixAdjustRule::DontAdjustMatrix;
                     let new_align = self.redo_one_alignment(
                         run,
                         &hsps[hsp_index],
                         matrix_adjust_rule,
-                        &subject_data,
+                        subject_letters,
                     );
                     if new_align.score >= self.link.map_or(1, |link| link.cutoff_s) {
                         with_distinct_ends::<XDropRedo>(
@@ -1161,6 +1180,8 @@ impl RedoMatch<'_> {
             }
             old_near_identical = near_identical;
         }
+        // NCBI frees the range when the match is done (`s_SequenceDataRelease`).
+        X_BYTES.give(&mut subject_data);
         alignments
     }
 
@@ -1384,25 +1405,33 @@ impl RedoMatch<'_> {
                     };
             }
             if hsp_index == 0 || (subject_maybe_biased && near_identical != old_near_identical) {
-                subject_data = if S::Instance::SUBJECT_IS_TRANSLATED {
-                    frame_range::<S::Instance>(
+                if S::Instance::SUBJECT_IS_TRANSLATED {
+                    subject_data = frame_range::<S::Instance>(
                         run,
                         subject,
                         window,
                         &incoming[0],
                         near_identical,
                         &mut subject_maybe_biased,
-                    )
+                    );
                 } else {
-                    self.subject_range::<S::Instance>(
+                    self.subject_range(
                         run,
                         subject,
                         &incoming[0],
                         near_identical,
                         &mut subject_maybe_biased,
-                    )
-                };
+                        &mut subject_data,
+                    );
+                }
             }
+            // A protein subject's range holds its letters between two sentinel bytes
+            // (`subject_range`).
+            let subject_letters: &[u8] = if S::Instance::SUBJECT_IS_TRANSLATED {
+                &subject_data
+            } else {
+                &subject_data[1..subject_data.len() - 1]
+            };
             if !is_contained::<S::Instance>(in_align, &alignments, lambda) {
                 let mut adjust_search_failed = false;
                 if S::Instance::SUBJECT_IS_TRANSLATED
@@ -1412,7 +1441,7 @@ impl RedoMatch<'_> {
                     let subject_composition = if S::Instance::SUBJECT_IS_TRANSLATED {
                         window_composition::<S::Instance>(&subject_data, window, in_align)
                     } else {
-                        read_aa_composition(&subject_data)
+                        read_aa_composition(subject_letters)
                     };
                     if run.query_true_amino_acids == 0
                         || subject_composition.num_true_amino_acids == 0
@@ -1453,7 +1482,7 @@ impl RedoMatch<'_> {
                             run,
                             &hsps[hsp_index],
                             matrix_adjust_rule,
-                            &subject_data,
+                            subject_letters,
                         )
                     };
                     if new_align.score >= self.link.map_or(1, |link| link.cutoff_s) {
@@ -1467,24 +1496,33 @@ impl RedoMatch<'_> {
             }
             old_near_identical = near_identical;
         }
+        // NCBI frees the range when the match is done (`s_SequenceDataRelease`); a protein
+        // subject's range goes back to the pool (`subject_range`).
+        if !S::Instance::SUBJECT_IS_TRANSLATED {
+            X_BYTES.give(&mut subject_data);
+        }
         alignments
     }
 
-    /// `s_SequenceGetProteinRange` for the whole subject: its letters, masked by SEG ("S 10 1.8
-    /// 2.1") unless the window's first alignment is near identical; `subject_maybe_biased`
-    /// becomes whether SEG masked anything.
+    /// `s_SequenceGetProteinRange` for the whole subject, in `data`: its letters between two
+    /// sentinel bytes (0, the layout of NCBI's range), masked by SEG ("S 10 1.8 2.1") unless the
+    /// window's first alignment is near identical; `subject_maybe_biased` becomes whether SEG
+    /// masked anything. The near-identical test reads this buffer, which holds the letters as
+    /// `range_between_sentinels` writes them.
     ///
-    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1625-1638
+    /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1597-1638
     /// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1413-1416
-    fn subject_range<C: RedoInstance>(
+    fn subject_range(
         &self,
         run: &RedoRun<'_>,
         subject: &[u8],
         window_align: &Align,
         near_identical: bool,
         subject_maybe_biased: &mut bool,
-    ) -> Vec<u8> {
-        let mut data = subject.to_vec();
+        data: &mut Vec<u8>,
+    ) {
+        range_between_sentinels(subject, data);
+        let letters = 1..1 + subject.len();
         if *subject_maybe_biased {
             let test_identical = near_identical && {
                 let align = BlastCompoAlignment {
@@ -1499,18 +1537,25 @@ impl RedoMatch<'_> {
                     context: None,
                     next: None,
                 };
-                run.near_identical(&BlastCompoSequenceData::from_ncbistdaa(subject), &align)
+                let range = BlastCompoSequenceData {
+                    buffer: std::mem::take(data),
+                    data_offset: 1,
+                    length: subject.len() as i32,
+                };
+                let test_identical = run.near_identical(&range, &align);
+                *data = range.buffer;
+                test_identical
             };
             if !test_identical {
+                let letters = &mut data[letters];
                 let intervals =
-                    crate::utils::seg::SegMasker::new(10, 1.8, 2.1).mask_sequence(&data);
+                    crate::utils::seg::SegMasker::new(10, 1.8, 2.1).mask_sequence(letters);
                 *subject_maybe_biased = !intervals.is_empty();
                 for interval in &intervals {
-                    data[interval.start..interval.end].fill(ncbistdaa::X);
+                    letters[interval.start..interval.end].fill(ncbistdaa::X);
                 }
             }
         }
-        data
     }
 
     /// `s_RedoOneAlignment`: the gapped alignment with traceback of the preliminary HSP `hsp`
@@ -1550,6 +1595,24 @@ impl RedoMatch<'_> {
             edit_script: traced.edit_script,
         }
     }
+}
+
+/// The letters of a protein subject's range in `data`, between two sentinel bytes (0): the
+/// layout of NCBI's range (`seqData->buffer`, with `seqData->data` one past its start), which the
+/// X-drop redo's range (`RedoMatch::subject_range`) and the Smith-Waterman redo's window read.
+/// NCBI allocates the range for each pass and frees it before the next; `data` keeps the previous
+/// pass's buffer, and a subject of `X_MAPPED_FROM` bytes or more takes its first one from the pool
+/// of mapped buffers (`X_BYTES`), so that the copy of a long subject in each round of a search
+/// does not map or grow the heap again. Its holder gives it back when the redo of the match is
+/// done (`redo_one_match`, `redo_window`, `redo_match_smith_waterman_pssm`).
+///
+/// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:1601-1606
+fn range_between_sentinels(subject: &[u8], data: &mut Vec<u8>) {
+    data.clear();
+    X_BYTES.reserve(data, subject.len() + 2);
+    data.push(0);
+    data.extend_from_slice(subject);
+    data.push(0);
 }
 
 /// `s_DoSegSequenceData` of the redo's subject letters `data` ("S 10 1.8 2.1", the masked
@@ -1990,6 +2053,11 @@ fn reap_contained<C: RedoInstance>(redone: &mut Vec<Redone>) {
 // `Blast_RedoOneMatchSmithWaterman` in the place of `Blast_RedoOneMatch` (series PR, item
 // PS11c-3: RPS-BLAST's redo).
 pub(crate) mod smith_waterman;
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_kappa.c:3398-3399,3447-3449,3735-3738
+// (cited in the module): NCBI splits the loop over the matches between its threads; the windows
+// give the one-thread loop's output at every thread count.
+mod windows;
 
 #[cfg(test)]
 mod frame_tests;

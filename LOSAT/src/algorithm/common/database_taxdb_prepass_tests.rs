@@ -849,7 +849,8 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
         assert_eq!(
             stop_lookup_unsure(
                 &db,
-                &TaxdbRun::default().loads_before(None),
+                &TaxdbRun::default()
+                    .loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
                 &subjects,
                 &before,
                 &stop_queries(0),
@@ -921,7 +922,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
                   parsed: &crate::report::db_subject::ParsedSubject| {
         stop_lookup_unsure(
             db,
-            &run.loads_before(None),
+            &run.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
             subjects,
             &stop_order(db, subjects).at_first_stop(),
             &queries,
@@ -1119,7 +1120,7 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     )];
     let given = stop_lookup_unsure(
         &db,
-        &recorded.loads_before(None),
+        &recorded.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
         &stopping,
         &[LoadBeforeStop::No],
         &stop_queries(1),
@@ -1129,6 +1130,58 @@ fn the_loads_before_a_stopping_lookup_follow_ncbis_order_of_seq_id_handles() {
     .unwrap();
     assert_eq!(given.instead, Some(vec![1]), "{}", given.why);
     assert!(given.why.contains("(OID 1)"), "{}", given.why);
+    // Line RG item X7-2h, lead answer L14: the run's record is one per throw answer of its
+    // formats (`TaxdbRun::set_record_keeps_scope`, `db_subject::FormatAnswers`). A note goes
+    // into its own answer's record only; the first answer's is the one record of a run of one
+    // answer, which the notes and walks above read; an answer's new record starts as a copy of
+    // the first's.
+    use crate::report::db_subject::FormatAnswers;
+    let ldh = || [PrefetchSubject::unflipped(2, parsed[2].as_deref())];
+    let holder = parsed[2].as_deref().unwrap();
+    let today = recorded
+        .loads_before(FormatAnswers::FIRST, None)
+        .registrants_of(holder);
+    assert!(!today.is_empty());
+    let mut keyed = TaxdbRun::default();
+    keyed.set_record_keeps_scope([Some(false), Some(false)]);
+    keyed.note_loaded_with(1, 0, ldh, (&[], None));
+    assert!(keyed.loaded().is_empty());
+    assert!(keyed
+        .loads_before(FormatAnswers::FIRST, None)
+        .registrants_of(holder)
+        .is_empty());
+    assert_eq!(keyed.loads_before(1, None).registrants_of(holder), today);
+    keyed.note_loaded_with(FormatAnswers::FIRST, 0, ldh, (&[], None));
+    assert_eq!(keyed.loaded(), [1]);
+    keyed.set_record_keeps_scope([Some(false)]);
+    assert_eq!(keyed.loaded(), [1]);
+    let mut grown = TaxdbRun::default();
+    grown.note_loaded(0, ldh);
+    grown.set_record_keeps_scope([Some(false), Some(true)]);
+    assert_eq!(grown.loads_before(1, None).registrants_of(holder), today);
+    assert_eq!(
+        grown
+            .loads_before(FormatAnswers::FIRST, None)
+            .registrants_of(holder),
+        today
+    );
+    // A database opened without the formats of the calls that walk its loads (deltablast's domain
+    // database) has one record until a call of several answers: their records start as copies of
+    // the first's as it is then, before the call notes any (`TaxdbRun::answer_records`), each its
+    // own after.
+    let lazy = TaxdbRun::default();
+    assert_eq!(lazy.answer_records(1), 1);
+    lazy.note_loaded_with(FormatAnswers::FIRST, 0, ldh, (&[], None));
+    assert_eq!(lazy.answer_records(2), 2);
+    assert_eq!(lazy.loads_before(1, None).registrants_of(holder), today);
+    let fresh = TaxdbRun::default();
+    assert_eq!(fresh.answer_records(2), 2);
+    fresh.note_loaded_with(FormatAnswers::FIRST, 0, ldh, (&[], None));
+    assert!(fresh
+        .loads_before(1, None)
+        .registrants_of(holder)
+        .is_empty());
+    assert_eq!(fresh.answer_records(1), 2);
     // `ldq`'s `lcl|Query_1`: NCBI's scope finds it where it holds a query with that id
     // (`seqid::relation::QueryIndex`, the owner of what the scope finds), never in the database.
     let db = open(&["lda", "ldq"]);
@@ -2231,6 +2284,40 @@ fn a_stored_ordinal_id_of_another_number_is_not_fetched() {
             (got, want) => panic!("{name} {ordinal}: {got:?}, want {want:?}"),
         }
     }
+    // Line RG-KB item 12i-b: in `pord_vx` the lookup of `gnl|BL_ORD_ID|6` of sequence 3 gives
+    // sequence 6, whose header holds only its ordinal id (`bioseq_lines`: its line
+    // `gnl|BL_ORD_ID|6`). NCBI's data loader keeps it and its Bioseq holds the id, so the
+    // reports write it for sequence 3 (the holder; the subject's own record refuses, above), and
+    // its record is read by its line. `gnl|BL_ORD_ID|6` of `pord_v5` alone gives no sequence.
+    for (name, holder) in [("ids/pord_vx", Some(6)), ("ids/pord_v5", None)] {
+        let db = db_search(name, None, &cwd);
+        let headers = HeaderReader::new(&db, false);
+        let ReportedHeader::Parsed(subject) = read_header(&headers, 3, 0, "BLASTP").unwrap() else {
+            panic!("{name}: sequence 3 has parsed Seq-ids");
+        };
+        let resolution = headers.resolution(&subject, 3);
+        assert_eq!(
+            resolution.gives_build,
+            if holder.is_some() {
+                crate::report::db_subject::GivenBuild::Bioseq
+            } else {
+                crate::report::db_subject::GivenBuild::Unread
+            },
+            "{name}"
+        );
+        assert_eq!(resolution.gives_keys.is_some(), holder.is_some(), "{name}");
+        if let Some(holder) = holder {
+            assert!(subject.lookup_gives_holder(db.sequence(holder)), "{name}");
+            let record = sequence_record(&db, holder, "BLASTP").unwrap();
+            assert_eq!(record.alignment_fasta(), b"gnl|BL_ORD_ID|6", "{name}");
+            // The walk of a pairwise report reads the same lines for the holder that no report
+            // names (`holder_lines`): its description line writes the holder's title.
+            let lines = holder_lines(&db, db.sequence(holder)).expect(name);
+            let mut id = Vec::new();
+            crate::seqid::label::fasta(&lines.deflines[0].ids[0], &mut id);
+            assert_eq!(id, b"gnl|BL_ORD_ID|6", "{name}");
+        }
+    }
     // The first sequence of `nord_v5` holds `gnl|BL_ORD_ID|3`: the database has parsed Seq-ids.
     let search = SearchPath::new(&cwd, None, None);
     for name in ["nord_v5", "nord_v4"] {
@@ -2866,7 +2953,7 @@ fn the_xml2_lookups_leave_the_cache_slot_to_the_loads() {
             .collect();
         let ordinals: Vec<u32> = (0..db.num_seqs()).collect();
         let reported: std::collections::BTreeSet<usize> = ranks.iter().copied().collect();
-        read_reported_taxonomy(db, run, &ordinals, &reported, &parsed, "BLASTN").map(|_| ())
+        read_reported_taxonomy(db, run, &ordinals, &reported, &parsed, ("BLASTN", true)).map(|_| ())
     };
     for taxdb in ["offset_last_past_end", "good", "bad_magic"] {
         let db = open(taxdb);
@@ -2895,7 +2982,7 @@ fn the_xml2_lookups_leave_the_cache_slot_to_the_loads() {
             &ordinals,
             &reported,
             no_parsed,
-            "BLASTN",
+            ("BLASTN", true),
         );
         assert!(result.is_ok(), "{ranks:?}");
     }
@@ -4420,7 +4507,7 @@ fn a_registrant_that_is_the_sequence_the_lookup_gives_stops_the_prefetch_alike()
     run.note_loaded(0, || [dual]);
     assert_eq!(run.loaded(), [dual.ordinal]);
     assert_eq!(
-        run.loads_before(None)
+        run.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None)
             .registrants_of(x_parsed)
             .iter()
             .map(|sequence| sequence.ordinal())
@@ -4429,7 +4516,7 @@ fn a_registrant_that_is_the_sequence_the_lookup_gives_stops_the_prefetch_alike()
     );
     let unsure = stop_lookup_unsure(
         &db,
-        &run.loads_before(None),
+        &run.loads_before(crate::report::db_subject::FormatAnswers::FIRST, None),
         &[x],
         &[LoadBeforeStop::No],
         &stop_queries(1),
@@ -4883,7 +4970,7 @@ fn separate_xml2_shares_open_and_non_collision_state_and_refuses_collision() {
         &ordinals,
         &reported,
         &wrapped_open,
-        "BLASTP",
+        ("BLASTP", true),
     )
     .unwrap();
     assert!(notes_open.open.is_empty());
@@ -4912,7 +4999,7 @@ fn separate_xml2_shares_open_and_non_collision_state_and_refuses_collision() {
         &[0, 1, 2],
         &[0usize].into_iter().collect(),
         &wrapped_nc,
-        "BLASTP",
+        ("BLASTP", true),
     )
     .unwrap();
     assert!(notes_nc.open.is_empty());
@@ -4948,7 +5035,7 @@ fn separate_xml2_shares_open_and_non_collision_state_and_refuses_collision() {
         &all_ordinals,
         &all_reported,
         &wrapped_col,
-        "BLASTP",
+        ("BLASTP", true),
     )
     .err()
     .expect("secondary XML2/JSON on colliding volume must refuse");
@@ -5624,7 +5711,7 @@ fn the_holder_writer_writes_a_holder_of_another_volume_than_losats_load_without_
         );
         let shown = holders
             .shown(
-                &loads,
+                loads.merged(),
                 0,
                 (2, &*subject),
                 (HolderTables::default(), Default::default()),

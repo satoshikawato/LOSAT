@@ -256,7 +256,14 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
     posts.mark(2, 2, |_| Ok(())).unwrap();
     posts.mark(2, 3, |texts| texts.write_all(b"T3\n")).unwrap();
     posts
-        .write(b",\n{1}\n", &mut report, &mut sink, |_, _, _| Ok(()))
+        .write(
+            b",\n{1}\n",
+            &mut report,
+            &mut sink,
+            |_, _, _| Ok(()),
+            &mut crate::report::ostream::CursorCarry::default(),
+            true,
+        )
         .unwrap();
     report.flush().unwrap();
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
@@ -298,8 +305,9 @@ fn the_posts_of_a_hit_follow_the_report_up_to_the_place_of_its_load() {
 fn a_hits_title_read_posts_after_its_load_and_before_its_lookups() {
     let reads: Vec<QueryReads> = vec![vec![SubjectRead::of_text(5, b"A\n")]];
     let mut decodes = TitleDecodes::default();
-    decodes.insert(5, b"T5\n".to_vec());
-    decodes.insert(7, b"T7\n".to_vec());
+    let ((p5, t5), (p7, t7)) = (title_posts(&["T5"]), title_posts(&["T7"]));
+    decodes.insert(5, p5);
+    decodes.insert(7, p7);
     let log = Log::default();
     let (mut report, mut sink) = (log.clone(), log.clone());
     let mut warnings = QueryWarnings::of_posts(&[], None, &mut sink)
@@ -344,7 +352,7 @@ fn a_hits_title_read_posts_after_its_load_and_before_its_lookups() {
     .unwrap();
     drop(warnings);
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert_eq!(text, "A\nT5\nP5\n<H5><H6><H7>T7\n<H7>");
+    assert_eq!(text, format!("A\n{t5}P5\n<H5><H6><H7>{t7}<H7>"));
 }
 
 /// A JSON report that raised an exception its report function catches (line DBID pfoff-1: the
@@ -529,7 +537,9 @@ fn a_prefetch_takes_the_texts_that_a_cut_report_before_it_left() {
     let posts = query_posts(
         vec![Vec::new(), b"R1\nW1\n".to_vec()],
         vec![(1, request)],
+        Vec::new(),
         vec![(1, prefetch)],
+        false,
         |query| [0, 3][query],
         None,
         None,
@@ -595,7 +605,9 @@ fn the_texts_left_before_a_batch_are_those_the_writers_leave() {
     let posts = query_posts(
         vec![Vec::new(), Vec::new(), Vec::new()],
         Vec::new(),
+        Vec::new(),
         vec![(1, prefetch.clone())],
+        false,
         |_| 0,
         None,
         None,
@@ -658,6 +670,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         lines,
         vec![(0, post(b"P0\n")), (2, post(b"P2a\n")), (2, post(b"P2b\n"))],
         Vec::new(),
+        Vec::new(),
+        false,
         |query| reader[query],
         None,
         None,
@@ -674,13 +688,16 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
     let mut whole = Posts::of_lines(b"R2\n".to_vec());
     whole.append(&post(b"P2a\n"));
     whole.append(&post(b"P2b\n"));
-    whole.lines(b"T2\nW2\n");
+    // The rest is the first format's own (`Posts::first_format`).
+    whole.first_format_lines(b"T2\nW2\n");
     assert_eq!(posts[2], whole);
     // A request after the last query's lines keeps its posts after them.
     let posts = query_posts(
         vec![b"W0\n".to_vec()],
         vec![(1, post(b"P1\n"))],
         Vec::new(),
+        Vec::new(),
+        false,
         |_| 0,
         None,
         None,
@@ -693,18 +710,57 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
     let with = query_posts(
         lines(),
         vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
+        Vec::new(),
         vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
+        false,
         |q| reader[q],
         header(),
         None,
     );
     assert_eq!(with[2].text(), b"R2\nP2\nU2\nF2\nT2\n");
+    // NCBI's posts of the titles that the batch's Seq-aligns read (H-A of review AP1 of line
+    // WUX-3a): after that header read, before the prefetch's posts, and not the first format's
+    // own (the archive alone makes them too), where the prefetch's and the rest are.
+    let titled = query_posts(
+        lines(),
+        vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
+        vec![(2, Posts::of_lines(b"S2\n".to_vec()))],
+        vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
+        false,
+        |q| reader[q],
+        header(),
+        None,
+    );
+    let mut whole = Posts::of_lines(b"R2\n".to_vec());
+    whole.append(&post(b"P2\n"));
+    whole.lines(b"U2\nS2\n");
+    whole.first_format_lines(b"F2\nT2\n");
+    assert_eq!(titled[2], whole);
+    // Where a run of the archive alone prefetches too (psiblast's at `INT_MAX`), the prefetch's
+    // posts are the archive's too, at the same place: only the rest is the first format's own.
+    let held = query_posts(
+        lines(),
+        vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
+        vec![(2, Posts::of_lines(b"S2\n".to_vec()))],
+        vec![(2, Posts::of_lines(b"F2\n".to_vec()))],
+        true,
+        |q| reader[q],
+        header(),
+        None,
+    );
+    let mut whole = Posts::of_lines(b"R2\n".to_vec());
+    whole.append(&post(b"P2\n"));
+    whole.lines(b"U2\nS2\nF2\n");
+    whole.first_format_lines(b"T2\n");
+    assert_eq!(held[2], whole);
     // NCBI's lines of the alias files' id lists at the search's first request of OIDs (item O-4
     // of line RG-F3): after the batch's reader messages and its request's posts, before the rest.
     let started = query_posts(
         lines(),
         vec![(0, post(b"P0\n")), (2, post(b"P2\n"))],
         Vec::new(),
+        Vec::new(),
+        false,
         |q| reader[q],
         header(),
         Some((0, Posts::cerr(vec![b"C0\n".to_vec()]))),
@@ -718,6 +774,8 @@ fn request_posts_follow_the_reader_messages_of_their_batch() {
         lines(),
         Vec::new(),
         Vec::new(),
+        Vec::new(),
+        false,
         |q| reader[q],
         header(),
         None,
@@ -886,7 +944,9 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
         fn write_partial(
             &mut self,
             _bytes: &[u8],
+            _pieces: &[crate::report::serial::encoder::BufferPiece],
             _posts: &[(u64, Vec<u8>)],
+            _end: crate::report::ostream::DocumentEnd,
             _diagnostics: &mut dyn Write,
             _archive: Option<&ArchiveHandle>,
         ) -> io::Result<()> {
@@ -906,7 +966,8 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
     let req = RequestInputs {
         queries: RequestQueries::Bioseqs(&query),
         subjects: &[],
-        listed_subjects: &[],
+        listed_subjects: crate::report::db_subject::ArchiveListing::own(),
+        found_subjects: &[],
         required: None,
         lcase_masks: &[],
     };
@@ -928,7 +989,11 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
     // 2. Failing strategy stream (batch 0 Close 4-line chain, batch 1 write fault) flushes
     // buffered report bytes BEFORE each failure diagnostic reaches the merged stream.
     let failing_export = StrategyExport::new(
-        Box::new(StrategyStream::new(Box::new(AlwaysFail), "blastp")),
+        Box::new(StrategyStream::new(
+            Box::new(AlwaysFail),
+            crate::cli::NcbiStdio::File,
+            "blastp",
+        )),
         &opts,
         None,
         OptionsHandle::default(),
@@ -968,8 +1033,9 @@ fn request_mark_flushes_report_only_when_writing_diagnostics() {
 fn each_formatter_read_of_a_title_posts_after_the_report_so_far() {
     let mut titles = TitleDecodes::default();
     assert!(titles.is_empty());
-    titles.insert(4, b"T4\n".to_vec());
-    titles.insert(9, b"T9a\nT9b\n".to_vec());
+    let ((p4, t4), (p9, t9)) = (title_posts(&["T4"]), title_posts(&["T9a", "T9b"]));
+    titles.insert(4, p4);
+    titles.insert(9, p9);
     let before: Vec<Posts> = vec![Posts::of_lines(b"W0\n".to_vec())];
     let log = Log::default();
     let (mut report, mut sink) = (log.clone(), log.clone());
@@ -978,7 +1044,7 @@ fn each_formatter_read_of_a_title_posts_after_the_report_so_far() {
     let posts = |key| {
         warnings
             .title_decodes()
-            .is_some_and(|titles| !titles.of(key).is_empty())
+            .is_some_and(|titles| titles.of(key).is_some())
     };
     assert!(posts(4) && posts(9) && !posts(5));
     warnings.before_query(0, &mut report).unwrap();
@@ -992,10 +1058,31 @@ fn each_formatter_read_of_a_title_posts_after_the_report_so_far() {
     report.write_all(b"R9\n").unwrap();
     drop(warnings);
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-    assert_eq!(text, "W0\nT4\nR4\nR5\nT4\nR4\nT9a\nT9b\nR9\n");
+    assert_eq!(text, format!("W0\n{t4}R4\nR5\n{t4}R4\n{t9}R9\n"));
     // No table, or an empty one: no read posts.
     let empty = TitleDecodes::default();
     let mut sink = Vec::new();
     let warnings = QueryWarnings::of_posts(&[], None, &mut sink).with_title_decodes(Some(&empty));
     assert!(warnings.title_decodes().is_none());
+}
+
+/// The posts of one read of a title (`TitleDecodes` holds posts, whose texts are made where they
+/// are written), one for each of `names`, which each text names, and those texts.
+fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts, String) {
+    use crate::report::serial::encoder::{ReplacedChar, ReplacedPosts, StreamPosition};
+    let posts = ReplacedPosts::new(
+        "blastp",
+        names
+            .iter()
+            .map(|name| ReplacedChar {
+                trace: name.to_string(),
+                byte: 1,
+                position: StreamPosition::Byte(0),
+                string: std::sync::Arc::from(&[][..]),
+                fixed: 0,
+            })
+            .collect(),
+    );
+    let text = String::from_utf8(posts.text()).unwrap();
+    (posts, text)
 }

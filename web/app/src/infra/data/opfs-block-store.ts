@@ -22,7 +22,6 @@ import { StorageRefusedError, StorageUnsupportedError, TMP_DIRECTORY, type OpfsA
 interface SyncAccessHandle {
   write(buffer: BufferSource, options?: { at?: number }): number;
   truncate(size: number): void;
-  flush(): void;
   close(): void;
 }
 
@@ -148,19 +147,46 @@ export class OpfsBlockStore implements BlockStore {
       this.used += length - block.length;
       block.length = length;
     };
+    // BlockWriter's contract: a quota error or a short write leaves the block as it was before the call, and open (the
+    // file truncated back); only where the truncate fails too is the block 'full', as after a failed writeAt.
+    const append = (bytes: Uint8Array) => {
+      const h = openHandle();
+      if (bytes.length === 0) return;
+      const start = block.length;
+      const undo = (written: number, full: StorageFullError): StorageFullError => {
+        try {
+          h.truncate(start);
+        } catch {
+          // The file keeps what was written (as far as this store can tell): the block can only be discarded.
+          this.used += written;
+          block.length = start + written;
+          block.state = 'full';
+        }
+        return full;
+      };
+      let written: number;
+      try {
+        written = h.write(bytes as BufferSource, { at: start });
+      } catch (error) {
+        if (!isStorageFull(error)) throw error;
+        throw undo(0, asStorageFull(error));
+      }
+      if (written !== bytes.length) throw undo(written, new StorageFullError());
+      this.used += written;
+      block.length = start + written;
+    };
     return {
-      append: (bytes) => writeAt(block.length, bytes),
+      append,
       writeAt,
       truncate,
       clear: () => truncate(0),
       seal: async () => {
         if (live() && block.state === 'full') throw new StorageFullError();
         const h = openHandle();
-        try {
-          h.flush();
-        } catch (error) {
-          throw isStorageFull(error) ? asStorageFull(error) : error;
-        }
+        // Closed without flush(), which is the disk's fsync: a block lives only as long as its session, whose data the next
+        // tab removes once this one has ended (session.ts), so nothing reads it back after a crash, and the closed file
+        // gives what was written. On a busy disk an fsync took up to 3.6 s, and a run's blocks (five, six with a custom
+        // -outfmt) kept it on "finalizing" for 5 s and more (Chromium, storage.spec.ts; line WUX's dwfix notes, 2026-12-06).
         h.close();
         block.handle = undefined;
         block.state = 'sealed';

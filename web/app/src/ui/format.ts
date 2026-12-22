@@ -59,6 +59,17 @@ export function formatCounted(count: number, noun: string): string {
 }
 
 /**
+ * One-line Threads summary for Run details: `<used> (Auto)` when Auto was requested,
+ * `<used> (<requested> requested)` when an explicit request differed from the threads used,
+ * `<used>` when they matched, or `Auto` / `<requested>` when the run never reached the engine.
+ */
+export function formatThreadsDetail(requested: number | 'auto', used: number | undefined): string {
+  if (used === undefined) return requested === 'auto' ? 'Auto' : String(requested);
+  if (requested === 'auto') return `${used} (Auto)`;
+  return requested === used ? String(used) : `${used} (${requested} requested)`;
+}
+
+/**
  * Run numbers as words, in order: "run 2", "runs 1 and 3", "runs 1–4", "runs 1, 3 and 5–7". Three or more
  * runs in a row are written as a range, so that hundreds of runs stay short.
  */

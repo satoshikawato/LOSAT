@@ -23,12 +23,13 @@ use super::seqalign::{query_records_of, SeqalignSubjects};
 use crate::blastinput::app::Program;
 use crate::blastinput::fasta_reader::FastaRecord;
 use crate::blastinput::seq_range::Placements;
+use crate::core::subject_pos::SubjectPos;
 use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::query_warnings::QueryWarnings;
 use crate::report::record::{HspRecord, QueryRecord, RunRecord, SubjectRecord};
 use crate::report::sam::{
-    database_reference, fasta_sam_id, FoundLetters, SamDocument, SamFinds, SamId, SamKey,
-    SamLetters, SamRow, SamSequence, SamSpec,
+    database_reference, fasta_sam_id, record_reference, FoundLetters, SamDocument, SamFinds, SamId,
+    SamKey, SamLetters, SamRow, SamSequence, SamSpec,
 };
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -125,7 +126,8 @@ impl SamLetters for TblastxSamLetters<'_> {
 /// review 1 B2-B2) is that query's Bioseq, as in BLASTN's (`blastn::sam::add_blastn_sam`): its
 /// length (`@SQ LN:` and the clips), with `SQ` its letters, and the SAM id that `GetAccVer` gives
 /// from the sequence's Seq-align id and the query's ids (`ParsedSubject::sam_id_found_as`), listed
-/// in `@SQ` by that Bioseq and the Seq-id's handle (`report::sam::database_reference`).
+/// in `@SQ` by that Bioseq and the Seq-id's handle (`report::sam::database_reference`); a
+/// `-subject` record's by its index (`report::sam::record_reference`, line RG-XT item X7-6).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn write_tblastx_sam(
     spec: SamSpec,
@@ -202,9 +204,10 @@ pub(crate) fn write_tblastx_sam(
                 SeqalignSubjects::Records {
                     records,
                     placements,
+                    ..
                 } => (
-                    (fasta_sam_id(&records[s_idx]), SamKey::Own(s_idx as u64)),
-                    placements.length(s_idx, record.searched_length as usize) as u32,
+                    record_reference(&records[s_idx], seen, s_idx),
+                    placements.length(s_idx, record.searched_length as usize) as SubjectPos,
                 ),
                 SeqalignSubjects::Database {
                     ordinals,
@@ -218,7 +221,7 @@ pub(crate) fn write_tblastx_sam(
                         *oids,
                         ordinals[s_idx],
                     ),
-                    record.searched_length as u32,
+                    record.searched_length,
                 ),
             };
             // The Std-segs keep the searched sequence's coordinates (`searched_length`, the
@@ -227,7 +230,7 @@ pub(crate) fn write_tblastx_sam(
             let length = match seen {
                 Some(bioseq) => {
                     found_subjects.push((s_idx, bioseq));
-                    u32::try_from(bioseq.length())?
+                    bioseq.length() as SubjectPos
                 }
                 None => length,
             };
@@ -247,7 +250,7 @@ pub(crate) fn write_tblastx_sam(
             record: SamId::Query(query_record),
             key: SamKey::Own((queries_before + q_idx) as u64),
             index: q_idx,
-            length: query_placements.length(q_idx, query.seq().len()) as u32,
+            length: query_placements.length(q_idx, query.seq().len()) as SubjectPos,
         };
         let failed = if found_subjects.is_empty() {
             document.query(

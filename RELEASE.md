@@ -14,9 +14,11 @@ This file is the short entry point for publishing LOSAT releases. Historical v0.
 ## CHANGELOG entries
 
 Pull requests leave their entries in [`changelog.d/`](changelog.d/README.md), one file each, not in
-`CHANGELOG.md`. Before a release names its version in `CHANGELOG.md`, run
-`python3 scripts/changelog_fragments.py collect` (it moves the entries under `## [Unreleased]`,
-newest first, and deletes the files) and commit both.
+`CHANGELOG.md`. For a release, run `python3 scripts/changelog_fragments.py collect <version>` (it
+moves the entries, newest first, into the release's list of changes
+`docs/release/<version>-changes.md`, adds the section `## [<version>] - <date>` below
+`## [Unreleased]` in `CHANGELOG.md` with the line that links that list, and deletes the files),
+write the release's summary above that line, and commit the changes.
 
 ## v0.2.0
 
@@ -134,16 +136,33 @@ git push origin v0.1.0
 
 From v0.2.0 the release is also published on PyPI (`pylosat`, the Python package, under LOSAT's
 version number) and on crates.io (`losat`). Both uploads are the maintainer's act, started by hand
-after the GitHub release exists, on `main` while its head is the release, in this order (the
-environments `pypi` and `crates-io` accept runs on `main` only). A run publishes the commit it was
-started on, and an upload requires that commit to be the source of the tag `v<version>`: the same
-tree, `.github/` aside (`.github/scripts/release_tag_source.sh`). The crate run also compares its
-package byte for byte with the `.crate` file of the GitHub release, whose `.cargo_vcs_info.json` names
-the tagged commit, so it passes only on that commit: nothing merges into `main` from the tag until the
-crates.io upload has finished. `.github/workflows/auto-merge.yml` arms auto-merge on every pull
-request into `main` from a branch of this repository that is not a draft, Dependabot's included, so
-during that time disable auto-merge on any pull request into `main` ("Disable auto-merge" on its
-page, or `gh pr merge --disable-auto <number>`).
+after the GitHub release exists, on the tag `v<version>` ("Run workflow", "Use workflow from", tab
+"Tags"; or `gh workflow run <file> --ref v<version>`), in this order (the environments `pypi` and
+`crates-io` accept runs on `main` and on tags `v*`). A run publishes the commit it was started on,
+and an upload requires that commit to be the source of the tag: the same tree, `.github/` aside
+(`.github/scripts/release_tag_source.sh`). The crate run also compares its package byte for byte
+with the `.crate` file of the GitHub release, whose `.cargo_vcs_info.json` names the tagged commit,
+so it passes only on that commit; a run started on the tag packages that commit whatever merges into
+`main` later. `main` is frozen from the promotion's merge until the tag: nothing merges into `main`
+then but pull requests that change no runtime input (the paths the release's contract lists as
+runtime inputs; for v0.2.0, rule 3 of the
+[release test plan](docs/release/v0.2.0_certification_plan.md)), such as pull requests for the
+release documents or figures, so that the release-candidate workflow builds `main`'s head after the
+last of them and the tag goes on that commit, with the certified runtime inputs unchanged.
+`.github/workflows/auto-merge.yml` arms auto-merge on every pull request into `main`
+from a branch of this repository that is not a draft, except Dependabot's and, on automatic runs,
+one that changes `.github/` or has 3,000 or more changed files, so during that time disable
+auto-merge on any pull request into `main` that changes a runtime input, and on a Dependabot pull
+request armed before the promotion ("Disable auto-merge" on its page, or
+`gh pr merge --disable-auto <number>`).
+
+A run on the tag runs the workflow files as they are at the tag. A defect in `publish-crate.yml`
+found after the tag cannot be fixed by a run on the tag: the fixed file runs only from a later
+commit, whose crate names that commit and so differs from the release's. Publishing that version
+then needs a change of the byte comparison (for example leaving `.cargo_vcs_info.json` out of it),
+which is the maintainer's decision. A defect in `python-wheels.yml` can be fixed by a pull request
+into `main` that changes `.github/` only; the PyPI run then starts on `main`, which passes while
+`main`'s tree outside `.github/` is still the tag's.
 
 1. PyPI: workflow `Python wheels` (`.github/workflows/python-wheels.yml`) with `publish` = `pypi`
    (`testpypi` rehearses the same upload on TestPyPI from any commit). It builds the five wheels and

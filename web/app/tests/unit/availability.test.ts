@@ -5,11 +5,15 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex, UnavailableError } from 'losat';
 import { isFileReadError, isUnavailable, type ProgramDescription, type StartResult } from 'losat/ports';
-import { Availability, failureSentence, unavailableOf, withRemedy } from '../../src/application/availability';
+import { Availability, failureSentence, question, unavailableAfter, unavailableOf, withRemedy } from '../../src/application/availability';
 import type { EnqueueAllResult } from '../../src/application/coordinator';
 import { SearchDraft, type DraftSource } from '../../src/application/draft';
 import { ExampleLoader } from '../../src/application/examples';
+import { MaskingDraft } from '../../src/application/masking-draft';
+import { ToolDraft } from '../../src/application/tool-draft';
 import { exampleById } from '../../src/domain/examples';
+import type { ToolId } from '../../src/domain/tools';
+import { SMALL_EXAMPLES } from '../../src/domain/small-examples';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeFileDownloader, MemoryExampleStore } from '../../src/infra/fake/fake-examples';
@@ -17,8 +21,10 @@ import { FakeEngine } from '../../src/infra/fake/fake-engine';
 import { FakeAccessionFetcher } from '../../src/infra/fake/fake-fetcher';
 import { FakeInputChecker, FakeScanner } from '../../src/infra/fake/fake-fasta';
 import { NodeInflater } from './support/node-inflater';
+import { newRuns } from './support/runs';
+import { settle } from './support/wait';
 
-const SERIAL = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm (network error)';
+const SERIAL = 'LOSAT could not download its engine file /engine/losat-web-serial-0123.wasm.gzip (network error)';
 
 /** Holds the answers of the calls made while it is on, until `release` (a request in flight). */
 function newGate() {
@@ -37,21 +43,22 @@ function newGate() {
  * A search form whose Data worker cannot load the engine's serial module: every call that needs it fails so, while its
  * flag in `fail` is set when it is made (a test clears it when the module downloads). With `gate`, an index made while
  * the gate is on answers only at its release; so do a describe and a validation (start) with their flag in `hold`.
+ * `onQueued` is called as the queue takes a run.
  */
 function setup(
   fail: { describe?: boolean; index?: boolean; check?: boolean; validate?: boolean } = {},
   gate = newGate(),
   hold: { describe?: boolean; start?: boolean } = {},
+  onQueued = (): void => undefined,
 ) {
   let token = 0;
   const data = new DataService({
-    store: new MemoryBlockStore(),
+    session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
     scanner: new FakeScanner(),
     inflater: new NodeInflater(),
     checker: new FakeInputChecker(),
     digest: sha256Hex,
     newToken: () => `token-${++token}`,
-    cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
   });
   const unavailable = () => Promise.reject(new UnavailableError(SERIAL));
   const calls = { index: 0 };
@@ -85,7 +92,10 @@ function setup(
   const draft = new SearchDraft({
     engine,
     data,
-    enqueueAll: async (batch): Promise<EnqueueAllResult> => ({ ok: true, runIds: batch.map((_, i) => `r${i}`) }),
+    enqueueAll: async (batch): Promise<EnqueueAllResult> => {
+      onQueued();
+      return { ok: true, runIds: batch.map((_, i) => `r${i}`) };
+    },
     fetcher: new FakeAccessionFetcher(),
     now: () => 0,
     debounceMs: 0,
@@ -392,7 +402,7 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
       const availability = new Availability({ draft, dataWorkerEnded: never });
       const downloader = new FakeFileDownloader({ [SIXTEEN_S.url]: SET, [ITS.url]: SET });
       const store = new MemoryExampleStore({ persistent: true, now: () => Date.UTC(2026, 10, 19) });
-      const examples = new ExampleLoader({ downloader, store, draft, availability });
+      const examples = new ExampleLoader({ bundled: async () => SMALL_EXAMPLES, downloader, store, draft, availability });
       draft.setPaste('query', '>q\nACGT\n');
       draft.setPaste('subject', '>s\nACGT\n');
       await draft.idle();
@@ -488,7 +498,7 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     const { fail, draft } = await pastedWhileUnavailable();
     const availability = new Availability({ draft, dataWorkerEnded: never });
     const downloader = new FakeFileDownloader({});
-    const examples = new ExampleLoader({ downloader, store: new MemoryExampleStore({ persistent: true, now: () => 0 }), draft, availability });
+    const examples = new ExampleLoader({ bundled: async () => SMALL_EXAMPLES, downloader, store: new MemoryExampleStore({ persistent: true, now: () => 0 }), draft, availability });
     examples.load('refseq-16s-bacteria');
     await examples.idle();
     expect(examples.state.get().load).toEqual({
@@ -500,6 +510,291 @@ describe('Run LOSAT and the Examples ask the engine again before they refuse', (
     expect(availability.state.get()).toEqual({});
     expect(examples.state.get().load).toBeUndefined();
     expect(downloader.requests).toEqual([]);
+  });
+
+  /**
+   * The search form, WindowMasker's and Masking's, whose questions fail while `fail.tools` (the search form's: its flags) is
+   * set, and the queue's runs: the engine starts each that a press makes. `worker` is the Engine worker, which checks the
+   * tools' words: `busy` while the queue holds a job, and what is asked while its `gate` is on is answered at the release.
+   */
+  function forms(fail: { describe?: boolean; validate?: boolean; tools?: boolean }) {
+    const fake = new FakeEngine();
+    const asked = { windowmasker: 0, masking: 0 };
+    const runs = newRuns();
+    const worker = { busy: false, gate: newGate() };
+    const deps = (tab: keyof typeof asked) => {
+      const guarded = <T>(answer: () => Promise<T>): Promise<T> => {
+        asked[tab]++;
+        return fail.tools === true ? Promise.reject(new UnavailableError(SERIAL)) : answer();
+      };
+      return {
+        engine: {
+          describeTool: (tool: ToolId) => guarded(() => fake.describeTool(tool)),
+          start: (argv: readonly string[]) => fake.start(argv),
+          validateTool: async (argv: readonly string[]) => {
+            if (worker.gate.on) await new Promise<void>((resolve) => worker.gate.held.push(resolve));
+            return guarded(() => fake.validateTool(argv));
+          },
+        },
+        data: {
+          inflateToSessionFile: async (file: File) => ({ name: file.name, size: file.size, file }),
+          dropSessionFile: async () => undefined,
+          getToolOutputFile: () => Promise.reject(new Error('no run here')),
+        },
+        enqueueToolAll: async (): Promise<EnqueueAllResult> => {
+          if (fail.tools === true) return { ok: false, reason: 'unavailable', message: withRemedy(SERIAL), problem: SERIAL };
+          runs.run();
+          return { ok: true, runIds: ['run'] };
+        },
+        isBusy: () => worker.busy,
+        hasStarted: () => worker.busy && runs.hasStarted(),
+        debounceMs: 0,
+      };
+    };
+    const { draft } = setup(fail, newGate(), {}, runs.run);
+    const tools = [new ToolDraft(deps('windowmasker')), new MaskingDraft(deps('masking'))] as const;
+    return { draft, tools, asked, runs, worker, availability: new Availability({ draft, tools, runs: runs.state, dataWorkerEnded: never }) };
+  }
+
+  /** Those forms, once Search and Masking can run and WindowMasker's check found LOSAT unavailable, which now works again. */
+  async function windowMaskerUnavailable() {
+    const fail = { validate: false, tools: false };
+    const all = forms(fail);
+    const { draft, tools: [windowMasker, masking], availability } = all;
+    draft.setPaste('query', '>q\nACGT\n');
+    draft.setPaste('subject', '>s\nACGT\n');
+    masking.setFastaPaste('>q\nACGT\n');
+    await draft.idle();
+    await until(() => masking.state.get().validation.state === 'ok');
+    fail.tools = true;
+    windowMasker.setFastaPaste('>q\nACGT\n');
+    await until(() => windowMasker.state.get().validation.state === 'unavailable');
+    fail.tools = false;
+    expect([unavailableOf(draft.state.get()), windowMasker.unavailable(), masking.unavailable()]).toEqual([undefined, SERIAL, undefined]);
+    expect(availability.state.get()).toEqual({ problem: SERIAL });
+    return { ...all, fail, windowMasker, masking };
+  }
+
+  // The page said "Reload the page" after a run of a tool, though a reload loses the run's results: only the search form's
+  // answers asked the tools again, never a tool's the search form (line WPUB, 2026-12-21).
+  it('once a press of a tool finds that LOSAT works, the other forms ask again, and the page no longer says to reload', async () => {
+    const fail = { describe: true, validate: true, tools: true };
+    const { draft, tools, availability } = forms(fail);
+    for (const tool of tools) tool.ensureLoaded();
+    await draft.idle();
+    await settle();
+    const [windowMasker, masking] = tools;
+    expect([unavailableOf(draft.state.get()), windowMasker.unavailable(), masking.unavailable()]).toEqual([SERIAL, SERIAL, SERIAL]);
+    expect(availability.state.get()).toEqual({ problem: SERIAL });
+
+    fail.describe = fail.validate = fail.tools = false;
+    masking.setFastaPaste('>q\nACGT\n');
+    expect(await masking.submit()).toEqual({ ok: true, runIds: ['run'] });
+    // The press read its options again too, as Search's does.
+    expect(masking.state.get().description?.tool).toBe('dustmasker');
+    await draft.idle();
+    await settle();
+    expect(draft.state.get().description?.program).toBe('blastn');
+    expect(windowMasker.unavailable()).toBeUndefined();
+    expect(availability.state.get()).toEqual({});
+  });
+
+  // "Reload the page" stayed above the results of a search that completed: the form that ran had no problem, so no answer of
+  // its own made WindowMasker ask again (line WPUB's second review, finding 1, 2026-12-21).
+  for (const [what, run] of [
+    ['a search', ({ draft }) => draft.submit()],
+    ['a run of Masking', ({ masking }) => masking.submit()],
+    ['a run that no form made (Make database)', ({ runs }) => runs.run()],
+    ['the self-test', ({ runs }) => runs.selfTest()],
+  ] as const satisfies ReadonlyArray<readonly [string, (all: Awaited<ReturnType<typeof windowMaskerUnavailable>>) => unknown]>) {
+    it(`once the engine started ${what}, a form that still has a problem asks again, and the page no longer says to reload`, async () => {
+      const all = await windowMaskerUnavailable();
+      await run(all);
+      await until(() => all.windowMasker.state.get().validation.state === 'ok');
+      expect(all.windowMasker.unavailable()).toBeUndefined();
+      expect(all.availability.state.get()).toEqual({});
+    });
+  }
+
+  it('the changes of a run that the engine started before ask nothing; the answer to a change of a form and the next run do', async () => {
+    const { draft, windowMasker, masking, fail, asked, runs, availability } = await windowMaskerUnavailable();
+    runs.run();
+    await until(() => windowMasker.state.get().validation.state === 'ok');
+    fail.tools = true;
+    windowMasker.setFastaPaste('>q\nACGTACGT\n');
+    masking.setFastaPaste('>q\nACGTACGT\n');
+    await until(() => [windowMasker, masking].every((form) => form.state.get().validation.state === 'unavailable'));
+    const before = { ...asked };
+    runs.becomes('finalizing');
+    runs.becomes('completed');
+    await later(20);
+    expect(asked).toEqual(before);
+    expect(availability.state.get()).toEqual({ problem: SERIAL });
+
+    fail.tools = false;
+    masking.setFastaPaste('>q\nACGT\n');
+    await until(() => windowMasker.state.get().validation.state === 'ok');
+    await draft.idle();
+    expect(availability.state.get()).toEqual({});
+
+    // LOSAT is away once more, and only the second run says that it works again.
+    fail.tools = true;
+    windowMasker.setFastaPaste('>q\nACGTACGT\n');
+    await until(() => windowMasker.state.get().validation.state === 'unavailable');
+    fail.tools = false;
+    runs.run();
+    await until(() => windowMasker.state.get().validation.state === 'ok');
+    expect(availability.state.get()).toEqual({});
+  });
+
+  it('the searches of a self-test after its first and its end ask nothing; the next self-test does', async () => {
+    const { windowMasker, fail, asked, runs } = await windowMaskerUnavailable();
+    runs.selfTest();
+    await until(() => windowMasker.state.get().validation.state === 'ok');
+    fail.tools = true;
+    windowMasker.setFastaPaste('>q\nACGTACGT\n');
+    await until(() => windowMasker.state.get().validation.state === 'unavailable');
+    const before = asked.windowmasker;
+    runs.state.set({ ...runs.state.get() });
+    runs.selfTestEnds();
+    await later(20);
+    expect(asked.windowmasker).toBe(before);
+    fail.tools = false;
+    runs.selfTest();
+    await until(() => windowMasker.state.get().validation.state === 'ok');
+  });
+
+  // The queue checks a search on the Data worker, and a tool's run behind another not at all; the run needs the Engine worker's
+  // own download of the engine file. "Reload the page" went as the queue took the run, and came back as the run failed (line
+  // WPUB's third review, finding 1, 2026-12-21).
+  it('a run that the engine cannot start, as its file still does not download, changes nothing that the page says', async () => {
+    const { windowMasker, worker, runs, fail, asked, availability } = await windowMaskerUnavailable();
+    fail.tools = true;
+    const said: unknown[] = [];
+    availability.state.subscribe((state) => said.push(state));
+    const before = asked.windowmasker;
+    runs.take();
+    worker.busy = worker.gate.on = true;
+    // An edit and an Example ask during that run: their checks wait for it.
+    windowMasker.setFastaPaste('>q\nACGTACGT\n');
+    await until(() => worker.gate.held.length === 1);
+    let answer: string | undefined = 'none yet';
+    const rechecked = availability.recheck().then((problem) => (answer = problem));
+    await later(20);
+    expect(answer).toBe('none yet');
+    expect(said).toEqual([]);
+
+    runs.becomes('failed');
+    worker.busy = false;
+    worker.gate.release();
+    await rechecked;
+    expect(answer).toBe(SERIAL);
+    expect(windowMasker.state.get().validation).toEqual({ state: 'unavailable', message: SERIAL });
+    // The edit's check alone: the failed run asked nothing.
+    expect(asked.windowmasker - before).toBe(1);
+    expect(said).toEqual([]);
+  });
+
+  it('a check asked before the engine started the run in front of it leaves nothing open once the run starts', async () => {
+    const { windowMasker, worker, runs, availability } = await windowMaskerUnavailable();
+    runs.take();
+    worker.busy = worker.gate.on = true;
+    windowMasker.setFastaPaste('>q\nACGTACGT\n');
+    await until(() => worker.gate.held.length === 1);
+    const rechecked = availability.recheck();
+    await settle();
+    expect(availability.state.get()).toEqual({ problem: SERIAL });
+
+    runs.becomes('running');
+    expect(await rechecked).toBeUndefined();
+    expect(windowMasker.state.get().validation).toEqual({ state: 'checking' });
+    expect(availability.state.get()).toEqual({});
+    worker.busy = false;
+    worker.gate.release();
+    await until(() => windowMasker.state.get().validation.state === 'ok');
+  });
+
+  // An Example pressed then was refused with "Reload the page", though the check answered a moment later.
+  it('the problem that an Example decides on waits for the check that a change of a tool asked again', async () => {
+    const { windowMasker, worker, availability } = await windowMaskerUnavailable();
+    worker.gate.on = true;
+    windowMasker.setFastaPaste('>q\nACGTACGT\n');
+    await until(() => worker.gate.held.length === 1);
+    expect(availability.state.get()).toEqual({ problem: SERIAL });
+    const rechecked = availability.recheck();
+    await settle();
+    worker.gate.release();
+    expect(await rechecked).toBeUndefined();
+  });
+
+  // The Engine worker answers the check at the end of the run, which may take hours; the run itself shows that LOSAT works.
+  for (const [when, starts] of [
+    ['asked during a run', false],
+    ['asked as the engine started the run', true],
+  ] as const) {
+    it(`the problem that an Example decides on does not wait for a check behind a run (${when})`, async () => {
+      const all = await windowMaskerUnavailable();
+      all.worker.busy = all.worker.gate.on = true;
+      if (starts) all.runs.run();
+      else all.runs.hasStarted = () => true;
+      let answer: string | undefined = 'none yet';
+      void all.availability.recheck().then((problem) => (answer = problem));
+      await until(() => answer !== 'none yet');
+      expect(answer).toBeUndefined();
+      await until(() => all.worker.gate.held.length > 0);
+      expect(all.windowMasker.state.get().validation).toEqual({ state: 'checking' });
+      expect(all.availability.state.get()).toEqual({});
+      all.worker.busy = false;
+      all.worker.gate.release();
+      await until(() => all.windowMasker.state.get().validation.state === 'ok');
+    });
+  }
+
+  // A form that is asked again keeps its problem until it is answered; if it did not, each form asked again would read as one
+  // that works, and the forms would ask each other without end.
+  it('while LOSAT stays unavailable, a form that asks again makes no other form ask, and the page goes on saying to reload', async () => {
+    // The options are read, and each check fails.
+    const fail = { validate: false, tools: false };
+    const { draft, tools, asked, availability } = forms(fail);
+    for (const tool of tools) tool.ensureLoaded();
+    await draft.idle();
+    await settle();
+    fail.validate = fail.tools = true;
+    draft.setPaste('query', '>q\nACGT\n');
+    draft.setPaste('subject', '>s\nACGT\n');
+    for (const tool of tools) tool.setFastaPaste('>q\nACGT\n');
+    await draft.idle();
+    await later(20);
+    expect(availability.state.get()).toEqual({ problem: SERIAL });
+    const before = { ...asked };
+    const said: unknown[] = [];
+    availability.state.subscribe((state) => said.push(state));
+    expect(await tools[1].submit()).toEqual({ ok: false, message: withRemedy(SERIAL) });
+    tools[1].setField('-window', '10');
+    await later(50);
+    // The press's check and the change's.
+    expect(asked.masking - before.masking).toBe(2);
+    expect(asked.windowmasker - before.windowmasker).toBe(0);
+    expect(said).toEqual([]);
+
+    // An Example asks every form: each once.
+    expect(await availability.recheck()).toBe(SERIAL);
+    await later(50);
+    expect(asked.masking - before.masking).toBe(3);
+    expect(asked.windowmasker - before.windowmasker).toBe(1);
+    expect(said).toEqual([]);
+  });
+
+  it('a question that LOSAT could not answer keeps its reason while it is asked again, until it is answered or no longer asked', () => {
+    const failed = unavailableAfter(undefined, [question('options', false), question('check', false, SERIAL)]);
+    expect(failed).toEqual({ check: { message: SERIAL, asked: false } });
+    expect(unavailableOf({ unavailable: failed })).toBe(SERIAL);
+    const asked = unavailableAfter(failed, [question('options', true), question('check', true)]);
+    expect(asked).toEqual({ check: { message: SERIAL, asked: true } });
+    // Another reason than before is the one that stands.
+    expect(unavailableAfter(asked, [question('check', false, 'HTTP 503')])).toEqual({ check: { message: 'HTTP 503', asked: false } });
+    expect(unavailableAfter(asked, [question('check', false)])).toBeUndefined();
+    expect(unavailableAfter(asked, [question('options', true)])).toBeUndefined();
   });
 
   it('a Data worker that ended is not asked again', async () => {
@@ -525,6 +820,15 @@ describe('the remedy', () => {
     );
   });
 
+  it('comes after a first step that costs nothing, when there is one', () => {
+    expect(withRemedy('It could not be loaded', false, 'Press it again.')).toBe(
+      'It could not be loaded. Press it again. If that does not help, reload the page.',
+    );
+    expect(withRemedy('It could not be loaded', true, 'Press it again.')).toBe(
+      'It could not be loaded. Press it again. If that does not help, reload the page; the results of this session are then lost.',
+    );
+  });
+
   it('is given only for a part of LOSAT that is unavailable, also after the error crossed a worker', () => {
     const crossed = new Error(SERIAL);
     crossed.name = 'UnavailableError';
@@ -546,5 +850,29 @@ describe('the remedy', () => {
       expect(isUnavailable(reason)).toBe(false);
       expect(isFileReadError(reason)).toBe(false);
     }
+  });
+});
+
+// The code of the Results tab and of the tool tabs loads apart from the page's first code (AppView): a part that could
+// not be loaded is said on the page, and refuses nothing else.
+describe('a part of the page whose code could not be loaded', () => {
+  const never = new Promise<Error>(() => undefined);
+
+  it('is said once, until it loads, apart from what of LOSAT is unavailable', async () => {
+    const { draft } = setup({ index: true });
+    const availability = new Availability({ draft, dataWorkerEnded: never });
+    availability.partMissing('The makeblastdb tab');
+    availability.partMissing('The Results tab');
+    availability.partMissing('The makeblastdb tab');
+    expect(availability.state.get()).toEqual({ missingPart: 'The makeblastdb tab could not be loaded.' });
+    draft.setPaste('query', '>q\nACGT\n');
+    await draft.idle();
+    // An Example reads `problem` only: a missing tab does not refuse it.
+    expect(availability.state.get()).toEqual({ problem: SERIAL, missingPart: 'The makeblastdb tab could not be loaded.' });
+    draft.removeSource('query', 'paste');
+    availability.partLoaded('The makeblastdb tab');
+    expect(availability.state.get()).toEqual({ missingPart: 'The Results tab could not be loaded.' });
+    availability.partLoaded('The Results tab');
+    expect(availability.state.get()).toEqual({});
   });
 });

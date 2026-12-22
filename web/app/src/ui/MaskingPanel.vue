@@ -18,7 +18,7 @@ import {
   toolTakesValue,
   toToolParameterField,
 } from '../domain/tools';
-import { announce } from './announcer';
+import { announceMessages } from './announcer';
 import { maskingFormModel, MS_REFUSAL_ID } from './form-model';
 import OptionName from './OptionName.vue';
 import ParameterField from './ParameterField.vue';
@@ -92,12 +92,7 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
   if (first !== undefined) emit('submitted', first);
 }
 
-watch(
-  () => state.value.message,
-  (message) => {
-    if (message !== undefined) announce(message.text, message.kind === 'error' ? 'alert' : 'status');
-  },
-);
+announceMessages(() => state.value.message);
 </script>
 
 <template>
@@ -155,7 +150,7 @@ watch(
             data-testid="ms-out"
             @input="draft.setOutName(($event.target as HTMLInputElement).value)"
           />
-          <span class="param-hint">Output file name (leave empty for standard output)</span>
+          <span class="param-hint">Leave empty for standard output</span>
         </div>
       </div>
       <ParameterField v-if="outfmtField" :model="formModel" :field="outfmtField" />
@@ -208,7 +203,7 @@ watch(
             <div class="search-block parameter-section" data-testid="ms-run-files">
               <div class="section-legend">Files of the run</div>
               <ToolRunFiles :draft="draft" :files="state.runFiles" :error="state.runFilesError" prefix="ms"
-                >Files opened by name (<OptionName name="-conffile" />, BLAST database files)</ToolRunFiles
+                ><OptionName name="-conffile" />, BLAST databases</ToolRunFiles
               >
             </div>
           </template>

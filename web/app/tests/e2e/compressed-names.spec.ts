@@ -38,12 +38,12 @@ function nativeShown(command: string, files: readonly UserFile[], threads = '1')
   return run.stdout;
 }
 
-/** The command that Outputs shows for run `run`'s format `format` (a number, or 'custom' for the run's own -outfmt). */
-async function shownCommand(page: Page, run: number, format: 6 | 'custom'): Promise<string> {
+/** The command that Outputs shows for run `run`'s format `format` (a number, or the run's own -outfmt value, choice `own`). */
+async function shownCommand(page: Page, run: number, format: 0 | 6 | 7 | { readonly own: string }): Promise<string> {
   await chooseRun(page, run);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId(`format-${format}`).click();
-  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `${run}:${format === 'custom' ? 4 : format}`);
+  await page.getByTestId('output-format').selectOption(typeof format === 'number' ? String(format) : 'own');
+  await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `${run}:${typeof format === 'number' ? format : format.own}`);
   return ((await page.getByTestId('result-command').textContent()) ?? '').trim();
 }
 
@@ -73,12 +73,12 @@ test('a compressed query or subject is named as the user gave it: the command, t
     await submit(page);
     run += 1;
     await waitStatus(page, run, 'completed');
-    // The run picker, Outputs' command line, Run details' argument and command lines all name the user's files.
+    // The run picker, Outputs' command lines, Run details' arguments and command line all name the user's files.
     await expect(page.getByTestId(`run-${run}-option`)).toHaveText(new RegExp(`^Run ${run} · BLASTN · ${c.query.name} vs ${c.subject.name}$`));
-    expect(await shownCommand(page, run, 6)).toBe(`${shown} -outfmt 6`);
+    for (const format of [0, 6, 7] as const) expect(await shownCommand(page, run, format)).toBe(`${shown} -outfmt ${format}`);
     await page.getByTestId('results-view-details').click();
     await expect(page.getByTestId('run-argv')).toHaveText(shown.replace('losat ', ''));
-    for (const format of [0, 6, 7]) await expect(page.getByTestId(`run-command-${format}`)).toHaveText(`${shown} -outfmt ${format}`);
+    await expect(page.getByTestId('run-command-0')).toHaveText(`${shown} -outfmt 0`);
     if (NATIVE === undefined) test.info().annotations.push({ type: 'skip', description: `The CLI's bytes: ${NO_NATIVE_REASON}` });
     else {
       const stored = (await storedOutputs(page, run)).outputs;
@@ -94,7 +94,7 @@ test('a compressed query or subject is named as the user gave it: the command, t
     await submit(page);
     run += 1;
     await waitStatus(page, run, 'completed');
-    expect(await shownCommand(page, run, 'custom')).toBe(`${shown} -outfmt 17`);
+    expect(await shownCommand(page, run, { own: '17' })).toBe(`${shown} -outfmt 17`);
     if (NATIVE !== undefined) {
       const text = (await page.getByTestId('result-output').textContent()) ?? '';
       expect(text).toContain('@PG');

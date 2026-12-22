@@ -1,0 +1,113 @@
+<HTML>
+<HEAD><TITLE>BLAST Search Results</TITLE></HEAD>
+<BODY BGCOLOR="#FFFFFF" LINK="#0000FF" VLINK="#660099" ALINK="#660099">
+<PRE>
+
+<b>DELTABLAST 2.17.0+</b>
+
+
+<b><a href="https://www.ncbi.nlm.nih.gov/pubmed/22510480">Reference
+for DELTA-BLAST</a>:</b>
+Grzegorz M. Boratyn, Alejandro A. Schaffer, Richa Agarwala, Stephen
+F. Altschul, David J. Lipman and Thomas L. Madden (2012) "Domain
+enhanced lookup time accelerated BLAST", Biology Direct 7:12.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=9254694&dopt=Citation">Reference</a>:</b>
+Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&auml;ffer,
+Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997),
+"Gapped BLAST and PSI-BLAST: a new generation of protein database
+search programs", Nucleic Acids Res. 25:3389-3402.
+
+
+<b><a
+href="https://www.ncbi.nlm.nih.gov/entrez/query.fcgi?db=PubMed&cmd=R
+etrieve&list_uids=16218944&dopt=Citation">Reference for
+compositional score matrix adjustment</a>:</b>
+Stephen F. Altschul, John C. Wootton, E. Michael Gertz, Richa
+Agarwala, Aleksandr Morgulis, Alejandro A. Sch&auml;ffer, and Yi-Kuo
+Yu (2005) "Protein database searches using compositionally adjusted
+substitution matrices", FEBS J. 272:5101-5109.
+
+
+
+Database: kc12c kcp
+           20 sequences; 3,200 total letters
+
+
+
+<b>Query=</b> KCW91004.1 q weak_unver pos2
+
+Length=320
+                                                                      Score     E
+Sequences producing significant alignments:                          (Bits)  Value
+
+kcb3 kc12c weak_unver better                                          <a href=#kcb3>442</a>     5e-163
+<a title="Show report for KCW91004.1" href="https://www.ncbi.nlm.nih.gov/protein/KCW91004.1?report=genbank&log$=prottop&blast_rank=2&RID=" >KCW91004.1 </a>q weak_unver pos2                                          <a href=#KCW91004.1>264</a>     1e-93 
+
+
+>kcb3<a name=kcb3></a> kc12c weak_unver better
+Length=200
+
+ Score = 442 bits (1138),  Expect = 5e-163, Method: Composition-based stats.
+ Identities = 200/200 (100%), Positives = 200/200 (100%), Gaps = 0/200 (0%)
+
+Query  1    WFLQPTYNMSNPIDVQAKLYSRRITNQFTHAFWLHDMIIFGDNSISDCFPHLNEEPSPAS  60
+            WFLQPTYNMSNPIDVQAKLYSRRITNQFTHAFWLHDMIIFGDNSISDCFPHLNEEPSPAS
+Sbjct  1    WFLQPTYNMSNPIDVQAKLYSRRITNQFTHAFWLHDMIIFGDNSISDCFPHLNEEPSPAS  60
+
+Query  61   QHMYLRRSNKFMAVEGVAPGWEKCQCVGANPAPKCTIPQNCGRCIASSSQFVISQTDAYC  120
+            QHMYLRRSNKFMAVEGVAPGWEKCQCVGANPAPKCTIPQNCGRCIASSSQFVISQTDAYC
+Sbjct  61   QHMYLRRSNKFMAVEGVAPGWEKCQCVGANPAPKCTIPQNCGRCIASSSQFVISQTDAYC  120
+
+Query  121  TKFKLHIMPKSKLYETWKPGYMYQSDNAMDRWEKQQGFGAIDKKCLNDCHLELAKYSEYE  180
+            TKFKLHIMPKSKLYETWKPGYMYQSDNAMDRWEKQQGFGAIDKKCLNDCHLELAKYSEYE
+Sbjct  121  TKFKLHIMPKSKLYETWKPGYMYQSDNAMDRWEKQQGFGAIDKKCLNDCHLELAKYSEYE  180
+
+Query  181  YRQKMDQVAVFQLSESYSWH  200
+            YRQKMDQVAVFQLSESYSWH
+Sbjct  181  YRQKMDQVAVFQLSESYSWH  200
+
+
+><a title="Show report for KCW91004.1" href="https://www.ncbi.nlm.nih.gov/protein/KCW91004.1?report=genbank&log$=protalign&blast_rank=2&RID=0" >KCW91004.1</a><a name=KCW91004></a> q weak_unver pos2
+Length=320
+
+ Score = 264 bits (674),  Expect = 1e-93, Method: Composition-based stats.
+ Identities = 3/120 (3%), Positives = 15/120 (13%), Gaps = 0/120 (0%)
+
+Query  201  FNKHNLMKPAPHDNKLGSCRKNSWNFHYREHPEQNSNVTCPTRCYPATNMTNDGADVDKR  260
+            +        +   +             +      +  +              +       
+Sbjct  1    WFLQPTYNMSNPIDVQAKLYSRRITNQFTHAFWLHDMIIFGDNSISDCFPHLNEEPSPAS  60
+
+Query  261  YIFQPHEMQPLKCETGWWNPQDALTRNIYSKRAKSEYIDMVWQVKMQLTENAEMQYGIRA  320
+                           G     +       +   K        +     ++    Q     
+Sbjct  61   QHMYLRRSNKFMAVEGVAPGWEKCQCVGANPAPKCTIPQNCGRCIASSSQFVISQTDAYC  120
+
+
+
+Lambda      K        H        a         alpha
+   0.319    0.134    0.447    0.792     4.96 
+
+Gapped
+Lambda      K        H        a         alpha    sigma
+   0.267   0.0409    0.140     1.90     42.6     43.6 
+
+Effective search space used: 656080
+
+
+  Database: kc12c kcp
+    Posted date:  Nov 28, 2026  6:22 PM
+  Number of letters in database: 3,200
+  Number of sequences in database:  20
+
+
+
+Matrix: BLOSUM62
+Gap Penalties: Existence: 11, Extension: 1
+Neighboring words threshold: 11
+Window for multiple hits: 40
+</PRE>
+</BODY>
+</HTML>

@@ -57,6 +57,9 @@ pub struct BlastxArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2050-2052
     // `-parse_deflines` is a flag of the programs (blast_args.cpp:1961).
     pub parse_deflines: bool,
+    /// The ids of the search's records under `-parse_deflines` with `-subject`: the command line's
+    /// readers' (`run`) or the library's reading (`api::set_id_scope`).
+    pub id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:234-238
     pub searchsp: Option<i64>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3441-3443
@@ -190,12 +193,12 @@ pub struct BlastxArgs {
     /// records are the whole input. A later call's prefetch has no record of the loads of the
     /// calls before (`common::database::TaxdbRun::note_calls_before`). Not a public option.
     pub first_query_ordinal: usize,
-    /// LOSAT's refusal of a record of these records with the id of a query of an earlier call of
-    /// the run (`query_batch::ScopeRefusal`), where the library searches each query batch as a call
-    /// of its own (`api::run_batches`): the call's add of its batch gives it, so that the batch
-    /// stops in the command line's form (line WQA D10 round 5, 2026-11-20). `None` on the command
-    /// line. Not a public option.
-    pub(crate) scope_refusal: Option<crate::blastinput::query_batch::ScopeRefusal>,
+    /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
+    /// LOSAT's refusal of a record whose id matches a query of an earlier call
+    /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
+    /// 2026-11-20) or pre-applied views of queries repeating an earlier call's record
+    /// (`BatchScope::Repeats`). `None` on the command line. Not a public option.
+    pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
 }
 
 impl BlastxArgs {
@@ -220,6 +223,7 @@ impl BlastxArgs {
             show_gis: args.flag("show_gis"),
             html: args.flag("html"),
             parse_deflines: args.flag("parse_deflines"),
+            id_scope: None,
             searchsp: args.given_option("searchsp")?,
             out: args.given_option("out")?,
             export_search_strategy: args.given_option("export_search_strategy")?,
@@ -270,7 +274,7 @@ impl BlastxArgs {
             taxdb_setting: Default::default(),
             matrix_search: Default::default(),
             first_query_ordinal: Default::default(),
-            scope_refusal: Default::default(),
+            batch_scope: Default::default(),
         })
     }
 }
@@ -1066,11 +1070,17 @@ impl BlastxArgs {
     /// Runs the search with the settings of the program's application start
     /// (`ApplicationStart::settings`).
     pub(crate) fn run(
-        self,
+        mut self,
         settings: crate::blastinput::ncbi_environment::ApplicationSettings,
     ) -> Result<()> {
         // An `-import_search_strategy` was imported by the caller (`import::apply`), before the
-        // run.
+        // run. `IdScope` is only needed for `-subject` searches (query-vs-subject sharing and
+        // `-subject` query-repeat checks); skipping it on `-db` avoids unused per-query hashing and
+        // map growth. A query that the scope finds a subject record by is resolved where the loop
+        // takes its batch (`native::SubjectRecords::resolve`, line RG-XT item X7-6), not refused at
+        // its read.
+        self.id_scope = (self.parse_deflines && self.db.is_none())
+            .then(|| std::sync::Arc::new(crate::seqid::id_scope::IdScope::new()));
         super::native::run(&self, settings)
     }
 

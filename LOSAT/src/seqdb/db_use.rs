@@ -1,16 +1,24 @@
 //! What a run can open of a database's files, by its program, its options and the database's own
-//! alias files (line WQA D26).
+//! alias files (line WQA D26), and of the taxonomy files found beside them on the search path
+//! (line WQA D35).
 //!
 //! No NCBI counterpart: `-logfile` must not name a file that the run reads
-//! ([`SeqDb::read_paths`](super::SeqDb::read_paths)), and which of a database's files a run can
-//! open depends on what it is asked to do and on what the database holds. Every run that opens a
+//! ([`SeqDb::read_paths`](super::SeqDb::read_paths),
+//! [`taxdb::read_paths`](super::taxdb::read_paths)), and which of a database's files a run can open
+//! depends on what it is asked to do and on what the database holds. Every run that opens a
 //! database opens its alias files, the index file of each volume and the LMDB file of a version 5
-//! volume. A search also opens the sequence and header files, and the id indexes of each volume
-//! (the string index, the GI index and the trace-id index) where it looks its hits up: which of
-//! them depends on the ids that the database holds, which the check does not read, so each index
-//! that the volume has is counted ([`IdLookups::Held`]); an id list or an id that an option names
-//! opens its index whether the volume has it or not ([`IdLookups::Asked`]). A version 5 volume
-//! keeps its string ids in its LMDB file and opens no string index. The LMDB lookup files of a version 5 volume are
+//! volume. A search also opens the sequence and header files. An id index of a volume (the string
+//! index, the GI index, the trace-id index: two files each) is opened by a run that looks an id
+//! of its kind up, and only where the other file of the pair is there (line WQA D41): the kinds
+//! that an id list or an option's id asks ([`IdLookups::Asked`]), or those that the volume's
+//! sequences hold ([`IdLookups::Held`]: a search's hits, `blastdbcheck`, blast_formatter). A pair
+//! that has both files is one that makeblastdb wrote for a kind that the volume holds (or that an
+//! earlier run's `-logfile` completed); where only one file is there (the other is what `-logfile`
+//! would make), or where `-logfile` names a file of a complete pair that a run of the held kinds
+//! reads, whether the sequences hold that kind is read from the volume's headers, and
+//! `blastdbcmd`'s kinds from its `-entry_batch`, only for a file that `-logfile` names
+//! ([`super::PendingRead`]); every other file of a complete pair counts as read. A version 5 volume keeps its string
+//! ids in its LMDB file and opens no string index. The LMDB lookup files of a version 5 volume are
 //! counted with an option or an alias file's list that asks for their kind, the masks with a mask
 //! option ([`MaskUse`]), the RPS files for the RPS searches (their frequency ratios only with
 //! composition-based statistics) and `blastdbcheck -cdd_delta`. A tool that reads the sequences
@@ -20,17 +28,43 @@
 //! options open what their options ask for, as traced (`blastdbcmd`: its mode and its `-outfmt`,
 //! read by its own reader `blastdbcmd::OutputReads`; `blastdb_aliastool`: its id lists;
 //! `blastdbcheck`: the sequences and the lookups of their ids; `blast_formatter`: the sequences
-//! for the formats that show them, `blast_formatter::reads_subject_sequences`, and what the
-//! archive's options ask, `blast_formatter::ArchiveDatabases`); any other tool may open every
-//! file. A run that opens no database (`blastdbcmd`'s discovery options, a blast_formatter
-//! `-outfmt` that the formatter refuses first) counts none of its files. A name that the run
-//! cannot open is not a file it reads, so it is not refused (it is the run's log).
+//! for every report that shows them (all but `-outfmt` 8, 9, 11 and 12, and 13 and 14 on the
+//! standard output, `blast_formatter::reads_subject_sequences`), by the archive's program for
+//! SAM (17, blastn's alone) and the organism report (18, the letters of nucleotide subjects
+//! alone), and what the archive's options ask, `blast_formatter::ArchiveDatabases`); any other
+//! tool may open every file. A run that opens no database (`blastdbcmd`'s discovery options, a
+//! blast_formatter `-outfmt` that the formatter refuses first, SAM of an archive that is not
+//! blastn's) counts none of its files. A name that the run cannot open is not a file it
+//! reads, so it is not refused (it is the run's log).
+//!
+//! The taxonomy files are looked for along the search path, the working directory first: NCBI's
+//! taxonomy name database (`taxdb.bti`, then the `taxdb.btd` beside the one found) by every run
+//! whose reading of a database looks taxonomy names up (a search whose report reaches its
+//! subjects, a tool that writes or checks definition lines, `blastdbcmd` where its mode prints the
+//! names) and by a search whose organism report looks every taxid up without one; `taxdb.bti`
+//! alone by a `-subject` search whose plural names look every taxid up and by LOSAT's opening of
+//! BLASTN's `-filtering_db` ([`TaxonomyRead`]); and `taxonomy4blast.sqlite3` by a run that widens
+//! the taxonomy filter of its own options to the taxids below (a search's under `-db`,
+//! `blastdbcmd`'s retrieval), whatever it reads of the database (WQA DECISIONS 62, 187 and 190: the
+//! files that the native open trace shows the run checking or opening, as NCBI BLAST+ 2.17.0's
+//! trace does).
+//!
+//! Two reads of a search follow LOSAT's engines where NCBI's run opens less (WQA DECISIONS 190): a
+//! search at `-outfmt` 13 or 14 without a file `-out` counts its databases' files as a search that
+//! runs does (LOSAT's engines open the subjects' headers before their XInclude check, where NCBI's
+//! ends at `UseXInclude` after the alias, index and `.Xin` files), and a `-db` search at `-outfmt`
+//! 8, 9, 11 and 12 looks for the taxonomy name database (LOSAT's engines look for it there; NCBI's
+//! report looks no name up). A refusal narrower than the run's own opens would let the run read
+//! its own log, so each narrows in the change that makes the engines open what NCBI opens (line
+//! WQA D35, items E1 and E2).
 
 use std::ffi::OsStr;
 
 use super::id_list::IdListKind;
 use super::rps::CddFreqsKind;
 use super::SeqType;
+use crate::blast_formatter::{DatabaseReads, ProgramType, SubjectReads};
+use crate::blastinput::app::FormatChoice;
 
 /// How much of a database's masks a run reads (traced, line WQA D26). The masks of a database
 /// whose alias files name GI masks are those (`SeqDb::open_search_in`): its GI-mask files, and the
@@ -77,12 +111,14 @@ enum IdLookups {
     /// No lookup.
     None,
     /// The lookups of the ids that the database's own sequences hold (a search's hits,
-    /// `blastdbcheck`, blast_formatter's alignments): makeblastdb writes an index for each kind of
-    /// id that a volume holds, so the run opens an index that the volume has, and no other. A
-    /// trace id that the string index holds is looked up in the trace-id index first.
+    /// `blastdbcheck`, blast_formatter's alignments): makeblastdb writes both files of an index
+    /// for each kind of id that a volume holds, so the run opens an index whose two files are
+    /// there; where only one file is there, it opens the other (which `-logfile` would make) if
+    /// the volume's sequences hold that kind ([`IndexRead::IfHeld`]). A trace id that the string
+    /// index holds is looked up in the trace-id index first.
     Held,
     /// The lookups of an id list (an option's or an alias file's) or of an id that an option
-    /// names: the index whether the volume has it or not.
+    /// names: a file of the index whose other file is there, whether the file itself is or not.
     Asked,
 }
 
@@ -90,19 +126,137 @@ enum IdLookups {
 /// programs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Reader {
-    /// A search, or a tool that reads the sequences of a database (the maskers, makembindex,
+    /// A search, with whether its report reaches the subjects ([`ReportReads`]).
+    Search(ReportReads<bool>),
+    /// A tool that opens a database or reads its sequences (the maskers, makembindex,
     /// makeblastdb's copy).
-    Search,
+    Sequences,
     /// `blastdbcmd`, with what its options ask for.
     BlastDbCmd(CmdRequest),
     /// `blastdb_aliastool`.
     AliasTool,
     /// `blastdbcheck`.
     BlastDbCheck,
-    /// `blast_formatter`.
-    BlastFormatter,
+    /// `blast_formatter`, with what its report reads of the subjects ([`ReportReads`]).
+    BlastFormatter(ReportReads<SubjectReads>),
     /// Any other tool that is not a search: every file of the database.
     Tool,
+}
+
+/// What the run's report reads of the subjects (blast_formatter's
+/// `blast_formatter::reads_subject_sequences` of its `-outfmt`, with its `-out`) or whether it
+/// reaches them (a search's that does not end at NCBI's XInclude error,
+/// `blastinput::app::ends_at_xinclude`): the answers for an `-out` that names a file and for the
+/// standard output (its default), and which one the run has, as its last `-outfmt` and `-out` say.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ReportReads<T> {
+    to_file: T,
+    to_stdout: T,
+    out_names_a_file: bool,
+}
+
+impl<T: Copy> ReportReads<T> {
+    /// The pairwise report (`-outfmt 0`, the default), which reads `reads` of the subjects.
+    const fn pairwise(reads: T) -> Self {
+        Self {
+            to_file: reads,
+            to_stdout: reads,
+            out_names_a_file: false,
+        }
+    }
+
+    /// Takes in the option `name` with its `value` where it is `-outfmt` or `-out`, with
+    /// `answer`, what a report of an `-outfmt` format (`None`: a value that reads as no format,
+    /// `parse_formatting_string`) to a file (`true`) or to the standard output reads of the
+    /// subjects; whether it was one of them, with the format of an `-outfmt` (parsed once for
+    /// both answers and for the caller: line WQA D35, WQA DECISIONS 198).
+    fn note(
+        &mut self,
+        name: &str,
+        value: Option<&OsStr>,
+        answer: fn(Option<&FormatChoice>, bool) -> T,
+    ) -> Option<Option<FormatChoice>> {
+        match name {
+            "outfmt" => {
+                let outfmt = value.map_or(&[][..], OsStr::as_encoded_bytes);
+                let choice = crate::blastinput::app::parse_formatting_string(outfmt).ok();
+                self.to_file = answer(choice.as_ref(), true);
+                self.to_stdout = answer(choice.as_ref(), false);
+                Some(choice)
+            }
+            // `-out -` is the standard output, as NCBI's `xinclude_check` reads it.
+            "out" => {
+                self.out_names_a_file = value.is_some_and(|out| out != "-");
+                Some(None)
+            }
+            _ => None,
+        }
+    }
+
+    fn reads(self) -> T {
+        if self.out_names_a_file {
+            self.to_file
+        } else {
+            self.to_stdout
+        }
+    }
+}
+
+/// The id kinds that the sequences of a volume hold, read from its headers
+/// (`SeqDb::volume_held_id_kinds`) for a file of an id-index pair that `-logfile` names
+/// ([`IndexRead::IfHeld`], [`IndexRead::UnlessUnheld`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct HeldIdKinds {
+    pub(super) string: bool,
+    pub(super) gi: bool,
+    pub(super) ti: bool,
+}
+
+impl HeldIdKinds {
+    pub(super) const ALL: Self = Self {
+        string: true,
+        gi: true,
+        ti: true,
+    };
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2686-2709
+    /// Whether a run that looks up the ids that the sequences hold opens the id index file
+    /// `.<mol><ext>` (`ext` one of `si`, `sd`, `ni`, `nd`, `ti`, `td`) of a volume whose
+    /// trace-id pair has both files or not (`ti_pair`): the string index for a string id, and for
+    /// a trace id where the trace-id index does not open (`ti_pair` false); the GI index for a
+    /// GI; the trace-id index for a trace id.
+    pub(super) fn open(self, ext: &str, ti_pair: bool) -> bool {
+        match ext {
+            "si" | "sd" => self.string || (self.ti && !ti_pair),
+            "ni" | "nd" => self.gi,
+            "ti" | "td" => self.ti,
+            _ => false,
+        }
+    }
+}
+
+/// Whether a run opens an id index file of a volume ([`DbUse::reads_id_index`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum IndexRead {
+    No,
+    Yes,
+    /// Where the volume's sequences hold an id of the file's kind ([`HeldIdKinds::open`]): the
+    /// file of a half pair (missing, its other file there) under [`IdLookups::Held`], which only
+    /// `-logfile` can make, so the headers are read only for a file that `-logfile` names
+    /// ([`super::PendingRead`]).
+    IfHeld,
+    /// The file of a complete pair under [`IdLookups::Held`]: counted as read (LOSAT Web stages
+    /// it), except that a `-logfile` naming it is no input of the run where the volume's
+    /// sequences hold no id of its kind ([`HeldIdKinds::open`]; the pair can be complete only
+    /// because an earlier run's log made it). The headers are read only for a file that
+    /// `-logfile` names, as for [`IndexRead::IfHeld`] ([`super::PendingRead`]).
+    UnlessUnheld,
+    /// A file of the string-index pair of a version 4 volume that only a bare number asks
+    /// (`blastdbcmd -entry`, `-entry_batch` with `-get_dups`): the run looks the number up as a
+    /// GI of the database first and opens the string indexes only where that finds no OID. The
+    /// GIs are looked up only for a file that `-logfile` names ([`super::PendingRead::GiMiss`]);
+    /// a file of a complete pair counts as read until then.
+    IfGiMisses,
 }
 
 /// What the options of a `blastdbcmd` run ask for, of which its mode decides
@@ -111,8 +265,22 @@ enum Reader {
 struct CmdRequest {
     /// What `-outfmt` reads of each sequence written (the FASTA formatter without it).
     output: crate::blastdbcmd::OutputReads,
-    /// `-entry` other than `all`, `-entry_batch`: the lookups of ids.
-    entries: bool,
+    /// `-entry all`: every sequence in OID order without ISAM lookups.
+    all_entries: bool,
+    /// The id kinds named by `-entry` (other than `all`) and by an `-entry_batch` that was read
+    /// ([`DbUse::with_entry_batch`]).
+    entries: crate::blastdbcmd::EntryKinds,
+    /// A bare numeric id appeared in `-entry_batch` (which looks up the string ISAM before the GI
+    /// ISAM on version 4 volumes unless `-get_dups` is set).
+    batch_numeric: bool,
+    /// An `-entry_batch` file whose ids are not read: the run asks every kind
+    /// ([`crate::blastdbcmd::EntryKinds::ALL`]). The check reads the file only where `-logfile`
+    /// names a file that its kinds decide ([`super::PendingRead::EntryBatch`]), or a taxonomy file
+    /// that the run looks for where they reach a sequence ([`super::EntryReach::Batch`]), so that
+    /// a run reads it once otherwise.
+    batch: bool,
+    /// `-get_dups`.
+    get_dups: bool,
     /// `-ipg`, `-ipg_batch`: the lookups of PIGs.
     pigs: bool,
     /// `-taxids`, `-taxidlist`: the OIDs of taxids.
@@ -130,12 +298,28 @@ struct CmdRequest {
     /// `-remove_redundant_dbs`, `-list_outfmt`), which `Run` answers before it opens a database
     /// and which exclude `-db` (a usage error then).
     discovery: bool,
+    /// `-list`'s lines open each database they list (`-list_outfmt` with a letter that reads it,
+    /// `blastdbcmd::list::list_outfmt_opens`; not the default `%f %p`).
+    list_opens: bool,
 }
 
 impl CmdRequest {
     const NONE: Self = Self {
         output: crate::blastdbcmd::OutputReads::FASTA,
-        entries: false,
+        all_entries: false,
+        entries: crate::blastdbcmd::EntryKinds {
+            string: false,
+            gi: false,
+            ti: false,
+            pig: false,
+            oid: false,
+            numeric: false,
+            numeric_label: false,
+            ti_string_fallback: false,
+        },
+        batch_numeric: false,
+        batch: false,
+        get_dups: false,
         pigs: false,
         taxids: false,
         retrieves: false,
@@ -144,6 +328,7 @@ impl CmdRequest {
         metadata: false,
         tax_info: false,
         discovery: false,
+        list_opens: false,
     };
 
     fn note(&mut self, name: &str, value: Option<&OsStr>) {
@@ -156,12 +341,24 @@ impl CmdRequest {
             }
             "entry" => {
                 self.retrieves = true;
-                self.entries |= value != Some(b"all".as_slice());
+                if value == Some(b"all".as_slice()) {
+                    self.all_entries = true;
+                } else if let Some(entry) = value {
+                    self.entries.merge(crate::blastdbcmd::entry_kinds(entry));
+                }
             }
             "entry_batch" => {
                 self.retrieves = true;
-                self.entries = true;
+                // The standard input (`-`) asks every kind; it is read by the run alone.
+                match value {
+                    Some(b"-") | Some(b"") | None => {
+                        self.batch_numeric = true;
+                        self.entries.merge(crate::blastdbcmd::EntryKinds::ALL);
+                    }
+                    Some(_) => self.batch = true,
+                }
             }
+            "get_dups" => self.get_dups = true,
             "ipg" | "ipg_batch" => {
                 self.retrieves = true;
                 self.pigs = true;
@@ -174,14 +371,32 @@ impl CmdRequest {
             "info" => self.info = true,
             "metadata" => self.metadata = true,
             "tax_info" => self.tax_info = true,
-            "show_blastdb_search_path"
-            | "list"
-            | "recursive"
-            | "remove_redundant_dbs"
-            | "list_outfmt" => self.discovery = true,
+            "list_outfmt" => {
+                self.discovery = true;
+                self.list_opens = value.is_some_and(crate::blastdbcmd::list_outfmt_opens);
+            }
+            "show_blastdb_search_path" | "list" | "recursive" | "remove_redundant_dbs" => {
+                self.discovery = true
+            }
             _ => {}
         }
     }
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:125-146
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:582-606
+/// How far a run reads NCBI's taxonomy name database (line WQA D35, the native open trace,
+/// WQA DECISIONS 190): not at all, its index alone (`taxdb.bti`, looked for along the search path:
+/// the plural names of a `-subject` search's tabular report, whose subjects carry no taxid to look
+/// up, and LOSAT's opening of BLASTN's `-filtering_db`), or with the data file beside the index
+/// found (`taxdb.btd`, opened with it for the lookups of names: the subjects of a database whose
+/// report reaches them, the organism report). Ordered: each reads what the one before does.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum TaxonomyRead {
+    #[default]
+    None,
+    Index,
+    Names,
 }
 
 /// What a run can open of the files of a database (see the module).
@@ -207,6 +422,26 @@ pub(crate) struct DbUse {
     /// The trace-id index (`.nti`/`.ntd`): a search's lookups of a database with trace ids, a
     /// trace-id list.
     trace_index: IdLookups,
+    /// Whether an alias file's `TILIST` asked for the trace-id ISAM (which opens `.nti`/`.ntd`
+    /// even on version 5 volumes, unlike `-entry` and hit lookups).
+    ti_list: bool,
+    /// A bare number of `-entry` (or of `-entry_batch` with `-get_dups`), which the run looks up
+    /// as a GI of the database and, where that finds no OID, in the version 4 string ISAMs
+    /// ([`IndexRead::IfGiMisses`]).
+    numeric_fallback: bool,
+    /// An `-entry` id whose version 5 key is a number though the id is not (`gi|N`,
+    /// `blastdbcmd::EntryKinds::numeric_label`): a version 5 volume looks it up as an accession of
+    /// its LMDB file where the GI lookup finds no OID.
+    numeric_label: bool,
+    /// Trace-id `-entry` lookup that falls back to the version 4 string ISAM only when the volume
+    /// lacks a complete TI ISAM.
+    ti_fallback: bool,
+    /// `blastdbcmd` retrieving solely by `-entry` (not `all`) or `-entry_batch`: a volume with no
+    /// complete lookup index for any asked kind yields no OIDs and opens neither `.hr` nor `.sq`.
+    entry_only: bool,
+    /// Direct OID entry (`gnl|BL_ORD_ID|n`) in `blastdbcmd -entry`/`-entry_batch`, which needs no
+    /// ISAM index in a version 4 volume (a version 5 volume does not resolve it).
+    entry_oid: bool,
     /// The IPG index (`.npi`/`.npd`): `-ipglist` or `-negative_ipglist`, `blastdbcmd -ipg`.
     ipg_index: bool,
     /// The LMDB file of the sequence ids of a version 5 volume that a negative seqid list reads
@@ -239,13 +474,45 @@ pub(crate) struct DbUse {
     cdd_delta: bool,
     /// The run is a tool that none of the others is: the lock files of the LMDB files too.
     tool: bool,
+    /// The search's own `-taxids`, `-negative_taxids`, `-taxidlist` or `-negative_taxidlist`
+    /// (`blastdbcmd`'s retrieval of `-taxids`, `-taxidlist`: [`DbUse::resolved`]): a taxonomy
+    /// filter that the run widens to the taxids below with `taxonomy4blast.sqlite3` unless
+    /// `-no_taxid_expansion`. Not an alias file's `TAXIDLIST`, `blastdb_aliastool -taxidlist`,
+    /// nor the taxids of an imported strategy (`-no_taxid_expansion` ones,
+    /// `report::archive::read::import`) or of an archive: the native open trace shows no run
+    /// looking the file up for them.
+    taxid_filter: bool,
+    /// The search's command line gives `-db`, under which NCBI's database arguments make the
+    /// taxonomy filter (`CBlastDatabaseArgs::ExtractAlgorithmOptions`; a strategy's import reads
+    /// them only when the command line gives `-db` or `-subject`).
+    db_given: bool,
+    /// Reading the database looks for NCBI's taxonomy name database whatever the run's options
+    /// say (the native open trace): a search's subjects (`-db`, BLASTN's `-filtering_db`, a
+    /// strategy's database; `SeqDb::taxdb_found`, whatever its report), a tool that reads the
+    /// sequences in OID order (their definition lines), `blastdbcheck`, and `blastdbcmd`'s
+    /// `-tax_info` and retrieval of the names (`OutputReads::tax_names`, [`DbUse::resolved`]); not
+    /// `deltablast`'s domain database, makeblastdb's copy, `blastdb_aliastool` nor a
+    /// `blast_formatter` report that does not read the subjects' definition lines (the formats 8,
+    /// 9, 11 and 12, 13 and 14 on the standard output, and SAM of an archive that is not
+    /// blastn's, `blast_formatter::reads_subject_sequences`). Each reads the names
+    /// ([`TaxonomyRead::Names`]), but LOSAT's opening of BLASTN's `-filtering_db`, which looks for
+    /// the index alone ([`DbUse::REPEATS`]).
+    taxonomy: TaxonomyRead,
+    /// What the run reads of NCBI's taxonomy name database even without a database: a report of
+    /// the search looks every taxid of its subjects up, those of `-subject` too
+    /// (`TabularSpec::looks_up_every_taxid`): the organism report reads the names, the plural names
+    /// the index ([`TaxonomyRead`]).
+    report_taxonomy: TaxonomyRead,
+    /// `-no_taxid_expansion`: a taxonomy filter keeps its own taxids, and the run does not look
+    /// for `taxonomy4blast.sqlite3`.
+    no_taxid_expansion: bool,
 }
 
 impl DbUse {
     /// The use of a run that opens the database and reads none of its sequences: the alias
     /// files, and the index file and the LMDB file of each volume.
     const OPENING: Self = Self {
-        reader: Reader::Search,
+        reader: Reader::Sequences,
         headers: false,
         letters: false,
         lengths: false,
@@ -253,6 +520,12 @@ impl DbUse {
         string_index: IdLookups::None,
         gi_index: IdLookups::None,
         trace_index: IdLookups::None,
+        ti_list: false,
+        numeric_fallback: false,
+        numeric_label: false,
+        ti_fallback: false,
+        entry_only: false,
+        entry_oid: false,
         ipg_index: false,
         seqid_lmdb: false,
         taxids: false,
@@ -265,6 +538,11 @@ impl DbUse {
         imports_strategy: false,
         cdd_delta: false,
         tool: false,
+        taxid_filter: false,
+        db_given: false,
+        taxonomy: TaxonomyRead::Names,
+        report_taxonomy: TaxonomyRead::None,
+        no_taxid_expansion: false,
     };
 
     /// The use of a tool that none of [`DbUse::of_program`]'s programs is: every file of the
@@ -298,8 +576,19 @@ impl DbUse {
         ..Self::OPENING
     };
 
-    /// The use of a search: [`DbUse::SEQUENCES`] and the id indexes of the hits' lookups.
+    /// The use of BLASTN's `-filtering_db` (and a strategy's repeat filter database): the repeat
+    /// search reads the sequences alone ([`DbUse::SEQUENCES`]) and looks no name up; LOSAT's
+    /// opening of the database looks for the taxonomy name database's index (`SeqDb::taxdb_found`;
+    /// NCBI's looks for none, line WQA D35 item E2).
+    pub(crate) const REPEATS: Self = Self {
+        taxonomy: TaxonomyRead::Index,
+        ..Self::SEQUENCES
+    };
+
+    /// The use of a search: [`DbUse::SEQUENCES`] and the id indexes of the hits' lookups, with
+    /// a report that reaches the subjects until its options say otherwise.
     const SEARCH: Self = Self {
+        reader: Reader::Search(ReportReads::pairwise(true)),
         string_index: IdLookups::Held,
         gi_index: IdLookups::Held,
         trace_index: IdLookups::Held,
@@ -308,10 +597,11 @@ impl DbUse {
 
     /// The use of `deltablast`'s domain database (`-rpsdb`, default `cdd_delta`): a search with
     /// the four RPS files and the two CDD delta files (`.wcounts`, `.obsr`), without `-db`'s
-    /// filter or mask options.
+    /// filter or mask options; its domains' names are not looked up in the taxonomy name database.
     pub(crate) const CDD_DELTA_SEARCH: Self = Self {
         rps: true,
         cdd_delta: true,
+        taxonomy: TaxonomyRead::None,
         ..Self::SEARCH
     };
 
@@ -320,8 +610,9 @@ impl DbUse {
     /// that reads the sequences in OID order [`DbUse::SEQUENCES`]; makeblastdb, which copies a
     /// database's sequences with their masks (`-input_type blastdb`), those and the masks;
     /// `blastdbcheck` the sequences and the lookups of their ids; `blast_formatter` the
-    /// sequences of its default format and their ids' lookups; `blastdbcmd` the FASTA of the
-    /// sequences that its options ask for; `blastdb_aliastool` the opening; any other tool
+    /// sequences of its default format and their ids' lookups; `blastdbcmd` the opening, without
+    /// the taxonomy name database until its mode asks for the names ([`DbUse::resolved`]);
+    /// `blastdb_aliastool` the opening, without the taxonomy name database; any other tool
     /// [`DbUse::TOOL`].
     pub(crate) fn of_program(program: &str) -> Self {
         match program {
@@ -335,6 +626,7 @@ impl DbUse {
             "dustmasker" | "segmasker" | "windowmasker" | "makembindex" => Self::SEQUENCES,
             "makeblastdb" => Self {
                 masks: MaskUse::Every,
+                taxonomy: TaxonomyRead::None,
                 ..Self::SEQUENCES
             },
             "blastdbcheck" => Self {
@@ -342,15 +634,17 @@ impl DbUse {
                 ..Self::SEARCH
             },
             "blast_formatter" => Self {
-                reader: Reader::BlastFormatter,
+                reader: Reader::BlastFormatter(ReportReads::pairwise(SubjectReads::Sequences)),
                 ..Self::SEARCH
             },
             "blastdbcmd" => Self {
                 reader: Reader::BlastDbCmd(CmdRequest::NONE),
+                taxonomy: TaxonomyRead::None,
                 ..Self::OPENING
             },
             "blastdb_aliastool" => Self {
                 reader: Reader::AliasTool,
+                taxonomy: TaxonomyRead::None,
                 ..Self::OPENING
             },
             _ => Self::TOOL,
@@ -361,6 +655,9 @@ impl DbUse {
     /// (`None` for a flag), when it was given a value or is a flag that was given, as the run's
     /// program reads it.
     pub(crate) fn note_option(&mut self, name: &str, value: Option<&OsStr>) {
+        if name == "no_taxid_expansion" {
+            self.no_taxid_expansion = true;
+        }
         match &mut self.reader {
             Reader::BlastDbCmd(request) => request.note(name, value),
             Reader::AliasTool => match name {
@@ -393,24 +690,32 @@ impl DbUse {
                 }
                 _ => {}
             },
-            Reader::BlastFormatter => {
+            Reader::BlastFormatter(report) => {
+                let Some(choice) =
+                    report.note(name, value, crate::blast_formatter::reads_subject_sequences)
+                else {
+                    return;
+                };
                 if name == "outfmt" {
-                    let outfmt = value.map_or(&[][..], OsStr::as_encoded_bytes);
-                    let shows = crate::blast_formatter::reads_subject_sequences(outfmt);
-                    let lookups = if shows {
-                        IdLookups::Held
-                    } else {
-                        IdLookups::None
-                    };
-                    self.opens = crate::blast_formatter::formats_before_database(outfmt);
-                    self.headers = shows;
-                    self.letters = shows;
-                    self.string_index = lookups;
-                    self.gi_index = lookups;
-                    self.trace_index = lookups;
+                    self.opens = choice
+                        .as_ref()
+                        .is_some_and(crate::blast_formatter::formats_before_database);
                 }
+                // The archive's program is read with its options (`note_archive_options`).
+                let reads = report.reads().of(None);
+                self.note_formatter_reads(reads);
             }
-            Reader::Search | Reader::Tool => self.note_search_option(name, value),
+            Reader::Search(report) => {
+                // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:250-276
+                // The search ends at `UseXInclude` before it runs: its report looks no subject up.
+                let _ = report.note(name, value, |choice, to_file| {
+                    !choice.is_some_and(|choice| {
+                        crate::blastinput::app::ends_at_xinclude(choice, to_file)
+                    })
+                });
+                self.note_search_option(name, value);
+            }
+            Reader::Sequences | Reader::Tool => self.note_search_option(name, value),
         }
     }
 
@@ -424,8 +729,10 @@ impl DbUse {
             "ipglist" | "negative_ipglist" => self.ipg_index = true,
             "seqidlist" | "negative_seqidlist" => self.note_list(IdListKind::Si),
             "taxids" | "negative_taxids" | "taxidlist" | "negative_taxidlist" => {
+                self.taxid_filter = true;
                 self.note_list(IdListKind::TaxId);
             }
+            "db" => self.db_given = true,
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/rps_aux.cpp:549-575
             // rpsblast and rpstblastn open `.freq` for composition-based statistics only.
             "comp_based_stats" => {
@@ -451,11 +758,27 @@ impl DbUse {
         }
     }
 
+    /// Takes in what a report of the search reads of NCBI's taxonomy name database as it looks
+    /// every taxid of its subjects up (`TabularSpec::looks_up_every_taxid` of an `-outfmt`).
+    pub(crate) fn note_report_taxonomy(&mut self, read: TaxonomyRead) {
+        self.report_taxonomy = self.report_taxonomy.max(read);
+    }
+
     /// Takes in what the options of a blast_formatter archive's first search object ask
     /// (`blast_formatter::ArchiveDatabases`): a taxid list, to which each database is restricted
-    /// (the taxids of the database and the OIDs of each, traced), and a filtering algorithm,
-    /// whose description each database's names read.
-    pub(crate) fn note_archive_options(&mut self, taxid_list: bool, filtering: bool) {
+    /// (the taxids of the database and the OIDs of each, traced), a filtering algorithm, whose
+    /// description each database's names read, and their `program`, which decides what the
+    /// run's report reads of the databases (`blast_formatter::SubjectReads::of`; none where the
+    /// archive was not read).
+    pub(crate) fn note_archive_options(
+        &mut self,
+        taxid_list: bool,
+        filtering: bool,
+        program: Option<ProgramType>,
+    ) {
+        if let (Reader::BlastFormatter(report), Some(_)) = (self.reader, program) {
+            self.note_formatter_reads(report.reads().of(program));
+        }
         if taxid_list {
             self.taxids = true;
             self.taxid_oids = true;
@@ -465,6 +788,29 @@ impl DbUse {
         }
     }
 
+    /// Takes in what a blast_formatter run reads of its archive's databases: where it opens them,
+    /// the definition lines with the lookups of their ids, and the letters, as its report reads
+    /// them. The reports that read the subjects' definition lines look their names up in the
+    /// taxonomy name database (line WQA D35, the native open trace).
+    fn note_formatter_reads(&mut self, reads: DatabaseReads) {
+        self.opens &= reads.opens;
+        let lookups = if reads.definition_lines {
+            IdLookups::Held
+        } else {
+            IdLookups::None
+        };
+        self.headers = reads.definition_lines;
+        self.letters = reads.letters;
+        self.taxonomy = if reads.definition_lines {
+            TaxonomyRead::Names
+        } else {
+            TaxonomyRead::None
+        };
+        self.string_index = lookups;
+        self.gi_index = lookups;
+        self.trace_index = lookups;
+    }
+
     /// Takes in an id list of `kind` over the database (an option or an alias file's `GILIST`,
     /// `TILIST`, `SEQIDLIST` or `TAXIDLIST`): the files that look its ids up. A seqid list may
     /// hold ids of every kind: the string index, the GI and trace-id indexes and the LMDB file of
@@ -472,7 +818,10 @@ impl DbUse {
     pub(super) fn note_list(&mut self, kind: IdListKind) {
         match kind {
             IdListKind::Gi => self.gi_index = IdLookups::Asked,
-            IdListKind::Ti => self.trace_index = IdLookups::Asked,
+            IdListKind::Ti => {
+                self.trace_index = IdLookups::Asked;
+                self.ti_list = true;
+            }
             IdListKind::Si => {
                 self.string_index = IdLookups::Asked;
                 self.gi_index = IdLookups::Asked;
@@ -488,11 +837,14 @@ impl DbUse {
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:1179-1214
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:320-347
     /// The use that the run's options make, once they are all read: `blastdbcmd`'s mode, in
-    /// the order of NCBI's `Run` (`-info`, then `-metadata`, then `-tax_info`, then the
-    /// retrieval of what `-entry`, `-entry_batch`, `-ipg`, `-ipg_batch`, `-taxids` or
-    /// `-taxidlist` asks, which reads what its `-outfmt` and `-mask_sequence_with` ask of each
-    /// sequence; traced); this use for any other program.
+    /// the order of NCBI's `Run` (`-info`, then `-metadata`, then `-tax_info`, which looks the
+    /// names up, then the retrieval of what `-entry`, `-entry_batch`, `-ipg`, `-ipg_batch`,
+    /// `-taxids` or `-taxidlist` asks, which reads what its `-outfmt` and `-mask_sequence_with`
+    /// ask of each sequence, the taxonomy's names among them, and widens `-taxids` and
+    /// `-taxidlist` with `taxonomy4blast.sqlite3` (`x_InitBlastDB_TaxIdList`); traced); this use
+    /// for any other program.
     pub(super) fn resolved(self) -> Self {
         let Reader::BlastDbCmd(request) = self.reader else {
             return self;
@@ -518,18 +870,28 @@ impl DbUse {
         if request.tax_info {
             return Self {
                 taxids: true,
+                taxonomy: TaxonomyRead::Names,
                 ..self
             };
         }
         if !request.retrieves {
             return self;
         }
+        let mut request = request;
+        if request.batch {
+            request.entries.merge(crate::blastdbcmd::EntryKinds::ALL);
+            request.batch_numeric = true;
+        }
         let output = request.output;
-        let entries = if request.entries {
-            IdLookups::Asked
-        } else {
-            IdLookups::None
+        let asked = |flag: bool| {
+            if flag {
+                IdLookups::Asked
+            } else {
+                IdLookups::None
+            }
         };
+        let entry_only = !request.all_entries && !request.pigs && !request.taxids;
+        let batch_string = request.batch_numeric && !request.get_dups;
         let masks = if output.masks || (request.mask_with && output.masked_letters) {
             MaskUse::Ranges
         } else if request.mask_with {
@@ -541,14 +903,64 @@ impl DbUse {
             headers: output.headers,
             letters: output.letters,
             lengths: output.lengths,
-            string_index: entries,
-            gi_index: entries,
-            trace_index: entries,
-            ipg_index: request.pigs,
+            string_index: asked(request.entries.string || batch_string),
+            gi_index: asked(request.entries.gi),
+            trace_index: asked(request.entries.ti),
+            numeric_fallback: request.entries.numeric && !batch_string,
+            numeric_label: request.entries.numeric_label,
+            ti_fallback: request.entries.ti_string_fallback,
+            entry_only,
+            entry_oid: request.entries.oid,
+            ipg_index: request.pigs || request.entries.pig,
             taxids: request.taxids,
             taxid_oids: request.taxids,
             masks,
+            taxonomy: if output.tax_names {
+                TaxonomyRead::Names
+            } else {
+                TaxonomyRead::None
+            },
+            taxid_filter: request.taxids,
             ..self
+        }
+    }
+
+    /// Whether the run has an `-entry_batch` whose ids are not read ([`CmdRequest::batch`]).
+    pub(super) fn has_unread_entry_batch(self) -> bool {
+        matches!(self.reader, Reader::BlastDbCmd(request) if request.batch)
+    }
+
+    /// This use with the ids of the run's `-entry_batch` read: their kinds `kinds`
+    /// (`blastdbcmd::entry_batch_kinds`), in place of every kind; this use where the run has
+    /// none.
+    pub(crate) fn with_entry_batch(self, kinds: crate::blastdbcmd::EntryKinds) -> Self {
+        let Reader::BlastDbCmd(mut request) = self.reader else {
+            return self;
+        };
+        if !request.batch {
+            return self;
+        }
+        request.batch = false;
+        request.batch_numeric |= kinds.numeric;
+        request.entries.merge(kinds);
+        Self {
+            reader: Reader::BlastDbCmd(request),
+            ..self
+        }
+    }
+
+    /// The use of each database that the run's walk of a directory finds (`blastdbcmd -list`,
+    /// `blastdbcheck -dir`, `seqdb::find::find`): `blastdbcmd` opens one
+    /// only for the letters of its `-list_outfmt` that read it, and reads none of its sequences;
+    /// `blastdbcheck` checks each as it checks its `-db`.
+    pub(crate) fn walked(self) -> Self {
+        match self.reader {
+            Reader::BlastDbCmd(request) => Self {
+                opens: request.list_opens,
+                taxonomy: TaxonomyRead::None,
+                ..Self::OPENING
+            },
+            _ => self,
         }
     }
 
@@ -582,42 +994,111 @@ impl DbUse {
     }
 
     /// Whether the run opens the database at all ([`DbUse::resolved`]): not with `blastdbcmd`'s
-    /// discovery options or a blast_formatter `-outfmt` that the formatter refuses first.
-    pub(super) fn opens_database(self) -> bool {
+    /// discovery options, a blast_formatter `-outfmt` that the formatter refuses first or SAM of
+    /// an archive that is not blastn's (`blast_formatter::SubjectReads::of`).
+    pub(crate) fn opens_database(self) -> bool {
         self.resolved().opens
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:1201-1209
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:161-224
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:190-196
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbimpl.cpp:1190-1206
     /// Whether the run can open the id index file `.<mol><ext>` (`ext` one of `si`, `sd`, `ni`,
     /// `nd`, `ti`, `td`) of a volume of version 5 (`version5`) or 4, where `has(ext)` tells whether
-    /// the volume has the file `.<mol><ext>` ([`IdLookups`]): an index that an id list or an
-    /// option asks for, whether the volume has it or not; for the lookups of the ids that the
-    /// database holds, an index that the volume has (the trace-id index also where the volume
-    /// has a string index, whose trace ids are looked up in the trace-id index first). A version
-    /// 5 volume keeps its string ids, its trace ids among them, in its LMDB file: it opens no
-    /// string index, except for a tool that opens every file, and no trace-id index for the
-    /// lookups of its own ids.
+    /// the volume has the file `.<mol><ext>` as a regular file (line WQA D41).
+    ///
+    /// A run opens an id index only where the other file of its pair (`mate`) is there: with
+    /// neither file, the file that `-logfile` makes leaves the pair incomplete, and the lookup
+    /// reads neither. [`IdLookups::Asked`] opens the file then; [`IdLookups::Held`] opens a file of
+    /// a pair that has both files ([`IndexRead::UnlessUnheld`]: unless `-logfile` names the file
+    /// and the volume's sequences hold no id of its kind) and the missing file of a half pair where
+    /// the volume's sequences hold that kind ([`IndexRead::IfHeld`]). A bare number that
+    /// `blastdbcmd` asks (`x_GetOids`) opens the string index only where `GiToOidwFilterCheck`
+    /// finds it in no volume ([`IndexRead::IfGiMisses`]). Version 5 volumes keep
+    /// string and trace ids in LMDB and never read `.Xsi`/`.Xsd`, nor `.Xti`/`.Xtd` except for an
+    /// alias `TILIST`. A tool that none of the others is opens every file.
     pub(super) fn reads_id_index(
         self,
         ext: &str,
         version5: bool,
-        has: impl Fn(&str) -> bool,
-    ) -> bool {
-        let lookups = match ext {
-            "si" | "sd" if version5 && !self.tool => IdLookups::None,
-            "si" | "sd" => self.string_index,
-            "ni" | "nd" => self.gi_index,
-            "ti" | "td" => self.trace_index,
-            _ => IdLookups::None,
+        has: &dyn Fn(&str) -> bool,
+    ) -> IndexRead {
+        if self.tool {
+            return IndexRead::Yes;
+        }
+        let (mate, lookups) = match ext {
+            "si" | "sd" if version5 => return IndexRead::No,
+            "si" | "sd" => {
+                let mate = if ext == "si" { "sd" } else { "si" };
+                let mut lookups = self.string_index;
+                if lookups == IdLookups::None && self.ti_fallback && !(has("ti") && has("td")) {
+                    lookups = IdLookups::Asked;
+                }
+                if lookups == IdLookups::None && self.numeric_fallback {
+                    return if has(mate) {
+                        IndexRead::IfGiMisses
+                    } else {
+                        IndexRead::No
+                    };
+                }
+                (mate, lookups)
+            }
+            "ni" | "nd" => {
+                let mate = if ext == "ni" { "nd" } else { "ni" };
+                (mate, self.gi_index)
+            }
+            "ti" | "td" if version5 && !self.ti_list => return IndexRead::No,
+            "ti" | "td" => {
+                let mate = if ext == "ti" { "td" } else { "ti" };
+                (mate, self.trace_index)
+            }
+            _ => return IndexRead::No,
         };
         match lookups {
-            IdLookups::None => false,
-            IdLookups::Asked => true,
-            IdLookups::Held => match ext {
-                "si" | "sd" => has("si"),
-                "ni" | "nd" => has("ni"),
-                _ => !version5 && (has("ti") || has("si")),
-            },
+            IdLookups::None => IndexRead::No,
+            _ if !has(mate) => IndexRead::No,
+            IdLookups::Asked => IndexRead::Yes,
+            IdLookups::Held if has(ext) => IndexRead::UnlessUnheld,
+            IdLookups::Held => IndexRead::IfHeld,
         }
+    }
+
+    /// Whether a `blastdbcmd -entry`/`-entry_batch` lookup can yield an OID from this volume (and
+    /// thus open its `.hr` or `.sq` files). Always true outside `entry_only` mode or when the
+    /// volume's index header could not be read (`!lmdb_known`). An ordinal id (`gnl|BL_ORD_ID|N`)
+    /// is an OID only in a version 4 volume: a version 5 volume looks every accession up in its
+    /// LMDB file, which holds no ordinal ids (NCBI 2.17.0 seqdbimpl.cpp:1237-1239, from
+    /// blastdbcmd.cpp:203), so there it yields nothing. An id whose version 5 key is a number
+    /// (`gi|N`) is looked up there as an accession of the LMDB file where no GI index finds it
+    /// (blastdbcmd.cpp:186-197), so it can yield whatever the volume's GI index (an upper bound:
+    /// what the LMDB file holds decides).
+    pub(super) fn volume_can_yield_entries(
+        self,
+        version5: bool,
+        lmdb_known: bool,
+        has: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        if !self.entry_only || !lmdb_known || (self.entry_oid && !version5) {
+            return true;
+        }
+        if self.gi_index == IdLookups::Asked && has("ni") && has("nd") {
+            return true;
+        }
+        if self.ipg_index && has("pi") && has("pd") {
+            return true;
+        }
+        let asks_string_or_ti = self.string_index == IdLookups::Asked
+            || self.trace_index == IdLookups::Asked
+            || self.numeric_fallback
+            || self.ti_fallback;
+        if version5 {
+            return asks_string_or_ti || self.numeric_label;
+        }
+        ((self.string_index == IdLookups::Asked || self.numeric_fallback || self.ti_fallback)
+            && has("si")
+            && has("sd"))
+            || (self.trace_index == IdLookups::Asked && has("ti") && has("td"))
     }
 
     /// Whether the run can open the RPS file `ext` (one of `rps::RPS_EXTENSIONS`) of a volume:
@@ -638,4 +1119,56 @@ impl DbUse {
     pub(super) fn reads_alias_metadata(self) -> bool {
         self.listing
     }
+
+    /// What reading a database of this use reads of NCBI's taxonomy name database (`taxonomy`, in
+    /// `blastdbcmd`'s mode: [`DbUse::resolved`]).
+    pub(crate) fn database_taxonomy(self) -> TaxonomyRead {
+        self.resolved().taxonomy
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbtax.cpp:125-146
+    /// What the run reads of NCBI's taxonomy name database along its search path
+    /// (`taxdb::read_paths`): the most of what its databases' reading reads (`database`: the
+    /// greatest [`DbUse::database_taxonomy`] of its databases' uses) and what its report reads
+    /// without them (`report_taxonomy`), where its report reaches the subjects: NCBI's taxonomy
+    /// name database is opened at the first lookup of a name (`CSeqDBTaxInfo`), which a search
+    /// that ends at the XInclude error (`-outfmt 13` and `14` without a file `-out`) does not
+    /// reach.
+    pub(crate) fn taxonomy_names(self, database: TaxonomyRead) -> TaxonomyRead {
+        let reaches_lookups = match self.reader {
+            Reader::Search(report) => report.reads(),
+            _ => true,
+        };
+        if reaches_lookups {
+            database.max(self.report_taxonomy)
+        } else {
+            TaxonomyRead::None
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2492-2503
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3820-3822
+    /// Whether the run looks for `taxonomy4blast.sqlite3` on its search path to widen its taxonomy
+    /// filter to the taxids below (`blastinput::db_filter`, `blastdbcmd -taxids`), whatever it
+    /// reads of the database and whatever its report: a taxonomy filter of the run's own options
+    /// (`taxid_filter`: a search's with `-db`, `db_given`; `blastdbcmd`'s retrieval) without
+    /// `-no_taxid_expansion`.
+    pub(crate) fn reads_taxonomy_tree(self) -> bool {
+        let filter = match self.reader {
+            Reader::BlastDbCmd(_) => self.resolved().taxid_filter,
+            _ => self.taxid_filter && self.db_given,
+        };
+        filter && !self.no_taxid_expansion
+    }
+
+    /// Whether the run looks for a taxonomy file on its search path (`taxdb::read_paths`): the
+    /// taxonomy name database ([`DbUse::taxonomy_names`] of `database`) or
+    /// `taxonomy4blast.sqlite3` ([`DbUse::reads_taxonomy_tree`]).
+    pub(crate) fn reads_taxonomy_files(self, database: TaxonomyRead) -> bool {
+        self.taxonomy_names(database) != TaxonomyRead::None || self.reads_taxonomy_tree()
+    }
 }
+
+#[cfg(test)]
+#[path = "db_use_tests.rs"]
+mod tests;

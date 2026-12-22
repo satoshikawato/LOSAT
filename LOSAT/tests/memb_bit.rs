@@ -20,6 +20,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod temp_support;
+use temp_support::empty_home;
+
 mod thread_freeze_support;
 
 fn fixtures() -> PathBuf {
@@ -83,11 +86,9 @@ fn copy_tree(from: &Path, to: &Path) {
 
 fn run_losat(root: &Path, cwd: &Path, words: &[String], extra: &[&str]) -> (i32, Vec<u8>, Vec<u8>) {
     let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
-    command
-        .current_dir(cwd)
-        .env("HOME", root)
-        .args(words)
-        .args(extra);
+    command.current_dir(cwd);
+    empty_home(&mut command, root);
+    command.args(words).args(extra);
     for (name, _) in std::env::vars_os() {
         let name_str = name.to_string_lossy();
         let losat = name_str.starts_with("LOSAT_") && name_str != "LOSAT_BLASTX_WORKER_LOG";
@@ -234,9 +235,10 @@ fn memb_bit_works_in_non_utf8_directory() {
     let bad_dir = root.0.join(std::ffi::OsStr::from_bytes(b"dir_\xff_mb"));
     copy_tree(&fixtures().join("db"), &bad_dir);
 
-    let output = Command::new(env!("CARGO_BIN_EXE_losat"))
-        .current_dir(&bad_dir)
-        .env("HOME", &root.0)
+    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    command.current_dir(&bad_dir);
+    empty_home(&mut command, &root.0);
+    let output = command
         .env_remove("BLASTDB")
         .args([
             "blastdbcmd",

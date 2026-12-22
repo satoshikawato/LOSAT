@@ -16,15 +16,15 @@
 //
 // LOSAT_E2E_SCREENSHOT_DIR=<dir> saves the changed screens at 1280 and 390 px.
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { REPOSITORY } from './support/harness-server';
 import { nativeRun, type Written } from './support/makeblastdb-native';
-import { NATIVE, NO_NATIVE_REASON } from './support/native';
-import { checked, described, openParameters, openSearch, paste, pickRun, program, result, submit, waitStatus } from './support/search';
+import { NATIVE, nativeFolder, NO_NATIVE_REASON, zoneVariable } from './support/native';
+import { fullPageScreenshot } from './support/screenshot';
+import { checked, described, openParameters, openSearch, openToolTab, paste, pickRun, program, result, submit, waitStatus } from './support/search';
 import { test } from './support/test';
 
 test.setTimeout(300_000);
@@ -44,7 +44,7 @@ async function shots(page: Page, name: string): Promise<void> {
   const project = test.info().project.name;
   for (const viewport of [DESKTOP, MOBILE]) {
     await page.setViewportSize(viewport);
-    await page.screenshot({ path: join(SCREENSHOT_DIR, `${project}-${name}-${viewport.width}.png`), fullPage: true });
+    await fullPageScreenshot(page, { path: join(SCREENSHOT_DIR, `${project}-${name}-${viewport.width}.png`) });
   }
   await page.setViewportSize(DESKTOP);
 }
@@ -62,7 +62,7 @@ const filesOf = (dir: string, prefix: string) => readdirSync(dir).filter((name) 
 
 /** The native command line's run of `args` in `cwd`: its exit status and streams. */
 function native(args: readonly string[], cwd: string): { readonly status: number; readonly stdout: string; readonly stderr: string } {
-  const run = spawnSync(NATIVE!, args, { cwd, maxBuffer: 1 << 28, env: { ...process.env, TZ: ZONE } });
+  const run = spawnSync(NATIVE!, args, { cwd, maxBuffer: 1 << 28, env: { ...process.env, TZ: zoneVariable(ZONE) } });
   if (run.error) throw run.error;
   return { status: run.status ?? -1, stdout: run.stdout.toString('utf8'), stderr: run.stderr.toString('utf8') };
 }
@@ -156,13 +156,13 @@ test('a database named with a double quote is refused where it is chosen, with t
     await pickRun(page, 1);
     await page.getByTestId('results-view-details').click();
     await expect(page.getByTestId('run-details')).toContainText('my ndb');
-    await expect(page.getByTestId('run-command-6')).toContainText(`-db '"my ndb"'`);
-    await page.getByTestId('run-command-6').scrollIntoViewIfNeeded();
+    await expect(page.getByTestId('run-command-0')).toContainText(`-db '"my ndb"'`);
+    await page.getByTestId('run-command-0').scrollIntoViewIfNeeded();
     await shots(page, 'run-details-space');
   }
 
   // WindowMasker's -in of -infmt blastdb.
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
   await described(page, 'wm-panel', 'ready');
   await page.getByTestId('wm-param-infmt').selectOption('blastdb');
   await page.getByTestId('wm-in-files').setInputFiles([named('q"wm.nin'), named('q"wm.nsq')]);
@@ -206,7 +206,7 @@ test('a database named with a double quote is refused where it is chosen, with t
   await expect(page.getByTestId('wm-in-error')).toHaveAttribute('role', 'alert');
 
   // makeblastdb's -in of -input_type blastdb: the Input block, the check and Run LOSAT (WW4d R1).
-  await page.getByTestId('tab-makeblastdb').click();
+  await openToolTab(page, 'makeblastdb');
   await described(page, 'mk-panel', 'ready');
   await page.getByTestId('mk-param-input_type').selectOption('blastdb');
   await page.getByTestId('mk-db-files').setInputFiles([named('q"mk.nin'), named('q"mk.nsq')]);
@@ -223,7 +223,7 @@ test('a database named with a double quote is refused where it is chosen, with t
   await expect(page.getByTestId('mk-db-in-refused')).toHaveCount(0);
 
   // The Masking tab's dustmasker -in of -infmt blastdb (WW4c), a SeqDB name list as WindowMasker's (WW4d R1 probe).
-  await page.getByTestId('tab-masking').click();
+  await openToolTab(page, 'masking');
   await described(page, 'ms-panel', 'ready');
   await page.getByTestId('ms-param-infmt').fill('blastdb');
   await page.getByTestId('ms-in-files').setInputFiles([named('q"ms.nin'), named('q"ms.nsq')]);
@@ -252,7 +252,7 @@ test.describe('real engine: database names with a space are the native command l
   test.skip(NATIVE === undefined, NO_NATIVE_REASON);
 
   test('blastn -db on a folder "my dbs" and on an alias "my nslice", and BLASTN\'s Repeats database in a folder "rep dbs"', async ({ page }) => {
-    const work = mkdtempSync(join(tmpdir(), 'losat-ww4d-'));
+    const work = nativeFolder('losat-ww4d-');
     try {
       const dbSearch = join(LOSAT, 'tests/db_search');
       const nslice = filesOf(dbSearch, 'nslice');
@@ -321,12 +321,14 @@ test.describe('real engine: database names with a space are the native command l
       }
 
       // 4. Help with a database that -db cannot name (WW4d R2, L1): the words print the command line's help, which reads
-      // no database, as `losat blastn -db 'q"d/nslice' -help` does.
+      // no database, as `losat blastn -db 'q"d' -help` does.
       await page.getByTestId('param-filtering_db').uncheck();
-      copyInto(dbSearch, nslice, join(work, 'q"d'));
+      // The database is opened as files: no folder of Windows has a double quote in its name.
       await page.getByTestId('subject-source-database').check();
-      await page.getByTestId('subject-db-folder-input').setInputFiles(join(work, 'q"d'));
-      const dbRefused = `A database named "q"d/nslice" cannot be in -db: ${REASON}.`;
+      await page
+        .getByTestId('subject-db-files-input')
+        .setInputFiles(nslice.map((name) => ({ name: name.replace('nslice', 'q"d'), mimeType: 'application/octet-stream', buffer: readFileSync(join(dbSearch, name)) })));
+      const dbRefused = `A database named "q"d" cannot be in -db: ${REASON}.`;
       await expect(page.getByTestId('subject-db-refused')).toHaveText(dbRefused);
       await expect(page.getByTestId('argv-validation')).toHaveText(dbRefused);
       await page.getByTestId('param-extra').fill('-help');
@@ -336,22 +338,22 @@ test.describe('real engine: database names with a space are the native command l
       await pickRun(page, 4);
       await page.getByTestId('results-view-outputs').click();
       const [printed] = await Promise.all([page.waitForEvent('download'), page.getByTestId('export-printed').click()]);
-      const helpNative = native(['blastn', '-db', 'q"d/nslice', '-help'], work);
+      const helpNative = native(['blastn', '-db', 'q"d', '-help'], work);
       expect(helpNative.status).toBe(0);
-      expect(readFileSync((await printed.path())!).toString('utf8'), 'blastn -db \'q"d/nslice\' -help').toBe(helpNative.stdout);
+      expect(readFileSync((await printed.path())!).toString('utf8'), 'blastn -db \'q"d\' -help').toBe(helpNative.stdout);
     } finally {
       rmSync(work, { recursive: true, force: true });
     }
   });
 
   test('WindowMasker and dustmasker -infmt blastdb -in "my db/wm", and makeblastdb -out "my db" and -input_type blastdb -in "my dbs/ndb"', async ({ page }) => {
-    const work = mkdtempSync(join(tmpdir(), 'losat-ww4d-'));
+    const work = nativeFolder('losat-ww4d-');
     try {
       // 1. WindowMasker -mk_counts of a database in a folder "my db".
       const wmDb = join(LOSAT, 'tests/windowmasker/db');
       copyInto(wmDb, filesOf(wmDb, 'wm'), join(work, 'my db'));
       await openSearch(page);
-      await page.getByTestId('tab-windowmasker').click();
+      await openToolTab(page, 'windowmasker');
       await described(page, 'wm-panel', 'ready');
       await page.getByTestId('wm-param-infmt').selectOption('blastdb');
       await page.getByTestId('wm-in-folder').setInputFiles(join(work, 'my db'));
@@ -370,7 +372,7 @@ test.describe('real engine: database names with a space are the native command l
       // 2. makeblastdb -out "my db": the command line takes no name with a space there (NCBI's message, exit status 1),
       // which the check finds (`refusedByCheck`).
       const nucl = readFileSync(join(LOSAT, 'tests/dropin_corpus/ns.fna'));
-      await page.getByTestId('tab-makeblastdb').click();
+      await openToolTab(page, 'makeblastdb');
       await described(page, 'mk-panel', 'ready');
       await page.getByTestId('mk-fasta-input').fill(nucl.toString('utf8'));
       await page.getByTestId('mk-param-dbtype-nucl').check();
@@ -385,7 +387,7 @@ test.describe('real engine: database names with a space are the native command l
       // probe row makeblastdb_blastdb__quoted), which the check finds (`refusedByCheck`).
       const corpus = join(LOSAT, 'tests/dropin_corpus');
       const ndb = filesOf(corpus, 'ndb');
-      await page.getByTestId('tab-makeblastdb').click();
+      await openToolTab(page, 'makeblastdb');
       await page.getByTestId('mk-param-out').fill('copy');
       await page.getByTestId('mk-param-input_type').selectOption('blastdb');
       copyInto(corpus, ndb, join(work, 'my dbs'));
@@ -399,7 +401,7 @@ test.describe('real engine: database names with a space are the native command l
       await refusedByCheck(page, dbNative, 1, 'makeblastdb -input_type blastdb -in "my dbs/ndb"');
 
       // 4. The Masking tab's dustmasker -infmt blastdb on the database in the folder "my db" (WW4c; WW4d R1).
-      await page.getByTestId('tab-masking').click();
+      await openToolTab(page, 'masking');
       await described(page, 'ms-panel', 'ready');
       await page.getByTestId('ms-param-infmt').fill('blastdb');
       await page.getByTestId('ms-in-folder').setInputFiles(join(work, 'my db'));

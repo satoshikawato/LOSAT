@@ -428,12 +428,13 @@ pub fn database_date(volume_dates: &[&str]) -> Result<String, DateError> {
 /// `CTime` of `date` in the format `"b d, Y  H:m P"`, then `AsString` as `eISO8601_DateTimeSec`,
 /// the `last-updated` of `blastdbcmd -metadata`: `YYYY-MM-DDThh:mm:00`. `Err` with NCBI's message
 /// where the constructor throws (`CTimeException`, or `CStringException` for a number without
-/// digits).
+/// digits), in LOSAT's words: the refusal of `blastdbcmd -metadata` quotes it
+/// (`crate::wording::quoted_ncbi_message`).
 pub fn iso8601_date_time(date: &str) -> Result<String, String> {
     match iso8601(date) {
         Ok(text) => Ok(text),
         Err(ParseFailure::TimeException(exception)) => {
-            Err(String::from_utf8_lossy(exception.get_msg()).into_owned())
+            Err(crate::wording::quoted_ncbi_message(exception.get_msg()))
         }
         Err(ParseFailure::StringException(_)) => {
             Err(format!("a number of the date '{date}' has no digit"))

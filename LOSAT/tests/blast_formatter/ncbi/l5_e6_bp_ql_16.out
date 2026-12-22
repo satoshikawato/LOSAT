@@ -1,0 +1,115 @@
+<?xml version="1.0" encoding="US-ASCII"?>
+<BlastXML2
+    xmlns="http://www.ncbi.nlm.nih.gov"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema-instance"
+    xs:schemaLocation="http://www.ncbi.nlm.nih.gov http://www.ncbi.nlm.nih.gov/data_specs/schema_alt/NCBI_BlastOutput2.xsd"
+>
+<BlastOutput2>
+  <report>
+    <Report>
+      <program>blastp</program>
+      <version>BLASTP 2.17.0+</version>
+      <reference>Stephen F. Altschul, Thomas L. Madden, Alejandro A. Sch&amp;auml;ffer, Jinghui Zhang, Zheng Zhang, Webb Miller, and David J. Lipman (1997), &quot;Gapped BLAST and PSI-BLAST: a new generation of protein database search programs&quot;, Nucleic Acids Res. 25:3389-3402.</reference>
+      <search-target>
+        <Target>
+          <db>in/db/bpgb</db>
+        </Target>
+      </search-target>
+      <params>
+        <Parameters>
+          <matrix>BLOSUM62</matrix>
+          <expect>10</expect>
+          <gap-open>11</gap-open>
+          <gap-extend>1</gap-extend>
+          <filter>F</filter>
+          <cbs>2</cbs>
+        </Parameters>
+      </params>
+      <results>
+        <Results>
+          <search>
+            <Search>
+              <query-id>P0E1A2.1</query-id>
+              <query-title>one</query-title>
+              <query-len>26</query-len>
+              <hits>
+                <Hit>
+                  <num>1</num>
+                  <description>
+                    <HitDescr>
+                      <id>sp|P0E1A2.1|E1A2_TEST</id>
+                      <accession>P0E1A2</accession>
+                      <title>one</title>
+                    </HitDescr>
+                  </description>
+                  <len>40</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>55.8398</bit-score>
+                      <score>133</score>
+                      <evalue>1.14952e-18</evalue>
+                      <identity>26</identity>
+                      <positive>26</positive>
+                      <query-from>5</query-from>
+                      <query-to>30</query-to>
+                      <hit-from>5</hit-from>
+                      <hit-to>30</hit-to>
+                      <align-len>26</align-len>
+                      <gaps>0</gaps>
+                      <qseq>KKIELDDHAAHLLFSANRWEVCSKIK</qseq>
+                      <hseq>KKIELDDHAAHLLFSANRWEVCSKIK</hseq>
+                      <midline>KKIELDDHAAHLLFSANRWEVCSKIK</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+                <Hit>
+                  <num>2</num>
+                  <description>
+                    <HitDescr>
+                      <id>sp|P0E1A1.1|E1A1_TEST</id>
+                      <accession>P0E1A1</accession>
+                      <title>subject two</title>
+                    </HitDescr>
+                  </description>
+                  <len>40</len>
+                  <hsps>
+                    <Hsp>
+                      <num>1</num>
+                      <bit-score>30.8018</bit-score>
+                      <score>68</score>
+                      <evalue>8.00246e-09</evalue>
+                      <identity>23</identity>
+                      <positive>23</positive>
+                      <query-from>5</query-from>
+                      <query-to>30</query-to>
+                      <hit-from>5</hit-from>
+                      <hit-to>30</hit-to>
+                      <align-len>26</align-len>
+                      <gaps>0</gaps>
+                      <qseq>KKIELDDHAAHLLFSANRWEVCSKIK</qseq>
+                      <hseq>KKIELDAHAAHLLASANRWEACSKIK</hseq>
+                      <midline>KKIELD HAAHLL SANRWE CSKIK</midline>
+                    </Hsp>
+                  </hsps>
+                </Hit>
+              </hits>
+              <stat>
+                <Statistics>
+                  <db-num>2</db-num>
+                  <db-len>80</db-len>
+                  <hsp-len>0</hsp-len>
+                  <eff-space>2080</eff-space>
+                  <kappa>0.041</kappa>
+                  <lambda>0.267</lambda>
+                  <entropy>0.14</entropy>
+                </Statistics>
+              </stat>
+            </Search>
+          </search>
+        </Results>
+      </results>
+    </Report>
+  </report>
+</BlastOutput2>
+</BlastXML2>

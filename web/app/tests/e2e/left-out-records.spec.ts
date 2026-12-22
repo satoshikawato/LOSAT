@@ -90,7 +90,7 @@ async function shownThen(page: Page, testid: string, shot: string, browserName: 
 async function shownCommand(page: Page, run: number): Promise<string> {
   await chooseRun(page, run);
   await page.getByTestId('results-view-outputs').click();
-  await page.getByTestId('format-6').click();
+  await page.getByTestId('output-format').selectOption('6');
   await expect(page.getByTestId('result-output')).toHaveAttribute('data-shown', `${run}:6`);
   return ((await page.getByTestId('result-command').textContent()) ?? '').trim();
 }
@@ -156,7 +156,7 @@ test('a query with a record left out: the command names the file of the records 
     await expect(page.getByTestId('run-argv')).toHaveText(`blastn -query ${names.query} -subject s.fa`);
     await expect(page.getByTestId('run-input-query')).toContainText(`${names.query}: 2 records, `);
     await expect(page.getByTestId('run-input-query-from')).toHaveText('From q.fa without r2 (2 of 3 records)');
-    for (const format of [0, 6, 7]) await expect(page.getByTestId(`run-command-${format}`)).toHaveText(`${shown} -outfmt ${format}`);
+    await expect(page.getByTestId('run-command-0')).toHaveText(`${shown} -outfmt 0`);
     // The subject is the user's file as given: its row says nothing more.
     await expect(page.getByTestId('run-input-subject')).toContainText('s.fa: 3 records, ');
     await expect(page.getByTestId('run-input-subject-from')).toHaveCount(0);

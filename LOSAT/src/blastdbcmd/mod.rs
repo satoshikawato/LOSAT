@@ -22,7 +22,10 @@ mod range;
 mod retrieve;
 mod taxonomy;
 
-pub(crate) use retrieve::OutputReads;
+pub(crate) use list::list_outfmt_opens;
+pub(crate) use retrieve::{
+    bare_number_misses_gis, entry_batch_kinds, entry_kinds, EntryKinds, OutputReads,
+};
 
 use std::ffi::OsString;
 use std::io::{Read, Write};
@@ -48,11 +51,12 @@ const HELP: &str = include_str!("help.txt");
 /// blastdbcmd as NCBI's application runs it (`ncbi_app`): its `-version` states LOSAT's version
 /// where NCBI's states BLAST+'s (`CBlastDBCmdApp` sets `CBlastVersion`), its diagnostics carry the
 /// prefix `[blastdbcmd]`.
-static TOOL: Tool = Tool {
+pub(crate) static TOOL: Tool = Tool {
     program: "blastdbcmd",
     refusal_name: PROGRAM,
     help: HELP,
     post_prefix: Some("blastdbcmd"),
+    ncbi_version: crate::wording::NCBI_VERSION,
     components: &[],
     help_full: None,
     short_description: None,
@@ -79,6 +83,74 @@ pub(crate) fn run_with(
     err: &mut dyn Write,
 ) -> i32 {
     crate::ncbi_app::run_with(&TOOL, words, input, out, err, run_body)
+}
+
+/// `run_with` of LOSAT Web's run (`ncbi_app::run_in`; line WPUB item S14, 2026-12-21): the files
+/// that the run writes (`-out FILE`, `-logfile FILE`) go to `files`, and `-xmlhelp` prints NCBI's
+/// XML, as on the command line.
+pub(crate) fn run_in(
+    words: &[OsString],
+    files: &crate::report::run_files::RunFiles,
+    input: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    crate::ncbi_app::run_in(&TOOL, words, files, (input, out, err), run_body)
+}
+
+/// The checks of a blastdbcmd run up to its opening of `-out`, which comes before the database and
+/// every other input (LOSAT Web's validation of the words, `web_adapter::check_blastdbcmd`):
+/// `run_in` with the body `check_body`. The standard input is empty; the exit status, with the
+/// standard error on `err` and the file of `-logfile` to `files`.
+pub(crate) fn check_in(
+    words: &[OsString],
+    files: &crate::report::run_files::RunFiles,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    crate::ncbi_app::run_in(
+        &TOOL,
+        words,
+        files,
+        (&mut std::io::empty(), out, err),
+        check_body,
+    )
+}
+
+/// `run_body` up to where `-out` is opened, by its device (`Args::output_device`: the opening of
+/// every mode, `Args::output_file` is its stream): NCBI's error of a file that does not open, or
+/// LOSAT Web's refusal of an output that it does not write.
+fn check_body(
+    args: &Args,
+    _settings: &ApplicationSettings,
+    _stdin: &mut Cin<'_>,
+    out: &mut dyn Write,
+    diag: &mut Diag,
+) -> i32 {
+    match args.output_device("out", out) {
+        Ok(crate::ncbi_app::files::OutputDevice::Refused(reason)) => {
+            diag.refuse(&output_refusal(&reason))
+        }
+        Ok(_) => 0,
+        Err(error) => {
+            // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.hpp:177-180
+            diag.post_arg_error(error.message());
+            1
+        }
+    }
+}
+
+// No NCBI counterpart: LOSAT Web refuses a `-logfile` or `-out` that names a missing input of the
+// run, which the command line makes and then reads (line WQA D19).
+/// Which of the files that a `blastdbcmd` run with `words` makes it reads (`-entry_batch`,
+/// `-ipg_batch`, `-taxidlist`, the files of the database, a database that `-list` finds, the
+/// taxonomy files that it looks for along its search path: `taxdb.bti` and the `taxdb.btd` beside
+/// it where it prints taxonomy names, `taxonomy4blast.sqlite3` for `-taxids`/`-taxidlist`):
+/// `(for_logfile, for_out)` (`log_inputs::outputs_read_back`; `-out` is opened first).
+pub(crate) fn read_files<S: AsRef<std::ffi::OsStr> + Clone>(
+    words: &[S],
+) -> (Vec<Vec<u8>>, Vec<Vec<u8>>) {
+    crate::report::log_inputs::outputs_read_back(TOOL.program, words)
 }
 
 /// blastdbcmd's `Run` (`CBlastDBCmdApp::Run`) on the arguments that NCBI's reader read.
@@ -115,10 +187,11 @@ fn run_body(
             return diag.refuse(&output_refusal(reason));
         }
         let path = SearchPath::from_environment(settings.blastdb.as_deref());
-        let name = args
-            .bytes("db")
-            .unwrap_or(std::borrow::Cow::Borrowed(b"nr"));
         let dbtype = args.value("dbtype").unwrap_or("guess");
+        let name = match args.as_bytes("db") {
+            Ok(name) => name,
+            Err(error) => return arg_error(diag, error),
+        };
         let (db, _) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
             Ok(opened) => opened,
             Err(error) => return database_error(diag, error),
@@ -164,10 +237,13 @@ fn run_body(
     if args.given("list") {
         return list::list(args, &path, diag, out);
     }
-    // The database's name is the bytes of NCBI's `std::string`.
-    let name = args
-        .bytes("db")
-        .unwrap_or(std::borrow::Cow::Borrowed(b"nr"));
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:524-530
+    // NCBI reference (598d8ae6): c++/src/app/blastdb/blastdbcmd.cpp:360-370
+    // The database's name is the bytes of NCBI's `std::string` (its default `nr`), read where
+    // NCBI's `x_InitBlastDB` reads it: an option that excludes `-db` (`-recursive`,
+    // `-remove_redundant_dbs`, `-list_outfmt` without `-list`) is then NCBI's
+    // `eExcludedValue`.
+    let db_name = |diag: &mut Diag| args.as_bytes("db").map_err(|error| arg_error(diag, error));
     let dbtype = args.value("dbtype").unwrap_or("guess");
     let selected = ["info", "metadata", "tax_info"]
         .into_iter()
@@ -181,6 +257,10 @@ fn run_body(
         let tax_ids = match taxonomy::tax_id_list(args, &path, diag, stdin) {
             Ok(tax_ids) => tax_ids,
             Err(taxonomy::Ended(status)) => return status,
+        };
+        let name = match db_name(diag) {
+            Ok(name) => name,
+            Err(status) => return status,
         };
         let target_only = args.given("target_only");
         let list = TaxidList::Positive(tax_ids.clone());
@@ -198,6 +278,10 @@ fn run_body(
         let dbtype_protein = dbtype == "prot";
         return retrieve::process(&db, args, diag, stdin, out, Some(&tax_ids), dbtype_protein);
     }
+    let name = match db_name(diag) {
+        Ok(name) => name,
+        Err(status) => return status,
+    };
     let (db, volumes) = match open_database(&name, dbtype, &path, &|_| Ok(())) {
         Ok(opened) => opened,
         Err(error) => return database_error(diag, error),

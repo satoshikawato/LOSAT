@@ -21,7 +21,8 @@ contains.
 - Promotion: when the Owner asks, a branch `promote/<date>` at the `dev` commit to promote and
   one PR from it to `main`. It contains no change of its own (not `dev` itself as the head: each
   merge into `dev` would restart its Platform checks); they run on it once for the batch, and
-  auto-merge merges it when they pass.
+  auto-merge merges it when they pass (when it changes `.github/` or 3,000 or more files, see Merge
+  below).
 
 ## Before opening
 
@@ -33,7 +34,8 @@ contains.
    covers, the gate record paths and results, the evidence hashes, the residuals, and
    Owner-delegated choices. Then `gh pr create --base dev --head <branch> --body-file <file>`.
 4. Open the PR as a draft (`--draft`) while its content may still change: marking it ready turns
-   on auto-merge into `dev`.
+   on auto-merge into `dev` (not for a PR that changes `.github/` or 3,000 or more files:
+   `auto-merge.yml` leaves that one to a maintainer, who merges it or dispatches Auto-merge).
 
 ## A switch that joins the strict set
 
@@ -62,10 +64,25 @@ twice per improvement).
   other `DIRTY` (the `dev` ruleset does not require an up-to-date branch); only two names next to
   each other in `STRICT_SET` and the `export` block still meet, and merging `origin/dev` keeps both.
 
+## Decision records
+
+As with the changelog, a PR that adds to a decision record writes its own file next to the record:
+a Product Decision's entry or exception into `docs/product_decisions/<record>.d/<PR number>.md`, a
+row of `OWNER_DECISIONS.md`, `LINE_IDS.md` or `SWITCH_APPROVALS.md` into
+`docs/decisions/<registry>.d/<PR number>.md` (`docs/product_decisions/README.md`,
+`docs/decisions/README.md`). Open the draft PR first and name the file with its number; a new
+exception is `exception #<PR number>,` and is cited by that number from the first commit, so no
+merge renumbers it. The main files take no new entry or row: CI's `Decision fragments` step
+(`LOSAT/tests/check_decision_fragments.py`) fails a PR that adds one, or that adds a fragment named
+for another PR. Run it before the push as CI does,
+`python3 -I LOSAT/tests/check_decision_fragments.py --root . --base "$(git merge-base HEAD origin/dev)" --pr <PR number>`;
+without `--base` it checks only the fragments' names and form.
+
 ## Watch CI
 
-- `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs when `web/**`,
-  `LOSAT/src/**`, `LOSAT/Cargo.*`, or the WASI test files changed. `rust` takes 10-12 minutes
+- `ci.yml` (`rust`, `fast output regressions`) runs on every PR; `web.yml` runs its jobs when a
+  changed path matches the `pattern` of its `changes` job (`web/**`, the engine's sources and build
+  inputs, and the Web tests' inputs; its `adapter` job also on `LOSAT/tests/**`). `rust` takes 10-12 minutes
   (it waits for `rust lint`, `cargo test (build lib)`, `cargo test (build rest)` and the six shards
   `cargo test (lib k/2)` and `cargo test (rest k/4)`), `web result` 12-14, `fast output regressions`
   up to about 13 with all programs, the others less. A push to a branch without a PR starts no `web.yml`
@@ -74,12 +91,13 @@ twice per improvement).
   `dev` needs these (`rust`, `fast output regressions`, `web result`) and merges by auto-merge.
   `fast output regressions` also requires that the default run reaches the sides of the
   conditional switches that `switch_reach_expected.tsv` requires.
-- `platform-checks.yml` (`platform checks result`) runs its platform jobs only on a PR into
-  `main` (the promotion PR), when `LOSAT/src/**`, `LOSAT/Cargo.*`, `LOSAT/build.rs` or its own
-  files changed and the PR is not a draft: outputs on Linux x64, Linux arm64, Windows x64 and
-  macOS arm64 and `cargo test` on Linux arm64 and Windows. Expect 1-2 hours, most of it the one
-  macOS job waiting for a runner (GitHub runs five macOS jobs at a time for the whole account; the
-  full five-platform set runs on `main` and weekly). On a PR into `dev` it passes without jobs.
+- `platform-checks.yml` (`platform checks result`) runs its platform jobs only on a PR into `main`
+  (the promotion PR), when `LOSAT/src/**`, `LOSAT/Cargo.*`, `LOSAT/build.rs`, `LOSAT/build/**`,
+  `LOSAT/.cargo/**`, `rust-toolchain.toml` or its own files changed and the PR is not a draft:
+  outputs on Linux x64, Linux arm64, Windows x64 and macOS arm64 and `cargo test` on Linux arm64 and
+  Windows. Expect 1-2 hours, most of it the one macOS job waiting for a runner (GitHub runs five
+  macOS jobs at a time for the whole account; the full five-platform set runs on `main` and weekly).
+  On a PR into `dev` it passes without jobs.
 - A PR into `dev` that another merge made `DIRTY` merges `origin/dev`, runs its gates again and
   pushes (no force); its checks take minutes, so several PRs of one program may be ready at once.
   Do not merge `origin/dev` into a PR that has no conflict.
@@ -101,10 +119,14 @@ twice per improvement).
 ## Merge
 
 - A PR into `dev` merges by auto-merge when its checks pass (`auto-merge.yml` turns it on when the
-  PR is opened as ready or marked ready). A session merges by hand only when its instruction says
-  so, with CI green: `gh pr merge <n> --merge --match-head-commit <full sha>`.
+  PR is opened as ready or marked ready; not for a PR that changes `.github/` or 3,000 or more
+  files, which a maintainer merges or dispatches Auto-merge for). A session merges by hand only
+  when its instruction says so, with CI green: `gh pr merge <n> --merge --match-head-commit <full sha>`.
+- A push that changes the PR's files under `.github/` turns auto-merge off
+  (`auto-merge-recheck.yml`). Only the Owner turns it on again: ask, and do not arm it yourself.
 - The promotion PR (`promote/<date>` to `main`) is opened only on the Owner's request; it merges
-  by auto-merge unless the Owner turns that off.
+  by auto-merge unless the Owner turns that off (when it changes `.github/` or 3,000 or more files,
+  a maintainer merges it or dispatches Auto-merge).
 - A PR that changes agent instructions, skills, settings, product decisions (`docs/product_decisions/`),
   or `AGENTS.md` waits for the Owner's merge.
 

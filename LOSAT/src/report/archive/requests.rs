@@ -26,9 +26,6 @@ pub(crate) trait RequestRecord {
     /// line as read, else `>` and the title); a query of `-parse_deflines` with an id that is not
     /// local also as the Seq-loc of its searched interval (`seq_loc`).
     fn bioseq(&self, protein: bool) -> BioseqInput<'_>;
-    /// The ids that `-parse_deflines` read of the record (`None`: a record without them), by which
-    /// the archive's scope looks it up (`db_subject::archive_listed`).
-    fn scope_ids(&self) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds>;
     /// The number of letters searched (those of a `-query_loc` interval).
     fn searched_len(&self) -> usize;
     /// The lower-case runs `[from, to]` of the whole record (those of `-lcase_masking`), in the
@@ -51,22 +48,18 @@ impl RequestRecord for crate::blastinput::fasta_reader::FastaRecord {
         }
     }
 
-    fn scope_ids(&self) -> Option<&crate::blastinput::fasta_reader::believed::BelievedIds> {
-        self.believed()
-    }
-
     fn searched_len(&self) -> usize {
         self.sequence.len()
     }
 
     fn lowercase_runs(&self) -> Vec<(i32, i32)> {
-        crate::algorithm::common::masks::lowercase_runs(self.archive_letters())
+        self.archive_lowercase_runs()
     }
 
     fn mask(&self, frame: Frame, intervals: Vec<(i32, i32)>) -> MaskEntry {
         MaskEntry {
             id: self.local_id.clone(),
-            best: self.believed().map(|ids| ids.best.clone()),
+            best: self.seq_loc_believed().map(|ids| ids.best.clone()),
             frame,
             intervals,
         }
@@ -130,16 +123,92 @@ pub(crate) struct RequestPolicy {
     pub lcase: Option<LcaseFrames>,
 }
 
+/// The queries that NCBI's scope finds for `-subject` records whose places the archive gives
+/// their Bioseqs (line RG-XT item X7-6c, `RunRequests::with_found`): the run's
+/// `SubjectFinds::archived` (the record's subject index, the query's number in the scope, which is
+/// its input record's) and the input records `R` that hold those queries (the readers' records,
+/// BLASTX's own: `RequestRecord`). The default holds none (an ordinary run, `-db`).
+pub(crate) struct FoundQueries<'a, R = crate::blastinput::fasta_reader::FastaRecord> {
+    pub archived: &'a [(u32, usize)],
+    pub records: FoundRecords<'a, R>,
+}
+
+impl<R> Clone for FoundQueries<'_, R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R> Copy for FoundQueries<'_, R> {}
+
+impl<R> Default for FoundQueries<'_, R> {
+    fn default() -> Self {
+        FoundQueries {
+            archived: &[],
+            records: FoundRecords::default(),
+        }
+    }
+}
+
+/// The input records that hold the queries of `FoundQueries::archived`, by their numbers.
+pub(crate) enum FoundRecords<'a, R = crate::blastinput::fasta_reader::FastaRecord> {
+    /// The input records from the number `.1` on (a run's, a call's or a batch's).
+    From(&'a [R], usize),
+    /// Input records kept apart, by number ascending (BLASTN's records of the batches taken out of
+    /// a store that a later batch's finds read, `TakenFindRecords::related`; BLASTX's of the run's
+    /// first batch, `SubjectRecords::archived_queries`).
+    Kept(&'a [(usize, R)]),
+}
+
+impl<R> Clone for FoundRecords<'_, R> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<R> Copy for FoundRecords<'_, R> {}
+
+impl<R> Default for FoundRecords<'_, R> {
+    fn default() -> Self {
+        FoundRecords::From(&[], 0)
+    }
+}
+
+impl<'a, R> FoundRecords<'a, R> {
+    /// The input record numbered `item`, `None` where these records do not hold it.
+    pub(crate) fn get(self, item: usize) -> Option<&'a R> {
+        match self {
+            FoundRecords::From(records, first) => records.get(item.checked_sub(first)?),
+            FoundRecords::Kept(kept) => kept
+                .binary_search_by_key(&item, |&(at, _)| at)
+                .ok()
+                .map(|at| &kept[at].1),
+        }
+    }
+}
+
+impl<'a, R: RequestRecord + 'a> FoundQueries<'a, R> {
+    /// `requests` with the found queries' Bioseqs in their records' places.
+    pub(crate) fn requests(self, requests: RunRequests<'a>) -> RunRequests<'a> {
+        requests.with_found(self.archived, |item| self.records.get(item))
+    }
+}
+
 /// The requests of a run's query batches (or of the batches of one call that writes their
 /// archives): the policy, the `-subject` records as the Bioseqs that every request holds (made
-/// once; `None` for `-db`), the record that the archive lists in each one's place (`listed`) and
-/// the PSSM of a PSSM query (`with_pssm_query`).
+/// once; `None` for `-db`), the record that the archive lists in each one's place (`with_listing`),
+/// the found queries' Bioseqs in the places of the records the scope finds as queries (`with_found`)
+/// and the PSSM of a PSSM query (`with_pssm_query`).
 pub(crate) struct RunRequests<'a> {
     policy: RequestPolicy,
     subjects: Vec<BioseqInput<'a>>,
-    /// `db_subject::archive_listed` of the `-subject` records (empty for `-db`, and where it
-    /// refuses, which the run's refusal of the archive reports before it writes).
-    listed: Vec<usize>,
+    /// The run's `db_subject::archive_listed` of the `-subject` records, which the archive writes
+    /// (`with_listing`); each record its own for the search strategy and for `-db`.
+    listed: &'a crate::report::db_subject::ArchiveListing,
+    /// The found queries' Bioseqs for the archive's slots of the `-subject` records that the scope
+    /// finds as a query (`with_found`): the found records only, by subject index ascending; empty
+    /// (no allocation) in an ordinary run.
+    found: Vec<(u32, BioseqInput<'a>)>,
     /// The PSSM that every request holds in place of the batch's queries (`with_pssm_query`).
     pssm: Option<Arc<PssmWithParameters>>,
 }
@@ -148,12 +217,12 @@ impl<'a> RunRequests<'a> {
     /// The requests of a run of `policy`, with the `-subject` records `subjects` (`None` for `-db`),
     /// whose Bioseqs are made here once for every request.
     pub(crate) fn new<R: RequestRecord>(policy: RequestPolicy, subjects: Option<&'a [R]>) -> Self {
-        let subjects = subjects.unwrap_or_default();
-        let records: Vec<_> = subjects.iter().map(R::scope_ids).collect();
         RunRequests {
             policy,
-            listed: crate::report::db_subject::archive_listed(&records, "").unwrap_or_default(),
+            listed: crate::report::db_subject::ArchiveListing::own(),
+            found: Vec::new(),
             subjects: subjects
+                .unwrap_or_default()
                 .iter()
                 .map(|record| BioseqInput {
                     seq_loc: None,
@@ -162,6 +231,48 @@ impl<'a> RunRequests<'a> {
                 .collect(),
             pssm: None,
         }
+    }
+
+    /// The requests of the archive of a run whose `-subject` records the archive lists as
+    /// `listing` (the run's `db_subject::archive_listed`, which the run checked before the search).
+    pub(crate) fn with_listing(
+        mut self,
+        listing: &'a crate::report::db_subject::ArchiveListing,
+    ) -> Self {
+        self.listed = listing;
+        self
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471
+    /// The requests of the archive of a run whose `-subject` records the scope finds as queries
+    /// (`archived`: `SubjectFinds::archived`, resolved for the run's first batch): the archive
+    /// writes the found query's Bioseq in each such record's place, as NCBI's scope gives it for
+    /// the record's id. `query(item)` is the run's input record numbered `item`, the one that
+    /// `SubjectFinds::resolve` judged (it outlives the requests); its Bioseq has the query's own
+    /// molecule and no `-query_loc` interval. Every batch's archive of the call lists the same
+    /// ones (NCBI probe P4 of line RG-XT item X7-6c: a later batch's archive too).
+    pub(crate) fn with_found<R: RequestRecord + 'a>(
+        mut self,
+        archived: &[(u32, usize)],
+        query: impl Fn(usize) -> Option<&'a R>,
+    ) -> Self {
+        self.found = archived
+            .iter()
+            .filter_map(|&(subject, item)| {
+                let record = query(item);
+                // A found query that the caller does not hold would leave the record's own
+                // Bioseq in its place, which NCBI does not write.
+                debug_assert!(record.is_some(), "the found query {item} is held");
+                Some((
+                    subject,
+                    BioseqInput {
+                        seq_loc: None,
+                        ..record?.bioseq(self.policy.query_protein)
+                    },
+                ))
+            })
+            .collect();
+        self
     }
 
     // NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:338-340
@@ -189,7 +300,8 @@ impl<'a> RunRequests<'a> {
             return each(&RequestInputs {
                 queries: RequestQueries::Pssm(pssm),
                 subjects: &self.subjects,
-                listed_subjects: &self.listed,
+                listed_subjects: self.listed,
+                found_subjects: &self.found,
                 required: None,
                 lcase_masks: &[],
             });
@@ -199,15 +311,20 @@ impl<'a> RunRequests<'a> {
             .map(|record| record.bioseq(self.policy.query_protein))
             .collect();
         // NCBI reference (598d8ae6): c++/src/algo/blast/api/search_strategy.cpp:587-605
-        // `RequiredStart` / `RequiredEnd`: the interval of the batch's first query when a range
-        // cut it to less than its record.
+        // `RequiredStart` / `RequiredEnd`: the interval of the batch's first query when its length
+        // is not that of the request's first Bioseq (whose letters are the whole ones of the
+        // Bioseq that the scope holds for the query's id): a range cut it to less than its
+        // record, or the query repeats an earlier record's ids (`query_batch::RepeatQuery`: that
+        // record's Bioseq) and its interval has another length (NCBI BLAST+ 2.17.0, probe 4 of
+        // line RG-KB item 7d: `>q1` of 80 letters first in the second batch of a `-subject` search
+        // after `>q1` of 30 in the first, `RequiredEnd 79`).
         let required = queries
             .first()
-            .zip(first_placement)
-            .and_then(|(query, placement)| {
+            .zip(query_inputs.first())
+            .and_then(|(query, input)| {
+                let offset = first_placement.map_or(0, |placement| placement.offset);
                 let cut = query.searched_len();
-                (cut != placement.length)
-                    .then_some((placement.offset as i32, (placement.offset + cut) as i32 - 1))
+                (cut != input.letters.len()).then_some((offset as i32, (offset + cut) as i32 - 1))
             });
         let lcase_masks = self
             .policy
@@ -216,7 +333,8 @@ impl<'a> RunRequests<'a> {
         each(&RequestInputs {
             queries: RequestQueries::Bioseqs(&query_inputs),
             subjects: &self.subjects,
-            listed_subjects: &self.listed,
+            listed_subjects: self.listed,
+            found_subjects: &self.found,
             required,
             lcase_masks: &lcase_masks,
         })

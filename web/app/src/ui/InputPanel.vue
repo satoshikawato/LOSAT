@@ -34,7 +34,10 @@ import {
   dbMaskMissingMessage,
   dbMaskPlaceholder,
   dbMaskState,
+  isDatabaseFilterSet,
+  isWindowMaskerTaxidActive,
   noTaxidExpansionConflicts,
+  windowMaskerTaxidBlockers,
   type DatabaseFilterField,
   type DbMaskMode,
 } from '../domain/blast-db';
@@ -243,28 +246,36 @@ const noTaxidConflicts = computed(() =>
 );
 const noTaxidChecked = computed(() => props.state.database.filterValues[NO_TAXID_EXPANSION_FLAG] === true);
 const noTaxidConflictActive = computed(() => noTaxidChecked.value && noTaxidConflicts.value.length > 0);
+/** The taxonomy lists set beside BLASTN's `-window_masker_taxid`, with which NCBI refuses each of them. */
+const taxidListConflicts = computed(() =>
+  isWindowMaskerTaxidActive(props.state.program, props.state.values[props.state.program])
+    ? windowMaskerTaxidBlockers(props.state).filter((flag) => flag !== NO_TAXID_EXPANSION_FLAG)
+    : [],
+);
 
 function dbFilterId(flag: string): string {
   return `db-filter-${flag.slice(1)}`;
 }
-function isDbFilterSet(field: { readonly flag: string; readonly kind: string }): boolean {
-  if (field.kind === 'file') return props.state.database.filterFiles[field.flag] !== undefined;
-  const val = props.state.database.filterValues[field.flag];
-  return field.kind === 'flag' ? val === true : typeof val === 'string' && val.trim() !== '';
+/** The message of a filter that cannot stay as it is: the engine's refusal of the argv, or the note under the filter. */
+function dbRefusalId(flag: string): string | undefined {
+  if (formModel.value.refusal?.flags.has(flag) === true) return REFUSAL_ID;
+  return taxidListConflicts.value.includes(flag) ? `${dbFilterId(flag)}-conflict` : undefined;
 }
 function dbRefusedMark(flag: string) {
-  return refusedMark(formModel.value.refusal?.flags.has(flag) === true, REFUSAL_ID);
+  const refusalId = dbRefusalId(flag);
+  return refusedMark(refusalId !== undefined, refusalId);
 }
 function dbFileButtonAria(flag: string): { readonly 'aria-invalid'?: 'true'; readonly 'aria-describedby': string } {
   const labelId = `${dbFilterId(flag)}-label`;
-  return formModel.value.refusal?.flags.has(flag) === true
-    ? { 'aria-invalid': 'true', 'aria-describedby': `${labelId} ${REFUSAL_ID}` }
+  const refusalId = dbRefusalId(flag);
+  return refusalId !== undefined
+    ? { 'aria-invalid': 'true', 'aria-describedby': `${labelId} ${refusalId}` }
     : { 'aria-describedby': labelId };
 }
 const activeDbFilterCount = computed(
   () =>
     (hasDbMasking.value && dbMask.value.mode !== 'none' ? 1 : 0) +
-    dbFilterGroups.value.flatMap((group) => group.fields).filter(isDbFilterSet).length,
+    dbFilterGroups.value.flatMap((group) => group.fields).filter((field) => isDatabaseFilterSet(field, props.state.database)).length,
 );
 
 const dbFiltersOpen = ref(false);
@@ -272,6 +283,7 @@ const hasDbFilterRefusal = computed(
   () =>
     isDatabase.value &&
     (noTaxidConflictActive.value ||
+      taxidListConflicts.value.length > 0 ||
       [...(formModel.value.refusal?.flags ?? [])].some((flag) => ALL_DB_FILTER_FLAGS.has(flag))),
 );
 watch(
@@ -467,7 +479,6 @@ function onDrop(event: DragEvent): void {
               <button type="button" class="link" data-testid="query-file-remove" @click="draft.setQueryFile(undefined)">Remove</button>
             </template>
           </div>
-          <p class="db-privacy muted">Read locally in this browser; nothing is uploaded.</p>
         </div>
       </div>
 
@@ -626,7 +637,7 @@ function onDrop(event: DragEvent): void {
               v-for="field in group.fields"
               :key="field.flag"
               class="param-row"
-              :class="{ changed: isDbFilterSet(field) }"
+              :class="{ changed: isDatabaseFilterSet(field, state.database) }"
             >
               <component
                 :is="field.kind === 'file' ? 'span' : 'label'"
@@ -634,9 +645,9 @@ function onDrop(event: DragEvent): void {
                 :for="field.kind === 'file' ? undefined : dbFilterId(field.flag)"
                 class="param-label"
               >
-                <span v-if="isDbFilterSet(field)" class="changed-mark" aria-hidden="true">♦</span>
+                <span v-if="isDatabaseFilterSet(field, state.database)" class="changed-mark" aria-hidden="true">♦</span>
                 {{ field.label }} <span class="flag">{{ field.flag }}</span>
-                <span v-if="isDbFilterSet(field)" class="visually-hidden">, set</span>
+                <span v-if="isDatabaseFilterSet(field, state.database)" class="visually-hidden">, set</span>
               </component>
               <div class="param-control">
                 <span v-if="field.kind === 'file'" class="file-pick">
@@ -649,7 +660,7 @@ function onDrop(event: DragEvent): void {
                     >
                       Change file…
                     </button>
-                    <span :class="dbOptionHelp(field.flag) ? 'hint-line' : undefined">
+                    <span :class="dbOptionHelp(field.flag) ? 'hint-line' : 'text-line'">
                       <span class="file-name" :data-testid="`${dbFilterId(field.flag)}-name`">
                         {{ state.database.filterFiles[field.flag]!.name }} ({{ formatBytes(state.database.filterFiles[field.flag]!.size) }})
                       </span><wbr />
@@ -749,6 +760,15 @@ function onDrop(event: DragEvent): void {
                     :text="dbOptionHelp(field.flag)"
                   />
                 </span>
+                <p
+                  v-if="taxidListConflicts.includes(field.flag)"
+                  :id="`${dbFilterId(field.flag)}-conflict`"
+                  class="error db-conflict-note"
+                  role="alert"
+                  :data-testid="`${dbFilterId(field.flag)}-conflict`"
+                >
+                  Incompatible with <code>-window_masker_taxid</code>.
+                </p>
               </div>
             </div>
           </div>

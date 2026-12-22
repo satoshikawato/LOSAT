@@ -1,5 +1,7 @@
 # Product Decision: blastdbcmd outputs that NCBI gets wrong
 
+New entries go into `PD-LOSAT-BLASTDBCMD-DEVIATIONS.d/<pull request number>.md`, one file per pull request ([README.md](README.md)); this file takes none.
+
 - Decision ID: `PD-LOSAT-BLASTDBCMD-DEVIATIONS`
 - Version: 1.5
 - Date: 2026-10-30 (this record; items 1 and 2 served by `losat blastdbcmd` from the pull

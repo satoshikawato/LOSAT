@@ -70,6 +70,8 @@ as `NULL` outside a skip (`docs/manual/src/refusals-edge-cases.md`).
 
 `ps15b2_tk_other_stdaa.asn.gz`: `ps4_tk_paja.asn.gz` with its query's Seq-inst molecule `aa` changed to `other` (the first `mol aa,`; ncbistdaa letters), gzipped; the PSSM query of rows `db.ps15b2.p.othr.crash.*`, `.open.*`, `.prow.*`, `.loop.*` and `.past.*` (line PS, PS15b-2 fix 1).
 
+`ps15b7_lk_q2.asn.gz`: NCBI's PSSM of `LOSAT/tests/db_search/multidb/lk_q2.faa` against `lkH lkS lkT` there (`-num_iterations 1 -save_pssm_after_last_round -out_pssm`, official NCBI BLAST+ 2.17.0 Linux build), gzipped; the PSSM query of row `db.ps15b7.lk.q2.pssm.it1.16` (line PS, PS15b-7).
+
 `d3c_r_<case>.asn.gz` (6 text files): the inputs of the rows `db.ptr.ps.o11.r_<case>*` (line RG item D3c-3c) in
 `tests/db_search_manifest/psiblast.ptr.tsv`: `../db_search/db.ps.asn.rnd.6.asn` with an element stated as `NULL` in a
 list of its query that NCBI's object manager does not read and that holds no type the XML archive writer of LOSAT
@@ -77,6 +79,13 @@ cannot write yet (Seq-hist replaces ids, alone and second, and assembly; Seq-ext
 that NCBI's `-outfmt 11` stops at the element in its three streams (ASN.1 text, XML, binary). They were made by
 `remaining-gaps-20261112/D/d3/c3c/tools/gen_probeA2.py` (official NCBI BLAST+ 2.17.0 Linux build, `-num_threads 1`,
 probe `c3c/probeA2/`).
+
+`d65_dl3_f_dbxref_null.asn.gz`: the input of the rows `db.ptr.ps.d65.dl3.*` (line WQA-AR item D65, 2026-12-08) in
+`tests/db_search_manifest/psiblast.ptr.tsv`: `d3b_f_dbxref_null.asn.gz` with a pub descriptor after the query's title whose
+author list (the delayed member `names`) is written over 4 lines, gzipped (`gzip -n -9`). NCBI writes that member's bytes as
+it read them and leaves their 3 ends of line out of the line of its post. Made by `web-qa-20261119/fix-d65/p/mk_inputs.py`
+(`P_k3.asn`; probe P-D65, official NCBI BLAST+ 2.17.0 Linux build). `../../archive_replaced/in/pssm_dl3.asn` is this file
+without its `NULL` element.
 
 `ps7b_allx_ratios.asn`: a 10-residue all-X protein query with frequency ratios only (`intermediateData.freqRatios`, no `finalData`), hand-written for `db.ps7b.inpssm.allx_ratios.B45.6` and `db.ps7b.tbn.allx_ratios.B45.6` (line PS, item PS7b) to test NCBI's ungapped-before-gapped score-block error order in `PsiBlastComputePssmScores` when `-matrix BLOSUM45` does not support 11/1.
 
@@ -94,3 +103,10 @@ tests/fasta/strategy/substart_s.faa -window_size 0 -word_size 3 -threshold 1 -ev
 -num_iterations 1 -save_pssm_after_last_round -out_pssm` under valgrind (`valgrind -q`; natively NCBI crashes in that
 round, PD-LOSAT-NCBI-DEFECTS exception 3), gzipped (`gzip -n -9`); LOSAT writes the same bytes. Its `-in_pssm` search
 of the same subject is `db.psp1.inpssm.6.reject` (line PS, item PSP1).
+
+`x76_kco1.asn.gz`: NCBI BLAST+ 2.17.0's `-out_pssm` of `psiblast -query tests/db_search/x76/qpp_own_lcl_1.faa -subject
+kcp.fa -outfmt 11 -num_iterations 2 -evalue 1e-10 -parse_deflines -num_threads 1`, where kcp.fa is
+tests/db_search/x76/kcp.fa with the subject record ids that collide with the queries renamed (NCBI exits 3 after round 1,
+`Empty reference for CSearchDatabase.`, and writes the PSSM), gzipped (`gzip -9 -n`): the PSSM query `lcl|kco1` of row
+`db.x76.psiblast.inpssm.f11.reject`, whose search of tests/db_search/x76/kcp.fa finds the subject record `lcl|kco1` as
+that query (line RG-XT item X7-6c, 2026-12-15).

@@ -28,7 +28,21 @@ import { exampleById } from '../../src/domain/examples';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { navigate } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
-import { described, fasta, openFiles, openParameters, openSearch, paste, pickRun, program, runMessage, submit, waitStatus } from './support/search';
+import {
+  checked,
+  described,
+  fasta,
+  openFiles,
+  openParameters,
+  openSearch,
+  openToolTab,
+  paste,
+  pickRun,
+  program,
+  runMessage,
+  submit,
+  waitStatus,
+} from './support/search';
 
 const ENGINE_ONLY = 'the FakeEngine build has no engine modules nor Engine worker: the engine build runs this test';
 const RELOAD = 'Reload the page.';
@@ -240,10 +254,10 @@ for (const how of ['network error', 500] as const) {
   const why = how === 'network error' ? 'network error' : `HTTP ${how}`;
   test(`the page says that LOSAT could not download its engine file (${why}), and no input is blamed`, async ({ page }) => {
     test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
-    await failRequests(page, /^\/engine\/losat-web-serial-[^/]*\.wasm$/, how);
+    await failRequests(page, /^\/engine\/losat-web-serial-[^/]*\.wasm\.gzip$/, how);
     await openSearch(page);
     const sentence = new RegExp(
-      `^LOSAT could not download its engine file /engine/losat-web-serial-[0-9a-f]+\\.wasm \\(${why}\\)\\. Reload the page\\.$`,
+      `^LOSAT could not download its engine file /engine/losat-web-serial-[0-9a-f]+\\.wasm\\.gzip \\(${why}\\)\\. Reload the page\\.$`,
     );
     await expect(page.getByTestId('losat-unavailable')).toHaveText(sentence);
     await expect(page.getByTestId('losat-unavailable')).toHaveAttribute('role', 'alert');
@@ -262,7 +276,7 @@ test('once the engine file downloads after a failed download, the page no longer
   // The first request for the serial module fails, as a network glitch at load does; the next ones are answered.
   let requests = 0;
   await page.context().route(
-    (url) => /^\/engine\/losat-web-serial-[^/]*\.wasm$/.test(url.pathname),
+    (url) => /^\/engine\/losat-web-serial-[^/]*\.wasm\.gzip$/.test(url.pathname),
     (route) => (++requests === 1 ? route.abort('failed') : route.continue()),
   );
   const away = await stubExampleHost(page);
@@ -286,11 +300,11 @@ test('once the engine file downloads after a failed download, the page no longer
 // The third review of D1 and D2, M1 (2026-11-19): with the inputs pasted while the engine file could not be downloaded,
 // Run LOSAT and the Examples were refused at once with "Reload the page", and asked nothing, also once the file could
 // be downloaded: a reload would have lost the pasted inputs, though one more request read them.
-/** The serial engine file: its requests fail, wait (`held`, until the test answers them) or download, by `mode`. */
-async function engineFile(page: Page) {
+/** The engine file (`name`: the serial one alone): its requests fail, wait (`held`, until the test answers them) or download, by `mode`. */
+async function engineFile(page: Page, name = /^\/engine\/losat-web-serial-[^/]*\.wasm\.gzip$/) {
   const file = { mode: 'fail' as 'fail' | 'hold' | 'pass', refused: 0, passed: 0, held: [] as Route[] };
   await page.context().route(
-    (url) => /^\/engine\/losat-web-serial-[^/]*\.wasm$/.test(url.pathname),
+    (url) => name.test(url.pathname),
     async (route) => {
       if (file.mode === 'hold') file.held.push(route);
       else if (file.mode === 'pass') {
@@ -350,6 +364,190 @@ for (const press of ['Run LOSAT', 'an Example'] as const) {
   });
 }
 
+// The same on the tool tabs (line WPUB, 2026-12-21): a .gz that was not read was never read again, and the refusal of the
+// press stood for every later press until an option changed, also once the engine file could be downloaded.
+test('Run LOSAT on the Masking tab reads the opened .gz again once the engine file can be downloaded, and is not refused', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+  test.setTimeout(120_000);
+  const file = await engineFile(page);
+  await openSearch(page);
+  await openToolTab(page, 'masking');
+  await described(page, 'ms-panel', 'failed');
+  await page.getByTestId('ms-fasta-files').setInputFiles({ name: 'q.fa.gz', mimeType: 'application/gzip', buffer: gzipSync(QUERY) });
+  // The page says what is unavailable, and the file is not blamed.
+  await expect(page.getByTestId('ms-fasta-list').locator('[data-status="failed"]')).toHaveCount(1, { timeout: 15_000 });
+  const line = (await page.getByTestId('losat-unavailable').textContent())!.trim();
+  await page.getByTestId('ms-run-losat').click();
+  await expect(page.getByTestId('ms-message')).toHaveText(line, { timeout: 15_000 });
+  await expect(page.getByTestId('ms-run-losat')).toHaveText('Run LOSAT');
+  await expect(page.getByTestId('ms-fasta-unread-0')).toHaveText('Not read.');
+
+  // The connection is back; nothing is edited.
+  file.mode = 'pass';
+  await page.getByTestId('ms-run-losat').click();
+  await waitStatus(page, 1, 'completed', 60_000);
+  await openToolTab(page, 'masking');
+  await expect(page.getByTestId('ms-fasta-name-0')).toHaveText('q.fa');
+  await expect(page.getByTestId('ms-fasta-unread-0')).toHaveCount(0);
+  await expect(page.getByTestId('ms-message')).toHaveCount(0);
+  await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+});
+
+/**
+ * Counts how often each of `testIds`, which the page holds now, leaves it (the function returned reads the counts): a message
+ * that goes and comes back, or an alert that is said again, is no sentence that holds.
+ */
+async function watchLeaving(page: Page, testIds: readonly string[]): Promise<() => Promise<Record<string, number>>> {
+  for (const id of testIds) await expect(page.getByTestId(id)).toHaveCount(1);
+  await page.evaluate((ids) => {
+    const left: Record<string, number> = Object.fromEntries(ids.map((id) => [id, 0]));
+    const there = new Map(ids.map((id) => [id, document.querySelector(`[data-testid="${id}"]`)]));
+    new MutationObserver(() => {
+      for (const id of ids) {
+        const now = document.querySelector(`[data-testid="${id}"]`);
+        if (there.get(id) && now !== there.get(id)) left[id]!++;
+        there.set(id, now);
+      }
+    }).observe(document.body, { childList: true, subtree: true });
+    (globalThis as { __left?: Record<string, number> }).__left = left;
+  }, testIds);
+  return () => page.evaluate(() => (globalThis as { __left?: Record<string, number> }).__left!);
+}
+
+// The review of the messages of a press (line WPUB, 2026-12-21): the message of WindowMasker left the form as soon as LOSAT
+// was asked again, by an edit on the Masking tab or by an Example, though LOSAT was still unavailable, and did not come back.
+test('what Run LOSAT on the WindowMasker tab says stays while other parts of the page ask LOSAT again, until LOSAT answers', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+  test.setTimeout(120_000);
+  const file = await engineFile(page);
+  const away = await stubExampleHost(page);
+  // The Data worker, which reads the options, has the engine file; then the file cannot be downloaded for the checks of the
+  // tool tabs (the Engine worker), the first of which is asked as the tab opens.
+  file.mode = 'pass';
+  await openSearch(page);
+  await described(page, 'search-panel', 'ready');
+  file.mode = 'fail';
+  await openToolTab(page, 'windowmasker');
+  await described(page, 'wm-panel', 'ready');
+  await page.getByTestId('wm-fasta-input').fill(QUERY);
+  await checked(page, 'wm-panel', 'unavailable');
+  const line = (await page.getByTestId('losat-unavailable').textContent())!.trim();
+  expect(line).toContain(RELOAD);
+  await page.getByTestId('wm-run-losat').click();
+  await expect(page.getByTestId('wm-message')).toHaveText(line, { timeout: 15_000 });
+  await expect(page.getByTestId('wm-run-losat')).toHaveText('Run LOSAT');
+  const left = await watchLeaving(page, ['losat-unavailable', 'wm-message']);
+
+  // The Masking tab, whose check found the same, asks for it again at an edit.
+  await openToolTab(page, 'masking');
+  await described(page, 'ms-panel', 'ready');
+  await page.getByTestId('ms-fasta-input').fill(QUERY);
+  await checked(page, 'ms-panel', 'unavailable');
+  const before = file.refused;
+  await page.getByTestId('ms-fasta-input').fill(`${QUERY}ACGT\n`);
+  await expect.poll(() => file.refused).toBeGreaterThan(before);
+  await checked(page, 'ms-panel', 'unavailable');
+  expect(await left()).toEqual({ 'losat-unavailable': 0, 'wm-message': 0 });
+
+  // An Example asks every form again: WindowMasker's check is on its way until the engine file is refused once more.
+  await page.getByTestId('tab-search').click();
+  file.mode = 'hold';
+  await page.getByTestId('example-refseq-16s-bacteria').click();
+  await expect.poll(() => file.held.length).toBeGreaterThan(0);
+  expect(await left()).toEqual({ 'losat-unavailable': 0, 'wm-message': 0 });
+  file.mode = 'fail';
+  for (const route of file.held.splice(0)) await route.abort('failed');
+  await expect(page.getByTestId('example-error')).toHaveText(line, { timeout: 15_000 });
+  await checked(page, 'wm-panel', 'unavailable');
+  expect(await left()).toEqual({ 'losat-unavailable': 0, 'wm-message': 0 });
+  expect(away).toEqual([]);
+
+  // The connection is back: the next Example is loaded, and nothing says to reload the page any more.
+  file.mode = 'pass';
+  await page.getByTestId('example-refseq-16s-bacteria').click();
+  await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna', { timeout: 30_000 });
+  await checked(page, 'wm-panel', 'ok');
+  await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+  await expect(page.getByTestId('wm-message')).toHaveCount(0);
+  expect(await left()).toEqual({ 'losat-unavailable': 1, 'wm-message': 1 });
+});
+
+// The second review of the messages of a press, finding 1 (2026-12-21): the search form had no problem of its own, so its run
+// made no other form ask again, and the page went on with "Reload the page; the results of this session are then lost" above
+// the results of a search that had completed. The self-test shows as a run does that LOSAT works.
+for (const what of ['a search', 'the self-test'] as const) {
+  test(`once ${what} runs, the page no longer says to reload for a tool tab that was opened while the engine file could not be downloaded`, async ({ page }) => {
+    test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+    test.setTimeout(120_000);
+    const file = await engineFile(page);
+    file.mode = 'pass';
+    await openSearch(page);
+    await described(page, 'search-panel', 'ready');
+    // The network is away for a moment, as the user opens the WindowMasker tab.
+    file.mode = 'fail';
+    await openToolTab(page, 'windowmasker');
+    await described(page, 'wm-panel', 'ready');
+    await checked(page, 'wm-panel', 'unavailable');
+    file.mode = 'pass';
+    await page.getByTestId('tab-search').click();
+    await pasteBoth(page);
+    await expect(page.getByTestId('losat-unavailable')).toContainText(RELOAD);
+    if (what === 'a search') {
+      await submit(page);
+      await waitStatus(page, 1, 'completed', 60_000);
+    } else {
+      await page.getByTestId('self-test').click();
+      await page.getByTestId('self-test-start').click();
+      await expect(page.getByTestId('self-test-summary')).toContainText(/^All \d+ searches gave/, { timeout: 60_000 });
+    }
+    await checked(page, 'wm-panel', 'ok');
+    await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
+  });
+}
+
+// The third review of the messages of a press, finding 1 (2026-12-21): the alert went as the queue took a run, and came back as
+// that run failed, its engine file still not downloaded. The queue takes a tool's run behind another run without a check, and
+// that run said "Running" before its engine file was asked for.
+test('"Reload the page" stays while a search and the Masking run queued behind it fail, as the engine file still does not download', async ({ page }) => {
+  test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
+  test.setTimeout(120_000);
+  const file = await engineFile(page, /^\/engine\/losat-web-(serial|threads)-[^/]*\.wasm\.gzip$/);
+  file.mode = 'pass';
+  await openSearch(page);
+  await described(page, 'search-panel', 'ready');
+  file.mode = 'fail';
+  await openToolTab(page, 'windowmasker');
+  await described(page, 'wm-panel', 'ready');
+  await checked(page, 'wm-panel', 'unavailable');
+  await openToolTab(page, 'masking');
+  await described(page, 'ms-panel', 'ready');
+  await page.getByTestId('ms-fasta-input').fill(QUERY);
+  await checked(page, 'ms-panel', 'unavailable');
+  await page.getByTestId('tab-search').click();
+  await pasteBoth(page);
+  await expect(page.getByTestId('argv-validation')).toHaveAttribute('data-state', 'ok');
+  const left = await watchLeaving(page, ['losat-unavailable']);
+
+  // The search waits for its engine file; an edit on WindowMasker asks LOSAT again behind it, and Masking is queued.
+  file.mode = 'hold';
+  await submit(page);
+  await expect(page.getByTestId('run-1-option')).toHaveAttribute('data-status', 'preparing');
+  await expect.poll(() => file.held.length).toBeGreaterThan(0);
+  await openToolTab(page, 'windowmasker');
+  await page.getByTestId('wm-fasta-input').fill(QUERY);
+  await openToolTab(page, 'masking');
+  await page.getByTestId('ms-run-losat').click();
+  await expect(page.getByTestId('run-2-option')).toHaveAttribute('data-status', 'queued');
+  expect(await left()).toEqual({ 'losat-unavailable': 0 });
+
+  file.mode = 'fail';
+  for (const route of file.held.splice(0)) await route.abort('failed');
+  await waitStatus(page, 1, 'failed', 60_000);
+  await waitStatus(page, 2, 'failed', 60_000);
+  await checked(page, 'wm-panel', 'unavailable');
+  expect(await left()).toEqual({ 'losat-unavailable': 0 });
+});
+
 // The fourth review of D1 and D2, M1 (2026-11-19): while LOSAT was asked again, the Example's load had no state: the row
 // showed no Cancel, and a mode change did not end it, so 16S (8 MB) downloaded and was saved for a mode the user left.
 for (const end of ['a mode change', 'Cancel'] as const) {
@@ -383,9 +581,10 @@ for (const end of ['a mode change', 'Cancel'] as const) {
 }
 
 // W-3 of line WQA (2026-11-21): a mode pressed as LOSAT was asked again was not chosen (Firefox in CI, run 44767268395).
-// A mode change asks LOSAT again, and the alert above the tabs goes a moment later; when that came between the next
-// press and its release, the form moved up under the pointer by as much, and the release chose nothing. The page now
-// says what it said until the press ends (ui/press-hold.ts).
+// A mode change asks LOSAT again, and the alert above the tabs went a moment later (since line WPUB, 2026-12-21, it goes
+// once LOSAT has answered, not when it is asked); when that came between the next press and its release, the form moved
+// up under the pointer by as much, and the release chose nothing. The page says what it said until the press ends
+// (ui/press-hold.ts).
 test('a mode pressed as LOSAT is asked again is chosen, and the alert goes after the press', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
   test.setTimeout(120_000);
@@ -404,16 +603,17 @@ test('a mode pressed as LOSAT is asked again is chosen, and the alert goes after
   const pressed = (await mode.boundingBox())!;
   await page.mouse.move(pressed.x + pressed.width / 2, pressed.y + pressed.height / 2);
   await page.mouse.down();
-  // The change to BLASTP that came before the press in CI comes during it here, and so does what it ends: the page
-  // no longer reads LOSAT as unavailable before the release.
+  // The change to BLASTP that came before the press in CI comes during it here, and so does the engine file: LOSAT
+  // answers, and the page no longer reads it as unavailable before the release.
   await page.getByTestId('program-blastp').evaluate((input: HTMLInputElement) => input.click());
+  file.mode = 'pass';
+  for (const route of file.held.splice(0)) await route.continue();
   await expect(page.locator('main')).toHaveAttribute('data-losat', 'available', { timeout: 30_000 });
+  await expect.soft(page.getByTestId('losat-unavailable'), 'the alert until the release').toBeVisible();
   expect.soft((await mode.boundingBox())!.y, 'where BLASTN is at the release').toBe(pressed.y);
   await page.mouse.up();
   await expect(mode).toBeChecked();
   await expect(page.getByTestId('losat-unavailable')).toHaveCount(0);
-  file.mode = 'pass';
-  for (const route of file.held.splice(0)) await route.continue();
 });
 
 // The fifth review of D1 and D2, M1 (2026-11-19): what the form asked again read as asked while it was on its way, so a
@@ -524,7 +724,7 @@ test('Run LOSAT starts the search when a read in flight at the press fails after
 
 test('the options say that they were not read when the engine file cannot be downloaded', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
-  await failRequests(page, /^\/engine\/losat-web-serial-[^/]*\.wasm$/, 'network error');
+  await failRequests(page, /^\/engine\/losat-web-serial-[^/]*\.wasm\.gzip$/, 'network error');
   await openSearch(page);
   await expect(page.getByTestId('losat-unavailable')).toBeVisible();
   await optionsNotRead(page);
@@ -545,14 +745,14 @@ test('the page says that LOSAT could not start the part that keeps the results w
 
 test('a search whose threaded module cannot be downloaded fails with the file and the remedy, and a search of one thread runs', async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, ENGINE_ONLY);
-  await failRequests(page, /^\/engine\/losat-web-threads-[^/]*\.wasm$/, 'network error');
+  await failRequests(page, /^\/engine\/losat-web-threads-[^/]*\.wasm\.gzip$/, 'network error');
   await openSearch(page);
   await pasteBoth(page);
   await page.getByTestId('threads').selectOption('2');
   await submit(page);
   await waitStatus(page, 1, 'failed', 30_000);
   expect(await runMessage(page, 1)).toMatch(
-    /^Run 1 failed: LOSAT could not download its engine file \/engine\/losat-web-threads-[0-9a-f]+\.wasm \(network error\)\. Reload the page\. It keeps no outputs\.$/,
+    /^Run 1 failed: LOSAT could not download its engine file \/engine\/losat-web-threads-[0-9a-f]+\.wasm\.gzip \(network error\)\. Reload the page\. It keeps no outputs\.$/,
   );
   // The serial module is all that a search of one thread needs (line NP WW4k): it runs.
   await page.getByTestId('tab-search').click();

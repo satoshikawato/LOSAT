@@ -108,7 +108,7 @@ impl BlastxDatabase {
         self.taxdb.set_keeps_scope(keeps);
         self.db.set_formatter_keeps_scope(keeps);
         self.taxdb.set_separate_xml2(separate_xml2);
-        self.taxdb.set_record_keeps_scope(record_keeps);
+        self.taxdb.set_record_keeps_scope([record_keeps]);
         self.taxdb.set_single_round_scope(true);
         self
     }
@@ -654,7 +654,7 @@ fn shown_records(
     for (&oid, subject) in parsed {
         let ordinal = u32::try_from(oid)?;
         let Some(bioseq) = holders.shown(
-            loads,
+            loads.merged(),
             oid,
             (ordinal, subject),
             (holder_tables, Default::default()),
@@ -1008,7 +1008,9 @@ impl ReportedSubjects {
         // note (`note_loaded`); the lines of a holder that no report names are read from the
         // database.
         let (loads, walk) = HitLoads::of_noted(
-            database.taxdb.loads_before(read.batch),
+            database
+                .taxdb
+                .loads_before(crate::report::db_subject::FormatAnswers::FIRST, read.batch),
             after,
             report_lists.iter().map(|lists| {
                 let keys = match pairwise_reads.next() {
@@ -1041,7 +1043,12 @@ impl ReportedSubjects {
         );
         let taxdb_found = database.db.taxdb_found();
         // The formats that read the subject's Bioseq; the Seq-annots and the archive write its
-        // Seq-align id alone.
+        // Seq-align id alone. The organism report (outfmt 18), which sets `taxonomy` alone, leaves
+        // out a subject whose handle is empty (`BioseqReads::empty_handle`).
+        let bioseq_reads = crate::report::db_subject::BioseqReads {
+            taxonomy,
+            empty_handle: tabular_reads || pairwise || structured || taxids,
+        };
         let reads = tabular_reads || pairwise || structured || taxids || taxonomy;
         // The holders' records that the reports write for subjects (`shared::ShownHolders`).
         let shown_records = if reports {
@@ -1089,7 +1096,7 @@ impl ReportedSubjects {
                 );
                 if reports && reads {
                     subject
-                        .fetched_with_scope(taxonomy, load, seen_by_scope)
+                        .fetched_with_scope(bioseq_reads, load, seen_by_scope)
                         .map_err(|reason| {
                             shared::parsed_refusal(
                                 database.db.oid(ordinal),
@@ -1339,6 +1346,7 @@ impl ReportedSubjects {
             };
             let order = walk.filter(|_| uncut);
             database.taxdb.note_loaded_with(
+                crate::report::db_subject::FormatAnswers::FIRST,
                 batch,
                 || {
                     loaded_lists(batches, gapped, loads, cuts)
@@ -1712,7 +1720,7 @@ impl ReportedSubjects {
             &self.ordinals,
             &ranks,
             &self.parsed,
-            database.program,
+            (database.program, true),
         )
         .map_err(super::blast_xml::XmlRefusal::of_taxonomy)?;
         Ok(())
@@ -1768,7 +1776,7 @@ impl ReportedSubjects {
                     crate::report::query_bioseq::check(
                         &mut self.seen,
                         subject,
-                        || oid,
+                        crate::report::query_bioseq::Named::Database(&|| oid),
                         (first + batch.query_ordinal + qidx, self.ordinals[list.oid]),
                         // A nucleotide query is never compared with the protein sequence.
                         &crate::report::query_bioseq::ReportedHsps {
@@ -1803,6 +1811,11 @@ impl ReportedSubjects {
             }
         }
         Ok(())
+    }
+
+    /// Whether NCBI's scope finds a query for some reported sequence (`seen_of`).
+    pub(crate) fn finds_queries(&self) -> bool {
+        !self.seen.is_empty()
     }
 
     /// The query Bioseq that NCBI's scope finds for the sequence of rank `rank` in the report of

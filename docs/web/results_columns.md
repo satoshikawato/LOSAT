@@ -2,7 +2,7 @@
 
 設計書 §11.2 の対応表のうち、結果画面（W4、Session S13）の列とフィルターを定める。計画 §4.4・§5.7 と `PD-LOSAT-WEB-APP-BOUNDARY` の不変条件 2.3 に従い、表に出す BLAST の値は outfmt 6 の該当行（HSP レコードの `out6` の範囲）か outfmt 0 の原文から取り、並べ替えにはエンジンの原値（HSP レコードの数値）を使う。E value と bit score のフィルターは、表に出した値（outfmt 6 の行の文字列が表す数）で比べる（下の「表示用のフィルター」）。`web/` で BLAST の値を計算・整形しない。
 
-- 作成：2026-10-06（S13）。状態の「採用」は S13 で画面に出すもの、「採用・エンジン待ち」は採用を決めたがエンジンが値を出すまで画面に出さないもの（設計書 §11.2「未対応項目は通常画面に出さず」）。
+- 作成：2026-10-06（S13）。状態の「採用」は S13 で画面に出すもの、「採用・画面待ち」は採用を決め、エンジンが値を渡しているが（ABI v2 の版 21、stream 15）、まだ画面に出していないもの（設計書 §11.2「未対応項目は通常画面に出さず」）。
 - 保守者が 2026-10-10 に承認した（計画 DW-27 の (4)。S13 は推奨の案で進めた。[W4 のゲート記録](../evidence/losat_web_w4/README.md)の判断 1）。
 - 単位の nt / aa は、その役割のレコードの種類（`src/domain/programs.ts` の `query` / `subject`）。outfmt 6 の座標は、TBLASTN の subject、TBLASTX の両方、BLASTX の query で核酸の座標である（レコードの長さと同じ単位）。
 
@@ -17,14 +17,14 @@
 | Score (bits) | bits | 全部 | outfmt 6 の `bitscore`（12 列目）：その subject の最初の HSP。outfmt 0 の説明表の「Score (Bits)」と同じ HSP の同じ文字列（NCBI `showdefline.cpp:698-700` の `x_GetScoreInfo`（`:1483-1515`）が subject の最初のアラインメントから取り、outfmt 6 と同じ `CAlignFormatUtil::GetScoreString` で書く） | subject の最初の HSP | `bit_score` | 採用 |
 | E value | — | 全部 | outfmt 6 の `evalue`（11 列目）：同上（説明表の「E Value」） | subject の最初の HSP | `e_value` | 採用 |
 | HSPs | 個 | 全部 | この query のこの subject の HSP レコードの数（アプリの数え上げ。BLAST の値ではない） | subject | 個数 | 採用 |
-| Max score | bits | 全部 | NCBI `CAlignFormatUtil::GetSeqAlignSetCalcParams`（`align_format_util.cpp:4247-4316`）の `highest_bits` を `GetScoreString` で書いたもの | subject の全 HSP | 原値 | 採用・エンジン待ち（S13+） |
-| Total score | bits | 全部 | 同 `total_bits`（全 HSP の bit score の和）の `total_bit_score_buf`（`showdefline.cpp:1518-1560` の `x_GetScoreInfoForTable`） | subject の全 HSP | 原値 | 採用・エンジン待ち（S13+） |
-| Query cover | % | 全部 | 同 `percent_coverage`（`GetSeqAlignCoverageParams` の query 側の被覆長 ÷ query 長、四捨五入、100 を超えれば 99） | subject の全 HSP | 原値 | 採用・エンジン待ち（S13+） |
-| Per. ident | % | 全部 | 同 `percent_identity`（bit score が最も高い HSP の identity、WB-1175） | bit score が最も高い HSP | 原値 | 採用・エンジン待ち（S13+） |
-| E value（表形式） | — | 全部 | 同 `lowest_evalue`（bit score が最も高い HSP の E 値） | bit score が最も高い HSP | 原値 | 採用・エンジン待ち（S13+）。エンジンが出したら、上の「Score (bits)」「E value」を NCBI の表形式（BLAST+ の `-sorthits` の説明表、NCBI Web BLAST の「Max Score / Total Score / Query Cover / E value / Per. Ident / Acc. Len」）の列と並びに置き換える |
+| Max score | bits | 全部 | NCBI `CAlignFormatUtil::GetSeqAlignSetCalcParams`（`align_format_util.cpp:4247-4316`）の `highest_bits` を `GetScoreString` で書いたもの | subject の全 HSP | 原値 | 採用・画面待ち（エンジンは渡している） |
+| Total score | bits | 全部 | 同 `total_bits`（全 HSP の bit score の和）の `total_bit_score_buf`（`showdefline.cpp:1518-1560` の `x_GetScoreInfoForTable`） | subject の全 HSP | 原値 | 採用・画面待ち（エンジンは渡している） |
+| Query cover | % | 全部 | 同 `percent_coverage`（`GetSeqAlignCoverageParams` の query 側の被覆長 ÷ query 長、四捨五入、100 を超えれば 99） | subject の全 HSP | 原値 | 採用・画面待ち（エンジンは渡している） |
+| Per. ident | % | 全部 | 同 `percent_identity`（bit score が最も高い HSP の identity、WB-1175）。小数 2 桁（`99.90%`、NCBI Web の表と同じ）。`-sorthits` の文字は同じ数を整数に丸めたもの。TBLASTX は BLAST+ と同じく核酸の長さで割るので、同一の配列でも `33.33%` になる | bit score が最も高い HSP | 原値 | 採用・画面待ち（エンジンは渡している） |
+| E value（表形式） | — | 全部 | 同 `lowest_evalue`（bit score が最も高い HSP の E 値） | bit score が最も高い HSP | 原値 | 採用・画面待ち（エンジンは渡している）。画面に出すときに、上の「Score (bits)」「E value」を NCBI の表形式（BLAST+ の `-sorthits` の説明表、NCBI Web BLAST の「Max Score / Total Score / Query Cover / E value / Per. Ident / Acc. Len」）の列と並びに置き換える |
 | Scientific name、Common name、Taxid、Accession | — | — | NCBI Web の BLAST DB の taxonomy と accession。ローカルの FASTA には無い | — | — | 不採用（情報が無い。設計書 §11.2「存在しない情報を推測して列を埋めない」） |
 
-BLAST+ は、`-sorthits` を与えたときだけ outfmt 0 の説明表に Total Score・Query Coverage・Percent Ident を出す（`blast_format.cpp:518-522` が `eShowTotalScore`・`eShowQueryCoverage`・`eShowPercentIdent` を立てる）。NCBI Web BLAST の説明表も同じ `x_GetScoreInfoForTable` の値である。したがってこれらは NCBI のソースに定義があり、BLAST+ の CLI を比較の oracle にできる（outfmt 6 の `qcovs` も同じ被覆）。移植はエンジン側のセッション S13+（段階 E2j）で行い、ABI v2 で subject ごとの値を NCBI の文字列のまま渡す。TS では計算しない。
+BLAST+ は、`-sorthits` を与えたときだけ outfmt 0 の説明表に Total Score・Query Coverage・Percent Ident を出す（`blast_format.cpp:518-522` が `eShowTotalScore`・`eShowQueryCoverage`・`eShowPercentIdent` を立てる）。NCBI Web BLAST の説明表も同じ `x_GetScoreInfoForTable` の値である。したがってこれらは NCBI のソースに定義があり、BLAST+ の CLI を比較の oracle にできる（outfmt 6 の `qcovs` も同じ被覆）。エンジンは subject ごとの値を ABI v2 の stream 15（版 21、[abi_v2.md](abi_v2.md) §8「Values of a subject」）で、並べ替え用の数値と NCBI の文字列（`text`）の両方で渡す。TS では計算しない。NCBI の `blastn -task rmblastn` は説明表を書かないので、その値には比べる NCBI の出力が無い（同じ関数の値を渡す）。
 
 ## HSP 一覧（選んだ subject の HSP ごとに 1 行）
 
@@ -73,7 +73,7 @@ E value と bit score のフィルターが表に出した値で比べるのは�
 | 状態 | 条件 | 表示 |
 |---|---|---|
 | 表示 0 件 | HSP はあるが、フィルターがすべてを隠した | 「No HSPs of this query match the view filters」と、隠した数、フィルターを外す操作 |
-| ヒット無し | Run は完了し、その query の HSP レコードが無い | 「No significant similarity found for this query.」（NCBI の結果画面の帯の言葉。outfmt 0 の「No hits found」と同じ事実。値は作らない。W4b でタブは残す。Dot Plot のタブは図の代わりに同じ文を出す（WA-RS-04）。表示 0 件・空の query・`-num_alignments 0` でも、Dot Plot のタブは上の notice の最初の文を出す） |
+| ヒット無し | Run は完了し、その query の HSP レコードが無い | 「No significant similarity found for this query.」（NCBI の結果画面の帯の言葉。outfmt 0 の「No hits found」と同じ事実。値は作らない。W4b でタブは残す。Dot Plot は Hits の節で、HSP が無いとき（表示 0 件・空の query・`-num_alignments 0` でも）は節ごと出さず、代わりの文も出さない（`ncbi_ui_mapping.md` の履歴 2026-12-04 (2)。以前の Dot Plot のタブは図の代わりにこの文を出した、WA-RS-04）） |
 | 未完了・取消・失敗 | Run の状態 | 結果を出さず、状態と失敗の文言（RunRecord の `error`） |
 | 結果数の上限に達した可能性 | その query の subject の数が hit list の上限（argv の `-max_target_seqs`、無ければ `describe` の help の「default: N」）と同じ。または subject の HSP の数が `-max_hsps` と同じ | 上限に達したことと、より大きい `-max_target_seqs` で検索すれば示されることだけを示す。取れなかったヒットがあるとは言わない |
 | outfmt 0 にアラインメントが無い | `out0` が null（outfmt 0 は query ごとに先頭の `num_alignments` 個の subject だけアラインメントを示す。既定は 250（`format_flags.cpp:221`）、`-max_target_seqs` を与えるとその値（`blast_args.cpp:2909-2928`）。`-num_descriptions` / `-num_alignments` を与えた run で outfmt 0 の hit list の大きさが outfmt 6 / 7 と違うときは検索を 2 回行い、outfmt 0 が同じ HSP を示した (query, subject) の組だけ `out0` を持つ（`docs/web/abi_v2.md` §7、§8）。`-sorthits` を与えた run では、outfmt 0 が示すのはその鍵の順で先頭の subject で、エンジンの順（「#」）の先頭ではない） | 詳細に理由と、outfmt 6 の行を示す |

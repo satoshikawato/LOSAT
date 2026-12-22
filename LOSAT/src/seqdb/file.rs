@@ -2,8 +2,10 @@
 //!
 //! NCBI maps every database file into memory and hands out pointers into the
 //! mapping. LOSAT copies the requested byte range with a positioned read
-//! instead (`std` only, no memory mapping), so that the same reader code
-//! serves native builds and WebAssembly. Only this file differs by platform.
+//! instead (no memory mapping), so that the same reader code serves native
+//! builds and WebAssembly, and the threads of a search read a file at the same
+//! time: `std`'s positioned read, and WASI's `fd_pread` through `rustix`, which
+//! `std` gives in no stable form. Only this file differs by platform.
 
 use std::fs::File;
 use std::path::{Path, PathBuf};
@@ -51,10 +53,7 @@ pub struct DbFile {
     /// `.phr`/`.nhr` files (`CSeqDBFileMemMap`, `DbFile::zero_pad_last_page`). Empty files still
     /// have `mapped_length(0) == 0`.
     zero_page: bool,
-    #[cfg(any(unix, windows))]
     file: File,
-    #[cfg(not(any(unix, windows)))]
-    file: std::sync::Mutex<File>,
 }
 
 /// The bytes that a read in OID order takes from a file at once ([`in_order_reads`]), and the
@@ -168,6 +167,14 @@ impl DbFile {
                 .concat(),
             ));
         }
+        Self::open_existing(path)
+    }
+
+    /// Opens `path`, a file whose caller found it a regular file (`alias::exists`, as
+    /// `isam::index_exists` does for both files of an ISAM), for reading: [`DbFile::open`] after
+    /// its test, which the file then needs no second time. A file that cannot be opened is
+    /// [`SeqDbError::Open`], one whose first byte cannot be read [`SeqDbError::Map`].
+    pub(super) fn open_existing(path: &Path) -> Result<Self, SeqDbError> {
         let file = File::open(path).map_err(|source| SeqDbError::Open {
             path: path.to_path_buf(),
             source,
@@ -184,10 +191,10 @@ impl DbFile {
         Self::opened(path, file, len)
     }
 
-    /// The file `path` of `len` bytes, open on `file`: the one constructor (`open`, and the
-    /// tests' `with_handle`). It reads the first byte of a file that is not empty, as NCBI maps
-    /// the whole file where it opens it; a read that the system refuses there is
-    /// [`SeqDbError::Map`], NCBI's failed mapping of the file.
+    /// The file `path` of `len` bytes, open on `file`: the one constructor (`open` through
+    /// `open_existing`, and the tests' `with_handle`). It reads the first byte of a file that is
+    /// not empty, as NCBI maps the whole file where it opens it; a read that the system refuses
+    /// there is [`SeqDbError::Map`], NCBI's failed mapping of the file.
     fn opened(path: &Path, file: File, len: u64) -> Result<Self, SeqDbError> {
         let opened = Self {
             path: path.to_path_buf(),
@@ -195,10 +202,7 @@ impl DbFile {
             id: NEXT_FILE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             in_order: false,
             zero_page: false,
-            #[cfg(any(unix, windows))]
             file,
-            #[cfg(not(any(unix, windows)))]
-            file: std::sync::Mutex::new(file),
         };
         if len > 0 {
             opened
@@ -491,11 +495,10 @@ impl DbFile {
         self.file.read_exact_at(buf, offset)
     }
 
-    #[cfg(windows)]
+    #[cfg(not(unix))]
     fn read_exact_at_impl(&self, mut buf: &mut [u8], mut offset: u64) -> std::io::Result<()> {
-        use std::os::windows::fs::FileExt;
         while !buf.is_empty() {
-            match self.file.seek_read(buf, offset) {
+            match read_at(&self.file, buf, offset) {
                 Ok(0) => {
                     return Err(std::io::Error::new(
                         std::io::ErrorKind::UnexpectedEof,
@@ -512,19 +515,26 @@ impl DbFile {
         }
         Ok(())
     }
+}
 
-    // WASI and other targets: `std` has no stable positioned read there, so
-    // the seek and the read are paired under a lock.
-    #[cfg(not(any(unix, windows)))]
-    fn read_exact_at_impl(&self, buf: &mut [u8], offset: u64) -> std::io::Result<()> {
-        use std::io::{Read, Seek, SeekFrom};
-        let mut file = self
-            .file
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        file.seek(SeekFrom::Start(offset))?;
-        file.read_exact(buf)
-    }
+/// One positioned read of `file`: the threads of a search read a file at the same time.
+#[cfg(windows)]
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+}
+
+/// One positioned read of `file` (WASI's `fd_pread`; `std` has no stable form of it): the threads
+/// of a search read a file at the same time. A lock around a seek and a read made them wait for
+/// each other in the browser, where a read takes about a millisecond.
+#[cfg(target_os = "wasi")]
+fn read_at(file: &File, buf: &mut [u8], offset: u64) -> std::io::Result<usize> {
+    Ok(rustix::io::pread(file, buf, offset)?)
+}
+
+/// A target whose `std` opens no file (`wasm32-unknown-unknown`).
+#[cfg(not(any(unix, windows, target_os = "wasi")))]
+fn read_at(_: &File, _: &mut [u8], _: u64) -> std::io::Result<usize> {
+    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 /// The tests' files whose bytes the system does not give: `DbFile::open` of a path listed here

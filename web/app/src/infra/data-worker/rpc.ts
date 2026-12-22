@@ -13,7 +13,8 @@
 // A call may pass one function among its arguments (DataGateway.indexSource's `onRead`): the
 // served method gets in its place a function that sends its arguments back as an update of the
 // call, and the caller's function is called with them until the call settles; updates after that
-// are dropped.
+// are dropped. It may pass one AbortSignal as well (`signal`): the served method gets a signal of its
+// own in its place, which aborts once the caller's does.
 import { failureText } from 'losat/domain';
 
 export interface RpcEndpoint {
@@ -29,6 +30,14 @@ interface RpcRequest {
   readonly args: readonly unknown[];
   /** The index in `args` of the caller's function, whose calls come back as updates (RpcUpdate). */
   readonly callback?: number;
+  /** The index in `args` of the caller's AbortSignal, null there, whose abort follows as an RpcAbort. */
+  readonly signal?: number;
+}
+
+/** The caller's signal of a request was aborted. */
+interface RpcAbort {
+  readonly id: number;
+  readonly abort: true;
 }
 
 /** A call of a request's function by the served method, before the response. */
@@ -54,10 +63,17 @@ export function serveRpc<T extends object>(
   const ready = Promise.resolve(service);
   // A service that fails to start is reported to every call, not as an unhandled rejection.
   ready.catch(() => undefined);
+  const signals = new Map<number, AbortController>();
   endpoint.addEventListener('message', (event) => {
-    const request = (event as MessageEvent<RpcRequest>).data;
-    // Not a call: a message of another protocol on the same endpoint (data-worker.ts, the outputs of runs), not answered.
+    const request = (event as MessageEvent<RpcRequest | RpcAbort>).data;
+    // Not a call: a message of another protocol on the same endpoint (serve.ts, the outputs of runs), not answered.
     if (typeof request?.id !== 'number') return;
+    if ('abort' in request) {
+      signals.get(request.id)?.abort();
+      return;
+    }
+    const controller = request.signal === undefined ? undefined : new AbortController();
+    if (controller !== undefined) signals.set(request.id, controller);
     void (async () => {
       try {
         if (!allowed.has(request.method)) throw new Error(`unknown method ${request.method}`);
@@ -70,6 +86,7 @@ export function serveRpc<T extends object>(
             endpoint.postMessage(update, transferables(values));
           };
         }
+        if (request.signal !== undefined) args[request.signal] = controller!.signal;
         const value = await method.apply(target, args);
         const response: RpcResponse = { id: request.id, ok: true, value };
         endpoint.postMessage(response, transferables([value]));
@@ -77,6 +94,8 @@ export function serveRpc<T extends object>(
         // Answered whatever the reason: failureText never throws (a revoked Proxy, a getter that throws).
         const response: RpcResponse = { id: request.id, ok: false, error: failureText(error) };
         endpoint.postMessage(response, []);
+      } finally {
+        signals.delete(request.id);
       }
     })();
   });
@@ -156,11 +175,25 @@ export function rpcClient<T extends object>(endpoint: RpcEndpoint, methods: read
         // The function among the arguments stays here; the served method's calls of it come back as updates.
         const callback = args.findIndex((arg) => typeof arg === 'function');
         const update = callback < 0 ? undefined : (args[callback] as (...values: unknown[]) => void);
-        const request: RpcRequest =
-          update === undefined ? { id, method, args } : { id, method, args: args.map((arg, i) => (i === callback ? null : arg)), callback };
+        const signalAt = args.findIndex((arg) => arg instanceof AbortSignal);
+        const request: RpcRequest = {
+          id,
+          method,
+          args: args.map((arg, i) => (i === callback || i === signalAt ? null : arg)),
+          ...(callback < 0 ? {} : { callback }),
+          ...(signalAt < 0 ? {} : { signal: signalAt }),
+        };
         // A post that throws (an argument that cannot be cloned) rejects the call, which is then not pending.
         endpoint.postMessage(request, transferables(request.args));
         pending.set(id, update === undefined ? { resolve, reject } : { resolve, reject, update });
+        if (signalAt < 0) return;
+        const signal = args[signalAt] as AbortSignal;
+        const abort = () => {
+          const message: RpcAbort = { id, abort: true };
+          if (pending.has(id)) endpoint.postMessage(message, []);
+        };
+        if (signal.aborted) abort();
+        else signal.addEventListener('abort', abort, { once: true });
       });
   }
   return client as T;

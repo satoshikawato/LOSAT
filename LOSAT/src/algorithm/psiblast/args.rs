@@ -46,6 +46,9 @@ pub struct PsiblastArgs {
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1961-1962
     // (`CQueryOptionsArgs`, psiblast_args.cpp:86)
     pub parse_deflines: bool,
+    /// The ids of the search's records under `-parse_deflines`: the library's reading
+    /// (`api::set_id_scope`), carried to blastp's arguments (`into_blastp_args`).
+    pub id_scope: Option<std::sync::Arc<crate::seqid::id_scope::IdScope>>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:234-238
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:303-307
     // psiblast's arguments include `CGenericSearchArgs` (psiblast_args.cpp:66-67). The value is
@@ -138,11 +141,11 @@ pub struct PsiblastArgs {
     // (`ResolvedBlastpArgs::inclusion_ethresh`).
     pub inclusion_ethresh: f64,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1156-1160
-    // The file is opened when a PSSM is written (`pssm.rs` `AsnPssmWriter`, as
+    // The file is opened when a PSSM is written (`pssm_save::save_asn`, as
     // `CAutoOutputFileReset`), not by the parser.
     pub out_pssm: Option<PathBuf>,
     // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:1161-1170
-    // The file is opened when a PSSM is written (`pssm.rs` `write_ascii_pssm_files`, as
+    // The file is opened when a PSSM is written (`pssm_save::save_ascii`, as
     // `CAutoOutputFileReset`), not by the parser.
     pub out_ascii_pssm: Option<PathBuf>,
     pub save_pssm_after_last_round: bool,
@@ -171,12 +174,12 @@ pub struct PsiblastArgs {
     /// `BlastpArgs::first_query_ordinal`: the number of the first query of the records of a call
     /// that starts there (`api::run_batches`). 0 on the command line.
     pub first_query_ordinal: usize,
-    /// LOSAT's refusal of a record of these records with the id of a query of an earlier call of
-    /// the run (`query_batch::ScopeRefusal`), where the library searches each query batch as a call
-    /// of its own (`api::run_batches`): the call's add of its batch gives it, so that the batch
-    /// stops in the command line's form (line WQA D10 round 5, 2026-11-20). `None` on the command
-    /// line. Not a public option.
-    pub(crate) scope_refusal: Option<crate::blastinput::query_batch::ScopeRefusal>,
+    /// Single-batch scope hand-off from `api::run_batches` (`query_batch::BatchScope`): either
+    /// LOSAT's refusal of a record whose id matches a query of an earlier call
+    /// (`BatchScope::Refusal`, stopping the batch in the command line's form; line WQA D10 round 5,
+    /// 2026-11-20) or pre-applied views of queries repeating an earlier call's record
+    /// (`BatchScope::Repeats`). `None` on the command line. Not a public option.
+    pub(crate) batch_scope: Option<crate::blastinput::query_batch::BatchScope>,
     /// The run's numbers of the files of `-save_each_pssm` (`pssm::PssmVersions`, NCBI's
     /// `CAutoOutputFileReset` of the run): a command line's run makes them; the library's query
     /// batches, each a call of its own, share the run's (`api::batches`).
@@ -185,6 +188,10 @@ pub struct PsiblastArgs {
     /// (`pssm::PssmCheckScope`): the call's on the command line; the run's in the first of the
     /// library's query batches, none in the later ones (`api::batches`).
     pub pssm_check: crate::algorithm::psiblast::pssm::PssmCheckScope,
+    /// Where the run's PSSM files go (`PsiblastPssmOptions::run_files`): the file system, but in
+    /// the rerun of a joined archive, which keeps none (`api::archive_rerun::rerun_command`). Not
+    /// a public option.
+    pub(crate) pssm_run_files: crate::report::run_files::RunFiles,
 }
 
 impl PsiblastArgs {
@@ -206,6 +213,7 @@ impl PsiblastArgs {
             show_gis: args.flag("show_gis"),
             html: args.flag("html"),
             parse_deflines: args.flag("parse_deflines"),
+            id_scope: None,
             searchsp: args.given_option("searchsp")?,
             sum_stats: args.given_option("sum_stats")?,
             evalue: args.given_option("evalue")?,
@@ -254,9 +262,10 @@ impl PsiblastArgs {
             phi_pattern: args.given_option("phi_pattern")?,
             phi_pattern_bytes: None,
             first_query_ordinal: Default::default(),
-            scope_refusal: Default::default(),
+            batch_scope: Default::default(),
             pssm_versions: Default::default(),
             pssm_check: Default::default(),
+            pssm_run_files: Default::default(),
         })
     }
 }
@@ -300,7 +309,7 @@ impl PsiblastArgs {
             show_gis: self.show_gis,
             html: self.html,
             parse_deflines: self.parse_deflines,
-            id_scope: None,
+            id_scope: self.id_scope,
             searchsp: self.searchsp,
             lcase_masking: self.lcase_masking,
             // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_options.cpp:46-50
@@ -353,7 +362,7 @@ impl PsiblastArgs {
             db_handler_writes: Default::default(),
             inclusion_ethresh: Some(self.inclusion_ethresh),
             first_query_ordinal: self.first_query_ordinal,
-            scope_refusal: self.scope_refusal.clone(),
+            batch_scope: self.batch_scope.clone(),
             psiblast_pssm: Some(crate::algorithm::psiblast::pssm::PsiblastPssmOptions {
                 save_pssm_after_last_round: self.save_pssm_after_last_round,
                 save_each_pssm: self.save_each_pssm,
@@ -371,7 +380,7 @@ impl PsiblastArgs {
                     }),
                 versions: self.pssm_versions,
                 check_scope: self.pssm_check,
-                run_files: crate::report::run_files::RunFiles::Disk,
+                run_files: self.pssm_run_files,
                 phi_pattern: self.phi_pattern,
                 phi_pattern_bytes: self.phi_pattern_bytes,
             }),

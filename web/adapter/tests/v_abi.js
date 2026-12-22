@@ -109,6 +109,9 @@ const FORMATS = { blastp: [0, 6, 7], psiblast: [0, 6, 7], tblastn: [0, 6, 7], bl
 const CUSTOM_STREAM = 4;
 // The signals that discard what the host received of an output stream (abi_v2.md §5).
 const DISCARD_STREAM = 9;
+// The BLAST archive (outfmt 11) that a run of a search writes besides its outputs (abi_v2.md §5, version 19).
+const ARCHIVE_STREAM = 13;
+const ARCHIVE_FORMAT = 11;
 const WITH_HITS = new Set(["blastp", "psiblast", "tblastn", "blastn", "tblastx", "blastx"]);
 
 function sha256(bytes) {
@@ -263,7 +266,7 @@ class Reactor {
   take() {
     const result = new Map();
     for (const [stream, chunks] of this.streams) result.set(stream, Buffer.concat(chunks));
-    this.chunks = new Map(this.streams); // the emits of the last call, one entry each (the frames of stream 12)
+    this.chunks = new Map(this.streams); // the emits of the last call, one entry each (the frames of streams 12 and 14)
     this.streams.clear();
     return result;
   }
@@ -510,7 +513,9 @@ function searchOrder(formats) {
 // up to 4). A structured -outfmt's run does not write the queries' warnings, which the other
 // formats' runs add (line WQA's sweep, D3 review r3 M2, 2026-11-19: this harness kept only the
 // formatting handler's lines of the other formats there, and so took their loss), as they add the
-// error of a format that fails alone (§7).
+// error of a format that fails alone (§7). The run's archive (stream 13, version 19; line WUX's WUX-3 W1) is one of
+// the other formats, the CLI's run of the argv with -outfmt 11 (`nativeArchive`): its text has its place among them,
+// and where that run fails, the archive fails alone as they do.
 function nativeOutputs(native, search, scratch) {
   const outputs = new Map();
   const stderrs = new Map(), failed = new Map();
@@ -561,6 +566,14 @@ function nativeOutputs(native, search, scratch) {
     const number = parseInt(outfmt, 10);
     const size = hitListSize(search.argv, number);
     const others = FORMATS[search.program].filter((format) => format !== ownFormat);
+    // An argv whose own -outfmt is 11 writes the archive on stream 4, and no stream 13.
+    if (number !== ARCHIVE_FORMAT) {
+      const archive = nativeArchive(native, search.argv, scratch, { cwd: search.cwd, env: nativeEnv(search) });
+      outputs.set(ARCHIVE_STREAM, archive.bytes);
+      stderrs.set(ARCHIVE_FORMAT, archive.stderr);
+      failed.set(ARCHIVE_FORMAT, archive.bytes === null);
+      others.push(ARCHIVE_FORMAT);
+    }
     const same = searchOrder(others.filter((format) => hitListSize(search.argv, format) === size));
     const other = searchOrder(others.filter((format) => hitListSize(search.argv, format) !== size));
     const held = new Map();
@@ -569,9 +582,29 @@ function nativeOutputs(native, search, scratch) {
     let text = linesAfter(held, own.toString("latin1"));
     for (const format of [...same, ...other]) text += linesAfter(held, stderrs.get(format).toString("latin1"));
     stderr = Buffer.from(text, "latin1");
-    failedStreams = others.filter((format) => failed.get(format)).sort((a, b) => a - b);
+    failedStreams = others.filter((format) => failed.get(format)).map((format) => (format === ARCHIVE_FORMAT ? ARCHIVE_STREAM : format)).sort((a, b) => a - b);
   }
   return { outputs, stderr, status, own, failedStreams };
+}
+
+// The CLI's run of `argv` with -outfmt 11, whose file is the run's archive (stream 13, abi_v2.md §5): its bytes, or
+// null where that run fails (LOSAT's refusals of the archive; NCBI's error of a -subject PSSM search and of psiblast's
+// rounds after the first), the archive that fails alone: it is discarded, and its error is on stream 3.
+function nativeArchive(native, argv, scratch, options) {
+  const out = path.join(scratch, "native.archive.out");
+  const result = require("node:child_process").spawnSync(native, [...argv, "-outfmt", String(ARCHIVE_FORMAT), "-num_threads", "1", "-out", out], { ...options, maxBuffer: 1 << 30 });
+  const bytes = result.status === 0 ? fs.readFileSync(out) : null;
+  fs.rmSync(out, { force: true });
+  // A failed run writes its error on standard error, or in the file of -logfile where the argv names one
+  // (`logfile.tblastx.na0.devnull`: the archive's "No hits are being saved" goes to /dev/null).
+  assert.ok(bytes !== null || result.stderr.length > 0 || argv.includes("-logfile"), `native ${argv.join(" ")} -outfmt ${ARCHIVE_FORMAT}: exit ${result.status} without an error: ${result.error ?? ""}`);
+  return { bytes, stderr: result.stderr };
+}
+
+// The run's archive is the CLI's (`nativeArchive`), or is not sent where it failed alone.
+function checkArchive(run, archive, label) {
+  if (archive === null) assert.ok(!run.streams.has(ARCHIVE_STREAM), `${label}: the archive that failed alone is discarded`);
+  else assert.equal(sha256(run.streams.get(ARCHIVE_STREAM) || Buffer.alloc(0)), sha256(archive), `${label}: the archive (stream ${ARCHIVE_STREAM}) is the CLI's -outfmt ${ARCHIVE_FORMAT}`);
 }
 
 // Whether the search's `"outfmt"` writes stream 4: a format besides 0, 6 and 7, or 6 or 7 with
@@ -631,7 +664,10 @@ function checkFailure(run, expected, search, label) {
     assert.equal(signals.readUInt32LE(8 * i + 4), 0xfffffffe, `${label}: the place of the error of a dropped output is the run's`);
     return signals.readUInt32LE(8 * i);
   }).sort((a, b) => a - b);
+  // The run's archive (stream 13, version 19; line WUX's WUX-3 W1) is dropped with them, unless the argv's own
+  // -outfmt is 11, whose output is the archive.
   const others = FORMATS[program].filter((format) => format !== own);
+  if (parseInt(outfmt, 10) !== 11) others.push(ARCHIVE_STREAM);
   if (dropped.length > 0) assert.deepEqual(dropped, others, `${label}: the outputs that the failed run drops (stream 9)`);
   for (const format of others) assert.ok(!run.streams.has(format), `${label}: nothing of the dropped outfmt ${format}`);
   assert.ok(!run.streams.has(1), `${label}: no HSP records`);
@@ -647,8 +683,33 @@ function checkFailure(run, expected, search, label) {
   }
 }
 
+// The IDs that the outputs of `run` show for its records: those that register_inputs read (`shownIds`), each subject that
+// the run found as a query (`-parse_deflines`) with the found query's ID, which every row of the run shows for it, and
+// its letters (`subjectLengths`), which every output shows for it (the run's *found* response on stream 2, abi_v2.md §9;
+// decisions D-53-1 and D-53-2). Only a run that read its inputs with their IDs finds one.
+function withFound(shownIds, run, label) {
+  if (!run.streams.has(2)) return shownIds;
+  assert.ok(shownIds, `${label}: a found response from a run that read no IDs of its inputs`);
+  const { subjects } = JSON.parse(run.streams.get(2).toString());
+  const subject = [...shownIds.subject];
+  const subjectLengths = new Map();
+  for (const { index, shown_id, length } of subjects) {
+    assert.ok(Number.isInteger(index) && index >= 0 && index < subject.length, `${label}: the found subject ${index} is a record of the subject`);
+    assert.equal(typeof shown_id, "string", `${label}: the found subject ${index} has its shown ID`);
+    assert.ok(Number.isInteger(length) && length >= 0, `${label}: the found subject ${index} has its letters`);
+    subject[index] = shown_id;
+    subjectLengths.set(index, length);
+  }
+  return { query: shownIds.query, subject, subjectLengths };
+}
+
 function checkHits(streams, program, label, queryIds, shownIds, database = false, html = false) {
-  const records = (streams.get(1) || Buffer.alloc(0)).toString().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const objects = (stream) => (streams.get(stream) || Buffer.alloc(0)).toString().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+  const records = objects(1);
+  // Stream 15 (ABI version 21): the values of NCBI's description table, one object for each query, subject and round of the
+  // records, in the order of their first records.
+  const pairOf = ({ q_idx, s_idx, round = 0 }) => `${q_idx}:${s_idx}:${round}`;
+  assert.deepEqual(objects(15).map(pairOf), [...new Set(records.map(pairOf))], `${label}: the pairs of stream 15`);
   // A stream without bytes (a search without hits) is never emitted.
   const out6 = streams.get(6) || Buffer.alloc(0), out0 = streams.get(0) || Buffer.alloc(0);
   const rows = out6
@@ -690,6 +751,7 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
       assert.equal(fields[1], shown, `${label}: the subject ID of OID ${record.s_idx} at HSP ${index}`);
       subjectOf.set(record.s_idx, shown);
     } else if (shownIds) {
+      // Every row of a subject record shows the run's one ID for it (`withFound`; decision D-53-1).
       assert.equal(fields[1], shownIds.subject[record.s_idx], `${label}: the shown subject ID of HSP ${index}`);
     }
     // A subject beyond the alignments that outfmt 0 shows (for example BLASTN's 250) has
@@ -718,6 +780,12 @@ function checkHits(streams, program, label, queryIds, shownIds, database = false
     // the bytes of html.bp.s.f0): the raw prefix is "><a ", not "> " (line RG T4a2, 2026-11-23).
     const prefix = shownIds || database ? ">" : html ? "><a " : "> ";
     assert.ok(heading.startsWith(prefix) && record.out0_subject[1] <= record.out0[0], `${label}: out0_subject of HSP ${index}`);
+    // A subject that the run found as a query has the found query's letters in its heading (`Length=`), those that its
+    // *found* response gives (`withFound`; decision D-53-2).
+    const foundLength = database ? undefined : shownIds?.subjectLengths?.get(record.s_idx);
+    if (foundLength !== undefined) {
+      assert.equal(heading.match(/\nLength=(\d+)\n/)?.[1], String(foundLength), `${label}: the found subject's Length= of HSP ${index}`);
+    }
   });
   return records.length;
 }
@@ -966,6 +1034,7 @@ function checkSurface(reactor, native) {
       assert.equal(reactor.call("losat_web2_release", reg.status).status, 0);
     }
   }
+  checkLetters(reactor);
   // register with parse_deflines=1 matches register_inputs on CheckDataLine boundary inputs (Finding 2).
   const spJunk = Buffer.from(">sp|P99987.1|NAME_J\nEEEEEE\n%%%%%%\n");
   const tiJunk = Buffer.from(">gnl|TI|12400\nEEEEEE\n%%%%%%\n");
@@ -991,6 +1060,79 @@ function checkSurface(reactor, native) {
     assert.match(begun.error, error);
   }
   checkFiles(reactor);
+}
+
+// The letters of records (`losat_web2_letters_begin` / `_chunk` / `_end`, ABI version 20; line WPUB item S14,
+// 2026-12-21) against letters written out here, read from a record's own bytes or, where the input has both a CR
+// without its LF and an LF, from one reading of the whole input; their number is the scan's `length`.
+function checkLetters(reactor) {
+  // The letters of the records `wanted` of `input`, in the order of `wanted`, or the error of the reading.
+  const read = (reader, input, wanted, size) => {
+    const numbers = Buffer.alloc(4 * wanted.length);
+    wanted.forEach((record, at) => numbers.writeUInt32LE(record, 4 * at));
+    const handle = reactor.call("losat_web2_letters_begin", ...reader, numbers).status;
+    assert.ok(handle > 0);
+    const texts = wanted.map(() => "");
+    // Every emit of the last call is one frame: the record's number, then letters of it, at most 1 MiB in all.
+    const take = () => {
+      let last = 0;
+      for (const frame of reactor.chunks.get(14) ?? []) {
+        const at = wanted.indexOf(frame.readUInt32LE(0));
+        assert.ok(at >= last && frame.length > 4 && frame.length <= 1048576, "a frame of a wanted record, in order");
+        last = at;
+        texts[at] += frame.toString("latin1", 4);
+      }
+    };
+    for (let at = 0; at < input.length; at += size) {
+      const chunk = reactor.call("losat_web2_letters_chunk", handle, input.subarray(at, at + size));
+      if (chunk.status < 0) return chunk.error;
+      take();
+      if (chunk.status !== 0) break;
+    }
+    const end = reactor.call("losat_web2_letters_end", handle);
+    if (end.status !== 0) return end.error;
+    take();
+    return texts;
+  };
+  const nucleotide = ["blastn", 1, 1, 0], protein = ["blastp", 0, 1, 0];
+  for (const [label, reader, input, want, whole] of [
+    ["LF, lower case, U", nucleotide, ">a\nacgu\nRYN\n\n>b x\n;c\nGG\n", ["ACGTRYN", "GG"]],
+    ["CRLF", nucleotide, ">a\r\nAC\r\nGT\r\n>b\r\nTT", ["ACGT", "TT"]],
+    ["a gap line", nucleotide, ">a\nAC\n>?5\nGT\n>b\n>?unk100\nA\n", ["ACNNNNNGT", "N".repeat(100) + "A"]],
+    ["a gap line, protein", protein, ">a\nMK\n>?3\nLV*\n>b\nUOJ\n", ["MKXXXLV*", "UOJ"]],
+    ["a file of CR joined with a file of LF", nucleotide, ">a\rAC\rGT\r>b\rGG\r>c x\nTT\nCC\n>d\nA\n", ["ACGT", "GG", "TTCC", "A"], "whole"],
+    ["lines that end in CR CR LF", nucleotide, ">a\r\r\nAC\r\r\nGT\r\r\n>b\r\r\nGG\r\r\n>c\r\r\n>d\r\r\nTT\r\r\n", ["ACGT", "GG", "", "TT"], "whole"],
+  ]) {
+    const bytes = Buffer.from(input);
+    const begun = reactor.call("losat_web2_scan_begin", ...reader).status;
+    assert.equal(reactor.call("losat_web2_scan_chunk", begun, bytes).status, 0);
+    const { records } = JSON.parse(reactor.call("losat_web2_scan_end", begun).streams.get(2).toString());
+    assert.deepEqual(records.map((record) => record.length), want.map((letters) => letters.length), `letters, ${label}: the scan`);
+    for (const size of [1, 7, bytes.length]) {
+      want.forEach((letters, record) => {
+        const { header_offset: from, end_offset: to } = records[record];
+        if (whole === undefined) assert.deepEqual(read(reader, bytes.subarray(from, to), [0], size), [letters], `letters, ${label}, record ${record}, its bytes`);
+        assert.deepEqual(read(reader, bytes, [record], size), [letters], `letters, ${label}, record ${record}, the input`);
+      });
+      assert.deepEqual(read(reader, bytes, [...want.keys()], size), want, `letters, ${label}, the records of one reading`);
+      const last = want.length - 1;
+      assert.deepEqual(read(reader, bytes, [0, last], size), [want[0], want[last]], `letters, ${label}, the first record and the last`);
+      assert.equal(read(reader, bytes, [0, last + 1], size), `record ${last + 1} is not in the input, which has ${last + 1} records`);
+    }
+  }
+  // Molecules of -parse_deflines: the letters are as many as the scan with the same reader counts.
+  for (const [program, file, lengths] of [["blastn", "s_sp_nucx_bn.fa", [300]], ["blastp", "s_ti_prot.fa", [107, 110]]]) {
+    const bytes = fs.readFileSync(path.join(ROOT, "LOSAT/tests/fasta/outfmt0/pd_mol", file));
+    lengths.forEach((length, record) => assert.equal(read([program, 1, 1, 1], bytes, [record], 64)[0].length, length, `letters, ${file}`));
+  }
+  // More than one frame of 1 MiB from one call.
+  assert.deepEqual(read(nucleotide, Buffer.from(">a\n>?3000000\nAC\n"), [0], 64), ["N".repeat(3000000) + "AC"]);
+  // The reader's words, the arguments, and a handle that is not open.
+  assert.match(read(protein, Buffer.from("2HHB\nMK\n"), [0], 64), /^the first line of the query \("2HHB"\) is not a defline /);
+  assert.match(reactor.call("losat_web2_letters_begin", "blastp", 2, 1, 0, Buffer.alloc(4)).error, /^unknown input role 2$/);
+  assert.match(reactor.call("losat_web2_letters_begin", ...protein, Buffer.alloc(8)).error, /^the records to read are not in rising order: 0 comes after 0$/);
+  assert.match(reactor.call("losat_web2_letters_chunk", 999999, Buffer.from("A")).error, /^unknown letter reading 999999$/);
+  assert.match(reactor.call("losat_web2_letters_end", 999999).error, /^unknown letter reading 999999$/);
 }
 
 // The words with which the command line prints its help or its version (line WQA's D14, 2026-11-20; abi_v2.md §5 stream
@@ -1026,7 +1168,7 @@ async function checkPrints(engine, reactor, native) {
     const printed = run.streams.get(11) || Buffer.alloc(0);
     assert.equal(sha256(printed), sha256(expected.stdout), `${label}: stream 11 is the CLI's standard output`);
     assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString(), expected.stderr.toString(), `${label}: stream 3 is the CLI's standard error`);
-    for (const stream of [0, 1, 4, 5, 6, 7, 9]) assert.ok(!(run.streams.get(stream)?.length), `${label}: nothing on stream ${stream}`);
+    for (const stream of [0, 1, 4, 5, 6, 7, 9, ARCHIVE_STREAM]) assert.ok(!(run.streams.get(stream)?.length), `${label}: nothing on stream ${stream}`);
     assert.equal((run.streams.get(10) || Buffer.alloc(0)).length, 4, `${label}: one signal of where the messages go (stream 10)`);
     return { json, run };
   };
@@ -1181,7 +1323,8 @@ const LOG_NAMES = ["run.log", "logs/run.log", "a/b/run.log", "./run.log", "<dir>
   "-", "/dev/stderr", "/dev/fd/2", "/proc/self/fd/2", "//dev/stderr", ".", "..", "logs/", "logs/.", "", "/dev/null", "//dev/null",
   // Line WQA's D11 round 2 (2026-11-20): names that NCBI reads otherwise than the system: a trailing '/' names the file
   // without it, the spaces at the ends of a relative name are cut, and a file system that reports no free space
-  // (procfs: /dev/fd, /proc) gets no message; and devices whose writes are lost.
+  // (procfs: /dev/fd, /proc) gets no message; and devices whose writes are lost (/dev/zero) or fail (/dev/full:
+  // FAILING_LOG_NAMES).
   "run.log/", "logs//", "a/b/", "<dir>/abs/run.log/", " run.log", "run.log ", " logs/run.log", "  ", "/proc/thread-self/fd/2",
   "/dev/fd/../stderr", "/dev/full", "/dev/zero",
   // What the system does not open (a file descriptor that the run has not opened, a file that the user may not write, a
@@ -1206,6 +1349,14 @@ const LOG_NAMES = ["run.log", "logs/run.log", "a/b/run.log", "./run.log", "<dir>
   "/root/../tmp/<id>.log", "/var/cache/ldconfig/../../../tmp/<id>.log",
   // Round 7: the system follows 40 links in a lookup (`/var/lock` is one) and refuses the 41st, as the CLI's ELOOP.
   `${"/var/lock/../..".repeat(40)}/tmp/<id>.log`, `${"/var/lock/../..".repeat(41)}/tmp/<id>.log`];
+
+// The names of LOG_NAMES whose file fails its writes (Owner decision RGCUT-1, 2026-12-04 Q-RGCUT=A; line RG-T item W2i):
+// a run that posts there (TBLASTX its warning; either program with the `.ncbirc` the load's error) ends as the CLI's,
+// with "BLAST failed to write output", exit status 6, after its outputs; the Web's run then fails with that error and
+// keeps its outputs and stream 3 (the CLI's standard error before the error). TBLASTX's messages go to that file (stream
+// 10 is 8), of which stream 8 has none. A run that posts nothing there completes as before.
+const FAILING_LOG_NAMES = new Set(["/dev/full"]);
+const FAILED_WRITE = "BLAST failed to write output\n";
 
 // The rows of `/`-names (LOG_NAMES) compare the Web with the CLI of the host, which must be a Linux like LOSAT Web's
 // (Ubuntu 24.04, as CI's runner): a user that is not root, `/var/lock` and `/var/run` links to `/run/lock` and `/run`,
@@ -1358,11 +1509,16 @@ async function checkLogfileNames(engine, native, scratch) {
           const words = [program, "-query", query, "-subject", subject, "-max_target_seqs", "1"];
           const outputs = new Map();
           const isInWork = !name.startsWith("/") || name.startsWith("/proc/self/cwd/");
+          const failing = FAILING_LOG_NAMES.has(name);
+          const fails = failing && (program === "tblastx" || ncbirc);
           let cli;
           for (const format of FORMATS[program]) {
             const out = path.join(directory, `native.${format}.out`);
             const result = nativeOnPipes(native, [...words, "-outfmt", String(format), "-num_threads", "1", "-out", out, "-logfile", name], directory);
-            assert.equal(result.status, 0, `${label}: native outfmt ${format}: ${result.stderr}`);
+            assert.equal(result.status, fails ? 6 : 0, `${label}: native outfmt ${format}: ${result.stderr}`);
+            if (fails) {
+              assert.ok(result.stderr.toString().endsWith(FAILED_WRITE), `${label}: native outfmt ${format} ends with a failed write: ${result.stderr}`);
+            }
             outputs.set(format, fs.readFileSync(out));
             fs.rmSync(out);
             // The file that the run made (NCBI's name for it: `logs` for `logs/`, `run.log` for ` run.log`).
@@ -1380,16 +1536,26 @@ async function checkLogfileNames(engine, native, scratch) {
           if (!standardOutput.has(name)) assert.equal(cli.stdout.length, 0, `${label}: the CLI's standard output with -out`);
           const run = reactor.call("losat_web2_run", argvOf([...words, "-logfile", name, "-num_threads", "1"]), ...handles);
           if (waitForWorkers) await waitForWorkers();
-          assert.equal(run.status, 0, `${label}: ${run.error}`);
+          if (fails) {
+            assert.equal(run.status, -1, `${label}: the run fails as the CLI (exit 6)`);
+            assert.equal(cliError(run.error), FAILED_WRITE, `${label}: the CLI's error`);
+          } else {
+            assert.equal(run.status, 0, `${label}: ${run.error}`);
+          }
           for (const [format, expected] of outputs) {
             assert.equal(sha256(run.streams.get(format) || Buffer.alloc(0)), sha256(expected), `${label}: outfmt ${format}`);
           }
-          assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString(), cli.stderr.toString(), `${label}: stream 3 is the CLI's standard error`);
+          // The CLI's standard error: stream 3, then the run's error where it failed.
+          const ended = fails ? cliError(run.error) : "";
+          assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString() + ended, cli.stderr.toString(),
+                       `${label}: stream 3${fails ? " and the error" : ""} are the CLI's standard error`);
           const sent = run.streams.has(8) ? storedZipEntries(run.streams.get(8)).map(([entry, bytes]) => [entry, bytes.toString()]) : [];
           assert.deepEqual(sent, files.map(([entry, bytes]) => [entry, bytes.toString()]), `${label}: the files of the run (stream 8)`);
           const warning = `Warning: [${program}] Examining 5 or more matches is recommended\n`;
           const place = run.streams.get(10).readUInt32LE(0);
-          const where = cli.stderr.toString().includes(warning) ? 3 : files.some(([, bytes]) => bytes.toString().includes(warning)) ? 8 : 0xffffffff;
+          // A file that fails its writes is where TBLASTX's messages go, though the CLI makes none (FAILING_LOG_NAMES).
+          const where = cli.stderr.toString().includes(warning) ? 3
+            : failing || files.some(([, bytes]) => bytes.toString().includes(warning)) ? 8 : 0xffffffff;
           assert.equal(place, where, `${label}: where the run's messages go (stream 10)`);
           rows++;
         }
@@ -1519,6 +1685,64 @@ async function checkStrategyFiles(reactor, native, scratch, engine, waitForWorke
   return rows;
 }
 
+// -import_search_strategy with inputs of the argv's own over the strategy's (NCBI's `Overriding database/subject in saved
+// strategy`, `Overriding query in saved strategy`): the rows I.<program>.sub.own.f11 and I.<program>.db.own.f11 of
+// LOSAT/tests/fixtures/strategy/import, each with its -outfmt 11 (the archive is stream 4) and without it (stream 13).
+// Each stream is the CLI's, so the archive holds the warnings as the CLI's does (line WPUB, 2026-12-21). The instance's
+// `/work` is `LOSAT/`, where the strategies of a database name theirs.
+async function checkStrategyImports(engine, native, scratch) {
+  const cwd = path.join(ROOT, "LOSAT"), fixtures = "tests/fixtures/strategy/import";
+  const table = fs.readFileSync(path.join(cwd, fixtures, "import_cases.tsv"), "utf8").split("\n").map((line) => line.split("\t"));
+  const cases = table.filter(([name]) => name.endsWith(".own.f11"));
+  assert.equal(cases.length, 10, "the rows I.<program>.<sub or db>.own.f11");
+  const { reactor, close, waitForWorkers } = await engine.open(cwd);
+  let rows = 0;
+  try {
+    for (const [name, program, args] of cases) {
+      const words = args.replace("{ss}", `${fixtures}/ss`).split(" ");
+      assert.deepEqual(words.slice(-2), ["-outfmt", "11"], name);
+      const argv = [program, ...words.slice(0, -2)];
+      const strategy = words[words.indexOf("-import_search_strategy") + 1];
+      const input = (option) => (words.includes(option) ? fs.readFileSync(path.join(cwd, words[words.indexOf(option) + 1])) : Buffer.alloc(0));
+      const bytes = fs.readFileSync(path.join(cwd, strategy));
+      const file = reactor.call("losat_web2_file_begin", 3, strategy, bytes.length);
+      assert.ok(file.status > 0, `${name}: file_begin: ${file.error}`);
+      assert.equal(reactor.call("losat_web2_file_chunk", file.status, bytes).status, 0);
+      assert.equal(reactor.call("losat_web2_file_end", file.status).status, 0);
+      for (const outfmt of [undefined, "11"]) {
+        const expected = nativeOutputs(native, { program, argv, outfmt, cwd }, scratch);
+        const warnings = expected.own.toString().split("\n").filter((line) => line.includes(" Overriding ")).map((line) => line.split("] ")[1]);
+        assert.equal(warnings.length, name.includes(".sub.") ? 2 : 1, `${name}: the CLI's warnings: ${expected.own}`);
+        const place = outfmt === undefined ? ARCHIVE_STREAM : CUSTOM_STREAM;
+        for (const threads of engine.threads) {
+          const label = `${engine.name} n${threads} ${name}${outfmt === undefined ? " without -outfmt 11" : ""}`;
+          const words = argvOf([...argv, ...(outfmt === undefined ? [] : ["-outfmt", outfmt]), "-num_threads", String(threads)]);
+          const inputs = reactor.call("losat_web2_register_inputs", words, input("-query"), input("-subject"));
+          assert.equal(inputs.status, 0, `${label}: register_inputs: ${inputs.error}`);
+          const { query, subject } = JSON.parse(inputs.streams.get(2).toString());
+          const handles = [query.handle, subject === null ? 0 : subject.handle];
+          const run = reactor.call("losat_web2_run", words, ...handles);
+          if (waitForWorkers) await waitForWorkers();
+          assert.equal(run.status, 0, `${label}: ${run.error}`);
+          const archive = run.streams.get(place) || Buffer.alloc(0);
+          assert.equal(sha256(archive), sha256(expected.outputs.get(place)), `${label}: the archive is the CLI's`);
+          for (const warning of warnings) assert.ok(archive.toString().replaceAll("\n", "").includes(warning), `${label}: the archive holds: ${warning}`);
+          assert.equal((run.streams.get(3) || "").toString(), expected.stderr.toString(), `${label}: stream 3`);
+          for (const format of FORMATS[program]) {
+            assert.equal(sha256(run.streams.get(format) || Buffer.alloc(0)), sha256(expected.outputs.get(format)), `${label}: outfmt ${format}`);
+          }
+          for (const handle of handles) if (handle !== 0) assert.equal(reactor.call("losat_web2_release", handle).status, 0);
+          rows++;
+        }
+      }
+      assert.equal(reactor.call("losat_web2_file_release", file.status).status, 0);
+    }
+  } finally {
+    await close();
+  }
+  return rows;
+}
+
 // -logfile against the run's real files (D19, probe cases s0-* through s4-* plus registered -conffile and
 // -window_masker_db): each row gives the Web reactor the exact `/work` files plus registered inputs, and compares
 // against the CLI in a folder holding all of those files (`s2-*` assert LOSAT Web's refusal at validate and run).
@@ -1575,14 +1799,20 @@ async function checkLogfileRunFiles(engine, native, scratch) {
     { id: "s-wmdb-self", program: "blastn", query: ["q.fa", Q], subject: ["s.fa", S], work: {}, counts: { "wm/c.obinary": COUNTS }, extra: ["-window_masker_db", "wm/c.obinary"], logfile: "wm/c.obinary", expect: "refusal", cliRefuses: "wm/c.obinary" },
     // D19b: `-db` missing alias file `.nal` refused at validate and run (CLI creates and reads it back).
     { id: "s2-db-nal", program: "blastn", query: ["q.fa", Q], db: "db/wm", work: { "db/wm.nin": Buffer.from("") }, logfile: "db/wm.nal", expect: "refusal", cliRefuses: "db/wm.nal" },
+    // D41: a run opens an id index only where the other file of its pair exists and it looks that kind of id up; the
+    // headers of `x` hold no string id (`BL_ORD_ID` only), so the run reads neither file of its string-index pair and the
+    // CLI takes `x.nsd` as its log (as NCBI BLAST+ 2.17.0); LOSAT Web refuses it as an existing file of the run's
+    // directory, which it writes none of (as `s2-other`). BLASTN writes no line to the log here (its warning goes to
+    // standard error), so its case shows only that the CLI runs and keeps `x.nsd`; TBLASTX's warning goes to the log, so
+    // its twin shows the append.
+    { id: "s2-db-component", program: "blastn", query: ["q.fa", Q], db: "db/x", work: { ...DBX, "db/x.nsi": Buffer.from("x"), "db/x.nsd": Buffer.from("x") }, logfile: "db/x.nsd", expect: "refusal", cliAppends: "db/x.nsd" },
+    { id: "s2-db-component-tbx", program: "tblastx", query: ["q.fa", Q], db: "db/x", work: { ...DBX, "db/x.nsi": Buffer.from("x"), "db/x.nsd": Buffer.from("x") }, logfile: "db/x.nsd", expect: "refusal", cliAppends: "db/x.nsd" },
     // D26: the files of a `-db` that the run checks or opens, missing ones too, are refused by LOSAT Web and the CLI
-    // alike (one producer): the string index that the volume has (part 2, R4: a search opens the id indexes that the
-    // volume has), the group alias file, a lookup candidate of a database that does not resolve, with a mask option
+    // alike (one producer): the group alias file, a lookup candidate of a database that does not resolve, with a mask option
     // the columns of a database without GI masks, and the GI-mask index of the alias file's MASKLIST and the GI of
     // each OID (`.nog`) of a database with GI masks. A file of the database that this run cannot open (an id index
     // that the volume does not have, the `.nog` and the GI-mask files without a mask option) or of the database's
     // folder that the run does not read is the run's log (round 1: only the files that the run opens).
-    { id: "s2-db-component", program: "blastn", query: ["q.fa", Q], db: "db/x", work: { ...DBX, "db/x.nsi": Buffer.from("x"), "db/x.nsd": Buffer.from("x") }, logfile: "db/x.nsd", expect: "refusal", cliRefuses: "db/x.nsd" },
     { id: "s0-db-component-absent", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/x.nsd" },
     { id: "s2-db-group-alias", program: "blastn", query: ["q.fa", Q], db: "db/x", work: DBX, logfile: "db/index.alx", expect: "refusal", cliRefuses: "db/index.alx" },
     { id: "s2-db-unresolved", program: "blastn", query: ["q.fa", Q], db: "db/none", work: DBX, logfile: "db/none.nal", expect: "refusal", cliRefuses: "db/none.nal" },
@@ -1662,12 +1892,22 @@ async function checkLogfileRunFiles(engine, native, scratch) {
             assert.ok(!fs.existsSync(outPath), `${label}: o.txt not created`);
           } else {
             assert.equal(cli.status, 0, `${label}: native CLI append: ${cli.stderr}`);
+            assert.ok(fs.existsSync(outPath), `${label}: o.txt created`);
             const afterBytes = fs.readFileSync(targetPath);
-            assert.ok(
-              afterBytes.length > beforeBytes.length && afterBytes.subarray(0, beforeBytes.length).equals(beforeBytes),
-              `${label}: native CLI appends to ${targetRel}`,
-            );
-            assert.equal(cli.stderr.toString(), "", `${label}: native CLI stderr empty`);
+            // `-max_target_seqs 1` (T) warns: TBLASTX, RPSBLAST and RPSTBLASTN send it to the log (they make their
+            // diagnostics handler after `-logfile`), which grows by it; the other programs send it to standard error and
+            // write nothing to the log, whose bytes the run keeps as they were.
+            if (["tblastx", "rpsblast", "rpstblastn"].includes(c.program)) {
+              assert.ok(
+                afterBytes.length > beforeBytes.length && afterBytes.subarray(0, beforeBytes.length).equals(beforeBytes),
+                `${label}: native CLI appends to ${targetRel}`,
+              );
+              assert.equal(cli.stderr.toString(), "", `${label}: native CLI stderr`);
+            } else {
+              assert.ok(afterBytes.equals(beforeBytes), `${label}: native CLI keeps the bytes of ${targetRel} (writes no log line)`);
+              assert.equal(cli.stderr.toString(), `Warning: [${c.program}] Examining 5 or more matches is recommended\n`,
+                           `${label}: native CLI stderr`);
+            }
           }
         }
       } else {
@@ -2100,6 +2340,57 @@ async function checkTimeZoneChange(engine, options, scratch) {
   return runs;
 }
 
+// One instance of the module whose host changes `BLASTDB` between calls (abi_v2.md §3: the host gives the `BLASTDB` of a
+// run's command, and every call that takes an argv reads the host's environment at that call; line WQA D35, 2026-11-30):
+// each `validate` refuses a `-logfile` exactly when the CLI with the `BLASTDB` of that call refuses it, never by the
+// `BLASTDB` of an earlier call. `a/b/taxdb.bti` is missing; a search of `a/b/tfp` along `BLASTDB=a/b:a` checks it before
+// it finds `a/taxdb.bti`, and a search of `tfp` without `BLASTDB` does not look there. Returns the number of calls.
+async function checkBlastdbChange(engine, options, scratch) {
+  const source = path.join(ROOT, "LOSAT/tests/db_search/taxfilter");
+  const taxdb = path.join(ROOT, "LOSAT/tests/seqdb/taxdb/good");
+  const files = { "q.faa": path.join(source, "q.faa"), "a/taxdb.bti": path.join(taxdb, "taxdb.bti"), "a/taxdb.btd": path.join(taxdb, "taxdb.btd") };
+  for (const name of fs.readdirSync(source).filter((name) => name.startsWith("tfp."))) {
+    files[name] = path.join(source, name);
+    files[`a/b/${name}`] = path.join(source, name);
+  }
+  const calls = [
+    ["a/b:a", "a/b/tfp", true],
+    [undefined, "tfp", false],
+    ["a/b:a", "a/b/tfp", true],
+    [undefined, "a/b/tfp", false],
+  ];
+  let blastdb;
+  const engineFolder = fs.mkdtempSync(path.join(scratch, "blastdb.engine."));
+  writeToolFiles(engineFolder, files);
+  const instance = await engine.open(engineFolder, {}, () => (blastdb === undefined ? [] : [`BLASTDB=${blastdb}`]));
+  // The CLI's words, and the start of LOSAT Web's, whose refusal of a file of the run says so in its own words.
+  const refusal = "a -logfile file 'a/b/taxdb.bti' that is also an input file read by this run";
+  const refused = "a -logfile file 'a/b/taxdb.bti' that is";
+  try {
+    for (const [index, [given, db, refuses]] of calls.entries()) {
+      blastdb = given;
+      const words = ["blastp", "-query", "q.faa", "-db", db, "-logfile", "a/b/taxdb.bti"];
+      const label = `${engine.name} validate ${given === undefined ? "without BLASTDB" : `BLASTDB=${given}`} -db ${db} (call ${index + 1} of one instance)`;
+      const cliFolder = fs.mkdtempSync(path.join(scratch, "blastdb.cli."));
+      try {
+        writeToolFiles(cliFolder, files);
+        const cli = nativeOnPipes(options.native, words, cliFolder, given === undefined ? {} : { BLASTDB: given });
+        const checked = instance.reactor.call("losat_web2_validate", words.join("\0"));
+        assert.equal(cli.status !== 0, refuses, `${label}: the CLI ${refuses ? "refuses" : "runs"} it: ${cli.stderr}`);
+        if (refuses) assert.ok(cli.stderr.toString().includes(refusal), `${label}: the CLI's refusal: ${cli.stderr}`);
+        assert.equal(checked.status < 0, refuses, `${label}: ${checked.error} (the CLI's exit status ${cli.status})`);
+        if (refuses) assert.ok(checked.error.includes(refused), `${label}: ${checked.error}`);
+      } finally {
+        fs.rmSync(cliFolder, { recursive: true, force: true });
+      }
+    }
+  } finally {
+    await instance.close();
+    fs.rmSync(engineFolder, { recursive: true, force: true });
+  }
+  return calls.length;
+}
+
 // PSW1: psiblast (-subject, -db, -query, -in_msa, -in_pssm, -num_iterations, -out_pssm,
 // -out_ascii_pssm, -save_pssm_after_last_round, -save_each_pssm) and tblastn -in_pssm (-subject, -db),
 // compared byte-for-byte with native CLI across formats 0, 6, 7, diagnostics, HSP records, and stream 8 PSSM files.
@@ -2170,6 +2461,26 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
       subject: subjIds,
       extra: ["-num_iterations", "2", "-out_ascii_pssm", "inpssm.ascii", "-save_pssm_after_last_round"],
     },
+    // A PSSM file with the name of a file that the run reads: the run's file under that name, with the bytes of the
+    // CLI's run that writes it elsewhere; the input in "/work" stays as it is. A file of the run's own database is
+    // refused (run_strategy_tests.rs); one of another database is a file like any other.
+    {
+      id: "psiblast.subject.in_pssm.same_name",
+      program: "psiblast",
+      queryFileFlag: "-in_pssm",
+      queryFile: pssmAsn,
+      subject: subjIds,
+      extra: ["-num_iterations", "2", "-out_pssm", pssmAsn, "-out_ascii_pssm", subjIds, "-save_pssm_after_last_round"],
+      inputs: [pssmAsn, subjIds],
+    },
+    {
+      id: "psiblast.db.query_name",
+      program: "psiblast",
+      query: "tests/fasta/psiblast/ps5_pk.faa",
+      db: "tests/db_search/paja",
+      extra: ["-num_iterations", "2", "-out_pssm", "tests/fasta/psiblast/ps5_pk.faa", "-out_ascii_pssm", "tests/db_search/paja_taxid.phr"],
+      inputs: ["tests/fasta/psiblast/ps5_pk.faa", "tests/db_search/paja_taxid.phr"],
+    },
     {
       id: "psiblast.subject.in_pssm.parse_deflines",
       program: "psiblast",
@@ -2198,16 +2509,17 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         ...(c.db ? ["-db", c.db] : ["-subject", c.subject]),
         ...c.extra,
       ];
+      // The CLI writes the argv's files in its own folder.
+      const cliArgv = baseArgv.map((w, i, arr) => (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile", "-export_search_strategy"].includes(arr[i - 1]) ? path.join(cliDir, w) : w));
+      const inputs = (c.inputs ?? []).map((name) => [name, sha256(fs.readFileSync(path.join(losatDir, name)))]);
+      for (const [name] of inputs) fs.mkdirSync(path.dirname(path.join(cliDir, name)), { recursive: true });
+      const cliFiles = () => fs.readdirSync(cliDir, { recursive: true }).filter((name) => fs.statSync(path.join(cliDir, name)).isFile()).sort();
       const formats = FORMATS[c.program];
       const cliOut = new Map();
       let cliStderr = null;
       let cliPssmFiles = [];
       for (const format of formats) {
         const out = path.join(cliDir, `out.${format}`);
-        const cliArgv = baseArgv.map((w, i, arr) => {
-          if (i > 0 && ["-out_pssm", "-out_ascii_pssm", "-logfile", "-export_search_strategy"].includes(arr[i - 1])) return path.join(cliDir, w);
-          return w;
-        });
         const res = require("node:child_process").spawnSync(native, [...cliArgv, "-outfmt", String(format), "-num_threads", "1", "-out", out], {
           cwd: losatDir,
           maxBuffer: 1 << 28,
@@ -2217,10 +2529,14 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         fs.rmSync(out);
         if (format === 0) {
           cliStderr = res.stderr;
-          cliPssmFiles = fs.readdirSync(cliDir).sort().map((name) => [name, fs.readFileSync(path.join(cliDir, name))]);
+          cliPssmFiles = cliFiles().map((name) => [name, fs.readFileSync(path.join(cliDir, name))]);
         }
-        for (const name of fs.readdirSync(cliDir)) fs.rmSync(path.join(cliDir, name), { force: true });
+        for (const name of cliFiles()) fs.rmSync(path.join(cliDir, name), { force: true });
       }
+      // What the archive adds to stream 3 (its error where it fails alone) follows the CLI's standard error of the argv.
+      const archive = nativeArchive(native, cliArgv, cliDir, { cwd: losatDir });
+      const held = new Map();
+      cliStderr = Buffer.from([cliStderr, archive.stderr].map((text) => linesAfter(held, text.toString("latin1"))).join(""), "latin1");
       fs.rmSync(cliDir, { recursive: true, force: true });
       const started = reactor.call("losat_web2_start", argvOf(baseArgv));
       assert.equal(started.status, 0, `${c.id}: start: ${started.error}`);
@@ -2277,7 +2593,8 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         for (const fmt of formats) {
           assert.equal(sha256(run.streams.get(fmt) || Buffer.alloc(0)), sha256(cliOut.get(fmt)), `${label}: outfmt ${fmt}`);
         }
-        assert.equal(sha256(run.streams.get(3) || Buffer.alloc(0)), sha256(cliStderr), `${label}: diagnostics`);
+        assert.equal((run.streams.get(3) || Buffer.alloc(0)).toString("latin1"), cliStderr.toString("latin1"), `${label}: diagnostics`);
+        checkArchive(run, archive.bytes, label);
         const sentFiles = run.streams.has(8) ? storedZipEntries(run.streams.get(8)).sort((a, b) => a[0].localeCompare(b[0])) : [];
         assert.deepEqual(sentFiles.map(([n]) => n), cliPssmFiles.map(([n]) => n), `${label}: stream 8 PSSM files`);
         // Each file's option, the comment of its entry: the option whose name the file has (`F` or `F.<round>`).
@@ -2289,7 +2606,10 @@ async function checkPsiblastAndTblastnPssm(engine, native, scratch) {
         for (let i = 0; i < sentFiles.length; i++) {
           assert.equal(sha256(sentFiles[i][1]), sha256(cliPssmFiles[i][1]), `${label}: PSSM file ${sentFiles[i][0]}`);
         }
-        checkHits(run.streams, c.program, label, qIds, shownIds, Boolean(c.db), false);
+        for (const [name, before] of inputs) {
+          assert.equal(sha256(fs.readFileSync(path.join(losatDir, name))), before, `${label}: the input ${name}`);
+        }
+        checkHits(run.streams, c.program, label, qIds, withFound(shownIds, run, label), Boolean(c.db), false);
         if (releasePerThread) {
           if (runQHandle > 0) assert.equal(reactor.call("losat_web2_release", runQHandle).status, 0);
           if (runSHandle > 0) assert.equal(reactor.call("losat_web2_release", runSHandle).status, 0);
@@ -2322,18 +2642,21 @@ async function main() {
   const all = JSON.parse(fs.readFileSync(options.cases, "utf8"));
   for (const engine of engines) {
     const { reactor: own, close, waitForWorkers } = await engine.open();
-    assert.equal(own.exports.losat_web2_abi_version(), 18);
+    assert.equal(own.exports.losat_web2_abi_version(), 21);
     checkSurface(own, options.native);
     console.log(`ok ${engine.name} describe, validate, register, scan`);
     const psw1Rows = await checkPsiblastAndTblastnPssm(engine, options.native, scratch);
     console.log(`ok ${engine.name} psiblast and tblastn -in_pssm: ${psw1Rows} runs + PSSM files as the CLI's`);
     console.log(`ok ${engine.name} TZ changed between runs of one instance: ${await checkTimeZoneChange(engine, options, scratch)} runs as the CLI's`);
+    console.log(`ok ${engine.name} BLASTDB changed between calls of one instance: ${await checkBlastdbChange(engine, options, scratch)} checks as the CLI's`);
     const logRows = await checkLogfileNames(engine, options.native, scratch);
     console.log(`ok ${engine.name} -logfile names: ${logRows} runs as the CLI's`);
     const runFileLogRows = await checkLogfileRunFiles(engine, options.native, scratch);
     console.log(`ok ${engine.name} -logfile run files: ${runFileLogRows} runs as the CLI's or refused`);
     const strategyRows = await checkStrategyFiles(own, options.native, scratch, engine, waitForWorkers);
     console.log(`ok ${engine.name} -export_search_strategy: ${strategyRows} runs of two or more batches as the CLI's`);
+    const importRows = await checkStrategyImports(engine, options.native, scratch);
+    console.log(`ok ${engine.name} -import_search_strategy: ${importRows} runs with inputs of their own as the CLI's`);
     console.log(`ok ${engine.name} help and version: ${await checkPrints(engine, own, options.native)} argvs as the CLI`);
     const subjects = new Map(); // "program subject data_loaders" -> handle, kept across runs
     const subjectReactors = new Map(); // the same key -> the reactor that holds the handle (a run directory's instance has its own)
@@ -2496,6 +2819,7 @@ async function main() {
         } else {
           assert.ok(!run.streams.has(CUSTOM_STREAM), `${label}: no stream ${CUSTOM_STREAM} without an -outfmt of its own`);
         }
+        checkArchive(run, expected.outputs.get(ARCHIVE_STREAM) ?? null, label);
         const diagnostics = run.streams.get(3) || Buffer.alloc(0);
         assert.equal(sha256(diagnostics), sha256(expected.stderr), `${label}: diagnostics\n${diagnostics}`);
         row.diagnostics = sha256(expected.stderr);
@@ -2525,7 +2849,7 @@ async function main() {
           }
         }
         if (messagesPlace === 8) assert.ok(run.streams.has(8), `${label}: the run's messages are in the file of -logfile, which the run did not give`);
-        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, shownIds, search.database, search.argv.includes("-html")) : null;
+        row.hits = WITH_HITS.has(program) ? checkHits(run.streams, program, label, queryIds, withFound(shownIds, run, label), search.database, search.argv.includes("-html")) : null;
         if (together) row.inputs = "register_inputs";
         results.push(row);
         console.log(`ok ${label}`);

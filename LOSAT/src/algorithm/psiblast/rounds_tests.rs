@@ -76,10 +76,13 @@ fn round_io(total: u32, done: u32, save_last: bool) -> PsiRoundIo {
         extra_result: false,
         later_subject: false,
         pssm_letters: None,
+        scope_letters: None,
         first_round_ancillary: None,
         outcome: std::sync::Mutex::new(None),
         follows_query: false,
+        follows_section: false,
         phi_handle: None,
+        archive_keys: false,
     }
 }
 

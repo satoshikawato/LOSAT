@@ -199,6 +199,7 @@ impl RpstblastnArgs {
             show_gis: self.show_gis,
             html: self.html,
             parse_deflines: self.parse_deflines,
+            id_scope: None,
             searchsp: self.searchsp,
             // `-xdrop_ungap` reaches NCBI's options check in BLASTX's resolve ("x_dropoff must be
             // greater than zero"); the search's X-drops are the RPS engine's, at the database's
@@ -269,7 +270,7 @@ impl RpstblastnArgs {
             // The command line's `run` makes the file (`RunSetup::open`); only LOSAT Web's
             // records searches take it here, and they do not run RPSTBLASTN.
             strategy: None,
-            scope_refusal: None,
+            batch_scope: None,
         })
     }
 

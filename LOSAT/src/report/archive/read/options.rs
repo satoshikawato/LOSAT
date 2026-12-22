@@ -199,19 +199,12 @@ const BLAST4_VALUE_SELECTION: ThrowSite = ThrowSite {
     function: None,
 };
 
-// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:134-141
+// NCBI reference (598d8ae6): c++/src/serial/exception.cpp:86-118,134-141
 /// `CBlast4_value::Get<requested>()` of a value of another alternative: NCBI's
-/// `CInvalidChoiceSelection` (`SPrintIdentifier` capitalizes the name and writes `-` as `_`:
-/// `GetBig_integer`).
+/// `CInvalidChoiceSelection`, the getter spelled by `SPrintIdentifier`
+/// (`wording::serial_identifier`: `GetBig_integer`).
 fn invalid_selection(current: ValueType, requested: ValueType) -> NcbiException {
-    let mut getter = String::new();
-    for (i, c) in requested.variant().chars().enumerate() {
-        getter.push(match c {
-            '-' => '_',
-            c if i == 0 => c.to_ascii_uppercase(),
-            c => c,
-        });
-    }
+    let getter = crate::wording::serial_identifier(requested.variant());
     NcbiException::new(
         BLAST4_VALUE_SELECTION,
         format!(

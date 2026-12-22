@@ -5,6 +5,7 @@
 // that makeblastdb's `std::fs` makes, answered as Linux answers it, and the files that the run leaves. The bytes that the
 // reads keep: one store for the run, which its threads share (line NP WW4m, 2026-11-30).
 import { describe, expect, it } from 'vitest';
+import type { DirectoryFrame } from '../src/domain/tool-frames.ts';
 import { AHEAD_BYTES, BLOCK_BYTES, CHUNK_BYTES, FILE_FD_BASE, KEEP_BYTES, KEEP_PIECES, OUTSIDE_DIRECTORY, OUTSIDE_FD, pathNames, PREOPEN_FD, RUN_DIRECTORY, RunDirectory, TABLE_BYTES, type BlobReader } from '../src/infra/reactor/run-directory.ts';
 
 const ERRNO = {
@@ -408,8 +409,8 @@ describe("the run's working directory", () => {
     expect(g.wasi.path_readlink!(PREOPEN_FD, 1024, 2, 0, 0, 2048)).toBe(ERRNO.INVAL);
   });
 
-  // Measured 2026-11-23 with the command line: `windowmasker -ustat counts/u4.ascii -in fa` with `fa` a folder prints "basic_filebuf::xsgetn
-  // error reading the file: Is a directory" (exit 3): on Linux the open of a folder for reading succeeds and its read fails with EISDIR.
+  // Measured 2026-11-23 with the command line: `windowmasker -ustat counts/u4.ascii -in fa` with `fa` a folder fails its read ("error
+  // reading the file: Is a directory", exit 3): on Linux the open of a folder for reading succeeds and its read fails with EISDIR.
   it('opens a folder for reading as Linux does, and fails its reads with EISDIR', () => {
     const { directory, reader } = directoryOf({ 'fa/dm2L_3k.fa': 'ACGT', 'fa/sub/x': 'x', 'ids.txt': 'P1\n' });
     const g = guest(directory);
@@ -866,26 +867,42 @@ describe("the bytes that a run's reads keep: one store for the run, which its th
   });
 });
 
-/** The files that a run left, by name, with their bytes (`takeWritten`, each piece at most a chunk). */
-function writtenOf(directory: RunDirectory): Array<[string, Uint8Array]> {
-  return directory.takeWritten().map((file) => {
-    const pieces = [...file.pieces()];
-    for (const piece of pieces) expect(piece.length).toBeLessThanOrEqual(CHUNK_BYTES);
-    const bytes = new Uint8Array(pieces.reduce((sum, piece) => sum + piece.length, 0));
-    let at = 0;
-    for (const piece of pieces) {
-      bytes.set(piece, at);
-      at += piece.length;
+/** The files that a run left, in the order of their ends, with the bytes that its frames wrote (each frame at most a chunk). */
+function writtenOf({ directory, frames }: { readonly directory: RunDirectory; readonly frames: readonly DirectoryFrame[] }): Array<[string, Uint8Array]> {
+  directory.giveWritten();
+  const open = new Map<number, Uint8Array>();
+  const ended: Array<[string, Uint8Array]> = [];
+  for (const frame of frames) {
+    if (frame.kind === 'begin') {
+      expect(open.has(frame.number)).toBe(false);
+      open.set(frame.number, new Uint8Array(0));
+      continue;
     }
-    expect(bytes.length).toBe(file.size);
-    return [file.name, bytes];
-  });
+    const held = open.get(frame.number)!;
+    const resized = (length: number) => {
+      const bytes = new Uint8Array(length);
+      bytes.set(held.subarray(0, length));
+      return bytes;
+    };
+    if (frame.kind === 'bytes') {
+      expect(frame.bytes.length).toBeLessThanOrEqual(CHUNK_BYTES);
+      const bytes = resized(Math.max(held.length, frame.offset + frame.bytes.length));
+      bytes.set(frame.bytes, frame.offset);
+      open.set(frame.number, bytes);
+    } else if (frame.kind === 'truncate') open.set(frame.number, resized(frame.length));
+    else {
+      open.delete(frame.number);
+      if (frame.kind === 'end') ended.push([frame.name, held]);
+    }
+  }
+  expect([...open.keys()]).toEqual([]);
+  return ended;
 }
 
 const textOf = (bytes: Uint8Array) => new TextDecoder().decode(bytes);
 
 /** A tool run's directory over `files` (writable), with the calls that Rust's `std::fs` makes on WASI. */
-function writableOf(files: Record<string, string | Uint8Array>) {
+function writableOf(files: Record<string, string | Uint8Array>, pages?: number) {
   const contents = new Map<Blob, Uint8Array>();
   const list = Object.entries(files).map(([name, value]) => {
     const data = typeof value === 'string' ? new TextEncoder().encode(value) : value;
@@ -895,8 +912,9 @@ function writableOf(files: Record<string, string | Uint8Array>) {
   });
   const reader = syncReader(contents);
   const directory = new RunDirectory(undefined, reader.read);
-  directory.open(list, { writable: true });
-  const g = guest(directory);
+  const frames: DirectoryFrame[] = [];
+  directory.open(list, { writable: true, give: (frame) => frames.push(frame) });
+  const g = guest(directory, pages);
   const OUT = 2048;
   const IOVS = 3072;
   const DATA = 4096;
@@ -924,6 +942,7 @@ function writableOf(files: Record<string, string | Uint8Array>) {
   return {
     ...g,
     directory,
+    frames,
     files: list,
     reader,
     /** `path_open` as Rust's `OpenOptions` asks: the rights of reading and writing, O_APPEND, O_CREAT, O_EXCL, O_TRUNC. */
@@ -1029,7 +1048,7 @@ describe("a tool run's writable directory", () => {
     // Not a link; syncs succeed.
     expect(w.wasi.path_readlink!(PREOPEN_FD, ...w.path('db.pin'), 0, 0, 2048)).toBe(ERRNO.INVAL);
     expect(w.wasi.fd_sync!(again.fd)).toBe(ERRNO.SUCCESS);
-    expect(writtenOf(w.directory).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([['db.pin', 'new']]);
+    expect(writtenOf(w).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([['db.pin', 'new']]);
   });
 
   it('writes at the position, past the end with a hole of zeros, and at the end for O_APPEND, pwrite too (Linux)', () => {
@@ -1077,7 +1096,7 @@ describe("a tool run's writable directory", () => {
     expect(w.wasi.fd_allocate!(fd, 0n, 2n)).toBe(ERRNO.SUCCESS);
     expect(w.stat('u').size).toBe(12n);
     expect(await w.files[0]!.file.text()).toBe('0123456789');
-    expect(writtenOf(w.directory).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([['u', '0123\0\0\0\0\0\0\0\0']]);
+    expect(writtenOf(w).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([['u', '0123\0\0\0\0\0\0\0\0']]);
   });
 
   it("writes into a large user's file in its view: the chunks that a write touches take the user's bytes of their range, the rest is read in place", () => {
@@ -1103,7 +1122,7 @@ describe("a tool run's writable directory", () => {
     expect(w.pread(fd, 3, BigInt(2 * CHUNK_BYTES)).errno).toBe(ERRNO.SUCCESS);
     expect(w.reader.reads).toEqual([[2 * CHUNK_BYTES, 2 * CHUNK_BYTES + 262144]]);
     expect(w.directory.writtenBytes).toBe(2 * CHUNK_BYTES);
-    const [[name, bytes]] = writtenOf(w.directory) as [[string, Uint8Array]];
+    const [[name, bytes]] = writtenOf(w) as [[string, Uint8Array]];
     expect(name).toBe('big.fa');
     expect(Buffer.from(bytes).equals(Buffer.from(expected))).toBe(true);
     // The chunks were given up as the file went out.
@@ -1161,7 +1180,7 @@ describe("a tool run's writable directory", () => {
     expect(w.contents('final/a')).toBe('A');
     expect(w.stat('tmp').errno).toBe(ERRNO.NOENT);
     // The files of the run that are there, by name; the user's file that the run did not change is not one.
-    expect(writtenOf(w.directory).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([
+    expect(writtenOf(w).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([
       ['final/a', 'A'],
       ['out/db.pin', 'X'],
     ]);
@@ -1183,7 +1202,7 @@ describe("a tool run's writable directory", () => {
     w.wasi.fd_close!(reading.fd);
     // Its bytes go with its last descriptor.
     expect(w.directory.writtenBytes).toBe(0);
-    expect(writtenOf(w.directory)).toEqual([]);
+    expect(writtenOf(w)).toEqual([]);
   });
 
   it('lists a folder as it was when the listing began: names that the run removes meanwhile come once', () => {
@@ -1207,16 +1226,18 @@ describe("a tool run's writable directory", () => {
     w.write(w.openWith('B', { write: true, append: true }).fd, '+');
     // An empty folder that the run made is not a file of it.
     expect(w.mkdir('empty')).toBe(ERRNO.SUCCESS);
-    expect(writtenOf(w.directory).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([
+    expect(writtenOf(w).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([
       ['B', 'b+'],
       ['a.b', 'ab'],
       ['d/x', 'x'],
       ['é', 'zz'],
     ]);
     // The next run's files replace what this run made.
-    w.directory.open([], { writable: true });
+    const after: DirectoryFrame[] = [];
+    w.directory.open([], { writable: true, give: (frame) => after.push(frame) });
     expect(w.stat('d').errno).toBe(ERRNO.NOENT);
-    expect(w.directory.takeWritten()).toEqual([]);
+    w.directory.giveWritten();
+    expect(after).toEqual([]);
   });
 
   it("is writable only on an instance of its own table; a search's directory refuses every change with EROFS", () => {
@@ -1232,7 +1253,221 @@ describe("a tool run's writable directory", () => {
     expect(g.wasi.fd_pwrite!(fd, 0, 0, 0n, 2048)).toBe(ERRNO.BADF);
     expect(g.wasi.fd_filestat_set_size!(fd, 0n)).toBe(ERRNO.INVAL);
     expect(g.wasi.fd_allocate!(fd, 0n, 1n)).toBe(ERRNO.BADF);
-    expect(directory.takeWritten()).toEqual([]);
+  });
+});
+
+describe('the files that a tool run writes, on their way to the receiver while the run goes on', () => {
+  const PART = 32 * 1024;
+  /** `length` bytes that differ from place to place. */
+  const pattern = (length: number, seed = 0) => new Uint8Array(length).map((_, i) => (i * 7 + (i >> 9) + seed) % 251);
+  /** Writes `data` in parts, as a stream's buffer goes out. */
+  const writeAll = (w: ReturnType<typeof writableOf>, fd: number, data: Uint8Array) => {
+    for (let at = 0; at < data.length; at += PART) expect(w.write(fd, data.subarray(at, at + PART)).errno).toBe(ERRNO.SUCCESS);
+  };
+  const same = (a: Uint8Array, b: Uint8Array) => Buffer.from(a).equals(Buffer.from(b));
+  const kinds = (frames: readonly DirectoryFrame[]) => frames.map((frame) => (frame.kind === 'bytes' ? [frame.number, frame.offset, frame.bytes.length] : [frame.number, frame.kind]));
+
+  it('gives the bytes of a file written from its start to its end as they fill a chunk, and holds its first chunk and the one that it fills', () => {
+    const w = writableOf({});
+    const { fd } = w.openWith('db.00.nsq', { write: true, create: true, truncate: true });
+    const data = pattern(4 * CHUNK_BYTES + 5000);
+    writeAll(w, fd, data.subarray(0, CHUNK_BYTES));
+    // A file of a chunk stays here until it grows.
+    expect(w.frames).toEqual([]);
+    let most = 0;
+    for (let at = CHUNK_BYTES; at < data.length; at += PART) {
+      writeAll(w, fd, data.subarray(at, at + PART));
+      most = Math.max(most, w.directory.writtenBytes);
+    }
+    expect(most).toBeLessThanOrEqual(2 * CHUNK_BYTES);
+    expect(kinds(w.frames)).toEqual([[0, 'begin'], [0, 0, CHUNK_BYTES], [0, CHUNK_BYTES, CHUNK_BYTES], [0, 2 * CHUNK_BYTES, CHUNK_BYTES], [0, 3 * CHUNK_BYTES, CHUNK_BYTES]]);
+    // Its size and place are the file's, as for one that is kept.
+    expect(w.tell(fd)).toBe(BigInt(data.length));
+    expect(w.fstat(fd).size).toBe(BigInt(data.length));
+    w.wasi.fd_close!(fd);
+    // The run renames it at its end: the file comes under its last name.
+    expect(w.rename('db.00.nsq', 'db.nsq')).toBe(ERRNO.SUCCESS);
+    const [[name, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+    expect(name).toBe('db.nsq');
+    expect(same(bytes, data)).toBe(true);
+    expect(kinds(w.frames).slice(-2)).toEqual([[0, 4 * CHUNK_BYTES, 5000], [0, 'end']]);
+    expect(w.directory.writtenBytes).toBe(0);
+  });
+
+  it('gives a file that one long write takes past a chunk at once, from its start, and holds its first chunk alone (the sequence of a long record)', () => {
+    const data = pattern(5 * CHUNK_BYTES + 5000);
+    // The file's first write, and one after a few bytes (`.nsq` begins with a NUL).
+    for (const before of [0, 1]) {
+      const w = writableOf({}, 100);
+      const { fd } = w.openWith('db.nsq', { write: true, create: true });
+      if (before > 0) w.write(fd, data.subarray(0, before));
+      expect(w.frames).toEqual([]);
+      expect(w.write(fd, data.subarray(before)).errno).toBe(ERRNO.SUCCESS);
+      expect(kinds(w.frames)).toEqual([[0, 'begin'], ...[0, 1, 2, 3, 4].map((i) => [0, i * CHUNK_BYTES, CHUNK_BYTES])]);
+      expect(w.directory.writtenBytes).toBeLessThanOrEqual(CHUNK_BYTES + 8192);
+      const [[name, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+      expect(name).toBe('db.nsq');
+      expect(same(bytes, data)).toBe(true);
+    }
+  });
+
+  it('gives what it holds of such a file with the close of its last descriptor, and goes on after it when the file is opened again', () => {
+    const w = writableOf({});
+    const data = pattern(CHUNK_BYTES + 3 * PART);
+    const first = w.openWith('a', { write: true, create: true });
+    const second = w.openWith('a', { write: true, append: true });
+    writeAll(w, first.fd, data);
+    w.wasi.fd_close!(first.fd);
+    expect(kinds(w.frames)).toEqual([[0, 'begin'], [0, 0, CHUNK_BYTES]]);
+    w.wasi.fd_close!(second.fd);
+    expect(kinds(w.frames).slice(2)).toEqual([[0, CHUNK_BYTES, 3 * PART]]);
+    expect(w.directory.writtenBytes).toBe(CHUNK_BYTES);
+    w.write(w.openWith('a', { write: true, append: true }).fd, 'more');
+    const [[, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+    expect(same(bytes, Buffer.concat([data, Buffer.from('more')]))).toBe(true);
+  });
+
+  it("throws for a tool run's directory that was opened without a receiver: its files would be lost", () => {
+    const { directory } = writableOf({});
+    directory.open([], { writable: true });
+    expect(() => directory.giveWritten()).toThrow('opened without `give`');
+    directory.open([]);
+    expect(() => directory.giveWritten()).not.toThrow();
+  });
+
+  it('gives a write before the end of such a file at its offset, writes that follow each other in one frame, and goes on at the end', () => {
+    const w = writableOf({});
+    const { fd } = w.openWith('db.not', { write: true, create: true });
+    const data = pattern(CHUNK_BYTES + 3 * PART);
+    writeAll(w, fd, data);
+    const table = pattern(3000, 5);
+    w.seek(fd, 8n, 0);
+    for (let at = 0; at < table.length; at += 8) w.write(fd, table.subarray(at, at + 8));
+    w.seek(fd, 0n, 2);
+    w.write(fd, 'the end');
+    const expected = new Uint8Array(data.length + 7);
+    expected.set(data);
+    expected.set(table, 8);
+    expected.set(new TextEncoder().encode('the end'), data.length);
+    const [[, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+    expect(same(bytes, expected)).toBe(true);
+    expect(kinds(w.frames)).toEqual([[0, 'begin'], [0, 0, CHUNK_BYTES], [0, CHUNK_BYTES, 3 * PART], [0, 8, 3000], [0, data.length, 7], [0, 'end']]);
+  });
+
+  it('keeps a file that the run opened for reading too, a file of the user, and one of the folder outside, whole until the run ends', () => {
+    const user = pattern(CHUNK_BYTES + 10, 3);
+    const w = writableOf({ 'user.log': user });
+    const data = pattern(CHUNK_BYTES + 3 * PART, 1);
+    const lmdb = w.openWith('db.ndb', { read: true, write: true, create: true, truncate: true });
+    writeAll(w, lmdb.fd, data);
+    const log = w.openWith('user.log', { write: true, append: true });
+    writeAll(w, log.fd, data);
+    expect(w.wasi.path_open!(OUTSIDE_FD, 0, ...w.path('up.nsq'), OFLAGS_CREAT, RIGHT_FD_WRITE, 0n, 0, 2048)).toBe(ERRNO.SUCCESS);
+    const outside = w.view().getUint32(2048, true);
+    writeAll(w, outside, data);
+    expect(w.frames).toEqual([]);
+    // The bytes of each can be read back.
+    expect(w.pread(lmdb.fd, 3, BigInt(CHUNK_BYTES + 1)).errno).toBe(ERRNO.SUCCESS);
+    expect(w.wasi.path_open!(OUTSIDE_FD, 0, ...w.path('up.nsq'), 0, RIGHT_FD_READ, 0n, 0, 2048)).toBe(ERRNO.SUCCESS);
+    expect(w.pread(w.view().getUint32(2048, true), 3, BigInt(CHUNK_BYTES + 1)).errno).toBe(ERRNO.SUCCESS);
+    const files = writtenOf(w);
+    expect(files.map(([name]) => name)).toEqual(['db.ndb', 'user.log']);
+    expect(same(files[0]![1], data)).toBe(true);
+    expect(same(files[1]![1], Buffer.concat([user, data]))).toBe(true);
+  });
+
+  it('drops a file that the run removes or renames another over, and takes nothing more of it', () => {
+    const w = writableOf({});
+    const data = pattern(CHUNK_BYTES + 2 * PART);
+    const removed = w.openWith('db.00.nsq', { write: true, create: true });
+    writeAll(w, removed.fd, data);
+    expect(w.unlink('db.00.nsq')).toBe(ERRNO.SUCCESS);
+    expect(w.write(removed.fd, 'more').count).toBe(4);
+    expect(w.fstat(removed.fd).size).toBe(BigInt(data.length + 4));
+    // What is left of it here goes with its last descriptor.
+    w.wasi.fd_close!(removed.fd);
+    expect(w.directory.writtenBytes).toBe(0);
+    const target = w.openWith('db.nsq', { write: true, create: true });
+    writeAll(w, target.fd, data);
+    w.write(w.openWith('new', { write: true, create: true }).fd, 'new');
+    expect(w.rename('new', 'db.nsq')).toBe(ERRNO.SUCCESS);
+    expect(writtenOf(w).map(([name, bytes]) => [name, textOf(bytes)])).toEqual([['db.nsq', 'new']]);
+    expect(kinds(w.frames)).toEqual([
+      [0, 'begin'],
+      [0, 0, CHUNK_BYTES],
+      [0, 'drop'],
+      [1, 'begin'],
+      [1, 0, CHUNK_BYTES],
+      [1, 'drop'],
+      [2, 'begin'],
+      [2, 0, 3],
+      [2, 'end'],
+    ]);
+  });
+
+  it('cuts and extends such a file, and empties one that is opened again', () => {
+    const w = writableOf({});
+    const data = pattern(CHUNK_BYTES + 3 * PART);
+    const first = w.openWith('a', { write: true, create: true });
+    writeAll(w, first.fd, data);
+    expect(w.wasi.fd_filestat_set_size!(first.fd, BigInt(CHUNK_BYTES + PART))).toBe(ERRNO.SUCCESS);
+    w.seek(first.fd, 0n, 2);
+    w.write(first.fd, 'x');
+    expect(w.wasi.fd_filestat_set_size!(first.fd, BigInt(CHUNK_BYTES + PART + 4))).toBe(ERRNO.SUCCESS);
+    const second = w.openWith('b', { write: true, create: true });
+    writeAll(w, second.fd, data);
+    const again = w.openWith('b', { write: true, create: true, truncate: true });
+    expect(again.errno).toBe(ERRNO.SUCCESS);
+    w.write(again.fd, 'again');
+    expect(w.contents('b')).toBe('again');
+    const files = writtenOf(w);
+    const expected = new Uint8Array(CHUNK_BYTES + PART + 4);
+    expected.set(data.subarray(0, CHUNK_BYTES + PART));
+    expected[CHUNK_BYTES + PART] = 'x'.charCodeAt(0);
+    expect(files.map(([name]) => name)).toEqual(['a', 'b']);
+    expect(same(files[0]![1], expected)).toBe(true);
+    expect(textOf(files[1]![1])).toBe('again');
+  });
+
+  it('reads the first chunk of such a file back, with what the run wrote into it later (the header of an index file)', () => {
+    const w = writableOf({});
+    const { fd } = w.openWith('db.00.nin', { write: true, create: true });
+    const data = pattern(CHUNK_BYTES + 3 * PART);
+    writeAll(w, fd, data);
+    // Into the first chunk, and over its end.
+    w.seek(fd, 8n, 0);
+    w.write(fd, 'table');
+    w.seek(fd, BigInt(CHUNK_BYTES - 2), 0);
+    w.write(fd, 'over');
+    w.wasi.fd_close!(fd);
+    expect(w.rename('db.00.nin', 'db.nin')).toBe(ERRNO.SUCCESS);
+    const expected = data.slice();
+    expected.set(new TextEncoder().encode('table'), 8);
+    expected.set(new TextEncoder().encode('over'), CHUNK_BYTES - 2);
+    const reading = w.openWith('db.nin', { read: true });
+    expect(w.pread(reading.fd, 20, 0n)).toEqual({ errno: ERRNO.SUCCESS, bytes: textOf(expected.slice(0, 20)) });
+    // A read that goes on past the chunk ends with it, as a read may.
+    expect(w.pread(reading.fd, 100, BigInt(CHUNK_BYTES - 10))).toEqual({ errno: ERRNO.SUCCESS, bytes: textOf(expected.slice(CHUNK_BYTES - 10, CHUNK_BYTES)) });
+    // At the file's end there is nothing to read, wherever its bytes are.
+    expect(w.pread(reading.fd, 10, BigInt(data.length))).toEqual({ errno: ERRNO.SUCCESS, bytes: '' });
+    const [[name, bytes]] = writtenOf(w) as [[string, Uint8Array]];
+    expect(name).toBe('db.nin');
+    expect(same(bytes, expected)).toBe(true);
+    expect(w.directory.writtenBytes).toBe(0);
+  });
+
+  it('answers a read of bytes that have gone with EIO, and gives no files then: the run did not get what it asked for', () => {
+    const w = writableOf({});
+    const { fd } = w.openWith('a', { write: true, create: true });
+    writeAll(w, fd, pattern(CHUNK_BYTES + 3 * PART));
+    const reading = w.openWith('a', { read: true });
+    expect(w.pread(reading.fd, 10, BigInt(CHUNK_BYTES)).errno).toBe(ERRNO.IO);
+    const frames = w.frames.length;
+    expect(() => w.directory.giveWritten()).toThrow("the run read a back after its bytes had left the engine's worker");
+    expect(w.frames.length).toBe(frames);
+    // The next run starts anew.
+    w.directory.open([], { writable: true, give: () => undefined });
+    expect(() => w.directory.giveWritten()).not.toThrow();
   });
 });
 
@@ -1261,7 +1496,7 @@ describe('the folder outside the run directory (`/outside`, line NP WW4i)', () =
     new Uint8Array(w.view().buffer).set(target, 1536);
     expect(w.wasi.path_rename!(OUTSIDE_FD, fromAt, fromLength, PREOPEN_FD, 1536, target.length)).toBe(ERRNO.XDEV);
     // The run's output is the run directory's files alone; the folder outside holds the file until the run removes it.
-    expect(writtenOf(w.directory)).toEqual([]);
+    expect(writtenOf(w)).toEqual([]);
     expect(w.wasi.path_unlink_file!(OUTSIDE_FD, ...w.path('0/db.nsq'))).toBe(ERRNO.SUCCESS);
     expect(w.wasi.path_remove_directory!(OUTSIDE_FD, ...w.path('0'))).toBe(ERRNO.SUCCESS);
     expect(w.wasi.path_remove_directory!(OUTSIDE_FD, ...w.path('.'))).toBe(ERRNO.INVAL);
@@ -1310,6 +1545,6 @@ describe('the folder outside the run directory (`/outside`, line NP WW4i)', () =
       new Uint8Array(w.view().buffer).set(targetBytes, 1536);
       expect(w.wasi.path_rename!(dirfd, fromAt, fromLength, dirfd, 1536, targetBytes.length)).toBe(ERRNO.NAMETOOLONG);
     }
-    expect(writtenOf(w.directory).map(([name]) => name)).toEqual([ascii255, utf8_255]);
+    expect(writtenOf(w).map(([name]) => name)).toEqual([ascii255, utf8_255]);
   });
 });

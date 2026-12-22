@@ -96,9 +96,15 @@ def main():
             raise RuntimeError(f"{kind}: the module declares a memory maximum of {identity['memory']['maximum']} pages, "
                                f"the rustflags ask for {expected_maximum}")
         if guard is not None:
+            if guard.get("cells_base", 0) < 1_048_576:
+                raise RuntimeError(
+                    f"{kind}: the threaded module lacks a __losat_wasm_guard_cells reservation "
+                    f"at or above 1048576 bytes (cells_base={guard.get('cells_base')})"
+                )
             identity["shared_memory_guard"] = {"unguarded_sha256": guard["input_sha256"], "version": guard["version"],
                                                "fill": guard["fill"], "copy": guard["copy"], "grow": guard["grow"], "atomic": guard["atomic"],
-                                               "atomic_helpers": guard["atomic_helpers"], "guard_sha256": guard["guard_sha256"]}
+                                               "atomic_helpers": guard["atomic_helpers"], "cells_base": guard["cells_base"],
+                                               "guard_sha256": guard["guard_sha256"]}
         recorded[built] = digest(built)
         identity.update(target=triple, features=features, rust=rust, node=json.loads(node),
                         argv=argv, cwd=str(CRATE), target_rustflags=config["target"][triple]["rustflags"],

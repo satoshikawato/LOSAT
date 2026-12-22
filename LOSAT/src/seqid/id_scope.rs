@@ -21,9 +21,8 @@ use super::model::ParsedSeqId;
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
 pub(crate) use super::relation::{
-    kind_keys, match_form, name_kind_bit, name_other_kind_keys, scope_finds, version_key,
-    version_keys, weak_keys, weak_match_choice, Finds, ScopeIndex, MATCH_FORMS_ACCESSION,
-    MATCH_FORMS_PDB,
+    kind_keys, match_form, name_kind_bit, name_other_kind_keys, version_key, version_keys,
+    weak_keys, weak_match_choice, Finds, ScopeIndex, MATCH_FORMS_ACCESSION, MATCH_FORMS_PDB,
 };
 
 /// What tells a record from another of the same ids, taken while it is read.
@@ -43,15 +42,13 @@ impl RecordMark {
         }
     }
 
-    /// The mark of the record with the defline `defline`, whose letters are `letters` in upper case
-    /// and `gaps` (position, length) between them.
+    /// The mark of the record with the defline `defline`, whose letters are `letters` (in upper
+    /// case: the mark takes them so, without a copy) and `gaps` (position, length) between them.
     ///
-    /// Used by [`IdScope`] for `-subject` searches (both query-vs-subject sharing and `-subject`
-    /// query-repeat checks in BLASTN and BLASTX): stricter than [`RecordMark::of_query`] /
-    /// `query_batch::ScopeRecord::same` because query-vs-subject sharing refuses differing raw
-    /// deflines (for example `>lcl|q1 t` vs `>q1 t`, which differ in the archive's `CFastaReader`
-    /// `DefLine` user object) and reusing this single mark per record avoids a second hash pass or
-    /// second map in `-subject` runs.
+    /// Used by [`IdScope`] for query-vs-subject sharing in `-subject` searches: a query and a
+    /// subject record are one record only where their raw deflines match too (for example
+    /// `>lcl|q1 t` and `>q1 t` differ in the archive's `CFastaReader` `DefLine` user object), so the
+    /// mark holds the defline as written with the letters and the gaps.
     pub fn new(
         defline: &[u8],
         protein: bool,
@@ -68,6 +65,7 @@ impl RecordMark {
         let mut piece = [0u8; 4096];
         for part in letters.chunks(piece.len()) {
             for (out, &letter) in piece.iter_mut().zip(part) {
+                let letter = letter.to_ascii_uppercase();
                 *out = if letter == b'U' && !protein {
                     b'T'
                 } else {
@@ -78,43 +76,48 @@ impl RecordMark {
         }
         Self::finish(hasher)
     }
-
-    /// The mark of a query record from its parsed Seq-ids, title, optional kept defline (non-empty
-    /// when `keep_defline` is set, e.g. archive/strategy), and assembled letters (whose `U` is
-    /// already `T` and whose gaps are already `N`/`X`; lower-case mask folded to upper case).
-    ///
-    /// Hashes the exact same fields that `query_batch::ScopeRecord::same` compares directly when
-    /// both records are in memory; used only when an earlier record's letters are not in memory
-    /// (`-query_loc` cut/skipped records or the retry pass of a streaming `-db -outfmt 5` prescan
-    /// after a cross-batch duplicate id is encountered). Unlike [`RecordMark::new`], without
-    /// `keep_defline` raw defline bytes are not retained per record, so `>lcl|q1 t` and `>q1 t`
-    /// with identical parsed Seq-ids, title, and letters produce the same mark (matching NCBI's
-    /// non-archive Bioseq).
-    pub(crate) fn of_query(
-        ids: &[ParsedSeqId],
-        title: &[u8],
-        defline: &[u8],
-        letters: &[u8],
-    ) -> Self {
-        let mut hasher = DefaultHasher::new();
-        ids.hash(&mut hasher);
-        title.hash(&mut hasher);
-        defline.hash(&mut hasher);
-        letters.len().hash(&mut hasher);
-        let mut piece = [0u8; 4096];
-        for part in letters.chunks(piece.len()) {
-            for (out, &letter) in piece.iter_mut().zip(part) {
-                *out = letter.to_ascii_uppercase();
-            }
-            hasher.write(&piece[..part.len()]);
-        }
-        Self::finish(hasher)
-    }
 }
 
 /// A record that a reader of the other role has read too.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SharedRecord;
+
+/// What NCBI's scope finds for a record that a reader adds to the search's ids
+/// (`IdScope::add_record`) or that the search asks about (`IdScope::collision`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Collision {
+    /// No record of the other role has one of its ids.
+    None,
+    /// The record is one that a reader of the other role has read too (its mark is that
+    /// record's): one record, reported as two (`DECISIONS.md` 15, 19).
+    Shared(SharedRecord),
+    /// The scope finds a record of the other role for it that is not the same record (or finds it
+    /// weakly): the ids of the record from `id` on (`id`: the index in its ids of the first such
+    /// id, the one LOSAT's refusal names, `subject_find_refusal`).
+    Differs { id: usize },
+}
+
+/// LOSAT's refusal of a query and a subject record with the Seq-id `id` under `-parse_deflines`
+/// that NCBI's scope finds as one sequence, in `program`'s words (BLASTX and TBLASTN, whose query
+/// and subjects are of two molecule types, with their own): the one text of every such refusal,
+/// at the resolution of a batch's finds (`query_batch::SubjectFinds::resolve`), at the report
+/// (`report::query_bioseq::check` with `Named::Record`), and where a search writes no such find:
+/// the PSSM's query (`pssm_search::PsiSearch::query_record_in`) and the library's records that
+/// left the scope of their reading (`api::read_inputs`, `api::run::check_inputs`).
+pub fn subject_find_refusal(id: &ParsedSeqId, program: &str) -> anyhow::Error {
+    let mut fasta = Vec::new();
+    label::fasta(id, &mut fasta);
+    let ncbi = if matches!(program, "BLASTX" | "TBLASTN") {
+        "NCBI BLAST+ finds the subject as the query, of the other molecule type"
+    } else {
+        "NCBI BLAST+ shows them as one sequence"
+    };
+    anyhow::anyhow!(
+        "a query and a subject record have the Seq-id {} under -parse_deflines \
+         ({ncbi}); this is not supported by LOSAT's {program}",
+        String::from_utf8_lossy(&fasta)
+    )
+}
 
 /// The ids of the records of one role (`IdScope::add_record`).
 #[derive(Clone, Debug, Default)]
@@ -139,36 +142,38 @@ pub struct IdScope {
 struct Records {
     /// The queries', the subjects'.
     roles: [RoleIds; 2],
-    /// Number of query records added via `add_record` (in reader order, 0-based).
-    query_count: usize,
-    /// Ordinals of query records whose every `scope_key` was already held by an earlier query
-    /// record with the same `Some(RecordMark)`. Empty (no heap allocation) when no query id
-    /// repeats.
-    query_repeats: FxHashSet<usize>,
+    /// Whether a record was added that the scope finds as another record of the other role
+    /// (`Collision::Differs`), so the search resolves its finds (`IdScope::differs`). Sticky.
+    differs: bool,
 }
 
 impl IdScope {
-    /// A scope with the ids added so far, for a read that the search repeats later (BLASTX's reads
-    /// of the query file before the search): it refuses the record the search will refuse and
-    /// leaves this scope as it is.
-    pub fn copy(&self) -> Self {
-        let records = self
-            .records
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        Self {
-            records: Mutex::new(records.clone()),
-        }
+    /// A scope of a search, which keeps the records it finds as records of the other role
+    /// (`differs`) and resolves them after its reads (line RG-XT item X7-6).
+    pub fn new() -> Self {
+        Self::default()
     }
 
-    /// Whether query record `ordinal` (0-based in reader order) had every `scope_key` already
-    /// held by an earlier query record with the same `RecordMark` (`add_record`).
-    pub(crate) fn is_exact_query_repeat(&self, ordinal: usize) -> bool {
-        let records = self
-            .records
+    /// Whether a record added to this scope was found as another record of the other role
+    /// (`Collision::Differs`): the search then resolves its finds
+    /// (`query_batch::SubjectFinds::resolve`); none in an ordinary run.
+    pub fn differs(&self) -> bool {
+        self.lock().differs
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Records> {
+        self.records
             .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        !records.query_repeats.is_empty() && records.query_repeats.contains(&ordinal)
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// A scope with the ids added so far, for a read that the search repeats later (BLASTX's reads
+    /// of the query file before the search): it finds what the search will find and leaves this
+    /// scope as it is.
+    pub fn copy(&self) -> Self {
+        Self {
+            records: Mutex::new(self.lock().clone()),
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objmgr/data_source.cpp:1439-1471 (`x_GetSeqMatch`: the
@@ -176,10 +181,12 @@ impl IdScope {
     // NCBI reference (598d8ae6): c++/src/objects/seq/seq_id_tree.cpp:256-259 and 1355-1393 (GenBank,
     // EMBL and DDBJ share one tree, whose match by name does not test the choice; a `pir` or `prf`
     // accession alone finds a name with nothing else, `eOnlyName`, 1385-1390 and 1480-1487)
-    /// LOSAT's refusal of a record with the ids `ids` and the mark `mark` when NCBI's scope finds a
-    /// subject as a query and they are not the same record; else that record, if there is one. Adds
-    /// the ids. NCBI looks a subject's id up among the queries first: a query with that id itself
-    /// (`scope_keys`), else one that the id matches weakly (`weak_keys` against `kind_keys`: an
+    /// What NCBI's scope finds for a record with the ids `ids` and the mark `mark` among the records
+    /// of the other role (`Collision`), and adds the ids. A record that it finds as another record
+    /// (`Collision::Differs`) is kept, and the search resolves it (`differs`, line RG-XT item X7-6):
+    /// it writes the find or refuses it (`subject_find_refusal`). NCBI looks a subject's id up
+    /// among the queries first: a query with that id itself (`scope_keys`), else one that the id
+    /// matches weakly (`weak_keys` against `kind_keys`: an
     /// accession without a version finds its versions, a name its ids by NCBI's rule of
     /// accessions and releases, in any of GenBank, EMBL and DDBJ, and a `pir` or `prf` accession
     /// alone a query's name with nothing else). So `-subject` `emb||LOCUSY` shows as the query
@@ -189,93 +196,111 @@ impl IdScope {
     /// found as itself. The order of the readers does not change it (`pssm_search` reads the
     /// subjects first): each role keeps the keys that the other role's lookups ask (`RoleIds`).
     /// BLASTX and TBLASTN, whose query and subjects are of two molecule types, refuse such a pair
-    /// with their own text: NCBI BLAST+ 2.17.0 shows the subject as the query, or stops with one
-    /// of several C++ exceptions or an engine error, by the formats and the batches (probes fw and
-    /// fs of fix round 2 of X7-1w). A pair that the scope does not find runs, though its ids
-    /// `CSeq_id::Match` (the query `ref|NP_1|` beside `-subject` `ref|NP_1.1|`, which the scope
-    /// finds the other way round; `tr||N` beside `sp||N`); where an alignment's remap takes them for
-    /// one sequence, it stops there (`serial::seqalign::subject_remap_stop`).
+    /// with their own text where they do not write it: NCBI BLAST+ 2.17.0 shows the subject as the
+    /// query, or stops with one of several C++ exceptions or an engine error, by the formats and
+    /// the batches (probes fw and fs of fix round 2 of X7-1w). A pair that the scope does not find
+    /// runs, though its ids `CSeq_id::Match` (the query `ref|NP_1|` beside `-subject`
+    /// `ref|NP_1.1|`, which the scope finds the other way round; `tr||N` beside `sp||N`); where an
+    /// alignment's remap takes them for one sequence, it stops there
+    /// (`serial::seqalign::subject_remap_stop`).
     pub fn add_record(
         &self,
         ids: &[ParsedSeqId],
         mark: Option<RecordMark>,
         role: &str,
-        program: &str,
-    ) -> anyhow::Result<Option<SharedRecord>> {
-        let mut records = self
-            .records
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
+    ) -> Collision {
+        let mut records = self.lock();
+        let query = role == "query";
         let Records {
             roles: [queries, subjects],
-            query_count,
-            query_repeats,
+            differs,
         } = &mut *records;
-        let query = role == "query";
         let (own, other) = if query {
             (queries, subjects)
         } else {
             (subjects, queries)
         };
-        let mut shared = None;
-        let mut all_matched_query = query && mark.is_some() && !ids.is_empty();
+        let mut collision = Collision::None;
         let (mut keys, mut weak) = (Vec::new(), Vec::new());
-        for id in ids {
-            keys.clear();
-            weak.clear();
-            scope_keys(id, &mut keys);
-            if query {
-                kind_keys(id, &mut weak);
-            } else {
-                weak_keys(id, &mut weak);
-            }
-            let found = keys.iter().find_map(|key| other.own.get(key));
-            // Found weakly, the subject shows with the query's other id, whatever the record.
-            let weakly = found.is_none() && weak.iter().any(|key| other.weak.contains(key));
-            if found.is_some() || weakly {
-                let copy = found
-                    .copied()
-                    .flatten()
-                    .zip(mark)
-                    .is_some_and(|(theirs, mine)| theirs == mine);
-                if !copy {
-                    let mut fasta = Vec::new();
-                    label::fasta(id, &mut fasta);
-                    let ncbi = if matches!(program, "BLASTX" | "TBLASTN") {
-                        "NCBI BLAST+ finds the subject as the query, of the other molecule type"
-                    } else {
-                        "NCBI BLAST+ shows them as one sequence"
-                    };
-                    anyhow::bail!(
-                        "a query and a subject record have the Seq-id {} under -parse_deflines \
-                         ({ncbi}); this is not supported by LOSAT's {program}",
-                        String::from_utf8_lossy(&fasta)
-                    );
-                }
-                shared = Some(SharedRecord);
+        for (index, id) in ids.iter().enumerate() {
+            Self::keys_of(id, query, (&mut keys, &mut weak));
+            collision = Self::met(collision, index, other, (&keys, &weak), Some(mark));
+            if let Collision::Differs { .. } = collision {
+                *differs = true;
             }
             for &key in &keys {
-                match own.own.entry(key) {
-                    std::collections::hash_map::Entry::Occupied(entry) => {
-                        if all_matched_query && *entry.get() != mark {
-                            all_matched_query = false;
-                        }
-                    }
-                    std::collections::hash_map::Entry::Vacant(entry) => {
-                        entry.insert(mark);
-                        all_matched_query = false;
-                    }
-                }
+                own.own.entry(key).or_insert(mark);
             }
             own.weak.extend(weak.iter().copied());
         }
+        collision
+    }
+
+    /// What NCBI's scope finds for a record with the ids `ids` of the role `role` that was added
+    /// to this scope (`add_record`; its mark is the one it was added with) among the records of
+    /// the other role, as `add_record` answered or would answer now, adding nothing: whether it
+    /// is a record that the scope finds as another one (`Collision::Differs`), not the same record
+    /// (`Collision::Shared`), the read-only test of `query_batch::SubjectFinds::resolve`.
+    pub fn collision(&self, ids: &[ParsedSeqId], role: &str) -> Collision {
+        let records = self.lock();
+        let query = role == "query";
+        let [queries, subjects] = &records.roles;
+        let (own, other) = if query {
+            (queries, subjects)
+        } else {
+            (subjects, queries)
+        };
+        let mut collision = Collision::None;
+        let (mut keys, mut weak) = (Vec::new(), Vec::new());
+        for (index, id) in ids.iter().enumerate() {
+            Self::keys_of(id, query, (&mut keys, &mut weak));
+            let mark = keys.iter().find_map(|key| own.own.get(key)).copied();
+            collision = Self::met(collision, index, other, (&keys, &weak), mark);
+        }
+        collision
+    }
+
+    /// The scope's own keys (`keys`) and the weak keys (`weak`) of the id `id` of a query (`query`)
+    /// or a subject record.
+    fn keys_of(id: &ParsedSeqId, query: bool, (keys, weak): (&mut Vec<u64>, &mut Vec<u64>)) {
+        keys.clear();
+        weak.clear();
+        scope_keys(id, keys);
         if query {
-            let ordinal = *query_count;
-            *query_count += 1;
-            if all_matched_query {
-                query_repeats.insert(ordinal);
+            kind_keys(id, weak);
+        } else {
+            weak_keys(id, weak);
+        }
+    }
+
+    /// `collision` after the record's id `index`, whose keys are `keys` and `weak`, is looked up
+    /// among the records of the other role (`other`), for a record with the mark `mark` (`None`:
+    /// unknown, a record that differs).
+    fn met(
+        collision: Collision,
+        index: usize,
+        other: &RoleIds,
+        (keys, weak): (&[u64], &[u64]),
+        mark: Option<Option<RecordMark>>,
+    ) -> Collision {
+        let found = keys.iter().find_map(|key| other.own.get(key));
+        // Found weakly, the subject shows with the query's other id, whatever the record.
+        let weakly = found.is_none() && weak.iter().any(|key| other.weak.contains(key));
+        match collision {
+            Collision::Differs { .. } => collision,
+            _ if found.is_none() && !weakly => collision,
+            _ => {
+                let copy = found
+                    .copied()
+                    .flatten()
+                    .zip(mark.flatten())
+                    .is_some_and(|(theirs, mine)| theirs == mine);
+                if copy {
+                    Collision::Shared(SharedRecord)
+                } else {
+                    Collision::Differs { id: index }
+                }
             }
         }
-        Ok(shared)
     }
 }

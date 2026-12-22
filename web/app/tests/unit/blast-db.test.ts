@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { sha256Hex } from 'losat';
 import type { EngineRunRequest } from 'losat/ports';
-import { Coordinator } from '../../src/application/coordinator';
+import { Coordinator, type MadeDatabase } from '../../src/application/coordinator';
 import { holdsInputs, SearchDraft } from '../../src/application/draft';
 import { ResultsBrowser } from '../../src/application/results';
-import { WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG } from 'losat/domain';
+import { WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG, type SequenceKind } from 'losat/domain';
 import {
   assembleSearchDirectory,
   chooseAgainMessage,
+  clearingNoTaxidExpansionHelps,
   databasePickKind,
   databaseTaxonomy,
   DB_HARD_MASK_FLAG,
@@ -23,7 +24,6 @@ import {
   isWindowMaskerTaxidActive,
   matchingDatabases,
   NO_TAXID_EXPANSION_FLAG,
-  NO_TAXID_EXPANSION_WM_CONFLICT,
   noMatchingDatabaseMessage,
   noTaxidExpansionConflicts,
   normalizeRunPath,
@@ -33,11 +33,14 @@ import {
   primaryBlastDbName,
   readingDatabaseMessage,
   rememberedPickKind,
+  windowMaskerTaxidBlockers,
+  windowMaskerTaxidConflictMessage,
 } from '../../src/domain/blast-db';
 import { commandWords, toShellCommand, userArgv } from '../../src/domain/argv';
+import { countsUrl } from '../../src/domain/counts';
 import { hspTable } from '../../src/domain/hsp-table';
+import { approvedDifference } from '../../src/domain/ncbi-difference';
 import { outfmtOption } from '../../src/domain/output-format';
-import { approvedExceptions } from '../../src/domain/verification';
 import { DataService } from '../../src/infra/data/data-service';
 import { MemoryBlockStore } from '../../src/infra/data/memory-block-store';
 import { FakeEngine } from '../../src/infra/fake/fake-engine';
@@ -653,6 +656,38 @@ describe('blast-db domain discovery & directory assembly', () => {
       }),
     ).toEqual(['-seqidlist']);
   });
+
+  it('names the database filters that -window_masker_taxid cannot stand beside, and offers to clear the flag only where that helps', () => {
+    const form = (
+      filterValues: Record<string, string | boolean>,
+      filterFiles: Record<string, unknown> = {},
+      over: { program?: 'blastn' | 'blastp'; subjectSource?: 'fasta' | 'database' } = {},
+    ) => windowMaskerTaxidBlockers({ program: 'blastn', subjectSource: 'database', ...over, database: { filterValues, filterFiles } });
+    const list = diskFile('t.txt', '9606');
+
+    expect(form({})).toEqual([]);
+    expect(form({ '-taxids': '9606' })).toEqual(['-taxids']);
+    expect(form({ '-negative_taxids': '9606' })).toEqual(['-negative_taxids']);
+    expect(form({}, { '-taxidlist': list })).toEqual(['-taxidlist']);
+    expect(form({}, { '-negative_taxidlist': list })).toEqual(['-negative_taxidlist']);
+    expect(form({ [NO_TAXID_EXPANSION_FLAG]: true })).toEqual([NO_TAXID_EXPANSION_FLAG]);
+    expect(form({ '-taxids': '9606', [NO_TAXID_EXPANSION_FLAG]: true })).toEqual(['-taxids', NO_TAXID_EXPANSION_FLAG]);
+    // Blank text is not on the command line; the other lists do not read the flag.
+    expect(form({ '-taxids': ' ', [NO_TAXID_EXPANSION_FLAG]: false }, { '-gilist': list, '-seqidlist': list, '-ipglist': list })).toEqual([]);
+    // The filters of the Database source stay in the form while a FASTA subject is searched, and other programs have no -window_masker_taxid.
+    expect(form({ '-taxids': '9606' }, {}, { subjectSource: 'fasta' })).toEqual([]);
+    expect(form({ '-taxids': '9606' }, {}, { program: 'blastp' })).toEqual([]);
+
+    expect(clearingNoTaxidExpansionHelps([NO_TAXID_EXPANSION_FLAG])).toBe(true);
+    expect(clearingNoTaxidExpansionHelps(['-taxids'])).toBe(false);
+    expect(clearingNoTaxidExpansionHelps(['-taxids', NO_TAXID_EXPANSION_FLAG])).toBe(false);
+    expect(windowMaskerTaxidConflictMessage([NO_TAXID_EXPANSION_FLAG])).toBe(
+      '-window_masker_taxid is incompatible with -no_taxid_expansion. Switch WindowMasker to Counts file (-window_masker_db) or clear -no_taxid_expansion.',
+    );
+    expect(windowMaskerTaxidConflictMessage(['-taxids', NO_TAXID_EXPANSION_FLAG])).toBe(
+      '-window_masker_taxid is incompatible with -taxids, -no_taxid_expansion. Switch WindowMasker to Counts file (-window_masker_db).',
+    );
+  });
 });
 
 describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db', () => {
@@ -666,13 +701,12 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     };
     let token = 0;
     const data = new DataService({
-      store: new MemoryBlockStore(),
+      session: { store: new MemoryBlockStore(), cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }) },
       scanner: new FakeScanner(),
       inflater: new NodeInflater(),
       checker: new FakeInputChecker(),
       digest: sha256Hex,
       newToken: () => `token-${++token}`,
-      cleanup: Promise.resolve({ state: 'done', removedSessions: 0 }),
     });
     const coordinator = new Coordinator({
       engine,
@@ -698,7 +732,6 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       data,
       describe: (program) => engine.describe(program),
       runs: coordinator.state,
-      verification: { ncbi: '2.17.0', sources: [], programs: {} },
     });
     return { draft, coordinator, results, runCalls, engine };
   }
@@ -1065,6 +1098,70 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     expect(reloaded.state.get().database.remembered).toBeUndefined();
   });
 
+  it('"Use as Database (-db)" keeps the program when it searches that kind of database, with its options, and else switches to BLASTN or BLASTP', async () => {
+    const memory = memoryStore();
+    const { draft, coordinator, runCalls } = setup(memory);
+    /** The files of makeblastdb run `run`'s database `db/mydb` of `kind`, as the coordinator hands them over. */
+    const made = (kind: SequenceKind, run: number): MadeDatabase => {
+      const exts = kind === 'nucleotide' ? ['nin', 'nhr', 'nsq'] : ['pin', 'phr', 'psq'];
+      return {
+        kind,
+        files: exts.map((ext) => diskFile(`mydb.${ext}`, `${ext}${run}`)),
+        names: exts.map((ext) => `run${run}/db/mydb.${ext}`),
+        runNumber: run,
+      };
+    };
+    const expectSearch = (program: string, db: string, run: number) => {
+      const { program: shown, subjectSource, database } = draft.state.get();
+      expect(shown).toBe(program);
+      expect(subjectSource).toBe('database');
+      expect(database.selected).toBe(db);
+      expect(database.madeBy).toBe(run);
+    };
+
+    // TBLASTN searches nucleotide databases: it stays, with its E-value, and a search sends them with -db.
+    draft.setProgram('tblastn');
+    draft.setField('-evalue', '1e-5');
+    draft.setPaste('query', '>q1\nMKVLAAGIVGLLLAAACSSQ\n');
+    await draft.useMadeDatabase(made('nucleotide', 1));
+    await draft.idle();
+    expectSearch('tblastn', 'run1/db/mydb', 1);
+    expect(draft.state.get().values.tblastn['-evalue']).toBe('1e-5');
+    expectReady(draft);
+    await submitAndWait(draft, coordinator);
+    expect(runCalls[0]!.argv[0]).toBe('tblastn');
+    expect(runCalls[0]!.argv).toEqual(expect.arrayContaining(['-db', 'run1/db/mydb', '-evalue', '1e-5']));
+
+    // A protein database: TBLASTN searches nucleotide ones, so Search switches to BLASTP, as before.
+    await draft.useMadeDatabase(made('protein', 2));
+    await draft.idle();
+    expectSearch('blastp', 'run2/db/mydb', 2);
+    // BLASTX and PSI-BLAST search protein databases: each stays.
+    draft.setProgram('blastx');
+    await draft.useMadeDatabase(made('protein', 3));
+    await draft.idle();
+    expectSearch('blastx', 'run3/db/mydb', 3);
+    draft.setProgram('psiblast');
+    await draft.useMadeDatabase(made('protein', 4));
+    await draft.idle();
+    expectSearch('psiblast', 'run4/db/mydb', 4);
+    // A nucleotide database from PSI-BLAST: BLASTN, as before; TBLASTX stays.
+    await draft.useMadeDatabase(made('nucleotide', 5));
+    await draft.idle();
+    expectSearch('blastn', 'run5/db/mydb', 5);
+    draft.setProgram('tblastx');
+    await draft.useMadeDatabase(made('nucleotide', 6));
+    await draft.idle();
+    expectSearch('tblastx', 'run6/db/mydb', 6);
+
+    // A made database is never remembered: a reload offers none, in BLASTN, as it always starts.
+    expect(memory.data.subject).toBeUndefined();
+    const reloaded = setup(memory).draft;
+    await reloaded.idle();
+    expect(reloaded.state.get().program).toBe('blastn');
+    expect(reloaded.state.get().subjectSource).toBe('fasta');
+  });
+
   it('asks for the files again after a reload when files were chosen, in Run LOSAT and while reading (S4-5)', async () => {
     const memory = memoryStore({ subject: { name: 'nuc5' } });
     const { draft } = setup(memory);
@@ -1203,8 +1300,8 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
       },
     ]);
     expect(table.subjectLength[0]).toBe(12345);
-    expect(approvedExceptions('tblastx', ['tblastx', '-query', 'q.fa', '-subject', 's.fa', '-db_gencode', '4'])).toHaveLength(1);
-    expect(approvedExceptions('tblastx', ['tblastx', '-query', 'q.fa', '-db', 'mydb/nt', '-db_gencode', '4'])).toEqual([]);
+    expect(approvedDifference('tblastx', ['tblastx', '-query', 'q.fa', '-subject', 's.fa', '-db_gencode', '4'])).toBeDefined();
+    expect(approvedDifference('tblastx', ['tblastx', '-query', 'q.fa', '-db', 'mydb/nt', '-db_gencode', '4'])).toBeUndefined();
   });
 
   it('wires -db_soft_mask and -db_hard_mask exclusively and preserves algorithm across mode switch (WW4)', async () => {
@@ -1298,13 +1395,64 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     draft.setFile(WINDOW_MASKER_FLAG, undefined);
     draft.setField(WINDOW_MASKER_TAXID_FLAG, '562');
     await draft.idle();
-    expect(draft.readiness()).toBe(NO_TAXID_EXPANSION_WM_CONFLICT);
+    expect(draft.readiness()).toBe(windowMaskerTaxidConflictMessage([NO_TAXID_EXPANSION_FLAG]));
 
     // Clearing -no_taxid_expansion restores the normal WindowMasker taxid readiness check.
     setNoExp(false);
     await draft.idle();
     expect(draft.readiness()).toBe('Download the counts for 562.');
   });
+
+  it.each(['-taxids', '-negative_taxids', '-taxidlist', '-negative_taxidlist'])(
+    'does not run BLASTN -db with -window_masker_taxid beside %s, also with its counts, and runs with -window_masker_db',
+    async (flag) => {
+      const ctx = setup();
+      const { draft, coordinator } = ctx;
+      const setList = (on: boolean) =>
+        flag.endsWith('list')
+          ? draft.setDatabaseFilterFile(flag, on ? diskFile('t.txt', '9606\n') : undefined)
+          : draft.setDatabaseFilter(flag, on ? '9606' : '');
+      pasteQuery(draft);
+      await pickNucDb(draft);
+      draft.setField(WINDOW_MASKER_TAXID_FLAG, '562');
+      await draft.idle();
+      expect(draft.readiness()).toBe('Download the counts for 562.');
+      draft.setCounts(562, {
+        file: diskFile('wmasker.obinary', 'WM'),
+        origin: { kind: 'downloaded', taxid: 562, url: countsUrl(562), lastModified: 'Thu, 01 Oct 2026 08:00:00 GMT' },
+      });
+      await draft.idle();
+      expectReady(draft);
+
+      setList(true);
+      await draft.idle();
+      const message = `-window_masker_taxid is incompatible with ${flag}. Switch WindowMasker to Counts file (-window_masker_db).`;
+      expect(draft.readiness()).toBe(message);
+      expect(await draft.submit()).toEqual({ ok: false, message });
+      expect(ctx.runCalls).toHaveLength(0);
+
+      // -no_taxid_expansion beside the list changes neither: clearing it would not help.
+      draft.setDatabaseFilter(NO_TAXID_EXPANSION_FLAG, true);
+      await draft.idle();
+      expect(draft.readiness()).toBe(windowMaskerTaxidConflictMessage([flag, NO_TAXID_EXPANSION_FLAG]));
+      draft.setDatabaseFilter(NO_TAXID_EXPANSION_FLAG, false);
+      await draft.idle();
+      expect(draft.readiness()).toBe(message);
+
+      // Without the list the ID searches again; with it, the counts are named by their file.
+      setList(false);
+      await draft.idle();
+      expectReady(draft);
+      setList(true);
+      draft.setRepeats('file');
+      draft.setFile(WINDOW_MASKER_FLAG, diskFile('mg1655_u9.obinary', 'WM'));
+      await draft.idle();
+      expectReady(draft);
+      await submitAndWait(draft, coordinator);
+      expect(ctx.runCalls[0]!.argv).toEqual(expect.arrayContaining(['-window_masker_db', 'mg1655_u9.obinary', flag]));
+      expect(ctx.runCalls[0]!.argv).not.toContain(WINDOW_MASKER_TAXID_FLAG);
+    },
+  );
 
   it('lets engine validation refusal take precedence over missing counts when -window_masker_taxid conflicts with -no_taxid_expansion (WW4)', async () => {
     const { draft, engine } = setup();
@@ -1444,7 +1592,7 @@ describe('SearchDraft, Coordinator & ResultsBrowser with -db and -filtering_db',
     expect(toShellCommand(argv, 0)).toContain(`-db '"my dbs/ndb"'`);
     expect(commandWords(argv, 6, { blastdb: 'my dbs' }).slice(0, 7)).toEqual(['BLASTDB=my dbs', 'losat', 'blastn', '-query', argv[2], '-db', '"my dbs/ndb"']);
     expect(outfmtOption([...argv, '-outfmt', '7'])).toEqual({ at: argv.length, words: 2, value: '7' });
-    expect(approvedExceptions('tblastn', ['tblastn', '-query', 'q.fa', '-db', '"my dbs/ndb"', '-db_gencode', '4'])).toEqual([]);
+    expect(approvedDifference('tblastn', ['tblastn', '-query', 'q.fa', '-db', '"my dbs/ndb"', '-db_gencode', '4'])).toBeUndefined();
     await results.open(runId);
     expect(results.state.get().phase).toBe('ready');
   });

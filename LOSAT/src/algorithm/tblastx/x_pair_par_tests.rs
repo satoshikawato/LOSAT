@@ -2947,7 +2947,7 @@ fn units_equal_the_masked_reference(
                 .x_group_locations(&group_starts(&contexts, X_MAX_GROUPS))
                 .expect("every location inside one group");
             let build = |pool: &crate::utils::threading::SearchPool<'_>| {
-                q.x_build_tables_wide(&locations, pool, true)
+                q.x_build_tables_wide(&locations, pool, &XRegions::new())
                     .into_iter()
                     .map(XGroup::from_direct)
                     .collect::<Vec<_>>()

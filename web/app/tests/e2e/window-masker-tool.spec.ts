@@ -21,6 +21,7 @@ import {
   openFiles,
   openParameters,
   openSearch,
+  openToolTab,
   pickRun,
   program,
   storedOutputs,
@@ -121,7 +122,7 @@ function ensureDir(dir: string): string {
 }
 
 async function showWmTab(page: Page): Promise<void> {
-  await page.getByTestId('tab-windowmasker').click();
+  await openToolTab(page, 'windowmasker');
 }
 
 async function expectWmTabSelected(page: Page): Promise<void> {
@@ -340,6 +341,25 @@ function writeSyntheticFasta(filePath: string, targetBytes: number): number {
 
 // --- UI behavior (runs in both FakeEngine and real engine builds) --------------------------
 
+// With no counts in the session or the browser there is no select: "Counts file" then names the
+// "Choose file…" button, and no label of the panel points to a control that is not there.
+test('with no counts to pick, "Counts file" names Choose file, and every label of the panel names a control', async ({ page }) => {
+  await openWindowMasker(page);
+  for (const [stage, prefix, flag] of [
+    ['convert', 'convert', '-in'],
+    ['mask', 'ustat', '-ustat'],
+  ] as const) {
+    await selectWmStage(page, stage);
+    await expect(page.getByTestId(`wm-${prefix}-select`)).toHaveCount(0);
+    await expect(page.getByTestId(`wm-${prefix}-choose`)).toHaveAccessibleName(new RegExp(`^Choose file… Counts file\\s*${flag}$`));
+    const orphans = await page
+      .getByTestId('wm-panel')
+      .locator('label[for]')
+      .evaluateAll((labels) => labels.map((label) => label.getAttribute('for')!).filter((id) => document.getElementById(id) === null));
+    expect(orphans, stage).toEqual([]);
+  }
+});
+
 test('WindowMasker tab: stages, -xmlhelp option filtering, -out default, BLASTN shortcut, duplicate refusal, and Back history', async ({
   page,
 }) => {
@@ -354,8 +374,9 @@ test('WindowMasker tab: stages, -xmlhelp option filtering, -out default, BLASTN 
   await expect(page.getByTestId('param-window_masker_db-make-counts')).toBeVisible();
   await page.getByTestId('param-window_masker_db-make-counts').click();
 
-  // Lands on WindowMasker tab, Make counts stage, with -xmlhelp loaded.
+  // Lands on WindowMasker tab, Make counts stage, with -xmlhelp loaded; the focus is on the tab, not on the hidden button.
   await expectWmTabSelected(page);
+  await expect(page.getByTestId('tab-windowmasker')).toBeFocused();
   await expectWmReady(page);
   await expect(page.getByTestId('wm-stage-mk_counts')).toBeChecked();
 
@@ -737,6 +758,7 @@ test.describe('WindowMasker with real reactors and native CLI', () => {
     await openOutputTab(page, 'file-0');
     await clickMaskWithCounts(page);
     await expectWmTabSelected(page);
+    await expect(page.getByTestId('tab-windowmasker')).toBeFocused();
     await expect(page.getByTestId('wm-stage-mask')).toBeChecked();
     await expect(page.getByTestId('wm-ustat-chosen')).toContainText('wmasker.obinary');
     await clearWmFasta(page);

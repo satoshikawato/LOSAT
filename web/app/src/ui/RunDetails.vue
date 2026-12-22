@@ -1,41 +1,45 @@
 <script setup lang="ts">
-// The details of a run (plan §5.2, §5.8): its verification badge, what was fixed when it
-// was queued (RunSnapshot), what happened when it ran (RunRecord), the CLI command of each
-// output (with that of its own -outfmt, W10), and the warnings that the CLI writes to standard error, or where they are
-// when the run's -logfile took them.
+// The details of a run (plan §5.2, §5.8): the approved difference from NCBI BLAST+ of a local subject's genetic code, if
+// the search has one, what was fixed when it was queued (RunSnapshot), what happened when it ran (RunRecord), the CLI
+// command of its own output, and any warnings (or where they went when -logfile took them).
 import { computed } from 'vue';
 import { CUSTOM_OUTPUT } from 'losat/domain';
-import type { RunView } from '../application/coordinator';
-import { optionGrammar, type LoadedRun } from '../application/results';
-import { commandWords, shellWord, shellWords, userArgv } from '../domain/argv';
+import { runCommandEnv, type RunView } from '../application/coordinator';
+import { developmentBuildNote, searchTakesValue, type LoadedRun } from '../application/results';
+import { commandWords, shellWords, userArgv } from '../domain/argv';
 import { COUNTS_FILE } from '../domain/counts';
 import { dateOf } from '../domain/download-sentences';
 import { fromText, readDifferenceText, worthSaying } from '../domain/input-parts';
-import { customOutfmt } from '../domain/output-format';
+import { approvedDifference } from '../domain/ncbi-difference';
+import { ownRunOutput } from '../domain/output-format';
 import { programById } from '../domain/programs';
 import { runInputRecords } from '../domain/run';
 import CommandText from './CommandText.vue';
-import { formatBytes, formatCount, formatDateTime, formatDuration, formatMillis } from './format';
+import DevelopmentBuild from './DevelopmentBuild.vue';
+import { formatBytes, formatCount, formatDateTime, formatDuration, formatThreadsDetail } from './format';
 import { NO_WARNINGS, warningsPlaceParts } from './message-place-text';
 import PlaceWords from './PlaceWords.vue';
 import { vScrollFocus } from './scroll-focus';
-import VerificationBadge from './VerificationBadge.vue';
 
 const props = defineProps<{ run: RunView; loaded: LoadedRun }>();
 const snapshot = computed(() => props.run.snapshot);
 const record = computed(() => props.run.record);
 /**
  * Whether the run searched: a run that printed the command line's help or version (`RunSnapshot.prints`, line WQA's D14)
- * compared no options, wrote no output and used no engine memory for a search, so Run details says nothing of those
- * (line WQA's D20, S3-1, 2026-11-23).
+ * wrote no output and used no engine memory for a search, so Run details says nothing of those (line WQA's D20, S3-1,
+ * 2026-11-23).
  */
 const searched = computed(() => props.run.snapshot.prints === undefined);
-const takesValue = computed(() => optionGrammar(props.loaded.description).takesValue);
-const commandEnv = computed(() =>
-  snapshot.value.database?.blastdbEnv ? { blastdb: snapshot.value.database.blastdbEnv } : undefined,
+/** The approved difference from NCBI BLAST+ of a local subject's genetic code; none for outputs that no engine wrote. */
+const difference = computed(() =>
+  searched.value && developmentBuildNote(props.run) === undefined ? approvedDifference(snapshot.value.program, snapshot.value.argv) : undefined,
 );
-/** The -outfmt value of the output of the run's own -outfmt, if it has one. */
-const custom = computed(() => customOutfmt(snapshot.value.argv));
+const takesValue = computed(() => searchTakesValue(props.loaded.description));
+const commandEnv = computed(() => runCommandEnv(snapshot.value));
+/** The run's own output for the single command line. */
+const ownOutput = computed(() => ownRunOutput(snapshot.value.argv));
+const ownOutputTestId = computed(() => (ownOutput.value === CUSTOM_OUTPUT ? 'run-command-custom' : `run-command-${ownOutput.value}`));
+const threadsText = computed(() => formatThreadsDetail(snapshot.value.requestedThreads, record.value.threads));
 /** A time in ISO 8601 form, local time (S13 screen review L5: "09/10/2026" read either way). */
 const time = (ms: number | undefined) => (ms === undefined ? '' : formatDateTime(ms));
 const duration = computed(() =>
@@ -59,6 +63,10 @@ const countsDate = computed(() => {
 const warningsPlace = computed(() => warningsPlaceParts(props.loaded.messages, props.loaded.diagnostics, props.run));
 /** Whether those words say that the engine wrote no warnings (its place holds none). */
 const noWarnings = computed(() => warningsPlace.value?.[0]?.text === NO_WARNINGS);
+/** Whether Warnings has anything to show: diagnostics, or a non-empty external place (-logfile / nowhere). */
+const showWarnings = computed(
+  () => props.loaded.diagnostics !== '' || (warningsPlace.value !== undefined && !noWarnings.value),
+);
 const inputs = computed(() => {
   const roles: ReadonlyArray<{ readonly key: 'query' | 'subject'; readonly label: string }> = [
     ...(snapshot.value.queryFile === undefined ? [{ key: 'query' as const, label: 'Query' }] : []),
@@ -75,14 +83,12 @@ const inputs = computed(() => {
 
 <template>
   <div class="run-details" data-testid="run-details">
-    <template v-if="loaded.badge">
-      <h3>Support status</h3>
-      <VerificationBadge :badge="loaded.badge" />
-    </template>
+    <DevelopmentBuild :run="run" />
+    <p v-if="difference" class="notice" data-testid="approved-difference">{{ difference }}</p>
 
     <div class="details-grid">
       <!-- A printed run is a command, not a search (line WQA's D20, 2026-11-23). -->
-      <h3>{{ searched ? 'Search' : 'Command' }} (fixed when the run was submitted)</h3>
+      <h3>{{ searched ? 'Search' : 'Command' }}</h3>
       <dl class="details-list" data-testid="run-snapshot">
         <dt>Run</dt>
         <dd>
@@ -103,12 +109,11 @@ const inputs = computed(() => {
           <dt>{{ role }}</dt>
           <dd :data-testid="`run-input-${key}`">
             {{ input.name }}: {{ formatCount(records.length) }} {{ records.length === 1 ? 'record' : 'records' }},
-            {{ formatBytes(input.bytes.length) }}<br />
+            {{ formatBytes(input.bytes.length) }}
             <!-- The file of the command is not the user's as given: what it is made of, and which records it leaves out (line WQA's D22, 2026-11-23). -->
-            <template v-if="worthSaying(input.from)"><span :data-testid="`run-input-${key}-from`">From {{ fromText(input.from) }}</span><br /></template>
+            <template v-if="worthSaying(input.from)"><br /><span :data-testid="`run-input-${key}-from`">From {{ fromText(input.from) }}</span></template>
             <!-- Reading an assembled input as one file differed from the per-file tables (line WQA's D17). -->
-            <template v-if="readDiff !== undefined"><span :data-testid="`run-input-${key}-read-diff`">{{ readDiff }}</span><br /></template>
-            <span class="muted small">SHA-256 {{ input.sha256 }}</span>
+            <template v-if="readDiff !== undefined"><br /><span :data-testid="`run-input-${key}-read-diff`">{{ readDiff }}</span></template>
           </dd>
         </template>
         <template v-if="searched && snapshot.database">
@@ -120,15 +125,6 @@ const inputs = computed(() => {
             >,
               {{ [snapshot.database.taxdb ? 'taxdb' : '', snapshot.database.sqlite ? 'taxonomy4blast.sqlite3' : ''].filter(Boolean).join(' + ') }}</template
             ><template v-if="snapshot.database.madeBy !== undefined">, made by run {{ snapshot.database.madeBy }}</template>)
-            <template v-if="snapshot.database.blastdbEnv">
-              <br />
-              <span class="muted small" data-testid="run-database-blastdb">
-                <!-- The command's current directory: the folder that holds the chosen folder, not a parent of a BLASTDB folder (line NP WW4l R2, N6). -->
-                CLI reproduction: run in the folder that holds
-                <template v-if="snapshot.database.folder !== undefined"><code>{{ snapshot.database.folder }}/</code></template
-                ><template v-else>the database's folders</template>, with <code>{{ shellWord(`BLASTDB=${snapshot.database.blastdbEnv}`) }}</code>
-              </span>
-            </template>
             <template v-if="snapshot.database.filterFiles && snapshot.database.filterFiles.length > 0">
               <br />
               <span class="muted small" data-testid="run-database-filters">
@@ -152,8 +148,7 @@ const inputs = computed(() => {
           <!-- The registry file of -conffile (line RG E1w-3b): the name that the argv gives, and the file read under it. -->
           <dt>-conffile</dt>
           <dd>
-            <span data-testid="run-conffile">{{ snapshot.conffile.name }}: {{ snapshot.conffile.fileName }}, {{ formatBytes(snapshot.conffile.size) }}</span><br />
-            <span class="muted small" data-testid="run-conffile-sha256">SHA-256 {{ snapshot.conffile.sha256 }}</span>
+            <span data-testid="run-conffile">{{ snapshot.conffile.name }}: {{ snapshot.conffile.fileName }}, {{ formatBytes(snapshot.conffile.size) }}</span>
           </dd>
         </template>
         <template v-if="snapshot.dryRun">
@@ -165,31 +160,36 @@ const inputs = computed(() => {
           <dt>Printed</dt>
           <dd data-testid="run-printed">the command line's {{ snapshot.prints }}: no search</dd>
         </template>
-        <dt>Threads requested</dt>
-        <dd>{{ snapshot.requestedThreads === 'auto' ? 'Auto' : snapshot.requestedThreads }}</dd>
         <dt>Submitted</dt>
         <dd data-detail="queued">{{ time(snapshot.queuedAt) }}</dd>
       </dl>
 
       <h3>Run</h3>
-      <dl class="details-list" data-testid="run-record">
-        <dt>Engine</dt>
-        <dd data-detail="path">
-          {{ record.runtimePath }}, {{ record.threads }} {{ record.threads === 1 ? 'thread' : 'threads' }}
-        </dd>
+      <dl
+        class="details-list"
+        data-testid="run-record"
+        :data-path="record.runtimePath"
+        :data-threads="record.threads"
+        :data-memory="record.memory?.linearBytesAfter"
+        :data-subject-retained="record.subjectRetained === undefined ? undefined : String(record.subjectRetained)"
+        :data-generation="record.runtimeGeneration"
+      >
+        <dt>Threads</dt>
+        <dd data-detail="threads" :data-path="record.runtimePath" :data-threads="record.threads">{{ threadsText }}</dd>
         <template v-if="record.fallbackReason">
           <dt>Serial because</dt>
           <dd>{{ record.fallbackReason }}</dd>
         </template>
         <dt>Build</dt>
         <dd data-detail="build">{{ record.engineBuild }}</dd>
-        <template v-if="searched && record.subjectRetained !== undefined">
-          <dt>Subject</dt>
-          <dd>{{ record.subjectRetained ? 'kept from the previous search' : 'read for this search' }}</dd>
-        </template>
         <template v-if="record.windowMasker">
           <dt>WindowMasker counts</dt>
-          <dd data-testid="run-window-masker">
+          <dd
+            data-testid="run-window-masker"
+            :data-retained="String(record.windowMasker.retained)"
+            :data-load-ms="record.windowMasker.loadMs"
+            :data-sha256="record.windowMasker.sha256"
+          >
             <!-- The counts of a taxonomy ID: the ID, the file and where it came from (downloaded or made in this browser). -->
             <template v-if="record.windowMasker.origin?.kind === 'downloaded'">
               {{ record.windowMasker.origin.taxid }}: {{ countsFile }} from {{ countsHost }}<template v-if="countsDate"> ({{ countsDate }})</template>,
@@ -198,43 +198,35 @@ const inputs = computed(() => {
               {{ record.windowMasker.origin.taxid }}: {{ countsFile }} made in this browser by run {{ record.windowMasker.origin.made.run }} ({{ countsDate }}),
             </template>
             <template v-else>{{ record.windowMasker.name }},</template>
-            {{ formatBytes(record.windowMasker.size) }},
-            {{ record.windowMasker.retained ? 'kept from the previous search' : `read for this search in ${formatMillis(record.windowMasker.loadMs)}` }}<br />
-            <span class="muted small">SHA-256 {{ record.windowMasker.sha256 }}</span>
+            {{ formatBytes(record.windowMasker.size) }}
             <template v-if="record.windowMasker.origin?.kind === 'downloaded'"><br /><span class="muted small" data-testid="run-window-masker-url">{{ record.windowMasker.origin.url }}</span></template>
           </dd>
         </template>
-        <template v-if="record.runtimeGeneration !== undefined">
-          <dt>Runtime</dt>
-          <dd>generation {{ record.runtimeGeneration }}</dd>
-        </template>
-        <template v-if="searched && record.memory">
-          <dt>Engine memory</dt>
-          <dd>{{ formatBytes(record.memory.linearBytesAfter) }} after the search</dd>
-        </template>
         <dt>Started</dt>
         <dd data-detail="started">{{ time(record.startedAt) }}</dd>
-        <dt>Took</dt>
+        <dt>Time</dt>
         <dd>{{ duration }}</dd>
       </dl>
     </div>
 
     <template v-if="searched">
       <h3>Command line</h3>
-      <ul class="commands">
-        <li v-for="format in loaded.description.formats" :key="format">
-          outfmt {{ format }}: <code :data-testid="`run-command-${format}`"><CommandText :words="commandWords(snapshot.argv, format, commandEnv)" :takes-value="takesValue" /></code>
-        </li>
-        <li v-if="custom !== undefined">
-          outfmt {{ custom }}: <code data-testid="run-command-custom"><CommandText :words="commandWords(snapshot.argv, CUSTOM_OUTPUT, commandEnv)" :takes-value="takesValue" /></code>
-        </li>
-      </ul>
+      <p class="command-line">
+        <code :data-testid="ownOutputTestId"><CommandText :words="commandWords(snapshot.argv, ownOutput, commandEnv)" :takes-value="takesValue" /></code>
+      </p>
+      <p v-if="snapshot.database?.blastdbEnv" class="muted small" data-testid="run-database-blastdb">
+        Run it in the folder that holds
+        <template v-if="snapshot.database.folder !== undefined"><code>{{ snapshot.database.folder }}/</code></template
+        ><template v-else>the database's folders</template>.
+      </p>
     </template>
 
-    <h3>Warnings</h3>
-    <pre v-if="loaded.diagnostics !== ''" v-scroll-focus="'Warnings'" class="output" data-testid="run-diagnostics">{{ loaded.diagnostics }}</pre>
-    <p v-if="warningsPlace !== undefined" class="muted" :data-testid="noWarnings ? 'run-diagnostics-none' : 'run-diagnostics-place'">
-      <PlaceWords :parts="warningsPlace" />
-    </p>
+    <template v-if="showWarnings">
+      <h3>Warnings</h3>
+      <pre v-if="loaded.diagnostics !== ''" v-scroll-focus="'Warnings'" class="output" data-testid="run-diagnostics">{{ loaded.diagnostics }}</pre>
+      <p v-if="warningsPlace !== undefined && !noWarnings" class="muted" data-testid="run-diagnostics-place">
+        <PlaceWords :parts="warningsPlace" />
+      </p>
+    </template>
   </div>
 </template>

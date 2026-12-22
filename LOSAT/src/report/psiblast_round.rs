@@ -13,12 +13,11 @@
 //! of a round serially (no `LOSAT_X_PAIRWISEPAR` pieces).
 
 use super::{
-    alignment_id_local, database_description_label, shown_hsp, table_scores,
-    write_blastp_subject_part, write_description_row_start, write_description_table,
-    write_no_hits_found, write_query_footer, write_query_preamble, write_spaces,
-    write_tblastn_unsearched_query_footer_spacing, BlastpPairwiseQuery, BlastpPairwiseReport,
-    HtmlRowMasks, HtmlRows, PairwiseConfig, PairwiseDatabase, PairwiseHit, PairwiseView,
-    RowDecoration,
+    alignment_id_local, shown_hsp, table_scores, write_blastp_subject_part,
+    write_description_row_start, write_description_table, write_no_hits_found, write_query_footer,
+    write_query_preamble, write_spaces, write_tblastn_unsearched_query_footer_spacing,
+    BlastpPairwiseQuery, BlastpPairwiseReport, HtmlRowMasks, HtmlRows, PairwiseConfig,
+    PairwiseDatabase, PairwiseHit, PairwiseView, RowDecoration,
 };
 use crate::api::local_blast::{FormatProbe, HspIndex};
 use crate::report::ostream::ReportWrite;
@@ -93,6 +92,8 @@ pub(crate) fn write_psiblast_round_report(
     warnings: Option<&mut super::super::query_warnings::QueryWarnings<'_>>,
     round: ReportRound<'_>,
     anchored: Option<&dyn crate::report::query_anchored::ReportSequences>,
+    // The found queries' records in their subjects' places (`pairwise::FoundRecords`).
+    found: super::FoundRecords<'_>,
 ) -> io::Result<()> {
     let mut buffered = crate::report::ostream::ReportChunks::new(RoundWriter(writer));
     let writer = &mut buffered;
@@ -114,6 +115,7 @@ pub(crate) fn write_psiblast_round_report(
         parsed_subjects,
         subject_sources,
         loads,
+        found,
         round,
         anchored,
     };
@@ -146,42 +148,60 @@ struct RoundSections<'a> {
     subject_sources: &'a [crate::report::defline::SourceTaxname],
     /// The loads of the report's subjects, by subject index (`BlastpSections::loads`).
     loads: &'a crate::report::db_subject::HitLoads,
+    /// The found queries' records in their subjects' places (`pairwise::FoundRecords`).
+    found: super::FoundRecords<'a>,
     round: ReportRound<'a>,
     /// The sequences of the query-anchored section (outfmt 1 to 4); `None` for outfmt 0.
     anchored: Option<&'a dyn crate::report::query_anchored::ReportSequences>,
 }
 
 impl<'a> RoundSections<'a> {
-    /// The `-html` inputs of the round's description tables (`PairwiseConfig::html_rows`).
-    fn html_rows(&self) -> Option<HtmlRows<'a>> {
+    /// The `-html` inputs of the round's description tables (`PairwiseConfig::html_rows`), of
+    /// the subjects `parsed` as the query's report reads them (`parsed_of`).
+    fn html_rows<'p>(
+        &self,
+        parsed: &'p [Option<Arc<crate::report::db_subject::ParsedSubject>>],
+    ) -> Option<HtmlRows<'p>>
+    where
+        'a: 'p,
+    {
         self.config.html_rows().map(|(report, after)| HtmlRows {
             report,
             after,
-            parsed: self.parsed_subjects,
+            parsed,
             loads: self.loads,
         })
     }
 
-    /// The subject of `s_idx` among the parsed subjects (`pairwise::parsed_subject`).
-    fn parsed(&self, s_idx: u32) -> Option<&crate::report::db_subject::ParsedSubject> {
-        self.parsed_subjects
-            .get(s_idx as usize)
-            .and_then(Option::as_deref)
-            .filter(|subject| !subject.shown_as_record())
+    /// The parsed subjects as the report of `group`'s query reads them, a found query's record
+    /// in its subject's place (line RG item X7-3, `pairwise::FoundRecords::parsed_of`).
+    fn parsed_of(
+        &self,
+        group: &QueryGroup<'_>,
+    ) -> std::borrow::Cow<'a, [Option<Arc<crate::report::db_subject::ParsedSubject>>]> {
+        self.found
+            .parsed_of(self.parsed_subjects, super::group_query(group))
     }
 
-    /// The description-table label of the subject `s_idx` of `group` (`BlastpSections::head`).
+    /// The description-table label of the subject `s_idx` of `group` (`BlastpSections::head`):
+    /// a found query's record in its place (`pairwise::FoundRecords::parsed_at`).
     fn label(&self, group: &QueryGroup<'_>, s_idx: u32) -> super::DescriptionLabel {
         let title = group
             .subject_titles
             .get(&s_idx)
             .map_or(&[][..], Vec::as_slice);
-        database_description_label(
+        let parsed =
+            self.found
+                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
+        super::subject_description_label(
             title,
             super::stored_source(self.subject_sources, s_idx),
-            self.parsed(s_idx),
+            &parsed,
+            s_idx,
             true,
-            self.loads.describes_thrown(s_idx as usize),
+            // In the scope of the query's batch (line DBID hlb).
+            self.loads
+                .describes_thrown_in(super::group_query(group), s_idx as usize),
         )
     }
 
@@ -237,7 +257,8 @@ impl<'a> RoundSections<'a> {
         repeat_pass: bool,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        let html = self.html_rows();
+        let parsed = self.parsed_of(group);
+        let html = self.html_rows(&parsed);
         if html.is_some() {
             place.at(
                 ReportPlace::Html(crate::report::html_ids::HtmlPost::Ncbirc),
@@ -322,12 +343,15 @@ impl<'a> RoundSections<'a> {
     ) -> io::Result<()> {
         // As the round's (`subject`): no mask spans; `phi_round` places the subject's load posts
         // itself (`x_pairwise_par::alignment_start`).
+        let parsed =
+            self.found
+                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            self.parsed_subjects,
+            &parsed,
             self.subject_sources,
             self.loads,
             group,
@@ -362,8 +386,9 @@ impl<'a> RoundSections<'a> {
         let hsps = super::blastp_section_hsps(
             self.report.num_alignments,
             group,
-            (self.parsed_subjects, Some(self.loads)),
+            (self.parsed_subjects, self.found, Some(self.loads)),
             |s_idx| sequences.subject_is_query(q_idx, s_idx),
+            |hsp| sequences.hsp_query(q_idx, hsp),
             false,
         );
         crate::report::query_anchored::write_decorated_section(
@@ -375,7 +400,7 @@ impl<'a> RoundSections<'a> {
             },
             self.config.line_length,
             &hsps,
-            &crate::report::query_anchored::OfQuery { sequences, q_idx },
+            &crate::report::query_anchored::OfQuery::new(sequences, q_idx),
             decoration,
         )
     }
@@ -403,6 +428,15 @@ impl QuerySections for RoundSections<'_> {
 
     fn sort(&self) -> (crate::report::hit_sort::ReportSort, bool) {
         (self.config.sort, false)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:458-461
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1523-1530
+    /// `BlastpSections::seq_scores`: blast_formatter sorts an archive's psiblast round as any
+    /// other report (`CBlastFormat::PrintOneResultSet`), `-sorthits 3` by the `seq_` scores of
+    /// its Seq-aligns; a search's rounds carry none.
+    fn seq_scores(&self) -> &[(u32, [f64; 2])] {
+        &self.config.seq_scores
     }
 
     /// `BlastpSections::joins`.
@@ -464,6 +498,14 @@ impl QuerySections for RoundSections<'_> {
                 &group.subject_order[..group.subject_order.len().min(report.num_descriptions)],
                 group.subject_order.len() <= report.num_descriptions,
                 &group.subject_hits,
+                // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1518-1531
+                // `blast_formatter` takes a row from its subject's first Seq-align's scores in a
+                // round as in any other report (`x_GetScoreInfoForTable`); a search's rounds
+                // carry none (`table_values` empty).
+                crate::report::pairwise::GivenRows::of(
+                    &self.config.table_values,
+                    &group.subject_hit_indices,
+                ),
                 false,
                 // psiblast does not hand `-sorthits` to the formatter (psiblast_app.cpp:502):
                 // its `config.sort` sorts nothing; blast_formatter hands its own
@@ -471,7 +513,7 @@ impl QuerySections for RoundSections<'_> {
                 self.config.sort_columns(query.query_length),
                 |s_idx| self.label(group, s_idx),
                 place,
-                self.html_rows(),
+                self.html_rows(&self.parsed_of(group)),
                 None,
             )?,
         }
@@ -490,12 +532,15 @@ impl QuerySections for RoundSections<'_> {
         part: std::ops::Range<usize>,
         place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
+        let parsed =
+            self.found
+                .parsed_at(self.parsed_subjects, || super::group_query(group), s_idx);
         write_blastp_subject_part(
             writer,
             probe,
             self.config,
             self.database.is_some(),
-            self.parsed_subjects,
+            &parsed,
             self.subject_sources,
             self.loads,
             group,
@@ -553,8 +598,9 @@ impl QuerySections for RoundSections<'_> {
             super::blastp_section_hsps(
                 self.report.num_alignments,
                 group,
-                (self.parsed_subjects, Some(self.loads)),
+                (self.parsed_subjects, self.found, Some(self.loads)),
                 |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                |hsp| sequences.hsp_query(q_idx, hsp),
                 false,
             )
         })

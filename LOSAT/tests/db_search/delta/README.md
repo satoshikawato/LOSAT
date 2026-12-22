@@ -55,3 +55,10 @@ Line PS (2026-12-05) adds `q_o.faa`: a record with the letters of `q_serpin.faa`
 (domain hits), then one with the letters of `q_pk.faa` but O at letters 13 and 141 (no domain hits). NCBI's deltablast searches
 the query of each PSSM's Bioseq, the domain search's query block, where every O is X: its results have no O warning,
 while the domain section of `-show_domain_hits` (the domain search's results) has one.
+
+PS15b-7 (2026-12-08) adds `multi_sw.faa`: `multi.faa` with its first two records swapped (`YP_009220615.1`, 730 letters,
+then `qserp`, 364 letters, then the three CDD records; made by reading `multi.faa` into records and writing records 2, 1,
+3, 4, 5). With `BATCH_SIZE=1000` the batches are `YP_009220615.1 qserp` and the three CDD records, so with
+`-num_iterations 0 -show_domain_hits` the first batch's last domain section (`qserp`, three domain Hits) is the report
+that the first query's round 1 makes (rows `db.dl15b6.hm.it0.b2sw.*`); `multi.faa` itself gives the batches `qserp
+YP_009220615.1` and the CDD records (rows `db.dl15b6.hm.it0.b2.*`).

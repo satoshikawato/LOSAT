@@ -321,6 +321,7 @@ fn control_characters_are_replaced_and_posted_with_their_line() {
             byte,
             position: StreamPosition::Line(line as u64),
             string: Vec::new().into(),
+            fixed: 0,
         })
     };
     assert_eq!(
@@ -392,12 +393,14 @@ fn namespace_prefixes_and_nil_are_read_as_ncbi_reads_them() {
         match read(bad.as_bytes(), named::DBTAG).0 {
             Err(ReadError::Exception(e)) => {
                 // The report in LOSAT's words, where the string exception's position reads
-                // `(position 0)` (`crate::wording`).
+                // `(position 0)` and the member's frame `In member db` (`crate::wording`).
                 let report = String::from_utf8_lossy(&e.ncbi_what()).into_owned();
                 assert!(
                     report.contains(
                         "NStr::StringToBool() - String cannot be converted to bool (position 0)"
-                    ) && report.contains("Member name= db"),
+                    ) && report.contains(&*crate::wording::losat_text(
+                        "Frame type= eFrameClassMember, Member name= db"
+                    )),
                     "{report}"
                 );
             }
@@ -644,6 +647,7 @@ fn the_delayed_member_is_kept_unparsed_and_read_on_a_write_of_another_format() {
             byte: 1,
             position: StreamPosition::Line(line),
             string: Vec::new().into(),
+            fixed: 0,
         }]
     );
     // The same read alone.

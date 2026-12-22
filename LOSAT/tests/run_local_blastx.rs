@@ -541,6 +541,8 @@ CFastaReader: Hyphens are invalid and will be ignored around line 2
 FASTA-Reader: Ignoring invalid residues at position(s): On line 2: 53
 FASTA-Reader: Title ends with at least 20 valid nucleotide characters.  Was the sequence accidentally put in the title line?
 ";
+    // NCBI's text in LOSAT's words (`losat::wording::losat_text`).
+    let ncbi = losat::wording::losat_text(ncbi);
     assert_eq!(String::from_utf8_lossy(&run.diagnostics), ncbi);
     assert_eq!(String::from_utf8_lossy(&cli_stderr), ncbi);
 }

@@ -1,0 +1,695 @@
+//! `losat makeblastdb -out db` in a working directory of 4095 bytes, which NCBI's `CDir::GetCwd`
+//! does not read (`getcwd` with a buffer of 4095 bytes): against the bytes of makeblastdb 2.17.0
+//! (the official Linux x64 release; probe of 2026-12-10, line RL4's C6, in working directories of
+//! 4095 and of 4300 bytes, the same bytes). `CreateAbsolutePath` leaves the name relative, so the
+//! log names `db` and the index file the LMDB file `db.pdb`; the database is built in the working
+//! directory, and the search path that opens it for its metadata has no working directory
+//! (`[::]`), so makeblastdb ends with that database error and exit status 2, without the
+//! metadata file; a name from the root is kept, and that search path does not find it either,
+//! while one that has the folder of `BLASTDB` does (exit status 0).
+//! With `BLASTDB` naming a folder that holds an old database of the name, the
+//! removal before the build (`DeleteBlastDb` -> `CSeqDB::FindVolumePaths`, along the search path
+//! of the working directory, `BLASTDB` and the registry) finds that database there and removes it,
+//! and the search path in the message names the folder (`[:<folder>:]`).
+//! makeprofiledb's removal looks for its name along the same search path. Of a database of a
+//! relative name that it finds beyond the output's folder it keeps the files outside that folder,
+//! which are then absent to the run's later look-ups of the name, as NCBI removes them
+//! (PD-LOSAT-NCBI-DEFECTS exception #2082): the two tests before the last. A database that it
+//! finds in the output's own folder, as through a `BLASTDB` of `.`, it removes whole, with NCBI's
+//! message and the files that NCBI's run leaves: the last test.
+//!
+//! NCBI reference (598d8ae6): c++/src/corelib/ncbifile.cpp:664-710 (`CreateAbsolutePath`),
+//! :3708-3716 (`GetCwd`), c++/src/objtools/blast/seqdb_writer/build_db.cpp:1102-1103,
+//! c++/src/app/blastdb/makeblastdb.cpp:1296-1300, c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+//! (`DeleteBlastDb`), c++/src/objtools/blast/seqdb_reader/seqdbatlas.cpp:101-104
+//! (`GenerateSearchPath`).
+#![cfg(target_os = "linux")]
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+mod temp_support;
+use temp_support::empty_home;
+
+/// The log on the standard output, the time and the seconds masked.
+const STDOUT: &str = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   db\nNew DB title:  in.fa\nSequence type: Protein\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added 2 sequences in <S> seconds.\n\n\n";
+
+/// [`STDOUT`] of the build that removed an old database of its name.
+const STDOUT_DELETED: &str = "\n\nBuilding a new DB, current time: <T>\nNew DB name:   db\nNew DB title:  in.fa\nSequence type: Protein\nDeleted existing Protein BLAST database named db\nKeep MBits: T\nMaximum file size: 3000000000B\nAdding sequences from FASTA; added 2 sequences in <S> seconds.\n\n\n";
+
+/// The input of every run.
+const FASTA: &str = ">seq1 first\nMKVLAAGIVGLLLAAPAQA\n>seq2 second\nMKKLLPTAAAGLLLLAAQPAMA\n";
+
+/// The standard error stream, in LOSAT's words (`tests/losat_wording.py map-output`).
+const STDERR: &str = "LOSAT database error: No alias or index file found for protein database [db] in search path [::]. Please verify the spelling of the BLAST database and its molecule type.\n";
+
+/// A directory of its own, removed when the value is dropped.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `text` with the time of the log head and the seconds of "Adding sequences" masked.
+fn masked(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        if line.starts_with("Building a new DB, current time: ") {
+            out.push_str("Building a new DB, current time: <T>\n");
+        } else if let (Some(at), Some(end)) = (line.find(" sequences in "), line.rfind(" seconds."))
+        {
+            out.push_str(&line[..at + " sequences in ".len()]);
+            out.push_str("<S>");
+            out.push_str(&line[end..]);
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+/// The names of the files of `dir` that start with `db.`, in order.
+fn db_files(dir: &Path) -> Vec<String> {
+    let mut files: Vec<String> = std::fs::read_dir(dir)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.starts_with("db."))
+        .collect();
+    files.sort();
+    files
+}
+
+/// A command of `losat` without LOSAT's variables, `BLASTDB` and `NCBI`, its home `home`.
+fn losat(home: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_losat"));
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("LOSAT_") {
+            command.env_remove(name);
+        }
+    }
+    command.env_remove("BLASTDB").env_remove("NCBI");
+    empty_home(&mut command, home);
+    command
+}
+
+/// A folder of its own below the system's temporary folder, its links resolved: the length of
+/// the working directory made in it is the one `getcwd` gives.
+fn temp_base(tag: &str) -> TempDir {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    let temp = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    let base = TempDir(temp.join(format!("losat-mkdb-{tag}-{}-{nanos}", std::process::id())));
+    std::fs::create_dir(&base.0).unwrap();
+    base
+}
+
+/// The input of makeblastdb's runs: `in.fa` with the bytes of [`FASTA`].
+const FASTA_INPUT: &[(&str, &[u8])] = &[("in.fa", FASTA.as_bytes())];
+
+/// Runs `losat <program>` with `args` in a working directory of 4095 bytes below `base` that
+/// holds the files `inputs` (name, bytes), `BLASTDB` set to `blastdb` when given: the exit
+/// status, the standard output masked, the standard error, and the folder (at a short path, below
+/// `base`) that was the working directory.
+fn run_in_long_cwd(
+    base: &Path,
+    program: &str,
+    inputs: &[(&str, &[u8])],
+    args: &[&str],
+    blastdb: Option<&Path>,
+) -> (Option<i32>, String, String, PathBuf) {
+    // Folders of up to 200 bytes until the path has 4095 bytes.
+    let mut deep = base.to_path_buf();
+    loop {
+        let left = 4095 - deep.as_os_str().len() - 1;
+        let take = if left > 200 && left - 200 < 2 {
+            198
+        } else {
+            left.min(200)
+        };
+        deep.push("d".repeat(take));
+        if take == left {
+            break;
+        }
+    }
+    assert_eq!(deep.as_os_str().len(), 4095);
+    // A path of the folder joined with a file's name is too long for the system: the folder
+    // is made with the input at a short path, renamed into place, and renamed back to be read.
+    std::fs::create_dir_all(deep.parent().unwrap()).unwrap();
+    let short = base.join("run");
+    std::fs::create_dir(&short).unwrap();
+    for (name, bytes) in inputs {
+        std::fs::write(short.join(name), bytes).unwrap();
+    }
+    std::fs::rename(&short, &deep).unwrap();
+    let mut command = losat(base);
+    command.current_dir(&deep).arg(program).args(args);
+    if let Some(blastdb) = blastdb {
+        command.env("BLASTDB", blastdb);
+    }
+    let output = command.output().expect("run losat");
+    std::fs::rename(&deep, &short).unwrap();
+    (
+        output.status.code(),
+        masked(&String::from_utf8_lossy(&output.stdout)),
+        String::from_utf8_lossy(&output.stderr).into_owned(),
+        short,
+    )
+}
+
+#[test]
+fn a_working_directory_ncbi_does_not_read_leaves_the_name_relative() {
+    let base = temp_base("long-cwd");
+    let (status, stdout, stderr, run) = run_in_long_cwd(
+        &base.0,
+        "makeblastdb",
+        FASTA_INPUT,
+        &["-in", "in.fa", "-dbtype", "prot", "-out", "db"],
+        None,
+    );
+    assert_eq!(
+        (status, stdout, stderr),
+        (Some(2), STDOUT.to_string(), STDERR.to_string())
+    );
+    assert_eq!(
+        db_files(&run),
+        ["db.pdb", "db.phr", "db.pin", "db.pot", "db.psq", "db.ptf", "db.pto"]
+    );
+    let index = std::fs::read(run.join("db.pin")).unwrap();
+    assert!(
+        index.starts_with(b"\0\0\0\x05\0\0\0\x01\0\0\0\0\0\0\0\x05in.fa\0\0\0\x06db.pdb"),
+        "{index:?}"
+    );
+}
+
+/// The probe's case `absout` (2026-12-10, RL4 s46 review 1): `-out <folder>/db`, a name from the
+/// root, in a working directory of 4095 bytes. `CreateAbsolutePath` keeps the name and the
+/// database is built in the folder, but the search path without a directory (`[::]`) finds no
+/// name, one from the root included (`SeqDB_CombinePath` gives such a name itself in each
+/// directory, and there is none): the database error of that name, exit status 2, no metadata
+/// file.
+#[test]
+fn a_name_from_the_root_is_not_found_in_a_search_path_without_a_directory() {
+    let base = temp_base("long-cwd-root");
+    let folder = base.0.join("abs");
+    std::fs::create_dir(&folder).unwrap();
+    let name = folder.join("db");
+    let name = name.to_str().unwrap();
+    let (status, stdout, stderr, _run) = run_in_long_cwd(
+        &base.0,
+        "makeblastdb",
+        FASTA_INPUT,
+        &["-in", "in.fa", "-dbtype", "prot", "-out", name],
+        None,
+    );
+    let message = format!(
+        "LOSAT database error: No alias or index file found for protein database [{name}] in \
+         search path [::]. Please verify the spelling of the BLAST database and its molecule type.\n"
+    );
+    assert_eq!(
+        (status, stdout, stderr),
+        (
+            Some(2),
+            STDOUT.replace("New DB name:   db\n", &format!("New DB name:   {name}\n")),
+            message
+        )
+    );
+    assert_eq!(
+        db_files(&folder),
+        ["db.pdb", "db.phr", "db.pin", "db.pot", "db.psq", "db.ptf", "db.pto"]
+    );
+}
+
+/// The probe's case `absbdb` (2026-12-10, RL4 s50b): the case `absout` with `BLASTDB` naming a
+/// folder. The search path has that folder (`[:<folder>:]`), in which `SeqDB_CombinePath` gives
+/// the name from the root itself (seqdbcommon.cpp:140-181), so makeblastdb 2.17.0 finds the
+/// database, writes its metadata file and ends with exit status 0, nothing on the standard error.
+#[test]
+fn a_name_from_the_root_is_found_in_the_folder_of_blastdb() {
+    let base = temp_base("long-cwd-root-blastdb");
+    let folder = base.0.join("abs");
+    let blastdb = base.0.join("b");
+    for dir in [&folder, &blastdb] {
+        std::fs::create_dir(dir).unwrap();
+    }
+    let name = folder.join("db");
+    let name = name.to_str().unwrap();
+    let (status, stdout, stderr, _run) = run_in_long_cwd(
+        &base.0,
+        "makeblastdb",
+        FASTA_INPUT,
+        &["-in", "in.fa", "-dbtype", "prot", "-out", name],
+        Some(&blastdb),
+    );
+    assert_eq!(
+        (status, stdout, stderr),
+        (
+            Some(0),
+            STDOUT.replace("New DB name:   db\n", &format!("New DB name:   {name}\n")),
+            String::new()
+        )
+    );
+    assert_eq!(
+        db_files(&folder),
+        ["db.pdb", "db.phr", "db.pin", "db.pjs", "db.pot", "db.psq", "db.ptf", "db.pto"]
+    );
+}
+
+/// The probe's case `blastdb` (2026-12-10, RL4 s46 review 1): makeblastdb 2.17.0 with `BLASTDB`
+/// naming a folder that holds a version 4 database `db` (`db.phr db.pin db.pjs db.psq`) and
+/// `-out db -blastdb_version 4` in a working directory of 4095 bytes removes the folder's
+/// database, logs its removal, builds `db` in the working directory and ends with the database
+/// error whose search path names the folder, exit status 2: the folder holds no file of `db`
+/// after the run.
+#[test]
+fn a_relative_name_removes_the_database_blastdb_finds() {
+    let base = temp_base("long-cwd-blastdb");
+    let blastdb = base.0.join("b");
+    std::fs::create_dir(&blastdb).unwrap();
+    std::fs::write(blastdb.join("in.fa"), FASTA).unwrap();
+    let old = losat(&base.0)
+        .current_dir(&blastdb)
+        .args(["makeblastdb", "-in", "in.fa", "-dbtype", "prot"])
+        .args(["-blastdb_version", "4", "-out", "db", "-title", "old"])
+        .output()
+        .expect("run losat makeblastdb");
+    assert_eq!(old.status.code(), Some(0), "{old:?}");
+    assert_eq!(db_files(&blastdb), ["db.phr", "db.pin", "db.pjs", "db.psq"]);
+    let (status, stdout, stderr, run) = run_in_long_cwd(
+        &base.0,
+        "makeblastdb",
+        FASTA_INPUT,
+        &[
+            "-in",
+            "in.fa",
+            "-dbtype",
+            "prot",
+            "-blastdb_version",
+            "4",
+            "-out",
+            "db",
+        ],
+        Some(&blastdb),
+    );
+    let message = format!(
+        "LOSAT database error: No alias or index file found for protein database [db] in search \
+         path [:{}:]. Please verify the spelling of the BLAST database and its molecule type.\n",
+        blastdb.display()
+    );
+    assert_eq!(
+        (status, stdout, stderr),
+        (Some(2), STDOUT_DELETED.to_string(), message)
+    );
+    assert_eq!(db_files(&run), ["db.phr", "db.pin", "db.psq"]);
+    assert_eq!(db_files(&blastdb), Vec::<String>::new());
+}
+
+/// The files of the version 4 profile database `db` that makeprofiledb 2.17.0 builds of the
+/// profile `pc.smp` (probe of 2026-12-13, line WQA-LOG item D41-OA).
+const PROFILE_V4: [&str; 9] = [
+    "db.aux", "db.freq", "db.loo", "db.phr", "db.pin", "db.psd", "db.psi", "db.psq", "db.rps",
+];
+
+/// The files of the version 5 profile database `db` that makeprofiledb builds of `pc.smp`.
+const PROFILE_V5: [&str; 12] = [
+    "db.aux", "db.freq", "db.loo", "db.pdb", "db.phr", "db.pin", "db.pos", "db.pot", "db.psq",
+    "db.ptf", "db.pto", "db.rps",
+];
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbcommon.cpp:140-181
+/// makeprofiledb in a working directory of 4095 bytes over an old version 4 profile database
+/// `db` (makeprofiledb 2.17.0, probe of 2026-12-13, line WQA-LOG item D41-OA, cases L1v4, L2v4
+/// and L3v4). A name from the root (`-out <folder>/db`) is looked for along NCBI's search path,
+/// which has no working directory there: with `BLASTDB` naming a folder, `SeqDB_CombinePath`
+/// gives the name itself in it, so its volume files are removed and the line is written (no
+/// `.psd`/`.psi` file is left); without `BLASTDB` the path has no directory, the volume files
+/// stay (the new build writes over the others, `.psd` and `.psi` are left) and nothing is
+/// written. A relative name (`-out db`) is found in the folder of `BLASTDB` too, beyond the
+/// working directory (PD-LOSAT-NCBI-DEFECTS exception #2082): that database is kept, where NCBI
+/// removes its volume files, and the new one is built in the working directory. Each run ends
+/// with exit status 0.
+#[test]
+fn makeprofiledb_removes_a_rooted_name_along_blastdb_and_keeps_a_relative_one() {
+    let base = temp_base("long-cwd-profile");
+    let smp = base.0.join("smp");
+    std::fs::create_dir(&smp).unwrap();
+    let profile = smp.join("pc.smp");
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in/pc.smp"),
+        &profile,
+    )
+    .unwrap();
+    let list = format!("{}\n", profile.to_str().unwrap());
+    std::fs::write(smp.join("l0.lst"), &list).unwrap();
+    let inputs: &[(&str, &[u8])] = &[("l.lst", list.as_bytes())];
+    // An old version 4 profile database `db` in `folder`, built at a short working directory.
+    let old_db = |folder: &Path| {
+        std::fs::create_dir(folder).unwrap();
+        let old = losat(&base.0)
+            .current_dir(folder)
+            .arg("makeprofiledb")
+            .arg("-in")
+            .arg(smp.join("l0.lst"))
+            .args(["-blastdb_version", "4", "-out", "db"])
+            .output()
+            .expect("run losat makeprofiledb");
+        assert_eq!(old.status.code(), Some(0), "{old:?}");
+        assert_eq!(db_files(folder), PROFILE_V4);
+    };
+    let deleted = "Deleted existing BLAST database with identical name.\n";
+    // Each run has a folder of its own below `base` (`run_in_long_cwd` makes `run` in it).
+    let run_base = |case: &str| {
+        let dir = base.0.join(case);
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    };
+
+    // L1v4: a name from the root, `BLASTDB` naming an empty folder.
+    let folder = base.0.join("abs1");
+    old_db(&folder);
+    let blastdb = base.0.join("b1");
+    std::fs::create_dir(&blastdb).unwrap();
+    let name = folder.join("db");
+    let (status, stdout, stderr, _run) = run_in_long_cwd(
+        &run_base("l1v4"),
+        "makeprofiledb",
+        inputs,
+        &["-in", "l.lst", "-out", name.to_str().unwrap()],
+        Some(&blastdb),
+    );
+    assert_eq!(
+        (status, stdout, stderr),
+        (Some(0), deleted.to_string(), String::new())
+    );
+    assert_eq!(db_files(&folder), PROFILE_V5);
+
+    // L2v4: a name from the root, no `BLASTDB`.
+    let folder = base.0.join("abs2");
+    old_db(&folder);
+    let name = folder.join("db");
+    let (status, stdout, stderr, _run) = run_in_long_cwd(
+        &run_base("l2v4"),
+        "makeprofiledb",
+        inputs,
+        &["-in", "l.lst", "-out", name.to_str().unwrap()],
+        None,
+    );
+    assert_eq!(
+        (status, stdout, stderr),
+        (Some(0), String::new(), String::new())
+    );
+    let mut left: Vec<&str> = PROFILE_V5.into_iter().chain(["db.psd", "db.psi"]).collect();
+    left.sort_unstable();
+    assert_eq!(db_files(&folder), left);
+
+    // L3v4: a relative name, `BLASTDB` naming the folder of the old database.
+    let blastdb = base.0.join("b3");
+    old_db(&blastdb);
+    let before: Vec<(String, Vec<u8>)> = db_files(&blastdb)
+        .into_iter()
+        .map(|file| {
+            let bytes = std::fs::read(blastdb.join(&file)).unwrap();
+            (file, bytes)
+        })
+        .collect();
+    let (status, stdout, stderr, run) = run_in_long_cwd(
+        &run_base("l3v4"),
+        "makeprofiledb",
+        inputs,
+        &["-in", "l.lst", "-out", "db"],
+        Some(&blastdb),
+    );
+    assert_eq!(
+        (status, stdout, stderr),
+        (Some(0), String::new(), String::new())
+    );
+    for (file, bytes) in &before {
+        assert!(
+            std::fs::read(blastdb.join(file)).unwrap() == *bytes,
+            "{file} of the folder of BLASTDB changed"
+        );
+    }
+    assert_eq!(db_files(&blastdb), PROFILE_V4);
+    assert_eq!(db_files(&run), PROFILE_V5);
+}
+
+/// The files that makeprofiledb 2.17.0 leaves in its working directory when the alias file of its
+/// volumes `db.00` and `db.01` cannot be made: the RPS files and the alias file are removed as the
+/// run fails (probe of 2026-12-14, line WQA-LOG item D41-OA, cases MA5-v2, MA4-v2 and MB-v2).
+const TWO_VOLUMES_FAILED: [&str; 18] = [
+    "db.00.pdb",
+    "db.00.phr",
+    "db.00.pin",
+    "db.00.pog",
+    "db.00.pos",
+    "db.00.pot",
+    "db.00.psq",
+    "db.00.ptf",
+    "db.00.pto",
+    "db.01.pdb",
+    "db.01.phr",
+    "db.01.pin",
+    "db.01.pog",
+    "db.01.pos",
+    "db.01.pot",
+    "db.01.psq",
+    "db.01.ptf",
+    "db.01.pto",
+];
+
+// PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1359-1360,1865-1876
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// makeprofiledb of two volumes (`-max_smp_vol 2` of two profiles, 40 residues) with `BLASTDB`
+/// naming a folder that holds an old profile database `db` (makeprofiledb 2.17.0, probe of
+/// 2026-12-14, line WQA-LOG item D41-OA). In a working directory of 4095 bytes (cases MA5-v2 and
+/// MA4-v2, versions 5 and 4) NCBI finds `db` in that folder, removes its volume files and writes
+/// "Deleted existing BLAST database with identical name."; the alias file of the new volumes is
+/// then opened along a search path without the working directory, finds no database, and the run
+/// ends with the error and exit status 2, leaving the volumes without their RPS files. With the
+/// folder empty (case MB-v2) the run ends the same, without the line. LOSAT keeps the old database
+/// (PD-LOSAT-NCBI-DEFECTS exception #2082), whose files that NCBI removes are absent to its open of
+/// the alias file: each run gives NCBI's bytes of the empty folder, and the old database is left as
+/// it was. In a short working directory (cases SA4-v2 and SB-v2) the alias file counts the new
+/// volumes, which the working directory holds (exit status 0), the old database kept as well.
+#[test]
+fn makeprofiledb_of_two_volumes_does_not_open_the_kept_database() {
+    let base = temp_base("long-cwd-profile-vols");
+    let smp = base.0.join("smp");
+    std::fs::create_dir(&smp).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in");
+    for name in ["pc.smp", "c1.smp", "c2.smp"] {
+        std::fs::copy(fixtures.join(name), smp.join(name)).unwrap();
+    }
+    let path_of = |name: &str| smp.join(name).to_str().unwrap().to_string();
+    std::fs::write(smp.join("l0.lst"), format!("{}\n", path_of("pc.smp"))).unwrap();
+    let list = format!("{}\n{}\n", path_of("c1.smp"), path_of("c2.smp"));
+    let inputs: &[(&str, &[u8])] = &[("l.lst", list.as_bytes())];
+    let args = ["-in", "l.lst", "-out", "db", "-max_smp_vol", "2"];
+    let failed = (
+        Some(2),
+        String::new(),
+        "Error: ERROR: BLASTDB alias file creation failed.  Some referenced files may be missing\n"
+            .to_string(),
+    );
+    // An old profile database `db` of the version `version` in `folder`, built at a short working
+    // directory: its files and their bytes.
+    let old_db = |folder: &Path, version: &str| -> Vec<(String, Vec<u8>)> {
+        std::fs::create_dir(folder).unwrap();
+        let old = losat(&base.0)
+            .current_dir(folder)
+            .arg("makeprofiledb")
+            .arg("-in")
+            .arg(smp.join("l0.lst"))
+            .args(["-blastdb_version", version, "-out", "db"])
+            .output()
+            .expect("run losat makeprofiledb");
+        assert_eq!(old.status.code(), Some(0), "{old:?}");
+        db_files(folder)
+            .into_iter()
+            .map(|file| {
+                let bytes = std::fs::read(folder.join(&file)).unwrap();
+                (file, bytes)
+            })
+            .collect()
+    };
+    let unchanged = |folder: &Path, before: &[(String, Vec<u8>)], case: &str| {
+        let names: Vec<&str> = before.iter().map(|(file, _)| file.as_str()).collect();
+        assert_eq!(db_files(folder), names, "{case}");
+        for (file, bytes) in before {
+            assert!(
+                std::fs::read(folder.join(file)).unwrap() == *bytes,
+                "{case}: {file} of the folder of BLASTDB changed"
+            );
+        }
+    };
+    // Each run has a folder of its own below `base`.
+    let run_base = |case: &str| {
+        let dir = base.0.join(case);
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    };
+
+    // MA5-v2, MA4-v2: a working directory of 4095 bytes, `BLASTDB` naming the old database's folder.
+    for (case, version, files) in [("ma5", "5", &PROFILE_V5[..]), ("ma4", "4", &PROFILE_V4[..])] {
+        let blastdb = base.0.join(format!("b-{case}"));
+        let before = old_db(&blastdb, version);
+        assert_eq!(db_files(&blastdb), files, "{case}");
+        let (status, stdout, stderr, run) = run_in_long_cwd(
+            &run_base(case),
+            "makeprofiledb",
+            inputs,
+            &args,
+            Some(&blastdb),
+        );
+        assert_eq!((status, stdout, stderr), failed, "{case}");
+        assert_eq!(db_files(&run), TWO_VOLUMES_FAILED, "{case}");
+        unchanged(&blastdb, before.as_slice(), case);
+    }
+
+    // MB-v2: a working directory of 4095 bytes, `BLASTDB` naming an empty folder.
+    let blastdb = base.0.join("b-mb");
+    std::fs::create_dir(&blastdb).unwrap();
+    let (status, stdout, stderr, run) = run_in_long_cwd(
+        &run_base("mb"),
+        "makeprofiledb",
+        inputs,
+        &args,
+        Some(&blastdb),
+    );
+    assert_eq!((status, stdout, stderr), failed);
+    assert_eq!(db_files(&run), TWO_VOLUMES_FAILED);
+    assert_eq!(db_files(&blastdb), Vec::<String>::new());
+
+    // SA4-v2, SB-v2: a short working directory, `BLASTDB` naming a folder with the old version 4
+    // database and an empty one.
+    let mut made: Vec<String> = ["00", "01"]
+        .into_iter()
+        .flat_map(|vol| {
+            [
+                "aux", "freq", "loo", "pdb", "phr", "pin", "pos", "pot", "psq", "ptf", "pto", "rps",
+            ]
+            .map(|ext| format!("db.{vol}.{ext}"))
+        })
+        .collect();
+    made.push("db.pal".to_string());
+    for (case, holds) in [("sa4", true), ("sb", false)] {
+        let dir = run_base(case);
+        let blastdb = dir.join("b");
+        let before = if holds {
+            old_db(&blastdb, "4")
+        } else {
+            std::fs::create_dir(&blastdb).unwrap();
+            Vec::new()
+        };
+        let run = dir.join("run");
+        std::fs::create_dir(&run).unwrap();
+        std::fs::write(run.join("l.lst"), &list).unwrap();
+        let output = losat(&base.0)
+            .current_dir(&run)
+            .arg("makeprofiledb")
+            .args(args)
+            .env("BLASTDB", &blastdb)
+            .output()
+            .expect("run losat makeprofiledb");
+        assert_eq!(
+            (
+                output.status.code(),
+                String::from_utf8_lossy(&output.stdout).into_owned(),
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ),
+            (
+                Some(0),
+                String::new(),
+                "Created protein BLAST (alias) database db with 2 sequences\n".to_string(),
+            ),
+            "{case}"
+        );
+        assert_eq!(db_files(&run), made, "{case}");
+        let alias = std::fs::read_to_string(run.join("db.pal")).unwrap();
+        assert_eq!(
+            alias.find("TITLE ").map(|at| &alias[at..]),
+            Some("TITLE l.lst\nDBLIST \"db.00\" \"db.01\" \nNSEQ 2\nLENGTH 40\n"),
+            "{case}"
+        );
+        unchanged(&blastdb, before.as_slice(), case);
+    }
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:689-715,1331-1333
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:1359-1360,1865-1876
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdb.cpp:1542-1590
+/// makeprofiledb of two volumes in a working directory of 4095 bytes that holds an old version 5
+/// profile database `db` of two volumes, `BLASTDB` being `.` (makeprofiledb 2.17.0, probe of
+/// 2026-12-14, line WQA-LOG item D41-OA, case B5-f4). The search path has no working directory
+/// there, and its directory `.` is the output's folder: NCBI finds `db` in it, removes its alias
+/// file and the LMDB files of its volumes and writes "Deleted existing BLAST database with
+/// identical name."; it looks for the other volume files through the working directory that it
+/// cannot read (as `/db.00`), leaves them, and the new build writes files of the same names over
+/// them. The alias file of the new volumes is then opened through that `.`, its volumes are not
+/// found, and the run ends with the error and exit status 2, leaving the volumes without their RPS
+/// files. LOSAT removes every file of the database found in the output's folder (it looks for the
+/// alias file's volumes beside the alias file), so the files after the run are NCBI's, as are the
+/// bytes.
+#[test]
+fn makeprofiledb_in_a_long_cwd_removes_the_database_that_blastdb_dot_finds() {
+    let base = temp_base("long-cwd-profile-dot");
+    let smp = base.0.join("smp");
+    std::fs::create_dir(&smp).unwrap();
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/makeprofiledb/in");
+    for name in ["c1.smp", "c2.smp"] {
+        std::fs::copy(fixtures.join(name), smp.join(name)).unwrap();
+    }
+    let path_of = |name: &str| smp.join(name).to_str().unwrap().to_string();
+    let list = format!("{}\n{}\n", path_of("c1.smp"), path_of("c2.smp"));
+    let args = ["-in", "l.lst", "-out", "db", "-max_smp_vol", "2"];
+    // The old database, built at a short working directory: its files and their bytes, which
+    // the working directory of 4095 bytes is made with.
+    let old = base.0.join("old");
+    std::fs::create_dir(&old).unwrap();
+    std::fs::write(old.join("l.lst"), &list).unwrap();
+    let built = losat(&base.0)
+        .current_dir(&old)
+        .arg("makeprofiledb")
+        .args(args)
+        .args(["-blastdb_version", "5", "-title", "old"])
+        .output()
+        .expect("run losat makeprofiledb");
+    assert_eq!(built.status.code(), Some(0), "{built:?}");
+    let mut made: Vec<String> = ["00", "01"]
+        .into_iter()
+        .flat_map(|vol| PROFILE_V5.map(|file| file.replacen("db.", &format!("db.{vol}."), 1)))
+        .collect();
+    made.push("db.pal".to_string());
+    assert_eq!(db_files(&old), made);
+    let files: Vec<(String, Vec<u8>)> = made
+        .iter()
+        .map(|file| (file.clone(), std::fs::read(old.join(file)).unwrap()))
+        .collect();
+    let mut inputs: Vec<(&str, &[u8])> = vec![("l.lst", list.as_bytes())];
+    inputs.extend(
+        files
+            .iter()
+            .map(|(file, bytes)| (file.as_str(), bytes.as_slice())),
+    );
+    let dir = base.0.join("b5");
+    std::fs::create_dir(&dir).unwrap();
+    let (status, stdout, stderr, run) =
+        run_in_long_cwd(&dir, "makeprofiledb", &inputs, &args, Some(Path::new(".")));
+    assert_eq!(
+        (status, stdout, stderr),
+        (
+            Some(2),
+            "Deleted existing BLAST database with identical name.\n".to_string(),
+            "Error: ERROR: BLASTDB alias file creation failed.  Some referenced files may be missing\n"
+                .to_string(),
+        )
+    );
+    assert_eq!(db_files(&run), TWO_VOLUMES_FAILED);
+}

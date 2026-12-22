@@ -3588,45 +3588,123 @@ fn psiblast_phi_pattern_runs_as_the_cli_does() {
         )
     });
 
-    // The argv's own `-outfmt 13`: the CLI's run of the argv with `-out results` (the library's
-    // `run_to_file`), whose master file names its side files `results_<n>.json`.
-    let words = [
-        &["psiblast", "-db", database, "-query", "q"][..],
-        &["-phi_pattern", PHI_PATTERN, "-num_iterations", "1"],
-        &["-outfmt", "13"],
-    ]
-    .concat();
-    let (result, streams) = database_run(&words, query);
-    result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
-    let folder = std::env::temp_dir().join(format!("wux-web-phi-13-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    std::fs::create_dir_all(&folder).unwrap();
-    let out = folder.join("results");
-    {
-        use losat::api::{read_fasta, validate, Inputs, Program, Role};
-        let search = validate(Program::Psiblast, &["-num_iterations", "1"]).unwrap();
-        let queries = read_fasta(Program::Psiblast, Role::Query, &query_bytes).unwrap();
-        let inputs = Inputs::database(&queries, &absolute).phi_pattern(&pattern);
-        losat::api::run_to_file(&search, inputs, "13", &out, &mut std::io::sink()).unwrap();
+    // The argv's own `-outfmt 13` and `14`: the CLI's run of the argv with `-out results` (the
+    // library's `run_to_file`), whose master file names its side files `results_<n>.json` (13) or
+    // `results_<n>.xml` (14).
+    for (format, extension) in [("13", "json"), ("14", "xml")] {
+        let words = [
+            &["psiblast", "-db", database, "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN, "-num_iterations", "1"],
+            &["-outfmt", format],
+        ]
+        .concat();
+        let (result, streams) = database_run(&words, query);
+        result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+        let folder =
+            std::env::temp_dir().join(format!("wux-web-phi-{format}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let out = folder.join("results");
+        {
+            use losat::api::{read_fasta, validate, Inputs, Program, Role};
+            let search = validate(Program::Psiblast, &["-num_iterations", "1"]).unwrap();
+            let queries = read_fasta(Program::Psiblast, Role::Query, &query_bytes).unwrap();
+            let inputs = Inputs::database(&queries, &absolute).phi_pattern(&pattern);
+            losat::api::run_to_file(&search, inputs, format, &out, &mut std::io::sink()).unwrap();
+        }
+        let prefix = format!("{}/", folder.to_string_lossy());
+        let mut expected = Vec::new();
+        for n in 1.. {
+            let side = folder.join(format!("results_{n}.{extension}"));
+            let Ok(bytes) = std::fs::read(&side) else {
+                break;
+            };
+            expected.push((format!("results_{n}.{extension}"), text(&bytes)));
+        }
+        assert!(!expected.is_empty(), "{words:?}: side files");
+        let master = text(&std::fs::read(&out).unwrap()).replace(&prefix, "");
+        expected.push((master_name(SIDE_FILE_BASE, format.parse().unwrap()), master));
+        std::fs::remove_dir_all(&folder).unwrap();
+        let files: Vec<(String, String)> = crate::zip::read(&streams[&STREAM_CUSTOM])
+            .into_iter()
+            .map(|(name, bytes)| (text(&name), text(&bytes)))
+            .collect();
+        assert_eq!(files, expected, "{words:?}: stream 4");
     }
-    let prefix = format!("{}/", folder.to_string_lossy());
-    let mut expected = Vec::new();
-    for n in 1.. {
-        let side = folder.join(format!("results_{n}.json"));
-        let Ok(bytes) = std::fs::read(&side) else {
-            break;
+}
+
+// Line WUX's WUX-WEB-PHI: the argv's own `-outfmt` of a PHI-BLAST search of two rounds (PHI-BLAST's,
+// then PSI-BLAST's), each format of psiblast that is neither one of the run's own 0, 6 and 7
+// (`phi_run_is_the_cli_s`) nor a set of files of `-out` (13 and 14, above): stream 4 is the CLI's run
+// of the argv (the library's run of that format alone). The CLI refuses four of these formats, and
+// the run fails with the CLI's error, as the library's run does, with nothing on stream 4 or 3 (the
+// CLI writes nothing to its standard output, and its standard error is the error alone; LOSAT
+// 0.2.0's CLI, 2026-12-22, exit status in brackets): the Seq-align formats 8, 9 and 12 of a PHI-BLAST
+// round with an alignment (NCBI's engine error `Program type 'phiblastp' not supported`, frozen in row
+// `db.phi.8`, [3]), and SAM (17), which only blastn writes (NCBI's error of every other program, [1]).
+#[test]
+fn psiblast_phi_pattern_writes_each_format_as_the_cli_does() {
+    let query = "tests/fasta/psiblast/tk.faa";
+    let database = "tests/db_search/paja";
+    let absolute = losat_dir().join(database).to_string_lossy().into_owned();
+    let (pattern, query_bytes) = (read(PHI_PATTERN), read(query));
+    let options = ["-num_iterations", "2"];
+    let seqalign = text(&losat::web_adapter::losat_output_bytes(&read(
+        "tests/fixtures/db_search/db.phi.8.err",
+    )));
+    let sam = "LOSAT query/options error: SAM format is only applicable to blastn\n\
+               Please refer to the LOSAT user manual.\n";
+    for format in [
+        "1", "2", "3", "4", "5", "8", "9", "10", "11", "12", "15", "16", "17", "18",
+    ] {
+        let words = [
+            &["psiblast", "-db", database, "-query", "q"][..],
+            &["-phi_pattern", PHI_PATTERN],
+            &options,
+            &["-outfmt", format],
+        ]
+        .concat();
+        let (library, stderr) = library_phi_search(
+            &options,
+            &pattern,
+            &query_bytes,
+            Target::Database(&absolute),
+            format,
+        );
+        let (result, streams) = database_run(&words, query);
+        let refusal = match format {
+            "8" | "9" | "12" => Some(seqalign.as_str()),
+            "17" => Some(sam),
+            _ => None,
         };
-        expected.push((format!("results_{n}.json"), text(&bytes)));
+        let Some(cli) = refusal else {
+            let report = library.unwrap_or_else(|error| panic!("{words:?}: the library: {error}"));
+            result.unwrap_or_else(|error| panic!("{words:?}: {error}"));
+            assert!(!report.is_empty(), "{words:?}");
+            assert!(
+                streams.get(&STREAM_CUSTOM) == Some(&report),
+                "{words:?}: stream 4\n{}",
+                text(streams.get(&STREAM_CUSTOM).map_or(&[][..], Vec::as_slice))
+            );
+            continue;
+        };
+        assert_eq!(result.expect_err(format), cli, "{words:?}");
+        assert!(
+            streams.get(&STREAM_CUSTOM).is_none_or(Vec::is_empty),
+            "{words:?}: stream 4"
+        );
+        assert_eq!(
+            streams.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
+            None,
+            "{words:?}: stream 3"
+        );
+        assert_eq!(
+            library.expect_err(format),
+            cli,
+            "{words:?}: the library's error"
+        );
+        assert_eq!(text(&stderr), "", "{words:?}: the library's standard error");
     }
-    assert!(!expected.is_empty(), "{words:?}: side files");
-    let master = text(&std::fs::read(&out).unwrap()).replace(&prefix, "");
-    expected.push((master_name(SIDE_FILE_BASE, 13), master));
-    std::fs::remove_dir_all(&folder).unwrap();
-    let files: Vec<(String, String)> = crate::zip::read(&streams[&STREAM_CUSTOM])
-        .into_iter()
-        .map(|(name, bytes)| (text(&name), text(&bytes)))
-        .collect();
-    assert_eq!(files, expected, "{words:?}: stream 4");
 }
 
 // The errors of `-phi_pattern` on LOSAT Web are the CLI's: the error of the run is all that the CLI

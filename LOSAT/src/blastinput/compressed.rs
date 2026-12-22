@@ -1072,8 +1072,8 @@ impl ZstdFrames {
     /// is compared wherever the header has the field (`ZstdFrames::sized`), also where it gives
     /// 0, as libzstd compares it: makeblastdb 2.17.0 refuses a frame whose size field gives 0
     /// and that holds a record ("Corrupted block detected", exit status 6; probe of 2026-12-22,
-    /// line RL4, item zstd-frame-refusals), and LOSAT refused it only where the frame has a
-    /// checksum. One compare at each frame's end.
+    /// line RL4, item zstd-frame-refusals), which LOSAT read before (its checksum, where it has
+    /// one, covers the data it holds). One compare at each frame's end.
     ///
     /// zstd 1.5.2 (makeblastdb's libzstd): lib/decompress/zstd_decompress.c:479, 500-509 (the
     /// size is unknown only where the header has no field), 941-944 (a frame read in one pass)

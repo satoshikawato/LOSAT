@@ -6,7 +6,7 @@
   128 MiB or less, and refused it with the window's words otherwise.
 - A `.zst` input with a frame whose content size field gives 0 but that holds data is now refused
   (`a zstd frame holds 105 bytes where its header gives 0`), as the zstd command refuses it, and
-  `makeblastdb` as a file's first frame. LOSAT read such a frame where it had no checksum.
+  `makeblastdb` as a file's first frame. LOSAT read such a frame.
 - A damaged `.zst` input now says what is wrong in LOSAT's words in place of a decoder's code: a
   file of zstd's formats from before zstd 1.0 (`a zstd frame of a format from before zstd 1.0
   (v0.7), which LOSAT does not read`) or any other file by its first 4 bytes (`the bytes 3e 72 31

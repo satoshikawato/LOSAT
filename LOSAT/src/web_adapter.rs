@@ -942,21 +942,6 @@ pub fn check_psiblast_outfmt(outfmt: &str, strategy: bool) -> anyhow::Result<()>
     )
 }
 
-/// Refuses `-phi_pattern` in LOSAT Web's `psiblast` (PHI-BLAST pattern files are not supported in
-/// the browser host yet; `records_refused_options`).
-pub fn refuse_psiblast_phi_pattern(
-    args: &crate::algorithm::blastp::BlastpArgs,
-) -> anyhow::Result<()> {
-    if args
-        .psiblast_pssm
-        .as_ref()
-        .is_some_and(|pssm| pssm.phi_pattern.is_some())
-    {
-        anyhow::bail!("option -phi_pattern is not supported by LOSAT Web's PSIBLAST yet");
-    }
-    Ok(())
-}
-
 /// Refuses the names of `psiblast`'s PSSM files that LOSAT Web does not write, as the run does
 /// before its search.
 pub use crate::algorithm::psiblast::pssm::refuse_pssm_files as refuse_psiblast_pssm_files;
@@ -1070,17 +1055,6 @@ pub use crate::blastinput::fasta_reader::{gap_line_letters, record_too_long, MAX
 /// API sets.
 pub fn described_parameters(program: crate::api::Program) -> Vec<crate::api::Parameter> {
     crate::api::described_parameters(program).collect()
-}
-
-/// The options of `program`'s command line that the browser's searches of records do not take.
-/// Since line PS's PSW1, tblastn's `-in_pssm` and psiblast's `-in_pssm`/`-in_msa`/`-out_pssm`/
-/// `-out_ascii_pssm` are supported in the browser; psiblast's `-phi_pattern` (item PS8a) is
-/// refused in LOSAT Web until pattern files are wired.
-pub fn records_refused_options(program: crate::api::Program) -> &'static [&'static str] {
-    match program {
-        crate::api::Program::Psiblast => &["phi_pattern"],
-        _ => &[],
-    }
 }
 
 // A search strategy file given as bytes (`-import_search_strategy`, `file_begin` kind 3): the

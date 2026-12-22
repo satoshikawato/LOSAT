@@ -406,17 +406,20 @@ pub(crate) fn duplicate_id(
 }
 
 /// LOSAT's refusal of BLASTN's two queries of one scope with the accession of `id` with and
-/// without a version where DUST masks letters of the one with the version: NCBI BLAST+ 2.17.0 then
-/// writes a warning of its scope or reads the other record's letters (`query_batch::DustPairs`;
-/// item b5-2w of line RG-KB). `name`: the name in the refusal, as `duplicate_id` reads it.
+/// without a version where DUST masks letters of the one with the version and LOSAT does not
+/// follow what NCBI BLAST+ 2.17.0 then does: it may take that record for the one without the
+/// version (its DUST mapper binds that id, and a lookup of it, or the other record's set-up, finds
+/// the masked record) or write a warning of its scope (`query_batch::DustPairs`; item b5-2w of line
+/// RG-KB). `name`: the name in the refusal, as `duplicate_id` reads it.
 pub(crate) fn dust_pair_refusal(id: &ParsedSeqId, name: &str) -> anyhow::Error {
     let mut out = Vec::new();
     label::fasta(id, &mut out);
     anyhow::anyhow!(
         "two query records have the accession of {} with and without a version under \
          -parse_deflines in one query batch, or in any with -subject or outfmt 5, and DUST masks \
-         letters of the one with the version (NCBI BLAST+'s BLASTN writes a warning of its scope \
-         or reads the other record's letters then); this is not supported by LOSAT's {name}",
+         letters of the one with the version (NCBI BLAST+'s BLASTN may then take that record for \
+         the one without the version, or write a warning of its scope); this is not supported by \
+         LOSAT's {name}",
         String::from_utf8_lossy(&out)
     )
 }

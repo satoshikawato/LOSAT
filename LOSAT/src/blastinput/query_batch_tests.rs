@@ -396,7 +396,9 @@ fn blastn_refuses_an_accession_pair_where_dust_masks_the_one_with_the_version() 
 // binds nothing. A second masked record of another version meets the bound id (NCBI warns
 // `CScope::GetSynonyms: Bioseq[gb|KCW91004.2|]: id gb|KCW91004| is resolved to another Bioseq`), a
 // repeat of the masked record shares its binding (no message), and a searched record of the bound
-// id reads the masked one's letters: LOSAT refuses the first and the last.
+// id reads the masked one's letters: LOSAT refuses the first and the last, with the pair's message
+// (review rvb5w4 H1'). A repeat reads its earlier record's letters (review rvb5w4 L1'', probe
+// `rep`): where DUST leaves those, it binds nothing and nothing is refused.
 #[test]
 fn blastn_binds_a_skipped_record_without_the_version_to_the_masked_one() {
     use super::{DustBound, QueryScopeSpan, QueryScopes};
@@ -412,24 +414,37 @@ fn blastn_binds_a_skipped_record_without_the_version_to_the_masked_one() {
     let (u, v1, v2, w) = ("gb|KCW91004|", "gb|KCW91004.1|", "gb|KCW91004.2|", "lcl|w1");
     let short = "ACGTTGCA".repeat(12);
     let short = short.as_str();
+    // 560 letters that DUST leaves (a fixed pseudo-random draw; NCBI's `dustmasker -level 20
+    // -window 64 -linker 1` finds no interval in them).
+    let mut state: u32 = 12_345;
+    let clean: String = (0..560)
+        .map(|_| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            char::from(b"ACGT"[(state >> 16) as usize & 3])
+        })
+        .collect();
+    let clean = clean.as_str();
     let range = Some(SequenceRange { from: 199, to: 499 });
     let scopes = |span| {
         QueryScopes::new(span, "BLASTN")
             .with_query_range(range)
             .with_dust(Some((20, 64, 1)))
     };
-    // The records (a short one without the version is skipped), and the searched query of the
-    // masked record that binds its id, or `None` where the batch is refused.
-    let cases: [(&[(&str, &str)], Option<usize>); 8] = [
-        (&[(u, short), (v1, low)], Some(0)),
-        (&[(v1, low), (u, short)], Some(0)),
-        (&[(u, short), (w, low), (v1, low)], Some(1)),
-        (&[(u, short), (v1, low), (v1, low)], Some(0)),
+    // The records (a short one without the version is skipped), and the searched queries of the
+    // masked records that bind its id, or `None` where the batch is refused.
+    let cases: [(&[(&str, &str)], Option<&[usize]>); 10] = [
+        (&[(u, short), (v1, low)], Some(&[0])),
+        (&[(v1, low), (u, short)], Some(&[0])),
+        (&[(u, short), (w, low), (v1, low)], Some(&[1])),
+        (&[(u, short), (v1, low), (v1, low)], Some(&[0])),
         (&[(u, short), (v1, low), (v2, low)], None),
         (&[(v1, low), (v2, low), (u, short)], None),
         (&[(v1, low), (u, short), (v2, low)], None),
         // A searched record of the bound id.
         (&[(u, short), (v1, low), (u, low)], None),
+        // A repeat whose own letters DUST masks reads its earlier record's, which DUST leaves.
+        (&[(v1, clean), (u, short), (v1, low)], Some(&[])),
+        (&[(v1, clean), (v1, low), (u, short)], Some(&[])),
     ];
     for (ids, bound) in cases {
         let records = records_of(ids);
@@ -441,12 +456,12 @@ fn blastn_binds_a_skipped_record_without_the_version_to_the_masked_one() {
         let added = batch.add_batch(&records, &skipped, 0);
         let searched = skipped.iter().filter(|&&skip| !skip).count();
         match bound {
-            Some(query) => {
+            Some(queries) => {
                 added.unwrap();
                 for at in 0..searched {
                     let held: Vec<usize> =
                         batch.dust_bound(at).iter().map(DustBound::query).collect();
-                    assert_eq!(held, [query], "{ids:?} {at}");
+                    assert_eq!(held, queries, "{ids:?} {at}");
                 }
             }
             None => {
@@ -455,6 +470,7 @@ fn blastn_binds_a_skipped_record_without_the_version_to_the_masked_one() {
                     error.contains("DUST masks letters of the one with"),
                     "{error}"
                 );
+                assert!(!error.contains("have the Seq-id"), "{error}");
             }
         }
         // `-dust no`: nothing is bound.
@@ -949,6 +965,31 @@ fn a_repeat_that_a_range_skips_is_no_refusal() {
         error.contains("two query records have the Seq-id lcl|a"),
         "{error}"
     );
+}
+
+/// A refused batch's message is its first refusal that stays: a searched repeat before it (whose
+/// message the batch's end drops where NCBI's set-up follows the repeats) does not name the batch's
+/// refusal, before or after the refused record (fix round fxb5w18 of item b5-2w of line RG-KB).
+#[test]
+fn the_refusal_that_stays_names_its_record_after_a_repeat() {
+    use super::{QueryScopeSpan, QueryScopes};
+    for fasta in [
+        &b">a x\nACGT\n>a y\nACGT\n>b x\nACGT\n>gi|5|lcl|b y\nACG\n"[..],
+        &b">b x\nACGT\n>gi|5|lcl|b y\nACG\n>a x\nACGT\n>a y\nACGT\n"[..],
+    ] {
+        let records = parsed_records(fasta);
+        for program in ["BLASTP", "BLASTN", "TBLASTX"] {
+            let error = QueryScopes::new(QueryScopeSpan::Batch, program)
+                .add_batch(&records, &[false; 4], 0)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("two query records have the Seq-id lcl|b"),
+                "{program}: {error}"
+            );
+            assert!(!error.contains("Seq-id lcl|a"), "{program}: {error}");
+        }
+    }
 }
 
 // NCBI BLAST+ 2.17.0 (`fix-reader-error/r6/probe` of line WQA, 2026-11-20): a repeat counts

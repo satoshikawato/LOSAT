@@ -5459,12 +5459,7 @@ impl<'m, 'r> RowVectors<'m, 'r> {
                 None => return Err(Box::new((self.maps.error(row, scope), key))),
             },
         };
-        // `CSeqVector` reads in `TSeqPos`: a vector is made only for a Bioseq of the request
-        // (`BioseqKey`; a database subject has none), whose `Uint4` length its positions fit, and
-        // the -1 sentinel narrows to NCBI's 4294967295.
-        vector
-            .read(from as u32, to as u32)
-            .map_err(|error| Box::new((error, key)))
+        read_seq_pos(vector, from, to).map_err(|error| Box::new((error, key)))
     }
 
     /// The Bioseqs whose vector a read made (each makes its Bioseq's sequence map).
@@ -5474,6 +5469,19 @@ impl<'m, 'r> RowVectors<'m, 'r> {
             .zip(self.keys)
             .filter_map(|(vector, key)| vector.as_ref().and(key))
     }
+}
+
+/// `GetSeqString` of `vector` from `from` to `to`, the alignment's positions (`AlnMap`'s), which
+/// `CSeqVector` reads in `TSeqPos`: a vector is made only for a Bioseq of the request
+/// (`BioseqKey`; a database subject has none), whose `Uint4` length its positions fit, and the -1
+/// sentinel narrows to NCBI's 4294967295. The one narrowing of the reads of `RowVectors` and of
+/// `LetterCache::read_map_rows`.
+fn read_seq_pos(
+    vector: &mut RowVector<'_, '_>,
+    from: u64,
+    to: u64,
+) -> std::result::Result<(), RenderError> {
+    vector.read(from as u32, to as u32)
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:676-685, 704-712
@@ -6115,8 +6123,7 @@ impl<'r> LetterCache<'r> {
             let end = |error| letter_end_in(self.formats, error, key.what());
             let map = SeqMap::of(key.bioseq(scope)).map_err(end)?;
             let mut vector = RowVector::new(&map, aln.is_positive_strand(row));
-            // `CSeqVector` reads in `TSeqPos` (`RowVectors::read`).
-            aln.seq_string_reads(row, |from, to| vector.read(from as u32, to as u32))
+            aln.seq_string_reads(row, |from, to| read_seq_pos(&mut vector, from, to))
                 .map_err(end)?;
         }
         Ok(())

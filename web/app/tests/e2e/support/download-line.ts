@@ -33,11 +33,12 @@ export async function lineSettled(sentence: Locator, held?: RegExp): Promise<voi
 /**
  * Waits until the WindowMasker tab's counts picker (Mask's -ustat or Convert's -in) has read the copies saved in this
  * browser, or says why it could not (its data-saved-counts, the app's CountsListRead). The tab reads them at each visit
- * of it, after each download, save and Delete (this tab's or another's) and at Try again; the row says "Looking for saved
- * counts…" during the first read and during a read after a failed one, while a read of a list known keeps it `ready`: this
- * waits only for a list not known yet. Then the next expect reads the picker's options with its own 5 s: a copy missing or a read
- * that failed still fails at once, and a read that never ends fails at the test's timeout. Before, a step read the select
- * 5 s after the tab was shown, and a read of a slow storage (6 s per operation, #2176's probe) failed it.
+ * of it, after each download that ends with the whole file, after each save and Delete (this tab's or another's) and at
+ * Try again; the row says "Looking for saved counts…" during the first read and during a read after a failed one, while
+ * a read of a list known keeps it `ready`: this waits only for a list not known yet. Then the next expect reads the
+ * picker's options with its own 5 s: a copy missing or a read that failed still fails at once, and a read that never
+ * ends fails at the test's timeout. Before, a step read the select 5 s after the tab was shown, and a read of a slow
+ * storage (6 s per operation, #2176's probe) failed it.
  */
 export async function savedCountsRead(page: Page, picker: 'ustat' | 'convert'): Promise<void> {
   await workEnded(page.getByTestId(`wm-${picker}-pick`).and(page.locator('[data-saved-counts="ready"], [data-saved-counts="failed"]')));

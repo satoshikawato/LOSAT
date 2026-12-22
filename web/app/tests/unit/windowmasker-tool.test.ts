@@ -1719,7 +1719,7 @@ describe("the WindowMasker tab's read of the saved counts (WUX-WMF-USTAT)", () =
     expect(noteText(ready, 'ustat')).toBeUndefined();
   });
 
-  it("tells a failed read as an alert in the row's words when the tab is drawn", async () => {
+  it("tells a failed read as an alert in the row's words when the tab is drawn shown, and nothing while it is hidden", async () => {
     const opfs = new MemoryOpfs();
     const store = new OpfsCountsStore(opfs.root as unknown as FileSystemDirectoryHandle, opfs, undefined, () => Date.UTC(2026, 10, 25));
     store.listCounts = () => Promise.reject(new Error('the storage is gone'));
@@ -1732,8 +1732,15 @@ describe("the WindowMasker tab's read of the saved counts (WUX-WMF-USTAT)", () =
     const draft = new ToolDraft({ engine: new FakeEngine(), data, enqueueToolAll: (requests) => coordinator.enqueueToolAll(requests), debounceMs: 0 });
     draft.setStage('mask');
     told.alert.value = { key: told.alert.value.key, text: '' };
-    // Vue's server renderer runs a watcher only when it is immediate, as the panel's is: its first render tells the failure.
-    const html = await renderHtml(WindowMaskerPanel, { draft, coordinator, counts });
+    // Vue's server renderer runs a watcher only when it is immediate, as the panel's is: its first render tells the failure,
+    // but not while another tab is shown (review r2 L7: after a Save in the Results tab, the failure of the list's read
+    // would seem to be the save's); the row still says it, for the visit, which reads the list again.
+    const hidden = await renderHtml(WindowMaskerPanel, { draft, coordinator, counts, shown: false });
+    await Promise.resolve();
+    expect(told.alert.value.text).toBe('');
+    expect(noteText(hidden, 'ustat')).toBe(`${FAILURE} Try again`);
+
+    const html = await renderHtml(WindowMaskerPanel, { draft, coordinator, counts, shown: true });
     await Promise.resolve();
     expect(told.alert.value.text).toBe(FAILURE);
     expect(noteText(html, 'ustat')).toBe(`${FAILURE} Try again`);

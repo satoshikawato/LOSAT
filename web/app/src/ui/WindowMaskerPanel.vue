@@ -30,6 +30,8 @@ const props = defineProps<{
   draft: ToolDraft;
   coordinator: Coordinator;
   counts: CountsLoader;
+  /** Whether the tab is shown: the tool panels stay in the page, hidden, while another tab is (AppView). */
+  shown: boolean;
 }>();
 
 const emit = defineEmits<{ submitted: [runId: string] }>();
@@ -98,11 +100,14 @@ async function submit(from: 'top' | 'bottom'): Promise<void> {
 announceMessages(() => state.value.message);
 // A failed read of the saved counts is told as an alert, as the app's other failures are; here, where the tab's state is,
 // once (the counts pickers mount with their stage). Like the form's message, the failure shown when the panel goes into
-// the page (its code loads after the first paint) is told then (WUX-WMF-USTAT).
+// the page (its code loads after the first paint) is told then. Only while the tab is shown: the list is also read after
+// a Save in the Results tab, a download of the Search tab's counts line and another tab's change, and a failure told
+// there would seem to be that work's (after "Saved for taxonomy ID 562."); a visit of the tab reads the list again and
+// tells its failure then (WUX-WMF-USTAT).
 watch(
   () => countsState.value.listRead,
   (read) => {
-    if (read.state === 'failed') announce(read.message, 'alert');
+    if (read.state === 'failed' && props.shown) announce(read.message, 'alert');
   },
   { immediate: true },
 );

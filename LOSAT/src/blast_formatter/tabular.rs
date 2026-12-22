@@ -2019,12 +2019,17 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// formats `formats` where the other handles of the run decide (`subject_finds`). Two
     /// `-subject` Bioseqs that hold it hold it (review 2c M-2 of line RG-F3 item WKF-L3: a
     /// prefetch that asks only this, cell `c2_b`, NCBI BLAST+ 2.17.0 rc 0; it makes no title,
-    /// [`SubjectMiss::taken`]). The id's own keys are made once, for both data sources.
+    /// [`SubjectMiss::taken`]). A lookup of an XML2/JSON object 2..N that finds two copies of
+    /// them ([`SubjectMiss::Conflict`]) gets none: the prefetch reads no Bioseq for it and its
+    /// `Hit` is the `catch`'s (cell `Fc` of WKFL3-16a of line RG-F3 item WKF-L3, NCBI BLAST+
+    /// 2.17.0 rc 0). The id's own keys are made once, for both data sources.
     pub(super) fn holds_none(&self, id: &ParsedSeqId, formats: FormatsName) -> Result<bool> {
         let held = |found: std::result::Result<Option<Finds>, SubjectMiss>| match found
             .or_else(SubjectMiss::taken)
         {
             Ok(found) => Ok(found.is_some()),
+            // Two copies of the `-subject` Bioseqs hold it: NCBI's lookup gets no Bioseq.
+            Err(SubjectMiss::Conflict { .. }) => Ok(false),
             Err(miss) => Err(refused_in(formats, &miss.words())),
         };
         let own = OwnKeys::of(id);

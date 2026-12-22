@@ -2,7 +2,7 @@
 """Line RG item K4j: a protein database whose `pdb` Seq-ids hold a chain INTEGER outside 0-255.
 
 Writes, from LOSAT/ (`python3 tests/db_search/pdbchain/make_pdbchain.py NCBI_BIN [NAME ...]`, NCBI_BIN the
-directory of NCBI BLAST+ 2.17.0's makeblastdb, NAME one of DATABASES, all by default), the version 4 database
+directory of NCBI BLAST+ 2.17.0's makeblastdb, psiblast and makeprofiledb, NAME one of DATABASES, all by default), the version 4 database
 `tests/db_search/pdbchain/pdbchain` (`.phr .pin .psq .pjs .pog .psd .psi`) of CHAINS: one short protein per
 record (`pdup.faa` with one letter changed), with an EMPTY title and the Seq-ids `gb|AB60000<n>.1|` and
 `pdb { mol "1AB<n>", chain <N> }` with NO chain-id; and (line RG-KB item 12) `tests/db_search/pdbchain/pdbonly`,
@@ -94,10 +94,17 @@ per letter, BACK), with the Seq-ids `pdb|1AB1|A` and `pdb|1AB2|A` as makeblastdb
 `q_pdb1ab1.fna` the query `pdb|1AB1|A` of the duplicated record's letters back-translated: NCBI's scope finds the query
 (`q_pdb1ab1.faa` in TBLASTN, `q_pdb1ab1.fna` in BLASTN and TBLASTX) for `1AB1`.
 
-`pdbdualdom` (line PS, PS-FQB-O3) is `pdbdual`'s sequence files (`.phr .pin .pjs .pog .psd .psi .psq`) with the RPS files
-(`.aux .freq .loo .obsr .rps .wcounts`) of `../x7r/domqid`, copied (not made by makeblastdb, as `../dlz/wdom2`): DELTABLAST's
-domain database and -db at once, so that `-show_domain_hits` meets the dual record's throwing load in the domain loader
-too (row `db.fqb.o3.dl.dom.it1.15`: the `Hit` is NCBI's catch form, the query by its Seq-loc id).
+`pdbdualdom` (line PS, PS-FQB-O3) is DELTABLAST's domain database (-rpsdb; -db is `pdbdual`) of DUALDOM: one profile
+for each of `pdbdual`'s four records (their letters, Seq-ids and titles `dom first`, `dom dual`, `dom after`, `dom alt`),
+made by makeprofiledb -dbtype delta -blastdb_version 4 from one PSSM each (psiblast's PSSM of the record's letters
+against a database of DUALDOM's letters, with the record's Seq-ids, no scores, and as the delta columns each letter's
+weighted frequency 1 and 10 independent observations), its dual record's pdb Seq-ids then rewritten as `pdbdual`'s
+(`with_pdbs`). So the domain loader's lookup of `pdb|1AB1|A` gives the domain's dual record, whose load throws as
+`pdbdual`'s does: with `-show_domain_hits`, the domain section's `Hit` of that record is NCBI's catch form, and so is
+`pdbdual`'s dual record's `Hit`, whose walk of the loaders ends at the domain loader's throw (rows `db.fqb.o3.dl.dom.*`).
+`pdbdualdoms` is the same with the domain's dual record cut to its first DUALDOM_SHORT letters: NCBI's catch writes
+the length that the domain loader gives for the id, asked before `-db`'s, so `pdbdual`'s dual record's `Hit` has `len`
+200, not its own 220 (rows `db.fqb.o3.dl.doms.*`).
 
 `pdbtagdual` (line DBID pf9b, review of the merge of item pfoff-9, M1) holds the three records of
 `../ids/pordtagc.faa` (`gnl|BL_ORD_ID|x051`, a packed text tag whose lookup throws on its id) and `pdbdual`'s `dual`
@@ -141,12 +148,13 @@ that ends a pdb key is the low byte of the stored chain (`GetChain()` cast to `c
 each hit's sequence up by.
 The key lines have the same length, so `.psi` (the first key of each page) does not change.
 
-Python 3 standard library only; makeblastdb and blastdbcmd are NCBI's (the comparison oracle builds the
-inputs, under the caller's `flock` on the oracle lock).
+Python 3 standard library only; makeblastdb, blastdbcmd, psiblast and makeprofiledb are NCBI's (the comparison oracle
+builds the inputs, under the caller's `flock` on the oracle lock; makeprofiledb writes the build date into the
+index files, so a rebuild of `pdbdualdom` and `pdbdualdoms` differs from the files in their dates alone).
 """
 import os
 import random
-import shutil
+import re
 import struct
 import subprocess
 import sys
@@ -323,13 +331,72 @@ DATABASES = {
     "pdbdual2x": False,
     "pdbdualy": False,
     "pdbdualdom": False,
+    "pdbdualdoms": False,
 }
 
-# `pdbdualdom` (line PS, PS-FQB-O3): `pdbdual`'s sequence files with the RPS files of `../x7r/domqid` (not made by
-# makeblastdb: copied as `../dlz/wdom2` is), so that it serves as DELTABLAST's -rpsdb and -db at once.
-DOM_SEQ_EXTENSIONS = ("phr", "pin", "pjs", "pog", "psd", "psi", "psq")
-DOM_RPS_EXTENSIONS = ("aux", "freq", "loo", "obsr", "rps", "wcounts")
-DOM_RPS_SOURCE = os.path.join("tests", "db_search", "x7r", "domqid")
+# `pdbdualdom` and `pdbdualdoms` (line PS, PS-FQB-O3): DELTABLAST domain databases of DUALDOM, one profile per
+# sequence (makeprofiledb); `pdbdualdoms`'s dual record holds the first DUALDOM_SHORT letters of `pdbdual`'s.
+# (title, the k of `record_letters` or None for ALT's letters, the PSSM query's Seq-ids as ASN.1 text). The dual
+# record's pdb Seq-ids are then rewritten as DUAL's (`patch`).
+DUALDOM = [
+    ("dom first", 0, 'genbank { accession "AB600001", version 1 }'),
+    ("dom dual", 1, 'pdb { mol "1AB1", chain 65, chain-id "A" }, pdb { mol "1AB1", chain 66, chain-id "B" }'),
+    ("dom after", 2, 'genbank { accession "AB600003", version 1 }'),
+    ("dom alt", None, 'genbank { accession "AB600004", version 1 }'),
+]
+DUALDOM_SHORT = 200
+DUALDOM_DATABASES = ("pdbdualdom", "pdbdualdoms")
+# NCBISTDAA's letters by code, the rows of a PSSM column.
+NCBISTDAA = "-ABCDEFGHIKLMNPQRSTVWXYZU*OJ"
+
+
+def profile_text(text, ids, letters_k):
+    """psiblast's PSSM `text` (ASN.1 text, `-out_pssm`) of the letters `letters_k` with the query Seq-ids `ids`,
+    without its scores (makeprofiledb computes them from the frequency ratios, as for `../../db_search/rps`'s) and
+    with the delta columns that makeprofiledb -dbtype delta reads: each column's weighted frequency 1 at its letter
+    and 10 independent observations."""
+    text, count = re.subn(r'id \{\s*local str "[^"]*"\s*\}', "id {\n        " + ids + "\n      }", text, count=1)
+    assert count == 1
+    start = text.index(",\n    finalData {")
+    text = text[:start] + text[text.index("\n    }", start) + len("\n    }"):]
+    cells = ["{ 1, 10, 0 }" if NCBISTDAA[row] == letter else "{ 0, 10, 0 }"
+             for letter in letters_k for row in range(len(NCBISTDAA))]
+    weighted = "      weightedResFreqsPerPos {\n" + ",\n".join("        " + cell for cell in cells) + "\n      },\n"
+    at = text.index("      freqRatios {")
+    text = text[:at] + weighted + text[at:]
+    end = text.index("\n      }", at + len(weighted)) + len("\n      }")
+    observations = ",\n      numIndeptObsr {\n" + ",\n".join("        { 10, 10, 0 }" for _ in letters_k) + "\n      }"
+    return text[:end] + observations + text[end:]
+
+
+def make_dualdom(ncbi_bin, work, env, db, records):
+    """The domain database `db` (DUALDOM_DATABASES) of `records` (DUALDOM's (title, letters, ids))."""
+    plain = os.path.join(work, f"{db}_plain")
+    with open(f"{plain}.faa", "w") as f:
+        f.write("".join(f">{title}\n{letters_k}\n" for title, letters_k, _ in records))
+    subprocess.run([os.path.join(ncbi_bin, "makeblastdb"), "-in", f"{plain}.faa", "-dbtype", "prot", "-out", plain],
+                   check=True, env=env, stdout=subprocess.DEVNULL)
+    profiles = []
+    for k, (title, letters_k, ids) in enumerate(records):
+        query, pssm = os.path.join(work, f"{db}_{k}.faa"), os.path.join(work, f"{db}_{k}.smp")
+        with open(query, "w") as f:
+            f.write(f">{title}\n{letters_k}\n")
+        subprocess.run([os.path.join(ncbi_bin, "psiblast"), "-query", query, "-db", plain, "-num_iterations", "1",
+                        "-out_pssm", pssm, "-save_pssm_after_last_round", "-num_threads", "1"],
+                       check=True, env=env, stdout=subprocess.DEVNULL)
+        with open(pssm) as f:
+            text = profile_text(f.read(), ids, letters_k)
+        with open(pssm, "w") as f:
+            f.write(text)
+        profiles.append(os.path.abspath(pssm))
+    listing = os.path.join(work, f"{db}.lst")
+    with open(listing, "w") as f:
+        f.write("\n".join(profiles) + "\n")
+    base = os.path.join(HERE, db)
+    subprocess.run([os.path.join(ncbi_bin, "makeprofiledb"), "-in", listing, "-out", base, "-title", db, "-dbtype",
+                    "delta", "-blastdb_version", "4"], check=True, env=env, stdout=subprocess.DEVNULL)
+    patch(base, "pdbdual")
+
 
 # The seed of the letters of `pdbnthrow`'s first record (`random.Random`, A C G T, three per query letter).
 NOHIT_SEED = 20261128
@@ -605,11 +672,12 @@ def main(ncbi_bin, names):
             f.write("".join(f">{line}\n{translate(letters_q)}\n" for line, letters_q in stop_queries))
     for db in names:
         fasta = os.path.join(work, f"{db}.faa")
-        if db == "pdbdualdom":
-            for ext in DOM_SEQ_EXTENSIONS:
-                shutil.copyfile(os.path.join(HERE, f"pdbdual.{ext}"), os.path.join(HERE, f"{db}.{ext}"))
-            for ext in DOM_RPS_EXTENSIONS:
-                shutil.copyfile(f"{DOM_RPS_SOURCE}.{ext}", os.path.join(HERE, f"{db}.{ext}"))
+        if db in DUALDOM_DATABASES:
+            records = [(title, alt if k is None else record_letters(seq, k), ids) for title, k, ids in DUALDOM]
+            if db == "pdbdualdoms":
+                title, letters_k, ids = records[1]
+                records[1] = (title, letters_k[:DUALDOM_SHORT], ids)
+            make_dualdom(ncbi_bin, work, env, db, records)
             continue
         if db in DUAL_DATABASES:
             nucl = db in ("pdbndual", "pdbndualx", "pdbntagdual", "pdbntagdualx")

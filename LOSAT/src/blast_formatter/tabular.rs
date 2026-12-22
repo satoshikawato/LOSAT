@@ -2118,6 +2118,35 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         }
         Some(self.subjects_holding(&own, id))
     }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3369
+    /// The `-subject` Bioseq (position) that the data source gives for the Seq-align subject id
+    /// `id`, where it gives one and no query Bioseq holds `id`: what a later XML2/JSON object's
+    /// prefetch binds a handle to that no lookup kept (`SubjectScope::find_by_source`). A report
+    /// held past its object makes its `Hit` of that Bioseq too where its object's answer is
+    /// another (`structured::rebind_held`).
+    pub(super) fn subject_source(&self, id: &ParsedSeqId) -> Option<usize> {
+        let own = OwnKeys::of(id);
+        if !matches!(self.queries_holding_own(&own, id), Ok(None)) {
+            return None;
+        }
+        let found = self.with_blockers(|blockers| {
+            let ranks = || self.handle_ranks();
+            subject_finds(
+                &self.subject_ids,
+                None,
+                self.subjects,
+                &own,
+                id,
+                blockers,
+                ranks,
+            )
+        });
+        match found {
+            Ok(Some(Finds::One(at))) => Some(at),
+            _ => None,
+        }
+    }
 }
 
 /// How NCBI's scope looks a query's Seq-id up in a database (`QueryLookups::database`).

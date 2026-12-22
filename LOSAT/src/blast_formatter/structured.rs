@@ -27,10 +27,10 @@ use super::pairwise::{covered_program, UNCOVERED_PROGRAM};
 use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
-    object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, FoundKey,
-    KeptAnswers, LetterCache, LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns, QueryEntry,
-    QueryIds, QueryLookups, RowIds, ScopeAnswer, ScopeBioseqs, ScopeInputs, SubjectMiss,
-    SubjectSource, Subjects,
+    bioseq_protein, object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey,
+    FoundKey, KeptAnswers, LetterCache, LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns,
+    QueryEntry, QueryIds, QueryLookups, RowIds, ScopeAnswer, ScopeBioseqs, ScopeInputs,
+    SubjectMiss, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -75,6 +75,7 @@ use crate::report::tabular_seqalign::GeneticCodes;
 use crate::report::tabular_seqalign::{pair_denseg, row_extent};
 use crate::seqdb::{SeqDb, SeqType};
 use crate::seqid::defline_set::{compare, Sic};
+use crate::seqid::relation::Finds;
 use crate::seqid::ParsedSeqId;
 
 /// Whether `outfmt` is one of the structured XML / JSON formats (5, 13, 14, 15, 16) that span
@@ -94,9 +95,10 @@ fn refused(what: &str) -> anyhow::Error {
 /// object added the `-subject` sequences again, one of whose subject ids the next object's
 /// scope answers otherwise than the report's object did, other than by finding two copies
 /// (`rebind_held`: that one is NCBI's `catch`, cell `Ff` of WKFL3-16a of line RG-F3 item
-/// WKF-L3): a handle that the next object's prefetch binds to another sequence, whose `Hit`
-/// would read that sequence with the Seq-aligns of the report's object, which LOSAT does not
-/// keep past it.
+/// WKF-L3) or by the Bioseq that the data source gives (`HeldSubject::rebound`, cells `Fi`, `Fj`
+/// of WKFL3-16d): a handle that the next object's lookups bind otherwise (a query Bioseq, an
+/// untitled tie), a `Hit` of Seq-aligns of their own subject, or one whose making threw where
+/// the new one's does not.
 const HELD_SUBJECT_CHANGED: &str = "query Bioseqs whose last report of an archive object reads \
     a subject id that the next object's lookups bind to another sequence";
 
@@ -372,11 +374,14 @@ struct HeldIter<'n> {
 
 /// The subject id (`id`) of a held report's `Hit` (`hit`, its position in `HeldIter::hits`) and
 /// the answer that the report's object gave it (`answer`, `ScopeBioseqs::subject_answer`),
-/// looked up again at its flush (`rebind_held`).
+/// looked up again at its flush (`rebind_held`); where the data source gives another `-subject`
+/// Bioseq for it (`ScopeBioseqs::subject_source`), the `Hit` made of that one too (`rebound`:
+/// its position, `HspMaker::rebound_hit`).
 struct HeldSubject {
     hit: usize,
     id: ParsedSeqId,
     answer: Option<ScopeAnswer>,
+    rebound: Option<(usize, HeldHit<'static>)>,
 }
 
 /// Static parameters captured from object 1 that stay fixed for every object of the archive
@@ -1598,7 +1603,8 @@ impl Document {
                 self.subject_kept.answers.keep_from(lookups, tail);
             }
             // A subject id that the scope keeps keeps its answer at the flush; the others are
-            // noted.
+            // noted, with the `Hit` of the Bioseq that the data source gives for the id where the
+            // object's answer is another (a later object's prefetch binds the id to it).
             if !located {
                 let kept = &self.subject_kept.answers;
                 let held = self.held_iters.iter_mut().rev();
@@ -1609,10 +1615,22 @@ impl Document {
                         if FoundKey::of(id).is_some_and(|key| kept.contains(&key)) {
                             continue;
                         }
+                        let answer = scope.subject_answer(id);
+                        let rebound = scope
+                            .subject_source(id)
+                            .filter(|&at| group.own.is_empty() && !answer_binds(&answer, at))
+                            .and_then(|at| {
+                                let protein = self.head.protein_subjects;
+                                let data = &mut iter.data;
+                                let made =
+                                    maker.rebound_hit(group, at, protein, &mut tax_printer, data);
+                                made.map(|made| (at, made))
+                            });
                         iter.subjects.push(HeldSubject {
                             hit,
                             id: id.clone(),
-                            answer: scope.subject_answer(id),
+                            answer,
+                            rebound,
                         });
                     }
                 }
@@ -1968,6 +1986,17 @@ struct HitGroup<'a, S> {
     own: Vec<(usize, usize)>,
 }
 
+/// The subject of a `Hit` that `HspMaker::fill_hit` makes: its source (`None`: a Seq-align id that
+/// no Bioseq holds), its names, the length that it declares, whether it is a nucleotide sequence
+/// (`ObjectSubjects::subject_na`) and the hit's Seq-aligns of their own subject (`own_sources`).
+struct HitOf<'s, 'n> {
+    source: Option<&'s SubjectSource>,
+    names: Cow<'n, SubjectNames>,
+    length: SubjectPos,
+    na: bool,
+    own: Vec<(usize, &'s SubjectSource, SubjectPos)>,
+}
+
 /// Flushes all buffered iterations of the currently held XML2/JSON query to `writer` and `output`.
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2380-2393
 fn flush_held_iters(
@@ -2026,19 +2055,29 @@ fn conflict_len(scope: &ScopeBioseqs<'_, '_>, source: usize) -> SubjectPos {
     SubjectPos::from(scope.subjects[source].length().unwrap_or(0))
 }
 
+/// Whether the scope's answer `answer` (`ScopeBioseqs::subject_answer`) binds the `-subject`
+/// Bioseq at `at`.
+fn answer_binds(answer: &Option<ScopeAnswer>, at: usize) -> bool {
+    matches!(answer, Some(Ok(Some(Finds::One(found)))) if *found == at)
+}
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 2935-2969
 /// The `Hit`s of the report `iter` held past its object, as NCBI makes them at its flush in a
 /// later XML2/JSON object, after that object added the `-subject` Bioseqs again and ran its
 /// prefetch (`scope`, `ScopeBioseqs::readded`): of each subject id noted at the object's end
-/// (`HeldIter::subjects`: the ids that the scope does not keep), the scope's answer now (`ScopeBioseqs::subject_answer`). The answer
-/// of the report's object keeps its `Hit`; two copies (`SubjectMiss::Conflict`, as a `Hit` of
-/// the flush's own object, `ScopeBioseqs::subject_conflict`) make it the `catch`'s: the
-/// Seq-id alone (`SubjectNames::of_unloaded`), the data source's length (`conflict_len`) and
-/// its HSPs of their scores alone (`OwnedHsp::unaligned`); cell `Ff` of WKFL3-16a (NCBI BLAST+
-/// 2.17.0, rc 0, twice). Any other answer is refused (`HELD_SUBJECT_CHANGED`), as is a `Hit`
-/// whose making threw (the catch's reads nothing, so the `Hit`s after it would be made).
+/// (`HeldIter::subjects`: the ids that the scope does not keep), the scope's answer now
+/// (`ScopeBioseqs::subject_answer`). The answer of the report's object keeps its `Hit`; the
+/// Bioseq that the data source gives (`HeldSubject::rebound`), which the next object's prefetch
+/// bound, makes it that Bioseq's `Hit`, made at the report's object (`HspMaker::rebound_hit`;
+/// cells `Fi`, `Fj` of WKFL3-16d: its names, length and letters); two copies
+/// (`SubjectMiss::Conflict`, as a `Hit` of the flush's own object,
+/// `ScopeBioseqs::subject_conflict`) make it the `catch`'s: the Seq-id alone
+/// (`SubjectNames::of_unloaded`), the data source's length (`conflict_len`) and its HSPs of their
+/// scores alone (`OwnedHsp::unaligned`); cell `Ff` of WKFL3-16a (NCBI BLAST+ 2.17.0, rc 0,
+/// twice). Any other answer is refused (`HELD_SUBJECT_CHANGED`), as is a `Hit` whose making threw
+/// where the new one's does not (the `Hit`s after it would be made).
 fn rebind_held(iter: &mut HeldIter<'_>, scope: &ScopeBioseqs<'_, '_>) -> Result<()> {
     let subjects = std::mem::take(&mut iter.subjects);
     if !scope.readded() {
@@ -2049,6 +2088,19 @@ fn rebind_held(iter: &mut HeldIter<'_>, scope: &ScopeBioseqs<'_, '_>) -> Result<
         let now = scope.subject_answer(&held.id);
         if now == held.answer {
             continue;
+        }
+        if let Some((at, rebound)) = held.rebound {
+            // A later object's prefetch bound the id to the Bioseq that the data source gives:
+            // the `Hit` of that Bioseq, whose making may end the report.
+            if answer_binds(&now, at) && (!hit.throws() || rebound.throws()) {
+                let ends = rebound.throws();
+                *hit = rebound;
+                if ends {
+                    iter.hits.truncate(held.hit + 1);
+                    break;
+                }
+                continue;
+            }
         }
         let (Some(Err(SubjectMiss::Conflict { source })), false) = (now, hit.throws()) else {
             return Err(refused(HELD_SUBJECT_CHANGED));
@@ -2472,52 +2524,23 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
         data: &mut HitData,
     ) -> Result<Vec<HeldHit<'n>>> {
         let mut hits = Vec::with_capacity(groups.len());
-        for HitGroup {
-            subject: src_idx,
-            aligns,
-            rows,
-            own,
-        } in groups
-        {
-            let source = object.subjects.sources.get(*src_idx);
-            let own = own_sources(own, &object.subjects.sources, object.lengths);
-            let (thrown_names, slen) =
-                self.hit_subject(object.lengths.get(*src_idx), source, aligns)?;
-            let names = match thrown_names {
-                Some(names) => Cow::Owned(names),
-                None => Cow::Borrowed(&object.names[*src_idx]),
-            };
+        for group in groups {
+            let src_idx = group.subject;
+            let source = object.subjects.sources.get(src_idx);
             let mut load_lines = Vec::new();
             if let Some(load) = first_load.as_deref_mut().filter(|_| !conflicted) {
                 if let Some(db) = load.take() {
                     load_lines = db.take_cerr().concat();
                 }
             }
-            let mut tax_note = Vec::new();
-            taxonomy.at_names(&names, &mut tax_note)?;
-            let lookup_throws = names.lookup_throws.is_some();
-            let reads = !names.unloaded && !lookup_throws && !conflicted;
-            let start = data.hsps.len();
-            let mut hit = HeldHit {
-                names,
-                slen,
-                hsps: start..start,
-                thrown: None,
-                load_lines,
-                tax_note,
+            let subject = HitOf {
+                source,
+                names: Cow::Borrowed(&object.names[src_idx]),
+                length: object.lengths.get(src_idx),
+                na: object.subject_na(src_idx),
+                own: own_sources(&group.own, &object.subjects.sources, object.lengths),
             };
-            // The `Hit` whose lookup throws leaves the report before anything of it is made.
-            if !lookup_throws {
-                self.collect_group_hsps(
-                    aligns,
-                    rows,
-                    source.filter(|_| reads),
-                    object.subject_na(*src_idx),
-                    &own,
-                    &mut hit,
-                    data,
-                )?;
-            }
+            let hit = self.fill_hit(group, subject, taxonomy, load_lines, conflicted, data)?;
             let ends = hit.throws();
             hits.push(hit);
             if ends {
@@ -2525,6 +2548,95 @@ impl<'p, 'r> HspMaker<'p, '_, 'r> {
             }
         }
         Ok(hits)
+    }
+
+    /// The `Hit` of the subject group `group` of the subject `subject` (`fill_hits`), with the
+    /// lines of the object's first load of a subject `load_lines`: its subject's read
+    /// (`hit_subject`), its taxonomy notes (`taxonomy`), then its HSPs (`collect_group_hsps`).
+    fn fill_hit<'n>(
+        &mut self,
+        group: &HitGroup<'r, usize>,
+        subject: HitOf<'_, 'n>,
+        taxonomy: &mut TaxdbPrinter<'_>,
+        load_lines: Vec<u8>,
+        conflicted: bool,
+        data: &mut HitData,
+    ) -> Result<HeldHit<'n>> {
+        let HitOf {
+            source,
+            names,
+            length,
+            na,
+            own,
+        } = subject;
+        let (thrown_names, slen) = self.hit_subject(length, source, &group.aligns)?;
+        let names = thrown_names.map_or(names, Cow::Owned);
+        let mut tax_note = Vec::new();
+        taxonomy.at_names(&names, &mut tax_note)?;
+        let lookup_throws = names.lookup_throws.is_some();
+        let reads = !names.unloaded && !lookup_throws && !conflicted;
+        let start = data.hsps.len();
+        let mut hit = HeldHit {
+            names,
+            slen,
+            hsps: start..start,
+            thrown: None,
+            load_lines,
+            tax_note,
+        };
+        // The `Hit` whose lookup throws leaves the report before anything of it is made.
+        if !lookup_throws {
+            self.collect_group_hsps(
+                &group.aligns,
+                &group.rows,
+                source.filter(|_| reads),
+                na,
+                &own,
+                &mut hit,
+                data,
+            )?;
+        }
+        Ok(hit)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3369
+    /// The `Hit` of a held report's subject group `group` (no Seq-align of its own subject) made of
+    /// the `-subject` Bioseq at `at` (`protein`: the run's subjects are proteins), its HSPs into
+    /// `data`: the Bioseq that the data source gives for its subject id
+    /// (`ScopeBioseqs::subject_source`), which a later object's prefetch binds where no lookup
+    /// kept the id, so that the report's flush writes its `Hit` of that Bioseq
+    /// (`rebind_held`; cells `Fi`, `Fj` of WKFL3-16d of line RG-F3 item WKF-L3, NCBI BLAST+ 2.17.0
+    /// rc 0, twice). `None` where its making is refused: the flush then refuses the report where
+    /// it reads that Bioseq, and nothing of it is kept.
+    fn rebound_hit(
+        &mut self,
+        group: &HitGroup<'r, usize>,
+        at: usize,
+        protein: bool,
+        taxonomy: &mut TaxdbPrinter<'_>,
+        data: &mut HitData,
+    ) -> Option<HeldHit<'static>> {
+        let bioseq = self.scope.subjects[at];
+        let (names, length) =
+            bioseq_subject_names(self.scope, bioseq, Some(at), protein, true).ok()?;
+        let source = SubjectSource::Bioseq(at);
+        let subject = HitOf {
+            source: Some(&source),
+            names: Cow::Owned(names),
+            length,
+            na: !bioseq_protein(bioseq),
+            own: Vec::new(),
+        };
+        let kept = (data.hsps.len(), data.ops.len(), data.rows.len());
+        match self.fill_hit(group, subject, taxonomy, Vec::new(), false, data) {
+            Ok(hit) => Some(hit.into_owned()),
+            Err(_) => {
+                data.hsps.truncate(kept.0);
+                data.ops.truncate(kept.1);
+                data.rows.truncate(kept.2);
+                None
+            }
+        }
     }
 
     /// Collects the HSPs of one subject group into `data` (their range is `HeldHit::hsps` of

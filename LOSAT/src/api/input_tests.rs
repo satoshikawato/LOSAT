@@ -217,32 +217,44 @@ fn two_readings_refuse_what_one_reading_refuses() {
 }
 
 // The command line reads the subjects before the queries: with records of two readings, the
-// refusal of the subjects for the search's format (two records of one weak id family, of the
-// reader of a format other than the archive) comes before the refusal of a query that the subjects
-// find as a record with other contents. LOSAT's command line with these records and
-// `-parse_deflines -outfmt 6`: exit status 1 and the refusal of the subjects.
+// refusal of the subjects for the search's format (a subject whose first word had a range, which
+// the reader of `-outfmt 11` refuses) comes before the refusal of a query that the subjects find
+// as a record with other contents; a search that writes another format reads the subjects (three
+// records of one weak id family, `x7s7/s_v3.fa`, and the ranged one), and refuses the query as
+// `read_inputs` does. NCBI BLAST+ 2.17.0 runs both (`-parse_deflines`, `-outfmt 6` and `11`).
 #[test]
 fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
-    use crate::blastinput::app::output_format::TABULAR;
+    use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TABULAR};
     let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
-    let subject = std::fs::read(concat!(
+    let mut subject = std::fs::read(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/db_search/x7s7/s_v3.fa"
     ))
     .unwrap();
+    subject.extend_from_slice(b">rs:3-20 r\nMKVLAAGIVGLLLAAQPALAWWKKRR\n");
     let query: &[u8] = b">gb|LOCUSV.1| other\nMKVLAAGIVGLLLAAQPALAWWKKRR\n";
     let (queries, _) = read_inputs(&search, query, b"").unwrap();
     let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
+    let inputs = Inputs::new(&queries, &subjects);
     let (error, role) =
-        crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects), &[TABULAR])
-            .unwrap_err();
+        crate::api::run::check_inputs(&search, inputs, &[ARCHIVE_FORMAT]).unwrap_err();
     assert_eq!(
         error.to_string(),
-        "two subject records have the accession of gb|LOCUSV| with and without a version under \
-         -parse_deflines (NCBI BLAST+ shows them as one sequence); this is not supported by \
-         LOSAT's BLASTP"
+        "a subject Seq-id with a range under -parse_deflines in the BLAST archive is not \
+         supported by LOSAT's BLASTP"
     );
     assert_eq!(role, Some(Role::Subject));
+    let (error, role) = crate::api::run::check_inputs(&search, inputs, &[TABULAR]).unwrap_err();
+    let one = read_inputs(&search, query, &subject)
+        .map(|_| ())
+        .unwrap_err();
+    assert_eq!(error.to_string(), one.to_string());
+    assert_eq!(
+        error.to_string(),
+        "a query and a subject record have the Seq-id gb|LOCUSV.1| under -parse_deflines (NCBI \
+         BLAST+ shows them as one sequence); this is not supported by LOSAT's BLASTP"
+    );
+    assert_eq!(role, Some(Role::Query));
 }
 
 // The archive's refusal of a record whose first word had a range (`archive_records_refusal`):

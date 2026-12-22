@@ -72,7 +72,7 @@ use crate::seqid::defline_set::{
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
     mask_handle_key, mask_handle_key_into, packed_genbank_family, unpacked_accession,
-    with_handle_key, PackedGenbankFamily, UnpackedAccessions,
+    with_handle_key, PackedGenbankFamily, PrintedAlternatives, UnpackedAccessions,
 };
 use crate::seqid::model::ObjectId;
 use crate::seqid::relation::{
@@ -224,20 +224,27 @@ fn record_family_alternative(
 /// `order` holds the run's first handles in NCBI's order, in groups (`HandleGroup`): the first
 /// group that holds an id of the family gives its alternative as its kind says; where it does
 /// not (LOSAT does not model the order inside the group), or where no group holds the family
-/// (what comes after the last group), the family stays undecided.
+/// (what comes after the last group), the family stays undecided and is refused. A decided
+/// family prints every shown id under the decided alternative: the result holds the families
+/// where that is not the shown id's own (one shown id of another alternative, or shown ids of
+/// two), which the rows print through it (`PrintedAlternatives`).
 fn decide_mixed_alternatives(
     shown_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
     met_families: &FxHashMap<PackedGenbankFamily, (u8, bool)>,
     order: &[(HandleGroup, Vec<&ParsedSeqId>)],
-) -> Result<()> {
+) -> Result<PrintedAlternatives> {
+    let mut printed = PrintedAlternatives::default();
     for (&family, &(shown_alt, multi_shown)) in shown_families {
-        if met_families.get(&family).is_some_and(|&(_, mixed)| mixed)
-            && (multi_shown || first_alternative_of(order, family) != Some(shown_alt))
-        {
-            return Err(refused(MIXED_ALTERNATIVES));
+        if !met_families.get(&family).is_some_and(|&(_, mixed)| mixed) {
+            continue;
+        }
+        match first_alternative_of(order, family) {
+            Some(alt) if multi_shown || alt != shown_alt => printed.insert(family, alt),
+            Some(_) => {}
+            None => return Err(refused(MIXED_ALTERNATIVES)),
         }
     }
-    Ok(())
+    Ok(printed)
 }
 
 /// How a group of the run's first handles (`decide_mixed_alternatives`) gives the alternative of
@@ -323,15 +330,18 @@ fn source_ids<'s>(
 // NCBI reference (598d8ae6): c++/src/objmgr/bioseq_info.cpp:300-304
 /// Checks whether any printed `qseqid`, `sseqid` or non-database `sallseqid` shows a packed
 /// GenBank, EMBL or DDBJ family that this run meets under two alternatives without a proven
-/// first-met alternative (`decide_mixed_alternatives`), and records any packed GenBank, EMBL or
-/// DDBJ ids met in this object for later objects (`LoaderRun::note_met_gb`). The `-subject`
+/// first-met alternative (`decide_mixed_alternatives`), gives the alternative that the rows print
+/// for each such family that has one and where a shown id has another (`PrintedAlternatives`),
+/// and records any packed GenBank, EMBL or DDBJ ids met in this object for later objects
+/// (`LoaderRun::note_met_gb`). The `-subject`
 /// Bioseqs come to the scope after the queries (`x_ExtractQueries`, then
 /// `s_ConvertSubjects2TSeqLocVector`), one `AddBioseq` each in the request's order, and each
 /// makes the handles of its ids in their order (`CBioseq_Info::x_SetObject`): where no earlier
 /// handle and no query holds the family, the first `-subject` Bioseq that holds an id of the
 /// family gives its alternative (NCBI BLAST+ 2.17.0 blast_formatter: the subject
 /// `emb|AB000014.1|` of the `-subject` Bioseqs `emb|AB000014.1|` and `gb|AB000011.1|` prints as
-/// `emb|AB000014.1|`, and as `gb|AB000014.1|` in the other order, which LOSAT refuses).
+/// `emb|AB000014.1|`, and as `gb|AB000014.1|` in the other order: rows `of6_bl2_mixalt_s2` and
+/// `of6_bl2_mixalt_s1`).
 fn check_mixed_alternatives(
     inputs: &ObjectInputs<'_>,
     spec: &TabularSpec,
@@ -346,7 +356,7 @@ fn check_mixed_alternatives(
     prefetches: bool,
     prefetched: bool,
     prefetched_subjects: usize,
-) -> Result<()> {
+) -> Result<PrintedAlternatives> {
     let handle_ids = |source: &SubjectSource| {
         spec.has(TabularField::SubjectSeqId)
             || (spec.has(TabularField::SubjectAllSeqIds)
@@ -378,7 +388,7 @@ fn check_mixed_alternatives(
     }
     let track_loads = inputs.loaders.has_gb_loads();
     if shown_families.is_empty() && !track_loads {
-        return Ok(());
+        return Ok(PrintedAlternatives::default());
     }
     let mut met_families: FxHashMap<PackedGenbankFamily, (u8, bool)> = FxHashMap::default();
     let earlier = inputs.loaders.earlier_families();
@@ -422,7 +432,7 @@ fn check_mixed_alternatives(
         visit_met(id);
     }
     if !met_families.values().any(|&(_, mixed)| mixed) {
-        return Ok(());
+        return Ok(PrintedAlternatives::default());
     }
     // At least one shown family is mixed across alternatives: check whether NCBI's first-met
     // handle order proves the shown alternative. The request's query Bioseqs come to the scope
@@ -941,12 +951,15 @@ impl<'r> QueryEntry<'r> {
         }
     }
 
-    fn query(&self) -> TabularQuery<'_> {
+    /// The query's values that the rows print, of its ids (`ids`) or of `printed` where the run
+    /// prints them under another alternative (`PrintedAlternatives`).
+    fn query<'s>(&'s self, printed: Option<&'s BelievedIds>) -> TabularQuery<'s> {
+        let ids = printed.unwrap_or(&self.ids);
         TabularQuery {
-            id: &self.ids.tabular[0],
-            accession: &self.ids.tabular[1],
-            accession_version: &self.ids.tabular[2],
-            gi: self.ids.gi,
+            id: &ids.tabular[0],
+            accession: &ids.tabular[1],
+            accession_version: &ids.tabular[2],
+            gi: ids.gi,
             length: usize::try_from(self.length).unwrap_or(0),
         }
     }
@@ -3858,14 +3871,18 @@ impl BioseqRecords {
 }
 
 /// The values that the fields of `spec` show of each subject (`sources`, by subject index) that
-/// a row prints (`printed`), `None` for the others.
+/// a row prints (`printed`), `None` for the others, with the ids that `sseqid` prints from their
+/// handles, and the `sall` ids of a subject without definition lines, under the alternatives of
+/// `alternatives` (a database sequence's `sall` ids keep their definition lines' own).
 fn subject_entries<'d>(
     db: Option<&SeqDb>,
     spec: &TabularSpec,
     sources: &'d [SubjectSource],
     records: &'d BioseqRecords,
     printed: &[bool],
+    alternatives: &PrintedAlternatives,
 ) -> Result<Vec<Option<SubjectEntry<'d>>>> {
+    let alternatives = (!alternatives.is_empty()).then_some(alternatives);
     let needs = spec.needs();
     let mut entries = Vec::with_capacity(sources.len());
     for (index, source) in sources.iter().enumerate() {
@@ -3907,7 +3924,7 @@ fn subject_entries<'d>(
                         } else {
                             TabularTaxonomy::default()
                         };
-                        SubjectValues::of_parsed(
+                        SubjectValues::of_parsed_printed(
                             subject,
                             spec,
                             length,
@@ -3915,6 +3932,7 @@ fn subject_entries<'d>(
                             protein,
                             true,
                             index,
+                            [alternatives, None],
                             |problem| parsed_refusal(oid, &format!("has {problem}"), PROGRAM),
                         )?
                     }
@@ -3962,7 +3980,7 @@ fn subject_entries<'d>(
                 match shown.map(|subject| &**subject) {
                     Some(subject) => {
                         let values = |subject: &'d ParsedSubject| {
-                            SubjectValues::of_parsed(
+                            SubjectValues::of_parsed_printed(
                                 subject,
                                 spec,
                                 records.lengths[index],
@@ -3970,6 +3988,7 @@ fn subject_entries<'d>(
                                 protein,
                                 false,
                                 index,
+                                [alternatives; 2],
                                 |problem| {
                                     refused(&format!(
                                         "a subject Bioseq {} that has {problem}",
@@ -4242,12 +4261,14 @@ pub(super) fn print_object(
         printed[s_idx] = true;
     }
     // `sseqid` prints every subject's ids from its handle, `sallseqid` those of a subject whose
-    // Bioseq has no `Blast-def-line-set` (`x_SetSubjectIds`).
+    // Bioseq has no `Blast-def-line-set` (`x_SetSubjectIds`): under the alternative of each
+    // family that `alternatives` gives.
+    let mut alternatives = PrintedAlternatives::default();
     if spec.has(TabularField::QuerySeqId)
         || spec.has(TabularField::SubjectSeqId)
         || spec.has(TabularField::SubjectAllSeqIds)
     {
-        check_mixed_alternatives(
+        alternatives = check_mixed_alternatives(
             inputs,
             &spec,
             &queries,
@@ -4290,7 +4311,28 @@ pub(super) fn print_object(
         },
     )?;
     let db = inputs.database.map(|(_, db)| db);
-    let entries = subject_entries(db, &spec, &subjects.sources, &records, &printed)?;
+    let entries = subject_entries(
+        db,
+        &spec,
+        &subjects.sources,
+        &records,
+        &printed,
+        &alternatives,
+    )?;
+    // `SetQueryId` prints each query's ids from their handles too: the ids of a query entry that
+    // `alternatives` prints otherwise, by entry (none where it prints none so).
+    let printed_queries: Vec<Option<BelievedIds>> = if alternatives.is_empty() {
+        Vec::new()
+    } else {
+        (0..checks.lookups.entries(&queries))
+            .map(|at| {
+                let ids = &checks.lookups.entry(&queries, at).ids.ids;
+                alternatives
+                    .printed(ids)
+                    .map(|ids| BelievedIds::of_bioseq(ids, SeqLocStrand::Unknown))
+            })
+            .collect()
+    };
     let taxonomies: Vec<TabularTaxonomy> = entries
         .iter()
         .map(|entry| match entry {
@@ -4521,7 +4563,7 @@ pub(super) fn print_object(
                 subject.lookup =
                     caught_lookup(subject.lookup, &pushed[0], id.gi().unwrap_or(0), &pushed[1]);
             }
-            let mut query_row = query.query();
+            let mut query_row = query.query(printed_queries.get(q_idx).and_then(Option::as_ref));
             if let Some(length) = row.query_length {
                 query_row.length = length as usize;
             }

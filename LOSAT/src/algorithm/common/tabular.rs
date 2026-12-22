@@ -264,9 +264,42 @@ impl<'a> SubjectValues<'a> {
         index: usize,
         refused: impl Fn(&str) -> anyhow::Error,
     ) -> Result<Self> {
-        let ids = subject.tabular_ids(protein).map_err(&refused)?;
+        Self::of_parsed_printed(
+            subject,
+            spec,
+            length,
+            taxonomy,
+            protein,
+            titles,
+            index,
+            [None, None],
+            refused,
+        )
+    }
+
+    /// `of_parsed` with the ids that `sseqid` and the `sall` fields print from their handles as
+    /// `printed` says, of each (`ParsedSubject::tabular_ids_printed`, `all_tabular_ids_printed`;
+    /// `None` keeps every id's own): blast_formatter's subject of a run that prints a family under
+    /// another alternative (`blast_formatter::tabular::check_mixed_alternatives`).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn of_parsed_printed(
+        subject: &'a ParsedSubject,
+        spec: &TabularSpec,
+        length: usize,
+        taxonomy: Cow<'a, TabularTaxonomy>,
+        protein: bool,
+        titles: bool,
+        index: usize,
+        printed: [Option<&crate::seqid::mask_handle::PrintedAlternatives>; 2],
+        refused: impl Fn(&str) -> anyhow::Error,
+    ) -> Result<Self> {
+        let ids = subject
+            .tabular_ids_printed(protein, printed[0])
+            .map_err(&refused)?;
         let all = if spec.needs().all_deflines {
-            subject.all_tabular_ids(protein).map_err(&refused)?
+            subject
+                .all_tabular_ids_printed(protein, printed[1])
+                .map_err(&refused)?
         } else {
             Default::default()
         };

@@ -843,7 +843,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-static REFUSED_ROWS: [RefusedRow; 187] = [
+static REFUSED_ROWS: [RefusedRow; 184] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1620,32 +1620,8 @@ static REFUSED_ROWS: [RefusedRow; 187] = [
     },
     // A GenBank, EMBL or DDBJ id that qseqid, sseqid or the sallseqid of a -subject Bioseq shows,
     // of a family that the run also meets under another of these types where LOSAT does not model
-    // which one NCBI meets first (a query Bioseq's, s3) or where the first one, the first
-    // -subject Bioseq's, has another type (s1): NCBI prints the first one's type.
-    RefusedRow {
-        program: "blast_formatter",
-        name: "of6_bl2_mixalt_s1",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "under another of these three types",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "of6_bl2_mixalt_s1_all",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "under another of these three types",
-    },
-    RefusedRow {
-        program: "blast_formatter",
-        name: "of6_bl2_mixalt_s1_both",
-        kind: "NotCovered",
-        ncbi_status: 0,
-        ncbi_err: "",
-        losat_err: "under another of these three types",
-    },
+    // which one NCBI meets first (a query Bioseq's, s3): NCBI prints the first one's type, which
+    // LOSAT prints where the first -subject Bioseq's decides it (s1, s2; line WQA-AR item D75).
     RefusedRow {
         program: "blast_formatter",
         name: "of6_bl2_mixalt_s3",

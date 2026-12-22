@@ -6655,10 +6655,21 @@ impl ParsedSubject {
     /// The tabular `sseqid`, `sacc` and `saccver` (`tabular_id` of the subject Bioseq's ids after
     /// `seq_id_list`); `Ok(None)` where `SetSubjectId`'s `GetSeqIdList` throws.
     pub fn tabular_ids(&self, protein: bool) -> Result<Option<[Vec<u8>; 3]>, &'static str> {
+        self.tabular_ids_printed(protein, None)
+    }
+
+    /// `tabular_ids` of the ids as NCBI prints them from their handles (`printed`: the
+    /// alternative of each family that blast_formatter's run prints under another one; `None`
+    /// keeps every id's own).
+    pub(crate) fn tabular_ids_printed(
+        &self,
+        protein: bool,
+        printed: Option<&crate::seqid::mask_handle::PrintedAlternatives>,
+    ) -> Result<Option<[Vec<u8>; 3]>, &'static str> {
         let Some(word) = self.title_word(protein)? else {
             return Ok(None);
         };
-        let ids = seq_id_list(&self.target().ids, &word);
+        let ids = printed_ids(seq_id_list(&self.target().ids, &word), printed);
         let field = |kind| {
             let mut out = Vec::new();
             tabular_id(&ids, kind, &mut out);
@@ -6732,6 +6743,16 @@ impl ParsedSubject {
     /// the ids of the lines before the first line with an id to replace, which `x_SetSubjectIds`
     /// pushed before it threw (`AllTabularIds::failed`). `Err` as `tabular_ids`'.
     pub fn all_tabular_ids(&self, protein: bool) -> Result<AllTabularIds, &'static str> {
+        self.all_tabular_ids_printed(protein, None)
+    }
+
+    /// `all_tabular_ids` of the ids as NCBI prints them from their handles (`printed`, as
+    /// `tabular_ids_printed`'s).
+    pub(crate) fn all_tabular_ids_printed(
+        &self,
+        protein: bool,
+        printed: Option<&crate::seqid::mask_handle::PrintedAlternatives>,
+    ) -> Result<AllTabularIds, &'static str> {
         // `GetSeqIdList` replaces the ids of each definition line, so the word is made when any
         // line has an id to replace, not only the target's.
         let replaced = !self.record && self.has_replaced_id();
@@ -6746,7 +6767,7 @@ impl ParsedSubject {
                 .deflines
                 .iter()
                 .take_while(|defline| !replaces_an_id(&defline.ids))
-                .map(|defline| defline_tabular_ids(defline, b""))
+                .map(|defline| defline_tabular_ids(defline, b"", printed))
                 .collect();
             return Ok(AllTabularIds {
                 ids: before,
@@ -6758,7 +6779,7 @@ impl ParsedSubject {
                 .set
                 .deflines
                 .iter()
-                .map(|defline| defline_tabular_ids(defline, &word))
+                .map(|defline| defline_tabular_ids(defline, &word, printed))
                 .collect(),
             failed: false,
         })
@@ -7490,9 +7511,26 @@ pub(crate) fn replaces_an_id(ids: &[ParsedSeqId]) -> bool {
     matches!(seq_id_list(ids, b"x"), std::borrow::Cow::Owned(_))
 }
 
-/// The tabular ids of one definition line after `seq_id_list` with `word`.
-fn defline_tabular_ids(defline: &BlastDefline, word: &[u8]) -> super::tabular::DeflineIds {
-    let ids = seq_id_list(&defline.ids, word);
+/// `ids` as NCBI prints them from their handles (`PrintedAlternatives::printed`; `None`: as they
+/// are).
+fn printed_ids<'a>(
+    ids: std::borrow::Cow<'a, [ParsedSeqId]>,
+    printed: Option<&crate::seqid::mask_handle::PrintedAlternatives>,
+) -> std::borrow::Cow<'a, [ParsedSeqId]> {
+    match printed.and_then(|printed| printed.printed(&ids)) {
+        Some(retyped) => std::borrow::Cow::Owned(retyped),
+        None => ids,
+    }
+}
+
+/// The tabular ids of one definition line after `seq_id_list` with `word`, as `printed` prints
+/// them (`printed_ids`).
+fn defline_tabular_ids(
+    defline: &BlastDefline,
+    word: &[u8],
+    printed: Option<&crate::seqid::mask_handle::PrintedAlternatives>,
+) -> super::tabular::DeflineIds {
+    let ids = printed_ids(seq_id_list(&defline.ids, word), printed);
     let field = |kind| {
         let mut out = Vec::new();
         tabular_id(&ids, kind, &mut out);

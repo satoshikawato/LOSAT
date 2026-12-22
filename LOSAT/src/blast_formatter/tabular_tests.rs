@@ -176,7 +176,7 @@ fn the_prefetch_makes_the_maps_up_to_the_first_throw() {
 }
 
 #[test]
-fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
+fn a_shown_id_whose_family_the_run_meets_under_two_types_prints_the_decided_type_or_is_refused() {
     use HandleGroup::{InOrder, OneAlternative, Unknown};
     let text = |accession: &[u8], version| crate::seqid::model::TextseqId {
         accession: Some(accession.to_vec()),
@@ -192,7 +192,8 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
     let gi = ParsedSeqId::Gi(5);
     assert!(one_handle(&gb, &emb) && one_handle(&emb, &ddbj));
     assert!(!one_handle(&gb, &gb_2) && !one_handle(&emb, &emb_14));
-    let refuse = |met: &[&ParsedSeqId],
+    // The decision: `None` where it refuses, else the alternatives that the rows print.
+    let decide = |met: &[&ParsedSeqId],
                   order: &[(HandleGroup, Vec<&ParsedSeqId>)],
                   shown: &[&ParsedSeqId]| {
         let mut shown_families = rustc_hash::FxHashMap::default();
@@ -209,8 +210,20 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
                 }
             }
         }
-        decide_mixed_alternatives(&shown_families, &met_families, order).is_err()
+        decide_mixed_alternatives(&shown_families, &met_families, order).ok()
     };
+    let refuse = |met: &[&ParsedSeqId],
+                  order: &[(HandleGroup, Vec<&ParsedSeqId>)],
+                  shown: &[&ParsedSeqId]| decide(met, order, shown).is_none();
+    // What the rows print of each shown id where the run is not refused.
+    let prints = |met: &[&ParsedSeqId],
+                  order: &[(HandleGroup, Vec<&ParsedSeqId>)],
+                  shown: &[&ParsedSeqId]| {
+        let printed = decide(met, order, shown).expect("not refused");
+        let ids: Vec<ParsedSeqId> = shown.iter().map(|&id| id.clone()).collect();
+        printed.printed(&ids).unwrap_or(ids)
+    };
+    let gb_14 = ParsedSeqId::Genbank(text(b"AB000014", 1));
     // One alternative of each family: nothing is refused.
     assert!(!refuse(&[&gb, &gb_2, &gi], &[], &[&gb, &gb_2]));
     // Two alternatives and no known first handle.
@@ -226,9 +239,19 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
         (OneAlternative, vec![&gb]),
         (OneAlternative, vec![&emb]),
     ];
-    assert!(!refuse(&[&gb, &emb], &gb_first, &[&gb]));
-    assert!(refuse(&[&gb, &emb], &gb_first, &[&emb_14]));
-    assert!(refuse(&[&gb, &emb], &gb_first, &[&gb, &emb]));
+    assert_eq!(
+        prints(&[&gb, &emb], &gb_first, &[&gb]),
+        std::slice::from_ref(&gb)
+    );
+    // Every shown id of the family prints the decided type, whatever its own.
+    assert_eq!(
+        prints(&[&gb, &emb], &gb_first, &[&emb_14, &gi]),
+        [gb_14.clone(), gi.clone()]
+    );
+    assert_eq!(
+        prints(&[&gb, &emb], &gb_first, &[&gb, &emb]),
+        [gb.clone(), gb.clone()]
+    );
     assert!(refuse(
         &[&gb, &emb],
         &[(OneAlternative, vec![&gb, &emb])],
@@ -243,22 +266,34 @@ fn a_shown_id_whose_family_the_run_meets_under_two_types_is_refused() {
     // one by one): its first id of the family decides, of any accession of the family; a group
     // before it that holds the family (the queries') leaves the family undecided, and one that
     // holds none of it (`gi`) is passed over.
-    let (gb, emb, emb_14, gi) = (&gb, &emb, &emb_14, &gi);
+    let (gb, emb, emb_14, gi, gb_14) = (&gb, &emb, &emb_14, &gi, &gb_14);
     let subjects = |ids: Vec<_>| [(Unknown, vec![gi]), (InOrder, ids)];
-    assert!(!refuse(&[gb, emb], &subjects(vec![gi, gb, emb]), &[gb]));
-    assert!(refuse(&[gb, emb], &subjects(vec![gi, gb, emb]), &[emb]));
-    assert!(!refuse(&[emb, gb], &subjects(vec![emb, gb]), &[emb]));
-    assert!(!refuse(
-        &[emb_14, gb],
-        &subjects(vec![emb_14, gb]),
-        &[emb_14]
-    ));
-    assert!(refuse(
-        &[emb_14, gb],
-        &subjects(vec![gb, emb_14]),
-        &[emb_14]
-    ));
-    assert!(refuse(&[gb, emb], &subjects(vec![gb, emb]), &[gb, emb]));
+    assert_eq!(
+        prints(&[gb, emb], &subjects(vec![gi, gb, emb]), &[gb]),
+        std::slice::from_ref(gb)
+    );
+    assert_eq!(
+        prints(&[gb, emb], &subjects(vec![gi, gb, emb]), &[emb]),
+        std::slice::from_ref(gb)
+    );
+    assert_eq!(
+        prints(&[emb, gb], &subjects(vec![emb, gb]), &[emb]),
+        std::slice::from_ref(emb)
+    );
+    assert_eq!(
+        prints(&[emb_14, gb], &subjects(vec![emb_14, gb]), &[emb_14]),
+        std::slice::from_ref(emb_14)
+    );
+    // NCBI BLAST+ 2.17.0, row `of6_bl2_mixalt_s1`: `emb|AB000014.1|` after the -subject Bioseq
+    // `gb|AB000011.1|` prints as `gb|AB000014.1|`.
+    assert_eq!(
+        prints(&[emb_14, gb], &subjects(vec![gb, emb_14]), &[emb_14]),
+        std::slice::from_ref(gb_14)
+    );
+    assert_eq!(
+        prints(&[gb, emb], &subjects(vec![gb, emb]), &[gb, emb]),
+        [gb.clone(), gb.clone()]
+    );
     assert!(refuse(
         &[gb, emb],
         &[(Unknown, vec![emb]), (InOrder, vec![gb, emb])],

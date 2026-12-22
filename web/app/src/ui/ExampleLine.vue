@@ -79,9 +79,10 @@ function querySources(sources: readonly string[]): string {
  */
 const lookedUp = (set: ExampleSet) => set.kind === 'bundled' || state.value.saved[set.id] !== undefined;
 /**
- * This tab's Delete of the set's copy runs: the copy in the state is the one before the Delete, which the line neither
- * opens nor offers (Save, Delete) until the store has answered (review r3 L2 of #2023; dev said "Opening the saved copy…"
- * of it when the set was pressed meanwhile). The set's button cannot be pressed meanwhile: pressed, it showed "Deleting
+ * A Delete of the set's copy runs, this tab's or another tab's that holds the copy: the copy in the state is the one before
+ * the Delete, which the line neither opens nor offers (Save, Delete) until the store has answered, or for another tab's
+ * Delete until the copy was read again after it (review r3 L2 of #2023; dev said "Opening the saved copy…" of it when the
+ * set was pressed meanwhile; for another tab's Delete, WUX-WMF-XTAB). The set's button cannot be pressed meanwhile: pressed, it showed "Deleting
  * the saved copy…" with Cancel, which stopped the press but not the Delete (review r4 L1 of #2023).
  */
 const deleting = (set: ExampleSet) => set.kind === 'download' && state.value.deleting[set.id] === true;
@@ -93,7 +94,7 @@ const answered = (set: ExampleSet) => lookedUp(set) && !deleting(set);
  * said only of a copy that the line knows is there: on dev, a set pressed with nothing saved said it too (round 3 of #2023).
  */
 const LOOKING = 'Looking for a saved copy…';
-/** The words while this tab's Delete removes the copy, until which the set's button cannot be pressed (pressable). */
+/** The words while a Delete removes the copy (this tab's or another's), until which the set's button cannot be pressed (pressable). */
 const DELETING = 'Deleting the saved copy…';
 
 /** The sentence beside a set's button. */
@@ -192,7 +193,7 @@ function keepButton(id: ExampleId, element: unknown): void {
   if (element instanceof HTMLButtonElement) buttons[id] = element;
   else delete buttons[id];
 }
-/** Whether the set's button can be pressed: not while its load runs, nor while this tab's Delete removes its copy. */
+/** Whether the set's button can be pressed: not while its load runs, nor while a Delete (this tab's or another's) removes its copy. */
 const pressable = (set: ExampleSet) => !busy(set) && !deleting(set);
 function press(set: ExampleSet): void {
   if (pressable(set)) props.examples.load(set.id);

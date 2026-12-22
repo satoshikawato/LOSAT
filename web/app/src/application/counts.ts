@@ -658,7 +658,7 @@ export class CountsLoader {
     return 'other-tab';
   }
 
-  /** The IDs that this tab's Deletes remove, with `taxid` marked or not. */
+  /** The IDs that the Deletes remove (this tab's and another tab's), with `taxid` marked or not. */
   private deletingWith(taxid: number, on: boolean): CountsState['deleting'] {
     const deleting = { ...this.state.get().deleting };
     if (on) deleting[taxid] = true;

@@ -230,7 +230,7 @@ export class ExampleLoader {
     this.track(settle);
   }
 
-  /** The sets that the Deletes remove, with `id` marked or not. */
+  /** The sets that the Deletes remove (this tab's and another tab's), with `id` marked or not. */
   private deletingWith(id: DownloadId, on: boolean): ExamplesState['deleting'] {
     const deleting = { ...this.state.get().deleting };
     if (on) deleting[id] = true;

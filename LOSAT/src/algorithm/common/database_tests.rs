@@ -1178,6 +1178,32 @@ fn an_unreadable_header_stays_in_the_redo_stream_and_ends_the_traceback() {
     );
 }
 
+/// What `posts` writes as the run's writers write it (`Posts::write`): standard error's bytes
+/// without the BLAST archive, and with it those bytes and the messages (severity, text) that the
+/// archive saves.
+fn written(
+    posts: &crate::report::diag_log::Posts,
+) -> (Vec<u8>, Vec<u8>, Vec<crate::report::diag_log::Message>) {
+    use crate::report::archive::{ArchiveEncoding, ArchiveHandle, ArchiveRequest, OptionsHandle};
+    let mut shown = Vec::new();
+    posts.write(&mut shown, None).unwrap();
+    let handle = ArchiveHandle::new(
+        ArchiveEncoding::Text,
+        ArchiveRequest {
+            program: "blastp",
+            application: "blastp",
+            service: "plain",
+            algorithm: Vec::new(),
+            database: Some(b"tc_dmg_p".to_vec()),
+            step_number: None,
+        },
+        OptionsHandle::default(),
+    );
+    let mut archived = Vec::new();
+    posts.write(&mut archived, Some(&handle)).unwrap();
+    (shown, archived, handle.take_messages())
+}
+
 // RG-KB 9(b) review 1 (F1): NCBI BLAST+ 2.17.0 (`db.tchar.*.dmg.*`) posts the 803.7 of the
 // title of OID 0 (0xE9), which the batch's Seq-aligns read before OID 1, whose title tag it
 // cannot read, and then fails; a later read of OID 0 finds it in the cache of header records.
@@ -1200,7 +1226,8 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
     let error = ErrorAfterBatchReports::after_seq_aligns(failure(vec![1]), [2, 0, 1, 2, 1]);
     let failed = error.downcast_ref::<ErrorAfterBatchReports>().unwrap();
     assert_eq!(failed.title_reads, [2, 0, 1]);
-    // A failure elsewhere (a fetch, the prefetch) has no such reads.
+    // A failure elsewhere (a fetch) has no such reads; the prefetch's takes them all
+    // (`of_seq_aligns`).
     let elsewhere = ErrorAfterBatchReports::after_seq_aligns(failure(Vec::new()), [0, 1]);
     let elsewhere = elsewhere.downcast_ref::<ErrorAfterBatchReports>().unwrap();
     assert!(elsewhere.title_reads.is_empty());
@@ -1219,18 +1246,75 @@ fn a_failed_header_read_keeps_the_posts_of_the_seq_aligns_before_it() {
         "{utf8}"
     );
     db.restart_header_reads();
+    let ncbi: &[u8] = b"Error: (803.7) [blastp] Blast-def-line-set.E.title\nBad char [0xE9] in \
+          string at byte 18\nd0 fam\xe9one\n";
     let mut posted = crate::report::diag_log::Posts::default();
-    posted.post(
-        crate::report::diag_log::ERROR,
-        b"Error: (803.7) [blastp] Blast-def-line-set.E.title\nBad char [0xE9] in string at byte \
-          18\nd0 fam\xe9one\n"
-            .to_vec(),
-    );
-    assert_eq!(failed.title_posts(&db, false, "BLASTP").unwrap(), posted);
+    posted.post(crate::report::diag_log::ERROR, ncbi.to_vec());
+    // The posts hold the read's replaced bytes (`Posts::replaced`), whose texts are made where
+    // they are written: what they write is NCBI's one post, with and without the archive.
+    let got = written(&failed.title_posts(&db, false, "BLASTP").unwrap());
+    assert_eq!(got.0, ncbi);
+    assert_eq!(got, written(&posted));
     assert!(db.replaced_titles());
     assert_eq!(
         failed.title_posts(&db, false, "BLASTP").unwrap(),
         Default::default()
+    );
+}
+
+// Line RG-XT L2R-F1 (X7-2h PR 2): NCBI BLAST+ 2.17.0 makes all of a batch's Seq-aligns before its
+// prefetch, so a batch whose prefetch stops posts the titles of all of their reads before the stop
+// error (`tests/prefetch_stop_title_posts.rs`), and none of the loads after the stop; a load
+// before the stop that reads a title that posts is refused (no fixture stops after one).
+#[test]
+fn a_prefetch_stop_posts_its_seq_align_reads_and_refuses_a_posting_load_before_it() {
+    let base =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/db_search/tchar/tc_dmg_p");
+    let db = SeqDb::open(base.to_str().unwrap(), SeqType::Protein).unwrap();
+    use crate::blastinput::app::ErrorAfterBatchReports;
+    let failure = |title_reads: Vec<u32>| {
+        anyhow::Error::new(ErrorAfterBatchReports {
+            query: Some(0),
+            error: anyhow::anyhow!("stop"),
+            utf8: None,
+            title_reads,
+            prefetch_posts: Default::default(),
+        })
+    };
+    // OID 1's title tag cannot be read: its header record posts nothing (`title_posts_at`).
+    assert!(stop_load_title_refusal(&db, [(1, None)], "BLASTP").is_none());
+    let sure = stop_load_title_refusal(&db, [(1, None), (0, None)], "BLASTP")
+        .unwrap()
+        .to_string();
+    assert!(
+        sure.starts_with("database sequence 0 has a stored title")
+            && sure.contains("does not model: the prefetch loads it before its stop")
+            && sure.ends_with("LOSAT's BLASTP"),
+        "{sure}"
+    );
+    let maybe = stop_load_title_refusal(&db, [(0, Some("its order"))], "BLASTP")
+        .unwrap()
+        .to_string();
+    assert!(
+        maybe.contains("NCBI's prefetch may load it before its stop (its order)"),
+        "{maybe}"
+    );
+    // A failure that names its read keeps it; another error is left as it is.
+    let named = ErrorAfterBatchReports::of_seq_aligns(failure(vec![1]), [0, 1]);
+    let named = named.downcast_ref::<ErrorAfterBatchReports>().unwrap();
+    assert_eq!(named.title_reads, [1]);
+    let plain = ErrorAfterBatchReports::of_seq_aligns(anyhow::anyhow!("plain"), [0]);
+    assert!(plain.downcast_ref::<ErrorAfterBatchReports>().is_none());
+    assert_eq!(plain.to_string(), "plain");
+    let stopped = ErrorAfterBatchReports::of_seq_aligns(failure(Vec::new()), [0, 0]);
+    let stopped = stopped.downcast_ref::<ErrorAfterBatchReports>().unwrap();
+    assert_eq!(stopped.title_reads, [0, 0]);
+    // The first read of OID 0 posts; the second finds the record in the cache of header records.
+    let ncbi: &[u8] = b"Error: (803.7) [blastp] Blast-def-line-set.E.title\nBad char [0xE9] in \
+          string at byte 18\nd0 fam\xe9one\n";
+    assert_eq!(
+        written(&stopped.title_posts(&db, false, "BLASTP").unwrap()).0,
+        ncbi
     );
 }
 
@@ -1579,7 +1663,7 @@ fn the_display_id_refusal_reads_the_holders_line_where_the_reports_write_it() {
             |_| Ok(vec![0]),
             (&parsed, held),
             |_| crate::seqdb::Oid::of_unrestricted(2),
-            |_| crate::seqid::relation::QueryFinds::Index(scope),
+            |_| DisplayIdScope::of_batch(scope),
             false,
             "BLASTP",
         )
@@ -1653,6 +1737,122 @@ fn the_run_scopes_are_asked_about_a_display_id_that_is_not_local() {
         "{text}"
     );
     refuse(None).unwrap();
+}
+
+// Line RG item X7-2h, review RV2H-1 B2-1: beside outfmt 5 the description lines of BLASTN,
+// BLASTX, TBLASTN and TBLASTX (and of BLASTP, `ListedTitles::refuse_display_ids_of_queries`) ask
+// the run's scope (`QueryScopes::with_batch_starts`), where outfmt 0 to 4 alone hold one batch's:
+// a query of the batch that reports the sequence keeps the refusal of outfmt 0 alone; one of an
+// earlier batch, and several, get the words of that find; one of a later batch is none, which
+// each format alone writes. An id of another batch's query does not hide a query of the reporting
+// batch that outfmt 0 alone finds weakly. Without the batches' starts (outfmt 5 alone, or a
+// format beside it that keeps the run's scope) every find is the batch's own.
+#[test]
+fn a_display_id_beside_outfmt_5_is_judged_by_the_batch_of_the_query_it_finds() {
+    use crate::blastinput::query_batch::{AnchoredBatchScopes, QueryScopeSpan, QueryScopes};
+    use crate::report::db_subject::ParsedSubject;
+    use crate::seqid::defline_set::{BlastDefline, DeflineSet};
+    use crate::seqid::model::{ParsedSeqId, TextseqId};
+    const BATCH: &str = "in the query batch that reports it, or an id that NCBI BLAST+'s scope \
+                         matches weakly to it: NCBI BLAST+ shows that query's title in its \
+                         description line (outfmt 0 to 4)";
+    const EARLIER: &str = "has the display id gb|AAQ00001.1| (the id of its description line), \
+                           the id of an earlier query batch's query read with -parse_deflines: \
+                           NCBI BLAST+ keeps the run's scope, which holds that query, only for \
+                           outfmt 5, and shows the sequence itself in the formats whose scope \
+                           holds one batch";
+    const EARLIER_WEAK: &str = "has the display id gb|AAQ00001| (the id of its description line), \
+                                which NCBI BLAST+'s scope can match weakly to the id of an \
+                                earlier query batch's query read with -parse_deflines: NCBI BLAST+ \
+                                keeps the run's scope, which holds that query, only for outfmt 5, \
+                                and shows the sequence itself in the formats whose scope holds \
+                                one batch";
+    const SEVERAL: &str =
+        "has the display id gb|AAQ00001| (the id of its description line), which \
+                           NCBI BLAST+'s scope can match weakly to the ids of several queries of \
+                           the run read with -parse_deflines: NCBI BLAST+ keeps the run's scope, \
+                           which holds them, only for outfmt 5, and in the description lines \
+                           (outfmt 0 to 4), whose scope holds one batch, can show the title of \
+                           one of them where the query batch that reports it holds one, else \
+                           shows the sequence's own title";
+    let config = crate::blastinput::fasta_reader::ReaderConfig::query("BLASTP", true, false)
+        .with_parse_deflines(true);
+    let read = |id: &str| {
+        let fasta = format!(">{id} q\nMKV\n");
+        let mut source =
+            crate::blastinput::fasta_reader::FastaInputSource::from_bytes(fasta.as_bytes(), config);
+        crate::blastinput::fasta_reader::read_all(&mut source, &mut |_| Ok(())).unwrap()
+    };
+    let local_ids = ["Query_1"; 3];
+    let shown = AnchoredBatchScopes::of_local_ids(&local_ids, vec![0..3]);
+    // Three batches of one query each; the second reports the sequence `gb|AAQ00001` with the
+    // version `version`.
+    let judged = |ids: [&str; 3], version: Option<i32>, both_spans: bool| {
+        let mut scopes =
+            QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_batch_starts(both_spans);
+        for (first, id) in ids.into_iter().enumerate() {
+            scopes.add_batch(&read(id), &[false], first).unwrap();
+        }
+        let subject = ParsedSubject::new(DeflineSet {
+            deflines: vec![BlastDefline {
+                title: Some(b"t".to_vec()),
+                ids: vec![ParsedSeqId::Genbank(TextseqId {
+                    accession: Some(b"AAQ00001".to_vec()),
+                    version,
+                    ..Default::default()
+                })],
+                ..BlastDefline::default()
+            }],
+            utf8: false,
+        })
+        .unwrap();
+        let parsed = [Some(std::sync::Arc::new(subject))];
+        // The call's one query is the run's second.
+        refuse_display_ids_in_run_scopes(
+            0..1,
+            |_| vec![0],
+            |_| Ok(vec![0]),
+            &parsed,
+            |_| crate::seqdb::Oid::of_unrestricted(1),
+            (Some(scopes.numbered_from(1)), &shown),
+            "BLASTP",
+        )
+        .map_err(|refusal| format!("{refusal:#}"))
+    };
+    let (one, two, other, last) = (
+        "gb|AAQ00001.1|",
+        "gb|AAQ00001.2|",
+        "gb|AAQ00008.1|",
+        "gb|AAQ00009.1|",
+    );
+    for (ids, version, words) in [
+        ([other, one, last], Some(1), Some(BATCH)),
+        ([one, other, last], Some(1), Some(EARLIER)),
+        ([other, last, one], Some(1), None),
+        ([other, one, last], None, Some(BATCH)),
+        ([one, other, last], None, Some(EARLIER_WEAK)),
+        ([other, last, one], None, None),
+        ([one, two, last], None, Some(SEVERAL)),
+        ([other, one, two], None, Some(SEVERAL)),
+        ([one, last, two], None, Some(SEVERAL)),
+        // The id itself in another batch, and a weak match in the one that reports.
+        (["gb|AAQ00001|", one, last], None, Some(BATCH)),
+        ([other, one, "gb|AAQ00001|"], None, Some(BATCH)),
+        // The id itself in a later batch, and a weak match in an earlier one: the reporting
+        // batch's scope finds neither.
+        ([one, other, "gb|AAQ00001|"], None, None),
+    ] {
+        let case = format!("{ids:?} {version:?}");
+        match (judged(ids, version, true), words) {
+            (Ok(()), None) => {}
+            (Err(refusal), Some(words)) => {
+                assert!(refusal.contains(words), "{case}: {refusal}");
+            }
+            (judged, _) => panic!("{case}: {judged:?}"),
+        }
+        let refusal = judged(ids, version, false).unwrap_err();
+        assert!(refusal.contains(BATCH), "{case}: {refusal}");
+    }
 }
 
 // blast_seqsrc.c:467-519: each HSP widened by 1024 bases within the sequence, sorted by

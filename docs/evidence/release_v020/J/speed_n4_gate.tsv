@@ -1,0 +1,10 @@
+case	arm	wall_s	rc	rows	sha16
+bp	cp	17.2	0	12330	354b7a793402c0ac
+bpff	cp	21.0	0	149243	1dd47f97d8c77ca2
+mb	cp	25.5	0	50762	d43569878806e92e
+bn	cp	24.6	0	1020023	daa7e0ac3f5b5ff3
+dc	cp	5.3	0	11559	5c357f81bdcadee4
+bns	cp	9.0	0	37737	09cbdcfa3a4a428c
+tbn	cp	5.3	0	9	ccf58c594ac285fb
+bx	cp	3.2	0	185	aed21ad3e51aee38
+tbx	cp	25.2	0	199377	ea54151b99edecb9

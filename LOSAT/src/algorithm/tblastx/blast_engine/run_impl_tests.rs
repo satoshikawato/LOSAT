@@ -732,23 +732,42 @@ fn run_as(running: &str, options: &[&str]) -> TblastxArgs {
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:2947-2989
-// The formatting handler's warnings of blastn (and of blastx) running a tblastx strategy carry the
-// running application's name.
+// NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_args.cpp:3810-3831
+// The warnings of blastn (and of blastx) running a tblastx strategy carry the running application's
+// name: the formatting handler's, which the run of an import writes before the database arguments,
+// then those of the options that the strategy replaces, after them. The expected lines are what
+// the official NCBI BLAST+ 2.17.0 wrote for this command line on 2026-12-21; each comes once.
 #[test]
 fn the_warnings_of_another_applications_run_carry_its_name() {
-    for running in ["blastn", "blastx"] {
+    let replaced: [(&str, &[&str]); 2] = [
+        ("blastn", &["mt_mode"]),
+        (
+            "blastx",
+            &[
+                "mt_mode",
+                "seg",
+                "soft_masking",
+                "soft_masking",
+                "task",
+                "task",
+            ],
+        ),
+    ];
+    for (running, replaced) in replaced {
         let args = run_as(running, &["-max_target_seqs", "2"]);
         assert_eq!(args.app().ncbi_name(), running);
         let mut posted = Vec::new();
+        crate::report::archive::read::import::before_database(&args, &mut posted, None).unwrap();
+        let handler = format!("Warning: [{running}] Examining 5 or more matches is recommended\n");
+        assert_eq!(String::from_utf8_lossy(&posted), handler);
         check_ncbi_options(&args, &cli_outfmts(&args).unwrap(), &mut posted).unwrap();
-        let posted = String::from_utf8(posted).unwrap();
-        assert!(
-            posted.contains(&format!(
-                "Warning: [{running}] Examining 5 or more matches is recommended\n"
-            )),
-            "{running}: {posted}"
-        );
-        assert!(!posted.contains("[tblastx]"), "{running}: {posted}");
+        let mut expected = handler;
+        for option in replaced {
+            expected.push_str(&format!(
+                "Warning: [{running}] {option} cannot be overridden when using a search strategy\n"
+            ));
+        }
+        assert_eq!(String::from_utf8_lossy(&posted), expected);
     }
 }
 

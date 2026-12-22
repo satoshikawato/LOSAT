@@ -171,7 +171,7 @@ NCBI の今の結果は、上から操作の行（Edit Search、Save Search、Se
 | Score・Expect・Identities・Gaps・Strand（Frame、Method、Positives）の表 | outfmt 0 の節を原文のまま（その中に `Score =`・`Expect =`・`Identities =`・`Gaps =`・`Strand=` / `Frame =` の行）（`detail-section`） | 寄せる | 原文を表に組み直さない |
 | Query / Sbjct の等幅の段 | 同じ（outfmt 0 の原文） | 採る | |
 | 「Related Information」 | なし | 採らない | NCBI のデータベースへのリンク |
-| （無い） | 選んだ HSP の塊に outfmt 6 の行（`detail-row`）、outfmt 0 に無い HSP の理由（`detail-not-in-outfmt0`）、1 文字の HSP の鎖の注（`detail-strand-note`） | LOSAT だけ | W4 の詳細（`hsp-detail`）を選んだ Range の塊に移す |
+| （無い） | 選んだ HSP の塊に outfmt 6 の行（`detail-row`）、1 文字の HSP の鎖の注（`detail-strand-note`）。見出しと節を示せない subject には、その理由（`alignments-not-shown`） | LOSAT だけ | W4 の詳細（`hsp-detail`）を選んだ Range の塊に移す |
 
 多数の HSP（例：5,993 HSP の 1 組）では、塊の Range を選んだ HSP の前後 25 個ずつだけ示し、「Show earlier matches」「Show later matches」で広げる。節の原文は見える所に来た Range だけを読む。
 

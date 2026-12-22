@@ -2000,8 +2000,10 @@ fn search_delta_batch(
             // written once (`shared_prefetch`, as the round-1 calls' `batch_pass`).
             let others = match domain.subject_source().database() {
                 Some(database) if one_round && domain_held.len() > 1 => {
-                    // Each later section's share, with its finds (`call_share`), as its own
-                    // `prefetch_call` makes them on the domain database.
+                    // Each later section's share, with the finds of the batch's prefetch on the
+                    // domain database (`call_share`), which NCBI makes before any section's
+                    // report: also where every live report of the section is an XML2 or JSON
+                    // report made after the drop, whose own `prefetch_call` makes none.
                     let mut warns = vec![false; domain_held.len()];
                     for ((call, searched), share) in domain_held.iter_mut().zip(&mut warns).skip(1)
                     {

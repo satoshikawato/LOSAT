@@ -13809,11 +13809,14 @@ fn search_call<'a>(
 // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:768-788
 /// What a later call of a deltablast batch whose one prefetch LOSAT holds as a call for each query
 /// (`psi_round`'s `batch_pass` of the round-1 calls, and its domain sections of one round) gives
-/// that prefetch, asked with the call's finds (`resolve_seen_queries`,
-/// `report_prep::note_generated_ids`) before the call's own steps make them, on the same values
-/// (`xml`: whether a format of the run is XML, as `prefetch_call` gives it); the query Bioseqs they
-/// note are given back after (`ListedTitles::restore_seen`), so that the call's own steps run as
-/// before. Returns:
+/// that prefetch, asked with the finds of that prefetch (`resolve_seen_queries`,
+/// `report_prep::note_generated_ids`, on the values that `prefetch_call` gives them; `xml`: whether
+/// a format of the run is XML). NCBI prefetches the batch's results before any report of the batch
+/// (deltablast_app.cpp:364-368), while its scope holds every query of the batch: so these finds
+/// are made also for a `-show_domain_hits` domain section whose every live report is an XML2 or
+/// JSON report, which its own `prefetch_call` writes after NCBI's scope dropped the queries and
+/// makes without them. The query Bioseqs they note are given back after
+/// (`ListedTitles::restore_seen`), so that the call's own steps run as before. Returns:
 /// - whether the call's subjects fail the batch's prefetch, so that the batch's writer writes the
 ///   warning (`ListedTitles::prefetch_warns`, `shared::BatchPrefetch::warns_among`): of the
 ///   subjects that the call's own prefetch reaches, not one that a query of the batch's scope
@@ -13828,8 +13831,9 @@ fn search_call<'a>(
 ///   `report_prep::call_domain_records` asks, without its asks of the run's `LoaderAnswers`, which
 ///   that call records once).
 ///
-/// A call without `pass` whose reported subjects cannot fail the prefetch (no lookup throws on an
-/// id and no load throws: `ListedTitles::prefetch_may_warn`) makes no finds: its warning is false.
+/// Where the call's reported subjects cannot fail the prefetch (no lookup throws on an id and no
+/// load throws: `ListedTitles::prefetch_may_warn`), its warning is false without being asked, and a
+/// call without `pass` makes no finds.
 /// The finds read the run's formats (`formats`) as the call's own steps do: a format that fails
 /// alone is left out of the walks that note the finds (`query_bioseq::HeldRefusals`, whose held
 /// errors the call's own step makes again); where a format fails the call, the call's own step
@@ -13851,12 +13855,12 @@ fn call_share(
         return Ok((false, Vec::new()));
     };
     let mut titles = held.listed(listed, database);
-    // A call that takes no subject (`pass` is `None`) and whose reported subjects cannot fail the
-    // batch's prefetch (`ListedTitles::prefetch_may_warn`, before the finds: the selection only
-    // leaves some out) gives nothing: its finds decide nothing and are not made.
-    if pass.is_none()
-        && !titles.prefetch_may_warn(database, &searched.hit_lists, &searched.query_batches)
-    {
+    // Whether the call's reported subjects can fail the batch's prefetch at all
+    // (`ListedTitles::prefetch_may_warn`, before the finds: the selection only leaves some out).
+    // Where they cannot, the warning is not asked, and a call that takes no subject (`pass` is
+    // `None`) gives nothing: its finds decide nothing and are not made.
+    let may_warn = titles.prefetch_may_warn(database, &searched.hit_lists, &searched.query_batches);
+    if pass.is_none() && !may_warn {
         searched.titles = Some(titles.held());
         return Ok((false, Vec::new()));
     }
@@ -13914,7 +13918,11 @@ fn call_share(
         .unwrap_or_default(),
         None => Vec::new(),
     };
-    let warns = titles.prefetch_warns(database, hit_lists, batch_scopes);
+    let warns = if may_warn {
+        titles.prefetch_warns(database, hit_lists, batch_scopes)
+    } else {
+        Ok(false)
+    };
     titles.restore_seen(seen);
     searched.titles = Some(titles.held());
     Ok((warns?, subjects))

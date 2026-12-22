@@ -294,7 +294,7 @@ fn taxonomy_files_that_cannot_be_read_give_ncbis_bytes_or_losats_refusal() {
     fs::remove_dir_all(&root).unwrap();
     eprintln!("{same} rows as NCBI, {refused} refused");
     assert!(
-        same + refused >= if superuser { 82 } else { 307 },
+        same + refused >= if superuser { 82 } else { 311 },
         "{same} {refused}"
     );
 }

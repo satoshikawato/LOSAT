@@ -19,9 +19,11 @@ export function offlineText(offline: OfflineState): string {
 }
 
 /** What a reload ends or loses of this tab, if anything. */
-function reloadText({ busy, workOpen }: Pick<AttentionState, 'busy' | 'workOpen'>): string {
+function reloadText({ busy, selfTest, workOpen }: Pick<AttentionState, 'busy' | 'selfTest' | 'workOpen'>): string {
   if (!workOpen) return '';
-  return ` Reloading ${busy ? 'ends the running search and ' : ''}clears the inputs, options and results of this tab.`;
+  // While the self-test has the engine, what else there is waits for it.
+  const ends = selfTest ? (busy ? 'ends the self-test and the waiting search, and ' : 'ends the self-test and ') : busy ? 'ends the running search and ' : '';
+  return ` Reloading ${ends}clears the inputs, options and results of this tab.`;
 }
 
 function downloadingText(bytes: number, total: number): string {
@@ -30,7 +32,7 @@ function downloadingText(bytes: number, total: number): string {
 }
 
 /** `work`: what this tab holds now. */
-export function updateText(update: UpdateState, work: Pick<AttentionState, 'busy' | 'workOpen'>): string {
+export function updateText(update: UpdateState, work: Pick<AttentionState, 'busy' | 'selfTest' | 'workOpen'>): string {
   switch (update.kind) {
     case 'none':
       return '';

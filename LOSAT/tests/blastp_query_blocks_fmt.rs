@@ -1318,7 +1318,7 @@ fn a_punctuation_database_title_refuses_outfmt_6_in_its_block_but_not_the_others
         &os(&outfmt("6")),
     );
     let rows = String::from_utf8(rows.stdout).unwrap();
-    let (hit, _) = subject_first_hit_late(&query, &rows);
+    let (hit, number) = subject_first_hit_late(&query, &rows);
     let subjects = std::fs::read_to_string(&fasta).unwrap();
     let defline = subjects
         .lines()
@@ -1398,9 +1398,26 @@ fn a_punctuation_database_title_refuses_outfmt_6_in_its_block_but_not_the_others
         &os(&fmt),
     );
     assert!(plain_rows.success, "{what}: {}", plain_rows.stderr);
+    // The refusing block is the batch of record `number` (BDT62584.1), which starts it (three
+    // batches of `BATCH`: BDT62581.1 | BDT62582.1, BDT62583.1 | BDT62584.1): the rows before it are
+    // those of the records before, each byte as the search of all queries writes them.
+    let before: Vec<String> = query_records()[..number - 1]
+        .iter()
+        .map(|record| record[1..].split_whitespace().next().unwrap().to_string())
+        .collect();
+    let expected: String = String::from_utf8(plain_rows.stdout.clone())
+        .unwrap()
+        .lines()
+        .filter(|row| {
+            before
+                .iter()
+                .any(|id| row.split('\t').next() == Some(id.as_str()))
+        })
+        .map(|row| format!("{row}\n"))
+        .collect();
     assert!(
-        !run.stdout.is_empty()
-            && run.stdout.ends_with(b"\n")
+        !expected.is_empty()
+            && run.stdout == expected.as_bytes()
             && plain_rows.stdout.starts_with(&run.stdout)
             && !String::from_utf8_lossy(&run.stdout).contains(&format!("\t{hit}\t")),
         "{what}: the rows of the blocks before the refusal: {}",

@@ -485,6 +485,10 @@ calculates none of them. The records do not carry them: they belong to a subject
 - TBLASTX's identity is that of BLAST+: it divides by the length in nucleotides, so identical proteins have 33.33%.
 - `psiblast` writes no such columns itself; the values are those that NCBI's `blast_formatter -outfmt 0 -sorthits` writes
   for each round from the search's archive.
+- In `psiblast`'s PHI-BLAST search (`-phi_pattern`, line WUX's WUX-WEB-PHI, 2026-12-22), the HSP records of its first round,
+  PHI-BLAST's (round 1, or no `round` in a search of one round), have no objects: NCBI's outfmt 0 has a description table
+  for each occurrence of the pattern in the query, so a subject can have more than one row, and the engine gives no values
+  for that round (`FormatObserver::subject_scores`). The later rounds, PSI-BLAST's, have theirs.
 - `blastn -task rmblastn` writes no description table in NCBI, so there is no NCBI output to compare its values with; they
   come from the same functions.
 - A run of a tool, `blast_formatter` included, has no HSP records and no stream 15.

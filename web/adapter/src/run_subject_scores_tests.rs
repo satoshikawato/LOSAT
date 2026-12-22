@@ -46,6 +46,26 @@ fn pair(record: &str) -> (usize, u32, u32) {
     )
 }
 
+/// `assert_the_scores_follow_the_records` of the run of the argv `words`, except that the HSP
+/// records of the PHI-BLAST round of psiblast's `-phi_pattern` search (its first round: records of
+/// round 1, or without a round in a search of one round) have no objects (abi_v2.md §8).
+pub(super) fn assert_the_scores_of_the_run(words: &[&str], streams: &BTreeMap<u32, Vec<u8>>) {
+    if !words.contains(&"-phi_pattern") {
+        return assert_the_scores_follow_the_records(streams);
+    }
+    let mut seen = std::collections::HashSet::new();
+    let pairs: Vec<_> = lines(streams, STREAM_HITS)
+        .iter()
+        .map(|record| pair(record))
+        .filter(|pair| pair.2 > 1 && seen.insert(*pair))
+        .collect();
+    let scored: Vec<_> = lines(streams, STREAM_SUBJECT_SCORES)
+        .iter()
+        .map(|object| pair(object))
+        .collect();
+    assert_eq!(scored, pairs, "{words:?}: the pairs of stream 15");
+}
+
 /// Stream 15 of a run has one object for each pair of its HSP records, in the order of the pairs'
 /// first records. The tests of the adapter's runs ask this of every run.
 pub(super) fn assert_the_scores_follow_the_records(streams: &BTreeMap<u32, Vec<u8>>) {

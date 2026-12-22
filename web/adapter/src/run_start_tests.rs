@@ -75,7 +75,7 @@ fn run_on(
                 .extend_from_slice(bytes);
         }
     });
-    super::subject_scores_tests::assert_the_scores_follow_the_records(&streams);
+    super::subject_scores_tests::assert_the_scores_of_the_run(words, &streams);
     (result.unwrap(), streams)
 }
 
@@ -3419,15 +3419,16 @@ fn psiblast_phi_pattern_runs_as_the_cli_does() {
     assert_eq!(files, expected, "{words:?}: stream 4");
 }
 
-// The errors of `-phi_pattern` on LOSAT Web are the CLI's, each with the standard error that the
-// CLI writes for the same argv (stream 3; LOSAT 0.2.0's CLI, 2026-12-22, exit status in brackets;
-// the run's ABI gives a failed search's message, not its status): a file that the run's directory
+// The errors of `-phi_pattern` on LOSAT Web are the CLI's: the error of the run is all that the CLI
+// writes to its standard error for the same argv, and stream 3 holds nothing (an error that ends the
+// run is the error of `run`, abi_v2.md §5; LOSAT 0.2.0's CLI, 2026-12-22, exit status in brackets;
+// the ABI gives a failed run's message, not its status): a file that the run's directory
 // does not hold (NCBI's `File is not accessible`, [1]); a file without a pattern (`PHI pattern not
 // read`, [1]); an `ID` or `PA` line of two or three bytes (the standard exception of
 // `basic_string::substr`, [255]); a pattern that the query does not hold (row `db.phi.notq.6`,
 // NCBI's frozen standard error, [3]). `-phi_pattern` with `-in_msa` is the parser's error ([1]).
 // The library's run of the same pattern bytes (`library_phi_search`) fails with the same error and
-// standard error.
+// writes nothing to its diagnostics.
 #[test]
 fn psiblast_phi_pattern_errors_are_the_cli_s() {
     let query = "tests/fasta/psiblast/tk.faa";
@@ -3456,15 +3457,18 @@ fn psiblast_phi_pattern_errors_are_the_cli_s() {
             streams.get(&6).is_none_or(Vec::is_empty),
             "{pattern}: stream 6"
         );
-        (error, text(&streams[&STREAM_DIAGNOSTICS]))
+        (
+            error,
+            streams.get(&STREAM_DIAGNOSTICS).map(|bytes| text(bytes)),
+        )
     };
     let missing = folder.join("missing.pat").to_string_lossy().into_owned();
     let cli = format!(
         "Command line argument error: Argument \"phi_pattern\". File is not accessible:  `{missing}'\n"
     );
     let (error, on_3) = run(&missing);
-    assert_eq!(on_3, cli, "missing file");
-    assert_eq!(error, cli.trim_end(), "missing file");
+    assert_eq!(error, cli, "missing file");
+    assert_eq!(on_3, None, "missing file: stream 3");
 
     for (name, bytes, cli) in [
         (
@@ -3490,7 +3494,6 @@ fn psiblast_phi_pattern_errors_are_the_cli_s() {
         let file = folder.join(name);
         std::fs::write(&file, bytes).unwrap();
         let (error, on_3) = run(file.to_str().unwrap());
-        assert_eq!(on_3, cli, "{name}");
         let (library, stderr) = library_phi_search(
             &["-num_iterations", "1"],
             bytes,
@@ -3498,9 +3501,10 @@ fn psiblast_phi_pattern_errors_are_the_cli_s() {
             Target::Database(&absolute),
             "6",
         );
-        let library = library.expect_err(name);
-        assert_eq!(text(&stderr), cli, "{name}: the library's standard error");
-        assert_eq!(error, library, "{name}: the library's error");
+        assert_eq!(error, cli, "{name}");
+        assert_eq!(on_3, None, "{name}: stream 3");
+        assert_eq!(library.expect_err(name), error, "{name}: the library's error");
+        assert_eq!(text(&stderr), "", "{name}: the library's standard error");
     }
     std::fs::remove_dir_all(&folder).unwrap();
 

@@ -7,8 +7,10 @@
   first sequence read before these errors, so they no longer fail on its sequence file. A search at
   `-outfmt 13` or `14` without a file `-out` also accepts a `-logfile` named like a file it does not
   read: a header or sequence file of the database, an id index file that no id list of the run asks
-  for, the per-sequence taxid file with `-taxids` or `-taxidlist`, a file of `-filtering_db`, or
-  one of `deltablast -rpsdb` without `-show_domain_hits`.
+  for, the per-sequence taxid file with `-taxids` or `-taxidlist`, a file of `-filtering_db`, one
+  of `deltablast -rpsdb` without `-show_domain_hits`, an RPS file of `rpsblast` or `rpstblastn`
+  (`.rps`, `.loo`, `.aux`, `.freq`), or the `.nog` of a database with GI masks that
+  `-db_soft_mask` or `-db_hard_mask` names.
 - With an id list (`-seqidlist`, `-gilist`, `-taxids` and the like) and a database alias whose
   `NSEQ` or `LENGTH` is not a number, an empty query now ends with `Query is Empty!` (exit status 0),
   as in NCBI BLAST+, not with the database error. The warning for an unknown `-db_soft_mask` or

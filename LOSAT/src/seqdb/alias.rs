@@ -542,15 +542,30 @@ pub(crate) type DbFiles = (Vec<Vec<u8>>, Vec<Vec<u8>>);
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:85-97
 // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
-/// The output's folder of a database name, for makeprofiledb's removal
-/// (`delete_makeprofile_db`): the folder of the name as NCBI's look-up spells it (`x_Tokenize`'s
-/// `FixDelimiters`, [`fix_delimiters`]: on Unix a `\` separates folders as a `/` does, so `b\db`
-/// names `db` in `b`). It says whether the database a look-up found lies there and which of its
-/// volumes and alias files do, however each path spells that folder (its identity), each folder
-/// read once.
+/// The output's folder of a database name, for the removal before a build (`delete_blast_db` of
+/// makeblastdb and makeprofiledb): the folder of the name as NCBI's look-up spells it
+/// (`x_Tokenize`'s `FixDelimiters`, [`fix_delimiters`]: on Unix a `\` separates folders as a `/`
+/// does, so `b\db` names `db` in `b`). It says whether the database a look-up found lies there
+/// and which of its volumes and alias files do, however each path spells that folder (its
+/// identity), each folder read once.
 pub(crate) struct OutputFolder {
     folder: PathBuf,
     ids: FolderIds,
+}
+
+/// What the removal before a build takes of an old database that the look-up of the output's
+/// name found outside the output's folder (in a directory of `BLASTDB` or of the registry's
+/// `[BLAST] BLASTDB` that the command line did not name): the program's rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FoundOutside {
+    /// All of its files, as NCBI's removal takes them: makeblastdb (whose name is from the root,
+    /// found by its spelling, except in a working directory that NCBI cannot read, where a
+    /// relative name is found along `BLASTDB` and that database is removed, as NCBI removes it).
+    Removed,
+    // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
+    /// Its files in the output's folder; the others are kept ([`OutputFolder::split`]):
+    /// makeprofiledb.
+    Split,
 }
 
 impl OutputFolder {
@@ -562,27 +577,29 @@ impl OutputFolder {
         }
     }
 
-    /// The output's folder of the database name `name` where the database that the look-up of
-    /// the name found (`found`, [`find_volume_paths`] along this process's search path) lies
-    /// outside it; `None` where it lies there, and where the look-up found it by the name's
-    /// spelling, removed as NCBI removes it ([`Found::by_spelling`]: a name from the root, or one
-    /// found along the working directory as NCBI's look-up spells it, on Unix `c\d` searched as
-    /// `c/d`). Then the folder is neither built nor read; else the folders' identities tell (a
-    /// directory of `BLASTDB` or of the registry's entry may also be the output's folder).
+    /// [`Self::removing`] under makeprofiledb's rule: the output's folder where the database found
+    /// lies outside it, else `None`.
     #[cfg(test)]
     pub(crate) fn outside(name: &[u8], found: &Found) -> Option<Self> {
-        let (output, outside) = Self::removing(name, found);
+        let (output, outside) = Self::removing(name, found, FoundOutside::Split);
         outside.then_some(output)
     }
 
     /// The output's folder of the database name `name` for the removal of the database that the
-    /// look-up of the name found (`found`), and whether that database lies outside it
-    /// ([`Self::outside`]); the folders are read only for a database not found by the name's
-    /// spelling.
-    pub(crate) fn removing(name: &[u8], found: &Found) -> (Self, bool) {
+    /// look-up of the name found (`found`, [`find_volume_paths`] along this process's search
+    /// path), and whether the program's rule `rule` splits that database as one that lies outside
+    /// the folder ([`FoundOutside::Split`], [`Self::split`]). Under [`FoundOutside::Removed`]
+    /// (makeblastdb) it is removed whole wherever the look-up found it, and under
+    /// [`FoundOutside::Split`] where the look-up found it by the name's spelling, removed as NCBI
+    /// removes it ([`Found::by_spelling`]: a name from the root, or one found along the working
+    /// directory as NCBI's look-up spells it, on Unix `c\d` searched as `c/d`): then no folder is
+    /// read. Else the folders' identities tell (a directory of `BLASTDB` or of the registry's
+    /// entry may also be the output's folder).
+    pub(crate) fn removing(name: &[u8], found: &Found, rule: FoundOutside) -> (Self, bool) {
         let mut output = Self::of(name);
-        let outside =
-            !found.by_spelling && !output.compare(folder_of(&path_of_bytes(&found.path))).0;
+        let outside = rule == FoundOutside::Split
+            && !found.by_spelling
+            && !output.compare(folder_of(&path_of_bytes(&found.path))).0;
         (output, outside)
     }
 
@@ -595,7 +612,7 @@ impl OutputFolder {
     }
 
     /// The volumes and alias files `files` of a database found outside this folder
-    /// ([`Self::outside`]), split by it: those in this folder, which the removal takes as NCBI's
+    /// ([`Self::removing`]), split by it: those in this folder, which the removal takes as NCBI's
     /// does, and the others, kept, as the files that the run's later look-ups take for absent
     /// (each volume with the files of the letter of `seqtype` that NCBI's removal names for it).
     /// The files of a volume share its folder, so the split reads each folder once
@@ -696,7 +713,7 @@ impl OutputFolder {
 
 /// Where [`SearchPath::find_db`] found a database name, which it hands to its caller's `take`
 /// ([`Self::into_path`]) before it drops the search path: a look-up takes nothing,
-/// makeprofiledb's removal the output's folder ([`OutputFolder::outside`]).
+/// the removal before a build the output's folder ([`OutputFolder::removing`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Found {
     /// The name (fixed delimiters) joined with the directory of the search path that holds it;
@@ -706,7 +723,7 @@ pub(crate) struct Found {
     /// name from the root, or a name found along a directory of the working directory's part of
     /// the search path ([`SearchPath::along_cwd`]), which NCBI's removal removes and which is
     /// removed whole here too. A name found in a directory of `BLASTDB` or of the registry's
-    /// entry is not: then only the folders tell ([`OutputFolder::outside`]).
+    /// entry is not: then only the folders tell ([`OutputFolder::removing`]).
     by_spelling: bool,
 }
 

@@ -32,7 +32,7 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::run_files::{MadeFolder, OpenFiles};
 use crate::report::serial::asn_input::Utf8TagOnce;
 use crate::report::serial::asn_types::ReadError;
-use crate::seqdb::alias::{AbsentFiles, OutputFolder};
+use crate::seqdb::alias::{AbsentFiles, FoundOutside, OutputFolder};
 use crate::seqdb::column::MASK_DATA_TITLE;
 use crate::seqdb::{SearchPath, SeqDbError, SeqType};
 use crate::seqid::model::ObjectId;
@@ -447,12 +447,17 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //
 // makeprofiledb's removal (`delete_makeprofile_db`) is this one after its RPS
 // files; of its relative `-out`, a database found outside the output's folder
-// keeps its files outside that folder (PD-LOSAT-NCBI-DEFECTS exception #2082).
-// makeblastdb's name is from the root (`create_absolute_path`), found by its
-// spelling: its database is removed whole.
+// keeps its files outside that folder (`FoundOutside::Split`,
+// PD-LOSAT-NCBI-DEFECTS exception #2082). makeblastdb removes the database it
+// finds whole (`FoundOutside::Removed`): its name is from the root
+// (`create_absolute_path`), found by its spelling, except in a working
+// directory that NCBI cannot read, where the relative name is found along
+// `BLASTDB` and NCBI's removal takes that database
+// (tests/makeblastdb_long_cwd.rs).
 /// `DeleteBlastDb`: removes the files of the database `dbpath` (and a directory
 /// of one of their names, with its contents), found along the search path that `search` makes
-/// (`find_volume_paths`); whether one was removed, and the files that NCBI's removal takes and
+/// (`find_volume_paths`), of one found outside the output's folder what the program's rule
+/// `rule` takes; whether one was removed, and the files that NCBI's removal takes and
 /// LOSAT keeps, which the run's later look-ups of the name take for absent
 /// (`OutputFolder::removal`; none, with nothing allocated, where nothing is kept). A database
 /// that the path does not hold, or whose name does not resolve (NCBI's ignored exception), loses
@@ -461,6 +466,7 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 pub(crate) fn delete_blast_db(
     dbpath: &[u8],
     is_protein: bool,
+    rule: FoundOutside,
     search: &dyn Fn() -> SearchPath,
 ) -> Result<(bool, AbsentFiles), WriteDbError> {
     let seqtype = if is_protein {
@@ -469,7 +475,7 @@ pub(crate) fn delete_blast_db(
         SeqType::Nucleotide
     };
     let found = crate::seqdb::alias::find_volume_paths(dbpath, seqtype, search, |found| {
-        OutputFolder::removing(dbpath, found)
+        OutputFolder::removing(dbpath, found, rule)
     });
     let ((volumes, alias_files), kept) = match found {
         Some(((mut output, outside), Ok(listed))) => output.removal(listed, outside, seqtype),
@@ -635,7 +641,8 @@ impl<'a> BuildDatabase<'a> {
         let _ = write!(log, "Sequence type: {mol_type}");
         endl(log)?;
         let search = || SearchPath::from_environment(registry_blastdb);
-        let (deleted, kept) = delete_blast_db(&database_path, is_protein, &search)?;
+        let (deleted, kept) =
+            delete_blast_db(&database_path, is_protein, FoundOutside::Removed, &search)?;
         if deleted {
             let _ = write!(log, "Deleted existing {mol_type} BLAST database named ")
                 .and_then(|()| log.write_all(&output_dbname));

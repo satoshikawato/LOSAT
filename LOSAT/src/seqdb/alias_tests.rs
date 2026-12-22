@@ -2338,6 +2338,11 @@ fn a_name_found_in_the_working_directory_is_placed_by_its_spelling() {
     assert_eq!(via_blastdb.path, second.path);
     assert!(!via_blastdb.by_spelling);
     assert!(super::OutputFolder::outside(b"db", &via_blastdb).is_some());
+    // makeblastdb's rule: the database found along `BLASTDB` is removed whole, as NCBI removes it
+    // (a relative name in a working directory that NCBI cannot read, makeblastdb_long_cwd.rs).
+    let (_, outside) =
+        super::OutputFolder::removing(b"db", &via_blastdb, super::FoundOutside::Removed);
+    assert!(!outside);
 }
 
 /// The database or volume that a file is one of by its name: the extensions of its molecule, and

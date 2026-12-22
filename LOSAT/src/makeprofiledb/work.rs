@@ -11,7 +11,7 @@ use crate::ncbi_app::files::{self, Cin, OutputDevice};
 use crate::ncbi_app::Diag;
 use crate::report::serial::asn_types::{Post, ReadError};
 use crate::report::serial::pssm::{PssmWithParameters, SeqData, SeqEntry};
-use crate::seqdb::alias::AbsentFiles;
+use crate::seqdb::alias::{AbsentFiles, FoundOutside};
 use crate::seqdb::SearchPath;
 use crate::seqid::{BlastDefline, DeflineSet};
 use crate::utils::os_bytes::{path_from_bytes, path_of_bytes};
@@ -673,7 +673,12 @@ fn delete_makeprofile_db(
         }
     }
     let whole_path = || SearchPath::from_environment(settings.blastdb.as_deref());
-    Ok(delete_blast_db(name, true, &whole_path)?)
+    Ok(delete_blast_db(
+        name,
+        true,
+        FoundOutside::Split,
+        &whole_path,
+    )?)
 }
 
 // NCBI reference (598d8ae6): c++/src/app/blastdb/makeprofiledb.cpp:585-600

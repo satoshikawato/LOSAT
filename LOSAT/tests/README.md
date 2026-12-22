@@ -557,11 +557,12 @@ markers at that size. Resolve the conflict and commit; a script that runs
 holds the markers).
 
 A file that `git ls-files` lists also fails, as
-`file: conflict-marker-size=<value> is read differently by Git versions; use a plain positive integer`,
+`file: conflict-marker-size=<value> is read differently by Git versions; set it to a number from 1
+to 2147483647 (or remove it, for 7) in the .gitattributes line that sets it for this file`,
 when Git 2.47 and earlier can take its `conflict-marker-size` as another size than Git 2.48 does.
 Those versions read the value with C's atoi: the number at its start, whatever follows (`10x` is 10
 there and 7 since Git 2.48), and for a number outside C's int a result that C does not define
-(glibc wraps it: `4294967306` is 10). Values that both read alike, such as `10`, `abc` or `0`, do
+(with glibc, `4294967306` is 10). Values that both read alike, such as `10`, `abc` or `0`, do
 not fail.
 
 ## Python tool tests

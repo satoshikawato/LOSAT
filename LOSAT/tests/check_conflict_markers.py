@@ -19,7 +19,7 @@ A file that `git ls-files` lists under --root also fails when Git 2.47 and earli
 `conflict-marker-size` as another size than Git 2.48 does, since the size of its markers then
 depends on the Git version that merged it. Those versions read the value with atoi, which takes the
 number at its start (`10x` is 10, where Git 2.48 takes 7) and whose result C does not define for a
-number outside int's range (glibc wraps it: `4294967306` is 10); a value with such a number fails
+number outside int's range (with glibc, `4294967306` is 10); a value with such a number fails
 whatever follows it.
 
 Why: `git merge-tree --write-tree` exits 1 on a conflict and still writes a tree whose files hold
@@ -71,8 +71,8 @@ def read_differently(value: bytes) -> bool:
     """Whether Git 2.47 and earlier can take another marker size than `marker_size(value)` from the
     `conflict-marker-size` value `value`. They read it with atoi, which takes the number at the
     start and ignores what follows (`10x` is 10, `7x` is 7), and whose result C does not define
-    for a number outside int's range (glibc wraps it); a size at or below 0 gave 7 there as well.
-    A value with no number at its start is 0 to atoi."""
+    for a number outside int's range (with glibc, `4294967306` is 10); a size at or below 0 gave 7
+    there as well. A value with no number at its start is 0 to atoi."""
     match = SIZE_VALUE.match(value)
     if not match:
         return False
@@ -210,8 +210,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"conflict-marker check error: {error}", file=sys.stderr)
         return 2
     for name, value in unclear:
-        print(f"{name}: conflict-marker-size={value} is read differently by Git versions; use a plain "
-              f"positive integer")
+        print(f"{name}: conflict-marker-size={value} is read differently by Git versions; set it to a "
+              f"number from 1 to 2147483647 (or remove it, for 7) in the .gitattributes line that sets it "
+              f"for this file")
     for name, number, kind, size in hits:
         print(f"{name}:{number}: {KINDS[kind]}" + ("" if size == SIZE else f" (marker size {size})"))
     if hits:

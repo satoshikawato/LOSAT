@@ -45,8 +45,12 @@ export type InputIndex = Pick<RunInput, 'records' | 'recordStarts' | 'recordEnds
 export interface ResidueRead {
   /** The engine's reader of the input. */
   readonly reader: FastaReader;
-  /** The bytes that are read: those of one record (`InputSnapshot.recordStarts`), or the whole input. */
-  readonly bytes: Blob;
+  /**
+   * Where the bytes that are read are in the bytes given with the readings (`openResidues`): those of one record
+   * (`InputSnapshot.recordStarts`), or the whole input.
+   */
+  readonly start: number;
+  readonly end: number;
   /** The records whose letters are wanted, by rising number. */
   readonly records: readonly ResidueRecord[];
 }
@@ -139,14 +143,15 @@ export interface DatasetStore {
   /**
    * Begins a reading of records with the engine's reader, for the extraction of sequences (domain/extraction.ts):
    * `nextResidues` gives the letters of the intervals one after another, in the order of `reads` and of their records, in
-   * parts of about 1 MiB (smaller where many bytes hold few of the letters), and undefined at the end. The bytes of a
-   * reading are read once, up to the end of its last record, whatever its records and their intervals, and nothing is
-   * read ahead of the calls. A record that the reader does not read as its `length` says rejects `nextResidues`, and ends
+   * parts of about 1 MiB (smaller where many bytes hold few of the letters), and undefined at the end. The readings are
+   * ranges of `bytes`, one Blob for all of them (a Blob for each record cost the browser one of its Blobs, and a read, a
+   * record); ranges that follow one another are read in one pass, forward. The bytes of a reading are read once, up to
+   * the end of its last record, whatever its records and their intervals, and nothing is read ahead of the calls. A record that the reader does not read as its `length` says rejects `nextResidues`, and ends
    * the reading; letters of it may have been given by then. `closeResidues` ends it early, at the next range of bytes where a call
    * of `nextResidues` is reading, which then rejects; an unknown or ended reading is ignored.
    * `residues` (below) wraps the three.
    */
-  openResidues(reads: readonly ResidueRead[]): Promise<string>;
+  openResidues(bytes: Blob, reads: readonly ResidueRead[]): Promise<string>;
   nextResidues(reading: string): Promise<Uint8Array | undefined>;
   closeResidues(reading: string): Promise<void>;
   /** The first `maxBytes` bytes of a source, for its preview. */
@@ -184,15 +189,16 @@ export async function untilAborted<T>(call: Promise<T>, signal: AbortSignal | un
 }
 
 /**
- * The letters of `reads` (`DatasetStore.openResidues`), read as they are taken; leaving the loop ends the reading, and so
- * does `signal`, with its reason, also while the Data worker reads.
+ * The letters of `reads`, ranges of `bytes` (`DatasetStore.openResidues`), read as they are taken; leaving the loop ends
+ * the reading, and so does `signal`, with its reason, also while the Data worker reads.
  */
 export async function* residues(
   store: Pick<DatasetStore, 'openResidues' | 'nextResidues' | 'closeResidues'>,
+  bytes: Blob,
   reads: readonly ResidueRead[],
   signal?: AbortSignal,
 ): AsyncGenerator<Uint8Array, void, void> {
-  const opening = store.openResidues(reads);
+  const opening = store.openResidues(bytes, reads);
   try {
     const reading = await untilAborted(opening, signal);
     for (;;) {

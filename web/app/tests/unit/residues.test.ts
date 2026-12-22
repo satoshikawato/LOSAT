@@ -214,7 +214,8 @@ describe('the letters of the records of a run\'s inputs', () => {
     reader.given.length = 0;
     await text(read()([requests[2]!, requests[0]!, requests[1]!]));
     expect(reader.given.map(({ request }) => recordsOf(request))).toEqual([[2], [0, 1]]);
-    expect(new Set(open.mock.calls[1]![0].map(({ bytes }) => bytes)).size).toBe(1);
+    const [whole, reads] = open.mock.calls[1]!;
+    expect([whole.size, reads.map(({ start, end }) => [start, end])]).toEqual([fasta.length, [[0, fasta.length], [0, fasta.length]]]);
   });
 
   it('counts the records of an input as the engine read them, where it read them otherwise than the files alone', async () => {
@@ -310,9 +311,11 @@ describe('the letters of the records of a run\'s inputs', () => {
       const made = extractionFasta(planExtraction(targets, { region: { kind: 'hit' }, join: 'separate' }), file.read, undefined, maxRecords);
       expect((await text(made)).split('\n').filter((line) => /^[A-Z]/.test(line))).toEqual(['GG', 'AC', 'AA', 'AC']);
       file.close();
-      const readings = opened.mock.calls.flatMap(([reads]) => reads);
+      const readings = opened.mock.calls.flatMap(([, reads]) => reads);
       expect(readings.map(({ records: wanted }) => wanted.map(({ record }) => record))).toEqual(passes);
-      expect(new Set(readings.map(({ bytes }) => bytes)).size).toBe(1);
+      // Each call's Blob is the input once, which each of its readings reads whole.
+      const { size } = opened.mock.calls[0]![0];
+      expect(opened.mock.calls.map(([bytes, reads]) => [bytes.size, ...new Set(reads.map(({ start, end }) => `${start}-${end}`))])).toEqual(passes.map(() => [size, `0-${size}`]));
     }
   }, 40_000);
 
@@ -325,8 +328,25 @@ describe('the letters of the records of a run\'s inputs', () => {
     const open = vi.spyOn(data, 'openResidues');
     const requests = [2, long.length, 2, 2].map((length, position): ResidueRequest => ({ runId, source: 'subject', position, id: '', length, intervals: [{ from: 1, to: 2 }] }));
     expect(await text(read()(requests))).toBe('ACAAGTTT');
-    expect(open.mock.calls.map(([reads]) => reads.length)).toEqual([2, 2]);
+    expect(open.mock.calls.map(([, reads]) => reads.length)).toEqual([2, 2]);
   }, 20_000);
+
+  // Line WPUB-SEQDL, step I3C: a Blob for each record kept 4,807 to 6,895 of them in the browser after a file of 5,000
+  // subjects (+46 to +54 MiB there, 3.0 to 5.2 s against 0.5 to 0.8 s).
+  it('gives the Data worker the bytes of the records read together as one Blob, each reading a range of it', async () => {
+    const { coordinator, read, data } = setup();
+    const fasta = '>a\nAC\n>b\nGTT\n>c\nTTTT\n';
+    const runId = await search(coordinator, { program: 'blastn', query: { text: '>q\nACGT\n' }, subject: { text: fasta }, parameters: [], requestedThreads: 'auto' });
+    const { records } = find(coordinator, runId)!.snapshot.subject;
+    const open = vi.spyOn(data, 'openResidues');
+    const requests = [0, 2].map((position): ResidueRequest => ({ runId, source: 'subject', position, id: '', length: records[position]!.length, intervals: [{ from: 1, to: 2 }] }));
+    expect(await text(read()(requests))).toBe('ACTT');
+    expect(open).toHaveBeenCalledTimes(1);
+    const [bytes, reads] = open.mock.calls[0]!;
+    expect(bytes).toBeInstanceOf(Blob);
+    expect(await bytes.text()).toBe('>a\nAC\n>c\nTTTT\n');
+    expect(reads.map(({ start, end }) => [start, end])).toEqual([[0, 6], [6, 14]]);
+  });
 
   it('gives the Data worker 1,000 short records together at most', async () => {
     const { coordinator, read, data } = setup();
@@ -337,7 +357,7 @@ describe('the letters of the records of a run\'s inputs', () => {
     const open = vi.spyOn(data, 'openResidues');
     const requests = Array.from({ length: count }, (_, position): ResidueRequest => ({ runId, source: 'subject', position, id: '', length: 1, intervals: [{ from: 1, to: 1 }] }));
     expect(await text(read()(requests))).toBe('ACGT'.repeat(count / 4));
-    expect(open.mock.calls.map(([reads]) => reads.length)).toEqual([1_000, 1_000, 100]);
+    expect(open.mock.calls.map(([, reads]) => reads.length)).toEqual([1_000, 1_000, 100]);
   }, 20_000);
 
   it('names what it cannot read: no such run, no FASTA record', async () => {

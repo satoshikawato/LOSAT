@@ -449,10 +449,10 @@ export class DataService implements DataGateway {
     };
   }
 
-  async openResidues(reads: readonly ResidueRead[]): Promise<string> {
+  async openResidues(bytes: Blob, reads: readonly ResidueRead[]): Promise<string> {
     const reading = this.deps.newToken();
     const stop = new AbortController();
-    this.readings.set(reading, { parts: this.readResidues(reads, stop.signal), stop });
+    this.readings.set(reading, { parts: this.readResidues(bytes, reads, stop.signal), stop });
     return reading;
   }
 
@@ -479,14 +479,15 @@ export class DataService implements DataGateway {
   }
 
   /** The letters of the intervals of `reads`, from one pass over the bytes of each, in parts of about RESIDUES_PART, or of RESIDUES_PASS bytes. */
-  private async *readResidues(reads: readonly ResidueRead[], stop: AbortSignal): AsyncGenerator<Uint8Array, void, void> {
+  private async *readResidues(bytes: Blob, reads: readonly ResidueRead[], stop: AbortSignal): AsyncGenerator<Uint8Array, void, void> {
     let parts: Uint8Array[] = [];
     let held = 0;
-    for (const { reader, bytes, records } of reads) {
+    const file = new ForwardReader(bytes, this.chunkBytes);
+    for (const { reader, start, end, records } of reads) {
       /** How many of the bytes the reader has taken, and how many when letters were given last. */
       let taken = 0;
       let given = 0;
-      const chunks = readChunks(bytes, this.chunkBytes, (count) => (taken = count));
+      const chunks = file.range(start, end, (count) => (taken = count));
       /** The record whose letters come, and how many of them were read. */
       let at = 0;
       let read = 0;
@@ -1326,6 +1327,39 @@ async function* readChunks(
     const end = Math.min(file.size, offset + chunkBytes);
     yield readRange(file, offset, end);
     onRead?.(end, file.size);
+  }
+}
+
+/**
+ * The ranges of a Blob in chunks of at most `chunkBytes`, from reads of `chunkBytes` that go forward: a range that begins
+ * in the chunk read last, as the next reading of `openResidues` does where the last one ended, is given from it, and a
+ * range elsewhere is read from its start.
+ */
+class ForwardReader {
+  private chunk: Uint8Array = new Uint8Array();
+  /** Where `chunk` is in the Blob. */
+  private at = 0;
+
+  constructor(
+    private readonly file: Blob,
+    private readonly chunkBytes: number,
+  ) {}
+
+  /** The bytes [start, end); `onRead` is told, once the reader has taken a chunk and asks for the next one (or ends), how many of them it has taken. */
+  async *range(start: number, end: number, onRead: (read: number) => void): AsyncGenerator<Uint8Array> {
+    if (!(Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start <= end && end <= this.file.size)) {
+      throw new RangeError(`the bytes ${start}-${end} of a reading are not in its ${this.file.size} bytes`);
+    }
+    for (let from = start; from < end; ) {
+      if (from < this.at || from >= this.at + this.chunk.length) {
+        this.at = from;
+        this.chunk = await readRange(this.file, from, Math.min(this.file.size, from + this.chunkBytes));
+      }
+      const to = Math.min(end, this.at + this.chunk.length);
+      yield this.chunk.subarray(from - this.at, to - this.at);
+      from = to;
+      onRead(from - start);
+    }
   }
 }
 

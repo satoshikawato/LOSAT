@@ -61,7 +61,7 @@ describe.skipIf(reactors === undefined)('the letters of a run from one reading o
     expect([...seen.records.subject]).not.toEqual(all);
     expect(seen.strands.subject).toEqual(new Set(['plus', 'minus']));
     // For the queries' four files a reading of the one record, and for the subjects' four one of the whole input.
-    const readings = open.mock.calls.map(([reads]) => reads.map(({ records }) => records.map(({ record }) => record)));
+    const readings = open.mock.calls.map(([, reads]) => reads.map(({ records }) => records.map(({ record }) => record)));
     expect(readings).toEqual([...Array(4).fill([[0]]), ...Array(4).fill([all])]);
   });
 });

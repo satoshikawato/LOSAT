@@ -4498,7 +4498,10 @@ wkfl3_M3i_a	-archive in/wkfl3_M3i_a.asn -outfmt "6 qseqid sseqid sallseqid stitl
 wkfl3_M3i_c	-archive in/wkfl3_M3i_c.asn -outfmt "6 qseqid sseqid sallseqid stitle"
 wkfl3_M3i_e	-archive in/wkfl3_M3i_e.asn -outfmt "6 qseqid sseqid sallseqid stitle"
 wkfl3_T1c_6	-archive in/wkfl3_T1c.asn -outfmt "6 qseqid sseqid sallseqid stitle"
+# Rows wkfl3_c2_n_m1 (agent WKFL3-11d), wkfl3_c2_n_m1_7 and wkfl3_c2_n_m1_L7 (agent WKFL3-11e) of review 3 L-f of item WKF-L3 (line RG-F3, ad-RG-F3-85, 2026-12-22): NCBI BLAST+ 2.17.0 on the local machine (the official release build, under unshare -rn), each run twice with identical bytes, rc 0 (remaining-gaps-20261112/F/f3/tmp/rwk2c/cell/run.sh, tmp/wkfl3/i11/e/hdr/run.sh). in/wkfl3_c2_n.asn = in/wkfl3_c2_b.asn without the Seq-align of B: -subject Bioseqs {lcl|Subject_1, lcl|A} (title s1 subject one) and {lcl|Subject_2, lcl|A} (no title descriptor), Seq-aligns Query_1 x Subject_1 and Query_1 x A. The lookup of A takes the first added; -max_target_seqs 1 leaves Subject_1's row alone, so NCBI never makes the later holder's title and writes no warning about A; the BL2SEQ_LEGACY=1 header's subject is Subject_1 by its own id.
 wkfl3_c2_n_m1	-archive in/wkfl3_c2_n.asn -outfmt 6 -max_target_seqs 1
+wkfl3_c2_n_m1_7	-archive in/wkfl3_c2_n.asn -outfmt 7 -max_target_seqs 1
+wkfl3_c2_n_m1_L7	BL2SEQ_LEGACY=1 -archive in/wkfl3_c2_n.asn -outfmt 7 -max_target_seqs 1
 wkfl3_M1_0	-archive in/wkfl3_M1.asn -outfmt 0
 wkfl3_M2_c	-archive in/wkfl3_M2.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"
 wkfl3_M8_c	-archive in/wkfl3_M8.asn -outfmt "6 qseqid sseqid sallseqid stitle pident length mismatch sstart send evalue bitscore"

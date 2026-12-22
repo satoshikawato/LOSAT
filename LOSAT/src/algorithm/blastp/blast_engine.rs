@@ -2386,8 +2386,10 @@ impl BlastpReport {
     }
 
     /// Whether the call reads its subjects' letters from NCBI's scope for a PSSM: psiblast's
-    /// `-in_pssm` (the archive of its rounds) or a round (`round`) that makes the PSSM of the next
-    /// round or the last one saved (`PsiRoundIo::may_make_next`).
+    /// one round that saves its PSSM (`-save_pssm_after_last_round` with `-out_pssm` or
+    /// `-out_ascii_pssm`: `args.psi_pssm`, `psiblast::pssm::PsiblastPssmOptions::request`) or a
+    /// round (`round`) that makes the PSSM of the next round or the last one saved
+    /// (`PsiRoundIo::may_make_next`).
     ///
     /// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:296-310
     fn psi_reads(

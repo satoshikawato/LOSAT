@@ -233,3 +233,76 @@ fn counts_of_zero_and_concatenated_lengths_are_refused() {
     assert!(one_hit(1 << 30));
     assert!(!one_hit((1 << 30) + 1));
 }
+
+/// A hit list of one query whose groups are one Seq-align each: subject `oid`, E-value
+/// `e_value`, bit score `bit_score` (-1 where the Seq-align has none, `seqalign_scores`).
+fn one_hsp_lists(hits: &[(u32, f64, f64)]) -> crate::algorithm::blastp::hsp::BlastpHitList {
+    use crate::algorithm::blastp::hsp::{BlastpHitList, BlastpHsp, BlastpHspList};
+    let hsplist_array: Vec<BlastpHspList> = hits
+        .iter()
+        .map(|&(oid, e_value, bit_score)| BlastpHspList {
+            oid,
+            query_index: 0,
+            hsps: vec![BlastpHsp {
+                num: 1,
+                identity: 90.0,
+                length: 10,
+                mismatch: 1,
+                gapopen: 0,
+                q_start: 1,
+                q_end: 10,
+                s_start: 1,
+                s_end: 10,
+                gapped_q_start: 0,
+                gapped_s_start: 0,
+                e_value,
+                bit_score,
+                num_ident: 9,
+                query_context: 0,
+                query_frame: 0,
+                subject_frame: 0,
+                query_length: 12,
+                q_idx: 0,
+                s_idx: oid,
+                raw_score: 50,
+                gap_info: None,
+                num_positives: 9,
+                comp_adjustment_method: 2,
+                seqalign_ends_from_ops: false,
+                engine_uncounted: false,
+            }],
+            best_evalue: e_value,
+        })
+        .collect();
+    let mut list = BlastpHitList::<BlastpHsp>::new(500);
+    list.hsplist_count = hsplist_array.len();
+    list.hsplist_array = hsplist_array;
+    list
+}
+
+/// At equal E-values a side whose Seq-align has no bit score keeps its E-value in the comparison
+/// (`GetNamedScore` leaves the variable): the final side without one stays first against an input
+/// bit score of the E-value or below (the readers' -1 in its place would put the input first),
+/// and goes after a larger one; two sides with bit scores or without compare as before.
+#[test]
+fn a_seqalign_without_a_bit_score_keeps_its_e_value_in_the_merge() {
+    // (final E-value and bit score, input E-value and bit score, the subjects' order after).
+    let cases: [((f64, f64), (f64, f64), [u32; 2]); 7] = [
+        ((0.0, -1.0), (0.0, 0.0), [1, 2]),
+        ((5.0, -1.0), (5.0, 3.0), [1, 2]),
+        ((5.0, -1.0), (5.0, 7.0), [2, 1]),
+        ((5.0, 3.0), (5.0, -1.0), [2, 1]),
+        ((5.0, 7.0), (5.0, -1.0), [1, 2]),
+        ((0.0, -1.0), (0.0, -1.0), [1, 2]),
+        ((0.0, 30.0), (0.0, 40.0), [2, 1]),
+    ];
+    for ((final_e, final_bit), (input_e, input_bit), order) in cases {
+        let mut final_list = one_hsp_lists(&[(1, final_e, final_bit)]);
+        super::merge_align_set(&mut final_list, one_hsp_lists(&[(2, input_e, input_bit)]));
+        let oids: Vec<u32> = final_list.hsplist_array.iter().map(|list| list.oid).collect();
+        assert_eq!(
+            oids, order,
+            "final ({final_e}, {final_bit}) against input ({input_e}, {input_bit})"
+        );
+    }
+}

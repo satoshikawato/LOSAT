@@ -1222,10 +1222,14 @@ pub(crate) fn shift_ordinal_ids(hit_list: &mut BlastpHitList, start: u32) {
 /// volume, in the order of `s_MergeAlignSet`: the lists are the groups of Seq-aligns of one
 /// subject (in the order of the Seq-aligns, `hit_list_to_seqalign_order`); the first Seq-align of
 /// the current group of each side decides, the smaller E-value first, at equal E-values the
-/// larger bit score, at equal both the final side's; a group of the input goes in whole before
-/// the final group it beats, and when the final side runs out the rest of the input is
-/// appended. Nothing is cut: the formatter keeps the first `max_target_seqs` subjects of the
-/// merged set, and outfmt 7 counts its HSPs before the cut.
+/// larger bit score, at equal both the final side's. At equal E-values a side whose Seq-align has
+/// no bit score (`seqalign_bit_score_present`: an RPS profile's K below 0) is compared by that
+/// E-value against the other's bit score (the input goes first where the final side lacks it and
+/// the E-value is below the input's bit score, or where the input lacks it and the final bit
+/// score is below the E-value), and two sides without one keep the final side's first. A group
+/// of the input goes in whole before the final group it beats, and when the final side runs out
+/// the rest of the input is appended. Nothing is cut: the formatter keeps the first
+/// `max_target_seqs` subjects of the merged set, and outfmt 7 counts its HSPs before the cut.
 ///
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:69-137
 /// NCBI reference (598d8ae6): c++/src/algo/blast/api/rpsblast_local.cpp:155-166
@@ -1278,12 +1282,12 @@ fn merge_align_set(final_list: &mut BlastpHitList, mut input: BlastpHitList) {
         );
         if input_value == final_value {
             // The trick of NCBI's loop: the bit scores take the e-values' places; a Seq-align
-            // without a bit score (one below 0, the readers' -1 of `seqalign_scores`) leaves the
-            // e-value in its place (`GetNamedScore` does not write when the score is absent).
-            if final_first.bit_score >= 0.0 {
+            // without a bit score (`seqalign_bit_score_present`) leaves the e-value in its place
+            // (`GetNamedScore` does not write when the score is absent).
+            if crate::report::serial::seqalign::seqalign_bit_score_present(final_first.bit_score) {
                 input_value = final_first.bit_score;
             }
-            if input_first.bit_score >= 0.0 {
+            if crate::report::serial::seqalign::seqalign_bit_score_present(input_first.bit_score) {
                 final_value = input_first.bit_score;
             }
         }

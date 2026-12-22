@@ -949,7 +949,7 @@ impl<R: Read> FastaReader<R> {
             pack_protein_read_nucleotide(&mut self.seq_data);
         }
         self.add_to_id_scope();
-        let gap_char = if self.config.protein { b'X' } else { b'N' };
+        let gap_char = super::gap_letter(self.config.protein);
         // EXPERIMENT (LOSAT_X_BNQPACK): the letters the branches below would give, packed from the
         // buffer (`U` as `T` first, the mask as lower-case intervals) instead of copied out of it.
         self.x_packed = None;
@@ -1049,7 +1049,8 @@ impl<R: Read> FastaReader<R> {
     }
 
     /// `-parse_deflines` (`IdScope::add_record`): the record's letters are complete and its letters
-    /// in `seq_data` are in upper case, whether or not they are packed next. Cold: no reader without
+    /// in `seq_data` are in upper case, whether or not they are packed next; its mark takes each
+    /// gap as the run that the record gets for it next (`RecordMark::new`). Cold: no reader without
     /// the option has an id scope. A record that the scope finds as another record of the other
     /// role is read as a record of its own (`Collision::Differs`; the search resolves it,
     /// `query_batch::SubjectFinds::resolve`).

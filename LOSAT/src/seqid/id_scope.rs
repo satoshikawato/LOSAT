@@ -17,6 +17,7 @@ use std::sync::Mutex;
 use super::defline_set::scope_keys;
 use super::label;
 use super::model::ParsedSeqId;
+use crate::blastinput::fasta_reader::gap_letter;
 
 // The scope's keys moved to `seqid::relation`, the owner of the relations between Seq-ids; their
 // callers keep this path.
@@ -30,8 +31,9 @@ pub(crate) use super::relation::{
 pub struct RecordMark {
     /// Of its molecule, its defline as written (the archive shows the query's for both: `>a` and
     /// `>lcl|a` are one id, not one record) and its letters in upper case (`U` as `T` in a
-    /// nucleotide record: NCBI's packed letters do not tell them apart). Non-zero so
-    /// `Option<RecordMark>` stays 8 bytes.
+    /// nucleotide record: NCBI's packed letters do not tell them apart), a `>?` gap as the run of
+    /// `N` or `X` that NCBI's reader makes of it (one raw Bioseq of a gap and of its run written
+    /// out). Non-zero so `Option<RecordMark>` stays 8 bytes.
     digest: NonZeroU64,
 }
 
@@ -42,13 +44,23 @@ impl RecordMark {
         }
     }
 
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1386-1425 (each gap becomes
+    // its run, and `m_Gaps` is cleared)
+    // NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1441-1448 (with `fNoSplit` the
+    // Bioseq is raw)
+    // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_fasta_input.cpp:319-334 (the
+    // BLAST input sets `fNoSplit` and not `fParseGaps`)
     /// The mark of the record with the defline `defline`, whose letters are `letters` (in upper
-    /// case: the mark takes them so, without a copy) and `gaps` (position, length) between them.
+    /// case: the mark takes them so, without a copy) with the gaps `gaps` (position in `letters`,
+    /// length; in order) between them: each gap is the run of its length of the letter that the
+    /// reader puts there (`fasta_reader::gap_letter`), so a record read with a gap line and one
+    /// whose letters hold that run (a record of the library's reading, `api::run::subject_find`)
+    /// are one record, as NCBI's reader makes one raw Bioseq of both (line RG-XT item X7-6e).
     ///
     /// Used by [`IdScope`] for query-vs-subject sharing in `-subject` searches: a query and a
     /// subject record are one record only where their raw deflines match too (for example
     /// `>lcl|q1 t` and `>q1 t` differ in the archive's `CFastaReader` `DefLine` user object), so the
-    /// mark holds the defline as written with the letters and the gaps.
+    /// mark holds the defline as written with the letters.
     pub fn new(
         defline: &[u8],
         protein: bool,
@@ -58,11 +70,30 @@ impl RecordMark {
         let mut hasher = DefaultHasher::new();
         protein.hash(&mut hasher);
         defline.hash(&mut hasher);
-        for gap in gaps {
-            gap.hash(&mut hasher);
-        }
-        // `write` takes the bytes as one stream, in any pieces.
+        // `write` takes the bytes as one stream, in any pieces: the letters up to each gap, then
+        // its run.
         let mut piece = [0u8; 4096];
+        let mut from = 0;
+        for (position, length) in gaps {
+            // The reader's gaps are in order and within the letters; another caller's are
+            // clamped there.
+            let position = (position as usize).clamp(from, letters.len());
+            Self::write_letters(&mut hasher, &mut piece, &letters[from..position], protein);
+            Self::write_run(&mut hasher, gap_letter(protein), length as usize);
+            from = position;
+        }
+        Self::write_letters(&mut hasher, &mut piece, &letters[from..], protein);
+        Self::finish(hasher)
+    }
+
+    /// `letters` into the mark's stream, in upper case (`U` as `T` in a nucleotide record), through
+    /// `piece`.
+    fn write_letters(
+        hasher: &mut DefaultHasher,
+        piece: &mut [u8; 4096],
+        letters: &[u8],
+        protein: bool,
+    ) {
         for part in letters.chunks(piece.len()) {
             for (out, &letter) in piece.iter_mut().zip(part) {
                 let letter = letter.to_ascii_uppercase();
@@ -74,7 +105,18 @@ impl RecordMark {
             }
             hasher.write(&piece[..part.len()]);
         }
-        Self::finish(hasher)
+    }
+
+    /// A run of `length` letters `letter` into the mark's stream.
+    #[cold]
+    fn write_run(hasher: &mut DefaultHasher, letter: u8, length: usize) {
+        let piece = [letter; 4096];
+        let mut left = length;
+        while left > 0 {
+            let part = left.min(piece.len());
+            hasher.write(&piece[..part]);
+            left -= part;
+        }
     }
 }
 

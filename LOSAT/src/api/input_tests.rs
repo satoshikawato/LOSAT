@@ -214,6 +214,56 @@ fn two_readings_refuse_what_one_reading_refuses() {
     }
 }
 
+// Line RG-XT item X7-6e: a query with a `>?` gap and a subject of its defline whose letters hold
+// the gap's run (`X` in a protein record, `N` in a nucleotide one) are one record, as NCBI's reader
+// makes one raw Bioseq of both: one reading runs them (before: `read_inputs` refused the query, as
+// its reader marked the gap apart from its run), so do two readings, and its scope finds no other
+// record. A gap of another length is another record, refused by both in one text.
+#[test]
+fn a_gap_and_its_run_are_one_record() {
+    use crate::blastinput::app::output_format::TABULAR;
+    let cases: [(Program, &[u8], &[u8], &[u8]); 2] = [
+        (
+            Program::Blastp,
+            b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFS\n>?3\nLEERLGLIEV\n",
+            b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSXXXLEERLGLIEV\n",
+            b">lcl|k1 s\nMKTAYIAKQRQISFVKSHFSXXLEERLGLIEV\n",
+        ),
+        (
+            Program::Blastn,
+            b">lcl|n1 s\nACGTTGCAACGGTTCCAAGT\n>?4\nTTGACCGGTA\n>?2\n",
+            b">lcl|n1 s\nACGTTGCAACGGTTCCAAGTNNNNTTGACCGGTANN\n",
+            b">lcl|n1 s\nACGTTGCAACGGTTCCAAGTNNNTTGACCGGTANN\n",
+        ),
+    ];
+    for (program, gapped, run, other) in cases {
+        let search = crate::api::validate(program, &["-parse_deflines"]).unwrap();
+        let two = |query: &[u8], subject: &[u8]| {
+            let (queries, _) = read_inputs(&search, query, b"").unwrap();
+            let (_, subjects) = read_inputs(&search, b"", subject).unwrap();
+            crate::api::run::check_inputs(&search, Inputs::new(&queries, &subjects), &[TABULAR])
+                .map_err(|error| error.to_string())
+        };
+        for (query, subject) in [(gapped, run), (run, gapped), (gapped, gapped)] {
+            let context = format!("{program}: {}", String::from_utf8_lossy(query));
+            let records = read_input_records(&search, query, subject).unwrap();
+            assert!(
+                !records
+                    .id_scope
+                    .as_deref()
+                    .is_some_and(crate::seqid::id_scope::IdScope::differs),
+                "{context}"
+            );
+            assert!(read_inputs(&search, query, subject).is_ok(), "{context}");
+            assert_eq!(two(query, subject), Ok(()), "{context}");
+        }
+        let one = read_inputs(&search, gapped, other).map(|_| ());
+        let one = one.map_err(|error| error.to_string());
+        assert!(one.is_err(), "{program}");
+        assert_eq!(two(gapped, other), one, "{program}");
+    }
+}
+
 // The archive's refusal of a record whose first word had a range (`archive_records_refusal`):
 // the library's reading keeps the mark (`BelievedIds::ranged`), and a search that writes the
 // archive refuses the record, as the command line's reader of `-outfmt 11` refuses it as it reads

@@ -190,6 +190,19 @@ pub fn gap_line_letters(line: &[u8]) -> Option<u32> {
     reader::gap_line_size(line, 0, &mut |_| Ok(())).ok()
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/readers/fasta.cpp:1386-1388
+/// The letter of the run that the reader puts in a record for a gap line (`AssembleSeq` without
+/// `fParseGaps`, which the BLAST input does not set): `X` in a protein record, `N` in a nucleotide
+/// one (the input's molecule, `FastaReader::assemble_seq`). The record's mark takes the run so
+/// (`seqid::id_scope::RecordMark::new`).
+pub(crate) const fn gap_letter(protein: bool) -> u8 {
+    if protein {
+        b'X'
+    } else {
+        b'N'
+    }
+}
+
 /// The whole record's letters before a `-query_loc` cut (`letters`), and, for a query whose ids
 /// repeat an earlier record's (`query_batch::RepeatQuery::set_up_source`), the lower-case runs
 /// `[from, to]` of the query's own record (`own_runs`, whole record, record coordinates), which

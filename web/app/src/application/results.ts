@@ -69,10 +69,10 @@ export interface QueryEntry {
 }
 
 /**
- * Where the outfmt 0 text of a subject or an HSP comes from (DECISIONS 66): the run's stored outfmt 0; the outfmt 0 text
- * that blast_formatter made from the run's archive (`ResultsState.made`); that text while it is being made, or before it
- * is first needed; or nowhere (`missing`: it could not be made, `ResultsState.made`, or it does not show the subject's
- * HSPs as the records hold them, `ResultsState.madeUnmatched`).
+ * Where the outfmt 0 text of a subject or an HSP comes from (line WPUB's DECISIONS 66, Owner 2026-12-22): the run's
+ * stored outfmt 0; the outfmt 0 text that blast_formatter made from the run's archive (`ResultsState.made`); that text
+ * while it is being made, or before it is first needed; or nowhere (`missing`: it could not be made,
+ * `ResultsState.made`, or it does not show the subject's HSPs as the records hold them, `ResultsState.madeUnmatched`).
  */
 export type TextSource = 'stored' | 'made' | 'making' | 'missing';
 
@@ -226,9 +226,10 @@ export interface ResultsState {
   /** Subject headings of outfmt 0 read so far, by subject record index (the same in every query). */
   readonly headings: ReadonlyMap<number, string>;
   /**
-   * The outfmt 0 text that blast_formatter makes from the run's archive (`ResultsDeps.alignments`, DECISIONS 66), from
-   * which the headings and sections that the run's stored outfmt 0 does not hold are read: undefined until a subject or
-   * an HSP without them first needs its text (`requestHeadings`, `readSection`, the selected HSP's detail).
+   * The outfmt 0 text that blast_formatter makes from the run's archive (`ResultsDeps.alignments`;
+   * line WPUB's DECISIONS 66, Owner 2026-12-22), from which the headings and sections that the run's stored outfmt 0
+   * does not hold are read: undefined until a subject or an HSP without them first needs its text (`requestHeadings`,
+   * `readSection`, the selected HSP's detail).
    */
   readonly made?: MadeTextState;
   /** Subjects of the selected query (its round) without stored text whose made text does not show their HSPs: they have none. */

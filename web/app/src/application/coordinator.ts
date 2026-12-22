@@ -1044,12 +1044,13 @@ export class Coordinator {
   /**
    * blast_formatter's outfmt 0 text of every subject of a completed search (`madeAlignments`: the run's formatting options,
    * `-num_descriptions 0 -num_alignments alignments`, the largest hit list of one query or round of its records), from
-   * which the results screen reads the headings and alignments that the run's stored outfmt 0 does not hold (DECISIONS
-   * 66). Made once per run, as `format` makes an output: in the queue of the runs, through the one tool path
-   * (`runStagedTool`), kept with the run (`openToolRun`'s `madeFrom`: deleted with it); two requests join the first. It is
-   * none of the run's outputs: `format` and `formatted` do not serve it, and `AppState.formats` marks it (`alignments`).
-   * Rejects with the run's answer (`NotMadeError`: no archive, a lost one, blast_formatter's refusal in its words), or
-   * with a cancel or a failure of the page's side, which a later request tries again.
+   * which the results screen reads the headings and alignments that the run's stored outfmt 0 does not hold
+   * (line WPUB's DECISIONS 66, Owner 2026-12-22). Made once per run, as `format` makes an output: in the queue of the
+   * runs, through the one tool path (`runStagedTool`), kept with the run (`openToolRun`'s `madeFrom`: deleted with it);
+   * two requests join the first. It is none of the run's outputs: `format` and `formatted` do not serve it, and
+   * `AppState.formats` marks it (`alignments`). Rejects with the run's answer (`NotMadeError`: no archive, a lost one,
+   * blast_formatter's refusal in its words), or with a cancel or a failure of the page's side, which a later request
+   * tries again.
    */
   alignments(runId: string, alignments: number): Promise<MadeOutput> {
     const archive = storedArchive(this.findSearch(runId));

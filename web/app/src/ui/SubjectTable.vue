@@ -28,7 +28,7 @@ function sortBy(key: SubjectSortKey, descending: boolean): void {
 }
 
 // The descriptions are read from outfmt 0 for the subjects in view (and a screenful more): the run's stored outfmt 0,
-// else the text that blast_formatter makes from the run's archive (DECISIONS 66).
+// else the text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).
 watch(
   () => [props.state.subjects, props.state.qIdx, props.state.round] as const,
   ([subjects]) => props.results.requestHeadings(subjects.slice(0, 3 * MAX_ROWS).map((subject) => subject.sIdx)),

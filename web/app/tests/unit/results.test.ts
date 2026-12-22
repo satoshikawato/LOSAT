@@ -600,7 +600,7 @@ function setup(
   };
 }
 
-// --- the outfmt 0 text that blast_formatter makes from the run's archive (DECISIONS 66) ----------------------------------
+// --- the outfmt 0 text that blast_formatter makes from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22) ----
 
 /** An HSP section of the made text: score lines, one alignment block, and the two blank lines after it. */
 function madeSection(q: readonly [number, number], s: readonly [number, number]): string {
@@ -1039,7 +1039,7 @@ function unescapeHtml(text: string): string {
   return text.replace(/&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 }
 
-describe('the screen of the subjects past the stored outfmt 0 (DECISIONS 66)', () => {
+describe("the screen of the subjects past the stored outfmt 0 (line WPUB's DECISIONS 66, Owner 2026-12-22)", () => {
   /** The Descriptions cell of a subject: its attributes and its text. */
   async function descriptionCell(results: ResultsBrowser, sIdx: number): Promise<{ tag: string; text: string; title?: string; busy: boolean }> {
     const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
@@ -1470,7 +1470,7 @@ describe('ResultsBrowser', () => {
     expect(state.sIdx).toBe(2);
     expect(state.hsps[0]!.orientation).toBe('unknown');
     expect(state.detail).toMatchObject({ state: 'ready' });
-    // Not in the stored outfmt 0: the made text's section (DECISIONS 66).
+    // Not in the stored outfmt 0: the made text's section (line WPUB's DECISIONS 66, Owner 2026-12-22).
     expect(state.detail!.section).toBe(madeSection([7, 7], [9, 9]));
     results.selectQuery(1);
     state = results.state.get();

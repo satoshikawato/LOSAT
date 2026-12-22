@@ -4,8 +4,8 @@
 // "Number of Matches", the subject's HSP table, then one block per HSP in the engine's order,
 // "Range n: a to b" with "Next Match", "Previous Match" and "First Match", and the HSP's outfmt 0
 // section as written: the run's stored outfmt 0's, else that of the text that blast_formatter makes
-// from the run's archive (DECISIONS 66). The selected HSP's block holds W4's detail (its outfmt 6
-// row). Nothing of the alignment is drawn again here.
+// from the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22). The selected HSP's block holds W4's detail (its
+// outfmt 6 row). Nothing of the alignment is drawn again here.
 //
 // A pair may have thousands of HSPs: the blocks are the selected Range and up to 25 on each side
 // (more on request), and a block reads its section only when it comes into view. Sections that

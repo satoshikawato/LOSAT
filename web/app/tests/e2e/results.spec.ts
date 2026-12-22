@@ -827,7 +827,8 @@ for (const c of PROGRAM_CASES) {
         );
         await expect(alignmentsSection(page).getByTestId('hsp-list')).toHaveAttribute('data-count', String(pairRanks.length));
         await expect(hspRows(page)).toHaveCount(Math.min(pairRanks.length, 20));
-        // Every HSP's alignment is on the screen: the HSP table has no outfmt 0 column (DECISIONS 66).
+        // Every HSP's alignment is on the screen: the HSP table has no outfmt 0 column (line WPUB's DECISIONS 66, Owner
+        // 2026-12-22).
         await expect(alignmentsSection(page).locator('[data-col="outfmt0"], [data-field="outfmt0"]')).toHaveCount(0);
         for (const row of await hspRows(page).all()) {
           const [, rank] = (await hspId(row)).split(':').map(Number);
@@ -1129,7 +1130,7 @@ test('with -html -outfmt 1, the custom output is stored as HTML and the subject 
 test("a subject past the stored outfmt 0: its description and alignments from the run's archive, and a hit list that may have reached its limit", async ({ page }) => {
   // many.blastn of the outfmt 0 manifest: 260 subjects with hits, outfmt 0 shows the alignments
   // of the first 250 (BLAST+'s -num_alignments); the others are blast_formatter's outfmt 0 of the
-  // run's archive (DECISIONS 66). The FakeEngine leaves its third subject out, and its
+  // run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22). The FakeEngine leaves its third subject out, and its
   // blast_formatter writes no outfmt 0.
   const [total, shown] = BUILD_HAS_ENGINE ? [260, 250] : [3, 2];
   await program(page, 'blastn');
@@ -1255,8 +1256,9 @@ test("subjects 251 to 260 past the stored outfmt 0: their descriptions, Graphic 
   page,
 }) => {
   // 260 subjects with hits: the run's outfmt 0 holds the alignments of the first 250 (-num_alignments), and the screen
-  // shows the others from blast_formatter's outfmt 0 of the run's archive (DECISIONS 66). NCBI BLAST+ 2.17.0's blastn of
-  // the same files with -num_alignments 260 writes them all; its text of subjects 251 to 260 is what the screen must show.
+  // shows the others from blast_formatter's outfmt 0 of the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22).
+  // NCBI BLAST+ 2.17.0's blastn of the same files with -num_alignments 260 writes them all; its text of subjects 251 to
+  // 260 is what the screen must show.
   test.skip(!BUILD_HAS_ENGINE, "The FakeEngine's blast_formatter writes no outfmt 0.");
   const data = (name: string) => readFileSync(join(PAST_ALIGNMENTS, name));
   const ncbi = outfmt0Subjects(gunzipSync(data('ncbi-blastn-subjects-251-260.txt.gz')).toString('utf8'));
@@ -1413,7 +1415,8 @@ test("-num_alignments 3: the records follow the tabular list, and the subject wh
 }) => {
   // numdesc.blastn.split_na3: outfmt 6 and 7 keep three subjects, outfmt 0 has a hit list of its own (500) and shows the
   // alignments of two of them as outfmt 6 and 7 keep their HSPs. The third subject's heading and alignment are those of
-  // blast_formatter's outfmt 0 of the run's archive (DECISIONS 66); the FakeEngine's blast_formatter writes no outfmt 0.
+  // blast_formatter's outfmt 0 of the run's archive (line WPUB's DECISIONS 66, Owner 2026-12-22); the FakeEngine's
+  // blast_formatter writes no outfmt 0.
   await program(page, 'blastn');
   await task(page, 'blastn');
   await openParameters(page);
@@ -1520,9 +1523,9 @@ test('outfmt 6 and 7 that could not be written: the notice says so, not that the
 // outfmt 0 (`x_CleanAndCompress` reads past the title's end) and LOSAT refuses that format, while the CLI writes the argv's
 // -outfmt 6 (web/adapter/src/run.rs, a_blastp_title_of_punctuation_fails_stream_0_alone_where_the_argv_asks_for_another_format).
 // The engine reports the outputs that failed (ABI v2 §5, stream 9): the notice says that outfmt 0 could not be written, and
-// why the subject's description and alignments, which blast_formatter would make from the run's archive (DECISIONS 66), are
-// not shown either (parse-deflines.spec.ts showed them on a record that is both a query and a subject and has masks until
-// line RG-KB item 12d, 2026-11-29, wrote that outfmt 0).
+// why the subject's description and alignments, which blast_formatter would make from the run's archive
+// (line WPUB's DECISIONS 66, Owner 2026-12-22), are not shown either (parse-deflines.spec.ts showed them on a record
+// that is both a query and a subject and has masks until line RG-KB item 12d, 2026-11-29, wrote that outfmt 0).
 test("outfmt 0 that could not be written: the notice says so, and why blast_formatter writes no text of the subject either", async ({ page }) => {
   test.skip(!BUILD_HAS_ENGINE, 'the FakeEngine writes every output');
   const protein =
@@ -2198,7 +2201,8 @@ test('the dot plot: the HSPs of the pair on a canvas; zoom; choosing an HSP on i
   await expect(value('pident')).toHaveText(fields[2]!);
   await expect(value('query')).toHaveText(`${fields[6]}–${fields[7]} nt`);
   await expect(value('subject')).toHaveText(`${fields[8]}–${fields[9]} nt`);
-  // Every HSP's alignment is on the screen: the details have no outfmt 0 field (DECISIONS 66).
+  // Every HSP's alignment is on the screen: the details have no outfmt 0 field (line WPUB's DECISIONS 66, Owner
+  // 2026-12-22).
   await expect(value('outfmt0')).toHaveCount(0);
   // Escape closes it, and the focus is on the plot.
   await page.keyboard.press('Escape');

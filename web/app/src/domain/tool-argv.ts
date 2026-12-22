@@ -285,11 +285,11 @@ const FEWEST_MATCHES = 5;
 
 /**
  * blast_formatter's argv that makes the outfmt 0 text from which the results screen reads the descriptions and the
- * alignments of the subjects that the run's stored outfmt 0 does not show (DECISIONS 66): the run's formatting
- * options (`formatterValues`: -line_length, -html, -show_gis, -parse_deflines, ...) without its hit-list options
- * (`ALIGNMENTS_OWN_FLAGS`), and `-num_descriptions 0 -num_alignments <alignments>`, the largest hit list of one query
- * (one round) of its records, or 5 where that is fewer (`FEWEST_MATCHES`); the search's `-conffile` name where it read a
- * registry file, as `madeFormatterArgv`.
+ * alignments of the subjects that the run's stored outfmt 0 does not show (line WPUB's DECISIONS 66, Owner 2026-12-22):
+ * the run's formatting options (`formatterValues`: -line_length, -html, -show_gis, -parse_deflines, ...) without its
+ * hit-list options (`ALIGNMENTS_OWN_FLAGS`), and `-num_descriptions 0 -num_alignments <alignments>`, the largest hit
+ * list of one query (one round) of its records, or 5 where that is fewer (`FEWEST_MATCHES`); the search's `-conffile`
+ * name where it read a registry file, as `madeFormatterArgv`.
  */
 export function alignmentsFormatterArgv(
   argv: readonly string[],

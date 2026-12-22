@@ -311,6 +311,8 @@ export interface AppState {
   readonly storage?: StorageInfo;
   /** The outputs being made from runs' archives (`format`), in the order of the queue; none when nothing is made. */
   readonly formats?: readonly FormatJobView[];
+  /** The self-test has the engine (`withEngine`), and a run waits for it meanwhile. `running` as for a run: the engine has started a search of it. */
+  readonly selfTest?: Extract<RunStatus, 'preparing' | 'running'> | undefined;
   /**
    * What the engine's *describe* of each program says of its -outfmt (`ProgramOutfmts`: its numbers, its columns, whether
    * it reads `delim=`), once read: recorded from the describe that queueing a run asks (`taskOfArgv`) or that the Outputs
@@ -441,31 +443,63 @@ export class Coordinator {
     return turn;
   }
 
-  /** Validates and queues one tool run in the shared queue. */
-  async enqueueTool(request: ToolRequest): Promise<EnqueueResult> {
-    const result = await this.enqueueToolAll([request]);
+  /** Validates and queues one tool run in the shared queue (`onQueued`: as in enqueueToolAll). */
+  async enqueueTool(request: ToolRequest, onQueued?: (runId: string) => void): Promise<EnqueueResult> {
+    const result = await this.enqueueToolAll([request], onQueued === undefined ? undefined : (runIds) => onQueued(runIds[0]!));
     return result.ok ? { ok: true, runId: result.runIds![0]! } : result;
   }
 
-  /** Validates every tool request and queues them together in the single queue shared with searches. */
-  async enqueueToolAll(requests: readonly ToolRequest[]): Promise<EnqueueAllResult> {
+  /**
+   * Validates every tool request and queues them together in the single queue shared with searches. `onQueued` gets the runs'
+   * ids in the step that puts them into the state, before the first can start, so that the caller follows its runs from their
+   * first state (Make database, which must not take its own run for one that it waits for); the result comes later.
+   */
+  async enqueueToolAll(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
     if (requests.length === 0) return { ok: false, reason: 'argv', message: 'There is nothing to run.' };
-    const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests));
+    const turn = this.enqueueTurn.then(() => this.enqueueToolInTurn(requests, onQueued));
     this.enqueueTurn = turn.then(() => undefined, () => undefined);
     return turn;
   }
 
-  /** Whether a search or tool run is currently executing on the Engine worker. */
+  /** Whether a search, a tool run or the self-test (`withEngine`) has the engine. */
   isBusy(): boolean {
     return this.active !== undefined;
   }
 
-  /** Whether the engine has started that run, which shows that LOSAT works: until then its engine file may still not download. */
+  /** Whether the engine has started that job, which shows that LOSAT works: until then its engine file may still not download. */
   hasStarted(): boolean {
     return this.active !== undefined && this.active === this.started;
   }
 
-  private async enqueueToolInTurn(requests: readonly ToolRequest[]): Promise<EnqueueAllResult> {
+  /**
+   * Runs `task` with the engine to itself: the self-test (application/self-test.ts), which is no run, so that `AppState`
+   * says only that it runs (`selfTest`). It has the engine as a run has it (`active`): what is asked meanwhile waits in the queue, and starts
+   * when it ends. `task` calls `onStart` when the engine has started a search of it. False, and nothing runs, while anything
+   * has the engine or waits for it: whatever its kind, a job waits only behind an active one (`pump`). The end of the Data
+   * worker aborts `stop`, as it ends a run (`dataWorkerEnded`).
+   */
+  async withEngine(stop: AbortController, task: (onStart: () => void) => Promise<void>): Promise<boolean> {
+    if (this.isBusy()) return false;
+    const id = (this.active = this.deps.newRunId());
+    const show = (selfTest: AppState['selfTest']): void => this.state.set({ ...this.state.get(), selfTest });
+    this.stopActive = (error) => stop.abort(error);
+    show('preparing');
+    try {
+      await task(() => {
+        if (this.active !== id || this.started === id) return;
+        this.started = id;
+        show('running');
+      });
+    } finally {
+      this.stopActive = undefined;
+      this.active = undefined;
+      show(undefined);
+      this.pump();
+    }
+    return true;
+  }
+
+  private async enqueueToolInTurn(requests: readonly ToolRequest[], onQueued?: (runIds: readonly string[]) => void): Promise<EnqueueAllResult> {
     if (this.deps.engine.validateTool === undefined || this.deps.engine.runTool === undefined) {
       return { ok: false, reason: 'argv', message: 'This engine does not support running tools.' };
     }
@@ -527,8 +561,14 @@ export class Coordinator {
       this.toolDirectories.set(snapshot.runId, directories[index]!);
       this.queue.push(snapshot.runId);
     }
-    this.pump();
-    return { ok: true, runIds: snapshots.map((snapshot) => snapshot.runId) };
+    const runIds = snapshots.map((snapshot) => snapshot.runId);
+    // The runs are in the queue now: they start even if the caller's code throws (the enqueue then rejects).
+    try {
+      onQueued?.(runIds);
+    } finally {
+      this.pump();
+    }
+    return { ok: true, runIds };
   }
 
   private async enqueueInTurn(requests: readonly SearchRequest[]): Promise<EnqueueAllResult> {

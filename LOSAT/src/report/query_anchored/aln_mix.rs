@@ -281,12 +281,12 @@ pub(crate) enum MixError {
     /// report there.
     NcbiRunsWithoutEnd,
     /// NCBI's merge steps off a row's starts and keeps the iterator as a segment's start, whose
-    /// later use is undefined behavior: a cut of 0 letters at a row's last start, where
-    /// `++tmp_start_i` stores `end()` as the new segment's start iterator on that row
+    /// later use is undefined behavior: a cut of 0 letters at a row's last start, where the step of
+    /// `tmp_start_i` past that start stores `end()` as the new segment's start iterator on that row
     /// (alnmerger.cpp:544,608, `Mix::split_rows`), or the walk of a match's second row whose
-    /// `start2_i` lags behind its position at the row's first start, where `start2_i--`
-    /// decrements `begin()` (alnmerger.cpp:784, `Mix::merge_match`). Only a row of the width 3
-    /// with starts of two frames gets there (a section that mixes the widths, module doc).
+    /// `start2_i` lags behind its position at the row's first start, where the step back of
+    /// `start2_i` goes before `begin()` (alnmerger.cpp:784, `Mix::merge_match`). Only a row of the
+    /// width 3 with starts of two frames gets there (a section that mixes the widths, module doc).
     /// Official NCBI BLAST+ 2.17.0 did not end in our runs of three such sections (line RG-KB
     /// item aln-mix: the random hand-made BLASTN archives n172, n367 and n443 of its probe
     /// prb63b, stopped after 30 s), which is no checkable result (PD-LOSAT-NCBI-DEFECTS rule
@@ -1043,8 +1043,8 @@ impl Mix {
     ///
     /// The start after a row's `tmp_start` is the new one, except after a cut of 0 letters, where
     /// it is the start after `tmp_start`, and a row whose last start is `tmp_start` has none:
-    /// NCBI's `++tmp_start_i` stores `end()` as the new segment's start on that row
-    /// (alnmerger.cpp:544,608), whose later use is undefined behavior
+    /// NCBI's step of `tmp_start_i` past that start stores `end()` as the new segment's start on
+    /// that row (alnmerger.cpp:544,608), whose later use is undefined behavior
     /// (`MixError::NcbiStepsOffStarts`, after the loop, which can still free `prev_seg` first).
     ///
     /// NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:533-563,592-628
@@ -1414,11 +1414,11 @@ impl Mix {
                 }
             } else {
                 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:779-795
-                // `start2_i--` steps back from the iterator that the last turn's `start2_i++`
-                // left, which names the new start only where that was the first start after
-                // `start`. A segment whose letters on the row span a start of another frame (a
-                // row of the width 3 with starts of two frames) leaves it behind `start`, and the
-                // step back names the start before it, which becomes the segment's start
+                // The step back of `start2_i` starts from the iterator that the last turn's step
+                // forward of it left, which names the new start only where that was the first start
+                // after `start`. A segment whose letters on the row span a start of another frame
+                // (a row of the width 3 with starts of two frames) leaves it behind `start`, and
+                // the step back names the start before it, which becomes the segment's start
                 // iterator here and the walk's `start2_i`; at the row's first start it is NCBI's
                 // decrement of `begin()`, undefined behavior (`MixError::NcbiStepsOffStarts`).
                 self.seqs[row].starts.insert(start, seg as u32);

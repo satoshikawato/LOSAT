@@ -801,7 +801,7 @@ fn assert_merge_throws(hsps: &Hsps, site: ThrowSite, msg: &[u8]) {
 /// Line RG-KB item aln-mix: a cut after 0 letters frees the segment only where its rows' writes
 /// drop the last reference of it. In the hand-made archives `alnmix_m437` and `alnmix_m717` a
 /// start iterator of the cut segment names the start of the other frame on a subject's row of the
-/// width 3 (the step of an earlier cut, `++tmp_start_i`), so the cut's write there replaces that
+/// width 3 (the step of an earlier cut's `tmp_start_i`), so the cut's write there replaces that
 /// other segment, the cut segment stays held, and NCBI goes on to `Build`'s exception (official
 /// NCBI BLAST+ 2.17.0: exit 255 after the report before the section, `-outfmt 1` and `4`). The
 /// first version of the item's change refused both as a read of freed memory.
@@ -818,10 +818,10 @@ fn a_cut_after_no_letters_that_frees_nothing_goes_on_as_ncbis_merge() {
     }
 }
 
-/// Line RG-KB item aln-mix: the walk of a match's second row on a row of the width 3 with starts
-/// of two frames inserts a start and steps back from the iterator that the last turn left
-/// (`start2_i--`, alnmerger.cpp:779-795). Where that iterator lags behind the new start (the last
-/// segment's letters spanned a start of the other frame), the step names the start before it,
+/// Line RG-KB item aln-mix: the walk of a match's second row on a row of the width 3 with starts of
+/// two frames inserts a start and steps back from the iterator that the last turn left (the step
+/// back of `start2_i`, alnmerger.cpp:779-795). Where that iterator lags behind the new start (the
+/// last segment's letters spanned a start of the other frame), the step names the start before it,
 /// which becomes the segment's start iterator and the walk's. The hand-made archives
 /// `alnmix_g13700` and `alnmix_g5733` then end at `Build`'s exception, `alnmix_g9911` at
 /// `x_Merge`'s "Proper row not found" (official NCBI BLAST+ 2.17.0: exit 255 after the report
@@ -860,10 +860,10 @@ fn the_second_rows_walk_steps_back_from_its_lagging_iterator_as_ncbis() {
 
 /// Line RG-KB item aln-mix: a cut after 0 letters of a segment whose start iterator on a row names
 /// that row's last start (a match 1 or 2 positions into a segment of a row of the width 3) keeps
-/// `++tmp_start_i`, the row's `end()`, as the new segment's start there (alnmerger.cpp:544), and
-/// NCBI's later reads through it are undefined. The hand-made archives
-/// `alnmix_off36` (official NCBI BLAST+ 2.17.0: exit 255 with `Build`'s exception after the
-/// report before the section, three identical runs) and `alnmix_off53` (no end in 30 s). The
+/// the row's `end()`, where the step of `tmp_start_i` past that start lands, as the new segment's
+/// start there (alnmerger.cpp:544), and NCBI's later reads through it are undefined. The hand-made
+/// archives `alnmix_off36` (official NCBI BLAST+ 2.17.0: exit 255 with `Build`'s exception after
+/// the report before the section, three identical runs) and `alnmix_off53` (no end in 60 s). The
 /// first version of the item's change refused both as a read of freed memory.
 #[test]
 fn a_step_outside_a_rows_starts_is_refused() {

@@ -69,7 +69,7 @@ Log lines go to standard output or `-logfile`. Files start with `-out` (except `
 
 | Case | What LOSAT does |
 | --- | --- |
-| Multi-stream `.bz2` or `.zst` `-in` files | Reads all streams/frames; NCBI stops after the first silently ([record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)). |
+| Multi-stream `.bz2` or `.zst` `-in` files (including `pzstd`) | Reads every stream/frame and builds the database of the whole file; NCBI stops silently after the first stream/frame, and on `pzstd` files (which start with a skippable frame) builds no database at all: `No sequences added`, exit status 1 ([record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)). |
 | Nested `mix`/`equiv` locations in `-mask_data` | Reads any depth and writes the database NCBI writes with no stack limit; NCBI crashes near 6,500–6,900 levels on an 8 MiB stack ([record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-NCBI-DEFECTS.md)). |
 | Single-volume `-gi_mask` build | Writes volume file name in `DBLIST`, `.njs`/`.pjs` and exits 0 instead of 2 ([GI-indexed masks](#gi-indexed-masks)). |
 | `-out` path with a space or double quote, or an old database of the same name to replace | Removes and replaces the old files as one database, where NCBI treats the path as a list of names; normal names are not affected ([record](https://github.com/satoshikawato/LOSAT/blob/v0.2.0/docs/product_decisions/PD-LOSAT-DATABASE-SEARCH.md)). |

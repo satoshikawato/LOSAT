@@ -275,7 +275,7 @@ Rare inputs: [tblastn with `-in_pssm`](refusals-edge-cases.md#tblastn-with--in_p
 
 ## rpsblast
 
-Missing `.aux`/`.loo`/`.rps`, bad magic numbers, and empty `.aux` give NCBI's errors (exit `3`).
+Missing `.aux`/`.loo`/`.rps`, bad magic numbers, and an `.aux` without a matrix name (empty, or its first word begins with a NUL byte) give NCBI's errors (exit `3`).
 
 | Option or value | What happens |
 | :--- | :--- |
@@ -294,7 +294,7 @@ Rare inputs: [rpsblast](refusals-edge-cases.md#rpsblast).
 
 ## rpstblastn
 
-Missing `.aux`/`.loo`/`.rps` and empty `.aux` give NCBI's errors (exit `3`); refusals occur at the same stage as `rpsblast` (even for frameless queries).
+Missing `.aux`/`.loo`/`.rps` and an `.aux` without a matrix name (empty, or its first word begins with a NUL byte) give NCBI's errors (exit `3`); refusals occur at the same stage as `rpsblast` (even for frameless queries).
 
 | Option or value | What happens |
 | :--- | :--- |

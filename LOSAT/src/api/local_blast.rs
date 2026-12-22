@@ -667,18 +667,6 @@ impl std::error::Error for OrderedRefusal {
     }
 }
 
-impl OrderedRefusal {
-    /// Whether `error` is the stop of a joined archive (`api::alone::ArchiveDiverged`), also one
-    /// ordered before it was given to a check (`query_bioseq::HeldRefusals`).
-    fn is_archive_diverged(error: &anyhow::Error) -> bool {
-        use super::alone::ArchiveDiverged;
-        error.is::<ArchiveDiverged>()
-            || error
-                .downcast_ref::<OrderedRefusal>()
-                .is_some_and(|ordered| ordered.error.is::<ArchiveDiverged>())
-    }
-}
-
 impl FormatRefusal {
     /// `checked`, a check of the format's report before its rows or the result of (a query batch
     /// of) its report (`Err`: the error that stops the format): `Ok(true)` where the report is
@@ -719,9 +707,15 @@ impl FormatRefusal {
                 diverging.fail_call();
                 Err(error)
             }
+            // A format that fails alone at its own error, at a joined archive's stop, or at a
+            // refusal that a walk's copy of this check already made so (`OrderedRefusal`:
+            // `query_bioseq::HeldRefusals` copies `Diverges`, and holds the mark of a divergence,
+            // `Diverging::mark`, else such a refusal) fails alone.
             (Err(error), FormatRefusal::Diverges(diverging))
                 if !diverging.fails_call()
-                    && (own || OrderedRefusal::is_archive_diverged(&error)) =>
+                    && (own
+                        || error.is::<super::alone::ArchiveDiverged>()
+                        || error.is::<OrderedRefusal>()) =>
             {
                 *self = FormatRefusal::FailsAlone;
                 self.check(Err(error))

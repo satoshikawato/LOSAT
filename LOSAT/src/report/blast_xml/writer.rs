@@ -142,10 +142,11 @@ impl RunEnding {
     /// The run's error (`run_ending_exception`), marked as the format's own where it is
     /// (`AloneExact`).
     pub(crate) fn error(&self) -> anyhow::Error {
-        let native = crate::cli::NativeError::exception(&self.exception);
         match self.own {
-            true => crate::api::local_blast::AloneExact::error(native),
-            false => native.into(),
+            true => crate::api::local_blast::AloneExact::error(crate::cli::NativeError::exception(
+                &self.exception,
+            )),
+            false => run_ending_exception(&self.exception),
         }
     }
 }

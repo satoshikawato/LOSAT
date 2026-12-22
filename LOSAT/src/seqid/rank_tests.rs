@@ -255,6 +255,45 @@ fn a_printing_reads_the_run_rank_and_a_settled_rank_reads_nothing() {
     assert_eq!(read(), Ok(Ranked::Last));
 }
 
+/// A text made with `SubjectRank::made_noting` reads nothing of the run, and its printing reads
+/// the run's rank where the making ranked a `gi` (blast_formatter's `SubjectRank::Run`) alone
+/// (line DBID seqrank-junk: blast_formatter's outfmt 0 description line).
+#[test]
+fn a_noted_making_reads_nothing_and_its_printing_reads_where_it_ranked_a_gi() {
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Last,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let (gi, local) = (ParsedSeqId::Gi(111), ParsedSeqId::Local(ObjectId::Id(1)));
+    let _run = enter(RunRank::new(prefer));
+    let printed_of = |rank: super::SubjectRank, ids: &[&ParsedSeqId]| {
+        rank.made_noting(|rank| {
+            super::find_best(ids.iter().copied(), |id| super::text_score_with(rank, id))
+        })
+        .1
+    };
+    assert_eq!(
+        printed_of(super::SubjectRank::Run, &[&local]),
+        PrintedRank::none()
+    );
+    assert_eq!(
+        printed_of(super::SubjectRank::Run, &[&local, &gi]),
+        PrintedRank::of([&gi])
+    );
+    assert_eq!(
+        printed_of(super::SubjectRank::Ranked(Ranked::Default), &[&gi]),
+        PrintedRank::none()
+    );
+    assert_eq!(read(), Err(RankError(param)));
+    assert_eq!(read(), Ok(Ranked::Last));
+}
+
 /// NCBI's default where no rank was installed (LOSAT Web, the unit tests).
 #[test]
 fn the_default_rank_is_ncbis_default() {

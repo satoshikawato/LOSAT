@@ -219,6 +219,42 @@ fn the_break_found_from_the_end_is_the_scans() {
     }
 }
 
+/// A description line whose making ranks a `gi` (blast_formatter's subject) reads the run's rank
+/// as its row prints it: the run's first read of an unreadable value fails there, and the row
+/// prints NCBI's `catch` with the failure that it posts; a later read gives the settled rank, and
+/// the row prints the line (line DBID seqrank-junk, probe s5/fmt q0: `gi|777 Unknown`).
+#[test]
+fn a_description_rows_failed_rank_read_prints_the_catch_and_posts_it() {
+    use crate::seqid::rank::{enter, GiRank, PrintedRank, RankError, RunRank};
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let gi = crate::seqid::ParsedSeqId::Gi(777);
+    let caught = DescriptionLabel {
+        id: b"gi|777 ".to_vec(),
+        title: b"Unknown".to_vec(),
+        caught: true,
+        read: None,
+    };
+    let label = DescriptionLabel {
+        id: b"mydb:xyz ".to_vec(),
+        title: b"subject 18".to_vec(),
+        caught: false,
+        read: Some((PrintedRank::of([&gi]), Box::new(caught.clone()))),
+    };
+    let _run = enter(RunRank::new(prefer));
+    assert_eq!(label.read_at_print(), (&caught, Some(RankError(param))));
+    assert_eq!(label.read_at_print(), (&label, None));
+    assert_eq!(caught.read_at_print(), (&caught, None));
+}
+
 /// The plain description label is the id text and the title as one string, cut to 68 columns
 /// or padded to them, wherever the parts split it (line RG, item T4a0).
 #[test]
@@ -229,6 +265,7 @@ fn a_description_label_in_parts_writes_the_joined_line() {
             id: id.to_vec(),
             title: title.to_vec(),
             caught: false,
+            read: None,
         }
         .write_cut(&mut out)
         .unwrap();

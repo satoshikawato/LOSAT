@@ -317,6 +317,39 @@ impl SubjectRank {
             SubjectRank::Run => PrintedRank::of(ids),
         }
     }
+
+    /// The text that `make` makes with `made` (a text whose making walks several id lists and
+    /// stops where NCBI's does, `ParsedSubject::printed_description_line`) and the read of the
+    /// run's rank that its printing makes: none where the load read it, else a read where the
+    /// making ranked a `gi` (`Noting`), as `printed` of the ids that it ranked.
+    pub fn made_noting<T>(self, make: impl FnOnce(Noting<'_>) -> T) -> (T, PrintedRank) {
+        let read = std::cell::Cell::new(false);
+        let text = make(Noting {
+            rank: self.made(),
+            read: &read,
+        });
+        let printed = match self {
+            SubjectRank::Ranked(_) => PrintedRank::none(),
+            SubjectRank::Run => PrintedRank { reads: read.get() },
+        };
+        (text, printed)
+    }
+}
+
+/// A rank read already (`SubjectRank::made`) that notes whether a rank of a `gi` read it
+/// (`SubjectRank::made_noting`): the making of a text with it reads nothing of the run.
+#[derive(Clone, Copy)]
+pub struct Noting<'a> {
+    rank: Ranked,
+    read: &'a std::cell::Cell<bool>,
+}
+
+impl RankSource for Noting<'_> {
+    type Error = Infallible;
+    fn read(self) -> Result<Ranked, Infallible> {
+        self.read.set(true);
+        Ok(self.rank)
+    }
 }
 
 impl RankSource for SubjectRank {

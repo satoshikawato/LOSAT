@@ -532,6 +532,10 @@ pub enum ReportPlace {
     Load(u32),
     Titles(u32, u8),
     Html(crate::report::html_ids::HtmlPost),
+    /// A description line's read of the run's rank that failed (blast_formatter's first of an
+    /// unreadable value, `report::pairwise::DescriptionLabel::read_at_print`): NCBI's post of the
+    /// read, which its formatter's `catch` does not stop (`QueryWarnings::rank_post`).
+    Rank(crate::seqid::rank::RankError),
 }
 
 /// The pairwise writers' calls at the `ReportPlace`s of a query's report (`ReportHooks`).
@@ -1220,6 +1224,12 @@ fn write_reads(
 pub const HTML_POSTS_WITHOUT_WARNINGS: &str =
     "LOSAT internal error: a -html report posts on the diagnostics, but its format writes no warnings";
 
+/// The error of a pairwise report whose description line's read of the run's rank fails
+/// (`ReportPlace::Rank`) without the run's warnings to post it on: LOSAT's internal error, not a
+/// silent loss (blast_formatter's reports, the only ones whose printing reads the rank, have them).
+pub const RANK_POST_WITHOUT_WARNINGS: &str =
+    "LOSAT internal error: a report's rank of a gi failed, but its format writes no warnings";
+
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:756-759
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/blast_aux.cpp:1155-1160
 /// Whether the writer of a report of format `format` posts on the run's diagnostics while it
@@ -1432,6 +1442,20 @@ impl<'a> QueryWarnings<'a> {
     /// report written so far (`report`) where the post flushes it (`write_html_post`).
     pub fn html_post(&mut self, text: &[u8], report: &mut dyn Write) -> io::Result<()> {
         write_html_post(report, self.html_posts_sink(), text)
+    }
+
+    // NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+    /// Writes NCBI's post of a read of the run's rank that failed where a formatter catches the
+    /// exception (`ReportPlace::Rank`: `Error: ` and `RankError::post`, without a program's name,
+    /// as blast_formatter posts) to the run's diagnostics (`sink`), after the report written so
+    /// far (`report`).
+    pub fn rank_post(
+        &mut self,
+        error: crate::seqid::rank::RankError,
+        report: &mut dyn Write,
+    ) -> io::Result<()> {
+        let text = crate::ncbi_exception::error_post_line(None, None, error.post().as_bytes());
+        write_after(report, &mut *self.sink, &text)
     }
 
     /// The report of query `query` reads subject `subject` here (`ReadCursor::subject_read`),

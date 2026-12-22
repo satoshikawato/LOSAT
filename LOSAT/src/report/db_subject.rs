@@ -25,7 +25,7 @@ use crate::seqid::defline_set::{
     TabularId,
 };
 use crate::seqid::model::PatentNumber;
-use crate::seqid::rank::{find_best, text_score_with, unmigrated, RankError, SubjectRank};
+use crate::seqid::rank::{find_best, text_score_with, unmigrated, RankSource, SubjectRank};
 use crate::seqid::{label, BlastDefline, DeflineSet, ParsedSeqId};
 
 use super::blast_xml::HitTaxonomy;
@@ -6874,7 +6874,34 @@ impl ParsedSubject {
     ///
     /// The `catch` also takes a subject whose walk of the definition lines meets one without a
     /// Seq-id (`description_meets_lineless_line`).
+    ///
+    /// The line is made with the run's settled rank and reads nothing of the run (LOSAT's checks
+    /// before a report, which NCBI does not make); the report prints `printed_description_line`.
     pub fn description_line(&self, protein: bool) -> (Vec<u8>, Defline, bool) {
+        self.description_line_with(protein, self.rank.made())
+    }
+
+    /// `description_line` as the report prints it, with the read of the run's rank that its
+    /// printing makes where the making ranks a `gi` (`SubjectRank::made_noting`: blast_formatter's
+    /// subjects, `SubjectRank::Run`): a read that fails (the run's first of an unreadable value)
+    /// throws inside the `try` of `x_FillDeflineAndId`, whose `catch` writes the Seq-align id and
+    /// `Unknown` (`thrown_description`; NCBI BLAST+ 2.17.0, probe of line DBID seqrank-junk s5/fmt
+    /// q0: `gi|777 Unknown`) after NCBI's post of the read
+    /// (`report::pairwise::DescriptionLabel::read_at_print`).
+    pub fn printed_description_line(
+        &self,
+        protein: bool,
+    ) -> ((Vec<u8>, Defline, bool), crate::seqid::rank::PrintedRank) {
+        self.rank
+            .made_noting(|rank| self.description_line_with(protein, rank))
+    }
+
+    /// `description_line` made with the rank `rank`, which reads nothing of the run.
+    fn description_line_with<R: RankSource<Error = std::convert::Infallible>>(
+        &self,
+        protein: bool,
+        rank: R,
+    ) -> (Vec<u8>, Defline, bool) {
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:388-394
         // The scope's Bioseq handle is empty (`scope_finds_none`): `x_FillDeflineAndId` returns at
         // once, which leaves the Seq-align id and `Unknown` as the `catch` does (without the
@@ -6889,7 +6916,10 @@ impl ParsedSubject {
                 .bioseq_title(self.description_protein(protein), true)
             {
                 Ok(title)
-                    if matches!(self.description_meets_lineless_line(&title.text), Ok(false)) =>
+                    if matches!(
+                        self.description_meets_lineless_line(&title.text, rank),
+                        Ok(false)
+                    ) =>
                 {
                     title
                 }
@@ -6899,14 +6929,7 @@ impl ParsedSubject {
                 }
             }
         };
-        // A rank of a `gi` that fails (blast_formatter's first of a run whose rank is
-        // unreadable, `SubjectRank::Run`) throws inside the `try` of `x_FillDeflineAndId`, whose
-        // `catch` writes the Seq-align id and `Unknown` (NCBI BLAST+ 2.17.0, probe of line DBID
-        // seqrank-junk s5/fmt q0: `gi|777 Unknown`).
-        let Ok((start, wrote_gi)) = self.description_id() else {
-            let (start, title) = self.thrown_description();
-            return (start, title, true);
-        };
+        let Ok((start, wrote_gi)) = self.description_id(rank);
         if wrote_gi {
             title.text.splice(0..0, *b"  ");
         }
@@ -6977,7 +7000,11 @@ impl ParsedSubject {
     /// before the line of the display id (`display_defline`), or one that the walk of the lines
     /// meets before its text passes 4096 bytes. NCBI's `catch` then writes the line
     /// (`thrown_description`).
-    fn description_meets_lineless_line(&self, title: &[u8]) -> Result<bool, RankError> {
+    fn description_meets_lineless_line<R: RankSource>(
+        &self,
+        title: &[u8],
+        rank: R,
+    ) -> Result<bool, R::Error> {
         if !self.has_lineless_line() {
             return Ok(false);
         }
@@ -6990,7 +7017,7 @@ impl ParsedSubject {
         {
             return Ok(true);
         }
-        let display = self.set.deflines[shown.index].display_id_with(self.rank)?;
+        let display = self.set.deflines[shown.index].display_id_with(rank)?;
         let mut length = title.len();
         for defline in &self.set.deflines {
             if defline.ids.is_empty() {
@@ -7012,7 +7039,7 @@ impl ParsedSubject {
                 length += b"gi|".len() + gi.to_string().len() + 1;
             }
             let mut label = Vec::new();
-            if let Some(best) = defline.display_id_with(self.rank)? {
+            if let Some(best) = defline.display_id_with(rank)? {
                 label::fasta(best, &mut label);
             }
             length += b" >".len() + label.len() + 1 + text.len();
@@ -7057,32 +7084,40 @@ impl ParsedSubject {
 
     /// The start of the outfmt 0 description line (`description`) where its title does not make it
     /// the line of NCBI's `catch` (`description_line`).
+    /// Made with the run's settled rank (`SubjectRank::made`), which reads nothing.
     pub fn description_start(&self) -> Vec<u8> {
-        unmigrated::infallible(self.description_id()).0
+        let Ok((start, _)) = self.description_id(self.rank.made());
+        start
     }
 
-    /// `description`'s start and whether `gi|N|` was written.
-    fn description_id(&self) -> Result<(Vec<u8>, bool), RankError> {
+    /// `description`'s start and whether `gi|N|` was written, ranked with `rank`.
+    fn description_id<R: RankSource>(&self, rank: R) -> Result<(Vec<u8>, bool), R::Error> {
         let mut start = Vec::new();
         let mut wrote_gi = false;
-        if let Some((id, gi)) = self.description_ids_ranked()? {
+        if let Some((id, gi)) = self.description_ids_with(rank)? {
             wrote_gi = description_id(id, gi, self.show_gis, &mut start);
         }
         Ok((start, wrote_gi))
     }
 
     /// The display id of the description line and its GI (`GetDisplayIds`' `wid` and `gi`: the
-    /// GI of `display_defline` where it holds the Seq-align id, else 0).
+    /// GI of `display_defline` where it holds the Seq-align id, else 0), made with the run's
+    /// settled rank (`SubjectRank::made`), which reads nothing: the `-html` link of the line
+    /// (`html_ids`), whose printing comes after the line's read (`printed_description_line`).
     pub fn description_ids(&self) -> Option<(&ParsedSeqId, i64)> {
-        unmigrated::infallible(self.description_ids_ranked())
+        let Ok(ids) = self.description_ids_with(self.rank.made());
+        ids
     }
 
-    /// `description_ids`; `Err` where its rank of a `gi` fails (`SubjectRank`).
-    pub fn description_ids_ranked(&self) -> Result<Option<(&ParsedSeqId, i64)>, RankError> {
+    /// `description_ids` ranked with `rank`.
+    fn description_ids_with<R: RankSource>(
+        &self,
+        rank: R,
+    ) -> Result<Option<(&ParsedSeqId, i64)>, R::Error> {
         let Some((defline, found)) = self.display_defline() else {
             return Ok(None);
         };
-        let Some(id) = defline.display_id_with(self.rank)? else {
+        let Some(id) = defline.display_id_with(rank)? else {
             return Ok(None);
         };
         Ok(Some((id, if found { defline.gi() } else { 0 })))
@@ -7117,16 +7152,15 @@ impl ParsedSubject {
     /// best id of `display_defline`), by which the description table (outfmt 0 to 4) looks the
     /// title up again in NCBI's scope, which finds a query of the batch with that id before the
     /// database sequence (`common::database::refuse_display_id_of_a_query`).
+    ///
+    /// Made with the run's settled rank (`SubjectRank::made`), which reads nothing: LOSAT's checks
+    /// and lookups before a report, and the reports' uses after the line's read
+    /// (`printed_description_line`).
     pub fn display_id(&self) -> Option<&ParsedSeqId> {
-        unmigrated::infallible(self.display_id_ranked())
-    }
-
-    /// `display_id`; `Err` where its rank of a `gi` fails (`SubjectRank`).
-    pub fn display_id_ranked(&self) -> Result<Option<&ParsedSeqId>, RankError> {
-        match self.display_defline() {
-            Some((defline, _)) => defline.display_id_with(self.rank),
-            None => Ok(None),
-        }
+        let Ok(id) = self.display_defline().map_or(Ok(None), |(defline, _)| {
+            defline.display_id_with(self.rank.made())
+        });
+        id
     }
 
     /// Whether the display id (`display_id`) is a local id, as a generated query id `Query_N` is:

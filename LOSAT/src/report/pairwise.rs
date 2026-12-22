@@ -5989,6 +5989,11 @@ pub struct DescriptionLabel {
     /// load throws; the id text is the Seq-align id's and the title `Unknown`): its `-html` row
     /// has no score link and links the Seq-align id (`HtmlReport::description_links`).
     pub caught: bool,
+    /// The read of the run's rank that the printing of the line makes, where its making ranks a
+    /// `gi` (`ParsedSubject::printed_description_line`: blast_formatter's subjects), with the label
+    /// of NCBI's `catch` that a failed read gives (`read_at_print`); `None`: the printing reads
+    /// nothing.
+    pub read: Option<(crate::seqid::rank::PrintedRank, Box<DescriptionLabel>)>,
 }
 
 impl DescriptionLabel {
@@ -5998,6 +6003,23 @@ impl DescriptionLabel {
             id: Vec::new(),
             title,
             caught: false,
+            read: None,
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+    // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1576-1613
+    /// The label that the row prints, after the read of the run's rank that its printing makes
+    /// (`read`): this one, or where the read fails (the run's first of an unreadable value) the
+    /// label of NCBI's `catch` of `x_FillDeflineAndId` (the Seq-align id and `Unknown`) with the
+    /// failure, whose post NCBI writes inside the read (`query_warnings::ReportPlace::Rank`).
+    fn read_at_print(&self) -> (&DescriptionLabel, Option<crate::seqid::rank::RankError>) {
+        match &self.read {
+            Some((printed, caught)) => match printed.read() {
+                Ok(()) => (self, None),
+                Err(error) => (&**caught, Some(error)),
+            },
+            None => (self, None),
         }
     }
 
@@ -6069,6 +6091,12 @@ fn write_description_row_start<W: Write>(
     html: Option<HtmlRows<'_>>,
     place: super::query_warnings::ReportHook<'_, '_, W>,
 ) -> io::Result<()> {
+    // The line's making reads the run's rank after the subject's load (`x_GetDeflineInfo`), and a
+    // failed read posts there and writes the line of the `catch`.
+    let (label, failed) = label.read_at_print();
+    if let Some(error) = failed {
+        place.at(super::query_warnings::ReportPlace::Rank(error), writer)?;
+    }
     match html {
         None => {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:396-397
@@ -6202,16 +6230,25 @@ fn record_description_label(
     thrown: bool,
 ) -> DescriptionLabel {
     if let Some(subject) = parsed {
-        let (id, title, caught) = if thrown {
+        let thrown_label = || {
             let (id, title) = subject.thrown_description();
-            (id, title, true)
-        } else {
-            subject.description_line(protein)
+            DescriptionLabel {
+                id,
+                title: title.text,
+                caught: true,
+                read: None,
+            }
         };
+        if thrown {
+            return thrown_label();
+        }
+        let ((id, title, caught), printed) = subject.printed_description_line(protein);
         return DescriptionLabel {
             id,
             title: title.text,
             caught,
+            read: (printed != crate::seqid::rank::PrintedRank::none())
+                .then(|| (printed, Box::new(thrown_label()))),
         };
     }
     let facts = super::defline::BioseqFacts::of_source(source.name().ok().flatten());
@@ -6221,6 +6258,7 @@ fn record_description_label(
             id: Vec::new(),
             title: b"Unknown".to_vec(),
             caught: true,
+            read: None,
         },
     }
 }

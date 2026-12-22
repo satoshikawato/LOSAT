@@ -1077,6 +1077,12 @@ pub(crate) fn at_place<W: io::Write>(
             None => Ok(()),
         },
         ReportPlace::Html(post) => html_at_place(warnings, links, post, writer),
+        ReportPlace::Rank(error) => match warnings {
+            Some(warnings) => warnings.rank_post(error, writer),
+            None => Err(io::Error::other(
+                super::query_warnings::RANK_POST_WITHOUT_WARNINGS,
+            )),
+        },
     }
 }
 

@@ -766,14 +766,14 @@ fn x_wide_blocks(
 /// lists as made, `targets`), shared by all threads (`utils/x_mapped.rs` module header, idle bound
 /// `x_pool_idle_bytes`). The ranges of a build's step 2 (`X_WIDE_LIST_PARTS_PER_THREAD` a thread)
 /// run on whichever threads of the pool claim them: a buffer freed into a thread's glibc arena
-/// stayed resident there for that thread only (BLASTX `-word_size 4`, a MAKER cDNA set x D. pulex
-/// proteins: 267 MiB at 16 threads, 132 at one, 196 at 16 with `MALLOC_MMAP_THRESHOLD_=131072`;
-/// ws, 2026-12-06). From here the next range, on any thread, takes it, its pages already
-/// resident. The pool keeps them for the ranges of one build's step 2 only: the build frees them
-/// when its lists are made, so that none is resident through its steps 3 and 4, where a search's
-/// peak can be, nor between builds (BLASTX `-word_size 4`, a MAKER H. sapiens contig x TE
-/// proteins at one thread, max RSS 177,664 kB with the idle buffers of the lists, cells and
-/// counts kept between builds, 161,296 with them freed in each build, 165,352 with `Vec`s of
+/// stayed resident there for that thread only (BLASTX `-word_size 4`, the MAKER example's dpp
+/// contig x its TE proteins: 267 MiB at 16 threads, 132 at one, 196 at 16 with
+/// `MALLOC_MMAP_THRESHOLD_=131072`; ws, 2026-12-06). From here the next range, on any thread, takes
+/// it, its pages already resident. The pool keeps them for the ranges of one build's step 2 only:
+/// the build frees them when its lists are made, so that none is resident through its steps 3 and
+/// 4, where a search's peak can be, nor between builds (BLASTX `-word_size 4`, a MAKER H. sapiens
+/// contig x TE proteins at one thread, max RSS 177,664 kB with the idle buffers of the lists, cells
+/// and counts kept between builds, 161,296 with them freed in each build, 165,352 with `Vec`s of
 /// their own before the pools; ws node 0, 2026-12-07, n = 1).
 static X_WIDE_LISTS: XPool<u32> = XPool::new(x_pool_idle_bytes);
 

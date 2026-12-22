@@ -236,7 +236,8 @@ use std::ops::RangeInclusive;
 /// table's backbone and overflow heap vectors (`utils/x_regions.rs` `XStore`) at a capacity glibc
 /// maps from 1 MiB (`x_mapped_capacity`) and kept, when the table is dropped, for the next build
 /// (`X_WIDE_BLOCKS`; TBLASTX's group tables carve theirs from their batch's regions, as with the
-/// switch off), every free on the build's own thread, `tblastx/lookup/x_pair_lut_wide.rs`) joined
+/// switch off), every free on the threads that run the build (no thread of its own),
+/// `tblastx/lookup/x_pair_lut_wide.rs`) joined
 /// the set in the pull request that added it, after it was verified and timed with it on and off.
 /// `LOSAT_X_BXCTXONCE` (BLASTX's context table of a query batch made once per lookup table and kept
 /// with it instead of once per thread, `blastx/x_seed_diag.rs`) joined the set in the pull request

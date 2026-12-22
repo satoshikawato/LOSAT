@@ -8140,7 +8140,7 @@ Scheduling (each value computed by one thread with the original function; order 
   (`targets`) from a pool shared by all threads (`X_WIDE_LISTS`; idle bound `LOSAT_X_POOLIDLE`, built-in 64 MiB),
   gives each back at its range's end for the next range of the build's step 2 (4 ranges a thread), and frees the
   pool's idle buffers when step 2 is done, so that none stays resident through the build's steps 3 and 4 or
-  between builds. Every free of the build, those and the cells' and counts' below, runs on the build's own thread.
+  between builds. Every free of the build, those and the cells' and counts' below, runs on the threads that run the build (no thread of its own).
   A new `targets` buffer has a room above glibc's largest mmap threshold (`x_unthresholded_capacity`, 32 MiB),
   since a range does not know the length of its lists before it makes them.
   The lists' cells by stripe and the counts of step 3 are the build's own, at their own size (as with `=0`), and

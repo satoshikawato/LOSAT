@@ -104,7 +104,17 @@ impl FoundQueries {
 /// run asks them for every reported pair (X7-2b P4-2: SipHash cost ~160 Ir per ask).
 #[derive(Clone, Debug, Default)]
 pub struct FoundShown {
-    pairs: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
+    /// The notes of the call's one scope, and in a walk that notes each scope apart
+    /// (`FoundWriters::split`) those of one batch's scope, which every report but outfmt 5 reads
+    /// ([`ScopeNotes`]).
+    notes: ScopeNotes,
+    /// The notes of the run's scope (outfmt 5) where the call keeps them apart from one batch's
+    /// (`FoundWriters::split`: the union of the call's formats refused a find that the two scopes
+    /// take apart, `common::database::run_scope_refusal`, decision KB-65-PERFMT): made at the
+    /// first such walk from `notes` as they stood, then noted by every walk that keeps the run's
+    /// scope ([`NoteTo`]), and read by outfmt 5 ([`FoundFrom::in_scope`]). `None` on the ordinary
+    /// path: one map, no other lookup.
+    run_notes: Option<Box<ScopeNotes>>,
     /// By a scope's span (`QueryScopes::span_of`; beside outfmt 5 the run's and, for the
     /// description lines, a batch's, `QueryScopes::batch_span_of`): the searched queries of the
     /// span, and the records that a `-query_loc` range skips in its scope, as NCBI's scope finds
@@ -115,14 +125,23 @@ pub struct FoundShown {
     holders: rustc_hash::FxHashMap<std::ops::Range<usize>, SpanHolders>,
     /// The Bioseqs made, by searched query (`None`: one whose tabular ids LOSAT refuses).
     made: rustc_hash::FxHashMap<usize, Option<Arc<FoundBioseq>>>,
+    /// The Bioseqs made of queries found by a generated id, by that local id (`Query_N`, unique
+    /// in the run; or the PSSM query's): one per found query, shared by its pairs.
+    made_generated: rustc_hash::FxHashMap<Box<str>, Arc<FoundBioseq>>,
+}
+
+/// The finds that one scope of a call notes ([`FoundShown`]): its pairs of a searched query and a
+/// database sequence, by either kind of id, and its description lines that write a found query's
+/// title. The Bioseqs made and the scopes' readings of their queries are the call's
+/// (`FoundShown::made`, `holders`): a query's Bioseq is made of its record alone.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ScopeNotes {
+    pairs: rustc_hash::FxHashMap<(usize, u32), Arc<FoundBioseq>>,
     /// The pairs of a searched query and a database sequence that the query's scope finds by a
     /// generated id (`query_batch::GeneratedQueries::found`, noted by `check`); those whose
     /// caller gives the found query's record also have its Bioseq in `pairs`
     /// ([`FoundShown::note_generated`]).
     generated: rustc_hash::FxHashSet<(usize, u32)>,
-    /// The Bioseqs made of queries found by a generated id, by that local id (`Query_N`, unique
-    /// in the run; or the PSSM query's): one per found query, shared by its pairs.
-    made_generated: rustc_hash::FxHashMap<Box<str>, Arc<FoundBioseq>>,
     /// Every noted pair of both kinds (`pairs` and `generated`) by the database sequence's
     /// ordinal id, which answers in O(1) expected time which queries find a sequence without a
     /// walk of all pairs ([`FoundShown::finds`], [`FoundShown::finds_in`]).
@@ -152,16 +171,70 @@ impl FoundShown {
     /// Whether no reported sequence is found as a query (by a `-parse_deflines` id or a
     /// generated id).
     pub fn is_empty(&self) -> bool {
-        self.pairs.is_empty() && self.generated.is_empty()
+        self.notes.is_empty()
     }
 
     /// The query Bioseq that the scope of the run's searched query `query` finds for the database
     /// sequence `ordinal`, where it finds one.
     pub fn of(&self, query: usize, ordinal: u32) -> Option<&FoundBioseq> {
-        if self.pairs.is_empty() {
-            return None;
+        self.notes.of(query, ordinal)
+    }
+
+    /// The notes that a report keeping the scope `scope` reads (`FoundWriters::span_of`): the
+    /// run's where the call keeps them apart ([`FoundShown::run_notes`]), else the call's.
+    fn notes_of(&self, scope: crate::blastinput::query_batch::QueryScopeSpan) -> &ScopeNotes {
+        match (&self.run_notes, scope) {
+            (Some(run), crate::blastinput::query_batch::QueryScopeSpan::Run) => run,
+            _ => &self.notes,
         }
-        self.pairs.get(&(query, ordinal)).map(Arc::as_ref)
+    }
+
+    /// The notes that `check` reads for a walk whose notes go `to` ([`NoteTo`]).
+    fn notes_at(&self, to: NoteTo) -> &ScopeNotes {
+        match (&self.run_notes, to) {
+            (Some(run), NoteTo::RunNotes) => run,
+            _ => &self.notes,
+        }
+    }
+
+    /// Where `check`'s walk notes the finds of the sequence `named` for the reports `writers`
+    /// ([`NoteTo`], decision KB-65-PERFMT): a walk that notes each scope apart
+    /// (`FoundWriters::split`, of one scope's formats, [`check`]) into its scope's notes, the run's
+    /// made at the first such walk from the call's notes as they stood; another walk into the
+    /// call's notes, and also into the run's where the call keeps them and the walk keeps the
+    /// run's scope (a later batch's walk, whose union passes: its scopes take the same finds). A
+    /// `-subject` record's scope is the run's in every format: its notes are the call's.
+    fn notes_to(&mut self, named: Named<'_>, writers: Option<&FoundWriters<'_>>) -> NoteTo {
+        let (Named::Database(_), Some(writers)) = (named, writers) else {
+            return NoteTo::Notes;
+        };
+        if writers.split {
+            if self.run_notes.is_none() {
+                self.run_notes = Some(Box::new(self.notes.clone()));
+            }
+            return if writers.keeps_batch_scope() {
+                NoteTo::Notes
+            } else {
+                NoteTo::RunNotes
+            };
+        }
+        if self.run_notes.is_some() && writers.keeps_run_scope() {
+            NoteTo::Both
+        } else {
+            NoteTo::Notes
+        }
+    }
+
+    /// Calls `note` on each notes that `to` names.
+    fn note_in(&mut self, to: NoteTo, mut note: impl FnMut(&mut ScopeNotes)) {
+        if to != NoteTo::RunNotes {
+            note(&mut self.notes);
+        }
+        if to != NoteTo::Notes {
+            if let Some(run) = self.run_notes.as_deref_mut() {
+                note(run);
+            }
+        }
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmix.cpp:210-226
@@ -170,7 +243,17 @@ impl FoundShown {
     /// apart from the others by its handle, so that the query-anchored section of that query has
     /// it on both rows (`query_anchored::Hsps::set_query_bioseq`).
     pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&FoundBioseq, bool)> {
-        let found = self.pairs.get(&(query, ordinal))?;
+        self.of_with_own_in(&self.notes, query, ordinal)
+    }
+
+    /// [`FoundShown::of_with_own`] of the notes `notes` (one scope's, [`FoundShown::notes_of`]).
+    fn of_with_own_in<'s>(
+        &'s self,
+        notes: &'s ScopeNotes,
+        query: usize,
+        ordinal: u32,
+    ) -> Option<(&'s FoundBioseq, bool)> {
+        let found = notes.pairs.get(&(query, ordinal))?;
         let own = matches!(self.made.get(&query), Some(Some(own)) if Arc::ptr_eq(found, own));
         Some((Arc::as_ref(found), own))
     }
@@ -179,10 +262,12 @@ impl FoundShown {
     /// finds, and of the description lines that write a found query's title
     /// ([`FoundShown::described_query`], which a run with no find may hold alone).
     pub fn numbered_from(&self, first: usize) -> FoundFrom<'_> {
+        let any = |notes: &ScopeNotes| !notes.is_empty() || notes.describes_any();
         FoundFrom {
-            seen: (!self.is_empty() || self.describes_any()).then_some(self),
+            seen: (any(&self.notes) || self.run_notes.as_deref().is_some_and(any)).then_some(self),
             first,
             end: usize::MAX,
+            scope: crate::blastinput::query_batch::QueryScopeSpan::Batch,
         }
     }
 
@@ -200,26 +285,14 @@ impl FoundShown {
     /// asked (`common::database::PrefetchQueries::finds`, the run's record of a batch's loads).
     #[inline(never)]
     pub fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
-        !queries.is_empty()
-            && self
-                .by_ordinal
-                .get(&ordinal)
-                .is_some_and(|found| found.any_in(queries))
+        self.notes.finds_in(queries, ordinal)
     }
 
     /// Notes the pair of the run's searched query `query` and the database sequence `ordinal`
-    /// whose Bioseq the scope finds as `found` ([`FoundShown::note_found`], and the occurrences of
-    /// psiblast `-phi_pattern`, [`FoundFrom::of_occurrences`]).
+    /// whose Bioseq the scope finds as `found` (the occurrences of psiblast `-phi_pattern`,
+    /// [`FoundFrom::of_occurrences`]).
     fn add_pair(&mut self, query: usize, ordinal: u32, found: Arc<FoundBioseq>) {
-        self.pairs.insert((query, ordinal), found);
-        self.note_ordinal(ordinal, query);
-    }
-
-    fn note_ordinal(&mut self, ordinal: u32, query: usize) {
-        self.by_ordinal
-            .entry(ordinal)
-            .and_modify(|found| found.insert(query))
-            .or_insert(FoundQueries::One(query));
+        self.notes.add_pair(query, ordinal, found);
     }
 
     /// How the scopes of the reporting queries in `queries` (a call's queries that report the
@@ -233,20 +306,7 @@ impl FoundShown {
         queries: impl IntoIterator<Item = usize>,
         ordinal: u32,
     ) -> ScopeFinds {
-        if self.is_empty() {
-            return ScopeFinds::default();
-        }
-        let (mut any, mut every, mut generated) = (false, true, false);
-        for query in queries {
-            any = true;
-            let by_generated_id = self.generated.contains(&(query, ordinal));
-            generated |= by_generated_id;
-            every &= by_generated_id || self.of(query, ordinal).is_some();
-        }
-        ScopeFinds {
-            every: any && every,
-            generated,
-        }
+        self.notes.scope_finds(queries, ordinal)
     }
 
     /// Notes that the scope of the run's searched query `query` finds a query for the database
@@ -259,8 +319,21 @@ impl FoundShown {
         found: Option<QueryRecordRef<'_>>,
         protein: bool,
     ) {
-        self.generated.insert((query, ordinal));
-        self.note_ordinal(ordinal, query);
+        self.note_generated_to(NoteTo::Notes, (query, ordinal), found, protein);
+    }
+
+    /// [`FoundShown::note_generated`] into the notes that `to` names (`check`, [`NoteTo`]).
+    fn note_generated_to(
+        &mut self,
+        to: NoteTo,
+        (query, ordinal): (usize, u32),
+        found: Option<QueryRecordRef<'_>>,
+        protein: bool,
+    ) {
+        self.note_in(to, |notes| {
+            notes.generated.insert((query, ordinal));
+            notes.note_ordinal(ordinal, query);
+        });
         let Some(found) = found else {
             return;
         };
@@ -273,7 +346,9 @@ impl FoundShown {
                 made
             }
         };
-        self.pairs.insert((query, ordinal), made);
+        self.note_in(to, |notes| {
+            notes.pairs.insert((query, ordinal), made.clone());
+        });
     }
 
     /// Notes that the scope of the run's searched query `query` (whose span of searched queries
@@ -311,7 +386,7 @@ impl FoundShown {
             (span, known),
             (record, &no_skipped),
             protein,
-            OfSeveral::FirstAdded,
+            (OfSeveral::FirstAdded, NoteTo::Notes),
         )
     }
 
@@ -319,7 +394,8 @@ impl FoundShown {
     /// `QueryScopes::of_query(query).found(keys)` in `check`): rejects a mismatch where `holders`
     /// finds an own-id query past `scope` (`true` vs `false`, review 2 of line XT item X7-2a-1,
     /// N3) or finds a searched query weakly when `scope` found a skipped query by its own id
-    /// (`false` vs `true`). A find of several records: as `several` says ([`OfSeveral`]).
+    /// (`false` vs `true`). A find of several records: as `several` says ([`OfSeveral`]); noted
+    /// into the notes that `to` names ([`NoteTo`]).
     #[allow(clippy::too_many_arguments)]
     fn note_found<'r>(
         &mut self,
@@ -336,7 +412,7 @@ impl FoundShown {
             &SkippedOf<'_, 'r>,
         ),
         protein: bool,
-        several: OfSeveral,
+        (several, to): (OfSeveral, NoteTo),
     ) -> Result<(), NotNoted> {
         let first = span.start;
         let (holder, weak) =
@@ -348,7 +424,7 @@ impl FoundShown {
         }
         let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq((holder, weak), reported, &record, protein)?;
-        self.add_pair(query, ordinal, made);
+        self.note_in(to, |notes| notes.add_pair(query, ordinal, made.clone()));
         Ok(())
     }
 
@@ -366,7 +442,8 @@ impl FoundShown {
     /// found query is then written whole, [`FoundShown::of`]), nor where it does not note a
     /// Seq-align id's find ([`NotNoted`]: several queries under [`OfSeveral::Refused`], a weak
     /// find that NCBI's exact rule does not surely take; several under `several`
-    /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB).
+    /// [`OfSeveral::FirstAdded`] give the first added, item b5-2 of line RG-KB). Noted into the
+    /// notes that `to` names ([`NoteTo`]).
     pub(crate) fn note_described<'r>(
         &mut self,
         (query, ordinal): (usize, u32),
@@ -377,12 +454,12 @@ impl FoundShown {
             &SkippedOf<'_, 'r>,
         ),
         protein: bool,
-        several: OfSeveral,
+        (several, to): (OfSeveral, NoteTo),
     ) -> Result<(), NotNoted> {
         let Some(display) = subject.display_other_id() else {
             return Err(NotNoted::NoHolder);
         };
-        if self.pairs.contains_key(&(query, ordinal)) {
+        if self.notes_at(to).pairs.contains_key(&(query, ordinal)) {
             return Err(NotNoted::NoHolder);
         }
         let first = span.start;
@@ -391,22 +468,21 @@ impl FoundShown {
         })?;
         let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq(holder, display, &record, protein)?;
-        self.described.insert((query, ordinal), made);
+        self.note_in(to, |notes| {
+            notes.described.insert((query, ordinal), made.clone());
+        });
         Ok(())
     }
 
     /// The query whose description title the reported sequence `ordinal` of the searched query
     /// `query` writes ([`FoundShown::note_described`]), if any.
     pub fn described_query(&self, query: usize, ordinal: u32) -> Option<&FoundBioseq> {
-        if self.described.is_empty() {
-            return None;
-        }
-        self.described.get(&(query, ordinal)).map(Arc::as_ref)
+        self.notes.described_query(query, ordinal)
     }
 
     /// Whether a description line writes a found query's title ([`FoundShown::described_query`]).
     pub fn describes_any(&self) -> bool {
-        !self.described.is_empty()
+        self.notes.describes_any()
     }
 
     /// The query of `span` that NCBI's scope finds by `find` of the span's queries (what their
@@ -534,6 +610,78 @@ impl FoundShown {
     /// alike, `per_format`) stay.
     pub(crate) fn walk_again(&mut self) {
         self.holders.clear();
+    }
+}
+
+/// Which notes of [`FoundShown`] a walk of `check` notes into ([`FoundShown::notes_to`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum NoteTo {
+    /// The call's notes (`FoundShown::notes`): its one scope's, or one batch's scope's.
+    Notes,
+    /// The run's scope's notes (`FoundShown::run_notes`), apart from one batch's.
+    RunNotes,
+    /// Both: a walk whose formats' scopes take the same finds.
+    Both,
+}
+
+impl ScopeNotes {
+    fn is_empty(&self) -> bool {
+        self.pairs.is_empty() && self.generated.is_empty()
+    }
+
+    fn of(&self, query: usize, ordinal: u32) -> Option<&FoundBioseq> {
+        if self.pairs.is_empty() {
+            return None;
+        }
+        self.pairs.get(&(query, ordinal)).map(Arc::as_ref)
+    }
+
+    fn add_pair(&mut self, query: usize, ordinal: u32, found: Arc<FoundBioseq>) {
+        self.pairs.insert((query, ordinal), found);
+        self.note_ordinal(ordinal, query);
+    }
+
+    fn note_ordinal(&mut self, ordinal: u32, query: usize) {
+        self.by_ordinal
+            .entry(ordinal)
+            .and_modify(|found| found.insert(query))
+            .or_insert(FoundQueries::One(query));
+    }
+
+    fn finds_in(&self, queries: std::ops::Range<usize>, ordinal: u32) -> bool {
+        !queries.is_empty()
+            && self
+                .by_ordinal
+                .get(&ordinal)
+                .is_some_and(|found| found.any_in(queries))
+    }
+
+    fn scope_finds(&self, queries: impl IntoIterator<Item = usize>, ordinal: u32) -> ScopeFinds {
+        if self.is_empty() {
+            return ScopeFinds::default();
+        }
+        let (mut any, mut every, mut generated) = (false, true, false);
+        for query in queries {
+            any = true;
+            let by_generated_id = self.generated.contains(&(query, ordinal));
+            generated |= by_generated_id;
+            every &= by_generated_id || self.of(query, ordinal).is_some();
+        }
+        ScopeFinds {
+            every: any && every,
+            generated,
+        }
+    }
+
+    fn described_query(&self, query: usize, ordinal: u32) -> Option<&FoundBioseq> {
+        if self.described.is_empty() {
+            return None;
+        }
+        self.described.get(&(query, ordinal)).map(Arc::as_ref)
+    }
+
+    fn describes_any(&self) -> bool {
+        !self.described.is_empty()
     }
 }
 
@@ -786,41 +934,59 @@ pub enum ShownQuery<'a> {
 }
 
 /// [`FoundShown`] as a call whose queries are the run's searched queries from `first` asks it
-/// (`FoundShown::numbered_from`); the default asks nothing.
+/// (`FoundShown::numbered_from`), by the notes of the scope `scope` that its report keeps
+/// ([`FoundFrom::in_scope`]; one batch's by default); the default asks nothing.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FoundFrom<'a> {
     seen: Option<&'a FoundShown>,
     first: usize,
     end: usize,
+    scope: crate::blastinput::query_batch::QueryScopeSpan,
 }
 
 impl<'a> FoundFrom<'a> {
+    /// This view as a report that keeps the scope `scope` reads it (`FoundWriters::span_of`,
+    /// `QueryScopeSpan::of`): outfmt 5 of a database search reads the run's scope's notes where
+    /// the call keeps them apart from one batch's ([`FoundShown::run_notes`], decision
+    /// KB-65-PERFMT), every other report the call's.
+    #[inline]
+    pub(crate) fn in_scope(self, scope: crate::blastinput::query_batch::QueryScopeSpan) -> Self {
+        Self { scope, ..self }
+    }
+
+    /// The notes of this view's scope ([`FoundShown::notes_of`]).
+    #[inline]
+    fn notes(&self) -> Option<&'a ScopeNotes> {
+        self.seen.map(|seen| seen.notes_of(self.scope))
+    }
+
     /// The query Bioseq that the scope of the call's query `query` finds for the database
     /// sequence `ordinal`.
     #[inline]
     pub fn of(&self, query: usize, ordinal: u32) -> Option<&'a FoundBioseq> {
-        self.seen?.of(self.first + query, ordinal)
+        self.notes()?.of(self.first + query, ordinal)
     }
 
     /// The query Bioseq of [`FoundFrom::of`], with whether it is the call's query `query`'s own
     /// (`FoundShown::of_with_own`).
     #[inline]
     pub fn of_with_own(&self, query: usize, ordinal: u32) -> Option<(&'a FoundBioseq, bool)> {
-        self.seen?.of_with_own(self.first + query, ordinal)
+        let seen = self.seen?;
+        seen.of_with_own_in(seen.notes_of(self.scope), self.first + query, ordinal)
     }
 
     /// Whether some reported sequence is found as a query (not only described as one,
     /// [`FoundFrom::described_query`]).
     #[inline]
     pub fn any(&self) -> bool {
-        self.seen.is_some_and(|seen| !seen.is_empty())
+        self.notes().is_some_and(|notes| !notes.is_empty())
     }
 
     /// The query Bioseq whose title the description line of the database sequence `ordinal` in
     /// the pairwise report of the call's query `query` writes (`FoundShown::described_query`).
     #[inline]
     pub fn described_query(&self, query: usize, ordinal: u32) -> Option<&'a FoundBioseq> {
-        self.seen?.described_query(self.first + query, ordinal)
+        self.notes()?.described_query(self.first + query, ordinal)
     }
 
     /// Whether some reported sequence is found as a query or described as one ([`FoundFrom::any`],
@@ -847,7 +1013,8 @@ impl<'a> FoundFrom<'a> {
     /// Whether the scope of some query of the run finds a query for the database sequence
     /// `ordinal` (`FoundShown::finds`).
     pub fn finds(&self, ordinal: u32) -> bool {
-        self.seen.is_some_and(|seen| seen.finds(ordinal))
+        self.notes()
+            .is_some_and(|notes| notes.finds_in(0..usize::MAX, ordinal))
     }
 
     /// Restricts this view to the query range `queries` (in the call's numbering), computing the
@@ -860,6 +1027,7 @@ impl<'a> FoundFrom<'a> {
             seen: self.seen.filter(|_| first < end),
             first,
             end,
+            scope: self.scope,
         }
     }
 
@@ -867,8 +1035,8 @@ impl<'a> FoundFrom<'a> {
     /// (`FoundShown::finds_in`).
     #[inline]
     pub fn finds_in_batch(&self, ordinal: u32) -> bool {
-        self.seen
-            .is_some_and(|seen| seen.finds_in(self.first..self.end, ordinal))
+        self.notes()
+            .is_some_and(|notes| notes.finds_in(self.first..self.end, ordinal))
     }
 
     /// A per-subject predicate for the batch's query range `queries` (in the call's numbering),
@@ -892,10 +1060,10 @@ impl<'a> FoundFrom<'a> {
     #[cold]
     pub fn of_occurrences(&self, query: usize, results: usize) -> FoundShown {
         let mut occurrences = FoundShown::default();
-        let Some(seen) = self.seen else {
+        let Some(notes) = self.notes() else {
             return occurrences;
         };
-        for (&(of, ordinal), bioseq) in &seen.pairs {
+        for (&(of, ordinal), bioseq) in &notes.pairs {
             if of == self.first + query {
                 for occurrence in 0..results {
                     occurrences.add_pair(occurrence, ordinal, Arc::clone(bioseq));
@@ -912,10 +1080,10 @@ impl<'a> FoundFrom<'a> {
         queries: impl IntoIterator<Item = usize>,
         ordinal: u32,
     ) -> ScopeFinds {
-        let Some(seen) = self.seen else {
+        let Some(notes) = self.notes() else {
             return ScopeFinds::default();
         };
-        seen.scope_finds(queries.into_iter().map(|query| self.first + query), ordinal)
+        notes.scope_finds(queries.into_iter().map(|query| self.first + query), ordinal)
     }
 }
 
@@ -1153,6 +1321,12 @@ pub(crate) struct FoundWriters<'s> {
     /// find of an earlier batch's query beside outfmt 5 ([`is_interim`]; [`Self::alone_view`]):
     /// a report whose scope holds one batch finds what that batch's scope alone finds (`check`).
     pub alone: bool,
+    /// Whether the walk notes each scope's finds apart ([`FoundShown::run_notes`], [`check`]): set
+    /// by [`per_format`] on its walks after the union of formats that keep the run's scope
+    /// (outfmt 5) and one batch's refused a find that the two scopes take apart
+    /// (`common::database::run_scope_refusal`, decision KB-65-PERFMT); `false` in every
+    /// program's writers.
+    pub split: bool,
 }
 
 impl FoundWriters<'_> {
@@ -1606,6 +1780,7 @@ impl<'s> FoundWriters<'s> {
             search_reads: self.search_reads,
             finds: self.finds,
             alone: self.alone,
+            split: self.split,
         }
     }
 
@@ -1879,12 +2054,12 @@ pub(crate) enum FormatWalk {
 ///    ([`FoundWriters::alone_view`]), and the first format whose walk refuses so gives the error
 ///    (lead answer Q1, review RV2H-2 N3). Only this batch's walk goes on so: a refusal of the
 ///    format's command line alone in a later report of the batch or in a later batch is not
-///    reached, as the call ends here. Where the union refuses a find of several queries of the
-///    run's scope beside reports of one batch's scope (`common::database::run_scope_refusal`),
-///    the formats that keep the run's scope (outfmt 5) fail with that refusal, not walked alone:
-///    each format alone writes the find of its own scope (item b5-2 of line RG-KB), the call
-///    notes one find per sequence, and the formats of one batch's scope write theirs, as before
-///    item b5-2, when outfmt 5 alone refused such a find.
+///    reached, as the call ends here. Where the union refuses a find that the run's scope
+///    (outfmt 5) and one batch's take apart (`common::database::run_scope_refusal`: of several
+///    queries, item b5-2 of line RG-KB) and the live formats keep both scopes, the walks from
+///    here note each scope's finds apart (`FoundWriters::split`, [`FoundShown::run_notes`];
+///    decision KB-65-PERFMT): each format writes or fails as its command line alone, outfmt 5
+///    with the run's scope's find and the other formats with their batch's.
 /// 4. `walk` of the formats that stay is returned, its notes being the ones their reports read;
 ///    where none stays (every format failed alone, here or before this walk), nothing is walked
 ///    and `T::default()` is returned: the call writes no report, so a refusal that no format's
@@ -1892,11 +2067,12 @@ pub(crate) enum FormatWalk {
 ///    sequence's check of a later batch; BLASTX's and TBLASTN's `-subject` finds, whose refusal
 ///    of no writer is the run's, go through [`per_format_or_run_wide`]). A union that fails
 ///    where every live format alone passes is an error of the call (a refusal, never other
-///    bytes).
+///    bytes), but in walks that note each scope apart, whose walk of the formats that stay checks
+///    each scope's formats apart (`check`) and whose own error is then the call's.
 ///
 /// The walks only add finds to what the caller notes (the pairs of a query and a sequence), and a
 /// failed walk adds only what the formats that pass add too, so the walks of one call can share
-/// the caller's notes. Which queries a scope holds is read per walk: a walk that reads the call's
+/// the caller's notes, each scope's apart where the walks note them so (`FoundShown::notes_to`). Which queries a scope holds is read per walk: a walk that reads the call's
 /// batches again from its first (BLASTP's call of several batches) reads them after
 /// [`FoundShown::walk_again`], which starts the scopes' reading over; a walk of one batch reads
 /// the same queries in every walk. `refusals` is the call's formats, 1:1 with `writers.writers`.
@@ -1934,31 +2110,29 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
     let live: Vec<usize> = (0..formats)
         .filter(|&format| !refusals.refused(format))
         .collect();
-    // The union's refusal of a find of several queries of the run's scope beside reports of one
-    // batch's scope (`common::database::run_scope_refusal`): the formats that keep the run's
-    // scope fail with it, unwalked (a walk would note their find for the sequence), and the others
-    // are walked on (step 3).
+    // The union's refusal of a find that the run's scope (outfmt 5) and one batch's take apart
+    // (`common::database::run_scope_refusal`), where the live formats keep both: the walks after
+    // it note each scope's finds apart (`FoundWriters::split`, decision KB-65-PERFMT).
     let keeps_run = |format: &usize| !writers.keeps_one_batch(*format);
-    let (mut union, mut run_scope) =
-        if is_run_scope(&union) && live.iter().any(keeps_run) && !live.iter().all(keeps_run) {
-            (None, Some(SharedRefusal::of(union)))
-        } else {
-            (Some(union), None)
-        };
+    let split = is_run_scope(&union) && live.iter().any(keeps_run) && !live.iter().all(keeps_run);
+    let mut union = Some(union);
     let mut stays = vec![false; formats];
     let mut after_round = None;
     let mut interim = None;
     let mut any_failed = false;
     for &format in &live {
-        let alone = match &mut run_scope {
-            Some(refusal) if keeps_run(&format) => Err(refusal.own()),
-            _ if live.len() == 1 => Err(union.take().expect("the union's error is kept")),
-            _ => walk(
-                &writers.view(|other| other == format),
+        let alone = if live.len() == 1 {
+            Err(union.take().expect("the union's error is kept"))
+        } else {
+            walk(
+                &FoundWriters {
+                    split,
+                    ..writers.view(|other| other == format)
+                },
                 FormatWalk::Alone(format),
                 &|other| other == format,
             )
-            .map(|_| ()),
+            .map(|_| ())
         };
         match alone {
             Ok(()) => stays[format] = true,
@@ -1974,7 +2148,10 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
                     // Not the format's alone refusal: its walk goes on as its command line alone.
                     Err(error) if is_interim(&error) => {
                         match walk(
-                            &writers.alone_view(format),
+                            &FoundWriters {
+                                split,
+                                ..writers.alone_view(format)
+                            },
                             FormatWalk::Alone(format),
                             &|other| other == format,
                         ) {
@@ -1995,15 +2172,24 @@ pub(crate) fn per_format_of<T: Default, R: FormatRefusals + ?Sized>(
         return Err(error);
     }
     match union {
-        // Every format passes alone and the union does not: an error of the call. Where every
-        // format failed alone before (no live format), the walk of no writer is none.
-        Some(error) if !any_failed && !live.is_empty() => Err(error),
+        // Every format passes alone and the union does not: an error of the call, but where the
+        // walks note each scope apart (`split`: the Passing walk then checks each scope's formats
+        // apart, and its own error is the call's). Where every format failed alone before (no
+        // live format), the walk of no writer is none.
+        Some(error) if !any_failed && !live.is_empty() && !split => Err(error),
         _ if !stays.contains(&true) => Ok(T::default()),
-        _ => walk(
-            &writers.view(|format| stays[format]),
-            FormatWalk::Passing,
-            &|format| stays[format],
-        ),
+        _ => {
+            let passing = |format: usize| stays[format];
+            let kept = |run: bool| live.iter().any(|f| stays[*f] && keeps_run(f) == run);
+            walk(
+                &FoundWriters {
+                    split: split && kept(true) && kept(false),
+                    ..writers.view(passing)
+                },
+                FormatWalk::Passing,
+                &passing,
+            )
+        }
     }
 }
 
@@ -2843,10 +3029,28 @@ pub(crate) fn check(
     program: &str,
 ) -> anyhow::Result<()> {
     use crate::blastinput::query_batch::BatchQueries;
+    // A walk that notes each scope apart (`FoundWriters::split`, decision KB-65-PERFMT) of
+    // formats of both scopes: each scope's formats are checked apart, as their command lines
+    // alone, into that scope's notes (`FoundShown::notes_to`).
+    if let (Named::Database(_), Some(writers)) = (named, run.writers) {
+        if writers.split && writers.keeps_batch_scope() && writers.keeps_run_scope() {
+            for run_scope in [true, false] {
+                let part = writers.view(|format| writers.keeps_one_batch(format) != run_scope);
+                let run = SeenRun {
+                    known: run.known.clone(),
+                    writers: Some(&part),
+                    ..*run
+                };
+                check(seen, subject, named, (query, ordinal), hsps, queries, &run, program)?;
+            }
+            return Ok(());
+        }
+    }
+    let to = seen.notes_to(named, run.writers);
     let scopes = match queries {
         BatchQueries::Shown(scopes) => scopes,
         BatchQueries::Generated(generated) => {
-            if !note_generated_find(seen, subject, (query, ordinal), generated) {
+            if !note_generated_find_to(seen, subject, (query, ordinal), generated, to) {
                 return Ok(());
             }
             let Some(writers) = run.writers else {
@@ -2906,7 +3110,7 @@ pub(crate) fn check(
             // The reports write the found query's Bioseq (line RG item X7-2b): its round's
             // reports are NCBI's bytes; psiblast's and deltablast's next or saved PSSM, made
             // after them, reads its letters (X7-2d).
-            if writers.writes_found() && seen.of(query, ordinal).is_some() {
+            if writers.writes_found() && seen.notes_at(to).of(query, ordinal).is_some() {
                 if let Some(effect) = load_effect {
                     return Err(named.generated_refusal(subject, program, effect));
                 }
@@ -2991,7 +3195,7 @@ pub(crate) fn check(
                 (scopes.batch_span_of(query), run.known.clone()),
                 (run.record, run.skipped),
                 run.protein,
-                named.of_several(),
+                (named.of_several(), to),
             );
             // A `-subject` record has no description table that refuses what the line does not
             // note (several queries, a weak or name-only find that NCBI's exact rule does not
@@ -3022,7 +3226,7 @@ pub(crate) fn check(
                 (span, run.known.clone()),
                 (run.record, run.skipped),
                 run.protein,
-                named.of_several(),
+                (named.of_several(), to),
             )
             .is_ok()
     {
@@ -3031,7 +3235,7 @@ pub(crate) fn check(
             run,
             || batch == BatchOfFind::Earlier,
             |batch| {
-                seen.of(query, ordinal).is_none_or(|bioseq| {
+                seen.notes_at(to).of(query, ordinal).is_none_or(|bioseq| {
                     batch
                         .held_effect(
                             (subject, &bioseq.record),
@@ -3237,8 +3441,9 @@ fn seq_align_find(
 /// reports beside outfmt 5 keep one batch's scope ([`earlier_batch`], false for a `-subject`
 /// record, whose find of several queries `OfSeveral::Refused` keeps refused): their scope may take
 /// another query or none, and `check` refuses it in the words of both outcomes
-/// (`EarlierFind::Several`, lead decision ad-RG-XT-78), with which the formats that keep the run's
-/// scope fail ([`per_format`]).
+/// (`EarlierFind::Several`, lead decision ad-RG-XT-78), after which the walks note each scope's
+/// finds apart and each format writes its own scope's find ([`per_format`],
+/// `FoundWriters::split`; decision KB-65-PERFMT).
 fn several_kept_refused(named: Named<'_>, run: &SeenRun<'_, '_>, batch: BatchOfFind) -> bool {
     batch == BatchOfFind::Untold && earlier_batch(named, run, || true, |_| true)
 }
@@ -4531,12 +4736,24 @@ pub(crate) fn note_generated_find(
     (query, ordinal): (usize, u32),
     generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
 ) -> bool {
+    note_generated_find_to(seen, subject, (query, ordinal), generated, NoteTo::Notes)
+}
+
+/// [`note_generated_find`] into the notes that `to` names (`check`, [`NoteTo`]).
+fn note_generated_find_to(
+    seen: &mut FoundShown,
+    subject: &ParsedSubject,
+    (query, ordinal): (usize, u32),
+    generated: &crate::blastinput::query_batch::GeneratedQueries<'_>,
+    to: NoteTo,
+) -> bool {
     let Some(found) = generated.found(subject) else {
         return false;
     };
     if generated.held_at_prefetch(subject) {
         let record = generated.found_record(found);
-        seen.note_generated(
+        seen.note_generated_to(
+            to,
             (query, ordinal),
             record.map(|(record, _)| record),
             record.is_some_and(|(_, protein)| protein),
@@ -4668,7 +4885,7 @@ pub(crate) fn earlier_batch_refusal(
     // A find of one query: that report alone shows the sequence itself. Of several queries, the
     // report alone may refuse (where NCBI's walk does not determine the batch's first added), so
     // the refusal is not interim; by the Seq-align id, outfmt 5 alone writes the find of the run's
-    // scope, which the call does not write beside a report of one batch's
+    // scope and a report of one batch's that of its batch, which the call's walks then note apart
     // (`common::database::run_scope_refusal`, [`per_format`]).
     match find {
         EarlierFind::Several { display: false, .. } => {
@@ -4682,8 +4899,8 @@ pub(crate) fn earlier_batch_refusal(
 }
 
 /// Whether `error` is LOSAT's refusal of a find of several queries of the run's scope beside a
-/// report whose scope holds one batch (`common::database::run_scope_refusal`): the formats that
-/// keep the run's scope fail with it ([`per_format`]).
+/// report whose scope holds one batch (`common::database::run_scope_refusal`): the call's later
+/// walks note each scope's finds apart ([`per_format`], `FoundWriters::split`).
 fn is_run_scope(error: &anyhow::Error) -> bool {
     error
         .downcast_ref::<crate::algorithm::common::database::ParsedRefusal>()

@@ -145,10 +145,11 @@ impl LoopBatchSizes {
 // NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:257-259 (each program's batch loop)
 /// The query records that NCBI's scope holds while it reports a query batch under
 /// `-parse_deflines` (`QueryScopes`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum QueryScopeSpan {
     /// The batch's records: the batch reader adds them to the scope, and the formatter empties
     /// it after the batch's reports.
+    #[default]
     Batch,
     /// Every batch's: the formatter keeps them with `-subject` (bl2seq) and in outfmt 5, whose
     /// XML document it writes after the last batch (NCBI BLAST+ 2.17.0 then shows a reported

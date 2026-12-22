@@ -1607,6 +1607,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
             search_reads: SearchReads::None,
             finds: WrittenFinds::All,
             alone: false,
+            split: false,
         }
     }
     let found = subject("lcl|Query_1");
@@ -1800,6 +1801,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         search_reads: SearchReads::Psiblast,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     assert_eq!(
         rounds.generated_effect(&found, 1, (false, true, false), &differs),
@@ -1811,6 +1813,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         search_reads: SearchReads::Deltablast,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     assert_eq!(
         delta_rounds.generated_effect(&found, 1, (false, true, false), &differs),
@@ -1834,6 +1837,7 @@ fn a_generated_id_is_refused_where_a_report_differs() {
         search_reads: SearchReads::Psiblast,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     assert_eq!(
         reported.generated_effect(&found, 1, (false, true, false), &differs),
@@ -1873,6 +1877,7 @@ fn the_pairwise_report_writes_blastp_finds() {
         search_reads,
         finds,
         alone: false,
+        split: false,
     };
     let pairwise = |program, finds| {
         writers(
@@ -1951,6 +1956,7 @@ fn a_blastp_anchored_report_writes_finds() {
         search_reads,
         finds,
         alone: false,
+        split: false,
     };
     for program in [Program::Blastp, Program::Blastn] {
         let writes = anchored(program, WrittenFinds::All, SearchReads::None);
@@ -2007,6 +2013,7 @@ fn a_pssm_round_describes_no_found_query() {
         search_reads,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     assert!(round(SearchReads::None).describes_found());
     for search_reads in [SearchReads::Psiblast, SearchReads::Deltablast] {
@@ -2030,6 +2037,7 @@ fn the_pairwise_report_writes_blastn_finds() {
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     let blastn = pairwise(vec![FoundWriter::Pairwise]);
     assert_eq!(blastn.finds_of(&FoundWriter::Pairwise), WrittenFinds::All);
@@ -2422,6 +2430,7 @@ fn a_holder_is_written_where_every_report_writes_it_as_the_subject() {
             search_reads: SearchReads::None,
             finds: WrittenFinds::All,
             alone: false,
+            split: false,
         }
         .held_effect((&own, held), (program == Program::Blastp, false), found)
     };
@@ -2631,6 +2640,7 @@ fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     let slen = spec("6 qseqid sseqid slen");
     let sframe = spec("6 qseqid sseqid sframe");
@@ -2667,6 +2677,7 @@ fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
         search_reads: SearchReads::Psiblast,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     assert!(rounds.needs_found_letters(1));
     let delta_rounds = FoundWriters {
@@ -2675,6 +2686,7 @@ fn needs_found_letters_distinguishes_length_only_from_letter_reading_writers() {
         search_reads: SearchReads::Deltablast,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     assert!(delta_rounds.needs_found_letters(1));
 }
@@ -2814,6 +2826,7 @@ fn the_check_of_a_generated_find() {
             search_reads,
             finds,
             alone: false,
+            split: false,
         };
         let compare =
             move |_: &ParsedSubject, _: u32, _: &[std::ops::Range<usize>], _: bool| FoundMatch {
@@ -2990,6 +3003,7 @@ fn the_writers_of_a_found_bioseq() {
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     assert!(writers(
         Program::Blastp,
@@ -3066,6 +3080,7 @@ fn the_program_rule_of_written_finds_holds_for_own_and_generated_ids() {
         search_reads: SearchReads::None,
         finds,
         alone: false,
+        split: false,
     };
     let tables = || vec![FoundWriter::Table(None), FoundWriter::Annots];
     let meta_choice =
@@ -3150,6 +3165,7 @@ fn a_run_that_loads_no_found_sequence_notes_what_its_load_would_refuse() {
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     let run = |loads_found| SeenRun {
         shows: true,
@@ -3260,6 +3276,7 @@ fn a_later_batchs_parsed_query_is_not_noted_for_the_first_batch() {
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     assert!(xml.shows_shown());
     let mut scopes = QueryScopes::new(QueryScopeSpan::Run, "BLASTP").with_whole_run_of(&input);
@@ -3413,6 +3430,7 @@ fn blastp_writers(writers: Vec<FoundWriter<'static>>) -> FoundWriters<'static> {
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     }
 }
 
@@ -3775,6 +3793,7 @@ fn check_refuses_an_earlier_batchs_query_where_a_batch_report_shows_it_apart() {
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     let table = blastn(vec![FoundWriter::Xml, FoundWriter::Table(None)]);
     let pairwise = blastn(vec![FoundWriter::Xml, FoundWriter::Pairwise]);
@@ -4052,6 +4071,7 @@ fn reads_aligned_rows_names_the_reports_that_read_the_aligned_strings() {
             search_reads: SearchReads::None,
             finds: WrittenFinds::All,
             alone: false,
+            split: false,
         }
         .reads_aligned_rows()
     };
@@ -5664,6 +5684,7 @@ fn the_subject_archive_writes_the_finds_of_the_programs_rule() {
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     for program in [Program::Blastx, Program::Tblastn] {
         let archive = writers(program, vec![FoundWriter::SubjectArchive]);
@@ -5831,6 +5852,7 @@ fn check_refuses_a_subject_records_display_find_that_its_description_line_does_n
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     assert!(writers.describes_found());
     let run = SeenRun {
@@ -5999,6 +6021,7 @@ fn resolve_subject_finds_with(
         search_reads,
         finds,
         alone: false,
+        split: false,
     };
     SubjectFinds::resolve(
         &scope,
@@ -6263,6 +6286,7 @@ fn two_queries_with_a_subject_records_id_follow_the_first_query() {
         search_reads: SearchReads::None,
         finds: WrittenFinds::All,
         alone: false,
+        split: false,
     };
     let resolve = |letters: [&[u8]; 2]| {
         let scope = IdScope::new();
@@ -6377,6 +6401,7 @@ mod each_format_alone {
             search_reads: SearchReads::None,
             finds: WrittenFinds::All,
             alone: false,
+            split: false,
         }
     }
 
@@ -6835,6 +6860,7 @@ mod each_format_alone {
                             search_reads,
                             finds,
                             alone: false,
+                            split: false,
                         });
                     }
                 }
@@ -7450,6 +7476,7 @@ fn the_subject_archive_predicates_follow_the_programs_finds() {
         search_reads: SearchReads::None,
         finds,
         alone: false,
+        split: false,
     };
     let archive_of = |program, finds| writers(program, vec![FoundWriter::SubjectArchive], finds);
     let archive = |finds| archive_of(Program::Blastp, finds);

@@ -5454,9 +5454,9 @@ pub(crate) fn interim_refusal(
 /// does not tell, in a walk of a call's formats that keep the run's scope (outfmt 5) and one
 /// batch's (`report::query_bioseq::earlier_batch_refusal` of `EarlierFind::Several`): each of
 /// those formats alone writes the find of its own scope (item b5-2 of line RG-KB), which may
-/// differ, while the call notes one find per sequence, so the formats that keep the run's scope
-/// fail with it, as they did alone before item b5-2, and the others go on
-/// (`report::query_bioseq::per_format`).
+/// differ, so the call's later walks note each scope's finds apart and each format writes as its
+/// command line alone (`report::query_bioseq::per_format`, `FoundWriters::split`; decision
+/// KB-65-PERFMT).
 pub(crate) fn run_scope_refusal(
     oid: crate::seqdb::Oid,
     reason: &str,

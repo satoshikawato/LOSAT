@@ -736,6 +736,7 @@ fn found_writers_of(
             crate::report::query_bioseq::WrittenFinds::All
         },
         alone: false,
+        split: false,
     }
 }
 

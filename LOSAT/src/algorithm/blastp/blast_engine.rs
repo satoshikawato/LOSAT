@@ -2450,6 +2450,7 @@ impl BlastpReport {
             },
             finds: Self::written_finds(args),
             alone: false,
+            split: false,
         }
     }
 

@@ -11,7 +11,7 @@ use super::label::{bare, content, fasta, first_gi, format_label};
 use super::model::{
     Dbtag, GiimportId, IdPat, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId,
 };
-use super::rank::{best_rank_score, find_best, text_score};
+use super::rank::unmigrated::{best_rank_score, find_best, text_score};
 use super::{BlastDefline, DeflineSet};
 use crate::blastinput::app::{FormatChoice, ReportFormat};
 use crate::report::db_subject::ParsedSubject;

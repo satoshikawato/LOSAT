@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 use super::label::{bare, content, fasta, first_gi, format_label, number, seqid_list_string};
 use super::model::{Dbtag, ObjectId, ParsedSeqId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId};
-use super::rank::{best_rank_score, find_best, text_score};
+use super::rank::unmigrated::{best_rank_score, find_best, text_score};
 
 /// One `Blast-def-line`, every member decoded (`seqid::ber::decode_full_set`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

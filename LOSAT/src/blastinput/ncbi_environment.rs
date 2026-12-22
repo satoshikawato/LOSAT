@@ -1116,7 +1116,8 @@ pub struct ApplicationSettings {
     /// library call enters it for the threads that run it (`seqid::rank::enter`).
     pub gi_rank: GiRank,
     /// The one of `SEQ_ID_RANK_VARIABLES` whose value moved the GIs last (`gi_rank` is
-    /// `GiRank::Last`), `None` with NCBI's default. A program that LOSAT does not run with that
+    /// `GiRank::Last`) or that NCBI cannot read (`GiRank::Unreadable`), `None` with NCBI's
+    /// default. A program that LOSAT does not run with that
     /// rank refuses to run then: rpsbproc. (The searches of a database with parsed Seq-ids run
     /// with it, `algorithm::common::database::check_seqids`.)
     pub seq_id_rank_variable: Option<&'static str>,
@@ -1177,33 +1178,40 @@ fn bool_param_of(value: &[u8]) -> Result<Option<bool>, crate::ncbi_exception::Nc
 
 // NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:3393-3413
 /// Where NCBI ranks a `gi` (`GiRank`) under the variables of `env` (`SEQ_ID_RANK_VARIABLES`), and
-/// the variable that made it last: NCBI asks `PreferAccessionOverGi` first and `AvoidGi` only when
-/// it is false, so `SEQ_ID_AVOID_GI` is not read when `SEQ_ID_PREFER_ACCESSION_OVER_GI` is true. `Err` with LOSAT's refusal of a value
-/// that NCBI cannot convert (`bool_param_of`), when the program starts: NCBI reads it where it
-/// first ranks a `gi` and fails there, with the post and the exception's report (exit status 255;
-/// 1 where its FASTA reader catches the exception, a `-parse_deflines` query with a `gi`), and a
-/// run that ranks no `gi` (`blastdbcmd -info`, `dustmasker`, `-dryrun`, ...) ends as without the
-/// value. (Line DBID item seqrank-junk: fail where NCBI fails.)
-fn gi_rank_of(
-    env: &dyn Fn(&str) -> Option<OsString>,
-) -> Result<(GiRank, Option<&'static str>), String> {
+/// the variable that made it last or that NCBI cannot read: NCBI asks `PreferAccessionOverGi`
+/// first and `AvoidGi` only when it is false, so `SEQ_ID_AVOID_GI` is not read when
+/// `SEQ_ID_PREFER_ACCESSION_OVER_GI` is true. A value that NCBI cannot convert (`bool_param_of`)
+/// is the rank `GiRank::Unreadable`: NCBI reads it where it first ranks a `gi` and fails there,
+/// with the post and the exception's report (exit status 255; 1 where a handler of its own
+/// catches the exception: blastdbcmd, convert2blastmask, its FASTA reader of a `-parse_deflines`
+/// query with a `gi`), and a run that ranks no `gi` (`blastdbcmd -info`, `dustmasker`, `-dryrun`,
+/// ...) ends as without the value (`seqid::rank::RankError`; line DBID item seqrank-junk).
+fn gi_rank_of(env: &dyn Fn(&str) -> Option<OsString>) -> (GiRank, Option<&'static str>) {
     for (name, param) in SEQ_ID_RANK_VARIABLES {
         let Some(value) = env(name) else {
             continue;
         };
         let value = crate::utils::os_bytes::os_str_bytes(&value);
         match bool_param_of(&value) {
-            Ok(Some(true)) => return Ok((GiRank::Last, Some(name))),
+            Ok(Some(true)) => return (GiRank::Last, Some(name)),
             Ok(_) => {}
-            Err(_) => {
-                return Err(format!(
-                    "the value '{}' of the environment variable {name}, which NCBI BLAST+ cannot read as the boolean SeqId/{param} (it fails where it first ranks a gi), is not supported by LOSAT",
-                    String::from_utf8_lossy(&value)
-                ))
-            }
+            Err(exception) => return (GiRank::unreadable(name, param, exception), Some(name)),
         }
     }
-    Ok((GiRank::Default, None))
+    (GiRank::Default, None)
+}
+
+/// LOSAT's refusal at the start of a run whose rank is `GiRank::Unreadable`, while a site that
+/// ranks a `gi` does not carry `seqid::rank::RankError` to its program's end yet
+/// (`seqid::rank::unmigrated`; removed with the last such site).
+fn unreadable_rank_refusal(rank: GiRank) -> Result<(), String> {
+    match rank {
+        GiRank::Unreadable(param) => Err(format!(
+            "the value of the environment variable {}, which NCBI BLAST+ cannot read as the boolean SeqId/{} (it fails where it first ranks a gi), is not supported by LOSAT",
+            param.variable, param.param
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// What a program's reader of a database takes of its application settings
@@ -2793,7 +2801,8 @@ fn settings_of(
         env("WINDOW_MASKER_PATH").map(|value| bytes(&value)),
         ncbirc_window_masker,
     );
-    let (gi_rank, seq_id_rank_variable) = gi_rank_of(env)?;
+    let (gi_rank, seq_id_rank_variable) = gi_rank_of(env);
+    unreadable_rank_refusal(gi_rank)?;
     Ok(ApplicationSettings {
         data_loaders: data_loaders_of(
             env_data_loaders.as_deref().map(OsStr::as_encoded_bytes),

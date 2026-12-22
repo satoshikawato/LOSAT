@@ -597,7 +597,10 @@ fn located_identity<'q>(query: &'q QueryEntry<'_>, protein: bool) -> Result<Quer
         let best = bioseq.best_id();
         return Ok((id, title, fasta_of(best), best));
     }
-    let best = crate::seqid::rank::find_best(query.scope_ids(), crate::seqid::rank::text_score);
+    let best = crate::seqid::rank::unmigrated::find_best(
+        query.scope_ids(),
+        crate::seqid::rank::unmigrated::text_score,
+    );
     let fasta_id = fasta_of(best);
     let seq_id = best;
     let Some((_, subject)) = query.database_sequence() else {

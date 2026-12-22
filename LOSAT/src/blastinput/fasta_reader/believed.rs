@@ -29,7 +29,8 @@ use crate::seqid::id_scope::{
 };
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
-use crate::seqid::rank::{best_rank_score, find_best, gi_rank, text_score, GiRank};
+use crate::seqid::rank::unmigrated::{best_rank_score, find_best, text_score};
+use crate::seqid::rank::{gi_rank, GiRank};
 use crate::writedb::fasta_source::defline_ids::{parse_range, post_seq_id_warning_of, process_ids};
 use crate::writedb::fasta_source::reader::ReaderWarning;
 

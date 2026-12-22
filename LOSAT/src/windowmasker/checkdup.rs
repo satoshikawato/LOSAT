@@ -11,7 +11,7 @@ use rustc_hash::FxHashMap;
 
 use crate::ncbi_app::Diag;
 use crate::seqid::label::both_version;
-use crate::seqid::rank::{find_best, text_score};
+use crate::seqid::rank::unmigrated::{find_best, text_score};
 use crate::seqid::ParsedSeqId;
 
 use super::counts::{post_after_output, GenomeInput};

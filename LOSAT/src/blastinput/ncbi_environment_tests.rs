@@ -2391,7 +2391,7 @@ fn bool_params_read_as_ncbi_reads_them() {
 /// `PreferAccessionOverGi`, then `AvoidGi` when it is false: the first true variable puts the GIs
 /// last and is the one named; `SEQ_ID_AVOID_GI` is not read after a true `SEQ_ID_PREFER_ACCESSION_OVER_GI`
 /// (NCBI BLAST+ 2.17.0 runs with `SEQ_ID_AVOID_GI=junk` then), and a value that NCBI cannot
-/// convert is LOSAT's refusal of the start.
+/// convert is the unreadable rank of its variable, with the conversion's exception.
 #[test]
 fn the_gi_rank_follows_ncbis_two_parameters() {
     let rank = |vars: &[(&str, &str)]| {
@@ -2407,25 +2407,25 @@ fn the_gi_rank_follows_ncbis_two_parameters() {
     };
     const P: &str = "SEQ_ID_PREFER_ACCESSION_OVER_GI";
     const A: &str = "SEQ_ID_AVOID_GI";
-    assert_eq!(rank(&[]), Ok((GiRank::Default, None)));
-    assert_eq!(rank(&[(P, "0"), (A, "")]), Ok((GiRank::Default, None)));
-    assert_eq!(rank(&[(P, "1")]), Ok((GiRank::Last, Some(P))));
-    assert_eq!(rank(&[(A, "yes")]), Ok((GiRank::Last, Some(A))));
-    assert_eq!(rank(&[(P, "0"), (A, "1")]), Ok((GiRank::Last, Some(A))));
-    assert_eq!(
-        rank(&[(P, "true"), (A, "junk")]),
-        Ok((GiRank::Last, Some(P)))
-    );
-    let refused: [&[(&str, &str)]; 3] = [
-        &[(P, "junk"), (A, "1")],
-        &[(P, "0"), (A, "junk")],
-        &[(P, "99999999999")],
+    assert_eq!(rank(&[]), (GiRank::Default, None));
+    assert_eq!(rank(&[(P, "0"), (A, "")]), (GiRank::Default, None));
+    assert_eq!(rank(&[(P, "1")]), (GiRank::Last, Some(P)));
+    assert_eq!(rank(&[(A, "yes")]), (GiRank::Last, Some(A)));
+    assert_eq!(rank(&[(P, "0"), (A, "1")]), (GiRank::Last, Some(A)));
+    assert_eq!(rank(&[(P, "true"), (A, "junk")]), (GiRank::Last, Some(P)));
+    let unreadable: [(&[(&str, &str)], &str, &str, u32); 3] = [
+        (&[(P, "junk"), (A, "1")], P, "PreferAccessionOverGi", 861),
+        (&[(P, "0"), (A, "junk")], A, "AvoidGi", 861),
+        (&[(P, "99999999999")], P, "PreferAccessionOverGi", 640),
     ];
-    for vars in refused {
-        let refusal = rank(vars).unwrap_err();
-        assert!(refusal.ends_with("is not supported by LOSAT"), "{refusal}");
+    for (vars, variable, param, line) in unreadable {
+        let (GiRank::Unreadable(read), Some(named)) = rank(vars) else {
+            panic!("an unreadable rank of {vars:?}");
+        };
+        assert_eq!(
+            (read.variable, read.param, named),
+            (variable, param, variable)
+        );
+        assert_eq!(read.exception.site().line, line);
     }
-    assert!(rank(&[(P, "0"), (A, "junk")])
-        .unwrap_err()
-        .starts_with("the value 'junk' of the environment variable SEQ_ID_AVOID_GI, "));
 }

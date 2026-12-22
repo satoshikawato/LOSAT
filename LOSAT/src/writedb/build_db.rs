@@ -36,7 +36,7 @@ use crate::seqdb::alias::{DbFiles, Found};
 use crate::seqdb::column::MASK_DATA_TITLE;
 use crate::seqdb::{SearchPath, SeqDbError, SeqType};
 use crate::seqid::model::ObjectId;
-use crate::seqid::rank::{best_rank_score, find_best};
+use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
 use crate::seqid::{DeflineSet, ParsedSeqId};
 use crate::utils::os_bytes::path_of_bytes;
 

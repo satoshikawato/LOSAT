@@ -12,7 +12,7 @@ use crate::seqid::accguide::parse_flags::PARTIAL_OK;
 use crate::seqid::label::{bare, bioseq_fasta, fasta};
 use crate::seqid::model::Dbtag;
 use crate::seqid::parse::parse_ids;
-use crate::seqid::rank::{find_best, text_score};
+use crate::seqid::rank::unmigrated::{find_best, text_score};
 use crate::seqid::{DeflineSet, ParsedSeqId};
 
 use super::bioseq::DbBioseq;

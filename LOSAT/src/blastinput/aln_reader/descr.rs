@@ -936,7 +936,10 @@ impl Content {
         if let Some(activity) = &prot.activity {
             parts.push(("activity", str_list(activity)));
         }
-        let best = crate::seqid::rank::find_best(ids, crate::seqid::rank::best_rank_score);
+        let best = crate::seqid::rank::unmigrated::find_best(
+            ids,
+            crate::seqid::rank::unmigrated::best_rank_score,
+        );
         let mut feat = vec![("data", choice(data_ty, "prot", seq(prot_ty, parts)))];
         if let Some(best) = best {
             feat.push((

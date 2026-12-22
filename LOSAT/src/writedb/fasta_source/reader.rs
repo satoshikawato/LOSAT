@@ -26,7 +26,7 @@ use crate::ncbi_str::{
 };
 use crate::seqid::accguide::{identify_seq_id, parse_flags, SeqIdWarning, F_NUC, F_PROT};
 use crate::seqid::model::{ObjectId, ParsedSeqId};
-use crate::seqid::rank::{best_rank_score, find_best};
+use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
 use crate::utils::byte_search::find_first;
 use crate::writedb::bioseq::SeqData;
 

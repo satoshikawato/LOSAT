@@ -11,7 +11,7 @@ use crate::report::db_subject::ParsedSubject;
 use crate::seqdb::Oid;
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
-use crate::seqid::rank::{find_best, text_score};
+use crate::seqid::rank::unmigrated::{find_best, text_score};
 
 /// The `-html` links of a run (`PairwiseConfig::html` holds them through `HtmlReport`): NCBI's
 /// formatter registry (`CAlignFormatUtil::InitConfig`, `m_Reg`, `m_Protocol`: statics, one per

@@ -18,7 +18,7 @@ use crate::seqid::accguide::{identify_seq_id, parse_flags, F_NUC, F_PROT};
 use crate::seqid::label::content;
 use crate::seqid::model::ParsedSeqId;
 use crate::seqid::parse::{parse_ids, seq_id_from_text, set_typed, SeqIdError};
-use crate::seqid::rank::{best_rank_score, find_best};
+use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
 use crate::seqid::{BlastDefline, DeflineSet};
 
 /// `GetSeqIdString` with the version.

@@ -130,7 +130,7 @@ use crate::seqid::accguide::{parse_flags, SeqIdWarning, SEQID_NOT_SET};
 use crate::seqid::label;
 use crate::seqid::model::{ObjectId, ParsedSeqId, TextseqId};
 use crate::seqid::parse::{parse_ids, seq_id_from_text, which_inverse_seq_id, SeqIdError};
-use crate::seqid::rank::{best_rank_score, find_best};
+use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbisam.cpp:45-55
 /// `ISAM_VERSION`.

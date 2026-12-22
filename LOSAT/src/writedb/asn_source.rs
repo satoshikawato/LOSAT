@@ -31,7 +31,7 @@ use crate::report::serial::object_frame::UNASSIGNED_MEMBER;
 use crate::seqid::label;
 use crate::seqid::mask_handle::{mask_handle_key, TreeHandle};
 use crate::seqid::model::ParsedSeqId;
-use crate::seqid::rank::{best_rank_score, find_best};
+use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
 fn as_choice(val: &Value) -> Option<(usize, &Value)> {
     match val {
         Value::Choice(choice, inner) => Some((usize::from(*choice), inner.as_ref())),

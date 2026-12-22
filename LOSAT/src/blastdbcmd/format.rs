@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::seqid::defline_set::{compare, Sic};
 use crate::seqid::label::{bare, fasta};
-use crate::seqid::rank::{find_best, text_score};
+use crate::seqid::rank::unmigrated::{find_best, text_score};
 use crate::seqid::{BlastDefline, DeflineSet, ParsedSeqId};
 
 use crate::report::serial::blastdb::{write_defline_document, write_defline_set_document};

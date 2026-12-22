@@ -943,7 +943,8 @@ fn acknowledged_text<'i>(
     believe: bool,
 ) -> Vec<u8> {
     let mut title = Vec::new();
-    let best = crate::seqid::rank::find_best(ids, crate::seqid::rank::text_score);
+    let best =
+        crate::seqid::rank::unmigrated::find_best(ids, crate::seqid::rank::unmigrated::text_score);
     if let Some(id) = best {
         if !matches!(id, ParsedSeqId::Local(_)) || believe {
             crate::seqid::label::bare(id, &mut title);

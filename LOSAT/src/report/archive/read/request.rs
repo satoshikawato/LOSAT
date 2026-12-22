@@ -10,7 +10,7 @@ use crate::ncbi_exception::{NcbiException, ThrowSite};
 use crate::report::serial::asn_types::table::{member, named};
 use crate::report::serial::asn_types::view::V;
 use crate::report::serial::asn_types::{members, Value, M};
-use crate::seqid::rank::{best_rank_score, find_best};
+use crate::seqid::rank::unmigrated::{best_rank_score, find_best};
 use crate::seqid::ParsedSeqId;
 
 /// The request of a search.

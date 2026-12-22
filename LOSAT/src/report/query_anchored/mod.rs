@@ -1059,7 +1059,9 @@ pub(crate) fn fill_seqid(ids: &[crate::seqid::ParsedSeqId], show_gis: bool, out:
             return;
         }
     }
-    if let Some(best) = crate::seqid::rank::find_best(ids, crate::seqid::rank::text_score) {
+    if let Some(best) =
+        crate::seqid::rank::unmigrated::find_best(ids, crate::seqid::rank::unmigrated::text_score)
+    {
         crate::seqid::label::format_label(best, true, out);
     }
 }

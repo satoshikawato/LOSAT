@@ -150,12 +150,12 @@ pub(crate) fn check_masks(masks: &[Mask]) -> Result<(), ProcessError> {
 fn query_accession(query: &Query) -> Vec<u8> {
     let is_na = query.mol != 3;
     let score = if is_na {
-        crate::seqid::rank::fasta_na_score
+        crate::seqid::rank::unmigrated::fasta_na_score
     } else {
-        crate::seqid::rank::fasta_aa_score
+        crate::seqid::rank::unmigrated::fasta_aa_score
     };
     let mut label = Vec::new();
-    if let Some(best) = crate::seqid::rank::find_best(&query.ids, score) {
+    if let Some(best) = crate::seqid::rank::unmigrated::find_best(&query.ids, score) {
         crate::seqid::label::both_version(best, &mut label);
     }
     if let Some(at) = label.iter().position(|&b| b == b':') {
@@ -640,9 +640,9 @@ pub(crate) fn process_blast_results(
             translated: None,
         };
         // NCBI reference (598d8ae6): c++/src/objects/seq/Bioseq.cpp:271-279,327-343
-        let current = crate::seqid::rank::find_best(&query.ids, |id| {
+        let current = crate::seqid::rank::unmigrated::find_best(&query.ids, |id| {
             if matches!(id, ParsedSeqId::Local(_)) {
-                crate::seqid::rank::best_rank_score(id)
+                crate::seqid::rank::unmigrated::best_rank_score(id)
             } else {
                 i32::MAX
             }

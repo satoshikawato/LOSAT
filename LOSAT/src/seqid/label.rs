@@ -7,7 +7,7 @@
 //! Each function appends to `out`; the strings are the bytes the reader gives (`seqid::ber`).
 
 use super::model::{ObjectId, ParsedSeqId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId};
-use super::rank::{find_best, text_score};
+use super::rank::unmigrated::{find_best, text_score};
 
 /// Appends `value` in decimal (`NStr::NumericToString`, `operator<<`;
 /// `utils::decimal::push_decimal`).
@@ -39,9 +39,9 @@ const FASTA_TAGS: [&[u8]; 20] = [
 /// protein, else `FastaNARank`) when that is not a GI: `gi|123|gb|ABC12345.1|`.
 pub fn bioseq_fasta(ids: &[ParsedSeqId], protein: bool, out: &mut Vec<u8>) {
     let best = if protein {
-        find_best(ids, super::rank::fasta_aa_score)
+        find_best(ids, super::rank::unmigrated::fasta_aa_score)
     } else {
-        find_best(ids, super::rank::fasta_na_score)
+        find_best(ids, super::rank::unmigrated::fasta_na_score)
     };
     let gi = ids.iter().find(|id| id.gi().is_some());
     if let Some(gi) = gi {
@@ -347,7 +347,9 @@ pub fn bare(id: &ParsedSeqId, out: &mut Vec<u8>) {
 /// registry's `LONG_SEQID`, which LOSAT refuses, unset): the `bare` label of the best id by
 /// `WorstRank` (`rank::text_score`); nothing without ids.
 pub fn seq_id_string<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>, out: &mut Vec<u8>) {
-    if let Some(best) = crate::seqid::rank::find_best(ids, crate::seqid::rank::text_score) {
+    if let Some(best) =
+        crate::seqid::rank::unmigrated::find_best(ids, crate::seqid::rank::unmigrated::text_score)
+    {
         bare(best, out);
     }
 }

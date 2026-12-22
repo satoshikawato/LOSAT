@@ -2198,9 +2198,11 @@ fn the_seq_align_formats_beside_a_split_subjects_report_write_its_own_ids() {
 // batch's record where the reports of some query batches write another database sequence's record
 // for a subject (line DBID hlb 2c-tax, review rvsx N6): `PRE_FETCH_SEQS_LIMIT=1`, `BATCH_SIZE=1`
 // and `BLASTDB=tests/seqdb/taxdb/good`, queries qp1 and qp2 in both orders (`pq_12`, `pq_21`) on
-// `xpT vpT` (taxids 10090 and 9606): outfmt 18 beside outfmt 0 or 8, and the names beside outfmt
-// 0, write their alone bytes (rows `db.hlb.ps.o2t.q12.18`, `.q21.18`, `.q12.nm`,
-// `db.hlb.bp.o2t.b1q21.18` and `.b1q12.nm`, NCBI BLAST+ 2.17.0's bytes).
+// `xpT vpT` (taxids 10090 and 9606): blastp's outfmt 18 beside outfmt 0 or 8, and the names beside
+// outfmt 0, write their alone bytes (rows `db.hlb.bp.o2t.b1q21.18`, `.b1q12.nm` and
+// `db.hlb.ps.o2t.q12.nm`, NCBI BLAST+ 2.17.0's bytes). psiblast's organism report keeps the uncut
+// hit lists, which its other formats cut after the round's PSSM, so the library searches it apart
+// (`api::run::search_groups`) and one search of the engine never holds it with them.
 #[test]
 fn the_names_and_the_organism_report_beside_a_split_subjects_report_write_its_batch_records() {
     let test =
@@ -2222,7 +2224,11 @@ fn the_names_and_the_organism_report_beside_a_split_subjects_report_write_its_ba
             "tests/db_search/multidb/pq_21.faa",
         ] {
             let argv = ["losat", program, "-query", query, "-db", database.as_str()];
-            for formats in [["0", "18"], ["8", "18"], ["0", "6 sscinames"]] {
+            let calls: &[[&str; 2]] = match program {
+                "blastp" => &[["0", "18"], ["8", "18"], ["0", "6 sscinames"]],
+                _ => &[["0", "6 sscinames"]],
+            };
+            for formats in calls {
                 assert_formats_as_alone(&argv, &formats.map(|outfmt| (outfmt, false)));
             }
         }

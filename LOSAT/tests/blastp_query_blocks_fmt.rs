@@ -2483,27 +2483,18 @@ fn a_parse_deflines_self_search_of_a_parsed_database_is_searched_in_blocks_as_in
 
 /// The multi-batch blastp rows (`BATCH_SIZE`) where blocks of one batch (`LOSAT_X_BPQBLOCK=1`)
 /// wrote other bytes than the search of all queries before review 1 of PR #2201 (line RG-X item
-/// BP-MANYQ-MEM, F1 and F2), with their manifest files: the run record of the blocks before
-/// (NCBI's data loader `m_Ids`, outfmt 5's run scope, the loads before a prefetch stop) and the
-/// run's numbering of the found queries (X7). Every blastp row with `BATCH_SIZE` (454 at this
-/// writing) is the probe that found them; it runs on ws through `db_search_fixtures.check_row`,
-/// its debug runs being too long for CI.
-const PROBE_ROWS: [(&str, &str); 23] = [
-    ("blastp.bptg.tsv", "db.bptg.pc.q1A.b1.reject"),
-    ("blastp.bptg.tsv", "db.bptg.cp.q1A.b1.reject"),
-    ("blastp.bptg.tsv", "db.bptg.pc.q1B.b1.reject"),
-    ("blastp.bptg.tsv", "db.bptg.cp.q1B.b1.reject"),
-    ("blastp.bptg.tsv", "db.bptg.pc.q1C.b1.reject"),
-    ("blastp.bptg.tsv", "db.bptg.cp.q1C.b1.reject"),
-    ("blastp.bptg.tsv", "db.bptg.pbc.q1B.b1.reject"),
+/// BP-MANYQ-MEM, F1 and F2) or after its first fix (fix round 1, the probe on ws of f4273493cc:
+/// `db.o4b2_10.bp.pshare.6qe.b1`), and whose blocks write the bytes of the search of all queries,
+/// with their manifest files: the run record of the blocks before (NCBI's data loader `m_Ids`,
+/// outfmt 5's run scope, the loads before a prefetch stop) and the run's numbering of the found
+/// queries (X7). Every blastp row with `BATCH_SIZE` (454 at this writing) is the probe that found
+/// them; it runs on ws through `db_search_fixtures.check_row`, its debug runs being too long for CI.
+const PROBE_ROWS: [(&str, &str); 14] = [
     ("blastp.hlb.tsv", "db.hlb.bp.o3.b1.0"),
     ("blastp.hr2.tsv", "db.hr2.bp.f1.0"),
     ("blastp.hr2.tsv", "db.hr2.bp.gmi3.b1.6.reject"),
     ("blastp.ldo.tsv", "db.ldo.bp.query2.5"),
-    ("blastp.ldo.tsv", "db.ldo.bp.loaded.6"),
-    ("blastp.ldo.tsv", "db.ldo.bp.offread.6"),
-    ("blastp.pfb.tsv", "db.pfb.bp.h2.6.reject"),
-    ("blastp.pfb.tsv", "db.pfb.bp.h2ctl.6.reject"),
+    ("blastp.o4b2_10.tsv", "db.o4b2_10.bp.pshare.6qe.b1"),
     ("blastp.pfo.tsv", "db.pfo.bp.xml.scope.21.5"),
     ("blastp.pfo.tsv", "db.pfo.bp.xml.held.weak.b1.5"),
     ("blastp.pfo.tsv", "db.pfo.bp.xml.held.type.b1.5"),
@@ -2511,20 +2502,32 @@ const PROBE_ROWS: [(&str, &str); 23] = [
     ("blastp.x7.tsv", "db.x7.bp.qid2.b1.f5.reject"),
     ("blastp.x7.tsv", "db.x7.bp.b2.bs1.f6.reject"),
     ("blastp.x7.tsv", "db.x7.bp.case2.b1.f6.reject"),
+    ("blastp.x7.tsv", "db.x7.bp.tax.b1.f5.reject"),
     ("blastp.x7.tsv", "db.x7.bp.tax.n2.f5"),
 ];
 
 /// The rejection rows of the same probe whose blocks of one batch write, by decision X-98-1, the
 /// reports and messages of the blocks before the refusing block, where the search of all queries
-/// refuses before its first byte (review 1 of PR #2201, "X-98-1 visible change").
-const X_98_1_ROWS: [(&str, &str); 7] = [
+/// refuses before its first byte (review 1 of PR #2201, "X-98-1 visible change", and the rows whose
+/// refusal the first fix of F1 brought back in a later block).
+const X_98_1_ROWS: [(&str, &str); 17] = [
+    ("blastp.bptg.tsv", "db.bptg.pc.q1A.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1A.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.pc.q1B.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1B.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.pc.q1C.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.cp.q1C.b1.reject"),
+    ("blastp.bptg.tsv", "db.bptg.pbc.q1B.b1.reject"),
+    ("blastp.ldo.tsv", "db.ldo.bp.loaded.6"),
+    ("blastp.ldo.tsv", "db.ldo.bp.offread.6"),
+    ("blastp.pfb.tsv", "db.pfb.bp.h2.6.reject"),
+    ("blastp.pfb.tsv", "db.pfb.bp.h2ctl.6.reject"),
     ("blastp.tsv", "db.tm.bp.cachegi.q2b1.6.reject"),
     ("blastp.tsv", "db.tm.bp.cachegi.q2b1.lim0.6.reject"),
     ("blastp.tsv", "db.tm.bp.gi21.q2b1.6.reject"),
     ("blastp.o4b2_10.tsv", "db.o4b2_10.bp.pslotscope.b1.5.reject"),
     ("blastp.tchar.tsv", "db.tchar.blastp.fam.aba.r6t"),
     ("blastp.tchar.tsv", "db.tchar.blastp.h1.vol.r6t"),
-    ("blastp.x7.tsv", "db.x7.bp.tax.b1.f5.reject"),
 ];
 
 // The rows of `PROBE_ROWS` and `X_98_1_ROWS` in blocks of one batch (`LOSAT_X_BPQBLOCK=1`) and in
@@ -2532,8 +2535,8 @@ const X_98_1_ROWS: [(&str, &str); 7] = [
 // expectations on ws), at one thread: each run exits with the row's status. A row of `PROBE_ROWS`
 // writes in blocks the stdout and stderr of the search of all queries, and a row of kind `ncbi`
 // also NCBI's frozen stdout and stderr. A row of `X_98_1_ROWS` writes in blocks the stdout of the
-// search of all queries after the reports of the blocks before (more bytes), and its stderr ends
-// with that search's stderr (the refusal) after those blocks' messages.
+// search of all queries after the reports of the blocks before (more bytes), and the stderr of
+// that search with those blocks' messages ahead of its refusal.
 #[test]
 fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries() {
     let probe = PROBE_ROWS.iter().map(|row| (row, false));
@@ -2550,9 +2553,22 @@ fn blocks_of_one_batch_write_the_multi_batch_rows_as_the_search_of_all_queries()
                 blocks.1.len() > all.1.len() && blocks.1.starts_with(&all.1),
                 "{row_id}: the stdout of the blocks is not the reports before and that of =0"
             );
+            // The refusal is `=0`'s stderr from its last line that starts with `Error: `; the
+            // lines before it are the run's messages before any batch (such as the warning of a
+            // `-max_target_seqs` below 5), which the blocks write first too, then the messages of
+            // the blocks before (such as their prefetches' taxonomy texts), then the refusal.
+            let refusal_at = all
+                .2
+                .windows(8)
+                .rposition(|line| line == b"\nError: ")
+                .map_or(0, |at| at + 1);
+            let (before, refusal) = all.2.split_at(refusal_at);
             assert!(
-                !all.2.is_empty() && blocks.2.ends_with(&all.2),
-                "{row_id}: the stderr of the blocks does not end with that of =0: {}",
+                refusal.starts_with(b"Error: ")
+                    && blocks.2.starts_with(before)
+                    && blocks.2.ends_with(refusal),
+                "{row_id}: the stderr of the blocks is not that of =0 with the messages of the \
+                 blocks before ahead of its refusal: {}",
                 stderr(&blocks)
             );
             continue;

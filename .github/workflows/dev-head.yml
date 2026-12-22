@@ -12,10 +12,10 @@ name: Dev head
 #   reports it, as nightly.yml's job `dev` does. A head whose run failed is not started again: the
 #   job stays red until someone reruns that run or dev moves on.
 # - After that job, job `engine` starts web.yml on dev (the same way) when the release `web-engine`
-#   has no archive of the engine of dev's head and no run of web.yml on dev is under way. The
+#   has no archive of the engine of dev's head and no run of web.yml on that head is under way. The
 #   build of https://losat.app needs that archive once the head is in main (web/deploy/README.md),
-#   and only a push run of web.yml makes it by itself. A head whose run left none is not started
-#   again: the job fails until someone reruns that run or dev's engine is in the release.
+#   and only a push run of web.yml makes it by itself. A head whose run failed is not started
+#   again: the job stays red until the archive is there (someone reran that run) or dev moves on.
 # - After each run of ci.yml that ends, on any branch (workflow_run), and every ten minutes as a
 #   backup (job `quick`), it starts dev-quick.yml on dev (the same way) when dev's head has no run
 #   of it, whatever that run's result, and fails for each run of dev-quick.yml on dev that ended
@@ -116,7 +116,7 @@ jobs:
 
   engine:
     name: check the web engine of dev
-    # On the triggers of `ci`, whose condition is the only one that names them, whatever its result.
+    # On the triggers of `ci`, whatever its result: only the `if:` of `ci` names them.
     needs: ci
     if: >-
       ${{ !cancelled() && needs.ci.result != 'skipped' &&
@@ -147,9 +147,9 @@ jobs:
     name: check the head of dev, light
     # The last job of the run: the end of the run is about the time of its list below. `ci` and
     # `engine` are skipped on a workflow_run and on the ten-minute tick, and may fail:
-    # `!cancelled()` runs this job in those cases. Not for a run of ci.yml that Dependabot started: GitHub may give
-    # such a workflow_run Dependabot's read-only token (not tested). A run whose jobs are all
-    # skipped ends `skipped` and is not a look, so the next look covers its window.
+    # `!cancelled()` runs this job in those cases. Not for a run of ci.yml that Dependabot started:
+    # GitHub may give such a workflow_run Dependabot's read-only token (not tested). A run whose
+    # jobs are all skipped ends `skipped` and is not a look, so the next look covers its window.
     needs: [ci, engine]
     if: >-
       ${{ !cancelled() &&

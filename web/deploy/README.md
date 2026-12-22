@@ -34,9 +34,9 @@ request may have `dev` itself as its head: the workflow then skips the pushes to
 made. Old archives are deleted; that of `main` and the newest 500 stay.
 
 GitHub starts no run for a merge that Auto-merge made. Dev head (`.github/workflows/dev-head.yml`, job
-`engine`) therefore looks every four hours, and starts the Web workflow on `dev` when the engine of its
-newest commit has no archive. It fails when a run on that commit has ended without one. An engine that came
-and went between two looks has none.
+`engine`) therefore looks at the newest commit of `dev`, every four hours at most (GitHub drops many of these
+starts), and starts the Web workflow on `dev` when the engine of that commit has no archive. It fails when a
+run on that commit has failed. An engine that came and went between two looks has no archive.
 
 The release was made by hand, once; the job only adds to it and fails when it is missing. To make it again
 (its text says that it is not a LOSAT release), then fill it with a run of the Web workflow on `main` with
@@ -57,11 +57,11 @@ stays as it is.
 
 ### Before a merge into `main`
 
-The first line prints the name of the archive that a commit needs; the second prints it again if the release
-has it:
+In a checkout of the commit, the first line prints the name of the archive that it needs; the second prints
+the name again if the release has it:
 
-    name=engine-$(node web/deploy/engine.mjs key <commit> | cut -c1-32).tar.gz; echo "$name"
-    gh release view web-engine --json assets --jq '.assets[].name' | grep -Fx "$name"
+    name=engine-$(node web/deploy/engine.mjs key | cut -c1-32).tar.gz; echo "$name"
+    gh release view web-engine --json assets --jq '.assets[] | select(.state == "uploaded").name' | grep -Fx "$name"
 
 If it is missing, start the Web workflow on the branch that goes into `main`, with the input
 `engine_archive` ticked, and merge when its job `engine-archive` has passed.

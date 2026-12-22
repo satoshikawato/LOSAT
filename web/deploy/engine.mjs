@@ -247,29 +247,30 @@ export async function publishEngine(root, dir, { wait = 20_000 } = {}) {
 
 /**
  * Starts the Web workflow on dev when the release has no archive of the engine of HEAD, dev's newest commit, and no run
- * on dev is under way. A push to dev leaves the archive, but GitHub starts no run for a merge that Auto-merge made.
+ * of that commit is under way. A push to dev leaves the archive, but GitHub starts no run for a merge that Auto-merge made.
  */
 export function requestEngine(root) {
   const name = archiveName(engineKey(root));
   const head = git(root, 'rev-parse', 'HEAD').trim();
   // The runs before the files: a run that ends between the two questions has left its archive by the second one.
   const runs = JSON.parse(
-    gh('run', 'list', '--repo', ENGINE_REPOSITORY, '--workflow', 'web.yml', '--branch', 'dev', '--limit', '20', '--json', 'event,headSha,status,url'),
-  ).filter(({ event }) => event === 'push' || event === 'workflow_dispatch');
+    gh('run', 'list', '--repo', ENGINE_REPOSITORY, '--workflow', 'web.yml', '--branch', 'dev', '--limit', '100', '--json', 'conclusion,event,headSha,status,url'),
+  ).filter(({ event, headSha }) => headSha === head && (event === 'push' || event === 'workflow_dispatch'));
   if (listAssets(releaseId()).some((asset) => asset.name === name && asset.state === 'uploaded')) {
     console.log(`${name} is in the release ${ENGINE_RELEASE} already`);
     return;
   }
-  // One at a time, whatever its commit: a run builds all of LOSAT Web, and the next look sees what is still missing.
+  // A run of an older commit does not count: its engine may be another one.
   const underWay = runs.find(({ status }) => status !== 'completed');
   if (underWay) {
-    console.log(`${name} is missing; a run of the Web workflow on dev is under way: ${underWay.url}`);
+    console.log(`${name} is missing; the Web workflow is under way on dev (${head.slice(0, 9)}): ${underWay.url}`);
     return;
   }
-  const ended = runs.find(({ headSha }) => headSha === head);
-  if (ended) {
+  // A run that passed without leaving the archive was not asked for it (started by hand without the input).
+  const failed = runs.find(({ conclusion }) => conclusion !== 'success');
+  if (failed) {
     throw new Error(
-      `The Web workflow ran on dev (${head.slice(0, 9)}) and left no ${name} in the release ${ENGINE_RELEASE}: ${ended.url}\n` +
+      `The Web workflow ended '${failed.conclusion}' on dev (${head.slice(0, 9)}) and left no ${name} in the release ${ENGINE_RELEASE}: ${failed.url}\n` +
         'It is not started again. Re-run its failed jobs, or run it by hand on dev with the input engine_archive.',
     );
   }

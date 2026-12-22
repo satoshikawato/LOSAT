@@ -141,11 +141,17 @@ impl ReportSequences for AnchoredSequences<'_> {
             .map(|held| held.aa_len as u64)
     }
 
-    fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
+    fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) -> crate::seqid::rank::PrintedRank {
         record_label(&self.queries.records[q_idx], self.show_gis, out);
+        crate::seqid::rank::PrintedRank::none()
     }
 
-    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+        out: &mut Vec<u8>,
+    ) -> crate::seqid::rank::PrintedRank {
         match self.names {
             // A database sequence: the found query's record where the scope of the query finds
             // one (its Bioseq's Seq-ids, `HeldLetters::found_records`; a subject whose description
@@ -172,7 +178,10 @@ impl ReportSequences for AnchoredSequences<'_> {
             SubjectNames::Records(records) => {
                 match self.held.found_records().record(q_idx, s_idx) {
                     Some(found) => found.anchored_label(out),
-                    None => record_label(&records[s_idx as usize], self.show_gis, out),
+                    None => {
+                        record_label(&records[s_idx as usize], self.show_gis, out);
+                        crate::seqid::rank::PrintedRank::none()
+                    }
                 }
             }
         }

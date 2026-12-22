@@ -118,6 +118,14 @@ impl Ranking {
     fn first(self) -> bool {
         matches!(self, Ranking::FirstDefault | Ranking::FirstLast)
     }
+
+    /// The rank of a `gi` that the fields were made with, as a rank read already.
+    fn made(self) -> Ranked {
+        match self.rank() {
+            GiRank::Last => Ranked::Last,
+            GiRank::Default | GiRank::Unreadable(_) => Ranked::Default,
+        }
+    }
 }
 
 /// Whether one of `ids` is a `gi`, the only id whose score the rank of a `gi` moves
@@ -130,6 +138,13 @@ impl BelievedIds {
     /// The ids `ids` of a record, ranked with the run's rank of a `gi` (`seqid::rank::read`).
     pub(crate) fn new(ids: Vec<ParsedSeqId>, strand: SeqLocStrand) -> Self {
         Self::ranked_as(ids, false, strand)
+    }
+
+    /// The rank of a `gi` with which the fields that rank the ids were made (`ranked`), read at
+    /// the input: a report's other texts of these ids rank with it and read nothing of the run
+    /// (`report::query_anchored::seq_id_label`).
+    pub(crate) fn made_rank(&self) -> Ranked {
+        self.ranking.made()
     }
 
     /// Records the molecule `CFastaReader::xSetSeqMol` inferred from the defline's parsed ids

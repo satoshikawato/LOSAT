@@ -11,7 +11,7 @@ use crate::report::db_subject::ParsedSubject;
 use crate::seqdb::Oid;
 use crate::seqid::label;
 use crate::seqid::model::{Dbtag, ObjectId, ParsedSeqId};
-use crate::seqid::rank::unmigrated::{find_best, text_score};
+use crate::seqid::rank::{find_best, settled, text_score_with, Ranked};
 
 /// The `-html` links of a run (`PairwiseConfig::html` holds them through `HtmlReport`): NCBI's
 /// formatter registry (`CAlignFormatUtil::InitConfig`, `m_Reg`, `m_Protocol`: statics, one per
@@ -128,6 +128,9 @@ impl HtmlReport {
         posts: &mut Vec<HtmlPost>,
     ) -> io::Result<(Vec<u8>, Vec<u8>)> {
         let own;
+        // A subject without parsed Seq-ids has a local or `gnl|BL_ORD_ID` id alone, no `gi`, so
+        // its rank reads nothing.
+        let made = parsed.map_or_else(settled, ParsedSubject::made_rank);
         let (ids, display, gi, taxid) = match parsed {
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:388-394
             // An empty Bioseq handle leaves the row without links.
@@ -160,7 +163,7 @@ impl HtmlReport {
             place: LinkPlace::Description,
             taxid,
         };
-        let link = id_url(ids, &info, &self.links, posts)?;
+        let link = id_url(ids, made, &info, &self.links, posts)?;
         let mut score = Vec::new();
         if !caught {
             score_link(gi, &accession, &mut score);
@@ -213,8 +216,9 @@ impl HtmlHeading<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2413-2449
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2209-2221, 2265-2271
     /// The id of one line of the heading after its `>` or space: the link of the id list `ids` (a
-    /// definition line's, or a `-subject` Bioseq's) with `heading_label` of `display` (their
-    /// `WorstRank`-best id) as the accession, the line's taxid `taxid` (0 for a `-subject` Bioseq)
+    /// definition line's, or a `-subject` Bioseq's; ranked with `made`, `id_url`) with
+    /// `heading_label` of `display` (their `WorstRank`-best id) as the accession, the line's taxid
+    /// `taxid` (0 for a `-subject` Bioseq)
     /// and the heading's rank, then the plain id text (`id_text`), `</a>` after a link, and the
     /// anchor (`anchor` of the line's GI `gi`, with the version for a definition line,
     /// `with_version`). Returns the line's id label (`aln_vec_info->id_label`: the GI, else the
@@ -225,6 +229,7 @@ impl HtmlHeading<'_> {
     pub(crate) fn line_id(
         &self,
         ids: &[ParsedSeqId],
+        made: Ranked,
         display: &ParsedSeqId,
         gi: i64,
         taxid: i32,
@@ -241,7 +246,13 @@ impl HtmlHeading<'_> {
             place: LinkPlace::Heading,
             taxid,
         };
-        let link = id_url(ids, &info, &self.report.links, &mut self.posts.borrow_mut())?;
+        let link = id_url(
+            ids,
+            made,
+            &info,
+            &self.report.links,
+            &mut self.posts.borrow_mut(),
+        )?;
         out.extend_from_slice(&link);
         id_text(out);
         if !link.is_empty() {
@@ -279,7 +290,9 @@ impl HtmlHeading<'_> {
             }
         };
         out.push(b'>');
-        self.line_id(std::slice::from_ref(id), id, 0, 0, true, |_| {}, out)?;
+        // A local or `gnl|BL_ORD_ID` id, no `gi`: its rank reads nothing.
+        let made = settled();
+        self.line_id(std::slice::from_ref(id), made, id, 0, 0, true, |_| {}, out)?;
         out.push(b' ');
         Ok(())
     }
@@ -411,8 +424,16 @@ fn rid(place: LinkPlace) -> &'static [u8] {
 /// (`HtmlPost::InitConfig`, added to `posts`, whose text the report's writer writes at the URL's
 /// place: the posts of the run's first call), and a malformed file's
 /// exception is the `io::Error` of every call (§1.9 of SURVEY_T4).
+///
+/// The best id is ranked with `made`, a rank read already (the subject's made rank,
+/// `ParsedSubject::made_rank`): the printing of a link that ranks a `gi` comes after the read of
+/// the run's rank that its row or heading made first (`DescriptionLabel::read`,
+/// `ParsedSubject::heading_rank` and the read of each line's ids in `ParsedSubject::heading`),
+/// as NCBI's `GetIDUrlGen` ranks the ids after `x_FillDeflineAndId` and `x_FillAlnDispParams`
+/// ranked them, so no read of the run's rank is left here.
 pub fn id_url(
     ids: &[ParsedSeqId],
+    made: Ranked,
     info: &SeqUrlInfo<'_>,
     links: &HtmlLinks,
     posts: &mut Vec<HtmlPost>,
@@ -421,7 +442,8 @@ pub fn id_url(
     let url = if has_text_seq_id(ids) {
         entrez_url(info, links)?
     } else {
-        match find_best(ids, text_score) {
+        let Ok(best) = find_best(ids, |id| text_score_with(made, id));
+        match best {
             Some(best @ ParsedSeqId::General(dbtag)) if dbtag.db.eq_ignore_ascii_case(b"TI") => {
                 // `GetGnlID`: the tag (`format_label`'s form of a `general` id).
                 let mut val = Vec::new();

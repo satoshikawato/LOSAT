@@ -837,6 +837,14 @@ pub(crate) trait Sequences {
     /// Appends the label of `seq`'s rows (`x_FillSeqid` without `eShowBlastStyleId`).
     fn label(&self, seq: SeqKey, out: &mut Vec<u8>);
 
+    /// `label`, and the read of the run's rank that the label's making makes in NCBI's
+    /// `x_PrepareRowData` (`fill_seqid`): none where the ids were ranked at a search's load or
+    /// input; blast_formatter's ranks as it prints (`ReportSequences::subject_label`).
+    fn label_read(&self, seq: SeqKey, out: &mut Vec<u8>) -> crate::seqid::rank::PrintedRank {
+        self.label(seq, out);
+        crate::seqid::rank::PrintedRank::none()
+    }
+
     /// Appends the masks of `seq`: the query's `TMaskedQueryRegions`, a subject's of
     /// `GetSubjectMasks` (inclusive, 0-based, in the records), each with its frame (`Mask`).
     fn masks(&self, seq: SeqKey, out: &mut Vec<Mask>);
@@ -885,11 +893,20 @@ pub(crate) trait ReportSequences: Sync {
         None
     }
 
-    fn query_label(&self, q_idx: usize, out: &mut Vec<u8>);
+    /// The label of query `q_idx`'s rows and the read of the run's rank that its making makes
+    /// (`Sequences::label_read`), as `subject_label`.
+    fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) -> crate::seqid::rank::PrintedRank;
 
     /// The label of subject `s_idx`'s rows in query `q_idx`'s section (`x_FillSeqid` of the
-    /// Bioseq that the scope of that query gives for its Seq-align id, as `subject_letters`).
-    fn subject_label(&self, q_idx: usize, s_idx: u32, out: &mut Vec<u8>);
+    /// Bioseq that the scope of that query gives for its Seq-align id, as `subject_letters`), and
+    /// the read of the run's rank that its making makes (`fill_seqid`): none in the search
+    /// programs, whose ranks were read at their loads and inputs.
+    fn subject_label(
+        &self,
+        q_idx: usize,
+        s_idx: u32,
+        out: &mut Vec<u8>,
+    ) -> crate::seqid::rank::PrintedRank;
     fn query_masks(&self, q_idx: usize, out: &mut Vec<Mask>);
     fn subject_masks(&self, q_idx: usize, s_idx: u32, out: &mut Vec<Mask>);
 
@@ -911,7 +928,9 @@ pub(crate) trait ReportSequences: Sync {
     /// The letters, label and masks of a query row of another sequence (`SeqKey::Row`), which
     /// only `hsp_query` gives.
     fn row_letters(&self, _row: u32, _from: u64, _to: u64, _out: &mut Vec<u8>) {}
-    fn row_label(&self, _row: u32, _out: &mut Vec<u8>) {}
+    fn row_label(&self, _row: u32, _out: &mut Vec<u8>) -> crate::seqid::rank::PrintedRank {
+        crate::seqid::rank::PrintedRank::none()
+    }
     fn row_masks(&self, _q_idx: usize, _row: u32, _out: &mut Vec<Mask>) {}
     /// The Seq-id of such a row in the Seq-aligns (the query id of its first Seq-align, which
     /// `CAlnMix` keeps for the sequence), which `Sequences::rows_match` compares.
@@ -996,6 +1015,10 @@ impl Sequences for OfQuery<'_> {
     }
 
     fn label(&self, seq: SeqKey, out: &mut Vec<u8>) {
+        let _ = self.label_read(seq, out);
+    }
+
+    fn label_read(&self, seq: SeqKey, out: &mut Vec<u8>) -> crate::seqid::rank::PrintedRank {
         match seq {
             SeqKey::Query => self.sequences.query_label(self.q_idx, out),
             SeqKey::Subject(s_idx) => self.sequences.subject_label(self.q_idx, s_idx, out),
@@ -1051,7 +1074,17 @@ pub(crate) fn database_seq_id(
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:4545-4572
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:914-930
 /// (`CSeq_id::eContent` is 1, passed as `with_version` true; `seqid::label::format_label`.)
-pub(crate) fn fill_seqid(ids: &[crate::seqid::ParsedSeqId], show_gis: bool, out: &mut Vec<u8>) {
+///
+/// The best id is ranked with `rank`, a rank read already: a search's (read at its load or
+/// input), or blast_formatter's settled rank that notes whether the label ranked a `gi`
+/// (`SubjectRank::made_noting`), whose printing then reads the run's rank (`label_read`): the
+/// `FindBestChoice` of `x_FillSeqid`, which `-show_gis` passes over for a Bioseq with a GI.
+pub(crate) fn fill_seqid<R: crate::seqid::rank::RankSource<Error = std::convert::Infallible>>(
+    ids: &[crate::seqid::ParsedSeqId],
+    show_gis: bool,
+    rank: R,
+    out: &mut Vec<u8>,
+) {
     if show_gis {
         let gi = crate::seqid::label::first_gi(ids);
         if gi > 0 {
@@ -1059,9 +1092,9 @@ pub(crate) fn fill_seqid(ids: &[crate::seqid::ParsedSeqId], show_gis: bool, out:
             return;
         }
     }
-    if let Some(best) =
-        crate::seqid::rank::unmigrated::find_best(ids, crate::seqid::rank::unmigrated::text_score)
-    {
+    let Ok(best) =
+        crate::seqid::rank::find_best(ids, |id| crate::seqid::rank::text_score_with(rank, id));
+    if let Some(best) = best {
         crate::seqid::label::format_label(best, true, out);
     }
 }
@@ -1088,7 +1121,9 @@ pub(crate) fn query_record_letters(
 }
 
 /// The label of the rows of a FASTA record read as a query or a `-subject` subject: its Seq-ids
-/// with `-parse_deflines` (`fill_seqid`), else its local id (`Query_N`, `Subject_N`).
+/// with `-parse_deflines` (`fill_seqid`, with the rank that ranked them at the input,
+/// `BelievedIds::made_rank`, so the label reads nothing), else its local id (`Query_N`,
+/// `Subject_N`).
 pub(crate) fn record_label(
     record: &crate::blastinput::fasta_reader::FastaRecord,
     show_gis: bool,
@@ -1106,7 +1141,7 @@ pub(crate) fn seq_id_label(
     out: &mut Vec<u8>,
 ) {
     match believed {
-        Some(ids) => fill_seqid(&ids.ids, show_gis, out),
+        Some(ids) => fill_seqid(&ids.ids, show_gis, ids.made_rank(), out),
         None => seq_id.sam_name(out),
     }
 }
@@ -1115,17 +1150,22 @@ pub(crate) fn seq_id_label(
 /// (`ParsedSubject::anchored_label`), else `gnl|BL_ORD_ID|<oid>`, whose label is the tag
 /// (`GetLabel` of a `general` id, `fill_seqid`): its OID in the opened database, not its ordinal id
 /// where a list or an alias range leaves sequences out (`seqdb::Oid`, as
-/// `report::record::SubjectNames::Database`; review 3 of line RG T3a, D2).
+/// `report::record::SubjectNames::Database`; review 3 of line RG T3a, D2). Returns the read of
+/// the run's rank that the label's making makes (`ParsedSubject::anchored_label`; none for
+/// `gnl|BL_ORD_ID|<oid>`).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbvol.cpp:2231-2236
 pub(crate) fn database_label(
     parsed: Option<&crate::report::db_subject::ParsedSubject>,
     oid: crate::seqdb::Oid,
     out: &mut Vec<u8>,
-) {
+) -> crate::seqid::rank::PrintedRank {
     match parsed {
         Some(parsed) => parsed.anchored_label(out),
-        None => out.extend_from_slice(oid.get().to_string().as_bytes()),
+        None => {
+            out.extend_from_slice(oid.get().to_string().as_bytes());
+            crate::seqid::rank::PrintedRank::none()
+        }
     }
 }
 
@@ -1339,6 +1379,33 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
     sequences: &dyn Sequences,
     decoration: &D,
 ) -> io::Result<()> {
+    // A search's labels read no rank (`Sequences::label_read`): a failed read here would be
+    // LOSAT's error, which the section returns, not a silent loss.
+    write_section_posting(
+        writer,
+        (view, line_length),
+        hsps,
+        sequences,
+        decoration,
+        &mut |error, _| Err(error.into_io_error()),
+    )
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2096-2111
+// NCBI reference (598d8ae6): c++/include/corelib/impl/ncbi_param_impl.hpp:448-463
+/// `write_decorated_section` whose rows' labels can make the run's first read of its rank
+/// (`Sequences::label_read`: blast_formatter's, which ranks as it prints): a failed read posts
+/// inside `x_FillSeqid` (`rank_post`, the writer's `query_warnings::ReportPlace::Rank`), and the
+/// group's `try` catches it, so NCBI writes nothing more of the group (its `For reading frame`
+/// heading stays) and goes on with the next; every later read of the run succeeds.
+pub(crate) fn write_section_posting<W: Write + ?Sized, D: super::pairwise::RowDecoration>(
+    writer: &mut W,
+    (view, line_length): (View, usize),
+    hsps: &Hsps,
+    sequences: &dyn Sequences,
+    decoration: &D,
+    rank_post: &mut dyn FnMut(crate::seqid::rank::RankError, &mut W) -> io::Result<()>,
+) -> io::Result<()> {
     if hsps.is_empty() {
         return writer.write_all(b"\n");
     }
@@ -1374,7 +1441,14 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
             {
                 continue
             }
-            rows => rows?,
+            Err(error) => match crate::seqid::rank::RankError::of_io_error(&error) {
+                Some(&rank) => {
+                    rank_post(rank, writer)?;
+                    continue;
+                }
+                None => return Err(error),
+            },
+            Ok(rows) => rows,
         };
         display_rows(writer, &map, view, line_length, rows, sequences, decoration)?;
     }
@@ -1748,7 +1822,10 @@ fn prepare_rows(
         data.sequence.push(std::mem::take(&mut string.buffer));
         data.strings.push(string);
         let mut label = Vec::new();
-        sequences.label(key, &mut label);
+        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1363-1364
+        // `x_FillSeqid` ranks the row's ids after its letters: a failed read of the run's rank
+        // throws to the group's `try` (`write_section_posting`).
+        sequences.label_read(key, &mut label).read_io()?;
         data.max_id_len = data.max_id_len.max(label.len());
         data.labels.push(label);
         let max_cood = map.seq_start(row).max(map.seq_stop(row));

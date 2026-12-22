@@ -5176,17 +5176,24 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: &super::x_pairwise_par::QueryGroup<'_>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        write_anchored_section(writer, self.config, self.anchored, q_idx, |sequences| {
-            blastp_section_hsps(
-                self.report.num_alignments,
-                group,
-                (self.parsed_subjects, self.found, Some(self.loads)),
-                |s_idx| sequences.subject_is_query(q_idx, s_idx),
-                |hsp| sequences.hsp_query(q_idx, hsp),
-                self.config.nucleotide_rows(),
-            )
-        })
+        write_anchored_section(
+            writer,
+            self.config,
+            self.anchored,
+            (q_idx, place),
+            |sequences| {
+                blastp_section_hsps(
+                    self.report.num_alignments,
+                    group,
+                    (self.parsed_subjects, self.found, Some(self.loads)),
+                    |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                    |hsp| sequences.hsp_query(q_idx, hsp),
+                    self.config.nucleotide_rows(),
+                )
+            },
+        )
     }
 
     fn foot<W: crate::report::ostream::ReportWrite>(
@@ -6933,16 +6940,23 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: &super::x_pairwise_par::QueryGroup<'_>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        write_anchored_section(writer, self.config, self.anchored, q_idx, |sequences| {
-            blastn_section_hsps(
-                self.report.num_alignments,
-                group,
-                (&self.report.parsed_subjects, self.found, Some(self.loads)),
-                |s_idx| sequences.subject_is_query(q_idx, s_idx),
-                |hsp| sequences.hsp_query(q_idx, hsp),
-            )
-        })
+        write_anchored_section(
+            writer,
+            self.config,
+            self.anchored,
+            (q_idx, place),
+            |sequences| {
+                blastn_section_hsps(
+                    self.report.num_alignments,
+                    group,
+                    (&self.report.parsed_subjects, self.found, Some(self.loads)),
+                    |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                    |hsp| sequences.hsp_query(q_idx, hsp),
+                )
+            },
+        )
     }
 
     fn foot<W: crate::report::ostream::ReportWrite>(
@@ -6971,7 +6985,7 @@ fn write_anchored_section<W: Write>(
     writer: &mut W,
     config: &PairwiseConfig,
     anchored: Option<&dyn super::query_anchored::ReportSequences>,
-    q_idx: usize,
+    (q_idx, place): (usize, super::query_warnings::ReportHook<'_, '_, W>),
     hsps_of: impl FnOnce(&dyn super::query_anchored::ReportSequences) -> super::query_anchored::Hsps,
 ) -> io::Result<()> {
     let (PairwiseView::QueryAnchored { identity, anchored }, Some(sequences)) =
@@ -7006,16 +7020,22 @@ fn write_anchored_section<W: Write>(
     // A query row whose Bioseq is of the other molecule (`ReportSequences::other_query_row`):
     // the merge mixes both kinds (`query_anchored::aln_mix::merge`).
     hsps.set_other_query_rows(|query| sequences.other_query_row(q_idx, query));
-    super::query_anchored::write_section(
+    // A row's label can make the run's first read of its rank (blast_formatter's,
+    // `query_anchored::Sequences::label_read`): its failure posts where NCBI's read does.
+    super::query_anchored::write_section_posting(
         writer,
-        super::query_anchored::View {
-            identity,
-            anchored,
-            html: config.html.is_some(),
-        },
-        config.line_length,
+        (
+            super::query_anchored::View {
+                identity,
+                anchored,
+                html: config.html.is_some(),
+            },
+            config.line_length,
+        ),
         &hsps,
         &of_query,
+        &PlainRows,
+        &mut |error, writer| place.at(super::query_warnings::ReportPlace::Rank(error), writer),
     )
 }
 
@@ -7676,18 +7696,25 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: &super::x_pairwise_par::QueryGroup<'_>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         // The query record's length (`Length=`), also with `-query_loc`.
         let query_length = self.queries[q_idx].query_length;
-        write_anchored_section(writer, self.config, self.anchored, q_idx, |sequences| {
-            tblastx_section_hsps(
-                self.report.num_alignments,
-                group,
-                (&self.report.parsed_subjects, Some(self.loads)),
-                |s_idx| sequences.subject_is_query(q_idx, s_idx),
-                query_length,
-            )
-        })
+        write_anchored_section(
+            writer,
+            self.config,
+            self.anchored,
+            (q_idx, place),
+            |sequences| {
+                tblastx_section_hsps(
+                    self.report.num_alignments,
+                    group,
+                    (&self.report.parsed_subjects, Some(self.loads)),
+                    |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                    query_length,
+                )
+            },
+        )
     }
 
     fn foot<W: crate::report::ostream::ReportWrite>(
@@ -8129,15 +8156,22 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: &super::x_pairwise_par::QueryGroup<'_>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        write_anchored_section(writer, self.config, self.anchored, q_idx, |sequences| {
-            tblastn_section_hsps(
-                self.report.num_alignments,
-                group,
-                (self.parsed_subjects, Some(self.loads)),
-                |s_idx| sequences.subject_is_query(q_idx, s_idx),
-            )
-        })
+        write_anchored_section(
+            writer,
+            self.config,
+            self.anchored,
+            (q_idx, place),
+            |sequences| {
+                tblastn_section_hsps(
+                    self.report.num_alignments,
+                    group,
+                    (self.parsed_subjects, Some(self.loads)),
+                    |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                )
+            },
+        )
     }
 
     fn foot<W: crate::report::ostream::ReportWrite>(
@@ -8702,18 +8736,25 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: &super::x_pairwise_par::QueryGroup<'_>,
+        place: super::query_warnings::ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
-        write_anchored_section(writer, self.config, self.anchored, q_idx, |sequences| {
-            blastx_section_hsps(
-                self.options.num_alignments,
-                group,
-                (
-                    self.database_parsed(),
-                    self.database.is_some().then_some(self.loads),
-                ),
-                |s_idx| sequences.subject_is_query(q_idx, s_idx),
-            )
-        })
+        write_anchored_section(
+            writer,
+            self.config,
+            self.anchored,
+            (q_idx, place),
+            |sequences| {
+                blastx_section_hsps(
+                    self.options.num_alignments,
+                    group,
+                    (
+                        self.database_parsed(),
+                        self.database.is_some().then_some(self.loads),
+                    ),
+                    |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                )
+            },
+        )
     }
 
     fn foot<W: crate::report::ostream::ReportWrite>(

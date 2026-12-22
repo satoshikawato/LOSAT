@@ -833,6 +833,7 @@ pub(crate) trait QuerySections: Sync {
         _writer: &mut W,
         _q_idx: usize,
         _group: &QueryGroup<'_>,
+        _place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         Err(io::Error::other(
             "LOSAT internal error: this report has no query-anchored section",
@@ -1191,7 +1192,7 @@ fn write_serial<S: QuerySections, W: ReportWrite>(
                         }
                     }
                     display.enter(writer)?;
-                    sections.alignments(writer, q_idx, group)?;
+                    sections.alignments(writer, q_idx, group, &mut place)?;
                 }
             } else {
                 // `GetDbType`'s load of the first alignment's subject may end the run before any
@@ -1518,7 +1519,7 @@ fn format_piece<S: QuerySections>(
                 )?;
                 sections.subject_densegs(&mut buffer, group, s_idx)?;
             }
-            sections.alignments(&mut buffer, piece.query, group)
+            sections.alignments(&mut buffer, piece.query, group, &mut mark)
         }
         Part::Foot => sections.foot(&mut buffer, piece.query),
     })();

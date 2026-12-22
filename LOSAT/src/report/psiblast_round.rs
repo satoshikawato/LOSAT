@@ -593,20 +593,27 @@ impl QuerySections for RoundSections<'_> {
         writer: &mut W,
         q_idx: usize,
         group: &QueryGroup<'_>,
+        place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         if self.anchored.is_none() {
             return Ok(());
         }
-        super::write_anchored_section(writer, self.config, self.anchored, q_idx, |sequences| {
-            super::blastp_section_hsps(
-                self.report.num_alignments,
-                group,
-                (self.parsed_subjects, self.found, Some(self.loads)),
-                |s_idx| sequences.subject_is_query(q_idx, s_idx),
-                |hsp| sequences.hsp_query(q_idx, hsp),
-                false,
-            )
-        })
+        super::write_anchored_section(
+            writer,
+            self.config,
+            self.anchored,
+            (q_idx, place),
+            |sequences| {
+                super::blastp_section_hsps(
+                    self.report.num_alignments,
+                    group,
+                    (self.parsed_subjects, self.found, Some(self.loads)),
+                    |s_idx| sequences.subject_is_query(q_idx, s_idx),
+                    |hsp| sequences.hsp_query(q_idx, hsp),
+                    false,
+                )
+            },
+        )
     }
 
     /// The footer of a query with hits (`BlastpSections::foot`).

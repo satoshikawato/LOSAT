@@ -124,6 +124,7 @@ impl QuerySections for Marks {
         writer: &mut W,
         q_idx: usize,
         group: &QueryGroup<'_>,
+        _place: ReportHook<'_, '_, W>,
     ) -> io::Result<()> {
         writeln!(writer, "section {q_idx}")?;
         for &s_idx in group.aligned(self.num_alignments) {

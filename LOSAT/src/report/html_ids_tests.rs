@@ -17,9 +17,15 @@ fn text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
+/// The `WorstRank`-best id of `ids` with NCBI's default rank of a `gi`.
+fn best(ids: &[ParsedSeqId]) -> &ParsedSeqId {
+    let Ok(best) = find_best(ids, |id| text_score_with(Ranked::Default, id));
+    best.unwrap()
+}
+
 fn accession(ids: &[ParsedSeqId]) -> Vec<u8> {
     let mut out = Vec::new();
-    description_accession(find_best(ids, text_score).unwrap(), &mut out);
+    description_accession(best(ids), &mut out);
     out
 }
 
@@ -28,7 +34,7 @@ fn url(ids: &[ParsedSeqId], rank: usize, nucleotide: bool, place: LinkPlace) -> 
         LinkPlace::Description => accession(ids),
         LinkPlace::Heading => {
             let mut out = Vec::new();
-            heading_label(find_best(ids, text_score).unwrap(), &mut out);
+            heading_label(best(ids), &mut out);
             out
         }
     };
@@ -40,7 +46,7 @@ fn url(ids: &[ParsedSeqId], rank: usize, nucleotide: bool, place: LinkPlace) -> 
         taxid: 0,
     };
     let mut posts = Vec::new();
-    let url = id_url(ids, &info, &links(None, b""), &mut posts).unwrap();
+    let url = id_url(ids, Ranked::Default, &info, &links(None, b""), &mut posts).unwrap();
     // Each id URL calls `InitConfig` (`HtmlPost::InitConfig`).
     assert_eq!(posts, [HtmlPost::InitConfig]);
     text(url)
@@ -143,18 +149,36 @@ fn local_id_template_tags() {
     let mut posts = Vec::new();
     let db = links(Some(file), b"../../../t2/db/ps_ids");
     assert_eq!(
-        text(id_url(&local, &info, &db, &mut posts).unwrap()),
+        text(id_url(&local, Ranked::Default, &info, &db, &mut posts).unwrap()),
         "http://local.example/s3_local_identifier?db=..%2F..%2F..%2Ft2%2Fdb%2Fps_ids&taxid=9606&p=https:&t=s3_local_identifier"
     );
     let subject = ids("lcl|Subject_1");
     let info = SeqUrlInfo { taxid: 0, ..info };
     assert_eq!(
-        text(id_url(&subject, &info, &links(Some(file), b""), &mut posts).unwrap()),
+        text(
+            id_url(
+                &subject,
+                Ranked::Default,
+                &info,
+                &links(Some(file), b""),
+                &mut posts
+            )
+            .unwrap()
+        ),
         "http://local.example/Subject_1?db=&taxid=0&p=https:&t=Subject_1"
     );
     // Without the template a local id has no link.
     assert_eq!(
-        text(id_url(&subject, &info, &links(None, b""), &mut posts).unwrap()),
+        text(
+            id_url(
+                &subject,
+                Ranked::Default,
+                &info,
+                &links(None, b""),
+                &mut posts
+            )
+            .unwrap()
+        ),
         ""
     );
     assert_eq!(posts, [HtmlPost::InitConfig; 3]);

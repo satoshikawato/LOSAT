@@ -77,15 +77,24 @@ impl ReportSequences for AnchoredSequences<'_> {
         );
     }
 
-    fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
+    fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) -> crate::seqid::rank::PrintedRank {
         record_label(&self.queries[q_idx], self.show_gis, out);
+        crate::seqid::rank::PrintedRank::none()
     }
 
-    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(
+        &self,
+        _q_idx: usize,
+        s_idx: u32,
+        out: &mut Vec<u8>,
+    ) -> crate::seqid::rank::PrintedRank {
         let rank = s_idx as usize;
         match self.shown.oid(rank) {
             Some(oid) => database_label(self.shown.parsed_subject(rank), oid, out),
-            None => record_label(&self.subject_records[rank], self.show_gis, out),
+            None => {
+                record_label(&self.subject_records[rank], self.show_gis, out);
+                crate::seqid::rank::PrintedRank::none()
+            }
         }
     }
 

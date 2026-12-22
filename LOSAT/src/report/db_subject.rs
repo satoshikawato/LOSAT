@@ -6484,9 +6484,14 @@ impl ParsedSubject {
     }
 
     /// The label of the subject's rows in a query-anchored report (outfmt 1 to 4): the Bioseq's
-    /// Seq-ids as `x_FillSeqid` reads them, with `-show_gis` (`report::query_anchored::fill_seqid`).
-    pub(crate) fn anchored_label(&self, out: &mut Vec<u8>) {
-        crate::report::query_anchored::fill_seqid(&self.target().ids, self.show_gis, out);
+    /// Seq-ids as `x_FillSeqid` reads them, with `-show_gis` (`report::query_anchored::fill_seqid`),
+    /// made with the subject's made rank; returns the read of the run's rank that its making makes
+    /// where it ranks a `gi` (`SubjectRank::made_noting`: none for a search's subject).
+    pub(crate) fn anchored_label(&self, out: &mut Vec<u8>) -> PrintedRank {
+        let ((), printed) = self.rank.made_noting(|rank| {
+            crate::report::query_anchored::fill_seqid(&self.target().ids, self.show_gis, rank, out)
+        });
+        printed
     }
 
     /// The definition lines.
@@ -7267,6 +7272,7 @@ impl ParsedSubject {
                     if let Some(display) = display {
                         match html.line_id(
                             &defline.ids,
+                            rank,
                             display,
                             defline.gi(),
                             defline.taxid.unwrap_or(0),
@@ -7317,6 +7323,14 @@ impl ParsedSubject {
     /// title is the record's own, as `heading_skipped_id` has it).
     fn heading_generates(&self, title: &[u8]) -> bool {
         title.is_empty() || self.record
+    }
+
+    /// The rank with which a report makes a text of the subject's ids before it prints it
+    /// (`SubjectRank::made`): the rank read at a search's load, else the run's settled rank,
+    /// whose printing reads the run's rank (`heading_rank`, `DescriptionLabel::read`). Reads
+    /// nothing.
+    pub fn made_rank(&self) -> Ranked {
+        self.rank.made()
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2296-2303

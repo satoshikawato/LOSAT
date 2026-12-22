@@ -4063,14 +4063,17 @@ struct QueryArchiveSequences<'a, 'r> {
     query_idx: usize,
     query_letters: Vec<u8>,
     query_label: Vec<u8>,
+    /// The read of the run's rank that the making of `query_label` makes (`bioseq_label`).
+    query_rank: crate::seqid::rank::PrintedRank,
     /// Each run's subject is the block query's own sequence (`PlannedQuery::self_runs`).
     self_runs: &'a [bool],
     /// The sequence of each HSP's query row, by its index in the query's hits (one hit per
     /// Seq-align, `PlannedQuery::hsp_queries`).
     hsp_queries: &'a [SeqKey],
     /// The letters and label of each query row of another sequence (`SeqKey::Row`, by its
-    /// index of `QueryLookups::entry`).
-    rows: HashMap<u32, (Vec<u8>, Vec<u8>)>,
+    /// index of `QueryLookups::entry`), with the read of the run's rank that the label's making
+    /// makes (`bioseq_label`).
+    rows: HashMap<u32, (Vec<u8>, Vec<u8>, crate::seqid::rank::PrintedRank)>,
     /// The query rows whose Bioseqs are of the other molecule than the subjects' or the
     /// section's rows' (`other_query_rows`), each with whether it is a protein (`ReportSequences::other_query_row`, `OtherRows`).
     other_rows: &'a [(SeqKey, bool)],
@@ -4192,7 +4195,8 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
         show_gis: bool,
     ) -> Result<Self> {
         let query_framed = matches!(translated, Some(Translated::Blastx | Translated::Tblastx));
-        let (query_letters, query_label) = anchored_query_sequence(query, db, show_gis)?;
+        let (query_letters, query_label, query_rank) =
+            anchored_query_sequence(query, db, show_gis)?;
         let mut rows = HashMap::new();
         for &key in hsp_queries {
             if let SeqKey::Row(row) = key {
@@ -4206,6 +4210,7 @@ impl<'a, 'r> QueryArchiveSequences<'a, 'r> {
             query_idx,
             query_letters,
             query_label,
+            query_rank,
             self_runs,
             hsp_queries,
             rows,
@@ -4255,12 +4260,12 @@ fn section_found_proteins(
 /// The letters and label of a query row's sequence in a query-anchored report: a query Bioseq of
 /// the request (or the `-subject` Bioseq of a query location), or a query location's database
 /// sequence (its letters whole and the ids of its definition line, the Bioseq that the database's
-/// loader gives).
+/// loader gives), with the read of the run's rank that the label's making makes (`bioseq_label`).
 fn anchored_query_sequence(
     query: &QueryEntry<'_>,
     db: Option<&crate::seqdb::SeqDb>,
     show_gis: bool,
-) -> Result<(Vec<u8>, Vec<u8>)> {
+) -> Result<(Vec<u8>, Vec<u8>, crate::seqid::rank::PrintedRank)> {
     let (letters, ids): (Vec<u8>, Vec<ParsedSeqId>) = match query.letters(db) {
         Some(Ok(QueryLetters::Bioseq(bioseq))) => (
             read_bioseq(bioseq, "a query Bioseq").map_err(unread_letters)?,
@@ -4275,8 +4280,23 @@ fn anchored_query_sequence(
         None => unreachable!("a query row's sequence that NCBI's scope gives"),
     };
     let mut label = Vec::new();
-    fill_seqid(&ids, show_gis, &mut label);
-    Ok((letters, label))
+    let rank = bioseq_label(&ids, show_gis, &mut label);
+    Ok((letters, label, rank))
+}
+
+/// The label of the rows of a Bioseq whose Seq-ids are `ids` in a query-anchored report
+/// (`fill_seqid`), made with the run's settled rank, and the read of the run's rank that its
+/// making makes where it ranks a `gi` (`SubjectRank::made_noting`): blast_formatter's Bioseqs
+/// come from the request, not from a load that ranks them, so NCBI's `x_FillSeqid` ranks them as
+/// the section prints (`query_anchored::Sequences::label_read`).
+fn bioseq_label(
+    ids: &[ParsedSeqId],
+    show_gis: bool,
+    out: &mut Vec<u8>,
+) -> crate::seqid::rank::PrintedRank {
+    let ((), printed) = crate::seqid::rank::SubjectRank::Run
+        .made_noting(|rank| fill_seqid(ids, show_gis, rank, out));
+    printed
 }
 
 /// Appends the letters `from..=to` of `letters`, which start at position `start`, as far as they
@@ -4400,14 +4420,18 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
     }
 
     fn row_letters(&self, row: u32, from: u64, to: u64, out: &mut Vec<u8>) {
-        if let Some((letters, _)) = self.rows.get(&row) {
+        if let Some((letters, _, _)) = self.rows.get(&row) {
             push_letters(letters, 0, from, to, out);
         }
     }
 
-    fn row_label(&self, row: u32, out: &mut Vec<u8>) {
-        if let Some((_, label)) = self.rows.get(&row) {
-            out.extend_from_slice(label);
+    fn row_label(&self, row: u32, out: &mut Vec<u8>) -> crate::seqid::rank::PrintedRank {
+        match self.rows.get(&row) {
+            Some((_, label, rank)) => {
+                out.extend_from_slice(label);
+                *rank
+            }
+            None => crate::seqid::rank::PrintedRank::none(),
         }
     }
 
@@ -4454,12 +4478,18 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
         Some(self.found)
     }
 
-    fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) {
+    fn query_label(&self, q_idx: usize, out: &mut Vec<u8>) -> crate::seqid::rank::PrintedRank {
         self.check_query(q_idx);
         out.extend_from_slice(&self.query_label);
+        self.query_rank
     }
 
-    fn subject_label(&self, _q_idx: usize, s_idx: u32, out: &mut Vec<u8>) {
+    fn subject_label(
+        &self,
+        _q_idx: usize,
+        s_idx: u32,
+        out: &mut Vec<u8>,
+    ) -> crate::seqid::rank::PrintedRank {
         let at = self.q_runs[s_idx as usize] as usize;
         match self.sources[at] {
             SubjectSource::Database { .. } => crate::report::query_anchored::database_label(
@@ -4469,7 +4499,7 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
             ),
             SubjectSource::Bioseq(bioseq) => {
                 let ids: Vec<ParsedSeqId> = self.subject_bioseqs[bioseq].ids().cloned().collect();
-                fill_seqid(&ids, self.show_gis, out);
+                bioseq_label(&ids, self.show_gis, out)
             }
             SubjectSource::Query(query) => {
                 let ids: Vec<ParsedSeqId> = self.queries[query]
@@ -4478,10 +4508,13 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
                     .ids()
                     .cloned()
                     .collect();
-                fill_seqid(&ids, self.show_gis, out);
+                bioseq_label(&ids, self.show_gis, out)
             }
             // Left out of the sections (`report::pairwise::section_hsps`): its Seq-align id.
-            SubjectSource::NoBioseq(ref subject) => out.extend_from_slice(subject.skipped_id()),
+            SubjectSource::NoBioseq(ref subject) => {
+                out.extend_from_slice(subject.skipped_id());
+                crate::seqid::rank::PrintedRank::none()
+            }
         }
     }
 

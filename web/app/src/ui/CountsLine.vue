@@ -36,8 +36,9 @@ const copy = computed(() => state.value.saved[props.taxid] ?? undefined);
  */
 const lookedUp = computed(() => state.value.saved[props.taxid] !== undefined);
 /**
- * This tab's Delete of the ID's copy runs: the copy in the state is the one before the Delete, which the line neither
- * opens nor offers until the store has answered (review r3 L2 of #2023; dev said "Opening the saved counts…" of it).
+ * A Delete of the ID's copy runs, this tab's or another tab's that holds the copy: the copy in the state is the one before
+ * the Delete, which the line neither opens nor offers until the store has answered, or for another tab's Delete until the
+ * copy was read again after it (review r3 L2 of #2023; dev said "Opening the saved counts…" of it; WUX-WMF-XTAB).
  */
 const deleting = computed(() => state.value.deleting[props.taxid] === true);
 /** The line shows the storage's answer for the ID: looked up, and no Delete of it running. */
@@ -110,7 +111,7 @@ const help = computed(
  * 3 of #2023).
  */
 const LOOKING = 'Looking for saved counts…';
-/** The words while this tab's Delete removes the copy, until which the line offers no Download or Continue (press). */
+/** The words while a Delete removes the copy (this tab's or another's), until which the line offers no Download or Continue (press). */
 const DELETING = 'Deleting the saved counts…';
 const sentence = computed(() => {
   if (saving.value !== undefined) {

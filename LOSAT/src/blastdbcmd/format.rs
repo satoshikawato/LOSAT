@@ -25,6 +25,12 @@ const NOT_AVAILABLE: &str = "N/A";
 const NO_MASKS_FOUND: &str = "none";
 /// `SEPARATOR`.
 const SEPARATOR: &str = ";";
+/// The specifiers whose names `GetTaxInfo` looks up for the taxid of the definition line (taxid 0
+/// too): `%L %B %K %S`.
+const TAX_NAMES: &[u8] = b"LBKS";
+/// The specifiers whose names `GetTaxInfo` looks up for each leaf taxid of the definition line:
+/// `%C %N`.
+const LEAF_TAX_NAMES: &[u8] = b"CN";
 
 /// The `-outfmt` text read into its specifiers (`m_ReplTypes`) and the literal text
 /// between them (`m_Seperators`, one more than the specifiers).
@@ -110,6 +116,14 @@ impl FormatSpec {
     /// Whether a specifier writes the length of the sequence (`%l`).
     pub fn writes_lengths(&self) -> bool {
         self.types.contains(&b'l')
+    }
+
+    /// Whether a specifier looks a taxid up in NCBI's taxonomy name database (`GetTaxInfo` of
+    /// [`TAX_NAMES`] and [`LEAF_TAX_NAMES`]).
+    pub fn looks_up_taxonomy(&self) -> bool {
+        self.types
+            .iter()
+            .any(|t| TAX_NAMES.contains(t) || LEAF_TAX_NAMES.contains(t))
     }
 
     // NCBI reference (598d8ae6): c++/src/objtools/blast/blastdb_format/seq_formatter.cpp:315-358
@@ -473,7 +487,7 @@ impl<'d> DeflineFields<'d> {
             };
             fields.best = Some(best);
         }
-        if wants(b"LBKS") {
+        if wants(TAX_NAMES) {
             let tax_id = defline.taxid.unwrap_or(0);
             let (found, lookup_texts) = source.tax_info(tax_id)?;
             texts.extend(lookup_texts);
@@ -509,7 +523,7 @@ impl<'d> DeflineFields<'d> {
             }
             let mut separator = "";
             for tax_id in tax_id_set {
-                if wants(b"CN") {
+                if wants(LEAF_TAX_NAMES) {
                     fields
                         .leaf_node_scientific_names
                         .extend_from_slice(separator.as_bytes());

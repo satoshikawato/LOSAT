@@ -5951,8 +5951,10 @@ fn post_process_hits_and_write(
         None
     };
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
-    // The caller receives the same final result that every formatter prints: a subject that the
-    // scope finds as a query has that query's id and length (`FormatObserver::found_subjects`).
+    // The caller receives the final result that the formatters of one batch's scope print
+    // (outfmt 0's; in a call that keeps the run's scope apart, outfmt 5 alone prints the run's
+    // finds, `FoundShown::keeps_scopes_apart`; review rv2011b L2): a subject that that scope finds
+    // as a query has that query's id and length (`FormatObserver::found_subjects`).
     if let (Some(hits_sink), Some(hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref()) {
         hits_sink(Arc::clone(hits));
         if let (true, Some(rows), Some(observer)) = (

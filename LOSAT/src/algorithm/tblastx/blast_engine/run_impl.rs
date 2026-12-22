@@ -3492,9 +3492,10 @@ fn report_counts<S: TbxScore>(
         }
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
-    // The caller receives the same final result that every formatter prints, with the
-    // displayed rows of outfmt 0. Otherwise outfmt 0 makes its rows a window of queries at a
-    // time (`rows_up_front`).
+    // The caller receives the final result that the formatters of one batch's scope print, with
+    // the displayed rows of outfmt 0 (in a call that keeps the run's scope apart, outfmt 5 alone
+    // prints the run's finds, `FoundShown::keeps_scopes_apart`; review rv2011b L2). Otherwise
+    // outfmt 0 makes its rows a window of queries at a time (`rows_up_front`).
     let up_front = rows_up_front(outputs, run, output_formats);
     // Under `-html` the rows' masks of those rows (`HtmlRowMasks`).
     let mut pairwise_masks = (up_front && run.args.html_links.is_some()).then(Vec::new);

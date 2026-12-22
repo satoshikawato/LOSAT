@@ -2142,8 +2142,9 @@ pub(crate) enum FormatWalk {
 ///
 /// The walks only add finds to what the caller notes (the pairs of a query and a sequence), and a
 /// failed walk adds only what the formats that pass add too, so the walks of one call can share
-/// the caller's notes, each scope's apart where the walks note them so (`FoundShown::notes_to`). Which queries a scope holds is read per walk: a walk that reads the call's
-/// batches again from its first (BLASTP's call of several batches) reads them after
+/// the caller's notes, each scope's apart where the walks note them so (`FoundShown::notes_to`).
+/// Which queries a scope holds is read per walk: a walk that reads the call's batches again from
+/// its first (BLASTP's call of several batches) reads them after
 /// [`FoundShown::walk_again`], which starts the scopes' reading over; a walk of one batch reads
 /// the same queries in every walk. `refusals` is the call's formats, 1:1 with `writers.writers`.
 pub(crate) fn per_format<T: Default, R: FormatRefusals + ?Sized>(

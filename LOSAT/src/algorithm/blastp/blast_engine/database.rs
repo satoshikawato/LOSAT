@@ -2772,8 +2772,9 @@ impl ListedTitles<'_> {
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:404-405, 433, 497-498
     /// The record of the subject of rank `rank` whose description line in the pairwise report of
     /// the call's query `query` writes the title of the query Bioseq that the scope finds by its
-    /// display id (`described_at` in the notes of `scope`): the subject's own record with that title
-    /// (`ParsedSubject::set_described_as`; its id, heading, `Length=` and rows stay the subject's).
+    /// display id (`described_at` in the notes of `scope`): the subject's own record with that
+    /// title (`ParsedSubject::set_described_as`; its id, heading, `Length=` and rows stay the
+    /// subject's).
     fn described_subject(
         &self,
         scope: QueryScopeSpan,

@@ -12315,8 +12315,8 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             protein: true,
             writers: Some(writers),
             taxdb: false,
-            // A next or saved PSSM reads a found sequence after the round's report (X7-2d); `can_show`
-            // is then false.
+            // A next or saved PSSM reads a found sequence after the round's report (X7-2d);
+            // `can_show` is then false.
             loads_found: psi_reads,
             load_texts: true,
             // `-parse_deflines` ids only: the generated ids are `report_prep`'s.
@@ -14519,9 +14519,11 @@ fn prefetch_call<'a>(
         )?;
     }
     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1411
-    // The caller receives the same final result that every formatter prints: the rows of a
-    // subject that the scope finds as a query read that query's letters (`held`), and its id and
-    // length are the query's (`FormatObserver::found_subjects`).
+    // The caller receives the final result that the formatters of one batch's scope print
+    // (outfmt 0's; in a call that keeps the run's scope apart, outfmt 5 alone prints the run's
+    // finds from a record set of its own, `report_prep::format_record_sets`; review rv2011b L2):
+    // the rows of a subject that that scope finds as a query read that query's letters (`held`),
+    // and its id and length are the query's (`FormatObserver::found_subjects`).
     if let (Some(hits_sink), Some(pairwise_hits)) = (outputs.hits.as_mut(), pairwise_hits.as_ref())
     {
         hits_sink(std::sync::Arc::clone(pairwise_hits));

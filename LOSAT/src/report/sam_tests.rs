@@ -1163,7 +1163,11 @@ fn a_found_reference_deduplicates_by_seq_id_handle_with_own_and_found_references
 // `lcl|x1feb09a6ab8e7be3` are two handles whose `mask_handle_key` bytes have one 64-bit hash
 // under std's `DefaultHasher` (SipHash-1-3, a3601f1cf5d439e4), the key by which the run's set of
 // handles held them before: one `@SQ` line was written for the two, where NCBI writes two, in
-// `SR` and in the default mode, for own and found references alike.
+// `SR` and in the default mode, for own and found references alike. The pair collides only under
+// that hash: `HandleSet`'s key (`hash_handle_bytes`, FxHash: c5c2e14383e4dd04 and
+// dfc88f73b76e09b2) tells the two apart, so here they take the path of two keys;
+// `relation_tests.rs`'s `a_handle_set_tells_two_handles_of_one_key_apart` gives handles one key
+// and runs the byte comparison.
 #[test]
 fn the_sq_lines_tell_two_handles_apart_whatever_their_hash() {
     let (a, b) = (

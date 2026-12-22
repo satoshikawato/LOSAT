@@ -1383,8 +1383,9 @@ const REFUSED_ROWS: [RefusedRow; 184] = [
     // `lcl|AB12|gb||AB12` and `pir|AB12|` NCBI takes for one Bioseq (the packed accession finds
     // gb||AB12 by its name): its two hits name that Bioseq under the Seq-ids pir|AB12| and
     // gb||AB12, which do not match. NCBI writes -outfmt 1 to 4 and 18 (exit status 0, its bytes
-    // stay in `ncbi/`); LOSAT refuses them as it does a11_x9_1 (line RG-KB item 12i-d; lifting is
-    // line RG-F3's item F-2HIT, one Bioseq under two Seq-ids). Its other formats give NCBI's bytes.
+    // stay in `ncbi/`); LOSAT refuses 1 to 4 as it does a11_x9_1 (`refuse_bioseq_in_hits`) and 18
+    // by the organism report's `check_skips` (line RG-KB item 12i-d; lifting is line RG-F3's item
+    // F-2HIT, one Bioseq under two Seq-ids). Its other formats give NCBI's bytes.
     RefusedRow {
         program: "blast_formatter",
         name: "kb12id_n_s1_1",

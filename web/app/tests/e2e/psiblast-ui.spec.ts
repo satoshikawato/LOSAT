@@ -130,22 +130,26 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
     await expect(roundSelect).toHaveValue('2');
 
     if (BUILD_HAS_ENGINE) {
-      const checkRound = async (round: string, s0Evalue: string, s0Order?: string) => {
+      // The rows show NCBI's description table: what NCBI BLAST+ 2.17.0's `psiblast -query q1b_gi.faa -subject q1_subj_ids.faa
+      // -num_iterations 2 -outfmt 0` writes for each round (Score and E value; an E value from 1e-180 up to 0.0009 has no decimal there).
+      const checkRound = async (round: string, s0Score: string, s0Evalue: string, s0Order?: string) => {
         await expect(roundSelect).toHaveValue(round);
         await expect(page.getByTestId('subject-count')).toHaveText('8 shown');
         const row0 = page.getByTestId('subject-row-0');
-        await expect(row0).toContainText(s0Evalue);
-        await expect(row0.locator('[data-field="hsps"]')).toHaveText('1');
+        await expect(row0.locator('[data-field="maxscore"]')).toHaveText(s0Score);
+        await expect(row0.locator('[data-field="evalue"]')).toHaveText(s0Evalue);
+        // One HSP: the total is its score.
+        await expect(row0.locator('[data-field="totalscore"]')).toHaveText(s0Score);
         if (s0Order !== undefined) await expect(row0).toHaveAttribute('data-order', s0Order);
       };
-      // Round 2: 8 subjects x 1 HSP each; NP_000549.1 (sIdx 0) has E-value 8.24e-18 (rank #2 behind gnl|db|tag7 5.59e-18).
-      await checkRound('2', '8.24e-18');
-      await expect(page.getByTestId('subject-row-3')).toContainText('5.59e-18');
-      await expect(page.getByTestId('subject-row-3').locator('[data-field="hsps"]')).toHaveText('1');
+      // Round 2: 8 subjects x 1 HSP each; NP_000549.1 (sIdx 0) has 59.3 bits and E value 8e-18 (rank #2 behind gnl|db|tag7, 59.7 and 6e-18).
+      await checkRound('2', '59.3', '8e-18');
+      await expect(page.getByTestId('subject-row-3').locator('[data-field="maxscore"]')).toHaveText('59.7');
+      await expect(page.getByTestId('subject-row-3').locator('[data-field="evalue"]')).toHaveText('6e-18');
 
-      // Switch to Round 1: 8 subjects x 1 HSP each; NP_000549.1 (sIdx 0) is #1 with E-value 1.35e-19.
+      // Switch to Round 1: 8 subjects x 1 HSP each; NP_000549.1 (sIdx 0) is #1 with 63.9 bits and E value 1e-19.
       await roundSelect.selectOption('1');
-      await checkRound('1', '1.35e-19', '1');
+      await checkRound('1', '63.9', '1e-19', '1');
     } else {
       await roundSelect.selectOption('1');
       await expect(roundSelect).toHaveValue('1');

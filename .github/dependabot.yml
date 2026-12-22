@@ -28,6 +28,9 @@
 #   2026-11-05): a cargo pull request merges once the web/adapter commit above makes web.yml pass.
 #   It does not for the security updates into main (Owner 2026-12-05): the maintainer merges or
 #   closes each one (closes it once dev has the update, which reaches main with the promotion).
+# - npm in web/deploy: cf, the tool that Cloudflare Workers Builds deploys losat.app with. The pull request
+#   merges only after web.yml on dev (job `deploy-tools`) has read our configuration with the new version
+#   (`cf deploy --dry-run`). The update reaches losat.app with the promotion.
 # - cooldown: a release is considered 7 days after it was published.
 # - minimatch: web/package.json `overrides` pins minimatch 11.0.10 for every copy in the npm lock
 #   (GHSA-g3hv-75wg-m249 fixed in 11.0.5; GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4 and
@@ -79,6 +82,18 @@ updates:
       # so typescript 6.1 and 7 fail `npm ci` (ERESOLVE, #837). Remove when it accepts them.
       - dependency-name: typescript
         versions: ['>= 6.1']
+
+  - package-ecosystem: npm
+    directory: /web/deploy
+    target-branch: dev
+    schedule:
+      interval: weekly
+      day: monday
+      time: '06:00'
+      timezone: Asia/Tokyo
+    open-pull-requests-limit: 1
+    cooldown:
+      default-days: 7
 
   - package-ecosystem: github-actions
     directory: /

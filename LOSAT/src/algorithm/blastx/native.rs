@@ -1490,6 +1490,7 @@ pub(super) fn check_subject_finds<R: crate::report::query_bioseq::FormatRefusals
             skipped: &crate::report::query_bioseq::no_skipped,
             protein: false,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: false,
             // No record is loaded.
             loads_found: false,
@@ -1911,6 +1912,7 @@ pub(super) fn reported_batch<R: crate::report::query_bioseq::FormatRefusals + ?S
                 skipped: &crate::report::query_bioseq::no_skipped,
                 protein: false,
                 writers: Some(writers),
+                shown: Default::default(),
                 taxdb: database.taxdb_found(),
                 // Its walk loads a found sequence (X7-4).
                 loads_found: true,

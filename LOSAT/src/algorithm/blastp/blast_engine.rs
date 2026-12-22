@@ -12314,6 +12314,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
             skipped: &skipped,
             protein: true,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: false,
             // A next or saved PSSM reads a found sequence after the round's report (X7-2d);
             // `can_show` is then false.
@@ -12341,6 +12342,7 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
                 let batch_run = crate::report::query_bioseq::SeenRun {
                     known: run.known.clone(),
                     record: &held,
+                    shown: run.shown.clone(),
                     ..run
                 };
                 titles.refuse_ids_of_queries(
@@ -12428,6 +12430,7 @@ fn check_subject_finds(
             skipped: &crate::report::query_bioseq::no_skipped,
             protein: true,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: false,
             loads_found: false,
             load_texts: false,
@@ -12477,6 +12480,7 @@ fn check_subject_finds(
                 let batch_run = crate::report::query_bioseq::SeenRun {
                     known: run.known.clone(),
                     record: &held,
+                    shown: run.shown.clone(),
                     ..run
                 };
                 check(batch.searched.clone(), &batch_run)?;

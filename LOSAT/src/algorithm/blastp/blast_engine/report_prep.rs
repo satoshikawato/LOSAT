@@ -4235,6 +4235,7 @@ impl<'p, 'a, 'o> GeneratedIdCheck<'p, 'a, 'o> {
             skipped: &crate::report::query_bioseq::no_skipped,
             protein: true,
             writers: Some(writers),
+            shown: Default::default(),
             taxdb: self.taxdb,
             loads_found: self.loads_found,
             load_texts: self.load_texts,

@@ -2826,6 +2826,13 @@ pub(crate) struct SeenRun<'s, 'r> {
     pub skipped: &'s SkippedOf<'s, 'r>,
     pub protein: bool,
     pub writers: Option<&'s FoundWriters<'s>>,
+    /// The verdict of [`SeenRun::shows`] for this run's writers, asked at the first found pair
+    /// that reaches it and read at the others, as each program asked it once per walk before
+    /// the verdict had one owner (review rv2011d N4 of line RG-KB): `Default::default()` (not
+    /// asked) in a walk's run; blastp's run of one batch of the walk, of the walk's writers,
+    /// starts from a clone of the walk's (asked at most once per batch); [`check`]'s run of each
+    /// scope's part of the writers (`FoundWriters::split`) asks its own.
+    pub shown: std::cell::OnceCell<bool>,
     pub taxdb: bool,
     /// Whether the run loads a reported sequence that its scope finds as a query, of which NCBI
     /// loads nothing: the walks of BLASTP, BLASTN and TBLASTX leave such a sequence out (step 0
@@ -2893,30 +2900,37 @@ impl SeenRun<'_, '_> {
     /// and the verdict of these reports, `FoundWriters::shows_shown` (a walk without writers:
     /// the run's conditions alone). The one owner of the verdict, which a walk that checks each
     /// scope's formats apart ([`check`], `FoundWriters::split`) reads for each part's writers as
-    /// that part's command lines alone (review rv2011b M2).
+    /// that part's command lines alone (review rv2011b M2). Asked once per walk
+    /// ([`SeenRun::shown`]).
     fn shows(&self) -> bool {
-        self.can_show && self.writers.is_none_or(FoundWriters::shows_shown)
+        *self
+            .shown
+            .get_or_init(|| self.can_show && self.writers.is_none_or(FoundWriters::shows_shown))
     }
 }
 
 impl SeenRun<'static, 'static> {
-    /// A run whose reports keep LOSAT's refusal of every such sequence.
-    pub(crate) const REFUSED: Self = SeenRun {
-        can_show: false,
-        known: 0..0,
-        record: &no_record,
-        skipped: &no_skipped,
-        protein: false,
-        writers: None,
-        taxdb: false,
-        loads_found: true,
-        load_texts: true,
-        found: NOT_COMPARED,
-        other_batches: None,
-    };
+    /// A run whose reports keep LOSAT's refusal of every such sequence (a function, not a
+    /// `const`: [`SeenRun::shown`] is a cell).
+    pub(crate) fn refused() -> Self {
+        SeenRun {
+            can_show: false,
+            known: 0..0,
+            record: &no_record,
+            skipped: &no_skipped,
+            protein: false,
+            writers: None,
+            shown: Default::default(),
+            taxdb: false,
+            loads_found: true,
+            load_texts: true,
+            found: NOT_COMPARED,
+            other_batches: None,
+        }
+    }
 }
 
-/// No query record (`SeenRun::REFUSED`).
+/// No query record (`SeenRun::refused`).
 fn no_record(_: usize) -> Option<QueryRecordRef<'static>> {
     None
 }
@@ -3124,6 +3138,7 @@ pub(crate) fn check(
                 let run = SeenRun {
                     known: run.known.clone(),
                     writers: Some(&part),
+                    shown: Default::default(),
                     ..*run
                 };
                 check(

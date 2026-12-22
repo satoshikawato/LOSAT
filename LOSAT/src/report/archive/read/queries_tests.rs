@@ -426,3 +426,34 @@ fn the_setup_reads_a_subject_whole_and_a_row_its_letters() {
         (fill.clone(), fill)
     );
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/util/sequence.cpp:2946-2957
+// NCBI reference (598d8ae6): c++/src/objects/seqloc/Seq_id.cpp:2347-2375
+/// Line DBID item seqrank-junk: the FASTA id of a query Bioseq that holds a `gi` ranks its ids
+/// with the run's rank (`x_WriteSeqIds`, `WriteAsFasta`): with `SEQ_ID_AVOID_GI=junk` the run's
+/// first rank fails there and the text is not made (`RenderError::Rank`, which the import posts
+/// with the running application's prefix); the run's next text ranks with the rank read after
+/// the failure and writes the id. (Held text alone: `render` writes the set twice.)
+#[test]
+fn a_query_gi_s_fasta_id_reads_the_run_rank() {
+    use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
+    let text = "Bioseq-set ::= { seq-set { seq { id { gi 111 }, descr { title \"q\" }, inst { repr raw, mol aa, length 4, seq-data ncbieaa \"MKLV\" } } } }";
+    let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
+    assert!(posts.is_empty(), "{posts:?}");
+    let value = value.unwrap_or_else(|error| panic!("{error:?}"));
+    let set = V::new(named::BIOSEQ_SET, &value);
+    let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let rank = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception, GiRank::Default);
+    let GiRank::Unreadable(param) = rank else {
+        panic!("an unreadable rank");
+    };
+    let _run = enter(RunRank::new(rank));
+    match render_queries(set, Text::held()) {
+        Err(RenderError::Rank(error)) => assert_eq!(error, RankError(param)),
+        other => panic!("{other:?}"),
+    }
+    let fasta = render_queries(set, Text::held())
+        .map(bytes)
+        .expect("the text after the failure");
+    assert_eq!(String::from_utf8(fasta).unwrap(), ">gi|111 q\nMKLV\n");
+}

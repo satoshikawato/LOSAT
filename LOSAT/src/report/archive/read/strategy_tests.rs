@@ -712,3 +712,85 @@ fn a_strategy_names_what_its_run_reads() {
         );
     }
 }
+
+/// Line DBID item seqrank-junk: the import ranks each subject Bioseq's ids with the run's rank
+/// (`s_ConvertBioseqs2TSeqLocVector` of `s_ImportSubjects`), before it writes the queries
+/// (`s_ImportQueries`): with `SEQ_ID_AVOID_GI=junk` a subject `gi` ends the run there with the
+/// running application's post (`Error: [blastp] ...`, `NativeError::rank`) and `CATCH_ALL`'s
+/// report, in the place of the queries' error that the run without that rank reports; a query
+/// `gi` ends it at the queries' FASTA id with the same post. The run's next import ranks with
+/// the rank read after the failure.
+///
+/// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:353-367
+/// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:517-528
+/// NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:574-593
+/// NCBI reference (598d8ae6): c++/src/app/blast/blastp_app.cpp:125-128
+#[test]
+fn the_import_ranks_the_subjects_before_the_queries_with_the_run_rank() {
+    use super::import::{recover, Command, ImportFailure, Imported};
+    use crate::blastinput::app::Program;
+    use crate::cli::NativeError;
+    use crate::seqid::rank::{enter, GiRank, RankError, RunRank};
+    let path = fixtures("strategy/import/ss").join("blastp.sub.ss");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let edit = |text: &str, old: &str, new: &str| {
+        assert!(text.contains(old), "{old}");
+        text.replacen(old, new, 1)
+    };
+    let recovered = |text: &str| -> Result<Imported, ImportFailure> {
+        recover(&Command {
+            path: &path,
+            bytes: Some(text.as_bytes()),
+            app: Program::Blastp,
+            override_query: false,
+            override_subject: false,
+            use_index_set: false,
+        })
+    };
+    let end = |result: Result<Imported, ImportFailure>| -> (i32, String) {
+        let Err(failure) = result else {
+            panic!("an import that ends the run");
+        };
+        let error = failure
+            .error
+            .downcast_ref::<NativeError>()
+            .unwrap_or_else(|| panic!("{:#}", failure.error));
+        (
+            error.exit,
+            String::from_utf8_lossy(&error.message).into_owned(),
+        )
+    };
+    // Query_1's letters stop short of its length: the queries' writing throws.
+    let broken = edit(&text, "length 140,", "length 2000,");
+    let subject_gi = edit(&broken, "local str \"Subject_1\"", "gi 222");
+    let query_gi = edit(&text, "local str \"Query_1\"", "gi 111");
+    let (_, query_error) = end(recovered(&subject_gi));
+    assert!(
+        query_error.contains("reference out of range of Seq-inst data"),
+        "{query_error}"
+    );
+    let exception = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let rank = GiRank::unreadable("SEQ_ID_AVOID_GI", "AvoidGi", exception, GiRank::Default);
+    let GiRank::Unreadable(param) = rank else {
+        panic!("an unreadable rank");
+    };
+    let posted = NativeError::rank("blastp", &RankError(param));
+    let posted = (
+        posted.exit,
+        String::from_utf8_lossy(&posted.message).into_owned(),
+    );
+    assert!(posted.1.starts_with("Error: [blastp] "), "{}", posted.1);
+    {
+        let _run = enter(RunRank::new(rank));
+        assert_eq!(end(recovered(&subject_gi)), posted);
+        let (_, again) = end(recovered(&subject_gi));
+        assert_eq!(again, query_error, "the run's next import");
+    }
+    let _run = enter(RunRank::new(rank));
+    assert_eq!(end(recovered(&query_gi)), posted);
+    let imported = recovered(&query_gi).unwrap_or_else(|failure| panic!("{:#}", failure.error));
+    let Some(super::queries::Rendered::Bytes(queries)) = imported.queries else {
+        panic!("the queries held");
+    };
+    assert!(queries.starts_with(b">gi|111 "), "{queries:?}");
+}

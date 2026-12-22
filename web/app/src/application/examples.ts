@@ -110,6 +110,9 @@ export interface ExamplesDeps {
 }
 
 /** What a load says of itself, on the row of its set. */
+/** What the end of a Delete tells: why it failed (`note`), or nothing. */
+type Told = Pick<ExamplesState, 'note'>;
+
 interface LoadReport {
   readonly progress: (next: ExampleLoad) => void;
   /** With `again`, the button to press again (ExampleLoad). */
@@ -122,8 +125,12 @@ export class ExampleLoader {
   readonly state = new Store<ExamplesState>({ saved: {}, deleting: {} });
   private running: AbortController | undefined;
   private readonly pending = new Set<Promise<unknown>>();
-  /** Deletions in progress, this tab's and another tab's (until settled); a load of the same set waits for its deletion. */
-  private readonly deleting = new Map<DownloadId, Promise<unknown>>();
+  /**
+   * Deletions in progress, this tab's and another tab's (until settled); a load of the same set waits for them. Each
+   * resolves to what its end tells: the word of this tab's Delete, also when a later one heard from another tab ends the
+   * mark instead (remoteDelete).
+   */
+  private readonly deleting = new Map<DownloadId, Promise<Told>>();
 
   constructor(private readonly deps: ExamplesDeps) {
     deps.deletions?.subscribe(({ kind, id }) => {
@@ -193,13 +200,14 @@ export class ExampleLoader {
     // The press marks the set and takes away its note (an earlier Delete that failed, a save to a folder) in one change,
     // so that "Deleting the saved copy…" never stands beside it; this Delete tells its own.
     this.update({ deleting: this.deletingWith(id, true), ...(this.state.get().note?.id === id ? { note: undefined } : {}) });
-    let told: Pick<ExamplesState, 'note'> = {};
+    let told: Told = {};
     try {
       told = await deletion;
     } finally {
       // A Delete pressed again waits for this one: the set stays marked until the last has ended, which alone tells why it
       // failed, in the change that ends the mark, so that "Deleting the saved copy…" never stands beside it. An earlier
-      // Delete's word goes unsaid: the later one tells its own (review r4 nit 1 of #2023).
+      // Delete's word goes unsaid: the later one tells its own (review r4 nit 1 of #2023). Another tab's hold heard
+      // meanwhile ends the mark after it instead, and gets this word (remoteDelete).
       if (this.deleting.get(id) === deletion) {
         this.deleting.delete(id);
         this.update({ ...told, deleting: this.deletingWith(id, false) });
@@ -210,20 +218,30 @@ export class ExampleLoader {
   /**
    * Another tab's Delete holds the copy of the set and removes it: this tab does what its own press does (ends the load of
    * the set, drops the set's sources from the draft, takes away its note and marks it), and the mark ends, with the copy
-   * read again, once the store's lock is free (the removal ended, failed, or that tab closed). A load, save to a folder or
-   * Delete of the set waits for it, as for this tab's Delete; this tab's own Delete keeps its mark.
+   * read again, once that removal has ended (it removed the copy or failed, or that tab closed). A load, save to a folder
+   * or Delete of the set waits for it, as for this tab's Delete.
+   *
+   * Each hold heard marks the set again, also while an earlier mark reads the copy back or this tab's Delete ends: the
+   * mark ends after the last hold heard, never with a copy read before it (review 1 L1 of #2197). What the set waited for
+   * before ends first; the word of this tab's Delete (why it failed) is told at the end while the copy that it could not
+   * remove stays, and goes unsaid once a later Delete removed it.
    */
   private remoteDelete({ id, url }: DownloadExample): void {
     const deletions = this.deps.deletions;
-    if (deletions === undefined || this.deleting.has(id)) return;
+    if (deletions === undefined) return;
     if (this.state.get().load?.id === id) this.cancel();
     this.deps.draft.dropExample(id);
-    const settle: Promise<void> = deletions.settled(id).then(async () => {
+    const before = this.deleting.get(id);
+    const settle: Promise<Told> = Promise.resolve(before?.catch(() => undefined)).then(async (earlier) => {
+      const told = earlier ?? {};
+      // Asked once what came before has ended, so it is granted after the hold heard and after this tab's Delete.
+      await deletions.settled(id);
       const copy = (await this.deps.store.readExample(id, url).catch(() => undefined))?.copy ?? null;
-      // A Delete of this tab pressed meanwhile waits for this one and ends the mark itself.
-      if (this.deleting.get(id) !== settle) return;
+      // A later hold heard, or a Delete of this tab pressed meanwhile, ends the mark itself and gets the word.
+      if (this.deleting.get(id) !== settle) return told;
       this.deleting.delete(id);
-      this.update({ saved: { ...this.state.get().saved, [id]: copy }, deleting: this.deletingWith(id, false) });
+      this.update({ ...(copy === null ? {} : told), saved: { ...this.state.get().saved, [id]: copy }, deleting: this.deletingWith(id, false) });
+      return {};
     });
     this.deleting.set(id, settle);
     this.update({ deleting: this.deletingWith(id, true), ...(this.state.get().note?.id === id ? { note: undefined } : {}) });
@@ -238,8 +256,14 @@ export class ExampleLoader {
     return deleting;
   }
 
+  /** Waits until no Delete of the set runs, this tab's or another tab's, also one heard while it waits. */
+  private async afterDeletes(id: DownloadId): Promise<void> {
+    for (let deletion = this.deleting.get(id); deletion !== undefined; deletion = this.deleting.get(id)) await deletion;
+  }
+
   /** Removes the copy; returns why it stays, if the store failed (delete tells it). */
-  private async deleteCopy(id: DownloadId): Promise<Pick<ExamplesState, 'note'>> {
+  private async deleteCopy(id: DownloadId): Promise<Told> {
+    // The Delete or mark before this one (a later one waits for this one in turn).
     await this.deleting.get(id);
     try {
       // The other tabs are told once the store holds the copy, so that they wait for this removal (remoteDelete).
@@ -289,7 +313,7 @@ export class ExampleLoader {
 
   private async copyOf(set: DownloadExample): Promise<File> {
     // A copy being deleted is gone first.
-    await this.deleting.get(set.id);
+    await this.afterDeletes(set.id);
     const kept = await this.deps.store.readExample(set.id, set.url);
     if (kept === undefined) {
       this.setSaved(set.id, null);
@@ -357,7 +381,7 @@ export class ExampleLoader {
   private async loadDownload(set: DownloadExample, signal: AbortSignal, { progress, fail, refuse }: LoadReport): Promise<void> {
     progress({ state: 'reading' });
     // A copy being deleted is gone first, so that the draft never gets a file that is about to go.
-    await this.deleting.get(set.id);
+    await this.afterDeletes(set.id);
     let unavailable: Error | undefined;
     const kept = await this.deps.store.readExample(set.id, set.url).catch((error: unknown) => {
       if (isUnavailable(error)) unavailable = error;

@@ -2,7 +2,7 @@
 // taxonomy ID, the argv, the draft's rules (the ID typed, its counts downloaded), the run's name
 // of the counts and its record, the browser's download (Range, restart, failures), the loader's
 // line, the OPFS store, and the warm-up that leaves the option out.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { sha256Hex } from 'losat';
 import type { ReactorAbi } from 'losat';
 import { WINDOW_MASKER_FLAG, WINDOW_MASKER_TAXID_FLAG } from 'losat/domain';
@@ -14,6 +14,7 @@ import { buildArgv } from '../../src/domain/argv';
 import { COUNTS_FILE, COUNTS_HOST, countsEntryOf, countsName, countsUrl, parseTaxid, type CountsMadeMeta, type CountsOrigin } from '../../src/domain/counts';
 import { changedFields, formControlOf, formParameters, setFields, type EngineOption } from '../../src/domain/parameters';
 import { programById } from '../../src/domain/programs';
+import { browserCountsChanges } from '../../src/infra/browser/counts-changes';
 import { BrowserCountsDownloader } from '../../src/infra/browser/counts-downloader';
 import { webCountsLocks } from '../../src/infra/browser/counts-locks';
 import { OpfsCountsStore } from '../../src/infra/data/counts-store';
@@ -1918,6 +1919,50 @@ describe('OpfsCountsStore', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await store.deleteCounts(HUMAN);
     expect(opfs.has(['9606'])).toBe(false);
+  });
+
+  // Review 1 L2 of #2197: another tab waited for a Delete on the ID's lock, in shared mode. Its grant, held until that tab
+  // ran it (longer in a busy or loaded tab), was a run that reads the copy to the checks above, so a Delete, a download, a
+  // Continue or a save of the ID was refused meanwhile: "a run that reads the counts for 9606 was queued or running".
+  it("refuses nothing while another tab's wait for a Delete holds its grant: it waits on the removal's own lock", async () => {
+    const { opfs, store } = await make();
+    const saved = (await store.beginCounts(HUMAN, start()))!;
+    await store.appendCounts(saved, COUNTS.bytes);
+    await store.finishCounts(saved);
+    // The other tab, over the same locks: it runs a grant only once it is no longer busy.
+    let idle = () => {};
+    const busy = new Promise<void>((resolve) => (idle = resolve));
+    vi.stubGlobal('BroadcastChannel', undefined);
+    vi.stubGlobal('navigator', {
+      locks: {
+        request: (name: string, options: { readonly mode?: 'exclusive' | 'shared' }, callback: (lock: object | null) => unknown) =>
+          opfs.request(name, options, async (lock) => {
+            await busy;
+            await callback(lock);
+          }),
+      },
+    });
+    try {
+      let waited: Promise<void> | undefined;
+      await store.deleteCounts(HUMAN, () => {
+        waited = browserCountsChanges().settled(HUMAN);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      // The removal has ended, and the other tab holds its grant, not yet run.
+      expect((await opfs.query()).held).toHaveLength(1);
+      expect(waited).toBeDefined();
+      // A download or a Continue begins, and so does a save of a made copy.
+      await store.closeCounts((await store.beginCounts(HUMAN, start()))!);
+      await store.closeCounts((await store.beginCounts(HUMAN, { made: madeMeta(1), size: 10, from: 0, replace: true }))!);
+      // A next Delete waits for that grant alone, and is not refused.
+      const again = store.deleteCounts(HUMAN);
+      idle();
+      await again;
+      await waited;
+      expect((await opfs.query()).held).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('gives no shared hold while a writing holds the ID, and a deletion waits for the writing', async () => {

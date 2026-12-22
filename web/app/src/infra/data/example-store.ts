@@ -4,12 +4,13 @@
 // and then `meta.json`, written last, so a directory without meta.json is an unfinished copy,
 // removed by the next save. Saves and removals of a set hold the Web Lock
 // `losat-web:example:<example-id>` (domain/examples.ts), so two tabs never write one copy, and the
-// other tabs wait for a removal by asking for it (ports/example.ts settled). It writes with
+// other tabs wait for a removal by asking for the removal's own lock, `<that name>:removal`
+// (domain/examples.ts exampleRemovalLockName; ports/example.ts settled). It writes with
 // synchronous access handles, which exist only in dedicated workers: it runs in the Data worker.
-import { exampleLockName, type DownloadId } from '../../domain/examples';
+import { exampleLockName, exampleRemovalLockName, type DownloadId } from '../../domain/examples';
 import type { ExampleCopy, ExampleStore, SavedExample } from '../../ports/example';
 import { isStorageFull, StorageFullError } from './block-store';
-import { ignoreNotFound, readText, removeEntry, writeFile } from './opfs-files';
+import { ignoreNotFound, readText, removeEntry, removeHeld, writeFile } from './opfs-files';
 import type { SessionLocks } from './session';
 
 /** The OPFS directory of the saved copies. Shared by every release. */
@@ -63,11 +64,8 @@ export class OpfsExampleStore implements ExampleStore {
   }
 
   async deleteExample(id: DownloadId, onHeld?: () => void): Promise<void> {
-    await this.locked(id, () => {
-      // The other tabs are told while this holds the lock, so that what they wait for (its release) is this removal.
-      onHeld?.();
-      return removeEntry(this.root, id);
-    });
+    // The other tabs are told while this holds the lock, and wait for the removal's own lock (removeHeld).
+    await this.locked(id, () => removeHeld(this.locks, exampleRemovalLockName(id), onHeld, () => removeEntry(this.root, id)));
   }
 
   private locked<T>(id: DownloadId, task: () => Promise<T>): Promise<T> {

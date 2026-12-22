@@ -2,7 +2,7 @@
 // BroadcastChannel. A message carries only the set's id from the table: under `deleting` once a
 // Delete holds the copy, under `deleted` once it is removed (older tabs read only `deleted`). A
 // browser without BroadcastChannel, or one that refuses it (site-channel.ts), tells no other tab.
-import { exampleLockName, type DownloadId } from '../../domain/examples';
+import { exampleRemovalLockName, type DownloadId } from '../../domain/examples';
 import type { ExampleDeletionMessage, ExampleDeletions } from '../../ports/example';
 import { lockReleased, siteChannel } from './site-channel';
 
@@ -10,7 +10,7 @@ const CHANNEL = 'losat-web:examples';
 
 export function browserExampleDeletions(): ExampleDeletions {
   const channel = siteChannel(CHANNEL);
-  const settled = (id: DownloadId) => lockReleased(exampleLockName(id));
+  const settled = (id: DownloadId) => lockReleased(exampleRemovalLockName(id));
   if (channel === undefined) {
     return { announce: () => undefined, deleting: () => undefined, subscribe: () => () => undefined, settled };
   }

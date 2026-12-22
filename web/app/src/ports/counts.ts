@@ -75,7 +75,8 @@ export interface CountsStore {
   closeCounts(token: string): Promise<void>;
   /**
    * Removes the saved copy of the taxonomy ID, if there is one. `onHeld` is called once the store holds the copy to
-   * remove it (its Web Lock, exclusive), before anything is removed; a store that keeps nothing never calls it.
+   * remove it (its Web Lock and the removal's own lock, both exclusive), before anything is removed; a store that keeps
+   * nothing never calls it.
    */
   deleteCounts(taxid: number, onHeld?: () => void): Promise<void>;
 }
@@ -141,8 +142,9 @@ export interface CountsChanges {
   /** Calls `listener` with each message of another tab; returns the function that stops it. */
   subscribe(listener: (message: CountsChangeMessage) => void): () => void;
   /**
-   * Resolves once no tab's store holds the copy of the taxonomy ID to change it (the Delete that said `deleting`
-   * removed it, was refused, or its tab closed); at once where the browser has no Web Locks.
+   * Resolves once no tab's Delete removes the copy of the taxonomy ID (the one that said `deleting` removed it or
+   * failed, or its tab closed: it holds the copy, so it is never refused after it said so); at once where the browser
+   * has no Web Locks. The wait holds no lock that a run, a download, a save or a Delete is refused for.
    */
   settled(taxid: number): Promise<void>;
 }

@@ -50,7 +50,12 @@ describe("the changes told to the site's other tabs", () => {
     const counts: CountsChangeMessage[] = [];
     const older: unknown[] = [];
     browserExampleDeletions().subscribe((message) => examples.push(message));
-    browserCountsChanges().subscribe((message) => counts.push(message));
+    let countsHeard = () => {};
+    const heardCounts = new Promise<void>((resolve) => (countsHeard = resolve));
+    browserCountsChanges().subscribe((message) => {
+      counts.push(message);
+      countsHeard();
+    });
     const raw = new BroadcastChannel('losat-web:examples');
     const ended = new Promise<void>((resolve) =>
       raw.addEventListener('message', ({ data }: MessageEvent) => {
@@ -69,7 +74,7 @@ describe("the changes told to the site's other tabs", () => {
     other.postMessage(null);
     other.postMessage('end');
     await ended;
-    for (let i = 0; i < 20 && counts.length < 1; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    await heardCounts;
     expect(examples).toEqual([
       { kind: 'deleting', id: 'pdbaa' },
       { kind: 'deleted', id: 'pdbaa' },
@@ -80,7 +85,9 @@ describe("the changes told to the site's other tabs", () => {
     other.close();
   });
 
-  it('settled waits for the Web Lock of the copy in shared mode, and resolves at once without Web Locks or when refused', async () => {
+  // Review 1 L2 of #2197: the wait asked for the store's lock of the counts, so its grant, held until the tab ran it, was a
+  // run that reads the copy to the store's checks, and a Delete, download or save of the ID was refused as in use.
+  it("settled waits for the removal's own Web Lock in shared mode, and resolves at once without Web Locks or when refused", async () => {
     const requests: Array<{ readonly name: string; readonly mode: unknown }> = [];
     vi.stubGlobal('navigator', {
       locks: {
@@ -93,8 +100,8 @@ describe("the changes told to the site's other tabs", () => {
     await browserExampleDeletions().settled('pdbaa');
     await browserCountsChanges().settled(9606);
     expect(requests).toEqual([
-      { name: 'losat-web:example:pdbaa', mode: 'shared' },
-      { name: 'losat-web:windowmasker:9606', mode: 'shared' },
+      { name: 'losat-web:example:pdbaa:removal', mode: 'shared' },
+      { name: 'losat-web:windowmasker:9606:removal', mode: 'shared' },
     ]);
 
     vi.stubGlobal('navigator', { locks: { request: () => Promise.reject(new DOMException('refused', 'SecurityError')) } });

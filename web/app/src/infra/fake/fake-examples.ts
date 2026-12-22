@@ -104,7 +104,9 @@ export class HeldDeletes<K> {
   private readonly held = new Map<K, Promise<void>>();
 
   async run(key: K, onHeld: (() => void) | undefined, remove: () => void): Promise<void> {
-    await this.released(key);
+    // The check and the hold come without an await between, so two Deletes of a key started together hold in turn
+    // (review 1 L4 of #2197: `await this.released(key)` let both pass the check before either held).
+    while (this.held.has(key)) await this.held.get(key);
     let end = () => {};
     this.held.set(key, new Promise<void>((resolve) => (end = resolve)));
     try {

@@ -3,7 +3,7 @@
 // the copy, under `deleted` once a file was saved, replaced or deleted (the key kept for older
 // tabs, which forget that ID safely and ignore `deleting`). A browser without BroadcastChannel, or
 // one that refuses it (site-channel.ts), tells no other tab.
-import { countsLockName } from '../../domain/counts';
+import { countsRemovalLockName } from '../../domain/counts';
 import type { CountsChangeMessage, CountsChanges } from '../../ports/counts';
 import { lockReleased, siteChannel } from './site-channel';
 
@@ -11,7 +11,7 @@ const CHANNEL = 'losat-web:windowmasker';
 
 export function browserCountsChanges(): CountsChanges {
   const channel = siteChannel(CHANNEL);
-  const settled = (taxid: number) => lockReleased(countsLockName(taxid));
+  const settled = (taxid: number) => lockReleased(countsRemovalLockName(taxid));
   if (channel === undefined) {
     return { announce: () => undefined, deleting: () => undefined, subscribe: () => () => undefined, settled };
   }

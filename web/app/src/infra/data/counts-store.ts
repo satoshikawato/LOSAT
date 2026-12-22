@@ -9,10 +9,12 @@
 // `beginCounts` to the writing's end: each is opened once per writing, not once per part (in a
 // loaded Firefox an open and a close took up to 2.6 s and 1.8 s). A writing holds the Web Lock
 // `losat-web:windowmasker:<taxid>` from `beginCounts` to its end (or the tab's), so two tabs never
-// write one file. It writes with synchronous access handles, which exist only in dedicated
+// write one file; a Delete holds it too, and beside it, while it removes the copy, the removal's own
+// lock `losat-web:windowmasker:<taxid>:removal`, which the other tabs wait for (opfs-files.ts
+// removeHeld). It writes with synchronous access handles, which exist only in dedicated
 // workers: it runs in the Data worker.
 import { failureName } from 'losat/domain';
-import { COUNTS_FILE, COUNTS_LOCK_PREFIX, countsEntryOf, countsLockName, parseTaxid, type CountsMadeMeta } from '../../domain/counts';
+import { COUNTS_FILE, COUNTS_LOCK_PREFIX, countsEntryOf, countsLockName, countsRemovalLockName, parseTaxid, type CountsMadeMeta } from '../../domain/counts';
 import {
   COUNTS_BUSY,
   COUNTS_CHANGED,
@@ -26,7 +28,7 @@ import {
   type SavedCountsOrigin,
 } from '../../ports/counts';
 import { isStorageFull, StorageFullError } from './block-store';
-import { ignoreNotFound, openSyncHandle, readText, removeEntry, writeAt, type SyncAccessHandle } from './opfs-files';
+import { ignoreNotFound, openSyncHandle, readText, removeEntry, removeHeld, writeAt, type SyncAccessHandle } from './opfs-files';
 import type { SessionLocks } from './session';
 
 /** The OPFS directory of the saved counts. Shared by every release. */
@@ -238,9 +240,8 @@ export class OpfsCountsStore implements CountsStore {
       release = await this.acquire(taxid, false);
     }
     try {
-      // The other tabs are told while this holds the lock, so that what they wait for (its release) is this removal.
-      onHeld?.();
-      await removeEntry(this.root, String(taxid));
+      // The other tabs are told while this holds the lock, and wait for the removal's own lock (removeHeld).
+      await removeHeld(this.locks, countsRemovalLockName(taxid), onHeld, () => removeEntry(this.root, String(taxid)));
     } finally {
       release();
     }

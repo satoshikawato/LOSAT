@@ -287,6 +287,7 @@ fn plan_of(
         sort_unchecked: false,
         table_rows: 0,
         sorted_table: false,
+        global: false,
         seq_scores: Vec::new(),
         sort_failures: None,
         sources_before: 0,

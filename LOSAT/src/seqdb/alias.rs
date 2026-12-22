@@ -2179,7 +2179,7 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //
 // The only caller is the removal of an existing database before a build
 // (`DeleteBlastDb`), and for that use LOSAT departs from NCBI on purpose in
-// two points (PD-LOSAT-NCBI-DEFECTS exceptions #<PR> and #<PR>-2, at
+// two points (PD-LOSAT-NCBI-DEFECTS exceptions #2199 and #2199-2, at
 // `writedb::build_db::delete_blast_db`):
 //
 // * `db_base` is one name (`resolve_one_name`). NCBI splits it at spaces and

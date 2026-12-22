@@ -423,7 +423,7 @@ pub(crate) const LMDB_EXTENSIONS: [&str; 7] = ["db", "os", "ot", "tf", "to", "db
 //
 // Two departures from `DeleteBlastDb`, both in how the existing database is
 // found (`crate::seqdb::alias::find_volume_paths`), recorded as
-// PD-LOSAT-NCBI-DEFECTS exceptions #<PR> and #<PR>-2 (tests:
+// PD-LOSAT-NCBI-DEFECTS exceptions #2199 and #2199-2 (tests:
 // `tests/makeblastdb_replaced_database.rs`):
 //
 // * `dbpath` is one database name. NCBI's reader splits the name at spaces

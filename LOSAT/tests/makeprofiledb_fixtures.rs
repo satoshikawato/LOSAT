@@ -1443,7 +1443,7 @@ fn makeprofiledb_removes_the_volumes_in_its_folder_of_a_database_blastdb_finds()
 /// database's `db.00` and `db.01` there; it writes "Deleted existing BLAST database with identical
 /// name.", "Created protein BLAST (alias) database b/db with 2 sequences" and ends with exit status
 /// 0. LOSAT removes the volumes beside the alias file, those of `b` (PD-LOSAT-NCBI-DEFECTS
-/// exception #<PR>-2), with NCBI's messages and status: every file of the working directory is
+/// exception #2199-2), with NCBI's messages and status: every file of the working directory is
 /// kept, byte for byte (the assertion that NCBI's result fails), and `b` holds the new volumes and
 /// their alias file, which opens in `b` (in the working directory the volumes there would be read
 /// first).
@@ -1544,7 +1544,7 @@ fn makeprofiledb_removes_the_volumes_beside_the_alias_file_of_the_database_it_re
         )
     );
     // NCBI unlinks the other database's volume files here: PD-LOSAT-NCBI-DEFECTS exception
-    // #<PR>-2.
+    // #2199-2.
     assert!(
         file_bytes(&dir) == kept,
         "the files of the working directory changed"

@@ -768,7 +768,7 @@ fn an_output_name_with_a_space_is_refused() {
 
 /// The output path is one database name for LOSAT, also with a space or a
 /// double quote in a directory's name: the database that is there is found
-/// and removed, and the new one opens (PD-LOSAT-NCBI-DEFECTS exception #<PR>;
+/// and removed, and the new one opens (PD-LOSAT-NCBI-DEFECTS exception #2199;
 /// the command-line form of P-DELDB's cases is in
 /// `tests/makeblastdb_replaced_database.rs`). makeblastdb 2.17.0 (probe
 /// P-DELDB of 2026-12-22) splits the path at that character, so of the old

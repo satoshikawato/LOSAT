@@ -1,7 +1,7 @@
 //! `losat makeblastdb` over an existing protein database of the output's name, in the two cases
 //! where LOSAT's removal of the old database (`DeleteBlastDb`, `delete_blast_db`) departs from
 //! makeblastdb 2.17.0 (the official Linux x64 release; probe P-DELDB of 2026-12-22, line WQA-LOG
-//! item D41OA-B4): PD-LOSAT-NCBI-DEFECTS exceptions #<PR> and #<PR>-2. LOSAT finds the old
+//! item D41OA-B4): PD-LOSAT-NCBI-DEFECTS exceptions #2199 and #2199-2. LOSAT finds the old
 //! database as one name, its volumes beside its alias file, and removes it whole; the build ends
 //! with exit status 0, the output's folder holds the files of the new database only, the new
 //! database opens, and no file outside that folder changes. A space typed in `-out` itself is
@@ -217,7 +217,7 @@ fn old_database(layout: &Layout, dir: &Path, volumes: usize) {
 /// volume, its `db.pjs` is left as it was. Of an old database of three, the files of `db.01` and
 /// `db.02`, `db.pal` and `db.pjs` stay, and the alias file names a volume `db.00` that is gone:
 /// blastdbcmd -info ends with exit status 2. LOSAT removes the old database whole and ends with
-/// exit status 0 and no message (PD-LOSAT-NCBI-DEFECTS exception #<PR>): the folder holds the 8
+/// exit status 0 and no message (PD-LOSAT-NCBI-DEFECTS exception #2199): the folder holds the 8
 /// files of the new database, its `db.pjs` is the new one, and the new database opens. NCBI's
 /// result fails the exit status and the message (every case), the new `db.pjs` (one volume), and
 /// the list of files and the open (three volumes).
@@ -296,7 +296,7 @@ fn a_database_in_a_folder_with_a_space_or_a_double_quote_is_replaced_whole() {
 /// so unlinks the `.pin`, `.phr` and `.psq` files of the other database there; of `b`, the files
 /// of `db.00` and `db.pal` are gone and those of `db.01` and `db.02` stay, orphaned; it ends with
 /// exit status 0 and no message, and the new database opens. LOSAT removes the volumes beside the
-/// alias file, those of `b` (PD-LOSAT-NCBI-DEFECTS exception #<PR>-2): the working directory
+/// alias file, those of `b` (PD-LOSAT-NCBI-DEFECTS exception #2199-2): the working directory
 /// keeps every file, byte for byte, and `b` holds the 8 files of the new database only. NCBI's
 /// result fails both of those assertions.
 #[test]

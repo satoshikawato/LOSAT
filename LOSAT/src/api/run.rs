@@ -823,13 +823,20 @@ fn other_formats<'f>(formats: &[&'f str], group: &[usize]) -> Vec<&'f str> {
 }
 
 /// The steps of a call (`SpanCalls`) whose formats `formats` (their `-outfmt` numbers `numbers`)
-/// fall into the searches `groups` (`search_groups`), by which the call fails with the error of the
-/// first of its formats, in its order, that fails alone, as one search of them does: the search of
+/// fall into the searches `groups` (`search_groups`), by which the call fails as one search of its
+/// formats in the call's order would: at the first check that the call meets (a refusal before
+/// the round's reports before one after them, `SpanCalls::key`), with the error that the first of
+/// the formats that check refuses, in the call's order, gives alone. The steps are the search of
 /// each group, step `2 * g`, and the end of the archives that join it (`joined_archives`), step
 /// `2 * after + 1` after the search of the group `after` where it is handled
 /// (`archive_end_group`). A step of a search writes its formats as before, also where an earlier
 /// one failed (the call's failed reports are the caller's to drop); the call runs it only where one
-/// of its formats may come before that failure (`SpanCalls::after_step`).
+/// of its formats may come before that failure (`SpanCalls::after_step`). `None` where one step
+/// holds every format that fails the call: that search's own order decides, which is its group's,
+/// the tabular formats first under `-num_descriptions` or `-num_alignments`, so a call of one
+/// search with equal hit list sizes there (`-num_descriptions 500`, `-num_alignments` of 500 or
+/// more) gives the error of the first of them, in that order, that fails (a known difference of
+/// the rule of 2026-12-14, docs/decisions/OWNER_DECISIONS.d/2098.md).
 fn call_steps(
     command: &Commands,
     formats: &[&str],
@@ -1910,15 +1917,17 @@ pub(super) fn records(
 /// query batch's scope read a later batch's repeat of an earlier query apart
 /// (`ReportOutputs::search_spans_apart`) gives the records of the latter formats, whose rows
 /// they mark, with the statistics of that search. The diagnostics are the first search's: the
-/// command line's standard error for its first format (the first tabular format when the hit list
-/// sizes split the formats, the first requested format otherwise), which holds the warnings the
+/// command line's standard error for its first format (the first tabular format where
+/// `-num_descriptions` or `-num_alignments` is given, the first requested format otherwise),
+/// which holds the warnings the
 /// command line writes once for the run; then the posts of the `-html` reports of the later
 /// searches (their reads of NCBI's formatter registries), which only their search writes. Each
 /// `-html` report posts what the command line's run of its format alone posts.
 ///
-/// Any failure fails the call with the command line's message, for the format whose search
-/// failed. A `-outfmt` value that the command line rejects, and a call without formats, fail
-/// before any search (`Error::Argv`).
+/// Any failure fails the call with the command line's message of one format alone: where
+/// formats fail, the first of them, in the call's order, at the first check that the call meets
+/// (`call_steps`, which names where a search's own order decides). A `-outfmt` value that the
+/// command line rejects, and a call without formats, fail before any search (`Error::Argv`).
 pub fn run_collect(
     search: &Search,
     inputs: Inputs<'_>,

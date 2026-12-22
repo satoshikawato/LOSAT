@@ -1330,10 +1330,9 @@ impl Write for Posted {
 /// `ReportOutputs::search_apart`, or `api::run`'s searches of its groups and its joined archives'
 /// ends. Each one's place in the call goes into its search (`FormatRefusal::FailsCallAt`), and the
 /// errors with which their checks fail the call are noted by place (`failed`), so that the call
-/// fails with the error of the lowest place, as one search's `query_bioseq::per_format` (a
-/// refusal before the round's reports before one after them), whose formats' places are their
-/// order in the call: the error of the first format, in the call's order, that fails alone
-/// (`after_step`). `steps`: the step of each place whose format fails the call, else `None`. A
+/// fails with the error of the lowest place, as one search's `query_bioseq::per_format` of the
+/// formats in the call's order would (a refusal before the round's reports before one after
+/// them): the error of the first format, in the call's order, that fails alone (`after_step`). `steps`: the step of each place whose format fails the call, else `None`. A
 /// call whose formats that fail the call are all in one step (one of LOSAT Web, whose own format
 /// fails the call) has no `SpanCalls`: its searches see their refusals as they are.
 pub(crate) struct SpanCalls {

@@ -568,8 +568,7 @@ const ROUNDS: [Rounds; 50] = [
         own_shares: true,
         ..HELD_ID
     },
-    // Unchanged: the archive before the organism report (the search reads as its own run does),
-    // and one round (no PSSM after it).
+    // Unchanged: the organism report before the archive at one round (no PSSM after it).
     Rounds {
         name: "organisms_one_round",
         formats: &["18", "11"],

@@ -4340,9 +4340,11 @@ const SPLIT_THROW_CHILD: &str = "LOSAT_TEST_SPLIT_THROW_CHILD";
 // table, throws there, which LOSAT refuses (outfmt 0 alone fails too, at that batch's prefetch,
 // with another error). Each search answers that lookup as its own formats' runs alone, and the call
 // fails with the alone error of its first format, in its order, that fails alone, as one search of
-// both does: [0, 6] with outfmt 0's, although with the count options the tabular formats' search
+// both in that order would: [0, 6] with outfmt 0's, although with the count options the tabular formats' search
 // goes first (`api::run`'s `search_groups`), whose error the call holds while the later search's
-// format may come before it; [6, 0] with outfmt 6's.
+// format may come before it; [6, 0] with outfmt 6's. The child also runs the rows of the same
+// kind for psiblast (also with the archive at rounds after the table), for BLASTN, and the known
+// difference of one search of both formats (`-num_descriptions 500`, tables first).
 #[test]
 fn a_blastp_call_of_two_hit_list_sizes_fails_a_throw_as_its_formats_alone() {
     if let Some((name, _)) = std::env::vars_os().find(|(name, _)| {
@@ -4467,6 +4469,114 @@ fn blastp_split_call_whose_lookup_throws() {
             }
         }
     }
+    // The rows below are gathered before the test fails, so that one run shows them all.
+    let mut wrong = Vec::new();
+    let psiblast = |options: &[&str]| validate(Program::Psiblast, options).unwrap();
+    // psiblast with `-num_descriptions 3`: the table's search goes first and fails with an error
+    // that is not outfmt 0's alone; in [0, 6] the call holds it and runs the pairwise search after
+    // it, whose format comes first in the list, and gives outfmt 0's alone error.
+    let counted = psiblast(&["-num_descriptions", "3"]);
+    for formats in [&["0", "6"][..], &["6", "0"]] {
+        split_row(&mut wrong, "psiblast nd3", &counted, inputs, formats, 0);
+    }
+    // The same with the archive after the table at rounds (`-num_iterations 2`), which joins the
+    // table's search (`joined_archives`): that search fails with outfmt 6's error, which the call
+    // holds through the archive's step of `call_steps` (its end, or its own search where the shared
+    // one stopped) to the pairwise search, as above. The archive alone writes.
+    let rounds = psiblast(&["-num_descriptions", "3", "-num_iterations", "2"]);
+    split_row(
+        &mut wrong,
+        "psiblast nd3 it2",
+        &rounds,
+        inputs,
+        &["0", "6", "11"],
+        0,
+    );
+    // A known difference of the rule of 2026-12-14 (pull request #2221's records): with
+    // `-num_descriptions 500` both formats' hit list sizes are 500, so the call is one search,
+    // whose formats `search_groups` orders tables first, and that search gives the error of its
+    // first format that fails, outfmt 6's, in both orders.
+    for (name, search) in [
+        (
+            "blastp nd500",
+            validate(Program::Blastp, &["-num_descriptions", "500"]).unwrap(),
+        ),
+        ("psiblast nd500", psiblast(&["-num_descriptions", "500"])),
+    ] {
+        let records = read_fasta(search.program(), Role::Query, fasta.as_bytes()).unwrap();
+        let inputs = Inputs::database(&records, &db);
+        for formats in [&["0", "6"][..], &["6", "0"]] {
+            let table = formats.iter().position(|&format| format == "6").unwrap();
+            split_row(&mut wrong, name, &search, inputs, formats, table);
+        }
+    }
+    // BLASTN: against `l5e18 l5e18 ldan ldpn` outfmt 0 alone fails at the check of
+    // the `-db` list's sums (`common::database::check_formats_report_sums`), and outfmt 6 alone at
+    // the lookup that throws beside ldan; with `-num_descriptions 3` the table's search goes first,
+    // and the call gives the alone error of the first format of the list.
+    let nucleotides = format!(
+        ">nm900\n{}\n>ldo_g\n{}\n",
+        letters("ldpn.fa", "ref|NM_000900.1| "),
+        letters("ldo_short.fna", "ldo_g ")
+    );
+    let records = read_fasta(Program::Blastn, Role::Query, nucleotides.as_bytes()).unwrap();
+    let sums = engine_tests("db_search/dbcounts/l5e18");
+    let ldn = ["ldan", "ldpn"].map(|name| engine_tests(&format!("db_search/multidb/{name}")));
+    let db = format!("{sums} {sums} {}", ldn.join(" "));
+    let inputs = Inputs::database(&records, &db);
+    let search = validate(Program::Blastn, &["-num_descriptions", "3"]).unwrap();
+    for formats in [&["0", "6"][..], &["6", "0"]] {
+        split_row(&mut wrong, "blastn nd3", &search, inputs, formats, 0);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A row of [`blastp_split_call_whose_lookup_throws`]: each format of `formats` alone fails, the
+/// first two with different errors, and the call fails, through `run_collect` and `run`, with the
+/// alone error of the format at `expected` (the first of the list where the call keeps list
+/// order). What is wrong goes into `wrong`; each row's errors go to standard error.
+fn split_row(
+    wrong: &mut Vec<String>,
+    name: &str,
+    search: &losat::api::Search,
+    inputs: Inputs<'_>,
+    formats: &[&str],
+    expected: usize,
+) {
+    let alone: Vec<Option<String>> = formats
+        .iter()
+        .map(|format| {
+            (run_collect(search, inputs, &[*format]).err()).map(|error| error.to_string())
+        })
+        .collect();
+    let collected = (run_collect(search, inputs, formats).err()).map(|error| error.to_string());
+    let mut writers: Vec<Vec<u8>> = vec![Vec::new(); formats.len()];
+    let mut reports: Vec<(&str, &mut (dyn std::io::Write + Send))> = formats
+        .iter()
+        .zip(writers.iter_mut())
+        .map(|(outfmt, writer)| (*outfmt, writer as &mut (dyn std::io::Write + Send)))
+        .collect();
+    let written =
+        (run(search, inputs, &mut reports, &mut Vec::new()).err()).map(|error| error.to_string());
+    eprintln!("{name} {formats:?}: alone {alone:?}; run_collect {collected:?}; run {written:?}");
+    let mut check = |ok: bool, what: &str| {
+        if !ok {
+            wrong.push(format!("{name} {formats:?}: {what}"));
+        }
+    };
+    check(
+        alone[..2].iter().all(Option::is_some) && alone[0] != alone[1],
+        "the first two formats alone fail with different errors",
+    );
+    check(alone[expected].is_some(), "the expected format alone fails");
+    check(
+        collected == alone[expected],
+        "run_collect gives the expected alone error",
+    );
+    check(
+        written == alone[expected],
+        "run gives the expected alone error",
+    );
 }
 
 /// A psiblast call of two queries that writes XML2 or JSON with BLAST XML from one search (line RG

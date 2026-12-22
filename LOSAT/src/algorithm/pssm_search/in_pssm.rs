@@ -590,7 +590,7 @@ pub(crate) fn psi_search_unset_query(pssm: PssmWithParameters) -> (PsiSearch, In
         )),
         ..crate::objmgr::annot_index::AnnotOutcome::default()
     };
-    stopped_as_query_joins_scope(pssm, annot, false)
+    stopped_as_query_joins_scope(pssm, annot)
 }
 
 /// The PSSM search of `pssm` and the PSSM as NCBI's `CPsiBlastImpl` leaves it before the first

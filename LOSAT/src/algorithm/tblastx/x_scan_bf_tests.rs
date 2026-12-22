@@ -206,3 +206,33 @@ fn x_scan_compact_stops_on_a_range_past_the_subject() {
         &mut range,
     );
 }
+
+// No NCBI counterpart: a compacted table (`x_compact`) holds the cell of a presence bit at its
+// rank, not at the bit's index, so the branch-free scan (`x_aascan_bf.rs` `x_scan_one_range_bf`),
+// which reads the cell at the index, refuses one in debug builds before any read; its callers scan
+// such a table with `x_scan_one_range_compact`.
+#[cfg(debug_assertions)]
+#[test]
+#[should_panic(expected = "a compacted table")]
+fn x_scan_bf_refuses_a_compacted_table_in_debug_builds() {
+    let code = GeneticCode::from_id(1);
+    let karlin = lookup_protein_params_ungapped(ScoringMatrix::Blosum62);
+    let queries = vec![generate_frames(
+        b"ATGAAAACCGCGTATATTGCGAAACAGCGCCAGATT",
+        &code,
+    )];
+    let (mut compact, _) = build_ncbi_lookup(&queries, 13, &karlin, true);
+    let full = compact.backbone.len();
+    let _rank = x_compact(&mut compact);
+    assert!(compact.backbone.len() < full);
+    let subject = [1u8; 10];
+    let mut pairs = vec![BlastOffsetPair::default(); 8 + X_SCAN_BF_SLACK];
+    x_scan_subject_bf(
+        &compact,
+        &subject,
+        &[(0, 10)],
+        &mut pairs,
+        8,
+        &mut [0, 0, 7],
+    );
+}

@@ -84,7 +84,9 @@ pub fn print_summary() {
 /// made branch-free (see the module text). Same arguments, same result, same `s_range`, the same
 /// checks of the range and the table (`assert_scan_range_bounds`, `XScanCells::new`, once per
 /// call); `offset_pairs` must hold `array_size + X_SCAN_BF_SLACK` entries. Any letter codes give
-/// that function's hits: a word's masked index reads its presence entry in bounds.
+/// that function's hits: a word's masked index reads its presence entry in bounds. `lookup` is an
+/// uncompacted table (a compacted one goes to `x_scan_bf.rs` `x_scan_one_range_compact`; debug
+/// builds refuse it here).
 pub(crate) fn x_scan_one_range_bf(
     lookup: &BlastAaLookupTable,
     subject: &[u8],
@@ -105,6 +107,11 @@ pub(crate) fn x_scan_one_range_bf(
     let word_length = cells.word_length();
     let charsize = cells.charsize();
     let (s_first, s_last) = assert_scan_range_bounds(subject.len(), word_length, s_range);
+    debug_assert!(
+        x_bits_in_backbone(lookup),
+        "a presence bit past the backbone of {} cells (a compacted table: `x_scan_one_range_compact`)",
+        lookup.backbone.len()
+    );
     let backbone = lookup.backbone.as_ptr();
     let overflow = lookup.overflow.as_ptr();
     let dest = offset_pairs.as_mut_ptr();
@@ -144,10 +151,15 @@ pub(crate) fn x_scan_one_range_bf(
                 ix < lookup.backbone.len(),
                 "presence bit {ix} past the backbone"
             );
-            // SAFETY: a candidate's presence bit is set, and every builder sets a bit only for a
-            // cell of its backbone (the bits past it stay 0: `x_pv_words`). This scan reads the
-            // cell without a check per hit, as NCBI's does (blast_aascan.c:89-97); debug builds
-            // check it above, and the reference scans per hit (`x_hit_cell`).
+            // SAFETY: a candidate's presence bit is set, and in an uncompacted table the cell of
+            // the bit at `ix` is the backbone's cell `ix`: every builder sets a bit only for a
+            // cell of its backbone (the bits past it stay 0: `x_pv_words`). A compacted table
+            // (`x_scan_bf::x_compact`, the compacted tables of `x_pair_lut`) holds the cell of
+            // a bit at its rank, so its bits lie past its backbone; its callers scan it with
+            // `x_scan_one_range_compact` (`x_pair_par.rs` `XGroup::scan`), and debug builds
+            // refuse one here once per call (`x_bits_in_backbone`) and check every cell above.
+            // This scan reads the cell without a check per hit, as NCBI's does
+            // (blast_aascan.c:89-97); the reference scans check it per hit (`x_hit_cell`).
             let cell = unsafe { &*backbone.add(ix) };
             let numhits = cell.num_used;
             if numhits > array_size - totalhits {
@@ -187,6 +199,24 @@ pub(crate) fn x_scan_one_range_bf(
     // NCBI reference (598d8ae6): c++/src/algo/blast/core/blast_aascan.c:125-127
     s_range[1] = (s_last + 1) as i32;
     totalhits
+}
+
+// No NCBI counterpart: NCBI's backbone has a cell for every word (blast_aalookup.c:327-333), so
+// its scan has no compacted table to refuse.
+/// Whether every presence bit of `lookup` lies inside its backbone: true of every uncompacted
+/// table (a builder sets a bit only for a cell of its backbone), false of a compacted one
+/// (`x_scan_bf::x_compact`) unless its cells with entries are its first ones (the two layouts are
+/// then the same). Reads the presence vector from its end to its last set bit; debug builds of
+/// `x_scan_one_range_bf` check it once per call.
+fn x_bits_in_backbone(lookup: &BlastAaLookupTable) -> bool {
+    match lookup.pv.iter().rposition(|&word| word != 0) {
+        None => true,
+        Some(w) => {
+            let last =
+                (w << PV_ARRAY_BTS) + (PV_ARRAY_MASK - lookup.pv[w].leading_zeros() as usize);
+            last < lookup.backbone.len()
+        }
+    }
 }
 
 /// The mask of a table of word size 3 and 5-bit letters.

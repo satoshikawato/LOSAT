@@ -215,7 +215,9 @@ pub(super) fn fits(lookup: &BlastAaLookupTable) -> bool {
 /// per index of the 15-bit space, each 0 or 1, and the backbone length of that table: the bytes
 /// at and past it are 0. Only `build_presence` makes them, so the scan may move its list of
 /// candidates on by a word's byte without a test (`list`), and reads the cell of a candidate
-/// unchecked in a table of at least `cells` cells (`scan` checks that once per call).
+/// unchecked in a table of at least `cells` cells (`scan` checks that once per call, and resumes
+/// the candidates of a stopped call only for presence bytes at the same address and of the same
+/// `cells`: `XScanHeld::at`).
 #[derive(Clone)]
 pub(crate) struct XPresence {
     bytes: Arc<[u8; X_MASK + 1]>,
@@ -529,8 +531,9 @@ pub(crate) struct XScanHeld {
     next: usize,
     /// The subject offset of the block's first word.
     block_first: usize,
-    /// The resuming call: the subject's address and length, `s_range[1]` and `s_range[2]`.
-    at: (usize, usize, i32, i32),
+    /// The resuming call: the address and `cells` of the presence bytes the candidates were
+    /// listed from, the subject's address and length, `s_range[1]` and `s_range[2]`.
+    at: (usize, usize, usize, usize, i32, i32),
 }
 
 impl XScanHeld {
@@ -542,7 +545,7 @@ impl XScanHeld {
             n: 0,
             next: 0,
             block_first: 0,
-            at: (0, 0, 0, 0),
+            at: (0, 0, 0, 0, 0, 0),
         }
     }
 }
@@ -626,10 +629,20 @@ fn scan(
     let mut totalhits: i32 = 0;
     let mut block_first = s_first;
     // The held block, from its first candidate not copied, when this call resumes the one that
-    // stopped in it (its first candidate is the word at `s_range[1]`).
-    let subject_at = (subject.as_ptr() as usize, subject.len());
+    // stopped in it (its first candidate is the word at `s_range[1]`): the same presence bytes
+    // (address and `cells`), subject and range. Its candidates are then bytes of 1 of presence
+    // bytes of this `cells`, so their cells are in this backbone too (asserted above).
+    let call_at = (
+        Arc::as_ptr(&presence.bytes) as usize,
+        presence.cells,
+        subject.as_ptr() as usize,
+        subject.len(),
+    );
+    let at = (
+        call_at.0, call_at.1, call_at.2, call_at.3, s_range[1], s_range[2],
+    );
     let mut first = 0;
-    if held.next < held.n && held.at == (subject_at.0, subject_at.1, s_range[1], s_range[2]) {
+    if held.next < held.n && held.at == at {
         first = held.next;
         block_first = held.block_first;
     }
@@ -646,8 +659,10 @@ fn scan(
                 &mut held.cand,
             );
         }
-        // SAFETY: `presence` has an entry for every 15-bit index and is 1 only below the backbone
-        // length of the table it was made from (`build_presence`), at most this table's (asserted
+        // SAFETY: every candidate copied is an index whose byte is 1 in `presence` (listed here)
+        // or in presence bytes of the same `cells` (the held block of the call this one resumes:
+        // `held.at` above). Presence bytes are 1 only below the backbone length of the table
+        // they were made from (`build_presence`), `cells`, at most this table's (asserted
         // above), so every candidate's cell is inside the backbone; `dest` has
         // `array_size + X_SCAN_BYTE_SLACK` entries; AVX2 only when the caller detected it.
         let (total, stop) = unsafe {
@@ -672,7 +687,9 @@ fn scan(
                 unsafe { &*(&held.cand[..held.n] as *const [MaybeUninit<u16>] as *const [u16]) };
             held.next = cand.partition_point(|&k| (k as usize) < s_off as usize - block_first);
             held.block_first = block_first;
-            held.at = (subject_at.0, subject_at.1, s_range[1], s_range[2]);
+            held.at = (
+                call_at.0, call_at.1, call_at.2, call_at.3, s_range[1], s_range[2],
+            );
             return total;
         }
         totalhits = total;

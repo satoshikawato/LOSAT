@@ -105,12 +105,17 @@ fn calls_held(
     while scan_range[1] <= scan_range[2] {
         let hits = match form {
             Some((avx2, run, step)) => {
-                let at = (subject.as_ptr() as usize, subject.len());
+                let at = (
+                    Arc::as_ptr(&presence.bytes) as usize,
+                    presence.cells,
+                    subject.as_ptr() as usize,
+                    subject.len(),
+                    scan_range[1],
+                    scan_range[2],
+                );
                 if !resume {
                     held = XScanHeld::new();
-                } else if held.next < held.n
-                    && held.at == (at.0, at.1, scan_range[1], scan_range[2])
-                {
+                } else if held.next < held.n && held.at == at {
                     RESUMED.with(|r| r.set(r.get() + 1));
                 }
                 scan(
@@ -814,4 +819,82 @@ fn x_scan_byte_stops_on_presence_bytes_of_a_larger_table() {
     let _rank = crate::algorithm::tblastx::x_scan_bf::x_compact(&mut compact);
     assert!(compact.backbone.len() < lookup.backbone.len());
     scan_once(&compact, &presence, &[0u8; 10], (0, 7));
+}
+
+/// The pairs of one call of the plain form of `scan` with `held` (as `x_scan_unit` keeps it).
+fn scan_held(
+    lookup: &BlastAaLookupTable,
+    presence: &XPresence,
+    subject: &[u8],
+    held: &mut XScanHeld,
+    array_size: i32,
+    s_range: &mut [i32; 3],
+) -> Vec<(u32, u32)> {
+    let mut pairs = vec![BlastOffsetPair::default(); array_size as usize + X_SCAN_BYTE_SLACK];
+    let hits = scan(
+        false, false, false, lookup, presence, subject, &mut pairs, array_size, s_range, held,
+    );
+    pairs[..hits as usize]
+        .iter()
+        .map(|pair| (pair.q_off, pair.s_off))
+        .collect()
+}
+
+// No NCBI counterpart: a call resumes the block held by the call that stopped (`XScanHeld`)
+// only when it scans with the presence bytes the block was listed from (`XScanHeld::at`). With
+// the bytes of another table of the same backbone length, on the same subject and range, it
+// lists the block anew, so its pairs are those of a call that holds nothing. Keyed on the subject
+// and range only, it copied the held candidates, listed from the first table's bytes, out of the
+// second table.
+#[test]
+fn a_held_block_is_resumed_only_with_the_presence_bytes_it_was_listed_from() {
+    let first = lookup_for(&[b"MKTAYIAKQRQISFVKSHFSRQ".to_vec()], 11);
+    let second = lookup_for(&[b"WCPHYNDEGLWCPHYNDEGLWCPHY".to_vec()], 11);
+    assert_eq!(first.backbone.len(), second.backbone.len());
+    let (p1, p2) = (x_build_presence(&first), x_build_presence(&second));
+    let mut rng = XorShift(0x9e37_79b9_7f4a_7c15);
+    let subject: Vec<u8> = (0..600).map(|_| 1 + rng.below(25) as u8).collect();
+    let mut held = XScanHeld::new();
+    let mut s_range = [0, 0, subject.len() as i32 - 3];
+    let longest = first.longest_chain.max(1);
+    scan_held(&first, &p1, &subject, &mut held, longest, &mut s_range);
+    assert!(
+        s_range[1] <= s_range[2] && held.next < held.n,
+        "the first table's call stops inside a block"
+    );
+    // The candidates the held block has left (listed from `p1`) and those `p2` lists there.
+    let block_first = held.block_first;
+    let block_last = (s_range[2] as usize).min(block_first + X_BLOCK - 1);
+    let from = s_range[1] as usize - block_first;
+    let left: Vec<u16> = held.cand[held.next..held.n]
+        .iter()
+        // SAFETY: `cand[..n]` was written by the candidate stage.
+        .map(|k| unsafe { k.assume_init() })
+        .collect();
+    let mut index = [0u16; X_BLOCK];
+    let mut cand = [MaybeUninit::uninit(); X_BLOCK];
+    let n = candidates(
+        &subject[block_first..block_last + 3],
+        &p2,
+        &mut index,
+        &mut cand,
+    );
+    let listed: Vec<u16> = cand[..n]
+        .iter()
+        // SAFETY: `candidates` wrote `cand[..n]`.
+        .map(|k| unsafe { k.assume_init() })
+        .filter(|&k| k as usize >= from)
+        .collect();
+    assert_ne!(left, listed, "the two tables list other candidates there");
+    let mut fresh_range = s_range;
+    let want = scan_held(
+        &second,
+        &p2,
+        &subject,
+        &mut XScanHeld::new(),
+        1 << 16,
+        &mut fresh_range,
+    );
+    let got = scan_held(&second, &p2, &subject, &mut held, 1 << 16, &mut s_range);
+    assert_eq!((got, s_range), (want, fresh_range));
 }

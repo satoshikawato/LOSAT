@@ -14460,7 +14460,8 @@ fn prefetch_call<'a>(
                 database,
                 reports
                     .domain_results
-                    .and_then(|results| results.scope_next),
+                    .and_then(|results| results.scope_next)
+                    .map(|(main, _)| main),
             ),
             &mut phi_call,
             (query_records, &args, shown_subjects),

@@ -5,40 +5,27 @@
 //   - Preview:    `cf previews deploy ../app/dist --preview-name <name>`
 //   - Production: `cf deploy ../app/dist`
 //
-// Custom domains (such as `losat.app`) are attached only on non-preview deploys when
-// `LOSAT_WEB_DOMAINS` is set (comma-separated hostnames), so preview deploys never depend on
-// DNS zone onboarding. Preview URLs stay enabled (`previewUrls: true`) and Cloudflare sends
-// `X-Robots-Tag: noindex` automatically on `workers.dev` preview URLs.
+// `site.ts` names the Worker and its domain. Production answers at that domain only
+// (`workersDev: false`). A preview has no domain: it answers at its own `workers.dev` URL, where
+// Cloudflare sends `X-Robots-Tag: noindex`.
+
+import { SITE } from './site.ts';
 
 interface ConfigContext {
   readonly isPreview?: boolean;
   readonly mode?: string;
 }
 
-function parseDomains(raw: string | undefined): string[] {
-  if (!raw) return [];
-  return raw
-    .split(',')
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0);
-}
-
-export default ({ isPreview = false }: ConfigContext = {}) => {
-  const workerName = (process.env.LOSAT_WEB_WORKER_NAME ?? 'losat-web').trim() || 'losat-web';
-  const domains = isPreview ? [] : parseDomains(process.env.LOSAT_WEB_DOMAINS);
-  const workersDev = isPreview ? true : domains.length === 0 || process.env.LOSAT_WEB_WORKERS_DEV === 'true';
-
-  return {
-    worker: {
-      name: workerName,
-      compatibilityDate: '2026-11-26',
-      previewUrls: true,
-      workersDev,
-      ...(domains.length > 0 ? { domains } : {}),
-      assets: {
-        htmlHandling: 'auto-trailing-slash',
-        notFoundHandling: 'none',
-      },
+export default ({ isPreview = false }: ConfigContext = {}) => ({
+  worker: {
+    name: SITE.worker,
+    compatibilityDate: '2026-11-26',
+    previewUrls: true,
+    workersDev: isPreview,
+    ...(isPreview ? {} : { domains: [SITE.domain] }),
+    assets: {
+      htmlHandling: 'auto-trailing-slash',
+      notFoundHandling: 'none',
     },
-  };
-};
+  },
+});

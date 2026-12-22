@@ -16,6 +16,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use crate::blastinput::ncbi_environment::{diag_target, special_log_target, DiagTarget};
 use crate::ncbi_app::args::Reading;
 use crate::seqdb::{alias::database_of_file, taxdb::is_taxdb_file, SeqType};
+#[cfg(unix)]
+use crate::utils::open_access::open_permits;
 
 /// The receiver of the files of a run that a caller without files takes in place of the files
 /// (LOSAT Web's host): the side files of outfmt 13 and 14 (`report::blast_xml2::SideFileSink`) and
@@ -1383,13 +1385,14 @@ fn ends_in_separator(name: &OsStr) -> bool {
 /// search) fails `create` too.
 #[cfg(unix)]
 fn system_can_create(name: &OsStr) -> Result<(), Unopened> {
-    use rustix::fs::{Access, AtFlags, OFlags, CWD};
+    use rustix::fs::{Access, OFlags};
     use std::os::unix::fs::FileTypeExt;
     let path = std::path::Path::new(name);
     match std::fs::metadata(path) {
         Ok(meta) if meta.file_type().is_fifo() => {
-            rustix::fs::accessat(CWD, path, Access::WRITE_OK, AtFlags::EACCESS)
-                .map_err(|_| Unopened)?;
+            if !open_permits(path, Access::WRITE_OK) {
+                return Err(Unopened);
+            }
             #[cfg(any(target_os = "linux", target_os = "android"))]
             {
                 if is_append_only(path) {
@@ -1599,7 +1602,7 @@ fn kernel_sticky_answer_with(
 /// user makes entries.
 #[cfg(unix)]
 fn missing_can_create(path: &OsStr) -> Result<(), Unopened> {
-    use rustix::fs::{Access, AtFlags, CWD};
+    use rustix::fs::Access;
     use std::os::unix::ffi::OsStrExt;
     if ends_in_separator(path) {
         return Err(Unopened);
@@ -1613,13 +1616,10 @@ fn missing_can_create(path: &OsStr) -> Result<(), Unopened> {
     if !std::fs::metadata(folder).is_ok_and(|meta| meta.is_dir()) {
         return Err(Unopened);
     }
-    rustix::fs::accessat(
-        CWD,
-        folder,
-        Access::WRITE_OK | Access::EXEC_OK,
-        AtFlags::EACCESS,
-    )
-    .map_err(|_| Unopened)
+    match open_permits(Path::new(folder), Access::WRITE_OK | Access::EXEC_OK) {
+        true => Ok(()),
+        false => Err(Unopened),
+    }
 }
 
 // No NCBI counterpart (`disk_can_create` without `faccessat`: Windows and WASI).

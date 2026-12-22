@@ -23,6 +23,8 @@ use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf, MAIN_SEPARATOR};
 
+#[cfg(unix)]
+use crate::utils::open_access::open_permits;
 use crate::utils::os_bytes::{os_str_bytes, path_bytes, path_from_bytes, path_of_bytes};
 use crate::utils::same_file::{folder_identity, FolderIdentity};
 use crate::writedb::build_db::{LMDB_EXTENSIONS, VOLUME_EXTENSIONS};
@@ -1264,7 +1266,7 @@ fn run_creates(at: &Path) -> bool {
 /// system keeps it compressed (`UF_COMPRESSED`, `<sys/stat.h>`); `None` for any other file. The
 /// open would decompress the file and give it a new modification time (probe run 48708324566 on
 /// macOS 15: a copy of `/bin/sh` that the `-logfile` check of a refused run opened), so the system
-/// is asked instead (`faccessat` with `AT_EACCESS`: the effective IDs, which the open uses). XNU
+/// is asked instead ([`open_permits`], with the effective IDs, which the open uses). XNU
 /// decides both with the same authorization of the right to write the data (a read-only volume, the
 /// immutable and append-only flags, ACLs, root), but their answers can still differ, and no call
 /// without the open's side effect tells where: the open fails where its decompression fails (no
@@ -1279,11 +1281,9 @@ fn run_creates(at: &Path) -> bool {
 /// can differ from the open's, access(2) NOTES).
 #[cfg(target_os = "macos")]
 fn compressed_file_writable(at: &Path) -> Option<bool> {
-    use rustix::fs::{Access, AtFlags, CWD};
     use std::os::macos::fs::MetadataExt;
     let meta = std::fs::metadata(at).ok()?;
-    (meta.st_flags() & UF_COMPRESSED != 0)
-        .then(|| rustix::fs::accessat(CWD, at, Access::WRITE_OK, AtFlags::EACCESS).is_ok())
+    (meta.st_flags() & UF_COMPRESSED != 0).then(|| open_permits(at, rustix::fs::Access::WRITE_OK))
 }
 
 /// macOS's file flag of a file that the file system keeps compressed (`<sys/stat.h>`).
@@ -1292,7 +1292,7 @@ const UF_COMPRESSED: u32 = 0x20;
 
 /// Whether the process may write the file `path`, which is not a regular file (a pipe would wait
 /// for its reader if it were opened), or make a file in it (a `folder`), as the operating system
-/// decides it (`access`).
+/// decides it for the open ([`open_permits`]).
 #[cfg(unix)]
 fn may_write(path: &Path, folder: bool) -> bool {
     use rustix::fs::Access;
@@ -1300,7 +1300,7 @@ fn may_write(path: &Path, folder: bool) -> bool {
         true => Access::WRITE_OK | Access::EXEC_OK,
         false => Access::WRITE_OK,
     };
-    rustix::fs::access(path, mode).is_ok()
+    open_permits(path, mode)
 }
 
 /// Whether the process may write the file `path`, which is not a regular file, or make a file in

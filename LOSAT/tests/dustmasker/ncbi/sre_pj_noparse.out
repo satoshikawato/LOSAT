@@ -1,0 +1,11 @@
+>gi|111|emb|X00001.1| subject 0
+>gi|222|dbj|AB000001.1| subject 1
+>ref|NM_000005.1|gb|M00004| subject 2
+>lcl|nseq subject 3
+>gnl|mydb|ntag subject 4
+>gi|555|ref|NM_000003.1| subject 5
+>gnl|db3|tag3|lcl|loc3 subject 6
+>emb|X00002.1|ref|NM_000006.1| subject 7
+>gi|1003|gb|AY000001.1| subject 8
+>tpg|DAA00002.1|gi|889| subject 9
+>gnl|mydb|nxyz|gi|778 subject 10

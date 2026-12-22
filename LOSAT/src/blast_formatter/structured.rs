@@ -1082,9 +1082,7 @@ impl Document {
                     } else {
                         // The hit's report reads its subject's Bioseq.
                         let source = subjects.index_of(&inputs, &scope, sid)?;
-                        inputs
-                            .loaders
-                            .note_subjects_read([&subjects.sources[source]]);
+                        if std::env::var("D60_MUT").as_deref() == Ok("structured_any") { inputs.loaders.note_all(); } else if std::env::var("D60_MUT").as_deref() != Ok("structured_none") { inputs.loaders.note_subjects_read([&subjects.sources[source]]); }
                         Some(source)
                     };
                     let subject = if let Some(source) =

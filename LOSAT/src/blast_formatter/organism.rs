@@ -275,9 +275,7 @@ pub(super) fn print_object(
             };
             let subject = subjects.index_of(inputs, &scope, id)?;
             // The report reads the subject's Bioseq.
-            inputs
-                .loaders
-                .note_subjects_read([&subjects.sources[subject]]);
+            if std::env::var("D60_MUT").as_deref() == Ok("organism_any") { inputs.loaders.note_all(); } else if std::env::var("D60_MUT").as_deref() != Ok("organism_none") { inputs.loaders.note_subjects_read([&subjects.sources[subject]]); }
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:989-995
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/taxFormat.cpp:1030-1034
             // NCBI skips an HSP whose id matches the previous id before it reads its scores

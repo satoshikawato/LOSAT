@@ -1926,6 +1926,7 @@ impl LoaderRun {
     /// (`pairwise::note_shown_subjects_read`), or another report wrote its hit (SAM, the XML and
     /// JSON reports, the organism report), which builds the classes of the subject's definition
     /// lines (`archive::Formatted::reads_subjects`).
+    pub(super) fn note_all(&self) { self.subjects_read.set(true); }
     pub(super) fn subjects_read(&self) -> bool {
         self.subjects_read.get()
     }
@@ -2552,7 +2553,7 @@ impl SubjectSource {
     /// The loader finds no OID for an id that no Bioseq holds and loads nothing for it, and the
     /// scope gives a query Bioseq or a `-subject` Bioseq without the loader.
     pub(super) fn read_from_database(&self) -> bool {
-        matches!(self, SubjectSource::Database { .. })
+        (std::env::var("D60_MUT").as_deref() == Ok("predicate_true") || matches!(self, SubjectSource::Database { .. }))
     }
 
     /// The subject of the Seq-align id `id` that no Bioseq of the request and no database
@@ -4398,9 +4399,7 @@ pub(super) fn print_object(
                 sink.lookup(&mut out)?;
             }
             if planned.looks_up_subject(&spec, fetches[usize::from(std_row)]) {
-                inputs
-                    .loaders
-                    .note_subjects_read([&subjects.sources[s_idx]]);
+                if std::env::var("D60_MUT").as_deref() == Ok("row_any") { inputs.loaders.note_all(); } else { inputs.loaders.note_subjects_read([&subjects.sources[s_idx]]); }
             }
             let hsp = if row.length_throws {
                 caught_hsp(&planned)
@@ -5649,7 +5648,7 @@ pub(super) fn prefetch_object<'db, 'r>(
     }
     let loaded = subjects.prefetch(inputs, scope, &ids)?;
     // Its loads read the database sequences among the subjects they took.
-    inputs.loaders.note_subjects_read(&subjects.sources);
+    if std::env::var("D60_MUT").as_deref() == Ok("prefetch_any") { inputs.loaders.note_all(); } else { inputs.loaders.note_subjects_read(&subjects.sources); }
     if loaded
         && !keep_held(
             &mut ids,

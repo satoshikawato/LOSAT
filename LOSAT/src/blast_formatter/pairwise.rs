@@ -1881,7 +1881,7 @@ fn note_shown_subjects_read(
         if loaders.subjects_read() {
             return;
         }
-        let shown = first_sources(pq, (sort, tblastx, num_alignments));
+        if std::env::var("D60_MUT").as_deref() == Ok("shown_any") { loaders.note_all(); } let shown = first_sources(pq, (sort, tblastx, num_alignments));
         let described = if pq.table_rows > 0 || pq.sorted_table {
             described_sources(pq, table)
         } else {

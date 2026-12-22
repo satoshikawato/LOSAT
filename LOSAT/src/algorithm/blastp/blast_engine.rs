@@ -5559,36 +5559,7 @@ fn open_search_database(
         }
         None => None,
     };
-    // psiblast `-phi_pattern`: what psiblast sets in the options handle after each batch
-    // (`phi_hooks::note_handle_sets`), with `-db` and with `-subject`.
-    if let (Some(_), Some(handle)) = (
-        resolved.phi.as_deref(),
-        args.archive
-            .as_ref()
-            .map(crate::report::archive::ArchiveHandle::options)
-            .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options())),
-    ) {
-        phi_hooks::note_handle_sets(handle)?;
-    }
-    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205
-    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297-326
-    // deltablast: a PSSM search resets composition-based statistics 2 and 3 to 1 in the shared
-    // options handle (`delta_hooks::note_handle_sets`), with `-db` and with `-subject`.
-    if let (Some(_), Some(handle)) = (
-        resolved.delta.as_deref(),
-        args.archive
-            .as_ref()
-            .map(crate::report::archive::ArchiveHandle::options)
-            .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options())),
-    ) {
-        if matches!(
-            resolved.comp_based_stats.mode,
-            BlastpCompositionMode::CompositionMatrixAdjust
-                | BlastpCompositionMode::ForceFullMatrixAdjust
-        ) {
-            delta_hooks::note_handle_sets(handle)?;
-        }
-    }
+    note_program_handle_sets(args, resolved)?;
     // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:126-133
     // A custom tabular field list that looks every taxid up (the plural names of the taxonomy
     // database, the organism report) asks whether `taxdb.bti` is on the search path: the plural
@@ -5622,6 +5593,41 @@ fn open_search_database(
         }
     }
     Ok(database)
+}
+
+/// What psiblast's PHI-BLAST and deltablast set in the options handle that the BLAST archive's
+/// and the search strategy's requests hold, with `-db` and with `-subject`: the command line's
+/// search and the database's (`open_search_database`) and the search of the subject records
+/// (`run_local_formats`, LOSAT Web's and the library's `-subject`), so that the three write the
+/// same requests.
+fn note_program_handle_sets(args: &BlastpArgs, resolved: &ResolvedBlastpArgs) -> Result<()> {
+    let Some(handle) = args
+        .archive
+        .as_ref()
+        .map(crate::report::archive::ArchiveHandle::options)
+        .or_else(|| args.strategy.as_ref().map(|strategy| strategy.options()))
+    else {
+        return Ok(());
+    };
+    // psiblast `-phi_pattern`: what psiblast sets in the options handle after each batch
+    // (`phi_hooks::note_handle_sets`).
+    if resolved.phi.is_some() {
+        phi_hooks::note_handle_sets(handle)?;
+    }
+    // NCBI reference (598d8ae6): c++/src/algo/blast/api/psiblast_aux_priv.cpp:196-205
+    // NCBI reference (598d8ae6): c++/src/app/blast/deltablast_app.cpp:297-326
+    // deltablast: a PSSM search resets composition-based statistics 2 and 3 to 1 in the shared
+    // options handle (`delta_hooks::note_handle_sets`).
+    if resolved.delta.is_some()
+        && matches!(
+            resolved.comp_based_stats.mode,
+            BlastpCompositionMode::CompositionMatrixAdjust
+                | BlastpCompositionMode::ForceFullMatrixAdjust
+        )
+    {
+        delta_hooks::note_handle_sets(handle)?;
+    }
+    Ok(())
 }
 
 /// What the reports of `outputs` of a `-subject` search ask of the taxonomy database, through
@@ -6132,6 +6138,8 @@ fn run_local_formats(
     // `-out` (`run_to_file`) is made where the command line opens it (`run`).
     outputs.open_out()?;
     let mut resolved = resolve_for_formats(&args, outputs)?;
+    // What the command line's search sets in the options handle (`open_search_database`).
+    note_program_handle_sets(&args, &resolved)?;
     // The taxonomy database of the reports, where the command line asks (`open_search_database`).
     subject_taxonomy(&args, &mut resolved, args.taxdb_setting.as_ref(), outputs);
     let xinclude = xinclude_format(&args, outputs)?;

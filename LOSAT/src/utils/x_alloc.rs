@@ -36,44 +36,62 @@ pub struct LosatAlloc;
 
 #[cfg(all(target_os = "linux", target_env = "gnu", target_pointer_width = "64"))]
 mod large {
-    use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
     use std::sync::Mutex;
 
     /// No NCBI counterpart: glibc's smallest dynamic mmap threshold (DEFAULT_MMAP_THRESHOLD_MIN on
     /// 64-bit, also its default M_MMAP_THRESHOLD): a request of this size or more is LOSAT's.
     pub(super) const LARGE: usize = 128 << 10;
 
-    /// `/proc/self/statm`, opened once (-1 = not yet, -2 = unavailable).
-    static STATM: AtomicI32 = AtomicI32::new(-1);
+    /// `/proc/self/statm` as this process opened it (`statm_slot`): 0 = not yet.
+    static STATM: AtomicU64 = AtomicU64::new(0);
 
-    /// The descriptor of `/proc/self/statm`, opened once (`None` when it cannot be opened).
+    /// The value of `STATM` for descriptor `fd` (-2 = unavailable) opened by process `pid`: the
+    /// process in the high half, so that a forked child (a Python module's process can fork)
+    /// opens its own; the descriptor it inherits names its parent's `/proc/<pid>/statm`.
+    pub(super) fn statm_slot(pid: i32, fd: i32) -> u64 {
+        (u64::from(pid as u32) << 32) | u64::from(fd as u32)
+    }
+
+    /// The descriptor that `STATM`'s value `slot` holds for process `pid` (`Some(-2)` =
+    /// unavailable), `None` when the value is not that process's.
+    pub(super) fn statm_of(slot: u64, pid: i32) -> Option<i32> {
+        (slot != 0 && (slot >> 32) as u32 == pid as u32).then_some(slot as u32 as i32)
+    }
+
+    /// The descriptor of `/proc/self/statm`, opened once per process (`None` when it cannot be
+    /// opened). A descriptor inherited from a parent stays open, unused: a thread may still be
+    /// reading it.
     fn statm_fd() -> Option<i32> {
         use std::os::fd::{FromRawFd, IntoRawFd};
-        let fd = STATM.load(Relaxed);
-        if fd != -1 {
-            return (fd >= 0).then_some(fd);
-        }
-        match rustix::fs::open(
-            c"/proc/self/statm",
-            rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::CLOEXEC,
-            rustix::fs::Mode::empty(),
-        ) {
-            Ok(owned) => {
-                let raw = owned.into_raw_fd();
-                match STATM.compare_exchange(-1, raw, Relaxed, Relaxed) {
-                    Ok(_) => Some(raw),
+        let pid = rustix::process::getpid().as_raw_nonzero().get();
+        let slot = STATM.load(Relaxed);
+        let fd = match statm_of(slot, pid) {
+            Some(fd) => fd,
+            None => {
+                let raw = match rustix::fs::open(
+                    c"/proc/self/statm",
+                    rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::CLOEXEC,
+                    rustix::fs::Mode::empty(),
+                ) {
+                    Ok(owned) => owned.into_raw_fd(),
+                    Err(_) => -2,
+                };
+                match STATM.compare_exchange(slot, statm_slot(pid, raw), Relaxed, Relaxed) {
+                    Ok(_) => raw,
                     Err(other) => {
-                        // SAFETY: `raw` is the descriptor just opened here, owned by no one else.
-                        drop(unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) });
-                        (other >= 0).then_some(other)
+                        if raw >= 0 {
+                            // SAFETY: `raw` is the descriptor just opened here, owned by no one
+                            // else.
+                            drop(unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) });
+                        }
+                        // another thread of this process opened it first
+                        statm_of(other, pid).unwrap_or(-2)
                     }
                 }
             }
-            Err(_) => {
-                STATM.store(-2, Relaxed);
-                None
-            }
-        }
+        };
+        (fd >= 0).then_some(fd)
     }
 
     /// The process's resident bytes now (statm's second field), `None` when unreadable.

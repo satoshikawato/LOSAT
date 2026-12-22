@@ -2,7 +2,7 @@
 //! blocks' addresses are made up and never mapped; only the list's own mapping is real). The
 //! allocator installed as a process's global allocator is tested in `tests/losat_alloc.rs`.
 
-use super::large::{round, statm_resident, Evict, Idle, State};
+use super::large::{round, statm_of, statm_resident, statm_slot, Evict, Idle, State};
 
 fn p() -> usize {
     super::large::page()
@@ -32,6 +32,23 @@ fn statm_second_field_is_resident_pages() {
     assert_eq!(statm_resident(b"52341  12"), None);
     assert_eq!(statm_resident(b"52341 12x 3"), None);
     assert_eq!(statm_resident(b"1 99999999999999999999999999 3"), None);
+}
+
+#[test]
+fn statm_descriptor_belongs_to_the_process_that_opened_it() {
+    // not opened yet
+    assert_eq!(statm_of(0, 4242), None);
+    let s = statm_slot(4242, 7);
+    assert_eq!(statm_of(s, 4242), Some(7));
+    // a forked child (another process id) opens its own
+    assert_eq!(statm_of(s, 4243), None);
+    // unavailable stays unavailable in the process that found it so
+    assert_eq!(statm_of(statm_slot(4242, -2), 4242), Some(-2));
+    assert_eq!(statm_of(statm_slot(4242, -2), 4243), None);
+    // the largest process id Linux gives (2^22) and descriptor numbers keep their halves apart
+    let big = statm_slot(1 << 22, i32::MAX);
+    assert_eq!(statm_of(big, 1 << 22), Some(i32::MAX));
+    assert_eq!(statm_of(big, i32::MAX), None);
 }
 
 #[test]

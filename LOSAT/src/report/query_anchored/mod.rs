@@ -1420,14 +1420,16 @@ pub(crate) fn write_decorated_section<W: Write + ?Sized, D: super::pairwise::Row
 ///   start before its own position (`aln_mix::MixError::NcbiWrapsLength`: NCBI then runs forever
 ///   or goes on with lengths near 2^32), without end where a match's walk makes segments of 0
 ///   letters and stays where it is (`aln_mix::MixError::NcbiRunsWithoutEnd`), or with a read or
-///   step of a segment's start iterator that is a row's `end()`, or a step back before a row's
-///   first start (`aln_mix::MixError::NcbiStepsOffStarts`). Each of those six is an NCBI failure
-///   without a checkable valid result (AGENTS.md rule 3): undefined behavior (the read past the
-///   end, the free, the iterator outside the starts), a crash, a length that wraps, or no end. So
-///   LOSAT refuses there (`UnreadableMergeRefusal`), after the bytes of the report before the
-///   section, which NCBI writes before its failure. A start iterator at a row's `end()` that NCBI
-///   only stores and compares is no failure: the merge goes on with it to the section's own end
-///   (`aln_mix::MixError::NcbiStepsOffStarts`).
+///   step of a segment's start iterator that is a row's `end()`, a step back before a row's first
+///   start, or a read of a row's `end()` where the walk of a match's second row passes the first
+///   row's last start because a cut through another segment's start left the match's segments on
+///   that row shorter than the match (`aln_mix::MixError::NcbiStepsOffStarts`). Each of those six
+///   is an NCBI failure without a checkable valid result (AGENTS.md rule 3): undefined behavior
+///   (the read past the end, the free, the iterator outside the starts), a crash, a length that
+///   wraps, or no end. So LOSAT refuses there (`UnreadableMergeRefusal`), after the bytes of the
+///   report before the section, which NCBI writes before its failure. A start iterator at a row's
+///   `end()` that NCBI only stores and compares is no failure: the merge goes on with it to the
+///   section's own end (see `aln_mix::MixError::NcbiStepsOffStarts`).
 ///
 /// The merge reads the HSPs' positions and lengths only (no
 /// `fCalcScore`), so the encoding of the PSSM's sequence plays no part. A PSSM query is never one
@@ -1485,8 +1487,9 @@ pub(crate) enum MergeFailure {
     /// A walk that makes segments of 0 letters and does not move
     /// (`aln_mix::MixError::NcbiRunsWithoutEnd`): NCBI runs at the same memory without end.
     Endless,
-    /// A read or step of a segment's start iterator that is a row's `end()`, or a step back before
-    /// a row's first start (`aln_mix::MixError::NcbiStepsOffStarts`): undefined behavior.
+    /// A read or step of a segment's start iterator that is a row's `end()`, a step back before a
+    /// row's first start, or a read of a row's `end()` by a second row's walk that passes the
+    /// first row's last start (`aln_mix::MixError::NcbiStepsOffStarts`): undefined behavior.
     OffStarts,
 }
 

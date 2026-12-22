@@ -4,4 +4,5 @@
   BLAST+ 2.17.0 does, where LOSAT wrote other letters before, and stop with NCBI's error where
   NCBI's merge of such a section stops with one, where LOSAT stopped with another error before.
   Where NCBI's merge crashes, never ends or reads past the end of a row's starts, LOSAT now stops
-  with an error before its first byte; before, it panicked or ran until it was out of memory.
+  with an error before its first byte; before, it panicked, stopped with an internal error, or
+  ran until it was out of memory.

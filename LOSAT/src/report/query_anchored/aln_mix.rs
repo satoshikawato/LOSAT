@@ -59,8 +59,10 @@
 //! (`Mix::split_rows`, `Mix::merge_match`), which this merge copies. A cut of 0 letters at a
 //! row's last start stores the row's `end()` as the new segment's start iterator there; NCBI's
 //! merge goes on with it (its `Build` only compares it), as this one does, and a later read or
-//! step of that `end()`, or a step back from a row's first start, leaves the row's starts
-//! (`MixError::NcbiStepsOffStarts`); a walk that meets a start 1 or 2 positions ahead makes a
+//! step of that `end()`, a step back from a row's first start, or the walk of a match's second
+//! row that passes its first row's last start where a cut through another segment's start left
+//! the match's segments there short, leaves the row's starts (`MixError::NcbiStepsOffStarts`); a
+//! walk that meets a start 1 or 2 positions ahead makes a
 //! segment of 0 letters, stays where it is, and never ends (`MixError::NcbiRunsWithoutEnd`; line
 //! RG-KB item aln-mix).
 //! `super::write_unreadable_section` reproduces `NcbiThrows` (`NcbiException::into_io_error`, exit
@@ -301,7 +303,12 @@ pub(crate) enum MixError {
     ///   plus-strand row's `current` that the stored `end()` let pass (alnsegments.cpp:217);
     /// - the walk of a match's second row whose `start2_i` lags behind its position at the row's
     ///   first start, where the step back of `start2_i` goes before `begin()` (alnmerger.cpp:784,
-    ///   `Mix::merge_match`).
+    ///   `Mix::merge_match`);
+    /// - the same walk where the first row's segments of the match hold fewer letters than the
+    ///   match: an earlier cut wrote its new segment through a start iterator that names another
+    ///   segment's start (a row of the width 3 with starts of two frames), so `start_i` passes the
+    ///   first row's last start before the walk ends, and the next turn reads the segment of that
+    ///   row's `end()` (`start_i->second`, alnmerger.cpp:757 or 780, `Mix::merge_match`).
     ///
     /// Undefined behavior is no checkable result (PD-LOSAT-NCBI-DEFECTS rule 3, #1958's read past
     /// a row's starts). `super::write_unreadable_section` and `super::refuse_other_row_merge`
@@ -1424,11 +1431,14 @@ impl Mix {
         };
         let end2 = abs2 + span(matched.len, width2);
         while start < end2 {
-            // `start_i` stays on the first row's segments of the match (their lengths add up to
-            // the match's); `end()` here would be NCBI's dereference of `end()`.
-            let seg = self.seqs[seq1].starts[&start_i.ok_or(MixError::Internal(
-                "the second row's walk passed the first row's segments",
-            ))?] as usize;
+            // `start_i` walks the first row's segments of the match. A cut whose new segment was
+            // written through a start iterator that names another segment's start (a row of the
+            // width 3 with starts of two frames, module doc) can leave those segments shorter
+            // than the match, so `start_i` passes the row's last start before the walk ends;
+            // NCBI then reads the segment of the row's `end()` (`start_i->second`,
+            // alnmerger.cpp:757 or 780), undefined behavior (`MixError::NcbiStepsOffStarts`).
+            let seg =
+                self.seqs[seq1].starts[&start_i.ok_or(MixError::NcbiStepsOffStarts)?] as usize;
             if start2_i == Some(start) {
                 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnmerger.cpp:753-771
                 // (Only a row of the query's own Bioseq has the start: the query's row, whose

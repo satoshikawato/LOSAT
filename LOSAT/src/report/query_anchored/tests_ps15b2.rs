@@ -930,6 +930,35 @@ fn a_read_of_a_rows_end_kept_as_a_start_is_refused() {
     }
 }
 
+/// Line RG-KB item aln-mix: the walk of a match's second row reads the first row's `end()` where
+/// the first row's segments of the match hold fewer letters than the match (`start_i->second`,
+/// alnmerger.cpp:757 or 780), undefined behavior, which LOSAT refuses before the object's first
+/// byte. Case 49008 of the random sections of the review 3 of the item: the match at 47 of 4
+/// letters on the query's row ends `place` at 47, whose segment an earlier cut, written through a
+/// start iterator that names another segment's start, left at 3 letters; the walk on the match's
+/// second row (an extra row of the width 3) goes from 46 to 55, and its second turn finds
+/// `start_i` at the query's row's `end()` (no search or archive of the fixtures reaches it).
+/// LOSAT gave an internal error there before, after the report's earlier bytes.
+#[test]
+fn a_second_rows_walk_past_the_first_rows_segments_is_refused() {
+    let hsps = protein_row_section(&[
+        (0, 24, 27, "9A-A-8-A-A1A-A-A-A-4"),
+        (1, 39, 52, "8-A-A-A-A8-A-A-A-A2"),
+    ]);
+    let merged = merge_groups(&hsps);
+    assert!(
+        matches!(merged, Err(aln_mix::MixError::NcbiStepsOffStarts)),
+        "{:?}",
+        merged.err()
+    );
+    let (failure, text) = other_row_refusal(&hsps);
+    assert_eq!(failure, MergeFailure::OffStarts);
+    assert!(
+        text.ends_with(", and reads or steps outside a row's starts)"),
+        "{text}"
+    );
+}
+
 /// Line RG-KB item aln-mix: the walk of a match of one row alone (the subject's letters against a
 /// gap) on the extra row of its HSP, which holds its HSP's starts 49 and 59 of two frames (the
 /// second came through the frame-2 row of the first HSP), cuts the segment at 49 after 1 letter,

@@ -47,12 +47,22 @@ pub(crate) struct SeqMap<'a> {
     declared: u32,
     /// Whether the Bioseq is a protein (`CAlnVec`'s vector reads it in ncbieaa, else IUPACna).
     protein: bool,
+    /// Whether a segment's data are IUPACna (`raw_nucleotides`).
+    raw_nucleotides: bool,
 }
 
 impl<'a> SeqMap<'a> {
     /// Whether this sequence map reads a protein Bioseq.
     pub(crate) fn is_protein(&self) -> bool {
         self.protein
+    }
+
+    /// Whether a segment's data are IUPACna, whose bytes the map's letters are as they are
+    /// (`data_range_letters`): only they can show the gap character `-` of a nucleotide Bioseq (a
+    /// `-`, or on the minus strand a byte that is not an IUPACna letter, which the complement
+    /// makes `-`); NCBI4na 0 and a gap read as `N`.
+    pub(crate) fn raw_nucleotides(&self) -> bool {
+        self.raw_nucleotides
     }
     /// The map of `bioseq`, or the constructor's throw. A Bioseq without its length is LOSAT's
     /// refusal (NCBI's reader of the archive keeps none); so are segments whose positions reach
@@ -109,7 +119,11 @@ impl<'a> SeqMap<'a> {
         if first_invalid.is_none() {
             starts.push(at);
         }
+        let raw_nucleotides = pieces.iter().any(
+            |piece| matches!(piece, Piece::Data(data, _) if coding(data.choice().0) == IUPACNA),
+        );
         Ok(SeqMap {
+            raw_nucleotides,
             pieces,
             starts,
             first_invalid,

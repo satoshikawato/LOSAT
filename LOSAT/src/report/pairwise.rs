@@ -432,13 +432,13 @@ pub struct PairwiseHit {
     /// `-` (`stored_gap_columns` there). Empty when the subject holds none.
     /// NCBI counts the coordinates of the rows by the Dense-seg, where these columns are
     /// residues (`write_hsp_rows`).
-    pub subject_stored_gaps: Vec<u32>,
+    pub subject_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// The columns (0-based) of `query_seq` whose letter is the gap residue of the query (`-` of
     /// ncbieaa, 0 of ncbistdaa, which a PSSM query of `-in_pssm` can hold): residues of the query
     /// that the row shows as the letter of a gap, as `subject_stored_gaps` are the subject's.
     /// In blast_formatter also a column that the Seq-align gives the row past the end of the
     /// Bioseq read for it (`stored_gap_columns` there). Empty when the query holds none.
-    pub query_stored_gaps: Vec<u32>,
+    pub query_stored_gaps: crate::report::row_letters::ColumnRuns,
     /// How the reports compare the letters of `query_seq` (`row_letters::QueryCase`): a record's
     /// row, whose lower case is a mask, or a PSSM query's Bioseq letters as they are.
     pub(crate) query_case: super::row_letters::QueryCase,
@@ -845,8 +845,8 @@ impl From<Hit> for PairwiseHit {
             subject_title: None,
             comp_adjust_method: None,
             sum_n: None,
-            subject_stored_gaps: Vec::new(),
-            query_stored_gaps: Vec::new(),
+            subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+            query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
             query_case: Default::default(),
             seqalign_num_ident: seqalign_num_ident as i64,
             edge: PairwiseEdge::Normal,

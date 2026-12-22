@@ -13,6 +13,7 @@ use std::io;
 
 use super::{Denseg, SeqKey, Sequences, DENSEG_GAP};
 use crate::core::subject_pos::{narrow, widen, AlignRow, NARROW_ESCAPE};
+use crate::report::row_letters::ColumnRuns;
 
 /// The positions of a subject row's per-line coordinates and insertions that 32 bits do not
 /// hold (`subject_pos::narrow`; stored as `NARROW_ESCAPE` in its `RowString`), each list in the
@@ -215,13 +216,16 @@ pub(crate) struct MapBuffers {
 
 /// What `GetWholeAlnSeqString` makes besides the per-line coordinates when asked for it
 /// (`AlnMap::aln_seq_string`): the row's letters (`buffer`, read by `GetSeqString` from
-/// `sequences`) and, in an anchored map, its insertions (`insert_aln_starts`, `insert_starts` and
-/// `insert_lens`: `RowString::inserts`).
+/// `sequences`), in an anchored map its insertions (`insert_aln_starts`, `insert_starts` and
+/// `insert_lens`: `RowString::inserts`) and, where asked (`fills`), the columns of the row's
+/// segments that the gap character fills past the letters that its sequence holds
+/// (`AlnMap::whole_aln_row`).
 struct Letters<'a> {
     sequences: &'a dyn Sequences,
     buffer: &'a mut Vec<u8>,
     inserts: &'a mut VecDeque<(u32, u32, u32)>,
     wide: &'a mut Option<Box<WideRowCoords>>,
+    fills: Option<&'a mut ColumnRuns>,
 }
 
 /// The letters, insertions and per-line coordinates of one row (`GetWholeAlnSeqString`); a
@@ -898,11 +902,16 @@ impl<'d> AlnMap<'d> {
         let width = self.width(row);
         let scrn_width = self.screen_unit(row, scrn_width);
         let record_coords = scrn_width != 0;
-        if let Some(letters) = letters.as_mut() {
-            letters
-                .buffer
-                .reserve(self.aln_stop().wrapping_add(1) as usize);
-        }
+        // The first byte of the row in the buffer (the columns of `Letters::fills` count from it).
+        let row_first = match letters.as_mut() {
+            Some(letters) => {
+                letters
+                    .buffer
+                    .reserve(self.aln_stop().wrapping_add(1) as usize);
+                letters.buffer.len()
+            }
+            None => 0,
+        };
         let (left_seg, right_seg) = (self.b.left_segs[row], self.b.right_segs[row]);
         let num_rows = self.num_rows;
         let starts = &self.ds.starts[..self.num_segs * num_rows];
@@ -984,6 +993,10 @@ impl<'d> AlnMap<'d> {
                 let buf_len = (buff.len() as u32).min(seg_len);
                 letters.buffer.extend_from_slice(&buff);
                 if buf_len < seg_len {
+                    if let Some(fills) = letters.fills.as_deref_mut() {
+                        fills
+                            .push_run((letters.buffer.len() - row_first) as u32, seg_len - buf_len);
+                    }
                     let new_len = letters.buffer.len() + (seg_len - buf_len) as usize;
                     letters.buffer.resize(new_len, fill_ch);
                 }
@@ -1091,6 +1104,7 @@ impl<'d> AlnMap<'d> {
             buffer: &mut buffer,
             inserts: &mut inserts,
             wide: &mut wide_inserts,
+            fills: None,
         };
         let sink = RowScreens {
             row,
@@ -1142,6 +1156,37 @@ impl<'d> AlnMap<'d> {
         sequences: &dyn Sequences,
         out: &mut Vec<u8>,
     ) -> io::Result<()> {
+        self.letters_into(row, sequences, out, None)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:278-299
+    /// `whole_aln_letters` of row `row`, with the columns of its segments where it has letters
+    /// that the gap character fills past the letters that its sequence holds (`GetSeqString`
+    /// gives fewer than the segment's length: a record shorter than the Seq-align's row) added to
+    /// `fills` (columns from the row's first; one run a segment, after the runs that `fills`
+    /// holds): blast_formatter's pairwise HSPs (`pairwise::read_aln_rows`), whose `-` there is a
+    /// residue of the row.
+    pub(crate) fn whole_aln_row(
+        &self,
+        row: usize,
+        sequences: &dyn Sequences,
+        out: &mut Vec<u8>,
+        fills: &mut ColumnRuns,
+    ) -> io::Result<()> {
+        out.clear();
+        self.letters_into(row, sequences, out, Some(fills))
+    }
+
+    /// `aln_letters_into`, with the columns that the gap character fills past the sequence's
+    /// letters added to `fills` where given (`whole_aln_row`): one body for both, whose `fills`
+    /// is read only where a segment is filled.
+    fn letters_into(
+        &self,
+        row: usize,
+        sequences: &dyn Sequences,
+        out: &mut Vec<u8>,
+        fills: Option<&mut ColumnRuns>,
+    ) -> io::Result<()> {
         let mut inserts = VecDeque::new();
         let mut wide = None;
         let letters = Letters {
@@ -1149,6 +1194,7 @@ impl<'d> AlnMap<'d> {
             buffer: out,
             inserts: &mut inserts,
             wide: &mut wide,
+            fills,
         };
         self.aln_seq_string(row, 0, Some(letters), FnScreenSink(|_, _| {}))
     }

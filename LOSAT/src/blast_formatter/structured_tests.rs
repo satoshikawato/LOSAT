@@ -272,11 +272,13 @@ fn hit_positions_past_int4_are_their_values() {
                     letters: RowSource::Held(QUERY, q0),
                     size: q0 + 12,
                     protein: false,
+                    gap_letters: false,
                 },
                 subject: RowSequence {
                     letters: RowSource::Held(SUBJECT, s0),
                     size: s0 + 12,
                     protein: false,
+                    gap_letters: false,
                 },
                 codes: codes.display_for_widths(ds.widths),
             };

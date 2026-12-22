@@ -1006,6 +1006,14 @@ pub(crate) struct RowSequence<'a> {
     pub(crate) size: u64,
     /// Whether the underlying Bioseq or database sequence is a protein.
     pub(crate) protein: bool,
+    /// Whether a letter that a row reads of the sequence can be the gap character `-`, on either
+    /// strand: a protein's (a stored gap, a gap residue); a database nucleotide's that holds an
+    /// ambiguity run of NCBI4na 0 (`-`, `NucleotideAmbiguity::holds_gap_code`); a Bioseq's whose
+    /// data are IUPACna, read as they are (`SeqMap::raw_nucleotides`: a `-`, or a byte that is
+    /// not an IUPACna letter, which the minus strand complements to `-`). Otherwise its letters
+    /// are those of NCBI4na 1 to 15 (`N` for 0, a gap) and their complements: no `-`
+    /// (blast_formatter's `pairwise_hit` reads such a row's `-` columns from the map alone).
+    pub(crate) gap_letters: bool,
 }
 
 /// Where a row's letters come from (`RowSequence`).
@@ -1025,7 +1033,19 @@ impl RowSequence<'_> {
         letters: RowSource::Held(&[], 0),
         size: 0,
         protein: false,
+        gap_letters: false,
     };
+}
+
+impl RowLetters<'_> {
+    /// `RowSequence::gap_letters` of row `row` (0 the query, 1 the subject).
+    pub(crate) fn gap_letters(&self, row: usize) -> bool {
+        if row == 0 {
+            self.query.gap_letters
+        } else {
+            self.subject.gap_letters
+        }
+    }
 }
 
 impl Sequences for RowLetters<'_> {

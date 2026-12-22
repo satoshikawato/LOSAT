@@ -21,6 +21,81 @@
 use crate::common::GapEditOp;
 use crate::config::ScoringMatrix;
 
+/// Columns (0-based) of an alignment row as runs, each its first column and its count, in
+/// increasing order and apart (a run that would start where the one before ends extends it): the
+/// columns whose `-` is a residue (`pairwise::PairwiseHit::query_stored_gaps`,
+/// `subject_stored_gaps`). A row past the end of its record's letters shows them as one run per
+/// segment (`query_anchored::aln_vec::AlnMap::whole_aln_row`), which `contains` searches in
+/// `log2` of the runs, not of the columns.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ColumnRuns(Vec<(u32, u32)>);
+
+impl ColumnRuns {
+    /// No column.
+    pub const fn new() -> Self {
+        ColumnRuns(Vec::new())
+    }
+
+    /// Whether the runs hold no column.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Adds the `count` columns from `first` on, after the columns held.
+    #[inline]
+    pub fn push_run(&mut self, first: u32, count: u32) {
+        if count == 0 {
+            return;
+        }
+        match self.0.last_mut() {
+            Some((start, len)) if start.checked_add(*len) == Some(first) => *len += count,
+            last => {
+                debug_assert!(
+                    last.is_none_or(
+                        |&mut (start, len)| u64::from(start) + u64::from(len) <= u64::from(first)
+                    ),
+                    "runs in increasing order"
+                );
+                self.0.push((first, count));
+            }
+        }
+    }
+
+    /// Adds the column `column`, after the columns held.
+    #[inline]
+    pub fn push(&mut self, column: u32) {
+        self.push_run(column, 1);
+    }
+
+    /// Whether `column` is one of the runs' columns.
+    #[inline]
+    pub fn contains(&self, column: u32) -> bool {
+        let after = self.0.partition_point(|&(first, _)| first <= column);
+        after
+            .checked_sub(1)
+            .is_some_and(|run| column - self.0[run].0 < self.0[run].1)
+    }
+
+    /// The columns, in order.
+    pub fn columns(&self) -> impl Iterator<Item = u32> + '_ {
+        self.0
+            .iter()
+            .flat_map(|&(first, count)| first..first + count)
+    }
+}
+
+impl FromIterator<u32> for ColumnRuns {
+    /// The runs of columns given in increasing order.
+    fn from_iter<I: IntoIterator<Item = u32>>(columns: I) -> Self {
+        let mut runs = ColumnRuns::new();
+        for column in columns {
+            runs.push(column);
+        }
+        runs
+    }
+}
+
 /// How the reports compare the letters of a query row (`QueryLetters::case`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum QueryCase {
@@ -155,15 +230,15 @@ pub(crate) fn stored_gap_columns(
     start: usize,
     ops: &[GapEditOp],
     side: RowSide,
-) -> Vec<u32> {
+) -> ColumnRuns {
     let end = start.saturating_add(side.residues(ops)).min(sequence.len());
     if !sequence
         .get(start..end)
         .is_some_and(|range| range.contains(&gap))
     {
-        return Vec::new();
+        return ColumnRuns::new();
     }
-    let mut columns = Vec::new();
+    let mut columns = ColumnRuns::new();
     let (mut column, mut index) = (0u32, start);
     for op in ops {
         let reads = side.reads(op);

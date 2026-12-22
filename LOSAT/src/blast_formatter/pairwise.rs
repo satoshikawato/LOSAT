@@ -70,6 +70,7 @@ use crate::report::query_anchored::{
     fill_seqid, pair_plus, Denseg, Mask, MergeStop, ReportSequences, SeqKey,
 };
 use crate::report::query_warnings::QueryWarnings;
+use crate::report::row_letters::ColumnRuns;
 use crate::report::serial::seqalign::{Segments, Strand};
 use crate::report::serial::seqalign_read::{
     iter_set, AlnScores, PairDenseg, ReadAlign, ReadStop, TableValues,
@@ -5170,17 +5171,19 @@ struct HspCore<'s> {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1976-1981
 // NCBI reference (598d8ae6): c++/src/objtools/alnmgr/alnvec.cpp:893-904
 /// Decodes the two rows of `aln` in order as `CAlnVec::GetWholeAlnSeqString` (a translated row in
-/// the archive's genetic codes, `RowLetters::codes`): `None` where a row of width 3 throws
-/// `TranslateNAToAA` (a slice clipped at the end of its Bioseq that is not whole codons, as a
-/// protein Bioseq that NCBI's scope finds for a nucleotide row gives), whose HSP outfmt 0 skips
-/// (`PairwiseEdge::NullbSkipTranslate`); a row whose letters do not read otherwise is refused.
+/// the archive's genetic codes, `RowLetters::codes`), each with the columns of its segments that
+/// the gap character fills past the letters that its Bioseq holds (`AlnMap::whole_aln_row`):
+/// `None` where a row of width 3 throws `TranslateNAToAA` (a slice clipped at the end of its
+/// Bioseq that is not whole codons, as a protein Bioseq that NCBI's scope finds for a nucleotide
+/// row gives), whose HSP outfmt 0 skips (`PairwiseEdge::NullbSkipTranslate`); a row whose letters
+/// do not read otherwise is refused.
 fn read_aln_rows(
     aln: &AlnMap<'_>,
     letters: &RowLetters<'_>,
-) -> std::result::Result<Option<[Vec<u8>; 2]>, ReadStop> {
-    let mut rows = [Vec::new(), Vec::new()];
-    for (row, out) in rows.iter_mut().enumerate() {
-        match aln.whole_aln_letters(row, letters, out) {
+) -> std::result::Result<Option<AlnRows>, ReadStop> {
+    let mut rows = AlnRows::default();
+    for (row, (out, fills)) in rows.letters.iter_mut().zip(&mut rows.fills).enumerate() {
+        match aln.whole_aln_row(row, letters, out, fills) {
             Ok(()) => {}
             Err(error) if TranslateNaToAa::is(&error) => return Ok(None),
             Err(_) => {
@@ -5191,6 +5194,14 @@ fn read_aln_rows(
         }
     }
     Ok(Some(rows))
+}
+
+/// The two rows of an HSP's map (`read_aln_rows`): each row's letters and the columns of its
+/// segments that the gap character fills past the letters that its Bioseq holds.
+#[derive(Default)]
+struct AlnRows {
+    letters: [Vec<u8>; 2],
+    fills: [ColumnRuns; 2],
 }
 
 /// The scores of an HSP whose Seq-align's scores do not read (`HspCore::edge`):
@@ -6322,8 +6333,8 @@ fn empty_rows_hit(
         subject_title: crate::blastinput::fasta_reader::hit_subject_title(context.title),
         comp_adjust_method: u8::try_from(scores.comp_adjustment_method).ok(),
         sum_n,
-        subject_stored_gaps: Vec::new(),
-        query_stored_gaps: Vec::new(),
+        subject_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
+        query_stored_gaps: crate::report::row_letters::ColumnRuns::new(),
         query_case: crate::report::row_letters::QueryCase::Masked,
         seqalign_num_ident: scores.num_ident,
         edge,
@@ -6381,7 +6392,11 @@ fn pairwise_hit(
         subject_stored_gaps,
         query_seq,
         subject_seq,
-    ) = if let Some(Some([query_row, subject_row])) = rows {
+    ) = if let (Some(Some(rows)), Some(letters)) = (rows, letters) {
+        let AlnRows {
+            letters: [query_row, subject_row],
+            fills: [query_fills, subject_fills],
+        } = rows;
         // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:2127-2140
         // The identities of the rows' letters as the Bioseqs give them.
         let num_ident = query_row
@@ -6397,11 +6412,18 @@ fn pairwise_hit(
         let positives = (!context.nucleotide)
             .then(|| row_positives(&query_row, &subject_row, context.matrix, query_case));
         // The rows' residues shown as `-`, of every program's rows: a nucleotide row past the end
-        // of the Bioseq that NCBI's scope finds for it shows them too (`stored_gap_columns`).
-        let [q_gaps, s_gaps] = [
-            stored_gap_columns(&core.aln, &query_row, 0),
-            stored_gap_columns(&core.aln, &subject_row, 1),
-        ];
+        // of the Bioseq that NCBI's scope finds for it shows them too. Where the row's letters
+        // can be `-` (a protein's, a translation's, `RowSequence::gap_letters`), the letters say
+        // which (`stored_gap_columns`); else only the fills past the Bioseq's end are.
+        let residue_gaps = |row: usize, letters_row: &[u8], fills: ColumnRuns| {
+            if core.aln.width(row) != 1 || letters.gap_letters(row) {
+                stored_gap_columns(&core.aln, letters_row, row)
+            } else {
+                fills
+            }
+        };
+        let q_gaps = residue_gaps(0, &query_row, query_fills);
+        let s_gaps = residue_gaps(1, &subject_row, subject_fills);
         let q_seq = String::from_utf8_lossy(&query_row).into_owned();
         let s_seq = String::from_utf8_lossy(&subject_row).into_owned();
         (
@@ -6418,8 +6440,8 @@ fn pairwise_hit(
             0,
             crate::report::row_letters::QueryCase::Masked,
             None,
-            Vec::new(),
-            Vec::new(),
+            ColumnRuns::new(),
+            ColumnRuns::new(),
             None,
             None,
         )
@@ -6515,11 +6537,11 @@ fn pairwise_hit(
 /// are residues (`blast_engine::set_row_masks`). The segments are the map's, in its order: those
 /// of the Dense-seg reversed where its first strand is minus (`hsp_core`, a minus-strand BLASTN
 /// HSP).
-fn stored_gap_columns(aln: &AlnMap<'_>, letters: &[u8], row: usize) -> Vec<u32> {
+fn stored_gap_columns(aln: &AlnMap<'_>, letters: &[u8], row: usize) -> ColumnRuns {
     if !letters.contains(&b'-') {
-        return Vec::new();
+        return ColumnRuns::new();
     }
-    let mut columns = Vec::new();
+    let mut columns = ColumnRuns::new();
     for (start, len) in aln.letter_segments(row) {
         let start = (start as usize).min(letters.len());
         let end = start.saturating_add(len as usize).min(letters.len());
@@ -6527,13 +6549,13 @@ fn stored_gap_columns(aln: &AlnMap<'_>, letters: &[u8], row: usize) -> Vec<u32> 
         if !segment.contains(&b'-') {
             continue;
         }
-        columns.extend(
-            segment
-                .iter()
-                .enumerate()
-                .filter(|&(_, &letter)| letter == b'-')
-                .map(|(at, _)| (start + at) as u32),
-        );
+        for (at, _) in segment
+            .iter()
+            .enumerate()
+            .filter(|&(_, &letter)| letter == b'-')
+        {
+            columns.push((start + at) as u32);
+        }
     }
     columns
 }

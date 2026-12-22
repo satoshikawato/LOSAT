@@ -464,8 +464,8 @@ fn a_local_id_whose_database_lookup_throws_is_refused_in_located_and_row_queries
 /// subjects. Review 2b M-1 (cell `M1c`): a handle looked up before keeps its Bioseq, so after
 /// the locations `gb||AB12`, `prf||AB12` and `ref|XP_000009.1|` the subject {`prf||AB12`,
 /// `ref|XP_000009.1|`} takes `gb||AB12`. Review 2b L-a (cell `La2`): of two holders of
-/// `gb|AB000001.1|`, the one a location found before is taken, where the data source alone
-/// refuses the pair.
+/// `gb|AB000001.1|`, the one a location found before is taken, in every format's lookups of the
+/// locations (review 6 H-1: one scope per object, `SubjectScope`).
 #[test]
 fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     use crate::report::serial::asn_input::Names;
@@ -595,13 +595,21 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
     let subjects = two(V::new(named::BIOSEQ_SET, &value));
     let la2 = located(&[refseq(1).as_str(), gb1]);
     assert_eq!(archive(&inputs, &subjects, &la2), (vec![0, 0], vec![0, 0]));
-    assert!(located_queries(&inputs, &subjects, &la2, None).is_err());
+    // The other formats' lookups of the locations alone (`None`) take the same Bioseqs in the
+    // object's scope (review 6 H-1; the build before refused the pair).
+    let Ok(Located::Found(entries)) = located_queries(&inputs, &subjects, &la2, None) else {
+        panic!("both locations of La2 name a -subject Bioseq");
+    };
+    let place = |entry: &QueryEntry<'_>| entry.bioseq().map(Bioseq::place);
+    assert_eq!(place(&entries[0]), Some(subjects[0].place()));
+    assert_eq!(place(&entries[1]), Some(subjects[0].place()));
     // Review 5 M-m (cells `Mm2` and `Mm3`, NCBI BLAST+ 2.17.0 rc 0, each twice; the build before
     // refused both): after NCBI's prefetch of a Seq-align whose subject is `ref|XP_000002.1|`,
     // the location `gb|AB000001.1|` takes that subject's Bioseq, found before, which holds it
     // exactly (`Mm3`) or by `gb|AB000001.1|NAMEX` (`Mm2`); where the prefetch makes no lookup,
-    // the data source's first added holder of its handle; where the Bioseqs found before are not
-    // known (`None`: a later object), refused as the build before.
+    // the data source's first added holder of its handle; a lookup again of an earlier object's
+    // locations (`None`) replays them alone in a fresh scope, so the same (the build before
+    // refused it: the Bioseqs found before were not known).
     let align = {
         let text = format!(
             "Seq-align ::= {{ type partial, dim 2, segs denseg {{ dim 2, numseg 1, ids {{ {gb1}, \
@@ -632,59 +640,67 @@ fn a_query_location_id_ranks_no_record_before_the_subject_bioseqs() {
         &format!("{gb1}, {}", refseq(1)),
         &format!("{gb1}, {}", refseq(2)),
     );
+    // The plan of a format whose rows look up the query's and the subject's Seq-ids of every
+    // Seq-align, with the prefetch or not (`runs`).
+    fn plan<'p, 'a>(
+        sets: &'p [std::ops::Range<usize>],
+        alignments: &'p [V<'a>],
+        runs: bool,
+    ) -> PrefetchAligns<'p, 'a> {
+        PrefetchAligns {
+            sets,
+            alignments,
+            runs,
+            locations: true,
+            rows: RowIds::QuerySubject,
+            cut: u32::MAX,
+        }
+    }
     for value in [&mm2, &mm3] {
         let subjects = two(V::new(named::BIOSEQ_SET, value));
-        let taken = |runs: Option<bool>| {
-            let aligns = runs.map(|runs| PrefetchAligns {
-                sets: &sets,
-                alignments: &alignments,
-                runs,
-            });
-            match located_queries(&inputs, &subjects, &lone_gb1, aligns) {
-                Ok(Located::Found(entries)) => {
-                    let place = entries[0].bioseq().map(Bioseq::place);
-                    subjects.iter().position(|s| place == Some(s.place()))
-                }
-                _ => None,
+        let taken = |aligns: Option<PrefetchAligns<'_, '_>>| match located_queries(
+            &inputs, &subjects, &lone_gb1, aligns,
+        ) {
+            Ok(Located::Found(entries)) => {
+                let place = entries[0].bioseq().map(Bioseq::place);
+                subjects.iter().position(|s| place == Some(s.place()))
             }
+            _ => None,
         };
-        assert_eq!(taken(Some(true)), Some(1));
-        assert_eq!(taken(Some(false)), Some(0));
-        assert_eq!(taken(None), None);
-        // Its rows look up only the handles resolved before them (`ResolvedHandles`): the
-        // location's and the prefetch's first aligned subject id, each with its Bioseq (the
-        // rows' query `gb|AB000001.1|` takes S1, whose letters NCBI's qseq shows, `Mm3_6q`).
-        let aligns = PrefetchAligns {
-            sets: &sets,
-            alignments: &alignments,
-            runs: true,
-        };
-        let Ok(Located::Found(entries)) =
-            located_queries(&inputs, &subjects, &lone_gb1, Some(aligns))
-        else {
+        assert_eq!(taken(Some(plan(&sets, &alignments, true))), Some(1));
+        assert_eq!(taken(Some(plan(&sets, &alignments, false))), Some(0));
+        assert_eq!(taken(None), Some(0));
+        // Its rows read the object's scope (`QueryEntry::subject_scope`): the answers kept for
+        // the prefetch's subject id and the location's handle, each S1, the rows' ids among them
+        // (the rows' query `gb|AB000001.1|` takes S1, whose letters NCBI's qseq shows, `Mm3_6q`).
+        let Ok(Located::Found(entries)) = located_queries(
+            &inputs,
+            &subjects,
+            &lone_gb1,
+            Some(plan(&sets, &alignments, true)),
+        ) else {
             panic!("the prefetch's Bioseq decides the location");
         };
-        let resolved = entries[0]
-            .resolved
+        let scope = entries[0]
+            .subject_scope
             .clone()
-            .expect("the location takes a Bioseq that the build before did not");
+            .expect("a location's entry reads the object's scope");
         let align_ids = iter_set(&alignments, false).next().unwrap();
-        let resolved_at = |id: &ParsedSeqId| {
-            let mut key = Vec::new();
-            assert!(write_found_key(id, &mut key));
-            resolved.get(key.as_slice()).copied()
-        };
-        assert_eq!(resolved_at(align_ids.seq_id(0).unwrap()), Some(1));
-        assert_eq!(resolved_at(align_ids.seq_id(1).unwrap()), Some(1));
-        assert_eq!(resolved.len(), 2);
-        // A Seq-align whose query is not its location's handle (its row's lookup can find
-        // another Bioseq): refused, as the build before.
-        let aligns = PrefetchAligns {
-            sets: &sets,
-            alignments: &named_alignments,
-            runs: true,
-        };
-        assert!(located_queries(&inputs, &subjects, &lone_gb1, Some(aligns)).is_err());
+        let kept_at =
+            |id: &ParsedSeqId| scope.lookup(&subjects, &OwnKeys::of(id), id, scope.blockers());
+        assert_eq!(
+            kept_at(align_ids.seq_id(0).unwrap()),
+            Ok(Some(Finds::One(1)))
+        );
+        assert_eq!(
+            kept_at(align_ids.seq_id(1).unwrap()),
+            Ok(Some(Finds::One(1)))
+        );
+        assert_eq!(scope.resolved.len(), 2);
+        // A Seq-align whose query is not its location's handle (`gb|AB000001.1|NAMEX`): its
+        // row's lookup comes after the location's, which takes S1 as above (the build before
+        // refused it).
+        assert_eq!(taken(Some(plan(&sets, &named_alignments, true))), Some(1));
     }
 }
 
@@ -1178,7 +1194,7 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
 /// Review 3 M-3 of line RG-F3 item WKF-L3 (cells `La3`, `La4`, NCBI BLAST+ 2.17.0 rc 0, each
 /// twice): of two `-subject` Bioseqs that are not equal and hold a Seq-id, NCBI's scope takes the
 /// first added, among all of them and among those found before in either order
-/// (`ArchiveLookups`); where later ones have no title descriptor, `SubjectMiss::UntitledTie`
+/// (`SubjectScope`); where later ones have no title descriptor, `SubjectMiss::UntitledTie`
 /// of the first with those (cell `T1`: NCBI's warning about the later one where it makes that
 /// one's title), not where the first has none.
 #[test]
@@ -1223,7 +1239,7 @@ fn two_subjects_of_one_id_give_the_first_added() {
     .unwrap();
     let ranks = HandleRanks::default();
     let finds = |subjects: &[Bioseq<'_>], found: Option<&[usize]>| {
-        // Those found before, in the order found (`ArchiveLookups::find`), or every one.
+        // Those found before, in the order found (`SubjectScope::find`), or every one.
         let (index, among) = match found {
             Some(found) => {
                 let mut index = ScopeIndex::default();
@@ -1290,9 +1306,9 @@ fn two_subjects_of_one_id_give_the_first_added() {
 /// does not follow). Ids of other accessions stay one each. A lookup that no prefetch decides (the query
 /// locations', `WriteArchive`'s at `-outfmt 11`: cells `M11a` and `M11b`, NCBI BLAST+ 2.17.0 rc 0
 /// at `-outfmt 11` and 6, each twice) takes the first added holder of the id's own handle. A row's
-/// lookup in a run of query locations (cells `M11c` to `M11e`, the same) takes it where each
-/// holder of the key holds the handle; where one holds the key by another handle alone, or none
-/// holds the handle, the answer of the Bioseqs that the locations resolved, else the same miss.
+/// lookup in a run of query locations (cells `M11c` to `M11e`, the same) reads the object's scope
+/// (`SubjectScope::lookup`: the answer kept for its handle, else among the Bioseqs found before,
+/// then by the data source; review 6 H-1).
 #[test]
 fn an_own_key_held_by_another_handle_is_its_own_miss() {
     use crate::report::serial::asn_input::Names;
@@ -1359,7 +1375,6 @@ fn an_own_key_held_by_another_handle_is_its_own_miss() {
     let finds = |subjects: &[usize], of: usize| finds_in(ScopeLookup::Prefetched, subjects, of);
     let plain = |subjects: &[usize], of: usize| finds_in(ScopeLookup::Plain(None), subjects, of);
     let one = |at| Ok(Some(Finds::One(at)));
-    let several = Ok(Some(Finds::Several));
     let other = Err(SubjectMiss::OtherHandle);
     // `N1`: `gb|AB000001.1|` and `gb|AB000001.1|NAMEX`, whichever is looked up or added first.
     assert_eq!(finds(&[0, 1], 0), other);
@@ -1400,26 +1415,6 @@ fn an_own_key_held_by_another_handle_is_its_own_miss() {
     assert_eq!(plain(&[4, 5], 5), one(1));
     assert_eq!(plain(&[0, 6], 0), one(0));
     assert_eq!(plain(&[6, 0], 0), one(0));
-    // A row's lookup in a run of query locations (`M11c` to `M11e`), whose locations resolved
-    // the Bioseqs `answer`: theirs where one holds the key by another handle alone, none holds
-    // the handle or a holder holds another handle of the family, the miss where they resolved
-    // none; the first added where each holds it.
-    let located = |answer: Option<Finds>, subjects: &[usize], of: usize| {
-        let resolved = move || answer;
-        finds_in(ScopeLookup::Located(&resolved), subjects, of)
-    };
-    assert_eq!(located(Some(Finds::One(1)), &[0, 1], 0), one(1));
-    assert_eq!(located(Some(Finds::One(0)), &[0, 1], 0), one(0));
-    assert_eq!(located(None, &[0, 1], 0), other);
-    assert_eq!(located(Some(Finds::Several), &[0, 1], 1), several);
-    assert_eq!(located(Some(Finds::One(1)), &[1, 3], 0), one(1));
-    assert_eq!(located(None, &[1, 3], 0), other);
-    assert_eq!(located(Some(Finds::One(1)), &[0, 6], 0), one(1));
-    assert_eq!(located(None, &[0, 6], 0), other);
-    assert_eq!(located(Some(Finds::One(1)), &[1, 3], 1), one(0));
-    assert_eq!(located(None, &[1, 3], 1), one(0));
-    assert_eq!(located(Some(Finds::One(0)), &[4, 5], 5), one(0));
-    assert_eq!(located(None, &[0, 2], 0), one(0));
 }
 
 // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2505-2524, 3136-3157

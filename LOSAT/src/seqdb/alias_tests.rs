@@ -2227,9 +2227,11 @@ fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
 
 // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
 /// The removal's listing (`find_volume_paths`, `LocalCopy::Noted`) reads the working directory
-/// once for a rooted name that is there, as dev's did: where the look-up asks whether `GetCwd`
-/// reads it, which then is the local copy's directory of the volumes that an alias file names. A
-/// database of one volume looks for no local copy.
+/// once, as dev's did: for a rooted name that is there (makeblastdb's), where the look-up asks
+/// whether `GetCwd` reads it; for a relative name (makeprofiledb's), where the look-up makes the
+/// search path. That read is the local copy's directory of the volumes that an alias file names.
+/// A database of one volume looks for no local copy. The count is of the process's one reader
+/// (`blastinput::ncbi_environment::ncbi_cwd`), so a direct call to it counts too.
 #[test]
 fn the_removal_s_listing_reads_the_working_directory_once() {
     let dir = crate::utils::test_dir::TempDir::unique("losat-2224-cwd");
@@ -2238,18 +2240,32 @@ fn the_removal_s_listing_reads_the_working_directory_once() {
     for file in ["one.pin", "db.00.pin", "db.01.pin"] {
         std::fs::write(dir.join(file), b"").unwrap();
     }
-    for (name, volumes) in [("one", 1), ("db", 2)] {
-        let before = super::working_dir_reads();
-        let path = dir.join(name).into_os_string().into_string().unwrap();
+    let rooted = |name: &str| dir.join(name).into_os_string().into_string().unwrap();
+    let mut names = vec![(rooted("one"), 1), (rooted("db"), 2)];
+    // The same databases by a relative name: up from the working directory to the root, then
+    // down to the test's folder.
+    if cfg!(unix) {
+        let cwd = std::env::current_dir().unwrap();
+        let up = "../".repeat(cwd.components().count() - 1);
+        let down = dir.strip_prefix("/").unwrap().to_str().unwrap();
+        names.push((format!("{up}{down}/one"), 1));
+        names.push((format!("{up}{down}/db"), 2));
+    }
+    for (name, volumes) in names {
+        let before = crate::blastinput::ncbi_environment::working_dir_reads();
         let (_, listed) = super::find_volume_paths(
-            path.as_bytes(),
+            name.as_bytes(),
             SeqType::Protein,
             &super::SearchPath::current_dir,
             |_| (),
         )
         .expect("the database is there");
         assert_eq!(listed.unwrap().files.0.len(), volumes, "{name}");
-        assert_eq!(super::working_dir_reads() - before, 1, "{name}");
+        assert_eq!(
+            crate::blastinput::ncbi_environment::working_dir_reads() - before,
+            1,
+            "{name}"
+        );
     }
 }
 

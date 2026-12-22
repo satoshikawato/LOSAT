@@ -735,24 +735,10 @@ impl Found {
     }
 }
 
-// No NCBI counterpart: a test's count of the reads of the working directory by this module
-// ([`ncbi_cwd`]) on its thread, so that a test can pin how often a look-up reads it.
-#[cfg(test)]
-thread_local! {
-    static CWD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-/// The number of reads of the working directory ([`ncbi_cwd`]) that this thread has made.
-#[cfg(test)]
-pub(super) fn working_dir_reads() -> usize {
-    CWD_READS.with(std::cell::Cell::get)
-}
-
 /// The working directory as `CDir::GetCwd` gives it: empty where it cannot be read, also for one
-/// of 4095 bytes or more (`blastinput::ncbi_environment::ncbi_cwd`).
+/// of 4095 bytes or more (`blastinput::ncbi_environment::ncbi_cwd`, which a test's count of
+/// its reads counts).
 fn ncbi_cwd() -> PathBuf {
-    #[cfg(test)]
-    CWD_READS.with(|reads| reads.set(reads.get() + 1));
     crate::blastinput::ncbi_environment::ncbi_cwd()
         .map(PathBuf::from)
         .unwrap_or_default()

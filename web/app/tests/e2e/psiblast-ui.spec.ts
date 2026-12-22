@@ -180,11 +180,13 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
     await pickRun(page, 1);
 
     if (BUILD_HAS_ENGINE) {
-      // The CLI's `psiblast -query tk.faa -subject ps5_subj_two.faa -phi_pattern ploop.pat`: outfmt 0's two description
-      // tables ("Significant alignments for pattern occurrence N at position P"), outfmt 6's values of each subject's
-      // first HSP in the occurrence, and its HSPs there.
+      // The CLI's `psiblast -query tk.faa -subject ps5_subj_two.faa -phi_pattern ploop.pat -outfmt 0`: its two description
+      // tables ("Significant alignments for pattern occurrence N at position P") with each row's Score (Bits) and E Value
+      // (Max Score and E value here), and the occurrence's alignments of each subject: the sum of their bit scores (Total
+      // Score), the part of the 398 query letters they cover (Query Cover) and the identities of the first (Per. Ident).
       await expect(page.getByTestId('subject-table')).toHaveCount(2);
-      const expectTable = async (occurrence: number, position: number, rows: readonly (readonly [string, string, string, string])[]) => {
+      type Row = readonly [sseqid: string, max: string, total: string, cover: string, evalue: string, ident: string];
+      const expectTable = async (occurrence: number, position: number, rows: readonly Row[]) => {
         const table = page.locator(`[data-testid="subject-table"][data-occurrence="${occurrence}"]`);
         await expect(table.getByTestId('subject-occurrence')).toHaveText(`for pattern occurrence ${occurrence} at position ${position}`);
         await expect(table.getByTestId('subject-count')).toHaveText(`${rows.length} shown`);
@@ -195,22 +197,30 @@ test.describe('PSIBLAST and TBLASTN -in_pssm UI', () => {
         await expect(table.getByRole('grid')).toHaveAccessibleName(`Subjects, pattern occurrence ${occurrence}`);
         const shown = table.locator('[role="row"][data-order]');
         await expect(shown).toHaveCount(rows.length);
-        for (const [at, [sseqid, bitscore, evalue, hsps]] of rows.entries()) {
+        for (const [at, [sseqid, max, total, cover, evalue, ident]] of rows.entries()) {
           const row = shown.nth(at);
           await expect(row).toHaveAttribute('data-order', String(at + 1));
           await expect(row.locator('[data-field="sseqid"]')).toHaveText(sseqid);
-          await expect(row.locator('[data-field="bitscore"]')).toHaveText(bitscore);
+          await expect(row.locator('[data-field="maxscore"]')).toHaveText(max);
+          await expect(row.locator('[data-field="totalscore"]')).toHaveText(total);
+          await expect(row.locator('[data-field="querycover"]')).toHaveText(cover);
           await expect(row.locator('[data-field="evalue"]')).toHaveText(evalue);
-          await expect(row.locator('[data-field="hsps"]')).toHaveText(hsps);
+          await expect(row.locator('[data-field="pident"]')).toHaveText(ident);
         }
+        // Every row has its values: none reads "No value".
+        await expect(table.locator('.visually-hidden', { hasText: 'No value' })).toHaveCount(0);
       };
+      // Occurrence 1: BDT63550.1 one alignment (query 10-191, 79/188); BDT63556.1 two (3.6 bits, query 20-33, 6/14;
+      // 1.3 bits, query 18-29).
       await expectTable(1, 20, [
-        ['BDT63550.1', '116', '6.65e-35', '1'],
-        ['BDT63556.1', '3.6', '0.50', '2'],
+        ['BDT63550.1', '116', '116', '46%', '7e-35', '42.02%'],
+        ['BDT63556.1', '3.6', '4.9', '4%', '0.50', '42.86%'],
       ]);
+      // Occurrence 2: BDT63556.1 two (5.8 bits, query 207-284, 16/85; 4.5 bits, query 207-223); BDT63550.1 one (query
+      // 200-217, 7/18).
       await expectTable(2, 209, [
-        ['BDT63556.1', '5.8', '0.11', '2'],
-        ['BDT63550.1', '3.9', '0.40', '1'],
+        ['BDT63556.1', '5.8', '10.3', '20%', '0.11', '18.82%'],
+        ['BDT63550.1', '3.9', '3.9', '5%', '0.40', '38.89%'],
       ]);
     }
   });

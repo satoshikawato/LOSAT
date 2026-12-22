@@ -212,7 +212,9 @@ fn pjs_number(pjs: &str, key: &str) -> u64 {
     let end = rest
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(rest.len());
-    rest[..end].parse().unwrap_or_else(|_| panic!("{key}: {pjs}"))
+    rest[..end]
+        .parse()
+        .unwrap_or_else(|_| panic!("{key}: {pjs}"))
 }
 
 /// A new database of three volumes (N, 3 of 500 residues, `-max_file_sz 1KB`) over the old one in

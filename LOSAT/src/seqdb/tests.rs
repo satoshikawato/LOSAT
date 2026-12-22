@@ -2431,6 +2431,8 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
     let host_db = host.join("db");
     let host_db_bytes = host_db.to_str().unwrap().as_bytes();
     let search = SearchPath::current_dir;
+    // The local copy's directory holds no volume.
+    let no_volumes = dir.to_str().unwrap().as_bytes();
 
     // Missing volume referenced by an alias file: reports NCBI's folder (both non-root and `/`).
     std::fs::write(host.join("db.nal"), b"TITLE t\nDBLIST db.00 db.01\n").unwrap();
@@ -2439,7 +2441,7 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
             host_db_bytes,
             report,
             SeqType::Nucleotide,
-            super::alias::LocalCopy::No,
+            super::alias::LocalCopy::Dir(no_volumes),
             &super::alias::NO_FILES,
             &search,
         )
@@ -2462,7 +2464,7 @@ fn resolve_one_name_as_rewrites_host_folder_in_alias_errors() {
             host_db_bytes,
             report,
             SeqType::Nucleotide,
-            super::alias::LocalCopy::No,
+            super::alias::LocalCopy::Dir(no_volumes),
             &super::alias::NO_FILES,
             &search,
         )

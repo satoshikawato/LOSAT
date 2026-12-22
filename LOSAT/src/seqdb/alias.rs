@@ -1458,13 +1458,11 @@ pub(super) enum LocalCopy<'a> {
     /// directory given by the caller.
     #[cfg_attr(not(test), allow(dead_code))]
     Dir(&'a [u8]),
-    /// In the alias file's directory only.
-    No,
     // PD-LOSAT-NCBI-DEFECTS exception #2199-2 (Owner 2026-12-22 15:03 JST 「推奨通り」: Q-DELDB-DEP=A)
-    /// In the alias file's directory, as [`Self::No`], with the volume of the same name in the
-    /// current directory, which NCBI's rule takes first, noted ([`Resolver::noted`]; the removal
-    /// of a database before a build, [`find_volume_paths`]): a volume found there only is
-    /// NCBI's, and so not missing.
+    /// In the alias file's directory, with the volume of the same name in the current
+    /// directory, which NCBI's rule takes first, noted ([`Resolver::noted`]; the removal of a
+    /// database before a build, [`find_volume_paths`]): a volume found there only is NCBI's, and
+    /// so not missing.
     Noted,
     /// [`Self::Noted`] with the directory given by the caller for the current one.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -2189,7 +2187,15 @@ pub(super) fn resolve_one_name_as(
     absent: &AbsentFiles,
     search: &dyn Fn() -> SearchPath,
 ) -> Result<AliasTree, SeqDbError> {
-    match resolve_one_found(db_base, report_name, seqtype, local_copy, absent, search, |_| ()) {
+    match resolve_one_found(
+        db_base,
+        report_name,
+        seqtype,
+        local_copy,
+        absent,
+        search,
+        |_| (),
+    ) {
         Ok(((), tree, _)) => tree,
         Err(made) => Err(not_found(
             seqtype,
@@ -2236,7 +2242,6 @@ fn resolve_one_found<T>(
             // Read once the name is there: the removal of a build that replaces nothing reads it
             // as on dev.
             LocalCopy::Noted => Some(path_bytes(&ncbi_cwd()).into_owned()),
-            LocalCopy::No => None,
         },
         search: None,
         record: None,
@@ -2334,8 +2339,10 @@ pub(super) fn list_volume_paths<T>(
     search: &dyn Fn() -> SearchPath,
     take: impl FnOnce(&Found) -> T,
 ) -> Option<VolumePaths<T>> {
-    let (taken, tree, local_copies) =
-        resolve_one_found(db_base, db_base, seqtype, local_copy, &NO_FILES, search, take).ok()?;
+    let (taken, tree, local_copies) = resolve_one_found(
+        db_base, db_base, seqtype, local_copy, &NO_FILES, search, take,
+    )
+    .ok()?;
     let listed = tree.map(|tree| {
         let mut alias_files = std::collections::BTreeSet::new();
         collect_alias_files(&tree.root, &mut alias_files);

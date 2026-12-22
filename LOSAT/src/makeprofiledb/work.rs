@@ -12,7 +12,7 @@ use crate::ncbi_app::Diag;
 use crate::report::serial::asn_types::{Post, ReadError};
 use crate::report::serial::pssm::{PssmWithParameters, SeqData, SeqEntry};
 use crate::seqdb::alias::AbsentFiles;
-use crate::seqdb::{SearchPath, SeqType};
+use crate::seqdb::SearchPath;
 use crate::seqid::{BlastDefline, DeflineSet};
 use crate::utils::os_bytes::{path_from_bytes, path_of_bytes};
 use crate::writedb::alias_file::{self, AliasError, FilterType, CLOCK_ERROR};

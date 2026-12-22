@@ -1444,15 +1444,7 @@ pub(super) fn print_object(
     let mut letters = LetterCache::new(inputs.formats());
     let mut scratch = HspScratch::new();
     let codes = super::tabular::genetic_codes(options);
-    let (
-        shown,
-        load_texts,
-        query_masks,
-        plain_masks,
-        rows,
-        rows_nucleotide,
-        (other_rows, unread_queries),
-    ) = loop {
+    let (shown, load_texts, query_masks, plain_masks, rows, rows_nucleotide, read) = loop {
         let validated = (|| -> Result<_> {
             let shown = shown_sources(
                 &planned,
@@ -1529,6 +1521,7 @@ pub(super) fn print_object(
             }
         }
     };
+    let (other_rows, unread_queries) = read;
 
     let query_reads = object_query_reads(
         db,
@@ -1765,15 +1758,7 @@ pub(super) fn print_object(
         if let Some(links) = &links {
             config.html = Some(html_report(links, db, &pq.runs, &shown));
         }
-        // NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
-        // A query whose alignments' letters NCBI's display cannot read (`validate_object_hits`):
-        // the line in place of each alignment of outfmt 0, the query-anchored section's line feed
-        // (outfmt 1 to 4), as the search programs write them; a database subject without parsed
-        // Seq-ids is named by its OID (`run_values`).
-        config.unreadable_query = unread_queries[q].then(|| UnreadableQuery {
-            oids: subject_oids.clone(),
-            program: PROGRAM.into(),
-        });
+        config.unreadable_query = unreadable_query(unread_queries[q], &subject_oids);
 
         // The alignment display's exception at the query's first Seq-align that does not convert
         // (`PlannedQuery::end`); the query's report ends there.
@@ -1910,6 +1895,19 @@ pub(super) fn print_object(
         (preamble, html),
         error,
     ))
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/align_format/showalign.cpp:1950-1981
+/// The writer's `PairwiseConfig::unreadable_query` for a query of `print_object`: `Some` when
+/// NCBI's display cannot read the letters of the query's alignments (`unread`, from
+/// `validate_object_hits`), for the line in place of each alignment of outfmt 0 and the
+/// query-anchored section's line feed (outfmt 1 to 4), as the search programs write them; a
+/// database subject without parsed Seq-ids is named by its OID (`oids`, from `run_values`).
+fn unreadable_query(unread: bool, oids: &Option<Arc<[u32]>>) -> Option<UnreadableQuery> {
+    unread.then(|| UnreadableQuery {
+        oids: oids.clone(),
+        program: PROGRAM.into(),
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1474-1494

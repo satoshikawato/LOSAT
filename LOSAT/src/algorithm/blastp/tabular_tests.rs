@@ -332,7 +332,7 @@ fn the_organism_report_finds_each_pairs_batch_holder() {
     let holder = parsed_lines(&[(Some("NP_000110"), "g1", 9606), (None, "g2", 10090)]);
     // The reports of query 1's batch write the holder for subject 0.
     let records: Vec<crate::report::pairwise::FoundRecord> = vec![((1, 0), Arc::clone(&holder))];
-    let held_length = |q_idx: usize, s_idx: usize| (q_idx == 1 && s_idx == 0).then_some(80);
+    let held_length = |q_idx: usize, s_idx: usize| (q_idx == 1 && s_idx == 0).then_some(80_usize);
     let hit_loads = crate::report::db_subject::HitLoads::default();
     let no_length = |_: usize| 0;
     let subjects = |held: bool| TabularSubjects::Database {

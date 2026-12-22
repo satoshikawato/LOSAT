@@ -1587,7 +1587,7 @@ fn multidb_letters(file: &str, id: &str) -> Vec<u8> {
 }
 
 /// The letters of the record of `tests/db_search/<file>` whose definition line starts with `id`.
-fn db_search_letters(file: &str, id: &str) -> Vec<u8> {
+pub(super) fn db_search_letters(file: &str, id: &str) -> Vec<u8> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/db_search")
         .join(file);

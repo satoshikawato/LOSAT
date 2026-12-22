@@ -230,3 +230,62 @@ fn the_held_reads_are_those_of_the_first_formats_walk() {
     assert!(!run_held_reads(false, &outfmts(&["16", "6"])));
     assert!(!run_held_reads(true, &[]));
 }
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3289-3299
+// NCBI reference (598d8ae6): c++/src/app/blast/psiblast_app.cpp:534-562
+// Line PS, PS-DLTX-N3c: a round of psiblast's `-in_pssm` hands its held report on to the rounds'
+// epilog in the scope that keeps the PSSM's query (`CallReads::dropped` false). Of the `Hit`s
+// that the rounds before handed on, the one whose Seq-align id is the query's (`gb|AB600001.1|`,
+// not a local id, which a generated-id lookup of the batch would miss) is found by the epilog's
+// own lookup (`epilog_found`), the other is not, and the batch's scope is never made; without a
+// carried `Hit` nothing is looked up.
+#[test]
+fn a_kept_pssm_scope_finds_the_carried_hits_of_the_querys_id() {
+    use crate::report::db_subject::{HeldHit, HeldKey, ParsedSubject};
+    let gb = |accession: &str| {
+        crate::seqid::ParsedSeqId::Genbank(crate::seqid::model::TextseqId {
+            accession: Some(accession.as_bytes().to_vec()),
+            version: Some(1),
+            ..Default::default()
+        })
+    };
+    let carried = |accession: &str| HeldHit {
+        subject: Some(Arc::new(
+            ParsedSubject::new(crate::seqid::DeflineSet {
+                deflines: vec![crate::seqid::BlastDefline {
+                    title: Some(b"t".to_vec()),
+                    ids: vec![gb(accession)],
+                    ..Default::default()
+                }],
+                utf8: false,
+            })
+            .unwrap(),
+        )),
+        ordinal: 0,
+        written: None,
+    };
+    let blk = crate::core::psi::KarlinBlk {
+        lambda: 0.3,
+        k: 0.1,
+        h: 0.4,
+    };
+    let pssm = crate::core::psi::PsiPssm {
+        scores: vec![[0; crate::core::blast_util::BLASTAA_SIZE]; 3],
+        gapped: blk,
+        ungapped: blk,
+        diagnostics: crate::core::psi::PsiDiagnostics::default(),
+    };
+    let mut psi = crate::algorithm::pssm_search::PsiSearch::from_engine(
+        &pssm,
+        FastaRecord::new("Query_1", b"q", b"MKV"),
+        Vec::new(),
+    );
+    psi.query_ids = vec![gb("AB600001")];
+    let held_in = [carried("XX000001"), carried("AB600001")];
+    let no_batch = || -> MakingScope<'static> { unreachable!("the epilog's scope is asked") };
+    assert_eq!(
+        kept_finds(Some(&psi), no_batch, &held_in),
+        std::collections::HashSet::from([HeldKey::Carried(1)])
+    );
+    assert!(kept_finds(None, no_batch, &[]).is_empty());
+}

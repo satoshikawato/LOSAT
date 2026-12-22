@@ -188,6 +188,16 @@ impl<'r> QueryRecordRef<'r> {
         self.source
             .is_some_and(|read| read.titles_read && matches!(read.source.titles, Some(Err(_))))
     }
+
+    /// LOSAT's reason, after "a PSSM query", where it does not make the titles of this query's
+    /// whole Bioseq that the run reads in the found record of its own Seq-ids
+    /// ([`QueryRecordRef::found_titles`], which ends [`QueryRecordRef::bioseq_record`] then):
+    /// `None` where it makes them or the record has no Seq-ids of its own.
+    fn unmade_titles(self) -> Option<&'static str> {
+        let ids = self.believed?;
+        self.found_titles(|| crate::report::db_subject::replaces_an_id(&ids.ids))
+            .err()
+    }
 }
 
 /// What a query Bioseq that holds more than its letters and titles gives the reports of a
@@ -308,6 +318,10 @@ pub enum NotNoted {
     NoHolder,
     /// LOSAT does not write the holder's tabular ids as NCBI (`FoundBioseq::of_query`).
     Refused,
+    /// LOSAT does not make the titles of the holder's whole Bioseq that a report of the run reads:
+    /// its reason, after "a PSSM query" ([`QueryRecordRef::unmade_titles`]), which the refusal
+    /// names ([`untitled_effect`]).
+    Untitled(&'static str),
 }
 
 impl FoundShown {
@@ -629,7 +643,8 @@ impl FoundShown {
 
     /// The Bioseq of the query `holder` (`span_holder`'s number, `record(holder)` its record) that
     /// the scope finds for the reported id `reported` (`weak`: weakly), made once per query: `Err` where a weak or name-only find is
-    /// not one that NCBI's exact rule surely takes, or LOSAT refuses the query's tabular ids.
+    /// not one that NCBI's exact rule surely takes, or LOSAT refuses the query's tabular ids, or
+    /// does not make the titles of its whole Bioseq that a report reads ([`NotNoted::Untitled`]).
     /// A holder whose record the caller does not give is none of this walk (`NoHolder`, nothing
     /// made): `made` keeps only what the query's own record decides, which every walk of the call
     /// reads alike (`per_format`), but for whether the walk reads the titles that LOSAT does not
@@ -651,7 +666,10 @@ impl FoundShown {
             .entry(holder)
             .or_default()
             .get_or_make(found, || FoundBioseq::of_query(found, protein))
-            .ok_or(NotNoted::Refused)
+            .ok_or_else(|| match found.unmade_titles() {
+                Some(reason) => NotNoted::Untitled(reason),
+                None => NotNoted::Refused,
+            })
     }
 
     /// Before a walk that reads the call's batches again from its first (`per_format`'s walks
@@ -2853,9 +2871,7 @@ pub(crate) fn check(
                 return Ok(());
             }
             if let Some(reason) = untitled {
-                let effect =
-                    format!("writes that query in its place with its title, a PSSM query {reason}");
-                return Err(named.generated_refusal(subject, program, &effect));
+                return Err(named.generated_refusal(subject, program, &untitled_effect(reason)));
             }
             // Whether the found query spells the id so, and how its record compares with the
             // sequence over the HSPs (asked once, where a report reads it).
@@ -2986,21 +3002,21 @@ pub(crate) fn check(
     // pair noted before that refusal is one that the call's outfmt 5 alone notes too
     // (`per_format`).
     let record = |holder| (run.record)(holder).map(|held| held.titles_read(titles_read));
-    if run.shows
+    let noted = (run.shows
         && !matches!(found, crate::seqid::relation::Found::Several { .. })
-        && found_load_effect(run, subject).is_none()
-        && seen
-            .note_found(
-                query,
-                ordinal,
-                (keys, subject.alignment_id()),
-                Some(found.weak()),
-                (span, run.known.clone()),
-                (&record, run.skipped),
-                run.protein,
-            )
-            .is_ok()
-    {
+        && found_load_effect(run, subject).is_none())
+    .then(|| {
+        seen.note_found(
+            query,
+            ordinal,
+            (keys, subject.alignment_id()),
+            Some(found.weak()),
+            (span, run.known.clone()),
+            (&record, run.skipped),
+            run.protein,
+        )
+    });
+    if noted == Some(Ok(())) {
         if !earlier_batch(
             named,
             run,
@@ -3054,15 +3070,34 @@ pub(crate) fn check(
         };
         return Err(named.earlier_batch_refusal(subject, program, find));
     }
-    match named {
-        Named::Database(oid) => crate::algorithm::common::database::refuse_id_of_a_query(
+    match (named, noted) {
+        // A query that LOSAT does not note for the titles of its whole Bioseq that a report reads:
+        // the words of that query's find by a generated id.
+        (Named::Database(oid), Some(Err(NotNoted::Untitled(reason)))) => Err(
+            crate::algorithm::common::database::refuse_id_of_a_query_doing(
+                subject,
+                oid(),
+                found,
+                program,
+                &untitled_effect(reason),
+            ),
+        ),
+        (Named::Database(oid), _) => crate::algorithm::common::database::refuse_id_of_a_query(
             subject,
             oid,
             Some(found),
             program,
         ),
-        Named::Record(id) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
+        (Named::Record(id), _) => Err(crate::seqid::id_scope::subject_find_refusal(id, program)),
     }
+}
+
+/// What NCBI does with a found PSSM query whose whole Bioseq's titles LOSAT does not make
+/// (`reason`, after "a PSSM query": [`QuerySource::titles`] `Err`) where a report of the run
+/// writes them: the one text of the refusals of a sequence that the scope finds as that query,
+/// by a generated id ([`note_generated_titled`]) or by its own ([`NotNoted::Untitled`]).
+pub(crate) fn untitled_effect(reason: &str) -> String {
+    format!("writes that query in its place with its title, a PSSM query {reason}")
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:707-740, 2295-2314

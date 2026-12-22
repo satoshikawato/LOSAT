@@ -4992,6 +4992,32 @@ pub(crate) fn refuse_id_of_a_query(
     let Some(found) = found else {
         return Ok(());
     };
+    Err(id_of_a_query_refusal(subject, oid(), found, program, None))
+}
+
+/// [`refuse_id_of_a_query`]'s refusal of the sequence `subject` that the scope finds as one query
+/// (`found`) that NCBI's exact rule takes, where NCBI does `effect` with it and LOSAT does not
+/// write it: a PSSM query whose titles LOSAT does not make, which a report reads
+/// (`report::query_bioseq::untitled_effect`, as for a find by a generated id).
+pub(crate) fn refuse_id_of_a_query_doing(
+    subject: &crate::report::db_subject::ParsedSubject,
+    oid: crate::seqdb::Oid,
+    found: crate::seqid::relation::Found,
+    program: &str,
+    effect: &str,
+) -> anyhow::Error {
+    id_of_a_query_refusal(subject, oid, found, program, Some(effect))
+}
+
+/// The words of [`refuse_id_of_a_query`] and [`refuse_id_of_a_query_doing`]: what NCBI does with
+/// the query, `effect` (`None`: it shows the query for the sequence).
+fn id_of_a_query_refusal(
+    subject: &crate::report::db_subject::ParsedSubject,
+    oid: crate::seqdb::Oid,
+    found: crate::seqid::relation::Found,
+    program: &str,
+    effect: Option<&str>,
+) -> anyhow::Error {
     let query = query_with_shown_ids(program);
     if !found.weak() {
         // A name without an accession keys no Seq-id type or release, which NCBI's scope weighs
@@ -5001,32 +5027,34 @@ pub(crate) fn refuse_id_of_a_query(
             .alignment_id()
             .textseq()
             .is_some_and(|text| text.accession.is_none() && text.name.is_some());
-        let shows = if name_only {
-            "the query or the database sequence for it, by the Seq-id type and release"
-        } else {
-            "the query for it"
+        let shows = match effect {
+            Some(effect) => effect,
+            None if name_only => {
+                "shows the query or the database sequence for it, by the Seq-id type and release"
+            }
+            None => "shows the query for it",
         };
-        return Err(parsed_refusal(
-            oid(),
+        return parsed_refusal(
+            oid,
             &format!(
                 "has the Seq-id of {query} in the query batch that reports it (in any with \
-                 outfmt 5; NCBI BLAST+ shows {shows})"
+                 outfmt 5; NCBI BLAST+ {shows})"
             ),
             program,
-        ));
+        );
     }
-    Err(parsed_refusal(
-        oid(),
+    parsed_refusal(
+        oid,
         &format!(
             "has the Seq-align id {}, which NCBI BLAST+'s scope can match weakly to the id \
              of {query} in the \
              query batch that reports it (in any with outfmt 5): an accession with a version for one without, a name with or \
-             without an accession, a pir or prf accession as a name; NCBI BLAST+ then shows \
-             the query for it",
-            String::from_utf8_lossy(&subject.alignment_fasta())
+             without an accession, a pir or prf accession as a name; NCBI BLAST+ then {}",
+            String::from_utf8_lossy(&subject.alignment_fasta()),
+            effect.unwrap_or("shows the query for it")
         ),
         program,
-    ))
+    )
 }
 
 /// How the refusals of `refuse_id_of_a_query` and `refuse_display_id_of_a_query` name a query

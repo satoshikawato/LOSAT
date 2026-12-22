@@ -2743,7 +2743,8 @@ fn a_generated_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is
 
 /// The same PSSM query found by its own id (`-parse_deflines`, `QueryRecordRef::titles_read`):
 /// noted with the record of its title where no report writes the title of its whole Bioseq;
-/// refused where one does, and where the caller does not give the run's reports.
+/// refused where one does, and where the caller does not give the run's reports, with the reason
+/// of the titles (`NotNoted::Untitled`).
 #[test]
 fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_written() {
     use crate::blastinput::app::Program;
@@ -2812,13 +2813,16 @@ fn an_own_id_find_of_an_untitled_pssm_query_is_refused_only_where_its_title_is_w
         .map_err(|refusal| refusal.to_string());
         (checked, seen.of(0, 1).map(FoundBioseq::length))
     };
+    // The refusal names the titles, in the words of the query's find by its generated id
+    // (`untitled_effect`).
+    let words = "has the Seq-id of a query read with -parse_deflines (or of the PSSM query of \
+                 -in_pssm) in the query batch that reports it (in any with outfmt 5; NCBI BLAST+ \
+                 writes that query in its place with its title, a PSSM query whose title LOSAT's \
+                 makeblastdb does not make either)";
     for writer in TITLE_WRITERS.map(Some).into_iter().chain([None]) {
         let (checked, noted) = check_with(writer);
         let refusal = checked.unwrap_err();
-        assert!(
-            refusal.contains("has the Seq-id of"),
-            "{writer:?}: {refusal}"
-        );
+        assert!(refusal.contains(words), "{writer:?}: {refusal}");
         assert_eq!(noted, None, "{writer:?}");
     }
     for writer in UNTITLED_WRITERS {
@@ -2956,7 +2960,15 @@ fn the_table_beside_a_title_writer_takes_an_untitled_pssm_query() {
             let case = format!("generated {generated}, {formats:?}");
             assert!(walked.is_ok(), "{case}: {walked:?}");
             assert!(!refusals[table].refused(), "{case}");
-            assert!(refusals[1 - table].refused(), "{case}");
+            // The title writer's refusal names the titles by either kind of id.
+            let refusal = refusals[1 - table]
+                .refused_error()
+                .map(|error| format!("{error:#}"))
+                .unwrap_or_default();
+            assert!(
+                refusal.contains("a PSSM query whose title LOSAT's makeblastdb does not make"),
+                "{case}: {refusal}"
+            );
             assert_eq!(
                 seen.of(0, 1).map(FoundBioseq::length),
                 Some(length),

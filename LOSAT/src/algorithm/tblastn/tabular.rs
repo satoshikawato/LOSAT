@@ -257,6 +257,7 @@ pub(super) fn write_tblastn_tabular(
             .map(
                 |(q_idx, (query, hitlist))| crate::report::tax_report::TaxQuery {
                     title: &titles[q_idx],
+                    title_rank: crate::seqid::rank::PrintedRank::none(),
                     // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
                     length: crate::blastinput::query_batch::QueryScopes::repeat(
                         tab.ranges.query_scopes,

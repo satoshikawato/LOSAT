@@ -193,6 +193,7 @@ pub(super) fn write_tblastx_tabular(
             .enumerate()
             .map(|(q_idx, query)| crate::report::tax_report::TaxQuery {
                 title: tab.query_titles[q_idx],
+                title_rank: crate::seqid::rank::PrintedRank::none(),
                 length: run.query_bioseq_length(q_idx, query.seq().len()),
                 // A query of a batch that NCBI did not search has no Seq-align-set.
                 hsps: (!tab.unsearched[q_idx]).then(Vec::new),

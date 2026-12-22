@@ -907,7 +907,7 @@ pub(super) fn write_phi_tax_report(
                         sink,
                         reads.map(|cursor| (cursor, result)),
                         titles,
-                        query.title,
+                        (query.title, query.title_rank),
                         query.length,
                     )?;
                 }
@@ -917,7 +917,7 @@ pub(super) fn write_phi_tax_report(
                     &mut std::io::sink(),
                     None,
                     None,
-                    query.title,
+                    (query.title, query.title_rank),
                     query.length,
                 )?,
             }

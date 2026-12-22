@@ -858,6 +858,10 @@ impl From<Hit> for PairwiseHit {
 pub struct BlastpPairwiseQuery {
     /// BLASTX's `Query=` text (the others read their queries' title bytes by query index).
     pub query_name: Vec<u8>,
+    /// The read of the run's rank that the printing of the `Query=` text makes
+    /// (`write_blastp_query_header`): blast_formatter's, whose texts were made with the settled
+    /// rank; `PrintedRank::none()` for a search's, whose ranks were read at its loads.
+    pub query_rank: crate::seqid::rank::PrintedRank,
     pub query_length: usize,
     pub ungapped_karlin: KarlinParams,
     pub effective_search_space: i64,
@@ -3636,11 +3640,16 @@ fn write_blastp_database_header_spacing<W: Write>(
 
 /// The `Query=` block of a query of title `query_title` and length `query_length`, as NCBI's
 /// insertions (`cli::insert`; the organism report's stream counts them, outfmt 0's buffers them).
+/// `rank` is the read of the run's rank that the title's printing makes (`PrintedRank`; none for
+/// a search's, whose ranks were read at its loads): NCBI makes the title's id after the label
+/// (`x_AcknowledgeBlastSequence`), so a failed read ends the block after `Query= `
+/// (`RankError::into_io_error`).
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:729
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:741-745
 pub(crate) fn write_blastp_query_header<W: Write + ?Sized>(
     writer: &mut W,
     query_title: &[u8],
+    rank: crate::seqid::rank::PrintedRank,
     query_length: usize,
     html: bool,
 ) -> io::Result<()> {
@@ -3652,10 +3661,12 @@ pub(crate) fn write_blastp_query_header<W: Write + ?Sized>(
     // with `fWrap_HTMLPre` (`x_WrapOutputLine`, `report::html::write_html_wrapped`).
     if html {
         crate::cli::insert(writer, b"<b>Query=</b> ")?;
+        rank.read_io()?;
         super::html::write_html_wrapped(writer, truncate_spaces(query_title), 68)?;
     } else {
         crate::cli::insert(writer, b"Query")?;
         crate::cli::insert(writer, b"= ")?;
+        rank.read_io()?;
         write_flatfile_wrapped(writer, truncate_spaces(query_title), 68)?;
     }
     crate::cli::insert(writer, b"\nLength=")?;
@@ -3683,17 +3694,17 @@ pub(crate) fn write_section_heading<W: Write + ?Sized>(
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1489-1494
 /// The start of a query's report in outfmt 0 to 4 (`PrintOneResultSet`), the one writer of it:
 /// the result set's heading line (`write_section_heading`), two line feeds and the query's
-/// `Query=` block (`write_blastp_query_header`).
+/// `Query=` block (`write_blastp_query_header`, whose title's printing reads `rank`).
 pub(crate) fn write_query_preamble<W: Write + ?Sized>(
     writer: &mut W,
     section: Option<SectionHeading>,
-    query_title: &[u8],
+    (query_title, rank): (&[u8], crate::seqid::rank::PrintedRank),
     query_length: usize,
     html: bool,
 ) -> io::Result<()> {
     write_section_heading(writer, section)?;
     writer.write_all(b"\n\n")?;
-    write_blastp_query_header(writer, query_title, query_length, html)
+    write_blastp_query_header(writer, query_title, rank, query_length, html)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1510-1514
@@ -4977,7 +4988,7 @@ impl super::x_pairwise_par::QuerySections for BlastpSections<'_> {
         write_query_preamble(
             writer,
             section,
-            query_title,
+            (query_title, query.query_rank),
             query.query_length,
             self.config.html.is_some(),
         )?;
@@ -5178,6 +5189,9 @@ pub struct BlastnIntro {
 pub struct BlastnPairwiseQuery {
     /// The query's title bytes (`Query=`; empty without a title).
     pub query_name: Vec<u8>,
+    /// The read of the run's rank that the printing of `query_name` makes
+    /// (`BlastpPairwiseQuery::query_rank`).
+    pub query_rank: crate::seqid::rank::PrintedRank,
     pub query_length: usize,
     /// The ungapped and the gapped block of the query's first valid context; `None` for
     /// an invalid query.
@@ -6625,7 +6639,7 @@ impl super::x_pairwise_par::QuerySections for BlastnSections<'_> {
         write_query_preamble(
             writer,
             None,
-            &query.query_name,
+            (&query.query_name, query.query_rank),
             query.query_length,
             self.config.html.is_some(),
         )?;
@@ -6921,6 +6935,9 @@ fn write_anchored_section<W: Write>(
 pub struct TblastxPairwiseQuery {
     /// The query's title bytes (`Query=`; empty without a title).
     pub query_name: Vec<u8>,
+    /// The read of the run's rank that the printing of `query_name` makes
+    /// (`BlastpPairwiseQuery::query_rank`).
+    pub query_rank: crate::seqid::rank::PrintedRank,
     pub query_length: usize,
     /// The query's footer (`write_query_footer`): the search's of the ungapped block of the
     /// query's first valid context (`TblastxPairwiseQuery::of_search`), blast_formatter's of
@@ -7431,7 +7448,7 @@ impl super::x_pairwise_par::QuerySections for TblastxSections<'_> {
         write_query_preamble(
             writer,
             None,
-            &query.query_name,
+            (&query.query_name, query.query_rank),
             query.query_length,
             self.config.html.is_some(),
         )?;
@@ -7786,7 +7803,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         write_query_preamble(
             writer,
             None,
-            &self.query_titles[q_idx],
+            (&self.query_titles[q_idx], query.query_rank),
             query.query_length,
             self.config.html.is_some(),
         )?;
@@ -8464,7 +8481,7 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         write_query_preamble(
             writer,
             None,
-            &query.query_name,
+            (&query.query_name, query.query_rank),
             query.query_length,
             self.config.html.is_some(),
         )?;

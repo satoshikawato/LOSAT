@@ -768,6 +768,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
             .iter()
             .map(|query| BlastnPairwiseQuery {
                 query_name: query.title.clone(),
+                query_rank: query.title_rank,
                 query_length: usize::try_from(query.length).unwrap_or(0),
                 karlin: None,
                 effective_search_space: 0,
@@ -809,6 +810,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
                     } else {
                         Vec::new()
                     },
+                    query_rank: query.title_rank,
                     query_length: usize::try_from(query.length).unwrap_or(0),
                     ungapped_karlin: gapped_karlin,
                     effective_search_space: 0,
@@ -841,6 +843,7 @@ fn report_parts(shape: &ReportShape<'_, '_>, ancillary: Ancillary) -> ReportPart
             .iter()
             .map(|query| TblastxPairwiseQuery {
                 query_name: query.title.clone(),
+                query_rank: query.title_rank,
                 query_length: usize::try_from(query.length).unwrap_or(0),
                 ancillary,
             })
@@ -1871,7 +1874,13 @@ fn stopped_query_end(
 ) -> anyhow::Error {
     let length = usize::try_from(query.length).unwrap_or(0);
     let written = if preamble {
-        crate::report::pairwise::write_query_preamble(out, section, &query.title, length, html)
+        crate::report::pairwise::write_query_preamble(
+            out,
+            section,
+            (&query.title, query.title_rank),
+            length,
+            html,
+        )
     } else {
         crate::report::pairwise::write_section_heading(out, section)
     };

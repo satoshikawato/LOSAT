@@ -1565,6 +1565,7 @@ fn blastn_reports_of_consecutive_query_ranges_are_the_whole_report() {
     let queries: Vec<BlastnPairwiseQuery> = (0..4)
         .map(|q_idx| BlastnPairwiseQuery {
             query_name: format!("q{q_idx} query {q_idx}").into_bytes(),
+            query_rank: crate::seqid::rank::PrintedRank::none(),
             query_length: 100,
             karlin: Some((karlin, karlin)),
             effective_search_space: 10_000,
@@ -2211,6 +2212,7 @@ fn tblastn_nullb_empty_subject_row_html_preprocess_and_id_texts() {
         hit.edge = PairwiseEdge::NullbEmptySubjectRow { left };
         let queries = [BlastpPairwiseQuery {
             query_name: Vec::new(),
+            query_rank: crate::seqid::rank::PrintedRank::none(),
             query_length: 30,
             ungapped_karlin: Default::default(),
             effective_search_space: 0,

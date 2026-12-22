@@ -275,6 +275,7 @@ fn tblastx_reports_of_consecutive_query_ranges_are_the_whole_report() {
     let queries: Vec<TblastxPairwiseQuery> = (0..4)
         .map(|q_idx| TblastxPairwiseQuery {
             query_name: format!("q{q_idx} query {q_idx}").into_bytes(),
+            query_rank: crate::seqid::rank::PrintedRank::none(),
             query_length: 300,
             ancillary: TblastxPairwiseQuery::of_search(Some(karlin), 10_000),
         })
@@ -1034,6 +1035,7 @@ fn blastx_query_warnings_follow_the_reports_before_them() {
     empty.hit.sort_query_end = empty.hit.sort_query_offset;
     let query = |name: &[u8]| BlastpPairwiseQuery {
         query_name: name.to_vec(),
+        query_rank: crate::seqid::rank::PrintedRank::none(),
         query_length: 300,
         ungapped_karlin: Default::default(),
         effective_search_space: 1,
@@ -1223,7 +1225,14 @@ fn query_lines_and_headings_wrap_bytes_as_ncbi() {
     ] {
         let title = reader_title(&defline);
         let mut out = Vec::new();
-        write_blastp_query_header(&mut out, &title, 330, false).unwrap();
+        write_blastp_query_header(
+            &mut out,
+            &title,
+            crate::seqid::rank::PrintedRank::none(),
+            330,
+            false,
+        )
+        .unwrap();
         assert_eq!(
             out,
             [&b"Query= "[..], &query_block, b"\nLength=330\n"].concat(),
@@ -1255,6 +1264,46 @@ fn query_lines_and_headings_wrap_bytes_as_ncbi() {
             out,
             [&b"> id "[..], &heading, b"\nLength=450\n\n"].concat(),
             "{title:?}"
+        );
+    }
+}
+
+// Line DBID item seqrank-junk: NCBI makes the `Query=` title's id after the label
+// (`x_AcknowledgeBlastSequence`), so where the run's rank of a `gi` is unreadable
+// (`SEQ_ID_PREFER_ACCESSION_OVER_GI=junk`, NCBI BLAST+ 2.17.0 blast_formatter -outfmt 0, 1 and 18
+// of an archive whose query has a gi: the output ends with `Query= `, exit status 255) the
+// block's first read fails after `Query= ` (`<b>Query=</b> ` with `-html`); a later block's
+// read gives the rank that every read after the failed one gives.
+#[test]
+fn a_query_title_whose_rank_fails_ends_its_block_after_the_label() {
+    use crate::seqid::model::{ObjectId, ParsedSeqId};
+    use crate::seqid::rank::{enter, GiRank, PrintedRank, RankError, RunRank};
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let prefer = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Last,
+    );
+    let GiRank::Unreadable(param) = prefer else {
+        panic!("an unreadable rank");
+    };
+    let (gi, local) = (ParsedSeqId::Gi(777), ParsedSeqId::Local(ObjectId::Id(1)));
+    for (html, label) in [(false, &b"Query= "[..]), (true, &b"<b>Query=</b> "[..])] {
+        let _run = enter(RunRank::new(prefer));
+        let mut out = Vec::new();
+        write_blastp_query_header(&mut out, b"q1 t", PrintedRank::of([&local]), 4, html).unwrap();
+        out.clear();
+        let failed =
+            write_blastp_query_header(&mut out, b"gi|777 t", PrintedRank::of([&gi]), 4, html)
+                .unwrap_err();
+        assert_eq!(RankError::of_io_error(&failed), Some(&RankError(param)));
+        assert_eq!(out, label);
+        out.clear();
+        write_blastp_query_header(&mut out, b"gi|777 t", PrintedRank::of([&gi]), 4, html).unwrap();
+        assert!(
+            out.starts_with(label) && out.ends_with(b"\nLength=4\n"),
+            "{out:?}"
         );
     }
 }
@@ -1502,6 +1551,7 @@ fn a_blastp_report_written_in_windows_is_the_report_written_at_once() {
     };
     let query = |length: usize| BlastpPairwiseQuery {
         query_name: Vec::new(),
+        query_rank: crate::seqid::rank::PrintedRank::none(),
         query_length: length,
         ungapped_karlin: karlin,
         effective_search_space: 1_000_000,
@@ -1695,6 +1745,7 @@ fn an_unreadable_query_writes_one_line_for_each_hsp_with_the_subjects_id() {
     };
     let queries = [BlastpPairwiseQuery {
         query_name: Vec::new(),
+        query_rank: crate::seqid::rank::PrintedRank::none(),
         query_length: 61,
         ungapped_karlin: karlin,
         effective_search_space: 1_000_000,
@@ -1846,6 +1897,7 @@ fn psiblast_round_two_part_table_shows_zero_when_all_bit_scores_are_negative() {
     };
     let queries = [BlastpPairwiseQuery {
         query_name: Vec::new(),
+        query_rank: crate::seqid::rank::PrintedRank::none(),
         query_length: 61,
         ungapped_karlin: karlin,
         effective_search_space: 1_000_000,
@@ -1978,6 +2030,7 @@ fn psiblast_html_two_part_table_restarts_rank_reads_empty_part_and_epilog_ends_h
     };
     let queries = [BlastpPairwiseQuery {
         query_name: Vec::new(),
+        query_rank: crate::seqid::rank::PrintedRank::none(),
         query_length: 61,
         ungapped_karlin: karlin,
         effective_search_space: 1_000_000,

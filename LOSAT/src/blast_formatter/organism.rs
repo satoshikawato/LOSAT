@@ -443,6 +443,7 @@ pub(super) fn print_object(
             let block = lookups.entry(&queries, blocks[q]);
             TaxQuery {
                 title: &block.title,
+                title_rank: block.title_rank,
                 length: usize::try_from(block.length).unwrap_or(0),
                 hsps: Some(hsps),
             }

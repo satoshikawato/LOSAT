@@ -1994,6 +1994,7 @@ fn write_pairwise(
             batch_skipped: false,
             // TBLASTN's report reads the query's title bytes by query index (`query_titles`).
             query_name: Vec::new(),
+            query_rank: crate::seqid::rank::PrintedRank::none(),
             // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:742-744
             // The query record's length, also with `-query_loc`.
             query_length: ranges.queries.length(q_idx, query.seq().len()),

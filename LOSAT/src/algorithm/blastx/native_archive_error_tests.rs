@@ -133,6 +133,7 @@ fn the_sorthits_refusal_is_not_a_write_failure() {
     });
     let query = BlastpPairwiseQuery {
         query_name: b"q".to_vec(),
+        query_rank: crate::seqid::rank::PrintedRank::none(),
         query_length: 150_000,
         ungapped_karlin: Default::default(),
         effective_search_space: 1,

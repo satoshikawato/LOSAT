@@ -364,6 +364,7 @@ fn a_subject_with_a_line_without_a_seq_id_gives_its_rows_once() {
     ];
     let queries = [TaxQuery {
         title: b"x1",
+        title_rank: crate::seqid::rank::PrintedRank::none(),
         length: 150,
         hsps: Some(vec![
             hsp(0, 2.2, 15.4),
@@ -667,6 +668,7 @@ fn the_texts_of_a_subjects_read_come_before_its_lookups() {
     let names = names(Some("offset_last_past_end"));
     let queries = [TaxQuery {
         title: b"q",
+        title_rank: crate::seqid::rank::PrintedRank::none(),
         length: 250,
         hsps: Some(vec![hsp(0, 3e-171, 461.0), hsp(1, 1e-3, 30.0)]),
     }];
@@ -685,7 +687,7 @@ fn the_texts_of_a_subjects_read_come_before_its_lookups() {
             &mut merged.clone(),
             Some((&mut cursor, 0)),
             None,
-            b"q",
+            (b"q", crate::seqid::rank::PrintedRank::none()),
             250,
         )
         .unwrap();
@@ -716,6 +718,7 @@ fn a_subjects_definition_lines_are_read_twice_at_each_seq_align_before_its_looku
     let names = names(Some("offset_last_past_end"));
     let queries = [TaxQuery {
         title: b"q",
+        title_rank: crate::seqid::rank::PrintedRank::none(),
         length: 250,
         hsps: Some(vec![
             hsp(0, 3e-171, 461.0),
@@ -743,7 +746,7 @@ fn a_subjects_definition_lines_are_read_twice_at_each_seq_align_before_its_looku
             &mut merged.clone(),
             Some((&mut cursor, 0)),
             Some(&titles),
-            b"q",
+            (b"q", crate::seqid::rank::PrintedRank::none()),
             250,
         )
         .unwrap();
@@ -849,11 +852,13 @@ fn a_query_that_ncbi_did_not_search_is_refused_after_its_query_block() {
     let queries = [
         TaxQuery {
             title: b"q1",
+            title_rank: crate::seqid::rank::PrintedRank::none(),
             length: 250,
             hsps: Some(Vec::new()),
         },
         TaxQuery {
             title: b"xn all N",
+            title_rank: crate::seqid::rank::PrintedRank::none(),
             length: 60,
             hsps: None,
         },
@@ -868,7 +873,7 @@ fn a_query_that_ncbi_did_not_search_is_refused_after_its_query_block() {
             &mut io::sink(),
             None,
             None,
-            queries[q_idx].title,
+            (queries[q_idx].title, queries[q_idx].title_rank),
             queries[q_idx].length,
         );
         let text = String::from_utf8_lossy(&out).into_owned();
@@ -904,6 +909,7 @@ fn the_refusal_of_an_unsearched_phi_query_names_ncbis_message() {
     let subjects = Subjects(vec![vec![line("AAA00001", "a_title", 9606)]]);
     let queries = [TaxQuery {
         title: b"q1",
+        title_rank: crate::seqid::rank::PrintedRank::none(),
         length: 250,
         hsps: None,
     }];
@@ -919,7 +925,7 @@ fn the_refusal_of_an_unsearched_phi_query_names_ncbis_message() {
             &mut io::sink(),
             None,
             None,
-            queries[0].title,
+            (queries[0].title, queries[0].title_rank),
             queries[0].length,
         )
         .unwrap_err();
@@ -1168,6 +1174,7 @@ fn loads_that_throw_at_a_positive_taxid_leave_its_subjects_out() {
     let source = crate::report::defline::SourceTaxname::Unnamed;
     let queries = [TaxQuery {
         title: b"q",
+        title_rank: crate::seqid::rank::PrintedRank::none(),
         length: 10,
         hsps: Some(vec![hsp(0, 1e-50, 150.0), hsp(1, 1e-40, 120.0)]),
     }];

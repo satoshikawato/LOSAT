@@ -1070,6 +1070,7 @@ fn write_blastx_tax_report(
         .zip(&titles)
         .map(|((ordinal, lists, alignment_set), title)| TaxQuery {
             title,
+            title_rank: crate::seqid::rank::PrintedRank::none(),
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:874-888
             // The length of the query's Bioseq, as outfmt 0's: of the earlier record whose Bioseq
             // the scope finds for a query read past it (`RepeatQuery`).
@@ -1188,7 +1189,7 @@ fn write_blastx_tax_report(
                 reads.as_mut().map(|cursor| (cursor, 0)),
                 // NCBI's posts of each read of a reported sequence's definition lines.
                 shown.title_decodes(),
-                tax_query.title,
+                (tax_query.title, tax_query.title_rank),
                 tax_query.length,
             )?;
             // A text whose read the report did not place comes after it.

@@ -1015,6 +1015,7 @@ fn write_pairwise(
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:630-637
                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:732-743
                 query_name: query.query_line().into_owned(),
+                query_rank: crate::seqid::rank::PrintedRank::none(),
                 // The query record's length, also with `-query_loc`; of the earlier record whose
                 // Bioseq the scope finds for a query read past it.
                 query_length,

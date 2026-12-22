@@ -2914,6 +2914,7 @@ fn write_tblastx_outputs(
                         .map(|(q_idx, ((query, stats), title))| {
                             crate::report::pairwise::TblastxPairwiseQuery {
                                 query_name: title.to_vec(),
+                                query_rank: crate::seqid::rank::PrintedRank::none(),
                                 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:742-744
                                 // The query record's length, also with `-query_loc`, or the
                                 // earlier record's for a query read past it.

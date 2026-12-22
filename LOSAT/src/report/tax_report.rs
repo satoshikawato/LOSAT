@@ -1007,12 +1007,14 @@ impl Widths {
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:177-181
 // NCBI reference (598d8ae6): c++/src/algo/blast/api/local_blast.cpp:204-205
-/// One query of a report: its title (outfmt 0's `Query=` text), the length of its record, and
-/// its HSPs in report order; `None` where NCBI did not search the query's batch (no query of it
-/// has a valid context), whose result NCBI gives a null Seq-align-set (a searched query without
-/// hits has an empty one).
+/// One query of a report: its title (outfmt 0's `Query=` text) with the read of the run's rank
+/// that its printing makes (`pairwise::write_blastp_query_header`; `PrintedRank::none()` for a
+/// search's), the length of its record, and its HSPs in report order; `None` where NCBI did not
+/// search the query's batch (no query of it has a valid context), whose result NCBI gives a null
+/// Seq-align-set (a searched query without hits has an empty one).
 pub struct TaxQuery<'a> {
     pub title: &'a [u8],
+    pub title_rank: crate::seqid::rank::PrintedRank,
     pub length: usize,
     pub hsps: Option<Vec<TaxHsp>>,
 }
@@ -1165,8 +1167,8 @@ impl TaxReport {
     }
 
     /// Writes the report of query `q_idx` (of the `queries` given to `new`): the caption, the
-    /// `Query=` block of its title `title` (outfmt 0's, `pairwise::write_blastp_query_header`)
-    /// with its record's length `length`, and its organism report; the texts of the report's reads
+    /// `Query=` block of its title `title` (outfmt 0's, `pairwise::write_blastp_query_header`,
+    /// whose printing reads the title's rank) with its record's length `length`, and its organism report; the texts of the report's reads
     /// of `./.ncbirc`, of its subjects' reads and of its lookups go to `diagnostics` (after `out`
     /// is flushed), in the order of NCBI's report (`Step`). `reads`: where the batch's prefetch is
     /// off, the texts of the subjects that the report reads one by one and the query's index among
@@ -1184,7 +1186,7 @@ impl TaxReport {
         diagnostics: &mut dyn Write,
         reads: Option<(&mut ReadCursor<'_>, usize)>,
         titles: Option<&crate::report::query_warnings::TitleDecodes>,
-        title: &[u8],
+        title: (&[u8], crate::seqid::rank::PrintedRank),
         length: usize,
     ) -> Result<()> {
         self.write_caption(out)?;
@@ -1225,7 +1227,7 @@ impl TaxReport {
         diagnostics: &mut dyn Write,
         mut reads: Option<(&mut ReadCursor<'_>, usize)>,
         titles: Option<&crate::report::query_warnings::TitleDecodes>,
-        title: &[u8],
+        title: (&[u8], crate::seqid::rank::PrintedRank),
         length: usize,
     ) -> Result<()> {
         // The report's insertions are NCBI's (`cli::insert`, `Text::insert_into`): a line feed
@@ -1239,7 +1241,8 @@ impl TaxReport {
         }
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:885-888
         // outfmt 0's `Query=` block (`kFormatLineLength`, 68).
-        crate::report::pairwise::write_blastp_query_header(out, title, length, self.html)?;
+        let (title, rank) = title;
+        crate::report::pairwise::write_blastp_query_header(out, title, rank, length, self.html)?;
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:891-893
         if self.html {
             crate::cli::insert(out, b"</pre>")?;
@@ -1342,7 +1345,7 @@ pub fn write_report(
                     sink,
                     reads.map(|cursor| (cursor, q_idx)),
                     titles,
-                    query.title,
+                    (query.title, query.title_rank),
                     query.length,
                 )?;
             }
@@ -1352,7 +1355,7 @@ pub fn write_report(
                 &mut io::sink(),
                 None,
                 None,
-                query.title,
+                (query.title, query.title_rank),
                 query.length,
             )?,
         }

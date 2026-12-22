@@ -470,7 +470,7 @@ impl QuerySections for RoundSections<'_> {
         write_query_preamble(
             writer,
             Some(super::SectionHeading::Round(self.round.number)),
-            query_title,
+            (query_title, query.query_rank),
             query.query_length,
             self.config.html.is_some(),
         )?;

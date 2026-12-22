@@ -155,7 +155,7 @@ pub(crate) fn write_phi_round_report(
     write_query_preamble(
         writer,
         Some(SectionHeading::Round(sections.round.number)),
-        query_title,
+        (query_title, queries[q_idx].query_rank),
         queries[q_idx].query_length,
         config.html.is_some(),
     )?;

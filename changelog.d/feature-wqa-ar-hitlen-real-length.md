@@ -3,5 +3,6 @@
   LOSAT's search programs write it in the same reports and as the tabular `slen` of
   `blast_formatter` (and of NCBI BLAST+) already did, where NCBI BLAST+'s `blast_formatter` writes
   it as a negative number (`-1` for a `-subject` sequence that declares 4294967295 letters, with
-  the prefetch off, `PRE_FETCH_SEQS_LIMIT=0`; `PD-LOSAT-NCBI-DEFECTS` exception 40). A subject
-  that no sequence of the archive holds keeps NCBI's `-1`.
+  `BL2SEQ_LEGACY=1` and the prefetch off, `PRE_FETCH_SEQS_LIMIT=0`; `PD-LOSAT-NCBI-DEFECTS`
+  exception 40). A subject that no sequence of the archive holds keeps NCBI's length (`0` in
+  `-outfmt` 5, `-1` in 13 to 16).

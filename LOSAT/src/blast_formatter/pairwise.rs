@@ -4344,7 +4344,7 @@ fn push_letters(letters: &[u8], start: u64, from: u64, to: u64, out: &mut Vec<u8
 
 /// The letters of a subject that [`QueryArchiveSequences`] reads: a protein's or a Bioseq's whole,
 /// or a database nucleotide's ambiguity data, whose ranges are read on demand.
-enum SubjectRead<'c> {
+enum LettersRead<'c> {
     Letters(&'c [u8]),
     Nucleotide(
         &'c crate::seqdb::SeqDb,
@@ -4362,7 +4362,7 @@ impl QueryArchiveSequences<'_, '_> {
 
     /// Calls `f` with the letters of subject `s_idx` (`subject_letters`, `subject_size`), read
     /// into the one-entry cache first.
-    fn subject_read<R>(&self, s_idx: u32, f: impl FnOnce(SubjectRead<'_>) -> R) -> R {
+    fn subject_read<R>(&self, s_idx: u32, f: impl FnOnce(LettersRead<'_>) -> R) -> R {
         let at = self.q_runs[s_idx as usize] as usize;
         let mut cache = self
             .cache
@@ -4381,7 +4381,7 @@ impl QueryArchiveSequences<'_, '_> {
                         cache.protein = Some((ordinal, letters));
                     }
                     let (_, letters) = cache.protein.as_ref().expect("cached above");
-                    f(SubjectRead::Letters(letters))
+                    f(LettersRead::Letters(letters))
                 } else {
                     if cache
                         .ambiguity
@@ -4394,7 +4394,7 @@ impl QueryArchiveSequences<'_, '_> {
                         cache.ambiguity = Some((ordinal, ambiguity));
                     }
                     let (_, ambiguity) = cache.ambiguity.as_ref().expect("cached above");
-                    f(SubjectRead::Nucleotide(db, ordinal, ambiguity))
+                    f(LettersRead::Nucleotide(db, ordinal, ambiguity))
                 }
             }
             SubjectSource::Bioseq(idx) => {
@@ -4406,7 +4406,7 @@ impl QueryArchiveSequences<'_, '_> {
                     cache.bioseq = Some((key, letters));
                 }
                 let (_, letters) = cache.bioseq.as_ref().expect("cached above");
-                f(SubjectRead::Letters(letters))
+                f(LettersRead::Letters(letters))
             }
             SubjectSource::Query(idx) => {
                 let key = (0u8, idx);
@@ -4418,10 +4418,10 @@ impl QueryArchiveSequences<'_, '_> {
                     cache.bioseq = Some((key, letters));
                 }
                 let (_, letters) = cache.bioseq.as_ref().expect("cached above");
-                f(SubjectRead::Letters(letters))
+                f(LettersRead::Letters(letters))
             }
             // Left out of the sections (`report::pairwise::section_hsps`): no letters.
-            SubjectSource::NoBioseq(_) => f(SubjectRead::Letters(&[])),
+            SubjectSource::NoBioseq(_) => f(LettersRead::Letters(&[])),
         }
     }
 }
@@ -4464,8 +4464,8 @@ impl ReportSequences for QueryArchiveSequences<'_, '_> {
 
     fn subject_letters(&self, _q_idx: usize, s_idx: u32, from: u64, to: u64, out: &mut Vec<u8>) {
         self.subject_read(s_idx, |read| match read {
-            SubjectRead::Letters(letters) => push_letters(letters, 0, from, to, out),
-            SubjectRead::Nucleotide(db, ordinal, ambiguity) => {
+            LettersRead::Letters(letters) => push_letters(letters, 0, from, to, out),
+            LettersRead::Nucleotide(db, ordinal, ambiguity) => {
                 let length = ambiguity.length();
                 let lo = usize::try_from(from).unwrap_or(usize::MAX).min(length);
                 let hi = usize::try_from(to)

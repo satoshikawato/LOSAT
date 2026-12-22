@@ -1257,6 +1257,7 @@ fn batch_pass(
     // the batch before held, also where the first query has no hit: the first call's walk takes
     // it.
     let first = 0;
+    let calls = held.len();
     let (taker, later) = held.split_at_mut(first + 1);
     // The subjects that the taker's own walk takes (or leaves to another place than `-db`).
     let taker = &taker[first].1;
@@ -1275,7 +1276,7 @@ fn batch_pass(
     // Each later call's share of the batch's one prefetch, with its finds (`call_share`): the
     // first call has no reported subject where it is not the writer (`shared_prefetch`), and its
     // own prefetch decides where it is.
-    let mut warns = vec![false; held.len()];
+    let mut warns = vec![false; calls];
     let mut pass = Vec::new();
     for ((call, searched), share) in later.iter_mut().zip(&mut warns[first + 1..]) {
         let reports = round_reports(

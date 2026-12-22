@@ -30,4 +30,6 @@
   LOSAT now does too. It wrote it for each query where `-db` holds no parsed Seq-ids, and not at all where only a
   query after the batch's first one with hits had a reported sequence with a taxid. In the main search and the domain
   sections alike, no such warning is written, as before, where NCBI BLAST+'s scope takes that sequence for a query of
-  the batch (`-parse_deflines`), whichever query's hits report it.
+  the batch (`-parse_deflines`), whichever query's hits report it. The same holds where a reported sequence's id is one
+  whose database lookup fails on the id itself (such as `gnl|PIG|abc`): where a query of the batch has that id, no
+  warning is written now, as in NCBI BLAST+, where LOSAT wrote one.

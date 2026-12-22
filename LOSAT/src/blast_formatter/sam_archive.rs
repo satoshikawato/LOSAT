@@ -11,8 +11,8 @@ use anyhow::Result;
 use super::refusals::{Refusal, SAM_FORMAT};
 use super::tabular::{
     load_texts_of, object_queries, prefetch_object, prefetches, read_bioseq, refused_in, BioseqKey,
-    LetterEnd, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectSource, Subjects, LOCAL_ELSEWHERE,
+    LetterEnd, LoadsAt, ObjectInputs, PrefetchAligns, QueryLookups, ReportSink, ScopeBioseqs,
+    ScopeInputs, SubjectSource, Subjects, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{database_error, prefetch_warning_of, ReportedHeader};
@@ -102,7 +102,18 @@ pub(super) fn print_object(
     // The queries' sequences: the request's Bioseqs, or what NCBI's scope gives for the locations
     // of a `seq-loc-list` (`object_queries`, the one lookup of every format).
     let subject_bioseqs = request.subject.bioseqs();
-    let queries = object_queries(inputs, &request.queries, &subject_bioseqs, SAM_FORMAT)?;
+    let aligns = PrefetchAligns {
+        sets,
+        alignments,
+        runs: prefetches(prefetch_limit, sets),
+    };
+    let queries = object_queries(
+        inputs,
+        &request.queries,
+        &subject_bioseqs,
+        SAM_FORMAT,
+        Some(aligns),
+    )?;
     let located = matches!(request.queries, Queries::SeqLocList(_));
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
@@ -111,7 +122,7 @@ pub(super) fn print_object(
     let mut subjects = Subjects::default();
 
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
-    let prefetches = prefetches(prefetch_limit, sets);
+    let prefetches = aligns.runs;
     let prefetch = prefetches
         .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?

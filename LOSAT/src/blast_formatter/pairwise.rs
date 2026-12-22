@@ -930,11 +930,19 @@ pub(super) fn print_object(
     }
 
     let subject_bioseqs = request.subject.bioseqs();
+    let prefetches = prefetch_limit
+        .as_ref()
+        .is_ok_and(|limit| prefetches(*limit, sets));
     let queries = super::tabular::object_queries(
         inputs,
         &request.queries,
         &subject_bioseqs,
         PAIRWISE_FORMATS,
+        Some(super::tabular::PrefetchAligns {
+            sets,
+            alignments,
+            runs: prefetches,
+        }),
     )?;
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
@@ -947,9 +955,6 @@ pub(super) fn print_object(
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
     // (No maps: the pairwise report refuses a Bioseq declaring 4294967295 letters,
     // `read_bioseq_map`.)
-    let prefetches = prefetch_limit
-        .as_ref()
-        .is_ok_and(|limit| prefetches(*limit, sets));
     let prefetch = prefetches
         .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?

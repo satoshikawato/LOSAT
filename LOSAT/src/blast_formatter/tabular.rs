@@ -67,7 +67,7 @@ use crate::report::tabular_seqalign::{
 use crate::seqdb::lookup::SeqidLookup;
 use crate::seqdb::{NucleotideAmbiguity, RebuildDna, SeqDb, SeqType};
 use crate::seqid::defline_set::{
-    compare, compare_ordered, match_keys_hashed, tabular_id, Sic, TabularId,
+    compare, compare_ordered, match_keys_hashed, ordered_key, tabular_id, Sic, TabularId,
 };
 use crate::seqid::id_scope::{weak_match_choice, Finds, ScopeIndex};
 use crate::seqid::mask_handle::{
@@ -696,7 +696,20 @@ pub(super) struct QueryEntry<'r> {
     /// Whether the query is a Bioseq of the request's queries (`QueryEntry::new`, never given as
     /// a location), whose result's id is its best id (`QueryEntry::seq_ids`).
     request_bioseq: bool,
+    /// Of a query location in a run whose locations the Bioseqs that NCBI's scope found before
+    /// decide where the build before line RG-F3 item WKF-L3 review 5 M-m refused one
+    /// (`located_queries`): the handles resolved before the rows ([`ResolvedHandles`]).
+    resolved: Option<Arc<ResolvedHandles>>,
 }
+
+/// The handles that NCBI's scope resolved before a run's rows where its query locations' lookups
+/// take the Bioseqs found before ([`QueryEntry::resolved`]): the first aligned subject id of each
+/// family that the prefetch resolved and the locations' ids that the Bioseqs found before decide
+/// (`ArchiveLookups::prefetched`, [`located_queries`]), each with the index of its `-subject`
+/// Bioseq (`usize::MAX`: two Seq-ids that LOSAT keys alike and that find two Bioseqs). They alone
+/// answer the rows' lookups there ([`SubjectMiss::FoundBefore`]): NCBI's scope keeps the Bioseq
+/// of a handle that it resolved, and looks another up among the Bioseqs found before.
+type ResolvedHandles = FxHashMap<FoundKey, usize>;
 
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/tabular.cpp:474-504
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:4934-4942
@@ -748,6 +761,7 @@ impl<'r> QueryEntry<'r> {
             loaded: None,
             location: None,
             request_bioseq: true,
+            resolved: None,
         }
     }
 
@@ -830,6 +844,7 @@ impl<'r> QueryEntry<'r> {
             loaded: None,
             location: Some(id.clone()),
             request_bioseq: false,
+            resolved: None,
         }
     }
 
@@ -1001,27 +1016,34 @@ fn repeated_bioseq(
 /// aligned, decides it.
 #[derive(Clone, Copy)]
 enum ScopeLookup<'a> {
-    /// A lookup that no prefetch decides: of the query locations (in every format, before the
-    /// prefetch) and of `WriteArchive` at `-outfmt 11` (where NCBI runs none). The first added
-    /// that holds the id's own handle, the holders by another handle aside (review 4 of line
-    /// RG-F3 item WKF-L3, cells `M11a` and `M11b`: NCBI BLAST+ 2.17.0 rc 0 at `-outfmt 11` and
-    /// 6, each twice). Among the Bioseqs that NCBI's scope found before alone where it holds
-    /// them (`Some`, [`ArchiveLookups`]).
+    /// A lookup by the data source, or among the Bioseqs found before, that no later handle of
+    /// a family decides: of the query locations (after the prefetch's lookups, which give the
+    /// first Bioseqs found before, [`ArchiveLookups::prefetched`]), of `WriteArchive` at
+    /// `-outfmt 11` (where NCBI runs no prefetch) and of the prefetch's first aligned id of each
+    /// family. The first added that holds the id's own handle, the holders by another handle
+    /// aside (review 4 of line RG-F3 item WKF-L3, cells `M11a` and `M11b`: NCBI BLAST+ 2.17.0 rc
+    /// 0 at `-outfmt 11` and 6, each twice). Among the Bioseqs that NCBI's scope found before
+    /// alone where it holds them (`Some`, [`ArchiveLookups`]).
     Plain(Option<&'a [bool]>),
-    /// The lookup of a row's id in a run of query locations, whose lookups resolved their
-    /// `-subject` Bioseqs before the prefetch: as [`Self::Prefetched`] where each holder of the
-    /// id's own key holds its own handle; where one holds the key by another handle alone, or
-    /// none holds the handle, the answer of the Bioseqs that the locations resolved (the
-    /// closure: the first of them that holds the id's own handle, else of the handles that the
-    /// id matches weakly, `ScopeBioseqs::query_bioseqs_holding`, as the build before that item),
-    /// else several, as that build. Cells `M11c` to `M11e` of review 4: NCBI shows the row of
+    /// The lookup of a row's id in a run of query locations: as [`Self::Prefetched`] where each
+    /// holder of the id's own key holds its own handle; where one holds the key by another
+    /// handle alone, or none holds the handle, the answer of the Bioseqs that the locations
+    /// resolved (the closure: the first of them that holds the id's own handle, else of the
+    /// handles that the id matches weakly, `ScopeBioseqs::query_bioseqs_holding`, as the build
+    /// before that item), else [`SubjectMiss::OtherHandle`]. NCBI looks a later id of a family
+    /// up among all the Bioseqs found before (the prefetch's, the locations', earlier rows'),
+    /// exactly then weakly: cells `M11c` to `M11e` of review 4 show the row of
     /// `gb|AB000001.1|` with a location's Bioseq that holds `gb|AB000001.1|NAMEX` before the
     /// first added `gb|AB000001.1|`, which no location resolved (`M11d`), and with the holder
-    /// of the id itself where a location resolved it (`M11c`, `M11e`).
+    /// of the id itself where a location resolved it (`M11c`, `M11e`); where the prefetch
+    /// resolved the family's first id to another Bioseq (cell `M11d'` of review 5 L-m, the
+    /// Seq-aligns of `M11d` in the other order), NCBI shows that one and LOSAT, as that build,
+    /// the location's.
     Located(&'a dyn Fn() -> Option<Finds>),
-    /// The lookup of a row's id in a run of query Bioseqs, after NCBI's prefetch: several
-    /// where a Bioseq holds the key by another handle alone, as the build before (review 4
-    /// M-j, cells `N1` to `N3`).
+    /// The lookup of a row's id in a run of query Bioseqs, after NCBI's prefetch:
+    /// [`SubjectMiss::OtherHandle`] where a Bioseq holds the key by another handle alone, or
+    /// a holder another handle of the id's family, refused as the build before (review 4 M-j,
+    /// cells `N1` to `N3`; review 5 L-m and L-o, cells `N2x` and `Lo_m1`).
     Prefetched,
 }
 
@@ -1060,10 +1082,10 @@ enum ScopeLookup<'a> {
 /// best blob order, inside and outside the Bioseqs found before; line RG-F3 item WKF-L3 review 3
 /// M-3, cells `La3` to `La6` and `M3i_b`, NCBI BLAST+ 2.17.0 rc 0, each twice); in a row's
 /// lookup ([`ScopeLookup::Prefetched`], [`ScopeLookup::Located`]), only where every Bioseq that
-/// holds the id's own key holds its own handle, `Finds::Several` where one holds the key by
-/// another handle alone (review 4 M-j, cells `N1` to `N3`), or in a run of query locations the
-/// answer of the Bioseqs that the locations resolved (cells `M11c` to `M11e`). `Finds::Several`
-/// is also the walk's pick that LOSAT does not follow.
+/// holds the id's own key holds its own handle and none holds another handle of the id's family
+/// (review 5 L-o, cell `Lo_m1`), else [`SubjectMiss::OtherHandle`] (review 4 M-j, cells `N1` to
+/// `N3`), or in a run of query locations the answer of the Bioseqs that the locations resolved
+/// (cells `M11c` to `M11e`). `Finds::Several` is the walk's pick that LOSAT does not follow.
 fn subject_finds<'h>(
     index: &ScopeIndex,
     lookup: ScopeLookup<'_>,
@@ -1093,14 +1115,18 @@ fn subject_finds<'h>(
                 // The keys of other handles alone (another name or release): the walk of those.
                 (None, ScopeLookup::Plain(_)) => Some(Finds::Several),
                 // The first added that holds its own handle where each of the others that is
-                // not equal to it holds that handle too. Where one holds the key by another
-                // handle alone (another name or release of an accession.version, `id 7` and
-                // `str "7"`), or none holds the id's own handle, several, as dev: NCBI's
-                // prefetch keys the ids of a family that `CSeq_id::CompareOrdered` takes as one
-                // by the first aligned, and a later lookup of another id of it gets that one's
-                // Bioseq (cells `N2` and `N3` of review 4 M-j, line RG-F3 item WKF-L3); in a
-                // run of query locations, the Bioseqs that the locations resolved answer first,
-                // as dev (cells `M11c` to `M11e`).
+                // not equal to it holds that handle too, and none holds another handle of the
+                // id's family. Where one holds the key by another handle alone (another name or
+                // release of an accession.version, `id 7` and `str "7"`), or none holds the
+                // id's own handle, a miss of its own (`SubjectMiss::OtherHandle`, refused as
+                // dev): NCBI's prefetch resolves only the first aligned id of each family that
+                // `CSeq_id::CompareOrdered` takes as one, by the data source, and a later id of
+                // the family is looked up at its row among the Bioseqs found before first (the
+                // prefetch's, the query locations', earlier rows'), exactly and then weakly,
+                // then by the data source (cells `N1` to `N3t` of review 4 M-j and `N2x` of
+                // review 5 L-m, line RG-F3 item WKF-L3); in a run of query locations, the
+                // Bioseqs that the locations resolved answer first, as dev (cells `M11c` to
+                // `M11e`).
                 (first, ScopeLookup::Located(_) | ScopeLookup::Prefetched) => {
                     let holds_key = |at: usize| {
                         subjects[at].ids().any(|held| {
@@ -1116,8 +1142,29 @@ fn subject_finds<'h>(
                                 && holds_key(at)
                         })
                     };
+                    // A holder that also holds another handle of the id's family
+                    // (`CSeq_id::CompareOrdered` equal: another name of the accession.version):
+                    // where the prefetch keys the family by that handle, the Bioseq that it
+                    // resolved holds the id and answers before the first added (review 5 L-o,
+                    // cell `Lo_m1`: NCBI BLAST+ 2.17.0 rc 0 shows the second holder at
+                    // `-max_target_seqs 1`, whose cut row of the other handle LOSAT does not
+                    // reach). `None` is a pair that NCBI orders by memory addresses.
+                    let family_handle = |at: usize| {
+                        subjects[at].ids().any(|held| {
+                            handle_key(held) != handle
+                                && !matches!(
+                                    compare_ordered(held, id),
+                                    Some(std::cmp::Ordering::Less | std::cmp::Ordering::Greater)
+                                )
+                        })
+                    };
                     match first {
-                        Some(first) if !other_handle(first) => {
+                        Some(first)
+                            if !other_handle(first)
+                                && !(0..subjects.len()).any(|at| {
+                                    !skipped(at) && holds_handle(at) && family_handle(at)
+                                }) =>
+                        {
                             return first_added(subjects, first, holders)
                         }
                         _ => {}
@@ -1126,7 +1173,7 @@ fn subject_finds<'h>(
                         ScopeLookup::Located(located) => located(),
                         _ => None,
                     };
-                    return Ok(Some(located.unwrap_or(Finds::Several)));
+                    return located.map_or(Err(SubjectMiss::OtherHandle), |found| Ok(Some(found)));
                 }
             }
         }
@@ -1228,13 +1275,38 @@ pub(super) enum SubjectMiss {
     /// lookup of an outfmt 7 header's subject refuses it ([`subject_untitled_tie`]); the others
     /// take `first` ([`Self::taken`]).
     UntitledTie { first: usize, untitled: Vec<usize> },
+    /// A row's lookup ([`ScopeLookup::Prefetched`], [`ScopeLookup::Located`] whose locations
+    /// give no answer) of a Seq-id whose own key a `-subject` Bioseq holds by another handle, or
+    /// whose holders hold another handle of its family: NCBI takes the Bioseq that its earlier
+    /// lookups found ([`OTHER_HANDLE`]), which LOSAT does not follow; a Seq-id that a Bioseq
+    /// holds all the same ([`ScopeBioseqs::holds_none`]).
+    OtherHandle,
+    /// A lookup in a run whose query locations the Bioseqs that NCBI's scope found before decide
+    /// ([`ResolvedHandles`]) of a Seq-id whose handle was not resolved before the rows, or a run
+    /// there whose rows or titles LOSAT does not follow ([`FOUND_BEFORE`]).
+    FoundBefore,
 }
+
+/// LOSAT's words for a [`SubjectMiss::FoundBefore`].
+const FOUND_BEFORE: &str =
+    "a run of query locations whose lookups the -subject Bioseqs found before them decide, with \
+     a Seq-id, Seq-align or Bioseq title whose lookup there LOSAT does not follow (a Seq-id that \
+     neither a location nor the first aligned subject of its family is, a Seq-align whose query \
+     is not its location's Seq-id, or a Bioseq without a title)";
+
+/// LOSAT's words for a [`SubjectMiss::OtherHandle`].
+const OTHER_HANDLE: &str =
+    "a Seq-id whose accession.version (or number) -subject Bioseqs of the request hold under \
+     other Seq-ids too (another name or release, or a number for a string), where NCBI BLAST+ \
+     2.17.0 takes the Bioseq that its earlier lookups found, which LOSAT does not follow";
 
 impl SubjectMiss {
     fn words(&self) -> Cow<'static, str> {
         match self {
             SubjectMiss::Unsure => subject_unsure(),
             SubjectMiss::UntitledTie { .. } => subject_untitled_tie(),
+            SubjectMiss::OtherHandle => Cow::Borrowed(OTHER_HANDLE),
+            SubjectMiss::FoundBefore => Cow::Borrowed(FOUND_BEFORE),
         }
     }
 
@@ -1400,6 +1472,9 @@ pub(super) struct ScopeBioseqs<'b, 'r> {
     /// asked once with the keys that the adds made (`with_query_ids`), for
     /// `shown_bioseq` and `QueryLookups::block_query_found`.
     bioseqs_found: Vec<[u32; 2]>,
+    /// The handles that alone answer the rows' lookups of a run whose query locations the
+    /// Bioseqs found before decide ([`QueryEntry::resolved`]).
+    resolved: Option<Arc<ResolvedHandles>>,
 }
 
 /// [`ScopeBioseqs::bioseqs_found`] where the scope finds no one query Bioseq.
@@ -1541,6 +1616,7 @@ impl<'r> ScopeBioseqs<'_, 'r> {
             handles: handles.map(RefCell::new),
             untitled_ties: RefCell::new(Vec::new()),
             bioseqs_found: Vec::new(),
+            resolved: queries.iter().find_map(|query| query.resolved.clone()),
         };
         // After every add: what the scope finds for each query Bioseq's two ids asked above (none
         // for a query location or a query without its Bioseq in the request). No handle blocks
@@ -2020,6 +2096,18 @@ impl<'r> ScopeBioseqs<'_, 'r> {
         id: &ParsedSeqId,
         blockers: NameBlockers<'_>,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
+        if let Some(resolved) = &self.resolved {
+            // A run whose query locations the Bioseqs found before decide: the Bioseq of a handle
+            // resolved before the rows, else a miss of its own (`SubjectMiss::FoundBefore`).
+            let mut key = Vec::new();
+            return match write_found_key(id, &mut key)
+                .then(|| resolved.get(key.as_slice()))
+                .flatten()
+            {
+                Some(&at) if at != usize::MAX => Ok(Some(Finds::One(at))),
+                _ => Err(SubjectMiss::FoundBefore),
+            };
+        }
         let located = || {
             Some(match self.query_bioseqs_holding(own, id, blockers)? {
                 Finds::One(query) => {
@@ -2054,12 +2142,15 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// formats `formats` where the other handles of the run decide (`subject_finds`). Two
     /// `-subject` Bioseqs that hold it hold it (review 2c M-2 of line RG-F3 item WKF-L3: a
     /// prefetch that asks only this, cell `c2_b`, NCBI BLAST+ 2.17.0 rc 0; it makes no title,
-    /// [`SubjectMiss::taken`]). The id's own keys are made once, for both data sources.
+    /// [`SubjectMiss::taken`]); so is one that a Bioseq holds where NCBI's earlier lookups decide
+    /// which ([`SubjectMiss::OtherHandle`]). The id's own keys are made once, for both data
+    /// sources.
     pub(super) fn holds_none(&self, id: &ParsedSeqId, formats: FormatsName) -> Result<bool> {
         let held = |found: std::result::Result<Option<Finds>, SubjectMiss>| match found
             .or_else(SubjectMiss::taken)
         {
             Ok(found) => Ok(found.is_some()),
+            Err(SubjectMiss::OtherHandle) => Ok(true),
             Err(miss) => Err(refused_in(formats, &miss.words())),
         };
         let own = OwnKeys::of(id);
@@ -4451,7 +4542,18 @@ pub(super) fn print_object(
     // write the query's rows without its sequence (the rows of tests/blast_formatter from
     // of10_loc_lcl_c on, and of6_loc_lcl_c).
     let subject_bioseqs = request.subject.bioseqs();
-    let queries = object_queries(inputs, &request.queries, &subject_bioseqs, inputs.formats())?;
+    let aligns = PrefetchAligns {
+        sets,
+        alignments,
+        runs: prefetches(prefetch_limit, sets),
+    };
+    let queries = object_queries(
+        inputs,
+        &request.queries,
+        &subject_bioseqs,
+        inputs.formats(),
+        Some(aligns),
+    )?;
     if commented && !queries.iter().all(QueryEntry::found) {
         return Err(Refusal::Undecided(LOCAL_ELSEWHERE).into());
     }
@@ -4471,7 +4573,7 @@ pub(super) fn print_object(
     // The sequence maps that the prefetch makes, and the subjects whose length then throws in
     // the rows' subject block (`MadeMaps::length_throws`).
     let mut made = MadeMaps::new(queries.len(), subject_bioseqs.len());
-    let prefetches = prefetches(prefetch_limit, sets);
+    let prefetches = aligns.runs;
     let prefetch = prefetches
         .then(|| {
             prefetch_object(
@@ -4986,15 +5088,27 @@ const UNRESOLVED_FRAME: &str =
     "the query frame on the minus strand of a query location of a local or SRA Seq-id that \
      neither the database nor the subjects hold";
 
+/// The Seq-aligns of an object that NCBI's prefetch reads before the lookups of its query
+/// locations ([`object_queries`]): its result sets `sets` of `alignments`, and whether the
+/// prefetch runs (`runs`, [`prefetches`]).
+#[derive(Clone, Copy)]
+pub(super) struct PrefetchAligns<'p, 'a> {
+    pub(super) sets: &'p [std::ops::Range<usize>],
+    pub(super) alignments: &'p [V<'a>],
+    pub(super) runs: bool,
+}
+
 /// The queries `queries` of an object whose `-subject` Bioseqs are `subjects` as every output
 /// format but `-outfmt 11` takes them (`ObjectInputs`): its query Bioseqs, or the sequences that
 /// NCBI's scope gives for the locations of a `seq-loc-list` (`located_queries`, refused in the
-/// formats `format` where NCBI asks its servers for one).
+/// formats `format` where NCBI asks its servers for one), after the prefetch of the object's
+/// Seq-aligns `aligns` (`None`: a lookup again of an earlier object's locations).
 pub(super) fn object_queries<'r>(
     inputs: &ObjectInputs<'_>,
     queries: &'r Queries,
     subjects: &[Bioseq<'r>],
     format: FormatsName,
+    aligns: Option<PrefetchAligns<'_, '_>>,
 ) -> Result<Vec<QueryEntry<'r>>> {
     match queries {
         Queries::SeqLocList(_) => match located_queries(
@@ -5004,6 +5118,7 @@ pub(super) fn object_queries<'r>(
             },
             subjects,
             queries,
+            aligns,
         )? {
             Located::Found(queries) => Ok(queries),
             Located::Elsewhere => Err(refused_in(format, LOCATED_ELSEWHERE)),
@@ -5045,13 +5160,23 @@ pub(super) enum Located<'r> {
 /// taxonomy database's lookups throw (`TaxdbRun::load_throws`), with a title that the reader
 /// repairs, a database sequence without a parsed definition line, and a Seq-id that names several
 /// `-subject` Bioseqs. Without a database the one lookup of a query location of every output
-/// format but `-outfmt 11` ([`archive_located`]).
+/// format but `-outfmt 11` ([`archive_located`]), after NCBI's prefetch of the object's
+/// Seq-aligns `aligns` (`BlastFormatter_PreFetchSequenceData`; [`ArchiveLookups::prefetched`]):
+/// among the Bioseqs that the prefetch and the locations before found first, then by the data
+/// source, as `-outfmt 11`'s lookups; where those Bioseqs are not known (a later object, a
+/// prefetch whose lookups LOSAT does not follow, the rows of a result set before that can find
+/// others), and where they give several, as the build before line RG-F3 item WKF-L3 review 5
+/// M-m (cells `Mm1` to `Mm3`, NCBI BLAST+ 2.17.0 rc 0, each twice). Where they decide a location
+/// that the build before refused, the rows look up only the handles resolved before them
+/// ([`ResolvedHandles`]), and a location that the build before's lookup takes there is refused
+/// as that build ([`SubjectMiss::FoundBefore`]).
 pub(super) fn located_queries<'r>(
     inputs: &ScopeInputs<'_>,
     subjects: &[Bioseq<'r>],
     queries: &'r Queries,
+    aligns: Option<PrefetchAligns<'_, '_>>,
 ) -> Result<Located<'r>> {
-    located_in(inputs, subjects, queries, false).map(|(located, _)| located)
+    located_in(inputs, subjects, queries, false, aligns).map(|(located, _)| located)
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1066-1087
@@ -5073,15 +5198,17 @@ pub(super) fn archive_located<'r>(
     subjects: &[Bioseq<'r>],
     queries: &'r Queries,
 ) -> Result<(Located<'r>, Option<Vec<usize>>)> {
-    located_in(inputs, subjects, queries, true)
+    located_in(inputs, subjects, queries, true, None)
 }
 
-/// [`located_queries`], and for `archive` [`archive_located`]'s lookups and written subjects.
+/// [`located_queries`] after the prefetch of `aligns`, and for `archive` [`archive_located`]'s
+/// lookups and written subjects.
 fn located_in<'r>(
     inputs: &ScopeInputs<'_>,
     subjects: &[Bioseq<'r>],
     queries: &'r Queries,
     archive: bool,
+    aligns: Option<PrefetchAligns<'_, '_>>,
 ) -> Result<(Located<'r>, Option<Vec<usize>>)> {
     let ScopeInputs {
         database,
@@ -5103,14 +5230,54 @@ fn located_in<'r>(
     let refuse = |miss: SubjectMiss| refused_in(format, &miss.words());
     let Some((name, db)) = database else {
         let scope = LocatedScope::new(inputs, subjects, ids().filter_map(|id| id.ok()));
-        let mut lookups = archive.then(|| ArchiveLookups::new(subjects.len()));
+        let mut lookups = ArchiveLookups::new(subjects.len());
+        // The first location whose lookup the Bioseqs found before do not decide (`sure`):
+        // `WriteArchive` runs no prefetch and makes no row before its lookups.
+        let mut sure = if archive {
+            usize::MAX
+        } else {
+            lookups.prefetched(&scope, aligns, format)
+        };
         let mut out = Vec::new();
-        for id in ids() {
+        // Whether a location takes a Bioseq where the build before refused it (several), and the
+        // locations: the rows then look up only the handles resolved before them
+        // (`ArchiveLookups::resolved_handles`).
+        let mut decided = false;
+        let mut locations = Vec::new();
+        // Whether a location took a Bioseq by the build before's lookup, which the Bioseqs found
+        // before can turn (not a handle that the prefetch resolved).
+        let mut unsure = false;
+        for (at, id) in ids().enumerate() {
             let id = id?;
-            let found = match &mut lookups {
-                Some(lookups) => lookups.find(&scope, id),
-                None => scope.finds(&scope.index, None, id),
+            let seeded = !archive && at >= sure && lookups.seen.contains_key(&handle_key(id));
+            let found = match (at < sure).then(|| lookups.find(&scope, id)) {
+                // After the prefetch, several found before (or a walk among them that the
+                // handles do not decide): the build before's lookup, here and later.
+                Some(Ok(Some(Finds::Several)) | Err(_)) if !archive => {
+                    sure = at;
+                    unsure |= !lookups.seen.contains_key(&handle_key(id));
+                    lookups.find_unknown(&scope, id)
+                }
+                Some(found) => {
+                    if let (false, Ok(Some(Finds::One(taken)))) = (archive, &found) {
+                        lookups.resolved.push((id, *taken));
+                    }
+                    found
+                }
+                None => {
+                    unsure |= !archive && !seeded;
+                    lookups.find_unknown(&scope, id)
+                }
             };
+            if !archive {
+                if let Ok(Some(Finds::One(_))) = found {
+                    decided |= matches!(
+                        ArchiveLookups::find_before(&scope, id),
+                        Ok(Some(Finds::Several)) | Err(_)
+                    );
+                }
+                locations.push(id);
+            }
             match found.map_err(refuse)? {
                 Some(Finds::One(at)) => {
                     out.push(QueryEntry::new(subjects[at], believe).at_location(id))
@@ -5128,10 +5295,22 @@ fn located_in<'r>(
                 }
             }
         }
+        if decided {
+            if unsure {
+                return Err(refuse(SubjectMiss::FoundBefore));
+            }
+            let resolved = lookups
+                .resolved_handles(&scope, &locations, aligns)
+                .map_err(refuse)?;
+            let resolved = Arc::new(resolved);
+            for entry in &mut out {
+                entry.resolved = Some(Arc::clone(&resolved));
+            }
+        }
         // Where a location is not found, NCBI stops there, before a subject's lookup (review 3
         // L-h of line RG-F3 item WKF-L3; `located_endpoint` refuses it).
         let all_found = out.iter().all(QueryEntry::found);
-        let written = lookups.filter(|_| all_found).map(|mut lookups| {
+        let written = (archive && all_found).then(|| {
             let subject = |subject: &Bioseq<'r>| {
                 let id = subject.best_id().expect("checked in check_subjects");
                 match lookups.find(&scope, id).map_err(refuse)? {
@@ -5258,19 +5437,25 @@ impl<'s, 'r> LocatedScope<'s, 'r> {
 /// `gb||AB12` and {`prf||AB12`, `ref|XP_123456|`}, `prf||AB12` keeps `gb||AB12`, which NCBI
 /// BLAST+ 2.17.0 writes for both subjects, rc 0, twice). Of several found before that hold the
 /// Seq-id, the first added, not the first found ([`first_added`]: review 3 M-3, cell `La4`,
-/// where NCBI BLAST+ 2.17.0 writes the first added of two found in the other order).
-struct ArchiveLookups<'r> {
+/// where NCBI BLAST+ 2.17.0 writes the first added of two found in the other order). The same
+/// lookups of the query locations of the other formats, after NCBI's prefetch
+/// ([`Self::prefetched`]).
+struct ArchiveLookups<'k> {
     before: ScopeIndex,
     found: Vec<bool>,
-    seen: FxHashMap<HandleKey<'r>, usize>,
+    seen: FxHashMap<HandleKey<'k>, usize>,
+    /// The ids that the prefetch and the locations' lookups among the Bioseqs found before
+    /// resolved, each with its Bioseq, in order ([`ResolvedHandles`]).
+    resolved: Vec<(&'k ParsedSeqId, usize)>,
 }
 
-impl<'r> ArchiveLookups<'r> {
+impl<'k> ArchiveLookups<'k> {
     fn new(subjects: usize) -> Self {
         ArchiveLookups {
             before: ScopeIndex::default(),
             found: vec![false; subjects],
             seen: FxHashMap::default(),
+            resolved: Vec::new(),
         }
     }
 
@@ -5278,8 +5463,8 @@ impl<'r> ArchiveLookups<'r> {
     /// Bioseqs).
     fn find(
         &mut self,
-        scope: &LocatedScope<'_, 'r>,
-        id: &'r ParsedSeqId,
+        scope: &LocatedScope<'_, '_>,
+        id: &'k ParsedSeqId,
     ) -> std::result::Result<Option<Finds>, SubjectMiss> {
         let key = handle_key(id);
         if let Some(&at) = self.seen.get(&key) {
@@ -5291,14 +5476,168 @@ impl<'r> ArchiveLookups<'r> {
         };
         if let Some(Finds::One(at)) = finds {
             self.seen.insert(key, at);
-            if !self.found[at] {
-                self.found[at] = true;
-                for id in scope.subjects[at].ids() {
-                    self.before.add(at, id);
+            self.found_now(scope, at);
+        }
+        Ok(finds)
+    }
+
+    /// Notes the `-subject` Bioseq at `at` as found before.
+    fn found_now(&mut self, scope: &LocatedScope<'_, '_>, at: usize) {
+        if !self.found[at] {
+            self.found[at] = true;
+            for id in scope.subjects[at].ids() {
+                self.before.add(at, id);
+            }
+        }
+    }
+
+    /// The lookup of a query location where the Bioseqs that NCBI's scope found before are not
+    /// known ([`located_queries`]): a handle looked up before, or that the prefetch resolved,
+    /// keeps its Bioseq; else the data source's lookup of the build before line RG-F3 item
+    /// WKF-L3 review 5 M-m, several where `-subject` Bioseqs hold the id's own keys.
+    fn find_unknown(
+        &self,
+        scope: &LocatedScope<'_, '_>,
+        id: &ParsedSeqId,
+    ) -> std::result::Result<Option<Finds>, SubjectMiss> {
+        if let Some(&at) = self.seen.get(&handle_key(id)) {
+            return Ok(Some(Finds::One(at)));
+        }
+        Self::find_before(scope, id)
+    }
+
+    /// The lookup of a query location of the build before line RG-F3 item WKF-L3 review 5 M-m
+    /// at a format other than `-outfmt 11`: the data source's, several where `-subject` Bioseqs
+    /// hold the id's own keys.
+    fn find_before(
+        scope: &LocatedScope<'_, '_>,
+        id: &ParsedSeqId,
+    ) -> std::result::Result<Option<Finds>, SubjectMiss> {
+        let own = OwnKeys::of(id);
+        if let Some(Finds::Several) = scope.index.finds_itself(&own) {
+            return Ok(Some(Finds::Several));
+        }
+        scope.finds(&scope.index, None, id)
+    }
+
+    /// The handles resolved before the rows ([`ResolvedHandles`]) of a run whose locations
+    /// `locations` the Bioseqs found before decide where the build before refused one, for the
+    /// rows of `aligns`; refused
+    /// ([`SubjectMiss::FoundBefore`]) where a Seq-align's query is not its location's handle
+    /// (whose lookup at the row can find another Bioseq) or where a Bioseq that a handle
+    /// resolved has no title (made there by lookups that LOSAT does not follow).
+    fn resolved_handles(
+        &self,
+        scope: &LocatedScope<'_, '_>,
+        locations: &[&ParsedSeqId],
+        aligns: Option<PrefetchAligns<'_, '_>>,
+    ) -> std::result::Result<ResolvedHandles, SubjectMiss> {
+        let Some(PrefetchAligns {
+            sets, alignments, ..
+        }) = aligns
+        else {
+            return Err(SubjectMiss::FoundBefore);
+        };
+        for (set, location) in sets.iter().zip(locations) {
+            for align in iter_set(&alignments[set.clone()], false) {
+                match align.seq_id(0) {
+                    Ok(query) if one_handle(query, location) => {}
+                    _ => return Err(SubjectMiss::FoundBefore),
                 }
             }
         }
-        Ok(finds)
+        let mut handles = ResolvedHandles::default();
+        let mut key = Vec::new();
+        for &(id, at) in &self.resolved {
+            if scope.subjects[at].title().is_none() {
+                return Err(SubjectMiss::FoundBefore);
+            }
+            key.clear();
+            if write_found_key(id, &mut key) {
+                let entry = handles.entry(FoundKey(key.clone())).or_insert(at);
+                if *entry != at {
+                    *entry = usize::MAX;
+                }
+            }
+        }
+        Ok(handles)
+    }
+
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_app_util.cpp:659-698
+    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:3280-3343
+    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:766-768, 1479
+    // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:453-500
+    /// NCBI's prefetch of the Seq-aligns `aligns` of the archive's first object as the lookups
+    /// of its query locations meet it, in a format `format` other than `-outfmt 11`:
+    /// `s_ExtractSeqidsAndRanges` keys the subject ids of every Seq-align (cut rows too) by
+    /// `CSeq_id::CompareOrdered`, the first aligned of each family ([`ordered_key`]), and
+    /// `GetBioseqHandles` resolves each of those by the data source, whose Bioseqs the scope
+    /// then finds before any location; each handle keeps its Bioseq. The rows of a result set
+    /// look its subject ids up after its query's location and before the next one; an id of a
+    /// family that is not the first aligned one's handle can find another Bioseq there (also
+    /// every row's id where the prefetch does not run or ends before its lookups). The first
+    /// location whose Bioseqs found before LOSAT does not know: 0 in a later object (`XML2` and
+    /// JSON keep one scope), or where the prefetch's reads stop or a family's lookup is not
+    /// sure (several, or a walk that the handles do not decide); else the one after the first
+    /// result set whose rows can find others (none: `usize::MAX`).
+    fn prefetched(
+        &mut self,
+        scope: &LocatedScope<'_, '_>,
+        aligns: Option<PrefetchAligns<'_, 'k>>,
+        format: FormatsName,
+    ) -> usize {
+        let Some(PrefetchAligns {
+            sets,
+            alignments,
+            runs,
+        }) = aligns.filter(|_| scope.first)
+        else {
+            return 0;
+        };
+        let after = |set: usize| set + 1;
+        let ids = match runs.then(|| prefetch_reads(sets, alignments, format)) {
+            Some(Ok(Some(ids))) => ids,
+            Some(Err(_)) => return 0,
+            // No lookup of the prefetch: the first rows' lookups find Bioseqs.
+            None | Some(Ok(None)) => {
+                return sets
+                    .iter()
+                    .position(|set| !set.is_empty())
+                    .map_or(usize::MAX, after)
+            }
+        };
+        let mut sure = usize::MAX;
+        let mut firsts: FxHashMap<Vec<u8>, &'k ParsedSeqId> = FxHashMap::default();
+        let mut reps: Vec<&'k ParsedSeqId> = Vec::new();
+        let mut ids = ids.into_iter();
+        for (at, set) in sets.iter().enumerate() {
+            for _ in iter_set(&alignments[set.clone()], false) {
+                let Some(id) = ids.next() else { break };
+                match firsts.entry(ordered_key(id)) {
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        entry.insert(id);
+                        reps.push(id);
+                    }
+                    std::collections::hash_map::Entry::Occupied(first) => {
+                        if !one_handle(first.get(), id) {
+                            sure = sure.min(after(at));
+                        }
+                    }
+                }
+            }
+        }
+        for rep in reps {
+            match scope.finds(&scope.index, None, rep) {
+                Ok(Some(Finds::One(at))) => {
+                    self.seen.entry(handle_key(rep)).or_insert(at);
+                    self.resolved.push((rep, at));
+                    self.found_now(scope, at);
+                }
+                Ok(None) => {}
+                Ok(Some(Finds::Several)) | Err(_) => return 0,
+            }
+        }
+        sure
     }
 }
 
@@ -5364,6 +5703,7 @@ fn database_query<'r>(
         loaded: Some(subject.clone()),
         location: None,
         request_bioseq: false,
+        resolved: None,
     })
 }
 

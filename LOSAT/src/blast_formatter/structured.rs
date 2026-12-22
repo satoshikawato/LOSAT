@@ -28,8 +28,8 @@ use super::refusals::{Refusal, STRUCTURED_FORMATS};
 use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, LetterCache,
-    LetterEnd, MadeMaps, ObjectInputs, QueryEntry, QueryIds, QueryLookups, ScopeBioseqs,
-    ScopeInputs, SubjectSource, Subjects,
+    LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns, QueryEntry, QueryIds, QueryLookups,
+    ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -907,6 +907,11 @@ impl Document {
                 request_queries,
                 &subject_bioseqs,
                 STRUCTURED_FORMATS,
+                Some(PrefetchAligns {
+                    sets,
+                    alignments,
+                    runs: prefetches(prefetch_limit, sets),
+                }),
             )?
         } else {
             // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:149-166
@@ -930,6 +935,7 @@ impl Document {
                             obj1,
                             &subject_bioseqs,
                             STRUCTURED_FORMATS,
+                            None,
                         )?),
                     };
                     if let Some(entry) = located.iter().find(|entry| {

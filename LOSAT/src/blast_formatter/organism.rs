@@ -15,8 +15,8 @@ use super::pairwise::{covered_program, PostOut, SinkCell, StreamOut, UNCOVERED_P
 use super::refusals::{Refusal, ORGANISM_FORMAT};
 use super::tabular::{
     first_read_texts, load_texts_of, object_queries, prefetch_object, prefetches, refused_in,
-    BioseqRecords, LoadsAt, ObjectInputs, QueryLookups, ReportSink, ScopeBioseqs, ScopeInputs,
-    SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
+    BioseqRecords, LoadsAt, ObjectInputs, PrefetchAligns, QueryLookups, ReportSink, ScopeBioseqs,
+    ScopeInputs, SubjectSource, Subjects, TitlesRead, LOCAL_ELSEWHERE,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -178,7 +178,21 @@ pub(super) fn print_object(
     // The queries' sequences: the request's Bioseqs, or what NCBI's scope gives for the locations
     // of a `seq-loc-list` (`object_queries`, the one lookup of every format).
     let subject_bioseqs = request.subject.bioseqs();
-    let queries = object_queries(inputs, &request.queries, &subject_bioseqs, ORGANISM_FORMAT)?;
+    let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit();
+    let aligns = PrefetchAligns {
+        sets,
+        alignments,
+        runs: prefetch_limit
+            .as_ref()
+            .is_ok_and(|limit| prefetches(*limit, sets)),
+    };
+    let queries = object_queries(
+        inputs,
+        &request.queries,
+        &subject_bioseqs,
+        ORGANISM_FORMAT,
+        Some(aligns),
+    )?;
     if sets.len() > queries.len() {
         return Err(refused("a result set without its query Bioseq"));
     }
@@ -189,8 +203,8 @@ pub(super) fn print_object(
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`): a
     // `PRE_FETCH_SEQS_LIMIT` that is no integer ends the run here, before any byte (format 18 has
     // no prolog); `INT_MAX` prefetches as no value does (rows of18_prefetch_max*).
-    let prefetch_limit = crate::blastinput::app::prefetch_seqs_limit()?;
-    let prefetches = prefetches(prefetch_limit, sets);
+    prefetch_limit?;
+    let prefetches = aligns.runs;
     let prefetch = prefetches
         .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
         .transpose()?

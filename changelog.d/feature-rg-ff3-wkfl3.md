@@ -8,7 +8,11 @@
   `-outfmt 11` the archive of such queries holds the `-subject` sequences that NCBI's lookups find
   (where an earlier lookup found a sequence, that one first, and for an id looked up before the
   sequence found then), as NCBI writes them, also where a location's id names two `-subject`
-  sequences that an earlier location tells apart, which LOSAT refused before. In a
+  sequences that an earlier location tells apart, which LOSAT refused before. In the other
+  output formats a query location whose id several `-subject` sequences hold now takes the one
+  that NCBI's prefetch of the alignments found before, as NCBI does, where LOSAT refused it
+  before, and the rows show that sequence for the ids that the prefetch or a location looked up
+  (a run where NCBI's lookups of other ids could find another is still refused). In a
   later object of the archive NCBI's records come from memory that the object before freed, so its
   choice follows memory addresses: LOSAT refuses such an archive with that case named. Where two
   `-subject` sequences that are not equal hold one id, LOSAT now takes the one given first, as

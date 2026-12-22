@@ -682,6 +682,8 @@ impl FormatRefusal {
     /// `Ok(false)`): the shared search cannot tell that it is the error of the format's run alone,
     /// whose run alone after the search decides it (`api::alone`), but for an error of the
     /// format's own writer with which its run alone ends alike (`AloneExact`, PLAN_X72H rule 5),
+    /// and an error after a failed write of the caller's writer of the format
+    /// (`Diverging::sink_failed`: its run alone writes into that writer after the same bytes),
     /// which fails the call at the format's place (`Diverging::fail_call`) or the format alone
     /// (`Refused`), as without the divergence. A joined archive that the round driver stopped
     /// (`api::alone::ArchiveDiverged`) fails alone so too, for `api::alone::joined_ends`. The mark
@@ -692,6 +694,11 @@ impl FormatRefusal {
             Ok(()) => (Ok(()), false),
             Err(error) => {
                 let (error, own) = AloneExact::take(error);
+                let own = own
+                    || matches!(
+                        &*self,
+                        FormatRefusal::Diverges(diverging) if diverging.sink_failed()
+                    );
                 (Err(error), own)
             }
         };

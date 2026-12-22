@@ -141,6 +141,8 @@ struct DivergingFormat {
     call: Arc<CallDiverging>,
     place: usize,
     fails_call: bool,
+    /// Whether the caller's writer of the format failed a write (`NotedSink`).
+    sink_failed: AtomicBool,
 }
 
 impl Diverging {
@@ -151,12 +153,21 @@ impl Diverging {
             call: Arc::clone(call),
             place,
             fails_call,
+            sink_failed: AtomicBool::new(false),
         }))
     }
 
     /// Whether the caller's refusal of the format fails the call (`FormatRefusal::FailsCall`).
     pub(super) fn fails_call(&self) -> bool {
         self.0.fails_call
+    }
+
+    /// Whether the caller's writer of the format failed a write in the call's shared search
+    /// (`NotedSink`): the format's error is then its own, with which its run alone ends alike (its
+    /// run alone writes into the same writer after the same bytes), as an `AloneExact` error
+    /// (`FormatRefusal::check`).
+    pub(super) fn sink_failed(&self) -> bool {
+        self.0.sink_failed.load(Ordering::SeqCst)
     }
 
     /// The mark of the format once an error diverged it (`FormatRefusal::Diverged`): where it is
@@ -610,14 +621,49 @@ struct SharedFormat<'f, 'a> {
 }
 
 /// The sink of a format of a call while its shared search runs (`SharedFormat`): its writer
-/// counted (`Writer`, and `Files`'s master file) with the receiver of its side files counted
-/// (`Files`), or its file (`File`), which its run alone writes anew.
+/// counted (`Writer`, and `Files`'s master file), whose failure is noted (`NotedSink`), with the
+/// receiver of its side files counted (`Files`), or its file (`File`), which its run alone writes
+/// anew.
 enum SharedSink<'f, 'a> {
     Writer(
-        CountingWriter<&'f mut (dyn Write + Send + 'a)>,
+        CountingWriter<NotedSink<'f, 'a>>,
         Option<(crate::report::blast_xml2::SideFileSink, Arc<AtomicUsize>)>,
     ),
     File(&'a std::path::Path),
+}
+
+/// The caller's writer of a format in a call's shared search (`SharedSink::Writer`), which notes
+/// in the format's mark (`mark`, `None` for a format whose refusal is not the caller's) that a
+/// write failed (`Diverging::sink_failed`; `Interrupted`, which a writer's caller writes again, is
+/// no failure): a failure of the caller's writer is the format's own, at the same byte in its run
+/// alone, which writes into that writer after the bytes already written.
+struct NotedSink<'f, 'a> {
+    inner: &'f mut (dyn Write + Send + 'a),
+    mark: Option<Diverging>,
+}
+
+impl NotedSink<'_, '_> {
+    /// `result`, noted in the format's mark where it is a failure.
+    fn noted<T>(&self, result: io::Result<T>) -> io::Result<T> {
+        if let (Err(error), Some(mark)) = (&result, &self.mark) {
+            if error.kind() != io::ErrorKind::Interrupted {
+                mark.0.sink_failed.store(true, Ordering::SeqCst);
+            }
+        }
+        result
+    }
+}
+
+impl Write for NotedSink<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let result = self.inner.write(buf);
+        self.noted(result)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let result = self.inner.flush();
+        self.noted(result)
+    }
 }
 
 /// What the shared search wrote of a format whose refusal is the caller's
@@ -805,22 +851,28 @@ impl<'a> ReportOutputs<'a> {
                 FormatRefusal::FailsAlone => Some(false),
                 _ => None,
             };
-            let refusal = match kind {
-                Some(fails_call) => {
-                    FormatRefusal::Diverges(Diverging::new(&call_state, place, fails_call))
-                }
+            let mark = kind.map(|fails_call| Diverging::new(&call_state, place, fails_call));
+            let refusal = match &mark {
+                Some(mark) => FormatRefusal::Diverges(mark.clone()),
                 None => std::mem::take(&mut format.refusal),
             };
             kinds.push(kind);
             let outfmt = format.outfmt;
             let sink = match &mut format.sink {
-                OutputSink::Writer(writer) => {
-                    SharedSink::Writer(CountingWriter::new(&mut **writer), None)
-                }
+                OutputSink::Writer(writer) => SharedSink::Writer(
+                    CountingWriter::new(NotedSink {
+                        inner: &mut **writer,
+                        mark,
+                    }),
+                    None,
+                ),
                 OutputSink::Files(writer, side) => {
                     let given = Arc::new(AtomicUsize::new(0));
                     SharedSink::Writer(
-                        CountingWriter::new(&mut **writer),
+                        CountingWriter::new(NotedSink {
+                            inner: &mut **writer,
+                            mark,
+                        }),
                         Some((side.counting(given.clone()), given)),
                     )
                 }

@@ -662,6 +662,19 @@ fn ncbi_reference(file: &str) -> Vec<u8> {
     crate::wording::losat_output_bytes(&raw).into_owned()
 }
 
+/// Fails, after `what`, where `alone` (a format's command line alone, [`alone`]) is not NCBI's
+/// bytes `ncbi`, with where they differ.
+fn assert_ncbis(alone: &Result<Vec<u8>, String>, ncbi: &[u8], what: &str) {
+    match alone {
+        Ok(bytes) => assert!(
+            bytes == ncbi,
+            "{what} alone is not NCBI's: {}",
+            first_difference(bytes, ncbi)
+        ),
+        Err(error) => panic!("{what} alone fails: {error}"),
+    }
+}
+
 /// The command line `tblastn -db tests/db_search/tchar/tc_pst_n -query <query> -num_threads 1`
 /// (`query` under `tests/db_search/tchar/`).
 fn pst_argv(query: &str) -> [String; 8] {
@@ -760,10 +773,7 @@ fn tblastn_formats_of_a_replaced_parsed_title_are_each_formats_alone_k1() {
         let argv = pst_argv(query);
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         let each = alone(&argv, &["11", "6", "7", "0"]);
-        assert!(
-            each[0].0.as_ref() == Ok(&archive),
-            "{query}: outfmt 11 alone is NCBI's"
-        );
+        assert_ncbis(&each[0].0, &archive, &format!("{query}: outfmt 11"));
         assert_eq!(each[0].1, PST_POSTS, "{query}: outfmt 11 alone posts");
         for ((result, _), (outfmt, needle)) in each[1..].iter().zip([
             ("6", "stored title with a byte outside"),
@@ -813,11 +823,8 @@ fn tblastn_formats_beside_an_interim_refusal_are_each_formats_alone_k1() {
     let argv = pst_argv("tc_qpsth.faa");
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     let each = alone(&argv, &["8", "11", "6"]);
-    assert!(each[0].0.as_ref() == Ok(&eight), "outfmt 8 alone is NCBI's");
-    assert!(
-        each[1].0.as_ref() == Ok(&archive),
-        "outfmt 11 alone is NCBI's"
-    );
+    assert_ncbis(&each[0].0, &eight, "outfmt 8");
+    assert_ncbis(&each[1].0, &archive, "outfmt 11");
     assert!(
         each[2]
             .0

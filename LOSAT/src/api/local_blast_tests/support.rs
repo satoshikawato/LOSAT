@@ -575,23 +575,16 @@ fn search_called_by(
     }
 }
 
-/// The words of the command line `argv`, those under `tests/` (one path, or several apart by a
-/// space, as `-db`'s list) made paths of the crate's.
-fn crate_argv(argv: &[&str]) -> Vec<String> {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    argv.iter()
-        .map(|word| match word.starts_with("tests/") {
-            true => word
-                .split(' ')
-                .map(|path| manifest.join(path).display().to_string())
-                .collect::<Vec<_>>()
-                .join(" "),
-            false => (*word).to_owned(),
-        })
-        .collect()
+/// The words of the command line `argv` as typed: a path under `tests/` (one, or several apart by a
+/// space, as `-db`'s list) is the crate's, as cargo runs a crate's tests in its directory, and the
+/// reports that write a path as typed (the archive's `subject database`, the `# Database:` line of
+/// outfmt 7) write it as the frozen runs of NCBI BLAST+ in that directory and the command line's
+/// tests do (TTW's archives of `tests/db_search/tchar/tc_pst_n`, `diverge.rs`).
+fn typed_argv(argv: &[&str]) -> Vec<String> {
+    argv.iter().map(|word| (*word).to_owned()).collect()
 }
 
-/// The command of `argv` ([`crate_argv`]'s words) as a call takes it: its search strategy imported,
+/// The command of `argv` ([`typed_argv`]'s words) as a call takes it: its search strategy imported,
 /// its file of `-export_search_strategy` made where `files` (as LOSAT Web makes it, on the disk,
 /// with the first format's number `outfmt`), else written by no one (a run alone's, which writes it
 /// nowhere, and the command that the call's searches are grouped by).
@@ -641,7 +634,7 @@ fn search_grouped(
         .collect();
     let groups = match numbers {
         Some(numbers) => {
-            crate::api::run::search_groups(&call_command(&crate_argv(argv), None, false), &numbers)
+            crate::api::run::search_groups(&call_command(&typed_argv(argv), None, false), &numbers)
         }
         // A value that does not parse fails the call's one search.
         None => vec![(0..formats.len()).collect()],
@@ -714,7 +707,7 @@ fn search_group(
 ) -> Called {
     use crate::api::local_blast::FormatRefusal;
     use crate::cli::Commands;
-    let argv = crate_argv(argv);
+    let argv = typed_argv(argv);
     let file = |option: &str| match argv.iter().position(|word| word == option) {
         Some(at) => std::fs::read(&argv[at + 1]).expect(option),
         None => Vec::new(),

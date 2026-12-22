@@ -576,6 +576,102 @@ fn an_error_of_a_formats_own_writer_is_not_searched_again() {
     assert!(given.downcast_ref::<crate::cli::NativeError>().is_some());
 }
 
+/// A writer that takes its first `left` bytes and fails from there (a full disk).
+struct Full {
+    taken: Vec<u8>,
+    left: usize,
+}
+
+impl Write for Full {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if self.left == 0 {
+            return Err(io::Error::other("full"));
+        }
+        let taken = buf.len().min(self.left);
+        self.left -= taken;
+        self.taken.extend_from_slice(&buf[..taken]);
+        Ok(taken)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+// A failed write of the caller's writer of a format is the format's own error, met at the same byte
+// by its run alone, which writes into that writer after the bytes already written: it fails the
+// call at the format's place (FailsCall), or the format alone (FailsAlone), at once, without a run
+// alone, so that the refusals keep the order in which the shared search met them (the library's
+// joined archives, `joined_ends`).
+#[test]
+fn a_failed_write_of_a_formats_writer_is_not_searched_again() {
+    for fails_alone in [false, true] {
+        let mut full = Full {
+            taken: Vec::new(),
+            left: 3,
+        };
+        let mut other = Vec::new();
+        let mut posts = Vec::new();
+        let mut runs = Vec::new();
+        let (result, refused) = {
+            let mut outputs = ReportOutputs {
+                other_outfmts: &[],
+                html_posts: None,
+                formats: vec![
+                    FormatOutput {
+                        outfmt: b"6",
+                        sink: OutputSink::Writer(&mut other),
+                        refusal: FormatRefusal::FailsCall,
+                    },
+                    FormatOutput {
+                        outfmt: b"7",
+                        sink: OutputSink::Writer(&mut full),
+                        refusal: match fails_alone {
+                            true => FormatRefusal::FailsAlone,
+                            false => FormatRefusal::FailsCall,
+                        },
+                    },
+                ],
+                diagnostics: &mut posts,
+                later_warnings: None,
+                hits: None,
+                observer: None,
+            };
+            let result = outputs.search_formats_alone(&mut |place, outputs| {
+                runs.push(place);
+                for format in outputs.formats.iter_mut() {
+                    if format.refusal.refused() {
+                        continue;
+                    }
+                    let whole = alone_bytes(format.outfmt);
+                    let OutputSink::Writer(writer) = &mut format.sink else {
+                        panic!("the call's writers")
+                    };
+                    let written = writer.write_all(&whole).map_err(anyhow::Error::from);
+                    format.refusal.check(written)?;
+                }
+                Ok(())
+            });
+            let refused: Vec<Option<String>> = outputs
+                .formats
+                .iter_mut()
+                .map(|format| format.refusal.take_refused().map(|error| error.to_string()))
+                .collect();
+            (result.map_err(|error| error.to_string()), refused)
+        };
+        assert_eq!(runs, [None], "{fails_alone}: no run alone");
+        match fails_alone {
+            false => assert_eq!(result, Err("full".to_owned())),
+            true => {
+                assert_eq!(result, Ok(()));
+                assert_eq!(refused, [None, Some("full".to_owned())]);
+            }
+        }
+        assert_eq!(full.taken, b"7:0", "{fails_alone}");
+        assert_eq!(other, alone_bytes(b"6"), "{fails_alone}");
+    }
+}
+
 // The run alone of a diverged format gives the call's observer the events of its rows after those
 // that the shared search gave of the format, by their count: also where the shared search gave
 // the events of rows whose bytes it dropped (BLASTX's held formats, whose events come before

@@ -502,8 +502,9 @@ impl Stream {
     /// Writes the posts that a batch after the first makes before its search (`posts`: its
     /// reader's messages; its search strategy request's mark, which releases the request with the
     /// `803.7` posts of the bytes that NCBI's stream replaced in it and any write fault of the
-    /// strategy file; and the posts of `-window_masker_taxid`'s registry load,
-    /// `WindowMasker::load_posts`) where the run waits (`ostream::before_wait`), with the start
+    /// strategy file; and the posts of the masker's load (`WindowMasker::load_posts`:
+    /// `-window_masker_taxid`'s registry, then the counts reader's warnings)) where the run
+    /// waits (`ostream::before_wait`), with the start
     /// of the run's XML2 or JSON document that no call has written yet (a `-subject` run holds its
     /// first report; NCBI's `PrintProlog` put the start in `cout`'s buffer): NCBI's `cerr` is tied
     /// to `cout`, so the first byte posted makes standard output write its buffer, the start

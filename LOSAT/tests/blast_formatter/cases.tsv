@@ -4489,6 +4489,33 @@ d75_acc_v3e3_0	-archive in/d75_acc_v3e3.asn -outfmt 0
 d75_acc_v3e3_6l	-archive in/d75_acc_v3e3.asn -outfmt '6 sseqid sseq'
 d75_acc_v3e3r_0	-archive in/d75_acc_v3e3r.asn -outfmt 0
 d75_acc_v3e3r_6l	-archive in/d75_acc_v3e3r.asn -outfmt '6 sseqid sseq'
+# Rows d75_lnum_0 to d75_xid2_11 (line WQA-AR item D75, review round 1 of ad-WQA-AR-36, 2026-12-22): NCBI BLAST+ 2.17.0 blast_formatter, the conda build on the local machine, every run under unshare -cn, each run twice with identical bytes, rc 0 in every row (the review's own NCBI runs of the same archives gave the same bytes). in/d75_lnum.asn, d75_lnumr.asn, d75_gnum.asn, d75_accn.asn and d75_accnr.asn are in/d75_ttl.asn whose two -subject Bioseqs after gb||OTHER have other titles, other letters and two ids that NCBI matches to each other, the second Seq-align naming one and the third the other (lnum: local id 5 and local str "5", the Seq-aligns of str "5" then id 5; lnumr: id 5 then str "5"; gnum: a general tag id 7 and str "7", the Seq-aligns of str then id; accn: gb|AB000011.3| and gb|AB000011.3|LOCUSY, the Seq-aligns in that order; accnr: the other order): every lookup of either form finds the Bioseq that the run's first lookup of the two found, which LOSAT does not model, and refuses (REFUSED_ROWS). in/d75_xid2.asn: the second copy of gb||LOCUSY with another title and other letters and the id lcl|two besides, which the third Seq-align names. The _11 rows: NCBI's archive writes each -subject place as the first added Bioseq of its best id.
+d75_lnum_0	-archive in/d75_lnum.asn -outfmt 0
+d75_lnum_6sl	-archive in/d75_lnum.asn -outfmt '6 qseqid sseqid stitle sallseqid slen sseq'
+d75_lnumr_0	-archive in/d75_lnumr.asn -outfmt 0
+d75_lnumr_6sl	-archive in/d75_lnumr.asn -outfmt '6 qseqid sseqid stitle sallseqid slen sseq'
+d75_gnum_0	-archive in/d75_gnum.asn -outfmt 0
+d75_gnum_6sl	-archive in/d75_gnum.asn -outfmt '6 qseqid sseqid stitle sallseqid slen sseq'
+d75_accn_0	-archive in/d75_accn.asn -outfmt 0
+d75_accn_6sl	-archive in/d75_accn.asn -outfmt '6 qseqid sseqid stitle sallseqid slen sseq'
+d75_accnr_0	-archive in/d75_accnr.asn -outfmt 0
+d75_accnr_6sl	-archive in/d75_accnr.asn -outfmt '6 qseqid sseqid stitle sallseqid slen sseq'
+d75_lnum_11	-archive in/d75_lnum.asn -outfmt 11
+d75_jn_11	-archive in/d75_jn.asn -outfmt 11
+d75_ttl_11	-archive in/d75_ttl.asn -outfmt 11
+d75_ttl_gb_11	-archive in/d75_ttl_gb.asn -outfmt 11
+d75_ttlr_11	-archive in/d75_ttlr.asn -outfmt 11
+d75_let_11	-archive in/d75_let.asn -outfmt 11
+d75_let_gb_11	-archive in/d75_let_gb.asn -outfmt 11
+d75_letr_11	-archive in/d75_letr.asn -outfmt 11
+d75_threet_11	-archive in/d75_threet.asn -outfmt 11
+d75_threetm_11	-archive in/d75_threetm.asn -outfmt 11
+d75_acc_v3ne_11	-archive in/d75_acc_v3ne.asn -outfmt 11
+d75_acc_v3ner_11	-archive in/d75_acc_v3ner.asn -outfmt 11
+d75_acc_v23_11	-archive in/d75_acc_v23.asn -outfmt 11
+d75_acc_v3e3_11	-archive in/d75_acc_v3e3.asn -outfmt 11
+d75_acc_v3e3r_11	-archive in/d75_acc_v3e3r.asn -outfmt 11
+d75_xid2_11	-archive in/d75_xid2.asn -outfmt 11
 # Rows x76c_bp_own1_0 and x76c_bp_own1_6 (line RG-XT item X7-6c, agent I6c-14 of ad-RG-XT-68, 2026-12-15): NCBI BLAST+ 2.17.0 blast_formatter (the official release build on the local machine), each run twice with identical bytes under unshare -rn, BLAST_USAGE_REPORT=false. in/x76c_bp_own1.asn = ../fixtures/db_search/db.x76.blastp.own_lcl.p1.f11.out, NCBI's archive of `blastp -subject ../db_search/x76/kcp.fa -query ../db_search/x76/qpp_own_lcl_1.faa -evalue 1e-10 -parse_deflines -outfmt 11` (manifest row db.x76.blastp.own_lcl.p1.f11), which LOSAT writes byte for byte since X7-6c: NCBI's scope finds the subject record lcl|kco1 as the query lcl|kco1 by its own id, so the archive holds the query's Bioseq (title `q own_lcl pos1`) in that record's place, and the formatter's subject lines read that Bioseq.
 x76c_bp_own1_0	-archive in/x76c_bp_own1.asn -outfmt 0
 x76c_bp_own1_6	-archive in/x76c_bp_own1.asn -outfmt 6

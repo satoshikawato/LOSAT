@@ -1,0 +1,1 @@
+Error: the pairwise and query-anchored output formats (0 to 4) of a BLAST archive with a subject id that names no -subject Bioseq of the request, or several are not supported by LOSAT's BLAST_FORMATTER

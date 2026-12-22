@@ -843,7 +843,7 @@ struct RefusedRow {
 const WITHOUT_END: i32 = -1;
 
 /// The rows that LOSAT refuses by name.
-const REFUSED_ROWS: [RefusedRow; 176] = [
+static REFUSED_ROWS: [RefusedRow; 187] = [
     // A Seq-id of the archive's alignments that the database lacks (a subject's, or a row's
     // query): NCBI asks its servers, which fails here (`unshare -rn`) with posts; its exit status
     // is the row's.
@@ -1669,6 +1669,101 @@ const REFUSED_ROWS: [RefusedRow; 176] = [
         ncbi_status: 0,
         ncbi_err: "",
         losat_err: "under another of these three types",
+    },
+    // Two -subject Bioseqs of other titles and letters whose different ids NCBI matches to each
+    // other (`lcl id 5` and `lcl str "5"`, a general tag as a number and as a string,
+    // `gb|AB000011.3|` and `gb|AB000011.3|LOCUSY`), which the Seq-aligns name in both forms:
+    // every lookup of either form finds the Bioseq that the run's first lookup of the two found
+    // (the `-subject` Bioseqs are a scope of their own that the formatter's scope takes by
+    // `AddScope`), an order of the run's lookups that LOSAT does not model; the archive format
+    // writes each place as the Bioseq that its best id finds, which depends on that order too.
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_lnum_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_lnum_6sl",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_lnumr_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_lnumr_6sl",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_gnum_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_gnum_6sl",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_accn_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_accn_6sl",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_accnr_0",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_accnr_6sl",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a subject id that names no -subject Bioseq of the request, or several",
+    },
+    RefusedRow {
+        program: "blast_formatter",
+        name: "d75_lnum_11",
+        kind: "NotCovered",
+        ncbi_status: 0,
+        ncbi_err: "",
+        losat_err: "a -subject Bioseq whose best id names several -subject Bioseqs of the request",
     },
     // A discontinuous Seq-align (Disc-seg) past the subjects of the description table
     // (`-num_descriptions 0`): only NCBI's alignment display reads it, and shows it.

@@ -573,7 +573,10 @@ fn build_request_endpoints<'a>(
             }
             EmitSubject::Database(name)
         }
-        None => EmitSubject::Sequences(search.request.subject.bioseqs()),
+        None => EmitSubject::Sequences(tabular::archived_subjects(
+            &search.request.subject.bioseqs(),
+            located.format,
+        )?),
     };
 
     Ok(Endpoints {

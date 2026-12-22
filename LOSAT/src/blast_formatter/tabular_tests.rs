@@ -946,7 +946,6 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
         let id = id(text);
         subject_finds(
             &scope_index(subjects),
-            &OnceCell::new(),
             subjects,
             &OwnKeys::of(&id),
             &id,
@@ -977,7 +976,12 @@ fn a_subject_id_without_a_version_finds_the_highest_version() {
 /// `-subject` Bioseqs of one Seq-id that are not equal (another title, other letters), in either
 /// order, the scope finds the first added, for the id itself, for the same id without its version
 /// and for another database's form of it (`gb||LOCUSY` and `emb||LOCUSY`; `gb|AB000011.3|`,
-/// `gb|AB000011|` and `emb|AB000011.3|`, one handle).
+/// `gb|AB000011|` and `emb|AB000011.3|`, one handle), also where the later one holds another id
+/// that a lookup finds it by (`lcl|b`). Two that hold two handles of one id that NCBI matches to
+/// each other (`lcl id 5` and `lcl str "5"`, `gb|AB000011.3|` and `gb|AB000011.3|LOCUSY`, a
+/// general tag in its two forms) are several: NCBI finds the Bioseq of the run's first lookup of
+/// either form (probe archives `lnum`, `lnumr`, `accn`, `accnr`, `gnum` of the review of PR #2182),
+/// whose order LOSAT does not model (`subject_holding_own_handle`).
 #[test]
 fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
     use crate::report::serial::asn_input::Names;
@@ -1000,6 +1004,15 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
         seq(v3, "MKVL"),
         seq(v3, "MKVA"),
         seq(e3, "MKVC"),
+        seq("local id 5", "MKVL"),
+        seq("local str \"5\"", "MKVA"),
+        seq(
+            "genbank { name \"LOCUSY\", accession \"AB000011\", version 3 }",
+            "MKVA",
+        ),
+        seq("general { db \"XDB\", tag id 7 }", "MKVL"),
+        seq("general { db \"XDB\", tag str \"7\" }", "MKVA"),
+        seq("genbank { name \"LOCUSY\" }, local str \"b\"", "MKVA"),
     ];
     let text = format!("Bioseq-set ::= {{ seq-set {{ {} }} }}", seqs.join(", "));
     let (value, posts) = read_document(text.as_bytes(), named::BIOSEQ_SET, Names::STRATEGY);
@@ -1012,23 +1025,28 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
             Bioseq::of(item.choice().1)
         })
         .collect();
-    let finds = |at: &[usize], text: &str| {
+    let finds_id = |at: &[usize], id: &ParsedSeqId| {
         let subjects: Vec<Bioseq<'_>> = at.iter().map(|&at| bioseqs[at]).collect();
+        subject_finds(
+            &scope_index(&subjects),
+            &subjects,
+            &OwnKeys::of(id),
+            id,
+            NameBlockers::Unknown,
+        )
+    };
+    let finds = |at: &[usize], text: &str| {
         let id = seq_id_from_text(
             text.as_bytes(),
             crate::seqid::accguide::parse_flags::ANY_RAW,
             &mut |_| {},
         )
         .unwrap();
-        subject_finds(
-            &scope_index(&subjects),
-            &OnceCell::new(),
-            &subjects,
-            &OwnKeys::of(&id),
-            &id,
-            NameBlockers::Unknown,
-        )
+        finds_id(at, &id)
     };
+    // The first id of the Bioseq `of`, found among the Bioseqs `at`.
+    let finds_first_id_of =
+        |at: &[usize], of: usize| finds_id(at, bioseqs[of].ids().next().unwrap());
     for id in ["gb||LOCUSY", "emb||LOCUSY"] {
         assert_eq!(finds(&[0, 1], id), Ok(Some(Finds::One(0))), "{id}");
         assert_eq!(finds(&[1, 0], id), Ok(Some(Finds::One(0))), "{id}");
@@ -1040,6 +1058,28 @@ fn the_scope_finds_the_first_added_of_two_unequal_subject_bioseqs_of_one_id() {
         assert_eq!(finds(&[4, 3], id), Ok(Some(Finds::One(0))), "{id}");
         assert_eq!(finds(&[3, 4, 5], id), Ok(Some(Finds::One(0))), "{id}");
         assert_eq!(finds(&[5, 3], id), Ok(Some(Finds::One(0))), "{id}");
+    }
+    // A later Bioseq of the handle found first by an id of its own: the handle is still the first
+    // added one's (probe archive `xo`).
+    assert_eq!(finds(&[0, 11], "lcl|b"), Ok(Some(Finds::One(1))));
+    assert_eq!(finds(&[0, 11], "gb||LOCUSY"), Ok(Some(Finds::One(0))));
+    // One Bioseq of the id: found, as before.
+    assert_eq!(finds_first_id_of(&[6], 6), Ok(Some(Finds::One(0))));
+    assert_eq!(finds_first_id_of(&[6, 6], 6), Ok(Some(Finds::One(0))));
+    // Two handles that NCBI matches to each other, in two Bioseqs: several, in either order.
+    for (a, b) in [(6, 7), (3, 8), (9, 10)] {
+        for of in [a, b] {
+            assert_eq!(
+                finds_first_id_of(&[a, b], of),
+                Ok(Some(Finds::Several)),
+                "{a} {b} {of}"
+            );
+            assert_eq!(
+                finds_first_id_of(&[b, a], of),
+                Ok(Some(Finds::Several)),
+                "{a} {b} {of}"
+            );
+        }
     }
 }
 
@@ -1097,7 +1137,6 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
         let id = id(text);
         subject_finds(
             &scope_index(&subjects),
-            &OnceCell::new(),
             &subjects,
             &OwnKeys::of(&id),
             &id,
@@ -1113,8 +1152,8 @@ fn a_subject_found_by_a_weak_key_alone_takes_the_exact_rule_of_the_pair() {
     assert_eq!(finds(&[0], "lcl|AB12"), Ok(Some(Finds::One(0))));
     // Where the lookup knows the handles (line RG-F3 item WKF, `ScopeBioseqs::with_blockers`),
     // they decide: with none of the prefix in the name's tree, the Bioseq of the name is found
-    // (two that are not equal hold its one handle: the first added, whose ids, as every added
-    // Bioseq's, the scope resolved at its add, line WQA-AR item D75), and `gb|AB34|` there
+    // (two that are not equal hold its one handle: the first added, line WQA-AR item D75,
+    // `subject_holding_own_handle`), and `gb|AB34|` there
     // (another Bioseq's, a query's or a Seq-align's) blocks it.
     let gb = crate::seqid::mask_handle::handle_tree(&id("gb||X"));
     let open = UnpackedAccessions::in_trees(1 << gb, []);

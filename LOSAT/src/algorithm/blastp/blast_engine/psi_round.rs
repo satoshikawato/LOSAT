@@ -2862,18 +2862,21 @@ fn run_queries(
         // The loop of FASTA queries resets the scope after each query; psiblast's PSSM query
         // (`-in_pssm`, `-in_msa`) is added outside it and never reset
         // (`report_write::scope_reset_after_batch`). The batch's end, after its last call has
-        // handed on its loads: the one check of its dropped queries' Seq-ids against them
+        // handed on its loads: the one check of its dropped queries' Seq-ids against them, and
+        // against the loads of deltablast's domain loader of `-show_domain_hits`
         // (`BlastpDatabase::refuse_dropped_loads`), whose reports NCBI makes after this, then the
         // scope's reset.
         if let Some(database) = subject_source
             .database()
             .filter(|_| super::report_write::scope_reset_after_batch(args))
         {
+            let side = args.delta.as_deref().and_then(|delta| delta.scope_domain());
             if let Err(refusal) = database.refuse_dropped_loads(
                 &args.dropped_queries,
                 batches.searched_span(first_query),
                 Vec::new,
                 true,
+                side.as_deref().map(|side| side.database()),
             ) {
                 // The refusal of the XML2 and JSON reports alone (line RG item X7-2h). Formats
                 // that have all failed alone end the call here, as each one's run alone ended

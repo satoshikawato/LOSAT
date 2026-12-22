@@ -3498,7 +3498,9 @@ pub(super) fn reads_records_by_rank(format_plans: &[BlastpReport]) -> bool {
 }
 
 /// The domain database's records of a call: the subjects whose Seq-align id NCBI's scope finds in
-/// it, and a domain section's subjects that the scope asks `-db`'s loader for.
+/// it, and a domain section's subjects that the scope asks `-db`'s loader for. The domain loader's
+/// loads of both go to the run's record (`DroppedQueries::note_domain_loads`), which the end of a
+/// run's one batch checks its dropped queries against.
 fn call_domain_records(
     args: &ResolvedBlastpArgs,
     listed_titles: &Option<database::ListedTitles<'_>>,
@@ -3525,6 +3527,7 @@ fn call_domain_records(
                 } else {
                     Vec::new()
                 };
+                let mut loads = Vec::new();
                 let shown = titles.domain_shown(
                     reported_lists,
                     (&call_reads.prefetched, &after),
@@ -3532,7 +3535,9 @@ fn call_domain_records(
                         side.database(),
                         database.expect("listed titles are a database's"),
                     ),
+                    &mut loads,
                 )?;
+                args.dropped_queries.note_domain_loads(loads);
                 (!shown.0.is_empty() || !shown.1.is_empty())
                     .then(|| DomainRecords::of(side, shown, reported_lists, call_reads))
             }
@@ -3541,10 +3546,13 @@ fn call_domain_records(
             // section's own loads is the domain database's as before.
             (None, Some(titles)) => match scope_next {
                 Some(main) => {
+                    let mut loads = Vec::new();
                     let records = titles.section_shown(
                         reported_lists,
                         (database.expect("listed titles are a database's"), main),
+                        &mut loads,
                     )?;
+                    args.dropped_queries.note_domain_loads(loads);
                     (!records.is_empty()).then_some(DomainRecords {
                         side: None,
                         records,

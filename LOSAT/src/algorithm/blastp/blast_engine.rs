@@ -7620,7 +7620,8 @@ fn held_report_maker(
 /// call hands on, for each batch of the run that its queries are of, the OIDs that it loads for
 /// that batch (`loads`, `ReportedPrefetch::dropped_loads`, by rank of the call's `titles`), and
 /// where the call holds its batches whole (`ends_batch`: not a round call of psiblast or
-/// deltablast, whose batches `psi_round::run_queries` ends) the batch ends here.
+/// deltablast, whose batches `psi_round::run_queries` ends) the batch ends here, with the check
+/// of deltablast's domain database of `-show_domain_hits` (`DeltaRun::scope_domain`).
 #[cold]
 #[inline(never)]
 fn refuse_dropped_loads(
@@ -7633,12 +7634,14 @@ fn refuse_dropped_loads(
     let Some(database) = database else {
         return Ok(());
     };
+    let side = args.delta.as_deref().and_then(DeltaRun::scope_domain);
     for (batch, ranks) in loads {
         database.refuse_dropped_loads(
             &args.dropped_queries,
             batch.clone(),
             || titles.map_or_else(Vec::new, |titles| titles.loaded_oids(ranks)),
             ends_batch,
+            side.as_deref().map(|side| side.database()),
         )?;
     }
     Ok(())
@@ -13811,9 +13814,14 @@ fn pass_subjects(
         report_prep::note_generated_ids(Some(&mut titles), hit_lists, batch_scopes);
         let found = titles.found_keys(hit_lists, &[]);
         let (records, ordinals) = match args.delta.as_deref().and_then(DeltaRun::scope_domain) {
-            Some(side) => {
-                titles.domain_shown(hit_lists, (&[], &[]), (side.database(), database))?
-            }
+            // The call's own step records the domain loader's loads
+            // (`report_prep::call_domain_records`).
+            Some(side) => titles.domain_shown(
+                hit_lists,
+                (&[], &[]),
+                (side.database(), database),
+                &mut Vec::new(),
+            )?,
             None => Default::default(),
         };
         let domain = |rank: usize| {

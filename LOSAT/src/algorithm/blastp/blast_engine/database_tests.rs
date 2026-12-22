@@ -2569,6 +2569,7 @@ fn the_domain_loaders_take_the_answers_of_the_one_x_get_oid_front_end() {
             (0, None, &id),
             &refuse,
             &mut faults,
+            None,
         )?;
         assert!(faults.is_empty(), "{text}");
         assert!(lookup.take_utf8().is_none(), "{text}");

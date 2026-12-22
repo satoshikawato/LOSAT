@@ -1156,55 +1156,116 @@ fn class_keys(text: &TextseqId) -> impl Iterator<Item = u64> + '_ {
 /// first lookup that needs it, so that an archive whose ids its keys tell apart makes none.
 #[derive(Debug, Default)]
 pub(crate) struct AddedHandles {
-    /// The first Bioseq with each handle, by the handle's key.
-    keys: HandleKeys,
+    /// The first Bioseq with each handle, each slot the handle's key and the Bioseq.
+    keys: HandleKeys<(u64, usize)>,
     /// The Bioseqs with a text id of each accession or name (`class_keys`), in the order added.
     classes: FxHashMap<u64, Vec<usize>>,
 }
 
-/// Items under the keys of their `CSeq_id_Handle`s (`hash_handle_bytes` of the `mask_handle_key`
-/// bytes): the first item of each key, and the first item of each other handle whose key an
-/// earlier handle took, as a key is only a hash of the handle, which two handles may share. The
-/// one form in which [`AddedHandles`] and [`HandleSet`] find a handle by its key, the item
-/// confirmed by the handle itself (a Bioseq whose ids hold the handle; the handle's bytes).
-#[derive(Debug, Default)]
-struct HandleKeys {
-    /// The first item of each key.
-    exact: FxHashMap<u64, usize>,
-    /// The first item of each handle whose key an earlier other handle has in `exact`, in the
-    /// order added; empty but for such a pair.
-    collided: Vec<(u64, usize)>,
+/// A slot of [`HandleKeys`]: an item, or [`HandleSlot::EMPTY`].
+trait HandleSlot: Copy {
+    /// The slot that holds no item (no item is it).
+    const EMPTY: Self;
+
+    /// Whether the slot holds no item.
+    fn is_empty(&self) -> bool;
 }
 
-impl HandleKeys {
-    /// The first item under `key` (`exact`'s, then `collided`'s, in the order added) for which
-    /// `holds` (whether the item holds the handle sought) is true.
-    fn holder(&self, key: u64, holds: impl FnMut(&usize) -> bool) -> Option<usize> {
-        let &first = self.exact.get(&key)?;
-        std::iter::once(first)
-            .chain(
-                self.collided
-                    .iter()
-                    .filter(|&&(other, _)| other == key)
-                    .map(|&(_, item)| item),
-            )
-            .find(holds)
-    }
+/// The start of a handle in [`HandleSet`]'s bytes: below `usize::MAX`, as a `Vec`'s length is at
+/// most `isize::MAX`.
+impl HandleSlot for usize {
+    const EMPTY: Self = usize::MAX;
 
-    /// Adds `item`, whose handle no item under `key` holds ([`HandleKeys::holder`]): in `exact`
-    /// where the key is new, else in `collided`.
-    fn add(&mut self, key: u64, item: usize) {
-        if let std::collections::hash_map::Entry::Vacant(first) = self.exact.entry(key) {
-            first.insert(item);
-        } else {
-            self.collided.push((key, item));
+    fn is_empty(&self) -> bool {
+        *self == usize::MAX
+    }
+}
+
+/// A key and a Bioseq of [`AddedHandles`]: the Bioseq's number below `usize::MAX`, as it numbers
+/// a Bioseq held in memory.
+impl HandleSlot for (u64, usize) {
+    const EMPTY: Self = (0, usize::MAX);
+
+    fn is_empty(&self) -> bool {
+        self.1 == usize::MAX
+    }
+}
+
+/// Items under the keys of their `CSeq_id_Handle`s (`hash_handle_bytes` of the `mask_handle_key`
+/// bytes), each found by its key and confirmed by the handle itself, as a key is only a hash of
+/// the handle, which two handles may share: the one form in which [`AddedHandles`] (a Bioseq
+/// whose ids hold the handle) and [`HandleSet`] (the handle's bytes) find a handle by its key.
+/// An open-addressing table: a power of two of slots (none until an item is added), each an item
+/// or empty; an item is in the first empty slot from its key's (the key's low bits, then the next
+/// slots: linear probing), and at most 7/8 of the slots are full, so that a lookup ends at an empty
+/// slot and finds the items of one key in the order added. A slot holds only what its owner needs
+/// to tell the item's key again when the table grows: [`HandleSet`]'s holds the start of the
+/// handle's bytes, whose hash is the key; [`AddedHandles`]'s holds the key beside the Bioseq (a
+/// Bioseq has a handle for each of its ids).
+#[derive(Debug, Default)]
+struct HandleKeys<S> {
+    /// The slots: none, or a power of two of them.
+    slots: Vec<S>,
+    /// The number of full slots.
+    len: usize,
+}
+
+impl<S: HandleSlot> HandleKeys<S> {
+    /// The first item of `key`, in the order added, for which `holds` is true. `holds` is asked of
+    /// each item from the key's slot to the first empty one, items of other keys among them.
+    fn holder(&self, key: u64, mut holds: impl FnMut(S) -> bool) -> Option<S> {
+        let mask = self.slots.len().checked_sub(1)?;
+        let mut at = key as usize & mask;
+        loop {
+            let slot = self.slots[at];
+            if slot.is_empty() {
+                return None;
+            }
+            if holds(slot) {
+                return Some(slot);
+            }
+            at = (at + 1) & mask;
         }
     }
 
-    /// Empties the keys, keeping what they allocated.
+    /// Adds `item` under `key` (an item whose handle no item of the key holds,
+    /// [`HandleKeys::holder`]); `key_of` tells the key of each item held where the table grows.
+    fn add(&mut self, key: u64, item: S, key_of: impl FnMut(S) -> u64) {
+        if self.len >= self.slots.len() - self.slots.len() / 8 {
+            self.grow(key_of);
+        }
+        self.place(key, item);
+        self.len += 1;
+    }
+
+    /// Writes `item` in the first empty slot from `key`'s.
+    fn place(&mut self, key: u64, item: S) {
+        let mask = self.slots.len() - 1;
+        let mut at = key as usize & mask;
+        while !self.slots[at].is_empty() {
+            at = (at + 1) & mask;
+        }
+        self.slots[at] = item;
+    }
+
+    /// Doubles the slots (8 at first) and moves each item to the first empty slot from its key's
+    /// (`key_of`). The items are moved from an empty slot on, so that each run of full slots moves
+    /// from its start and the items of one key stay in the order added.
+    fn grow(&mut self, mut key_of: impl FnMut(S) -> u64) {
+        let size = (self.slots.len() * 2).max(8);
+        let old = std::mem::replace(&mut self.slots, vec![S::EMPTY; size]);
+        let from = old.iter().position(|slot| slot.is_empty()).unwrap_or(0);
+        for &slot in old[from..].iter().chain(&old[..from]) {
+            if !slot.is_empty() {
+                self.place(key_of(slot), slot);
+            }
+        }
+    }
+
+    /// Empties the table, keeping its slots.
     fn clear(&mut self) {
-        self.exact.clear();
-        self.collided.clear();
+        self.slots.fill(S::EMPTY);
+        self.len = 0;
     }
 }
 
@@ -1213,16 +1274,17 @@ impl HandleKeys {
 /// A set of `CSeq_id_Handle`s, two of them one where NCBI's are (`operator==`: the same packed
 /// number and info, the same `mask_handle_key` bytes), as `CSAM_Headers::AddSequence` keeps the
 /// handles of a run's `@SQ` lines (`report::sam`). Each handle's bytes are kept once, after their
-/// length, in one buffer, found by the handle's key ([`HandleKeys`]) and compared whole: two
-/// handles whose keys are equal are two handles where their bytes differ. Nothing is allocated
-/// until a handle is added. The set keeps the bytes because a search holds no other copy: the
-/// references of SAM's default mode are queries, which a search drops batch by batch, and an
-/// `@SQ` line's name does not tell its handle (`gb|AF000001.1|`, `gb|AF000001.1|NAME` and
-/// `lcl|AF000001.1` are three handles named `AF000001.1`).
+/// length, in one buffer, found by the handle's key ([`HandleKeys`], whose slot is the start of the
+/// handle in the buffer) and compared whole: two handles whose keys are equal are two handles
+/// where their bytes differ. Nothing is allocated until a handle is added. The set keeps the bytes
+/// because a search holds no other copy: the references of SAM's default mode are queries, which a
+/// search drops batch by batch, and an `@SQ` line's name does not tell its handle
+/// (`gb|AF000001.1|`, `gb|AF000001.1|NAME` and `lcl|AF000001.1` are three handles named
+/// `AF000001.1`).
 #[derive(Debug, Default)]
 pub(crate) struct HandleSet {
-    /// The handles by their keys, each item the start of the handle in `bytes`.
-    keys: HandleKeys,
+    /// The handles by their keys, each slot the start of a handle in `bytes`.
+    keys: HandleKeys<usize>,
     /// Each handle's length (LEB128) and bytes, in the order added.
     bytes: Vec<u8>,
 }
@@ -1233,18 +1295,18 @@ impl HandleSet {
     /// neither accession nor name, whose every `GetHandle` is a new handle; a `giim` id, whose
     /// handle depends on the giim ids looked up before it).
     pub(crate) fn insert(&mut self, id: &ParsedSeqId) -> Option<bool> {
-        with_handle_key(id, |handle| {
-            self.insert_handle(hash_handle_bytes(handle), handle)
-        })
+        with_handle_key(id, |handle| self.insert_handle(handle, hash_handle_bytes))
     }
 
-    /// Adds the handle whose `mask_handle_key` bytes are `handle` under the key `key`; whether
-    /// the set did not hold it.
-    fn insert_handle(&mut self, key: u64, handle: &[u8]) -> bool {
+    /// Adds the handle whose `mask_handle_key` bytes are `handle`, the key of each handle `key_of`
+    /// of its bytes (`hash_handle_bytes`; a test's own, to give handles one key); whether the set
+    /// did not hold it.
+    fn insert_handle(&mut self, handle: &[u8], key_of: impl Fn(&[u8]) -> u64) -> bool {
+        let key = key_of(handle);
         let bytes = &self.bytes;
         if self
             .keys
-            .holder(key, |&start| stored_handle(bytes, start) == handle)
+            .holder(key, |start| stored_handle(bytes, start) == handle)
             .is_some()
         {
             return false;
@@ -1257,7 +1319,9 @@ impl HandleSet {
         }
         self.bytes.push(len as u8);
         self.bytes.extend_from_slice(handle);
-        self.keys.add(key, start);
+        let bytes = &self.bytes;
+        self.keys
+            .add(key, start, |start| key_of(stored_handle(bytes, start)));
         true
     }
 
@@ -1267,11 +1331,11 @@ impl HandleSet {
         self.bytes.clear();
     }
 
-    /// The memory that the set holds (its entries and bytes), for the tests of what a run
+    /// The bytes that the set holds (its slots and handles), for the tests of what a run
     /// allocates.
     #[cfg(test)]
     pub(crate) fn capacity(&self) -> usize {
-        self.keys.exact.capacity() + self.keys.collided.capacity() + self.bytes.capacity()
+        self.keys.slots.capacity() * std::mem::size_of::<usize>() + self.bytes.capacity()
     }
 }
 
@@ -1333,9 +1397,8 @@ impl AddedHandles {
     }
 
     /// Adds the Bioseq `item` (not below a Bioseq added before) with the handle `handle` (its
-    /// `mask_handle_key` bytes) under the key `key` (`HandleKeys::add`): where the key is new, or
-    /// where `item` is not the key's first Bioseq and no Bioseq under the key holds the handle
-    /// (another handle has the key).
+    /// `mask_handle_key` bytes) under the key `key` (`HandleKeys::add`): where neither `item` nor a
+    /// Bioseq whose ids hold the handle is under the key (the key is new, or another handle has it).
     fn add_handle<'j, I>(
         &mut self,
         key: u64,
@@ -1345,8 +1408,12 @@ impl AddedHandles {
     ) where
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
-        if self.keys.exact.get(&key) != Some(&item) && self.holder(key, handle, ids_of).is_none() {
-            self.keys.add(key, item);
+        let taken = self.keys.holder(key, |(other, at)| {
+            other == key
+                && (at == item || ids_of(at).into_iter().any(|held| has_handle(held, handle)))
+        });
+        if taken.is_none() {
+            self.keys.add(key, (key, item), |(other, _)| other);
         }
     }
 
@@ -1357,11 +1424,14 @@ impl AddedHandles {
     where
         I: IntoIterator<Item = &'j ParsedSeqId>,
     {
-        self.keys.holder(key, |&item| {
-            ids_of(item)
-                .into_iter()
-                .any(|held| has_handle(held, handle))
-        })
+        self.keys
+            .holder(key, |(other, item)| {
+                other == key
+                    && ids_of(item)
+                        .into_iter()
+                        .any(|held| has_handle(held, handle))
+            })
+            .map(|(_, item)| item)
     }
 
     /// The Bioseq that NCBI's scope finds for the id `id`, where the keys find several (`None`

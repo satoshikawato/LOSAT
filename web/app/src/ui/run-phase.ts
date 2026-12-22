@@ -1,7 +1,8 @@
 // The words of a run that has not finished (RunStatus.vue). A run that prints the command line's help or version in place of a
 // search (`RunSnapshot.prints`, line WQA's D14) runs no search, so its status says "Printing" and its warning "the run" (line
 // WQA's D20 round 3, 2026-11-23).
-import type { RunStatus } from '../domain/run';
+import type { AnyRunView, AppState, FormatJobView } from '../application/coordinator';
+import { isTerminal, type RunStatus } from '../domain/run';
 
 const LABELS: Readonly<Record<RunStatus, string>> = {
   queued: 'Waiting',
@@ -20,7 +21,43 @@ export function phaseLabel(status: RunStatus, printed: boolean, tool = false): s
   return LABELS[status];
 }
 
+/**
+ * How much of its input a tool run has read (`ToolRunView.inputRead`), beside its time. Once it has read every byte it still
+ * works (makeblastdb ends its last volume and its files are kept), so the whole input is said to be read, not the run to be at 100%.
+ */
+export function inputReadWords(percent: number): string {
+  return percent < 100 ? `${percent}% of the input read` : 'all of the input read';
+}
+
 /** What closing or reloading the tab ends while the run has not finished. */
 export function tabWarning(printed: boolean, tool = false): string {
   return `Closing or reloading this tab ends the ${printed || tool ? 'run' : 'search'}`;
+}
+
+/**
+ * What waits for the engine waits for (runs, the outputs made from runs' archives and the self-test take it one at a time):
+ * the self-test, the output being made (`Waiting for outfmt 5 of run 3`), else the run that has it (`Waiting for run 3`);
+ * undefined when none has it.
+ */
+export function waitingFor(runs: readonly AnyRunView[], formats: readonly FormatJobView[] | undefined, selfTest?: AppState['selfTest']): string | undefined {
+  if (selfTest !== undefined) return 'Waiting for the self-test';
+  const making = formats?.find((job) => job.startedAt !== undefined);
+  if (making !== undefined) return `Waiting for outfmt ${making.value} of run ${making.runNumber}`;
+  const run = runs.find((other) => !isTerminal(other.status) && other.status !== 'queued');
+  return run === undefined ? undefined : `Waiting for run ${run.snapshot.number}`;
+}
+
+/**
+ * What `Make database` waits for (MakeDatabase.vue), else undefined ("Making the database…"): what has the engine
+ * (`waitingFor`) while the job's run is queued, and also from the press, before the job has a run, since a run asked for while
+ * anything has the engine is queued (`Coordinator.enqueueTool`). The job has its run from the step that queues it (`onQueued`),
+ * so what has the engine before is never its own run. Once its run has the engine, it waits for nothing.
+ */
+export function makeDatabaseWaiting(
+  job: { readonly runId?: string; readonly queued?: true },
+  app: Pick<AppState, 'runs' | 'formats' | 'selfTest'>,
+): string | undefined {
+  if (job.queued !== true && job.runId !== undefined) return undefined;
+  const words = waitingFor(app.runs, app.formats, app.selfTest);
+  return job.queued === true ? (words ?? 'Waiting') : words;
 }

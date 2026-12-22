@@ -426,8 +426,9 @@ fn the_posts_of_the_title_reads_come_where_the_serial_writer_reads_the_titles() 
         flushes: false,
     };
     let mut decodes = crate::report::query_warnings::TitleDecodes::default();
-    decodes.insert(5, b"D5\n".to_vec());
-    decodes.insert(7, b"D7a\nD7b\n".to_vec());
+    let ((p5, d5), (p7, d7)) = (title_posts(&["D5"]), title_posts(&["D7a", "D7b"]));
+    decodes.insert(5, p5);
+    decodes.insert(7, p7);
     let before: Vec<crate::report::diag_log::Posts> = [b"W0\n", b"W1\n", b"W2\n"]
         .map(|lines| crate::report::diag_log::Posts::of_lines(lines.to_vec()))
         .into();
@@ -472,13 +473,13 @@ fn the_posts_of_the_title_reads_come_where_the_serial_writer_reads_the_titles() 
     };
     let serial = run(None);
     assert!(
-        serial.starts_with(
-            "W0\nhead 0 subjects 3\nD5\nD5\nline 5\nline 2\nD7a\nD7b\nD7a\nD7b\nline 7\n"
-        ),
+        serial.starts_with(&format!(
+            "W0\nhead 0 subjects 3\n{d5}{d5}line 5\nline 2\n{d7}{d7}line 7\n"
+        )),
         "{serial}"
     );
-    assert!(serial.contains("D5\nsubject 5\n"), "{serial}");
-    assert!(serial.contains("D7a\nD7b\nsubject 7\n"), "{serial}");
+    assert!(serial.contains(&format!("{d5}subject 5\n")), "{serial}");
+    assert!(serial.contains(&format!("{d7}subject 7\n")), "{serial}");
     assert!(
         !serial.contains("D2") && serial.contains("\nsubject 2\n"),
         "{serial}"
@@ -1067,4 +1068,25 @@ fn the_parallel_writer_inserts_into_the_stream_what_the_serial_writer_inserts() 
             .unwrap();
         }
     }
+}
+
+/// The posts of one read of a title (`TitleDecodes` holds posts, whose texts are made where they
+/// are written), one for each of `names`, which each text names, and those texts.
+fn title_posts(names: &[&str]) -> (crate::report::serial::encoder::ReplacedPosts, String) {
+    use crate::report::serial::encoder::{ReplacedChar, ReplacedPosts, StreamPosition};
+    let posts = ReplacedPosts::new(
+        "blastp",
+        names
+            .iter()
+            .map(|name| ReplacedChar {
+                trace: name.to_string(),
+                byte: 1,
+                position: StreamPosition::Byte(0),
+                string: std::sync::Arc::from(&[][..]),
+                fixed: 0,
+            })
+            .collect(),
+    );
+    let text = String::from_utf8(posts.text()).unwrap();
+    (posts, text)
 }

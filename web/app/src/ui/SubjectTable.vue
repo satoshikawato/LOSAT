@@ -6,11 +6,13 @@
 // table has cells empty to the eye, which say why in their title and to screen readers), its
 // length, and its ID last (NCBI's Accession). Sorting uses the engine's numbers; ties keep the
 // engine's order.
-import { computed, onMounted, ref, watch } from 'vue';
-import type { ResultsBrowser, ResultsState } from '../application/results';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import type { ResultsBrowser, ResultsState, SubjectEntry } from '../application/results';
 import { headingTitle } from '../domain/outfmt0';
 import type { SubjectSortKey } from '../domain/result-index';
+import { headerPieces, widestTexts } from './column-width';
 import { formatCount } from './format';
+import { SORT_MARKS } from './sort-mark';
 import SortButton from './SortButton.vue';
 import { focusPressed } from './useSideScroll';
 import VirtualRows from './VirtualRows.vue';
@@ -37,36 +39,6 @@ function onScroll(position: number): void {
   props.results.requestHeadings(props.state.subjects.slice(position, position + 2 * MAX_ROWS).map((s) => s.sIdx));
 }
 
-/**
- * The Subject ID column is as wide as its longest value at the table's type (within 10ch and 24ch
- * in styles.css; a longer ID ends in an ellipsis and has its title), so that the Description has
- * the spare width (W4b screen review L8). Only the longest IDs by their count of letters are
- * measured.
- */
-const idWidth = ref<string>();
-let measurer: CanvasRenderingContext2D | null | undefined;
-function measureIds(): void {
-  const element = scroller.value;
-  if (element === undefined) return;
-  measurer ??= document.createElement('canvas').getContext('2d');
-  if (measurer === null) return;
-  const subjects = props.state.subjects;
-  let longest = 0;
-  for (const subject of subjects) longest = Math.max(longest, subject.first.sseqid.length);
-  const style = getComputedStyle(element);
-  measurer.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
-  let width = 0;
-  let measured = 0;
-  for (const subject of subjects) {
-    if (subject.first.sseqid.length < longest - 4) continue;
-    width = Math.max(width, measurer.measureText(subject.first.sseqid).width);
-    if (++measured === 64) break;
-  }
-  idWidth.value = `${Math.ceil(width) + 1}px`;
-}
-onMounted(measureIds);
-watch(() => props.state.subjects, measureIds, { flush: 'post' });
-
 /** The cells of the values of NCBI's table: the `data-field` of each and its value in `text`. */
 const SCORE_CELLS = [
   ['maxscore', 'max_score'],
@@ -77,6 +49,82 @@ const SCORE_CELLS = [
 ] as const;
 /** The title of those cells, and their words for screen readers, where NCBI's table has no row for the subject (`text` null). */
 const NO_ROW = "No value: NCBI's table writes no row for this subject.";
+
+/**
+ * The columns of numbers and the Subject ID are as wide as the widest of their texts in the run
+ * (the Subject ID since W4b screen review L8): the cells' values as the rows show them, and the
+ * pieces of the header that stay whole (its words; for a header that sorts, its last word with
+ * either sort mark, so that a sort does not move the columns). Each column is measured in a hidden
+ * copy of the header's labels and of a row's cells, at their type, from the longest texts by their
+ * count of letters (widestTexts), plus 1 px. A canvas cannot measure them: it has no tabular digits
+ * ("1100" is 26 px there and 36 px in the cells, in Chromium). The Subject ID column is held within
+ * 10ch and 24ch in styles.css (a longer ID ends in an ellipsis and has its title); a number is never
+ * cut, so the table scrolls sideways where the numbers do not fit. The Description has the rest.
+ */
+const MEASURED: readonly (readonly [field: string, text: (subject: SubjectEntry) => string | undefined])[] = [
+  ['order', (subject) => String(subject.order)],
+  ...SCORE_CELLS.map(([field, key]) => [field, (subject: SubjectEntry) => subject.values?.text?.[key]] as const),
+  ['length', (subject) => formatCount(subject.length)],
+  ['sseqid', (subject) => subject.first.sseqid],
+];
+const MARKS = [SORT_MARKS.ascending, SORT_MARKS.descending];
+const widths = ref<Record<string, string>>({});
+/** The table was hidden (`v-show`) when it was to be measured: it is measured when it is shown. */
+let unmeasured = false;
+function measureColumns(): void {
+  const element = scroller.value;
+  if (element === undefined) return;
+  unmeasured = element.getClientRects().length === 0;
+  if (unmeasured) return;
+  const probe = document.createElement('div');
+  probe.className = 'column-probe';
+  probe.setAttribute('aria-hidden', 'true');
+  const head = probe.appendChild(document.createElement('div'));
+  head.className = 'table-head';
+  const row = probe.appendChild(document.createElement('div'));
+  row.className = 'table-row';
+  const add = (parent: HTMLElement, text: string, num: boolean): HTMLElement => {
+    const span = parent.appendChild(document.createElement('span'));
+    if (num) span.className = 'num';
+    span.textContent = text;
+    return span;
+  };
+  const spans = MEASURED.map(([field, text]) => {
+    const header = element.querySelector<HTMLElement>(`.table-head > [data-col="${field}"]`);
+    const label = header === null ? [] : headerPieces(headerLabel(header), header.querySelector('.sort-button') === null ? [] : MARKS);
+    return [
+      field,
+      [...label.map((piece) => add(head, piece, false)), ...widestTexts(props.state.subjects, text).map((value) => add(row, value, field !== 'sseqid'))],
+    ] as const;
+  });
+  element.append(probe);
+  const measured = Object.fromEntries(
+    spans.map(([field, list]) => [`--w-${field}`, `${Math.ceil(Math.max(0, ...list.map((span) => span.getBoundingClientRect().width))) + 1}px`]),
+  );
+  probe.remove();
+  widths.value = measured;
+}
+/** A header's label as it reads, without its sort mark (aria-hidden). */
+function headerLabel(header: HTMLElement): string {
+  const copy = header.cloneNode(true) as HTMLElement;
+  for (const hidden of copy.querySelectorAll('[aria-hidden="true"]')) hidden.remove();
+  return copy.textContent ?? '';
+}
+let observer: ResizeObserver | undefined;
+onMounted(() => {
+  measureColumns();
+  observer = new ResizeObserver(() => {
+    if (unmeasured) measureColumns();
+  });
+  if (scroller.value !== undefined) observer.observe(scroller.value);
+  // A face of Inter that arrives later changes the texts' widths.
+  document.fonts.addEventListener('loadingdone', measureColumns);
+});
+onUnmounted(() => {
+  observer?.disconnect();
+  document.fonts.removeEventListener('loadingdone', measureColumns);
+});
+watch(() => props.state.subjects, measureColumns, { flush: 'post' });
 
 function description(sIdx: number, inOutfmt0: boolean): string {
   if (!inOutfmt0) return 'not in outfmt 0';
@@ -99,7 +147,7 @@ function description(sIdx: number, inOutfmt0: boolean): string {
       role="grid"
       aria-label="Subjects"
       :aria-rowcount="state.subjects.length + 1"
-      :style="{ '--row-gutter': `${gutter}px`, '--id-width': idWidth }"
+      :style="{ '--row-gutter': `${gutter}px`, ...widths }"
     >
       <div class="table-head subject-grid" role="row" aria-rowindex="1">
         <SortButton class="num-head" data-col="order" label="#" sort-key="order" :sort="state.subjectSort" scope="subject" @sort="sortBy" />

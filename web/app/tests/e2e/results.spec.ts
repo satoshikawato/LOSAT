@@ -418,23 +418,26 @@ async function expectSelected(page: Page, id: string, sIdx: number): Promise<voi
 /**
  * At the desktop size a table fits its pane (S13 screen review H1, M1): it does not scroll
  * sideways or say that it does, a value that its column cuts has its full text in its title, the
- * coordinates, frames and orientation are not cut, and the header of a column of right-aligned
- * values ends where its values end. The table is in the tab shown.
+ * coordinates, frames and orientation of the HSPs and the numbers of the Descriptions are not cut,
+ * and the header of a column of right-aligned values ends where its values end. The table is in
+ * the tab shown.
  */
 async function expectTableFits(page: Page, table: 'subject-table' | 'hsp-table'): Promise<void> {
   const scroll = tableLocator(page, table).locator('.table-scroll');
   const [scrollWidth, clientWidth] = await scroll.evaluate((element) => [element.scrollWidth, element.clientWidth]);
   expect(scrollWidth, `${table} scrolls sideways`).toBeLessThanOrEqual(clientWidth);
-  const report = await scroll.evaluate((element) => {
+  // The cells that are never cut: the HSPs' ranges, frames and orientation; the Descriptions' numbers.
+  const whole = table === 'hsp-table' ? ['query', 'subject', 'frames', 'orientation'] : SUBJECT_NUMBER_COLUMNS;
+  const report = await scroll.evaluate((element, whole) => {
     const cells = [...element.querySelectorAll<HTMLElement>('.table-row [data-field]')];
     const untitled = cells
       .filter((cell) => cell.scrollWidth > cell.clientWidth && cell.title.replace(/\s/g, '') !== (cell.textContent ?? '').replace(/\s/g, ''))
       .map((cell) => `${cell.dataset['field']}: ${cell.textContent}`);
     const cut = cells
-      .filter((cell) => ['query', 'subject', 'frames', 'orientation'].includes(cell.dataset['field']!) && cell.scrollWidth > cell.clientWidth)
+      .filter((cell) => whole.includes(cell.dataset['field']!) && cell.scrollWidth > cell.clientWidth)
       .map((cell) => `${cell.dataset['field']}: ${cell.textContent}`);
     return { untitled, cut };
-  });
+  }, whole);
   expect(report, table).toEqual({ untitled: [], cut: [] });
   expect(await misalignedHeaders(page, table)).toEqual([]);
 }
@@ -562,6 +565,80 @@ function columnsInView(page: Page, table: 'subject-table' | 'hsp-table'): Promis
         .sort((a, b) => a.rect.left - b.rect.left)
         .map(({ col }) => col);
     });
+}
+
+/**
+ * The Descriptions' columns of numbers, each as wide as the widest of its values in the run and of
+ * its header's words (SubjectTable's measureColumns): no value is cut, at any width.
+ */
+const SUBJECT_NUMBER_COLUMNS = ['order', 'maxscore', 'totalscore', 'querycover', 'evalue', 'pident', 'length'];
+
+/** The values of the Descriptions' columns of numbers that their column cuts, in the rows drawn. */
+function cutSubjectValues(page: Page): Promise<string[]> {
+  return tableLocator(page, 'subject-table')
+    .locator('.table-scroll')
+    .evaluate(
+      (element, fields) =>
+        [...element.querySelectorAll<HTMLElement>('.table-row')].flatMap((row) =>
+          fields.flatMap((field) => {
+            const cell = row.querySelector<HTMLElement>(`[data-field="${field}"]`)!;
+            return cell.scrollWidth > cell.clientWidth ? [`${field}: #${row.dataset['order']}'s "${cell.textContent}" is cut`] : [];
+          }),
+        ),
+      SUBJECT_NUMBER_COLUMNS,
+    );
+}
+
+/**
+ * What of the Descriptions is not whole with the table at rest (scrolled to its start): of the five
+ * key columns (#, Subject ID, Max Score, E value, Per. Ident), a header or a cell of the rows drawn
+ * that reaches past the table's box; of these and the other columns of numbers, a word of a header
+ * that breaks or reaches past its header, a sort mark that is not on the line of its header's last
+ * word, and a value that its column cuts. The Subject ID column holds 12ch (the caller checks it); a
+ * longer ID ends in an ellipsis.
+ */
+async function keyColumnsCut(page: Page): Promise<string[]> {
+  const scroll = tableLocator(page, 'subject-table').locator('.table-scroll');
+  await scroll.evaluate((element) => (element.scrollLeft = 0));
+  const cut = await scroll.evaluate((element, numbers) => {
+    const key = ['order', 'sseqid', 'maxscore', 'evalue', 'pident'];
+    const left = element.getBoundingClientRect().left + element.clientLeft;
+    const right = left + element.clientWidth;
+    const outside = (box: DOMRect) => box.left < left - 0.5 || box.right > right + 0.5;
+    const px = (value: number) => value.toFixed(1);
+    const rows = [...element.querySelectorAll<HTMLElement>('.table-row')];
+    const range = document.createRange();
+    const cut: string[] = [];
+    for (const col of new Set([...key, ...numbers])) {
+      const inView = key.includes(col);
+      const head = element.querySelector<HTMLElement>(`.table-head [data-col="${col}"]`)!;
+      const headBox = head.getBoundingClientRect();
+      if (inView && outside(headBox)) cut.push(`${col}: the header ends at ${px(headBox.right)}, the box at ${px(right)}`);
+      // The header's words, in order, each with the top of its line.
+      const lines: { word: string; top: number }[] = [];
+      const walker = document.createTreeWalker(head, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
+          range.setStart(node, word.index);
+          range.setEnd(node, word.index + word[0].length);
+          const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+          const tops = new Set(rects.map((rect) => Math.round(rect.top)));
+          const end = inView ? Math.min(headBox.right, right) : headBox.right;
+          if (tops.size !== 1 || rects.some((rect) => rect.left < headBox.left - 0.5 || rect.right > end + 0.5)) cut.push(`${col}: the header's "${word[0]}" is not whole`);
+          lines.push({ word: word[0], top: Math.round(rects[0]?.top ?? NaN) });
+        }
+      }
+      const mark = lines.findIndex(({ word }) => word === '▲' || word === '▼');
+      if (mark > 0 && lines[mark]!.top !== lines[mark - 1]!.top) cut.push(`${col}: the sort mark is not on the line of "${lines[mark - 1]!.word}"`);
+      if (!inView) continue;
+      for (const row of rows) {
+        const cellBox = row.querySelector<HTMLElement>(`[data-field="${col}"]`)!.getBoundingClientRect();
+        if (outside(cellBox)) cut.push(`${col}: #${row.dataset['order']} ends at ${px(cellBox.right)}, the box at ${px(right)}`);
+      }
+    }
+    return cut;
+  }, SUBJECT_NUMBER_COLUMNS);
+  return [...cut, ...(await cutSubjectValues(page))];
 }
 
 /** The orientation that an HSP's outfmt 6 coordinates give (ABI v2 §8), or undefined when only its frames could. */
@@ -2593,6 +2670,10 @@ test('over a thousand subjects: the Descriptions show a subject chosen in the Do
   await page.keyboard.press('End');
   await expect(byOrder(1100)).toBeFocused();
   await expect(byOrder(1100)).toBeInViewport();
+  // At 1280 px the # column holds the 4-digit row numbers whole, and each column of numbers its
+  // values (the # column was 4ch, and cut "1100" to "11…").
+  expect(page.viewportSize()?.width).toBe(1280);
+  expect(await cutSubjectValues(page)).toEqual([]);
   await page.keyboard.press('Enter');
   await expect(byOrder(1100)).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('grid', { name: 'Subjects' })).toHaveAttribute('aria-rowcount', '1101');
@@ -2668,6 +2749,9 @@ test('narrow screens: the results are no wider than the screen; "Run LOSAT" open
       return row.querySelector<HTMLElement>('[data-field="sseqid"]')!.getBoundingClientRect().width - twelve;
     });
   expect(subjectWidth).toBeGreaterThanOrEqual(-0.5);
+  // At rest the five key columns are whole in the table's box, headers and values (each column of
+  // numbers is as wide as its widest value in the run); the table scrolls sideways for the rest.
+  expect(await keyColumnsCut(page)).toEqual([]);
   /**
    * The table's sideways scroll after a click on a row (W4 screen review middle 2: Firefox scrolled
    * it). The mouse presses the row where it is in view: Playwright's click() would first scroll the

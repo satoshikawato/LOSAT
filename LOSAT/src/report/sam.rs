@@ -284,6 +284,59 @@ pub struct SamSequence<'a> {
     /// The length of the whole Bioseq (`GetBioseqLength`, also where a range was searched;
     /// [`SubjectPos`]: NCBI's `TSeqPos`, widened for subjects of 2^32 letters or more).
     pub length: SubjectPos,
+    /// The database sequence whose Bioseq handle NCBI's formatter gets empty for the record's
+    /// Seq-align id (`ParsedSubject::empty_handle`); `None` for a Bioseq that the scope gets.
+    pub empty_handle: Option<EmptyHandle<'a>>,
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-235
+/// A subject whose Bioseq handle is empty (`ParsedSubject::empty_handle`, line DBID item
+/// pdbblank): as the target, `AddRow` writes no clip after its range (it reads no
+/// `GetBioseqLength`) and, with `SQ`, an `N` for each letter of its range; as the reference
+/// (`SR`), NCBI stops with a null pointer exception where `AddRow` lists it in `@SQ`
+/// (`refseq.GetBioseqLength()` of the empty handle), which LOSAT refuses after the records
+/// before it ([`SamDocument::query`]).
+#[derive(Clone, Copy, Debug)]
+pub struct EmptyHandle<'a> {
+    /// The subject's parsed Seq-ids.
+    pub subject: &'a crate::report::db_subject::ParsedSubject,
+    /// Its OID, for LOSAT's refusal.
+    pub oid: crate::seqdb::Oid,
+}
+
+impl<'a> EmptyHandle<'a> {
+    /// The empty handle of the database sequence `oid` whose parsed Seq-ids are `subject`, where
+    /// NCBI's formatter gets no Bioseq for its Seq-align id (`ParsedSubject::empty_handle`) and
+    /// the scope finds no query's Bioseq for it (`found`).
+    pub fn of(
+        subject: Option<&'a crate::report::db_subject::ParsedSubject>,
+        found: bool,
+        oid: crate::seqdb::Oid,
+    ) -> Option<Self> {
+        subject
+            .filter(|subject| !found && subject.empty_handle())
+            .map(|subject| EmptyHandle { subject, oid })
+    }
+
+    /// LOSAT's refusal where the records name this subject as a reference (`SR`) of `program`.
+    fn reference_refusal(self, program: &str) -> anyhow::Error {
+        crate::report::tabular::row_stop_refusal(
+            crate::report::tabular::RowStop {
+                subject: 0,
+                kind: crate::report::tabular::RowStopKind::Refused(
+                    crate::report::tabular::RowRefusal::EmptyHandleReference,
+                ),
+                lineless: false,
+            },
+            crate::report::tabular::failed_database_subject(
+                self.oid,
+                None,
+                Some(self.subject),
+                false,
+            ),
+            program,
+        )
+    }
 }
 
 /// The Seq-id, searched length and range start of a query or a subject.
@@ -710,7 +763,9 @@ impl SamDocument {
     /// `SortHspByMasterStartAscending`), each record's reference listed in `@SQ` the first time it
     /// is seen. A record that threw (`Rendered::stop`, an index into `stops`) ends the query there
     /// with its exception, after its reference is listed (`AddRow` lists it before it reads the
-    /// letters): the records before it stay in the document.
+    /// letters): the records before it stay in the document. With `SR` a reference whose Bioseq
+    /// handle is empty (`EmptyHandle`) ends the query in the same way before it is listed (LOSAT's
+    /// refusal of NCBI's null pointer exception).
     fn add_rows(
         &mut self,
         query: &SamSequence<'_>,
@@ -741,7 +796,14 @@ impl SamDocument {
         }
         for row in &scratch.rows {
             if self.spec.subject_as_reference {
-                self.list_reference(&subjects[row.subject], &mut scratch.name);
+                let reference = &subjects[row.subject];
+                // NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-187
+                // `AddRow` reads the length of the reference's Bioseq for its `@SQ` line before it
+                // makes the record: the null pointer of an empty handle (`EmptyHandle`).
+                if let Some(empty) = reference.empty_handle {
+                    return Err(empty.reference_refusal(self.program_name));
+                }
+                self.list_reference(reference, &mut scratch.name);
             }
             if let Some(stop) = row.stop() {
                 return Err(stops.swap_remove(stop));
@@ -962,6 +1024,8 @@ impl SamDocument {
             (subject, query)
         };
         let target_length = target.length;
+        // An empty handle (`EmptyHandle`): no clip after the range, `N` letters.
+        let empty_handle = target.empty_handle.is_some();
         let mut clip_front: Option<i64> = None;
         let mut clip_back: Option<i64> = None;
         if tgt_range.0 > 0 {
@@ -971,7 +1035,7 @@ impl SamDocument {
                 clip_front = Some(tgt_range.0);
             }
         }
-        if tgt_range.1 < target_length {
+        if !empty_handle && tgt_range.1 < target_length {
             if reverse {
                 clip_front = Some(target_length - tgt_range.1);
             } else {
@@ -988,7 +1052,11 @@ impl SamDocument {
         // `length - to` wraps past the stop and nothing is (an empty SEQ, not `*`).
         let want_letters = self.spec.sequence;
         scratch.letters.clear();
-        if want_letters {
+        if want_letters && empty_handle {
+            // `string(tgt_rg.GetLength(), 'N')`: the range of an aligned target is never empty.
+            let count = (tgt_range.1 - tgt_range.0).max(0) as usize;
+            scratch.letters.resize(count, b'N');
+        } else if want_letters {
             let row = if subject_ref {
                 SamRow::Query
             } else {

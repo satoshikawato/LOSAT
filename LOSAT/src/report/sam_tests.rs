@@ -86,6 +86,7 @@ fn document(
         key: SamKey::Own(0),
         index: 0,
         length: 60,
+        empty_handle: None,
     };
     let subject = SamSequence {
         record: SamId::Subject(SubjectRecord {
@@ -97,6 +98,7 @@ fn document(
         key: SamKey::Own(0),
         index: 0,
         length: 100,
+        empty_handle: None,
     };
     let mut document = SamDocument::new(spec, "2.17.0+", cl.map(<[u8]>::to_vec));
     document
@@ -264,6 +266,7 @@ fn query_seq(index: usize, id: &'static str) -> SamSequence<'static> {
         key: SamKey::Own(index as u64),
         index,
         length: 60,
+        empty_handle: None,
     }
 }
 
@@ -278,6 +281,7 @@ fn subject_seq(index: usize, id: &'static str) -> SamSequence<'static> {
         key: SamKey::Own(index as u64),
         index,
         length: 100,
+        empty_handle: None,
     }
 }
 
@@ -355,6 +359,92 @@ fn the_default_mode_sorts_a_querys_records_stably_by_start_then_evalue() {
     assert_eq!(
         scores,
         ["AS:i:11", "AS:i:12", "AS:i:13", "AS:i:14", "AS:i:15"]
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/objtools/format/sam_formatter.cpp:179-235
+// A subject whose Bioseq handle is empty (`EmptyHandle`, line DBID item pdbblank): as the target,
+// no clip after its range (NCBI reads no `GetBioseqLength`) and, with `SQ`, an `N` for each letter
+// of its range; as the reference (`SR`), NCBI's `@SQ` line reads the length of the empty handle
+// (a null pointer exception): LOSAT refuses there, after the records before it.
+#[test]
+fn a_subject_with_an_empty_handle_has_no_back_clip_n_letters_and_stops_as_a_reference() {
+    use crate::seqid::model::ObjectId;
+    use crate::seqid::ParsedSeqId;
+    let ops = [GapEditOp::Sub(10)];
+    let blank = crate::report::db_subject::ParsedSubject::no_bioseq(ParsedSeqId::Local(
+        ObjectId::Str(b"blank".to_vec()),
+    ));
+    assert!(blank.empty_handle());
+    let empty = SamSequence {
+        empty_handle: EmptyHandle::of(
+            Some(&blank),
+            false,
+            crate::seqdb::OidMap::unrestricted().oid(4),
+        ),
+        ..subject_seq(1, "Subject_2")
+    };
+    assert!(empty.empty_handle.is_some());
+    // The scope finds a query's Bioseq for the id: not empty.
+    assert!(EmptyHandle::of(
+        Some(&blank),
+        true,
+        crate::seqdb::OidMap::unrestricted().oid(4)
+    )
+    .is_none());
+    let subjects = [subject_seq(0, "Subject_1"), empty];
+    let hsps = [
+        hsp((0, 10), (5, 15), 1, 10, &ops),
+        HspRecord {
+            subject: 1,
+            ..hsp((20, 30), (5, 15), 1, 10, &ops)
+        },
+    ];
+    let records = |spec: &str| {
+        let mut document = SamDocument::new(SamSpec::parse(spec), "2.17.0+", None);
+        let added = document.query(
+            &run_record(),
+            &query_seq(0, "Query_1"),
+            &subjects,
+            &hsps,
+            &mut Fixed,
+        );
+        let mut out = Vec::new();
+        document.finish(&mut out).unwrap();
+        (added, String::from_utf8(out).unwrap())
+    };
+    let (added, text) = records("SQ");
+    added.unwrap();
+    let rows: Vec<Vec<&str>> = text
+        .lines()
+        .filter(|line| !line.starts_with('@'))
+        .map(|line| line.split('\t').collect())
+        .collect();
+    // The subject that the scope gets: both clips; the empty handle: the front clip only.
+    assert_eq!((rows[0][0], rows[0][5]), ("Subject_1", "5H10M85H"));
+    assert_eq!((rows[1][0], rows[1][5]), ("Subject_2", "5H10M"));
+    assert!(
+        rows[0][9].len() == 10 && !rows[0][9].contains('N'),
+        "{text}"
+    );
+    assert_eq!(rows[1][9], "NNNNNNNNNN");
+    // `SR`: the first record's reference is listed and its record kept, then the stop.
+    let (added, text) = records("SR");
+    let error = added.unwrap_err().to_string();
+    assert!(
+        error.contains("at the @SQ line of the subject as a SAM reference (SR)"),
+        "{error}"
+    );
+    assert!(
+        error.starts_with("database sequence 4 has the Seq-align id lcl|blank"),
+        "{error}"
+    );
+    assert!(text.contains("@SQ\tSN:Subject_1\tLN:100\n"), "{text}");
+    assert!(!text.contains("Subject_2"), "{text}");
+    assert_eq!(
+        text.lines().filter(|line| !line.starts_with('@')).count(),
+        1,
+        "{text}"
     );
 }
 
@@ -666,6 +756,7 @@ fn tbx_document(hsps: &[HspRecord<'_>]) -> (String, usize) {
         key: SamKey::Own(0),
         index: 0,
         length: 600,
+        empty_handle: None,
     };
     let subject = |index: usize, id: &'static str| SamSequence {
         record: SamId::Subject(SubjectRecord {
@@ -677,6 +768,7 @@ fn tbx_document(hsps: &[HspRecord<'_>]) -> (String, usize) {
         key: SamKey::Own(index as u64),
         index,
         length: 700,
+        empty_handle: None,
     };
     let subjects = [subject(0, "Subject_1"), subject(1, "Subject_2")];
     let mut document = SamDocument::new(SamSpec::default(), "2.17.0+", None)
@@ -824,6 +916,7 @@ fn a_subject_past_int4_has_its_positions_and_clips_as_values() {
                 key: SamKey::Own(0),
                 index: 0,
                 length: 60,
+                empty_handle: None,
             };
             let subject = SamSequence {
                 record: SamId::Subject(SubjectRecord {
@@ -835,6 +928,7 @@ fn a_subject_past_int4_has_its_positions_and_clips_as_values() {
                 key: SamKey::Own(0),
                 index: 0,
                 length,
+                empty_handle: None,
             };
             let hsp = HspRecord {
                 s_offset: start,
@@ -980,6 +1074,7 @@ fn reference<'a>(length: SubjectPos, id: SeqId<'a>, key: SamKey) -> SamSequence<
         key,
         index: 0,
         length,
+        empty_handle: None,
     }
 }
 
@@ -1221,6 +1316,7 @@ fn the_sq_lines_deduplicate_parsed_ids_by_seq_id_handle() {
             key: SamKey::Own(index as u64),
             index,
             length: 60,
+            empty_handle: None,
         };
         document
             .query(&run_record(), &query, &subjects, &hsps, &mut NoLetters)

@@ -21,8 +21,8 @@ use crate::report::record::{
     HspRecord, QueryNames, RunRecord, SubjectNames, SubjectRecord, NO_USE_THIS_SEQID,
 };
 use crate::report::sam::{
-    database_reference, fasta_sam_id, record_reference, FoundLetters, SamDocument, SamFinds, SamId,
-    SamKey, SamLetters, SamRow, SamSequence,
+    database_reference, fasta_sam_id, record_reference, EmptyHandle, FoundLetters, SamDocument,
+    SamFinds, SamId, SamKey, SamLetters, SamRow, SamSequence,
 };
 use crate::report::shown_bioseq::FoundBioseq;
 
@@ -82,10 +82,11 @@ pub(crate) fn add_blastn_sam<'s>(
             let s_idx = hsp_list.hsps[0].s_idx as usize;
             let subject = sam_subjects.len() as u32;
             let seen = (finds.of)(q_idx, s_idx);
-            let ((id, key), offset) = match subjects {
+            let ((id, key), offset, empty_handle) = match subjects {
                 SubjectNames::Records(records) => (
                     record_reference(&records[s_idx], seen, s_idx),
                     subject_placements.remap_offset(subject_kept, q_idx, s_idx) as i32,
+                    None,
                 ),
                 // A sequence with parsed Seq-ids is named by an id of its Bioseq
                 // (`ParsedSubject::sam_id`), or of the query's that the scope finds for it.
@@ -94,15 +95,14 @@ pub(crate) fn add_blastn_sam<'s>(
                     oids,
                     parsed,
                     ..
-                } => (
-                    database_reference(
-                        parsed.get(s_idx).and_then(Option::as_deref),
-                        seen,
-                        oids,
-                        ordinals[s_idx],
-                    ),
-                    0,
-                ),
+                } => {
+                    let parsed = parsed.get(s_idx).and_then(Option::as_deref);
+                    (
+                        database_reference(parsed, seen, oids, ordinals[s_idx]),
+                        0,
+                        EmptyHandle::of(parsed, seen.is_some(), oids.oid(ordinals[s_idx])),
+                    )
+                }
             };
             let (searched_length, length) = match seen {
                 Some(bioseq) => {
@@ -121,6 +121,7 @@ pub(crate) fn add_blastn_sam<'s>(
                 key,
                 index: s_idx,
                 length: length as SubjectPos,
+                empty_handle,
             });
             for hsp in &hsp_list.hsps {
                 debug_assert_eq!(hsp.s_idx as usize, s_idx, "one subject per HSP list");
@@ -160,6 +161,7 @@ pub(crate) fn add_blastn_sam<'s>(
             key: SamKey::Own((queries_before + q_idx) as u64),
             index: q_idx,
             length: length as SubjectPos,
+            empty_handle: None,
         };
         if found_subjects.is_empty() {
             document.query(&run, &query, &sam_subjects, &hsp_records, letters)?;

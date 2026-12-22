@@ -54,6 +54,7 @@ jobs:
           python3 LOSAT/tests/check_crate_test_files.py --root .
           python3 LOSAT/tests/check_inline_test_modules.py --root .
           python3 LOSAT/tests/check_tests_in_ci.py --root .
+          python3 -I LOSAT/tests/check_github_yaml.py --root .
           python3 LOSAT/tests/check_fp_contract.py source
           python3 -I LOSAT/tests/check_pd_numbers.py --root .
           python3 -I LOSAT/tests/check_decision_fragments.py --root .

@@ -15,6 +15,7 @@ import { test } from './support/test';
 import { exampleById, exampleQuery } from '../../src/domain/examples';
 import { BUILD_HAS_ENGINE } from './support/browser';
 import { bandBelow, deletes, holdDeletes, narrowUntilBelow, sentenceBelow } from './support/delete-gate';
+import { lineSettled, workEnded } from './support/download-line';
 import { reload } from './support/navigate';
 import { E2E_ORIGIN } from './support/origin';
 import { openSearch, program, settled } from './support/search';
@@ -141,7 +142,9 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   const backend = await page.getByTestId('storage-status').getAttribute('data-backend');
   console.log(`examples on the ${backend} store`);
   const note = page.getByTestId('example-refseq-16s-bacteria-note');
+  await lineSettled(note);
   await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
+  await lineSettled(page.getByTestId('example-refseq-its-fungi-note'));
   await expect(page.getByTestId('example-refseq-its-fungi-note')).toHaveText('Downloads 3.0 MB from ftp.ncbi.nlm.nih.gov');
   await page.getByTestId('query-input').fill('>old\nACGT\n');
   expect(away).toEqual([]);
@@ -150,6 +153,7 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   // copy, never that it opens one (dev said "Opening the saved copy…"; round 3 of #2023).
   await page.evaluate(noteRecorder, 'example-refseq-16s-bacteria-note');
   await page.getByTestId('example-refseq-16s-bacteria').click();
+  await lineSettled(note);
   await expect(page.getByTestId('query-input')).toHaveValue(exampleQuery(SIXTEEN_S, 'blastn'));
   await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna', { timeout: 60_000 });
   await settled(page, 'subject');
@@ -172,17 +176,20 @@ test('an Example downloads its set only when asked; the saved copy loads again w
   await recordNotes(page, 'example-refseq-16s-bacteria-note');
   await reload(page);
   await page.getByTestId('storage-status').getAttribute('data-backend');
+  await lineSettled(note);
   await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
   // The texts as they are: the size and its unit are joined by a no-break space, which toHaveText reads as a space.
   expect(await notesSeen(page)).toEqual(['Looking for a saved copy…', 'Saved in this browser (2026-10-27, 111\u00a0bytes)']);
   // Pressed with the copy known to be saved, the line says that it opens it.
   await page.getByTestId('example-refseq-16s-bacteria').click();
+  await lineSettled(note);
   await settled(page, 'subject');
   await expect(page.getByTestId('subject-source-0')).toContainText('bacteria.16SrRNA.fna', { timeout: 60_000 });
   expect(away).toEqual([SIXTEEN_S.url]);
   expect((await notesSeen(page)).slice(2)).toContain('Opening the saved copy…');
 
   await page.getByTestId('example-refseq-16s-bacteria-delete').click();
+  await lineSettled(note);
   await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
   await expect(page.getByTestId('subject-source-0')).toHaveCount(0);
   await expect(page.getByTestId('example-refseq-16s-bacteria-delete')).toHaveCount(0);
@@ -210,6 +217,7 @@ for (const where of ['412 px', WIDEST]) {
     const row = page.getByTestId(`example-${id}-row`);
     const set = page.getByTestId(`example-${id}`);
     await set.click();
+    await lineSettled(note);
     await settled(page, 'subject');
     await expect(note).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
     const width = where === WIDEST ? await narrowUntilBelow(page, row) : 412;
@@ -248,6 +256,7 @@ for (const where of ['412 px', WIDEST]) {
     await expect(page.getByTestId(`example-${id}-cancel`)).toHaveCount(0);
     await expect(note).toHaveText('Deleting the saved copy…');
     await deletes(page, 'release', id);
+    await lineSettled(note);
     await expect(note).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
     await expect(set).not.toHaveAttribute('aria-disabled');
     const seen = await notesSeen(page);
@@ -273,10 +282,12 @@ for (const width of [412, 600]) {
     const note = page.getByTestId(`example-${id}-note`);
     const remove = page.getByTestId(`example-${id}-delete`);
     const offer = 'Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov';
+    await lineSettled(note);
     await expect(note).toHaveText(offer);
 
     await page.evaluate(placeRecorder, id);
     await page.getByTestId(`example-${id}`).click();
+    await lineSettled(note);
     await settled(page, 'subject');
     await expect(note).toHaveText(backend === 'opfs' ? /^Saved in this browser/ : offer);
     const download = await rowStates(page);
@@ -296,6 +307,7 @@ for (const width of [412, 600]) {
     await page.evaluate(placeRecorder, id);
     await page.getByTestId(`example-${id}`).click();
     await expect.poll(async () => (await rowStates(page)).map((state) => state.words)).toContain('Opening the saved copy…');
+    await lineSettled(note);
     await settled(page, 'subject');
     await expect(remove).toHaveCount(1);
     expectStill(await rowStates(page));
@@ -306,6 +318,7 @@ for (const width of [412, 600]) {
     await expect(note).toHaveText('Deleting the saved copy…');
     expectStill(await rowStates(page));
     await deletes(page, 'release', id);
+    await lineSettled(note);
     await expect(note).toHaveText(offer);
   });
 }
@@ -314,12 +327,15 @@ test('a failed download names the site and the status and leaves the boxes as th
   const away = await stubHosts(page);
   await openSearch(page);
   await program(page, 'blastp');
+  await lineSettled(page.getByTestId('example-uniprot-ecoli-k12-note'));
   await expect(page.getByTestId('example-uniprot-ecoli-k12-note')).toHaveText('Downloads 981.2 kB from rest.uniprot.org');
+  await lineSettled(page.getByTestId('example-pdbaa-note'));
   await expect(page.getByTestId('example-pdbaa-note')).toHaveText('Downloads 36.8 MB from ftp.ncbi.nlm.nih.gov');
   // toHaveText reads a no-break space as a space; the size and its unit are joined by one (line WQA's sweep, D9, 2026-11-19).
   expect(await page.getByTestId('example-pdbaa-note').textContent()).toBe('Downloads 36.8\u00a0MB from ftp.ncbi.nlm.nih.gov');
   await page.getByTestId('query-input').fill('>old\nMKV\n');
   await page.getByTestId('example-uniprot-ecoli-k12').click();
+  await lineSettled(page.getByTestId('example-uniprot-ecoli-k12-note'));
   await expect(page.getByTestId('example-error')).toHaveText('rest.uniprot.org answered HTTP 500: try again in a moment.');
   await expect(page.getByTestId('query-input')).toHaveValue('>old\nMKV\n');
   await expect(page.getByTestId('subject-source-0')).toHaveCount(0);
@@ -333,6 +349,7 @@ test("a damaged gzip body names the site and the engine's sentence, and leaves t
   await openSearch(page);
   await page.getByTestId('query-input').fill('>old\nACGT\n');
   await page.getByTestId('example-refseq-16s-bacteria').click();
+  await lineSettled(page.getByTestId('example-refseq-16s-bacteria-note'));
   await expect(page.getByTestId('example-error')).toHaveText(
     "The file from ftp.ncbi.nlm.nih.gov could not be decompressed ('bacteria.16SrRNA.fna.gz' is named .gz but is not gzip data (incomplete deflate stream); LOSAT reads a file named .gz through gzip).",
   );
@@ -349,10 +366,13 @@ test('Delete in one tab removes the subject source made from the copy in another
   await openSearch(a);
   test.skip((await a.getByTestId('storage-status').getAttribute('data-backend')) !== 'opfs', 'nothing is saved without OPFS');
   await a.getByTestId('example-refseq-16s-bacteria').click();
+  await lineSettled(a.getByTestId('example-refseq-16s-bacteria-note'));
   await settled(a, 'subject');
   await openSearch(b);
+  await lineSettled(b.getByTestId('example-refseq-16s-bacteria-note'));
   await expect(b.getByTestId('example-refseq-16s-bacteria-note')).toHaveText('Saved in this browser (2026-10-27, 111 bytes)');
   await b.getByTestId('example-refseq-16s-bacteria-delete').click();
+  await lineSettled(b.getByTestId('example-refseq-16s-bacteria-note'));
   await expect(a.getByTestId('subject-source-0')).toHaveCount(0);
   await expect(a.getByTestId('example-refseq-16s-bacteria-note')).toHaveText('Downloads 8.0 MB from ftp.ncbi.nlm.nih.gov');
 });
@@ -435,11 +455,15 @@ test("the saved copy goes to a folder that the user picks, or to the browser's d
   const folders = await page.evaluate(() => typeof (window as { showDirectoryPicker?: unknown }).showDirectoryPicker === 'function');
   console.log(`the copy goes to ${folders ? 'a folder' : 'the download'}`);
   await page.getByTestId('example-refseq-16s-bacteria').click();
+  await lineSettled(page.getByTestId('example-refseq-16s-bacteria-note'));
   await settled(page, 'subject');
   const save = page.getByTestId('example-refseq-16s-bacteria-save');
   if (folders) {
     await expect(save).toHaveText('Save to folder…');
     await save.click();
+    // The copy is written while Save and Delete are aria-disabled, from the press until the change that draws the note.
+    // The row is waited on, not Save: a copy found gone takes Save off the row, and the note below still fails at once.
+    await workEnded(page.getByTestId('example-refseq-16s-bacteria-row').filter({ hasNot: page.locator('[aria-disabled]') }));
     await expect(page.getByTestId('example-note')).toHaveText('Saved bacteria.16SrRNA.fna in picked.');
     const written = await page.evaluate(async () => {
       const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('picked');

@@ -517,6 +517,58 @@ fn a_subject_record_s_xml_ids_put_the_title_s_first_word_for_an_lcl_subject_id_a
     assert!(unaccessioned(&four));
 }
 
+// Line DBID item seqrank-junk: a record shown as a Bioseq of its ids (a `-parse_deflines`
+// record, a blast_formatter request's Bioseq) is made with the run's settled rank and read
+// nothing; each document's writing of the `Hit` ranks its ids (`HitRead`), so the run's first
+// read of an unreadable value fails there and gives the `catch`'s names (the Seq-align id), and a
+// later read the names. A record whose ids hold no `gi` reads nothing.
+#[test]
+fn a_bioseq_record_s_hit_reads_the_run_s_rank_where_a_document_writes_it() {
+    use crate::blastinput::fasta_reader::believed::BelievedIds;
+    use crate::seqid::rank::{enter, GiRank, RunRank};
+    // Read before the run: the reading of a record ranks its ids at input.
+    let believed = |text: &str| {
+        BelievedIds::new(
+            crate::seqid::parse::parse_ids(text.as_bytes(), 0, &mut |_| {})
+                .unwrap()
+                .into_iter()
+                .flatten()
+                .collect(),
+            crate::report::archive::bioseq::SeqLocStrand::Unknown,
+        )
+    };
+    let (gi, local) = (
+        believed("gi|123|lcl|Subject_1"),
+        believed("ref|NP_000001.1|lcl|Subject_3"),
+    );
+    let junk = crate::ncbi_str::string_to_int(b"junk", 0).unwrap_err();
+    let unreadable = GiRank::unreadable(
+        "SEQ_ID_PREFER_ACCESSION_OVER_GI",
+        "PreferAccessionOverGi",
+        junk,
+        GiRank::Default,
+    );
+    let _run = enter(RunRank::new(unreadable));
+    let title = b"myword rest of title";
+    let names = SubjectNames::of_believed(&gi, title, true).unwrap();
+    assert_eq!(names.id, b"gi|123|myword".to_vec());
+    assert_eq!(names.accession, b"Subject_1".to_vec());
+    assert!(names.read.is_some());
+    assert!(SubjectNames::of_believed(&local, b"w3 three", true)
+        .unwrap()
+        .read
+        .is_none());
+    let (shown, failed) = names.read_at_hit();
+    assert!(failed.is_some());
+    let caught = ParsedSubject::of_record(&gi, title).alignment_fasta();
+    assert_eq!(shown.id, caught);
+    assert_eq!(shown.descriptions.len(), 1);
+    assert_eq!(shown.descriptions[0].id, caught);
+    let (shown, failed) = names.xml2_read_at_hit();
+    assert!(failed.is_none());
+    assert_eq!(shown.descriptions[0].id, b"gi|123|myword".to_vec());
+}
+
 // Line PS item PS15b-7 (review r2-A S-r2A-2): the names that a held XML2 or JSON report keeps
 // until NCBI makes it (`HitNames::xml2_kept`) drop outfmt 5's `id`, `title` and `accession` where
 // the writer writes the `HitDescr` list in their place (a subject with parsed Seq-ids), and keep

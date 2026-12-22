@@ -328,6 +328,18 @@ impl SubjectNames {
             return Err(Refusal::ReadsPastEnd);
         }
         let xml_ids = subject.record_xml_ids(&title.text);
+        // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml_format.cpp:374-407
+        // The ids are ranked where each document writes the `Hit`, in the `try` whose `catch`
+        // writes the Seq-align id (`HitRead`): outfmt 5's `Hit_id`, and XML2's and JSON's one
+        // `HitDescr`, the first line of the walk.
+        let printed = xml_ids.printed;
+        let read = printed.reads().then(|| {
+            Box::new(HitRead {
+                outfmt5: printed,
+                xml2: Some((0, printed)),
+                caught: Self::of_unknown(subject.alignment_fasta()),
+            })
+        });
         // NCBI reference (598d8ae6): c++/src/algo/blast/format/blastxml2_format.cpp:393-406
         // The one XML2 `HitDescr` of a Bioseq without a Blast-def-line has the accession of the
         // best of its listed ids where that is not local (a database search's `Hit` writes the
@@ -352,7 +364,7 @@ impl SubjectNames {
             unloaded: false,
             lookup_throws: None,
             given_length: None,
-            read: None,
+            read,
         })
     }
 

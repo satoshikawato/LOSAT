@@ -7,7 +7,7 @@
 //! Each function appends to `out`; the strings are the bytes the reader gives (`seqid::ber`).
 
 use super::model::{ObjectId, ParsedSeqId, PatentNumber, PatentSeqId, PdbSeqId, TextseqId};
-use super::rank::{find_best, text_score_with, RankSource, Run};
+use super::rank::{find_best, text_score_with, RankSource};
 
 /// Appends `value` in decimal (`NStr::NumericToString`, `operator<<`;
 /// `utils::decimal::push_decimal`).
@@ -351,13 +351,8 @@ pub fn bare(id: &ParsedSeqId, out: &mut Vec<u8>) {
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:623-666
 /// `CAlignFormatUtil::GetSeqIdString` of a Bioseq with the ids `ids`, believing local ids (the
 /// registry's `LONG_SEQID`, which LOSAT refuses, unset): the `bare` label of the best id by
-/// `WorstRank` (`rank::text_score`); nothing without ids.
-pub fn seq_id_string<'a>(ids: impl IntoIterator<Item = &'a ParsedSeqId>, out: &mut Vec<u8>) {
-    crate::seqid::rank::unmigrated::infallible(seq_id_string_with(Run, ids, out));
-}
-
-/// `seq_id_string` with the rank of a `gi` of `rank` (`seqid::rank::RankSource`); `Err` before
-/// it writes where the rank fails.
+/// `WorstRank` (`rank::text_score`) with the rank of a `gi` of `rank`
+/// (`seqid::rank::RankSource`); nothing without ids. `Err` before it writes where the rank fails.
 pub fn seq_id_string_with<'a, R: RankSource>(
     rank: R,
     ids: impl IntoIterator<Item = &'a ParsedSeqId>,
@@ -372,13 +367,9 @@ pub fn seq_id_string_with<'a, R: RankSource>(
 // NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:155-189
 /// `CShowBlastDefline::GetSeqIdListString` of `ids` with `show_gi`: the first GI in FASTA form
 /// (with `show_gi`), then `|` and the FASTA form of the `Score`-best id unless that is the GI (a
-/// local id as its content, without `lcl|`): `gi|123456|ref|NP_000002.1|`, `myprot9`.
-pub fn seqid_list_string(ids: &[ParsedSeqId], show_gi: bool, out: &mut Vec<u8>) {
-    crate::seqid::rank::unmigrated::infallible(seqid_list_string_with(Run, ids, show_gi, out));
-}
-
-/// `seqid_list_string` with the rank of a `gi` of `rank` (`seqid::rank::RankSource`); `Err`
-/// before it writes where the rank fails.
+/// local id as its content, without `lcl|`): `gi|123456|ref|NP_000002.1|`, `myprot9`; with the
+/// rank of a `gi` of `rank` (`seqid::rank::RankSource`). `Err` before it writes where the rank
+/// fails.
 pub fn seqid_list_string_with<R: RankSource>(
     rank: R,
     ids: &[ParsedSeqId],

@@ -716,8 +716,8 @@ fn printings_of_forms_without_a_fixture() {
     assert_eq!(find_best(&[], text_score), None);
 }
 
-/// `GetSeqIdString` of a Bioseq's ids (`label::seq_id_string`): the bare label of the best id by
-/// `text_score`, nothing without ids.
+/// `GetSeqIdString` of a Bioseq's ids (`label::seq_id_string_with`): the bare label of the best
+/// id by `text_score`, nothing without ids.
 #[test]
 fn seq_id_string_is_the_bare_label_of_the_best_id() {
     let ids = |text: &str| -> Vec<ParsedSeqId> {
@@ -727,12 +727,17 @@ fn seq_id_string_is_the_bare_label_of_the_best_id() {
             .flatten()
             .collect()
     };
-    let string = |text: &str| with(|o| super::label::seq_id_string(&ids(text), o));
-    assert_eq!(string("gi|7|ref|NP_100001.1|"), "NP_100001.1");
-    assert_eq!(string("lcl|Query_1"), "Query_1");
+    let string = |ids: &[ParsedSeqId]| {
+        with(|o| {
+            let Ok(()) = super::label::seq_id_string_with(super::rank::Ranked::Default, ids, o);
+        })
+    };
+    let string_of = |text: &str| string(&ids(text)[..]);
+    assert_eq!(string_of("gi|7|ref|NP_100001.1|"), "NP_100001.1");
+    assert_eq!(string_of("lcl|Query_1"), "Query_1");
     // `GetBareId` writes a gi (as a prf or pir id) in its FASTA form.
-    assert_eq!(string("gi|7"), "gi|7");
-    assert_eq!(with(|o| super::label::seq_id_string(&[], o)), "");
+    assert_eq!(string_of("gi|7"), "gi|7");
+    assert_eq!(string(&[][..]), "");
 }
 
 // LOSAT's check that no two sequences of a database are taken for one (line DBID, ID4t fix 2b):

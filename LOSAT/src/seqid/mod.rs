@@ -13,7 +13,7 @@
 //! - `ber`: the BER decoding of a header record (`decode_full_set`), whose reader
 //!   `seqdb::header` shares for the ordinal ids of a database without parsed Seq-ids.
 //! - `label`: the printings (`fasta`, `content`, `format_label`, `bare`,
-//!   `seqid_list_string`, `first_gi`).
+//!   `seqid_list_string_with`, `first_gi`).
 //! - `mask_handle`: when two Seq-ids are one `CSeq_id_Handle` (what `makeblastdb -mask_data`
 //!   matches a mask to a sequence by, and the annotation index of a PSSM query keys its ranges
 //!   by), and the order of handles.

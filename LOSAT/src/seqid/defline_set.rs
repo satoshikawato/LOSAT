@@ -283,7 +283,7 @@ impl DeflineSet {
     // `PutTargetGiFirst` with -1 (the default `this_gi_first`) leaves the set as it is
     // (Blast_def_line_set.cpp:212-237).
     /// `CShowBlastDefline::GetBioseqHandleDeflineAndId` (outfmt 5 `Hit_id` and `Hit_def`):
-    /// the id list (`seqid_list_string`) of the first definition line with a title (of the
+    /// the id list (`seqid_list_string_with`) of the first definition line with a title (of the
     /// last one when none has a title), and that title followed by ` >[gi|N|]<fasta> <title>`
     /// for each later definition line with a title. `None` where a later definition line with a
     /// title (an empty one too) has no Seq-id: the walk throws there (the label of its null best
@@ -336,9 +336,13 @@ impl DeflineSet {
 // `all_tabular_ids`; 0 for a line without a Seq-id).
 /// The tabular id of `kind` of the id list `ids` (`s_GetSeqIdListString`): `Unknown` for an
 /// empty result. The subject fields (`sseqid`, `sacc`, `saccver`) take the ids of the subject
-/// Bioseq's definition line (`bioseq_defline`) after `seq_id_list`.
+/// Bioseq's definition line (`bioseq_defline`) after `seq_id_list`. Made with the run's settled
+/// rank (`seqid::rank::settled`), as it reads nothing: its callers are a search's query ids,
+/// whose ranks the reading of the query made where they hold a `gi`
+/// (`blastinput::fasta_reader::believed`), and LOSAT's check of whether a printed id shows a
+/// title's word (`report::db_subject::ParsedSubject::check_printed_word`), which prints nothing.
 pub fn tabular_id(ids: &[ParsedSeqId], kind: TabularId, out: &mut Vec<u8>) {
-    crate::seqid::rank::unmigrated::infallible(tabular_id_with(Run, ids, kind, out));
+    let Ok(()) = tabular_id_with(super::rank::settled(), ids, kind, out);
 }
 
 /// `tabular_id` with the rank of a `gi` of `rank` (`seqid::rank::RankSource`); `Err` before it

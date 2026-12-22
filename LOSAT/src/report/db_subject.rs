@@ -26,7 +26,7 @@ use crate::seqid::defline_set::{
 };
 use crate::seqid::model::PatentNumber;
 use crate::seqid::rank::{
-    find_best, text_score_with, unmigrated, PrintedRank, RankSource, Ranked, SubjectRank,
+    find_best, text_score_with, PrintedRank, RankSource, Ranked, SubjectRank,
 };
 use crate::seqid::{label, BlastDefline, DeflineSet, ParsedSeqId};
 
@@ -4934,6 +4934,9 @@ pub struct RecordXmlIds {
     /// The XML2 `HitDescr` accession; `None` where the best listed id is local (the `HitDescr`
     /// then has no accession).
     pub listed_accession: Option<Vec<u8>>,
+    /// The read of the run's rank that the documents' writing of the `Hit` makes
+    /// (`SubjectRank::printed` of the record's ids).
+    pub printed: PrintedRank,
 }
 
 /// Why [`ParsedSubject::new`] makes no subject of a set: LOSAT's refusal of it (`Refused`, the
@@ -7377,12 +7380,16 @@ impl ParsedSubject {
     /// them takes the word, as in the tabular formats) make the outfmt 5 `Hit_id` and the XML2
     /// `HitDescr` id (`GetSeqIdListString` with the GI), and the XML2 accession, the label of their
     /// `Score`-best id, none where that id is local; the outfmt 5 `Hit_accession` is the label of
-    /// the best of the record's own ids (`sequence::GetId` with `eGetId_Best`).
+    /// the best of the record's own ids (`sequence::GetId` with `eGetId_Best`). Made with the
+    /// rank that the subject's texts are made with (`SubjectRank::made`): NCBI ranks the ids where
+    /// it writes the `Hit` (`printed`, read there by the documents' writers, `HitRead`); the title's
+    /// word adds no `gi`, so the listed ids hold one where the record's own ids do.
     pub fn record_xml_ids(&self, title: &[u8]) -> RecordXmlIds {
         let own = &self.target().ids;
+        let rank = self.rank.made();
         let listed = seq_id_list(own, first_word(title));
         let mut id = Vec::new();
-        label::seqid_list_string(&listed, true, &mut id);
+        let Ok(()) = label::seqid_list_string_with(rank, &listed, true, &mut id);
         let label_of = |best: Option<&ParsedSeqId>| {
             let mut out = Vec::new();
             if let Some(best) = best {
@@ -7390,14 +7397,19 @@ impl ParsedSubject {
             }
             out
         };
-        let listed_accession = match unmigrated::find_best(listed.iter(), unmigrated::text_score) {
+        let best_of = |ids: &[ParsedSeqId]| {
+            let Ok(best) = find_best(ids, |id| text_score_with(rank, id));
+            best.cloned()
+        };
+        let listed_accession = match best_of(&listed[..]) {
             Some(ParsedSeqId::Local(_)) => None,
-            best => Some(label_of(best)),
+            best => Some(label_of(best.as_ref())),
         };
         RecordXmlIds {
             id,
-            accession: label_of(unmigrated::find_best(own, unmigrated::text_score)),
+            accession: label_of(best_of(own.as_slice()).as_ref()),
             listed_accession,
+            printed: self.rank.printed(own),
         }
     }
 

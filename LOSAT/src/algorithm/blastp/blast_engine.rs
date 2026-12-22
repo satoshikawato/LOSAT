@@ -12307,14 +12307,14 @@ fn resolve_seen_queries<R: crate::report::query_bioseq::FormatRefusals + ?Sized>
         }
         let run = crate::report::query_bioseq::SeenRun {
             // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2039-2057
-            shows: writers.shows_shown() && can_show,
+            can_show,
             known: known.clone(),
             record: &record,
             skipped: &skipped,
             protein: true,
             writers: Some(writers),
             taxdb: false,
-            // A next or saved PSSM reads a found sequence after the round's report (X7-2d); `shows`
+            // A next or saved PSSM reads a found sequence after the round's report (X7-2d); `can_show`
             // is then false.
             loads_found: psi_reads,
             load_texts: true,
@@ -12421,7 +12421,7 @@ fn check_subject_finds(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && can_show,
+            can_show,
             known: known.clone(),
             record: &record,
             skipped: &crate::report::query_bioseq::no_skipped,

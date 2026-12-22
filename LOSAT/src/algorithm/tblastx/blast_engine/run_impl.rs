@@ -4117,7 +4117,7 @@ fn check_found_queries(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            can_show: !ranged,
             known: known.clone(),
             record: &record,
             skipped: &crate::report::query_bioseq::no_skipped,
@@ -4301,7 +4301,7 @@ fn check_found_records(
                 _: crate::report::query_bioseq::FormatWalk|
      -> Result<()> {
         let run = crate::report::query_bioseq::SeenRun {
-            shows: writers.shows_shown() && !ranged,
+            can_show: !ranged,
             known: known.clone(),
             record: &record,
             skipped: &crate::report::query_bioseq::no_skipped,
@@ -4343,7 +4343,7 @@ fn check_found_records(
             return Ok(());
         }
         let throws = crate::report::query_bioseq::first_rows_throw(
-            &seen,
+            seen.numbered_from(0),
             found_hsps().map(|(hsp, _)| {
                 (
                     start + hsp.hit.q_idx as usize,
@@ -4369,7 +4369,9 @@ fn check_found_records(
 /// The check of the batch's HSPs `spans` (`report::query_bioseq::first_rows_throw`) against the
 /// found queries' Bioseqs that the reports write (`BatchReports::seen`), for the reports `writers`
 /// of a walk of `query_bioseq::per_format` (all of the call's, or one format alone: line RG item
-/// X7-2h, review RV2H-1 F2): a table that reads the alignment's rows, and BLAST XML, XML2 and
+/// X7-2h, review RV2H-1 F2), each against the finds of the scope that it keeps
+/// (`FoundShown::views_read`: outfmt 5 the run's where the call keeps them apart, decision
+/// KB-65-PERFMT): a table that reads the alignment's rows, and BLAST XML, XML2 and
 /// JSON, which write them (`report::translates_found_rows`), translate the found query's Bioseq
 /// for the subject row with `CAlnVec`, which throws `eTranslateFailure` where a plus-strand HSP
 /// straddles that Bioseq's length with a clipped length not divisible by 3
@@ -4383,18 +4385,23 @@ fn check_found_records(
 fn refuse_rows_past_found_query_len(
     writers: &crate::report::query_bioseq::FoundWriters<'_>,
     reports: &BatchReports<'_>,
-    spans: impl IntoIterator<Item = (usize, u32, bool, usize, usize)>,
+    spans: impl IntoIterator<Item = (usize, u32, bool, usize, usize)> + Clone,
     scopes: Option<&crate::blastinput::query_batch::QueryScopes>,
     oid: impl Fn(u32) -> crate::seqdb::Oid,
 ) -> Result<()> {
     if !writers.writers.iter().any(report::translates_found_rows) {
         return Ok(());
     }
-    let Some((query, ordinal)) =
-        crate::report::query_bioseq::first_rows_throw(&reports.seen.borrow(), spans)
+    // Each scope's translating reports check the finds of that scope (outfmt 5 the run's where
+    // the call keeps them apart, `FoundShown::views_read`; review rv2011b M1).
+    let seen = reports.seen.borrow();
+    let Some((query, ordinal)) = seen
+        .views_read(writers, report::translates_found_rows)
+        .find_map(|view| crate::report::query_bioseq::first_rows_throw(view, spans.clone()))
     else {
         return Ok(());
     };
+    drop(seen);
     let titles = reports.titles.borrow();
     let Some(crate::algorithm::common::database::ReportedHeader::Parsed(subject)) =
         titles.get(&ordinal)

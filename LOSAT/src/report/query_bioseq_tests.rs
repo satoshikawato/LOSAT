@@ -1124,7 +1124,10 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
     use crate::blastinput::query_batch::{index_of_generated_ids, GeneratedQueries};
     // Nothing found: no HSP throws.
     let spans = [(0, 7, true, 250, 400), (1, 8, true, 250, 400)];
-    assert_eq!(first_rows_throw(&FoundShown::default(), spans), None);
+    assert_eq!(
+        first_rows_throw(FoundShown::default().numbered_from(0), spans),
+        None
+    );
     // Own id (`-parse_deflines`): the query of 300 letters found for the sequence 7.
     let held = [(believed("gb|AAQ00001.1|"), &b"own"[..], 300)];
     let mut own = FoundShown::default();
@@ -1144,19 +1147,34 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
     assert_eq!(note(&mut own, "gb|AAQ00001.1|", 7), Ok(()));
     // A plus HSP with 50 letters before the end throws; 51 (a whole codon count), a minus HSP
     // and an HSP wholly past the end do not; an HSP of another pair is not asked.
-    assert_eq!(first_rows_throw(&own, [(0, 7, true, 249, 399)]), None);
-    assert_eq!(first_rows_throw(&own, [(0, 7, false, 250, 400)]), None);
-    assert_eq!(first_rows_throw(&own, [(0, 7, true, 300, 450)]), None);
-    assert_eq!(first_rows_throw(&own, [(1, 7, true, 250, 400)]), None);
     assert_eq!(
-        first_rows_throw(&own, [(0, 7, true, 249, 399), (0, 7, true, 250, 400)]),
+        first_rows_throw(own.numbered_from(0), [(0, 7, true, 249, 399)]),
+        None
+    );
+    assert_eq!(
+        first_rows_throw(own.numbered_from(0), [(0, 7, false, 250, 400)]),
+        None
+    );
+    assert_eq!(
+        first_rows_throw(own.numbered_from(0), [(0, 7, true, 300, 450)]),
+        None
+    );
+    assert_eq!(
+        first_rows_throw(own.numbered_from(0), [(1, 7, true, 250, 400)]),
+        None
+    );
+    assert_eq!(
+        first_rows_throw(
+            own.numbered_from(0),
+            [(0, 7, true, 249, 399), (0, 7, true, 250, 400)]
+        ),
         Some((0, 7))
     );
     // Weak id: the accession without a version finds the query with one (noted, the same rule).
     let mut weak = FoundShown::default();
     assert_eq!(note(&mut weak, "gb|AAQ00001|", 9), Ok(()));
     assert_eq!(
-        first_rows_throw(&weak, [(0, 9, true, 1, 301)]),
+        first_rows_throw(weak.numbered_from(0), [(0, 9, true, 1, 301)]),
         Some((0, 9))
     );
     // Several (two versions held, `Found::Several`): the scope finds the later version's record
@@ -1181,7 +1199,7 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
         Ok(())
     );
     assert_eq!(
-        first_rows_throw(&unsure, [(0, 9, true, 1, 301)]),
+        first_rows_throw(unsure.numbered_from(0), [(0, 9, true, 1, 301)]),
         Some((0, 9))
     );
     // Generated id: `Query_1`'s record of 5 letters, found for the sequence 3.
@@ -1203,9 +1221,12 @@ fn the_rows_throw_where_a_found_query_of_any_id_ends_inside_a_plus_hsp() {
         (0, 3),
         &batch
     ));
-    assert_eq!(first_rows_throw(&generated, [(0, 3, true, 2, 8)]), None);
     assert_eq!(
-        first_rows_throw(&generated, [(0, 3, true, 0, 6)]),
+        first_rows_throw(generated.numbered_from(0), [(0, 3, true, 2, 8)]),
+        None
+    );
+    assert_eq!(
+        first_rows_throw(generated.numbered_from(0), [(0, 3, true, 0, 6)]),
         Some((0, 3))
     );
 }

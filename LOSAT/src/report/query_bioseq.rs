@@ -189,6 +189,42 @@ impl FoundShown {
         }
     }
 
+    /// Whether the call keeps the run's scope's notes apart from one batch's
+    /// ([`FoundShown::run_notes`]): a report then reads the notes of the scope that it keeps
+    /// ([`FoundFrom::in_scope`]), and so does every reader of a report's finds (its rows, their
+    /// counts and checks: `blastp::blast_engine`'s record sets, [`FoundShown::views_read`]).
+    pub(crate) fn keeps_scopes_apart(&self) -> bool {
+        self.run_notes.is_some()
+    }
+
+    /// The views (numbered from the run's first searched query, [`FoundShown::numbered_from`]) of
+    /// the notes that the reports of `writers` for which `reads` holds read in a database search,
+    /// one per notes: the call's alone where it keeps one scope's notes, else those of each scope
+    /// that such a report keeps (`FoundWriters::span_of`, [`FoundFrom::in_scope`]). The one
+    /// reading of "which notes a format reads" for a check that a walk runs beside [`check`] on
+    /// its writers (TBLASTX's rows past a found query's end, review rv2011b M1).
+    pub(crate) fn views_read<'s>(
+        &'s self,
+        writers: &FoundWriters<'_>,
+        reads: impl Fn(&FoundWriter<'_>) -> bool,
+    ) -> impl Iterator<Item = FoundFrom<'s>> + 's {
+        use crate::blastinput::query_batch::QueryScopeSpan;
+        let read = |run: bool| {
+            writers.writers.iter().enumerate().any(|(format, writer)| {
+                reads(writer) && (writers.span_of(format, false) == QueryScopeSpan::Run) == run
+            })
+        };
+        let apart = self.keeps_scopes_apart();
+        let (batch, run) = (read(false), read(true));
+        [
+            (QueryScopeSpan::Batch, batch || (run && !apart)),
+            (QueryScopeSpan::Run, run && apart),
+        ]
+        .into_iter()
+        .filter(|&(_, read)| read)
+        .map(move |(scope, _)| self.numbered_from(0).in_scope(scope))
+    }
+
     /// The notes that `check` reads for a walk whose notes go `to` ([`NoteTo`]).
     fn notes_at(&self, to: NoteTo) -> &ScopeNotes {
         match (&self.run_notes, to) {
@@ -225,15 +261,27 @@ impl FoundShown {
         }
     }
 
-    /// Calls `note` on each notes that `to` names.
-    fn note_in(&mut self, to: NoteTo, mut note: impl FnMut(&mut ScopeNotes)) {
-        if to != NoteTo::RunNotes {
-            note(&mut self.notes);
-        }
-        if to != NoteTo::Notes {
-            if let Some(run) = self.run_notes.as_deref_mut() {
-                note(run);
+    /// Calls `note` on each notes that `to` names, with `value`: moved into the one target, cloned
+    /// only where both notes take it ([`NoteTo::Both`]), so that the ordinary path notes a find as
+    /// before the scopes were kept apart (review rv2011b L1).
+    fn note_in<T: Clone>(
+        &mut self,
+        to: NoteTo,
+        value: T,
+        mut note: impl FnMut(&mut ScopeNotes, T),
+    ) {
+        let run = match to {
+            NoteTo::Notes => None,
+            NoteTo::RunNotes | NoteTo::Both => self.run_notes.as_deref_mut(),
+        };
+        match (to, run) {
+            (NoteTo::Both, Some(run)) => {
+                note(run, value.clone());
+                note(&mut self.notes, value);
             }
+            (NoteTo::RunNotes, Some(run)) => note(run, value),
+            (NoteTo::RunNotes, None) => {}
+            _ => note(&mut self.notes, value),
         }
     }
 
@@ -332,7 +380,7 @@ impl FoundShown {
         found: Option<QueryRecordRef<'_>>,
         protein: bool,
     ) {
-        self.note_in(to, |notes| {
+        self.note_in(to, (), |notes, ()| {
             notes.generated.insert((query, ordinal));
             notes.note_ordinal(ordinal, query);
         });
@@ -348,8 +396,8 @@ impl FoundShown {
                 made
             }
         };
-        self.note_in(to, |notes| {
-            notes.pairs.insert((query, ordinal), made.clone());
+        self.note_in(to, made, |notes, made| {
+            notes.pairs.insert((query, ordinal), made);
         });
     }
 
@@ -426,7 +474,7 @@ impl FoundShown {
         }
         let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq((holder, weak), reported, &record, protein)?;
-        self.note_in(to, |notes| notes.add_pair(query, ordinal, made.clone()));
+        self.note_in(to, made, |notes, made| notes.add_pair(query, ordinal, made));
         Ok(())
     }
 
@@ -470,8 +518,8 @@ impl FoundShown {
         })?;
         let record = |holder| holder_record(holder, first, &record, skipped);
         let made = self.holder_bioseq(holder, display, &record, protein)?;
-        self.note_in(to, |notes| {
-            notes.described.insert((query, ordinal), made.clone());
+        self.note_in(to, made, |notes, made| {
+            notes.described.insert((query, ordinal), made);
         });
         Ok(())
     }
@@ -991,6 +1039,13 @@ impl<'a> FoundFrom<'a> {
         self.notes()?.described_query(self.first + query, ordinal)
     }
 
+    /// Whether a description line writes a found query's title in this view's scope
+    /// ([`FoundFrom::described_query`]).
+    #[inline]
+    pub fn describes_any(&self) -> bool {
+        self.notes().is_some_and(ScopeNotes::describes_any)
+    }
+
     /// Whether some reported sequence is found as a query or described as one ([`FoundFrom::any`],
     /// [`FoundFrom::described_query`]); where none is, `FoundShown::numbered_from` leaves the view
     /// empty and no report writes a found query's record.
@@ -1149,15 +1204,17 @@ pub fn tblastx_rows_throw(plus: bool, start0: usize, end: usize, seen_len: usize
 /// The first of the HSPs `spans` (the run's searched query, the subject's ordinal id, whether the
 /// subject row is on the plus strand, and its 0-based nucleotide range `[start0, end)`) whose
 /// subject row TBLASTX's tables, XML and JSON translate from a found query Bioseq noted in `seen`
-/// (by the query's own, weak or generated id: [`FoundShown::of`]) where [`tblastx_rows_throw`]
-/// holds: NCBI ends the run there, or writes the query's XML or JSON report without its hits, so
-/// LOSAT refuses the sequence (the callers,
-/// `tblastx::blast_engine::run_impl::refuse_rows_past_found_query_len` and `check_found_records`).
+/// (by the query's own, weak or generated id: [`FoundFrom::of`] of a view numbered from the run's
+/// first searched query, of the notes that the translating reports read,
+/// [`FoundShown::views_read`]) where [`tblastx_rows_throw`] holds: NCBI ends the run there, or
+/// writes the query's XML or JSON report without its hits, so LOSAT refuses the sequence (the
+/// callers, `tblastx::blast_engine::run_impl::refuse_rows_past_found_query_len` and
+/// `check_found_records`).
 pub(crate) fn first_rows_throw(
-    seen: &FoundShown,
+    seen: FoundFrom<'_>,
     spans: impl IntoIterator<Item = (usize, u32, bool, usize, usize)>,
 ) -> Option<(usize, u32)> {
-    if seen.is_empty() {
+    if !seen.any() {
         return None;
     }
     spans
@@ -2731,11 +2788,12 @@ pub(crate) fn found_index(
         .position(|record| record.local_id.as_bytes().eq_ignore_ascii_case(text))
 }
 
-/// What `check` reads of a run besides the sequence: whether its reports show NCBI's bytes for a
-/// sequence that the scope finds as a query by its `-parse_deflines` id (`shows`,
-/// `FoundWriters::shows_shown` of the run's reports, and in a run that loads such a sequence no
-/// text that the taxonomy database writes at a load,
-/// `common::database::TaxdbRun::loads_write_texts`), the queries the caller has (`known`, ends
+/// What `check` reads of a run besides the sequence: whether the run's conditions apart from its
+/// reports let them show NCBI's bytes for a sequence that the scope finds as a query by its
+/// `-parse_deflines` id (`can_show`: no `-query_loc` range, and in a run that loads such a
+/// sequence no text that the taxonomy database writes at a load,
+/// `common::database::TaxdbRun::loads_write_texts`; `check` adds the verdict of the walk's
+/// reports, [`SeenRun::shows`]), the queries the caller has (`known`, ends
 /// `usize::MAX` where they reach the run's last searched query) and `record(h)` of each, whether
 /// the queries are proteins (`protein`), the run's reports (`writers`: also, for a sequence whose
 /// display id alone the scope finds, whether a description line writes that query's title,
@@ -2748,7 +2806,7 @@ pub(crate) fn found_index(
 /// `ranges` ([`compare_found`]; [`NOT_COMPARED`] where the found query's molecule is not the
 /// sequence's), for a sequence found by a generated id.
 pub(crate) struct SeenRun<'s, 'r> {
-    pub shows: bool,
+    pub can_show: bool,
     pub known: std::ops::Range<usize>,
     pub record: &'s dyn Fn(usize) -> Option<QueryRecordRef<'r>>,
     /// By the first searched query of a span (`QueryScopes::span_of`), the input records of the
@@ -2822,10 +2880,22 @@ pub(crate) struct ReportedHsps<'h> {
     pub minus: bool,
 }
 
+impl SeenRun<'_, '_> {
+    /// Whether the reports `writers` of this walk show NCBI's bytes for a sequence that the scope
+    /// finds by its own Seq-align id under `-parse_deflines`: the run's conditions (`can_show`)
+    /// and the verdict of these reports, `FoundWriters::shows_shown` (a walk without writers:
+    /// the run's conditions alone). The one owner of the verdict, which a walk that checks each
+    /// scope's formats apart ([`check`], `FoundWriters::split`) reads for each part's writers as
+    /// that part's command lines alone (review rv2011b M2).
+    fn shows(&self) -> bool {
+        self.can_show && self.writers.is_none_or(FoundWriters::shows_shown)
+    }
+}
+
 impl SeenRun<'static, 'static> {
     /// A run whose reports keep LOSAT's refusal of every such sequence.
     pub(crate) const REFUSED: Self = SeenRun {
-        shows: false,
+        can_show: false,
         known: 0..0,
         record: &no_record,
         skipped: &no_skipped,
@@ -2996,7 +3066,7 @@ pub(crate) fn span_skipped<'r, R>(
 /// - `-parse_deflines` (`BatchQueries::Shown`): `common::database::refuse_id_of_a_query` (the
 ///   scope's one lookup, `QueryIndex::found`), unless
 ///   the scope finds a query of its batch for it by its own Seq-align id and the run's reports
-///   show NCBI's bytes for such a sequence (`run.shows`, `SeenRun`): that query is then noted in
+///   show NCBI's bytes for such a sequence ([`SeenRun::shows`]): that query is then noted in
 ///   `seen` ([`FoundShown::note_found`]) and the reports take its Bioseq for the sequence. LOSAT
 ///   keeps its refusal where the run loads the sequence (`SeenRun::loads_found`) and its load
 ///   posts the warning of a UTF8String header (`ParsedSubject::scope_utf8_read`: NCBI loads
@@ -3038,7 +3108,8 @@ pub(crate) fn check(
     use crate::blastinput::query_batch::BatchQueries;
     // A walk that notes each scope apart (`FoundWriters::split`, decision KB-65-PERFMT) of
     // formats of both scopes: each scope's formats are checked apart, as their command lines
-    // alone, into that scope's notes (`FoundShown::notes_to`).
+    // alone, into that scope's notes (`FoundShown::notes_to`), with the verdict of that part's
+    // writers (`SeenRun::shows`, review rv2011b M2).
     if let (Named::Database(_), Some(writers)) = (named, run.writers) {
         if writers.split && writers.keeps_batch_scope() && writers.keeps_run_scope() {
             for run_scope in [true, false] {
@@ -3230,7 +3301,7 @@ pub(crate) fn check(
     // (`per_format`). A find of several queries is noted as the first added of the span's records
     // (`FoundShown::span_holder`, item b5-2 of line RG-KB), but a `-subject` record's
     // (`OfSeveral::Refused`) and where `several_kept_refused`.
-    if run.shows
+    if run.shows()
         && (!run.loads_found || subject.scope_utf8_read().is_none())
         && !several_kept_refused(named, run, batch)
         && seen

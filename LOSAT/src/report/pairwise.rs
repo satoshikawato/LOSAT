@@ -4391,15 +4391,22 @@ fn tblastx_row_segments(
 /// HSP of each described subject before its first line (`x_InitDeflineTable` ->
 /// `GetSeqAlignSetCalcParams` -> `s_ProcessAlignSet`), which throw on a row whose range they cannot
 /// take (`seen_row_range`): `Row is empty` on an HSP with empty rows, `Row seqids not consistent` on
-/// one that starts with a gap (RPSTBLASTN's `-use_sw_tback`).
+/// one that starts with a gap (RPSTBLASTN's `-use_sw_tback`). A subject whose row the table takes
+/// from its first Seq-align's scores (`given`: an archive's `seq_hspnum` other than 0,
+/// blast_formatter's) reads none (`x_GetScoreInfoForTable` computes nothing then).
 ///
 /// NCBI reference (598d8ae6): c++/src/objtools/align_format/align_format_util.cpp:2913-2921
+/// NCBI reference (598d8ae6): c++/src/objtools/align_format/showdefline.cpp:1527-1530
 fn described_row_range(
     remaps: bool,
+    given: GivenRows<'_>,
     descriptions: &[u32],
     grouped: &std::collections::HashMap<u32, Vec<&PairwiseHit>>,
 ) -> Option<RowRangeError> {
     descriptions.iter().find_map(|oid| {
+        if given.of_subject(*oid).is_some() {
+            return None;
+        }
         let hits = &grouped[oid];
         hits.iter().find_map(|hit| {
             seen_row_range(remaps, hits, hit, AlignRow::Query)
@@ -4422,7 +4429,7 @@ pub(super) fn table_reads_throw(
         RowReads::All => false,
         RowReads::DenseSegs => reads_left_of_record(&grouped[&s_idx]),
         RowReads::StdSegs { remaps } => {
-            described_row_range(remaps, &[s_idx], grouped).is_some()
+            described_row_range(remaps, GivenRows::none(), &[s_idx], grouped).is_some()
                 || std_seg_lengths_throw(&grouped[&s_idx])
         }
     }
@@ -4460,34 +4467,49 @@ fn blastx_mapped_empty_rows(remaps: bool, hits: &[&PairwiseHit]) -> bool {
 /// HSP among its aligned subjects. What NCBI writes before the crash is what its stream had flushed
 /// (no prefix of it is NCBI's, as for `query_anchored::merge_stop`): the program refuses the
 /// report before the call's first byte (`unported_anchored_free`), unless a query
-/// before it ends the run with an exception. `sort` is the report's (`PairwiseConfig::sort`),
-/// `num_descriptions` and `num_alignments` its counts (`BlastxPairwiseOptions`); blast_formatter
-/// asks the same before its object's first byte (`blastx_archive_anchored_stop`).
+/// before it ends the run with an exception. The rows that the table takes from their first
+/// Seq-align's scores read no range (`GivenRows`, blast_formatter's).
 fn blastx_anchored_stop(
-    sort: super::hit_sort::ReportSort,
-    [num_descriptions, num_alignments]: [usize; 2],
+    config: &PairwiseConfig,
+    options: &BlastxPairwiseOptions,
     group: &super::x_pairwise_par::QueryGroup<'_>,
-    remaps: bool,
 ) -> io::Result<Option<EmptyRowsStop>> {
     let (grouped, order) = (&group.subject_hits, &group.subject_order);
-    let aligned = group.aligned(num_alignments);
-    if let Some(stop) = sort_stop(sort, remaps, order, grouped) {
+    let remaps = options.subject_mapper;
+    if let Some(stop) = sort_stop(config.sort, remaps, order, grouped) {
         return Ok(Some(stop));
     }
-    if let Some(error) =
-        described_row_range(remaps, &order[..order.len().min(num_descriptions)], grouped)
-    {
+    if let Some(error) = described_row_range(
+        remaps,
+        GivenRows::of(&config.table_values, &group.subject_hit_indices),
+        &order[..order.len().min(options.num_descriptions)],
+        grouped,
+    ) {
         return Ok(Some(EmptyRowsStop::RowRange(error)));
     }
-    if aligned
+    if group
+        .aligned(options.num_alignments)
         .iter()
         .any(|s_idx| blastx_mapped_empty_rows(remaps, &grouped[s_idx]))
     {
         return Ok(Some(EmptyRowsStop::StdSegLengths));
     }
-    let frees = aligned
+    blastx_section_frees(options.num_alignments, group)
+}
+
+/// Where the merge of the query-anchored section of a BLASTX query whose hits are `group` frees a
+/// segment that it still reads (`EmptyRowsStop::MergeFreesSegment`, `query_anchored::section_frees`
+/// of its aligned subjects, the first `num_alignments`): only a section with an HSP of length 0
+/// (`PairwiseHit::rows_empty`) gets there. The free of the BLASTX writer's check
+/// (`blastx_anchored_stop`) and of blast_formatter's (`blastx_archive_section_frees`).
+fn blastx_section_frees(
+    num_alignments: usize,
+    group: &super::x_pairwise_par::QueryGroup<'_>,
+) -> io::Result<Option<EmptyRowsStop>> {
+    let frees = group
+        .aligned(num_alignments)
         .iter()
-        .any(|s_idx| grouped[s_idx].iter().any(|hit| hit.rows_empty()))
+        .any(|s_idx| group.subject_hits[s_idx].iter().any(|hit| hit.rows_empty()))
         && super::query_anchored::section_frees(&blastx_section_hsps(
             num_alignments,
             group,
@@ -4497,61 +4519,22 @@ fn blastx_anchored_stop(
     Ok(frees.then_some(EmptyRowsStop::MergeFreesSegment))
 }
 
-/// How many of a call's queries, in its order, the BLASTX writer's check before the call's first
-/// byte asks `blastx_anchored_stop` of (`write_blastx_pairwise_report`; blast_formatter's
-/// `validate_object_hits` asks the same): none in the pairwise view (outfmt 0), else every query
-/// up to the last one with an HSP of length 0 (`rows_empty`, one flag per query:
-/// `PairwiseHit::rows_empty`), the only HSPs whose merge NCBI frees a segment of. A query before
-/// that one is asked whatever HSPs it has: its report may end with NCBI's exception before the
-/// later query's merge (`blastx_check_goes_on`).
-pub(crate) fn blastx_checked_queries(
-    view: PairwiseView,
-    mut rows_empty: impl DoubleEndedIterator<Item = bool> + ExactSizeIterator,
-) -> usize {
-    if view == PairwiseView::Pairwise {
-        return 0;
-    }
-    rows_empty
-        .rposition(|empty| empty)
-        .map_or(0, |last| last + 1)
-}
-
-/// Whether the BLASTX writer's check of the queries that `blastx_checked_queries` counts goes on
-/// past a query whose section's stop is `stop` (`blastx_anchored_stop`): a merge that frees a
-/// segment that it still reads is LOSAT's refusal (`EmptyRowsStop::MergeFreesSegment`, the error,
-/// which `empty_rows_stop` maps); a stop before the merge (a sort's, the description table's or a
-/// Dense-seg's exception, which the report writes) ends the run at that query, so no later query's
-/// merge is reached (`false`: the check ends). The one step of the writer's check and of
-/// blast_formatter's (`validate_object_hits`).
-pub(crate) fn blastx_check_goes_on(stop: Option<EmptyRowsStop>) -> io::Result<bool> {
-    match stop {
-        Some(stop @ EmptyRowsStop::MergeFreesSegment) => Err(io::Error::other(stop)),
-        Some(_) => Ok(false),
-        None => Ok(true),
-    }
-}
-
-/// `blastx_anchored_stop` of the query-anchored section (`view`) of query `q_idx` of a BLASTX
-/// archive, asked by blast_formatter before its object's first byte (`validate_object_hits`):
-/// the model of the BLASTX writer's own check (`write_blastx_pairwise_report`), so that the
-/// section NCBI's merge frees a segment in is refused before any byte, as NCBI's crash leaves
-/// only what its stream had flushed. `rows` the rows of the call's hits in the final order, with
-/// the `seq_` scores that `-sorthits 3` compares (`PairwiseConfig::seq_scores`), grouped by the
-/// report's joins of `parsed` (`section_joins`) and sorted by `sort` (`PairwiseView::report_sort`)
-/// as the writer's group (`QueryGroup::for_sections`); `counts` = `[num_descriptions,
-/// num_alignments]`; `remaps`: `-subject`'s Seq-loc mapper (no database). Asked of every query that
-/// the writer asks (`blastx_checked_queries`), with or without an HSP of length 0, as the writer
-/// asks it; `None` in the pairwise view (outfmt 0).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn blastx_archive_anchored_stop(
+/// `blastx_section_frees` of the query-anchored section (`view`) of query `q_idx` of a BLASTX
+/// archive, asked by blast_formatter before its object's first byte (`validate_object_hits`), so
+/// that the section NCBI's merge frees a segment in is refused before any byte, as NCBI's crash
+/// leaves only what its stream had flushed; where its report stops before the merge is the plan's
+/// (`print_object`). `rows` the rows of the call's hits in the final order, with the `seq_` scores
+/// that `-sorthits 3` compares (`PairwiseConfig::seq_scores`), grouped by the report's joins of
+/// `parsed` (`section_joins`) and sorted by `sort` (`PairwiseView::report_sort`) as the writer's
+/// group (`QueryGroup::for_sections`); `None` in the pairwise view (outfmt 0).
+pub(crate) fn blastx_archive_section_frees(
     view: PairwiseView,
     sort: super::hit_sort::ReportSort,
-    counts: [usize; 2],
+    num_alignments: usize,
     q_idx: usize,
     rows: (&[PairwiseHit], &[(u32, [f64; 2])]),
     subject_titles: &[Arc<[u8]>],
     parsed: &[Option<Arc<crate::report::db_subject::ParsedSubject>>],
-    remaps: bool,
 ) -> io::Result<Option<EmptyRowsStop>> {
     if view == PairwiseView::Pairwise {
         return Ok(None);
@@ -4561,7 +4544,7 @@ pub(crate) fn blastx_archive_anchored_stop(
     else {
         return Ok(None);
     };
-    blastx_anchored_stop(sort, counts, &group, remaps)
+    blastx_section_frees(num_alignments, &group)
 }
 
 /// Whether NCBI BLAST+ aborts on the query-anchored section (`view`) of query `q_idx` of a
@@ -7901,7 +7884,8 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
         // subject index), as BLASTN's and TBLASTX's. It reads the ranges of every HSP of each
         // described subject first, as BLASTX's (`described_row_range`).
         let descriptions = group.described(self.report.num_descriptions);
-        let rows_throw = described_row_range(remaps, descriptions, grouped)
+        let given = GivenRows::of(&self.config.table_values, &group.subject_hit_indices);
+        let rows_throw = described_row_range(remaps, given, descriptions, grouped)
             .map(EmptyRowsStop::RowRange)
             .or_else(|| {
                 descriptions
@@ -7914,7 +7898,7 @@ impl super::x_pairwise_par::QuerySections for TblastnSections<'_> {
             descriptions,
             order.len() <= self.report.num_descriptions,
             grouped,
-            GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
+            given,
             &group.subject_titles,
             self.parsed_subjects,
             self.subject_sources,
@@ -8267,6 +8251,11 @@ pub struct BlastxPairwiseOptions {
     pub sum_stats: bool,
     pub num_descriptions: usize,
     pub num_alignments: usize,
+    /// Whether `-subject`'s Seq-loc mapper rewrote the HSPs' Std-segs (`mapper_rewrites`): a
+    /// BLASTX `-subject` search's, which NCBI maps in its search engine before any writer
+    /// (`s_RemapToSubjectLoc`); not a `-db` search's, nor blast_formatter's, whose archives NCBI's
+    /// blast_formatter reads as written (it has no such mapper).
+    pub subject_mapper: bool,
 }
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:1490-1519
 /// The subjects of a BLASTX `-db` report (`write_blastx_pairwise_report`): the database, and by
@@ -8340,29 +8329,21 @@ pub fn write_blastx_pairwise_report<W: crate::report::ostream::ReportWrite>(
     }
     // A query-anchored section (outfmt 1 to 4) whose merge NCBI BLAST+ frees a segment in is
     // refused before the call's first byte, unless the report of a query before it ends with
-    // NCBI's exception (`blastx_anchored_stop`); only HSPs of length 0 get there, so the check asks
-    // the queries up to the last one with such an HSP (`blastx_checked_queries`) and ends at the
-    // first whose report stops before its merge (`blastx_check_goes_on`).
-    let checked = blastx_checked_queries(
-        config.view,
-        by_query
-            .iter()
-            .map(|query_hits| query_hits.iter().any(|(_, hit)| hit.rows_empty())),
-    );
-    for query_hits in &by_query[..checked] {
-        let Some(group) =
-            super::x_pairwise_par::QueryGroup::for_sections(query_hits, &[], &sections)
-        else {
-            continue;
-        };
-        let stop = blastx_anchored_stop(
-            config.sort,
-            [options.num_descriptions, options.num_alignments],
-            &group,
-            database.is_none(),
-        )?;
-        if !blastx_check_goes_on(stop)? {
-            break;
+    // NCBI's exception (`blastx_anchored_stop`); only HSPs of length 0 get there.
+    if config.view != PairwiseView::Pairwise && hits.iter().any(PairwiseHit::rows_empty) {
+        for query_hits in &by_query {
+            let Some(group) =
+                super::x_pairwise_par::QueryGroup::for_sections(query_hits, &[], &sections)
+            else {
+                continue;
+            };
+            match blastx_anchored_stop(config, options, &group)? {
+                Some(EmptyRowsStop::MergeFreesSegment) => {
+                    return Err(io::Error::other(EmptyRowsStop::MergeFreesSegment))
+                }
+                Some(_) => break,
+                None => {}
+            }
         }
     }
     // The queries' reports, by the shared writer of the pairwise reports (`x_pairwise_par`). The
@@ -8415,9 +8396,10 @@ struct BlastxSections<'a> {
 
 impl BlastxSections<'_> {
     /// Whether `-subject`'s Seq-loc mapper rewrites the Std-segs of the HSPs of length 0
-    /// (`mapper_rewrites`; a `-db` report keeps them as the engine made them).
+    /// (`mapper_rewrites`; a `-db` report and blast_formatter's keep them as the engine made
+    /// them: `BlastxPairwiseOptions::subject_mapper`).
     fn remaps(&self) -> bool {
-        self.database.is_none()
+        self.options.subject_mapper
     }
 
     /// The alignments of the HSPs `part` of subject `s_idx` of `group` (the heading with the
@@ -8561,14 +8543,15 @@ impl super::x_pairwise_par::QuerySections for BlastxSections<'_> {
         // The table reads the ranges of every HSP of each described subject (after its `-html`
         // read of `./.ncbirc`): a row whose range it cannot take stops the report after the
         // query's `Length=` (`described_row_range`).
-        let rows_throw =
-            described_row_range(self.remaps(), descriptions, grouped).map(EmptyRowsStop::RowRange);
+        let given = GivenRows::of(&self.config.table_values, &group.subject_hit_indices);
+        let rows_throw = described_row_range(self.remaps(), given, descriptions, grouped)
+            .map(EmptyRowsStop::RowRange);
         write_subject_summary_table_with_sum_n(
             writer,
             descriptions,
             order.len() <= self.options.num_descriptions,
             grouped,
-            GivenRows::of(&self.config.table_values, &group.subject_hit_indices),
+            given,
             self.subject_labels,
             !self.options.gapped && self.options.sum_stats,
             self.config.sort_columns(query.query_length),

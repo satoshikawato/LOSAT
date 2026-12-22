@@ -351,7 +351,10 @@ function* written(piece: ExtractionPiece, held: HeldResidues, maxResidues: numbe
   const start = held.starts[low]! + actual.from - held.intervals[low]!.from;
   const letters = held.letters.subarray(start, start + intervalLength(actual));
   yield headerLine(sequenceHeader(piece), held.title);
-  for (let from = 0; from < letters.length; from += maxResidues) yield fastaLines(letters.subarray(from, Math.min(from + maxResidues, letters.length)));
+  const lines = lineWriter();
+  for (let from = 0; from < letters.length; from += maxResidues) yield lines.write(letters.subarray(from, Math.min(from + maxResidues, letters.length)));
+  const end = lines.end();
+  if (end.length > 0) yield end;
 }
 
 /** The order in which `ReadResidues` takes requests: by input, and by rising position in it. */
@@ -488,10 +491,4 @@ export function lineWriter(width = FASTA_LINE_WIDTH): { write(letters: Uint8Arra
       return open ? Uint8Array.of(LF) : new Uint8Array();
     },
   };
-}
-
-/** The letters in lines of `width`, every line ended with LF. */
-function fastaLines(letters: Uint8Array): Uint8Array {
-  const lines = lineWriter();
-  return joined([lines.write(letters), lines.end()]);
 }

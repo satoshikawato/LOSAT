@@ -29,7 +29,8 @@ use super::search_program::{formatter_program, program_type};
 use super::tabular::{
     object_queries, prefetch_object, prefetches, row_keys, shown_of, BioseqKey, FoundKey,
     KeptAnswers, LetterCache, LetterEnd, MadeMaps, ObjectInputs, PrefetchAligns, QueryEntry,
-    QueryIds, QueryLookups, RowIds, ScopeBioseqs, ScopeInputs, SubjectSource, Subjects,
+    QueryIds, QueryLookups, RowIds, ScopeAnswer, ScopeBioseqs, ScopeInputs, SubjectMiss,
+    SubjectSource, Subjects,
 };
 use super::PROGRAM;
 use crate::algorithm::common::database::{
@@ -90,12 +91,14 @@ fn refused(what: &str) -> anyhow::Error {
 }
 
 /// LOSAT's words for an XML2 or JSON report of query Bioseqs written after the next archive
-/// object added the `-subject` sequences again, one of whose subject ids that copy answers
-/// otherwise than the report's object did (`KeptAnswers::held_changed`; cell `Ff` of
-/// WKFL3-16a of line RG-F3 item WKF-L3: NCBI BLAST+ 2.17.0 writes that hit as a subject without
-/// its sequence).
+/// object added the `-subject` sequences again, one of whose subject ids the next object's
+/// scope answers otherwise than the report's object did, other than by finding two copies
+/// (`rebind_held`: that one is NCBI's `catch`, cell `Ff` of WKFL3-16a of line RG-F3 item
+/// WKF-L3): a handle that the next object's prefetch binds to another sequence, whose `Hit`
+/// would read that sequence with the Seq-aligns of the report's object, which LOSAT does not
+/// keep past it.
 const HELD_SUBJECT_CHANGED: &str = "query Bioseqs whose last report of an archive object reads \
-    a subject id that the next object's copy of the -subject sequences answers otherwise";
+    a subject id that the next object's lookups bind to another sequence";
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:710-719
 // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2366-2372, 2394-2413
@@ -361,6 +364,19 @@ struct HeldIter<'n> {
     hits: Vec<HeldHit<'n>>,
     /// The HSPs and rows of `hits`.
     data: HitData,
+    /// The subject ids of `hits` that the scope does not keep (`KeptAnswers`) with their
+    /// object's answers, noted where the report of query Bioseqs is held past its object
+    /// (`rebind_held`); empty otherwise.
+    subjects: Vec<HeldSubject>,
+}
+
+/// The subject id (`id`) of a held report's `Hit` (`hit`, its position in `HeldIter::hits`) and
+/// the answer that the report's object gave it (`answer`, `ScopeBioseqs::subject_answer`),
+/// looked up again at its flush (`rebind_held`).
+struct HeldSubject {
+    hit: usize,
+    id: ParsedSeqId,
+    answer: Option<ScopeAnswer>,
 }
 
 /// Static parameters captured from object 1 that stay fixed for every object of the archive
@@ -1064,12 +1080,10 @@ impl Document {
         let kept = is_xml2.then(|| self.subject_kept.kept()).flatten();
         scope.replay_subjects(&aligns, STRUCTURED_FORMATS, kept)?;
         // XML2/JSON's one scope keeps the answers of the prefetch's lookups (`SubjectKept`); a
-        // report held from the object before is filled after them, at its flush.
+        // report held from the object before looks its rows up after them, at its flush
+        // (`rebind_held`).
         if let Some(lookups) = scope.subject_scope().filter(|_| is_xml2) {
             self.subject_kept.answers.keep_from(lookups, 0);
-            if self.subject_kept.readded && self.subject_kept.answers.held_changed() {
-                return Err(refused(HELD_SUBJECT_CHANGED));
-            }
         }
         // NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:481-487
         // XML2/JSON: the bindings of the earlier objects' lookups stay in the one scope.
@@ -1197,8 +1211,7 @@ impl Document {
                     } else {
                         let mut fasta_id = Vec::new();
                         crate::seqid::label::fasta(sid, &mut fasta_id);
-                        let len =
-                            conflict.map_or(-1, |at| scope.subjects[at].length().unwrap_or(0));
+                        let len = conflict.map_or(-1, |at| conflict_len(&scope, at));
                         let at = unscoped.iter().position(|(seen, _)| *seen == fasta_id);
                         HitSubject::Unscoped(at.unwrap_or_else(|| {
                             unscoped.push((fasta_id, len));
@@ -1403,6 +1416,7 @@ impl Document {
                             &mut self.writer,
                             &self.head,
                             &query_scope,
+                            Some(&scope),
                             &mut self.buf,
                             output,
                             diag,
@@ -1430,6 +1444,7 @@ impl Document {
                         result,
                         hits: hits.into_iter().map(HeldHit::into_owned).collect(),
                         data,
+                        subjects: Vec::new(),
                     });
                     continue;
                 }
@@ -1458,6 +1473,7 @@ impl Document {
                     result,
                     hits,
                     data,
+                    subjects: Vec::new(),
                 };
                 let place = HeldPlace {
                     joins_held: false,
@@ -1575,15 +1591,32 @@ impl Document {
         if let Some(lookups) = scope.subject_scope().filter(|_| is_xml2) {
             // Object 1: the answers that its lookups made before its held tail (written after
             // the `-subject` Bioseqs are added again) stay in the scope. A held tail of query
-            // Bioseqs looks its rows up at its flush (`KeptAnswers::held_changed`); one of query
-            // locations its location (`QueryScope::conflicted`).
+            // Bioseqs looks its rows up at its flush (`rebind_held`: its subject ids and their
+            // answers here); one of query locations its location (`QueryScope::conflicted`).
             let tail = query_groups.len().saturating_sub(self.held_iters.len());
-            let answers = &mut self.subject_kept.answers;
             if !self.subject_kept.readded {
-                answers.keep_from(lookups, tail);
+                self.subject_kept.answers.keep_from(lookups, tail);
             }
-            let rows = (!located).then_some(lookups);
-            answers.hold_from(rows, tail, self.held_iters.is_empty());
+            // A subject id that the scope keeps keeps its answer at the flush; the others are
+            // noted.
+            if !located {
+                let kept = &self.subject_kept.answers;
+                let held = self.held_iters.iter_mut().rev();
+                for (iter, groups) in held.zip(query_groups.iter().rev()) {
+                    for (hit, group) in groups[..iter.hits.len()].iter().enumerate() {
+                        let align = group.aligns.first().expect("a Hit has a Seq-align");
+                        let id = align.seq_id(1).map_err(stop_error)?;
+                        if FoundKey::of(id).is_some_and(|key| kept.contains(&key)) {
+                            continue;
+                        }
+                        iter.subjects.push(HeldSubject {
+                            hit,
+                            id: id.clone(),
+                            answer: scope.subject_answer(id),
+                        });
+                    }
+                }
+            }
         }
         if is_xml2 && located && self.obj1_queries.is_none() {
             // Object 1 (`remember_obj1_queries` follows it): the Seq-ids whose handles its
@@ -1635,6 +1668,7 @@ impl Document {
                         &mut self.writer,
                         &self.head,
                         &query_scope,
+                        None,
                         &mut self.buf,
                         output,
                         diag,
@@ -1655,6 +1689,7 @@ impl Document {
                     result: ResultSet::Searched,
                     hits: Vec::new(),
                     data: HitData::default(),
+                    subjects: Vec::new(),
                 });
                 continue;
             }
@@ -1713,6 +1748,7 @@ impl Document {
                 &mut self.writer,
                 &self.head,
                 &query_scope,
+                None,
                 &mut self.buf,
                 output,
                 diag,
@@ -1939,13 +1975,19 @@ fn flush_held_iters(
     writer: &mut DocWriter,
     head: &DocHead,
     query_scope: &QueryScope<'_, '_>,
+    flush_scope: Option<&ScopeBioseqs<'_, '_>>,
     buf: &mut Vec<u8>,
     output: &mut Output<'_>,
     diag: &mut Diag,
 ) -> Result<()> {
-    let iters = std::mem::take(held_iters);
+    let mut iters = std::mem::take(held_iters);
     if iters.is_empty() {
         return Ok(());
+    }
+    if let Some(scope) = flush_scope {
+        for iter in &mut iters {
+            rebind_held(iter, scope)?;
+        }
     }
     head.report_data()?;
     let conflicted =
@@ -1974,6 +2016,61 @@ fn flush_held_iters(
     }
     hit_posts.document(doc_posts);
     flush_hit_posts(buf, &hit_posts, 0, serial_end, output, diag)
+}
+
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2935-2969
+/// The `len` of the `catch`'s `Hit` of a subject id whose lookup finds two copies of the
+/// `-subject` Bioseqs (`SubjectMiss::Conflict`): the length that the data source gives, of its
+/// Bioseq at `source` (`GetSequenceLength`; cells `Fc`, `Ff` of WKFL3-16a).
+fn conflict_len(scope: &ScopeBioseqs<'_, '_>, source: usize) -> SubjectPos {
+    SubjectPos::from(scope.subjects[source].length().unwrap_or(0))
+}
+
+// NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
+// NCBI reference (598d8ae6): c++/src/app/blast/blast_formatter.cpp:482-487
+// NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:2117-2157, 2935-2969
+/// The `Hit`s of the report `iter` held past its object, as NCBI makes them at its flush in a
+/// later XML2/JSON object, after that object added the `-subject` Bioseqs again and ran its
+/// prefetch (`scope`, `ScopeBioseqs::readded`): of each subject id noted at the object's end
+/// (`HeldIter::subjects`: the ids that the scope does not keep), the scope's answer now (`ScopeBioseqs::subject_answer`). The answer
+/// of the report's object keeps its `Hit`; two copies (`SubjectMiss::Conflict`, as a `Hit` of
+/// the flush's own object, `ScopeBioseqs::subject_conflict`) make it the `catch`'s: the
+/// Seq-id alone (`SubjectNames::of_unloaded`), the data source's length (`conflict_len`) and
+/// its HSPs of their scores alone (`OwnedHsp::unaligned`); cell `Ff` of WKFL3-16a (NCBI BLAST+
+/// 2.17.0, rc 0, twice). Any other answer is refused (`HELD_SUBJECT_CHANGED`), as is a `Hit`
+/// whose making threw (the catch's reads nothing, so the `Hit`s after it would be made).
+fn rebind_held(iter: &mut HeldIter<'_>, scope: &ScopeBioseqs<'_, '_>) -> Result<()> {
+    let subjects = std::mem::take(&mut iter.subjects);
+    if !scope.readded() {
+        return Ok(());
+    }
+    for held in subjects {
+        let hit = &mut iter.hits[held.hit];
+        let now = scope.subject_answer(&held.id);
+        if now == held.answer {
+            continue;
+        }
+        let (Some(Err(SubjectMiss::Conflict { source })), false) = (now, hit.throws()) else {
+            return Err(refused(HELD_SUBJECT_CHANGED));
+        };
+        let mut fasta_id = Vec::new();
+        crate::seqid::label::fasta(&held.id, &mut fasta_id);
+        hit.names = Cow::Owned(SubjectNames::of_unloaded(fasta_id));
+        hit.slen = conflict_len(scope, source);
+        hit.tax_note.clear();
+        for hsp in &mut iter.data.hsps[hit.hsps.clone()] {
+            *hsp = OwnedHsp {
+                caught: hsp.caught,
+                ..OwnedHsp::unaligned(HspScores {
+                    score: hsp.score,
+                    bit_score: hsp.bit_score,
+                    evalue: hsp.evalue,
+                    alignment_identities: hsp.alignment_identities,
+                })
+            };
+        }
+    }
+    Ok(())
 }
 
 /// Where the report of a query whose `Hit`s were made before it (`HspMaker::fill_hits`) goes

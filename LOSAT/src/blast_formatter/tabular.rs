@@ -2087,21 +2087,31 @@ impl<'r> ScopeBioseqs<'_, 'r> {
     /// Seq-align subject id `id`, whose lookup in an XML2/JSON object 2..N finds two copies
     /// ([`SubjectMiss::Conflict`]; no query Bioseq holds it); `None` for any other lookup.
     pub(super) fn subject_conflict(&self, id: &ParsedSeqId) -> Option<usize> {
-        if !self
-            .subject_scope
-            .as_ref()
-            .is_some_and(|scope| scope.readded)
-        {
+        if !self.readded() {
             return None;
         }
+        match self.subject_answer(id) {
+            Some(Err(SubjectMiss::Conflict { source })) => Some(source),
+            _ => None,
+        }
+    }
+
+    /// Whether the object is an XML2/JSON object 2..N of query Bioseqs, before which NCBI added
+    /// the `-subject` Bioseqs again ([`SubjectScope::seed`]).
+    pub(super) fn readded(&self) -> bool {
+        (self.subject_scope.as_ref()).is_some_and(|scope| scope.readded)
+    }
+
+    /// What the object's scope answers now for the `Hit` of the Seq-align subject id `id`:
+    /// `None` where a query Bioseq holds it, else the `-subject` Bioseqs' answer
+    /// (`subjects_holding`). A report held past its object compares the answers of its object
+    /// and of the object of its flush (`structured::rebind_held`).
+    pub(super) fn subject_answer(&self, id: &ParsedSeqId) -> Option<ScopeAnswer> {
         let own = OwnKeys::of(id);
         if !matches!(self.queries_holding_own(&own, id), Ok(None)) {
             return None;
         }
-        match self.subjects_holding(&own, id) {
-            Err(SubjectMiss::Conflict { source }) => Some(source),
-            _ => None,
-        }
+        Some(self.subjects_holding(&own, id))
     }
 }
 
@@ -5318,7 +5328,7 @@ fn located_in<'r>(
 }
 
 /// What a lookup of [`SubjectScope`] gives: the `-subject` Bioseq or Bioseqs found, or its miss.
-type ScopeAnswer = std::result::Result<Option<Finds>, SubjectMiss>;
+pub(super) type ScopeAnswer = std::result::Result<Option<Finds>, SubjectMiss>;
 
 /// What a lookup of [`SubjectScope`] reads besides its state: the `-subject` Bioseqs
 /// (`subjects`), the queries whose records rank the handles before theirs (`queries`,
@@ -5341,13 +5351,12 @@ struct ScopeHeld<'h, 'r> {
 /// objects (`Document::subject_kept`; NCBI formats every object in one scope and adds the
 /// `-subject` Bioseqs again before each object 2..N): of each object's lookups before its held
 /// tail ([`Self::keep_from`]), a lookup that found two copies ([`SubjectMiss::Conflict`])
-/// resolving nothing; an object 2..N starts from them ([`SubjectScope::seed`]). The lookups of
-/// the held tail (`held`, [`Self::hold_from`]) are NCBI's at its flush, after the next object's
-/// re-add and prefetch ([`Self::held_changed`]).
+/// resolving nothing; an object 2..N starts from them ([`SubjectScope::seed`]). The rows of the
+/// held tail are looked up again at its flush, after the next object's re-add and prefetch
+/// (`structured::rebind_held`).
 #[derive(Default)]
 pub(super) struct KeptAnswers {
     answers: FxHashMap<FoundKey, ScopeAnswer>,
-    held: Vec<(FoundKey, ScopeAnswer)>,
 }
 
 impl KeptAnswers {
@@ -5361,7 +5370,6 @@ impl KeptAnswers {
     pub(super) fn of_keys(keys: impl IntoIterator<Item = FoundKey>) -> Self {
         KeptAnswers {
             answers: keys.into_iter().map(|key| (key, Ok(None))).collect(),
-            held: Vec::new(),
         }
     }
 
@@ -5375,36 +5383,6 @@ impl KeptAnswers {
                     .or_insert_with(|| answer.clone());
             }
         }
-    }
-
-    /// Notes the answers of the lookups of the object's scope `scope` from its result set
-    /// `tail` on (its held tail, written after the next object's re-add; a scope of query
-    /// Bioseqs, whose report's lookups are its rows'), with those of the reports still held
-    /// unless `flushed` (none is held any more).
-    pub(super) fn hold_from(&mut self, scope: Option<&SubjectScope>, tail: usize, flushed: bool) {
-        if flushed {
-            self.held.clear();
-        }
-        if let Some(scope) = scope {
-            let held = (scope.resolved.iter()).filter(|(_, &(_, turn))| turn as usize > tail);
-            self.held
-                .extend(held.map(|(key, (answer, _))| (key.clone(), answer.clone())));
-        }
-    }
-
-    // NCBI reference (598d8ae6): c++/src/algo/blast/format/blast_format.cpp:2358-2403
-    // NCBI reference (598d8ae6): c++/src/objmgr/scope_impl.cpp:1115-1126, 2117-2157
-    /// Whether a held report's lookup ([`Self::hold_from`]) gets another answer at its flush,
-    /// after the `-subject` Bioseqs were added again: the kept answer of its handle, else, where
-    /// the data source holds the Seq-id, a conflict (cell `Ff` of WKFL3-16a: NCBI's `Hit` is
-    /// then the unloaded subject's, which LOSAT does not make for a report filled before).
-    pub(super) fn held_changed(&self) -> bool {
-        self.held
-            .iter()
-            .any(|(key, answer)| match self.answers.get(key) {
-                Some(kept) => kept != answer,
-                None => !matches!(answer, Ok(None) | Err(SubjectMiss::Conflict { .. })),
-            })
     }
 }
 

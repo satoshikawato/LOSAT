@@ -150,9 +150,10 @@ const EDITED: [&str; 37] = [
 /// by hand, a list on one line), two FilterString setters longer than a line, written on one
 /// line (the ends of the 128-byte buffers of NCBI's parser, line RG-F3 P6F), and a first score
 /// of the other kind, written on one line (a `seq_evalue` integer, a `seq_hspnum` real), and
-/// database archives each followed by one whose message points to `:Blast-def-line` (the prefetch
-/// rows: read before any run has built that class, the second object is refused).
-const BROKEN: [&str; 18] = [
+/// database and `-subject` archives each followed by one whose message points to
+/// `:Blast-def-line` (the prefetch and `bl2_*_bdl_def_line` rows: read before any run has built
+/// that class, the second object is refused).
+const BROKEN: [&str; 21] = [
     "blast_formatter/in/garbage.asn",
     "blast_formatter/in/cut2.asn",
     "blast_formatter/in/bad1.asn",
@@ -171,6 +172,9 @@ const BROKEN: [&str; 18] = [
     "blast_formatter/in/self_hit_def_line.asn",
     "blast_formatter/in/unheld_def_line.asn",
     "blast_formatter/in/unheld_held_def_line.asn",
+    "blast_formatter/in/self_hit_bdl_def_line.asn",
+    "blast_formatter/in/bl2_bdl_def_line.asn",
+    "blast_formatter/in/unheld_held_sorted_def_line.asn",
 ];
 
 /// The archives with a subnormal real (`{ 145968789957799, 10, -330 }`), which the reader makes

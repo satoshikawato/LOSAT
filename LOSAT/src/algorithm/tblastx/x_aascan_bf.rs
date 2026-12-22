@@ -274,10 +274,16 @@ unsafe fn x_candidates_w3c5<C: XCell>(
 /// whatever the letter codes. The words read are those of NCBI's loop over the same positions
 /// (`subject[s + word size - 1]` for every `s` of the block).
 ///
+/// Out of line, one call per block: inlined into a scan, the loop shared the registers of the
+/// scan's own loop, and how many it kept followed the scan's code around it (#2192's first form
+/// cost blastp's AVX2 deferred instance, the psiblast and deltablast default, two register moves
+/// per word and the BF scan two stack reloads per word, with the same loop source). Out of line
+/// its registers are its own in every caller.
+///
 /// # Safety
 /// `block.0 <= block.1 < block.0 + X_BLOCK` and `block.1 + cells.word_length() <=
 /// subject.len()`: `subject` holds the last letter of every word of the block.
-#[inline(always)]
+#[inline(never)]
 pub(crate) unsafe fn x_block_candidates<C: XCell>(
     subject: &[u8],
     cells: &XScanCells<'_, C>,
@@ -328,7 +334,9 @@ unsafe fn x_candidates<const WORD: usize, const CHARSIZE: usize, C: XCell>(
     let (pv, mask) = (cells.pv_ptr(), cells.mask());
     let mut ix = *index;
     let mut n = 0usize;
-    for s in block.0..=block.1 {
+    // `block.1 + 1` does not wrap (`block.1 + word_length <= subject.len()`), and a half-open
+    // range has no exhausted flag to test per word.
+    for s in block.0..block.1 + 1 {
         // NCBI reference (598d8ae6): c++/include/algo/blast/core/blast_lookup.h:121-127
         // SAFETY: `s <= block.1` and `block.1 + word_length <= subject.len()` (the caller's
         // contract), with `word_length >= 1` (`XScanCells::new`).

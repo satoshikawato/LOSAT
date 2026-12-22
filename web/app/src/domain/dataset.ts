@@ -1,4 +1,5 @@
-import type { FastaParserKind, IndexedRecord, RecordKey, SequenceKind, ShownIds } from 'losat/domain';
+import type { FastaParserKind, FastaReader, IndexedRecord, RecordKey, SequenceKind, ShownIds } from 'losat/domain';
+import { withUnit } from './units';
 // Datasets (plan §5.2, §5.4): the record table of one source FASTA, and immutable
 // revisions of it that say which records a run uses. The record fields are those of the
 // ABI v2 *scan* response (docs/web/abi_v2.md §9), except its residue counts: the data layer
@@ -56,8 +57,40 @@ export function recordName(id: string, role: 'query' | 'subject', index: number,
   return id !== '' ? id : `${role === 'query' ? 'Query' : 'Subject'}_${index + 1}`;
 }
 
+/**
+ * The length of a run's subject record in the results: the letters that the run's outputs show for it where the run
+ * found it as a query (`shown.subjectLengths`, the found query's: outfmt 6 `slen`, outfmt 0 `Length=`; decision
+ * D-53-2, 2026-12-17), else the record's own `length`.
+ */
+export function subjectLength(length: number, index: number, shown?: ShownIds): number {
+  return shown?.subjectLengths?.[index] ?? length;
+}
+
 export function recordKey(record: RecordKey): RecordKey {
   return { id: record.id, length: record.length };
+}
+
+/**
+ * The most bytes of text that one input of a run may hold: a round number below three limits, measured 2026-12-21.
+ * - Chromium ends the tab when `crypto.subtle.digest` (a run input's SHA-256) is given more than 2,145,386,492 bytes: it
+ *   copies them in one allocation, of at most 2^31 - 2 MiB with 4 bytes of its own. Firefox and WebKit take 2,145,386,496.
+ * - Chromium reads no more than 2^31 - 2 MiB (2,145,386,496 bytes) of a file or a Blob at once ("The requested file could not
+ *   be read ..." for one byte more); Firefox and WebKit read 2^31 bytes.
+ * - The engine takes an input as one allocation (`losat_web2_alloc`, web/adapter/src/lib.rs), which in 32-bit WebAssembly stays
+ *   under 2^31 bytes with the 64 KiB pages that the allocator adds for it: 2^31 - 65,604 bytes fit whatever the instance holds.
+ * It counts the text itself: a compressed file's inflated bytes, and the inputs that a run joins together.
+ */
+export const MAX_FASTA_BYTES = 2_145_000_000;
+
+/** What an input over MAX_FASTA_BYTES holds, in the page's words: "This input holds " + this. */
+export const OVER_MAX_FASTA = `more than ${withUnit(Math.floor(MAX_FASTA_BYTES / 1e8) / 10, 'GB')} of text, the most that the browser can search as FASTA.`;
+
+/** Where a BLAST database of a subject over MAX_FASTA_BYTES is made when `Make database` cannot make it of the form's inputs. */
+export const MAKE_IN_TOOLS = 'Make it in Tools > makeblastdb, then choose Use as Database (-db).';
+
+/** Whether two readers read an input in the same way: the same program, role, data loaders and `-parse_deflines`. */
+export function sameReader(a: FastaReader, b: FastaReader): boolean {
+  return a.program === b.program && a.role === b.role && a.dataLoaders === b.dataLoaders && a.parseDeflines === b.parseDeflines;
 }
 
 /**

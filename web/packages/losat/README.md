@@ -3,16 +3,18 @@
 LOSAT's local sequence search (BLASTN, BLASTP, BLASTX, PSIBLAST, TBLASTN and TBLASTX) for the browser.
 Searches run on the user's machine, so sequences never leave it. The package holds two
 WebAssembly builds of the [LOSAT](https://github.com/satoshikawato/LOSAT) engine, the same
-engine as the `losat` command line, together with the TypeScript host that runs them. LOSAT Web
-runs its searches through this package.
+engine as the `losat` command line, each compressed with gzip, together with the
+TypeScript host that runs them. LOSAT Web runs its searches through this package.
 
-- `losat-web-serial.wasm` runs one thread and works in any browser and in Node.
-- `losat-web-threads.wasm` runs a search on several threads. It needs memory that is shared
-  between threads, which a browser allows only on a cross-origin isolated page (below).
+- `reactors/losat-web-serial.wasm.gzip` holds the module that runs one thread; it works on any page
+  and in Node.
+- `reactors/losat-web-threads.wasm.gzip` holds the module that runs a search on several threads. It
+  needs memory that is shared between threads, which a browser allows only on a cross-origin
+  isolated page (below).
 
-The two builds speak the same ABI (ABI v2 at version 18, `docs/web/abi_v2.md` in the repository). A search
+The two builds speak the same ABI (ABI v2 at version 21, `docs/web/abi_v2.md` in the repository). A search
 gets an argv, as on the command line, and FASTA bytes (or `-in_pssm`/`-in_msa` files in the run directory). It writes outfmt 0, 6 and 7 byte for byte
-as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, and it also writes an HSP record for each hit. This holds for a host that
+as the command line does, together with the output of the argv's own `-outfmt` when another CLI format (`1` to `5`, `8` to `18`, `20`, or `6`/`7` with custom fields) is asked for, the search's BLAST archive (its `-outfmt 11`, unless that is the argv's own format), and it also writes an HSP record for each hit. This holds for a host that
 drops the output that the engine tells it to discard (stream 9, in "Use").
 
 The package is not published on npm. Build it from the [LOSAT repository](https://github.com/satoshikawato/LOSAT):
@@ -27,7 +29,7 @@ ABI version that the reactors report (`losat_web2_abi_version`):
 
 | package | engine | ABI |
 |---|---|---|
-| 0.2.0 | 0.2.0 | 18 |
+| 0.2.0 | 0.2.0 | 21 |
 
 `losat/reactors/artifacts.json` is the record of the build of the two modules: how they were built
 and the SHA-256 of each as it was built. The threaded module in the package is that build with a guard
@@ -35,11 +37,16 @@ added around its shared-memory operations, so its own SHA-256 is the one in `ENG
 
 ## Serving the reactors
 
-`import { ENGINE_ASSETS } from 'losat/reactors'` gives the URL, size and SHA-256 of each module
-(`artifactSha256` is the record's, and `transform` names the guard of the threaded one). The URLs are
-`new URL('./losat-web-<serial|threads>.wasm', import.meta.url)`, a form that bundlers follow: Vite's
-production build, for one, copies both modules and the three worker modules of the host into its
-output. Serve the modules as `application/wasm`. The host checks their SHA-256 before it runs them.
+`import { ENGINE_ASSETS } from 'losat/reactors'` gives the URL of each module's file and the size and
+SHA-256 of the module (`artifactSha256` is the record's, and `transform` names the guard of the threaded
+one). The package carries each module compressed with gzip, and the URLs are
+`new URL('./losat-web-<serial|threads>.wasm.gzip', import.meta.url)`, a form that bundlers follow: Vite's
+production build, for one, copies both files and the three worker modules of the host into its output.
+`loadReactor` decompresses a file while it arrives (with the browser's `DecompressionStream`: Chrome and
+Edge 80, Firefox 113 and Safari 16.4 or later) and checks the module's SHA-256 before it runs it.
+
+Serve the files as stored: with any type (`application/gzip` or `application/octet-stream`, for
+example) and without `Content-Encoding`.
 
 The threaded module needs `SharedArrayBuffer`, and the browser provides it only on a page that is
 cross-origin isolated. Serve the page and its scripts with:
@@ -79,7 +86,19 @@ const engine = new WasmEngine({ assets: ENGINE_ASSETS, control });
 `engine.validate(argv)` checks an argv the way the command line checks it. `engine.run(request,
 output, onPhase)` runs one search. The outputs arrive at `output` (a `RunOutputSink`) as chunks of
 each stream; a `RunOutputReceiver` is one, and reads them. The page gives each message on from the
-engine's worker; no port is moved between threads. `EngineInput.records`
+engine's worker; no port is moved between threads.
+
+Two streams hold JSON Lines, which the host joins before it reads them. Stream 1 (`HITS_STREAM`)
+holds one object per HSP (`HspRecord`; `parseHitLines` reads the text). Stream 15
+(`SUBJECT_SCORES_STREAM`) holds one object per subject of a query (`SubjectScores`;
+`parseSubjectScores`), and per round of `psiblast`: the Max Score, Total Score, Query Cover, E value
+and Per. Ident of NCBI's description table, as numbers to sort by and, in `text`, as NCBI writes
+them. A host shows `text` and calculates none of them from the HSPs. One case is not NCBI's: with
+`-sorthits` 1 to 4, copies of one record (`-db` with the record in two databases) that only the sort
+brings next to each other keep a row each, where NCBI joins them into one row (`docs/web/abi_v2.md`
+§8).
+
+`EngineInput.records`
 holds the ID and length of every record of the input. `ReactorScanner` produces them, and the
 engine checks them before it searches. When the reader fails on a query record, the scan ends there:
 its records are those before it, and `reader_error` gives the command line's message, the offset
@@ -90,6 +109,9 @@ ends with that message, as the command line does. Bytes from an offset whose rec
 them: do not pass them after another input's records.
 A subject with such a record is refused when it is registered, as the command line reads every
 subject before its first query.
+
+`ReactorLetterReader` gives the letters of records as the search reads them, for a host that
+writes sequences out. `recordReadings` says which bytes of the input to give it.
 
 The engine tells the host which outputs a run could not write, and where their errors are: for
 each, it sends stream 9 (`DISCARD_STREAM`), whose 8 bytes are that output's stream number and then
@@ -198,11 +220,15 @@ no access to the user's files across a reload, so the user gives them again. `-r
 
 In Node, `instantiateSerial(module, directory)` takes a `RunDirectory`; give it a function that reads a
 `Blob`'s bytes synchronously, since Node has no `FileReaderSync` (the package's tests read each Blob's
-file with `fs.readSync`, `tests/database.test.ts`).
+file with `fs.readSync`, `tests/database.test.ts`). For a tool's run (`abi.tool`), open the directory with
+`{ writable: true, give }` and call `giveWritten()` after the run: `give` takes the files that the run writes there, as
+`DirectoryFrame`s.
 
 ## Calling a module directly
 
-In a worker or in Node, the serial module can also be called directly:
+In a worker or in Node, the serial module can also be called directly. `serialBytes` are the module's
+bytes: in Node, `gunzipSync(readFileSync(fileURLToPath(ENGINE_ASSETS.serial.url)))` (from `node:zlib`,
+`node:fs` and `node:url`).
 
 ```ts
 import { compileReactor, discardedStream, DISCARD_STREAM, instantiateSerial, ROLE_QUERY, ROLE_SUBJECT } from 'losat';
@@ -229,10 +255,10 @@ abi.release(subject.handle);
 The package's tests run this example on one of the repository's fixtures (`tests/package.test.ts`):
 its outfmt 6 is byte for byte what NCBI BLAST+ 2.17.0 writes for the same search.
 
-## Running CLI tools (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker`, `convert2blastmask`)
+## Running CLI tools (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker`, `convert2blastmask`, `blastdbcmd`)
 
 `engine.runTool(argv, options)` runs the command line's browser-supported tools (`windowmasker`, `blast_formatter`,
-`dustmasker`, `segmasker` and `convert2blastmask` here; `makeblastdb`, which writes its database into the run's directory, in "Running makeblastdb" below) on the user's
+`dustmasker`, `segmasker`, `convert2blastmask` and `blastdbcmd` here; `makeblastdb`, which writes its database into the run's directory, in "Running makeblastdb" below) on the user's
 files, as the command line runs them in a folder that holds them:
 
 - `windowmasker` (`losat windowmasker`: `-mk_counts` in each `-sformat`, `-convert`, and the masking of `-ustat` in each
@@ -247,17 +273,20 @@ files, as the command line runs them in a folder that holds them:
   of `-infmt blastdb`) and `-conffile` from `options.directory`.
 - `convert2blastmask` (`losat convert2blastmask`: the lower-case masks of FASTA as masking information in each `-outfmt`,
   with its options, help and version), reading `-in` and `-conffile` from `options.directory`.
+- `blastdbcmd` (`losat blastdbcmd`: the sequences of a BLAST database and what is known of them, with its options, help and
+  version), reading the database of `-db`, `-entry_batch`, `-ipg_batch`, `-taxidlist`, the folder of `-list` and `-conffile`
+  from `options.directory`. The engine keeps the memory that it took: for a long sequence, ask for ranges (`-range`).
 
 The outputs of `-outfmt maskinfo_asn1_bin` and `maskinfo_asn1_text` are the files that `makeblastdb -mask_data` reads.
 
-`argv[0]` is the tool name (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker` or `convert2blastmask`), then the command line's words. `options.directory` holds
+`argv[0]` is the tool name (`windowmasker`, `blast_formatter`, `dustmasker`, `segmasker`, `convert2blastmask` or `blastdbcmd`), then the command line's words. `options.directory` holds
 the files that the words name, each a `DirectoryFile` that the engine reads in place, as for a search of `-db` (above). A
 folder of the directory opens as it does on Linux, and a read of it fails: `-in <folder>` ends as the command line does,
 with "Is a directory". The promise resolves with the command line's
 exit status (`status`, whatever it is) and what the tool wrote: `stdout`, `stderr` and `files` (`-out FILE`, `-logfile FILE`,
 in the order the run opened them, under the command line's file name: `x.counts` for `./x.counts`, `logs` for `-logfile logs/`,
 `sub/x` when `sub` is a folder of the directory; `-logfile /dev/stdout` writes diagnostic messages into `stdout` in the command
-line's order, and a `-logfile` naming an existing file or an input the run opens or checks for reading (including `windowmasker`'s `-fa_list true` entries and `-infmt blastdb` database lookup files, or `blast_formatter`'s `-archive`, or the `-in` of a masking tool), or a `-out` naming an existing file or a missing input that the command line reads after opening `-out` (`-in` of `-mk_counts`, including `-fa_list true` entries and `-infmt blastdb` lookup files, `-ustat` of masking, and `dustmasker`'s `-in`), is refused with status 1). The status is the command line's: an argument error and a refusal by LOSAT are status 1, NCBI's exceptions
+line's order, and a `-logfile` naming an existing file or an input the run opens or checks for reading (including `windowmasker`'s `-fa_list true` entries and `-infmt blastdb` database lookup files, or `blast_formatter`'s `-archive`, or the `-in` of a masking tool), or a `-out` naming an existing file or a missing input that the command line reads after opening `-out` (`-in` of `-mk_counts`, including `-fa_list true` entries and `-infmt blastdb` lookup files, `-ustat` of masking, and `dustmasker`'s `-in`), is refused with status 1; for `blastdbcmd` both rules cover its `-entry_batch`, `-ipg_batch` and `-taxidlist` files, the files of its database (for `-out`, the lookup files) and a database that `-list` finds). The status is the command line's: an argument error and a refusal by LOSAT are status 1, NCBI's exceptions
 (a missing file, a bad counts file) are status 3, a `-conffile` that is not there is status 255, and a registry file that is
 malformed (a `-conffile`, or a `windowmasker.ini` / `blast_formatter.ini` in the directory, with a bad section or entry line) is status 2; their text
 is on `stderr`, but with `-logfile FILE` NCBI's report is in that file, as it is on the command line. `stderr` arrives as
@@ -353,6 +382,18 @@ of the bytes that it posted wait for the sinks, and goes on as they take them. W
 than the engine holds what the engine has written and the sink has not taken. Serve the page isolated to bound it, or take the
 output with a sink that keeps up. A file that no sink takes is collected as a Blob, and does not queue.
 
+`input: { names: ['genome.fna.gz'], onRead: (percent) => … }` tells how much of the run's input the tool has read: the whole
+percent of the bytes of the named files of `directory`, all together, each time that it changes (it only rises, and a large
+read passes over numbers), where a compressed file counts in its own bytes. 100 says that every byte has been read, not that
+the run has ended. The share says how far the run is for files that the tool works through once, from the start to the end (the
+`-in` of `makeblastdb` for FASTA): name none for `windowmasker -mk_counts`, which works through its input several times, or for
+a BLAST database, which is read in parts. `makeblastdb` looks at the start of every file before it works through the first, and
+bytes read again count once: with many small files the share is high early.
+
+`onStart: () => …` is called once, when the engine is loaded and starts the tool, before any output comes: the first run of a
+worker waits for the engine file until then. A run that is cancelled earlier, or whose engine file cannot be loaded, rejects
+without this call.
+
 `engine.validateTool(argv, { directory })` checks the words as the command line does before the tool opens a file, and reads
 the run's registry files (`-conffile`, `.ncbirc`, `windowmasker.ini`) as the command line does, so it takes the same
 `directory` as `runTool`: it opens the files on the instance that the Engine worker has loaded (a threaded runtime that the
@@ -376,11 +417,57 @@ option: nucleotide and protein, BLAST database versions 4 and 5, `-parse_seqids`
 help and version) on the files of `options.directory`, and writes the same bytes as the command line. The run's directory
 is the command line's working directory, and it is writable for a tool's run: the database's files go into it as the
 command line writes them, the run reads them back, renames and removes files (a run that replaces a database of
-`directory` removes the old volumes), and makes the folders of `-out sub/dir/db`. What it writes is kept in the Engine
-worker's memory, and the user's files (the Blobs of `directory`) are never changed. When the run has ended, the files that
-it made or changed and that are still there come to `sinks.onFile`, or to `files` as Blobs, in the byte order of their
-names: a file that the run removed never arrives, nor does a file of `directory` that it left as it was. The standard
-input is empty (`-in -` reads no sequence, as the command line with `< /dev/null`).
+`directory` removes the old volumes), and makes the folders of `-out sub/dir/db`. The user's files (the Blobs of
+`directory`) are never changed. When the run has ended, the files that it made or changed and that are still there come to
+`sinks.onFile`, or to `files` as Blobs, in the byte order of their names: a file that the run removed never arrives, nor does a
+file of `directory` that it left as it was. The standard input is empty (`-in -` reads no sequence, as the command line with
+`< /dev/null`).
+
+The Engine worker's memory does not hold the sequences of a large database: once a file that the run makes in its directory
+passes 1 MiB, its bytes leave the worker as the run writes them. 1 MiB of its start stays for the run to read back, and up to
+1 MiB more while the run has the file open. These stay in the worker until the run ends: files up to 1 MiB; the LMDB files
+(`.ndb`, `.ntf`, `.pdb`, `.ptf`), which the run reads while it writes them and which grow with the number of sequences; files of
+`directory` that the run changes; and a database outside the directory (`-out ../db`, `-out /tmp/db`), whose files always
+come to `onFile` or `files`. By default the host collects what has left as Blobs, which the browser may keep on disk, and hands
+them over at the end. `sinks.onDirectoryFile` takes the bytes as they come, so that a database can go straight into storage. A
+file's name is known only when the run ends (the volume
+`db.00.nsq` of a small database becomes `db.nsq`), so the sink gets it with `close`; `drop` says that the run removed the file:
+
+```ts
+import { WasmEngine } from 'losat';
+
+declare const engine: WasmEngine; // as in "Use"
+declare const genome: File; // a FASTA file, from a file picker
+declare const folder: FileSystemDirectoryHandle; // a folder of the browser's storage, from navigator.storage.getDirectory()
+
+const names = new Map<string, string>(); // the file of the storage that holds each file of the database
+await engine.runTool(['makeblastdb', '-in', 'genome.fna', '-dbtype', 'nucl', '-out', 'genome'], {
+  directory: [{ name: 'genome.fna', file: genome }],
+  sinks: {
+    onDirectoryFile: async () => {
+      const stored = crypto.randomUUID();
+      const writable = await (await folder.getFileHandle(stored, { create: true })).createWritable();
+      return {
+        // Not always an append: a table at the start of a file may be written last.
+        write: (chunk, offset) => writable.write({ type: 'write', position: offset, data: chunk }),
+        truncate: (length) => writable.truncate(length),
+        close: async (name) => {
+          await writable.close();
+          names.set(name, stored);
+        },
+        drop: async () => {
+          await writable.abort();
+          await folder.removeEntry(stored);
+        },
+        abort: async (reason) => {
+          await writable.abort(reason);
+          await folder.removeEntry(stored);
+        },
+      };
+    },
+  },
+});
+```
 
 The dates that the database holds (the index files' "Nov 27, 2026  12:23 AM", an alias file's "Alias file created", the
 mask column's and the report's dates) are the user's local time, as on the user's machine: the host gives the engine the

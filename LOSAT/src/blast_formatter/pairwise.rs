@@ -973,7 +973,7 @@ pub(super) fn print_object(
     // (No maps: the pairwise report refuses a Bioseq declaring 4294967295 letters,
     // `read_bioseq_map`.)
     let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched = prefetch.loaded;

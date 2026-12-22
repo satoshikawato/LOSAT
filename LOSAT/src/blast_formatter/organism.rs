@@ -210,7 +210,7 @@ pub(super) fn print_object(
     prefetch_limit?;
     let prefetches = aligns.runs;
     let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched = prefetch.loaded;

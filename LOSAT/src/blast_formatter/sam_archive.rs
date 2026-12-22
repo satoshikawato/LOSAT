@@ -133,7 +133,7 @@ pub(super) fn print_object(
     // `BlastFormatter_PreFetchSequenceData` as the tabular driver reads it (`tabular`).
     let prefetches = aligns.runs;
     let prefetch = prefetches
-        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None))
+        .then(|| prefetch_object(sets, alignments, &mut subjects, inputs, &scope, None, None))
         .transpose()?
         .unwrap_or_default();
     let prefetched_subjects = subjects.sources.len();

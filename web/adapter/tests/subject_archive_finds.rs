@@ -8,7 +8,9 @@
 //! match, and BLASTX's and TBLASTN's by an id that NCBI's Seq-align mapper does not take for the
 //! query's (PD-LOSAT-NCBI-DEFECTS): the rows `db.x76.*.f11` of `LOSAT/tests/db_search_manifest`,
 //! whose archive is NCBI BLAST+ 2.17.0's bytes in LOSAT's words. A find that the mapper takes ends
-//! the run with the error of its command line.
+//! the run with the error of its command line. Each format is also as alone over `-subject`
+//! records of one weak id family, which the archive lists and the reader of each other format
+//! alone refuses: the run's 0, 6 and 7 fail alone (line RG-XT item X7-2h K7).
 //!
 //! The browser gives the engine no environment, so its runs batch at NCBI's default sizes: this
 //! test process of its own sets `BATCH_SIZE` before each run, one run at a time, as the rows set
@@ -27,12 +29,16 @@ struct Search {
     batch_size: Option<String>,
 }
 
-/// The search of the row `name` of `db_search_manifest` (its columns: the id, the program, the kind,
-/// the subject, the query, the arguments after their environment).
+/// The search of the row `name` of `db_search_manifest`'s file of the program's x76 rows.
 fn row(name: &str) -> Search {
     let program = name.split('.').nth(2).unwrap();
-    let manifest =
-        std::fs::read_to_string(format!("tests/db_search_manifest/{program}.x76.tsv")).unwrap();
+    row_of(&format!("{program}.x76.tsv"), name)
+}
+
+/// The search of the row `name` of the file `file` of `db_search_manifest` (its columns: the id,
+/// the program, the kind, the subject, the query, the arguments after their environment).
+fn row_of(file: &str, name: &str) -> Search {
+    let manifest = std::fs::read_to_string(format!("tests/db_search_manifest/{file}")).unwrap();
     let cells: Vec<&str> = manifest
         .lines()
         .map(|line| line.split('\t').collect::<Vec<_>>())
@@ -229,4 +235,28 @@ fn the_archive_and_the_three_reports_are_each_as_alone() {
         batch_size: None,
     };
     assert_each_format_is_as_alone("blastn s1", &search, all);
+    // `-subject` records of one weak id family (an accession with and without a version, a name
+    // with and without an accession), which the archive lists in NCBI's order (the rows of line
+    // DBID item s7wk-a11 and of line RG-XT item X7-6c, NCBI's archives): the reader of each other
+    // format alone refuses the second as it reads it (`check_subject_id_families`), so the run's
+    // 0, 6 and 7 fail alone. Before, the run wrote them (line RG-XT item X7-2h K7, 30 rows).
+    for (file, name) in [
+        ("blastn.x7.tsv", "db.x7.s7.bn.v4.f11"),
+        ("blastn.x7.tsv", "db.x7.s7.bn.nv.f11"),
+        ("blastp.x7.tsv", "db.x7.s7.bp.v3.f11"),
+        ("blastp.x7.tsv", "db.x7.s7.bp.v4.f11"),
+        ("blastp.x7.tsv", "db.x7.s7.bp.nv.f11"),
+        ("blastp.x7.tsv", "db.x7.s7.bp.nr.f11"),
+        ("blastx.x7.tsv", "db.x7.s7.bx.nv.f11"),
+        ("blastp.x76.tsv", "db.x76.blastp.dup_a.f11"),
+        ("blastp.x76.tsv", "db.x76.blastp.dup_b.f11"),
+        ("blastp.x76.tsv", "db.x76.blastp.dup_c.f11"),
+    ] {
+        let written = assert_each_format_is_as_alone(name, &row_of(file, name), archive);
+        let ncbi = std::fs::read(format!("tests/fixtures/db_search/{name}.out")).unwrap();
+        assert!(
+            written.as_deref() == Some(&*losat::web_adapter::losat_output_bytes(&ncbi)),
+            "{name}: NCBI's archive"
+        );
+    }
 }

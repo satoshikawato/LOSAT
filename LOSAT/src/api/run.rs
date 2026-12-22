@@ -1127,10 +1127,15 @@ pub(super) fn check_inputs(
     if let Some((refusal, Role::Subject)) = archived {
         return Err((refusal, Some(Role::Subject)));
     }
-    if numbers.iter().any(|&number| number != ARCHIVE_FORMAT) {
-        check_subject_id_families(search.program(), inputs)
-            .map_err(|refusal| (refusal, Some(Role::Subject)))?;
-    }
+    // Every format of the library fails the call: the first other than the archive refuses them.
+    let mut call = crate::api::local_blast::FormatRefusal::FailsCall;
+    let other = numbers.iter().find(|&&number| number != ARCHIVE_FORMAT);
+    check_subject_id_families(
+        search.program(),
+        inputs.subject,
+        other.map(|&number| (number, &mut call)),
+    )
+    .map_err(|refusal| (Error::search(&refusal), Some(Role::Subject)))?;
     // Records that left the ids of their reading (`Inputs::new` from the fields of
     // `InputRecords`, or from the records of two readings, one of the queries and one of the
     // subjects): a query that the subjects find as a record with other contents cannot be

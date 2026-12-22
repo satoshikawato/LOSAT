@@ -125,6 +125,16 @@ pub struct Requested {
     pub number: Option<u32>,
 }
 
+impl Requested {
+    /// Whether the argv's own format is the BLAST archive (`-outfmt 11`): the run's records are
+    /// then read with the archive's reader (`record_files`), whose list of the subject records
+    /// answers two of one weak id family, which the reader of each other format refuses
+    /// (`search`).
+    fn is_archive(&self) -> bool {
+        self.number == Some(ARCHIVE)
+    }
+}
+
 /// The outputs of a run: the output of the argv's `-outfmt` (`parse_run`) if it has one, then
 /// the program's formats; the argv's format among them is `Output::requested`. The first format
 /// of a search writes the warnings that the formats share (the formatting handler's, the
@@ -473,7 +483,7 @@ pub fn record_files(words: &[&str]) -> losat::web_adapter::RecordFiles {
     parse_run(words).map_or_else(
         |_| losat::web_adapter::RecordFiles::default(),
         |(program, command, requested)| losat::web_adapter::RecordFiles {
-            archive: requested.number == Some(ARCHIVE),
+            archive: requested.is_archive(),
             strategy: losat::web_adapter::export_search_strategy_of(&command).is_some(),
             unasked_archive: outputs(program, &requested)
                 .iter()
@@ -2076,12 +2086,15 @@ impl Searched {
 /// written stay with its writer, which is dropped, and its observer events with the recorder,
 /// which forgets them (`RangeRecorder::forget`); `search_all` tells the host that the stream
 /// failed (`emit::discard`), and the host drops what it received of it where a chunk reached it
-/// already (a report that failed after 1 MiB, BLASTX's later query batch).
+/// already (a report that failed after 1 MiB, BLASTX's later query batch). `archive_read`: the
+/// records were read with the archive's reader (`Requested::is_archive`), whose subject records
+/// each other format checks as its own reader reads them (`check_subject_id_families`).
 fn search(
     program: Program,
     mut command: Commands,
     formats: &[Output],
     inputs: RunInputs,
+    archive_read: bool,
     settings: &ApplicationSettings,
     diagnostics: &mut (dyn std::io::Write + Send),
 ) -> Result<Searched, Failed> {
@@ -2110,13 +2123,41 @@ fn search(
             )
         })
         .and_then(Result::err);
-    // A call whose every format failed alone before it (that archive in a search of its own,
-    // `psiblast`'s, §7) searches nothing: the CLI's run of the argv's own `-outfmt 11` ends at the
-    // refusal, and the run's other searches write the argv's outputs (D-W1a-6b).
-    let refused_before = archive_refusal.is_some()
-        && formats
-            .iter()
-            .all(|format| !format.requested && format.number == ARCHIVE);
+    // The formats' refusals: the argv's own format fails the call, the others fail alone, each as
+    // the CLI's run of it alone (`FormatRefusal::FailsAlone`), that archive with its refusal.
+    let mut format_refusals: Vec<FormatRefusal> = formats
+        .iter()
+        .map(|format| match (format.requested, format.number) {
+            (true, _) => FormatRefusal::FailsCall,
+            (false, ARCHIVE) => archive_refusal
+                .take()
+                .map_or(FormatRefusal::FailsAlone, FormatRefusal::Refused),
+            (false, _) => FormatRefusal::FailsAlone,
+        })
+        .collect();
+    // The records of a run of the argv's own `-outfmt 11` (`archive_read`) were read with the
+    // archive's reader, which reads two subject records of one weak id family: each other format
+    // refuses them alone before the search, as the CLI's reader of that format alone refuses them
+    // as it reads the subjects (`check_subject_id_families`, the library's one check of them; line
+    // RG-XT item X7-2h K7: they were written). The reader of another argv refused them.
+    if archive_read && !database {
+        losat::web_adapter::check_subject_id_families(
+            program.api(),
+            subject,
+            formats
+                .iter()
+                .map(|format| format.number as i32)
+                .zip(format_refusals.iter_mut()),
+        )
+        .map_err(|error| Failed::new(&error))?;
+    }
+    // A call whose every format failed alone before it searches nothing (that archive in a search
+    // of its own, `psiblast`'s, §7, where the CLI's run of the argv's own `-outfmt 11` ends at the
+    // refusal, D-W1a-6b; formats besides the argv's `-outfmt 11` that refuse its subject records):
+    // the run's other searches write the argv's outputs.
+    let refused_before = format_refusals
+        .iter()
+        .all(|refusal| matches!(refusal, FormatRefusal::Refused(_)));
     // The archive that the argv does not ask for, where it shares a psiblast search of rounds with
     // the formats before it (`BlastpArgs::archive_share`, the engine's one owner of that fact, which
     // `api::run` reads for its joined archives): the engine stops it where its own run may differ
@@ -2258,15 +2299,10 @@ fn search(
                 .iter()
                 .zip(writers.iter_mut())
                 .zip(archives.iter_mut())
-                .map(|((format, writer), archive)| FormatOutput {
+                .zip(format_refusals)
+                .map(|(((format, writer), archive), refusal)| FormatOutput {
                     outfmt: format.outfmt.as_bytes(),
-                    refusal: match (format.requested, format.number) {
-                        (true, _) => FormatRefusal::FailsCall,
-                        (false, ARCHIVE) => archive_refusal
-                            .take()
-                            .map_or(FormatRefusal::FailsAlone, FormatRefusal::Refused),
-                        (false, _) => FormatRefusal::FailsAlone,
-                    },
+                    refusal,
                     sink: match archive {
                         Some((master, files)) => OutputSink::Files(
                             master,
@@ -2981,6 +3017,8 @@ fn search_all(
     // `Diagnostics`), else they are held until the searches end. Those of the other search are
     // stream 3's only when the run completes: they are held until the searches end.
     let streamed = own == 0;
+    // Whether the records were read with the archive's reader (`search`).
+    let archive_read = requested.is_archive();
     // Each search: what it wrote or why it failed, and the warnings that it wrote to the standard
     // error.
     let mut outcomes: Vec<(Result<Searched, Failed>, Vec<u8>)> = Vec::new();
@@ -3034,13 +3072,22 @@ fn search_all(
                     command,
                     group,
                     inputs,
+                    archive_read,
                     settings,
                     &mut Kept {
                         sink: &mut *diagnostics,
                         copy: &mut warnings,
                     },
                 ),
-                false => search(program, command, group, inputs, settings, &mut warnings),
+                false => search(
+                    program,
+                    command,
+                    group,
+                    inputs,
+                    archive_read,
+                    settings,
+                    &mut warnings,
+                ),
             };
             let ends = matches!(&result, Err(failed) if position == own || failed.fault);
             outcomes.push((result, warnings));

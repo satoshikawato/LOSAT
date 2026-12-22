@@ -1038,10 +1038,13 @@ pub use crate::report::tabular::field_names;
 // of the records (`RecordFiles`: the BLAST archive, the search strategy) sets what its reader keeps.
 // The archive that a run does not ask for is read with the run's reader, which keeps the deflines
 // for it and does not refuse its records: LOSAT's refusal of those records in the archive
-// (`archive_records_refusal`) fails it alone.
+// (`archive_records_refusal`) fails it alone. The records of a run of the argv's own `-outfmt 11`
+// are read with the archive's reader, which reads two subject records of one weak id family:
+// each other format of the run refuses them alone, as its run alone does, by the library's one
+// check of them (`check_subject_id_families`).
 pub use crate::api::input::{
-    archive_records_refusal, parse_deflines_of, read_query_records, read_search_inputs,
-    set_id_scope, RecordFiles,
+    archive_records_refusal, check_subject_id_families, parse_deflines_of, read_query_records,
+    read_search_inputs, set_id_scope, RecordFiles,
 };
 // The ids of the reading of both inputs under `-parse_deflines` (`InputRecords::id_scope`), which a
 // run of them keeps as the command line keeps its readers' (`set_id_scope`, line RG-XT item X7-6).

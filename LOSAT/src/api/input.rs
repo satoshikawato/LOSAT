@@ -10,6 +10,7 @@
 #![warn(missing_docs, unused)]
 
 use super::error::Error;
+use super::local_blast::FormatRefusal;
 use super::program::Program;
 use super::search::Search;
 use crate::blastinput::fasta_reader::{
@@ -201,32 +202,56 @@ fn ranged_refusal(program: Program, role: Role) -> anyhow::Error {
 
 // No NCBI counterpart: NCBI's reader reads for one format; the command line's reader of a run that
 // does not write the archive refuses these records as it reads them (`believed::duplicate_id`).
-/// The refusal of a search that writes a format other than the BLAST archive (outfmt 11) of two
-/// `-subject` records of one weak id family under `-parse_deflines` (a name with and without an
-/// accession, an accession with and without a version), with the message of the command line's
-/// reader of that format, which refuses the second as it reads it. The reader of `read_inputs`,
-/// which does not know the formats, reads them as the archive's reader does: only the archive's
-/// list of the records answers them (`report::db_subject::archive_listed`). The records are
-/// checked in their order as that reader checks them, each id after the ids before it. Every
-/// search of read records checks them (`run::check_inputs`, with a reader error that comes first).
-pub(super) fn check_subject_id_families(program: Program, inputs: Inputs<'_>) -> Result<(), Error> {
+/// The refusals by format of two `-subject` records of one weak id family under `-parse_deflines`
+/// (a name with and without an accession, an accession with and without a version) in a search of
+/// `program` over the subject records `subject` that writes the formats `formats` (each one's
+/// `-outfmt` number and its refusal). Each format other than the BLAST archive (outfmt 11) refuses
+/// them with the message of the command line's reader of that format alone, which refuses the
+/// second as it reads it, before any query: a format that fails alone
+/// (`FormatRefusal::FailsAlone`, LOSAT Web's formats besides the argv's) is refused (`Refused`),
+/// and the first that fails the call (`FailsCall`, the library's formats, the argv's own) ends the
+/// check with the refusal, the call's. A format refused before is left as it is. Only the
+/// archive's list of the records answers them (`report::db_subject::archive_listed`), and so the
+/// reader of a search that writes the archive (`RecordFiles::archive`) and the reader of
+/// `read_inputs`, which does not know the formats, read them as the archive's reader does. The
+/// records are checked once, in their order as that reader checks them, each id after the ids
+/// before it, and only where a format is left to refuse them. The one check of them of every
+/// search of read records: the library's (`run::check_inputs`, with a reader error that comes
+/// first) and LOSAT Web's, whose formats besides the argv's `-outfmt 11` fail alone (line RG-XT
+/// item X7-2h K7: they were written).
+pub fn check_subject_id_families<'f>(
+    program: Program,
+    subject: &[FastaRecord],
+    formats: impl IntoIterator<Item = (i32, &'f mut FormatRefusal)>,
+) -> anyhow::Result<()> {
+    use crate::blastinput::app::output_format::ARCHIVE_FORMAT;
+    // The refusal's text, of the first format that is left to refuse the records: `None` where no
+    // two of them are of one family. Each format gets an error of its own of that text.
+    let mut family: Option<Option<String>> = None;
+    for (number, refusal) in formats {
+        if number == ARCHIVE_FORMAT || refusal.refused() {
+            continue;
+        }
+        let first = || subject_id_family(program, subject).map(|error| error.to_string());
+        let Some(text) = family.get_or_insert_with(first) else {
+            return Ok(());
+        };
+        refusal.check(Err(anyhow::Error::msg(text.clone())))?;
+    }
+    Ok(())
+}
+
+/// The refusal of the command line's reader of a format other than the archive of the first of
+/// the subject records `subject` of `program` that is of one weak id family with a record before it
+/// (`check_subject_id_families`), `None` where none is.
+fn subject_id_family(program: Program, subject: &[FastaRecord]) -> Option<anyhow::Error> {
     use crate::blastinput::fasta_reader::believed::{duplicate_id, SeenIdSet};
     let name = program.reader_name();
     let mut seen = SeenIdSet::default();
-    for record in inputs.subject {
-        let Some(believed) = record
-            .source
-            .as_ref()
-            .and_then(|source| source.believed.as_deref())
-        else {
-            continue;
-        };
-        if let Some(refusal) = duplicate_id(&believed.ids, &mut seen, "subject", name, name, false)
-        {
-            return Err(Error::search(&refusal));
-        }
-    }
-    Ok(())
+    subject.iter().find_map(|record| {
+        let believed = record.source.as_ref()?.believed.as_deref()?;
+        duplicate_id(&believed.ids, &mut seen, "subject", name, name, false)
+    })
 }
 
 // NCBI reference (598d8ae6): c++/src/algo/blast/blastinput/blast_input.cpp:146-152

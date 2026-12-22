@@ -245,6 +245,91 @@ fn a_refusal_of_the_subjects_comes_before_a_query_that_they_find() {
     assert_eq!(role, Some(Role::Subject));
 }
 
+// Line RG-XT item X7-2h K7: two `-subject` records of one weak id family are each format's refusal
+// (`check_subject_id_families`), with the text of that format's run alone (`run::check_inputs` of
+// it alone): the archive (outfmt 11) lists them; a format that fails alone (LOSAT Web's besides the
+// argv's own `-outfmt 11`) is refused and the others are checked on, where the run wrote them
+// before; one that fails the call (the library's) ends the check with the refusal; a format refused
+// before keeps its own refusal. Records without such a family refuse nothing.
+#[test]
+fn each_format_refuses_a_weak_id_family_as_its_run_alone() {
+    use crate::api::local_blast::FormatRefusal::{FailsAlone, FailsCall};
+    use crate::blastinput::app::output_format::{ARCHIVE_FORMAT, TABULAR};
+    let search = crate::api::validate(Program::Blastp, &["-parse_deflines"]).unwrap();
+    let subject = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/db_search/x7s7/s_v3.fa"
+    ))
+    .unwrap();
+    let (_, subjects) = read_inputs(&search, b"", &subject).unwrap();
+    let alone = |number: i32| {
+        crate::api::run::check_inputs(&search, Inputs::new(&[], &subjects), &[number])
+            .map_err(|(refusal, _)| refusal.to_string())
+    };
+    assert!(alone(ARCHIVE_FORMAT).is_ok());
+    let refusal = alone(TABULAR).unwrap_err();
+    assert!(refusal.starts_with("two subject records have the accession of gb|LOCUSV| "));
+    let text = |refused: &mut FormatRefusal| refused.take_refused().map(|error| error.to_string());
+    let numbers = [ARCHIVE_FORMAT, 0, TABULAR, 7];
+    // LOSAT Web's run of the argv's own archive: each other format fails alone.
+    let mut refusals = [FailsCall, FailsAlone, FailsAlone, FailsAlone];
+    check_subject_id_families(
+        Program::Blastp,
+        &subjects,
+        numbers.into_iter().zip(&mut refusals),
+    )
+    .unwrap();
+    assert!(matches!(refusals[0], FailsCall));
+    for (number, refused) in numbers.into_iter().zip(&mut refusals).skip(1) {
+        assert_eq!(
+            alone(number),
+            Err(refusal.clone()),
+            "-outfmt {number} alone"
+        );
+        assert_eq!(text(refused), Some(refusal.clone()), "-outfmt {number}");
+    }
+    // The first format that fails the call ends the check with its refusal.
+    let mut refusals = [FailsAlone, FailsCall, FailsAlone, FailsAlone];
+    let error = check_subject_id_families(
+        Program::Blastp,
+        &subjects,
+        numbers.into_iter().zip(&mut refusals),
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), refusal);
+    assert!(refusals.iter().all(|refused| !refused.refused()));
+    // A format refused before keeps its refusal; the next is refused.
+    let mut refusals = [
+        FormatRefusal::Refused(anyhow::anyhow!("an earlier refusal")),
+        FailsAlone,
+    ];
+    check_subject_id_families(
+        Program::Blastp,
+        &subjects,
+        [TABULAR, 7].into_iter().zip(&mut refusals),
+    )
+    .unwrap();
+    assert_eq!(
+        text(&mut refusals[0]).as_deref(),
+        Some("an earlier refusal")
+    );
+    assert_eq!(text(&mut refusals[1]), Some(refusal.clone()));
+    // The archive alone, and records of no family (two versions of one accession), refuse nothing.
+    for (records, numbers) in [
+        (&subjects[..], &[ARCHIVE_FORMAT][..]),
+        (&subjects[..2], &numbers[..]),
+    ] {
+        let mut refusals: Vec<FormatRefusal> = numbers.iter().map(|_| FailsAlone).collect();
+        check_subject_id_families(
+            Program::Blastp,
+            records,
+            numbers.iter().copied().zip(&mut refusals),
+        )
+        .unwrap();
+        assert!(refusals.iter().all(|refused| !refused.refused()));
+    }
+}
+
 // The archive's refusal of a record whose first word had a range (`archive_records_refusal`):
 // the library's reading keeps the mark (`BelievedIds::ranged`), and a search that writes the
 // archive refuses the record, as the command line's reader of `-outfmt 11` refuses it as it reads

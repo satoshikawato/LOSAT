@@ -636,7 +636,7 @@ describe('the letters of the subjects of a -db run', () => {
     for await (const chunk of read()([long], (k, title) => titles.push([k, `${letters.length}: ${new TextDecoder().decode(title)}`]))) letters += new TextDecoder().decode(chunk);
     expect(letters).toBe('M*-K');
     // Once, though the sequence has two ranges, and before its letters.
-    expect(titles).toEqual([[0, '0: a long']]);
+    expect(titles).toEqual([[0, '0:  a long']]);
     // %t once, for the first range.
     expect(asked.splice(0)).toEqual([`whole ${TITLES}`, 'whole %o %l', '1-2 %f', 'whole %o %l', `${length - 1}-${length} %f`]);
     says = `0 ${length - 1}\n`;
@@ -753,7 +753,8 @@ describe('the titles of the records of a run', () => {
     const runId = await search(coordinator, databaseSearch);
     const withIds = await search(coordinator, idsSearch);
     const file = open();
-    expect(await titlesOf(file, [query(runId, 1, 4, 1, 2), subject(runId, 0, [1, 4], [6, 9]), subject(runId, 1, [1, 4]), query(runId, 0, 10, 1, 2)])).toEqual(['', 'sequence 1 of the FAKE database', 'sequence 2 of the FAKE database', '']);
+    // Of a sequence of a database, what blastdbcmd's FASTA writes after its ID: a space and the title.
+    expect(await titlesOf(file, [query(runId, 1, 4, 1, 2), subject(runId, 0, [1, 4], [6, 9]), subject(runId, 1, [1, 4]), query(runId, 0, 10, 1, 2)])).toEqual(['', ' sequence 1 of the FAKE database', ' sequence 2 of the FAKE database', '']);
     // Its database has no file of IDs: they come with the letters.
     expect(engine.tools.map(({ argv }) => argv.slice(1, 3))).toEqual([['-db', 'sequence_0 sequence_1']]);
     const asked: string[] = [];
@@ -764,7 +765,7 @@ describe('the titles of the records of a run', () => {
       await options?.sinks?.onStdout?.(new TextEncoder().encode(stdout));
       return { status: 0, stdout: new Blob(), stderr: new Blob(), files: [] };
     });
-    expect(await titlesOf(file, [titled(subject(withIds, 0, [1, 4]), 'B1.1'), titled(subject(withIds, 1, [1, 4]), 'A2.1')])).toEqual(['two', 'three']);
+    expect(await titlesOf(file, [titled(subject(withIds, 0, [1, 4]), 'B1.1'), titled(subject(withIds, 1, [1, 4]), 'A2.1')])).toEqual([' two', ' three']);
     expect(asked).toEqual([`"my dbs/nr": ${TITLES}`, 'sequence_0 sequence_1: %f']);
     file.close();
   });

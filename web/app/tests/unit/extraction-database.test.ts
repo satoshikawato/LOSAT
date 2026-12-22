@@ -182,15 +182,15 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       const parameters: SearchRequest['parameters'] = [['-max_hsps', '1'], ...lists.map(({ name }) => ['-seqidlist', name] as const)];
       const run = await session.search({ program: 'blastp', query: { text: `>q\n${query}\n` }, ...db, files: [...(db.files ?? []), ...lists], parameters, extra: ['-outfmt', '6 sseqid'] });
       const headers = await headersOf(session, { sources: await session.sources(run.snapshot.runId) });
-      return headers.map((header) => header.replace(/:\d+-\d+(?= )/, '')).sort();
+      return headers.map((header) => header.replace(/:\d+-\d+(?= |$)/, '')).sort();
     };
     const local = 'local a title > with the sign, and "quotes"';
     const withIds = await database('ids', 'protein', await madeOf(file, 'ids', 'protein', ['-parse_seqids']));
     expect(await written(withIds)).toEqual(['AAA00001.1 first title', 'AAA00003.1 ', local]);
     expect(await written(withIds, [alias('ids.txt', 'AAA00002.1\n')])).toEqual(['AAA00002.1 second title']);
     const withoutIds = await database('noids', 'protein', await madeOf(file, 'noids', 'protein'));
-    // The whole definition line is the title there, and its first word the ID.
-    expect(await written(withoutIds)).toEqual(['gb|AAA00001.1| first title gb|AAA00002.1| second title', 'gb|AAA00003.1| ', `lcl|${local}`]);
+    // The whole definition line is the title there, and its first word the ID; nothing follows a title of one word.
+    expect(await written(withoutIds)).toEqual(['gb|AAA00001.1| first title gb|AAA00002.1| second title', 'gb|AAA00003.1|', `lcl|${local}`]);
   });
 
   it('the title of the ID that the results show, where the FASTA of blastdbcmd does not tell it, or is refused', async () => {
@@ -377,7 +377,7 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
       const run = await session.search({ program, query: { text: e2eData(`db-search.query.${end}`) }, ...db, parameters: [], extra: ['-outfmt', '6'] });
       const rows = new TextDecoder().decode(await session.data.readOutput(run.snapshot.runId, 6));
       const sources = await session.sources(run.snapshot.runId);
-      const saved = async (region: ExtractOptions['region']) => {
+      const saved = async (region: NonNullable<ExtractOptions['region']>) => {
         const made = await session.files.extract({ sources, fileName: 'run.fa', region });
         if (!made.ok) throw new Error(made.message);
         return new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes);
@@ -395,11 +395,18 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     expect(ids.whole).toBe(ncbi(`blastdbcmd -db ${dbtype}_ps -entry ${intervals.map(({ id }) => id).join(',')}`));
     // A hit on the minus strand too is the -range of its sequence, not that of -strand minus (NCBI's Download keeps the direction of the sequence).
     expect(ids.hits).toBe(intervals.map(({ id, range }) => ncbi(`blastdbcmd -db ${dbtype}_ps -entry ${id} -range ${range}`)).join(''));
-    // Made without -parse_seqids, as "Make database" makes it: the same rows and HSPs' file (blastdbcmd, which cannot find
-    // its sequences by ID, has `>:21-100 s1 first subject` for -entry all -range 21-100, which is not NCBI's Download's form).
+    // Made without -parse_seqids, as "Make database" makes it: the same rows. blastdbcmd finds its sequences by no ID, so
+    // `-entry all` gives them by OID; its line is the title alone, whose first word is the ID that the results show
+    // (`>s3`: no space after a title of one word), and -range writes the range before it (`>:39-120 s3`), where NCBI's
+    // Download has it after the ID (DECISIONS 69: `>s3:39-120`).
     const none = await files('none', []);
     expect(none.rows).toBe(ncbi(`${program} -query db-search.query.${end} -db ${dbtype}_np -outfmt 6`));
-    expect(none.hits).toBe(ids.hits);
+    const byId = (output: string) => new Map(output.split(/^(?=>)/m).map((record) => [/^>(?::\S+ )?(\S+)/.exec(record)![1]!, record]));
+    expect(none.whole).toBe(intervals.map(({ id }) => byId(ncbi(`blastdbcmd -db ${dbtype}_np -entry all`)).get(id)).join(''));
+    const ranged = intervals.map(({ id, range }) => byId(ncbi(`blastdbcmd -db ${dbtype}_np -entry all -range ${range}`)).get(id)!.replace(`>:${range} ${id}`, `>${id}:${range}`));
+    expect(none.hits).toBe(ranged.join(''));
+    // Its letters are those of the database made with IDs.
+    expect(none.hits.replace(/^>.*$/gm, '')).toBe(ids.hits.replace(/^>.*$/gm, ''));
   });
 });
 

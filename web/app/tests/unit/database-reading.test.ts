@@ -83,7 +83,7 @@ describe('the reading of a run of a database\'s sequences', () => {
   it('asks for the FASTA, then for the titles', async () => {
     const database = many(3);
     const { asked, output } = standIn(database);
-    expect(await read(whole(database), output)).toEqual({ letters: 'MKVAMKVCMKVD', titles: { 0: 'title 0', 1: 'title 1', 2: 'title 2' } });
+    expect(await read(whole(database), output)).toEqual({ letters: 'MKVAMKVCMKVD', titles: { 0: ' title 0', 1: ' title 1', 2: ' title 2' } });
     expect(asked).toEqual(['fasta 0 1 2', 'titles 0 1 2']);
   });
 
@@ -98,22 +98,22 @@ describe('the reading of a run of a database\'s sequences', () => {
     };
     const { asked, output } = standIn(database);
     const letters = 'MKVAM*M-MKVEMMMC';
-    expect(await read(whole(database), output)).toEqual({ letters, titles: { 0: 'title 0', 1: 'one', 2: 'human', 3: 'title 3', 4: 'x >sp|bad y', 5: '' } });
+    expect(await read(whole(database), output)).toEqual({ letters, titles: { 0: ' title 0', 1: ' one', 2: ' human', 3: ' title 3', 4: ' x >sp|bad y', 5: ' ' } });
     expect(asked.splice(0)).toEqual(['fasta 0 1 2 3 4 5', 'titles 0 1 2 3 4 5']);
-    expect((await read(whole(database, undefined, { 1: 1, 2: 1, 5: 1 }), output)).titles).toEqual({ 0: 'title 0', 1: 'two', 2: 'mouse', 3: 'title 3', 4: 'x >sp|bad y', 5: 'ten' });
+    expect((await read(whole(database, undefined, { 1: 1, 2: 1, 5: 1 }), output)).titles).toEqual({ 0: ' title 0', 1: ' two', 2: ' mouse', 3: ' title 3', 4: ' x >sp|bad y', 5: ' ten' });
   });
 
   it('asks for the length first where it reads a range', async () => {
     const database: Database = { 7: { letters: 'MKVLAA*-', lines: [['A1.1', 'one'], ['B1.1', 'two']], definition: 'A1.1:3-8 one\x01B1.1 two' } };
     const run: DatabaseRun = { ...whole(database), range: { from: 3, to: 8 }, wanted: [{ oid: 7, interval: { from: 3, to: 4 } }, { oid: 7, interval: { from: 7, to: 8 } }] };
     const { asked, output } = standIn(database);
-    expect(await read(run, output)).toEqual({ letters: 'VL*-', titles: { 7: 'one' } });
+    expect(await read(run, output)).toEqual({ letters: 'VL*-', titles: { 7: ' one' } });
     expect(asked.splice(0)).toEqual(['length 7', 'fasta 7', 'titles 7']);
     await expect(read({ ...run, sequences: [{ oid: 7, length: 9, id: 'A1.1' }] }, output)).rejects.toThrow('blastdbcmd gave another length of the sequence: the database is not the one that was searched');
     expect(asked.splice(0)).toEqual(['length 7']);
     // Refused, the range is read from the other forms.
     const refusing = standIn(database, (form) => (form === 'fasta' ? 'no' : undefined));
-    expect(await read(run, refusing.output)).toEqual({ letters: 'VL*-', titles: { 7: 'one' } });
+    expect(await read(run, refusing.output)).toEqual({ letters: 'VL*-', titles: { 7: ' one' } });
     expect(refusing.asked).toEqual(['length 7', 'fasta 7', 'lines 7', 'longIds 7', 'titles 7']);
   });
 
@@ -127,14 +127,14 @@ describe('the reading of a run of a database\'s sequences', () => {
       for (const run of runs) given.push(await read(run, output));
       // One %t for the 3 ranges, not one for each.
       expect(asked.filter((each) => each.startsWith('titles'))).toEqual(['titles 7']);
-      expect(given).toEqual([{ letters: 'MKV', titles: { 7: 'two' } }, { letters: 'LAA', titles: {} }, { letters: '*-', titles: {} }]);
+      expect(given).toEqual([{ letters: 'MKV', titles: { 7: ' two' } }, { letters: 'LAA', titles: {} }, { letters: '*-', titles: {} }]);
     }
   });
 
   it('gives the letters and the titles of every sequence where the FASTA is refused for one of them', async () => {
     const database: Database = { ...many(3), 3: { letters: 'M*K-', lines: [['A1.1', 'x >gb|A|B|C|D y']] }, 4: plain(4) };
     const { asked, output } = standIn(database, (form, oids) => (form === 'fasta' && oids.includes(3) ? 'Error: a Seq-id in a title' : undefined));
-    expect(await read(whole(database), output)).toEqual({ letters: 'MKVAMKVCMKVDM*K-MKVF', titles: { 0: 'title 0', 1: 'title 1', 2: 'title 2', 3: 'x >gb|A|B|C|D y', 4: 'title 4' } });
+    expect(await read(whole(database), output)).toEqual({ letters: 'MKVAMKVCMKVDM*K-MKVF', titles: { 0: ' title 0', 1: ' title 1', 2: ' title 2', 3: ' x >gb|A|B|C|D y', 4: ' title 4' } });
     // Only a sequence with a stop or a gap needs its FASTA.
     expect(asked).toEqual(['fasta 0 1 2 3 4', 'lines 0 1 2 3 4', 'longIds 3', 'titles 0 1 2 3 4']);
   });
@@ -143,12 +143,12 @@ describe('the reading of a run of a database\'s sequences', () => {
     const database: Database = { ...many(5), 5: { letters: 'MA', lines: [['', 'no ID'], ['B1.1', 'second']], definition: null } };
     const { asked, output } = standIn(database, (form, oids) => (form === 'titles' && oids.includes(5) ? 'NULL pointer' : undefined));
     const run = whole(database, undefined, { 5: 1 });
-    expect(await read(run, output)).toEqual({ letters: 'MKVAMKVCMKVDMKVEMKVFMA', titles: { 0: 'title 0', 1: 'title 1', 2: 'title 2', 3: 'title 3', 4: 'title 4', 5: 'no ID' } });
+    expect(await read(run, output)).toEqual({ letters: 'MKVAMKVCMKVDMKVEMKVFMA', titles: { 0: ' title 0', 1: ' title 1', 2: ' title 2', 3: ' title 3', 4: ' title 4', 5: ' no ID' } });
     expect(asked).toEqual(['fasta 0 1 2 3 4 5', 'lines 0 1 2 3 4 5', 'titles 0 1 2 3 4 5', 'titles 0 1 2', 'titles 3 4 5', 'titles 3', 'titles 4 5', 'titles 4', 'titles 5', 'bareTitles 5']);
     // Where the search's list restricted the database, NCBI shows the title of the line with the ID that the results show, the
     // first line that the list keeps (a line without an ID is never kept).
     const listed = standIn(database, (form, oids) => (form === 'titles' && oids.includes(5) ? 'NULL pointer' : undefined));
-    expect((await read(run, listed.output, undefined, true)).titles[5]).toBe('second');
+    expect((await read(run, listed.output, undefined, true)).titles[5]).toBe(' second');
     expect(listed.asked.slice(-2)).toEqual(['titles 5', 'shownTitle 5']);
   });
 
@@ -158,7 +158,7 @@ describe('the reading of a run of a database\'s sequences', () => {
     const database: Database = { ...many(2), 7: { letters: 'MA', lines: [['A7.1', 't0'], ['', 't1']], definition: 'A7.1 t0 t1' } };
     for (const listed of [false, true]) {
       const { asked, output } = standIn(database, (form, oids) => (form === 'titles' && oids.includes(7) ? 'NULL pointer' : undefined));
-      expect(await read(whole(database), output, undefined, listed)).toEqual({ letters: 'MKVAMKVCMA', titles: { 0: 'title 0', 1: 'title 1', 7: 't0' } });
+      expect(await read(whole(database), output, undefined, listed)).toEqual({ letters: 'MKVAMKVCMA', titles: { 0: ' title 0', 1: ' title 1', 7: ' t0' } });
       expect(asked).toEqual(['fasta 0 1 7', 'titles 0 1 7', 'titles 0', 'titles 1 7', 'titles 1', 'titles 7', `${listed ? 'shownTitle' : 'bareTitles'} 7`]);
     }
   });
@@ -166,7 +166,7 @@ describe('the reading of a run of a database\'s sequences', () => {
   it('reads two sequences with one whole ID apart, which blastdbcmd refuses together', async () => {
     const database: Database = Object.fromEntries([1, 2, 3].map((oid) => [oid, { letters: `M*${oid}-`, lines: [['A1.1', `title ${oid}`]] }]));
     const { asked, output } = standIn(database, (form, oids) => (form === 'fasta' || (form === 'longIds' && oids.length > 1) ? `no ${form}` : undefined));
-    expect(await read(whole(database), output)).toEqual({ letters: 'M*1-M*2-M*3-', titles: { 1: 'title 1', 2: 'title 2', 3: 'title 3' } });
+    expect(await read(whole(database), output)).toEqual({ letters: 'M*1-M*2-M*3-', titles: { 1: ' title 1', 2: ' title 2', 3: ' title 3' } });
     expect(asked).toEqual(['fasta 1 2 3', 'lines 1 2 3', 'longIds 1 2 3', 'longIds 1', 'longIds 2 3', 'longIds 2', 'longIds 3', 'titles 1 2 3']);
   });
 
@@ -205,7 +205,7 @@ describe('the reading of a run of a database\'s sequences', () => {
         if (asked.length === steps) throw new Error('not wanted');
       });
       if (steps < all.length) await expect(reading).rejects.toThrow('not wanted');
-      else expect(await reading).toEqual({ letters: 'M*M-', titles: { 0: 'one', 1: 'three' } });
+      else expect(await reading).toEqual({ letters: 'M*M-', titles: { 0: ' one', 1: ' three' } });
       expect(asked).toEqual(all.slice(0, steps));
     }
   });
@@ -237,9 +237,9 @@ describe('the reading of the runs of a database\'s sequences together', () => {
     const database = many(5);
     const { asked, output } = standIn(database);
     expect(await readAll(runsOf(database, 2), output)).toEqual([
-      { letters: 'MKVAMKVC', titles: { 0: 'title 0', 1: 'title 1' } },
-      { letters: 'MKVDMKVE', titles: { 2: 'title 2', 3: 'title 3' } },
-      { letters: 'MKVF', titles: { 4: 'title 4' } },
+      { letters: 'MKVAMKVC', titles: { 0: ' title 0', 1: ' title 1' } },
+      { letters: 'MKVDMKVE', titles: { 2: ' title 2', 3: ' title 3' } },
+      { letters: 'MKVF', titles: { 4: ' title 4' } },
     ]);
     // One run for the titles of the 3 runs of letters, which opens no alias file (domain/database-letters.ts, `titlesByIds`).
     expect(asked).toEqual(['titlesByIds 0 1 2 3 4', 'fasta 0 1', 'fasta 2 3', 'fasta 4']);
@@ -266,7 +266,7 @@ describe('the reading of the runs of a database\'s sequences together', () => {
       expect(allTitles(await readAll(runsOf(database, 4, undefined, shown), output))).toEqual(expected);
       expect(asked).toEqual(['titlesByIds 0 1 2 3 4 5 6', 'fasta 0 1 2 3', 'fasta 4 5 6']);
     }
-    expect(allTitles(await readAll(runsOf(database, 4), standIn(database).output))).toMatchObject({ 5: '', 6: 'N/A' });
+    expect(allTitles(await readAll(runsOf(database, 4), standIn(database).output))).toMatchObject({ 5: ' ', 6: ' N/A' });
   });
 
   it('asks for the titles of a sequence read by ranges with its first range only', async () => {
@@ -275,22 +275,22 @@ describe('the reading of the runs of a database\'s sequences together', () => {
     for (const refuses of [() => undefined, (form: DatabaseForm) => (form === 'fasta' ? 'no' : undefined)]) {
       const { asked, output } = standIn(database, refuses);
       expect(await readAll(runs, output)).toEqual([
-        { letters: 'MKV', titles: { 7: 'two' } },
+        { letters: 'MKV', titles: { 7: ' two' } },
         { letters: 'LAA', titles: {} },
         { letters: '*-', titles: {} },
-        { letters: 'KV', titles: { 1: 'title 1' } },
+        { letters: 'KV', titles: { 1: ' title 1' } },
       ]);
       expect(asked.filter((each) => /itles/.test(each))).toEqual(['titlesByIds 1 7']);
     }
   });
 
   it('reads the letters and the titles of each run in one blastdbcmd where the database has no IDs of its own, also by ranges', async () => {
-    const database: Database = Object.fromEntries([0, 1, 2].map((oid) => [oid, { letters: `MKV${oid}`, lines: [[`BL_ORD_ID:${oid}`, `c${oid} title ${oid}`]] }]));
-    // The results show the first word of the title as the ID.
+    const database: Database = Object.fromEntries([0, 1, 2].map((oid) => [oid, { letters: `MKV${oid}`, lines: [[`BL_ORD_ID:${oid}`, oid === 2 ? 'c2' : `c${oid} title ${oid}`]] }]));
+    // The results show the first word of the title as the ID; blastdbcmd writes nothing after a title of one word (`>c2`).
     const runs = databaseRuns([0, 1, 2].map((oid) => ({ oid, length: 4, id: `c${oid}`, intervals: [{ from: 1, to: 4 }] })), 1 << 20, 2);
     const expected = [
-      { letters: 'MKV0MKV1', titles: { 0: 'title 0', 1: 'title 1' } },
-      { letters: 'MKV2', titles: { 2: 'title 2' } },
+      { letters: 'MKV0MKV1', titles: { 0: ' title 0', 1: ' title 1' } },
+      { letters: 'MKV2', titles: { 2: '' } },
     ];
     // Without a file of IDs (made without -parse_seqids), no run asks for the titles by IDs, which blastdbcmd refuses with a
     // line for each: one run for the letters and titles of each, as many as for the letters alone.
@@ -304,7 +304,7 @@ describe('the reading of the runs of a database\'s sequences together', () => {
     const long: Database = { 7: { letters: 'MKVLAACD', lines: [['BL_ORD_ID:7', 'c7 long one']] } };
     const ranges = standIn(long);
     expect(await readAll(databaseRuns([{ oid: 7, length: 8, id: 'c7', intervals: [{ from: 2, to: 8 }] }], 3), ranges.output, undefined, false, false)).toEqual([
-      { letters: 'KVL', titles: { 7: 'long one' } },
+      { letters: 'KVL', titles: { 7: ' long one' } },
       { letters: 'AAC', titles: {} },
       { letters: 'D', titles: {} },
     ]);
@@ -337,14 +337,14 @@ describe('the reading of the runs of a database\'s sequences together', () => {
       3: { letters: 'MC', lines: [['D1.1', '']] },
     };
     const { asked, output } = standIn(database, (form) => (form === 'titlesByIds' ? 'Error: [blastdbcmd] Skipped P0.1' : undefined));
-    expect(await readAll(runsOf(database, 4), output)).toEqual([{ letters: 'MKVAM*K-MAMC', titles: { 0: 'title 0', 1: 'one', 2: 'N/A', 3: '' } }]);
+    expect(await readAll(runsOf(database, 4), output)).toEqual([{ letters: 'MKVAM*K-MAMC', titles: { 0: ' title 0', 1: ' one', 2: ' N/A', 3: ' ' } }]);
     expect(asked).toEqual(['titlesByIds 0 1 2 3', 'linesTitles 0 1 2 3', 'longIds 1', 'fasta 2 3']);
   });
 
   it('reads them in one blastdbcmd where an ID finds other sequences too', async () => {
     const database: Database = { 1: { letters: 'MK', lines: [['A1.1', 'one']] }, 2: { letters: 'MA', lines: [['A1.1', 'two']] } };
     const { asked, output } = standIn(database);
-    expect(await readAll(runsOf(database, 2), output)).toEqual([{ letters: 'MKMA', titles: { 1: 'one', 2: 'two' } }]);
+    expect(await readAll(runsOf(database, 2), output)).toEqual([{ letters: 'MKMA', titles: { 1: ' one', 2: ' two' } }]);
     expect(asked).toEqual(['titlesByIds 1 2', 'linesTitles 1 2']);
   });
 
@@ -354,7 +354,7 @@ describe('the reading of the runs of a database\'s sequences together', () => {
       const { asked, output } = standIn(database);
       const given = await readAll(runsOf(database, 3, undefined, { 5: 1 }), output, undefined, listed);
       expect(given.map(({ letters }) => letters).join('')).toBe('MKVAMKVCMKVDMKVEMKVFMAMKVHMKVI');
-      expect(allTitles(given)).toEqual({ ...Object.fromEntries([0, 1, 2, 3, 4, 6, 7].map((oid) => [oid, `title ${oid}`])), 5: listed ? 'second' : 'no ID' });
+      expect(allTitles(given)).toEqual({ ...Object.fromEntries([0, 1, 2, 3, 4, 6, 7].map((oid) => [oid, ` title ${oid}`])), 5: listed ? ' second' : ' no ID' });
       expect(asked).toEqual([
         'titlesByIds 0 1 2 3 4 5 6 7',
         'linesTitles 0 1 2',
@@ -370,7 +370,7 @@ describe('the reading of the runs of a database\'s sequences together', () => {
   it('gives the title of the line with the ID, not the FASTA\'s, which joins to it a later line without an ID', async () => {
     const database: Database = { ...many(2), 7: { letters: 'MA', lines: [['A7.1', 't0'], ['', 't1']], definition: 'A7.1 t0 t1' } };
     for (const listed of [false, true]) {
-      expect(allTitles(await readAll(runsOf(database, 3), standIn(database).output, undefined, listed))).toEqual({ 0: 'title 0', 1: 'title 1', 7: 't0' });
+      expect(allTitles(await readAll(runsOf(database, 3), standIn(database).output, undefined, listed))).toEqual({ 0: ' title 0', 1: ' title 1', 7: ' t0' });
     }
   });
 
@@ -386,7 +386,7 @@ describe('the reading of the runs of a database\'s sequences together', () => {
         if (form === large) throw new BlastdbcmdTooLarge(`blastdbcmd gave ${given.length} bytes`);
         return given;
       };
-      expect(allTitles(await readAll(runsOf(database, 3), larger))).toEqual({ 0: 'title 0', 1: 'title 1', 2: 'title 2' });
+      expect(allTitles(await readAll(runsOf(database, 3), larger))).toEqual({ 0: ' title 0', 1: ' title 1', 2: ' title 2' });
       expect(asked).toEqual(steps);
     }
   });
@@ -404,7 +404,7 @@ describe('the reading of the runs of a database\'s sequences together', () => {
         if (asked.length === steps) throw new Error('not wanted');
       });
       if (steps < all.length) await expect(reading).rejects.toThrow('not wanted');
-      else expect(allTitles(await reading)).toEqual({ 0: 'title 0', 1: 'title 1' });
+      else expect(allTitles(await reading)).toEqual({ 0: ' title 0', 1: ' title 1' });
       expect(asked).toEqual(['titlesByIds 0 1', 'fasta 0', 'fasta 1'].slice(0, steps));
     }
   });

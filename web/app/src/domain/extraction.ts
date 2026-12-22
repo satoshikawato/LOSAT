@@ -17,7 +17,9 @@
 //   whatever the strand); {title} the record's definition line without its ID, empty for a record without one (NCBI's
 //   writer keeps the space before it then too). Two sequences of one interval have the same header. The records are
 //   those of the run's own FASTA inputs, and the subjects of a run of -db, which are read by OID from its database; where
-//   a database has several definition lines for one sequence, the title is that of the ID that the results show.
+//   a database has several definition lines for one sequence, the title is that of the ID that the results show. A
+//   database made without -parse_seqids has no IDs of its own: blastdbcmd writes its line as the title alone, whose first
+//   word is the ID that the results show, so that nothing follows a title of one word (`>s3`, `>s3:39-120`).
 //
 // Letters are wrapped at 80 per line, as in NCBI's files. `extractionFasta` writes the sequences as it reads the letters: each record is
 // read once for all its sequences, and a sequence longer than one read is written in parts, so what is held does not
@@ -154,7 +156,8 @@ export interface ResidueRequest {
  * their intervals, in chunks of any size. It rejects where a record does not have the letters that its request says. The
  * requests on one input or database come one after another, by rising position, so that one pass over it gives them.
  * `onTitle` is given the title of the `k`th request before the first of its letters: the bytes of its definition line after the
- * ID, none for a record without a title.
+ * ID, none for a record without a title; of a sequence of a database, what follows the ID on the line of blastdbcmd's FASTA,
+ * the space before the title too (`databaseTitle`, domain/database-letters.ts).
  */
 export type ReadResidues = (requests: readonly ResidueRequest[], onTitle?: (k: number, title: Uint8Array) => void) => AsyncIterable<Uint8Array>;
 
@@ -332,7 +335,7 @@ async function* streamed(piece: ExtractionPiece, request: ResidueRequest, read: 
   let title: Uint8Array | undefined;
   let count = 0;
   for await (const letters of read([request], (_, given) => (title = given))) {
-    if (count === 0 && letters.length > 0) yield headerLine(sequenceHeader(piece), title);
+    if (count === 0 && letters.length > 0) yield headerLine(piece, title);
     count += letters.length;
     if (count > expected) break;
     if (letters.length > 0) yield lines.write(letters);
@@ -355,7 +358,7 @@ function* written(piece: ExtractionPiece, held: HeldResidues, maxResidues: numbe
   }
   const start = held.starts[low]! + actual.from - held.intervals[low]!.from;
   const letters = held.letters.subarray(start, start + intervalLength(actual));
-  yield headerLine(sequenceHeader(piece), held.title);
+  yield headerLine(piece, held.title);
   const lines = lineWriter();
   for (let from = 0; from < letters.length; from += maxResidues) yield lines.write(letters.subarray(from, Math.min(from + maxResidues, letters.length)));
   const end = lines.end();
@@ -452,10 +455,13 @@ export function firstWord(definition: Uint8Array): { readonly word: string; read
 
 /**
  * The bytes of a header line: a title is written as its record has it, in whatever encoding, on this one line. The space
- * before it is there also without a title, as NCBI's writer has it (BLAST+ 2.17.0 blastdbcmd: `>rec2 `).
+ * before it is there also without a title, as NCBI's writer has it (BLAST+ 2.17.0 blastdbcmd: `>rec2 `). Of a sequence of
+ * a database, `title` is what follows its ID on blastdbcmd's line (`ReadResidues`), that space too where the line has it.
  */
-function headerLine(header: string, title: Uint8Array = new Uint8Array()): Uint8Array {
-  return joined([encoder.encode(`>${header} `), title.filter((byte) => byte !== DELETE).map((byte) => (byte < SPACE ? SPACE : byte)), Uint8Array.of(LF)]);
+function headerLine(piece: ExtractionPiece, title?: Uint8Array): Uint8Array {
+  const space = piece.source === 'database' && title !== undefined ? '' : ' ';
+  const written = (title ?? new Uint8Array()).filter((byte) => byte !== DELETE).map((byte) => (byte < SPACE ? SPACE : byte));
+  return joined([encoder.encode(`>${sequenceHeader(piece)}${space}`), written, Uint8Array.of(LF)]);
 }
 
 function joined(parts: readonly Uint8Array[]): Uint8Array {

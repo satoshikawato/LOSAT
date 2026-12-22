@@ -54,6 +54,35 @@ impl<'a> SeqMap<'a> {
     pub(crate) fn is_protein(&self) -> bool {
         self.protein
     }
+
+    /// The coding that `CAlnVec`'s vector of the Bioseq reads its letters in: ncbieaa for a
+    /// protein, else IUPACna (`SeqVector::target`).
+    fn vector_coding(&self) -> u32 {
+        if self.protein {
+            NCBIEAA
+        } else {
+            IUPACNA
+        }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objmgr/seq_vector_ci.cpp:512-629
+    /// Whether every read of a letter of the Bioseq throws: it has letters, the map's positions
+    /// resolve, and each of its segments with letters is a Seq-data of a coding that the vector
+    /// does not convert to its own (`x_FillCache`'s `Incompatible sequence codings`,
+    /// `SeqVector::fill_cache`), such as the protein letters of psiblast's PSSM query of the
+    /// molecule `other` (a Bioseq that is not a protein, read in IUPACna). A gap's letters read.
+    pub(crate) fn reads_no_letter(&self) -> bool {
+        let target = self.vector_coding();
+        self.first_invalid.is_none()
+            && self.starts.last().is_some_and(|&end| end > 0)
+            && self.pieces.iter().all(|piece| match *piece {
+                Piece::Data(data, length) => {
+                    let source = coding(data.choice().0);
+                    length == 0 || (source != target && !convertible(source, target))
+                }
+                Piece::Gap(length) => length == 0,
+            })
+    }
     /// The map of `bioseq`, or the constructor's throw. A Bioseq without its length is LOSAT's
     /// refusal (NCBI's reader of the archive keeps none); so are segments whose positions reach
     /// 2^32 - 1 (`Sequence position overflow`, which LOSAT does not reproduce).
@@ -380,7 +409,7 @@ impl<'m, 'a> SeqVector<'m, 'a> {
             map,
             size: map.length()?,
             minus,
-            target: if map.protein { NCBIEAA } else { IUPACNA },
+            target: map.vector_coding(),
             iter: None,
         })
     }

@@ -4470,3 +4470,29 @@ xsub_bp_rA_15	-archive in/xsub_bp_rA.asn -outfmt 15
 xsub_bp_rA_16	-archive in/xsub_bp_rA.asn -outfmt 16
 xsub_bp_gL_15	-archive in/xsub_bp_gL.asn -outfmt 15
 xsub_bp_gL_16	-archive in/xsub_bp_gL.asn -outfmt 16
+# Rows psother_* and psothern_* (line RG-KB item bf-psi-other, agents bfpsi2 and bfpsi3 of ad-RG-KB-66, 2026-12-22): blast_formatter on psiblast's archive of a PSSM query of the molecule other, whose protein letters NCBI's alignment display reads in IUPACna (Incompatible sequence codings: 2 -> 1). in/ps_other.asn: psiblast -in_pssm <the PSSM of tests/fixtures/pssm/ps6c_other_iupacaa.asn.gz, gunzipped> -db ../db_search/paja -num_threads 1 -outfmt 11, run in this directory; in/ps_other_none.asn: the same with -evalue 1e-200 (no hits). NCBI BLAST+ 2.17.0, the official release build on the local machine (ws closed to new runs), frozen locally: every NCBI run under unshare -rn, each row run three times with identical bytes. NCBI writes no -subject archive (rc 3) and no tblastn archive (rc 255) of this PSSM.
+psother_0	-archive in/ps_other.asn
+psother_0h	-archive in/ps_other.asn -html
+psother_1	-archive in/ps_other.asn -outfmt 1
+psother_2	-archive in/ps_other.asn -outfmt 2
+psother_3	-archive in/ps_other.asn -outfmt 3
+psother_4	-archive in/ps_other.asn -outfmt 4
+psother_1h	-archive in/ps_other.asn -outfmt 1 -html
+psother_5	-archive in/ps_other.asn -outfmt 5
+psother_6	-archive in/ps_other.asn -outfmt 6
+psother_7	-archive in/ps_other.asn -outfmt 7
+psother_8	-archive in/ps_other.asn -outfmt 8
+psother_9	-archive in/ps_other.asn -outfmt 9
+psother_10	-archive in/ps_other.asn -outfmt 10
+psother_11	-archive in/ps_other.asn -outfmt 11
+psother_12	-archive in/ps_other.asn -outfmt 12
+psother_13	-archive in/ps_other.asn -outfmt 13 -out @OUT@/o.json
+psother_14	-archive in/ps_other.asn -outfmt 14 -out @OUT@/o.xml
+psother_15	-archive in/ps_other.asn -outfmt 15
+psother_16	-archive in/ps_other.asn -outfmt 16
+psother_17	-archive in/ps_other.asn -outfmt 17
+psother_18	-archive in/ps_other.asn -outfmt 18
+psother_6q	-archive in/ps_other.asn -outfmt '6 qseqid sseqid evalue qseq'
+psothern_0	-archive in/ps_other_none.asn
+psothern_1	-archive in/ps_other_none.asn -outfmt 1
+psothern_0h	-archive in/ps_other_none.asn -html

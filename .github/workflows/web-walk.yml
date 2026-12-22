@@ -1,0 +1,148 @@
+name: Web random walk
+
+# The full random walk of the Web application (web/app/tests/e2e/random-walk.spec.ts with
+# LOSAT_WEB_WALK_LEVEL=full; Owner 2026-11-20, line WQA's DECISIONS 29: "The full random walk goes
+# into nightly after v0.2.0"). Pull requests run the `pr` plan in web.yml's browser-engine jobs; the
+# full plan adds the steps that only it draws (web/app/tests/e2e/walk/plan.ts FULL_ONLY_KINDS: runs
+# left running, the results' filters, fetched accessions, a hidden tab, a run that fails, help and
+# version words, -logfile names, a local BLAST database with its filters and masks, PSI-BLAST rounds,
+# a search strategy file) and every ordered pair of kinds as adjacent steps. It needs the engine in
+# the build and the native CLI of the same commit, which every completed run is compared with and
+# which makes the walk's databases (walk/databases.ts).
+#
+# nightly.yml calls it (job `web-walk`); a dispatch runs it alone on a branch, with another seed or
+# browser; a pull request that changes the walk or this file runs it, the full walk being the only
+# test of the full-only steps. The jobs `reactors` and `native` build what web.yml's jobs of those
+# names build, with the same commands (see there for the reasons).
+on:
+  workflow_call:
+    inputs:
+      seed:
+        type: string
+        default: ''
+      browser:
+        type: string
+        default: chromium
+  workflow_dispatch:
+    inputs:
+      seed:
+        description: The walk's seed (blank = the pull-request seed, PR_SEED of walk/plan.ts)
+        type: string
+        default: ''
+      browser:
+        description: The Playwright project to walk in
+        type: choice
+        options: [chromium, firefox, webkit]
+        default: chromium
+  pull_request:
+    paths:
+      - '.github/workflows/web-walk.yml'
+      - 'web/app/tests/e2e/random-walk.spec.ts'
+      - 'web/app/tests/e2e/walk/**'
+
+permissions:
+  contents: read
+
+jobs:
+  reactors:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.92.0
+          targets: wasm32-wasip1, wasm32-wasip1-threads
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+      - name: Reactors
+        run: python3 web/adapter/tools/build_reactors.py --target-dir ${{ runner.temp }}/adapter-target --output-dir ${{ runner.temp }}/reactors
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: walk-reactors
+          path: |
+            ${{ runner.temp }}/reactors/artifacts.json
+            ${{ runner.temp }}/reactors/losat-web-serial.wasm
+            ${{ runner.temp }}/reactors/losat-web-threads.wasm
+          retention-days: 3
+
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.92.0
+      - name: Native LOSAT, the walk's expectation
+        working-directory: LOSAT
+        env:
+          CARGO_PROFILE_RELEASE_LTO: 'false'
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+        run: cargo build --release --locked
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: walk-native
+          path: LOSAT/target/release/losat
+          retention-days: 3
+
+  walk:
+    name: walk (${{ inputs.browser || 'chromium' }}, full)
+    needs: [reactors, native]
+    runs-on: ubuntu-24.04
+    # The full plan holds about 40 walks of 60 steps; sweep 4 of line WQA walked 16 of them in 29 min in
+    # Chromium on a loaded machine (2026-11-27). A failing walk is shrunk for up to 15 min.
+    timeout-minutes: 150
+    # Playwright's image, as web.yml's `app` job runs it (see there; web.yml's "Playwright image
+    # matches" step checks this file's tag too).
+    container:
+      image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+      options: --ipc=host --init --security-opt seccomp=unconfined
+      volumes:
+        - /usr/bin/bzip2:/usr/local/bin/bzip2:ro
+        - /usr/share/zoneinfo:/usr/share/zoneinfo:ro
+    env:
+      # Firefox refuses a HOME that root does not own, and the runner sets /github/home in a container.
+      HOME: /root
+      LOSAT_WEB_WALK_LEVEL: full
+      # A blank seed is the plan's own, PR_SEED (random-walk.spec.ts): the same walks every night, so a
+      # red run is the code's, and a replay of its seed shows it; a dispatch walks another seed.
+      LOSAT_WEB_WALK_SEED: ${{ inputs.seed }}
+      BROWSER: ${{ inputs.browser || 'chromium' }}
+    defaults:
+      run:
+        working-directory: web/app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: walk-reactors
+          path: ${{ runner.temp }}/reactors
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: walk-native
+          path: ${{ runner.temp }}/native
+      # A container's temp directory is /__w/_temp, not the host's ${{ runner.temp }}: shell code and
+      # `env:` values need $RUNNER_TEMP.
+      - run: |
+          echo "LOSAT_WEB_REACTORS=$RUNNER_TEMP/reactors" >> "$GITHUB_ENV"
+          echo "LOSAT_WEB_NATIVE=$RUNNER_TEMP/native/losat" >> "$GITHUB_ENV"
+          chmod +x "$RUNNER_TEMP/native/losat"
+      - run: npm ci
+      - name: The full random walk (${{ env.BROWSER }})
+        run: npx playwright test random-walk.spec.ts --project="$BROWSER"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: walk-results-${{ env.BROWSER }}
+          path: web/app/test-results/
+          retention-days: 7

@@ -19,9 +19,9 @@
 // Additional options and the subranges, and a changed text box's or select's value is its option's
 // value; two runs of the same form give the same bytes. A walk of the engine's build completes
 // runs, and compares them with the native CLI when it is given (runner.ts).
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 import { expect, type Page } from '@playwright/test';
 import { uploadableName } from '../support/artifact-names';
 import { axeViolations } from '../support/axe';
@@ -29,6 +29,7 @@ import { REPOSITORY } from '../support/harness-server';
 import { NATIVE, nativeFolder, readableName, withName } from '../support/native';
 import { navigate, reload } from '../support/navigate';
 import { described, showDotPlot, storedOutputs } from '../support/search';
+import { walkData, type Molecule } from './databases';
 import { alphabetOf, pickFor, type FixtureLibrary } from './fixtures';
 import { accessionLines } from '../../../src/domain/accession';
 import {
@@ -110,17 +111,17 @@ export interface Walker {
   notes: string[];
   /** The outputs compared with the native CLI, the runs that ended each way, and the completed runs whose inputs the walk could not tell apart. */
   readonly counts: { compared: number; completed: number; failed: number; cancelled: number; refused: number; unmatched: number; offered: number; offeredLeftOut: number };
-  /** Sweep 2: runs started by 'start' and not yet checked, with the form they were started from. */
+  /** The runs started by 'start' and not yet checked, with the form they were started from. */
   readonly pending: Array<{ runs: number[]; before: Submitted }>;
-  /** Sweep 2: the accessions that a 'fetch' step may send (its own and the race's records), while it runs. */
+  /** The accessions that a 'fetch' step may send (its own and the race's records), while it runs. */
   fetching: Set<string> | undefined;
-  /** Sweep 2: the stubbed sources' records, by accession. */
+  /** The stubbed sources' records, by accession. */
   readonly fetchRecords: Map<string, string>;
-  /** Sweep 2: the requests that the stubbed sources answered. */
+  /** The requests that the stubbed sources answered. */
   readonly fetchLog: string[];
 }
 
-/** Sweep 2: the fetch sources, stubbed at their real addresses (fetch.spec.ts). */
+/** The fetch sources, stubbed at their real addresses (fetch.spec.ts). */
 const FETCH_SOURCES = /^https:\/\/(?:eutils\.ncbi\.nlm\.nih\.gov|www\.ebi\.ac\.uk|rest\.uniprot\.org|ngdc\.cncb\.ac\.cn)\//;
 const RACE = new Map([
   ['MH011443.1', '>MH011443.1 Homo sapiens TP53 (TP53) gene, exon 5 and partial cds\nTGGGTTGATTCCACACCCCCGCCCGGCACCCGCGTCCGCGCCGTGGCCATCTAC\n'],
@@ -199,7 +200,7 @@ export async function watch(page: Page, fixtures: FixtureLibrary, outDir: string
     // The walk's Chromium and Firefox runs still catch a style that the application itself adds,
     // and the violations below are checked in every engine.
     if (engine === 'webkit' && message.text() === WEBKIT_SELECT_CSP) return;
-    // Sweep 2: the browser's own line for a source's 404 (an accession it has not), which a page cannot keep quiet.
+    // The browser's own line for a source's 404 (an accession it has not), which a page cannot keep quiet.
     if (/^Failed to load resource: the server responded with a status of 404/.test(message.text()) && FETCH_SOURCES.test(message.location().url)) return;
     walker.problems.push(`console-error: ${message.text()}`);
   });
@@ -532,7 +533,7 @@ const EXTRAS = Object.freeze([
   '-not_an_option',
   '-max_target_seqs',
   '"unclosed',
-  // Sweep 3: options that reached the Web after sweep 2 (each runs in some modes and is refused in others).
+  // Options that reached the Web after line WQA's sweep 2 (each runs in some modes and is refused in others).
   '-best_hit_overhang 0.1 -best_hit_score_edge 0.1',
   '-best_hit_overhang 0.2',
   '-best_hit_score_edge 0.05 -culling_limit 2',
@@ -748,7 +749,7 @@ interface Submitted {
   readonly values: ReadonlyMap<string, string>;
   /** The runs that the inputs make: one per input of each role searched apart. */
   readonly expectedRuns: number;
-  /** Sweep 4: the mode the runs were started in (a run verified after a later mode change keeps its own). */
+  /** The mode the runs were started in (a run verified after a later mode change keeps its own). */
   readonly program?: string;
 }
 
@@ -897,8 +898,13 @@ async function runDetails(page: Page, run: number): Promise<{ inputs: Record<Rol
   await pickRun(page, run);
   await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', String(run), { timeout: SETTLE_TIMEOUT });
   await page.getByTestId('results-view-details').click();
+  await expect(page.getByTestId('run-argv')).toBeVisible();
+  // A run of a database has no subject input ('' here): Run details shows the database instead.
   const inputs = {} as Record<Role, string>;
-  for (const role of ROLES) inputs[role] = ((await page.getByTestId(`run-input-${role}`).textContent()) ?? '').trim();
+  for (const role of ROLES) {
+    const input = page.getByTestId(`run-input-${role}`);
+    inputs[role] = (await input.count()) === 0 ? '' : ((await input.textContent()) ?? '').trim();
+  }
   const options = await page.getByTestId('run-argv').locator('.option-name').allTextContents();
   const detailsCommands = new Map<string, string[]>();
   for (const format of [...FORMATS.map(String), 'custom']) {
@@ -924,6 +930,18 @@ async function runDetails(page: Page, run: number): Promise<{ inputs: Record<Rol
   }
   await page.getByTestId('results-view-details').click();
   return { inputs, options, commands };
+}
+
+/** The outputs that run `run` stored (format → bytes): outfmt 0, 6 and 7, and its own -outfmt where it has a command of it. */
+async function runOutputs(page: Page, run: number, commands: ReadonlyMap<string, readonly string[]>): Promise<Map<string, Buffer>> {
+  const { outputs } = await storedOutputs(page, run);
+  const stored = new Map<string, Buffer>(FORMATS.map((format) => [String(format), outputs[format]]));
+  if (commands.has('custom')) {
+    const custom = await customOutput(page);
+    if (custom === undefined) throw new StepFailure('outputs', `run ${run}: its own -outfmt has a command but no download`);
+    stored.set('custom', custom);
+  }
+  return stored;
 }
 
 /** The bytes of the run's own -outfmt, saved from Download All. */
@@ -1056,8 +1074,16 @@ async function filesOf(walker: Walker, run: number, before: Submitted, at: numbe
 /**
  * Checks a run that ended: a completed one against the native CLI and the form; a failed one must
  * be one that the native CLI refuses too. Returns its outputs (format → bytes) when it completed.
+ * `runFiles` are the files that a completed run wrote besides its outputs (`runFilesOf`): each must
+ * be the file that the CLI writes for each command.
  */
-async function verifyRun(walker: Walker, run: number, before: Submitted, at: number): Promise<Map<string, Buffer> | undefined> {
+async function verifyRun(
+  walker: Walker,
+  run: number,
+  before: Submitted,
+  at: number,
+  runFiles: Readonly<Record<string, Buffer>> = {},
+): Promise<Map<string, Buffer> | undefined> {
   const { page } = walker;
   const status = await runStatus(page, run);
   walker.counts[status as 'completed' | 'failed' | 'cancelled'] += 1;
@@ -1067,7 +1093,7 @@ async function verifyRun(walker: Walker, run: number, before: Submitted, at: num
     // it let through and that then fails is a defect (or a check the form lacks).
     await pickRun(page, run);
     const text = ((await page.getByTestId('results-status').textContent()) ?? '').trim();
-    // Sweep 3 (D10, D13): the CLI reads a byte order mark as a line that is not FASTA, and a run of such an input ends with its error.
+    // Line WQA's D10, D13: the CLI reads a byte order mark as a line that is not FASTA, and a run of such an input ends with its error.
     const bom = ROLES.some((role) => before.inputs[role].some((input) => input.bytes[0] === 0xef && input.bytes[1] === 0xbb && input.bytes[2] === 0xbf));
     if (bom && /CFastaReader: Near line \d+, there's a line that doesn't look like plausible data/.test(text)) {
       walker.notes.push(`run ${run}: failed with the reader's error on an input that starts with a byte order mark (as the CLI does)`);
@@ -1098,13 +1124,7 @@ async function verifyRun(walker: Walker, run: number, before: Submitted, at: num
       throw new StepFailure('form-argv-value', `run ${run}: the form shows ${flag} ${JSON.stringify(value)}; its argv has ${at < 0 ? 'no such option' : JSON.stringify(argv[at + 1])}`);
     }
   }
-  const { outputs } = await storedOutputs(page, run);
-  const stored = new Map<string, Buffer>(FORMATS.map((format) => [String(format), outputs[format]]));
-  if (details.commands.has('custom')) {
-    const custom = await customOutput(page);
-    if (custom === undefined) throw new StepFailure('outputs', `run ${run}: its own -outfmt has a command but no download`);
-    stored.set('custom', custom);
-  }
+  const stored = await runOutputs(page, run, details.commands);
   if (NATIVE === undefined) return stored;
   const files = await filesOf(walker, run, before, at, details.inputs);
   if (files === undefined) return stored;
@@ -1112,50 +1132,122 @@ async function verifyRun(walker: Walker, run: number, before: Submitted, at: num
   if (query.name === subject.name && Buffer.compare(Buffer.from(query.bytes), Buffer.from(subject.bytes)) !== 0) {
     throw new StepFailure('command-names', `run ${run}: the command line names ${query.name} for both inputs, which differ`);
   }
-  // The CLI reads the inputs under the names the command gives, which may hold characters CI's artifact
-  // upload refuses (a fixture's `<svg …>.fa`): it runs in a folder outside the test's output directory, and
-  // a failed comparison copies what it read and wrote there under names the upload keeps (keepEvidence).
-  // Windows holds no file of such a name: there the CLI reads it under its readableName.
-  const directory = nativeFolder(`losat-walk-run-${run}-`);
-  try {
-    for (const file of [query, subject]) writeFileSync(join(directory, readableName(file.name)), file.bytes);
-    for (const [format, words] of details.commands) {
-      if (words[0] !== 'losat') throw new StepFailure('command', `run ${run}: the command of ${format} does not start with losat: ${words.join(' ')}`);
-      const args = words.slice(1).map((word) => (word === query.name || word === subject.name ? readableName(word) : word));
-      const cli = spawnSync(NATIVE, args, { cwd: directory, maxBuffer: 1 << 28, timeout: 60_000 });
+  compareWithNative(walker, run, [query, subject], details.commands, stored, runFiles);
+  return stored;
+}
+
+/** The time that the native CLI has for one command. */
+const NATIVE_TIMEOUT = 120_000;
+
+/**
+ * Runs a command that the page shows (`[NAME=value …] losat ARGS [&& …]`) with the native CLI in `directory`, as a shell runs it:
+ * each step after the one before it succeeded, with its NAME=value words (a database run's BLASTDB) in its environment in place
+ * of the test's own BLASTDB. `rename` gives the name under which the CLI reads a word that names an input (readableName); `extra`
+ * words go at the end of the last step. Returns the last step's result, or that of the first step that failed.
+ */
+function runNative(directory: string, words: readonly string[], rename: (word: string) => string = (word) => word, extra: readonly string[] = []): SpawnSyncReturns<Buffer> {
+  if (NATIVE === undefined) throw new Error('the native CLI is not given (LOSAT_WEB_NATIVE)');
+  const steps: string[][] = [[]];
+  for (const word of words) {
+    if (word === '&&') steps.push([]);
+    else steps[steps.length - 1]!.push(word);
+  }
+  let result: SpawnSyncReturns<Buffer> | undefined;
+  for (const [index, step] of steps.entries()) {
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    delete env['BLASTDB'];
+    let at = 0;
+    for (; at < step.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(step[at]!); at += 1) {
+      const equals = step[at]!.indexOf('=');
+      env[step[at]!.slice(0, equals)] = step[at]!.slice(equals + 1);
+    }
+    if (step[at] !== 'losat') throw new StepFailure('command', `a command that the page shows does not run losat: ${words.join(' ')}`);
+    const args = step.slice(at + 1).map(rename);
+    result = spawnSync(NATIVE, index === steps.length - 1 ? [...args, ...extra] : args, { cwd: directory, env, maxBuffer: 1 << 28, timeout: NATIVE_TIMEOUT });
+    if (result.status !== 0) return result;
+  }
+  return result!;
+}
+
+/**
+ * Runs each command of run `run` (format → its words, as the page shows them: `runDetails`) with the native CLI on `files`, and
+ * compares what it writes with the run's stored output of that format (`stored`), and each file that the run wrote besides
+ * (`runFiles`: -out_pssm, -export_search_strategy) with the file of that name that the CLI writes. The CLI reads the inputs under
+ * the names the command gives, which may hold characters CI's artifact upload refuses (a fixture's `<svg …>.fa`): it runs in a
+ * folder outside the test's output directory, a new one for each command, and a failed comparison copies what it read and wrote
+ * there under names the upload keeps (keepEvidence). Windows holds no file of such a name: there the CLI reads it under its
+ * readableName.
+ */
+function compareWithNative(
+  walker: Walker,
+  run: number,
+  files: readonly NamedBytes[],
+  commands: ReadonlyMap<string, readonly string[]>,
+  stored: ReadonlyMap<string, Buffer>,
+  runFiles: Readonly<Record<string, Buffer>> = {},
+): void {
+  const names = new Set(files.map((file) => file.name));
+  const rename = (word: string): string => (names.has(word) ? readableName(word) : word);
+  for (const [format, words] of commands) {
+    const directory = nativeFolder(`losat-walk-run-${run}-`);
+    try {
+      for (const file of files) writeFileSync(join(directory, readableName(file.name)), file.bytes);
+      const cli = runNative(directory, words, rename);
       if (cli.status !== 0) {
-        const kept = keepEvidence(walker, run, files, { [`web.${format}.out`]: stored.get(format) ?? '', [`native.${format}.stderr`]: cli.stderr ?? '' });
+        const kept = keepEvidence(walker, `run-${run}`, files, { [`web.${format}.out`]: stored.get(format) ?? '', [`native.${format}.stderr`]: cli.stderr ?? '' });
         throw new StepFailure(
           'native-refuses',
-          `run ${run}: the run completed, but its command of outfmt ${format} fails in the CLI (${cli.status}): ${String(cli.stderr).slice(0, 400)}\n${words.join(' ')} (files in ${kept})`,
+          `run ${run}: the run completed, but its command of outfmt ${format} fails in the CLI (${cli.status ?? cli.signal}): ${String(cli.stderr).slice(0, 400)}\n${words.join(' ')} (files in ${kept})`,
         );
       }
       const web = stored.get(format);
-      const written = [query.name, subject.name].reduce<Buffer>((output, name) => withName(output, name, readableName(name)), cli.stdout);
+      const written = files.reduce<Buffer>((output, file) => withName(output, file.name, readableName(file.name)), cli.stdout);
       if (web === undefined || !web.equals(written)) {
-        const kept = keepEvidence(walker, run, files, { [`web.${format}.out`]: web ?? '', [`native.${format}.out`]: written });
+        const kept = keepEvidence(walker, `run-${run}`, files, { [`web.${format}.out`]: web ?? '', [`native.${format}.out`]: written });
         throw new StepFailure(
           `native-bytes:${format}`,
           `run ${run}: the stored outfmt ${format} (${web?.length ?? 'none'} bytes) differs from the CLI's (${written.length} bytes) for ${words.join(' ')} (files in ${kept})`,
         );
       }
+      for (const [name, bytes] of Object.entries(runFiles)) {
+        const native = fileIfAny(join(directory, readableName(name)));
+        if (native === undefined || !native.equals(bytes)) {
+          const kept = keepEvidence(walker, `run-${run}`, files, { [`web.file.${uploadableName(name)}`]: bytes, [`native.file.${uploadableName(name)}`]: native ?? '' });
+          throw new StepFailure(
+            'native-run-file',
+            `run ${run}: the run's file ${name} (${bytes.length} bytes) differs from the CLI's (${native?.length ?? 'none'} bytes) for ${words.join(' ')} (files in ${kept})`,
+          );
+        }
+      }
       walker.counts.compared += 1;
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
     }
-  } finally {
-    rmSync(directory, { recursive: true, force: true });
   }
-  return stored;
 }
 
+/** The bytes of a file, or undefined where there is none. */
+function fileIfAny(path: string): Buffer | undefined {
+  try {
+    return readFileSync(path);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A file of a run that the walk keeps: its name and its bytes. */
+type NamedBytes = Pick<CliFile, 'name' | 'bytes'>;
+
 /**
- * Keeps a failed comparison's inputs and outputs in the walk's output folder: each input under
- * uploadableName() of its own name, with names.json mapping the kept names back. Returns the folder.
+ * Keeps a failed comparison's inputs and outputs in the walk's output folder (`<label>-<time>`): each
+ * input under uploadableName() of its own name, with names.json mapping the kept names back. Returns
+ * the folder.
  */
-function keepEvidence(walker: Walker, run: number, inputs: Record<Role, CliFile>, outputs: Record<string, string | Uint8Array>): string {
-  const folder = join(walker.outDir, `run-${run}-${Date.now()}`);
+function keepEvidence(walker: Walker, label: string, inputs: readonly NamedBytes[], outputs: Record<string, string | Uint8Array>): string {
+  const folder = join(walker.outDir, `${label}-${Date.now()}`);
   mkdirSync(folder, { recursive: true });
   const names: Record<string, string> = {};
-  for (const file of Object.values(inputs)) {
+  for (const file of inputs) {
     const kept = uploadableName(file.name);
     writeFileSync(join(folder, kept), file.bytes);
     names[kept] = file.name;
@@ -1181,7 +1273,7 @@ const runOnce: StepBody = async (walker) => {
   return `runs ${ended.join(', ')}${drained}`;
 };
 
-/** Sweep 2: checks the runs that 'start' left running, as runOnce checks its own. */
+/** Checks the runs that 'start' left running, as runOnce checks its own. */
 export async function drain(walker: Walker): Promise<string> {
   const notes: string[] = [];
   while (walker.pending.length > 0) {
@@ -1194,7 +1286,7 @@ export async function drain(walker: Walker): Promise<string> {
   return notes.length === 0 ? '' : `; started earlier: ${notes.join(', ')}`;
 }
 
-/** Sweep 2: Run LOSAT, and the next steps act while the runs go on. */
+/** Run LOSAT, and the next steps act while the runs go on. */
 const startRun: StepBody = async (walker) => {
   const { page } = walker;
   await showTab(page, 'search');
@@ -1213,7 +1305,7 @@ const FILTER_VALUES = Object.freeze({
   subject: ['ns1', 'fs1', 'pq', '<b>', 'zzz', '配列', '', 'S'],
 });
 
-/** Sweep 2: the results' filters and sorting, on the run shown. */
+/** The results' filters and sorting, on the run shown. */
 const filter: StepBody = async (walker, draws) => {
   const { page } = walker;
   await showTab(page, 'results');
@@ -1245,7 +1337,7 @@ const filter: StepBody = async (walker, draws) => {
   return `${action} ${JSON.stringify(value)}`;
 };
 
-/** Sweep 2: accessions typed in a box and fetched from a stubbed source. */
+/** Accessions typed in a box and fetched from a stubbed source. */
 const fetchStep: StepBody = async (walker, draws) => {
   const { page } = walker;
   await showTab(page, 'search');
@@ -1311,7 +1403,7 @@ const fetchStep: StepBody = async (walker, draws) => {
   return `${role} ${accessions.join(' ')} from ${source}: ${onlyAccessions ? 'not written' : `${value.length} bytes`}${said}`;
 };
 
-/** Sweep 2: the tab is hidden for a while and shown again (as a phone or another tab does). */
+/** The tab is hidden for a while and shown again (as a phone or another tab does). */
 const hide: StepBody = async (walker, draws) => {
   const { page } = walker;
   const ms = draws.pick([300, 1500, 3000]);
@@ -1330,18 +1422,18 @@ const hide: StepBody = async (walker, draws) => {
   }
   return note;
 };
-
+// A run that fails, a help or version word, -logfile names (the full walk; line WQA's sweep 3).
 
 // --- sweep 3 ----------------------------------------------------------------------------------
 
-/** Sweep 3: a clean form (every field at its default, the options as given) in a mode. */
+/** A clean form (every field at its default, the options as given) in a mode. */
 async function cleanForm(walker: Walker, programId: string, extraText: string): Promise<void> {
   const { page } = walker;
   await showTab(page, 'search');
   await settle(page);
   await page.getByTestId(`program-${programId}`).check();
   await described(page);
-  // Sweep 4: Restore defaults keeps the task; BLASTP's PSI-BLAST task is another program for the walk.
+  // Restore defaults keeps the task; BLASTP's PSI-BLAST task is another program for the walk.
   if (programId === 'blastp' && (await page.getByTestId('param-task-blastp').count()) > 0) {
     await page.getByTestId('param-task-blastp').check();
     await described(page);
@@ -1354,7 +1446,7 @@ async function cleanForm(walker: Walker, programId: string, extraText: string): 
   await settle(page);
 }
 
-/** Sweep 3: the inputs of both roles replaced by pasted texts. */
+/** The inputs of both roles replaced by pasted texts. */
 async function setInputs(walker: Walker, texts: Readonly<Record<Role, string>>): Promise<void> {
   const { page } = walker;
   for (const role of ROLES) {
@@ -1382,29 +1474,33 @@ function lettersOf(alphabet: string, seed: number, length: number): string {
 
 const AA = 'ACDEFGHIKLMNPQRSTVWY';
 
-/** The native CLI on the command that the page shows for a failed run (`losat blastp -query query.fa ...`): standard output and the -out file, the error. */
-function nativeFailed(walker: Walker, command: string, query: string, subject: string): { status: number | null; stdout: Buffer; file: Buffer; stderr: string; words: string[] } | undefined {
+/**
+ * The native CLI, in a temporary folder, on the command that the page shows for a failed run (`losat blastp -query query.fa ...`) and
+ * on its inputs: standard output, the error, and the file that the same command with `-out` writes; with the inputs by the names the
+ * command gives them (for keepEvidence).
+ */
+function nativeFailed(words: readonly string[], query: string, subject: string): { status: number | null; stdout: Buffer; file: Buffer; stderr: string; inputs: NamedBytes[] } | undefined {
   if (NATIVE === undefined) return undefined;
-  const words = parseShellWords(command);
-  const directory = join(walker.outDir, `failrun-${Date.now()}`);
-  mkdirSync(directory, { recursive: true });
-  const names = [words[words.indexOf('-query') + 1] ?? 'query.fa', words[words.indexOf('-subject') + 1] ?? 'subject.fa'];
-  writeFileSync(join(directory, names[0]!), query);
-  writeFileSync(join(directory, names[1]!), subject);
-  const a = spawnSync(NATIVE, words.slice(1), { cwd: directory, maxBuffer: 1 << 28, timeout: 120_000 });
-  spawnSync(NATIVE, [...words.slice(1), '-out', 'out.txt'], { cwd: directory, maxBuffer: 1 << 28, timeout: 120_000 });
-  let file = Buffer.alloc(0);
+  const nameOf = (flag: string, otherwise: string): string => (words.includes(flag) ? (words[words.indexOf(flag) + 1] ?? otherwise) : otherwise);
+  const inputs = [
+    { name: nameOf('-query', 'query.fa'), bytes: Buffer.from(query) },
+    { name: nameOf('-subject', 'subject.fa'), bytes: Buffer.from(subject) },
+  ];
+  const directory = nativeFolder('losat-walk-failrun-');
   try {
-    file = readFileSync(join(directory, 'out.txt'));
-  } catch {
-    // no file
+    for (const input of inputs) writeFileSync(join(directory, readableName(input.name)), input.bytes);
+    const rename = (word: string): string => (inputs.some((input) => input.name === word) ? readableName(word) : word);
+    const cli = runNative(directory, words, rename);
+    runNative(directory, words, rename, ['-out', 'out.txt']);
+    return { status: cli.status, stdout: cli.stdout, file: fileIfAny(join(directory, 'out.txt')) ?? Buffer.alloc(0), stderr: String(cli.stderr), inputs };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
   }
-  return { status: a.status, stdout: a.stdout, file, stderr: String(a.stderr), words };
 }
 
 const FAIL_OUTFMTS = Object.freeze(['', '6', '7', '6 qseqid sseqid', '0', '10']);
 
-/** Sweep 3: a run that fails on a later query batch keeps the outputs written before the error (D10, D15); same bytes as the CLI. */
+/** A run that fails on a later query batch keeps the outputs written before the error (line WQA's D10, D15); same bytes as the CLI. */
 const failrun: StepBody = async (walker, draws) => {
   const { page } = walker;
   const variant = draws.pick(['empty-batch', 'reader-error'] as const);
@@ -1440,7 +1536,7 @@ const failrun: StepBody = async (walker, draws) => {
   // The command that the page shows (when it shows outputs) is what the CLI runs; else the walk's own words.
   const commandShown = (await page.getByTestId('result-command').count()) > 0 ? ((await page.getByTestId('result-command').first().textContent()) ?? '').trim() : '';
   const command = commandShown !== '' ? commandShown : `losat blastp -query query.fa -subject subject.fa${outfmt === '' ? '' : ` -outfmt '${outfmt}'`}`;
-  const cli = nativeFailed(walker, command, query, subject);
+  const cli = nativeFailed(parseShellWords(command), query, subject);
   if (cli !== undefined && !cli.stderr.includes(message)) throw new StepFailure('failrun-native-message', `the CLI says ${JSON.stringify(cli.stderr)}; the test expected ${JSON.stringify(message)} for ${command}`);
   if (cli !== undefined && !text.includes(cli.stderr.trim().replace(/^Error: /, ''))) {
     throw new StepFailure('failrun-words', `run ${run} says ${JSON.stringify(text)}; the CLI's error is ${JSON.stringify(cli.stderr)}`);
@@ -1457,11 +1553,13 @@ const failrun: StepBody = async (walker, draws) => {
     const saved = readFileSync((await download.path())!);
     if (saved.toString('utf8') !== output) throw new StepFailure('failrun-export', `run ${run}: the exported file is not what the page shows`);
     if (cli !== undefined) {
-      if (!saved.equals(cli.stdout)) {
-        writeFileSync(join(walker.outDir, `failrun-web-${run}.out`), saved);
-        throw new StepFailure('failrun-bytes', `run ${run} (${variant}, outfmt ${JSON.stringify(outfmt)}): the kept output (${saved.length} bytes) differs from the CLI's standard output (${cli.stdout.length} bytes)`);
+      if (!saved.equals(cli.stdout) || !saved.equals(cli.file)) {
+        const kept = keepEvidence(walker, `failrun-${run}`, cli.inputs, { 'web.out': saved, 'native.out': cli.stdout, 'native.out-file': cli.file, 'native.stderr': cli.stderr });
+        throw new StepFailure(
+          saved.equals(cli.stdout) ? 'failrun-bytes-out' : 'failrun-bytes',
+          `run ${run} (${variant}, outfmt ${JSON.stringify(outfmt)}): the kept output (${saved.length} bytes) differs from the CLI's ${saved.equals(cli.stdout) ? '-out file' : 'standard output'} (${(saved.equals(cli.stdout) ? cli.file : cli.stdout).length} bytes) for ${command} (files in ${kept})`,
+        );
       }
-      if (!saved.equals(cli.file)) throw new StepFailure('failrun-bytes-out', `run ${run} (${variant}): the kept output differs from the CLI's -out file`);
       walker.counts.compared += 1;
     }
     note += ` kept ${saved.length} bytes`;
@@ -1486,7 +1584,7 @@ const failrun: StepBody = async (walker, draws) => {
 
 const PRINTED = Object.freeze(['-h', '-help', '-help-full', '--help', '-xmlhelp', '-version', '-version-full', '-version-full-xml', '-version-full-json']);
 
-/** Sweep 3: a help or version word as the command line runs it (D14), with the text saved, in a mode (and combined with inputs or not). */
+/** A help or version word as the command line runs it (line WQA's D14), with the text saved, in a mode (and combined with inputs or not). */
 const printed: StepBody = async (walker, draws) => {
   const { page } = walker;
   const id = draws.pick(PROGRAMS);
@@ -1528,13 +1626,18 @@ const printed: StepBody = async (walker, draws) => {
   if (shown.replace(/\s+/g, ' ').trim() !== saved.toString('utf8').replace(/\s+/g, ' ').trim()) throw new StepFailure('printed-shown', `${id} ${word}: the text shown is not the text saved`);
   if (/BLAST\+|BLAST \+/.test(saved.toString('utf8')) && !word.includes('help')) walker.notes.push(`${id} ${word}: the text says BLAST+ (check it is a BLAST+ comparison)`);
   if (NATIVE !== undefined) {
-    const words = parseShellWords(command);
-    const directory = join(walker.outDir, `printed-${Date.now()}`);
-    mkdirSync(directory, { recursive: true });
-    const cli = spawnSync(NATIVE, words.slice(1), { cwd: directory, maxBuffer: 1 << 26, timeout: 60_000 });
-    if (cli.status !== 0 || !saved.equals(cli.stdout)) {
-      writeFileSync(join(directory, 'web.out'), saved);
-      throw new StepFailure('printed-bytes', `${id} ${word}: the saved text (${saved.length} bytes, ${name}) differs from the CLI's standard output (${cli.stdout.length} bytes, rc ${cli.status}) for ${command} (files in ${directory})`);
+    const directory = nativeFolder('losat-walk-printed-');
+    try {
+      const cli = runNative(directory, parseShellWords(command));
+      if (cli.status !== 0 || !saved.equals(cli.stdout)) {
+        const kept = keepEvidence(walker, `printed-${run}`, [], { 'web.out': saved, 'native.out': cli.stdout, 'native.stderr': cli.stderr });
+        throw new StepFailure(
+          'printed-bytes',
+          `${id} ${word}: the saved text (${saved.length} bytes, ${name}) differs from the CLI's standard output (${cli.stdout.length} bytes, rc ${cli.status ?? cli.signal}) for ${command} (files in ${kept})`,
+        );
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
     }
     walker.counts.compared += 1;
   }
@@ -1547,7 +1650,7 @@ const printed: StepBody = async (walker, draws) => {
 
 const LOGFILES = Object.freeze(['walk.log', './walk.log', 'a b.log', 'sub/dir/walk.log', 'dir/', '.', 'walk.log/', '../walk.log', "it's.log", '日本語.log', '-x.log', 'a'.repeat(260)]);
 
-/** Sweep 3: `-logfile` with names of every shape (D11): the run must give the CLI's bytes, or the CLI's refusal. */
+/** `-logfile` with names of every shape (line WQA's D11): the run must give the CLI's bytes, or the CLI's refusal. */
 const logfile: StepBody = async (walker, draws) => {
   const { page } = walker;
   await showTab(page, 'search');
@@ -1564,11 +1667,18 @@ const logfile: StepBody = async (walker, draws) => {
   const state = await page.getByTestId('argv-validation').getAttribute('data-state');
   let cliNote = '';
   if (NATIVE !== undefined) {
-    // What does the CLI say for this name, on a tiny search?
-    const directory = join(walker.outDir, `logfile-${Date.now()}`);
-    mkdirSync(directory, { recursive: true });
-    writeFileSync(join(directory, 'q.fa'), '>q\nACGTACGTACGTAGCTAGCTAGCATCGATCGATCGACTGACTAGCTAGCTAGCATGCATCGATCGATC\n');
-    const cli = spawnSync(NATIVE, ['blastn', '-query', 'q.fa', '-subject', 'q.fa', '-logfile', name, '-outfmt', '6'], { cwd: directory, timeout: 60_000 });
+    // What does the CLI say for this name, on a tiny search? It runs a folder down in a temporary folder, so that a name in the
+    // folder above (../walk.log) stays in the temporary folder.
+    const folder = nativeFolder('losat-walk-logfile-');
+    const directory = join(folder, 'run');
+    let cli: SpawnSyncReturns<Buffer>;
+    try {
+      mkdirSync(directory);
+      writeFileSync(join(directory, 'q.fa'), '>q\nACGTACGTACGTAGCTAGCTAGCATCGATCGATCGACTGACTAGCTAGCTAGCATGCATCGATCGATC\n');
+      cli = runNative(directory, ['losat', 'blastn', '-query', 'q.fa', '-subject', 'q.fa', '-logfile', name, '-outfmt', '6']);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
     cliNote = ` cli rc ${cli.status}${cli.status === 0 ? '' : ` ${String(cli.stderr).trim().slice(0, 120)}`}`;
     if ((cli.status === 0) !== (state === 'ok') && !name.includes('..')) {
       throw new StepFailure('logfile-validation', `-logfile ${JSON.stringify(name)}: the CLI ${cli.status === 0 ? 'runs' : `refuses (${String(cli.stderr).trim().slice(0, 160)})`}; the form says ${state}: ${JSON.stringify(validation.slice(0, 200))}`);
@@ -1704,7 +1814,7 @@ const width: StepBody = async (walker, draws) => {
 
 const reloadPage: StepBody = async (walker) => {
   const { page } = walker;
-  // Sweep 2: runs left running end with the page (its beforeunload is accepted).
+  // Runs left running end with the page (its beforeunload is accepted).
   walker.pending.length = 0;
   await reload(page);
   await described(page);
@@ -1719,19 +1829,10 @@ const reloadPage: StepBody = async (walker) => {
   return walker.program;
 };
 
-// --- sweep 4 (not on dev): a local BLAST database as the subject, psiblast rounds, a search strategy file ---
+// A local BLAST database as the subject, PSI-BLAST rounds, a search strategy file.
 
-/** Sweep 4's databases, made by the native makeblastdb from synthetic sequences (sweep4/scripts/makedata.py). */
-const S4_DATA = '/home/kawato/losat-baselines/web-qa-20261119/sweep4/data';
-const S4_DBS: Readonly<Record<'nucleotide' | 'protein', readonly string[]>> = Object.freeze({
-  nucleotide: ['nuc5', 'nuc4', 'alias', 'masked', 'nuc5notax'],
-  protein: ['prot5'],
-});
-const S4_FILTERS = Object.freeze(['none', 'taxids', 'negative_taxids', 'seqidlist', 'mask', 'none'] as const);
-
-function s4Files(dir: string): string[] {
-  return readdirSync(join(S4_DATA, dir)).filter((name) => statSync(join(S4_DATA, dir, name)).isFile());
-}
+/** The database filters that the `database` step sets: none, a taxonomy ID, its negative, a -seqidlist file, the database's masks. */
+const DB_FILTERS = Object.freeze(['none', 'taxids', 'negative_taxids', 'seqidlist', 'mask', 'none'] as const);
 
 /** Replaces the query inputs only (as setInputs does for both). */
 async function setQueryOnly(walker: Walker, text: string): Promise<void> {
@@ -1747,7 +1848,7 @@ async function setQueryOnly(walker: Walker, text: string): Promise<void> {
   await settle(page);
 }
 
-/** Presses Run LOSAT for a form whose subject is not the walk's model (a database): one run, or none with a message. */
+/** Presses Run LOSAT for a form whose subject is a database, which the walk's model does not hold: one run, or none with a message. */
 async function pressRunOne(walker: Walker): Promise<{ run?: number; refused?: string }> {
   const { page } = walker;
   await showTab(page, 'search');
@@ -1770,81 +1871,14 @@ async function pressRunOne(walker: Walker): Promise<{ run?: number; refused?: st
   return { refused: ((await message.textContent()) ?? '').trim() };
 }
 
-/** Runs the commands that Run details shows in a directory of the given files; throws on a byte difference. */
-async function s4Compare(walker: Walker, run: number, files: Readonly<Record<string, Buffer | string>>, runFiles?: Readonly<Record<string, Buffer>>): Promise<string> {
-  const { page } = walker;
-  // Run details of a database run has no subject input line: read the commands only.
-  await pickRun(page, run);
-  await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', String(run), { timeout: SETTLE_TIMEOUT });
-  await page.getByTestId('results-view-details').click();
-  const details = { commands: new Map<string, string[]>() };
-  for (const format of [...FORMATS.map(String), 'custom']) {
-    const command = page.getByTestId(`run-command-${format}`);
-    if ((await command.count()) > 0) details.commands.set(format, parseShellWords(((await command.textContent()) ?? '').trim()));
-  }
-  const { outputs, warnings } = await storedOutputs(page, run);
-  const stored = new Map<string, Buffer>(FORMATS.map((format) => [String(format), outputs[format]]));
-  if (details.commands.has('custom')) {
-    const custom = await customOutput(page);
-    if (custom !== undefined) stored.set('custom', custom);
-  }
-  const offered = await offeredInput(page, 'query');
-  if (NATIVE === undefined) return 'no native';
-  let compared = 0;
-  for (const [format, words0] of details.commands) {
-    const words = [...words0];
-    const env: Record<string, string> = { ...(process.env as Record<string, string>) };
-    delete env['BLASTDB'];
-    while (words.length > 0 && /^[A-Z_]+=/.test(words[0]!)) {
-      const [k, ...v] = words.shift()!.split('=');
-      env[k!] = v.join('=');
-    }
-    if (words[0] !== 'losat') throw new StepFailure('command', `run ${run}: the command of ${format} does not start with losat: ${words0.join(' ')}`);
-    const directory = join(walker.outDir, `s4-run-${run}-${format}-${Date.now()}`);
-    mkdirSync(directory, { recursive: true });
-    for (const [name, bytes] of Object.entries(files)) {
-      mkdirSync(dirname(join(directory, name)), { recursive: true });
-      writeFileSync(join(directory, name), bytes);
-    }
-    const qName = words[words.indexOf('-query') + 1];
-    if (offered !== undefined && qName !== undefined) writeFileSync(join(directory, qName), offered.bytes);
-    const cli = spawnSync(NATIVE, words.slice(1), { cwd: directory, env, maxBuffer: 1 << 28, timeout: 120_000 });
-    if (cli.status !== 0) throw new StepFailure('native-refuses', `run ${run}: completed in the Web; its command of outfmt ${format} fails in the CLI (${cli.status}): ${String(cli.stderr).slice(0, 300)}\n${words0.join(' ')}`);
-    const web = stored.get(format);
-    if (web === undefined || !web.equals(cli.stdout)) {
-      writeFileSync(join(directory, `web.${format}.out`), web ?? '');
-      writeFileSync(join(directory, `native.${format}.out`), cli.stdout);
-      throw new StepFailure(`native-bytes:${format}`, `run ${run}: the stored outfmt ${format} (${web?.length ?? 'none'} bytes) differs from the CLI's (${cli.stdout.length}) for ${words0.join(' ')} (files in ${directory})`);
-    }
-    if (format === '6' && String(cli.stderr).trim() !== warnings.trim()) {
-      throw new StepFailure('native-warnings', `run ${run}: the Web's warnings ${JSON.stringify(warnings.slice(0, 200))} differ from the CLI's ${JSON.stringify(String(cli.stderr).slice(0, 200))} for ${words0.join(' ')}`);
-    }
-    for (const [name, bytes] of Object.entries(runFiles ?? {})) {
-      let native: Buffer | undefined;
-      try {
-        native = readFileSync(join(directory, name));
-      } catch {
-        native = undefined;
-      }
-      if (native === undefined || !native.equals(bytes)) {
-        writeFileSync(join(directory, `web.file.${name}`), bytes);
-        throw new StepFailure('native-run-file', `run ${run}: the run's file ${name} (${bytes.length} bytes) differs from the CLI's (${native?.length ?? 'none'}) for ${words0.join(' ')} (files in ${directory})`);
-      }
-    }
-    compared += 1;
-    walker.counts.compared += 1;
-  }
-  return `compared ${compared}`;
-}
-
-/** The run's own files (Outputs, "files" tab): name -> bytes. */
-async function s4RunFiles(page: Page, run: number): Promise<Record<string, Buffer>> {
+/** The files that run `run` wrote besides its outputs (Outputs, the run's files: -out_pssm, -export_search_strategy): name → bytes. */
+async function runFilesOf(page: Page, run: number): Promise<Record<string, Buffer>> {
   await pickRun(page, run);
   await page.getByTestId('results-view-outputs').click();
   const files: Record<string, Buffer> = {};
   if ((await page.getByTestId('format-run-files').count()) === 0) return files;
   await page.getByTestId('format-run-files').click();
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; ; i++) {
     const button = page.getByTestId(`run-file-download-${i}`);
     if ((await button.count()) === 0) break;
     const name = ((await page.getByTestId(`run-file-${i}`).getByTestId('run-file-name').textContent()) ?? '').trim();
@@ -1854,38 +1888,77 @@ async function s4RunFiles(page: Page, run: number): Promise<Record<string, Buffe
   return files;
 }
 
-/** Sweep 4: the subject is a local database (files picked), with a filter or a mask, on the form as the walk left it; then back to FASTA. */
+/**
+ * A database run that failed must be one that the native CLI fails too: the command that Run details shows, on the same files.
+ * Returns the CLI's error; a run that the CLI completes is a failure of the step.
+ */
+async function failedAsNative(walker: Walker, run: number, files: readonly NamedBytes[], query: Uint8Array, text: string): Promise<string> {
+  const { page } = walker;
+  if ((await page.getByTestId('results-view-details').count()) > 0) await page.getByTestId('results-view-details').click();
+  const shown = page.locator('[data-testid^="run-command-"]');
+  if ((await shown.count()) === 0) throw new StepFailure('run-failed', `run ${run} failed and Run details shows no command: ${text}`);
+  const words = parseShellWords(((await shown.first().textContent()) ?? '').trim());
+  // The pasted query, under the name that the command gives it.
+  const inputs = words.includes('-query') ? [...files, { name: words[words.indexOf('-query') + 1] ?? '', bytes: query }] : files;
+  const directory = nativeFolder(`losat-walk-run-${run}-`);
+  try {
+    for (const file of inputs) writeFileSync(join(directory, readableName(file.name)), file.bytes);
+    const names = new Set(inputs.map((file) => file.name));
+    const cli = runNative(directory, words, (word) => (names.has(word) ? readableName(word) : word));
+    if (cli.status === 0) {
+      const kept = keepEvidence(walker, `run-${run}`, inputs, { 'native.out': cli.stdout, 'native.stderr': cli.stderr });
+      throw new StepFailure('run-failed', `run ${run} failed (${text}); the CLI completes its command ${words.join(' ')} (files in ${kept})`);
+    }
+    return String(cli.stderr).trim();
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+/**
+ * The subject is one of the walk's local databases (walk/databases.ts), picked with "Choose files…" (of a folder of several, the
+ * one drawn among those that the picker offers), with a filter, the database's masks or neither, on the form as the walk left it
+ * and with a pasted query that hits it. A completed run's commands write its stored bytes in the native CLI on the same files;
+ * a failed run's command fails there too. Then the subject is the walk's FASTA again.
+ */
 const database: StepBody = async (walker, draws) => {
   const { page } = walker;
   await showTab(page, 'search');
   await settle(page);
-  const kind = alphabetOf(walker.program, 'subject') as 'nucleotide' | 'protein';
-  const queryKind = alphabetOf(walker.program, 'query');
-  const db = draws.pick(S4_DBS[kind]);
-  const filter = draws.pick(S4_FILTERS);
-  // A query that hits the database, pasted; the fields stay as the walk left them, Additional options are cleared.
-  const query = readFileSync(join(S4_DATA, queryKind === 'nucleotide' ? 'qn.fa' : 'qp.fa'), 'utf8');
+  const data = walkData();
+  const kind = alphabetOf(walker.program, 'subject') as Molecule;
+  const db = draws.pick(data.databases[kind]);
+  const filter = draws.pick(DB_FILTERS);
   await openParameters(page);
   await page.getByTestId('param-extra').fill('');
-  await setQueryOnly(walker, query);
+  await setQueryOnly(walker, data.queries[alphabetOf(walker.program, 'query') as Molecule]);
   await page.getByTestId('subject-source-database').check();
-  const names = s4Files(db);
-  await page.getByTestId('subject-db-files-input').setInputFiles(names.map((name) => join(S4_DATA, db, name)));
-  await expect(page.getByTestId('subject-db-scanning')).toHaveCount(0, { timeout: SETTLE_TIMEOUT });
-  const files: Record<string, Buffer> = Object.fromEntries(names.map((name) => [name, readFileSync(join(S4_DATA, db, name))]));
-  let note = `${db} ${filter}`;
-  if (filter !== 'none') {
+  await page.getByTestId('subject-db-files-input').setInputFiles([...db.files]);
+  await expect(page.getByTestId('subject-db-meta')).toBeVisible({ timeout: SETTLE_TIMEOUT });
+  const files: NamedBytes[] = db.files.map((path) => ({ name: basename(path), bytes: readFileSync(path) }));
+  let note = db.label;
+  const select = page.getByTestId('subject-db-select');
+  if ((await select.count()) > 0) {
+    const name = draws.pick(await select.locator('option').evaluateAll((options) => options.map((option) => (option as HTMLOptionElement).value)));
+    await select.selectOption(name);
+    note += ` ${name}`;
+  }
+  // A mask is set only on a database that holds masks: a mask algorithm that the database lacks is a filter of another kind.
+  const set = filter === 'mask' ? (db.maskAlgorithm === undefined ? 'none' : 'mask') : filter;
+  note += ` ${set}`;
+  if (set !== 'none') {
     const details = page.getByTestId('subject-db-filters');
     if (!(await details.evaluate((element) => (element as HTMLDetailsElement).open))) await page.getByTestId('subject-db-filters-toggle').click();
-    if (filter === 'taxids') await page.getByTestId('db-filter-taxids').fill('9606');
-    else if (filter === 'negative_taxids') await page.getByTestId('db-filter-negative_taxids').fill('9606');
-    else if (filter === 'seqidlist') {
-      const list = kind === 'nucleotide' ? 'ids.txt' : 'pids.txt';
-      await page.getByTestId('db-filter-seqidlist-input').setInputFiles(join(S4_DATA, list));
-      files[list] = readFileSync(join(S4_DATA, list));
-    } else if (filter === 'mask' && (await page.getByTestId('db-mask-mode').count()) > 0) {
-      await page.getByTestId('db-mask-mode').selectOption(draws.pick(['soft', 'hard'] as const));
-      await page.getByTestId('db-mask-algorithm').fill(kind === 'nucleotide' ? '11' : '21');
+    if (set === 'taxids' || set === 'negative_taxids') await page.getByTestId(`db-filter-${set}`).fill('9606');
+    else if (set === 'seqidlist') {
+      const list = data.seqidLists[kind];
+      await page.getByTestId('db-filter-seqidlist-input').setInputFiles(list);
+      files.push({ name: basename(list), bytes: readFileSync(list) });
+    } else {
+      const mode = draws.pick(['soft', 'hard'] as const);
+      await page.getByTestId('db-mask-mode').selectOption(mode);
+      await page.getByTestId('db-mask-algorithm').fill(db.maskAlgorithm!);
+      note += ` ${mode} ${db.maskAlgorithm}`;
     }
   }
   await formChecked(page);
@@ -1897,26 +1970,36 @@ const database: StepBody = async (walker, draws) => {
     if (status === 'failed') {
       await pickRun(page, run!);
       const text = ((await page.getByTestId('results-status').textContent()) ?? '').trim();
-      // A database whose mask algorithm it does not hold fails in the CLI too; the walk notes it and checks the words by hand.
-      walker.notes.push(`database run ${run} (${db} ${filter}) failed: ${text.slice(0, 200)}`);
-      note += ` run ${run} failed: ${text.slice(0, 120)}`;
-    } else if (status === 'completed') note += ` run ${run} ${await s4Compare(walker, run!, files)}`;
+      const query = expectedInputs(walker.model.query, [0])[0]?.bytes ?? new Uint8Array();
+      note += ` run ${run} failed as the CLI does: ${(await failedAsNative(walker, run!, files, query, text)).slice(0, 160)}`;
+    } else if (status === 'completed') {
+      const details = await runDetails(page, run!);
+      const stored = await runOutputs(page, run!, details.commands);
+      // The pasted query is a file of LOSAT's that the page offers under the command's name, holding the pasted text's bytes.
+      const offered = await offeredInput(page, 'query');
+      const expected = expectedInputs(walker.model.query, [0])[0];
+      if (offered === undefined) throw new StepFailure('made-not-offered', `database run ${run}: the query is pasted text, but the page offers no file for it`);
+      if (expected !== undefined && Buffer.compare(Buffer.from(expected.bytes), offered.bytes) !== 0) {
+        throw new StepFailure('offered-bytes', `database run ${run}: the query file ${offered.name} that the page offers (${offered.bytes.length} bytes) is not the pasted text (${expected.bytes.length} bytes)`);
+      }
+      if (NATIVE !== undefined) compareWithNative(walker, run!, [...files, offered], details.commands, stored);
+      note += ` run ${run} completed`;
+    }
   }
   // Back to the FASTA subject: the walk's subject inputs are as they were.
   await showTab(page, 'search');
-  if ((await page.getByTestId('subject-db-filters').count()) > 0 && filter !== 'none') {
-    const clear = page.getByTestId('db-filter-seqidlist-remove');
-    if ((await clear.count()) > 0) await clear.click();
-    if (filter === 'taxids') await page.getByTestId('db-filter-taxids').fill('');
-    if (filter === 'negative_taxids') await page.getByTestId('db-filter-negative_taxids').fill('');
-    if (filter === 'mask' && (await page.getByTestId('db-mask-mode').count()) > 0) await page.getByTestId('db-mask-mode').selectOption('none');
+  if (set !== 'none') {
+    const remove = page.getByTestId('db-filter-seqidlist-remove');
+    if ((await remove.count()) > 0) await remove.click();
+    if (set === 'taxids' || set === 'negative_taxids') await page.getByTestId(`db-filter-${set}`).fill('');
+    if (set === 'mask') await page.getByTestId('db-mask-mode').selectOption('none');
   }
   await page.getByTestId('subject-source-fasta').check();
   await settle(page);
   return note;
 };
 
-/** Sweep 4: BLASTP's PSI-BLAST with 1 to 3 rounds (and sometimes -out_pssm), on the walk's protein inputs; compared with the CLI. */
+/** BLASTP's PSI-BLAST with 1 to 3 rounds (and sometimes -out_pssm), on the walk's protein inputs; checked as every run, its PSSM files too. */
 const psiround: StepBody = async (walker, draws) => {
   const { page } = walker;
   await showTab(page, 'search');
@@ -1951,32 +2034,20 @@ const psiround: StepBody = async (walker, draws) => {
   let note = `rounds ${rounds}${pssm ? ' +pssm' : ''}`;
   if (refused !== undefined) note += ` refused: ${refused.slice(0, 160)}`;
   for (const [at, run] of runs.entries()) {
-    const status = await runStatus(page, run);
-    if (status !== 'completed') {
-      await verifyRun(walker, run, before, at);
-      continue;
-    }
-    walker.counts.completed += 1;
-    // the page's round picker holds as many rounds as outfmt 0 reports
+    const runFiles = pssm && (await runStatus(page, run)) === 'completed' ? await runFilesOf(page, run) : {};
+    const stored = await verifyRun(walker, run, before, at, runFiles);
+    if (stored === undefined) continue;
+    // The page's round picker holds as many rounds as outfmt 0 reports for the query shown (the first): outfmt 0 prints "Results
+    // from round N" before each query's "Query=" line.
     await pickRun(page, run);
     await expect(page.getByTestId('results-hits')).toHaveAttribute('data-run', String(run), { timeout: SETTLE_TIMEOUT });
     await page.getByTestId('results-view-hits').click();
     await page.getByTestId('results-round').waitFor({ timeout: 5_000 }).catch(() => undefined);
     const picker = await page.getByTestId('results-round').evaluateAll((list) => list.map((select) => (select as HTMLSelectElement).options.length));
-    const runFiles = pssm ? await s4RunFiles(page, run) : {};
-    // the inputs: the walk's model gives their bytes (the run's own made names come from Download All)
-    const shown = (await runDetails(page, run)).inputs;
-    const files = await filesOf(walker, run, before, at, shown);
-    const given: Record<string, Buffer> = {};
-    if (files !== undefined) for (const role of ROLES) given[files[role].name] = Buffer.from(files[role].bytes);
-    note += ` run ${run} ${await s4Compare(walker, run, given, runFiles)} picker ${picker.join(',') || 'none'}`;
-    const { outputs } = await storedOutputs(page, run);
-    // the picker is the shown query's (the first): its rounds in outfmt 0 are the headings before the second query
-    // outfmt 0 prints "Results from round N" before each query's "Query=" line: count the rounds whose next query is the first
     const roundsOf = new Map<string, Set<string>>();
     let round = '';
     let firstName: string | undefined;
-    for (const line of outputs[0].toString('utf8').split('\n')) {
+    for (const line of (stored.get('0') ?? Buffer.alloc(0)).toString('utf8').split('\n')) {
       const r = /^Results from round (\d+)/.exec(line);
       if (r !== null) round = r[1]!;
       else if (line.startsWith('Query= ')) {
@@ -1985,9 +2056,10 @@ const psiround: StepBody = async (walker, draws) => {
       }
     }
     const headings = firstName === undefined ? 0 : (roundsOf.get(firstName)?.size ?? 0);
-    if ((picker[0] ?? 0) > 1 || headings > 1) {
-      if ((picker[0] ?? 0) !== headings) throw new StepFailure('psi-rounds', `run ${run}: the round picker has ${picker[0] ?? 0} rounds; outfmt 0 reports ${headings}`);
+    if (((picker[0] ?? 0) > 1 || headings > 1) && (picker[0] ?? 0) !== headings) {
+      throw new StepFailure('psi-rounds', `run ${run}: the round picker has ${picker[0] ?? 0} rounds; outfmt 0 reports ${headings}`);
     }
+    note += ` run ${run} picker ${picker.join(',') || 'none'}`;
   }
   // Back to BLASTP's blastp task with the default rounds and no PSSM files.
   await showTab(page, 'search');
@@ -2004,7 +2076,7 @@ const psiround: StepBody = async (walker, draws) => {
   return note;
 };
 
-/** Sweep 4: -export_search_strategy NAME on the form as the walk left it: the strategy file is the CLI's, byte for byte. */
+/** -export_search_strategy NAME on the form as the walk left it: checked as every run, and the strategy file is the CLI's, byte for byte. */
 const strategy: StepBody = async (walker, draws) => {
   const { page } = walker;
   await showTab(page, 'search');
@@ -2020,19 +2092,14 @@ const strategy: StepBody = async (walker, draws) => {
   let note = name;
   if (refused !== undefined) note += ` refused: ${refused.slice(0, 160)}`;
   for (const [at, run] of runs.entries()) {
-    const status = await runStatus(page, run);
-    if (status !== 'completed') {
-      await verifyRun(walker, run, before, at);
-      continue;
+    let runFiles: Record<string, Buffer> = {};
+    if ((await runStatus(page, run)) === 'completed') {
+      const written = await runFilesOf(page, run);
+      if (written[name] === undefined) throw new StepFailure('strategy-file', `run ${run}: no file ${name} among the run's files (${Object.keys(written).join(', ')})`);
+      runFiles = { [name]: written[name] };
     }
-    walker.counts.completed += 1;
-    const runFiles = await s4RunFiles(page, run);
-    if (runFiles[name] === undefined) throw new StepFailure('strategy-file', `run ${run}: no file ${name} among the run's files (${Object.keys(runFiles).join(', ')})`);
-    const shown = (await runDetails(page, run)).inputs;
-    const files = await filesOf(walker, run, before, at, shown);
-    const given: Record<string, Buffer> = {};
-    if (files !== undefined) for (const role of ROLES) given[files[role].name] = Buffer.from(files[role].bytes);
-    note += ` run ${run} ${await s4Compare(walker, run, given, { [name]: runFiles[name] })}`;
+    await verifyRun(walker, run, before, at, runFiles);
+    note += ` run ${run} ${await page.getByTestId(`run-${run}-option`).getAttribute('data-status')}`;
   }
   await showTab(page, 'search');
   await openParameters(page);

@@ -187,16 +187,19 @@ jobs:
       # The image's tag is the version of @playwright/test that `npm ci` installed (a bump of one
       # without the other fails here, not as a missing browser): the image holds the browsers of
       # that version only. Its digest pins it (no tag alone). The one image of the file is checked
-      # here for both jobs (browser-engine runs under the same condition).
+      # here for both jobs (browser-engine runs under the same condition), and so is web-walk.yml's,
+      # the full random walk's (nightly.yml).
       - name: Playwright image matches @playwright/test
         if: matrix.project == 'chromium'
         run: |
           want="v$(node -p "require('@playwright/test/package.json').version")-noble"
-          images=$(grep -E '^ +image: mcr\.microsoft\.com/playwright:' ../../.github/workflows/web.yml | sed 's/.*playwright://')
-          test -n "$images" || { echo "::error::no Playwright image in .github/workflows/web.yml"; exit 1; }
+          for file in web.yml web-walk.yml; do
+            grep -qE '^ +image: mcr\.microsoft\.com/playwright:' "../../.github/workflows/$file" || { echo "::error::no Playwright image in .github/workflows/$file"; exit 1; }
+          done
+          images=$(grep -hE '^ +image: mcr\.microsoft\.com/playwright:' ../../.github/workflows/web.yml ../../.github/workflows/web-walk.yml | sed 's/.*playwright://')
           for image in $images; do
             tag=${image%%@*}
-            [ "$tag" = "$want" ] || { echo "::error::the container image is playwright:$tag, but @playwright/test installs $want: change the tag and the digest in .github/workflows/web.yml"; exit 1; }
+            [ "$tag" = "$want" ] || { echo "::error::the container image is playwright:$tag, but @playwright/test installs $want: change the tag and the digest in .github/workflows/web.yml and web-walk.yml"; exit 1; }
             [ "$tag" != "$image" ] || { echo "::error::the container image playwright:$image has no @sha256 digest: pin it as the actions are pinned"; exit 1; }
           done
       - run: npm run e2e -- --project=${{ matrix.project }}

@@ -735,9 +735,24 @@ impl Found {
     }
 }
 
+// No NCBI counterpart: a test's count of the reads of the working directory by this module
+// ([`ncbi_cwd`]) on its thread, so that a test can pin how often a look-up reads it.
+#[cfg(test)]
+thread_local! {
+    static CWD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The number of reads of the working directory ([`ncbi_cwd`]) that this thread has made.
+#[cfg(test)]
+pub(super) fn working_dir_reads() -> usize {
+    CWD_READS.with(std::cell::Cell::get)
+}
+
 /// The working directory as `CDir::GetCwd` gives it: empty where it cannot be read, also for one
 /// of 4095 bytes or more (`blastinput::ncbi_environment::ncbi_cwd`).
 fn ncbi_cwd() -> PathBuf {
+    #[cfg(test)]
+    CWD_READS.with(|reads| reads.set(reads.get() + 1));
     crate::blastinput::ncbi_environment::ncbi_cwd()
         .map(PathBuf::from)
         .unwrap_or_default()
@@ -802,9 +817,10 @@ impl SearchPath {
     // them for absent, as NCBI's run does.
     /// This search path with the files `absent` taken for absent by every look-up along it (the
     /// name in each directory, the volumes and alias files that an alias file names, the local
-    /// copy): the files that NCBI's removal before makeprofiledb's build takes and LOSAT keeps
-    /// ([`OutputFolder::removal`]), for the run's later look-ups of its output name
-    /// (`create_alias_file`).
+    /// copy): the files that NCBI's removal before a build takes and LOSAT keeps
+    /// ([`OutputFolder::removal`]), for the run's later look-ups along the search path:
+    /// makeprofiledb's of its output name (`create_alias_file`) and makeblastdb's of its input
+    /// databases (`copy_input_databases`).
     pub(crate) fn without_files(mut self, absent: AbsentFiles) -> Self {
         self.absent = absent;
         self
@@ -1439,7 +1455,8 @@ struct Resolver<'a, 'r> {
     recurse: Vec<Vec<u8>>,
     /// The directory where a volume named in an alias file is looked for
     /// before the alias file's own directory: NCBI's "local copy", in the
-    /// current directory. `None`: the alias file's directory only.
+    /// current directory. `None`: the working directory, not read yet
+    /// ([`Self::local_dir`]).
     local_dir: Option<Vec<u8>>,
     /// NCBI's search path, when the name is resolved as a search program
     /// resolves it (`resolve_in`). `None`: the name is the path of one
@@ -1512,6 +1529,17 @@ impl Resolver<'_, '_> {
             Some((host, shown)) => error.replace_path_prefix(host, shown),
             None => error,
         }
+    }
+
+    // NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
+    // NCBI reads the working directory (`CDir::GetCwd`) for each volume that an alias file names,
+    // where it looks for the volume's local copy; the top-level name of a database of one volume
+    // skips the local copy (`m_SkipLocal`) and does not read it there.
+    /// The local copy's directory ([`Self::local_dir`]): the working directory as `CDir::GetCwd`
+    /// reads it ([`ncbi_cwd`]) is read here at the first volume that an alias file names, once.
+    fn local_dir(&mut self) -> &[u8] {
+        self.local_dir
+            .get_or_insert_with(|| path_bytes(&ncbi_cwd()).into_owned())
     }
 
     fn alias_path(&self, base: &[u8]) -> PathBuf {
@@ -1712,21 +1740,26 @@ impl Resolver<'_, '_> {
 
             let mut found = None;
             let mut noted = false;
-            if !skip_local {
-                if let Some(local_dir) = &self.local_dir {
-                    let local_base = combine_path(local_dir, base_name(entry));
-                    let local_idx = self.index_path(&local_base);
-                    if let Some(log) = self.record.as_deref_mut() {
-                        push_unique(log, path_bytes(&local_idx).into_owned());
-                    }
-                    if exists(&local_idx) && !self.takes_absent(&local_idx) {
-                        match &mut self.noted {
-                            Some(local_copies) => {
-                                push_unique(local_copies, local_base);
-                                noted = true;
-                            }
-                            None => found = Some(local_base),
+            // The local copy, unless it is the volume beside the alias file as both are spelled
+            // (the alias file's directory is the local copy's): that file is checked below, once.
+            let local_base = if skip_local {
+                None
+            } else {
+                Some(combine_path(self.local_dir(), base_name(entry)))
+                    .filter(|local_base| *local_base != base)
+            };
+            if let Some(local_base) = local_base {
+                let local_idx = self.index_path(&local_base);
+                if let Some(log) = self.record.as_deref_mut() {
+                    push_unique(log, path_bytes(&local_idx).into_owned());
+                }
+                if exists(&local_idx) && !self.takes_absent(&local_idx) {
+                    match &mut self.noted {
+                        Some(local_copies) => {
+                            push_unique(local_copies, local_base);
+                            noted = true;
                         }
+                        None => found = Some(local_base),
                     }
                 }
             }
@@ -2238,14 +2271,18 @@ fn resolve_one_found<T>(
     search: &dyn Fn() -> SearchPath,
     take: impl FnOnce(&Found) -> T,
 ) -> Result<(T, Result<AliasTree, SeqDbError>, Vec<Vec<u8>>), Option<SearchPath>> {
-    // The working directory is read once: the local copy's directory, which also says whether
-    // `GetCwd` reads it when `find_db` asks (a rooted name that is there); without a local copy
-    // in the working directory it is read only then.
-    let cwd =
-        matches!(local_copy, LocalCopy::CurrentDir).then(|| path_bytes(&ncbi_cwd()).into_owned());
-    let cwd_reads = || match &cwd {
-        Some(cwd) => !cwd.is_empty(),
-        None => crate::blastinput::ncbi_environment::ncbi_cwd().is_some(),
+    // The working directory is read at most once: at once as the local copy's directory of a
+    // look-up (`LocalCopy::CurrentDir`), else where `find_db` asks whether `GetCwd` reads it (a
+    // rooted name that is there) or, for the removal (`LocalCopy::Noted`), at the first volume
+    // that an alias file names ([`Resolver::local_dir`]): a removal that finds no old database,
+    // or one of one volume, reads it no more than dev's.
+    let cwd = std::cell::OnceCell::new();
+    if matches!(local_copy, LocalCopy::CurrentDir) {
+        let _ = cwd.set(path_bytes(&ncbi_cwd()).into_owned());
+    }
+    let cwd_reads = || {
+        !cwd.get_or_init(|| path_bytes(&ncbi_cwd()).into_owned())
+            .is_empty()
     };
     let display_dir = host_display_dir(db_base, report_name);
     let (found, taken) =
@@ -2254,11 +2291,8 @@ fn resolve_one_found<T>(
         seqtype,
         recurse: Vec::new(),
         local_dir: match local_copy {
-            LocalCopy::CurrentDir => cwd,
+            LocalCopy::CurrentDir | LocalCopy::Noted => cwd.into_inner(),
             LocalCopy::Dir(dir) | LocalCopy::NotedIn(dir) => Some(dir.to_vec()),
-            // Read once the name is there: the removal of a build that replaces nothing reads it
-            // as on dev.
-            LocalCopy::Noted => Some(path_bytes(&ncbi_cwd()).into_owned()),
         },
         search: None,
         record: None,
@@ -2312,7 +2346,7 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //
 // The only caller is the removal of an existing database before a build
 // (`DeleteBlastDb`), and for that use LOSAT departs from NCBI on purpose in
-// two points:
+// two points, and in a third that is open:
 //
 // * `db_base` is one name (`resolve_one_name`). NCBI splits it at spaces and
 //   double quotes, fails to resolve the pieces of a path that has one, and
@@ -2330,12 +2364,24 @@ pub(super) fn collect_alias_files(node: &AliasNode, out: &mut std::collections::
 //   (`OutputFolder::removal`), as NCBI's run finds them gone; a volume that is
 //   there only is found, as NCBI finds it, so an alias file that names it is
 //   removed with the volumes beside it.
+// * Open (item D41OA-B4-RESTART, Owner question Q-DELDB-RESTART): a volume
+//   named in an alias file that is neither in the current directory nor
+//   beside the alias file is not looked for along the search path. NCBI then
+//   restarts its name along the search path (the working directory, `BLASTDB`,
+//   the registry's `[BLAST] BLASTDB`; seqdbalias.cpp:877-917, cited at
+//   `Resolver::expand`), and its removal unlinks the volume found there, which
+//   may be another database's in a folder of `BLASTDB`, with the old alias
+//   file: its build ends with exit status 0 (probe P-D41OA-TOTr1 P1,
+//   2026-12-23). LOSAT's listing fails there, as NCBI's does where the restart
+//   finds nothing (P1ctl): only the LMDB files are removed, the old alias file
+//   stays beside the new volumes, and the final open ends with exit status 2
+//   ("Could not find volume or alias file ...").
 /// The files of the one database `db_base` for its removal: what `take` takes from where the name
 /// was found (the directory of the search path joined with it, without the extension of its alias
 /// or index file, and whether by the name's spelling: [`Found`]), before the files are read and
 /// the search path dropped, its volumes (paths without extension, in NCBI's order), the paths of
 /// the alias files that name them (`CSeqDB::FindVolumePaths` with `dbname`, `seqtype`, `paths`
-/// and `alias_paths`, with the two differences above) and the volumes of the current directory
+/// and `alias_paths`, with the three differences above) and the volumes of the current directory
 /// that NCBI's rule takes first, `db_base` found in the directories of the search path that
 /// `search` makes; `None` where the search path does not hold it.
 pub(crate) fn find_volume_paths<T>(

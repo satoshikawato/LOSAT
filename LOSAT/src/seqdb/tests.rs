@@ -2399,6 +2399,20 @@ fn volumes_to_remove_are_those_beside_the_alias_file() {
     );
     assert_eq!(listed.local_copies, [path(&here, "db.00").into_bytes()]);
 
+    // The current directory is the alias file's folder: the local copy of each volume is the
+    // volume beside the alias file, checked once as that volume and not noted.
+    let (_, in_sub) = super::alias::list_volume_paths(
+        name.as_bytes(),
+        SeqType::Protein,
+        super::alias::LocalCopy::NotedIn(sub.to_str().unwrap().as_bytes()),
+        &SearchPath::current_dir,
+        |_| (),
+    )
+    .expect("the alias file is there");
+    let in_sub = in_sub.unwrap();
+    assert_eq!(in_sub.files, listed.files);
+    assert!(in_sub.local_copies.is_empty(), "{:?}", in_sub.local_copies);
+
     // A volume missing beside the alias file and there in the current directory: NCBI's
     // look-up takes it there, so the database is listed, the alias file with it.
     std::fs::remove_file(sub.join("db.00.pin")).unwrap();

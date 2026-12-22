@@ -2225,6 +2225,34 @@ fn the_removal_keeps_the_working_directory_s_volumes_that_ncbi_takes() {
     assert!(!kept.contains(&b.join("db.01.pin")));
 }
 
+// NCBI reference (598d8ae6): c++/src/objtools/blast/seqdb_reader/seqdbalias.cpp:829-840
+/// The removal's listing (`find_volume_paths`, `LocalCopy::Noted`) reads the working directory
+/// once for a rooted name that is there, as dev's did: where the look-up asks whether `GetCwd`
+/// reads it, which then is the local copy's directory of the volumes that an alias file names. A
+/// database of one volume looks for no local copy.
+#[test]
+fn the_removal_s_listing_reads_the_working_directory_once() {
+    let dir = crate::utils::test_dir::TempDir::unique("losat-2224-cwd");
+    std::fs::write(dir.join("db.pal"), b"TITLE t\nDBLIST db.00 db.01\n").unwrap();
+    // The listing looks for the index files only.
+    for file in ["one.pin", "db.00.pin", "db.01.pin"] {
+        std::fs::write(dir.join(file), b"").unwrap();
+    }
+    for (name, volumes) in [("one", 1), ("db", 2)] {
+        let before = super::working_dir_reads();
+        let path = dir.join(name).into_os_string().into_string().unwrap();
+        let (_, listed) = super::find_volume_paths(
+            path.as_bytes(),
+            SeqType::Protein,
+            &SearchPath::current_dir,
+            |_| (),
+        )
+        .expect("the database is there");
+        assert_eq!(listed.unwrap().files.0.len(), volumes, "{name}");
+        assert_eq!(super::working_dir_reads() - before, 1, "{name}");
+    }
+}
+
 // PD-LOSAT-NCBI-DEFECTS exception #2082 (Owner 2026-12-10 13:52 JST 「すべて推奨通り　片付けOK」: Q-D41-OA=A)
 /// The look-up tells, as it walks the search path, whether it found a name by its spelling
 /// (`Found::by_spelling`): a relative name along the working directory's part of the search path,

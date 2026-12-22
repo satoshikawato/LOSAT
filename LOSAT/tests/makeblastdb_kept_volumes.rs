@@ -87,7 +87,7 @@ fn three_volumes() -> Vec<String> {
 /// A test's folder (its links resolved) with an empty home, the inputs `<tag>.fa` of A (3 of 600
 /// residues), C (2 of 60), N (3 of 500) and O (3 of 700) in `in`, and the D2 layout in `D2`: the
 /// old database of A in `D2/b` of three volumes, and in `D2` the volumes of O, its alias file
-/// removed.
+/// removed ([`Layout::new`]) or kept ([`Layout::with_other_alias_file`]).
 struct Layout {
     _guard: TempPath,
     root: PathBuf,
@@ -96,7 +96,15 @@ struct Layout {
 }
 
 impl Layout {
+    /// The D2 layout: O's alias file removed.
     fn new(label: &str) -> Layout {
+        let layout = Layout::with_other_alias_file(label);
+        std::fs::remove_file(layout.cwd.join("db.pal")).unwrap();
+        layout
+    }
+
+    /// The D2 layout with O's alias file kept: O is a database of the working directory.
+    fn with_other_alias_file(label: &str) -> Layout {
         let guard = unique_dir(label);
         let root = std::fs::canonicalize(guard.path()).unwrap();
         std::fs::create_dir(root.join("home")).unwrap();
@@ -124,7 +132,6 @@ impl Layout {
         }
         let pal = std::fs::read_to_string(layout.b.join("db.pal")).unwrap();
         assert!(pal.ends_with("\nDBLIST db.00 db.01 db.02\n"), "{pal:?}");
-        std::fs::remove_file(layout.cwd.join("db.pal")).unwrap();
         layout
     }
 
@@ -268,5 +275,69 @@ fn a_volume_missing_beside_the_alias_file_but_in_the_working_directory_is_found(
     assert!(
         info.starts_with("Database: newC\n\t2 sequences; 120 total residues\n"),
         "{info:?}"
+    );
+}
+
+// NCBI reference (598d8ae6): c++/src/app/blastdb/makeblastdb.cpp:1077-1124,1231,1294,1329
+/// `-input_type blastdb`: a copy of the working directory's database O (its alias file kept) over
+/// the old database `b/db` of the D2 layout (review r1 M-2 of #2224). makeblastdb 2.17.0's
+/// removal (`CBuildDatabase`, before `x_ProcessInputData`) takes O's volumes as the working
+/// directory's volumes that the old alias file names and unlinks their files; its check and open
+/// of the input `db` then find O's alias file naming volumes that are gone (probe P-D41OA-TOTr1
+/// case P2, 2026-12-23): the two messages below, exit status 2, no "Adding sequences" and no new
+/// database. LOSAT keeps O's volumes (PD-LOSAT-NCBI-DEFECTS exception #2199-2) and its open of the
+/// input takes them for absent, as NCBI's run finds them gone: the same messages and exit status,
+/// the files of the working directory as they were. On #2224's first head LOSAT copied O.
+#[test]
+fn an_input_database_whose_volumes_the_removal_kept_is_not_found() {
+    let layout = Layout::with_other_alias_file("mkdb-kept-input");
+    let kept = file_bytes(&layout.cwd);
+    let output = layout.losat(
+        &layout.cwd,
+        &[
+            "makeblastdb",
+            "-in",
+            "db",
+            "-input_type",
+            "blastdb",
+            "-dbtype",
+            "prot",
+            "-out",
+            "b/db",
+            "-title",
+            "copied",
+        ],
+    );
+    let ncbi = format!(
+        "Error: [makeblastdb] Unable to open input db as BLAST db\nBLAST Database error: Could \
+         not find volume or alias file (db.00) referenced in alias file ({}).\n",
+        layout.cwd.join("db").display()
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert_eq!(
+        (
+            output.status.code(),
+            String::from_utf8_lossy(&output.stderr).into_owned()
+        ),
+        (Some(2), losat::wording::losat_text(&ncbi).into_owned()),
+        "{stdout}"
+    );
+    let deleted = format!(
+        "\nDeleted existing Protein BLAST database named {}\n",
+        layout.b.join("db").display()
+    );
+    assert!(stdout.contains(&deleted), "{stdout}");
+    assert!(
+        stdout.ends_with("\nMaximum file size: 3000000000B\n"),
+        "{stdout}"
+    );
+    assert!(
+        file_bytes(&layout.cwd) == kept,
+        "the files of the working directory changed"
+    );
+    assert!(
+        !layout.b.join("db.pal").exists() && !layout.b.join("db.pin").exists(),
+        "{:?}",
+        db_files(&layout.b)
     );
 }

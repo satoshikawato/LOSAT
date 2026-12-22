@@ -2322,12 +2322,11 @@ const _: () = assert!(
 /// count) and grows as a vector up to `BLOCK` entries past them, the others are allocated whole,
 /// `BLOCK` entries each,
 /// the last one too (the pages of a block's capacity that no entry reaches are never touched, so
-/// they are not resident), so that a block is never copied and no block smaller than the others can
-/// move glibc's mmap threshold when it is freed. The partition reads it by runs, each from its last
-/// entry to its first (`XReadRecord`), and frees each block but the first once the record is read.
-/// glibc unmaps a freed block of
-/// `X_RECORD_BLOCK` entries (and its free leaves the mmap threshold as it is); other allocators
-/// return large blocks on their own; a wasm memory keeps them. A unit test takes smaller blocks.
+/// they are not resident), so that a block is never copied. The partition reads it by runs, each
+/// from its last entry to its first (`XReadRecord`), and frees each block but the first once the
+/// record is read. On 64-bit Linux with glibc a freed block of 128 KiB or more goes to LOSAT's
+/// allocator's bounded idle list (`utils::x_alloc`); other allocators return large blocks on their
+/// own; a wasm memory keeps them. A unit test takes smaller blocks.
 struct XRecord<const BLOCK: usize = X_RECORD_BLOCK> {
     /// The blocks before the last, in order.
     full: Vec<Vec<u32>>,
@@ -2725,14 +2724,32 @@ struct XFlatTableVectors<H = i32> {
 }
 
 impl<H> XFlatTableVectors<H> {
-    /// A table's vectors, taken (each left empty).
+    /// A table's vectors that a pool thread's arena would keep, taken (each left empty; see
+    /// `x_take_arena_sized`).
     fn arena_sized(starts: &mut Vec<u32>, hits: &mut Vec<H>, pv: &mut Vec<u32>) -> Self {
         Self {
-            starts: std::mem::take(starts),
-            hits: std::mem::take(hits),
-            pv: std::mem::take(pv),
+            starts: x_take_arena_sized(starts),
+            hits: x_take_arena_sized(hits),
+            pv: x_take_arena_sized(pv),
         }
     }
+}
+
+// No NCBI counterpart: memory placement only (line NP, SC9d); NCBI frees the vectors.
+/// `vector`'s buffer taken for the pool (`vector` left empty), unless LOSAT's allocator maps a
+/// block of its capacity itself (`utils::x_alloc::x_alloc_maps`): then nothing is taken (an empty
+/// vector), and the buffer, dropped with its table, goes to the allocator's idle list, whose bounds
+/// hold it; a pooled vector stays live to the end of the process. The pool is for the vectors that
+/// a pool thread's arena would keep after they are freed; kept, the larger ones stayed resident
+/// between builds (word size 7's 40 MB of starts per table: 800 cDNAs x scer_pep at 8 threads,
+/// 1.41-1.46 GB of maximum RSS with them in the pool, 1.06-1.15 GB without the pool, measured with
+/// glibc's mapped blocks).
+fn x_take_arena_sized<T>(vector: &mut Vec<T>) -> Vec<T> {
+    let bytes = vector.capacity().saturating_mul(std::mem::size_of::<T>());
+    if crate::utils::x_alloc::x_alloc_maps(bytes, std::mem::align_of::<T>()) {
+        return Vec::new();
+    }
+    std::mem::take(vector)
 }
 
 // No NCBI counterpart: the kept sets and the number of sets lent to pooled builds whose tables have
@@ -2910,8 +2927,9 @@ fn x_give_back_to_pool<H: XQueryOffset + XPooledOffset>(table: &mut XFlatCompres
 }
 
 // No NCBI counterpart: main-thread buffer sizing for two-phase build-ahead (`x_lookup_ahead.rs`)
-// so `hits` growth below `X_MAPPED_BYTES` stays on the main thread's heap rather than trapping
-// freed buffers in Rayon worker glibc arenas. Room only, as `x_room_on` (RG-X 3a R5, F3): the
+// so `hits` growth below LOSAT's allocator's large-block size (128 KiB on 64-bit Linux with glibc,
+// `utils::x_alloc`; mapped blocks above it, wherever they are made) stays on the main thread's heap
+// rather than trapping freed buffers in Rayon worker glibc arenas. Room only, as `x_room_on` (RG-X 3a R5, F3): the
 // build sizes the hits it fills, so no page is faulted here. Where the allocator refuses the room
 // (item X-wasmcell of line RG-X), the table keeps none and the build asks for it again: its own
 // refusal ends it out of memory (`x_room_on`, `x_finish_block_waves`).

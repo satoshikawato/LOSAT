@@ -2298,8 +2298,9 @@ pub(crate) fn x_bp_compressed_block_finish(
         XFlatTableVectors::default()
     };
     // Size `starts`, `pv`, and single-wave `hits` on the caller's thread before `pool.install` so
-    // allocations below `X_MAPPED_BYTES` stay on the main thread's heap instead of entering Rayon
-    // worker glibc arenas.
+    // allocations below LOSAT's allocator's large-block size (128 KiB on 64-bit Linux with glibc,
+    // `utils::x_alloc`; mapped blocks above it) stay on the main thread's heap instead of entering
+    // Rayon worker glibc arenas.
     let starts = if waves == 1 && matrix == ScoringMatrix::Blosum62 {
         x_sized_on::<Blosum62Compressed, _>(kept.starts, backbone_size + 1, false)
     } else {

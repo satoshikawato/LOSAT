@@ -337,15 +337,16 @@ impl Store {
         len: usize,
     ) -> impl Iterator<Item = (&mut [MaybeUninit<Seed>], &mut [MaybeUninit<u32>])> {
         let need = slots * len;
-        // (a page more, so that the seeds' regions can begin on a page: glibc's mapped blocks
-        // begin after a header, and a run of a partition's seeds is a page, `RUN`)
+        // (a page more, so that the seeds' regions can begin on a page: a buffer need not begin
+        // on one, as `System`'s blocks below 128 KiB or on other targets, and a run of a
+        // partition's seeds is a page, `RUN`)
         let (seeds_n, pos_n) = (
             need + PAGE / size_of::<Seed>(),
             need + PAGE / size_of::<u32>(),
         );
         // (a stage of another layout allocates anew, so that the pages the regions of the old one
         // touched are not kept; one of the same layout with more slots takes the capacity the
-        // buffers have, above glibc's ceiling)
+        // buffers have)
         if self.len != len || self.seeds.capacity() < seeds_n || self.pos.capacity() < pos_n {
             // (the old buffers go first, so that the two are not held at once)
             self.seeds = Vec::new();

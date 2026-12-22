@@ -164,16 +164,10 @@ const X_PARTS_PER_THREAD: usize = 64;
 /// of the appends pass end together).
 const X_GUIDED_SHARE: usize = 2;
 // No NCBI counterpart: where the chunks' packed appends are stored. Memory placement only.
-/// The fewest entries of a segment of packed appends (`XSegmentOut`): 40 MiB, above glibc's largest
-/// mmap threshold (32 MiB), so that each segment is a mapping of its own, returned whole when it is
-/// dropped, whichever thread made it (a pool thread's smaller blocks stay in its arena). The pages
-/// past the entries written are not touched.
-#[cfg(not(target_arch = "wasm32"))]
-const X_APPENDS_SEGMENT: usize = 10 << 20;
-/// The fewest entries of a segment on wasm32: a piece's. There is no mapping to return there (the
-/// linear memory only grows, and the allocator clears what it hands out), so a segment holds about
-/// what its task writes.
-#[cfg(target_arch = "wasm32")]
+/// The fewest entries of a segment of packed appends (`XSegmentOut`): a piece's, so that a segment
+/// holds about what its task writes. A segment of `utils::x_alloc`'s large-block size (128 KiB) or
+/// more is a mapping of its own on 64-bit Linux with glibc, returned whole to the allocator's idle
+/// list when it is dropped, whichever thread made it.
 const X_APPENDS_SEGMENT: usize = X_PIECE_APPENDS;
 /// The fewest query offsets of a chunk (about 65 appends each with blastp-fast's threshold; about
 /// 12,800 with BLOSUM45 at word size 7).

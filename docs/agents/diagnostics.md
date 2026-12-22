@@ -1809,8 +1809,9 @@ Rebuilding less:
   before unless it starts more than 1024 bases after its end (`x_partial_ranges`; `BLAST_SetupPartialFetching`,
   blast_traceback.c:1320-1370, blast_seqsrc.c:467-519), with `FENCE_SENTRY` (201) before and after each range inside
   the sequence (`seqdb` `x_nucleotide_blastna_ranges`; `GetAmbigPartialSeq`, seqdbvol.cpp:1541-1600). The buffer has
-  the whole length and is zeroed by the allocator; with 64-bit glibc its capacity is above the mmap ceiling, so it is
-  mapped and its pages outside the ranges are never written or resident (other allocators may zero it whole; Wasm's
+  the whole length and is zeroed by the allocator; on 64-bit Linux with glibc LOSAT's allocator maps it (`utils::x_alloc`:
+  a fresh mapping, or an idle block whose pages it hands back with `MADV_DONTNEED`), so its pages outside the ranges
+  are never written or resident (other allocators may zero it whole; Wasm's
   dlmalloc does, so there the switch saves the decoding only). The traceback kernels stop at a fence as NCBI's do; their
   fence branches count on the thread (`blastn/alignment/x_fence.rs`), every traceback call compares the count around
   it and marks the sequence (`BlastnSubjectRef::x_fenced`, also from the look-ahead helpers and the `LOSAT_X_QGROUPPAR`
@@ -3850,8 +3851,8 @@ Scheduling (each value computed by one thread with the original function; order 
   `LOSAT_X_QBATCHPAR`, removed on 2026-10-28) held about k x 8 MiB (three E. coli genomes against LC738868 at 16
   threads, 3 slots: +25 MiB against the loop's fill). The arena has its exact size and is freed at the end of the fill. The
   ranges of the stream are a list of one 48-byte entry per unmasked range read (0.1-0.3 MB for the megablast tables of
-  31,168 cDNAs), freed with the fill; the private copies are those above, one set per thread of each fill
- . With the `wasm-threads` feature the fill runs on the search pool (it builds no
+  31,168 cDNAs), freed with the fill; the private copies are those above, one set per thread of each fill. With
+  the `wasm-threads` feature the fill runs on the search pool (it builds no
   pool); without it, or without `parallel`, the loop runs. Until 2026-10-22 the shadow of PAIRPAR
   (`LOSAT_X_PAIRPARSHADOW=1`) made the second build of its comparison with the read-once fill and `main` printed `[X_SHADOW]
   MBLUTONCE tables= cells= diffs=0 identical`; it went with that variable, and the read-once fill is now compared with the
@@ -7998,8 +7999,8 @@ Scheduling (each value computed by one thread with the original function; order 
   without the pool (`LOSAT_X_BPFFILL=0`, a fill declined before it took a set) adds nothing, and the pool holds at
   most as many sets as pooled tables were alive at once (unit test `the_flat_pool_keeps_only_sets_it_lent`). The
   record of the appends is not kept (three builds side by side would hold three records through the search): on
-  Linux with glibc its capacity is above glibc's largest mmap threshold, so it is always mapped and unmapped when
-  dropped, and only the pages written are resident. Those pages are faulted in again on each build: EDL933 x AMRProt
+  64-bit Linux with glibc a record of 128 KiB or more is a block LOSAT's allocator maps (`utils::x_alloc`), returned
+  to its bounded idle list when dropped, and only the pages written are resident. Those pages are faulted in again on each build: EDL933 x AMRProt
   at one thread 873k minor faults against dev's 57k, sys +1.4 s, time x1.024 (user x0.988); keeping one record
   between builds removed the faults but raised ABRicate's call x AMRProt at 8 and 16 threads above dev (43.4 and
   45.6 against 40.0 and 39.5 MiB), so it was not taken. The table equals the unpooled one in every field (unit test
@@ -8117,8 +8118,9 @@ Scheduling (each value computed by one thread with the original function; order 
   word size 6 at 8 / 16 / 32 threads x0.41 / x0.29 / x0.21 of the time with 78 / 82 / 74 % of the memory, word
   size 7 x0.36 / x0.25 / x0.18, BLOSUM45 word size 6 at 8 threads x0.34. Since line NP SC9d (2026-11-14) the
   stripes write the table's `u16` offsets into a set of vectors that `LOSAT_X_BXCLUTPOOL`'s pool lends, and the pool
-  keeps only vectors an arena would keep (a vector above glibc's largest mmap threshold is returned to the system
-  when its table is dropped: kept, word size 7's 40 MB of starts per table stayed resident between builds). Word
+  keeps only vectors an arena would keep (a vector that LOSAT's allocator maps, 128 KiB or more on 64-bit Linux with
+  glibc, goes to the allocator's bounded idle list when its table is dropped, `x_take_arena_sized`: kept, word size
+  7's 40 MB of starts per table stayed resident between builds). Word
   size 5's table (and BLASTX's other matrices' at word size 5) is built in parts by the bucket fill itself since
   line NP SC9e (2026-11-14; `tblastx/lookup/x_clut_direct.rs` `x_bx_buckets_with`): the query offsets in order cut
   into ceil(threads / K) runs, each run's appends into chunks of its own; a bucket's appends are its runs' in run

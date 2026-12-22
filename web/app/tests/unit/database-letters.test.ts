@@ -300,6 +300,8 @@ describe('the titles of blastdbcmd by accession', () => {
 
   it('are without their first word, the ID, in a database without IDs', () => {
     expect(titles([of(0, 'c1'), of(12, 'c2')], '0 BL_ORD_ID:0 c1 long >gb|A| arm\n12 BL_ORD_ID:12 c2\n')).toEqual({ 0: 'long >gb|A| arm', 12: '' });
+    // The spaces after the one that ends the ID stay, as blastdbcmd's FASTA has them (`>c3  two spaces`).
+    expect(titles([of(3, 'c3')], '3 BL_ORD_ID:3 c3  two spaces \n')).toEqual({ 3: ' two spaces ' });
   });
 
   it('are the first ones where they come without accessions', () => {
@@ -308,8 +310,9 @@ describe('the titles of blastdbcmd by accession', () => {
 
   it('are those of the lines of the IDs shown where blastdbcmd gives them alone, and none for "N/A"', () => {
     // -target_only gives one line a sequence; which of its lines that is, the FASTA does not tell, so it does not tell "N/A" either.
-    const definitions = { 1: 'B1.1 second', 12: 'C1.1 N/A' };
-    expect(titles([of(1, 'B1.1'), of(12, 'C1.1')], '1  second \n12 N/A\n', 'shownTitle', definitions)).toEqual({ 1: 'second', 12: '' });
+    // A title keeps the spaces that the database keeps in it, as blastdbcmd's FASTA writes it.
+    const definitions = { 1: 'B1.1  second ', 12: 'C1.1 N/A' };
+    expect(titles([of(1, 'B1.1'), of(12, 'C1.1')], '1  second \n12 N/A\n', 'shownTitle', definitions)).toEqual({ 1: ' second ', 12: '' });
     expect(() => titles([of(1, 'B1.1')], '2 second\n', 'shownTitle')).toThrow('blastdbcmd did not give the title of the sequence of OID 1');
   });
 

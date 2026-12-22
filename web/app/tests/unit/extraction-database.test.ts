@@ -7,6 +7,7 @@
 // NCBI's blastdbcmd 2.17.0 gave the same OIDs, lengths and letters of these databases (2026-12-21), but for a protein's stops
 // and gaps in -outfmt %s, where it writes the byte 255 for either; its FASTA has them.
 // It needs LOSAT_WEB_REACTORS.
+import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { DirectoryFile, SequenceKind } from 'losat/domain';
 import { findReactors } from '../../build/reactors';
@@ -350,6 +351,55 @@ describe.skipIf(reactors === undefined)('the letters of the subjects of a databa
     tools.mockRestore();
     expect(seen.records.subject).toEqual(new Set([1]));
     expect(seen.ends.subject).toEqual(new Set(['none', 'left', 'right']));
+  });
+
+  /** A file of tests/e2e/data, whose bytes the e2e test of a database's Download compares too. */
+  const e2eData = (name: string) => readFileSync(new URL(`../e2e/data/${name}`, import.meta.url), 'latin1');
+  /** NCBI BLAST+ 2.17.0's standard output of each command of db-search.blastdbcmd-2.17.0.txt, by the command. */
+  const ncbi = (() => {
+    const outputs = new Map<string, string>();
+    for (const block of e2eData('db-search.blastdbcmd-2.17.0.txt').split(/^\$ /m).slice(1)) outputs.set(block.slice(0, block.indexOf('\n')), block.slice(block.indexOf('\n') + 1));
+    return (command: string) => {
+      expect(outputs.has(command), command).toBe(true);
+      return outputs.get(command)!;
+    };
+  })();
+
+  it.each([
+    ['nucl', 'blastn', 'fna'],
+    ['prot', 'blastp', 'faa'],
+  ] as const)('the files of a database (%s) are those of blastdbcmd 2.17.0: of -entry, and of -range in the direction of the sequence', async (dbtype, program, end) => {
+    const kind: SequenceKind = dbtype === 'prot' ? 'protein' : 'nucleotide';
+    const subjects = new File([e2eData(`db-search.subjects.${end}`)], 'in.fa');
+    /** The rows of outfmt 6, and the files of the whole sequences and of the HSPs, of a search of the database made with `options`. */
+    const files = async (name: string, options: readonly string[]) => {
+      const db = await database(name, kind, await madeOf(subjects, name, kind, options));
+      const run = await session.search({ program, query: { text: e2eData(`db-search.query.${end}`) }, ...db, parameters: [], extra: ['-outfmt', '6'] });
+      const rows = new TextDecoder().decode(await session.data.readOutput(run.snapshot.runId, 6));
+      const sources = await session.sources(run.snapshot.runId);
+      const saved = async (region: ExtractOptions['region']) => {
+        const made = await session.files.extract({ sources, fileName: 'run.fa', region });
+        if (!made.ok) throw new Error(made.message);
+        return new TextDecoder('latin1').decode(session.saved.at(-1)!.bytes);
+      };
+      return { rows, whole: await saved({ kind: 'whole' }), hits: await saved({ kind: 'hit' }) };
+    };
+    const ids = await files('ids', ['-parse_seqids']);
+    expect(ids.rows).toBe(ncbi(`${program} -query db-search.query.${end} -db ${dbtype}_ps -outfmt 6`));
+    // The hits by their subject intervals, as the rows give them (from <= to on either strand).
+    const intervals = ids.rows
+      .trim()
+      .split('\n')
+      .map((row) => row.split('\t'))
+      .map(([, id, , , , , , , from, to]) => ({ id: id!, range: `${Math.min(Number(from), Number(to))}-${Math.max(Number(from), Number(to))}` }));
+    expect(ids.whole).toBe(ncbi(`blastdbcmd -db ${dbtype}_ps -entry ${intervals.map(({ id }) => id).join(',')}`));
+    // A hit on the minus strand too is the -range of its sequence, not that of -strand minus (NCBI's Download keeps the direction of the sequence).
+    expect(ids.hits).toBe(intervals.map(({ id, range }) => ncbi(`blastdbcmd -db ${dbtype}_ps -entry ${id} -range ${range}`)).join(''));
+    // Made without -parse_seqids, as "Make database" makes it: the same rows and HSPs' file (blastdbcmd, which cannot find
+    // its sequences by ID, has `>:21-100 s1 first subject` for -entry all -range 21-100, which is not NCBI's Download's form).
+    const none = await files('none', []);
+    expect(none.rows).toBe(ncbi(`${program} -query db-search.query.${end} -db ${dbtype}_np -outfmt 6`));
+    expect(none.hits).toBe(ids.hits);
   });
 });
 

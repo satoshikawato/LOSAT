@@ -339,12 +339,24 @@ function shownLine(lines: readonly TitleLine[], id: string): number {
   return Math.max(0, lines.findIndex(({ own }) => isShownAs(own, id)));
 }
 
-/** The title that blastdbcmd gives of the shown line (`shownLine`), and whether that line has an ID of its own. */
+/**
+ * The title that blastdbcmd gives of the shown line (`shownLine`), and whether that line has an ID of its own. The title is
+ * as the database keeps it, spaces and all, as blastdbcmd 2.17.0's FASTA writes it (`>s4  two spaces` where makeblastdb
+ * -parse_seqids read `>s4  two spaces`); in a database without IDs of its own, whose titles begin with the ID that the
+ * results show, it is what follows that ID and the one space after it.
+ */
 function lineTitle(lines: readonly TitleLine[], id: string): { readonly line: number; readonly title: Uint8Array; readonly ownId: boolean } {
   const line = shownLine(lines, id);
   const { own, text } = lines[line]!;
   const ownId = !own.startsWith(NO_ID);
-  return { line, title: ownId || isShownAs(own, id) ? withoutSpaces(text) : firstWord(text).rest, ownId };
+  return { line, title: ownId || isShownAs(own, id) ? text : afterFirstWord(text), ownId };
+}
+
+/** What follows the first word of a title and the one space after it (a view), with the spaces in it as they are. */
+function afterFirstWord(text: Uint8Array): Uint8Array {
+  let end = 0;
+  while (end < text.length && text[end]! > SPACE) end++;
+  return text.subarray(Math.min(end + 1, text.length));
 }
 
 /** Whether the title of a sequence with `lines` that the results show as `id` is "N/A" by blastdbcmd and its FASTA tells whether it is that title or none (`databaseTitle`). */

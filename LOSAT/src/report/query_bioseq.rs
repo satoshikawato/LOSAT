@@ -2976,7 +2976,23 @@ fn seq_align_find(
     BatchOfFind,
 )> {
     let found = finds.found(keys)?;
-    let batch = scopes.batch_of_find(query, found);
+    let batch = match scopes.batch_of_find(query, found) {
+        // Several queries that the keys do not tell apart, beside outfmt 5: the batch of the one
+        // that NCBI's scope takes by their ids (`FoundShown::span_find`, of the scope's span),
+        // where the caller has them (line RG-XT item X7-2g-R3).
+        BatchOfFind::Untold => match seen.span_find(
+            scopes.span_of(query),
+            run.known.clone(),
+            (&run.record, run.skipped),
+            |holders| (holders.found(keys), reported),
+        ) {
+            Ok(Some(crate::seqid::relation::Found::Query { item, .. })) => {
+                scopes.batch_of_searched(query, item)
+            }
+            _ => BatchOfFind::Untold,
+        },
+        batch => batch,
+    };
     let of_batch = match batch {
         BatchOfFind::Reporting => false,
         BatchOfFind::Earlier => alone && one_batch(),

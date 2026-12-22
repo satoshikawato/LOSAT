@@ -3430,6 +3430,22 @@ impl QueryScopes {
         }
     }
 
+    /// Which batch holds the searched query `holder` for a find of the scope of the searched query
+    /// `query` (`batch_of_find` by searched queries: `holder` is the query of several that NCBI's
+    /// scope takes by their ids, `report::query_bioseq::FoundShown`, where `batch_of_find` does not
+    /// tell their batches, `BatchOfFind::Untold`).
+    pub(crate) fn batch_of_searched(&self, query: usize, holder: usize) -> BatchOfFind {
+        let Some(batches) = &self.batch_starts else {
+            return BatchOfFind::Reporting;
+        };
+        let batch = |searched: usize| batches.partition_point(|&(start, _)| start <= searched);
+        match batch(holder).cmp(&batch(query)) {
+            std::cmp::Ordering::Less => BatchOfFind::Earlier,
+            std::cmp::Ordering::Equal => BatchOfFind::Reporting,
+            std::cmp::Ordering::Greater => BatchOfFind::Later,
+        }
+    }
+
     /// `batch_of_find` of `found`, what the scope of the searched query `query` finds by the
     /// display id of a sequence with the scope keys `keys` (`QueryFinds::display_found`), with the
     /// find that it is of ([`Self::batch_alone_find`] of the display id).

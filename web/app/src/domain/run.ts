@@ -267,10 +267,11 @@ export type ToolFileOrigin =
   | { readonly kind: 'made'; readonly runNumber: number }
   | { readonly kind: 'archive'; readonly runNumber: number }
   /**
-   * A file that search run `runNumber` read and keeps with its archive (its database, filter lists, -filtering_db, registry
-   * file), under the name that the search gave it: Format Archive's archive of that run is read with it, as the search was.
+   * A file given to search run `runNumber` that the run keeps with its archive (its database, filter lists, -filtering_db,
+   * registry file), under the name that the search gave it: Format Archive's run on that run's archive is given it, as a
+   * format made from the archive is. Whether the formatter opens it is not known: Run details says where it comes from.
    */
-  | { readonly kind: 'read'; readonly runNumber: number }
+  | { readonly kind: 'given'; readonly runNumber: number }
   | { readonly kind: 'saved'; readonly taxid: number };
 
 /** Metadata of one file placed in a tool run's working directory (for Run details). */

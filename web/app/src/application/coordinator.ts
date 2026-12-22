@@ -155,11 +155,10 @@ export interface ToolRequest {
   readonly argv: readonly string[];
   readonly directory: readonly ToolDirectoryFile[];
   /**
-   * The search of this session whose archive `directory` holds under `-archive`'s name (Format Archive's archive of this
-   * session, `SessionArchiveEntry`): the run is read with the files and the BLASTDB that the search's archive is read with
-   * (`Coordinator.archiveReads`), as a format made from it is; a file of `directory` of the same name is the run's own.
+   * The `BLASTDB` of the run's command (`ToolRunSnapshot.blastdb`): for Format Archive on the archive of a search of this
+   * session, the search's (`Coordinator.archiveReadsOf`), as a format made from that archive has it.
    */
-  readonly archiveOf?: string;
+  readonly blastdb?: string;
   readonly prints?: PrintedKind;
   /** A masking run's `-outfmt` default from `-xmlhelp` (`maskOutfmtDefault`); the run keeps it for its mask data. */
   readonly outfmtDefault?: string;
@@ -231,7 +230,15 @@ export interface SessionArchiveEntry {
   readonly runNumber: number;
   readonly program: ProgramId;
   readonly name: string;
-  /** The search's BLASTDB (`runCommandEnv`), which Format Archive's command of this archive has too (`ToolRequest.archiveOf`). */
+}
+
+/**
+ * What blast_formatter is given beside the archive of a search (WUX-3 design §5.2), under the names that the search gave
+ * them: the files given to the search that it keeps for its archive (its database, filter lists, -filtering_db, a PSSM or
+ * MSA query) and its registry file under its -conffile name, and the search's `BLASTDB` (`Coordinator.archiveReadsOf`).
+ */
+export interface ArchiveReads {
+  readonly files: readonly DirectoryFile[];
   readonly blastdb?: string;
 }
 
@@ -242,8 +249,7 @@ export function sessionArchiveOf(run: AnyRunView): SessionArchiveEntry | undefin
   // A lost archive is not offered, as a failed output is not (WUX-3 design §5.3).
   if (archive === undefined || 'lost' in archive) return undefined;
   const { runId, number, program } = run.snapshot;
-  const blastdb = runCommandEnv(run.snapshot)?.blastdb;
-  return { runId, runNumber: number, program, name: archiveFileName(run.snapshot), ...(blastdb === undefined ? {} : { blastdb }) };
+  return { runId, runNumber: number, program, name: archiveFileName(run.snapshot) };
 }
 
 /**
@@ -465,24 +471,12 @@ export class Coordinator {
       return { ok: false, reason: 'argv', message: 'This engine does not support running tools.' };
     }
     const directories: Array<readonly DirectoryFile[]> = [];
-    // The files that each run's archive of a search is read with (`archiveOf`), beside its own, and their entries.
-    const reads: Array<{ readonly entries: readonly ToolDirectoryFile[]; readonly blastdb?: string } | undefined> = [];
     // `WasmEngine.validateTool` executes on the Engine worker behind any active run (`inTurn`).
     // Validate eagerly when the engine is idle; when another run is active, queue immediately so
     // the new run enters the shared queue (`Waiting for run N`) instead of blocking on the worker.
     const validateNow = this.active === undefined;
     for (const request of requests) {
-      let read: (typeof reads)[number];
-      if (request.archiveOf !== undefined) {
-        const source = this.findSearch(request.archiveOf);
-        if (source === undefined) return { ok: false, reason: 'argv', message: 'The search run of the archive is no longer in this session.' };
-        const { files, blastdb } = this.archiveReads(source);
-        const origin: ToolFileOrigin = { kind: 'read', runNumber: source.snapshot.number };
-        const entries = notNamedIn(files, request.directory).map((file): ToolDirectoryFile => ({ name: file.name, file: file.file, origin }));
-        read = { entries, ...(blastdb === undefined ? {} : { blastdb }) };
-      }
-      reads.push(read);
-      const directory: DirectoryFile[] = [...(read?.entries ?? []), ...request.directory].map((entry) => ({ name: entry.name, file: entry.file }));
+      const directory: DirectoryFile[] = request.directory.map((entry) => ({ name: entry.name, file: entry.file }));
       if (validateNow) {
         let verdict: ToolValidation;
         try {
@@ -505,13 +499,13 @@ export class Coordinator {
         stage: request.stage,
         argv: Object.freeze([...request.argv]),
         directory: Object.freeze(
-          [...(reads[index]?.entries ?? []), ...request.directory].map((entry) =>
+          request.directory.map((entry) =>
             Object.freeze({ name: entry.name, size: entry.file.size, origin: entry.origin }),
           ),
         ),
         ...(request.prints === undefined ? {} : { prints: request.prints }),
         ...(request.outfmtDefault === undefined ? {} : { outfmtDefault: request.outfmtDefault }),
-        ...(reads[index]?.blastdb === undefined ? {} : { blastdb: reads[index].blastdb }),
+        ...(request.blastdb === undefined ? {} : { blastdb: request.blastdb }),
         queuedAt,
         ...(groupId === undefined ? {} : { group: Object.freeze({ groupId, position: index + 1, size: requests.length }) }),
       }),
@@ -1526,7 +1520,7 @@ export class Coordinator {
       // blast_formatter's options and their defaults: without them the run's formatting options could not be given.
       const { argv, command } = madeFormat(view.snapshot, job.value, await this.formatterDescription());
       if (this.cancelRequested.has(job.id)) throw new RunCancelledError(job.id);
-      // The archive, beside the files and the BLASTDB that it is read with (`archiveReads`: the Command: line's BLASTDB,
+      // The archive, beside the files and the BLASTDB that it is formatted with (`archiveReads`: the Command: line's BLASTDB,
       // line WUX's W5-c; the registry file under its -conffile name, which `madeFormat` passes).
       const own: DirectoryFile[] = [{ name: archiveName, file: archive }];
       const { files, blastdb } = this.archiveReads(view);
@@ -1555,13 +1549,21 @@ export class Coordinator {
   }
 
   /**
-   * What blast_formatter reads beside the archive of search `view` (WUX-3 design §5.2), under the names that the search
-   * gave them: the files that the run keeps for its archive (`runDirectories`: its database, filter lists, -filtering_db,
-   * a PSSM or MSA query) and its registry file under its -conffile name (`conffiles`), and the search's BLASTDB
-   * (`runCommandEnv`). The one source of both blast_formatter runs on a run's archive: a format made from it
-   * (`executeFormat`) and Format Archive's archive of this session (`ToolRequest.archiveOf`).
+   * What blast_formatter is given beside the archive of search `runId` (`ArchiveReads`), or undefined for a run that is
+   * not a search of this session: Format Archive's form builds its run directory with these files (`BlastFormatterDraft`).
    */
-  private archiveReads(view: SearchRunView): { readonly files: readonly DirectoryFile[]; readonly blastdb?: string } {
+  archiveReadsOf(runId: string): ArchiveReads | undefined {
+    const view = this.findSearch(runId);
+    return view === undefined ? undefined : this.archiveReads(view);
+  }
+
+  /**
+   * What blast_formatter is given beside the archive of search `view` (`ArchiveReads`): the files given to the search that
+   * the run keeps for its archive (`runDirectories`) and its registry file under its -conffile name (`conffiles`), and the
+   * search's BLASTDB (`runCommandEnv`). The one source of both blast_formatter runs on a run's archive: a format made from
+   * it (`executeFormat`) and Format Archive's archive of this session (`archiveReadsOf`).
+   */
+  private archiveReads(view: SearchRunView): ArchiveReads {
     const { snapshot } = view;
     const conffile = snapshot.conffile === undefined ? undefined : this.conffiles.get(snapshot.runId);
     const registry: DirectoryFile[] = conffile === undefined ? [] : [{ name: snapshot.conffile!.name, file: conffile }];

@@ -1,6 +1,6 @@
 # LOSAT Web 結果画面の列定義表
 
-設計書 §11.2 の対応表のうち、結果画面（W4、Session S13）の列とフィルターを定める。計画 §4.4・§5.7 と `PD-LOSAT-WEB-APP-BOUNDARY` の不変条件 2.3 に従い、表に出す BLAST の値は outfmt 6 の該当行（HSP レコードの `out6` の範囲）か、outfmt 0 の原文か、エンジンが渡す subject ごとの値（ABI v2 の stream 15 の `text`）から取り、並べ替えにはエンジンの原値（HSP レコードと stream 15 の数値）を使う。E value と bit score のフィルターは、表に出した値（outfmt 6 の行の文字列が表す数）で比べる（下の「表示用のフィルター」）。`web/` で BLAST の値を計算・整形しない。
+設計書 §11.2 の対応表のうち、結果画面（W4、Session S13）の列とフィルターを定める。計画 §4.4・§5.7 と `PD-LOSAT-WEB-APP-BOUNDARY` の不変条件 2.3 に従い、表に出す BLAST の値は outfmt 6 の該当行（HSP レコードの `out6` の範囲）か、outfmt 0 の原文か、エンジンが渡す subject ごとの値（ABI v2 の stream 15 の `text`）から取り、並べ替えにはエンジンの原値（HSP レコードと stream 15 の数値）を使う。E value と bit score のフィルターは、HSP 一覧に出した値（outfmt 6 の行の文字列が表す数）で比べる（下の「表示用のフィルター」）。`web/` で BLAST の値を計算・整形しない。
 
 - 作成：2026-10-06（S13）。状態の「採用」は画面に出しているもの。
 - 保守者が 2026-10-10 に承認した（計画 DW-27 の (4)。S13 は推奨の案で進めた。[W4 のゲート記録](../evidence/losat_web_w4/README.md)の判断 1）。
@@ -59,13 +59,15 @@ ViewState は表示だけを変え、検索をやり直さない（設計書 §1
 
 | フィルター | 比べる値 | 状態 |
 |---|---|---|
-| E value ≤ x | outfmt 6 の `evalue` の文字列が表す数（表に出した値）。outfmt 6 の行が無い HSP は HSP レコードの `e_value` | 採用 |
-| Bit score ≥ x | outfmt 6 の `bitscore` の文字列が表す数（表に出した値）。outfmt 6 の行が無い HSP は HSP レコードの `bit_score` | 採用 |
+| E value ≤ x | HSP ごとに、outfmt 6 の `evalue` の文字列が表す数（HSP 一覧に出した値）。outfmt 6 の行が無い HSP は HSP レコードの `e_value`。HSP が 1 つも残らない subject は Subject 一覧でも隠れる。Subject 一覧の E value（NCBI の説明表の文字）とは比べない（下の段落） | 採用 |
+| Bit score ≥ x | HSP ごとに、outfmt 6 の `bitscore` の文字列が表す数（HSP 一覧に出した値）。outfmt 6 の行が無い HSP は HSP レコードの `bit_score` | 採用 |
 | Subject ID を含む | Run の subject のレコードの ID と、outfmt 6 の `sseqid`（原文） | 採用 |
 | Query ID を含む、Queries with hits only | Run の query のレコードの ID、その query の HSP レコードの有無 | 採用 |
 | Identity ≥ x | outfmt 6 の `pident` は丸めた文字列で、レコードに原値が無い | 不採用（原値が無い） |
 
-E value と bit score のフィルターが表に出した値で比べるのは、画面の値とフィルターの結果を食い違わせないためである（WA-RS-01、2026-11-04）。NCBI は E 値が 1e-180 未満なら 0.0 と書き、bit score は 100 以上なら小数を書かない（例 122.6 を 123）。原値で比べると、0.0 と表示した行が「E value ≤ 0」で隠れ、123 と表示した行が「Bit score ≥ 123」で隠れた。NCBI の丸めを TS に写すことはしない（不変条件 2.3）。エンジンが書いた文字列を数として読むだけである（`src/domain/outfmt6.ts` の `shownScores`、run ごとに 1 回）。並べ替えは原値のまま。丸めは単調なので、原値の順は表示した値の順と食い違わない（表示が同じ行は原値の順）。
+E value と bit score のフィルターが HSP 一覧に出した値で比べるのは、HSP 一覧の値とフィルターの結果を食い違わせないためである（WA-RS-01、2026-11-04）。NCBI は E 値が 1e-180 未満なら 0.0 と書き、bit score は 100 以上なら小数を書かない（例 122.6 を 123）。原値で比べると、0.0 と表示した行が「E value ≤ 0」で隠れ、123 と表示した行が「Bit score ≥ 123」で隠れた。NCBI の丸めを TS に写すことはしない（不変条件 2.3）。エンジンが書いた文字列を数として読むだけである（`src/domain/outfmt6.ts` の `shownScores`、run ごとに 1 回）。並べ替えは原値のまま。丸めは単調なので、原値の順は表示した値の順と食い違わない（表示が同じ行は原値の順）。
+
+Subject 一覧の E value は NCBI の説明表の文字（stream 15 の `text`）で、E 値が 0.0009 未満なら小数を書かない（outfmt 6 の `8.24e-18` を、表は `8e-18` と書く）。フィルターは各 HSP の outfmt 6 の文字列で比べるので、二つの間の上限（この例では「E value ≤ 8e-18」）はその HSP を隠し、HSP が 1 つだけの subject なら、Subject 一覧に `8e-18` と示した行も隠れる。
 
 ## 状態の区別（設計書 §11.2）
 

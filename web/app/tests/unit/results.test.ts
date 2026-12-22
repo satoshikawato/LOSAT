@@ -926,6 +926,29 @@ describe('ResultsBrowser', () => {
     expect(html).not.toContain('HSPs');
   });
 
+  it("says in each of its five cells why a subject without a row in NCBI's table has no values", async () => {
+    const { results } = setup({
+      specs: [
+        { q: 0, s: 0, bits: 50, e: 1e-16, coords: [5, 45, 1, 41] },
+        { q: 0, s: 1, bits: 95, e: 0, coords: [1, 9, 1, 9], noValues: true },
+      ],
+    });
+    await results.open('r1');
+    const html = await renderHtml(SubjectTable, { results, state: results.state.get() });
+    // The HTML of a row's cell, by its `data-field`: from its opening tag to the next cell.
+    const cell = (sIdx: number, field: string) => {
+      const row = html.slice(html.indexOf(`data-testid="subject-row-${sIdx}"`));
+      const at = row.indexOf(`data-field="${field}"`);
+      return row.slice(row.lastIndexOf('<span', at), row.indexOf('role="gridcell"', at));
+    };
+    const words = "No value: NCBI&#39;s table writes no row for this subject.";
+    for (const field of ['maxscore', 'totalscore', 'querycover', 'evalue', 'pident']) {
+      // Empty to the eye (the words are visually hidden), with the words as its title.
+      expect(cell(1, field), field).toMatch(new RegExp(`^<span [^>]*title="${words}"[^>]*><span class="visually-hidden">${words}</span></span>`));
+      expect(cell(0, field), field).not.toContain('No value');
+    }
+  });
+
   it('sorts the subjects without a row in the table of NCBI last, in both directions', async () => {
     const { results } = setup({
       specs: [

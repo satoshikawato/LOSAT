@@ -1625,17 +1625,19 @@ fn own_source<'s>(
         .map(|found| (own[found].1, own[found].2))
 }
 
-/// Seq-ids in the order added, each with a value, and their [`MatchIndex`].
+/// Seq-ids in the order added, each with a value, and their [`MatchIndex`], made when a lookup
+/// first reads it (a list that no lookup reads, as object 1's `ScopeIds::obj1_located` in a
+/// document of one object, makes none).
 struct IndexedIds<T> {
     ids: Vec<(ParsedSeqId, T)>,
-    index: MatchIndex,
+    index: std::cell::OnceCell<MatchIndex>,
 }
 
 impl<T> Default for IndexedIds<T> {
     fn default() -> Self {
         IndexedIds {
             ids: Vec::new(),
-            index: MatchIndex::default(),
+            index: std::cell::OnceCell::new(),
         }
     }
 }
@@ -1643,17 +1645,52 @@ impl<T> Default for IndexedIds<T> {
 impl<T> IndexedIds<T> {
     /// Adds `id` with its value `value` after the others.
     fn push(&mut self, id: ParsedSeqId, value: T) {
-        self.index.add(&id, self.ids.len());
+        if let Some(index) = self.index.get_mut() {
+            index.add(&id, self.ids.len());
+        }
         self.ids.push((id, value));
+    }
+
+    /// The index of the ids, made on first use.
+    fn index(&self) -> &MatchIndex {
+        self.index.get_or_init(|| {
+            let mut index = MatchIndex::default();
+            for (at, (id, _)) in self.ids.iter().enumerate() {
+                index.add(id, at);
+            }
+            index
+        })
     }
 
     /// The first of the ids that `compare` finds the same as `id` (`Sic::Yes`) whose value
     /// `takes` takes.
     fn first(&self, id: &ParsedSeqId, takes: impl Fn(&T) -> bool) -> Option<usize> {
-        self.index.first(id, |at| {
+        self.index().first(id, |at| {
             let (existing, value) = &self.ids[at];
             takes(value) && compare(existing, id) == Sic::Yes
         })
+    }
+
+    /// [`IndexedIds::first`] of `id`, and where it finds none, `id` added with its value `value`
+    /// after the others ([`IndexedIds::push`]): `id`'s keys hashed once for both
+    /// (`MatchIndex::first_or_add`).
+    fn first_or_push(
+        &mut self,
+        id: &ParsedSeqId,
+        value: T,
+        takes: impl Fn(&T) -> bool,
+    ) -> Option<usize> {
+        self.index();
+        let IndexedIds { ids, index } = self;
+        let index = index.get_mut().expect("made above");
+        let found = index.first_or_add(id, ids.len(), |at| {
+            let (existing, value) = &ids[at];
+            takes(value) && compare(existing, id) == Sic::Yes
+        });
+        if found.is_none() {
+            ids.push((id.clone(), value));
+        }
+        found
     }
 }
 
@@ -1671,9 +1708,8 @@ fn record_added_queries(counts: &mut IndexedIds<usize>, queries: &Queries) {
 /// Counts a query Bioseq of the best id `best` (`record_added_queries`) under the first Seq-id
 /// counted before that `compare` finds the same, else under its own.
 fn record_added_query(counts: &mut IndexedIds<usize>, best: &ParsedSeqId) {
-    match counts.first(best, |_| true) {
-        Some(at) => counts.ids[at].1 += 1,
-        None => counts.push(best.clone(), 1),
+    if let Some(at) = counts.first_or_push(best, 1, |_| true) {
+        counts.ids[at].1 += 1;
     }
 }
 

@@ -446,26 +446,38 @@ fn refused(what: &str) -> anyhow::Error {
 /// queries that share a key with its Seq-id alone, the least first (`defline_set::MatchIndex`); a
 /// result whose Seq-id is its query's own (the same id: a Bioseq whose first id is its best) is
 /// not compared with its own query, which it matches (`compare`: each alternative's `Match` is
-/// reflexive where the id has the values that its keys hash).
+/// reflexive where the id has the values that its keys hash), so no query after its own comes
+/// first: it is looked up as its query is added (`MatchIndex::add_first`, the id's keys hashed
+/// once), the other results once every query is added.
 pub(super) fn shown_of(ids: &[QueryIds<'_>]) -> Vec<Option<usize>> {
+    let matches = |s: usize, id: &ParsedSeqId| {
+        ids[s][0].is_some_and(|other| std::ptr::eq(other, id) || compare(other, id) == Sic::Yes)
+    };
     let mut index = MatchIndex::default();
-    for (s, &[id, _]) in ids.iter().enumerate() {
-        if let Some(id) = id {
-            index.add(id, s);
+    let mut shown = Vec::with_capacity(ids.len());
+    let mut later = Vec::new();
+    for (q, &[query_id, id]) in ids.iter().enumerate() {
+        match (query_id, id) {
+            (Some(query_id), Some(id)) if std::ptr::eq(query_id, id) => {
+                shown.push(index.add_first(id, q, |s| matches(s, id)));
+            }
+            _ => {
+                if let Some(query_id) = query_id {
+                    index.add(query_id, q);
+                }
+                if id.is_some() {
+                    later.push(q);
+                }
+                shown.push(Some(q));
+            }
         }
     }
-    ids.iter()
-        .enumerate()
-        .map(|(q, &[_, id])| {
-            let Some(id) = id else {
-                return Some(q);
-            };
-            index.first(id, |s| {
-                ids[s][0]
-                    .is_some_and(|other| std::ptr::eq(other, id) || compare(other, id) == Sic::Yes)
-            })
-        })
-        .collect()
+    for q in later {
+        if let Some(id) = ids[q][1] {
+            shown[q] = index.first(id, |s| matches(s, id));
+        }
+    }
+    shown
 }
 
 /// The refusal of a form that the formats `format` (`refusals::TABULAR_FORMATS`,

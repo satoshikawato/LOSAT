@@ -11,7 +11,7 @@ import { gzipSync } from 'node:zlib';
 import { expect, type Page } from '@playwright/test';
 import { test } from './support/test';
 import { BUILD_HAS_ENGINE, ORIGIN } from './support/browser';
-import { lineSettled, madeCopySaved } from './support/download-line';
+import { lineSettled, madeCopySaved, savedCountsRead } from './support/download-line';
 import { REPOSITORY } from './support/harness-server';
 import { expectRunMarks } from './support/marks';
 import { NATIVE, nativeExpectation, NO_NATIVE_REASON } from './support/native';
@@ -318,11 +318,13 @@ test('a made copy saved for 562 is read after a reload: CountsLine says Made in 
 
   await showWmTab(page);
   await page.getByTestId('wm-stage-mask').check();
+  await savedCountsRead(page, 'ustat');
   const ustatOption = page.locator('[data-testid="wm-ustat-select"] option[value="saved:562"]');
   await expect(ustatOption).toHaveCount(1);
   await expect(ustatOption).toContainText('windowmasker/562/wmasker.obinary (made in this browser,');
 
   await page.getByTestId('wm-stage-convert').check();
+  await savedCountsRead(page, 'convert');
   const convertOption = page.locator('[data-testid="wm-convert-select"] option[value="saved:562"]');
   await expect(convertOption).toHaveCount(1);
   await expect(convertOption).toContainText('windowmasker/562/wmasker.obinary (made in this browser,');
@@ -414,6 +416,7 @@ test('save is refused while another tab downloads the same ID, and cross-tab cha
     // Page 1 deletes -> page 2's Mask saved-counts select drops saved:562.
     await showWmTab(page2);
     await page2.getByTestId('wm-stage-mask').check();
+    await savedCountsRead(page2, 'ustat');
     await expect(page2.locator('[data-testid="wm-ustat-select"] option[value="saved:562"]')).toHaveCount(1);
     await page.getByTestId('counts-delete').click();
     await lineSettled(page.getByTestId('counts-note'));
@@ -597,6 +600,7 @@ test.describe('real reactors and native CLI parity', () => {
     // Mask using saved taxonomy-ID copy in WindowMasker -ustat picker.
     await showWmTab(page);
     await page.getByTestId('wm-stage-mask').check();
+    await savedCountsRead(page, 'ustat');
     await page.getByTestId('wm-ustat-select').selectOption(`saved:${TAXID}`);
     await expect(page.getByTestId('wm-ustat-chosen')).toContainText(`windowmasker/${TAXID}/wmasker.obinary`);
     await addWmFastaFile(page, 'query.fa', queryBytes);

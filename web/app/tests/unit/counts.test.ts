@@ -1711,6 +1711,88 @@ describe('CountsLoader', () => {
     gates[0]!();
     await loader.idle();
     expect(loader.state.get().list).toMatchObject([{ taxid: 562, size: 300 }]);
+    expect(loader.state.get().listRead).toEqual({ state: 'ready' });
+  });
+
+  /** A store whose list reads end only when the test says so, each with the list of the store or a failure. */
+  function heldListReads(memory: MemoryCountsStore) {
+    const reads: Array<{ readonly give: () => void; readonly fail: (why: string) => void }> = [];
+    const store: CountsStore = {
+      readCounts: (taxid) => memory.readCounts(taxid),
+      listCounts: () =>
+        new Promise<readonly SavedCountsEntry[]>((resolve, reject) =>
+          reads.push({ give: () => resolve(memory.listCounts()), fail: (why) => reject(new Error(why)) }),
+        ),
+      beginCounts: (taxid, start) => memory.beginCounts(taxid, start),
+      appendCounts: (token, bytes) => memory.appendCounts(token, bytes),
+      finishCounts: (token) => memory.finishCounts(token),
+      closeCounts: (token) => memory.closeCounts(token),
+      deleteCounts: (taxid) => memory.deleteCounts(taxid),
+    };
+    const loader = new CountsLoader({ downloader: new FakeCountsDownloader(memory, {}), store, draft: { setCounts: () => undefined } });
+    const settle = async () => {
+      for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    return { loader, reads, settle, listRead: () => loader.state.get().listRead };
+  }
+
+  it('says that the list is read until a read gives it, why it could not be, and lets no earlier read decide (WUX-WMF-USTAT)', async () => {
+    const memory = new MemoryCountsStore({ persistent: true, now: () => Date.UTC(2026, 10, 12) });
+    const { loader, reads, settle, listRead } = heldListReads(memory);
+    // Before the tab reads the list, and while its read has not ended, the list is not known: a read that never ends
+    // leaves it so (the e2e test that waits for it then fails at its own time).
+    expect(listRead()).toEqual({ state: 'reading' });
+    loader.refreshList();
+    await settle();
+    expect(listRead()).toEqual({ state: 'reading' });
+    expect(loader.state.get().list).toEqual([]);
+
+    // A second read starts; the first ends first, then the second.
+    loader.refreshList();
+    reads[0]!.give();
+    await settle();
+    expect(listRead()).toEqual({ state: 'reading' });
+    reads[1]!.give();
+    await settle();
+    expect(listRead()).toEqual({ state: 'ready' });
+    expect(loader.state.get().list).toEqual([]);
+
+    // A read that fails: the list is no longer known, and the state says why.
+    const token = (await memory.beginCounts(562, { made: madeMeta(1), size: 300, from: 0, replace: false }))!;
+    await memory.appendCounts(token, bytesOf(300, 1));
+    await memory.finishCounts(token);
+    loader.refreshList();
+    // A read while the list is known keeps it known until it ends.
+    expect(listRead()).toEqual({ state: 'ready' });
+    reads[2]!.fail('the storage is gone');
+    await settle();
+    expect(listRead()).toEqual({ state: 'failed', message: 'The saved counts could not be read: the storage is gone' });
+    expect(loader.state.get().list).toEqual([]);
+
+    // The next read after a failure is a read of a list not known; an earlier read that fails after the later one ended
+    // changes nothing.
+    loader.refreshList();
+    expect(listRead()).toEqual({ state: 'reading' });
+    loader.refreshList();
+    reads[4]!.give();
+    await settle();
+    expect(listRead()).toEqual({ state: 'ready' });
+    expect(loader.state.get().list).toMatchObject([{ taxid: 562, size: 300, origin: 'made' }]);
+    reads[3]!.fail('too late');
+    await settle();
+    expect(listRead()).toEqual({ state: 'ready' });
+    expect(loader.state.get().list).toMatchObject([{ taxid: 562, size: 300, origin: 'made' }]);
+  });
+
+  it('still lists the file that this tab keeps itself when the read of the saved copies fails (WUX-WMF-USTAT)', async () => {
+    const memory = new MemoryCountsStore({ persistent: false, now: () => Date.UTC(2026, 10, 12) });
+    const { loader, reads, settle, listRead } = heldListReads(memory);
+    const saving = loader.saveMade(562, new File([bytesOf(300, 1)], 'a.obinary'), madeMeta(1));
+    await settle();
+    reads[0]!.fail('the storage is gone');
+    expect(await saving).toMatchObject({ ok: true, kept: false });
+    expect(listRead()).toEqual({ state: 'failed', message: 'The saved counts could not be read: the storage is gone' });
+    expect(loader.state.get().list).toMatchObject([{ taxid: 562, size: 300, origin: 'made' }]);
   });
 
   it('offers the saved taxonomy ID for "Use in BLASTN" only while the stored copy matches the saved run identity', async () => {

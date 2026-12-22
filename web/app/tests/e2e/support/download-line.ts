@@ -1,7 +1,8 @@
 // The line of a file that the page downloads and keeps in this browser: the counts line under a taxonomy ID
-// (CountsLine.vue) and an Example set's row (ExampleLine.vue), and the controls that write such a file (the WindowMasker
-// tab's Save of a made copy, an Example set's Save to folder). A step that reads what the line or the control answers
-// waits first for its own work, which goes through the browser's storage.
+// (CountsLine.vue) and an Example set's row (ExampleLine.vue), the controls that write such a file (the WindowMasker
+// tab's Save of a made copy, an Example set's Save to folder), and the WindowMasker tab's pickers of the saved counts
+// (ToolCountsPicker.vue). A step that reads what the line, the control or the picker answers waits first for its own
+// work, which goes through the browser's storage.
 import type { Locator, Page } from '@playwright/test';
 
 /**
@@ -27,6 +28,18 @@ export async function workEnded(idle: Locator): Promise<void> {
 export async function lineSettled(sentence: Locator, held?: RegExp): Promise<void> {
   const answered = sentence.filter({ hasNot: sentence.page().getByTestId('losat-loader') });
   await workEnded(held === undefined ? answered : answered.or(sentence.filter({ hasText: held })));
+}
+
+/**
+ * Waits until the WindowMasker tab's counts picker (Mask's -ustat or Convert's -in) has read the copies saved in this
+ * browser, or says why it could not (its data-saved-counts, the app's CountsListRead). The tab reads them on its first
+ * visit and again after a failed read, and the row says "Looking for saved counts…" until the read ends; a read while the
+ * list is known keeps it known. Then the next expect reads the picker's options with its own 5 s: a copy missing or a read
+ * that failed still fails at once, and a read that never ends fails at the test's timeout. Before, a step read the select
+ * 5 s after the tab was shown, and a read of a slow storage (6 s per operation, #2176's probe) failed it.
+ */
+export async function savedCountsRead(page: Page, picker: 'ustat' | 'convert'): Promise<void> {
+  await workEnded(page.getByTestId(`wm-${picker}-pick`).and(page.locator('[data-saved-counts="ready"], [data-saved-counts="failed"]')));
 }
 
 /**

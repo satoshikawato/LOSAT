@@ -129,6 +129,7 @@ announceMessages(() => state.value.message);
       :state="state"
       :session-counts="sessionCounts"
       :saved-counts="countsState.list"
+      :saved-counts-read="countsState.listRead"
       :model="formModel"
     />
 
